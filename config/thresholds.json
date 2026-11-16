@@ -1,0 +1,186 @@
+{
+  "generatedFrom": "docs/requirements/SH3D-GPU-Render-Requirements.xlsx (Thresholds sheet)",
+  "generator": "docs/requirements/thresholds_to_json.py",
+  "thresholds": {
+    "TH-01": {
+      "parameter": "Plugin applicationMinimumVersion",
+      "value": "7.4",
+      "unit": "version",
+      "status": "Agreed"
+    },
+    "TH-02": {
+      "parameter": "GPU probe time on dialog open (warm)",
+      "value": 5,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-03": {
+      "parameter": "First-run kernel preparation time, with visible status",
+      "value": 10,
+      "unit": "min",
+      "status": "Proposed"
+    },
+    "TH-04": {
+      "parameter": "Preview refresh interval",
+      "value": 1,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-05": {
+      "parameter": "Stop latency",
+      "value": 2,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-06": {
+      "parameter": "Crash detection latency in SH3D",
+      "value": 2,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-07": {
+      "parameter": "Minimum speed-up vs SunFlow level 4, same machine",
+      "value": 10,
+      "unit": "×",
+      "status": "Proposed"
+    },
+    "TH-08": {
+      "parameter": "Example home 1024×1024 High, target GPU time",
+      "value": 120,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-09": {
+      "parameter": "Camera and texture alignment vs SH3D 3D view at 1024 px width",
+      "value": 2,
+      "unit": "px",
+      "status": "Proposed"
+    },
+    "TH-10": {
+      "parameter": "Sun shadow direction error",
+      "value": 2,
+      "unit": "°",
+      "status": "Proposed"
+    },
+    "TH-11": {
+      "parameter": "Sun disabled below this elevation",
+      "value": -0.075,
+      "unit": "rad",
+      "status": "Agreed"
+    },
+    "TH-12": {
+      "parameter": "Default glass IOR (missing or ≤ 1 optical density)",
+      "value": 1.55,
+      "unit": null,
+      "status": "Agreed"
+    },
+    "TH-13": {
+      "parameter": "Regression similarity vs approved reference (SSIM)",
+      "value": 0.98,
+      "unit": null,
+      "status": "Proposed"
+    },
+    "TH-14": {
+      "parameter": "glTF validator errors allowed",
+      "value": 0,
+      "unit": "errors",
+      "status": "Proposed"
+    },
+    "TH-15": {
+      "parameter": "Cloud job acceptance time",
+      "value": 3,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-16": {
+      "parameter": "Cloud overhead beyond GPU time, cold start",
+      "value": 120,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-17": {
+      "parameter": "Automatic retries after spot interruption",
+      "value": 2,
+      "unit": "retries",
+      "status": "Proposed"
+    },
+    "TH-18": {
+      "parameter": "Uploaded scene retention",
+      "value": 7,
+      "unit": "days",
+      "status": "Proposed"
+    },
+    "TH-19": {
+      "parameter": "Signed result link lifetime",
+      "value": 24,
+      "unit": "h",
+      "status": "Proposed"
+    },
+    "TH-20": {
+      "parameter": "GPU cost per image, spot (derived)",
+      "value": 0.0153866666666667,
+      "unit": "$",
+      "status": "Agreed"
+    },
+    "TH-21": {
+      "parameter": "AWS g6.xlarge (1× L4) spot price, us-east-1",
+      "value": 0.4616,
+      "unit": "$/h",
+      "status": "Agreed"
+    },
+    "TH-22": {
+      "parameter": "AWS g6.xlarge on-demand price, us-east-1",
+      "value": 0.8048,
+      "unit": "$/h",
+      "status": "Agreed"
+    },
+    "TH-23": {
+      "parameter": "Per-job cost cap before confirmation",
+      "value": 0.1,
+      "unit": "$",
+      "status": "Proposed"
+    },
+    "TH-24": {
+      "parameter": "Minimum supported GPU VRAM",
+      "value": 8,
+      "unit": "GB",
+      "status": "Proposed"
+    },
+    "TH-25": {
+      "parameter": "Fisheye / spherical image aspect",
+      "value": "1:1 / 2:1",
+      "unit": null,
+      "status": "Agreed"
+    },
+    "TH-26": {
+      "parameter": "Idle time before GPU workers scale to zero",
+      "value": 10,
+      "unit": "min",
+      "status": "Proposed"
+    },
+    "TH-27": {
+      "parameter": "Budget alarm level",
+      "value": 0.8,
+      "unit": "of monthly budget",
+      "status": "Proposed"
+    },
+    "TH-28": {
+      "parameter": "Account-data deletion completed within",
+      "value": 24,
+      "unit": "h",
+      "status": "Proposed"
+    },
+    "TH-29": {
+      "parameter": "Assumed GPU time per cloud image",
+      "value": 120,
+      "unit": "s",
+      "status": "Proposed"
+    },
+    "TH-30": {
+      "parameter": "GPU cost per image, on demand (derived)",
+      "value": 0.0268266666666667,
+      "unit": "$",
+      "status": "Agreed"
+    }
+  }
+}

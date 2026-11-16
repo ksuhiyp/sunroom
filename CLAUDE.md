@@ -29,7 +29,7 @@ docs/                rnd.md, decisions.md, audit/, scene-contract.md, requiremen
 schema/              sh3d_render.schema.json (JSON Schema for the extension)
 golden/              golden scenes (.sh3d) + reference renders
 plugin/              Java 11 SH3D plugin (Gradle) -> build/libs/*.sh3p   [GPL-compatible]
-render-core/         C++ sidecar / cloud worker (CMake, LuxCore, OIDN)  [Apache-2.0 deps]
+render-core/         Python renderer / cloud worker (pyluxcore, OIDN)  [licence TBD]
 render-api/          NestJS cloud API (later)
 infra/               Terraform/CDK (later)
 vendor/              upstream SH3D 7.6.1 source — READ ONLY, git-ignored
@@ -98,6 +98,8 @@ Fill these in as each component is scaffolded; keep them working.
 | Regenerate `config/thresholds.json` | `.venv/bin/python docs/requirements/thresholds_to_json.py` (after every workbook edit; tests read thresholds only from this file) |
 | Build and test plugin | `cd plugin && JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build` → `plugin/build/libs/Sunroom-<version>.sh3p`. Gradle runs on Temurin 21; JDK 11 toolchain, `--release 8`. `build` runs `integrationTest`, which loads the `.sh3p` with SH3D's real `PluginManager` (AC-03-1, AC-03-2). Needs `~/.gradle/gradle.properties`: `org.gradle.java.installations.paths=<JDK 11>`, `sunroom.sh3dJar`, `sunroom.java3dDir` (falls back to `out/sh3d-build`) |
 | Install plugin locally | From WSL: `A=$(cmd.exe /c 'echo %APPDATA%' 2>/dev/null); P="$(wslpath "${A%$'\r'}")/eTeks/Sweet Home 3D/plugins"; mkdir -p "$P" && cp plugin/build/libs/*.sh3p "$P"/`, then restart SH3D |
+| Install renderer on Windows | From WSL: `render-core/tools/install_windows.sh [--luxcore VERSION] [--target DIR]` → Python 3.13.17 embeddable (SHA-256 checked) + the pins of `render-core/requirements-windows.txt` in `%LOCALAPPDATA%\Sunroom\renderer` (default; no admin rights, nothing system-wide); prints the Windows path of `python.exe`; safe to re-run. Check OptiX and the GPU: `"$(wslpath -u "$(render-core/tools/install_windows.sh)")" render-core/tools/optix_check.py` → one JSON line, `"optixRender": "ok"` expected (first run on a new LuxCore version compiles GPU kernels, about 2 min). Pass files to Windows programs as Windows paths (`wslpath -w`): `/home/...` only resolves while the shell's current directory is inside WSL (from `/mnt/c` it fails as `C:\home\...`) |
+| Renderer tests | `cd render-core && uv venv --python 3.13 .venv && uv pip install -e '.[test]' && .venv/bin/pytest -q` (CPU, in WSL; needs `render-core/pyproject.toml` from Plan 1 Task 2, not there yet) |
 | Build sidecar | `cmake -S render-core -B render-core/build && cmake --build render-core/build` |
 | Render a golden scene | `render-core/build/sh3d-gpu-render --scene golden/<name>.glb --out out/<name>.png` |
 

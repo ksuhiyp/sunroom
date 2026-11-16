@@ -1,0 +1,375 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""One render job: package -> LuxCore session on a CUDA GPU or the CPU -> preview frames -> final PNG and EXR.
+
+`RenderJob.run()` blocks, and its thread is the only one that talks to LuxCore; `stop()` may be called from any
+other thread and only sets an event the render loop polls. Events go to `emit` as dicts shaped as protocol v1
+(design section 6.3); `run()` returns the last one, `done` or `error`, instead of emitting it.
+
+Image pipeline FINAL is guided OIDN (when denoising), auto exposure and gamma, for final.png; PREVIEW is the same
+without OIDN, for preview.png. PREVIEW is pipeline 0 and FINAL pipeline 1, not the other way round: LuxCore's
+adaptive sampler runs pipeline 0 every few dozen samples while rendering, and with OIDN in it each run stalled the
+render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). final.exr is the film's linear radiance before
+any pipeline (scene-referred HDR, not denoised). LuxCore's float buffers are bottom-up, so rows are flipped before
+a PNG is written.
+"""
+import os
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+from typing import TextIO
+
+import numpy as np
+import pyluxcore
+from PIL import Image
+
+from sunroom_render import devices
+from sunroom_render.config import Config
+from sunroom_render.contract import BAD_SCENE, ContractError, load_package
+from sunroom_render.devices import Probe
+from sunroom_render.scene_loader import build_scene
+
+DEVICES = ("auto", "gpu", "cpu")
+PREVIEW, FINAL = 0, 1  # image pipeline indices (module docstring: why the preview is 0)
+_GAMMA = 2.2  # the PNGs are gamma encoded for display (imagePipeline.output "sRGB")
+_POLL_S = 0.1  # render loop period: LuxCore checks halts only when polled, and stop() is noticed within it
+_VRAM_SAMPLE_S = 0.5
+
+
+@dataclass
+class RenderRequest:
+    package: Path  # the SH3D_render JSON; its folder is the job folder, where every output goes
+    device: str = "auto"  # one of DEVICES
+    preset: str | None = None  # a tunables preset; overrides the JSON's halts and path depth
+    denoise: bool = True
+
+
+class JobError(Exception):
+    """Ends a job with a protocol `error`; `code` is the protocol error code."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def error_code(error: BaseException, default: str) -> str:
+    """`out-of-memory` for an error that says so (CUDA says "out of memory" and CUDA_ERROR_OUT_OF_MEMORY), else
+    `default`."""
+    return "out-of-memory" if isinstance(error, MemoryError) or _says_out_of_memory(str(error)) else default
+
+
+def _says_out_of_memory(text: str) -> bool:
+    return "out of memory" in text.lower().replace("_", " ")
+
+
+@dataclass(frozen=True)
+class _Halts:
+    samples: int | None  # samples per pixel
+    time_s: float | None
+    depth: int  # maximum path depth
+
+
+class _Lux:
+    """The LuxCore objects of a job. `close()` stops the session and drops them, session first, which frees their
+    memory, VRAM included. Nothing else may keep a reference: a stored GetStats() or GetFilm() result keeps the
+    session alive."""
+
+    def __init__(self):
+        self.scene = self.config = self.session = None
+
+    def close(self) -> None:
+        try:
+            if self.session is not None and self.session.IsStarted():
+                self.session.Stop()
+        finally:
+            self.session = None
+            self.config = None
+            self.scene = None
+
+
+class _VramPeak:
+    """Peak VRAM in use (whole GPU, MiB) while a GPU job runs, from nvidia-smi on a sampling thread."""
+
+    def __init__(self):
+        self.peak: int | None = None
+        self._done = threading.Event()
+        threading.Thread(target=self._sample, name="vram-peak", daemon=True).start()
+
+    def _sample(self) -> None:
+        while True:
+            self._add(devices.vram_used_mb())
+            if self._done.wait(_VRAM_SAMPLE_S):
+                return
+
+    def _add(self, used: int | None) -> None:
+        if used is not None:
+            self.peak = used if self.peak is None else max(self.peak, used)
+
+    def stop(self) -> None:
+        self._done.set()
+
+    def finish(self) -> int | None:
+        """Stops sampling after one last sample, taken while the session still holds its memory (a short job can
+        end between two samples)."""
+        self.stop()
+        self._add(devices.vram_used_mb())
+        return self.peak
+
+
+class RenderJob:
+    def __init__(self, req: RenderRequest, emit: Callable[[dict], None], config: Config, probe: Probe):
+        self.req = req
+        self._emit = emit
+        self._config = config
+        self._probe = probe
+        self._stop = threading.Event()
+        self._out_of_memory: str | None = None  # a LuxCore log line reporting it; set on LuxCore's threads
+        self._started = time.monotonic()
+
+    def stop(self) -> None:
+        """Thread-safe; the render loop notices within _POLL_S. Before run(), the job stops as soon as it renders;
+        after run() returned, it does nothing. A GPU kernel compilation (first run) cannot be interrupted."""
+        self._stop.set()
+
+    def run(self) -> dict:
+        """Blocks until the job ends; returns its `done` or `error` dict. Never raises for a failed job."""
+        self._started = time.monotonic()
+        try:
+            return self._run()
+        except JobError as error:
+            return _error(error.code, error.message)
+        except Exception as error:
+            return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}")
+
+    def _run(self) -> dict:
+        self._status("loading")
+        devices.init_luxcore()
+        if self.req.device not in DEVICES:
+            raise JobError("bad-message", f"device {self.req.device!r} is not one of {', '.join(DEVICES)}")
+        if self.req.preset is not None and self.req.preset not in self._config.tunables["presets"]:
+            raise JobError("bad-message", f"unknown preset {self.req.preset!r}")
+        notes: list[str] = []
+        gpu = self._gpu(notes)
+
+        json_path = Path(self.req.package).absolute()
+        folder = json_path.parent
+        try:
+            pkg = load_package(json_path)
+        except ContractError as error:
+            raise JobError(error.code, error.message) from error
+        halts = self._halts(pkg.render["quality"])
+        width, height = pkg.render["image"]["width"], pkg.render["image"]["height"]
+
+        with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
+                devices.log_sink(partial(self._log, log)):
+            lux = _Lux()
+            vram = vram_peak = None
+            try:
+                try:
+                    lux.scene, stats = build_scene(pkg, folder, self._config)
+                except Exception as error:  # anything the package makes LuxCore or the builder reject (Task 4)
+                    raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
+                pkg = None  # the geometry now lives in LuxCore
+                notes = stats.notes + notes
+                load_s = time.monotonic() - self._started
+                lux.config = pyluxcore.RenderConfig(self._settings(folder, width, height, halts, gpu), lux.scene)
+                if gpu:
+                    self._status("preparing-gpu")
+                    vram = _VramPeak()
+                lux.session = pyluxcore.RenderSession(lux.config)
+                began = time.monotonic()
+                lux.session.Start()  # compiles the GPU kernels when they are not cached (minutes, first run only)
+                if not gpu:
+                    self._status("rendering")
+                first_sample_s, stopped = self._render(lux.session, halts, bool(gpu), folder / "preview.png", began)
+                samples = _poll(lux.session)[0]
+                render_s = time.monotonic() - began
+                lux.session.Stop()
+                png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, notes)
+                vram_peak = vram.finish() if vram else None
+            finally:
+                if vram:
+                    vram.stop()
+                lux.close()
+
+        return {
+            "type": "done",
+            "images": {"png": str(png), "exr": str(exr)},
+            "stopped": stopped,
+            "device": "gpu" if gpu else "cpu",
+            "deviceName": gpu[1] if gpu else devices.cpu_name(),
+            "samples": samples,
+            "times": {"load_s": _round(load_s), "firstSample_s": _round(first_sample_s), "render_s": _round(render_s),
+                      "denoise_s": _round(denoise_s)},
+            "vramPeakMB": vram_peak,
+            "notes": notes,
+        }
+
+    def _gpu(self, notes: list[str]) -> tuple[str, str] | None:
+        """(`opencl.devices.select`, GPU name) for a GPU job, None for a CPU job."""
+        if self.req.device == "cpu":
+            return None
+        has_cuda = any(device.type == devices.CUDA_GPU for device in self._probe.devices)
+        selection = devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) if has_cuda else None
+        if selection is not None:
+            return selection
+        if self.req.device == "gpu":
+            raise JobError("no-device", "no CUDA GPU found")
+        notes.append("no CUDA GPU found: rendered on the CPU")
+        return None
+
+    def _halts(self, quality: dict) -> _Halts:
+        source = quality if self.req.preset is None else self._config.tunables["presets"][self.req.preset]
+        return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
+
+    def _settings(self, folder: Path, width: int, height: int, halts: _Halts,
+                  gpu: tuple[str, str] | None) -> pyluxcore.Properties:
+        # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
+        values = {
+            "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
+            "sampler.type": "SOBOL",
+            "path.pathdepth.total": halts.depth,
+            "path.pathdepth.diffuse": halts.depth,
+            "path.pathdepth.glossy": halts.depth,
+            "path.pathdepth.specular": halts.depth,
+            "film.width": width,
+            "film.height": height,
+            "film.outputs.0.type": "RGB_IMAGEPIPELINE",
+            "film.outputs.0.index": FINAL,
+            "film.outputs.0.filename": str(folder / "final.png"),
+            "film.outputs.1.type": "RGB",
+            "film.outputs.1.filename": str(folder / "final.exr"),
+        }
+        if halts.samples is not None:
+            values["batch.haltspp"] = halts.samples
+        if halts.time_s is not None:
+            values["batch.halttime"] = float(halts.time_s)
+        if self.req.denoise:
+            # OIDN uses albedo and normal guides only when the film has these channels; without them it smears
+            # textures (Phase 0)
+            values |= {"film.outputs.2.type": "ALBEDO", "film.outputs.2.filename": str(folder / "albedo.exr"),
+                       "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
+        for index, oidn in ((PREVIEW, False), (FINAL, self.req.denoise)):
+            steps = (["INTEL_OIDN"] if oidn else []) + ["TONEMAP_AUTOLINEAR", "GAMMA_CORRECTION"]
+            for step, kind in enumerate(steps):
+                values[f"film.imagepipelines.{index}.{step}.type"] = kind
+            values[f"film.imagepipelines.{index}.{len(steps) - 1}.value"] = _GAMMA
+        if gpu:
+            values |= {"opencl.cpu.use": False, "opencl.gpu.use": True, "opencl.devices.select": gpu[0],
+                       "opencl.native.threads.count": 0}  # GPU only: no CPU helper threads
+            if self._probe.optix:  # in WSL LuxCore has no OptiX, and accelerator OPTIX then fails: AUTO stays
+                values |= {"context.cuda.optix.enable": True, "accelerator.type": "OPTIX"}
+        else:
+            values["film.opencl.enable"] = False  # a CPU job leaves the GPU alone (LuxCore runs pipelines on it)
+        settings = pyluxcore.Properties()
+        for name, value in values.items():
+            settings.Set(pyluxcore.Property(name, value))
+        return settings
+
+    def _render(self, session, halts: _Halts, gpu: bool, preview: Path, began: float) -> tuple[float | None, bool]:
+        """Polls until a halt or stop(), writing and announcing a preview at least every TH-04 once samples exist.
+        Returns (seconds from start to the first sample, or None; whether stop() ended it).
+
+        A frame is due early enough that the poll cycle it waits for and its own poll and PNG write (each up to a
+        few tenths of a second at full size: UpdateStats() sometimes runs LuxCore's noise estimation) still end
+        within TH-04 of the previous frame."""
+        th04 = self._config.thresholds["TH-04"]["value"]
+        first_sample_s = None
+        announced = None  # when the last frame was announced
+        slowest = 0.0  # longest poll so far
+        cost = 0.0  # longest time from the start of a poll to a frame's announcement, so far
+        seq = 0
+        while not self._stop.wait(_POLL_S):
+            polled = time.monotonic()
+            samples, render_time, done = _poll(session)
+            slowest = max(slowest, time.monotonic() - polled)
+            if self._out_of_memory:
+                raise JobError("out-of-memory", self._out_of_memory)
+            if samples > 0:
+                if first_sample_s is None:
+                    first_sample_s = polled - began
+                    if gpu:
+                        self._status("rendering")
+                if (announced is None or polled >= announced + th04 - _POLL_S - slowest - cost) and \
+                        _write_png(session.GetFilm(), PREVIEW, preview):
+                    seq += 1
+                    self._emit({"type": "frame", "image": str(preview), "seq": seq, "samples": samples,
+                                "target": halts.samples or 0, "progress": _progress(samples, render_time, halts),
+                                "elapsed_s": self._elapsed()})
+                    announced = time.monotonic()
+                    cost = max(cost, announced - polled)
+            if done:
+                return first_sample_s, False
+        return first_sample_s, True
+
+    def _write_final(self, session, folder: Path, samples: int, stopped: bool, notes: list[str]):
+        """final.png and final.exr from the stopped session; returns their paths and the denoising time."""
+        png, exr = folder / "final.png", folder / "final.exr"
+        film = session.GetFilm()
+        radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
+        lit = bool(np.any(radiance > 0))
+        if samples > 0 and not lit:
+            notes.append("the scene has no light source: the image is black")
+        if stopped and self.req.denoise:
+            notes.append("stopped before the halt: the final image is not denoised")
+        # OIDN invents faint speckles on a black film, which auto exposure turns white: a film without light skips it
+        denoise = self.req.denoise and lit and not stopped
+        began = time.monotonic()
+        if not _write_png(film, FINAL if denoise else PREVIEW, png):
+            raise JobError("internal", f"{png} is locked by another program")
+        denoise_s = time.monotonic() - began if denoise else 0.0
+        film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
+        return png, exr, denoise_s
+
+    def _log(self, file: TextIO, message: str) -> None:
+        """Log sink of the job, called on LuxCore's threads: renderer.log, and out-of-memory reports."""
+        file.write(message if message.endswith("\n") else message + "\n")
+        if _says_out_of_memory(message):
+            self._out_of_memory = message.strip()
+
+    def _status(self, phase: str) -> None:
+        self._emit({"type": "status", "phase": phase, "elapsed_s": self._elapsed()})
+
+    def _elapsed(self) -> float:
+        return _round(time.monotonic() - self._started)
+
+
+def _poll(session) -> tuple[int, float, bool]:
+    """(samples per pixel, LuxCore's render time, halted). LuxCore evaluates its halts here, in UpdateStats()."""
+    session.UpdateStats()
+    stats = session.GetStats()
+    return (stats.Get("stats.renderengine.pass").GetInt(), stats.Get("stats.renderengine.time").GetFloat(),
+            session.HasDone())
+
+
+def _write_png(film, index: int, path: Path) -> bool:
+    """Image pipeline `index` as an 8-bit PNG at `path`, written to a temporary file and moved over `path` in one
+    step, so a reader never sees half an image. False when a reader holds `path` open (Windows refuses the move)."""
+    pixels = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, pixels, index)
+    temporary = path.with_name(path.name + ".tmp")
+    Image.fromarray((np.clip(pixels[::-1], 0, 1) * 255 + 0.5).astype(np.uint8)).save(temporary, format="PNG")
+    try:
+        os.replace(temporary, path)
+    except PermissionError:
+        temporary.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def _progress(samples: int, render_time: float, halts: _Halts) -> int:
+    """Percent of the way to the halt that comes first."""
+    parts = [samples / halts.samples if halts.samples else 0.0, render_time / halts.time_s if halts.time_s else 0.0]
+    return min(100, int(100 * max(parts)))
+
+
+def _round(seconds: float | None) -> float | None:
+    return None if seconds is None else round(seconds, 3)
+
+
+def _error(code: str, message: str) -> dict:
+    return {"type": "error", "code": code, "message": message}

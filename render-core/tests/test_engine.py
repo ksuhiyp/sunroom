@@ -1,0 +1,261 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""Render jobs: devices, frames, stop, final images, the CLI. CPU renders of tiny fixtures; one GPU test."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+import numpy as np
+import pyluxcore
+import pytest
+from PIL import Image
+
+import fixturegen
+from sunroom_render import devices
+from sunroom_render.config import load_config
+from sunroom_render.devices import Probe
+from sunroom_render.engine import RenderJob, RenderRequest, error_code
+
+CONFIG = load_config()
+TH04 = CONFIG.thresholds["TH-04"]["value"]  # preview refresh interval, s
+TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
+FRAME_SLACK_S = 0.5  # test slack on TH-04 (brief)
+STOP_AFTER_S = 2.0  # stop() this far into a long render (brief)
+LONG_RENDER = {"haltSamples": None, "haltTime_s": 3600}  # never reached: the tests stop these renders (R3)
+VRAM_RELEASE_SLACK_MB = 100  # Ruling R5: after a job, VRAM is back within 100 MB of idle
+NO_GPU = Probe(luxcore=pyluxcore.Version(), devices=[], optix=False, notes=[])
+DONE_KEYS = {"type", "images", "stopped", "device", "deviceName", "samples", "times", "vramPeakMB", "notes"}
+FRAME_KEYS = {"type", "image", "seq", "samples", "target", "progress", "elapsed_s"}
+
+# What pyluxcore.GetOpenCLDeviceList() returns on the Windows PC (Task 1): the GPU three times, a useless CPU device
+WINDOWS_DEVICE_LIST = [
+    ("NVIDIA GeForce RTX 3070 Ti", "OPENCL_GPU", 48, 1, 8589410304, 2147352576),
+    ("NVIDIA GeForce RTX 3070 Ti", "OPENCL_GPU", 48, 1, 8589410304, 2147352576),
+    ("Microsoft Basic Render Driver", "OPENCL_CPU", 1, 4, 4294967296, 1073741824),
+    ("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 48, 1, 8589410304, 18446744073709551615),
+]
+
+
+@pytest.fixture(scope="session")
+def probe():
+    return devices.probe()
+
+
+def package(folder, quality=None, **fixture):
+    """The fixture package in `folder`; `quality` replaces fields of the JSON's quality block (ruling R3)."""
+    path = fixturegen.make_package(folder, **fixture)
+    if quality:
+        render = json.loads(path.read_text(encoding="utf-8"))
+        render["quality"].update(quality)
+        path.write_text(json.dumps(render), encoding="utf-8")
+    return path
+
+
+class Events:
+    """The `emit` callback: keeps every event with its arrival time."""
+
+    def __init__(self):
+        self.timed = []
+
+    def __call__(self, event):
+        self.timed.append((time.monotonic(), event))
+
+    def of(self, kind):
+        return [event for _, event in self.timed if event["type"] == kind]
+
+    def phases(self):
+        return [event["phase"] for event in self.of("status")]
+
+
+def render(json_path, probe, stop_after_s=None, **request):
+    """Run one job; with `stop_after_s`, stop() is called from another thread. Returns (result, events, stop time)."""
+    events = Events()
+    job = RenderJob(RenderRequest(json_path, **request), events, CONFIG, probe)
+    stopped_at = []
+    if stop_after_s is not None:
+        def stop():
+            stopped_at.append(time.monotonic())
+            job.stop()
+        threading.Timer(stop_after_s, stop).start()
+    result = job.run()
+    return result, events, (stopped_at[0] if stopped_at else None)
+
+
+def pixels(path):
+    with Image.open(path) as image:
+        return np.asarray(image.convert("RGB"), dtype=np.float64) / 255
+
+
+def test_render_produces_final_image(tmp_path, probe):
+    done, events, _ = render(package(tmp_path / "job"), probe, device="cpu")
+    assert done["type"] == "done", done
+    assert set(done) == DONE_KEYS
+    assert set(done["times"]) == {"load_s", "firstSample_s", "render_s", "denoise_s"}
+    assert done["stopped"] is False
+    assert done["device"] == "cpu"
+    assert done["samples"] >= 1
+    with Image.open(done["images"]["png"]) as image:
+        assert image.size == (fixturegen.WIDTH, fixturegen.HEIGHT)
+    assert os.path.isfile(done["images"]["exr"])
+    assert events.phases() == ["loading", "rendering"]
+    assert len(events.of("frame")) >= 1
+    assert (tmp_path / "job" / "renderer.log").stat().st_size > 0  # LuxCore's log goes here, not to stdout
+
+
+def test_final_image_is_upright(tmp_path, probe):
+    """LuxCore's float buffers are bottom-up. Through the window the sky (white at this exposure) is above the
+    red-brown ground."""
+    done, _, _ = render(package(tmp_path / "job"), probe, device="cpu", denoise=False)
+    image = pixels(done["images"]["png"])
+    centre = fixturegen.WIDTH // 2
+    sky, ground = image[20, centre], image[30, centre]  # rows inside the window opening, above and below the horizon
+    red_over_blue = 1.5
+    assert ground[0] > red_over_blue * ground[2], ground
+    assert sky[0] < red_over_blue * sky[2], sky
+
+
+def test_frames_arrive_within_th04(tmp_path, probe):
+    frames_wanted = 5
+    done, events, _ = render(package(tmp_path / "job", LONG_RENDER), probe, stop_after_s=frames_wanted * TH04,
+                             device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    arrivals = [at for at, event in events.timed if event["type"] == "frame"]
+    frames = events.of("frame")
+    assert len(frames) >= frames_wanted - 1
+    assert max(np.diff(arrivals)) <= TH04 + FRAME_SLACK_S
+    assert [frame["seq"] for frame in frames] == list(range(1, len(frames) + 1))
+    for frame in frames:
+        assert set(frame) == FRAME_KEYS
+        assert frame["image"] == str(tmp_path / "job" / "preview.png")
+        assert frame["samples"] >= 1
+        assert frame["target"] == 0  # no sample halt
+        assert 0 <= frame["progress"] <= 100
+
+
+def test_stop_within_th05(tmp_path, probe):
+    done, _, stopped_at = render(package(tmp_path / "job", LONG_RENDER), probe, stop_after_s=STOP_AFTER_S, device="cpu")
+    assert time.monotonic() - stopped_at <= TH05
+    assert done["type"] == "done", done
+    assert done["stopped"] is True
+    assert (tmp_path / "job" / "preview.png").is_file()
+    assert os.path.isfile(done["images"]["png"])
+
+
+def test_denoiser_runs_once_for_the_final_image(tmp_path, probe):
+    """LuxCore's adaptive sampler runs image pipeline 0 every few dozen samples while rendering. If OIDN sat in that
+    pipeline it would run each time, stalling the render loop for seconds at full size (measured: 1.5 to 7 s at
+    1024 x 768), so OIDN runs once, after the halt."""
+    many_samples = {"haltSamples": 512, "haltTime_s": None}  # well past the adaptive sampler's warm-up
+    done, _, _ = render(package(tmp_path / "job", many_samples), probe, device="cpu")
+    assert done["type"] == "done", done
+    log = (tmp_path / "job" / "renderer.log").read_text(encoding="utf-8")
+    assert log.count("Applying single OIDN") == 1
+
+
+def test_night_without_lights_is_black_not_error(tmp_path, probe):
+    """Review focus 2. Denoising stays on: OIDN invents a few speckles on a black film and auto exposure would
+    blow them up to white, so the image must be truly black."""
+    done, _, _ = render(package(tmp_path / "job", point_light=False, sun=False), probe, device="cpu")
+    assert done["type"] == "done", done
+    image = pixels(done["images"]["png"])
+    assert image.mean() < 0.01
+    assert image.max() == 0
+
+
+def test_portrait_dimensions(tmp_path, probe):
+    done, _, _ = render(package(tmp_path / "job", width=48, height=64), probe, device="cpu")
+    with Image.open(done["images"]["png"]) as image:
+        assert image.size == (48, 64)
+
+
+def test_job_folder_with_spaces_and_unicode(tmp_path, probe):
+    """Review focus 1."""
+    folder = tmp_path / "jöb Ω 1"
+    done, events, _ = render(package(folder), probe, device="cpu")
+    assert done["type"] == "done", done
+    assert done["images"]["png"] == str(folder / "final.png")
+    assert (folder / "final.png").is_file() and (folder / "final.exr").is_file()
+    assert events.of("frame")[0]["image"] == str(folder / "preview.png")
+    assert (folder / "renderer.log").is_file()
+
+
+def test_preset_overrides_the_json_halts(tmp_path, probe):
+    json_halts = {"haltSamples": 3, "haltTime_s": 60}
+    preset = CONFIG.tunables["presets"]["draft"]
+    from_json, events, _ = render(package(tmp_path / "a", json_halts), probe, device="cpu", denoise=False)
+    assert {frame["target"] for frame in events.of("frame")} == {json_halts["haltSamples"]}
+    from_preset, events, _ = render(package(tmp_path / "b", json_halts), probe, device="cpu", denoise=False,
+                                    preset="draft")
+    assert {frame["target"] for frame in events.of("frame")} == {preset["haltSamples"]}
+
+
+def test_auto_without_cuda_gpu_renders_on_cpu_with_a_note(tmp_path):
+    done, _, _ = render(package(tmp_path / "job"), NO_GPU, device="auto")
+    assert done["type"] == "done", done
+    assert done["device"] == "cpu"
+    assert any("CPU" in note for note in done["notes"])
+
+
+def test_gpu_without_cuda_gpu_is_no_device(tmp_path):
+    result, _, _ = render(package(tmp_path / "job"), NO_GPU, device="gpu")
+    assert result["type"] == "error"
+    assert result["code"] == "no-device"
+
+
+def test_unreadable_package_is_bad_scene(tmp_path, probe):
+    result, _, _ = render(tmp_path / "missing.sh3d_render.json", probe, device="cpu")
+    assert result["type"] == "error"
+    assert result["code"] == "bad-scene"
+
+
+def test_out_of_memory_errors_get_their_own_code():
+    cuda = RuntimeError("CUDA driver API error CUDA_ERROR_OUT_OF_MEMORY (code: 2, file:x.cpp, line: 1): out of memory")
+    assert error_code(cuda, "internal") == "out-of-memory"
+    assert error_code(MemoryError(), "internal") == "out-of-memory"
+    assert error_code(RuntimeError("No Optix context"), "internal") == "internal"
+
+
+def test_cuda_selection_uses_the_first_cuda_entry_only():
+    """Task 1: on Windows the GPU is listed twice as OPENCL_GPU and once as CUDA_GPU; only the CUDA entry is used."""
+    assert devices.cuda_selection(WINDOWS_DEVICE_LIST) == ("0001", "NVIDIA GeForce RTX 3070 Ti")
+    assert devices.cuda_selection(WINDOWS_DEVICE_LIST[:3]) is None
+    assert devices.cuda_selection([]) is None
+
+
+def test_probe(probe):
+    assert probe.luxcore == pyluxcore.Version()
+    assert all(device.type == "CUDA_GPU" and device.vram_mb > 0 for device in probe.devices)
+    assert isinstance(probe.optix, bool)
+    assert probe.devices or probe.notes  # without a CUDA GPU, a note says why the CPU is used
+
+
+def test_cli_prints_only_json_lines(tmp_path):
+    """stdout is the protocol channel: LuxCore logs go to renderer.log, and native code that prints (OIDN does, when
+    OIDN_VERBOSE asks it to) must not reach stdout."""
+    json_path = package(tmp_path / "job")
+    env = {**os.environ, "OIDN_VERBOSE": "1"}
+    run = subprocess.run([sys.executable, "-m", "sunroom_render", "render", str(json_path), "--device", "cpu"],
+                         capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
+    assert run.returncode == 0, run.stderr
+    events = [json.loads(line) for line in run.stdout.splitlines()]
+    assert (events[0]["type"], events[0]["phase"]) == ("status", "loading")
+    assert events[-1]["type"] == "done"
+    assert events[-1]["times"]["denoise_s"] > 0  # OIDN ran, so it had the chance to print
+
+
+@pytest.mark.gpu
+def test_gpu_render(tmp_path, probe):
+    if devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) is None:
+        pytest.skip("no CUDA GPU")
+    before = devices.vram_used_mb()
+    done, events, _ = render(package(tmp_path / "job"), probe, device="gpu")  # the first run may compile kernels
+    after = devices.vram_used_mb()
+    assert done["type"] == "done", done
+    assert done["device"] == "gpu"
+    assert events.phases() == ["loading", "preparing-gpu", "rendering"]
+    if shutil.which("nvidia-smi"):
+        assert done["vramPeakMB"] > before
+        assert after <= before + VRAM_RELEASE_SLACK_MB  # session, config and scene released

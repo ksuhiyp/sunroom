@@ -27,3 +27,4 @@ sunroom_render = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["gpu: needs a CUDA GPU; skipped without one"]

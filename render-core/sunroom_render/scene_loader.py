@@ -167,21 +167,24 @@ def _add_sky(props: pyluxcore.Properties, environment: dict, notes: list[str]) -
 
 
 def _add_point_lights(props: pyluxcore.Properties, lights: list[dict], tunables: dict) -> int:
-    """Point lights as LuxCore `sphere` lights p<i> (R4). LuxCore normalises a light's colour, so the colour's
-    largest channel `m` moves into the power: `color / m` and `power_W * m`, like the glTF light's intensity
-    (contract section 8)."""
+    """Point lights as LuxCore `sphere` lights p<i> (R4), emitting colour x power per channel (contract section 8).
+
+    Left alone, LuxCore divides a light's colour by its luminance (Rec.709 Y), which would brighten a dim or
+    tinted lamp; `normalizebycolor = false` turns that off, so `color` stays the JSON's linear colour and
+    `power` stays `power_W` (R12). A black light adds nothing and is skipped.
+    """
     efficacy = float(tunables["lightUnits"]["luminousEfficacy_lm_per_W"])
     count = 0
     for light in lights:
-        largest = max(light["color"])
-        if largest <= 0:  # a black light adds nothing
+        if max(light["color"]) <= 0:
             continue
         _set(props, {
             f"scene.lights.p{count}.type": "sphere",
             f"scene.lights.p{count}.position": [float(x) for x in light["position"]],
             f"scene.lights.p{count}.radius": float(light["radius_m"]),
-            f"scene.lights.p{count}.color": [float(c / largest) for c in light["color"]],
-            f"scene.lights.p{count}.power": float(light["power_W"] * largest),
+            f"scene.lights.p{count}.color": [float(c) for c in light["color"]],
+            f"scene.lights.p{count}.normalizebycolor": False,
+            f"scene.lights.p{count}.power": float(light["power_W"]),
             f"scene.lights.p{count}.efficency": efficacy,  # LuxCore's spelling
         })
         count += 1

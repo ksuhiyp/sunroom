@@ -70,17 +70,18 @@ def test_point_light_power(tmp_path):
     assert props.Get(f"{name}.color").GetFloats() == pytest.approx(lamp["color"], abs=TOLERANCE)
 
 
-def test_point_light_colour_is_split_into_hue_and_power(tmp_path):
-    """Contract section 8: colour may be below 1; LuxCore normalises a light's colour, so the largest channel
-    moves into the power (as for the glTF light's intensity), or a dim red lamp would shine like a white one."""
+def test_point_light_colour_is_passed_through_unnormalised(tmp_path):
+    """Contract section 8: emission = colour x power, per channel, colour possibly below 1. LuxCore would divide a
+    light's colour by its luminance unless `normalizebycolor` is off; the radiance is checked by a render below."""
     def dim_red(render):
         render["lights"]["point"][0]["color"] = [0.5, 0.25, 0.125]
 
     package, scene, stats = build(tmp_path, dim_red)
     [(name, props)] = lights_of_type(scene, "sphere")
-    assert props.Get(f"{name}.color").GetFloats() == pytest.approx([1.0, 0.5, 0.25], abs=TOLERANCE)
-    power_W = package.render["lights"]["point"][0]["power_W"]
-    assert props.Get(f"{name}.power").GetFloat() == pytest.approx(power_W * 0.5, abs=TOLERANCE)
+    assert props.Get(f"{name}.color").GetFloats() == pytest.approx([0.5, 0.25, 0.125], abs=TOLERANCE)
+    assert props.Get(f"{name}.power").GetFloat() == pytest.approx(package.render["lights"]["point"][0]["power_W"],
+                                                                  abs=TOLERANCE)
+    assert props.Get(f"{name}.normalizebycolor").GetBool() is False
 
 
 def test_black_point_light_is_dropped(tmp_path):
@@ -260,15 +261,16 @@ DISTANCE_M = 2.0  # the camera looks at a wall this far away
 SAMPLES = 16
 
 
-def wall_package(half_width, half_height, width, height, texture=None):
+def wall_package(half_width, half_height, width, height, texture=None, colour=(1, 0, 0), point_lights=()):
     """A wall in the plane y = 0 seen from (0, -2, 0) with a 63 degree horizontal field of view, one material.
-    Corners are numbered as glTF does: v = 0 at the top. `texture` is encoded image bytes, else the wall is red."""
+    Corners are numbered as glTF does: v = 0 at the top. `texture` is encoded image bytes, else the wall has
+    base colour `colour`. `point_lights` are `lights.point[]` entries."""
     corners = np.array([[-half_width, 0, half_height], [half_width, 0, half_height],
                         [half_width, 0, -half_height], [-half_width, 0, -half_height]], dtype=np.float32)
     wall = Primitive(corners, np.tile(np.array([0, -1, 0], dtype=np.float32), (4, 1)),
                      np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float32),
                      np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32), 0, 0)
-    pbr = {"baseColorFactor": [1, 1, 1, 1] if texture else [1, 0, 0, 1]}
+    pbr = {"baseColorFactor": [1, 1, 1, 1] if texture else [*colour, 1]}
     document = {"materials": [{"pbrMetallicRoughness": pbr}]}
     if texture:
         pbr["baseColorTexture"] = {"index": 0}
@@ -278,18 +280,19 @@ def wall_package(half_width, half_height, width, height, texture=None):
         "camera": {"position": [0, -DISTANCE_M, 0], "forward": [0, 1, 0], "up": [0, 0, 1],
                    "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
         "environment": {"sun": {"enabled": False}, "sky": {"mode": "none"}},
-        "lights": {"point": []},
+        "lights": {"point": list(point_lights)},
     }
     return Package(render, Gltf(document, [wall], [texture] if texture else []), None)
 
 
-def render_rgb(package, work):
-    """Linear RGB, shape (height, width, 3), of `package` under a white constant sky."""
+def render_rgb(package, work, white_sky=True):
+    """Linear RGB, shape (height, width, 3), of `package`, under a white constant sky unless `white_sky` is off."""
     scene, _ = build_scene(package, work, CONFIG)
-    sky = pyluxcore.Properties()
-    sky.Set(pyluxcore.Property("scene.lights.sky.type", "constantinfinite"))
-    sky.Set(pyluxcore.Property("scene.lights.sky.color", [1.0, 1.0, 1.0]))
-    scene.Parse(sky)
+    if white_sky:
+        sky = pyluxcore.Properties()
+        sky.Set(pyluxcore.Property("scene.lights.sky.type", "constantinfinite"))
+        sky.Set(pyluxcore.Property("scene.lights.sky.color", [1.0, 1.0, 1.0]))
+        scene.Parse(sky)
     width, height = package.render["image"]["width"], package.render["image"]["height"]
     settings = pyluxcore.Properties()
     for name, value in {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": SAMPLES,
@@ -336,3 +339,23 @@ def test_texture_is_upright(tmp_path):
     expected = {"top-left": (1, 0, 0), "top-right": (0, 1, 0), "bottom-left": (0, 0, 1), "bottom-right": (1, 1, 1)}
     for corner, colour in expected.items():
         assert corners[corner] == pytest.approx(colour, abs=0.1), corner
+
+
+def lit_wall_radiance(work, colour):
+    """Mean linear RGB of a white wall lit only by one point light of this colour (power_W fixed), no sky."""
+    power_W = CONFIG.tunables["lightUnits"]["kPoint_W"] * fixturegen.SH3D_POWER ** 2
+    lamp = {"position": [1.5, -1.0, 0.0], "radius_m": fixturegen.LAMP_RADIUS_M, "power_W": power_W, "color": list(colour)}
+    reach = DISTANCE_M * math.tan(math.radians(fixturegen.HORIZONTAL_FOV_DEG) / 2)
+    package = wall_package(2 * reach, 2 * reach, 64, 64, colour=(1, 1, 1), point_lights=[lamp])  # lamp is out of view
+    return render_rgb(package, work, white_sky=False).mean(axis=(0, 1))
+
+
+@pytest.mark.parametrize("colour", [(0.5, 0.25, 0.125), (0.2, 0.9, 0.4)])
+def test_point_light_radiance_follows_the_colour_per_channel(tmp_path, colour):
+    """Contract section 8 (SunFlow: L proportional to c x h): a light of this colour lights a wall with exactly
+    those fractions of what the white light of the same power_W does, channel by channel. Reading the
+    properties back cannot show it: LuxCore's colour normalisation happens at render time."""
+    white = lit_wall_radiance(tmp_path / "white", (1.0, 1.0, 1.0))
+    tinted = lit_wall_radiance(tmp_path / "tinted", colour)
+    assert white.min() > 0
+    assert tinted / white == pytest.approx(colour, rel=0.03)

@@ -5,6 +5,7 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 
 | Date | Decision | Why | Alternatives considered |
 | --- | --- | --- | --- |
+| 2026-11-16 | Git root is `sh3d-gpu/` (branch `main`); SH3D source lives in git-ignored `vendor/SweetHome3D-7.6.1-src`; `.claude/settings.json` (Superpowers plugin) is force-added because the global gitignore excludes `.claude` | Matches CLAUDE.md layout and README setup; keeps 240 MB of upstream source out of history | Repo one level up tracking the source (first attempt, replaced with Suhayb's OK) |
 | 2026-11-05 | Reference source is SH3D 7.6.1; build and test against the installed version | Newest source Suhayb supplied; 7.7 source not published | 7.5 source (older) |
 | 2026-11-05 | Plugin declares `applicationMinimumVersion=7.4` | `PluginManager` compares against `Home.CURRENT_VERSION` = 7400 in 7.6.1; "7.6" is silently ignored | — |
 | 2026-11-05 | v1 ships its own "GPU Photo" dialog instead of joining SH3D's renderer combo box | Renderers load via `Class.forName` from SH3D's class loader; plugins get a separate `URLClassLoader` | Installer that adds a JAR to SH3D's classpath and sets `rendererClassNames`; a fork |

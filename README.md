@@ -24,5 +24,5 @@ claude          # then paste KICKOFF.md
 Regenerate the Markdown view after editing the workbook:
 
 ```bash
-python3 docs/requirements/xlsx_to_md.py
+.venv/bin/python docs/requirements/xlsx_to_md.py   # setup: CLAUDE.md, Commands
 ```

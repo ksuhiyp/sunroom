@@ -50,7 +50,7 @@ vendor/              upstream SH3D 7.6.1 source — READ ONLY, git-ignored
 
 - Master: `docs/requirements/SH3D-GPU-Render-Requirements.xlsx` (Suhayb edits it; never
   edit it yourself). Read view: `docs/requirements/requirements.md`, regenerated with
-  `python3 docs/requirements/xlsx_to_md.py`.
+  `.venv/bin/python docs/requirements/xlsx_to_md.py` (setup: Commands table).
 - IDs: `UC-xx` use cases, `AC-xx-n` acceptance criteria, `TH-xx` thresholds, `G#`/`T#`
   render rules. Reference them in commit messages, test names and PR descriptions.
 - Every test that proves a criterion is named or tagged with its AC ID.
@@ -88,10 +88,13 @@ Fill these in as each component is scaffolded; keep them working.
 | JDK 11 + Ant (per shell) | `export JAVA_HOME=$HOME/.local/opt/jdk-11.0.33+10 PATH=$HOME/.local/opt/jdk-11.0.33+10/bin:$HOME/.local/opt/apache-ant-1.10.18/bin:$PATH` (Temurin 11.0.33+10 and Ant 1.10.18, unpacked user-local, no sudo; checksums verified 16 Nov 2026) |
 | Build SH3D from vendor source | `rm -rf out/sh3d-build && cp -a vendor/SweetHome3D-7.6.1-src out/sh3d-build && cd out/sh3d-build && ant && ant build` → `install/SweetHome3D-7.6.1.jar` (runnable) and `build/SweetHome3D.jar` (classes, for compiling against 7.6.1). Builds a copy so `vendor/` stays untouched. About 80 s; no fixes needed. Expected warnings: javac “bootstrap class path not set in conjunction with -source 8” and Ant `includeantruntime` |
 | Smoke-test the SH3D build | `jshell -q --class-path out/sh3d-build/build/SweetHome3D.jar <<< 'System.out.println(com.eteks.sweethome3d.model.Home.CURRENT_VERSION)'` → `7400` |
-| Run the built SH3D | `java -jar out/sh3d-build/install/SweetHome3D-7.6.1.jar` (GUI; not launched yet) |
-| Validate an `SH3D_render` JSON | `python3 -c 'import json,sys; from jsonschema import Draft202012Validator as V; V(json.load(open("schema/sh3d_render.schema.json"))).validate(json.load(open(sys.argv[1]))); print("valid")' schema/examples/example-home.sh3d_render.json` |
-| Build plugin | `cd plugin && ./gradlew build` |
-| Install plugin locally | copy `plugin/build/libs/*.sh3p` to the SH3D plugins folder (below) |
+| Run SH3D for manual tests | SH3D runs on **Windows** (7.6.1, `C:\Program Files\Sweet Home 3D`). From WSL: `"/mnt/c/Program Files/Sweet Home 3D/SweetHome3D.exe" &`. The WSL source build above is for compiling and reading only |
+| Python tools (once) | `uv venv .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt` (openpyxl, jsonschema; project-local, no sudo) |
+| Regenerate `requirements.md` | `.venv/bin/python docs/requirements/xlsx_to_md.py` |
+| Validate an `SH3D_render` JSON | `.venv/bin/python -c 'import json,sys; from jsonschema import Draft202012Validator as V; V(json.load(open("schema/sh3d_render.schema.json"))).validate(json.load(open(sys.argv[1]))); print("valid")' schema/examples/example-home.sh3d_render.json` |
+| Fetch golden scenes | `python3 golden/fetch.py` (4 required, ~55 MB, SHA-256 checked; `--all` adds 3 optional). Files land in git-ignored `golden/scenes/`; never commit them (see `golden/README.md`) |
+| Build plugin | `cd plugin && JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build` (Gradle runs on Temurin 21; the Java 11 toolchain compiles with `--release 8`). Not scaffolded yet: awaits P-001 OK |
+| Install plugin locally | From WSL: `A=$(cmd.exe /c 'echo %APPDATA%' 2>/dev/null); P="$(wslpath "${A%$'\r'}")/eTeks/Sweet Home 3D/plugins"; mkdir -p "$P" && cp plugin/build/libs/*.sh3p "$P"/`, then restart SH3D |
 | Build sidecar | `cmake -S render-core -B render-core/build && cmake --build render-core/build` |
 | Render a golden scene | `render-core/build/sh3d-gpu-render --scene golden/<name>.glb --out out/<name>.png` |
 

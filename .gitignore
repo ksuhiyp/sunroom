@@ -18,3 +18,8 @@ node_modules/
 .venv/
 golden/scenes/
 .venv-lux/
+
+# Python build and test output
+__pycache__/
+*.egg-info/
+.pytest_cache/

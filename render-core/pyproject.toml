@@ -1,0 +1,29 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# Dependencies are exactly the pins of requirements-windows.txt: one set for WSL and Windows.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sunroom-render"
+version = "0.1.0"
+description = "Sunroom renderer: renders Sweet Home 3D scene-contract packages with LuxCore"
+requires-python = ">=3.13"
+dependencies = [
+    "pyluxcore==2.10.1",
+    "numpy==2.5.5",
+    "pillow==13.0.0",
+    "jsonschema==4.26.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["sunroom_render*"]
+
+[tool.setuptools.package-data]
+sunroom_render = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

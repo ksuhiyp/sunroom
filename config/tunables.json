@@ -1,0 +1,14 @@
+{
+  "lightUnits": {
+    "kPoint_W": 240,
+    "aRef_m2": 0.05007,
+    "kCeilingFactor": 0.04101,
+    "luminousEfficacy_lm_per_W": 13.3
+  },
+  "roughnessFloor": 0.05,
+  "presets": {
+    "draft": {"haltSamples": 16, "haltTime_s": 30, "maxPathDepth": 8},
+    "standard": {"haltSamples": 64, "haltTime_s": 120, "maxPathDepth": 12},
+    "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
+  }
+}

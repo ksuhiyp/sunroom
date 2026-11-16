@@ -251,14 +251,15 @@ table), AC-19-1 (ceiling light on/off).
 
 ## 9. Quality presets
 
-`quality.preset` maps to fixed engine stops (AC-21-1). Values are placeholders until the Phase 0
-benchmark (TH-08) sets them:
+`quality.preset` maps to fixed engine stops (AC-21-1). The values live in `config/tunables.json`
+(`presets`); this table mirrors them. They are placeholders until the Phase 0 benchmark (TH-08)
+sets them:
 
 | Preset | Halt samples / pixel | Halt time cap | Max path depth | Denoise |
 | --- | --- | --- | --- | --- |
-| `draft` | 64 | 30 s | 8 | on |
-| `standard` | 256 | 120 s | 12 | on |
-| `high` | 1024 | 600 s | 16 | on (AC-20-1) |
+| `draft` | 16 | 30 s | 8 | on |
+| `standard` | 64 | 120 s | 12 | on |
+| `high` | 128 | 600 s | 16 | on (AC-20-1) |
 | `custom` | as given | as given | as given | as given |
 
 Rendering stops at whichever halt comes first. `quality.device` is `auto` (GPU, then CPU

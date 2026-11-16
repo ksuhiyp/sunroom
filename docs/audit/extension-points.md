@@ -23,6 +23,13 @@ Constraints to respect: the guide supports only the `plugin`, `model`, `tools` a
 
 Scene export runs on the user's machine for v1. Building geometry from `Home.xml` on the server would mean running SH3D's Java 3D code headless there, which is unproven; keep it as a later option once raw `.sh3d` uploads are archived.
 
+> **Tested 16 Nov 2026 (Phase 0 benchmark):** Java 3D 1.6 **refuses headless mode**. Creating the
+> first scene-graph node runs `VirtualUniverse`'s static initialiser, and
+> `MasterControl.loadLibraries` throws `HeadlessException` under `-Djava.awt.headless=true`.
+> On Linux without a desktop it also needs X11 client libraries (`libXtst`). A server-side
+> exporter would therefore need a virtual display (e.g. Xvfb) plus those libraries. The plugin is
+> unaffected: it runs inside SH3D's desktop JVM.
+
 ## Verified in the 7.6.1 source
 
 | Claim | Where | Verified | Note |

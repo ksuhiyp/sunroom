@@ -24,7 +24,9 @@ _OPACITY_MODES = ("BLEND", "MASK")  # contract section 2: alpha is cut-out opaci
 def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunables: dict) -> dict[str, object]:
     """LuxCore properties for glTF material `mat`, as material `name`.
 
-    `texture_files` maps glTF texture indices to image files on disk. A material whose texture index is
+    `name` becomes the LuxCore material name, so it must be LuxCore-safe (letters, digits, underscore: no dots
+    or spaces) and unique per material; textures derive their names from it (`<name>_tex`, `_alpha`, `_opacity`,
+    `_kd`). `texture_files` maps glTF texture indices to image files on disk. A material whose texture index is
     missing from it (an unreadable image) is mapped by the untextured rules.
     """
     pbr = mat.get("pbrMetallicRoughness", {})

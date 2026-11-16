@@ -1,0 +1,103 @@
+# Requirements review (Phase 0)
+
+Read from `requirements.md` (generated from the workbook) on 16 Nov 2026, after verifying the
+audits against `vendor/` and drafting `docs/scene-contract.md`. **Suggestions only**: the `.xlsx`
+is Suhayb's; nothing here changes it. IDs in brackets are proposals.
+
+## 1. Criteria that cannot be tested as written
+
+| AC | Problem | Suggested fix |
+| --- | --- | --- |
+| AC-02-1 | Phase 0 has no exporter yet (that is Phase 1), so “the example home exported to the scene contract” cannot exist at the P0 gate | P0: export the example home with SH3D's built-in OBJ export, add lights by script, render with `pyluxcore`. Keep this AC's contract wording for a P1 re-run |
+| AC-02-1, AC-09-2 | TH-24 (8 GB minimum VRAM) is attached, but the Then clause has no VRAM limit to compare against | AC-02-1: “VRAM used ≤ TH-24” or drop the threshold. AC-09-2: “a scene needing more than the GPU's VRAM” (TH-24 is not what triggers it) |
+| AC-02-2 | “the two images agree visually”: no pass/fail rule | “SSIM ≥ [TH-13b] at equal samples and seed”, or name it a Golden image review |
+| AC-05-1 | “exactly the requested width × height” contradicts the fisheye and spherical rules in the same sentence | “width as requested; height as requested for pinhole and normal, = width for fisheye, = width / 2 for spherical (G13, TH-25)” |
+| AC-05-2, AC-15-1 | “align within 2 px” on a Golden image review needs a measurement method | Pinhole lens only; compare edge maps of the GPU image and SH3D's off-screen 3D view at 1024 px; 95th-percentile edge distance ≤ TH-09. Make it an Automated test |
+| AC-06-1 | The first preview cannot arrive while kernels compile or the scene loads | “after the first preview frame, refreshes at least every TH-04” |
+| AC-07-1 | “GPU memory is released” conflicts with keeping the scene resident between renders (R&D, Integration) | “frame buffers released; sidecar VRAM returns to its idle baseline within TH-05”, or say the sidecar exits |
+| AC-10-2 | “units are metres, Z-up” clashes with glTF's mandatory Y-up (scene contract flag 1). G1 is not visible in the output as written | “SH3D_render values and data under `SH3D_world` are metres, Z-up”; G1: “a flat wall exports the unsubdivided triangle count” |
+| AC-11-1 | Image similarity on noisy path-traced renders is fragile; a light that is off should not reach the renderer at all | Make it an exporter unit test: “no light entry and no emissive material for that light” (G10, T1). Keep the image check as a golden review |
+| AC-12-1 | Measuring shadow direction in an image needs a defined scene | Test scene: one vertical pole on flat ground, top camera; measure the shadow line angle. Add an export-level check of `sun.direction` against the compass azimuth |
+| AC-12-2 | TH-11 is labelled radians, but the code compares **sin(elevation)** with −0.075 (APR:282–283, PR:525) | Reword TH-11 (see section 2); the test itself is fine |
+| AC-15-2 | “matte ones show none” (no highlights): a physically based matte surface still reflects a little at grazing angles | “matte ones show no distinct specular highlight” |
+| AC-15-3 | “unaffected by scene lights” does not say whether unlit surfaces may light others | Add “and do not illuminate other surfaces” (scene contract §5) |
+| AC-16-1 | Lens radius 1 has no unit; “unless overridden” has no mechanism named | “focus 250 cm and lens radius 1 cm (PhotoRenderer.properties), unless overridden by system property”; automate it on the export |
+| AC-19-1 | Hidden levels are not mentioned; SH3D also requires the level to be visible (PR:307–308) | “each room with a visible ceiling **on a visible level**” |
+| AC-20-1 | A 4× sample reference is still noisy, so SSIM 0.98 measures reference noise as much as denoiser quality | Reference = converged render (≥ 16× samples, or ≥ 4096 spp); threshold [TH-13c] set from Phase 2 data |
+| AC-24-1 | No GPU CI runner exists in the POC; OptiX is not bit-deterministic, so fixed SSIM on noisy images flakes | Note dependency on a GPU runner; compare denoised renders at fixed seed and samples; threshold [TH-13a] |
+| AC-26-1 | Two criteria in one (acceptance time and resumable upload) | Split into AC-26-1 (accepted within TH-15) and [AC-26-3] (upload resumes) |
+| AC-26-2 | L4 in the cloud vs RTX locally: different GPUs give different noise | Same as AC-24-1: denoised, fixed seed, own threshold |
+| AC-27-1 | Waiting 24 h to test link lifetime is impractical | “the link's expiry is set to TH-19”, checked on the presigned URL |
+| AC-28-2 | TH-20 is a derived cost, not a pass/fail threshold; the AC is about storing the formula | Remove the threshold link; test “stored cost = GPU s × TH-21 / 3600” |
+
+## 2. Thresholds I think are wrong
+
+| TH | Now | Problem | Suggestion |
+| --- | --- | --- | --- |
+| TH-11 | −0.075 rad | It is a sine, not an angle (APR:282–283); the angle is −0.07507 rad | Parameter “sin(sun elevation) below which the sun is off”, value −0.075, unit none. Same behaviour |
+| TH-13 | 0.98 SSIM for four different checks | One number for light-off (AC-11-1), denoise (AC-20-1), regression (AC-24-1) and local vs cloud (AC-26-2). 0.98 is tight for path-traced noise across GPUs | Split into [TH-13a] regression, [TH-13b] same-engine GPU/CPU, [TH-13c] denoise; set values from Phase 2 renders (start at 0.95) |
+| TH-16 | 120 s cold-start overhead | A scale-to-zero spot GPU must boot (~1 min) and pull a multi-GB CUDA image (minutes) before rendering | Measure in P4; expect 3–5 min cold, or keep one warm worker during business hours (conflicts with TH-26) |
+| TH-24 | 8 GB, “pending your GPU model” | GPU is now known: RTX 3070 Ti, 8 GB, driver 621.01. Value stands; meaning varies per AC (min supported vs. used) | Mark Verified; fix the AC wording in section 1 |
+| TH-25 | source PhotoPanel:829–836 | Exact lines are 829–835 | Update source |
+| TH-20 | “Agreed”, derived from TH-29 | TH-29 is a placeholder, so TH-20 cannot be agreed yet. Also shows as 0.0153866666666667 in the AC table but 0.0154 in Thresholds | Status Proposed until TH-29 is measured; round the formula cell (or `xlsx_to_md.py`) |
+
+## 3. Render Rules sheet: updates from the verified audit
+
+`docs/audit/sunflow-tuning.md` has the details. Rows to update in the workbook:
+
+| Rule | Where (7.6.1) now | Should be | Also |
+| --- | --- | --- | --- |
+| G6 | APR:456–505, PR:891 | APR:456–505, PR:891–895 | “within one geometry array, exact match” |
+| G7 | APR:336–342, 389–394 | APR:336–342, 389–394, 439–444 | Non-indexed path was missing |
+| G8 | PR:1228–1250 | same | “drops **all** normals / UVs of the geometry” |
+| G12 | PR:525 | PR:525; APR:278–285 | “sin(elevation) > −0.075” |
+| G13 | PR:582–598; PhotoPanel:829–836 | PR:582–598, 605–609, 626–627; PRP:47, 50, 62–63; PhotoPanel:829–835 | Tested by AC-05-1, AC-16-1 **and** AC-16-2 |
+| T2 | tested by AC-11-2 | tested by AC-11-3 | AC-11-2 tests G10 (which shapes emit), not power |
+| T4 | tested by AC-12-1 | AC-12-1 + golden review | AC-12-1 tests direction, not sun power |
+| T6 | tested by AC-21-2 | golden review | AC-21-2 is a speed test |
+| T7 | PR:440–442 | PR:440–442; PRP:39, 59 | Diffuse depth is a property |
+| T9 | “Glass shader” | “untextured transparent → glass” | Textured transparency is T10 |
+
+Proposed new rules (no AC needs rewriting, only the Tested by column):
+
+| Rule | Name | Where | Tested by |
+| --- | --- | --- | --- |
+| [G14] | Generated UVs + texture transform | PR:792–796, 897–909; APR:291–296, 353–366 | AC-15-1 |
+| [G15] | Only viewable items; skip lights on hidden levels | PR:227, 364–367 | AC-18-1 |
+| [G16] | Point and mesh emission are exclusive per light | PR:365 | AC-11-2 |
+| [G17] | Light positions follow model deformations | PR:368–430 | AC-11-3 |
+| [G18] | Snapshot = clone with empty selection | PhotoPanel:797–800 | AC-05-3 |
+| [G19] | Light-source location normalisation | PR:1446–1448 | AC-11-3 |
+| [G20] | Camera pose and horizontal FOV (63° when 0) | PR:600–627; HomeComponent3D:1192–1196 | AC-05-2 |
+| [T13] | Caustics photons | PR:445–452; PRP:42, 60 | — (Drop) |
+
+## 4. Missing use cases
+
+| Proposed | Phase | Priority | Use case | Why |
+| --- | --- | --- | --- | --- |
+| [UC-31] | P2 | Must | **Adjust exposure** after or during a render (brighter / darker, auto by default) | The R&D's top risk is “physically based looks different”; interiors lit by lamps come out dark without exposure control. Scene contract `imagePipeline` |
+| [UC-32] | P1 | Should | **Diagnostic bundle**: one click saves logs, GPU info, versions and the exported scene for a bug report | AI-first debugging needs reproducible inputs; also needed for AC-09 failures |
+| [UC-33] | P1 | Should | **Remember settings** (size, preset, lens overrides, output folder) per home or per user | Stock photo dialog does this via `HomeEnvironment` photo fields; users expect it |
+| [UC-34] | P1 | Should | **Unsupported platform**: on macOS or a non-NVIDIA PC the plugin loads, explains why GPU rendering is off, and (from P4) offers cloud | SH3D runs on macOS; the `.sh3p` will be installed there. AC-04-2 covers the message but not the platform |
+| [UC-35] | P3 | Must | **Licence notices**: plugin and installer show GPL, Apache-2.0 (LuxCore, OIDN) and NVIDIA notices | Required once anything is distributed (R&D, Licensing) |
+| [UC-36] | P3 | Should | **Uninstall** plugin and sidecar cleanly, including kernel cache | UC-23 covers install and update only |
+| [UC-37] | P1 | Should | **Two windows / two homes**: a second render while one runs is queued or refused clearly | SH3D opens several homes in one JVM; one GPU, one sidecar |
+| [UC-38] | P2 | Could | **Stored points of view**: render several saved cameras in one batch | Common SH3D workflow; cheap once single renders work |
+| [UC-39] | P2 | Could | **HDR output** (EXR) alongside PNG/JPEG | Lets users grade exposure themselves; cheap from LuxCore |
+
+## 5. Workbook and process notes
+
+- **Tunables.** Calibration constants (`K_POINT`, `K_CEILING`, efficacy, roughness floor) and
+  preset sample counts are not thresholds but must not be magic numbers either. Suggest a
+  Tunables sheet that feeds the same generated config as Thresholds (scene contract flag 5).
+- **Golden scenes for UC-01.** AC-01-1 names “3 of Suhayb's homes”; they are not in `golden/`
+  yet. The R&D's reference scene (SweetHome3DExample7) is **not** in the source: the source has
+  9 other example homes as `Home.xml` files (`io/resources/examples/`, packed by the `examples`
+  Ant target). Example7 must be downloaded from sweethome3d.com; say which one is “the example
+  home” in AC-01-1, AC-02-1 and AC-21-2.
+- **UC-01 harness.** Rendering SunFlow and YafaRay at fixed levels can be scripted against the
+  built `SweetHome3D.jar` (`AbstractPhotoRenderer.createInstance` is public, APR:81), so
+  AC-01-1 can be an automated benchmark rather than manual clicks. YafaRay needs a level too:
+  AC-01-1 names levels only for SunFlow.
+- **Phase tags.** AC-11-2 and AC-11-3 are P2 while UC-11 is P1; fine if intended (P1 = point
+  lights only), worth a note in UC-11.

@@ -1,0 +1,268 @@
+{
+  "$schema": "../sh3d_render.schema.json",
+  "contractVersion": "0.1.0",
+  "units": {
+    "length": "m",
+    "up": "+Z",
+    "handedness": "right"
+  },
+  "gltf": {
+    "uri": "example-home.glb",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rootNode": 0
+  },
+  "source": {
+    "application": "Sweet Home 3D",
+    "applicationVersion": "7.6.1",
+    "homeVersion": 7400,
+    "plugin": {
+      "name": "SH3D GPU Render",
+      "version": "0.1.0"
+    },
+    "exportedAt": "2026-11-16T19:30:00Z",
+    "homeName": "Example"
+  },
+  "image": {
+    "width": 1024,
+    "height": 768
+  },
+  "camera": {
+    "kind": "observer",
+    "lens": "normal",
+    "node": 1,
+    "position": [
+      5.0,
+      -15.0,
+      1.7
+    ],
+    "forward": [
+      -0.492404,
+      -0.852869,
+      -0.173648
+    ],
+    "up": [
+      -0.086824,
+      -0.150384,
+      0.984808
+    ],
+    "horizontalFov_deg": 63.0,
+    "dof": {
+      "focusDistance_m": 2.5,
+      "lensRadius_m": 0.01
+    },
+    "sh3d": {
+      "x_cm": 500.0,
+      "y_cm": 1500.0,
+      "z_cm": 170.0,
+      "yaw_rad": 0.523599,
+      "pitch_rad": 0.174533,
+      "fieldOfView_rad": 1.099557
+    }
+  },
+  "environment": {
+    "compass": {
+      "latitude_deg": 31.95,
+      "longitude_deg": 35.93,
+      "northDirection_deg": 0,
+      "timeZone": "Asia/Amman",
+      "localDateTime": "2026-06-21T14:00:00"
+    },
+    "sun": {
+      "enabled": true,
+      "direction": [
+        0.31,
+        -0.42,
+        0.853
+      ],
+      "elevation_deg": 58.5,
+      "azimuth_deg": 216.4,
+      "turbidity": 6,
+      "gain": 1,
+      "tint": [
+        1,
+        1,
+        1
+      ]
+    },
+    "sky": {
+      "mode": "physical",
+      "groundAlbedo": [
+        0.2,
+        0.2,
+        0.2
+      ]
+    },
+    "ground": {
+      "node": 2,
+      "color": [
+        0.3916,
+        0.0908,
+        0.0497
+      ],
+      "textured": false,
+      "topElevation_m": -0.001
+    },
+    "homeLightColor": [
+      1,
+      1,
+      1
+    ]
+  },
+  "lights": {
+    "calibration": {
+      "model": "sunflow-parity-v1",
+      "kPoint_W": 240.0,
+      "aRef_m2": 0.05007,
+      "kCeiling_W_per_m": 9.842,
+      "luminousEfficacy_lm_per_W": 13.3
+    },
+    "point": [
+      {
+        "objectId": "pieceOfFurniture-lamp-1",
+        "sourceIndex": 0,
+        "node": 7,
+        "position": [
+          6.2,
+          -14.1,
+          1.55
+        ],
+        "radius_m": 0.0325,
+        "power_W": 60.0,
+        "color": [
+          1,
+          1,
+          1
+        ],
+        "sh3dPower": 0.5
+      }
+    ],
+    "mesh": [
+      {
+        "objectId": "pieceOfFurniture-lamp-2",
+        "node": 9,
+        "material": 4,
+        "area_m2": 0.02,
+        "power_W": 23.966,
+        "color": [
+          1,
+          0.95,
+          0.85
+        ],
+        "visibleToCamera": true,
+        "sh3dPower": 0.5
+      }
+    ],
+    "area": [
+      {
+        "kind": "ceilingLight",
+        "roomId": "room-1",
+        "polygon": [
+          [
+            0,
+            0,
+            2.49
+          ],
+          [
+            0,
+            -4,
+            2.49
+          ],
+          [
+            4,
+            -4,
+            2.49
+          ],
+          [
+            4,
+            0,
+            2.49
+          ]
+        ],
+        "normal": [
+          0,
+          0,
+          -1
+        ],
+        "power_W": 39.368,
+        "color": [
+          1,
+          1,
+          1
+        ],
+        "oneSided": true,
+        "visibleToCamera": false
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "sh3d:ground",
+      "type": "ground",
+      "nodes": [
+        2
+      ],
+      "levelId": null,
+      "name": null
+    },
+    {
+      "id": "wall-1",
+      "type": "wall",
+      "nodes": [
+        3
+      ],
+      "levelId": null,
+      "name": null
+    },
+    {
+      "id": "room-1",
+      "type": "room",
+      "nodes": [
+        4,
+        5
+      ],
+      "levelId": null,
+      "name": "Living room"
+    },
+    {
+      "id": "pieceOfFurniture-lamp-1",
+      "type": "light",
+      "nodes": [
+        6,
+        7
+      ],
+      "levelId": null,
+      "name": "Lamp"
+    },
+    {
+      "id": "pieceOfFurniture-lamp-2",
+      "type": "light",
+      "nodes": [
+        8,
+        9
+      ],
+      "levelId": null,
+      "name": "Ceiling lamp"
+    }
+  ],
+  "quality": {
+    "preset": "standard",
+    "haltSamples": 256,
+    "haltTime_s": 120,
+    "maxPathDepth": 12,
+    "denoise": true,
+    "device": "auto"
+  },
+  "imagePipeline": {
+    "tonemap": "auto",
+    "exposure_EV": 0,
+    "output": "sRGB"
+  },
+  "exportReport": {
+    "G6": {
+      "removedTriangles": 120
+    },
+    "G8": {
+      "droppedNormalArrays": 0
+    }
+  }
+}

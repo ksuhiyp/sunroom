@@ -1,0 +1,283 @@
+# Scene contract v0.1 (draft)
+
+Status: **draft for review**, Phase 0 step 3, 16 Nov 2026. Nothing here is built yet.
+Source citations use the abbreviations of `docs/audit/sunflow-tuning.md` (PR, APR, YR, PRP,
+HPF3D), all under `vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/`.
+
+The contract is what the plugin's exporter writes and what the sidecar (and later the cloud
+worker) reads. Plugin and renderer are built and tested against it independently.
+
+## 1. Package
+
+One export = two files with the same base name:
+
+| File | Content | Validated by |
+| --- | --- | --- |
+| `<name>.glb` | glTF 2.0 binary: meshes, materials, textures, point lights, camera, ground, sky image | Khronos `gltf-validator`, at most TH-14 (0) errors (AC-10-1) |
+| `<name>.sh3d_render.json` | The `SH3D_render` document: everything glTF cannot say (sun, sky, area and mesh light power, lens, quality, object ids) | `schema/sh3d_render.schema.json` (AC-10-1) |
+
+The JSON names its `.glb` and that file's SHA-256, so a mismatched pair is rejected before
+rendering. The JSON is the root of a job: the sidecar reads it first, then the `.glb`.
+`schema/examples/example-home.sh3d_render.json` is an illustrative instance (camera and light
+values computed with the formulas below; sun values made up). Validation command: CLAUDE.md.
+
+## 2. glTF features used
+
+| Feature | Use | Notes |
+| --- | --- | --- |
+| Core meshes, `TRIANGLES` only | All geometry | Indices `UNSIGNED_INT`; `POSITION`, `NORMAL` (optional, see G8), `TEXCOORD_0` (optional) |
+| Core PBR metallic-roughness | All materials | Material colours written **linear**; textures sRGB (glTF rule) |
+| Core cameras (`perspective`) | Pinhole and normal lens | Fisheye and spherical have no glTF form: node pose in glTF, lens in `SH3D_render.camera` |
+| Core `doubleSided` | Shapes with `CULL_NONE`, and shapes where G6 removed opposite faces | |
+| Core `alphaMode` `BLEND` / `MASK` | Textured transparency (T10) | Renderer treats alpha as cut-out opacity, not transmission |
+| `KHR_materials_transmission` | Glass (T9) | `transmissionFactor = 1` |
+| `KHR_materials_ior` | Glass IOR (T9) | MTL optical density if > 1, else TH-12 (1.55) |
+| `KHR_materials_volume` | Glass on meshes the exporter proves closed | **Phase 2.** v1 writes thin-walled glass only |
+| `KHR_materials_emissive_strength` | Light-source shapes (G10), unlit fallback (T11) | Visual only; light **power** is in `SH3D_render.lights.mesh` |
+| `KHR_lights_punctual` (`point`) | Furniture light sources (T1) | `intensity` in candela = `power_W` × η / 4π; radius in `SH3D_render` |
+| `KHR_texture_transform` | Allowed, **not emitted in v1** | v1 bakes texture transforms into `TEXCOORD_0`, as PR does (APR:353–366). See flags |
+| Node and material `extras.sh3d` | SH3D id and material kind, for tests and debugging | `SH3D_render.objects` is the authoritative id map |
+
+`extensionsUsed` lists exactly the KHR extensions present; `extensionsRequired` stays empty,
+because every extension above degrades gracefully in a viewer that lacks it (glass shows opaque).
+The sidecar must support all of them.
+
+## 3. Units and axes
+
+SH3D model values are centimetres on a 2D plan (x right, y down the screen) plus elevation.
+Java 3D, which builds the scene graph we export, uses **J3D = (plan x, elevation, plan y)** in
+centimetres, Y-up, right-handed (eye at PR:601).
+
+The contract frame **C** is metres, **Z-up**, right-handed (CLAUDE.md rule 5):
+
+```
+X_C =  x_J3D / 100      (= plan x)
+Y_C = -z_J3D / 100      (= -plan y)
+Z_C =  y_J3D / 100      (= elevation)
+```
+
+This is a proper rotation (+90° about X) plus scale, so winding and normals keep their meaning.
+
+glTF itself is Y-up. To satisfy both, every glTF scene has one root node named `SH3D_world`
+whose rotation is `[-0.70710678, 0, 0, 0.70710678]` (x, y, z, w: −90° about X), which maps C
+to glTF's Y-up. **All vertex data, lights and the camera under it are in C.** glTF viewers show
+the scene upright; a Z-up renderer (LuxCore) drops the root rotation and reads C directly.
+All `SH3D_render` positions and directions are in C. (Resulting glTF world = J3D / 100.)
+
+Colours: SH3D integer colours (0xRRGGBB) and Java 3D float colours are treated as **sRGB-encoded**
+and converted with the sRGB EOTF, `lin(c)`, before export. SunFlow used them as linear values
+(PR:1343, 1426), so mid-tones will look darker than in SunFlow and closer to the 3D view;
+golden review decides (see flags).
+
+## 4. Geometry rules in the export
+
+How each audit rule shows up in the files. The exporter walks the Java 3D graph built by its
+own copy of `PhotoObject3DFactory` (CLAUDE.md rule 2).
+
+| Rule | In the export | Tested by |
+| --- | --- | --- |
+| G1 | Walls and rooms built with `subpartSizeUnderLight = 0` on the snapshot clone; no subdivision triangles | AC-10-2 |
+| G2 | Aerial (top) camera: rooms built with `ignoreCeilingPart = true`; no dimension-line nodes; drawing mode off | AC-17-1 |
+| G3 | Node `sh3d:ground`: square of side 1E5 m centred on the origin, top face at Z = −0.001 m; `extras.sh3d.type = "ground"` | AC-10-2 |
+| G4 | Wall, room and ground materials are always `OPAQUE`, never transmissive, whatever SH3D transparency says | AC-13-2 |
+| G5 | Shapes with `RenderingAttributes.visible = false` are not written; shapes with transparency exactly 1 are not written unless they are light sources | AC-10-2 |
+| G6 | Within each Java 3D geometry array, identical and reversed triangles are written once; the material gets `doubleSided = true` when a reversed duplicate was removed | AC-10-2 |
+| G7 | `CULL_FRONT` geometry has its winding reversed (indexed and non-indexed paths); normals negated when `backFaceNormalFlip` | AC-10-2 |
+| G8 | A primitive whose normals contain NaN is written **without** `NORMAL`; one whose UVs exceed 1E9 is written without `TEXCOORD_0` and untextured. Both logged in `exportReport` | AC-10-1, AC-10-2 |
+| G9 | Shapes named `sweethome3d_window_mirror…` get a mirror material: `metallic 1`, `roughness 0`, base colour = diffuse tint; `extras.sh3d.kind = "mirror"` | AC-14-1 |
+| G10 | Light-source shapes of a light with power > 0 get an emissive material and a `lights.mesh[]` entry; transparent ones are emitters with `visibleToCamera: false`; at power 0 they export as ordinary materials | AC-11-2 |
+| G11 | Observer camera + sky texture: `sky.mode = "texture"`; the `.glb` holds an equirectangular PNG built as PR:276–285 (sky in the top half shifted by X offset, mirrored copy below), referenced by `sky.texture.image` | AC-12-3 |
+| G12 | `sun.enabled = sin(elevation) > TH-11`; at night no sun and no physical sky | AC-12-2 |
+| G13 | `camera.lens`; image is width × width for fisheye, width × width/2 for spherical (TH-25); spherical forces pitch 0; normal lens writes `dof` with focus 2.5 m and lens radius 0.01 m (PRP values ÷ 100) | AC-05-1, AC-16-1, AC-16-2 |
+| G14 *(proposed)* | UVs generated from `TexCoordGeneration` planes and texture transforms baked into `TEXCOORD_0` | AC-15-1 |
+| G15 *(proposed)* | Only viewable items exported; lights on hidden levels skipped | AC-18-1 |
+| G16 *(proposed)* | A light with light-source material names gets no point lights | AC-11-2 |
+| G17 *(proposed)* | Point-light positions follow deformable model transformations (PR:368–430) | AC-11-3 (golden) |
+| G18 *(proposed)* | Export runs on a clone of the home with an empty selection | AC-05-3 |
+| G19 *(proposed)* | Light-source position = model transform × (x − 0.5, z − 0.5, 0.5 − y) (PR:1446–1448) | AC-11-3 (golden) |
+| G20 *(proposed)* | Camera pose and field of view per §6 | AC-05-2 |
+
+## 5. Materials
+
+The material model follows the OpenPBR vocabulary, written as glTF metallic-roughness. Each row
+replaces a SunFlow tuning rule. `s` = Java 3D shininess (1–128; SH3D's 0–1 value × 128,
+HPF3D:994), `t` = Java 3D transparency (0–1), `d` = diffuse colour.
+
+| SH3D case (checked in this order) | glTF material | Replaces | Tested by |
+| --- | --- | --- | --- |
+| Mirror shape (G9) | `baseColor = lin(d)`, `metallic 1`, `roughness 0` | — | AC-14-1 |
+| Textured | `baseColorTexture`; if `t > 0` (not wall/room/ground) or the image has alpha: `alphaMode BLEND`, `baseColorFactor.a = 1 − t` | T10 | AC-13-3 |
+| Untextured, `t > 0`, not wall/room/ground | Glass: `baseColor = t + (1 − t)·lin(d)` (SunFlow's tint, PR:1360–1363), `transmission 1`, `ior` per T9, `roughness 0` | T9 | AC-13-1 |
+| Lighting enabled | `baseColor = lin(d)`, `metallic 0`, `roughness = r(s)` | T8 | AC-15-2 |
+| Lighting disabled, or no `Material` | Unlit: `baseColor 0`, `emissive = lin(colour)`, `emissiveStrength 1`, `extras.sh3d.kind = "unlit"` | T11 | AC-15-3 |
+
+Roughness mapping (T8, proposal): `r(s) = clamp(1 − ln(s) / ln(128), 0.05, 1)`. Matte (s ≤ 1)
+→ 1; SH3D “shiny” 0.25 (s = 32) → 0.29; s = 128 → 0.05. It is monotonic, reaches near-mirror at
+SH3D's maximum, and has one tunable floor. SunFlow's own mappings (shininess / 512 reflection,
+or glossiness 10^(−ln s / ln 5)) are engine-specific and dropped. Calibrated in Phase 2 against
+a material test scene.
+
+Renderer requirement for unlit: the surface shows its colour unchanged by lights. The fallback
+above also makes it a weak emitter; the renderer must not let it light other surfaces
+(AC-15-3). See flags for `KHR_materials_unlit`.
+
+## 6. Camera
+
+From SH3D `Camera` (x, y, z in cm, yaw, pitch, fieldOfView in rad, lens), copied from PR:582–627:
+
+```
+position_C = (x/100, -y/100, z/100)              z = eye elevation
+pitch      = 0 if lens == SPHERICAL else pitch    (PR:605-609)
+forward_C  = (-sin(yaw)·cos(pitch), -cos(yaw)·cos(pitch), -sin(pitch))
+right_C    = (-cos(yaw), sin(yaw), 0)             (also valid straight up/down; replaces PR:619-624)
+up_C       = right_C × forward_C
+hfov       = fieldOfView, or 63° when it is 0    (HomeComponent3D:1192-1196)
+yfov       = 2·atan(tan(hfov/2) · height/width)   (glTF wants vertical FOV; SH3D's is horizontal)
+```
+
+The glTF camera node has rotation columns (right, up, −forward); `perspective.aspectRatio =
+width/height`, `znear = 0.01`, no `zfar`. `SH3D_render.camera` repeats pose, `horizontalFov_deg`
+and the raw SH3D values so a test can recompute them (AC-05-2).
+
+| Lens | glTF | `SH3D_render.camera` | Image | Tested by |
+| --- | --- | --- | --- | --- |
+| Pinhole | perspective | `lens: "pinhole"` | requested width × height | AC-05-1, AC-05-2 |
+| Normal | perspective | `lens: "normal"`, `dof { focusDistance_m: 2.5, lensRadius_m: 0.01 }` unless overridden | requested | AC-16-1 |
+| Fisheye | perspective (approximate preview) | `lens: "fisheye"`: 180° circular equidistant | width × width | AC-05-1 |
+| Spherical | perspective (approximate preview) | `lens: "spherical"`: 360° × 180° equirectangular, horizon level | width × width/2 | AC-05-1, AC-16-2 |
+
+The fisheye projection model (equidistant, 180°) is assumed from SunFlow's lens names and must
+be confirmed against SunFlow output in Phase 2.
+
+## 7. Environment
+
+| Field | Meaning | Source | Tested by |
+| --- | --- | --- | --- |
+| `compass` | Latitude, longitude, north direction (deg), time zone, local date-time | `Compass`, `Camera.getTime()` | AC-12-1 |
+| `sun.direction` | Unit vector from scene to sun, in C: J3D `getSunDirection` (APR:278–285, copied) → (d₀, −d₂, d₁) | G12 | AC-12-1 |
+| `sun.enabled` | `sin(elevation) > TH-11` | G12 | AC-12-2 |
+| `sun.tint` | `lin(lightColor) / lin(0xD0)` per channel (1 at SH3D's default 0xD0D0D0) | T4 | AC-12-1 |
+| `sun.turbidity` | 6 (SunFlow's value, PR:531) until golden review | T5 | AC-17-1 |
+| `sky.mode` | `"texture"` for observer camera with a sky texture; else `"physical"` by day, `"none"` at night | G11, T5 | AC-12-2, AC-12-3, AC-17-1 |
+| `sky.texture` | glTF image index of the built equirectangular map, SH3D X offset, gain | G11 | AC-12-3 |
+| `ground` | Ground node index, `lin(groundColor)` or textured, top at −0.001 m | G3 | AC-10-2 |
+| `homeLightColor` | `lin(lightColor) / lin(0xD0)`: already folded into every light's colour; kept for traceability | T1–T4 | AC-11-3 |
+
+Sun and sky use the engine's physical model (LuxCore `sun` + `sky2`) at gain 1; SunFlow's sphere
+sun and its powers 10/40 (T4) and ambient occlusion (T6) are dropped. Exposure is handled by
+`imagePipeline` (auto exposure by default), not by scaling lights.
+
+## 8. Lights and power conversion (T1, T2, T3)
+
+SH3D light power `P` is unit-less, 0–1 (UI 0–100 %, default 0.5, HomeLight:89). All conversion
+happens in **one** class, `exporter/LightUnits` (CLAUDE.md rule 6). The unit is **watts of an
+equivalent incandescent bulb**, with a fixed luminous efficacy η = 13.3 lm/W (60 W ↔ 798 lm):
+the renderer derives lumens and candela from it, never the other way round.
+
+### Derivation from SunFlow
+
+v1 keeps SunFlow's *relative* brightness between light types and powers (users tuned their
+homes against it) and replaces its absolute scale with one calibrated constant. Using PR's
+formulas with c = colour byte (0–255), h = home light colour byte, d = diffuse (0–1):
+
+| Type | SunFlow (PR) | Emitted power (SunFlow units) | Contract |
+| --- | --- | --- | --- |
+| Point source (T1) | sphere r, L = 5P²/r² · c · h (PR:1423–1428) | 4π²r²·L = **20π²·P²·c·h**: radius cancels | `power_W = K_POINT · P²` per source |
+| Mesh light (T2) | one-sided triangle mesh, L = 32P²·d·h (PR:788–790) | π·L·A = 32π·P²·d·h·A | `power_W = K_POINT · P² · A / A_REF`, A = emitting area |
+| Ceiling light (T3) | sphere r 20 cm, L = (√area/3)·(cc/0xD0)·(h/255) (PR:347–353) | 4π²·400·L | `power_W = K_CEILING · √(area_m²)` per room |
+
+`A_REF = 20π·255/32 cm² = 0.05007 m²` makes a white mesh light of that area equal one white
+point source of the same P, exactly as in SunFlow. `K_CEILING = 0.04101 · K_POINT` W per metre
+of √area (same ratio as SunFlow at default colours). Each point source of a multi-source lamp
+gets the full power, as in SunFlow (PR:1410–1413).
+
+Colour (linear, per channel, 1 = white under default light colour):
+
+```
+point:   colour = lin(sourceColor) · lin(homeLightColor) / lin(0xD0)
+mesh:    colour = lin(d)           · lin(homeLightColor) / lin(0xD0)
+ceiling: colour = lin(ceilingLightColor)/lin(0xD0) · lin(homeLightColor)/lin(0xD0)
+```
+
+Proposed constants (initial guesses, set by calibration; see flags on where they live):
+
+| Constant | Value | Why |
+| --- | --- | --- |
+| `K_POINT` | 240 W | SH3D default P = 0.5 → 60 W, a familiar bulb |
+| `A_REF` | 0.05007 m² | Derived from PR, not tuned |
+| `K_CEILING` | 9.84 W/m (= 0.04101 · K_POINT) | 9 m² → 30 W, 16 m² → 39 W, 36 m² → 59 W |
+| η | 13.3 lm/W | Incandescent-equivalent watts |
+
+What gets written:
+
+- **Point sources** → glTF `KHR_lights_punctual` point light on its own node (with
+  m = max channel of colour: `color = colour / m`, `intensity` in cd = `power_W · η · m / 4π`)
+  **and** `lights.point[]` with `power_W`, colour,
+  `radius_m` (diameter × width / 2, else 0.0325 m; PR:1440–1444) for soft shadows. Skipped when
+  P = 0, the level is hidden, or the light has light-source material names (G15, G16).
+- **Mesh lights** → emissive material in glTF (visual) and `lights.mesh[]` with `power_W`,
+  colour, area and `visibleToCamera`.
+- **Ceiling light option** → no geometry in glTF. `lights.area[]` gets one polygon per room with
+  a visible ceiling on a visible level: the room outline 0.01 m below the ceiling height
+  (computed as PR:313–345), facing down, one-sided, invisible to camera. A soft area light, not
+  SunFlow's 20 cm sphere (T3).
+
+### Calibration plan (Phase 2)
+
+1. **Scenes** in `golden/`: `calib-point` (closed 4 × 4 × 2.5 m white room, one single-source
+   lamp; P ∈ {0.25, 0.5, 1}; source colours white, red, warm), `calib-mesh` (same room, catalog
+   lamp with light-source shapes), `calib-ceiling` (ceiling light on; rooms of 9, 16, 36 m²),
+   `calib-mixed` (one point lamp and one mesh lamp at equal P).
+2. **Render** each with SunFlow level 4 and the GPU path, same camera and size, GPU at fixed
+   exposure (no auto exposure) for the duration of calibration.
+3. **Measure** mean linear luminance of fixed patches (floor under the lamp, far wall) in both,
+   SunFlow's 8-bit output converted with `lin()`.
+4. **Check ratios, then fit scale.** GPU must reproduce SunFlow's ratios: P² law (P = 1 vs 0.5 →
+   4×), mesh vs point, ceiling vs point, and hue per colour. Only then fit `K_POINT` so a
+   default lamp reads as a plausible 60 W bulb under auto exposure. `A_REF` is checked, not fitted;
+   a 2× miss means SunFlow's mesh lights are two-sided.
+5. **Record** a calibration table (P, colour, SunFlow patch, GPU patch, ratio error) in this file
+   and the constants in config; Suhayb signs off on the images.
+
+Pass criteria: AC-11-1 (power 0 or off = no contribution), AC-11-3 (ordering and hue follow the
+table), AC-19-1 (ceiling light on/off).
+
+## 9. Quality presets
+
+`quality.preset` maps to fixed engine stops (AC-21-1). Values are placeholders until the Phase 0
+benchmark (TH-08) sets them:
+
+| Preset | Halt samples / pixel | Halt time cap | Max path depth | Denoise |
+| --- | --- | --- | --- | --- |
+| `draft` | 64 | 30 s | 8 | on |
+| `standard` | 256 | 120 s | 12 | on |
+| `high` | 1024 | 600 s | 16 | on (AC-20-1) |
+| `custom` | as given | as given | as given | as given |
+
+Rendering stops at whichever halt comes first. `quality.device` is `auto` (GPU, then CPU
+fallback), `gpu` or `cpu`.
+
+## 10. Object ids
+
+Every exported SH3D item gets an entry in `objects[]`: SH3D id (`HomeObject.getId()`,
+HomeObject:171), type (`wall`, `room`, `furniture`, `light`, `ground`), level id, name, and the
+glTF node indices it produced. The same id is in each node's `extras.sh3d.id`. Ids let a later
+`EDIT` message replace one item without re-sending the scene, and let tests find nodes by SH3D
+object (AC-10-2, AC-18-1).
+
+## 11. Flags for Suhayb (decisions not changed)
+
+1. **Z-up vs glTF Y-up.** CLAUDE.md rule 5 says Z-up; glTF requires Y-up. Resolved here by data
+   in Z-up under one Y-up root rotation (§3). Accept, or choose plain Y-up glTF with Z-up only in
+   `SH3D_render`.
+2. **`KHR_texture_transform`** is in the decided extension list, but v1 bakes transforms into UVs
+   like PR does. Keep it listed as allowed for later texture sharing?
+3. **`KHR_materials_unlit`** is not in the decided list, but it is the standard way to say
+   “unlit” (T11). Proposed addition; until then the emissive fallback in §5.
+4. **Colour space.** Linearising SH3D colours moves the look away from SunFlow (darker mid-tones)
+   and toward the 3D view. Your call at the first golden review.
+5. **Calibration constants** (`K_POINT`, `K_CEILING`, η, roughness floor, preset values) are
+   tunables, not thresholds. Suggest a Tunables sheet in the workbook so they are not magic
+   numbers in code (see `docs/requirements/review.md`).
+6. **Mesh-light power scales with emitter area** (SunFlow parity). Physically a lamp's power
+   should not depend on how big its glowing part is. Parity first, revisit after calibration?

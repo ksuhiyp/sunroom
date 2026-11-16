@@ -89,6 +89,7 @@ Fill these in as each component is scaffolded; keep them working.
 | Build SH3D from vendor source | `rm -rf out/sh3d-build && cp -a vendor/SweetHome3D-7.6.1-src out/sh3d-build && cd out/sh3d-build && ant && ant build` → `install/SweetHome3D-7.6.1.jar` (runnable) and `build/SweetHome3D.jar` (classes, for compiling against 7.6.1). Builds a copy so `vendor/` stays untouched. About 80 s; no fixes needed. Expected warnings: javac “bootstrap class path not set in conjunction with -source 8” and Ant `includeantruntime` |
 | Smoke-test the SH3D build | `jshell -q --class-path out/sh3d-build/build/SweetHome3D.jar <<< 'System.out.println(com.eteks.sweethome3d.model.Home.CURRENT_VERSION)'` → `7400` |
 | Run the built SH3D | `java -jar out/sh3d-build/install/SweetHome3D-7.6.1.jar` (GUI; not launched yet) |
+| Validate an `SH3D_render` JSON | `python3 -c 'import json,sys; from jsonschema import Draft202012Validator as V; V(json.load(open("schema/sh3d_render.schema.json"))).validate(json.load(open(sys.argv[1]))); print("valid")' schema/examples/example-home.sh3d_render.json` |
 | Build plugin | `cd plugin && ./gradlew build` |
 | Install plugin locally | copy `plugin/build/libs/*.sh3p` to the SH3D plugins folder (below) |
 | Build sidecar | `cmake -S render-core -B render-core/build && cmake --build render-core/build` |

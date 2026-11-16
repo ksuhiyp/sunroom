@@ -5,6 +5,8 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 
 | Date | Decision | Why | Alternatives considered |
 | --- | --- | --- | --- |
+| 2026-11-16 | Build SH3D in a copy (`out/sh3d-build`, git-ignored), never inside `vendor/` | The default Ant target writes `build/` and `install/SweetHome3D-7.6.1.jar` into the source tree; a copy keeps `vendor/` byte-identical to upstream | Build in place (adds files under `vendor/`); Ant `-Dbasedir` (breaks relative `src` paths) |
+| 2026-11-16 | JDK 11 (Temurin 11.0.33+10) and Ant 1.10.18 unpacked in `~/.local/opt`, SHA-256/512 verified | No sudo needed; Arch ships only a Java 27 runtime here; SH3D bundles Java 11 on Windows, so 11 is the runtime to match | `pacman -S jdk11-openjdk ant` (system-wide, needs sudo) |
 | 2026-11-16 | Git root is `sh3d-gpu/` (branch `main`); SH3D source lives in git-ignored `vendor/SweetHome3D-7.6.1-src`; `.claude/settings.json` (Superpowers plugin) is force-added because the global gitignore excludes `.claude` | Matches CLAUDE.md layout and README setup; keeps 240 MB of upstream source out of history | Repo one level up tracking the source (first attempt, replaced with Suhayb's OK) |
 | 2026-11-05 | Reference source is SH3D 7.6.1; build and test against the installed version | Newest source Suhayb supplied; 7.7 source not published | 7.5 source (older) |
 | 2026-11-05 | Plugin declares `applicationMinimumVersion=7.4` | `PluginManager` compares against `Home.CURRENT_VERSION` = 7400 in 7.6.1; "7.6" is silently ignored | — |

@@ -13,3 +13,7 @@ node_modules/
 
 # Windows "downloaded from internet" metadata created by WSL
 *:Zone.Identifier
+
+# Local tools and test data
+.venv/
+golden/scenes/

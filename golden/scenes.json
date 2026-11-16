@@ -1,0 +1,234 @@
+{
+  "description": "Golden scenes for SH3D GPU Render. Files are downloaded by golden/fetch.py into golden/scenes/ (git-ignored); see golden/README.md for the licence note.",
+  "retrieved": "2026-11-16",
+  "scenes": [
+    {
+      "id": "example7",
+      "file": "SweetHome3DExample7.sh3d",
+      "url": "https://www.sweethome3d.com/examples/SweetHome3DExample7.sh3d",
+      "sha256": "9a9fed03568300acfd6ab81629ad9f04c9afcc1cd2a74eedee7cf7d65222f3c6",
+      "bytes": 6956367,
+      "required": true,
+      "source": "sweethome3d.com/examples (eTeks)",
+      "role": "Reference scene of the 2018 engine benchmark (observer view, 32 lights scripted, ceiling lights off, sun 45 deg east)",
+      "covers": [
+        "UC-01",
+        "AC-01-1",
+        "AC-02-1",
+        "AC-21-2",
+        "G12",
+        "T1"
+      ],
+      "profile": {
+        "homeVersion": 5300,
+        "camera": "observer",
+        "levels": 3,
+        "rooms": 19,
+        "furniture": 338,
+        "doorsWindows": 34,
+        "lights": 24,
+        "pointSources": 26,
+        "meshLights": 0,
+        "skyTexture": true,
+        "groundTexture": false,
+        "ceilingLight": false,
+        "textures": 37
+      }
+    },
+    {
+      "id": "modern-flat",
+      "file": "Modern_Flat.sh3d",
+      "url": "https://www.sweethome3d.com/wp-content/uploads/2026/01/Modern_Flat-compressed.sh3d",
+      "sha256": "5a237b9c4b0d5facc518d909fa6f71661375c1ce0e9288018317a675dd566e93",
+      "bytes": 26849519,
+      "required": true,
+      "source": "https://www.sweethome3d.com/gallery.jsp (Apartments and Flats)",
+      "role": "Interior with the ceiling-light option on and mixed point + mesh lights; glass and mirrors",
+      "covers": [
+        "T3",
+        "AC-19-1",
+        "G10",
+        "G16",
+        "AC-11-2",
+        "AC-11-3",
+        "T9",
+        "AC-13-1",
+        "G9"
+      ],
+      "profile": {
+        "homeVersion": 7400,
+        "camera": "observer",
+        "levels": 0,
+        "rooms": 6,
+        "furniture": 157,
+        "doorsWindows": 10,
+        "lights": 22,
+        "pointSources": 11,
+        "meshLights": 11,
+        "skyTexture": false,
+        "groundTexture": false,
+        "ceilingLight": true,
+        "textures": 93
+      }
+    },
+    {
+      "id": "tiny-flat-35m2",
+      "file": "Small-flat-35mq.sh3d",
+      "url": "https://www.sweethome3d.com/wp-content/uploads/2026/01/Small-flat-35mq-compressed.sh3d",
+      "sha256": "248f2453342751d056bb1e135897623cadbdd2a9b33a866180ba63b437ce80d5",
+      "bytes": 13354229,
+      "required": true,
+      "source": "https://www.sweethome3d.com/gallery.jsp (Small houses)",
+      "role": "Small interior lit through a sky texture, with a ground texture; mesh lights and mirrors",
+      "covers": [
+        "G11",
+        "AC-12-3",
+        "G3",
+        "G9",
+        "AC-14-1",
+        "G10",
+        "AC-13-3"
+      ],
+      "profile": {
+        "homeVersion": 7400,
+        "camera": "observer",
+        "levels": 0,
+        "rooms": 1,
+        "furniture": 122,
+        "doorsWindows": 6,
+        "lights": 34,
+        "pointSources": 21,
+        "meshLights": 15,
+        "skyTexture": true,
+        "groundTexture": true,
+        "ceilingLight": false,
+        "textures": 91
+      }
+    },
+    {
+      "id": "alps-hotel",
+      "file": "AlpsHotel.sh3d",
+      "url": "https://www.sweethome3d.com/wp-content/uploads/2026/01/AlpsHotel-compressed.sh3d",
+      "sha256": "9a0ebaf6566db80f69d40f2404c424ea9ae70ac8525135ded79b49c55f7ffc6f",
+      "bytes": 7770605,
+      "required": true,
+      "source": "https://www.sweethome3d.com/gallery.jsp (Hotels and Accommodations)",
+      "role": "Large multi-level building from the top camera: aerial view, hidden levels, scale and light-count stress",
+      "covers": [
+        "G2",
+        "AC-17-1",
+        "G15",
+        "AC-18-1",
+        "UC-22",
+        "AC-22-1",
+        "AC-09-2"
+      ],
+      "profile": {
+        "homeVersion": 7400,
+        "camera": "top",
+        "levels": 4,
+        "rooms": 40,
+        "furniture": 927,
+        "doorsWindows": 72,
+        "lights": 98,
+        "pointSources": 100,
+        "meshLights": 0,
+        "skyTexture": false,
+        "groundTexture": false,
+        "ceilingLight": false,
+        "textures": 55
+      }
+    },
+    {
+      "id": "bedroom",
+      "file": "bedroom.sh3d",
+      "url": "https://www.sweethome3d.com/wp-content/uploads/2026/01/bedroom-compressed.sh3d",
+      "sha256": "c4381816264cbdc7fef94ea118e7abada848d2b3bd6865949bdc7ec5caffc83c",
+      "bytes": 18170316,
+      "required": false,
+      "source": "https://www.sweethome3d.com/gallery.jsp (Rooms, by @andrea)",
+      "role": "Optional: 206 point sources in one room (light-count performance)",
+      "covers": [
+        "T1",
+        "AC-21-2"
+      ],
+      "profile": {
+        "homeVersion": 7400,
+        "camera": "observer",
+        "levels": 0,
+        "rooms": 11,
+        "furniture": 131,
+        "doorsWindows": 21,
+        "lights": 38,
+        "pointSources": 206,
+        "meshLights": 6,
+        "skyTexture": true,
+        "groundTexture": false,
+        "ceilingLight": false,
+        "textures": 45
+      }
+    },
+    {
+      "id": "factory-house",
+      "file": "House-based-on-a-factory.sh3d",
+      "url": "https://www.sweethome3d.com/wp-content/uploads/2026/01/House-based-on-a-factory-compressed.sh3d",
+      "sha256": "0d185755d84f761a71e54f3cb15bf7c8c5ae1f73d93c6afd799e732d59324307",
+      "bytes": 36260750,
+      "required": false,
+      "source": "https://www.sweethome3d.com/gallery.jsp (Villas, by @margauxda7)",
+      "role": "Optional: 118 textures, sky + ground textures, 4 levels (texture/VRAM policy)",
+      "covers": [
+        "UC-22",
+        "AC-22-1",
+        "G3",
+        "G11"
+      ],
+      "profile": {
+        "homeVersion": 7400,
+        "camera": "top",
+        "levels": 4,
+        "rooms": 21,
+        "furniture": 200,
+        "doorsWindows": 27,
+        "lights": 2,
+        "pointSources": 2,
+        "meshLights": 0,
+        "skyTexture": true,
+        "groundTexture": true,
+        "ceilingLight": false,
+        "textures": 118
+      }
+    },
+    {
+      "id": "modern-office",
+      "file": "Modern_Office.sh3d",
+      "url": "https://www.sweethome3d.com/wp-content/uploads/2026/01/Modern_Office-compressed.sh3d",
+      "sha256": "44c86f85f45c27bcdd4bdd0129eaec790ccb1056791cbd94aa3db3fc6f024033",
+      "bytes": 5859500,
+      "required": false,
+      "source": "https://www.sweethome3d.com/gallery.jsp (Office Spaces)",
+      "role": "Optional: mesh lights only, no point sources",
+      "covers": [
+        "G10",
+        "G16",
+        "T2",
+        "AC-11-2"
+      ],
+      "profile": {
+        "homeVersion": 7400,
+        "camera": "observer",
+        "levels": 0,
+        "rooms": 1,
+        "furniture": 144,
+        "doorsWindows": 17,
+        "lights": 10,
+        "pointSources": 0,
+        "meshLights": 10,
+        "skyTexture": true,
+        "groundTexture": false,
+        "ceilingLight": false,
+        "textures": 19
+      }
+    }
+  ]
+}

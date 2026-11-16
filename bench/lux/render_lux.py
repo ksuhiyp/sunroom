@@ -179,6 +179,8 @@ def main():
     ap.add_argument("--optix", type=int, choices=[0, 1], default=1)
     ap.add_argument("--tag", default=None)
     ap.add_argument("--denoise", action="store_true", help="Intel OIDN in the image pipeline (bundled CPU device)")
+    ap.add_argument("--native-threads", type=int, default=None,
+                    help="PATHOCL CPU helper threads (LuxCore default: one per core, i.e. hybrid); 0 = GPU only")
     args = ap.parse_args()
     d = Path(args.export_dir)
     tag = args.tag or f"{args.device}_{args.size}_{args.spp}spp" + ("_oidn" if args.denoise else "")
@@ -274,6 +276,11 @@ def main():
         cfg.Set(pyluxcore.Property("opencl.devices.select",
                                    "".join("1" if "GPU" in dev[1] else "0" for dev in devices)))
         cfg.Set(pyluxcore.Property("context.cuda.optix.enable", bool(args.optix)))
+        if args.optix:
+            # AUTO builds a plain BVH even with OptiX enabled; ask for the OptiX accelerator (RT cores)
+            cfg.Set(pyluxcore.Property("accelerator.type", "OPTIX"))
+        if args.native_threads is not None:
+            cfg.Set(pyluxcore.Property("opencl.native.threads.count", args.native_threads))
     config = pyluxcore.RenderConfig(cfg, scene)
     session = pyluxcore.RenderSession(config)
 
@@ -319,6 +326,7 @@ def main():
         "luxcoreLogTail": [l for l in LOG_LINES if re.search(r"(?i)error|warn|optix|cuda|compil|device", l)][-40:],
     }
     Path(f"{out}.json").write_text(json.dumps(result, indent=2))
+    Path(f"{out}.log").write_text("\n".join(LOG_LINES))
     print(json.dumps({k: v for k, v in result.items() if k not in ("stats", "luxcoreLogTail")}, indent=2))
 
 

@@ -1,0 +1,370 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""Protocol v1 over stdin/stdout (AC-04-1, AC-07-1, AC-09-1): the renderer is spawned as `python -m sunroom_render`
+and talked to line by line. Every read has a timeout, so a hang fails the test instead of blocking the suite."""
+import io
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+from pathlib import Path
+
+import pyluxcore
+import pytest
+
+import fixturegen
+from sunroom_render import protocol
+from sunroom_render.config import load_config
+
+CONFIG = load_config()
+TH02 = CONFIG.thresholds["TH-02"]["value"]  # hello time limit, s
+TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
+READ_TIMEOUT_S = 60  # test slack: longest wait for any one line (the longest quiet period is a CPU render's start)
+EXIT_TIMEOUT_S = 2  # `bye` -> exit code 0 within this (brief)
+EXIT_SLACK_S = 1.0  # test slack on TH-05 for a stopped job's `done` plus the process exit
+SHORT_RENDER = {"haltSamples": None, "haltTime_s": 3}  # a render that outlasts the second `render` message (R3)
+LONG_RENDER = {"haltSamples": None, "haltTime_s": 3600}  # never reached: the tests stop these renders (R3)
+PROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
+HELLO_KEYS = {"type", "protocol", "renderer", "luxcore", "devices", "optix", "notes"}
+DEVICE_KEYS = {"name", "type", "vramMB", "driver"}
+ENDS = ("done", "error")
+
+
+class Renderer:
+    """A renderer process. A thread reads its stdout into a queue; `send` writes one message line."""
+
+    def __init__(self, stderr_path: Path, env: dict | None = None):
+        self.started = time.monotonic()
+        self._stderr = open(stderr_path, "wb")
+        self.process = subprocess.Popen([sys.executable, "-m", "sunroom_render"], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=self._stderr, env={**os.environ, **(env or {})})
+        self.lines: queue.Queue = queue.Queue()
+        self.last_at = self.started  # when the last message returned by `next` arrived
+        self.stderr_path = stderr_path
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for raw in self.process.stdout:
+            self.lines.put((time.monotonic(), raw))
+        self.lines.put((time.monotonic(), None))  # end of stdout
+
+    def next(self, timeout: float = READ_TIMEOUT_S) -> dict:
+        """The next message. Every stdout line must be one JSON object that ends in a newline and has a `type`."""
+        try:
+            at, raw = self.lines.get(timeout=timeout)
+        except queue.Empty:
+            pytest.fail(f"no line within {timeout} s; stderr:\n{self._stderr_text()}")
+        assert raw is not None, f"stdout closed; stderr:\n{self._stderr_text()}"
+        assert raw.endswith(b"\n"), raw
+        message = json.loads(raw.decode("utf-8"))
+        assert isinstance(message, dict) and "type" in message, message
+        self.last_at = at
+        return message
+
+    def until(self, *kinds: str, timeout: float = READ_TIMEOUT_S) -> list[dict]:
+        """Every message up to and including the first of one of `kinds`."""
+        seen = []
+        while True:
+            seen.append(self.next(timeout))
+            if seen[-1]["type"] in kinds:
+                return seen
+
+    def send(self, message: dict) -> None:
+        self.send_raw(json.dumps(message, ensure_ascii=False))
+
+    def send_raw(self, text: str) -> None:
+        self.process.stdin.write((text + "\n").encode("utf-8"))
+        self.process.stdin.flush()
+
+    def exit_code(self, timeout: float) -> int:
+        try:
+            return self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"still running {timeout} s after the last message; stderr:\n{self._stderr_text()}")
+
+    def _stderr_text(self) -> str:
+        self._stderr.flush()
+        return self.stderr_path.read_text(encoding="utf-8", errors="replace")
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+        self.process.stdin.close()
+        self.process.stdout.close()
+        self._stderr.close()
+
+
+@pytest.fixture
+def start(tmp_path):
+    """`start(env=None)`: a renderer process whose hello has not been read; killed at the end of the test."""
+    renderers = []
+
+    def make(env=None) -> Renderer:
+        renderers.append(Renderer(tmp_path / f"stderr-{len(renderers)}.log", env))
+        return renderers[-1]
+
+    yield make
+    for renderer in renderers:
+        renderer.close()
+
+
+@pytest.fixture
+def renderer(start):
+    """A renderer that has said hello."""
+    process = start()
+    assert process.next()["type"] == "hello"
+    return process
+
+
+def package(folder, quality=None, **fixture):
+    """The fixture package in `folder`; `quality` replaces fields of the JSON's quality block (ruling R3)."""
+    path = fixturegen.make_package(folder, **fixture)
+    if quality:
+        render = json.loads(path.read_text(encoding="utf-8"))
+        render["quality"].update(quality)
+        path.write_text(json.dumps(render), encoding="utf-8")
+    return path
+
+
+def render_message(path: Path, **fields) -> dict:
+    """The `render` message for the package at `path`: its job folder and JSON file name."""
+    return {"type": "render", "job": str(path.parent), "scene": path.name, "device": "cpu", **fields}
+
+
+def test_hello_first_within_th02(start):
+    """AC-04-1: the device line the dialog shows comes from `hello`, sent first, soon after the process starts."""
+    process = start()
+    hello = process.next()
+    assert process.last_at - process.started <= TH02
+    assert set(hello) == HELLO_KEYS
+    assert hello["type"] == "hello" and hello["protocol"] == 1
+    assert hello["luxcore"] == pyluxcore.Version()
+    assert hello["renderer"] == tomllib.loads(PROJECT.read_text(encoding="utf-8"))["project"]["version"]
+    assert isinstance(hello["optix"], bool)
+    assert isinstance(hello["notes"], list)
+    assert hello["devices"] or hello["notes"]  # without a CUDA GPU, a note says why renders use the CPU
+    for device in hello["devices"]:
+        assert set(device) == DEVICE_KEYS
+        assert device["type"] == "CUDA_GPU" and device["vramMB"] > 0
+
+
+def test_render_then_done(tmp_path, renderer):
+    """AC-04-1, AC-09-1: `render` -> `status` (loading), at least one `frame`, then `done`."""
+    folder = tmp_path / "job"
+    renderer.send(render_message(package(folder)))
+    messages = renderer.until(*ENDS)
+    assert (messages[0]["type"], messages[0]["phase"]) == ("status", "loading")
+    assert any(message["type"] == "frame" for message in messages)
+    done = messages[-1]
+    assert done["type"] == "done", done
+    assert done["stopped"] is False and done["device"] == "cpu" and done["samples"] >= 1
+    assert done["images"] == {"png": str(folder / "final.png"), "exr": str(folder / "final.exr")}
+    assert (folder / "final.png").is_file() and (folder / "final.exr").is_file()
+
+
+def test_stdout_carries_only_protocol_lines(tmp_path, start):
+    """Native code that prints (OIDN does, when OIDN_VERBOSE asks it to) must not reach stdout: `next` fails on any
+    line that is not a JSON object, and denoising is on, so OIDN ran."""
+    process = start({"OIDN_VERBOSE": "1"})
+    assert process.next()["type"] == "hello"
+    process.send(render_message(package(tmp_path / "job")))
+    done = process.until(*ENDS)[-1]
+    assert done["type"] == "done", done
+    assert done["times"]["denoise_s"] > 0
+    process.send({"type": "bye"})
+    assert process.exit_code(EXIT_TIMEOUT_S) == 0
+
+
+def test_job_folder_with_spaces_and_unicode(tmp_path, start):
+    """Review focus 1: the job folder arrives as UTF-8 on stdin whatever the process's locale encoding is (on Windows
+    it is a legacy code page), and its paths leave as JSON."""
+    process = start({"PYTHONIOENCODING": "cp1252"})
+    assert process.next()["type"] == "hello"
+    folder = tmp_path / "jöb Ω 1"
+    process.send(render_message(package(folder)))
+    messages = process.until(*ENDS)
+    done = messages[-1]
+    assert done["type"] == "done", done
+    assert done["images"]["png"] == str(folder / "final.png")
+    assert (folder / "final.png").is_file() and (folder / "renderer.log").is_file()
+    assert [m["image"] for m in messages if m["type"] == "frame"][0] == str(folder / "preview.png")
+
+
+def test_render_while_busy(tmp_path, renderer):
+    """Review focus 4: a second `render` gets `error busy`, does nothing else, and the first job still ends in `done`."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    renderer.send(render_message(package(first, SHORT_RENDER)))
+    assert renderer.until("frame")[-1]["type"] == "frame"  # the first job is rendering
+    renderer.send(render_message(package(second)))
+    messages = renderer.until("error", "done")
+    assert messages[-1]["type"] == "error" and messages[-1]["code"] == "busy", messages[-1]
+    assert isinstance(messages[-1]["message"], str)
+    done = renderer.until(*ENDS)[-1]
+    assert done["type"] == "done", done
+    assert done["stopped"] is False
+    assert done["images"]["png"] == str(first / "final.png")
+    assert not (second / "renderer.log").exists()  # the second job never started
+
+
+def test_next_render_right_after_done(tmp_path, renderer):
+    """A render sent as soon as `done` arrives is not `busy`: the job is over when its `done` is written."""
+    for name in ("a", "b", "c"):
+        renderer.send(render_message(package(tmp_path / name)))
+        done = renderer.until(*ENDS)[-1]
+        assert done["type"] == "done", done
+
+
+def test_stop_when_idle_is_ignored(renderer):
+    """Review focus 4: `stop` with no job writes nothing; the message after it gets the next (and only) line."""
+    renderer.send({"type": "stop"})
+    renderer.send_raw("not json")
+    reply = renderer.next()
+    assert (reply["type"], reply["code"]) == ("error", "bad-message")
+
+
+def test_garbage_line(tmp_path, renderer):
+    """R7, review focus 4: an unparseable line gets `error bad-message`, and the loop goes on."""
+    renderer.send_raw("not json")
+    reply = renderer.next()
+    assert (reply["type"], reply["code"]) == ("error", "bad-message")
+    assert isinstance(reply["message"], str)
+    renderer.send(render_message(package(tmp_path / "job")))
+    assert renderer.until(*ENDS)[-1]["type"] == "done"
+
+
+@pytest.mark.parametrize("line", [
+    "[1, 2]", "3", '"render"', "{}", '{"type": 3}', '{"type": "nope"}', '{"type": "hello"}',
+    '{"type": "render"}',  # no job, no scene
+    '{"type": "render", "job": "/x", "scene": "a.json", "device": "tpu"}',
+    '{"type": "render", "job": "/x", "scene": "a.json", "preset": "nonexistent"}',
+    '{"type": "render", "job": "/x", "scene": "a.json", "denoise": "yes"}',
+    '{"type": "render", "job": "/x", "scene": "a.json", "denoise": 1}',
+    '{"type": "render", "job": "/x", "scene": 3}',
+    '{"type": "render", "job": 3, "scene": "a.json"}',
+    '{"type": "render", "job": "", "scene": "a.json"}',
+    '{"type": "render", "job": "relative/folder", "scene": "a.json"}',  # R13: job folders are absolute
+    '{"type": "render", "job": "/x", "scene": ""}',
+])
+def test_malformed_messages_get_bad_message(tmp_path, renderer, line):
+    """R7: missing or invalid fields and unknown types get `error bad-message`, no job starts, the loop goes on."""
+    renderer.send_raw(line)
+    reply = renderer.next()
+    assert (reply["type"], reply["code"]) == ("error", "bad-message"), reply
+    renderer.send(render_message(package(tmp_path / "job")))
+    assert [m["type"] for m in renderer.until(*ENDS)][0] == "status"  # a later render still works, from its start
+
+
+def test_missing_scene_is_a_bad_scene_error_and_the_loop_goes_on(tmp_path, renderer):
+    """A job that fails ends with `error` instead of `done`, and the renderer is idle again."""
+    renderer.send({"type": "render", "job": str(tmp_path / "nowhere"), "scene": "room.sh3d_render.json",
+                   "device": "cpu"})
+    messages = renderer.until(*ENDS)
+    assert messages[-1]["type"] == "error" and messages[-1]["code"] == "bad-scene", messages
+    renderer.send(render_message(package(tmp_path / "job")))
+    assert renderer.until(*ENDS)[-1]["type"] == "done"
+
+
+def test_stop_while_rendering(tmp_path, renderer):
+    """AC-07-1: `stop` during a render ends it with `done` (stopped) within TH-05; the process stays for the next job."""
+    renderer.send(render_message(package(tmp_path / "long", LONG_RENDER)))
+    assert renderer.until("frame")[-1]["type"] == "frame"
+    stopped_at = time.monotonic()
+    renderer.send({"type": "stop"})
+    done = renderer.until(*ENDS)[-1]
+    assert renderer.last_at - stopped_at <= TH05
+    assert done["type"] == "done" and done["stopped"] is True, done
+    renderer.send(render_message(package(tmp_path / "next")))
+    assert renderer.until(*ENDS)[-1]["stopped"] is False
+
+
+def test_bye_exits_zero(renderer):
+    renderer.send({"type": "bye"})
+    assert renderer.exit_code(EXIT_TIMEOUT_S) == 0
+    assert renderer.lines.get(timeout=1)[1] is None  # nothing but the end of stdout
+
+
+def test_end_of_input_exits_zero_like_bye(renderer):
+    renderer.process.stdin.close()
+    assert renderer.exit_code(EXIT_TIMEOUT_S) == 0
+
+
+@pytest.mark.parametrize("how", ["bye", "eof"])
+def test_bye_or_eof_while_rendering_stops_the_job_and_writes_its_done(tmp_path, renderer, how):
+    """`bye` (or the plugin closing stdin) during a render: the job is stopped, its `done` is written, exit code 0."""
+    renderer.send(render_message(package(tmp_path / "long", LONG_RENDER)))
+    assert renderer.until("frame")[-1]["type"] == "frame"
+    asked_at = time.monotonic()
+    if how == "bye":
+        renderer.send({"type": "bye"})
+    else:
+        renderer.process.stdin.close()
+    done = renderer.until(*ENDS)[-1]
+    assert done["type"] == "done" and done["stopped"] is True, done
+    assert renderer.exit_code(TH05 + EXIT_SLACK_S) == 0
+    assert time.monotonic() - asked_at <= TH05 + EXIT_SLACK_S
+
+
+# In-process tests of the thread discipline, with a job that does no rendering: the races they pin are too narrow to hit
+# reliably through a pipe.
+WRITE_S = 0.3  # how long the fake stdout takes to write a `done`; also the fake job's run time and wind-down time
+
+
+class FakeJob:
+    """Stands in for RenderJob: runs for WRITE_S or until stopped; once stopped it takes WRITE_S to wind down."""
+
+    def __init__(self, req, emit, config, probe):
+        self.stopped = threading.Event()
+
+    def stop(self):
+        self.stopped.set()
+
+    def run(self):
+        if self.stopped.wait(WRITE_S):
+            time.sleep(WRITE_S)
+        return {"type": "done", "stopped": self.stopped.is_set()}
+
+
+class SlowOut:
+    """The protocol stream's `send` and `error`, recording messages; a `done` takes WRITE_S to write."""
+
+    def __init__(self):
+        self.sent = []
+        self.writing_done = threading.Event()
+
+    def send(self, message):
+        if message["type"] == "done":
+            self.writing_done.set()
+            time.sleep(WRITE_S)
+        self.sent.append(message)
+
+    def error(self, code, message):
+        self.sent.append({"type": "error", "code": code, "message": message})
+
+
+def test_render_while_the_done_is_being_written_is_not_busy(tmp_path, monkeypatch):
+    """The job is over when its `done` is written, not a moment later: a `render` that arrives while the worker is
+    still writing `done` waits for that write instead of getting `busy`."""
+    monkeypatch.setattr(protocol, "RenderJob", FakeJob)
+    out = SlowOut()
+    server = protocol._Server(out, CONFIG, None)
+    message = json.dumps({"type": "render", "job": str(tmp_path), "scene": "a.json"})
+    server.handle(message)
+    assert out.writing_done.wait(READ_TIMEOUT_S)
+    server.handle(message)
+    server.finish()
+    assert [m["type"] for m in out.sent] == ["done", "done"], out.sent
+
+
+def test_serve_returns_only_after_the_running_jobs_done_is_written(tmp_path, monkeypatch):
+    """End of input behaves like `bye`: the job is stopped and `serve` waits for its `done`."""
+    monkeypatch.setattr(protocol, "RenderJob", FakeJob)
+    stdin = io.StringIO(json.dumps({"type": "render", "job": str(tmp_path), "scene": "a.json"}) + "\n")
+    stdout = io.StringIO()
+    assert protocol.serve(stdin, stdout) == 0
+    sent = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert [m["type"] for m in sent] == ["hello", "done"]
+    assert sent[-1]["stopped"] is True

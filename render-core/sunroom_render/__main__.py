@@ -1,8 +1,12 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""Command line: `python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--no-denoise]`.
+"""Entry point of the renderer.
 
-Renders one scene-contract package into its folder and prints each event as one JSON line on stdout, in the
-protocol's shapes, ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early.
+`python -m sunroom_render` without arguments serves protocol v1 on stdin and stdout (sunroom_render.protocol): the
+mode the SH3D plugin starts.
+
+`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--no-denoise]` renders one
+scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's shapes,
+ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early.
 """
 import argparse
 import json
@@ -12,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
-from sunroom_render import devices
+from sunroom_render import devices, protocol
 from sunroom_render.config import load_config
 from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
 
@@ -27,6 +31,11 @@ def protocol_stdout() -> TextIO:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        # The plugin writes UTF-8 whatever the console code page is (job folders can hold any character)
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        return protocol.serve(sys.stdin, protocol_stdout())
     config = load_config()
     parser = argparse.ArgumentParser(prog="python -m sunroom_render")
     commands = parser.add_subparsers(dest="command", required=True)

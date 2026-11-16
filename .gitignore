@@ -1,0 +1,15 @@
+vendor/
+out/
+build/
+*/build/
+.gradle/
+*.class
+*.sh3p
+render-core/build/
+node_modules/
+.env
+*.log
+~$*.xlsx
+
+# Windows "downloaded from internet" metadata created by WSL
+*:Zone.Identifier

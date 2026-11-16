@@ -1,0 +1,118 @@
+# SH3D GPU Render — project guide for Claude Code
+
+GPU photo rendering for Sweet Home 3D (SH3D), shipped as an SH3D **plugin** (no fork),
+with a native **sidecar** renderer that later doubles as a **cloud render worker**.
+Owner: Suhayb. Build mode: AI-first — Claude writes specs, scope and code; Suhayb
+reviews PRs, judges image quality, and owns money/launch decisions.
+
+Full R&D: `docs/rnd.md` (exported from the R&D doc). Read it before architectural work.
+
+## Decisions (do not revisit without asking)
+
+| Topic | Decision |
+| --- | --- |
+| GPU target | NVIDIA only, Windows + Linux |
+| Engine | LuxCoreRender 2.10.x (Apache-2.0), CUDA + OptiX; Cycles is the fallback only |
+| Denoiser | Intel Open Image Denoise 2.x |
+| Scope | Stills only (no video) |
+| Look | Physically based; images may differ from SunFlow |
+| Integration | Plugin (`.sh3p`) + separate native sidecar process over stdin/stdout |
+| Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength, KHR_lights_punctual) + JSON extension `SH3D_render` |
+| Distribution path | Personal POC first; then one-click cloud render service |
+| Cloud stack | NestJS/TypeScript API, S3, SQS or BullMQ, spot NVIDIA L4 workers |
+
+## Repository layout (monorepo for the POC)
+
+```
+CLAUDE.md
+docs/                rnd.md, decisions.md, audit/, scene-contract.md, requirements/
+schema/              sh3d_render.schema.json (JSON Schema for the extension)
+golden/              golden scenes (.sh3d) + reference renders
+plugin/              Java 11 SH3D plugin (Gradle) -> build/libs/*.sh3p   [GPL-compatible]
+render-core/         C++ sidecar / cloud worker (CMake, LuxCore, OIDN)  [Apache-2.0 deps]
+render-api/          NestJS cloud API (later)
+infra/               Terraform/CDK (later)
+vendor/              upstream SH3D 7.6.1 source — READ ONLY, git-ignored
+```
+
+## SH3D versions
+
+- **Reference source:** 7.6.1 (`SweetHome3D-7.6.1-src.zip`, SourceForge
+  `SweetHome3D-source/SweetHome3D-7.6.1-src`). Use it to read and cite code.
+- **Runtime target:** the version Suhayb runs. Compile the plugin against that install's
+  `SweetHome3D.jar` (compile-only) and test there; log any difference from the source in
+  `docs/decisions.md`.
+- **Plugin version gate:** `applicationMinimumVersion` is compared with
+  `Home.CURRENT_VERSION` (7400 in 7.6.1), so declare `7.4`, never `7.6`, or the plugin
+  is silently ignored.
+
+## Requirements
+
+- Master: `docs/requirements/SH3D-GPU-Render-Requirements.xlsx` (Suhayb edits it; never
+  edit it yourself). Read view: `docs/requirements/requirements.md`, regenerated with
+  `python3 docs/requirements/xlsx_to_md.py`.
+- IDs: `UC-xx` use cases, `AC-xx-n` acceptance criteria, `TH-xx` thresholds, `G#`/`T#`
+  render rules. Reference them in commit messages, test names and PR descriptions.
+- Every test that proves a criterion is named or tagged with its AC ID.
+- A threshold value lives only in the Thresholds sheet; code and tests read it from a
+  config generated from that sheet, never as a magic number.
+- Suggest requirement changes in `docs/requirements/review.md`.
+
+## Hard rules
+
+1. **Never edit `vendor/`.** It is the upstream reference. Cite it as `vendor/...:LINE`.
+2. **Export from SH3D's Java 3D scene graph** (built by `Object3DFactory` /
+   `Object3DBranchFactory`), never by re-deriving geometry from the raw `Home` model.
+   That graph carries SH3D's geometry fixes; only the SunFlow light/material mapping
+   in `PhotoRenderer` is engine-specific and gets replaced.
+3. Plugin code may use SH3D's `plugin`, `model`, `tools`, `viewcontroller` packages
+   freely; `j3d` usage is allowed for export but must be isolated in one package
+   (`exporter`). `AbstractPhotoRenderer` helpers are package-private and unreachable
+   from the plugin class loader: copy them (cite source lines) instead of calling them.
+   The export must reproduce geometry rules G1–G13 from the R&D audit table.
+4. Read SH3D model objects on the Swing event thread; do heavy export work off it.
+5. Units in the contract: metres, Z-up, right-handed. SH3D is centimetres, Y-up (Java 3D).
+6. Light power: SH3D power is unit-less. Convert in exactly one place
+   (`exporter/LightUnits`), documented in `docs/scene-contract.md`.
+7. Ask before installing system packages, drivers, CUDA, or anything needing admin rights.
+8. Small commits, one concern each. Record every non-obvious choice in `docs/decisions.md`
+   (date, decision, why, alternatives).
+9. No secrets in the repo. Cloud credentials come from the environment only.
+
+## Commands
+
+Fill these in as each component is scaffolded; keep them working.
+
+| Task | Command |
+| --- | --- |
+| Build SH3D from vendor source | `cd vendor/SweetHome3D-7.6.1-src && ant` (see its README) |
+| Build plugin | `cd plugin && ./gradlew build` |
+| Install plugin locally | copy `plugin/build/libs/*.sh3p` to the SH3D plugins folder (below) |
+| Build sidecar | `cmake -S render-core -B render-core/build && cmake --build render-core/build` |
+| Render a golden scene | `render-core/build/sh3d-gpu-render --scene golden/<name>.glb --out out/<name>.png` |
+
+SH3D plugins folder: Windows `%APPDATA%\eTeks\Sweet Home 3D\plugins`,
+Linux `~/.eteks/sweethome3d/plugins`.
+
+## Acceptance checks
+
+- Plugin: loads in SH3D 7.6.1 and the installed version, menu item visible, exports `.glb` + `.json` that pass
+  `gltf-validator` and `schema/sh3d_render.schema.json`.
+- Sidecar: renders every scene in `golden/` without crashing; logs device, VRAM, time,
+  samples. A crash or CUDA OOM must never take down SH3D.
+- Quality: golden renders are reviewed by Suhayb side by side with SunFlow before any
+  phase gate. Automated image-diff (SSIM) guards regressions once references exist.
+
+## Phase plan
+
+- **Phase 0 — Baseline:** audit `vendor/` (SunFlow tuning, extension points), build SH3D,
+  draft the scene contract, benchmark SunFlow/YafaRay on the golden scenes, try
+  `pyluxcore` (PyPI) on an exported scene to prove LuxCore on this GPU.
+- **Phase 1 — First GPU image:** plugin export + sidecar protocol + meshes, matte
+  materials, camera, point lights, progress, stop, CPU fallback.
+- **Phase 2 — Visual quality:** glass, mirrors, UVs, mesh lights, sun/sky, DOF, OIDN,
+  golden-scene review.
+- **Phase 3 — Ship locally:** presets UI, crash/VRAM handling, installer for the sidecar.
+- **Phase 4 — Cloud MVP:** render-api + queue + spot GPU worker + "Render in cloud" action.
+
+Gate between phases = Suhayb's go/no-go. Don't start the next phase's code without it.

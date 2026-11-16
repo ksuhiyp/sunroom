@@ -5,6 +5,10 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 
 | Date | Decision | Why | Alternatives considered |
 | --- | --- | --- | --- |
+| 2026-11-16 | Plugin bytecode targets **Java 8** (`--release 8`, `javaMinimumVersion=1.8`), compiled with the JDK 11 toolchain | Stock Linux SH3D bundles JRE 8u202 (build.xml:58, 1479–1482); a Java 11 plugin is skipped there. Suhayb's choice | Java 11 (as first briefed) |
+| 2026-11-16 | Gradle 9 runs on user-local Temurin **21.0.13+9** (`~/.local/opt`, SHA-256 verified); compile and test use the JDK 11 toolchain | Gradle 9 needs Java 17+ to run. Suhayb approved the download | Gradle 8.14 on JDK 11 |
+| 2026-11-16 | Golden scenes = SweetHome3DExample7 + Modern Flat, Tiny flat 35 m², Alps Hotel (3 optional extras), picked by measured content; `golden/scenes.json` + `fetch.py`; `.sh3d` files never committed | Gallery homes carry no licence (site: © Space Mushrooms, all rights reserved); SHA-256 keeps runs reproducible; stand in for Suhayb's own homes in AC-01-1 | Commit the files (licence, ~55 MB); Git LFS |
+| 2026-11-16 | Python tools in a project-local `.venv` (uv), pinned in `requirements-dev.txt` | Arch's Python is externally managed (PEP 668); stays user-only, no sudo | `pip install --user --break-system-packages` |
 | 2026-11-16 | Runtime target = installed SH3D **7.6.1** (Windows, `C:\Program Files\Sweet Home 3D`, bundled JRE 11.0.18): same version as the reference source, so no source/runtime differences to log | Read from the install's `SweetHome3D.jar`: `applicationVersion=7.6.1`, `Home.CURRENT_VERSION=7400` | — |
 | 2026-11-16 | Build SH3D in a copy (`out/sh3d-build`, git-ignored), never inside `vendor/` | The default Ant target writes `build/` and `install/SweetHome3D-7.6.1.jar` into the source tree; a copy keeps `vendor/` byte-identical to upstream | Build in place (adds files under `vendor/`); Ant `-Dbasedir` (breaks relative `src` paths) |
 | 2026-11-16 | JDK 11 (Temurin 11.0.33+10) and Ant 1.10.18 unpacked in `~/.local/opt`, SHA-256/512 verified | No sudo needed; Arch ships only a Java 27 runtime here; SH3D bundles Java 11 on Windows, so 11 is the runtime to match | `pacman -S jdk11-openjdk ant` (system-wide, needs sudo) |
@@ -26,7 +30,7 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 Status: **proposed 16 Nov 2026, not built.** Phase 0 step 5. Nothing under `plugin/` exists yet.
 Once approved, the agreed parts move into the table above as decisions.
 
-### Flag first: Java 8 on Linux
+### Java 8 on Linux (decided 16 Nov 2026: Java 8)
 
 `build.xml` packs a **Java 8** runtime into the official Linux tarball (`javaHome_linux_x64 =
 jre1.8.0_202`, build.xml:58, copied to `runtime/` at 1479–1482). Windows ships Zulu 11
@@ -64,7 +68,7 @@ plugin/
 plugins { java }
 
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(11)) } }
-tasks.withType<JavaCompile>().configureEach { options.release.set(8) }   // or 11, see flag
+tasks.withType<JavaCompile>().configureEach { options.release.set(8) }   // Java 8 bytecode (decided 16 Nov)
 
 // Machine-specific: set in ~/.gradle/gradle.properties or pass -P. Never committed.
 val sh3dJar   = providers.gradleProperty("sh3dJar").get()     // .../lib/SweetHome3D.jar
@@ -89,9 +93,9 @@ tasks.test { useJUnitPlatform() }
 - **No runtime dependencies** in the `.sh3p` for v1: the glTF/GLB and JSON writers are small and
   hand-written, which keeps the plugin small and free of class clashes with other plugins.
   Test-only: JUnit, a JSON Schema validator; `gltf-validator` runs from CI via `npx`.
-- **Gradle runtime:** Gradle 9 needs Java 17+ to run. Either download a user-local Temurin 21 for
-  the Gradle daemon (toolchain stays 11), or pin Gradle 8.14.x, which runs on the JDK 11 we have.
-  Recommend the first; needs your OK for the download.
+- **Gradle runtime (decided):** Gradle 9 on Temurin 21 (`~/.local/opt/jdk-21.0.13+9`); the
+  toolchain JDK 11 is found through `org.gradle.java.installations.paths` in
+  `~/.gradle/gradle.properties` (machine-specific, not committed).
 - **Thresholds in tests:** a small generator turns the workbook's Thresholds sheet into
   `config/thresholds.json`; tests read it, never literals (CLAUDE.md). Needs `openpyxl`, which is
   not installed here (`xlsx_to_md.py` needs it too).
@@ -114,10 +118,10 @@ Alternative: put `GPU Photo…` in the **3D view** menu next to SH3D's own “Cr
 All eight required keys (PluginManager:185–209), plus the optional `id`:
 
 ```properties
-id=sh3d-gpu-render
-name=SH3D GPU Render
+id=sunroom
+name=Sunroom
 class=sh3dgpu.plugin.GpuRenderPlugin
-description=Photo rendering on NVIDIA GPUs with LuxCoreRender, run in a separate process.
+description=GPU photo rendering for Sweet Home 3D (NVIDIA, LuxCoreRender), run in a separate process.
 version=0.1.0
 license=GNU GPL v2 or later
 provider=Suhayb
@@ -125,10 +129,39 @@ applicationMinimumVersion=7.4
 javaMinimumVersion=1.8
 ```
 
-Open choices: product name (CLAUDE.md asks for our own, not “Sweet Home 3D”), `provider`,
-licence (GPL v2+ matches SH3D and keeps v3 open; the plugin has no Apache-2.0 code in process),
-and `javaMinimumVersion` per the flag above. Unit test `AC_03_2_PluginPropertiesTest` checks the
-eight keys and runs the version check copied from PluginManager:239–257 against 7400.
+Unit test `AC_03_2_PluginPropertiesTest` checks the eight keys and runs the version check
+copied from PluginManager:239–257 against 7400.
+
+### Name (proposed): **Sunroom**
+
+A sunroom is the room in a house built to be full of light: short, home-and-light, and it reads
+well as “Sunroom for Sweet Home 3D” (our own name, SH3D named only for compatibility, as the R&D
+asks). No renderer or 3D plugin by that name turned up in a quick web search on 16 Nov 2026;
+that is not a trademark search. Alternatives: *Lumenroom* (close to LumenRT and Lumion),
+*Daylit*. The Java package stays `sh3dgpu.*` so a rename touches only properties and labels.
+`provider` stays `Suhayb` unless you sell under a company name.
+
+### Licence (proposed): plugin GPL v2+, renderer closed or Apache-2.0
+
+You asked for a licence that is friendly to commercial redistribution. Not legal advice; a
+lawyer should confirm before you sell.
+
+- **The plugin must be GPL.** It runs inside SH3D's JVM, subclasses SH3D classes, and copies
+  code from `PhotoRenderer` / `AbstractPhotoRenderer` (decided 5 Nov). SH3D is GPL v2 or later
+  with **no plugin exception** (`LICENSE.TXT`:3–5, `COPYING.TXT` is the plain GPL). A
+  permissive or closed licence for the `.sh3p` is not available.
+- **GPL is commercial-friendly.** You may sell the plugin, bundle it, and anyone may
+  redistribute it, for a fee or free. The duty: ship (or offer) its source under the same
+  licence. Choose **“GPL v2 or later”**: identical to SH3D, and “or later” lets you move to
+  GPL v3 if Apache-2.0 code ever goes in-process.
+- **Keep the value outside the plugin.** The sidecar (`render-core`) is a separate program that
+  receives a standard glTF scene over a pipe, so it can carry its own licence: **proprietary**
+  (closed, paid, exclusive) or **Apache-2.0** (anyone may redistribute it commercially).
+  LuxCore and OIDN are Apache-2.0 and allow both; ship their NOTICE files. The cloud service
+  stays closed (R&D, Licensing). Model: free GPL plugin, paid renderer licence and/or paid
+  cloud renders.
+- **Only route to a closed plugin:** a written plugin exception from Space Mushrooms, plus
+  re-writing the copied helpers from their documented behaviour. Not worth it for the POC.
 
 ### `exporter` classes mapped to rules
 
@@ -157,5 +190,6 @@ Each copied method carries a comment with its `vendor/...:LINE` source (GPL attr
 Outside `exporter`: `plugin.GpuRenderPlugin` (`getActions()`), `plugin.GpuPhotoAction`,
 `plugin.ExportSceneAction`; `ui` and `sidecar` packages hold only Phase 1 code.
 
-**Waiting for your OK** on: Java 8 vs 11, Gradle runtime (JDK 21 download or Gradle 8.14),
-menu placement, product name, provider and licence. No `plugin/` code until then.
+**Decided 16 Nov:** Java 8, Gradle 9 on Temurin 21. **Still waiting for your OK** on: the name
+Sunroom, the licence split above, menu placement (Tools by default), and the go to scaffold
+`plugin/`. No `plugin/` code until then.

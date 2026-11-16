@@ -102,3 +102,50 @@ def test_rejects_a_file_that_is_not_glb(tmp_path):
     path.write_bytes(b"not a glb file at all")
     with pytest.raises(GlbError):
         read_glb(path, 0)
+
+
+def _triangle_glb(path, *, position_type=5126, uv_type=5126, uv_normalized=False):
+    """One triangle with POSITION and TEXCOORD_0; the arguments let a test damage the accessors."""
+    positions = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype="<f4")
+    uvs = np.array([[0, 0], [1, 0], [0, 1]], dtype="<f4")
+    binary = positions.tobytes() + uvs.tobytes() + np.array([0, 1, 2], dtype="<u4").tobytes()
+    uv_accessor = {"bufferView": 1, "componentType": uv_type, "count": 3, "type": "VEC2"}
+    if uv_normalized:
+        uv_accessor["normalized"] = True
+    document = {
+        "asset": {"version": "2.0"},
+        "nodes": [{"name": "SH3D_world", "children": [1]}, {"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2}]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": position_type, "count": 3, "type": "VEC3"},
+            uv_accessor,
+            {"bufferView": 2, "componentType": 5125, "count": 3, "type": "SCALAR"},
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+            {"buffer": 0, "byteOffset": 60, "byteLength": 12},
+        ],
+        "buffers": [{"byteLength": len(binary)}],
+    }
+    path.write_bytes(fixturegen.pack_glb(document, binary))
+    return path
+
+
+def test_triangle_helper_reads_when_undamaged(tmp_path):
+    """Guards the rejection tests below: without damage the same file reads fine."""
+    (prim,) = read_glb(_triangle_glb(tmp_path / "ok.glb"), 0).primitives
+    assert prim.uvs.shape == (3, 2)
+
+
+def test_rejects_a_normalized_accessor(tmp_path):
+    path = _triangle_glb(tmp_path / "bad.glb", uv_type=5123, uv_normalized=True)
+    with pytest.raises(GlbError, match="normalized"):
+        read_glb(path, 0)
+
+
+@pytest.mark.parametrize("damage", [{"position_type": 5123}, {"uv_type": 5121}])
+def test_rejects_integer_positions_and_uvs(tmp_path, damage):
+    """Only FLOAT is read for POSITION, NORMAL and TEXCOORD_0; indices stay integer."""
+    with pytest.raises(GlbError, match="FLOAT"):
+        read_glb(_triangle_glb(tmp_path / "bad.glb", **damage), 0)

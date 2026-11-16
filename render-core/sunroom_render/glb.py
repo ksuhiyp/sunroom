@@ -16,7 +16,8 @@ _JSON_CHUNK = 0x4E4F534A
 _BIN_CHUNK = 0x004E4942
 _TRIANGLES = 4  # glTF primitive mode; absent means 4 too
 
-_COMPONENT_TYPES = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
+_FLOAT = 5126
+_COMPONENT_TYPES = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", _FLOAT: "<f4"}
 _COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
 
@@ -106,14 +107,14 @@ def _primitive(document: dict, binary: bytes, prim: dict, node: int, world: np.n
         raise GlbError("primitive without indices")
     attributes = prim["attributes"]
     linear = world[:3, :3]
-    positions = _accessor(document, binary, attributes["POSITION"]).astype(np.float64) @ linear.T + world[:3, 3]
+    positions = _accessor(document, binary, attributes["POSITION"], floats=True).astype(np.float64) @ linear.T + world[:3, 3]
     normals = None
     if "NORMAL" in attributes:
         # Row vectors: n @ inv(L) is (inv(L).T @ n) as a row, the inverse transpose that keeps normals normal.
-        normals = _accessor(document, binary, attributes["NORMAL"]).astype(np.float64) @ np.linalg.inv(linear)
+        normals = _accessor(document, binary, attributes["NORMAL"], floats=True).astype(np.float64) @ np.linalg.inv(linear)
         length = np.linalg.norm(normals, axis=1, keepdims=True)
         normals = np.divide(normals, length, out=np.zeros_like(normals), where=length > 0)
-    uvs = _accessor(document, binary, attributes["TEXCOORD_0"]) if "TEXCOORD_0" in attributes else None
+    uvs = _accessor(document, binary, attributes["TEXCOORD_0"], floats=True) if "TEXCOORD_0" in attributes else None
     indices = _accessor(document, binary, prim["indices"]).astype(np.uint32).reshape(-1, 3)
     if np.linalg.det(linear) < 0:  # a mirroring node reverses front faces (glTF 2.0 spec); keep them
         indices = indices[:, [0, 2, 1]]
@@ -127,11 +128,19 @@ def _primitive(document: dict, binary: bytes, prim: dict, node: int, world: np.n
     )
 
 
-def _accessor(document: dict, binary: bytes, index: int) -> np.ndarray:
-    """(count, components) array, honouring `byteStride`; sparse accessors are not in the contract."""
+def _accessor(document: dict, binary: bytes, index: int, floats: bool = False) -> np.ndarray:
+    """(count, components) array, honouring `byteStride`; sparse accessors are not in the contract.
+
+    `floats` is for vertex attributes (POSITION, NORMAL, TEXCOORD_0), which the contract writes as FLOAT;
+    index accessors stay integer. Normalized accessors would need rescaling, so none is accepted.
+    """
     accessor = document["accessors"][index]
     if "bufferView" not in accessor or "sparse" in accessor:
         raise GlbError(f"accessor {index}: sparse or empty accessors are not supported")
+    if accessor.get("normalized"):
+        raise GlbError(f"accessor {index}: normalized accessors are not supported")
+    if floats and accessor["componentType"] != _FLOAT:
+        raise GlbError(f"accessor {index}: vertex attributes must be FLOAT (componentType 5126)")
     view = document["bufferViews"][accessor["bufferView"]]
     dtype = np.dtype(_COMPONENT_TYPES[accessor["componentType"]])
     width = _COMPONENTS[accessor["type"]]

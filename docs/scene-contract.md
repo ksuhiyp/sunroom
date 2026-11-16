@@ -33,7 +33,8 @@ values computed with the formulas below; sun values made up). Validation command
 | `KHR_materials_transmission` | Glass (T9) | `transmissionFactor = 1` |
 | `KHR_materials_ior` | Glass IOR (T9) | MTL optical density if > 1, else TH-12 (1.55) |
 | `KHR_materials_volume` | Glass on meshes the exporter proves closed | **Phase 2.** v1 writes thin-walled glass only |
-| `KHR_materials_emissive_strength` | Light-source shapes (G10), unlit fallback (T11) | Visual only; light **power** is in `SH3D_render.lights.mesh` |
+| `KHR_materials_emissive_strength` | Light-source shapes (G10) | Visual only; light **power** is in `SH3D_render.lights.mesh` |
+| `KHR_materials_unlit` | Unlit materials (T11) | Added 16 Nov 2026. Renderer shows the base colour flat and never lets it light other surfaces |
 | `KHR_lights_punctual` (`point`) | Furniture light sources (T1) | `intensity` in candela = `power_W` × η / 4π; radius in `SH3D_render` |
 | `KHR_texture_transform` | Allowed, **not emitted in v1** | v1 bakes texture transforms into `TEXCOORD_0`, as PR does (APR:353–366). See flags |
 | Node and material `extras.sh3d` | SH3D id and material kind, for tests and debugging | `SH3D_render.objects` is the authoritative id map |
@@ -64,10 +65,12 @@ to glTF's Y-up. **All vertex data, lights and the camera under it are in C.** gl
 the scene upright; a Z-up renderer (LuxCore) drops the root rotation and reads C directly.
 All `SH3D_render` positions and directions are in C. (Resulting glTF world = J3D / 100.)
 
-Colours: SH3D integer colours (0xRRGGBB) and Java 3D float colours are treated as **sRGB-encoded**
-and converted with the sRGB EOTF, `lin(c)`, before export. SunFlow used them as linear values
-(PR:1343, 1426), so mid-tones will look darker than in SunFlow and closer to the 3D view;
-golden review decides (see flags).
+Colours (decided 16 Nov 2026): SH3D integer colours (0xRRGGBB) and Java 3D float colours are
+treated as **sRGB-encoded** and converted with the sRGB EOTF, `lin(c)`, before export, the same
+rule glTF applies to texture images. A wall picked as #808080 reflects 21.6 % (real grey paint
+is about 20 %); SunFlow used the raw value, 50.2 % (PR:1343, 1426). Renders will look darker and
+richer than SunFlow, which makes exposure control ([UC-31] in the requirements review)
+important.
 
 ## 4. Geometry rules in the export
 
@@ -109,7 +112,7 @@ HPF3D:994), `t` = Java 3D transparency (0–1), `d` = diffuse colour.
 | Textured | `baseColorTexture`; if `t > 0` (not wall/room/ground) or the image has alpha: `alphaMode BLEND`, `baseColorFactor.a = 1 − t` | T10 | AC-13-3 |
 | Untextured, `t > 0`, not wall/room/ground | Glass: `baseColor = t + (1 − t)·lin(d)` (SunFlow's tint, PR:1360–1363), `transmission 1`, `ior` per T9, `roughness 0` | T9 | AC-13-1 |
 | Lighting enabled | `baseColor = lin(d)`, `metallic 0`, `roughness = r(s)` | T8 | AC-15-2 |
-| Lighting disabled, or no `Material` | Unlit: `baseColor 0`, `emissive = lin(colour)`, `emissiveStrength 1`, `extras.sh3d.kind = "unlit"` | T11 | AC-15-3 |
+| Lighting disabled, or no `Material` | `baseColor = lin(colour)` (black when there is no colour, PR:1392–1401), `KHR_materials_unlit`, `extras.sh3d.kind = "unlit"` | T11 | AC-15-3 |
 
 Roughness mapping (T8, proposal): `r(s) = clamp(1 − ln(s) / ln(128), 0.05, 1)`. Matte (s ≤ 1)
 → 1; SH3D “shiny” 0.25 (s = 32) → 0.29; s = 128 → 0.05. It is monotonic, reaches near-mirror at
@@ -117,9 +120,8 @@ SH3D's maximum, and has one tunable floor. SunFlow's own mappings (shininess / 5
 or glossiness 10^(−ln s / ln 5)) are engine-specific and dropped. Calibrated in Phase 2 against
 a material test scene.
 
-Renderer requirement for unlit: the surface shows its colour unchanged by lights. The fallback
-above also makes it a weak emitter; the renderer must not let it light other surfaces
-(AC-15-3). See flags for `KHR_materials_unlit`.
+Renderer requirement for unlit: the surface shows its colour unchanged by lights and does not
+light other surfaces (AC-15-3).
 
 ## 6. Camera
 
@@ -265,19 +267,20 @@ glTF node indices it produced. The same id is in each node's `extras.sh3d.id`. I
 `EDIT` message replace one item without re-sending the scene, and let tests find nodes by SH3D
 object (AC-10-2, AC-18-1).
 
-## 11. Flags for Suhayb (decisions not changed)
+## 11. Flags
 
-1. **Z-up vs glTF Y-up.** CLAUDE.md rule 5 says Z-up; glTF requires Y-up. Resolved here by data
-   in Z-up under one Y-up root rotation (§3). Accept, or choose plain Y-up glTF with Z-up only in
-   `SH3D_render`.
-2. **`KHR_texture_transform`** is in the decided extension list, but v1 bakes transforms into UVs
-   like PR does. Keep it listed as allowed for later texture sharing?
-3. **`KHR_materials_unlit`** is not in the decided list, but it is the standard way to say
-   “unlit” (T11). Proposed addition; until then the emissive fallback in §5.
-4. **Colour space.** Linearising SH3D colours moves the look away from SunFlow (darker mid-tones)
-   and toward the 3D view. Your call at the first golden review.
-5. **Calibration constants** (`K_POINT`, `K_CEILING`, η, roughness floor, preset values) are
-   tunables, not thresholds. Suggest a Tunables sheet in the workbook so they are not magic
-   numbers in code (see `docs/requirements/review.md`).
-6. **Mesh-light power scales with emitter area** (SunFlow parity). Physically a lamp's power
-   should not depend on how big its glowing part is. Parity first, revisit after calibration?
+Decided with Suhayb on 16 Nov 2026 (also in `docs/decisions.md`):
+
+1. **Axes:** data in Z-up metres under one Y-up root node `SH3D_world` (§3).
+2. **Unlit:** `KHR_materials_unlit` added to the extension list (§2, §5).
+3. **Colour space:** SH3D colours are linearised (§3).
+4. **Mesh-light power** scales with emitter area, as in SunFlow (§8); revisit after the
+   Phase 2 calibration.
+
+Still open, minor:
+
+5. **`KHR_texture_transform`** stays allowed but is not emitted in v1 (transforms are baked
+   into UVs like PR does). Matters only if textures are later shared between shapes.
+6. **Calibration constants** (`K_POINT`, `K_CEILING`, η, roughness floor, preset values) are
+   tunables, not thresholds. A Tunables sheet in the workbook would keep them out of code
+   (see `docs/requirements/review.md`); your workbook, your call.

@@ -17,7 +17,7 @@ Full R&D: `docs/rnd.md` (exported from the R&D doc). Read it before architectura
 | Scope | Stills only (no video) |
 | Look | Physically based; images may differ from SunFlow |
 | Integration | Plugin (`.sh3p`) + separate native sidecar process over stdin/stdout |
-| Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength, KHR_lights_punctual) + JSON extension `SH3D_render` |
+| Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength/unlit, KHR_lights_punctual) + JSON extension `SH3D_render`; spec in `docs/scene-contract.md` |
 | Distribution path | Personal POC first; then one-click cloud render service |
 | Cloud stack | NestJS/TypeScript API, S3, SQS or BullMQ, spot NVIDIA L4 workers |
 
@@ -72,6 +72,8 @@ vendor/              upstream SH3D 7.6.1 source — READ ONLY, git-ignored
    The export must reproduce geometry rules G1–G13 from the R&D audit table.
 4. Read SH3D model objects on the Swing event thread; do heavy export work off it.
 5. Units in the contract: metres, Z-up, right-handed. SH3D is centimetres, Y-up (Java 3D).
+   In the `.glb`, the Z-up data sits under one Y-up root node `SH3D_world`, because glTF
+   requires Y-up (`docs/scene-contract.md` §3). SH3D colours are linearised (sRGB → linear).
 6. Light power: SH3D power is unit-less. Convert in exactly one place
    (`exporter/LightUnits`), documented in `docs/scene-contract.md`.
 7. Ask before installing system packages, drivers, CUDA, or anything needing admin rights.

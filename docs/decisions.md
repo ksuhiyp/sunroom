@@ -5,6 +5,10 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 
 | Date | Decision | Why | Alternatives considered |
 | --- | --- | --- | --- |
+| 2026-11-16 | Contract axes: Z-up metre data under one Y-up root node `SH3D_world` in the `.glb` | Satisfies CLAUDE.md rule 5 and glTF's Y-up rule; viewers show the house upright, LuxCore drops the root | Plain Y-up `.glb` with Z-up only in `SH3D_render` (two frames to keep in sync) |
+| 2026-11-16 | Add `KHR_materials_unlit` to the contract's extension list | Ratified standard for SH3D's “lighting off” materials (T11); no fake emission | Emissive fallback with an `extras` flag |
+| 2026-11-16 | Linearise SH3D colours (sRGB → linear) before export | Same rule as texture images; picked mid-grey reflects 21.6 % like real paint, not SunFlow's 50.2 %; exposure control becomes important | Raw values like SunFlow; A/B switch decided at golden review |
+| 2026-11-16 | Mesh-light power scales with emitting area (SunFlow parity, `A_REF` = 0.05007 m²); revisit after Phase 2 calibration | Keeps the brightness ratios users tuned in SunFlow | Fixed power per lamp |
 | 2026-11-16 | P-001 approved: plugin named **Sunroom**, `GPU Photo…` in a **Tools** menu, licence **GPL v2 or later**; the renderer (`render-core`) gets its own licence, proprietary or Apache-2.0, chosen before it is first distributed | Suhayb's OK on the proposal below | See P-001 |
 | 2026-11-16 | Claude builds in WSL; Suhayb installs and tests on Windows (SH3D 7.6.1 runs there) | Suhayb's answer; the plugin is platform-neutral Java, the renderer will need a Windows build (Phase 1) | Claude installs into the Windows plugins folder from WSL |
 | 2026-11-16 | Plugin tests load the built `.sh3p` with SH3D's own `PluginManager`, on a classpath without the plugin's classes | Tests the real loader (version gate, required keys, class loading) instead of a copy of its rules | Unit tests on the properties file only |

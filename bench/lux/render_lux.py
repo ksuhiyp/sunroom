@@ -178,9 +178,10 @@ def main():
     ap.add_argument("--spp", type=int, default=256)
     ap.add_argument("--optix", type=int, choices=[0, 1], default=1)
     ap.add_argument("--tag", default=None)
+    ap.add_argument("--denoise", action="store_true", help="Intel OIDN in the image pipeline (bundled CPU device)")
     args = ap.parse_args()
     d = Path(args.export_dir)
-    tag = args.tag or f"{args.device}_{args.size}_{args.spp}spp"
+    tag = args.tag or f"{args.device}_{args.size}_{args.spp}spp" + ("_oidn" if args.denoise else "")
     info = json.loads((d / "scene.json").read_text())
 
     pyluxcore.Init(luxcore_log)
@@ -243,6 +244,7 @@ def main():
 
     out = Path(d) / tag
     cfg = pyluxcore.Properties()
+    pipeline = (["INTEL_OIDN"] if args.denoise else []) + ["TONEMAP_AUTOLINEAR", "GAMMA_CORRECTION"]
     for k, v in {
         "renderengine.type": "PATHOCL" if args.device == "gpu" else "PATHCPU",
         "sampler.type": "SOBOL",
@@ -250,12 +252,21 @@ def main():
         "path.pathdepth.total": 12, "path.pathdepth.diffuse": 6, "path.pathdepth.glossy": 6,
         "path.pathdepth.specular": 12,
         "film.width": args.size, "film.height": args.size,
-        "film.imagepipelines.0.0.type": "TONEMAP_AUTOLINEAR",
-        "film.imagepipelines.0.1.type": "GAMMA_CORRECTION", "film.imagepipelines.0.1.value": 2.2,
         "film.outputs.0.type": "RGB_IMAGEPIPELINE", "film.outputs.0.filename": f"{out}.png",
         "film.outputs.1.type": "RGB", "film.outputs.1.filename": f"{out}.exr",
     }.items():
         cfg.Set(pyluxcore.Property(k, v))
+    if args.denoise:
+        # OIDN uses albedo and normal guides only when these film channels exist; without them it
+        # blurs textures (seen on the fireplace bricks at 64 spp).
+        cfg.Set(pyluxcore.Property("film.outputs.2.type", "ALBEDO"))
+        cfg.Set(pyluxcore.Property("film.outputs.2.filename", f"{out}_albedo.exr"))
+        cfg.Set(pyluxcore.Property("film.outputs.3.type", "AVG_SHADING_NORMAL"))
+        cfg.Set(pyluxcore.Property("film.outputs.3.filename", f"{out}_normal.exr"))
+    for i, plugin in enumerate(pipeline):
+        cfg.Set(pyluxcore.Property(f"film.imagepipelines.0.{i}.type", plugin))
+        if plugin == "GAMMA_CORRECTION":
+            cfg.Set(pyluxcore.Property(f"film.imagepipelines.0.{i}.value", 2.2))
     if args.device == "gpu":
         devices = pyluxcore.GetOpenCLDeviceList()
         cfg.Set(pyluxcore.Property("opencl.cpu.use", False))
@@ -284,7 +295,9 @@ def main():
     vram.running = False
     session.Stop()
     film = session.GetFilm()
-    film.Save()
+    t_pipe = time.time()
+    film.Save()                       # runs the image pipeline (incl. OIDN when enabled) and writes files
+    pipeline_s = time.time() - t_pipe
     buf = np.zeros((args.size, args.size, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, buf)
     np.save(f"{out}.npy", buf)
@@ -299,7 +312,8 @@ def main():
         "gpu": driver, "size": args.size, "spp": args.spp,
         "triangles": triangles, "pointLights": len(info["lights"]), "sun": sd[1] > th11,
         "sceneBuild_s": round(parse_s, 2), "firstSample_s": round(first_sample_s or -1, 2),
-        "render_s": round(render_s, 2),
+        "render_s": round(render_s, 2), "denoise": args.denoise, "pipelineAndSave_s": round(pipeline_s, 2),
+        "total_s": round(render_s + pipeline_s, 2),
         "vramBaseline_mb": vram_base, "vramPeak_mb": vram.peak, "vramUsedByRender_mb": vram.peak - vram_base,
         "stats": stats_keys,
         "luxcoreLogTail": [l for l in LOG_LINES if re.search(r"(?i)error|warn|optix|cuda|compil|device", l)][-40:],

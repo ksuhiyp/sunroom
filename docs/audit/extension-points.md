@@ -46,7 +46,9 @@ Scene export runs on the user's machine for v1. Building geometry from `Home.xml
 - **Duplicate names: first loaded wins.** A second plugin with the same `name` is ignored
   (PM:212–215). An upgrade must replace the old `.sh3p`, not sit next to it.
 - **Java check uses `javaMinimumVersion`** via `OperatingSystem.isJavaVersionGreaterOrEqual`
-  (PM:188–193). SH3D bundles Java 11 on Windows, so declare `1.8` or `11`, not higher.
+  (PM:188–193). Bundled runtimes per `build.xml`: Windows Zulu 11 (52), macOS Zulu 15 (53–54),
+  **Linux JRE 8u202** (58, copied at 1479–1482). A plugin that must load on stock Linux SH3D
+  has to declare `1.8` and compile for Java 8 (flagged in `docs/decisions.md` P-001).
 - **Plugins folder name** is `plugins` under the application folder (`SweetHome3D.java`:170);
   CLAUDE.md's per-OS paths are the user-level locations.
 - **G2 is reproducible from the plugin.** `PhotoObject3DFactory` is package-private, but it only

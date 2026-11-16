@@ -5,6 +5,7 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 
 | Date | Decision | Why | Alternatives considered |
 | --- | --- | --- | --- |
+| 2026-11-16 | Runtime target = installed SH3D **7.6.1** (Windows, `C:\Program Files\Sweet Home 3D`, bundled JRE 11.0.18): same version as the reference source, so no source/runtime differences to log | Read from the install's `SweetHome3D.jar`: `applicationVersion=7.6.1`, `Home.CURRENT_VERSION=7400` | — |
 | 2026-11-16 | Build SH3D in a copy (`out/sh3d-build`, git-ignored), never inside `vendor/` | The default Ant target writes `build/` and `install/SweetHome3D-7.6.1.jar` into the source tree; a copy keeps `vendor/` byte-identical to upstream | Build in place (adds files under `vendor/`); Ant `-Dbasedir` (breaks relative `src` paths) |
 | 2026-11-16 | JDK 11 (Temurin 11.0.33+10) and Ant 1.10.18 unpacked in `~/.local/opt`, SHA-256/512 verified | No sudo needed; Arch ships only a Java 27 runtime here; SH3D bundles Java 11 on Windows, so 11 is the runtime to match | `pacman -S jdk11-openjdk ant` (system-wide, needs sudo) |
 | 2026-11-16 | Git root is `sh3d-gpu/` (branch `main`); SH3D source lives in git-ignored `vendor/SweetHome3D-7.6.1-src`; `.claude/settings.json` (Superpowers plugin) is force-added because the global gitignore excludes `.claude` | Matches CLAUDE.md layout and README setup; keeps 240 MB of upstream source out of history | Repo one level up tracking the source (first attempt, replaced with Suhayb's OK) |
@@ -19,3 +20,142 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 | 2026-11-05 | LuxCoreRender 2.10.x (CUDA + OptiX) + OIDN 2.x | NVIDIA-only target; Apache-2.0; arch-viz focus | Cycles (fallback if other vendors needed), Mitsuba 3, OSPRay |
 | 2026-11-05 | Scope: NVIDIA on Windows/Linux, stills only, physically based look; personal POC first, then cloud service | Suhayb's answers | Video; matching SunFlow's look |
 | 2026-11-05 | GPL obligations: plugin GPL-compatible; cloud API and worker may stay closed | GPL follows distribution; SH3D is GPL v2-or-later, so GPLv3 + Apache-2.0 is possible | — (not legal advice) |
+
+## Proposal P-001: plugin skeleton (awaiting Suhayb's OK)
+
+Status: **proposed 16 Nov 2026, not built.** Phase 0 step 5. Nothing under `plugin/` exists yet.
+Once approved, the agreed parts move into the table above as decisions.
+
+### Flag first: Java 8 on Linux
+
+`build.xml` packs a **Java 8** runtime into the official Linux tarball (`javaHome_linux_x64 =
+jre1.8.0_202`, build.xml:58, copied to `runtime/` at 1479–1482). Windows ships Zulu 11
+(build.xml:52; your install has 11.0.18) and macOS Zulu 15 (build.xml:53–54). A plugin compiled for Java 11 with `javaMinimumVersion=11` is rejected on
+stock Linux SH3D, with only a `System.err` line (PluginManager:188–193). Linux is a target
+platform.
+
+- **Recommended:** compile with `--release 8`, declare `javaMinimumVersion=1.8`. Costs: no `var`,
+  no `java.net.http` (use `HttpURLConnection` in Phase 4). SH3D itself targets 1.8 (build.xml:44–49).
+- **As briefed:** `--release 11`, `javaMinimumVersion=11`; Linux users must run SH3D on Java 11+.
+
+Both options build with the JDK 11 toolchain. Unconfirmed on a real Linux install; worth one check.
+
+### Gradle layout
+
+```
+plugin/
+  settings.gradle.kts           rootProject.name = "sh3d-gpu-plugin"
+  build.gradle.kts              see below
+  gradle/wrapper/               wrapper pinned with distributionSha256Sum
+  gradlew, gradlew.bat
+  src/main/java/sh3dgpu/plugin/      Plugin + actions        (SH3D plugin, model, viewcontroller)
+  src/main/java/sh3dgpu/ui/          GPU Photo dialog (Phase 1)
+  src/main/java/sh3dgpu/sidecar/     process + protocol client (Phase 1)
+  src/main/java/sh3dgpu/exporter/    the only package that imports javax.media.j3d / javax.vecmath
+  src/main/resources/ApplicationPlugin.properties
+  src/main/resources/sh3dgpu/plugin/package.properties   action labels (localisable)
+  src/test/java/...                  JUnit 5, each test tagged with its AC id
+  src/test/resources/                small .sh3d fixtures
+```
+
+`build.gradle.kts` (sketch):
+
+```kotlin
+plugins { java }
+
+java { toolchain { languageVersion.set(JavaLanguageVersion.of(11)) } }
+tasks.withType<JavaCompile>().configureEach { options.release.set(8) }   // or 11, see flag
+
+// Machine-specific: set in ~/.gradle/gradle.properties or pass -P. Never committed.
+val sh3dJar   = providers.gradleProperty("sh3dJar").get()     // .../lib/SweetHome3D.jar
+val java3dDir = providers.gradleProperty("java3dDir").get()   // .../lib/java3d-1.6 (or lib/ in a source build)
+val sh3d = files(sh3dJar) + fileTree(java3dDir) { include("j3dcore.jar", "j3dutils.jar", "vecmath.jar") }
+
+dependencies {
+    compileOnly(sh3d)                       // provided by SH3D at runtime, never packed
+    testImplementation(sh3d)                // tests run against the same jars
+    testImplementation(platform("org.junit:junit-bom:5.+"))   // exact version pinned at scaffold time
+    testImplementation("org.junit.jupiter:junit-jupiter")
+}
+
+tasks.jar { archiveExtension.set("sh3p") }  // a .sh3p is a JAR; output build/libs/*.sh3p
+tasks.test { useJUnitPlatform() }
+```
+
+- **Compile against:** this machine's install,
+  `sh3dJar=/mnt/c/Program Files/Sweet Home 3D/lib/SweetHome3D.jar` and
+  `java3dDir=/mnt/c/Program Files/Sweet Home 3D/lib/java3d-1.6` (both 7.6.1). CI or a clean clone can
+  point at the source build instead (`out/sh3d-build/build/SweetHome3D.jar`, `out/sh3d-build/lib`).
+- **No runtime dependencies** in the `.sh3p` for v1: the glTF/GLB and JSON writers are small and
+  hand-written, which keeps the plugin small and free of class clashes with other plugins.
+  Test-only: JUnit, a JSON Schema validator; `gltf-validator` runs from CI via `npx`.
+- **Gradle runtime:** Gradle 9 needs Java 17+ to run. Either download a user-local Temurin 21 for
+  the Gradle daemon (toolchain stays 11), or pin Gradle 8.14.x, which runs on the JDK 11 we have.
+  Recommend the first; needs your OK for the download.
+- **Thresholds in tests:** a small generator turns the workbook's Thresholds sheet into
+  `config/thresholds.json`; tests read it, never literals (CLAUDE.md). Needs `openpyxl`, which is
+  not installed here (`xlsx_to_md.py` needs it too).
+
+### Action name and menu
+
+| Action prefix | `NAME` | `MENU` | `TOOL_BAR` | Use case |
+| --- | --- | --- | --- | --- |
+| `GPU_PHOTO` | `GPU Photo…` | `Tools` | false | UC-03, UC-05 (AC-03-1) |
+| `EXPORT_RENDER_SCENE` | `Export Render Scene…` | `Tools` | false | UC-10, [UC-32] diagnostics |
+
+SH3D has no Tools menu by default (File, Edit, Furniture, Plan, 3D view, Help: HomePane:1334–1343),
+so the first plugin asking for `Tools` creates it before Help, and later ones join it
+(HomePane:1346–1379). Labels live in `package.properties` so they can be translated.
+Alternative: put `GPU Photo…` in the **3D view** menu next to SH3D's own “Create photo…”
+(needs AC-03-1 reworded).
+
+### `ApplicationPlugin.properties`
+
+All eight required keys (PluginManager:185–209), plus the optional `id`:
+
+```properties
+id=sh3d-gpu-render
+name=SH3D GPU Render
+class=sh3dgpu.plugin.GpuRenderPlugin
+description=Photo rendering on NVIDIA GPUs with LuxCoreRender, run in a separate process.
+version=0.1.0
+license=GNU GPL v2 or later
+provider=Suhayb
+applicationMinimumVersion=7.4
+javaMinimumVersion=1.8
+```
+
+Open choices: product name (CLAUDE.md asks for our own, not “Sweet Home 3D”), `provider`,
+licence (GPL v2+ matches SH3D and keeps v3 open; the plugin has no Apache-2.0 code in process),
+and `javaMinimumVersion` per the flag above. Unit test `AC_03_2_PluginPropertiesTest` checks the
+eight keys and runs the version check copied from PluginManager:239–257 against 7400.
+
+### `exporter` classes mapped to rules
+
+| Class | Does | Rules | Copied from |
+| --- | --- | --- | --- |
+| `HomeSnapshot` | On the EDT: clone the home, empty selection, set `subpartSizeUnderLight = 0` on the clone, list viewable items | G1, G15, G18 | PhotoPanel:797–800; PR:221–227 |
+| `PhotoObjectFactory` | `Object3DBranchFactory` subclass: drawing mode off, no dimension lines, rooms without ceiling for the top camera | G2 | APR:534–549 |
+| `GroundBuilder` | 1E7 cm `Ground3D`, lowered 0.1 cm | G3 | PR:258–264 |
+| `SceneGraphWalker` | Walk Group / TransformGroup / Link / Shape3D with accumulated transforms; drop invisible and fully transparent shapes | G5 | PR:708–758 |
+| `GeometryExtractor` | All `GeometryArray` kinds incl. strips and fans; winding for `CULL_FRONT`; normal flip; generated UVs and baked texture transform | G7, G14 | PR:840–1180; APR:291–296, 323–454 |
+| `TriangleDeduplicator` | Identical and reversed triangles per geometry; reports `doubleSided` | G6 | APR:456–505 |
+| `GeometryGuards` | NaN normals, UVs above 1E9 | G8 | PR:1228–1250 |
+| `MaterialMapper` | Mirror, textured alpha, glass, glossy, unlit; walls/rooms/ground opaque; sRGB → linear | G4, G9, T8–T11 | PR:1265–1404 |
+| `LightUnits` | **The one place** SH3D power becomes watts | T1, T2, T3 | PR:347–353, 788–790, 1420–1444 |
+| `LightExporter` | Point sources (positions incl. deformations), mesh lights, ceiling area lights | G10, G16, G17, G19, T3 | PR:302–438, 740–790, 1410–1448 |
+| `SunSky` | Sun direction, night threshold, sky mode, G11 equirectangular map | G11, G12, T4, T5 | APR:278–285; PR:267–299, 512–558 |
+| `CameraExporter` | Pose, horizontal → vertical FOV (63° when 0), lens, DOF, image shape | G13, G20 | PR:582–627; PhotoPanel:829–835; HomeComponent3D:1192–1196 |
+| `AxisConvention` | J3D cm Y-up → contract m Z-up; `SH3D_world` root rotation | contract §3 | — |
+| `GlbWriter` | glTF 2.0 binary with the KHR extensions in the contract | contract §2 | — |
+| `RenderJsonWriter` | `SH3D_render` JSON per `schema/sh3d_render.schema.json` | contract | — |
+| `ExportReport` | Per-rule counters written to `exportReport` | AC-10-2 | — |
+| `SceneExporter` | Entry point: `export(HomeSnapshot, ExportOptions) → ScenePackage`, off the EDT | all | — |
+
+Each copied method carries a comment with its `vendor/...:LINE` source (GPL attribution).
+
+Outside `exporter`: `plugin.GpuRenderPlugin` (`getActions()`), `plugin.GpuPhotoAction`,
+`plugin.ExportSceneAction`; `ui` and `sidecar` packages hold only Phase 1 code.
+
+**Waiting for your OK** on: Java 8 vs 11, Gradle runtime (JDK 21 download or Gradle 8.14),
+menu placement, product name, provider and licence. No `plugin/` code until then.

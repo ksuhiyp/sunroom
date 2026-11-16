@@ -37,6 +37,7 @@ is Suhayb's; nothing here changes it. IDs in brackets are proposals.
 | --- | --- | --- | --- |
 | TH-11 | −0.075 rad | It is a sine, not an angle (APR:282–283); the angle is −0.07507 rad | Parameter “sin(sun elevation) below which the sun is off”, value −0.075, unit none. Same behaviour |
 | TH-13 | 0.98 SSIM for four different checks | One number for light-off (AC-11-1), denoise (AC-20-1), regression (AC-24-1) and local vs cloud (AC-26-2). 0.98 is tight for path-traced noise across GPUs | Split into [TH-13a] regression, [TH-13b] same-engine GPU/CPU, [TH-13c] denoise; set values from Phase 2 renders (start at 0.95) |
+| TH-08 | 120 s placeholder | Phase 0 measured SunFlow level 4 at 248.1 s and the GPU at 18–25 s for Example7, 1024 px (`docs/phase0-results.md`) | **25 s**, status Measured; keeps TH-07 (10×) satisfied |
 | TH-16 | 120 s cold-start overhead | A scale-to-zero spot GPU must boot (~1 min) and pull a multi-GB CUDA image (minutes) before rendering | Measure in P4; expect 3–5 min cold, or keep one warm worker during business hours (conflicts with TH-26) |
 | TH-24 | 8 GB, “pending your GPU model” | GPU is now known: RTX 3070 Ti, 8 GB, driver 621.01. Value stands; meaning varies per AC (min supported vs. used) | Mark Verified; fix the AC wording in section 1 |
 | TH-25 | source PhotoPanel:829–836 | Exact lines are 829–835 | Update source |

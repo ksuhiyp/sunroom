@@ -123,6 +123,11 @@ a material test scene.
 Renderer requirement for unlit: the surface shows its colour unchanged by lights and does not
 light other surfaces (AC-15-3).
 
+Renderer requirement for thin glass (Phase 0 finding): glass written without
+`KHR_materials_volume` is thin-walled and must let **shadow rays through** (LuxCore `archglass`).
+Refracting window panes block direct sunlight, so sun patches only arrive as caustics: missing at
+64 spp and speckled at 1024 spp in the Example7 test.
+
 ## 6. Camera
 
 From SH3D `Camera` (x, y, z in cm, yaw, pitch, fieldOfView in rad, lens), copied from PR:582–627:
@@ -258,6 +263,11 @@ benchmark (TH-08) sets them:
 
 Rendering stops at whichever halt comes first. `quality.device` is `auto` (GPU, then CPU
 fallback), `gpu` or `cpu`.
+
+Renderer requirement (Phase 0 finding, `docs/phase0-results.md`): when `denoise` is on, the
+renderer must give OIDN **albedo and normal** guide passes; colour-only denoising smears
+textures. Phase 0 measured 64 spp + guided OIDN at 18.3 s for Example7 at 1024 px on an
+RTX 3070 Ti, 13.5× SunFlow level 4 on the same PC.
 
 ## 10. Object ids
 

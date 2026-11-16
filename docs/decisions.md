@@ -5,6 +5,9 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 
 | Date | Decision | Why | Alternatives considered |
 | --- | --- | --- | --- |
+| 2026-11-16 | P-001 approved: plugin named **Sunroom**, `GPU Photo…` in a **Tools** menu, licence **GPL v2 or later**; the renderer (`render-core`) gets its own licence, proprietary or Apache-2.0, chosen before it is first distributed | Suhayb's OK on the proposal below | See P-001 |
+| 2026-11-16 | Claude builds in WSL; Suhayb installs and tests on Windows (SH3D 7.6.1 runs there) | Suhayb's answer; the plugin is platform-neutral Java, the renderer will need a Windows build (Phase 1) | Claude installs into the Windows plugins folder from WSL |
+| 2026-11-16 | Plugin tests load the built `.sh3p` with SH3D's own `PluginManager`, on a classpath without the plugin's classes | Tests the real loader (version gate, required keys, class loading) instead of a copy of its rules | Unit tests on the properties file only |
 | 2026-11-16 | Plugin bytecode targets **Java 8** (`--release 8`, `javaMinimumVersion=1.8`), compiled with the JDK 11 toolchain | Stock Linux SH3D bundles JRE 8u202 (build.xml:58, 1479–1482); a Java 11 plugin is skipped there. Suhayb's choice | Java 11 (as first briefed) |
 | 2026-11-16 | Gradle 9 runs on user-local Temurin **21.0.13+9** (`~/.local/opt`, SHA-256 verified); compile and test use the JDK 11 toolchain | Gradle 9 needs Java 17+ to run. Suhayb approved the download | Gradle 8.14 on JDK 11 |
 | 2026-11-16 | Golden scenes = SweetHome3DExample7 + Modern Flat, Tiny flat 35 m², Alps Hotel (3 optional extras), picked by measured content; `golden/scenes.json` + `fetch.py`; `.sh3d` files never committed | Gallery homes carry no licence (site: © Space Mushrooms, all rights reserved); SHA-256 keeps runs reproducible; stand in for Suhayb's own homes in AC-01-1 | Commit the files (licence, ~55 MB); Git LFS |
@@ -25,10 +28,12 @@ Entries up to 16 Nov 2026 were made in the claude.ai planning chat.
 | 2026-11-05 | Scope: NVIDIA on Windows/Linux, stills only, physically based look; personal POC first, then cloud service | Suhayb's answers | Video; matching SunFlow's look |
 | 2026-11-05 | GPL obligations: plugin GPL-compatible; cloud API and worker may stay closed | GPL follows distribution; SH3D is GPL v2-or-later, so GPLv3 + Apache-2.0 is possible | — (not legal advice) |
 
-## Proposal P-001: plugin skeleton (awaiting Suhayb's OK)
+## Proposal P-001: plugin skeleton (approved 16 Nov 2026)
 
-Status: **proposed 16 Nov 2026, not built.** Phase 0 step 5. Nothing under `plugin/` exists yet.
-Once approved, the agreed parts move into the table above as decisions.
+Status: **approved and scaffolded 16 Nov 2026** (`plugin/`, commit “Scaffold the Sunroom
+plugin”). The skeleton has the plugin class, the `GPU Photo…` action (an “installed” message
+for now), the properties and the integration tests. `Export Render Scene…` and the
+`exporter` classes below are Phase 1 work.
 
 ### Java 8 on Linux (decided 16 Nov 2026: Java 8)
 
@@ -190,6 +195,5 @@ Each copied method carries a comment with its `vendor/...:LINE` source (GPL attr
 Outside `exporter`: `plugin.GpuRenderPlugin` (`getActions()`), `plugin.GpuPhotoAction`,
 `plugin.ExportSceneAction`; `ui` and `sidecar` packages hold only Phase 1 code.
 
-**Decided 16 Nov:** Java 8, Gradle 9 on Temurin 21. **Still waiting for your OK** on: the name
-Sunroom, the licence split above, menu placement (Tools by default), and the go to scaffold
-`plugin/`. No `plugin/` code until then.
+**Decided 16 Nov:** Java 8, Gradle 9 on Temurin 21, name Sunroom, licence split, Tools menu,
+scaffold approved.

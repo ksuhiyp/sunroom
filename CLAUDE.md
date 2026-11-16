@@ -93,7 +93,8 @@ Fill these in as each component is scaffolded; keep them working.
 | Regenerate `requirements.md` | `.venv/bin/python docs/requirements/xlsx_to_md.py` |
 | Validate an `SH3D_render` JSON | `.venv/bin/python -c 'import json,sys; from jsonschema import Draft202012Validator as V; V(json.load(open("schema/sh3d_render.schema.json"))).validate(json.load(open(sys.argv[1]))); print("valid")' schema/examples/example-home.sh3d_render.json` |
 | Fetch golden scenes | `python3 golden/fetch.py` (4 required, ~55 MB, SHA-256 checked; `--all` adds 3 optional). Files land in git-ignored `golden/scenes/`; never commit them (see `golden/README.md`) |
-| Build plugin | `cd plugin && JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build` (Gradle runs on Temurin 21; the Java 11 toolchain compiles with `--release 8`). Not scaffolded yet: awaits P-001 OK |
+| Regenerate `config/thresholds.json` | `.venv/bin/python docs/requirements/thresholds_to_json.py` (after every workbook edit; tests read thresholds only from this file) |
+| Build and test plugin | `cd plugin && JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build` → `plugin/build/libs/Sunroom-<version>.sh3p`. Gradle runs on Temurin 21; JDK 11 toolchain, `--release 8`. `build` runs `integrationTest`, which loads the `.sh3p` with SH3D's real `PluginManager` (AC-03-1, AC-03-2). Needs `~/.gradle/gradle.properties`: `org.gradle.java.installations.paths=<JDK 11>`, `sunroom.sh3dJar`, `sunroom.java3dDir` (falls back to `out/sh3d-build`) |
 | Install plugin locally | From WSL: `A=$(cmd.exe /c 'echo %APPDATA%' 2>/dev/null); P="$(wslpath "${A%$'\r'}")/eTeks/Sweet Home 3D/plugins"; mkdir -p "$P" && cp plugin/build/libs/*.sh3p "$P"/`, then restart SH3D |
 | Build sidecar | `cmake -S render-core -B render-core/build && cmake --build render-core/build` |
 | Render a golden scene | `render-core/build/sh3d-gpu-render --scene golden/<name>.glb --out out/<name>.png` |

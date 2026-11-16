@@ -1,12 +1,14 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Builds a LuxCore scene from a scene-contract package (docs/scene-contract.md sections 5 to 8).
 
-Geometry comes from the `.glb` (one PLY file per primitive, under `<work>/lux/`), materials from
+Geometry comes from the `.glb` (one PLY file per primitive, under `<work>/lux/`, named relative to it: see
+`_parse_in`), materials from
 `materials.material_props`, and camera, sun, sky and point lights from the `SH3D_render` JSON. The `.glb`'s own
 lights and camera are ignored. Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,15 +48,17 @@ def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
 def write_ply(path: Path, prim: Primitive) -> None:
     """Binary little-endian PLY of one primitive: `x y z`, then `nx ny nz` and `s t` when present.
 
-    glTF's v points down the image and LuxCore's up, so the file holds `1 - v`; nothing else flips it. LuxCore
-    2.10.1 reads UVs from the vertex properties `s` and `t` only: `u` and `v` are silently dropped.
+    UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as
+    glTF's v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a
+    `1 - v` turned it upside down). LuxCore 2.10.1 reads UVs from the vertex properties `s` and `t` only: `u` and
+    `v` are silently dropped.
     """
     columns, names = [prim.positions], ["x", "y", "z"]
     if prim.normals is not None:
         columns.append(prim.normals)
         names += ["nx", "ny", "nz"]
     if prim.uvs is not None:
-        columns.append(np.column_stack([prim.uvs[:, 0], 1 - prim.uvs[:, 1]]))
+        columns.append(prim.uvs)
         names += ["s", "t"]
     vertices = np.hstack(columns).astype("<f4")
     faces = np.empty(len(prim.indices), dtype=_PLY_FACE)
@@ -81,8 +85,25 @@ def build_scene(pkg: Package, work: Path, config: Config) -> tuple[pyluxcore.Sce
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
 
     scene = pyluxcore.Scene()
-    scene.Parse(props)
+    _parse_in(lux, scene, props)
     return scene, SceneStats(triangles, point_lights, sun, notes)
+
+
+def _parse_in(folder: Path, scene: pyluxcore.Scene, props: pyluxcore.Properties) -> None:
+    """`scene.Parse(props)` with `folder` as the working directory, restored afterwards (ruling R13).
+
+    Shapes name their PLY files relative to it (ASCII names): LuxCore opens PLY files with a narrow fopen, which on
+    Windows cannot open a non-ASCII path, while a relative name resolves against the working directory the OS keeps
+    in UTF-16. LuxCore reads every PLY inside Parse (measured on Linux and Windows: files deleted right after Parse
+    still render). The working directory is per process: nothing else may rely on it while a scene is built.
+    Textures keep absolute paths: LuxCore reads those through OpenImageIO, which opens non-ASCII paths on Windows.
+    """
+    previous = os.getcwd()
+    os.chdir(folder)
+    try:
+        scene.Parse(props)
+    finally:
+        os.chdir(previous)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -130,7 +151,7 @@ def _add_geometry(props: pyluxcore.Properties, gltf: Gltf, lux: Path, texture_fi
             defined.add(material)
         ply = lux / f"s{index}.ply"
         write_ply(ply, prim)
-        _set(props, {f"scene.shapes.s{index}.type": "mesh", f"scene.shapes.s{index}.ply": str(ply),
+        _set(props, {f"scene.shapes.s{index}.type": "mesh", f"scene.shapes.s{index}.ply": ply.name,  # see _parse_in
                      f"scene.objects.o{index}.shape": f"s{index}", f"scene.objects.o{index}.material": material})
         triangles += len(prim.indices)
     return triangles

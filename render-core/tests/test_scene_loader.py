@@ -2,7 +2,9 @@
 """Scene builder: contract package -> LuxCore scene. Building needs no GPU; tests read the scene back with ToProperties()."""
 import io
 import math
+import os
 import time
+from pathlib import Path
 
 import numpy as np
 import pyluxcore
@@ -189,6 +191,29 @@ def test_paths_with_spaces_and_non_ascii(tmp_path):
     assert scene.GetObjectCount() == len(package.gltf.primitives)
 
 
+def test_luxcore_gets_ascii_mesh_paths(tmp_path, monkeypatch):
+    """Ruling R13. LuxCore opens PLY files with a narrow fopen, which on Windows fails for a non-ASCII path (a job
+    folder under C:\\Users\\Jöns, or `jöb Ω 1`: "Unable to read PLY mesh file"). Shapes therefore name their files
+    relative to the working directory, which is the PLY folder during Parse and is restored afterwards."""
+    parsed = []
+
+    class RecordingScene(pyluxcore.Scene):
+        def Parse(self, props):
+            parsed.append((pyluxcore.Properties(props), os.getcwd()))
+            super().Parse(props)
+
+    monkeypatch.setattr(pyluxcore, "Scene", RecordingScene)
+    folder = tmp_path / "jöb Ω 1"
+    package = load_package(fixturegen.make_package(folder / "package"))
+    before = os.getcwd()
+    build_scene(package, folder / "work", CONFIG)
+    assert os.getcwd() == before
+    [(props, cwd)] = parsed
+    plys = [props.Get(f"{shape}.ply").GetString() for shape in props.GetAllUniqueSubNames("scene.shapes")]
+    assert len(plys) == len(package.gltf.primitives)
+    assert all(ply.isascii() and not os.path.isabs(ply) and (Path(cwd) / ply).is_file() for ply in plys), plys
+
+
 def test_primitive_without_material_gets_a_default(tmp_path):
     package = load_package(fixturegen.make_package(tmp_path / "package"))
     package.gltf.primitives[0].material = None
@@ -228,7 +253,7 @@ def test_write_ply_full(tmp_path):
     assert vertices[:, :3] == pytest.approx(prim.positions)
     assert vertices[:, 3:6] == pytest.approx(prim.normals)
     assert vertices[:, 6] == pytest.approx(prim.uvs[:, 0])
-    assert vertices[:, 7] == pytest.approx(1 - prim.uvs[:, 1])  # glTF v points down, LuxCore's up: flipped here, once
+    assert vertices[:, 7] == pytest.approx(prim.uvs[:, 1])  # v as glTF has it: LuxCore's t = 0 is the image's top too
     assert (faces == prim.indices).all()
 
 
@@ -253,7 +278,7 @@ def test_luxcore_reads_the_ply_uvs(tmp_path):
     scene.SaveMesh("s0", str(tmp_path / "back.ply"))
     names, vertices, faces = read_ply(tmp_path / "back.ply")
     assert names[-2:] == ["s", "t"]
-    assert sorted(vertices[:, -1].tolist()) == pytest.approx(sorted(1 - uv for uv in (1, 1, 0.25, 0)))
+    assert sorted(vertices[:, -1].tolist()) == pytest.approx(sorted([1, 1, 0.25, 0]))
 
 
 # Real renders (PATHCPU, a few milliseconds): what LuxCore does with the camera and the UVs, not what we assume.
@@ -286,7 +311,8 @@ def wall_package(half_width, half_height, width, height, texture=None, colour=(1
 
 
 def render_rgb(package, work, white_sky=True):
-    """Linear RGB, shape (height, width, 3), of `package`, under a white constant sky unless `white_sky` is off."""
+    """Linear RGB, shape (height, width, 3), top row first, of `package`, under a white constant sky unless
+    `white_sky` is off. LuxCore's float buffers are bottom-up (checked against its own saved PNG), so rows are flipped."""
     scene, _ = build_scene(package, work, CONFIG)
     if white_sky:
         sky = pyluxcore.Properties()
@@ -307,7 +333,7 @@ def render_rgb(package, work, white_sky=True):
     session.Stop()
     image = np.zeros((height, width, 3), dtype=np.float32)
     session.GetFilm().GetOutputFloat(pyluxcore.FilmOutputType.RGB, image)
-    return image
+    return image[::-1]
 
 
 @pytest.mark.parametrize("width, height", [(96, 64), (64, 96), (64, 64)])

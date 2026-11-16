@@ -16,6 +16,7 @@ IMAGE = Path("textures") / "floor.png"
 NAME = "m"
 PREFIX = f"scene.materials.{NAME}."
 COLOUR = [0.2, 0.4, 0.6, 1.0]
+WHITE = [1.0, 1.0, 1.0, 1.0]  # a white base colour leaves a texture bare
 
 
 def material(*, colour=COLOUR, roughness=None, texture=None, extensions=None, **fields):
@@ -127,6 +128,22 @@ def test_textured_blend_has_alpha_texture_times_factor():
     assert alpha["file"] == str(IMAGE)
 
 
+def test_texture_is_multiplied_by_a_non_white_base_colour():
+    """glTF core: base colour = baseColorFactor x baseColorTexture (the fixture's floor has a 0.5 grey factor)."""
+    grey = [0.5, 0.5, 0.5, 1.0]
+    props = props_of(material(colour=grey, roughness=1, texture=3), {3: IMAGE})
+    tint = texture(props, own(props, "kd"))
+    assert tint["type"] == "scale"
+    assert tint["texture2"] == grey[:3]
+    assert texture(props, tint["texture1"])["type"] == "imagemap"
+    assert texture(props, tint["texture1"])["gamma"] == 2.2
+
+
+def test_white_base_colour_leaves_the_texture_bare():
+    props = props_of(material(colour=[1, 1, 1, 0.6], roughness=1, texture=3, alphaMode="BLEND"), {3: IMAGE})
+    assert texture(props, own(props, "kd"))["type"] == "imagemap"
+
+
 def test_textured_opaque_has_no_transparency():
     props = props_of(material(colour=[1, 1, 1, 1], roughness=1, texture=3), {3: IMAGE})
     assert texture(props, own(props, "kd"))["type"] == "imagemap"
@@ -134,7 +151,7 @@ def test_textured_opaque_has_no_transparency():
 
 
 def test_textured_shiny_keeps_the_texture_under_glossy2():
-    props = props_of(material(roughness=0.29, texture=3), {3: IMAGE})
+    props = props_of(material(colour=WHITE, roughness=0.29, texture=3), {3: IMAGE})
     assert own(props, "type") == "glossy2"
     assert texture(props, own(props, "kd"))["type"] == "imagemap"
 
@@ -169,7 +186,7 @@ def test_checks_run_in_contract_order():
     """Mirror beats texture and glass; texture beats glass (section 5: checked in this order)."""
     mirror = props_of(material(texture=3, extensions=TRANSMISSIVE, extras={"sh3d": {"kind": "mirror"}}), {3: IMAGE})
     assert own(mirror, "type") == "mirror"
-    textured_glass = props_of(material(roughness=1, texture=3, extensions=TRANSMISSIVE), {3: IMAGE})
+    textured_glass = props_of(material(colour=WHITE, roughness=1, texture=3, extensions=TRANSMISSIVE), {3: IMAGE})
     assert own(textured_glass, "type") == "matte"
     assert texture(textured_glass, own(textured_glass, "kd"))["type"] == "imagemap"
 
@@ -185,7 +202,8 @@ def test_fixture_materials(tmp_path):
     package = load_package(fixturegen.make_package(tmp_path, texture=b"png"))
     by_name = {m["name"]: m for m in package.gltf.json["materials"]}
     floor = material_props("floor", by_name["floor"], {0: tmp_path / "floor.png"}, TUNABLES)
-    assert texture(floor, floor["scene.materials.floor.kd"])["type"] == "imagemap"
+    tint = texture(floor, floor["scene.materials.floor.kd"])  # the floor's 0.5 grey factor multiplies its texture
+    assert tint["type"] == "scale" and texture(floor, tint["texture1"])["type"] == "imagemap"
     paint = material_props("paint", by_name["paint"], {}, TUNABLES)
     assert paint["scene.materials.paint.type"] == "matte"
     glass = material_props("glass", by_name["glass"], {}, TUNABLES)

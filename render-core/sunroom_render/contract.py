@@ -58,15 +58,16 @@ def load_package(json_path: Path) -> Package:
     try:
         with glb_path.open("rb") as file:
             actual = hashlib.file_digest(file, "sha256").hexdigest()
-    except OSError as error:
-        raise ContractError(BAD_SCENE, f"cannot read {glb_path.name}: {error}") from error
+    except Exception as error:  # OSError, but also ValueError for a name the schema allows, e.g. "a\0.glb"
+        raise ContractError(BAD_SCENE, f"cannot read {glb_path.name!r}: {error}") from error
     if actual != render["gltf"]["sha256"]:
         raise ContractError(BAD_SCENE, f"{glb_path.name} does not match the sha256 in {json_path.name}")
 
     try:
         gltf = read_glb(glb_path, render["gltf"]["rootNode"])
-    except (KeyError, IndexError, ValueError) as error:
-        # ValueError covers GlbError, json.JSONDecodeError and numpy's LinAlgError: all of them are damage
-        # in a file whose hash matched, so the scene is bad, not the renderer.
+    except Exception as error:
+        # R8: whatever read_glb raises (GlbError, KeyError, IndexError, ValueError with JSONDecodeError and
+        # numpy's LinAlgError, TypeError and AttributeError from odd glTF JSON, ...) is damage in a file
+        # whose hash matched, so the scene is bad, not the renderer.
         raise ContractError(BAD_SCENE, f"{glb_path.name} cannot be read: {type(error).__name__}: {error}") from error
     return Package(render, gltf, folder)

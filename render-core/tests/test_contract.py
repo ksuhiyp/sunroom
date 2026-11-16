@@ -91,6 +91,22 @@ def test_singular_node_transform_is_bad_scene(tmp_path):
     assert_bad_scene(path)
 
 
+def test_structurally_odd_gltf_json_is_bad_scene(tmp_path):
+    """R8 (clarified): TypeError and AttributeError from read_glb are bad-scene too; a node that is a string."""
+    path = fixturegen.make_package(tmp_path)
+    document, binary = _split_chunks((tmp_path / "room.glb").read_bytes())
+    document["nodes"][1] = "x"
+    replace_glb(path, fixturegen.pack_glb(document, binary))
+    assert_bad_scene(path)
+
+
+def test_uri_with_an_embedded_nul_is_bad_scene(tmp_path):
+    """The schema allows "a\\u0000.glb"; opening such a path raises ValueError, which must not escape."""
+    path = fixturegen.make_package(tmp_path)
+    edit_json(path, lambda r: r["gltf"].update(uri="a\u0000.glb"))
+    assert_bad_scene(path)
+
+
 def test_root_node_outside_the_glb_is_bad_scene(tmp_path):
     """R8: an IndexError inside read_glb is bad-scene too, not an internal error."""
     path = fixturegen.make_package(tmp_path)

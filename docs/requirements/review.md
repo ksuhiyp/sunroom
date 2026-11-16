@@ -39,7 +39,7 @@ is Suhayb's; nothing here changes it. IDs in brackets are proposals.
 | TH-16 | 120 s cold-start overhead | A scale-to-zero spot GPU must boot (~1 min) and pull a multi-GB CUDA image (minutes) before rendering | Measure in P4; expect 3–5 min cold, or keep one warm worker during business hours (conflicts with TH-26) |
 | TH-24 | 8 GB, “pending your GPU model” | GPU is now known: RTX 3070 Ti, 8 GB, driver 621.01. Value stands; meaning varies per AC (min supported vs. used) | Mark Verified; fix the AC wording in section 1 |
 | TH-25 | source PhotoPanel:829–836 | Exact lines are 829–835 | Update source |
-| TH-20 | “Agreed”, derived from TH-29 | TH-29 is a placeholder, so TH-20 cannot be agreed yet. Also shows as 0.0153866666666667 in the AC table but 0.0154 in Thresholds | Status Proposed until TH-29 is measured; round the formula cell (or `xlsx_to_md.py`) |
+| TH-20 | “Agreed”, derived from TH-29 | TH-29 is a placeholder, so TH-20 cannot be agreed yet. Also shows as 0.0153866666666667 in the AC table but 0.0154 in Thresholds | Status Proposed until TH-29 is measured. The AC sheet's Threshold column is a text formula (`INDEX(…)&" "&INDEX(…)`), so Excel writes the full float; wrap the value in `TEXT(…,"0.####")` |
 
 ## 3. Render Rules sheet: updates from the verified audit
 

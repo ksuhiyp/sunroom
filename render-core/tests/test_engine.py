@@ -135,24 +135,73 @@ def test_frames_arrive_within_th04(tmp_path, probe):
         assert 0 <= frame["progress"] <= 100
 
 
+def log_lines(folder):
+    return (folder / "renderer.log").read_text(encoding="utf-8").splitlines()
+
+
 def test_stop_within_th05(tmp_path, probe):
+    """Ruling R17: a stopped render is not denoised (final.png from the preview pipeline, final.exr the raw film)."""
     done, _, stopped_at = render(package(tmp_path / "job", LONG_RENDER), probe, stop_after_s=STOP_AFTER_S, device="cpu")
     assert time.monotonic() - stopped_at <= TH05
     assert done["type"] == "done", done
     assert done["stopped"] is True
+    assert "stopped: not denoised" in done["notes"]
     assert (tmp_path / "job" / "preview.png").is_file()
-    assert os.path.isfile(done["images"]["png"])
+    assert os.path.isfile(done["images"]["png"]) and os.path.isfile(done["images"]["exr"])
+    assert not any("Applying single OIDN" in line for line in log_lines(tmp_path / "job"))
 
 
-def test_denoiser_runs_once_for_the_final_image(tmp_path, probe):
-    """LuxCore's adaptive sampler runs image pipeline 0 every few dozen samples while rendering. If OIDN sat in that
-    pipeline it would run each time, stalling the render loop for seconds at full size (measured: 1.5 to 7 s at
-    1024 x 768), so OIDN runs once, after the halt."""
+def assert_stopped_before_rendering(done, folder, started):
+    """Ruling R16: no RenderSession was created (so no kernel compilation either), `done` came within TH-05, and
+    its images exist: black, as nothing was rendered."""
+    assert time.monotonic() - started <= TH05
+    assert done["type"] == "done", done
+    assert done["stopped"] is True
+    assert done["samples"] == 0
+    assert done["times"]["firstSample_s"] is None  # ruling R18
+    assert "stopped: not denoised" in done["notes"]
+    assert pixels(done["images"]["png"]).max() == 0
+    assert pixels(done["images"]["png"]).shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
+    assert os.path.isfile(done["images"]["exr"])
+    assert not any("Allocating intersection device" in line for line in log_lines(folder))
+
+
+def test_stop_before_run(tmp_path, probe):
+    """Task 6 can race a stop right after a render message: the job must not start a session at all."""
+    job = RenderJob(RenderRequest(package(tmp_path / "job"), device="cpu"), Events(), CONFIG, probe)
+    job.stop()
+    started = time.monotonic()
+    assert_stopped_before_rendering(job.run(), tmp_path / "job", started)
+
+
+def test_stop_during_loading(tmp_path, probe):
+    events, jobs = Events(), []
+
+    def emit(event):  # stop() arrives while the job is loading: right after its `loading` status
+        events(event)
+        if event.get("phase") == "loading":
+            jobs[0].stop()
+
+    jobs.append(RenderJob(RenderRequest(package(tmp_path / "job"), device="cpu"), emit, CONFIG, probe))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == ["loading"]
+    assert_stopped_before_rendering(done, tmp_path / "job", started)
+
+
+def test_png_and_exr_are_denoised_after_the_halt(tmp_path, probe):
+    """Ruling R15: final.png and final.exr (linear, no tonemapping) both come from guided OIDN, run after the halt.
+    LuxCore's adaptive sampler runs image pipeline 0 every few dozen samples while rendering; OIDN there would run
+    each time and stall the render loop for seconds at full size (measured: 1.5 to 7 s at 1024 x 768)."""
     many_samples = {"haltSamples": 512, "haltTime_s": None}  # well past the adaptive sampler's warm-up
     done, _, _ = render(package(tmp_path / "job", many_samples), probe, device="cpu")
     assert done["type"] == "done", done
-    log = (tmp_path / "job" / "renderer.log").read_text(encoding="utf-8")
-    assert log.count("Applying single OIDN") == 1
+    lines = log_lines(tmp_path / "job")
+    oidn = [index for index, line in enumerate(lines) if "Applying single OIDN" in line]
+    exr = next(index for index, line in enumerate(lines) if "Outputting film:" in line and "final.exr" in line)
+    assert len(oidn) == 2  # final.png, then final.exr; none while rendering
+    assert oidn[0] < oidn[1] < exr
+    assert all("IntelOIDNPlugin" in line for line in lines[oidn[1]:exr])  # the EXR is the second OIDN run's output
 
 
 def test_night_without_lights_is_black_not_error(tmp_path, probe):
@@ -255,7 +304,26 @@ def test_gpu_render(tmp_path, probe):
     after = devices.vram_used_mb()
     assert done["type"] == "done", done
     assert done["device"] == "gpu"
-    assert events.phases() == ["loading", "preparing-gpu", "rendering"]
+    assert events.phases() in (["loading", "rendering"], ["loading", "preparing-gpu", "rendering"])  # warm / cold
     if shutil.which("nvidia-smi"):
         assert done["vramPeakMB"] > before
         assert after <= before + VRAM_RELEASE_SLACK_MB  # session, config and scene released
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("cached, phases", [(True, ["loading", "rendering"]),
+                                            (False, ["loading", "preparing-gpu", "rendering"])])
+def test_preparing_gpu_only_while_kernels_compile(tmp_path, probe, monkeypatch, cached, phases):
+    """Ruling R16b: `preparing-gpu` (the dialog's "Preparing GPU... m:ss") only when LuxCore has no cached kernels
+    for the job; then `rendering` comes with the first finished pass."""
+    if devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) is None:
+        pytest.skip("no CUDA GPU")
+
+    class Config(pyluxcore.RenderConfig):
+        def HasCachedKernels(self):
+            return cached
+
+    monkeypatch.setattr(pyluxcore, "RenderConfig", Config)
+    done, events, _ = render(package(tmp_path / "job"), probe, device="gpu")
+    assert done["type"] == "done", done
+    assert events.phases() == phases

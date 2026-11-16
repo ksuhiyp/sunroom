@@ -2,15 +2,17 @@
 """One render job: package -> LuxCore session on a CUDA GPU or the CPU -> preview frames -> final PNG and EXR.
 
 `RenderJob.run()` blocks, and its thread is the only one that talks to LuxCore; `stop()` may be called from any
-other thread and only sets an event the render loop polls. Events go to `emit` as dicts shaped as protocol v1
-(design section 6.3); `run()` returns the last one, `done` or `error`, instead of emitting it.
+other thread and only sets an event that the job checks before it creates the session, before it starts it, and in
+the render loop. Events go to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last
+one, `done` or `error`, instead of emitting it.
 
-Image pipeline FINAL is guided OIDN (when denoising), auto exposure and gamma, for final.png; PREVIEW is the same
-without OIDN, for preview.png. PREVIEW is pipeline 0 and FINAL pipeline 1, not the other way round: LuxCore's
-adaptive sampler runs pipeline 0 every few dozen samples while rendering, and with OIDN in it each run stalled the
-render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). final.exr is the film's linear radiance before
-any pipeline (scene-referred HDR, not denoised). LuxCore's float buffers are bottom-up, so rows are flipped before
-a PNG is written.
+Image pipelines: PREVIEW (auto exposure, gamma) for preview.png; FINAL (guided OIDN, auto exposure, gamma) for
+final.png; LINEAR (guided OIDN only) for final.exr, the denoised scene-referred HDR image (ruling R15). The two
+OIDN pipelines exist only when denoising and run only after the halt, one OIDN run each. PREVIEW is pipeline 0
+because LuxCore's adaptive sampler runs pipeline 0 every few dozen samples while rendering: with OIDN in it each run
+stalled the render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). A stopped render is not denoised
+(ruling R17): final.png comes from PREVIEW and final.exr is the raw film. LuxCore's float buffers are bottom-up, so
+rows are flipped before a PNG is written.
 """
 import os
 import threading
@@ -32,7 +34,8 @@ from sunroom_render.devices import Probe
 from sunroom_render.scene_loader import build_scene
 
 DEVICES = ("auto", "gpu", "cpu")
-PREVIEW, FINAL = 0, 1  # image pipeline indices (module docstring: why the preview is 0)
+PREVIEW, FINAL, LINEAR = 0, 1, 2  # image pipeline indices (module docstring: why the preview is 0)
+STOPPED_NOTE = "stopped: not denoised"  # ruling R17
 _GAMMA = 2.2  # the PNGs are gamma encoded for display (imagePipeline.output "sRGB")
 _POLL_S = 0.1  # render loop period: LuxCore checks halts only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
@@ -130,8 +133,10 @@ class RenderJob:
         self._started = time.monotonic()
 
     def stop(self) -> None:
-        """Thread-safe; the render loop notices within _POLL_S. Before run(), the job stops as soon as it renders;
-        after run() returned, it does nothing. A GPU kernel compilation (first run) cannot be interrupted."""
+        """Thread-safe. Seen before the scene is built, before the session is created, before it is started and
+        within _POLL_S while rendering; a stop that comes first (even before run()) ends the job with black images
+        and no session. After run() returned it does nothing. A GPU kernel compilation already under way inside
+        Start() (cold kernel cache, first run) cannot be interrupted."""
         self._stop.set()
 
     def run(self) -> dict:
@@ -166,29 +171,43 @@ class RenderJob:
         with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
                 devices.log_sink(partial(self._log, log)):
             lux = _Lux()
-            vram = vram_peak = None
+            vram = vram_peak = first_sample_s = None
+            samples, render_s, denoise_s = 0, 0.0, 0.0
             try:
-                try:
-                    lux.scene, stats = build_scene(pkg, folder, self._config)
-                except Exception as error:  # anything the package makes LuxCore or the builder reject (Task 4)
-                    raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
-                pkg = None  # the geometry now lives in LuxCore
-                notes = stats.notes + notes
+                if not self._stop.is_set():
+                    try:
+                        lux.scene, stats = build_scene(pkg, folder, self._config)
+                    except Exception as error:  # anything the package makes LuxCore or the builder reject (Task 4)
+                        raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
+                    pkg = None  # the geometry now lives in LuxCore
+                    notes = stats.notes + notes
                 load_s = time.monotonic() - self._started
-                lux.config = pyluxcore.RenderConfig(self._settings(folder, width, height, halts, gpu), lux.scene)
-                if gpu:
-                    self._status("preparing-gpu")
-                    vram = _VramPeak()
-                lux.session = pyluxcore.RenderSession(lux.config)
-                began = time.monotonic()
-                lux.session.Start()  # compiles the GPU kernels when they are not cached (minutes, first run only)
-                if not gpu:
-                    self._status("rendering")
-                first_sample_s, stopped = self._render(lux.session, halts, bool(gpu), folder / "preview.png", began)
-                samples = _poll(lux.session)[0]
-                render_s = time.monotonic() - began
-                lux.session.Stop()
-                png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, notes)
+                preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
+                if not self._stop.is_set():
+                    lux.config = pyluxcore.RenderConfig(self._settings(folder, width, height, halts, gpu), lux.scene)
+                    if gpu:
+                        preparing = not lux.config.HasCachedKernels()
+                        if preparing:
+                            self._status("preparing-gpu")
+                        vram = _VramPeak()
+                    lux.session = pyluxcore.RenderSession(lux.config)
+                # Last check before Start(), which on a cold kernel cache compiles for minutes and cannot be stopped
+                stopped = self._stop.is_set()
+                if stopped:
+                    png, exr = _write_blank(folder, width, height)
+                else:
+                    began = time.monotonic()
+                    lux.session.Start()
+                    if not preparing:
+                        self._status("rendering")
+                    first_sample_s, stopped = self._render(lux.session, halts, preparing, folder / "preview.png",
+                                                           began)
+                    samples = _poll(lux.session)[0]
+                    render_s = time.monotonic() - began
+                    lux.session.Stop()
+                    png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, notes)
+                if stopped:
+                    notes.append(STOPPED_NOTE)
                 vram_peak = vram.finish() if vram else None
             finally:
                 if vram:
@@ -252,11 +271,14 @@ class RenderJob:
             # textures (Phase 0)
             values |= {"film.outputs.2.type": "ALBEDO", "film.outputs.2.filename": str(folder / "albedo.exr"),
                        "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
-        for index, oidn in ((PREVIEW, False), (FINAL, self.req.denoise)):
-            steps = (["INTEL_OIDN"] if oidn else []) + ["TONEMAP_AUTOLINEAR", "GAMMA_CORRECTION"]
+        display = ["TONEMAP_AUTOLINEAR", "GAMMA_CORRECTION"]
+        oidn = ["INTEL_OIDN"] if self.req.denoise else []
+        pipelines = {PREVIEW: display, FINAL: oidn + display} | ({LINEAR: oidn} if oidn else {})
+        for index, steps in pipelines.items():
             for step, kind in enumerate(steps):
                 values[f"film.imagepipelines.{index}.{step}.type"] = kind
-            values[f"film.imagepipelines.{index}.{len(steps) - 1}.value"] = _GAMMA
+                if kind == "GAMMA_CORRECTION":
+                    values[f"film.imagepipelines.{index}.{step}.value"] = _GAMMA
         if gpu:
             values |= {"opencl.cpu.use": False, "opencl.gpu.use": True, "opencl.devices.select": gpu[0],
                        "opencl.native.threads.count": 0}  # GPU only: no CPU helper threads
@@ -269,9 +291,11 @@ class RenderJob:
             settings.Set(pyluxcore.Property(name, value))
         return settings
 
-    def _render(self, session, halts: _Halts, gpu: bool, preview: Path, began: float) -> tuple[float | None, bool]:
-        """Polls until a halt or stop(), writing and announcing a preview at least every TH-04 once samples exist.
-        Returns (seconds from start to the first sample, or None; whether stop() ended it).
+    def _render(self, session, halts: _Halts, preparing: bool, preview: Path,
+                began: float) -> tuple[float | None, bool]:
+        """Polls until a halt or stop(), writing and announcing a preview at least every TH-04 once samples exist;
+        after `preparing-gpu`, the first finished pass sends `rendering`. Returns (seconds from start to the first
+        sample, or None; whether stop() ended it).
 
         A frame is due early enough that the poll cycle it waits for and its own poll and PNG write (each up to a
         few tenths of a second at full size: UpdateStats() sometimes runs LuxCore's noise estimation) still end
@@ -291,7 +315,7 @@ class RenderJob:
             if samples > 0:
                 if first_sample_s is None:
                     first_sample_s = polled - began
-                    if gpu:
+                    if preparing:
                         self._status("rendering")
                 if (announced is None or polled >= announced + th04 - _POLL_S - slowest - cost) and \
                         _write_png(session.GetFilm(), PREVIEW, preview):
@@ -306,7 +330,8 @@ class RenderJob:
         return first_sample_s, True
 
     def _write_final(self, session, folder: Path, samples: int, stopped: bool, notes: list[str]):
-        """final.png and final.exr from the stopped session; returns their paths and the denoising time."""
+        """final.png and final.exr from the halted session: from FINAL and LINEAR when denoising, else from PREVIEW
+        and the raw film. Returns their paths and the seconds spent on the denoised outputs (two OIDN runs)."""
         png, exr = folder / "final.png", folder / "final.exr"
         film = session.GetFilm()
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
@@ -314,15 +339,18 @@ class RenderJob:
         lit = bool(np.any(radiance > 0))
         if samples > 0 and not lit:
             notes.append("the scene has no light source: the image is black")
-        if stopped and self.req.denoise:
-            notes.append("stopped before the halt: the final image is not denoised")
         # OIDN invents faint speckles on a black film, which auto exposure turns white: a film without light skips it
         denoise = self.req.denoise and lit and not stopped
         began = time.monotonic()
         if not _write_png(film, FINAL if denoise else PREVIEW, png):
             raise JobError("internal", f"{png} is locked by another program")
+        if denoise:
+            linear = pyluxcore.Properties()
+            linear.Set(pyluxcore.Property("index", LINEAR))
+            film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, linear)
+        else:
+            film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         denoise_s = time.monotonic() - began if denoise else 0.0
-        film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         return png, exr, denoise_s
 
     def _log(self, file: TextIO, message: str) -> None:
@@ -347,12 +375,31 @@ def _poll(session) -> tuple[int, float, bool]:
 
 
 def _write_png(film, index: int, path: Path) -> bool:
-    """Image pipeline `index` as an 8-bit PNG at `path`, written to a temporary file and moved over `path` in one
-    step, so a reader never sees half an image. False when a reader holds `path` open (Windows refuses the move)."""
+    """Image pipeline `index` as an 8-bit PNG at `path` (see _save_png)."""
     pixels = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, pixels, index)
+    return _save_png((np.clip(pixels[::-1], 0, 1) * 255 + 0.5).astype(np.uint8), path)
+
+
+def _write_blank(folder: Path, width: int, height: int) -> tuple[Path, Path]:
+    """Black final.png and final.exr for a job stopped before it rendered, so `done` always names existing images.
+    The EXR comes from a stand-alone film: no session, no GPU."""
+    png, exr = folder / "final.png", folder / "final.exr"
+    if not _save_png(np.zeros((height, width, 3), dtype=np.uint8), png):
+        raise JobError("internal", f"{png} is locked by another program")
+    settings = pyluxcore.Properties()
+    for name, value in {"film.width": width, "film.height": height, "film.opencl.enable": False,
+                        "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(exr)}.items():
+        settings.Set(pyluxcore.Property(name, value))
+    pyluxcore.Film(settings, True, False).SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
+    return png, exr
+
+
+def _save_png(rgb: np.ndarray, path: Path) -> bool:
+    """`rgb` (8-bit, top row first) as a PNG at `path`, written to a temporary file and moved over `path` in one
+    step, so a reader never sees half an image. False when a reader holds `path` open (Windows refuses the move)."""
     temporary = path.with_name(path.name + ".tmp")
-    Image.fromarray((np.clip(pixels[::-1], 0, 1) * 255 + 0.5).astype(np.uint8)).save(temporary, format="PNG")
+    Image.fromarray(rgb).save(temporary, format="PNG")
     try:
         os.replace(temporary, path)
     except PermissionError:

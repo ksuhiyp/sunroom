@@ -96,10 +96,17 @@ def main():
     ap.add_argument("--smoke", action="store_true", help="example7, 360 px, SunFlow level 3 only")
     ap.add_argument("--timeout", type=int, default=3 * 3600, help="seconds per render")
     ap.add_argument("--xmx", default="8g")
+    ap.add_argument("--scenes", help="comma-separated scene ids (default: all required)")
+    ap.add_argument("--sizes", help="comma-separated sizes in px (default: 360,720,1024)")
     args = ap.parse_args()
 
     scenes = [s for s in json.loads((REPO / "golden/scenes.json").read_text())["scenes"] if s["required"]]
     configs, sizes = CONFIGS, SIZES
+    if args.scenes:
+        wanted = args.scenes.split(",")
+        scenes = [s for s in scenes if s["id"] in wanted]
+    if args.sizes:
+        sizes = [int(x) for x in args.sizes.split(",")]
     if args.smoke:
         args.run_id += "-smoke"
         scenes = [s for s in scenes if s["id"] == "example7"]

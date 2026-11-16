@@ -8,6 +8,7 @@ is Suhayb's; nothing here changes it. IDs in brackets are proposals.
 
 | AC | Problem | Suggested fix |
 | --- | --- | --- |
+| AC-01-1 | Rescoped by Suhayb on 16 Nov 2026: the full matrix (4 homes × 3 engines × 3 sizes) was projected at 10–12 h, and only Example7 at 1024 px feeds a decision (AC-21-2, TH-08). Ran: Example7 at 1024 px with all three engines, plus all four homes at 360 px (10 renders). The 2018 site figures are not a substitute: different CPU (~5× slower) and an OBJ-plus-scripted-lights scene | “Example7 at 1024 px with SunFlow level 3, level 4 and YafaRay on the target machine; other golden scenes at 360 px” |
 | AC-02-1 | Phase 0 has no exporter yet (that is Phase 1), so “the example home exported to the scene contract” cannot exist at the P0 gate | P0: export the example home with SH3D's built-in OBJ export, add lights by script, render with `pyluxcore`. Keep this AC's contract wording for a P1 re-run |
 | AC-02-1, AC-09-2 | TH-24 (8 GB minimum VRAM) is attached, but the Then clause has no VRAM limit to compare against | AC-02-1: “VRAM used ≤ TH-24” or drop the threshold. AC-09-2: “a scene needing more than the GPU's VRAM” (TH-24 is not what triggers it) |
 | AC-02-2 | “the two images agree visually”: no pass/fail rule | “SSIM ≥ [TH-13b] at equal samples and seed”, or name it a Golden image review |

@@ -20,8 +20,9 @@ references are as of the task's review.
   and 126.4 s in the cold run); R-T7d kept the fields. A separate kernel-preparation time in `done`, or timing from
   the end of `Start()`, would make them comparable.
 - Carry to Phase 3 (AC-22-1, UC-22): an out-of-core render holds about 2.5 × the texture size in host memory (22.6 GB
-  working set for 9 GB of textures); a 16 GB PC would thrash. Every `m3_check.py` run (without `--golden`) takes free
-  host memory down to about 15 MB with about 30 s of heavy paging.
+  working set for 9 GB of textures, from one CLI trial of the AC-09-2 package); a 16 GB PC would thrash. In that trial
+  free host memory fell from 18 GB to 15 MB with about 30 s of heavy paging; every `m3_check.py` run (without
+  `--golden`) renders that package again (`docs/phase1-log.md` M3).
 - Carry to Phase 2: AC-09-2's out-of-memory message path is proven only in WSL against the scripted renderer
   (R-T7b). A run with NVIDIA's “CUDA – Sysmem Fallback Policy” set to “Prefer No Sysmem Fallback” for the renderer's
   `python.exe` would exercise it on Windows.

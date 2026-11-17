@@ -56,7 +56,8 @@ import sh3dgpu.sidecar.RendererMessages.Done;
  * AC-05-2: the GPU image lines up with SH3D's 3D view, measured as docs/requirements/review.md proposes: pinhole
  * lens, the edge maps of the GPU image and of SH3D's off-screen 3D view at 1024 x 768, and the 95th percentile of
  * the distance from each edge pixel of the 3D view to the nearest edge pixel of the GPU image, at most TH-09
- * ({@link EdgeAlignment}; the edges are the strongest {@code alignment.edgeFraction} of each image's pixels).
+ * ({@link EdgeAlignment}; the edges are the strongest {@code alignment.edgeFraction} of each image's pixels, thinned
+ * along the gradient so the GPU image's antialiased bands do not read a shift short, ruling R-T8a).
  *
  * <p>Plan ruling: the criterion is measured on a test home of flat, distinctly coloured walls and boxes (textures and
  * shadows make edges that have no counterpart in the 3D view); Example7 is measured the same way and logged, not

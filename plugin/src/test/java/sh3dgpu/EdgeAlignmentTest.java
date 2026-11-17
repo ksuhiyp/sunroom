@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -11,14 +12,17 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import sh3dgpu.exporter.ExportConfig;
 
 /**
  * The edge-alignment measure of AC-05-2 (docs/requirements/review.md: edge maps, 95th-percentile edge distance), on
  * drawn images of flat-coloured shapes: an image against itself, and against copies of itself shifted by whole
- * pixels. The edge fraction is {@code alignment.edgeFraction} of config/tunables.json. Plain AWT images, so this runs
- * headless in WSL.
+ * pixels, sharp or blurred (thick edges, as a GPU render's). The edge fraction is {@code alignment.edgeFraction} of
+ * config/tunables.json. Plain AWT images, so this runs headless in WSL.
  */
 class EdgeAlignmentTest {
   private static final int WIDTH = 240;
@@ -33,11 +37,16 @@ class EdgeAlignmentTest {
    * border: two rectangles, a disc and a triangle, so the edges run in every direction.
    */
   private static BufferedImage shapes() {
-    BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
+    return shapes(WIDTH, HEIGHT);
+  }
+
+  /** The same shapes, at the same places, on a background of the given size (at least WIDTH x HEIGHT). */
+  private static BufferedImage shapes(int width, int height) {
+    BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
     Graphics2D g = image.createGraphics();
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
     g.setColor(new Color(BACKGROUND));
-    g.fillRect(0, 0, WIDTH, HEIGHT);
+    g.fillRect(0, 0, width, height);
     g.setColor(new Color(0xC03030));
     g.fillRect(30, 30, 70, 50);
     g.setColor(new Color(0x3050B0));
@@ -63,9 +72,33 @@ class EdgeAlignmentTest {
     return copy;
   }
 
+  /**
+   * {@code image} blurred by a 3 x 3 box, each channel rounded, the border pixels repeated: a sharp step becomes a
+   * ramp whose Sobel response is 4 px wide, as an antialiased render's edges are.
+   */
+  private static BufferedImage blurred(BufferedImage image) {
+    BufferedImage copy = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
+    for (int y = 0; y < image.getHeight(); y++) {
+      for (int x = 0; x < image.getWidth(); x++) {
+        int[] sum = new int[3];
+        for (int dy = -1; dy <= 1; dy++) {
+          for (int dx = -1; dx <= 1; dx++) {
+            int rgb = image.getRGB(Math.min(image.getWidth() - 1, Math.max(0, x + dx)),
+                Math.min(image.getHeight() - 1, Math.max(0, y + dy)));
+            for (int channel = 0; channel < 3; channel++) {
+              sum[channel] += (rgb >> (16 - 8 * channel)) & 0xFF;
+            }
+          }
+        }
+        copy.setRGB(x, y, Math.round(sum[0] / 9f) << 16 | Math.round(sum[1] / 9f) << 8 | Math.round(sum[2] / 9f));
+      }
+    }
+    return copy;
+  }
+
   private double p95(BufferedImage reference, BufferedImage candidate) {
     return EdgeAlignment.percentileDistance(EdgeAlignment.edges(reference, fraction),
-        EdgeAlignment.edges(candidate, fraction), WIDTH, HEIGHT, P95);
+        EdgeAlignment.edges(candidate, fraction), reference.getWidth(), reference.getHeight(), P95);
   }
 
   // ---- the measure (the brief's three cases) ----
@@ -93,6 +126,26 @@ class EdgeAlignmentTest {
     double down = p95(image, shifted(image, 0, 3));
     assertTrue(right >= 2.9, "shifted right: p95 " + right);
     assertTrue(down >= 2.9, "shifted down: p95 " + down);
+  }
+
+  /**
+   * Ruling R-T8a: a shifted copy blurred so its edges are thick bands, as the GPU image's are, reads its shift within
+   * half a pixel. The canvas is twice as wide and high, so the whole of each band is among the strongest
+   * {@code fraction} of the pixels, as on the GPU image of AlignmentWinTest. The bands are thinned along the gradient
+   * before the distances are taken; unthinned, a band's near side lies a pixel closer than its middle and the shift
+   * reads short (3 px read as 2).
+   */
+  @Test
+  void aBlurredShiftedCopyReadsItsShiftWithinHalfAPixel() {
+    BufferedImage image = shapes(2 * WIDTH, 2 * HEIGHT);
+    List<Executable> checks = new ArrayList<Executable>();
+    for (int shift : new int[] {1, 3}) {
+      double right = p95(image, blurred(shifted(image, shift, 0)));
+      double down = p95(image, blurred(shifted(image, 0, shift)));
+      checks.add(() -> assertEquals(shift, right, 0.5, "shifted right by " + shift + " px and blurred: p95 " + right));
+      checks.add(() -> assertEquals(shift, down, 0.5, "shifted down by " + shift + " px and blurred: p95 " + down));
+    }
+    assertAll(checks);
   }
 
   // ---- edges ----

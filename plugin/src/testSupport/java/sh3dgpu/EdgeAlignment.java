@@ -13,9 +13,15 @@ import java.util.Arrays;
  *
  * <ul>
  *   <li><b>Edges</b>: the Sobel gradient magnitude of the luma (Rec. 709 weights on the 8-bit sRGB components,
- *       computed in integers so equal steps tie exactly); the edges are the pixels at least as strong as the
+ *       computed in integers so equal steps tie exactly); the pixels kept are those at least as strong as the
  *       {@code ceil(fraction * pixels)}-th strongest, ties kept, and never a pixel with no gradient. The border rows
  *       and columns have no full 3 x 3 neighbourhood and are never edges.</li>
+ *   <li><b>Thinning</b> (ruling R-T8a): of the pixels kept, the edges are those at least as strong as both
+ *       neighbours along the gradient direction, quantised to 4 directions (0, 45, 90, 135 degrees), as Canny's
+ *       non-maximum suppression keeps them. An antialiased or blurred edge (a GPU render's) has a Sobel response 3 to
+ *       4 px wide where a sharp one (the 3D view's) has 2 px; unthinned, the near side of such a band lies a pixel
+ *       closer than its middle, so a shift of 3 px read as 2 px and passed TH-09. Thinned, both images keep the ridge
+ *       of each band; a sharp step's two equally strong columns both stay.</li>
  *   <li><b>Distances</b>: the exact Euclidean distance transform of the candidate's edges (P. F. Felzenszwalb and
  *       D. P. Huttenlocher, "Distance Transforms of Sampled Functions", Theory of Computing 8, 2012: the lower
  *       envelope of parabolas, one pass down the columns, one along the rows), read at the reference's edge pixels;
@@ -27,6 +33,8 @@ public final class EdgeAlignment {
   private static final long LUMA_R = 2126;
   private static final long LUMA_G = 7152;
   private static final long LUMA_B = 722;
+  /** tan(22.5 degrees): the bound between a gradient's 4 quantised directions (Canny). */
+  private static final double TAN_22_5 = Math.sqrt(2) - 1;
   /** "No edge here" in the distance transform: more than any squared distance within an image. */
   private static final double FAR = 1e20;
   private static final double PERCENT = 100;
@@ -35,8 +43,9 @@ public final class EdgeAlignment {
   }
 
   /**
-   * The edge map of {@code image}: {@code width * height} flags, row by row, true where the Sobel gradient of the
-   * luma is among the strongest {@code fraction} of the pixels (ties kept) and not zero.
+   * The thinned edge map of {@code image}: {@code width * height} flags, row by row, true where the Sobel gradient of
+   * the luma is among the strongest {@code fraction} of the pixels (ties kept) and not zero, and at least as strong as
+   * both neighbours along its direction (non-maximum suppression; see the class comment for why).
    *
    * @throws IllegalArgumentException if {@code fraction} is not in (0, 1]
    */
@@ -53,6 +62,7 @@ public final class EdgeAlignment {
       luma[i] = LUMA_R * ((rgb[i] >> 16) & 0xFF) + LUMA_G * ((rgb[i] >> 8) & 0xFF) + LUMA_B * (rgb[i] & 0xFF);
     }
     long[] strength = new long[pixels];   // the squared gradient magnitude: same order, exact
+    int[] across = new int[pixels];   // the index step to the neighbours along the gradient
     for (int y = 1; y < height - 1; y++) {
       for (int x = 1; x < width - 1; x++) {
         int i = y * width + x;
@@ -61,6 +71,7 @@ public final class EdgeAlignment {
         long gy = luma[i + width - 1] + 2 * luma[i + width] + luma[i + width + 1]
             - luma[i - width - 1] - 2 * luma[i - width] - luma[i - width + 1];
         strength[i] = gx * gx + gy * gy;
+        across[i] = across(gx, gy, width);
       }
     }
     boolean[] edges = new boolean[pixels];
@@ -72,9 +83,27 @@ public final class EdgeAlignment {
     int kept = (int) Math.min(pixels, Math.max(1, (long) Math.ceil(fraction * pixels)));
     long weakest = Math.max(1, sorted[pixels - kept]);
     for (int i = 0; i < pixels; i++) {
-      edges[i] = strength[i] >= weakest;
+      edges[i] = strength[i] >= weakest   // a pixel this strong is not on the border, so both neighbours exist
+          && strength[i] >= strength[i - across[i]] && strength[i] >= strength[i + across[i]];
     }
     return edges;
+  }
+
+  /**
+   * The index step, in an image {@code width} pixels wide, from a pixel to its neighbour along the gradient
+   * {@code (gx, gy)} (y down), quantised to 0, 45, 90 or 135 degrees.
+   */
+  private static int across(long gx, long gy, int width) {
+    double ax = Math.abs((double) gx);
+    double ay = Math.abs((double) gy);
+    if (ay <= ax * TAN_22_5) {
+      return 1;   // across a vertical edge: left and right
+    }
+    if (ax <= ay * TAN_22_5) {
+      return width;   // across a horizontal edge: up and down
+    }
+    // across a diagonal edge: down-right and up-left, or down-left and up-right
+    return Long.signum(gx) == Long.signum(gy) ? width + 1 : width - 1;
   }
 
   /**

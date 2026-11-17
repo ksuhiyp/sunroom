@@ -8,8 +8,8 @@ import java.util.List;
 
 /**
  * A texture image ready to embed in the {@code .glb}: PNG or JPEG bytes, the media type, and whether any pixel is
- * not fully opaque. What {@link TextureEmbedder#embed} returns and {@link MaterialMapper#map} reads (only
- * {@link #hasAlpha()}).
+ * not fully opaque. What {@link TextureEmbedder#embed} returns; the exporter writes the bytes into the {@code .glb}
+ * at once and keeps only {@link #hasAlpha()}, for {@link MaterialMapper#map}.
  *
  * <p>Plain data, no Java 3D. The byte array is not copied (textures can be megabytes and the heap is 2 GB): it is
  * never modified here, and callers must not modify it.

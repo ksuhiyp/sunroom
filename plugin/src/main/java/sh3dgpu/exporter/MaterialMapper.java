@@ -21,21 +21,26 @@ import java.util.Map;
  *     tested first, so a textured or transparent mirror shape is still a mirror;</li>
  * <li><b>textured</b> (T10, PR:1279-1337): {@code baseColorTexture}; blended with alpha {@code 1 - t} when the shape
  *     is transparent (PR:1283-1286) or the image has alpha;</li>
- * <li><b>glass</b> (T9, PR:1340-1368): an untextured shape with a Material and {@code t > 0};</li>
+ * <li><b>glass</b> (T9, PR:1340-1368): a shape with no texture, with a Material and {@code t > 0};</li>
  * <li><b>lit</b> (T8, PR:1369-1387): {@code roughness} from the shininess;</li>
  * <li><b>unlit</b> (T11, PR:1388-1401): lighting disabled, or no Material.</li>
  * </ol>
  * Walls, rooms and the ground ignore transparency (G4, PR:252, 264) and are never blended: they stay
  * {@code OPAQUE}, even with a texture that has alpha, because SH3D's SunFlow shaders draw their textures opaque.
  *
- * <p>Whether a material is textured is decided by {@code texture != null}, the image the caller embedded; the
- * {@link MaterialInput}'s own Java 3D texture is not read. A shape whose texture could not be embedded (or is
- * unusable, G8) passes null and is mapped as untextured. Not mapped here: {@code doubleSided} (the caller adds it,
- * ruling R4) and the light-source emission of G10.
+ * <p>Whether a material is textured is decided by the texture index the caller passes, that of the image it
+ * embedded; the {@link MaterialInput}'s own Java 3D texture is not read. A shape whose texture could not be embedded
+ * (or is unusable, G8) passes {@link #NO_TEXTURE} and is mapped by the lit or unlit case, but never as glass: SH3D
+ * still draws it textured (T10; glass is for shapes without a texture, T9), so when transparent it keeps the textured
+ * case's opacity, {@code BLEND} with alpha {@code 1 - t} ({@link MaterialInput#textured()}). Not mapped here:
+ * {@code doubleSided} (the caller adds it, ruling R4) and the light-source emission of G10.
  *
  * <p>Colours are written linear ({@link AxisConvention#lin(float)}); image textures stay sRGB (glTF's rule).
  */
 public final class MaterialMapper {
+  /** The texture index of a shape with no embedded image. */
+  public static final int NO_TEXTURE = -1;
+
   private static final String KIND_MIRROR = "mirror";
   private static final String KIND_GLASS = "glass";
   private static final String KIND_UNLIT = "unlit";
@@ -60,25 +65,31 @@ public final class MaterialMapper {
    * what {@link JsonWriter} accepts.
    *
    * @param input the shape's appearance
-   * @param texture the embedded image of the shape's texture, or null if the shape has none (or it did not embed)
-   * @param textureIndex the glTF texture index {@code GlbWriter.addTexture} gave {@code texture}; unused when
-   *     {@code texture} is null
+   * @param textureIndex the glTF texture index ({@code GlbWriter.addTexture}) of the embedded image of the shape's
+   *     texture, or {@link #NO_TEXTURE} if the shape has none (or it did not embed)
+   * @param textureHasAlpha the embedded image has a pixel with alpha below 255 ({@link TextureRef#hasAlpha()});
+   *     unused with {@link #NO_TEXTURE}
    * @param config for TH-12 (default glass IOR) and {@code roughnessFloor}
    * @throws IllegalArgumentException if the case needs the Material's diffuse colour and {@code input} has none
    */
-  public static Map<String, Object> map(MaterialInput input, TextureRef texture, int textureIndex, ExportConfig config) {
+  public static Map<String, Object> map(MaterialInput input, int textureIndex, boolean textureHasAlpha,
+                                        ExportConfig config) {
     boolean opaqueOnly = OPAQUE_ITEM_KINDS.contains(input.itemKind());   // G4
     float transparency = opaqueOnly ? 0 : Math.min(1f, input.transparency());
     if (input.mirror()) {
       return mirror(input);
-    } else if (texture != null) {
-      return textured(input, texture, textureIndex, transparency, opaqueOnly, config);
-    } else if (transparency > 0 && input.hasMaterial()) {
+    } else if (textureIndex != NO_TEXTURE) {
+      return textured(input, textureIndex, textureHasAlpha, transparency, opaqueOnly, config);
+    } else if (transparency > 0 && input.hasMaterial() && !input.textured()) {
       return glass(input, transparency, config);
-    } else if (input.hasMaterial() && input.lightingEnabled()) {
-      return lit(input, config);
     }
-    return unlit(input);
+    // A textured shape whose image is missing keeps the textured case's opacity (PR:1281-1289); G4's kinds have
+    // transparency 0 here, so they stay opaque.
+    float alpha = input.textured() ? 1 - transparency : 1;
+    if (input.hasMaterial() && input.lightingEnabled()) {
+      return lit(input, alpha, config);
+    }
+    return unlit(input, alpha);
   }
 
   /** The roughness of Java 3D shininess {@code s}: {@code clamp(1 - ln(s) / ln(128), floor, 1)}, 1 for s <= 1. */
@@ -104,9 +115,9 @@ public final class MaterialMapper {
    * PR:1279-1337. The image supplies the colour (a white factor: SH3D resets a textured shape's diffuse colour to
    * white, j3d/ModelManager.java:1470-1483, and SunFlow's textured shaders ignore it), the shininess the roughness (PR:1316-1318).
    */
-  private static Map<String, Object> textured(MaterialInput input, TextureRef texture, int textureIndex,
+  private static Map<String, Object> textured(MaterialInput input, int textureIndex, boolean textureHasAlpha,
                                               float transparency, boolean opaqueOnly, ExportConfig config) {
-    boolean blend = !opaqueOnly && (transparency > 0 || texture.hasAlpha());
+    boolean blend = !opaqueOnly && (transparency > 0 || textureHasAlpha);
     return material(rgba(1, 1, 1, 1 - transparency), Integer.valueOf(textureIndex), 0,
         roughness(input.hasMaterial() ? input.shininess() : 1, config.tunable(ROUGHNESS_FLOOR)),
         blend ? "BLEND" : "OPAQUE", null, null);
@@ -134,18 +145,20 @@ public final class MaterialMapper {
     return transparency + (1 - transparency) * AxisConvention.lin(diffuseChannel);
   }
 
-  /** PR:1369-1387 (T8). */
-  private static Map<String, Object> lit(MaterialInput input, ExportConfig config) {
+  /** PR:1369-1387 (T8); blended when {@code alpha < 1}. */
+  private static Map<String, Object> lit(MaterialInput input, float alpha, ExportConfig config) {
     float[] diffuse = requireDiffuse(input);
-    return material(rgba(AxisConvention.lin(diffuse[0]), AxisConvention.lin(diffuse[1]), AxisConvention.lin(diffuse[2]), 1),
-        null, 0, roughness(input.shininess(), config.tunable(ROUGHNESS_FLOOR)), "OPAQUE", null, null);
+    return material(
+        rgba(AxisConvention.lin(diffuse[0]), AxisConvention.lin(diffuse[1]), AxisConvention.lin(diffuse[2]), alpha),
+        null, 0, roughness(input.shininess(), config.tunable(ROUGHNESS_FLOOR)), alphaMode(alpha), null, null);
   }
 
   /**
    * PR:1388-1401 (T11). With a Material and lighting disabled the colour is its diffuse colour (PR:1389); with no
-   * Material it is the ColoringAttributes colour (PR:1393-1397), black if there is none (PR:1398-1400).
+   * Material it is the ColoringAttributes colour (PR:1393-1397), black if there is none (PR:1398-1400). Blended when
+   * {@code alpha < 1}.
    */
-  private static Map<String, Object> unlit(MaterialInput input) {
+  private static Map<String, Object> unlit(MaterialInput input, float alpha) {
     float[] color;
     if (input.hasMaterial()) {
       color = requireDiffuse(input);
@@ -157,8 +170,9 @@ public final class MaterialMapper {
     }
     Map<String, Object> extensions = new LinkedHashMap<String, Object>();
     extensions.put("KHR_materials_unlit", new LinkedHashMap<String, Object>());
-    return material(rgba(AxisConvention.lin(color[0]), AxisConvention.lin(color[1]), AxisConvention.lin(color[2]), 1),
-        null, 0, 1, "OPAQUE", extensions, KIND_UNLIT);
+    return material(
+        rgba(AxisConvention.lin(color[0]), AxisConvention.lin(color[1]), AxisConvention.lin(color[2]), alpha),
+        null, 0, 1, alphaMode(alpha), extensions, KIND_UNLIT);
   }
 
   // ---- building the map ----
@@ -169,6 +183,10 @@ public final class MaterialMapper {
       throw new IllegalArgumentException("The appearance has a Material but no diffuse colour");
     }
     return diffuse;
+  }
+
+  private static String alphaMode(float alpha) {
+    return alpha < 1 ? "BLEND" : "OPAQUE";
   }
 
   private static List<Object> rgba(float red, float green, float blue, float alpha) {

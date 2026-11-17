@@ -101,7 +101,7 @@ public final class CameraExporter {
     boolean dof = lens == Camera.Lens.NORMAL;
 
     return new CameraPose(position, forward, right, up, rotation, horizontalFov, yfov, (double) width / height,
-        lens.name().toLowerCase(Locale.ROOT), camera instanceof ObserverCamera ? "observer" : "top",
+        width, height, lens.name().toLowerCase(Locale.ROOT), camera instanceof ObserverCamera ? "observer" : "top",
         dof, NORMAL_LENS_FOCUS_DISTANCE_CM / CM_PER_M, NORMAL_LENS_RADIUS_CM / CM_PER_M,
         camera.getX(), camera.getY(), camera.getZ(), camera.getYaw(), camera.getPitch(), camera.getFieldOfView());
   }

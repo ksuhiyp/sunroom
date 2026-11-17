@@ -51,8 +51,9 @@ import javax.media.j3d.Texture;
  *
  * <p>Materials come from {@link MaterialMapper}, one per primitive (the GLB writer keeps one of each); a double-sided
  * primitive gets {@code doubleSided} on its material (ruling R4). A Java 3D texture becomes one glTF image and texture,
- * however many shapes use it; a texture that holds no image leaves its primitives untextured and is counted,
- * {@code G8.texturesNotEmbedded}. The report always holds the counters of G5 to G8, 0 when a rule removed nothing.
+ * however many shapes use it; a texture that holds no image leaves its primitives untextured (never glass,
+ * {@link MaterialMapper}) and is counted, {@code G8.texturesNotEmbedded}. The report always holds the counters of G5
+ * to G8, 0 when a rule removed nothing.
  * The point lights are {@link LightExporter}'s, placed by {@link ModelLightTransforms}
  * on the snapshot's clone, for exactly the snapshot's lights (visible, viewable, groups flattened).
  *
@@ -77,16 +78,19 @@ public final class SceneExporter {
       {"G7", "reversedGeometries"},
       {"G8", "droppedNormalArrays"}, {"G8", "droppedUvArrays"}, {"G8", "texturesNotEmbedded"}};
   private static final int NO_MESH = -1;
-  private static final int NO_TEXTURE = -1;
 
-  /** A Java 3D texture embedded in the {@code .glb}: its image and its glTF texture index. */
+  /**
+   * A Java 3D texture embedded in the {@code .glb}: its glTF texture index and whether its image has alpha. The image
+   * bytes are in the {@code .glb}'s temporary file from {@code addImage} on and are not kept (a texture can be
+   * megabytes, and the cache lives until the export ends).
+   */
   private static final class EmbeddedTexture {
-    final TextureRef image;
     final int index;
+    final boolean hasAlpha;
 
-    EmbeddedTexture(TextureRef image, int index) {
-      this.image = image;
+    EmbeddedTexture(int index, boolean hasAlpha) {
       this.index = index;
+      this.hasAlpha = hasAlpha;
     }
   }
 
@@ -278,8 +282,8 @@ public final class SceneExporter {
     // A mirror's material has no texture, and a texture cannot be mapped without UVs (G8).
     EmbeddedTexture texture = input.texture() != null && primitive.uvs() != null && !input.mirror()
         ? embedded(input.texture()) : null;
-    Map<String, Object> material = MaterialMapper.map(input, texture != null ? texture.image : null,
-        texture != null ? texture.index : NO_TEXTURE, config);
+    Map<String, Object> material = MaterialMapper.map(input,
+        texture != null ? texture.index : MaterialMapper.NO_TEXTURE, texture != null && texture.hasAlpha, config);
     if (primitive.doubleSided()) {
       material.put("doubleSided", true);   // R4; map() returns a new map on every call
     }
@@ -304,7 +308,7 @@ public final class SceneExporter {
     if (image == null) {
       report.add("G8", "texturesNotEmbedded", 1);
     } else {
-      embedded = new EmbeddedTexture(image, glb.addTexture(glb.addImage(image.bytes(), image.mimeType())));
+      embedded = new EmbeddedTexture(glb.addTexture(glb.addImage(image.bytes(), image.mimeType())), image.hasAlpha());
     }
     textures.put(texture, embedded);
     return embedded;

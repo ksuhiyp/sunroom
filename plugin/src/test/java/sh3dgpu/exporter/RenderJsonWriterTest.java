@@ -234,6 +234,18 @@ class RenderJsonWriterTest {
     assertFalse(render.get("camera").has("dof"), "only the normal lens has depth of field");
   }
 
+  @Test
+  void theImageIsTheSizeTheCameraWasComputedFor() throws Exception {
+    CameraPose pose = normalLensCamera(640, 480);
+
+    RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(), new ExportReport(), config,
+        tempDir.resolve(PackageCheck.JSON_NAME));
+
+    assertEquals("{\"width\":640,\"height\":480}", PackageCheck.readJson(tempDir).get("image").toString(),
+        "the image and the camera's field of view come from one size; the writer does not recompute it");
+  }
+
   private static String zeros() {
     return "0000000000000000000000000000000000000000000000000000000000000000";
   }

@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.exporter;
 
-import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import java.io.IOException;
 import java.io.Writer;
@@ -13,7 +12,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -50,8 +48,9 @@ public final class RenderJsonWriter {
   /**
    * Writes the document.
    *
-   * @param options the image size asked for, the quality and where the export comes from
-   * @param camera the camera's pose, computed for the image of {@link CameraExporter#imageShape}
+   * @param options the quality and where the export comes from
+   * @param camera the camera's pose, computed for the image of {@link CameraExporter#imageShape}: its image size is
+   *     the document's {@code image}
    * @param sunSky the compass, sun and sky
    * @param points the point sources, each carrying its glTF node ({@link PointSource#withNode})
    * @param objects the exported items, ground included
@@ -60,7 +59,7 @@ public final class RenderJsonWriter {
    * @param groundColor the ground colour, 0xRRGGBB
    * @param glbSha256 the SHA-256 of {@link #GLB_NAME}, lowercase hex
    * @param report the export report
-   * @param config for the image shape (TH-25) and the preset's stops
+   * @param config for the preset's stops
    * @param jsonFile where to write
    * @throws IllegalArgumentException if a point source has no glTF node
    */
@@ -73,7 +72,7 @@ public final class RenderJsonWriter {
     document.put("units", map("length", "m", "up", "+Z", "handedness", "right"));
     document.put("gltf", map("uri", GLB_NAME, "sha256", glbSha256, "rootNode", ROOT_NODE));
     document.put("source", source(options));
-    document.put("image", image(options, camera, config));
+    document.put("image", map("width", camera.imageWidth(), "height", camera.imageHeight()));   // G13, TH-25
     document.put("camera", camera(camera));
     document.put("environment", environment(sunSky, groundNode, groundTextured, groundColor));
     document.put("lights", lights(points));
@@ -94,13 +93,6 @@ public final class RenderJsonWriter {
         "plugin", map("name", PLUGIN_NAME, "version", options.pluginVersion()),
         "exportedAt", options.exportedAt().toString(),
         "homeName", options.homeName());
-  }
-
-  /** The image to render: the size asked for, shaped for a fisheye or spherical lens (G13, TH-25). */
-  private static Map<String, Object> image(ExportOptions options, CameraPose camera, ExportConfig config) {
-    Camera.Lens lens = Camera.Lens.valueOf(camera.lens().toUpperCase(Locale.ROOT));
-    int[] shape = CameraExporter.imageShape(lens, options.width(), options.height(), config);
-    return map("width", shape[0], "height", shape[1]);
   }
 
   /** docs/scene-contract.md section 6. */

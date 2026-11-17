@@ -244,6 +244,7 @@ class GeometryExtractorWinTest {
 
     assertNull(dropped.uvs(), "a UV above 1E9 drops the array's UVs (G8)");
     assertNull(dropped.material().texture(), "... and the texture they would map");
+    assertTrue(dropped.material().textured(), "SH3D still draws the shape textured, so it never maps to glass");
     assertEquals(3, dropped.indices().length, "the triangle stays");
     assertSame(texture, kept.material().texture(), "sane UVs keep the texture");
     assertArrayEquals(new float[] {0, 1, 1, 1, 1, 0}, kept.uvs(), 1e-6f);

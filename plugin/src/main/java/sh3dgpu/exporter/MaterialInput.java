@@ -40,6 +40,7 @@ public final class MaterialInput {
   private final float[] coloringColor;
   private final Float opticalDensity;
   private final Texture texture;
+  private final boolean textured;
 
   /**
    * @param itemKind one of {@link #ITEM_KINDS}
@@ -52,13 +53,29 @@ public final class MaterialInput {
    * @param transparency 0 (opaque) .. 1; 0 when the walk ignores transparency (G4)
    * @param coloringColor the {@code ColoringAttributes} colour (0..1), or null if the appearance has none
    * @param opticalDensity an OBJ material's optical density ({@code Ni}) when set, else null
-   * @param texture the appearance's texture, or null
+   * @param texture the appearance's texture, or null; the shape is {@link #textured()} if it has one
    * @throws IllegalArgumentException if {@code itemKind} is not one of {@link #ITEM_KINDS}, or a colour is not
    *     three values
    */
   public MaterialInput(String itemKind, boolean mirror, boolean hasMaterial, boolean lightingEnabled,
                        float[] diffuseColor, float shininess, float transparency, float[] coloringColor,
                        Float opticalDensity, Texture texture) {
+    this(itemKind, mirror, hasMaterial, lightingEnabled, diffuseColor, shininess, transparency, coloringColor,
+        opticalDensity, texture, texture != null);
+  }
+
+  /**
+   * The same, with {@code textured} given: true with a null {@code texture} for a shape SH3D draws textured whose
+   * texture this primitive cannot map ({@link #withoutTexture()}; tests).
+   *
+   * @throws IllegalArgumentException also if {@code texture} is not null and {@code textured} is false
+   */
+  MaterialInput(String itemKind, boolean mirror, boolean hasMaterial, boolean lightingEnabled, float[] diffuseColor,
+                float shininess, float transparency, float[] coloringColor, Float opticalDensity, Texture texture,
+                boolean textured) {
+    if (texture != null && !textured) {
+      throw new IllegalArgumentException("A shape with a texture is textured");
+    }
     this.itemKind = requireItemKind(itemKind);
     this.mirror = mirror;
     this.hasMaterial = hasMaterial;
@@ -69,6 +86,7 @@ public final class MaterialInput {
     this.coloringColor = copyColor(coloringColor, "coloringColor");
     this.opticalDensity = opticalDensity;
     this.texture = texture;
+    this.textured = textured;
   }
 
   /**
@@ -113,11 +131,11 @@ public final class MaterialInput {
 
   /**
    * This input without its texture: for a primitive that has no usable UVs (G8), since a texture cannot be mapped
-   * without them.
+   * without them. It stays {@link #textured()}: SH3D still draws the shape textured.
    */
   MaterialInput withoutTexture() {
     return new MaterialInput(itemKind, mirror, hasMaterial, lightingEnabled, diffuseColor, shininess, transparency,
-        coloringColor, opticalDensity, null);
+        coloringColor, opticalDensity, null, textured);
   }
 
   /** {@code wall}, {@code room}, {@code ground} or {@code furniture}. */
@@ -168,6 +186,14 @@ public final class MaterialInput {
   /** The texture, or null. */
   public Texture texture() {
     return texture;
+  }
+
+  /**
+   * True if SH3D draws the shape textured: its appearance has a texture (PR:1270, 1279), even when this primitive
+   * cannot map it ({@link #withoutTexture()}).
+   */
+  public boolean textured() {
+    return textured;
   }
 
   /**

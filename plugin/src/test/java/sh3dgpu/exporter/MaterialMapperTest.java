@@ -28,9 +28,9 @@ class MaterialMapperTest {
   /** Float rounding allowed on a colour or factor (the mapper works in float, the expected values in double). */
   private static final double EPSILON = 1e-6;
   private static final float[] DIFFUSE = {0.2f, 0.4f, 0.6f};
-  /** Stands for an embedded image; the mapper only needs to know there is one (it reads no pixels). */
-  private static final TextureRef OPAQUE_IMAGE = new TextureRef(new byte[] {1}, "image/png", false);
-  private static final TextureRef ALPHA_IMAGE = new TextureRef(new byte[] {1}, "image/png", true);
+  /** Whether the embedded image has alpha: all the mapper knows of it besides its index (it reads no pixels). */
+  private static final boolean OPAQUE_IMAGE = false;
+  private static final boolean ALPHA_IMAGE = true;
   private static final int TEXTURE_INDEX = 3;
 
   private final ExportConfig config = ExportConfig.load();
@@ -63,12 +63,14 @@ class MaterialMapperTest {
     return JSON.readTree(text.toString());
   }
 
-  private JsonNode map(MaterialInput input, TextureRef texture) throws IOException {
-    return written(MaterialMapper.map(input, texture, TEXTURE_INDEX, config));
+  /** Mapped with an embedded image at {@link #TEXTURE_INDEX}. */
+  private JsonNode map(MaterialInput input, boolean imageHasAlpha) throws IOException {
+    return written(MaterialMapper.map(input, TEXTURE_INDEX, imageHasAlpha, config));
   }
 
+  /** Mapped with no embedded image. */
   private JsonNode map(MaterialInput input) throws IOException {
-    return map(input, null);
+    return written(MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config));
   }
 
   private static void assertColor(double[] expectedRgb, double expectedAlpha, JsonNode material, String what) {
@@ -152,10 +154,10 @@ class MaterialMapperTest {
   void AC_13_2_texturedWallWithTransparencyOrAlphaStaysOpaque() throws IOException {
     MaterialInput wall = new MaterialInput("wall", false, true, true, DIFFUSE, 1f, 0.5f, null, null, null);
 
-    for (TextureRef image : new TextureRef[] {OPAQUE_IMAGE, ALPHA_IMAGE}) {
-      JsonNode material = map(wall, image);
+    for (boolean imageHasAlpha : new boolean[] {OPAQUE_IMAGE, ALPHA_IMAGE}) {
+      JsonNode material = map(wall, imageHasAlpha);
 
-      assertEquals("OPAQUE", material.get("alphaMode").asText(), "textured wall, image alpha " + image.hasAlpha());
+      assertEquals("OPAQUE", material.get("alphaMode").asText(), "textured wall, image alpha " + imageHasAlpha);
       assertColor(new double[] {1, 1, 1}, 1, material, "textured wall");
       assertEquals(TEXTURE_INDEX, material.get("pbrMetallicRoughness").get("baseColorTexture").get("index").asInt());
     }
@@ -263,6 +265,38 @@ class MaterialMapperTest {
     assertFalse(hasExtension(material, "KHR_materials_unlit"), "PR:1279 handles a texture before it looks at lighting");
   }
 
+  @Test
+  @Tag("AC-13-3")
+  void AC_13_3_transparentFurnitureWhoseTextureCannotBeShownBlendsAndIsNeverGlass() throws IOException {
+    // SH3D draws the shape textured at opacity 1 - t (T10, PR:1279-1289); glass is for shapes without a texture (T9,
+    // PR:1338-1368). Here the image is missing: its UVs were dropped (G8) or it did not embed.
+    float t = 0.25f;
+    MaterialInput curtain = new MaterialInput("furniture", false, true, true, DIFFUSE, 32f, t, null, null, null, true);
+
+    JsonNode material = map(curtain);
+
+    assertEquals("BLEND", material.get("alphaMode").asText());
+    assertColor(linear(DIFFUSE), 1 - t, material, "its own colour at the textured opacity 1 - t");
+    assertFalse(hasExtension(material, "KHR_materials_transmission"), "never glass (T9 / T10 split)");
+    assertFalse(hasExtension(material, "KHR_materials_ior"));
+    assertNull(kind(material), "an ordinary material");
+    assertFalse(material.get("pbrMetallicRoughness").has("baseColorTexture"), "no image to sample");
+    assertEquals(1 - Math.log(32) / Math.log(128), roughness(material), EPSILON, "the lit case's roughness");
+    MaterialInput constant = new MaterialInput("furniture", false, true, false, DIFFUSE, 1f, t, null, null, null, true);
+    JsonNode unlit = map(constant);
+    assertEquals("unlit", kind(unlit), "lighting off: the unlit case, still not glass");
+    assertEquals("BLEND", unlit.get("alphaMode").asText());
+    assertColor(linear(DIFFUSE), 1 - t, unlit, "unlit at the textured opacity 1 - t");
+    for (String itemKind : new String[] {"wall", "room", "ground"}) {
+      MaterialInput surface = new MaterialInput(itemKind, false, true, true, DIFFUSE, 1f, 0.5f, null, null, null, true);
+
+      JsonNode opaque = map(surface);
+
+      assertEquals("OPAQUE", opaque.get("alphaMode").asText(), itemKind + " stays opaque (G4, R10)");
+      assertColor(linear(DIFFUSE), 1, opaque, itemKind);
+    }
+  }
+
   // ---- T11: unlit ----
 
   @Test
@@ -317,9 +351,9 @@ class MaterialMapperTest {
       new MaterialInput("furniture", true, true, false, DIFFUSE, 1f, 0f, null, null, null),
     };
     for (int i = 0; i < mirrors.length; i++) {
-      for (TextureRef image : new TextureRef[] {null, ALPHA_IMAGE}) {
-        JsonNode material = map(mirrors[i], image);
-        String what = "mirror " + i + (image == null ? "" : " with a texture");
+      for (boolean textured : new boolean[] {false, true}) {
+        JsonNode material = textured ? map(mirrors[i], ALPHA_IMAGE) : map(mirrors[i]);
+        String what = "mirror " + i + (textured ? " with a texture" : "");
 
         JsonNode pbr = material.get("pbrMetallicRoughness");
         assertEquals(1, pbr.get("metallicFactor").asDouble(), 0, what);
@@ -351,15 +385,15 @@ class MaterialMapperTest {
   void everyCaseReturnsAFreshMapThatJsonWriterAcceptsAndDedupsByContent() throws IOException {
     MaterialInput input = lit("furniture", 32f, 0f);
 
-    Map<String, Object> first = MaterialMapper.map(input, null, TEXTURE_INDEX, config);
-    Map<String, Object> second = MaterialMapper.map(input, null, TEXTURE_INDEX, config);
+    Map<String, Object> first = MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config);
+    Map<String, Object> second = MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config);
 
     assertNotSame(first, second);
     assertNotSame(first.get("pbrMetallicRoughness"), second.get("pbrMetallicRoughness"));
     assertEquals(written(first), written(second), "same input, same JSON (GlbWriter dedups on it)");
     first.put("doubleSided", true);   // what SceneExporter does to its copy for a double-sided primitive (R4)
     assertFalse(written(second).has("doubleSided"), "a caller's change to one result never reaches another");
-    assertFalse(written(MaterialMapper.map(input, null, TEXTURE_INDEX, config)).has("doubleSided"));
+    assertFalse(written(MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config)).has("doubleSided"));
   }
 
   @Test
@@ -367,7 +401,7 @@ class MaterialMapperTest {
     MaterialInput broken = new MaterialInput("furniture", false, true, true, null, 1f, 0f, null, null, null);
 
     IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> MaterialMapper.map(broken, null, TEXTURE_INDEX, config));
+        () -> MaterialMapper.map(broken, MaterialMapper.NO_TEXTURE, false, config));
 
     assertTrue(e.getMessage().contains("diffuse"), e.getMessage());
   }

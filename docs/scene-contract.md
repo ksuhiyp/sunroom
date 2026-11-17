@@ -329,7 +329,11 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
   An item with no geometry (all its shapes hidden, e.g. on a level above the selected one) is still listed in
   `objects[]`, with `nodes: []`.
 - **Materials:** walls, rooms and the ground stay `OPAQUE` even with an alpha texture (R10); a transparent,
-  untextured shape with no `Material` is unlit (R11). `TEXCOORD_0` is written only for a textured material.
+  untextured shape with no `Material` is unlit (R11). A shape SH3D draws textured whose image the export cannot
+  show (its UVs dropped by G8, or a texture that did not embed) is written untextured but never as glass: it keeps
+  its lit or unlit colour and, when transparent (not wall, room or ground), `alphaMode BLEND` with
+  `baseColorFactor.a = 1 − t`, the opacity of the textured row (T10). `TEXCOORD_0` is written only for a textured
+  material.
 - **Textures:** the original PNG or JPEG bytes when the texture's file holds them, else the decoded image as PNG
   (Java 3D has rescaled a non-power-of-two image by then); one glTF image per Java 3D texture; a texture has alpha
   only if some pixel's alpha is below 255.

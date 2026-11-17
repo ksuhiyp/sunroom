@@ -4,8 +4,9 @@ package sh3dgpu.exporter;
 
 /**
  * The camera of an export in the contract frame C (metres, Z up; docs/scene-contract.md section 6), computed by
- * {@link CameraExporter#compute}: the pose, the projection, the lens and the raw SH3D values a test can recompute
- * the pose from (AC-05-2). What the glTF camera node and {@code SH3D_render.camera} are written from.
+ * {@link CameraExporter#compute}: the pose, the projection, the image size it was computed for, the lens and the raw
+ * SH3D values a test can recompute the pose from (AC-05-2). What the glTF camera node, {@code SH3D_render.camera} and
+ * {@code SH3D_render.image} are written from, so the field of view and the image size cannot disagree.
  *
  * <p>Plain data, no Java 3D. The vector arrays are not copied; nobody changes them after the pose is computed.
  */
@@ -18,6 +19,8 @@ public final class CameraPose {
   private final double horizontalFovRad;
   private final double yfovRad;
   private final double aspectRatio;
+  private final int imageWidth;
+  private final int imageHeight;
   private final String lens;
   private final String kind;
   private final boolean hasDof;
@@ -32,7 +35,8 @@ public final class CameraPose {
 
   /** Built by {@link CameraExporter} only. */
   CameraPose(double[] position, double[] forward, double[] right, double[] up, double[] rotation,
-             double horizontalFovRad, double yfovRad, double aspectRatio, String lens, String kind,
+             double horizontalFovRad, double yfovRad, double aspectRatio, int imageWidth, int imageHeight,
+             String lens, String kind,
              boolean hasDof, double dofFocusDistance_m, double dofLensRadius_m,
              double xCm, double yCm, double zCm, double yawRad, double pitchRad, double fieldOfViewRad) {
     this.position = position;
@@ -43,6 +47,8 @@ public final class CameraPose {
     this.horizontalFovRad = horizontalFovRad;
     this.yfovRad = yfovRad;
     this.aspectRatio = aspectRatio;
+    this.imageWidth = imageWidth;
+    this.imageHeight = imageHeight;
     this.lens = lens;
     this.kind = kind;
     this.hasDof = hasDof;
@@ -98,6 +104,16 @@ public final class CameraPose {
   /** Image width over height, as the glTF camera's {@code aspectRatio}. */
   public double aspectRatio() {
     return aspectRatio;
+  }
+
+  /** The width in pixels of the image the projection was computed for. */
+  public int imageWidth() {
+    return imageWidth;
+  }
+
+  /** The height in pixels of the image the projection was computed for. */
+  public int imageHeight() {
+    return imageHeight;
   }
 
   /** {@code pinhole}, {@code normal}, {@code fisheye} or {@code spherical}. */

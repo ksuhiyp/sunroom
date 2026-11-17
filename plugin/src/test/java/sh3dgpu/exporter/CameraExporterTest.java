@@ -201,6 +201,8 @@ class CameraExporterTest {
     double horizontal = 1.2f;
     assertEquals(2 * Math.atan(Math.tan(horizontal / 2) * 768 / 1024), pose.yfovRad(), TIGHT, "yfov");
     assertEquals(1024.0 / 768, pose.aspectRatio(), TIGHT);
+    assertEquals(1024, pose.imageWidth(), "the image the projection is for: what SH3D_render.image says");
+    assertEquals(768, pose.imageHeight());
     CameraPose square = CameraExporter.compute(camera, 500, 500);
     assertEquals(horizontal, square.yfovRad(), TIGHT, "a square image: both field of views are equal");
   }

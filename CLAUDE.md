@@ -25,7 +25,7 @@ Full R&D: `docs/rnd.md` (exported from the R&D doc). Read it before architectura
 
 ```
 CLAUDE.md
-docs/                rnd.md, decisions.md, audit/, scene-contract.md, requirements/
+docs/                rnd.md, decisions.md, audit/, scene-contract.md, protocol-v1.md (renderer protocol, as built), requirements/
 schema/              sh3d_render.schema.json (JSON Schema for the extension)
 golden/              golden scenes (.sh3d) + reference renders
 plugin/              Java 11 SH3D plugin (Gradle) -> build/libs/*.sh3p   [GPL-compatible]
@@ -100,7 +100,7 @@ Fill these in as each component is scaffolded; keep them working.
 | Install plugin locally | From WSL: `A=$(cmd.exe /c 'echo %APPDATA%' 2>/dev/null); P="$(wslpath "${A%$'\r'}")/eTeks/Sweet Home 3D/plugins"; mkdir -p "$P" && cp plugin/build/libs/*.sh3p "$P"/`, then restart SH3D |
 | Install renderer on Windows | From WSL: `render-core/tools/install_windows.sh [--luxcore VERSION] [--target DIR] [--no-prewarm]` → Python 3.13.17 embeddable (SHA-256 checked), the pins of `render-core/requirements-windows.txt`, the `sunroom_render` package with its config and `sunroom-render.cmd` (the plugin's renderer command) in `%LOCALAPPDATA%\Sunroom\renderer` (default; no admin rights, nothing system-wide); then one tiny GPU render compiles and caches LuxCore's GPU kernels (about 2 min the first time, TH-03). Built in `renderer.new` and swapped in after its smoke tests; refuses to run while a renderer runs from the folder; safe to re-run; prints the Windows path of `python.exe` |
 | Check OptiX and the GPU | `A=$(cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null); R="$(wslpath -u "${A%$'\r'}")/Sunroom/renderer"` (the install folder, no reinstall), then `"$R/python/python.exe" "$(wslpath -w render-core/tools/optix_check.py)"` → one JSON line, `"optixRender": "ok"` expected. Pass scripts and files to Windows programs as Windows paths (`wslpath -w`): `/home/...` only resolves while the shell's current directory is inside WSL (from `/mnt/c` it fails as `C:\home\...`) |
-| Render a scene (CLI) | Windows GPU: `cmd.exe /c call "%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd" render "$(wslpath -w <folder>/<name>.sh3d_render.json)" [--device auto\|gpu\|cpu] [--preset NAME] [--no-denoise]`; WSL: `render-core/.venv/bin/python -m sunroom_render render <json>`. Prints each event as one JSON line, ends with `done` (exit 0) or `error` (exit 1); `preview.png`, `final.png`, `final.exr` and `renderer.log` land in the JSON's folder (on Windows: a folder on a Windows drive, e.g. `%LOCALAPPDATA%\Sunroom\jobs\...`, not `\\wsl.localhost`). Without arguments the command serves protocol v1 on stdin/stdout, as the plugin starts it |
+| Render a scene (CLI) | Windows GPU: `cmd.exe /c call "%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd" render "$(wslpath -w <folder>/<name>.sh3d_render.json)" [--device auto\|gpu\|cpu] [--preset NAME] [--denoise\|--no-denoise]` (device and denoising default to the JSON's `quality`, R19); WSL: `render-core/.venv/bin/python -m sunroom_render render <json>`. Prints each event as one JSON line, ends with `done` (exit 0) or `error` (exit 1); `preview.png`, `final.png`, `final.exr` and `renderer.log` land in the JSON's folder (on Windows: a folder on a Windows drive, e.g. `%LOCALAPPDATA%\Sunroom\jobs\...`, not `\\wsl.localhost`). Without arguments the command serves protocol v1 on stdin/stdout, as the plugin starts it (`docs/protocol-v1.md`) |
 | Renderer tests | Once: `uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'` (`--python` matters: without it uv may pick another checkout's `.venv`). Then `render-core/.venv/bin/pytest -q render-core/tests` (WSL, CPU; the GPU test skips without a CUDA GPU) |
 | Time the Windows renderer | After the install: `render-core/.venv/bin/python render-core/tools/win_e2e.py` → one JSON report (hello, first frame, frame gaps, stop latency, VRAM before / peak / 3 s after stop; job folder `jöb Ω 1`; no `\r` on stdout); exit 1 when a check fails (M1: AC-04-1, AC-06-1, AC-07-1) |
 
@@ -121,10 +121,14 @@ Linux `~/.eteks/sweethome3d/plugins`.
 - **Phase 0 — Baseline:** audit `vendor/` (SunFlow tuning, extension points), build SH3D,
   draft the scene contract, benchmark SunFlow/YafaRay on the golden scenes, try
   `pyluxcore` (PyPI) on an exported scene to prove LuxCore on this GPU.
-- **Phase 1 — First GPU image:** plugin export + sidecar protocol + meshes, matte
-  materials, camera, point lights, progress, stop, CPU fallback.
-- **Phase 2 — Visual quality:** glass, mirrors, UVs, mesh lights, sun/sky, DOF, OIDN,
-  golden-scene review.
+- **Phase 1 — First GPU image:** plugin export + sidecar protocol (`docs/protocol-v1.md`) +
+  meshes, UVs and textures, matte and glossy materials, architectural glass, mirrors, camera,
+  point lights, sun and physical sky, guided OIDN denoising, progress, stop, CPU fallback
+  (unlit and emissive render as matte). Daylight, glass, textures and OIDN moved in from
+  Phase 2 on 16 Nov (`docs/decisions.md`; Phase 1 design §2 item 4, §3).
+- **Phase 2 — Visual quality:** glass tint and volume calibration, mesh lights, ceiling light
+  option, sky textures, depth of field / fisheye / spherical lenses, light calibration,
+  firefly clamping, fixed-exposure image comparison, exposure control, golden-scene look review.
 - **Phase 3 — Ship locally:** presets UI, crash/VRAM handling, installer for the sidecar.
 - **Phase 4 — Cloud MVP:** render-api + queue + spot GPU worker + "Render in cloud" action.
 

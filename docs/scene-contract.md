@@ -1,6 +1,7 @@
 # Scene contract v0.1 (draft)
 
-Status: **draft for review**, Phase 0 step 3, 16 Nov 2026. Nothing here is built yet.
+Status: **draft for review**, Phase 0 step 3, 16 Nov 2026. The renderer side is built (Phase 1 Plan 1,
+`render-core/`; it renders unlit and emissive materials as matte, Phase 1 design §6.2); the exporter side is not.
 Source citations use the abbreviations of `docs/audit/sunflow-tuning.md` (PR, APR, YR, PRP,
 HPF3D), all under `vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/`.
 
@@ -270,7 +271,8 @@ sets them:
 | `custom` | as given | as given | as given | as given |
 
 Rendering stops at whichever halt comes first. `quality.device` is `auto` (GPU, then CPU
-fallback), `gpu` or `cpu`.
+fallback), `gpu` or `cpu`. The renderer uses `quality.device` and `quality.denoise` unless the render
+request overrides them (`docs/protocol-v1.md`).
 
 Renderer requirement (Phase 0 finding, `docs/phase0-results.md`): when `denoise` is on, the
 renderer must give OIDN **albedo and normal** guide passes; colour-only denoising smears

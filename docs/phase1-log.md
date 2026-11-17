@@ -1,7 +1,8 @@
 # Phase 1 log
 
 Running notes for Phase 1 (design: `docs/superpowers/specs/2026-11-16-phase1-first-gpu-image-design.md`).
-One section per milestone.
+One section per milestone. The renderer's protocol as built, with what the plugin's client must respect, is in
+`docs/protocol-v1.md`.
 
 ## M0: Windows renderer runtime and OptiX check
 

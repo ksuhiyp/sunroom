@@ -1,0 +1,292 @@
+# Renderer protocol v1, as built
+
+The renderer side of Phase 1 design §6.3 (`docs/superpowers/specs/2026-11-16-phase1-first-gpu-image-design.md`),
+as built in Phase 1 Plan 1 and verified on the Windows PC (`docs/phase1-log.md`, M1). The code is the final
+authority (`render-core/sunroom_render/protocol.py`, `engine.py`, `__main__.py`); this page records what it
+sends and accepts today, plus the facts the plugin's client (Plan 3) must respect. The scene package is
+specified in `docs/scene-contract.md`.
+
+Where this differs from §6.3: error code `bad-message` is added (R7); `render` accepts `preset` only, not
+separate halts (§5.1); the messages carry no job id because there is one job at a time.
+
+References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19) are rulings made while building the renderer;
+R5, R7, R16b, R17 and R19 are in `docs/decisions.md`, the others are explained where they appear. TH-02, TH-04
+and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a preview at least every 1 s, a
+stop honoured within 2 s.
+
+## 1. Transport
+
+- The client starts the renderer without arguments: `%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd`
+  (it runs `python.exe -X utf8 -m sunroom_render`) or, in WSL, `python -m sunroom_render`. With arguments the
+  same program is a command-line renderer (`render JSON ...`), not this protocol.
+- One JSON object per line, UTF-8, terminated by `\n` (never `\r\n`). Every message has a string `type`.
+- The renderer's output is pure ASCII: `json.dumps` escapes non-ASCII characters as `\uXXXX`, so a path such
+  as `jöb Ω 1` arrives escaped and decodes to the same string.
+- stdout carries only protocol lines. LuxCore's log goes to `renderer.log` in the job folder; native code that
+  prints (OIDN's banner) is pointed at stderr (file descriptor 1 is redirected to stderr at start-up).
+- stdin is decoded as UTF-8 with `errors="replace"`. Unknown fields in a message are ignored. A blank line is
+  not skipped: it is an unparseable line and gets `error bad-message`.
+- Lines written before `hello` has been read are queued by the pipe and handled after `hello`.
+- One job at a time. The job in flight is the one the client last sent `render` for, so no message carries a
+  job id.
+
+## 2. Conversation
+
+```
+renderer -> hello
+client   -> render
+renderer -> status loading, [status preparing-gpu], status rendering, frame (at least every TH-04), ..., done
+client   -> stop            (any time while a job runs: it ends with done, stopped true)
+client   -> bye             (or closes stdin: stops a running job, its done goes out, the renderer exits 0)
+```
+
+- `done` or `error` (other than `busy` and `bad-message`) is always the last message of a job; nothing follows
+  it for that job. A `render` sent as soon as `done` is received is never `busy`.
+- A job that fails ends with `error` instead of `done`. The process stays up and idle; the next `render` works.
+- `status loading` is always the first message after a `render` that was accepted, even for a job that then
+  fails with `bad-scene`.
+
+## 3. Messages, renderer to client
+
+Types: JSON string, integer, number (float), boolean, array, object. "or null" means the field is always
+present and may be `null`.
+
+### 3.1 `hello`
+
+Sent once, first, after start-up (LuxCore and CUDA are probed before it; warm, 0.78 to 0.83 s on the Windows
+PC, limit TH-02 5 s).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | `"hello"` |
+| `protocol` | integer | `1` |
+| `renderer` | string | renderer version, `"0.1.0"` (`render-core/pyproject.toml`) |
+| `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
+| `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
+| `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
+| `notes` | array of strings | why renders will use the CPU, or why OptiX is off; empty when all is well |
+
+`devices[]`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | GPU name, e.g. `"NVIDIA GeForce RTX 3070 Ti"` |
+| `type` | string | always `"CUDA_GPU"` (OpenCL duplicates of the same GPU and OpenCL CPUs are not listed) |
+| `vramMB` | integer | the device's total memory in MiB as LuxCore reports it (8191 on the 8 GB card) |
+| `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
+
+```json
+{"type": "hello", "protocol": 1, "renderer": "0.1.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+```
+
+A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of
+`hello`, then the process exits with code 1.
+
+### 3.2 `status`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | `"status"` |
+| `phase` | string | `"loading"`, `"preparing-gpu"` or `"rendering"` |
+| `elapsed_s` | number | seconds since the job started, 3 decimals |
+
+- `loading`: the job started (reading the package, building the scene).
+- `preparing-gpu`: sent only on a GPU job whose kernels are not cached (LuxCore's `HasCachedKernels()` is
+  false); `Start()` then compiles for about 2 minutes (R16b). Show "Preparing GPU... m:ss" (AC-04-3).
+- `rendering`: samples are being taken. On a warm GPU job and on CPU jobs it follows `Start()`; after
+  `preparing-gpu` it comes with the first finished pass, just before the first `frame`.
+- A job stopped before it starts rendering sends only `loading` (and perhaps `preparing-gpu`), never `rendering`.
+
+### 3.3 `frame`
+
+A preview image is ready. Sent at least every TH-04 once the first sample exists, and not before.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | `"frame"` |
+| `image` | string | absolute path of `preview.png` in the job folder: the same file for every frame |
+| `seq` | integer | 1, 2, 3, ... per job |
+| `samples` | integer | samples per pixel so far (at least 1); may exceed `target`, LuxCore works in batches |
+| `target` | integer | the sample halt of the job (the JSON's `haltSamples`, or the preset's); **0 when there is no sample halt** |
+| `progress` | integer | 0 to 100: percent of the way to the halt that comes first (samples or time); 0 if neither can be computed |
+| `elapsed_s` | number | seconds since the job started |
+
+`preview.png` is written to a temporary file and moved over the old one, so a reader never sees half an image.
+On Windows the move fails while another program holds `preview.png` open; that frame is then skipped (nothing is
+announced), so open it only to read it, and close it at once.
+
+### 3.4 `done`
+
+The job ended with images on disk: it ran to a halt, or it was stopped (`stopped` true).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | `"done"` |
+| `images` | object | `{"png": <absolute path of final.png>, "exr": <absolute path of final.exr>}` |
+| `stopped` | boolean | true when `stop`, `bye` or end of input ended it (see §6) |
+| `device` | string | `"gpu"` or `"cpu"`: the device actually used (`auto` may fall back, with a note) |
+| `deviceName` | string | the GPU's name, or the CPU's model name |
+| `samples` | integer | samples per pixel taken; 0 when stopped before rendering |
+| `times` | object | see below |
+| `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs and when `nvidia-smi` cannot answer |
+| `notes` | array of strings | anything the user should know; free text, may be empty |
+
+`times` (seconds, 3 decimals):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `load_s` | number | from the start of the job until the scene was built |
+| `firstSample_s` | number or null | from `Start()` to the first finished pass; **null when no sample was taken** (R18) |
+| `render_s` | number | rendering time, 0.0 when none |
+| `denoise_s` | number | time spent writing the final images, including OIDN; 0.0 when OIDN did not run |
+
+Notes the renderer writes today (the client displays them and must not parse them): `no CUDA GPU found:
+rendered on the CPU` (`auto` without a CUDA GPU), `stopped: not denoised` (R17), `the scene has no light
+source: the image is black` (a night scene with no lights: a black image and `done`, not an error), and the
+scene loader's notes (`texture 3 unreadable`: a broken texture is replaced by the base colour; a sky texture
+is not supported in Phase 1).
+
+```json
+{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": []}
+```
+
+### 3.5 `error`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | `"error"` |
+| `code` | string | one of the codes in §4 |
+| `message` | string | English text for a log or a dialog; free text, not for parsing |
+
+**Errors carry no job id.** Whether an `error` ends the job in flight depends on its code (§4).
+
+## 4. Error codes
+
+| Code | When | Ends the job in flight? |
+| --- | --- | --- |
+| `out-of-memory` | CUDA or host memory ran out: an exception that says "out of memory" (CUDA says `CUDA_ERROR_OUT_OF_MEMORY`), a `MemoryError`, or a LuxCore log line reporting it while rendering (render threads only log). Also during scene building | Yes. The job's LuxCore objects are released; the process stays up |
+| `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
+| `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read; LuxCore or the scene builder rejects the scene | Yes |
+| `busy` | a `render` arrived while a job is running | **No.** The running job continues; the new `render` is dropped |
+| `bad-message` | a line the renderer cannot act on (R7, extra to §6.3): not JSON, not a JSON object, no string `type`, an unknown `type` (`hello` included), or a `render` with a missing or invalid field (§5) | **No.** Nothing starts, a running job continues, the loop goes on |
+| `internal` | any other failure: a bug, an unexpected exception, a locked `final.png`; also a start-up failure | Yes. At start-up it comes instead of `hello`, and the process then exits with code 1 |
+
+Because `busy` and `bad-message` leave a running job alone and `error`s have no job id, the client's rule is:
+a job is over when it receives `done`, or an `error` whose code is not `busy` or `bad-message`.
+
+## 5. Messages, client to renderer
+
+### 5.1 `render`
+
+Starts a job. Answered by `status`, `frame`..., then `done` or `error`.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `type` | string | yes | `"render"` |
+| `job` | string | yes | the job folder: an **absolute** path (on Windows a drive or UNC path), non-empty. Every output goes here |
+| `scene` | string | yes | the package's JSON file name (`*.sh3d_render.json`): a **bare file name** inside `job`, non-empty |
+| `device` | string | no | `"auto"`, `"gpu"` or `"cpu"`; overrides `quality.device` of the JSON only when present (R19) |
+| `preset` | string | no | `"draft"`, `"standard"` or `"high"` (the keys of `config/tunables.json`, `custom` is not accepted); replaces the JSON's `haltSamples`, `haltTime_s` and `maxPathDepth` |
+| `denoise` | boolean | no | a JSON `true` or `false` (`1` and `"yes"` are rejected); overrides `quality.denoise` of the JSON only when present (R19) |
+
+- The renderer opens `job` + `scene`. `job` must be absolute because the renderer switches its working
+  directory while LuxCore loads the meshes (R13): a relative path would resolve against the wrong folder. A
+  relative `job` gets `bad-message`. `scene` is not checked: a name with folders or an absolute path would put
+  the outputs next to that file instead of in `job`, so send a bare name.
+- `device`, `preset` and `denoise` set to `null` count as absent.
+- Halts: the only way to choose them in the message is `preset`. Without it they come from the JSON's
+  `quality` block (`haltSamples`, `haltTime_s`, `maxPathDepth`; at least one halt is required by the schema).
+  Rendering stops at whichever halt comes first. A custom halt goes in the JSON.
+- Device: `auto` uses the first CUDA GPU and falls back to the CPU with a note; `gpu` without a CUDA GPU is
+  `no-device`; `cpu` never touches the GPU.
+- Defaults (R19): without `device` and `denoise`, the package JSON's `quality.device` and `quality.denoise`
+  apply. The message overrides them only when it carries the field.
+
+### 5.2 `stop`
+
+`{"type": "stop"}`. Ends the running job with `done` (`stopped` true), within TH-05 (§6). With no job
+running it is ignored and nothing is sent back.
+
+### 5.3 `bye`
+
+`{"type": "bye"}`. Stops a running job, lets its `done` go out, then the renderer exits with code 0. Closing
+stdin (end of input) does the same.
+
+## 6. Stop, bye and exit
+
+- **Where a stop is seen.** `stop()` sets a flag that the job checks before the scene is built, before the
+  LuxCore session is created, before it is started, and every 0.1 s while rendering. Building the scene and
+  creating the session are not interrupted: a stop that arrives during them is honoured when they return.
+- **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
+  limit TH-05, 2 s). A stop before rendering starts gives `done` almost at once.
+- **A stopped render is not denoised (R17).** `final.png` is the film at the moment of the stop through the
+  preview pipeline (the previews' look: auto exposure, gamma, no OIDN), `final.exr` is the raw film (not
+  denoised), and `notes` contains `stopped: not denoised`. The note is added to every stopped job, also when
+  denoising was off anyway. OIDN is skipped because its two runs take about 2 s at 1024 x 768 on the Windows PC
+  (`denoise_s` 2.0 to 2.1), the whole TH-05 budget.
+- **A job stopped before it rendered** (a `stop` or `bye` right after `render`, or during `loading`): `done`
+  with `stopped` true, `samples` 0, `times.firstSample_s` null, black `final.png` (at the requested size) and
+  black `final.exr`, both on disk.
+- **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
+  them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
+  `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the
+  client: **if `done` does not arrive within TH-05 after `stop`, kill the renderer process tree** (and start a
+  fresh one for the next job). Apply the same rule after `bye` or closing stdin: if the process has not exited
+  within TH-05 plus a little slack, kill the tree. `bye` waits for the job without a timeout of its own.
+- **Exit codes.** `bye` and end of input: 0, after the running job's `done` has been written. 1: the start-up
+  probe failed (`error internal` was sent instead of `hello`), or stdout is a broken pipe (the client is gone).
+- If the client dies, stdin closes, which acts as `bye`: the renderer stops the job and exits (but see the cold
+  compile above).
+
+## 7. The job folder
+
+The renderer writes only inside `job` and never deletes anything. After a job it holds:
+
+| File | Content |
+| --- | --- |
+| `preview.png` | the latest preview (§3.3), present from the first `frame` |
+| `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised, the EXR linear and without tonemapping (R15) |
+| `renderer.log` | LuxCore's log, created once the package has loaded (no file for a `bad-scene` from an unreadable package) |
+| `lux/` | meshes (`s<N>.ply`) and textures LuxCore reads, written while the scene is built |
+
+`final.png` must not be held open when the job ends: if another program holds it, the renderer cannot replace
+it and ends with `error internal`. Job folders may contain spaces and non-ASCII characters (tested with
+`jöb Ω 1`). Keeping or deleting old jobs is the client's business.
+
+## 8. Client obligations (Plan 3)
+
+1. **Write stdin as UTF-8, explicitly.** SH3D's Java 11 defaults to Cp1252 on Windows. The renderer decodes
+   stdin with `errors="replace"`, so a non-ASCII path written in Cp1252 would not fail loudly: it would become
+   a different path and the job would end with `bad-scene`.
+2. **Drain or redirect stderr.** Native code that prints to stdout is pointed at stderr; an undrained stderr
+   pipe can fill up and block the renderer. Redirect it to a file or read it on a thread.
+3. **Kill the process tree, not just the `.cmd`.** `sunroom-render.cmd` leaves `cmd.exe` as the parent of
+   `python.exe`. Killing only the `cmd.exe` process was not tested and may leave `python.exe` running. Kill the
+   tree (for example `taskkill /PID <pid> /T /F`), or start `python\python.exe -X utf8 -m sunroom_render`
+   directly. Needed for the cold-compile rule in §6.
+4. **Show `preparing-gpu`** as "Preparing GPU... m:ss" (AC-04-3), and apply the TH-05 kill rule of §6 to a
+   `stop` sent during it.
+5. **Accept the nullable fields:** `done.times.firstSample_s`, `done.vramPeakMB`, `hello.devices[].driver`;
+   and `frame.target` 0. Treat an unknown `error` code like `internal` (the code list can grow), and ignore
+   unknown message types and fields.
+6. **Track the job yourself** (§4): `done`, or an `error` other than `busy` and `bad-message`, ends it.
+7. **Send what the renderer validates:** an absolute `job`, a bare `scene`, a JSON boolean for `denoise`.
+8. **Read `preview.png` and `final.png` briefly** and close them (§3.3, §7).
+9. **On SH3D exit** send `bye` (or close stdin) and kill the tree if the process has not exited in time.
+
+## 9. Machine facts
+
+- **Kernel cache.** LuxCore's GPU kernel cache lives in `%TEMP%\luxcorerender.org\cuda_kernel_cache\`
+  (5 PTX files, 6.2 MB for 2.10.1). A Temp clean-up (Storage Sense) can make the next GPU render cold: 126.7 s
+  in the pre-warm measurement, uninterruptible, announced by `preparing-gpu`. TH-03 allows 10 min. The installer
+  pre-warms once; one warm-up covers 30 combinations of 5 fixture variants, 3 presets and denoise on or off.
+- **VRAM is the whole GPU's.** `done.vramPeakMB` and the AC-07-1 check read `nvidia-smi`, which counts every
+  program: idle 2622 MB, peak 3612 MB, 3 s after `stop` 2622 MB on the Windows PC. The AC-07-1 pass bar is
+  measured against the reading taken after `hello` and must be within 100 MB 3 s after `stop` (R5). Samples
+  are taken every 0.5 s plus one at the end, so a very short job can peak between samples.
+- **The TH-04 margin is thin.** The largest gap between previews was 0.76 to 0.80 s against the 1 s limit,
+  at 1024 x 768 on the RTX 3070 Ti (four runs). A larger image, a slower GPU or a busy disk can exceed it; the
+  client should add no delay of its own between receiving a `frame` and showing it.
+- **OptiX** is on under native Windows (`hello.optix` true) and off in WSL.
+- **First preview.** About 2.2 to 2.4 s after `render` for the 1024 x 768 fixture on a warm GPU (the first
+  sample comes at 1.8 to 2.0 s); there is no `frame` before it.

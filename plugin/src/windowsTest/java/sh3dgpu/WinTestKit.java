@@ -77,15 +77,16 @@ import sh3dgpu.ui.ViewState;
 
 /**
  * What the GPU Photo Windows tests share (RendererClientWinTest, GpuPhotoWinTest, OutOfMemoryWinTest, AlignmentWinTest,
- * and, for the small test room, the event-thread helper and the worker, GpuPhotoDialogWinTest): the configuration,
- * the homes (Example7 read as SH3D reads it, and a small test room), exports, renderer clients of their own, the
- * Windows processes ({@code tasklist}, {@code taskkill}), the GPU's memory ({@code nvidia-smi}), recorders of what a
- * job and a controller report, and the measurements each test writes for tools/m3_check.py.
+ * GoldenRenderWinTest, and, for the small test room, the event-thread helper and the worker, GpuPhotoDialogWinTest):
+ * the configuration, the homes (the golden homes read as SH3D reads them, and a small test room), exports, renderer
+ * clients of their own, the Windows processes ({@code tasklist}, {@code taskkill}), the GPU's memory
+ * ({@code nvidia-smi}), recorders of what a job and a controller report, and the measurements each test writes for
+ * tools/m3_check.py.
  *
  * <p>Where files go: measurements to {@code sunroom.out/m3/<name>.json} (copied back to WSL by
  * tools/windows_test.sh); exports and job folders, which hold Example7's 172 MB {@code .glb} and LuxCore's files, to
- * {@code m3-*} (AlignmentWinTest: {@code m4-alignment}) folders next to {@code sunroom.out} in the stage folder, which
- * stay on Windows and are deleted after each class.
+ * {@code m3-*} (AlignmentWinTest: {@code m4-alignment}; GoldenRenderWinTest: {@code m5-golden-jobs}) folders next to
+ * {@code sunroom.out} in the stage folder, which stay on Windows and are deleted after each class.
  */
 public final class WinTestKit {
   public static final ExportConfig CONFIG = ExportConfig.load();
@@ -138,6 +139,18 @@ public final class WinTestKit {
       }
     }
     throw new AssertionError("no scene " + id + " in golden/scenes.json");
+  }
+
+  /** The ids of the golden homes that golden/scenes.json marks {@code required}, in its order. */
+  public static List<String> requiredGolden() throws IOException {
+    List<String> ids = new ArrayList<String>();
+    for (JsonNode scene : JSON.readTree(GOLDEN.resolve("scenes.json").toFile()).get("scenes")) {
+      if (scene.path("required").asBoolean(false)) {
+        ids.add(scene.get("id").asText());
+      }
+    }
+    assertTrue(!ids.isEmpty(), "golden/scenes.json marks no scene required");
+    return ids;
   }
 
   /**
@@ -527,6 +540,23 @@ public final class WinTestKit {
       controller.open();
       return controller;
     });
+  }
+
+  /** A job started after the first {@code jobsBefore} has ended, and the view shows Render offered again. */
+  public static boolean jobEnded(SpyRenderer renderer, RecordingView view, int jobsBefore) {
+    if (renderer.jobs.size() <= jobsBefore || !renderer.lastJob().outcome.isDone()) {
+      return false;
+    }
+    ViewState state = view.last();
+    return state.renderEnabled() && !state.stopEnabled();
+  }
+
+  /** The view shows a job that ran to its end: "Done in m:ss", no error, the final image. */
+  public static void assertJobDone(RecordingView view) {
+    ViewState state = view.last();
+    assertTrue(state.statusLine().startsWith(text("GPU_PHOTO.done", "")), "the job ran to its end: " + state);
+    assertTrue(!state.error(), "no error: " + state.message());
+    assertNotNull(state.image(), "the final image is shown");
   }
 
   // ---- the package ----

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Milestone M3: the GPU photo criteria timed on Windows (AC-04-1, AC-04-3, AC-06-1, AC-07-1, AC-09-1, AC-09-2).
+Milestone M5 with --golden: the golden homes rendered through GPU Photo, for the Phase 1 gate.
 
-    .venv/bin/python plugin/tools/m3_check.py [--cold]
+    .venv/bin/python plugin/tools/m3_check.py [--cold | --golden]
 
 1. The out-of-memory package (AC-09-2): ``render-core/tools/make_vram_hog.py`` writes it into
    ``%LOCALAPPDATA%\\Sunroom\\jobs\\ac-09-2\\`` when that holds no package (built in ``ac-09-2.new``, then renamed).
@@ -19,6 +20,12 @@
    cannot be interrupted, then the first frame) and a warm one on the now filled folders, which are deleted
    afterwards. The user's own caches are never touched: ``%TEMP%\\luxcorerender.org`` is listed before and after
    (paths, sizes, modification times), and a change is a failure. Refused while a renderer runs from the install.
+4. ``--golden`` (M5, the gate pack) runs ``GoldenRenderWinTest`` instead of steps 1 to 3: every ``required`` home of
+   ``golden/scenes.json`` read with SH3D's ``HomeFileRecorder`` and rendered through GPU Photo's controller with the
+   real renderer client at 1024 x 768, Standard. The report has, per home, the export, load, first-frame, render,
+   denoise and total times, the samples, the VRAM peak and the renderer's notes, and re-checks each render (``done``
+   on the GPU, not stopped, samples taken, the size GPU Photo asked for, not black, the home unchanged, ``final.png``
+   kept). The images and ``renderer.log`` files are kept in ``plugin/build/m3/GoldenRenderWinTest/gate/<id>/``.
 
 Prints one JSON report on stdout (progress on stderr): warm hello, the dialog's device line, first frame, largest
 gap between frames, stop to finished, VRAM after hello / peak / after stop (``nvidia-smi.exe``), crash detection, the
@@ -54,6 +61,13 @@ HOG_FOLDER = "ac-09-2"
 HOG_FILES = ("scene.glb", "scene.sh3d_render.json")
 HOG_PROPERTY = "sunroom.vramHog"
 CLASSES = ("RendererClientWinTest", "GpuPhotoWinTest", "OutOfMemoryWinTest")
+GOLDEN_CLASS = "GoldenRenderWinTest"
+GOLDEN_METRICS = "M5-golden-"  # GoldenRenderWinTest's measurements: sunroom.out/m3/M5-golden-<id>.json
+GATE_OUT = PLUGIN / "build" / "windows-out" / "gate"  # its final.png and renderer.log, per home
+SCENES = REPO / "golden" / "scenes.json"
+GOLDEN_FIELDS = ("camera", "lens", "image", "outcome", "read_s", "export_s", "load_s", "firstSample_s", "firstFrame_s",
+                 "render_s", "denoise_s", "total_s", "frames", "largestFrameGap_s", "samples", "target", "device",
+                 "vramPeakMB", "notes", "brightest", "meanLuma")
 THRESHOLD_IDS = ("TH-02", "TH-03", "TH-04", "TH-05", "TH-06", "TH-24")
 OUT_OF_MEMORY_OUTCOMES = ("out-of-memory", "crashed", "out-of-core")  # AC-09-2 passes (ruling R-T7b)
 COLD_JOB = "m3-cold"
@@ -344,6 +358,44 @@ def cold_verdict(cold, warm, th03_s, problems):
             "warmFinalPngMax": warm.get("finalPngMax"), "TH-03_s": th03_s}
 
 
+# ---- 4. the golden homes through GPU Photo (M5) ----
+
+def golden_check(problems):
+    """M5: GoldenRenderWinTest on every required golden home, each render re-checked, its files kept. Returns the
+    golden report, the class's run and its measurements."""
+    required = [scene["id"] for scene in read_json(SCENES)["scenes"] if scene.get("required")]
+    run, metrics = run_class(GOLDEN_CLASS, {})
+    gate = KEPT / GOLDEN_CLASS / "gate"
+    if GATE_OUT.is_dir():
+        shutil.copytree(GATE_OUT, gate)
+    if run["exitCode"] != 0:
+        problems.append("%s failed (exit code %d): %s" % (GOLDEN_CLASS, run["exitCode"], run["summary"] or "no summary"))
+    renders = {}
+    for scene in required:
+        measured = metrics.get(GOLDEN_METRICS + scene)
+        if measured is None:
+            problems.append("golden %s: no measurements (%s%s.json)" % (scene, GOLDEN_METRICS, scene))
+            continue
+        image = gate / scene / "final.png"
+        renders[scene] = {key: measured.get(key) for key in GOLDEN_FIELDS}
+        renders[scene]["finalPng"] = os.path.relpath(image, REPO) if image.is_file() else None
+        if measured.get("outcome") != "DONE" or measured.get("device") != "gpu" or measured.get("stopped") is not False:
+            problems.append("golden %s: ended %s on %s (stopped %s)" % (scene, measured.get("outcome"),
+                                                                       measured.get("device"), measured.get("stopped")))
+        if not measured.get("samples"):
+            problems.append("golden %s: no samples" % scene)
+        if measured.get("image") != measured.get("expectedImage"):
+            problems.append("golden %s: the image is %s, GPU Photo asked for %s" % (scene, measured.get("image"),
+                                                                                  measured.get("expectedImage")))
+        if not measured.get("brightest"):
+            problems.append("golden %s: the image is black" % scene)
+        if measured.get("homeModifiedBefore") != measured.get("homeModifiedAfter"):
+            problems.append("golden %s: rendering changed the home's modified state" % scene)
+        if not image.is_file():
+            problems.append("golden %s: no final.png in %s" % (scene, os.path.relpath(image.parent, REPO)))
+    return {"scenes": required, "gate": os.path.relpath(gate, REPO), "renders": renders}, run, metrics
+
+
 # ---- the report ----
 
 def summarise(metrics, thresholds, checks, problems):
@@ -403,8 +455,11 @@ def summarise(metrics, thresholds, checks, problems):
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--cold", action="store_true",
-                        help="also time a cold and a warm render around a renamed kernel cache (AC-04-3)")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--cold", action="store_true",
+                        help="also time a cold and a warm render with empty caches of their own (AC-04-3)")
+    choice.add_argument("--golden", action="store_true",
+                        help="instead of the M3 classes, render the required golden homes through GPU Photo (M5)")
     args = parser.parse_args(argv)
 
     configured = read_json(THRESHOLDS)["thresholds"]
@@ -419,6 +474,12 @@ def main(argv):
     if not wsl_path(renderer).is_file():
         problems.append("no renderer at %s: run render-core/tools/install_windows.sh" % renderer)
     jobs.mkdir(parents=True, exist_ok=True)
+
+    if args.golden:
+        report["golden"], report["classes"][GOLDEN_CLASS], report["tests"] = golden_check(problems)
+        report["ok"] = not problems
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["ok"] else 1
 
     report["hog"] = hog_package(jobs, problems)
     metrics = {}

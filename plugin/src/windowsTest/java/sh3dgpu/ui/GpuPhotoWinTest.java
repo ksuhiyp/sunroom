@@ -4,7 +4,6 @@ package sh3dgpu.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sh3dgpu.WinTestKit.CONFIG;
@@ -14,7 +13,9 @@ import static sh3dgpu.WinTestKit.STAGE;
 import static sh3dgpu.WinTestKit.WIDTH;
 import static sh3dgpu.WinTestKit.alive;
 import static sh3dgpu.WinTestKit.assertGone;
+import static sh3dgpu.WinTestKit.assertJobDone;
 import static sh3dgpu.WinTestKit.glbJson;
+import static sh3dgpu.WinTestKit.jobEnded;
 import static sh3dgpu.WinTestKit.onEdt;
 import static sh3dgpu.WinTestKit.pid;
 import static sh3dgpu.WinTestKit.round3;
@@ -31,7 +32,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
-import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -207,7 +207,7 @@ class GpuPhotoWinTest {
     });
     double slowestEdt = 0;
     long limit = System.nanoTime() + JOB_LIMIT_S * 1_000_000_000L;
-    while (!jobEnded(view, jobsBefore)) {
+    while (!jobEnded(renderer, view, jobsBefore)) {
       assertTrue(System.nanoTime() < limit, "the render ends within " + JOB_LIMIT_S + " s");
       long asked = System.nanoTime();
       onEdt(() -> null);
@@ -299,7 +299,7 @@ class GpuPhotoWinTest {
     String busy = text("GPU_PHOTO.busyElsewhere", owner);
     waitUntil("B shows that A renders", JOB_LIMIT_S, () -> owner.equals(viewB.last().busyElsewhere()));
     ViewState waiting = viewB.last();
-    waitUntil("A's render ends", JOB_LIMIT_S, () -> jobEnded(viewA, 0));
+    waitUntil("A's render ends", JOB_LIMIT_S, () -> jobEnded(renderer, viewA, 0));
     assertJobDone(viewA);
     long ended = System.nanoTime();
     waitUntil("B offers Render", JOB_LIMIT_S, () -> viewB.last().renderEnabled());
@@ -385,29 +385,12 @@ class GpuPhotoWinTest {
       return null;
     });
     try {
-      waitUntil("the render ends", JOB_LIMIT_S, () -> jobEnded(view, jobsBefore));
+      waitUntil("the render ends", JOB_LIMIT_S, () -> jobEnded(renderer, view, jobsBefore));
     } catch (AssertionError late) {
       throw new AssertionError(late.getMessage() + "; shown: " + view.last(), late);
     }
     assertJobDone(view);
     return seconds(clicked);
-  }
-
-  /** A job started after {@code jobsBefore} has ended and the view shows Render offered again. */
-  private boolean jobEnded(RecordingView view, int jobsBefore) {
-    if (renderer.jobs.size() <= jobsBefore || !renderer.lastJob().outcome.isDone()) {
-      return false;
-    }
-    ViewState state = view.last();
-    return state.renderEnabled() && !state.stopEnabled();
-  }
-
-  private static void assertJobDone(RecordingView view) {
-    ViewState state = view.last();
-    String done = MessageFormat.format(WinTestKit.LABELS.getString("GPU_PHOTO.done"), "");
-    assertTrue(state.statusLine().startsWith(done), "the job ran to its end: " + state);
-    assertFalse(state.error(), "no error: " + state.message());
-    assertNotNull(state.image(), "the final image is shown");
   }
 
   /** A straight wall on the home's selected level (shown in 3D whatever the other levels show), or with no level. */

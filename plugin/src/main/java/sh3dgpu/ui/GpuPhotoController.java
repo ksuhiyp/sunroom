@@ -562,8 +562,13 @@ public final class GpuPhotoController {
     return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
   }
 
+  /**
+   * {@code 30/64}, never above the target: LuxCore works in batches, so a job can take more samples than its halt
+   * ({@code 122} of 16); the exact count stays in {@code done.samples} and the logs. The count alone without a
+   * sample halt (ruling R-F1).
+   */
   private static String samplesText(int samples, int target) {
-    return target > 0 ? samples + "/" + target : String.valueOf(samples);
+    return target > 0 ? Math.min(samples, target) + "/" + target : String.valueOf(samples);
   }
 
   private String notesText(List<String> notes) {

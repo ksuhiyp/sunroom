@@ -308,7 +308,9 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
    unknown message types and fields.
    *Met by* `RendererMessages.parse()`: `Done.firstSampleS()` and `vramPeakMB()` and `Device.driver()` may be
    null; an unknown code becomes `internal` with `rawCode()` kept; an unknown `type` is `Unknown`, which the client
-   ignores, as it ignores unknown fields. The controller shows `30` instead of `30/64` when `target` is 0.
+   ignores, as it ignores unknown fields. The controller shows the samples as `min(samples, target)/target`
+   (`30/64`; `16/16` for 122 samples of a 16-sample halt, since LuxCore works in batches), and the count alone
+   (`30`) when `target` is 0; the exact count stays in `done.samples` and the logs (ruling R-F1).
 6. **Track the job yourself** (§4): `done`, or an `error` other than `busy` and `bad-message`, ends it.
    *Met by* `RendererClient.Connection.readMessage()`: `done`, an `error` whose `endsJob()` is true, or any
    `error` before the job's first `status`, ends the job; a line that cannot be parsed after `hello` is a protocol

@@ -277,6 +277,27 @@ class GpuPhotoControllerTest {
     assertEquals("30", state().samples());
   }
 
+  /** Ruling R-F1: LuxCore works in batches, so the count can pass the halt; the figure stops at the target. */
+  @Test
+  @Tag("AC-06-1")
+  void AC_06_1_theSamplesFigureNeverExceedsTheTarget() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+
+    frame(sent, 1, 30, 64, 47, RED);
+    assertEquals("30/64", state().samples());
+    frame(sent, 2, 122, 16, 100, RED);
+    assertEquals("16/16", state().samples(), "122 samples of a 16-sample halt");
+    frame(sent, 3, 30, 0, 12, RED);
+    assertEquals("30", state().samples(), "no sample halt: the count alone");
+
+    frame(sent, 4, 122, 16, 100, RED);
+    Path png = writePng(sent.request.job().resolve("final.png"), BLUE);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 122, Collections.<String>emptyList())));
+    settle();
+    assertEquals("16/16", state().samples(), "the done job too");
+  }
+
   @Test
   void anOlderFrameNeverReplacesANewerOne() throws Exception {
     open(controller, gpuHello());

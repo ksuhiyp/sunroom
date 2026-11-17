@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Material of textured.obj: a JPEG diffuse map (texture.jpg, 8 x 8 gradient). TextureEmbedderWinTest checks the
+# embedded bytes equal that file's bytes.
+newmtl textured
+Kd 0.8 0.4 0.2
+map_Kd texture.jpg

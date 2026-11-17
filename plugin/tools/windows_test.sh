@@ -5,11 +5,14 @@
 # Run the plugin's windowsTest classes (JUnit 5) in SH3D's own Java on the Windows desktop, from WSL.
 # Java 3D refuses headless mode, so code that builds a Java 3D node cannot be tested in the WSL `test` task.
 #
-#   plugin/tools/windows_test.sh [--select CLASS] [--timeout SECONDS]
+#   plugin/tools/windows_test.sh [--select CLASS] [--include-slow] [--timeout SECONDS] [-Dname=value ...]
 #   cd plugin && ./gradlew windowsTest            (the same run, with Gradle's own dependencies)
 #
-#   --select CLASS     run one test class: a simple name (GoldenExportWinTest) or a full name; default: every
-#                      windowsTest class
+#   --select CLASS     run one test class: a simple name (GoldenExportWinTest) or a full name, its @Tag("slow")
+#                      tests included; default: every windowsTest class except the tests tagged slow
+#   --include-slow     with no --select: run the tests tagged slow too
+#   -Dname=value       a system property for the test JVM (for example -Dsunroom.vramHog=C:\...\ac-09-2); ASCII
+#                      only (javaw would mangle other characters), and not one the script sets itself
 #   --timeout SECONDS  end the run after this long (default 1800). WSL's `timeout` only ends the interop relay and
 #                      leaves javaw.exe running, so the script then kills the run's own javaw.exe, found by a marker
 #                      on its command line, with `taskkill.exe /T /F`; SH3D or any other javaw.exe is never touched.
@@ -35,6 +38,8 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)    # plugin/
 repo=$(dirname "$here")
 selected=
+include_slow=
+properties=()   # -Dname=value for the test JVM
 limit=1800   # seconds (--timeout); the longest run, every class with the golden exports, takes a few minutes
 
 log() { echo "windows_test: $*" >&2; }
@@ -44,6 +49,12 @@ while [ $# -gt 0 ]; do
   case $1 in
     --select) [ $# -ge 2 ] || die "--select needs a class name"; selected=$2; shift 2 ;;
     --timeout) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "--timeout needs a number of seconds"; limit=$2; shift 2 ;;
+    --include-slow) include_slow=1; shift ;;
+    -D*)
+      [[ $1 =~ ^-D([A-Za-z0-9_.-]+)= ]] || die "bad system property (want -Dname=value): $1"
+      case ${BASH_REMATCH[1]} in sunroom.golden|sunroom.out|sunroom.wintest.run) die "the script sets ${BASH_REMATCH[1]} itself" ;; esac
+      [ -z "$(printf %s "$1" | LC_ALL=C tr -d '\040-\176')" ] || die "$1 is not ASCII: javaw would mangle it"
+      properties+=("$1"); shift ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -109,6 +120,8 @@ if [ -n "$selected" ]; then
 else
   launcher+=("--scan-classpath=$stage_w\\classes")
 fi
+# Tests that render for more than a minute carry @Tag("slow"): left out of a full run unless asked for.
+[ -n "$selected" ] || [ -n "$include_slow" ] || launcher+=(--exclude-tag slow)
 
 # Kills this run's javaw.exe: the one whose command line holds the marker $1 (Win32_Process.CommandLine).
 kill_run() {
@@ -130,11 +143,12 @@ kill_run() {
 results=$here/build/test-results/windowsTest
 rm -rf "$results"; mkdir -p "$results"
 run_id="sunroom-wintest-$$-$(date +%s%N)"
-log "running ${selected:-every windowsTest class} in $javaw (at most $limit s)"
+log "running ${selected:-every windowsTest class}$([ -n "$selected$include_slow" ] || echo ' (slow tests left out)') in $javaw (at most $limit s)"
 rc=0
 (cd "$stage" && timeout --foreground -k 30 "$limit" "$javaw" -Xmx2048m "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6" \
     -Djogamp.gluegen.UseTempJarCache=false -Djava.locale.providers=COMPAT,SPI \
     "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" "-Dsunroom.wintest.run=$run_id" \
+    ${properties[@]+"${properties[@]}"} \
     -cp "$sh3d_w\\lib\\*;$sh3d_w\\lib\\java3d-1.6\\*;$stage_w\\lib\\*;$stage_w\\classes" \
     org.junit.platform.console.ConsoleLauncher execute "${launcher[@]}") < /dev/null > "$results/console.log" 2>&1 || rc=$?
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then

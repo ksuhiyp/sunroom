@@ -4,6 +4,8 @@
 The renderer sends `hello` first, then answers the plugin's messages:
 
     render {job, scene, device?, preset?, denoise?}  -> status, frame..., then done or error (one job at a time)
+                                                         device and denoise override the package JSON's
+                                                         quality.device and quality.denoise only when present (R19)
     stop                                             -> the running job ends with `done` (stopped); idle: ignored
     bye, or end of input                             -> stop a running job, let its `done` go out, exit 0
 
@@ -173,7 +175,7 @@ def _request(message: dict, config: Config) -> RenderRequest:
     denoise = message.get("denoise")
     if denoise is not None and not isinstance(denoise, bool):
         raise _BadMessage(f"render: denoise must be true or false, not {denoise!r}")
-    return RenderRequest(Path(job) / scene, device or "auto", preset, denoise is not False)
+    return RenderRequest(Path(job) / scene, device, preset, denoise)  # absent device, denoise: the JSON's (R19)
 
 
 def _text(message: dict, name: str) -> str:

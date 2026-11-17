@@ -194,6 +194,32 @@ def test_job_folder_with_spaces_and_unicode(tmp_path, start):
     assert [m["image"] for m in messages if m["type"] == "frame"][0] == str(folder / "preview.png")
 
 
+def test_render_without_device_and_denoise_follows_the_json(tmp_path, renderer):
+    """R19: the JSON's quality.device and quality.denoise are the defaults; `device` and `denoise` in the message
+    override them only when present."""
+    from_json = {"device": "cpu", "denoise": False}
+    path = package(tmp_path / "a", from_json)
+    renderer.send({"type": "render", "job": str(path.parent), "scene": path.name})
+    done = renderer.until(*ENDS)[-1]
+    assert done["type"] == "done", done
+    assert done["device"] == "cpu" and done["times"]["denoise_s"] == 0
+    assert not any("CUDA" in note for note in done["notes"])  # `auto` without a GPU would say so
+    path = package(tmp_path / "b", from_json)
+    renderer.send({"type": "render", "job": str(path.parent), "scene": path.name, "denoise": True})
+    done = renderer.until(*ENDS)[-1]
+    assert done["type"] == "done", done
+    assert done["times"]["denoise_s"] > 0
+
+
+def test_absent_device_and_denoise_stay_absent_in_the_request():
+    """R19: the protocol does not fill in defaults, so the engine can take them from the JSON."""
+    message = {"type": "render", "job": str(Path.cwd()), "scene": "a.json"}
+    absent = protocol._request(message, CONFIG)
+    assert (absent.device, absent.denoise) == (None, None)
+    given = protocol._request({**message, "device": "gpu", "denoise": False}, CONFIG)
+    assert (given.device, given.denoise) == ("gpu", False)
+
+
 def test_render_while_busy(tmp_path, renderer):
     """Review focus 4: a second `render` gets `error busy`, does nothing else, and the first job still ends in `done`."""
     first, second = tmp_path / "first", tmp_path / "second"

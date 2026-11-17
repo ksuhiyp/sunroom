@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pyluxcore
@@ -16,8 +17,8 @@ from PIL import Image
 import fixturegen
 from sunroom_render import devices
 from sunroom_render.config import load_config
-from sunroom_render.devices import Probe
-from sunroom_render.engine import RenderJob, RenderRequest, error_code
+from sunroom_render.devices import DeviceInfo, Probe
+from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 
 CONFIG = load_config()
 TH04 = CONFIG.thresholds["TH-04"]["value"]  # preview refresh interval, s
@@ -241,6 +242,50 @@ def test_preset_overrides_the_json_halts(tmp_path, probe):
     assert {frame["target"] for frame in events.of("frame")} == {preset["haltSamples"]}
 
 
+def oidn_runs(folder):
+    return sum("Applying single OIDN" in line for line in log_lines(folder))
+
+
+def test_json_device_is_used_without_an_override(tmp_path, probe):
+    """Ruling R19: the package JSON's quality.device is the default. With `auto` and a GPU the job would run on the
+    GPU, and with `auto` and no GPU it would carry a note: neither happens for `cpu`."""
+    done, _, _ = render(package(tmp_path / "job", {"device": "cpu"}), probe, denoise=False)
+    assert done["type"] == "done", done
+    assert done["device"] == "cpu"
+    assert not any("CUDA" in note for note in done["notes"])
+
+
+def test_json_device_gpu_without_a_cuda_gpu_is_no_device(tmp_path):
+    """R19, on any machine: the JSON's `gpu` is honoured when the request says nothing (`auto` would render on the
+    CPU with a note)."""
+    result, _, _ = render(package(tmp_path / "job", {"device": "gpu"}), NO_GPU)
+    assert (result["type"], result["code"]) == ("error", "no-device"), result
+
+
+def test_request_device_beats_the_json(tmp_path):
+    """R19: a request's device overrides the JSON's."""
+    done, _, _ = render(package(tmp_path / "job", {"device": "gpu"}), NO_GPU, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["device"] == "cpu"
+
+
+def test_json_denoise_false_runs_no_oidn(tmp_path, probe):
+    """R19: the package JSON's quality.denoise is the default; the request says nothing."""
+    done, _, _ = render(package(tmp_path / "job", {"denoise": False}), probe, device="cpu")
+    assert done["type"] == "done", done
+    assert done["times"]["denoise_s"] == 0
+    assert oidn_runs(tmp_path / "job") == 0
+
+
+@pytest.mark.parametrize("json_denoise, override, runs", [(False, True, 2), (True, False, 0)])
+def test_request_denoise_beats_the_json(tmp_path, probe, json_denoise, override, runs):
+    """R19: a request's denoise overrides the JSON's, either way (final.png and final.exr: two OIDN runs)."""
+    done, _, _ = render(package(tmp_path / "job", {"denoise": json_denoise}), probe, device="cpu", denoise=override)
+    assert done["type"] == "done", done
+    assert oidn_runs(tmp_path / "job") == runs
+    assert (done["times"]["denoise_s"] > 0) is override
+
+
 def test_auto_without_cuda_gpu_renders_on_cpu_with_a_note(tmp_path):
     done, _, _ = render(package(tmp_path / "job"), NO_GPU, device="auto")
     assert done["type"] == "done", done
@@ -274,6 +319,53 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
     assert devices.cuda_selection([]) is None
 
 
+def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False) -> pyluxcore.Properties:
+    """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU."""
+    cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
+    probe = Probe(luxcore=pyluxcore.Version(), devices=cuda, optix=optix, notes=[])
+    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), CONFIG, probe)
+    selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
+    return job._settings(Path("job"), 64, 48, _Halts(samples=16, time_s=None, depth=8), selection, denoise)
+
+
+def film_output_types(settings: pyluxcore.Properties) -> list[str]:
+    return [settings.Get(name).GetString() for name in settings.GetAllNames("film.outputs.") if name.endswith(".type")]
+
+
+def test_gpu_job_uses_no_cpu_helper_threads():
+    """Global constraint: GPU renders set opencl.native.threads.count = 0 (and only GPU renders do)."""
+    gpu = luxcore_settings(gpu=True)
+    assert gpu.Get("opencl.gpu.use").GetBool() and not gpu.Get("opencl.cpu.use").GetBool()
+    assert gpu.IsDefined("opencl.native.threads.count") and gpu.Get("opencl.native.threads.count").GetInt() == 0
+    assert not luxcore_settings(gpu=False).IsDefined("opencl.native.threads.count")
+
+
+def test_optix_is_enabled_only_when_the_probe_found_it():
+    """Global constraint, task 1: in WSL LuxCore has no OptiX and `accelerator.type = OPTIX` then fails the job."""
+    optix = luxcore_settings(gpu=True, optix=True)
+    assert optix.IsDefined("context.cuda.optix.enable") and optix.Get("context.cuda.optix.enable").GetBool()
+    assert optix.IsDefined("accelerator.type") and optix.Get("accelerator.type").GetString() == "OPTIX"
+    without = luxcore_settings(gpu=True, optix=False)
+    assert not without.IsDefined("context.cuda.optix.enable")
+    assert not without.IsDefined("accelerator.type")
+
+
+def test_a_cpu_job_never_asks_for_optix():
+    cpu = luxcore_settings(gpu=False, optix=True)
+    assert not cpu.IsDefined("context.cuda.optix.enable")
+    assert not cpu.IsDefined("accelerator.type")
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_denoising_jobs_have_albedo_and_normal_film_outputs(gpu):
+    """Global constraint: OIDN always gets ALBEDO and AVG_SHADING_NORMAL film outputs (guides; without them it smears
+    textures), on the GPU and on the CPU; a job that does not denoise has neither."""
+    outputs = film_output_types(luxcore_settings(gpu=gpu, denoise=True))
+    assert "ALBEDO" in outputs and "AVG_SHADING_NORMAL" in outputs
+    outputs = film_output_types(luxcore_settings(gpu=gpu, denoise=False))
+    assert "ALBEDO" not in outputs and "AVG_SHADING_NORMAL" not in outputs
+
+
 def test_probe(probe):
     assert probe.luxcore == pyluxcore.Version()
     assert all(device.type == "CUDA_GPU" and device.vram_mb > 0 for device in probe.devices)
@@ -293,6 +385,19 @@ def test_cli_prints_only_json_lines(tmp_path):
     assert (events[0]["type"], events[0]["phase"]) == ("status", "loading")
     assert events[-1]["type"] == "done"
     assert events[-1]["times"]["denoise_s"] > 0  # OIDN ran, so it had the chance to print
+
+
+@pytest.mark.parametrize("flags, denoised", [([], False), (["--denoise"], True), (["--no-denoise"], False)])
+def test_cli_denoise_flags_override_the_json_only_when_given(tmp_path, flags, denoised):
+    """R19: without a flag the JSON's quality.denoise (false here) decides; --denoise and --no-denoise override it. No
+    --device: the JSON's `cpu` decides."""
+    json_path = package(tmp_path / "job", {"device": "cpu", "denoise": False})
+    run = subprocess.run([sys.executable, "-m", "sunroom_render", "render", str(json_path), *flags],
+                         capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert run.returncode == 0, run.stderr
+    done = json.loads(run.stdout.splitlines()[-1])
+    assert done["type"] == "done" and done["device"] == "cpu", done
+    assert (done["times"]["denoise_s"] > 0) is denoised
 
 
 @pytest.mark.gpu

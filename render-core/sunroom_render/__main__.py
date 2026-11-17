@@ -4,9 +4,10 @@
 `python -m sunroom_render` without arguments serves protocol v1 on stdin and stdout (sunroom_render.protocol): the
 mode the SH3D plugin starts.
 
-`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--no-denoise]` renders one
+`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise]` renders one
 scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's shapes,
-ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early.
+ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and denoising
+come from the JSON's quality block unless an option overrides them (ruling R19).
 """
 import argparse
 import json
@@ -41,9 +42,12 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     render = commands.add_parser("render", help="render one scene-contract package, printing events as JSON lines")
     render.add_argument("json", type=Path, help="the SH3D_render JSON; its folder receives the images and the log")
-    render.add_argument("--device", choices=DEVICES, default="auto")
+    render.add_argument("--device", choices=DEVICES, help="override the JSON's quality.device")
     render.add_argument("--preset", choices=sorted(config.tunables["presets"]), help="override the JSON's halts")
-    render.add_argument("--no-denoise", dest="denoise", action="store_false")
+    render.add_argument("--denoise", dest="denoise", action="store_true", default=None,
+                        help="override the JSON's quality.denoise")
+    render.add_argument("--no-denoise", dest="denoise", action="store_false", default=None,
+                        help="override it the other way")
     args = parser.parse_args(argv)
 
     out = protocol_stdout()

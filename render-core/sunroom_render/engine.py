@@ -44,9 +44,9 @@ _VRAM_SAMPLE_S = 0.5
 @dataclass
 class RenderRequest:
     package: Path  # the SH3D_render JSON; its folder is the job folder, where every output goes
-    device: str = "auto"  # one of DEVICES
+    device: str | None = None  # one of DEVICES; None: the JSON's quality.device (ruling R19)
     preset: str | None = None  # a tunables preset; overrides the JSON's halts and path depth
-    denoise: bool = True
+    denoise: bool | None = None  # None: the JSON's quality.denoise (ruling R19)
 
 
 class JobError(Exception):
@@ -152,12 +152,11 @@ class RenderJob:
     def _run(self) -> dict:
         self._status("loading")
         devices.init_luxcore()
-        if self.req.device not in DEVICES:
+        if self.req.device is not None and self.req.device not in DEVICES:
             raise JobError("bad-message", f"device {self.req.device!r} is not one of {', '.join(DEVICES)}")
         if self.req.preset is not None and self.req.preset not in self._config.tunables["presets"]:
             raise JobError("bad-message", f"unknown preset {self.req.preset!r}")
         notes: list[str] = []
-        gpu = self._gpu(notes)
 
         json_path = Path(self.req.package).absolute()
         folder = json_path.parent
@@ -165,7 +164,11 @@ class RenderJob:
             pkg = load_package(json_path)
         except ContractError as error:
             raise JobError(error.code, error.message) from error
-        halts = self._halts(pkg.render["quality"])
+        quality = pkg.render["quality"]
+        halts = self._halts(quality)
+        # The JSON's device and denoise are the defaults; the request overrides them when it says something (R19)
+        denoise = quality["denoise"] if self.req.denoise is None else self.req.denoise
+        gpu = self._gpu(self.req.device or quality["device"], notes)
         width, height = pkg.render["image"]["width"], pkg.render["image"]["height"]
 
         with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
@@ -184,7 +187,8 @@ class RenderJob:
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
                 if not self._stop.is_set():
-                    lux.config = pyluxcore.RenderConfig(self._settings(folder, width, height, halts, gpu), lux.scene)
+                    settings = self._settings(folder, width, height, halts, gpu, denoise)
+                    lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
                         preparing = not lux.config.HasCachedKernels()
                         if preparing:
@@ -205,7 +209,7 @@ class RenderJob:
                     samples = _poll(lux.session)[0]
                     render_s = time.monotonic() - began
                     lux.session.Stop()
-                    png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, notes)
+                    png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, denoise, notes)
                 if stopped:
                     notes.append(STOPPED_NOTE)
                 vram_peak = vram.finish() if vram else None
@@ -227,15 +231,15 @@ class RenderJob:
             "notes": notes,
         }
 
-    def _gpu(self, notes: list[str]) -> tuple[str, str] | None:
-        """(`opencl.devices.select`, GPU name) for a GPU job, None for a CPU job."""
-        if self.req.device == "cpu":
+    def _gpu(self, choice: str, notes: list[str]) -> tuple[str, str] | None:
+        """(`opencl.devices.select`, GPU name) for a GPU job, None for a CPU job; `choice` is one of DEVICES."""
+        if choice == "cpu":
             return None
         has_cuda = any(device.type == devices.CUDA_GPU for device in self._probe.devices)
         selection = devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) if has_cuda else None
         if selection is not None:
             return selection
-        if self.req.device == "gpu":
+        if choice == "gpu":
             raise JobError("no-device", "no CUDA GPU found")
         notes.append("no CUDA GPU found: rendered on the CPU")
         return None
@@ -244,8 +248,8 @@ class RenderJob:
         source = quality if self.req.preset is None else self._config.tunables["presets"][self.req.preset]
         return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
 
-    def _settings(self, folder: Path, width: int, height: int, halts: _Halts,
-                  gpu: tuple[str, str] | None) -> pyluxcore.Properties:
+    def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
+                  denoise: bool) -> pyluxcore.Properties:
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -266,13 +270,13 @@ class RenderJob:
             values["batch.haltspp"] = halts.samples
         if halts.time_s is not None:
             values["batch.halttime"] = float(halts.time_s)
-        if self.req.denoise:
+        if denoise:
             # OIDN uses albedo and normal guides only when the film has these channels; without them it smears
             # textures (Phase 0)
             values |= {"film.outputs.2.type": "ALBEDO", "film.outputs.2.filename": str(folder / "albedo.exr"),
                        "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
         display = ["TONEMAP_AUTOLINEAR", "GAMMA_CORRECTION"]
-        oidn = ["INTEL_OIDN"] if self.req.denoise else []
+        oidn = ["INTEL_OIDN"] if denoise else []
         pipelines = {PREVIEW: display, FINAL: oidn + display} | ({LINEAR: oidn} if oidn else {})
         for index, steps in pipelines.items():
             for step, kind in enumerate(steps):
@@ -329,7 +333,7 @@ class RenderJob:
                 return first_sample_s, False
         return first_sample_s, True
 
-    def _write_final(self, session, folder: Path, samples: int, stopped: bool, notes: list[str]):
+    def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str]):
         """final.png and final.exr from the halted session: from FINAL and LINEAR when denoising, else from PREVIEW
         and the raw film. Returns their paths and the seconds spent on the denoised outputs (two OIDN runs)."""
         png, exr = folder / "final.png", folder / "final.exr"
@@ -340,7 +344,7 @@ class RenderJob:
         if samples > 0 and not lit:
             notes.append("the scene has no light source: the image is black")
         # OIDN invents faint speckles on a black film, which auto exposure turns white: a film without light skips it
-        denoise = self.req.denoise and lit and not stopped
+        denoise = denoise and lit and not stopped
         began = time.monotonic()
         if not _write_png(film, FINAL if denoise else PREVIEW, png):
             raise JobError("internal", f"{png} is locked by another program")

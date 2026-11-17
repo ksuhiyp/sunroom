@@ -96,11 +96,19 @@ dependencies {
     testImplementation("com.fasterxml.jackson.core:jackson-databind:2.23.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+// Packages the tests write for the validator (validateTestPackages below): one folder each, holding
+// scene.glb and scene.sh3d_render.json. Windows-exported packages are copied in by hand.
+val testPackagesDir = layout.buildDirectory.dir("test-packages")
+val schemaExample = rootDir.resolve("../schema/examples/example-home.sh3d_render.json")
 tasks.test {
     useJUnitPlatform()
     systemProperty("java.awt.headless", "true")
     systemProperty("sunroom.configDir", configDir.canonicalPath)
-    inputs.files(thresholdsJson, tunablesJson)
+    systemProperty("sunroom.repoRoot", rootDir.resolve("..").canonicalPath)
+    systemProperty("sunroom.testPackages", testPackagesDir.get().asFile.path)
+    inputs.files(thresholdsJson, tunablesJson, schemaExample)
+    // A test run that finds its packages gone (a deleted build/test-packages) must run again, not stay "up to date".
+    outputs.upToDateWhen { testPackagesDir.get().asFile.resolve("triangle/scene.glb").isFile }
 }
 
 tasks.processResources {
@@ -142,6 +150,25 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     doFirst { systemProperty("sunroom.sh3p", sh3p.get().asFile.absolutePath) }
 }
 tasks.check { dependsOn(integrationTestTask) }
+
+// AC-10-1 gate: every package under build/test-packages (the unit tests write theirs; Windows-exported ones
+// are copied in by hand) must pass the glTF validator (at most TH-14 errors), the schema and the hash check.
+// Setup: `npm ci --prefix tools/gltf-validator` and the repo's .venv (CLAUDE.md, Commands). It validates what
+// is there, so it runs after `test` but does not depend on it; `check` runs both.
+val validateTestPackages = tasks.register<Exec>("validateTestPackages") {
+    description = "Validates the packages in build/test-packages with the glTF validator, the schema and the hash (AC-10-1)."
+    group = "verification"
+    mustRunAfter(tasks.test)
+    workingDir = projectDir
+    doFirst {
+        val packages = testPackagesDir.get().asFile.listFiles { file -> file.isDirectory }.orEmpty().sortedBy { it.name }
+        // An empty folder must fail, never pass: a gate that checks nothing proves nothing.
+        require(packages.isNotEmpty()) { "No test packages in ${testPackagesDir.get().asFile}: run ./gradlew test first" }
+        commandLine(listOf(rootDir.resolve("../.venv/bin/python").path, projectDir.resolve("tools/validate_package.py").path) +
+            packages.map { it.path })
+    }
+}
+tasks.check { dependsOn(validateTestPackages) }
 
 // windowsTest: JUnit tests of code that builds Java 3D nodes. Java 3D refuses headless mode, so they
 // cannot run in the WSL `test` task. tools/windows_test.sh runs them in SH3D's own Java on the Windows

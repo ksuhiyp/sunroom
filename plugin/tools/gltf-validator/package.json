@@ -1,0 +1,10 @@
+{
+  "name": "sunroom-gltf-validator",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Project-local Khronos glTF validator, run by plugin/tools/validate_package.py (AC-10-1). Install: npm ci --prefix plugin/tools/gltf-validator",
+  "license": "GPL-2.0-or-later",
+  "dependencies": {
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}

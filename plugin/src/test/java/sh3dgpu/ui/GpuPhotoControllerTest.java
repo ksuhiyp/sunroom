@@ -34,6 +34,7 @@ import java.util.Queue;
 import java.util.ResourceBundle;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
@@ -87,6 +88,8 @@ class GpuPhotoControllerTest {
   private Path jobsRoot;
   private JobFolders jobs;
   private GpuPhotoController controller;
+  /** When set, the worker executor refuses every task, as a shut-down executor does. */
+  private volatile boolean workerRefuses;
 
   @BeforeAll
   static void readConfigAndLabels() throws IOException {
@@ -765,6 +768,67 @@ class GpuPhotoControllerTest {
     assertTrue(state().renderEnabled());
   }
 
+  // ---- a worker that refuses tasks (a per-dialog executor shut down when its dialog closed) ----
+
+  @Test
+  void aRenderTheWorkerRefusesEndsWithAPlainMessageAndRenderIsOfferedAgain() throws Exception {
+    open(controller, gpuHello());
+    workerRefuses = true;
+
+    onEdt(() -> controller.render(320, 240, "draft")); // must not throw on the event thread
+    settle();
+
+    ViewState state = state();
+    assertEquals(0, export.calls);
+    assertTrue(renderer.renders.isEmpty());
+    assertTrue(state.error());
+    assertEquals(label("GPU_PHOTO.notStarted"), state.message());
+    assertEquals(format("GPU_PHOTO.failed", "0:00"), state.statusLine());
+    assertTrue(state.renderEnabled());
+    assertFalse(state.stopEnabled());
+  }
+
+  @Test
+  void aJobThatEndsAfterCloseWithItsWorkerGoneRaisesNothing() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    renderer.status(Status.RENDERING);
+    frame(sent, 1, 8, 64, 12, RED);
+    onEdt(controller::close);
+    int shown = view.states.size();
+    workerRefuses = true;
+
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(sent.request.job().resolve("final.png"), true, 8,
+        Collections.singletonList("stopped: not denoised"))));
+    settle(); // the prune it asks for is refused: no exception on the event thread
+
+    assertEquals(shown, view.states.size());
+  }
+
+  @Test
+  void whileTheWorkerRefusesPreviewsAreDroppedAndTheJobStillEnds() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    renderer.status(Status.RENDERING);
+    frame(sent, 1, 8, 16, 50, RED);
+    workerRefuses = true;
+
+    Path preview = writePng(sent.request.job().resolve("preview.png"), BLUE);
+    renderer.frame(preview, 2, 12, 16, 75); // on the renderer's thread: must not throw there
+    Path png = writePng(sent.request.job().resolve("final.png"), BLUE);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList())));
+    settle();
+
+    ViewState state = state();
+    assertEquals(RED, rgb(state.image()), "the refused preview is dropped, the final image cannot be read");
+    assertEquals(100, state.progress(), "the job ran to its halt");
+    assertTrue(state.error());
+    assertEquals(format("GPU_PHOTO.finalUnreadable", png.toString()), state.message());
+    assertTrue(state.renderEnabled(), "no job is left finishing");
+    assertFalse(state.stopEnabled());
+    assertTrue(state.saveEnabled(), "the last preview can be saved");
+  }
+
   // ---- job folders ----
 
   @Test
@@ -801,8 +865,16 @@ class GpuPhotoControllerTest {
   // ---- helpers ----
 
   private GpuPhotoController newController(Home home, RecordingView view) {
-    return new GpuPhotoController(home, "7.6.1", "0.3.0", renderer, export, jobs, uiQueue::add, workerQueue::add,
+    return new GpuPhotoController(home, "7.6.1", "0.3.0", renderer, export, jobs, uiQueue::add, this::toWorker,
         clock::get, ExportConfig.load(), labels, view);
+  }
+
+  /** The worker executor: queues the task, or refuses it while {@link #workerRefuses} is set. */
+  private void toWorker(Runnable task) {
+    if (workerRefuses) {
+      throw new RejectedExecutionException("the worker is shut down");
+    }
+    workerQueue.add(task);
   }
 
   private RecordingView newView() {

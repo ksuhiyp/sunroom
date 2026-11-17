@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import javax.imageio.ImageIO;
@@ -63,7 +64,9 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * and every {@link GpuPhotoView#show} happens. Renderer callbacks come on a renderer thread and are posted to
  * {@code ui} (frames by way of the {@code worker}, which decodes them); nothing here waits for the renderer on the
  * event thread or on a renderer thread. The {@code worker} should run one task at a time (a single thread); frames
- * stay in order even if it does not. After {@link #close} nothing is shown again (Review Focus 1).
+ * stay in order even if it does not. A task the {@code worker} refuses never raises on the event thread or a renderer
+ * thread: a refused render ends with a message, a refused preview is dropped, a refused final image ends the job as
+ * unreadable, a refused prune waits for the next job. After {@link #close} nothing is shown again (Review Focus 1).
  */
 public final class GpuPhotoController {
   /**
@@ -120,7 +123,11 @@ public final class GpuPhotoController {
    * @param export writes the scene package ({@code SceneExporter::export})
    * @param jobs creates and prunes the job folders
    * @param ui runs a task on the Swing event thread ({@code EventQueue::invokeLater})
-   * @param worker runs the export, image decoding and pruning off the event thread
+   * @param worker runs the export, image decoding and pruning off the event thread. It must accept tasks for as long
+   *     as the renderer can still deliver this controller's events, which is after {@link #close} too (a job that
+   *     outlives its dialog still ends, and its folders are pruned): for example one single-thread executor for the
+   *     whole SH3D session, never shut down. A task it refuses ({@link RejectedExecutionException}) is handled, at
+   *     the cost of that task
    * @param nanoClock the elapsed clock ({@code System::nanoTime})
    * @param config the packed configuration; nothing here reads it in Phase 1 (the renderer applies the preset's
    *     halts, the renderer client the timings), it is part of the plan's signature
@@ -199,7 +206,9 @@ public final class GpuPhotoController {
     message = null;
     error = false;
     show();
-    worker.execute(() -> runJob(started, snapshot, options));
+    if (!submit(() -> runJob(started, snapshot, options))) {
+      end(Key.FAILED, text(Key.NOT_STARTED), true);
+    }
   }
 
   /** Stops the job: before its render is sent, none is sent; afterwards the renderer is asked to stop. */
@@ -321,6 +330,19 @@ public final class GpuPhotoController {
     }
   }
 
+  /**
+   * Hands {@code task} to the worker; false when the worker refuses it (shut down, or full). Called on the event
+   * thread and on a renderer thread, where nothing may be thrown.
+   */
+  private boolean submit(Runnable task) {
+    try {
+      worker.execute(task);
+      return true;
+    } catch (RejectedExecutionException refused) {
+      return false;
+    }
+  }
+
   // ---- on the event thread: what the worker and the renderer report ----
 
   private void helloArrived(Hello received, Throwable failure) {
@@ -391,7 +413,7 @@ public final class GpuPhotoController {
 
   private void jobFinished(Job ended, JobOutcome outcome) {
     if (closed || ended != job) {
-      worker.execute(this::prune);
+      submit(this::prune);
       return;
     }
     switch (outcome.kind()) {
@@ -400,8 +422,11 @@ public final class GpuPhotoController {
         if (!done.stopped()) {
           ended.finishing = true;
           ended.over = true;
-          show();
-          worker.execute(() -> loadFinal(ended, done));
+          if (submit(() -> loadFinal(ended, done))) {
+            show();
+          } else {
+            finalLoaded(ended, done, null); // ends the job: the final image cannot be read
+          }
           return;
         }
         end(Key.STOPPED, notesText(done.notes()), false);
@@ -418,7 +443,7 @@ public final class GpuPhotoController {
         end(Key.FAILED, text(Key.CRASHED), true);
         break;
     }
-    worker.execute(this::prune);
+    submit(this::prune);
   }
 
   private void finalLoaded(Job ended, Done done, BufferedImage loaded) {
@@ -605,6 +630,7 @@ public final class GpuPhotoController {
     static final String RENDER_FAILED = add("renderFailed");
     static final String EXPORT_FAILED = add("exportFailed");
     static final String FINAL_UNREADABLE = add("finalUnreadable");
+    static final String NOT_STARTED = add("notStarted");
 
     private Key() {
     }
@@ -648,7 +674,7 @@ public final class GpuPhotoController {
     @Override
     public void frame(Frame frame) {
       if (!over) {
-        worker.execute(() -> decodeFrame(this, frame));
+        submit(() -> decodeFrame(this, frame)); // refused: this preview is dropped, the next one may get through
       }
     }
 

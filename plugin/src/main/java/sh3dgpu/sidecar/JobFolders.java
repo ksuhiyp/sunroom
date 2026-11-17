@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.sidecar;
+
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * GPU Photo's job folders in {@code <Sunroom>/jobs} (plan ruling "Job folders", spec section 9 call 2). Each job gets
+ * a new folder {@code <home>-<yyyyMMdd-HHmmss>} ({@link SunroomFolders#createUniqueFolder}) holding the marker file
+ * {@value #MARKER}; {@link #prune()} keeps the {@code keep} newest marked folders and deletes the others. Folders
+ * without the marker ({@code m2-*}, {@code ac-09-2}, anything the user put there) are never touched.
+ */
+public final class JobFolders {
+  /** The file that makes a folder a GPU Photo job, written when the folder is created. */
+  public static final String MARKER = ".sunroom-job";
+
+  private static final LinkOption[] NO_FOLLOW = {LinkOption.NOFOLLOW_LINKS};
+  /**
+   * Newest first: by the marker's last-modified time (ruling R-P4: names start with different homes, so name order
+   * is not age order), then by folder name, a later name being newer ({@code -2} for a second job in one second).
+   */
+  private static final Comparator<Job> NEWEST_FIRST = (a, b) -> {
+    int byTime = b.markerTime.compareTo(a.markerTime);
+    return byTime != 0 ? byTime : b.folder.getFileName().toString().compareTo(a.folder.getFileName().toString());
+  };
+
+  private final Path jobsRoot;
+  private final int keep;
+
+  /**
+   * @param jobsRoot where the job folders go ({@link SunroomFolders#jobsRoot}); created by the first {@link #create}
+   * @param keep how many marked folders {@link #prune()} keeps ({@code client.keepJobs} of config/tunables.json)
+   * @throws IllegalArgumentException if {@code keep} is negative
+   */
+  public JobFolders(Path jobsRoot, int keep) {
+    if (jobsRoot == null) {
+      throw new NullPointerException("jobsRoot");
+    }
+    if (keep < 0) {
+      throw new IllegalArgumentException("keep " + keep + " is negative");
+    }
+    this.jobsRoot = jobsRoot;
+    this.keep = keep;
+  }
+
+  /** Where the job folders go. */
+  public Path jobsRoot() {
+    return jobsRoot;
+  }
+
+  /**
+   * Creates a new job folder, the jobs folder first if missing, and marks it.
+   *
+   * @param home the home's name, or null for a home never saved (the folder is then called {@code home-…})
+   * @throws IOException if a folder or the marker cannot be written; no unmarked folder is left behind
+   */
+  public Path create(String home, LocalDateTime now) throws IOException {
+    Files.createDirectories(jobsRoot);
+    Path folder = SunroomFolders.createUniqueFolder(jobsRoot, home, now);
+    try {
+      Files.createFile(folder.resolve(MARKER));
+    } catch (IOException | RuntimeException failure) {
+      try {
+        Files.deleteIfExists(folder);
+      } catch (IOException | RuntimeException ignored) {
+        // the marker's failure is the one to report
+      }
+      throw failure;
+    }
+    return folder;
+  }
+
+  /**
+   * Deletes the marked job folders older than the {@code keep} newest. Never throws: a folder that cannot be read or
+   * deleted (a file held open on Windows) is skipped, and its marker is deleted last, so the next prune tries again.
+   * Links are never followed.
+   */
+  public void prune() {
+    List<Job> marked = new ArrayList<Job>();
+    try (DirectoryStream<Path> entries = Files.newDirectoryStream(jobsRoot)) {
+      for (Path entry : entries) {
+        try {
+          Path marker = entry.resolve(MARKER);
+          if (Files.isDirectory(entry, NO_FOLLOW) && Files.isRegularFile(marker, NO_FOLLOW)) {
+            marked.add(new Job(entry, Files.getLastModifiedTime(marker, NO_FOLLOW)));
+          }
+        } catch (IOException | RuntimeException unreadable) {
+          // not counted, not deleted
+        }
+      }
+    } catch (IOException | RuntimeException noJobs) {
+      return; // no jobs folder yet, or it cannot be read
+    }
+    Collections.sort(marked, NEWEST_FIRST);
+    for (Job old : marked.subList(Math.min(keep, marked.size()), marked.size())) {
+      delete(old.folder);
+    }
+  }
+
+  /** Deletes {@code folder} with everything in it, its marker last; gives up quietly at the first failure. */
+  private static void delete(Path folder) {
+    Path marker = folder.resolve(MARKER);
+    try {
+      Files.walkFileTree(folder, new SimpleFileVisitor<Path>() {
+        @Override
+        public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+          if (!file.equals(marker)) {
+            Files.delete(file); // a link is deleted, never what it points to
+          }
+          return FileVisitResult.CONTINUE;
+        }
+
+        @Override
+        public FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
+          if (failure != null) {
+            throw failure;
+          }
+          if (!directory.equals(folder)) {
+            Files.delete(directory);
+          }
+          return FileVisitResult.CONTINUE;
+        }
+      });
+      Files.delete(marker);
+      Files.delete(folder);
+    } catch (IOException | RuntimeException undeletable) {
+      // skipped; while its marker is there, the next prune tries again
+    }
+  }
+
+  /** A marked folder and its marker's time. */
+  private static final class Job {
+    final Path folder;
+    final FileTime markerTime;
+
+    Job(Path folder, FileTime markerTime) {
+      this.folder = folder;
+      this.markerTime = markerTime;
+    }
+  }
+}

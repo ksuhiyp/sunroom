@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+// Derived from Sweet Home 3D (c) Space Mushrooms, GPL-2.0-or-later; see the citations below.
+package sh3dgpu.exporter;
+
+import com.eteks.sweethome3d.model.HomeLight;
+import com.eteks.sweethome3d.model.Level;
+import com.eteks.sweethome3d.model.LightSource;
+import java.util.ArrayList;
+import java.util.List;
+import javax.media.j3d.Transform3D;
+import javax.vecmath.Point3f;
+
+/**
+ * The point lights of an export (T1, G15, G16, G19; docs/scene-contract.md section 8): one {@link PointSource} per
+ * light source of each light that SH3D's photo renderer would turn into a SunFlow sphere light.
+ *
+ * <p>Sources ({@code PR:} is vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java):
+ * <ul>
+ *   <li>a light is exported only if its power is above 0 (PR:364; AC-11-1), it has no light-source material names
+ *       (PR:365; those lights emit from their shapes, G16) and its level is viewable and visible
+ *       (PR:366-367; G15);</li>
+ *   <li>every source of a light gets the light's full power (PR:1410-1413), here {@link LightUnits#pointPower_W}
+ *       in place of SunFlow's {@code 5 P^2 / r^2} radiance (PR:1420-1428);</li>
+ *   <li>the source's radius is its diameter times the light's width over 2, else 3.25 cm (PR:1440-1444);</li>
+ *   <li>the source's location in the light's normalised model space is {@code (x - 0.5, z - 0.5, 0.5 - y)}
+ *       (PR:1446-1448; G19), placed in the world by a {@link LightTransformSource} (G17).</li>
+ * </ul>
+ */
+public final class LightExporter {
+  /**
+   * PR:1442-1443: the radius in centimetres of a source without a diameter, "compatible with most lights available
+   * before version 3.0".
+   */
+  private static final float DEFAULT_SOURCE_RADIUS_CM = 3.25f;
+  private static final double CM_PER_M = 100;
+
+  private LightExporter() {
+  }
+
+  /**
+   * The point sources of {@code lights}, in the order of the lights and of their sources.
+   *
+   * <p>Counted in {@code report}: {@code G15.skippedLights}, a light of a level that is not viewable and visible;
+   * {@code G16.lightsWithoutPointSources}, a light with light-source material names; {@code G17.unplacedSources}, a
+   * source whose light the transform source could not place. A light that is off (power 0) is not counted.
+   *
+   * @param lights the home's lights, including those in furniture groups
+   * @param homeLightColor the home's light colour, 0xRRGGBB
+   * @param transforms places each source in the world
+   */
+  public static List<PointSource> export(List<HomeLight> lights, int homeLightColor, LightTransformSource transforms,
+                                         ExportReport report) {
+    List<PointSource> points = new ArrayList<PointSource>();
+    for (HomeLight light : lights) {
+      if (!(light.getPower() > 0f)) {
+        continue;
+      }
+      Level level = light.getLevel();
+      if (level != null && !level.isViewableAndVisible()) {
+        report.add("G15", "skippedLights", 1);
+        continue;
+      }
+      if (light.getLightSourceMaterialNames().length > 0) {
+        report.add("G16", "lightsWithoutPointSources", 1);
+        continue;
+      }
+      LightSource[] sources = light.getLightSources();
+      for (int i = 0; i < sources.length; i++) {
+        PointSource point = export(light, i, sources[i], homeLightColor, transforms);
+        if (point == null) {
+          report.add("G17", "unplacedSources", 1);
+        } else {
+          points.add(point);
+        }
+      }
+    }
+    return points;
+  }
+
+  private static PointSource export(HomeLight light, int sourceIndex, LightSource source, int homeLightColor,
+                                    LightTransformSource transforms) {
+    Transform3D transform = transforms.sourceTransform(light, source);
+    if (transform == null) {
+      return null;
+    }
+    Point3f location = normalizedLocation(source);
+    transform.transform(location);
+    return new PointSource(light.getId(), sourceIndex,
+        AxisConvention.toContract(location.x, location.y, location.z),
+        radiusCm(light, source) / CM_PER_M,
+        LightUnits.pointPower_W(light.getPower()),
+        LightUnits.pointColor(source.getColor(), homeLightColor),
+        light.getPower());
+  }
+
+  /**
+   * The radius of a light source in centimetres. Source: {@code getLightSourceRadius},
+   * vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:1440-1444 (private there).
+   */
+  static float radiusCm(HomeLight light, LightSource lightSource) {
+    return lightSource.getDiameter() != null
+        ? lightSource.getDiameter() * light.getWidth() / 2
+        : DEFAULT_SOURCE_RADIUS_CM;
+  }
+
+  /**
+   * The location of a light source in the light's normalised model space: the unit box centred on the origin, in
+   * Java 3D axes. Source: {@code getNormalizedLightSourceLocation},
+   * vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:1446-1448 (private there).
+   */
+  static Point3f normalizedLocation(LightSource lightSource) {
+    return new Point3f(lightSource.getX() - 0.5f, lightSource.getZ() - 0.5f, 0.5f - lightSource.getY());
+  }
+}

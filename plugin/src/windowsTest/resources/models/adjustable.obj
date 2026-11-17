@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Sunroom windowsTest model: an adjustable lamp in centimetres. A base cube (x, z 0..100, y 0..100) and an arm cube
+# above it (y 100..200). The groups are named with SH3D's ball-joint prefixes (ModelManager.BALL_PREFIX and
+# ARM_ON_BALL_PREFIX, ModelManager.java:182-183), so ModelManager wraps the arm in a transform group whose user data
+# is "sweethome3d_ball_1_transformation" (ModelManager.java:1198, 1209-1241) and a model Transformation of that name moves it.
+mtllib adjustable.mtl
+v 0 0 0
+v 100 0 0
+v 100 100 0
+v 0 100 0
+v 0 0 100
+v 100 0 100
+v 100 100 100
+v 0 100 100
+v 0 100 0
+v 100 100 0
+v 100 200 0
+v 0 200 0
+v 0 100 100
+v 100 100 100
+v 100 200 100
+v 0 200 100
+g sweethome3d_ball_1
+usemtl base
+f 1 4 3 2
+f 5 6 7 8
+f 1 5 8 4
+f 2 3 7 6
+f 1 2 6 5
+f 4 8 7 3
+g sweethome3d_arm_on_ball_1
+usemtl arm
+f 9 12 11 10
+f 13 14 15 16
+f 9 13 16 12
+f 10 11 15 14
+f 9 10 14 13
+f 12 16 15 11

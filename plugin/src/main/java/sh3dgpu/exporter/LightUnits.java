@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+// Derived from Sweet Home 3D (c) Space Mushrooms, GPL-2.0-or-later; see the citation below.
+package sh3dgpu.exporter;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * The one place SH3D's unit-less light power becomes watts, and the one place a light colour is normalised to the
+ * default home light colour (CLAUDE.md rule 6; docs/scene-contract.md section 8, "Lights and power conversion").
+ * The unit is watts of an equivalent incandescent bulb at a fixed luminous efficacy (60 W is 798 lm); the renderer
+ * derives lumens and candela from it, never the other way round.
+ *
+ * <p>The scale constants come from config/tunables.json through {@link ExportConfig} ({@code lightUnits.*}); the
+ * class loads them once. SunFlow's own formulas are the model (v1 keeps SunFlow's relative brightness):
+ * a point source has radiance {@code 5 P^2 / r^2 * colour * home light colour}
+ * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:1420-1428), which emits
+ * {@code 20 pi^2 P^2 c h} whatever its radius, so the contract gives every source {@code kPoint_W * P^2}.
+ * Mesh and ceiling lights (T2, T3) are Phase 2 and have no conversion here yet.
+ */
+public final class LightUnits {
+  /**
+   * One channel of SH3D's default home light colour, {@code 0xD0D0D0}
+   * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/model/HomeEnvironment.java:99): the colour at which the
+   * contract's light colours and the sun tint are 1.
+   */
+  private static final int DEFAULT_LIGHT_CHANNEL = 0xD0;
+  /** The contract's name for the model of this class; the schema requires exactly this constant. */
+  private static final String CALIBRATION_MODEL = "sunflow-parity-v1";
+
+  private static final float DEFAULT_LIGHT_CHANNEL_LINEAR = AxisConvention.lin(DEFAULT_LIGHT_CHANNEL / 255f);
+
+  /** Loaded on first use, so a missing config fails where the constants are needed. */
+  private static final class Constants {
+    static final ExportConfig CONFIG = ExportConfig.load();
+    static final double K_POINT_W = CONFIG.tunable("lightUnits.kPoint_W");
+    static final double A_REF_M2 = CONFIG.tunable("lightUnits.aRef_m2");
+    static final double K_CEILING_W_PER_M = CONFIG.tunable("lightUnits.kCeilingFactor") * K_POINT_W;
+    static final double EFFICACY_LM_PER_W = CONFIG.tunable("lightUnits.luminousEfficacy_lm_per_W");
+  }
+
+  private LightUnits() {
+  }
+
+  /** The power in watts of one point source of a light of SH3D power {@code power} (0 to 1): {@code kPoint_W * P^2}. */
+  public static double pointPower_W(float power) {
+    return Constants.K_POINT_W * power * power;
+  }
+
+  /**
+   * A point source's linear colour, 1 = white under the default home light colour:
+   * {@code lin(source) * lin(home light colour) / lin(0xD0)} per channel (T1). May exceed 1.
+   *
+   * @param sourceColor the light source's colour, 0xRRGGBB
+   * @param homeLightColor the home's light colour, 0xRRGGBB
+   */
+  public static float[] pointColor(int sourceColor, int homeLightColor) {
+    float[] source = AxisConvention.lin(sourceColor);
+    float[] home = homeLightColor(homeLightColor);
+    return new float[] {source[0] * home[0], source[1] * home[1], source[2] * home[2]};
+  }
+
+  /**
+   * The home light colour as the contract's {@code homeLightColor} and the sun's tint: {@code lin(c) / lin(0xD0)} per
+   * channel, so SH3D's default 0xD0D0D0 is (1, 1, 1).
+   */
+  public static float[] homeLightColor(int lightColor) {
+    float[] linear = AxisConvention.lin(lightColor);
+    return new float[] {
+      linear[0] / DEFAULT_LIGHT_CHANNEL_LINEAR,
+      linear[1] / DEFAULT_LIGHT_CHANNEL_LINEAR,
+      linear[2] / DEFAULT_LIGHT_CHANNEL_LINEAR
+    };
+  }
+
+  /**
+   * The candela of a glTF {@code KHR_lights_punctual} point light of a source with the given power: the source's
+   * lumens ({@code power_W * efficacy}) spread over a sphere, {@code power_W * efficacy * m / 4 pi}, where
+   * {@code m} is the largest channel of the colour (the glTF colour is the colour divided by {@code m}).
+   *
+   * @param power_W the source's power from {@link #pointPower_W}
+   * @param maxChannel the largest channel of {@link #pointColor}
+   */
+  public static double pointIntensity_cd(double power_W, double maxChannel) {
+    return power_W * Constants.EFFICACY_LM_PER_W * maxChannel / (4 * Math.PI);
+  }
+
+  /**
+   * The {@code lights.calibration} block of the JSON: the constants of this export, under the schema's keys in the
+   * schema's order. {@code kCeiling_W_per_m} is {@code kCeilingFactor * kPoint_W}.
+   */
+  public static Map<String, Object> calibration() {
+    Map<String, Object> calibration = new LinkedHashMap<String, Object>();
+    calibration.put("model", CALIBRATION_MODEL);
+    calibration.put("kPoint_W", Constants.K_POINT_W);
+    calibration.put("aRef_m2", Constants.A_REF_M2);
+    calibration.put("kCeiling_W_per_m", Constants.K_CEILING_W_PER_M);
+    calibration.put("luminousEfficacy_lm_per_W", Constants.EFFICACY_LM_PER_W);
+    return calibration;
+  }
+}

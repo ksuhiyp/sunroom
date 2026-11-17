@@ -158,6 +158,9 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     testClassesDirs = integrationTest.output.classesDirs
     classpath = integrationTest.runtimeClasspath
     useJUnitPlatform()
+    // Headless like `test`: the test initialises the plugin's Swing classes (GpuPhotoDialog.LABEL_KEYS) but shows
+    // nothing, and a WSL DISPLAY without every X library would fail to load AWT's X11 toolkit.
+    systemProperty("java.awt.headless", "true")
     inputs.file(sh3p)
     val thresholds = rootDir.resolve("../config/thresholds.json")
     inputs.file(thresholds)

@@ -1,0 +1,744 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.ui;
+
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.viewcontroller.HomeController;
+import com.eteks.sweethome3d.viewcontroller.View;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.EventQueue;
+import java.awt.GraphicsConfiguration;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.Rectangle;
+import java.awt.Window;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.ComponentListener;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.text.MessageFormat;
+import java.text.ParseException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.ResourceBundle;
+import java.util.concurrent.CompletableFuture;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JFileChooser;
+import javax.swing.JFormattedTextField;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JProgressBar;
+import javax.swing.JRadioButton;
+import javax.swing.JSpinner;
+import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
+import javax.swing.SpinnerNumberModel;
+import javax.swing.Timer;
+import javax.swing.UIManager;
+import javax.swing.border.EmptyBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
+import javax.swing.text.DefaultFormatter;
+import sh3dgpu.exporter.ExportConfig;
+import sh3dgpu.exporter.ExportOptions;
+
+/**
+ * The GPU Photo dialog (spec section 6.1): a thin Swing view of one home's {@link GpuPhotoController}, which decides
+ * what it shows ({@link #show(ViewState)}). Non-modal, one per home (GPU Photo… keeps it), titled
+ * "GPU Photo — Sunroom". From top to bottom: the device line; the size, "keep 3D view proportions" and, when the
+ * camera's lens changes it, the size the image gets; Draft, Standard, High; the preview, scaled to fit; the status
+ * line; the progress bar with the percentage, the elapsed time and the samples; a message (in an error colour for a
+ * failure); Render, Stop, Save…, Use SH3D photo… and Close.
+ *
+ * <p>The size starts as the home's stored photo size, its height taken from the 3D view's proportions while "keep 3D
+ * view proportions" is on and the 3D view has an area ({@link PhotoSize}); the height then follows the width and the
+ * 3D view's size, as in SH3D's photo dialog, and is edited only with the box off. The dialog never writes the size
+ * back to the home (spec section 3: the open home is not changed). Save… asks for a PNG or JPEG file and writes it
+ * with {@link ImageSaver} on a thread of its own; a failure is shown as a plain message. Use SH3D photo… opens SH3D's
+ * own photo dialog (SunFlow). A {@link Timer} calls {@link GpuPhotoController#tick()} each second. Closing the dialog
+ * (Close, Escape, the window's close box, its owner closing, or {@link #close()} when the home closes) closes the
+ * controller, which stops a running job (Review Focus 1).
+ *
+ * <p>Swing event thread only, like SH3D's own views: the home, its camera and the 3D view are read here.
+ */
+public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
+  /** Every key of package.properties this dialog reads, for the plugin's loading test (ruling R-T4c). */
+  public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
+
+  /** Plan ruling "Dialog defaults": quality Draft, as in the spec's mock. */
+  private static final String DEFAULT_PRESET = "draft";
+  private static final Color ERROR_COLOR = new Color(0xB0, 0x00, 0x20);
+  private static final int TICK_MS = 1000;
+  private static final Dimension PREVIEW_SIZE = new Dimension(480, 360);
+  private static final int GAP = 6;
+  private static final int BORDER = 10;
+  /** How far right of the home's window the dialog opens, in pixels (SH3D's photo dialog: PhotoPanel:732). */
+  private static final int OWNER_GAP = 5;
+  private static final String PNG = ".png";
+  private static final String JPG = ".jpg";
+  private static final String JPEG = ".jpeg";
+  /** The folder of this session's last Save…, where the next one starts; null before the first. */
+  private static volatile File lastSaveFolder;
+
+  private final Home home;
+  private final HomeController homeController;
+  private final ExportConfig config;
+  private final ResourceBundle labels;
+  /** SH3D's 3D view, whose proportions "keep 3D view proportions" keeps; null if SH3D has none (no Java 3D). */
+  private final Component view3D;
+  private final ComponentListener view3DListener = new ComponentAdapter() {
+    @Override
+    public void componentResized(ComponentEvent event) {
+      proportionsChanged();
+    }
+  };
+  private final Timer ticker;
+
+  private final JLabel deviceLine = new JLabel(" ");
+  private final JSpinner widthSpinner;
+  private final JSpinner heightSpinner;
+  private final JCheckBox keepProportionsBox;
+  private final JLabel lensSize = new JLabel(" ");
+  private final Map<String, JRadioButton> qualityButtons = new LinkedHashMap<String, JRadioButton>();
+  private final PreviewPanel preview = new PreviewPanel(PREVIEW_SIZE);
+  private final JLabel statusLine = new JLabel(" ");
+  private final JProgressBar progressBar = new JProgressBar(0, 100);
+  private final JLabel percent = new JLabel(" ");
+  private final JLabel elapsed = new JLabel(" ");
+  private final JLabel samples = new JLabel(" ");
+  private final JTextArea message = new JTextArea(2, 40);
+  private final Color messageColor;
+  private final JButton renderButton;
+  private final JButton stopButton;
+  private final JButton saveButton;
+  private final JButton useSh3dPhotoButton;
+  private final JButton closeButton;
+
+  private GpuPhotoController controller;
+  private boolean closed;
+  /** Whether the controller offers Save (no job runs and there is an image). */
+  private boolean saveOffered;
+  /** A save runs on its thread: Save is off until it ends. */
+  private boolean saving;
+
+  /**
+   * Builds the dialog without showing it. Then {@link #attach} its controller, {@link GpuPhotoController#open()} it
+   * and {@link #setVisible show} the dialog.
+   *
+   * @param owner the home's window, or null
+   * @param home the open home: its stored photo size, its name and its camera's lens are read
+   * @param homeController SH3D's controller of the home: its 3D view and Use SH3D photo…
+   * @param config the packed configuration (the lens's image shape, the JPEG quality)
+   * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS}
+   */
+  public GpuPhotoDialog(Window owner, Home home, HomeController homeController, ExportConfig config,
+                        ResourceBundle labels) {
+    super(owner, Objects.requireNonNull(labels, "labels").getString(Key.TITLE), ModalityType.MODELESS);
+    this.home = Objects.requireNonNull(home, "home");
+    this.homeController = Objects.requireNonNull(homeController, "homeController");
+    this.config = Objects.requireNonNull(config, "config");
+    this.labels = labels;
+    View view = homeController.getHomeController3D().getView();
+    this.view3D = view instanceof Component ? (Component) view : null;
+
+    int[] size = PhotoSize.initial(home.getEnvironment(), view3DSize(), true);
+    widthSpinner = sizeSpinner(size[0]);
+    heightSpinner = sizeSpinner(size[1]);
+    keepProportionsBox = new JCheckBox(text(Key.KEEP_PROPORTIONS), true);
+    ButtonGroup quality = new ButtonGroup();
+    for (Map.Entry<String, String> preset : Key.QUALITIES.entrySet()) {
+      JRadioButton button = new JRadioButton(text(preset.getValue()), preset.getKey().equals(DEFAULT_PRESET));
+      quality.add(button);
+      qualityButtons.put(preset.getKey(), button);
+    }
+    renderButton = new JButton(text(Key.RENDER_ON_CPU));
+    Dimension widestRender = renderButton.getPreferredSize();   // the button keeps its width when its label changes
+    renderButton.setText(text(Key.RENDER));
+    renderButton.setPreferredSize(new Dimension(Math.max(widestRender.width, renderButton.getPreferredSize().width),
+        widestRender.height));
+    stopButton = new JButton(text(Key.STOP));
+    saveButton = new JButton(text(Key.SAVE));
+    useSh3dPhotoButton = new JButton(text(Key.USE_SH3D_PHOTO));
+    closeButton = new JButton(text(Key.CLOSE));
+    for (JButton waiting : new JButton[] {renderButton, stopButton, saveButton}) {
+      waiting.setEnabled(false);   // until the controller's first state
+    }
+    message.setEditable(false);
+    message.setLineWrap(true);
+    message.setWrapStyleWord(true);
+    message.setOpaque(false);
+    message.setBorder(null);
+    message.setFont(UIManager.getFont("Label.font"));
+    messageColor = message.getForeground();
+    fixWidth(percent, text(Key.PERCENT, "100"));
+    fixWidth(elapsed, text(Key.ELAPSED, "00:00"));
+    fixWidth(samples, text(Key.SAMPLES, "8888/8888"));
+    String widestSide = String.valueOf(ExportOptions.MAX_IMAGE_SIDE);
+    fixWidth(lensSize, text(Key.LENS_SIZE, widestSide, widestSide));
+    stretchOnly(deviceLine);
+    stretchOnly(statusLine);
+    ticker = new Timer(TICK_MS, event -> {
+      if (controller != null) {
+        controller.tick();
+      }
+    });
+
+    setContentPane(layOut());
+    listen();
+    proportionsChanged();
+    pack();
+    placeNextToOwner();
+  }
+
+  /** Connects the dialog to its controller and starts the one-second tick. Once. */
+  public void attach(GpuPhotoController attached) {
+    if (controller != null) {
+      throw new IllegalStateException("The dialog already has its controller");
+    }
+    controller = Objects.requireNonNull(attached, "controller");
+    if (!closed) {
+      ticker.start();
+    }
+  }
+
+  /** Shows the controller's state; on the event thread. */
+  @Override
+  public void show(ViewState state) {
+    if (closed) {
+      return;
+    }
+    deviceLine.setText(state.deviceLine());
+    deviceLine.setToolTipText(state.deviceLine());
+    renderButton.setText(state.renderLabel());
+    renderButton.setEnabled(state.renderEnabled());
+    renderButton.setToolTipText(state.busyElsewhere() != null ? state.statusLine() : null);
+    stopButton.setEnabled(state.stopEnabled());
+    saveOffered = state.saveEnabled();
+    saveButton.setEnabled(saveOffered && !saving);
+    statusLine.setText(orBlank(state.statusLine()));
+    statusLine.setToolTipText(state.statusLine().isEmpty() ? null : state.statusLine());
+    int progress = state.progress();
+    progressBar.setIndeterminate(progress < 0);
+    progressBar.setValue(Math.max(0, progress));
+    boolean ran = !state.elapsed().isEmpty();
+    percent.setText(ran && progress >= 0 ? text(Key.PERCENT, String.valueOf(progress)) : " ");
+    elapsed.setText(ran ? text(Key.ELAPSED, state.elapsed()) : " ");
+    samples.setText(state.samples().isEmpty() ? " " : text(Key.SAMPLES, state.samples()));
+    preview.setImage(state.image());
+    String said = state.message() != null ? state.message() : "";
+    if (!said.equals(message.getText())) {   // unlike a label, a text area replaces its text even when it is the same
+      message.setText(said);
+    }
+    message.setForeground(state.error() ? ERROR_COLOR : messageColor);
+  }
+
+  /**
+   * Closes the dialog: the tick stops, the controller closes (a running job is stopped) and the window is disposed.
+   * Idempotent; on the event thread. GPU Photo… then opens a new dialog with a new controller.
+   */
+  public void close() {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    ticker.stop();
+    if (view3D != null) {
+      view3D.removeComponentListener(view3DListener);
+    }
+    if (controller != null) {
+      controller.close();
+    }
+    dispose();
+  }
+
+  // ---- layout ----
+
+  private JPanel layOut() {
+    JPanel content = new JPanel(new GridBagLayout());
+    content.setBorder(new EmptyBorder(BORDER, BORDER, BORDER, BORDER));
+    JLabel sizeLabel = new JLabel(text(Key.SIZE_LABEL));
+    sizeLabel.setLabelFor(widthSpinner);
+    addRow(content, 0, new JLabel(text(Key.DEVICE_LABEL)), deviceLine);
+    addRow(content, 1, sizeLabel, row(widthSpinner, new JLabel(text(Key.SIZE_TIMES)), heightSpinner,
+        new JLabel(text(Key.SIZE_UNIT)), keepProportionsBox, lensSize));
+    addRow(content, 2, new JLabel(text(Key.QUALITY_LABEL)), row(qualityButtons.values().toArray(new Component[0])));
+    addWide(content, 3, preview, GridBagConstraints.BOTH, 1);
+    addWide(content, 4, statusLine, GridBagConstraints.HORIZONTAL, 0);
+    JPanel progressRow = new JPanel(new GridBagLayout());
+    GridBagConstraints bar = new GridBagConstraints();
+    bar.weightx = 1;
+    bar.fill = GridBagConstraints.HORIZONTAL;
+    progressRow.add(progressBar, bar);
+    for (JLabel figure : new JLabel[] {percent, elapsed, samples}) {
+      GridBagConstraints next = new GridBagConstraints();
+      next.insets = new Insets(0, 2 * GAP, 0, 0);
+      progressRow.add(figure, next);
+    }
+    addWide(content, 5, progressRow, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 6, message, GridBagConstraints.HORIZONTAL, 0);
+    JPanel buttons = new JPanel();
+    buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
+    buttons.add(renderButton);
+    buttons.add(Box.createHorizontalStrut(GAP));
+    buttons.add(stopButton);
+    buttons.add(Box.createHorizontalStrut(GAP));
+    buttons.add(saveButton);
+    buttons.add(Box.createHorizontalGlue());
+    buttons.add(Box.createHorizontalStrut(4 * GAP));
+    buttons.add(useSh3dPhotoButton);
+    buttons.add(Box.createHorizontalStrut(GAP));
+    buttons.add(closeButton);
+    addWide(content, 7, buttons, GridBagConstraints.HORIZONTAL, 0);
+    return content;
+  }
+
+  /** A label in the first column and its component across the rest. */
+  private static void addRow(JPanel content, int y, JLabel label, Component component) {
+    GridBagConstraints left = new GridBagConstraints();
+    left.gridy = y;
+    left.anchor = GridBagConstraints.LINE_START;
+    left.insets = new Insets(0, 0, GAP, GAP);
+    content.add(label, left);
+    GridBagConstraints right = new GridBagConstraints();
+    right.gridy = y;
+    right.gridx = 1;
+    right.weightx = 1;
+    right.fill = GridBagConstraints.HORIZONTAL;
+    right.anchor = GridBagConstraints.LINE_START;
+    right.insets = new Insets(0, 0, GAP, 0);
+    content.add(component, right);
+  }
+
+  /** A component across both columns. */
+  private static void addWide(JPanel content, int y, Component component, int fill, double weighty) {
+    GridBagConstraints wide = new GridBagConstraints();
+    wide.gridy = y;
+    wide.gridwidth = 2;
+    wide.weightx = 1;
+    wide.weighty = weighty;
+    wide.fill = fill;
+    wide.insets = new Insets(0, 0, GAP, 0);
+    content.add(component, wide);
+  }
+
+  /** Components side by side, flush left. */
+  private static JPanel row(Component... components) {
+    JPanel row = new JPanel();
+    row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+    for (int i = 0; i < components.length; i++) {
+      if (i > 0) {
+        row.add(Box.createHorizontalStrut(GAP));
+      }
+      row.add(components[i]);
+    }
+    row.add(Box.createHorizontalGlue());
+    return row;
+  }
+
+  private static JSpinner sizeSpinner(int value) {
+    JSpinner spinner = new JSpinner(new SpinnerNumberModel(side(value), 1, ExportOptions.MAX_IMAGE_SIDE, 1));
+    JSpinner.NumberEditor editor = new JSpinner.NumberEditor(spinner, "#");   // 1024, not 1,024
+    JFormattedTextField field = editor.getTextField();
+    field.setColumns(5);
+    if (field.getFormatter() instanceof DefaultFormatter) {
+      ((DefaultFormatter) field.getFormatter()).setCommitsOnValidEdit(true);   // typed digits count at once
+    }
+    spinner.setEditor(editor);
+    spinner.setMaximumSize(spinner.getPreferredSize());
+    return spinner;
+  }
+
+  /** Keeps a label as wide as {@code widest}, so the progress bar does not twitch as its numbers change. */
+  private static void fixWidth(JLabel label, String widest) {
+    label.setText(widest);
+    Dimension size = label.getPreferredSize();
+    label.setPreferredSize(size);
+    label.setMinimumSize(size);
+    label.setText(" ");
+  }
+
+  /**
+   * Lets a one-line label take the width its row gives it and no more: a long device line or status is cut with an
+   * ellipsis (its tooltip holds it all) instead of pushing the layout out of shape.
+   */
+  private static void stretchOnly(JLabel label) {
+    int height = label.getPreferredSize().height;
+    label.setPreferredSize(new Dimension(1, height));
+    label.setMinimumSize(new Dimension(1, height));
+  }
+
+  /** Right of the home's window if there is room, else over it: the place SH3D gives its photo dialog. */
+  private void placeNextToOwner() {
+    Window owner = getOwner();
+    if (owner == null || !owner.isShowing()) {
+      setLocationRelativeTo(owner);
+      return;
+    }
+    // PhotoPanel:704-734: right of the window when at least half the dialog fits there, kept on the screen.
+    GraphicsConfiguration screen = owner.getGraphicsConfiguration();
+    Rectangle bounds = screen.getBounds();
+    Insets insets = getToolkit().getScreenInsets(screen);
+    int screenRight = bounds.x + bounds.width - insets.right;
+    int screenTop = bounds.y + insets.top;
+    int screenBottom = bounds.y + bounds.height - insets.bottom;
+    int ownerRight = owner.getX() + owner.getWidth();
+    if (screenRight - ownerRight > getWidth() / 2) {
+      setLocation(Math.min(ownerRight + OWNER_GAP, screenRight - getWidth()),
+          Math.max(Math.min(owner.getY(), screenBottom - getHeight()), screenTop));
+    } else {
+      setLocationRelativeTo(owner);
+    }
+  }
+
+  // ---- what the user does ----
+
+  private void listen() {
+    widthSpinner.addChangeListener(event -> widthChanged());
+    heightSpinner.addChangeListener(event -> updateLensSize());
+    keepProportionsBox.addItemListener(event -> proportionsChanged());
+    if (view3D != null) {
+      view3D.addComponentListener(view3DListener);
+    }
+    renderButton.addActionListener(event -> render());
+    stopButton.addActionListener(event -> {
+      if (controller != null) {
+        controller.stop();
+      }
+    });
+    saveButton.addActionListener(event -> chooseAndSave());
+    useSh3dPhotoButton.addActionListener(event -> homeController.createPhoto());
+    closeButton.addActionListener(event -> close());
+    getRootPane().setDefaultButton(renderButton);
+    getRootPane().registerKeyboardAction(event -> close(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+        JComponent.WHEN_IN_FOCUSED_WINDOW);
+    setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+    addWindowListener(new WindowAdapter() {
+      @Override
+      public void windowClosing(WindowEvent event) {
+        close();
+      }
+
+      @Override
+      public void windowClosed(WindowEvent event) {
+        close();   // disposed by its owner: the home's window closed
+      }
+
+      @Override
+      public void windowActivated(WindowEvent event) {
+        updateLensSize();   // the camera's lens may have been changed in SH3D meanwhile
+      }
+    });
+  }
+
+  private void render() {
+    if (controller == null) {
+      return;
+    }
+    for (JSpinner side : new JSpinner[] {widthSpinner, heightSpinner}) {
+      try {
+        side.commitEdit();
+      } catch (ParseException invalid) {
+        // the spinner keeps its last valid value, which is rendered
+      }
+    }
+    updateLensSize();
+    controller.render(width(), height(), selectedPreset());
+  }
+
+  private void widthChanged() {
+    if (keepsProportions()) {
+      heightSpinner.setValue(side(PhotoSize.heightFor(width(), view3DSize())));
+    }
+    updateLensSize();
+  }
+
+  /** "keep 3D view proportions" changed, or the 3D view's size did. */
+  private void proportionsChanged() {
+    keepProportionsBox.setEnabled(PhotoSize.hasProportions(view3DSize()));
+    heightSpinner.setEnabled(!keepsProportions());
+    widthChanged();
+  }
+
+  private boolean keepsProportions() {
+    return keepProportionsBox.isSelected() && PhotoSize.hasProportions(view3DSize());
+  }
+
+  /** Shows the size the camera's lens gives the image when it is not the size asked for (AC-05-1). */
+  private void updateLensSize() {
+    int width = width();
+    int height = height();
+    int[] rendered = PhotoSize.rendered(home.getCamera().getLens(), width, height, config);
+    lensSize.setText(rendered[0] != width || rendered[1] != height
+        ? text(Key.LENS_SIZE, String.valueOf(rendered[0]), String.valueOf(rendered[1])) : " ");
+  }
+
+  private void chooseAndSave() {
+    if (controller == null || controller.image() == null || saving) {
+      return;
+    }
+    JFileChooser chooser = new JFileChooser(lastSaveFolder);
+    chooser.setDialogTitle(text(Key.SAVE_TITLE));
+    FileNameExtensionFilter png = new FileNameExtensionFilter(text(Key.PNG_FILES), "png");
+    FileNameExtensionFilter jpeg = new FileNameExtensionFilter(text(Key.JPEG_FILES), "jpg", "jpeg");
+    chooser.setAcceptAllFileFilterUsed(false);
+    chooser.addChoosableFileFilter(png);
+    chooser.addChoosableFileFilter(jpeg);
+    chooser.setFileFilter(png);
+    // No extension: the chosen filter's is added, unless the name typed has one of its own.
+    chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), defaultFileName()));
+    if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION || chooser.getSelectedFile() == null) {
+      return;
+    }
+    File chosen = chooser.getSelectedFile();
+    File target = isImageFile(chosen.getName()) ? chosen
+        : new File(chosen.getPath() + (chooser.getFileFilter() == jpeg ? JPG : PNG));
+    if (target.exists() && JOptionPane.showConfirmDialog(this, text(Key.REPLACE, target.getName()), getTitle(),
+        JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) {
+      return;
+    }
+    lastSaveFolder = target.getAbsoluteFile().getParentFile();
+    saveTo(target.toPath());
+  }
+
+  /**
+   * Saves the controller's image to {@code target} on a thread of its own ({@link ImageSaver} blocks); a failure is
+   * shown as a plain message. Save is off meanwhile.
+   *
+   * @return completes when the file is written, or with the failure
+   */
+  CompletableFuture<Path> saveTo(Path target) {
+    CompletableFuture<Path> saved = new CompletableFuture<Path>();
+    BufferedImage image = controller != null ? controller.image() : null;
+    if (image == null) {
+      saved.completeExceptionally(new IllegalStateException("There is no image to save"));
+      return saved;
+    }
+    saving = true;
+    saveButton.setEnabled(false);
+    Thread thread = new Thread(() -> {
+      Throwable failure = null;
+      try {
+        ImageSaver.save(image, target, config);   // the image is never drawn into once shown (ViewState)
+      } catch (Throwable thrown) {   // out of memory included: it must reach the user
+        failure = thrown;
+        if (!(thrown instanceof IOException)) {
+          thrown.printStackTrace();
+        }
+      }
+      Throwable failed = failure;
+      EventQueue.invokeLater(() -> saveEnded(target, failed));
+      if (failed == null) {
+        saved.complete(target);
+      } else {
+        saved.completeExceptionally(failed);
+      }
+    }, "Sunroom save");
+    thread.setDaemon(true);
+    thread.start();
+    return saved;
+  }
+
+  private void saveEnded(Path target, Throwable failure) {
+    saving = false;
+    saveButton.setEnabled(!closed && saveOffered);
+    if (failure != null) {
+      // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly.
+      JOptionPane.showMessageDialog(closed ? getOwner() : this, text(Key.SAVE_FAILED, target.toString(),
+          describe(failure)), getTitle(), JOptionPane.ERROR_MESSAGE);
+    }
+  }
+
+  /** The home's file name without its folder and {@code .sh3d}, or the unsaved home's label. */
+  private String defaultFileName() {
+    String name = home.getName();
+    if (name == null || name.isEmpty()) {
+      return text(Key.UNSAVED_HOME);
+    }
+    String file = new File(name).getName();
+    return file.toLowerCase(Locale.ROOT).endsWith(".sh3d") ? file.substring(0, file.length() - 5) : file;
+  }
+
+  private static boolean isImageFile(String name) {
+    String lower = name.toLowerCase(Locale.ROOT);
+    return lower.endsWith(PNG) || lower.endsWith(JPG) || lower.endsWith(JPEG);
+  }
+
+  // ---- values ----
+
+  private Dimension view3DSize() {
+    return view3D != null ? view3D.getSize() : null;
+  }
+
+  private int width() {
+    return ((Number) widthSpinner.getValue()).intValue();
+  }
+
+  private int height() {
+    return ((Number) heightSpinner.getValue()).intValue();
+  }
+
+  private String selectedPreset() {
+    for (Map.Entry<String, JRadioButton> preset : qualityButtons.entrySet()) {
+      if (preset.getValue().isSelected()) {
+        return preset.getKey();
+      }
+    }
+    return DEFAULT_PRESET;
+  }
+
+  /** A side the spinners and the exporter accept: 1 to {@link ExportOptions#MAX_IMAGE_SIDE}. */
+  private static int side(int pixels) {
+    return Math.max(1, Math.min(ExportOptions.MAX_IMAGE_SIDE, pixels));
+  }
+
+  private static String orBlank(String text) {
+    return text.isEmpty() ? " " : text;   // an empty label would collapse its row
+  }
+
+  private String text(String key, Object... arguments) {
+    return MessageFormat.format(labels.getString(key), arguments);
+  }
+
+  /** A failure's message for the user, without a stack trace. */
+  private static String describe(Throwable failure) {
+    String text = failure.getMessage();
+    return text != null && !text.trim().isEmpty() ? text : failure.getClass().getSimpleName();
+  }
+
+  // ---- for the Windows test (same package) ----
+
+  GpuPhotoController controller() {
+    return controller;
+  }
+
+  String deviceLineText() {
+    return deviceLine.getText();
+  }
+
+  String statusText() {
+    return statusLine.getText();
+  }
+
+  String messageText() {
+    return message.getText();
+  }
+
+  boolean messageShownAsError() {
+    return ERROR_COLOR.equals(message.getForeground());
+  }
+
+  BufferedImage previewImage() {
+    return preview.image();
+  }
+
+  JProgressBar progressBar() {
+    return progressBar;
+  }
+
+  JSpinner widthSpinner() {
+    return widthSpinner;
+  }
+
+  JSpinner heightSpinner() {
+    return heightSpinner;
+  }
+
+  JCheckBox keepProportionsBox() {
+    return keepProportionsBox;
+  }
+
+  JRadioButton qualityButton(String preset) {
+    return qualityButtons.get(preset);
+  }
+
+  JButton renderButton() {
+    return renderButton;
+  }
+
+  JButton stopButton() {
+    return stopButton;
+  }
+
+  JButton saveButton() {
+    return saveButton;
+  }
+
+  JButton useSh3dPhotoButton() {
+    return useSh3dPhotoButton;
+  }
+
+  JButton closeButton() {
+    return closeButton;
+  }
+
+  /** The keys of package.properties this dialog reads; {@link #ALL} fills as they are initialised. */
+  private static final class Key {
+    private static final String PREFIX = "GPU_PHOTO.";
+    static final List<String> ALL = new ArrayList<String>();
+
+    static final String TITLE = add("title");
+    static final String DEVICE_LABEL = add("deviceLabel");
+    static final String SIZE_LABEL = add("sizeLabel");
+    static final String SIZE_TIMES = add("sizeTimes");
+    static final String SIZE_UNIT = add("sizeUnit");
+    static final String KEEP_PROPORTIONS = add("keepProportions");
+    static final String LENS_SIZE = add("lensSize");
+    static final String QUALITY_LABEL = add("qualityLabel");
+    /** Each of {@link ExportOptions#PRESETS} and its label, in that order. */
+    static final Map<String, String> QUALITIES = qualities();
+    static final String PERCENT = add("percent");
+    static final String ELAPSED = add("elapsed");
+    static final String SAMPLES = add("samples");
+    /** The controller's two Render labels: the button is made as wide as the wider. */
+    static final String RENDER = add("render");
+    static final String RENDER_ON_CPU = add("renderOnCpu");
+    static final String STOP = add("stop");
+    static final String SAVE = add("save");
+    static final String USE_SH3D_PHOTO = add("useSh3dPhoto");
+    static final String CLOSE = add("close");
+    static final String SAVE_TITLE = add("saveTitle");
+    static final String PNG_FILES = add("pngFiles");
+    static final String JPEG_FILES = add("jpegFiles");
+    static final String REPLACE = add("replace");
+    static final String SAVE_FAILED = add("saveFailed");
+    /** The controller's name for a home never saved: the file name Save… suggests for it. */
+    static final String UNSAVED_HOME = add("unsavedHome");
+
+    private Key() {
+    }
+
+    private static Map<String, String> qualities() {
+      Map<String, String> qualities = new LinkedHashMap<String, String>();
+      for (String preset : ExportOptions.PRESETS) {
+        qualities.put(preset, add(preset));   // GPU_PHOTO.draft, GPU_PHOTO.standard, GPU_PHOTO.high
+      }
+      return Collections.unmodifiableMap(qualities);
+    }
+
+    private static String add(String name) {
+      String key = PREFIX + name;
+      ALL.add(key);
+      return key;
+    }
+  }
+}

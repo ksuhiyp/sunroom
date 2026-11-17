@@ -325,8 +325,9 @@ tests render Standard.
 
 Single-class `windows_test.sh --select` runs gave the same picture: hello 0.754 s, device line 0.804 s, largest gap
 0.785 s, stop 0.383 s, crash 0.205 s (shown 0.179 s), VRAM 1200 / 2458 / 1200 MB. VRAM is the whole GPU's
-(`nvidia-smi`). A full `./gradlew windowsTest` (slow tests left out) ran 67 tests, 0 failures, in 341 s, and left no
-`python.exe` behind.
+(`nvidia-smi`). The final full run, `./gradlew build windowsTest` at `474ae90` after the final review's fix wave (slow
+tests left out): 341 unit tests and 9 integration tests in WSL, 70 Windows tests, 0 failures, BUILD SUCCESSFUL in
+7m 1s, and no `python.exe` left behind.
 
 Also checked in every run:
 
@@ -337,6 +338,14 @@ Also checked in every run:
 - **Review Focus 4:** the home `Maison d'été` renders `done` in a job folder under `…\sunroom-wintest\m3 jöb Ω\jobs\`
   (5.2–6.1 s), and `done.images.png` is that folder's `final.png`: the path survives SH3D's Cp1252 Java.
 - **AC-05-1 and AC-05-3** run in the same class (M4, below).
+
+**AC-07-1, the kill path (final fix wave, ruling R-F5).** A Stop while the scene loads is not seen by the renderer
+(protocol §6), so the client kills it at TH-05.
+`RendererClientWinTest.AC_07_1_aStopDuringLoadingKillsTheRendererAfterTH05` renders Example7 (1024 × 768, Standard)
+and sends Stop 1 s after `status loading`. Two runs (`--select RendererClientWinTest`, then the final full run): the
+job ended STOP_TIMEOUT after 2.109 s and 2.007 s (limit TH-05 + 0.5 s), the killed process was gone (`tasklist`),
+VRAM 3 s after the stop was 21 MB below and equal to the reading after `hello` (1882 → 1861, 1884 → 1884 MB; bar
+100 MB), and the next Draft render ended `done` on a new process after 25.7 s and 23.5 s.
 
 **AC-09-2, out of memory (ruling R-T7b).** The package (`render-core/tools/make_vram_hog.py`, in
 `%LOCALAPPDATA%\Sunroom\jobs\ac-09-2\`) is the fixture room with its floor cut into 48 tiles, each with its own

@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+// What is read, and how, is derived from Sweet Home 3D (c) Space Mushrooms, GPL-2.0-or-later; see the citations below.
+package sh3dgpu.exporter;
+
+import com.eteks.sweethome3d.j3d.ModelManager;
+import com.eteks.sweethome3d.j3d.OBJMaterial;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import javax.media.j3d.Appearance;
+import javax.media.j3d.ColoringAttributes;
+import javax.media.j3d.Material;
+import javax.media.j3d.Texture;
+import javax.media.j3d.TransparencyAttributes;
+import javax.vecmath.Color3f;
+
+/**
+ * What the material mapping needs to know about one shape's appearance, read the way SH3D's photo renderer reads
+ * it. Data only: the mapping to a glTF material is MaterialMapper's job. Immutable; colours are copied in and out.
+ *
+ * <p>Sources ({@code PR:} = vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java):
+ * the mirror test at PR:797-800 and {@code exportAppearance} at PR:1265-1404, which reads the material's diffuse
+ * colour (1274-1276, 1341-1343), shininess (1316-1318, 1371), lighting switch (1369), the transparency unless
+ * {@code ignoreTransparency} (1281-1289, 1345-1348), an OBJ material's optical density (1349-1351), the coloring
+ * attributes' colour when there is no material (1392-1401) and the texture (1270).
+ */
+public final class MaterialInput {
+  /** The item kinds of the export: what SH3D item the shape belongs to. */
+  public static final List<String> ITEM_KINDS =
+      Collections.unmodifiableList(Arrays.asList("wall", "room", "ground", "furniture"));
+
+  private final String itemKind;
+  private final boolean mirror;
+  private final boolean hasMaterial;
+  private final boolean lightingEnabled;
+  private final float[] diffuseColor;
+  private final float shininess;
+  private final float transparency;
+  private final float[] coloringColor;
+  private final Float opticalDensity;
+  private final Texture texture;
+
+  /**
+   * @param itemKind one of {@link #ITEM_KINDS}
+   * @param mirror the shape's name starts with {@code ModelManager.MIRROR_SHAPE_PREFIX} (G9)
+   * @param hasMaterial the appearance has a Java 3D {@code Material}
+   * @param lightingEnabled the material's lighting switch; false without a material
+   * @param diffuseColor the material's diffuse colour, red, green, blue in 0..1 as SH3D stores them (sRGB);
+   *     null without a material
+   * @param shininess the material's shininess, Java 3D's 1..128 scale; 1 without a material
+   * @param transparency 0 (opaque) .. 1; 0 when the walk ignores transparency (G4)
+   * @param coloringColor the {@code ColoringAttributes} colour (0..1), or null if the appearance has none
+   * @param opticalDensity an OBJ material's optical density ({@code Ni}) when set, else null
+   * @param texture the appearance's texture, or null
+   * @throws IllegalArgumentException if {@code itemKind} is not one of {@link #ITEM_KINDS}, or a colour is not
+   *     three values
+   */
+  public MaterialInput(String itemKind, boolean mirror, boolean hasMaterial, boolean lightingEnabled,
+                       float[] diffuseColor, float shininess, float transparency, float[] coloringColor,
+                       Float opticalDensity, Texture texture) {
+    this.itemKind = requireItemKind(itemKind);
+    this.mirror = mirror;
+    this.hasMaterial = hasMaterial;
+    this.lightingEnabled = lightingEnabled;
+    this.diffuseColor = copyColor(diffuseColor, "diffuseColor");
+    this.shininess = shininess;
+    this.transparency = transparency;
+    this.coloringColor = copyColor(coloringColor, "coloringColor");
+    this.opticalDensity = opticalDensity;
+    this.texture = texture;
+  }
+
+  /**
+   * Reads the material input of a shape.
+   *
+   * @param appearance the shape's appearance; null reads as no material, no colour, no texture
+   * @param shapeName the shape's name (its user data in SH3D's models), or null
+   * @param itemKind one of {@link #ITEM_KINDS}
+   * @param ignoreTransparency true for walls, rooms and the ground (G4, PR:252, 264)
+   */
+  static MaterialInput read(Appearance appearance, String shapeName, String itemKind, boolean ignoreTransparency) {
+    boolean mirror = shapeName != null && shapeName.startsWith(ModelManager.MIRROR_SHAPE_PREFIX);
+    Material material = appearance != null ? appearance.getMaterial() : null;
+    float[] diffuseColor = null;
+    float shininess = 1;
+    Float opticalDensity = null;
+    if (material != null) {
+      Color3f color = new Color3f();
+      material.getDiffuseColor(color);
+      diffuseColor = new float[] {color.x, color.y, color.z};
+      shininess = material.getShininess();
+      if (material instanceof OBJMaterial && ((OBJMaterial)material).isOpticalDensitySet()) {
+        opticalDensity = ((OBJMaterial)material).getOpticalDensity();
+      }
+    }
+    float transparency = 0;
+    TransparencyAttributes transparencyAttributes = appearance != null ? appearance.getTransparencyAttributes() : null;
+    if (transparencyAttributes != null && !ignoreTransparency) {
+      transparency = transparencyAttributes.getTransparency();
+    }
+    float[] coloringColor = null;
+    ColoringAttributes coloringAttributes = appearance != null ? appearance.getColoringAttributes() : null;
+    if (coloringAttributes != null) {
+      Color3f color = new Color3f();
+      coloringAttributes.getColor(color);
+      coloringColor = new float[] {color.x, color.y, color.z};
+    }
+    return new MaterialInput(itemKind, mirror, material != null, material != null && material.getLightingEnable(),
+        diffuseColor, shininess, transparency, coloringColor, opticalDensity,
+        appearance != null ? appearance.getTexture() : null);
+  }
+
+  /**
+   * This input without its texture: for a primitive that has no usable UVs (G8), since a texture cannot be mapped
+   * without them.
+   */
+  MaterialInput withoutTexture() {
+    return new MaterialInput(itemKind, mirror, hasMaterial, lightingEnabled, diffuseColor, shininess, transparency,
+        coloringColor, opticalDensity, null);
+  }
+
+  /** {@code wall}, {@code room}, {@code ground} or {@code furniture}. */
+  public String itemKind() {
+    return itemKind;
+  }
+
+  /** True if the shape is a mirror (G9). */
+  public boolean mirror() {
+    return mirror;
+  }
+
+  /** True if the appearance has a Java 3D {@code Material}. */
+  public boolean hasMaterial() {
+    return hasMaterial;
+  }
+
+  /** The material's lighting switch; false without a material (an unlit shape, T11). */
+  public boolean lightingEnabled() {
+    return lightingEnabled;
+  }
+
+  /** The material's diffuse colour (0..1, sRGB as stored), a copy; null without a material. */
+  public float[] diffuseColor() {
+    return diffuseColor == null ? null : diffuseColor.clone();
+  }
+
+  /** The material's shininess, 1..128; 1 without a material. */
+  public float shininess() {
+    return shininess;
+  }
+
+  /** 0 (opaque) .. 1; 0 when the walk ignores transparency. */
+  public float transparency() {
+    return transparency;
+  }
+
+  /** The coloring attributes' colour (0..1), a copy, or null. */
+  public float[] coloringColor() {
+    return coloringColor == null ? null : coloringColor.clone();
+  }
+
+  /** An OBJ material's optical density when set, else null. */
+  public Float opticalDensity() {
+    return opticalDensity;
+  }
+
+  /** The texture, or null. */
+  public Texture texture() {
+    return texture;
+  }
+
+  /**
+   * Returns {@code itemKind}.
+   *
+   * @throws IllegalArgumentException if it is not one of {@link #ITEM_KINDS}
+   */
+  static String requireItemKind(String itemKind) {
+    if (!ITEM_KINDS.contains(itemKind)) {
+      throw new IllegalArgumentException("Item kind '" + itemKind + "' is not one of " + ITEM_KINDS);
+    }
+    return itemKind;
+  }
+
+  private static float[] copyColor(float[] color, String name) {
+    if (color == null) {
+      return null;
+    } else if (color.length != 3) {
+      throw new IllegalArgumentException(name + " has " + color.length + " values, not 3");
+    }
+    return color.clone();
+  }
+}

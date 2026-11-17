@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# d 0 (dissolve 0) becomes transparency 1 in SH3D's OBJLoader (OBJLoader.java:1727-1743).
+newmtl hidden
+Kd 0.5 0.5 0.5
+d 0

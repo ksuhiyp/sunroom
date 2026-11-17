@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Material of box.obj; the test checks this diffuse colour to prove the model loaded (not SH3D's fallback box).
+newmtl box
+Ka 0.2 0.1 0.05
+Kd 0.8 0.4 0.2

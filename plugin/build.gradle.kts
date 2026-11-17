@@ -177,6 +177,9 @@ val windowsTest: SourceSet = sourceSets.create("windowsTest") {
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output
 }
+// `check` (and so `build`) compiles the windowsTest classes without running them, so an API change that breaks
+// them fails in WSL too.
+tasks.check { dependsOn("windowsTestClasses") }
 dependencies {
     "windowsTestImplementation"(sh3d)
     "windowsTestImplementation"("com.fasterxml.jackson.core:jackson-databind:2.23.0")

@@ -10,28 +10,23 @@ import com.eteks.sweethome3d.viewcontroller.HomeController;
 import java.awt.Component;
 import java.awt.EventQueue;
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.text.MessageFormat;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.exporter.ScenePackage;
+import sh3dgpu.sidecar.SunroomFolders;
 
 /**
  * "Export Render Scene…" in the Tools menu (UC-10): writes the open home as a scene package
@@ -47,11 +42,6 @@ final class ExportSceneAction extends PluginAction {
   private static final String PRESET = "standard";
   private static final String DEVICE = "auto";
   private static final boolean DENOISE = true;
-  /** Plan ruling: an export's folder is {@code <home>-<yyyyMMdd-HHmmss>}, by default under the exports folder. */
-  private static final DateTimeFormatter FOLDER_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
-  private static final String UNSAVED_HOME = "home";
-  /** Characters a Windows file name cannot hold, and control characters. */
-  private static final Pattern NOT_IN_A_FOLDER_NAME = Pattern.compile("[\\p{Cntrl}<>:\"/\\\\|?*]");
   private static final long IDLE_THREAD_SECONDS = 60;
 
   private final Plugin plugin;
@@ -76,7 +66,7 @@ final class ExportSceneAction extends PluginAction {
     ResourceBundle labels = ResourceBundle.getBundle(BUNDLE, Locale.getDefault(), plugin.getPluginClassLoader());
     Home home = plugin.getHome();
     HomeSnapshot snapshot = HomeSnapshot.take(home);
-    Path parent = chooseParent(labels, exportsRoot(System.getenv(), System.getProperty("user.home")));
+    Path parent = chooseParent(labels, SunroomFolders.exportsRoot(System.getenv(), System.getProperty("user.home")));
     if (parent == null) {
       return;
     }
@@ -95,7 +85,7 @@ final class ExportSceneAction extends PluginAction {
     String message;
     int type;
     try {
-      Path folder = createExportFolder(parent, snapshot.homeName(), now);
+      Path folder = SunroomFolders.createUniqueFolder(parent, snapshot.homeName(), now);
       ScenePackage exported = SceneExporter.export(snapshot, options, folder);
       message = MessageFormat.format(labels.getString(PREFIX + ".doneMessage"),
           exported.glb().toString(), exported.json().toString(), reportText(exported.report(), labels));
@@ -151,43 +141,5 @@ final class ExportSceneAction extends PluginAction {
     HomeController controller = plugin.getHomeController();
     Object view = controller != null ? controller.getView() : null;
     return view instanceof Component ? (Component) view : null;
-  }
-
-  /**
-   * Where exports go: {@code %LOCALAPPDATA%\Sunroom\exports} on Windows (plan ruling), else
-   * {@code $XDG_DATA_HOME/Sunroom/exports}, by default {@code ~/.local/share/Sunroom/exports}.
-   */
-  static Path exportsRoot(Map<String, String> environment, String userHome) {
-    String localAppData = environment.get("LOCALAPPDATA");
-    if (localAppData != null && !localAppData.isEmpty()) {
-      return Paths.get(localAppData, "Sunroom", "exports");
-    }
-    String dataHome = environment.get("XDG_DATA_HOME");
-    Path data = dataHome != null && !dataHome.isEmpty() ? Paths.get(dataHome) : Paths.get(userHome, ".local", "share");
-    return data.resolve("Sunroom").resolve("exports");
-  }
-
-  /** {@code <home>-<yyyyMMdd-HHmmss>}; a home never saved is called {@code home}. */
-  static String folderName(String homeName, LocalDateTime now) {
-    String name = homeName != null && !homeName.isEmpty()
-        ? NOT_IN_A_FOLDER_NAME.matcher(homeName).replaceAll("_") : UNSAVED_HOME;
-    return name + "-" + FOLDER_TIME.format(now);
-  }
-
-  /**
-   * Creates the export's own folder in {@code parent}: {@link #folderName}, or with {@code -2}, {@code -3}, … when a
-   * folder or file of that name exists (two exports in the same second). {@code createDirectory} fails when the name is
-   * taken, so the check and the creation are one step and an export never writes into an earlier package.
-   */
-  static Path createExportFolder(Path parent, String homeName, LocalDateTime now) throws IOException {
-    String name = folderName(homeName, now);
-    for (int attempt = 1;; attempt++) {
-      Path folder = parent.resolve(attempt == 1 ? name : name + "-" + attempt);
-      try {
-        return Files.createDirectory(folder);
-      } catch (FileAlreadyExistsException taken) {
-        // try the next name
-      }
-    }
   }
 }

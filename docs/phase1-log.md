@@ -136,3 +136,105 @@ A fourth run after the final re-install passed too (hello 0.79 s, largest gap 0.
   (OIDN only, linear) (R14, R15). The extra OIDN run for the EXR costs about 1.03-1.08 s on Windows at 1024 x 768
   (1.26-1.31 s in WSL). A stopped render is not denoised (R17).
 - `RenderConfig.HasCachedKernels()` works in 2.10.1; `preparing-gpu` is sent only when the cache is cold (R16b).
+
+## M2: the golden homes exported, validated and rendered
+
+Date: 17 Nov 2026. Same PC as M0 and M1 (RTX 3070 Ti 8 GB, driver 621.01). Export in SH3D 7.6.1's own Java (Zulu
+11.0.18, `-Xmx2048m`, SH3D's launcher options); renderer as installed in M1 (LuxCore 2.10.1, OptiX on).
+
+**Command:** `.venv/bin/python plugin/tools/m2_check.py` (CLAUDE.md, “Export golden scenes (M2)”): exit 0 in 172 s
+wall clock. It runs `GoldenExportWinTest` (8 tests, 0 failures: AC-10-1 and AC-10-2 for each of the four `required`
+scenes of `golden/scenes.json`), `validate_package.py` on the four packages, then renders each one on the GPU with
+`sunroom-render.cmd render … --preset draft` in `%LOCALAPPDATA%\Sunroom\jobs\m2-<id>\`. Each export is read with
+SH3D's `HomeFileRecorder`, snapshotted on the Swing event thread and exported off it at 1024 × 768, preset `draft`.
+
+**Export** (heap peak: the sum of the heap pools' peaks while `SceneExporter.export` ran, an upper bound that counts
+garbage not yet collected; over the day's runs it ranged 371–995 MB per scene, depending on what the JVM held
+before):
+
+| Scene | Items | Export | Heap peak | `.glb` | Triangles | Point lights | G5 invisible / transparent | G6 removed / double-sided | G7 reversed | G8 normals dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | 405 | 3.24 s | 878 MB of 2048 | 172.1 MB | 2 040 306 | 26 | 425 / 2 | 21 709 / 58 | 97 | 1 |
+| `modern-flat` | 184 | 3.22 s | 734 MB | 168.8 MB | 1 799 490 | 11 | 194 / 0 | 88 556 / 90 | 6 | 3 |
+| `tiny-flat-35m2` | 115 | 2.22 s | 902 MB | 87.7 MB | 869 855 | 3 | 116 / 0 | 31 349 / 58 | 9 | 0 |
+| `alps-hotel` | 1199 | 1.99 s | 981 MB | 162.6 MB | 1 831 963 | 64 | 2970 / 0 | 36 526 / 361 | 639 | 47 |
+
+Reading each home took 0.5–1.9 s more. No UV array was dropped and every texture was embedded
+(`G8.droppedUvArrays` and `G8.texturesNotEmbedded` 0 everywhere). Other counters: Modern Flat and Tiny flat have
+14 and 15 light-source shapes (G10, exported as ordinary materials in Phase 1) and 11 and 15 lights without point
+sources (G16); Tiny flat has one line geometry (`D1.lineGeometries`); Alps Hotel skips 15 3D labels or polylines
+(`D1.skippedItems`) and 30 lights of hidden levels (G15). **Review Focus 4 holds:** the largest package, Example7
+(172 MB, 2.04 million triangles), exports in about 3 s and the heap never came near SH3D's 2 GB.
+
+**Validation** (`gltf-validator` 2.0.0-dev.3.10, TH-14 = 0): 0 errors and **0 warnings** in every package, so there
+are no warning codes to list; the infos are all `IMAGE_NPOT_DIMENSIONS` (29, 16, 33 and 21: textures embedded with
+their original non-power-of-two sizes), 0 hints. The schema validates and `gltf.sha256` matches for all four.
+
+**Render** (draft: 16 samples per pixel and denoising; times from `done`, VRAM for the whole GPU):
+
+| Scene | Wall clock | Load | First sample | Render | Denoise | Samples | VRAM peak | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | 28.1 s | 20.5 s | 3.3 s | 3.9 s | 2.5 s | 17 | 3231 MB | none |
+| `modern-flat` | 19.5 s | 10.8 s | 2.8 s | 4.4 s | 3.0 s | 25 | 3384 MB | none |
+| `tiny-flat-35m2` | 16.1 s | 7.8 s | 2.4 s | 4.4 s | 2.5 s | 26 | 3090 MB | none |
+| `alps-hotel` | 60.0 s | 52.3 s | 2.3 s | 4.2 s | 2.2 s | 35 | 3401 MB | none |
+
+All four ended with `done` on the GPU. Loading dominates: LuxCore parses the scene shape by shape (Alps Hotel: 8570
+primitives, 52 s), so Plan 3's progress should show `loading` clearly.
+
+**Images** (`plugin/build/windows-out/golden/<id>/final.png`, with `renderer.log`; also in
+`%LOCALAPPDATA%\Sunroom\jobs\m2-<id>\` until the next run; `plugin/build/` is replaced by the next Windows test run):
+
+- `example7/final.png`: the living and dining room by day. Sunlight through the tall windows lays patches on the
+  floor; the garden, pool, fence and a tree show through the glass; the glass coffee-table top is clear. Textures sit
+  the right way up (the sailing-boat painting above the brick fireplace, cushion and rug patterns, the bottle label).
+- `modern-flat/final.png`: the open-plan living room and kitchen. Wood-plank floor, white walls, dining table and
+  chairs, a palm, wall clock, kitchen units at the back, sofa in front; daylight through the glazed doors on the left.
+  The recessed ceiling spots are mesh lights, which Phase 1 renders as matte, so the room is lit by daylight and its
+  point lights only.
+- `tiny-flat-35m2/final.png`: the bedroom. Bed with teal blanket and striped cushions, a wooden headboard shelf with
+  books, a dressing table whose three mirrors reflect the roses (G9), wood floor, a picture-frame arrangement. The
+  sunlit grass outside the window is clipped to flat yellow (pixels 255, 255, ~100) because auto exposure is set for
+  the dim room: an exposure matter for Phase 2, not an export fault (the ground texture is grass).
+- `alps-hotel/final.png`: the chalet from the aerial camera. Log-textured walls, red shutters, the balcony with
+  deck chairs, snowy firs and a snowman casting sun shadows, physical sky to the horizon. Ceilings are left out for
+  the aerial camera (G2) and levels 2 and 3 are not shown, as in SH3D's 3D view with level 1 selected, so the
+  first-floor rooms are seen from above.
+
+Lamps: these are midday scenes, so lamp light is faint next to the sun. A diagnostic render of copies of the
+Modern Flat and Example7 packages with sun and sky switched off in the JSON showed every visible lamp lit (wall
+uplights washing the walls and ceiling, interior lights reflected in the windows). All draft images show bright
+single-pixel speckles that OIDN leaves; firefly clamping is Phase 2.
+
+**Found and fixed** (each through a failing Windows test first; `docs/decisions.md`, Plan 2 section):
+
+- **G6 in metres.** `GoldenExportWinTest` found reversed duplicate triangles in the Porch light (Example7, Alps
+  Hotel) and Wall spotlight (Alps Hotel). Their OBJ models hold face copies whose vertices differ in the sixth
+  decimal: one float apart in Java 3D centimetres (so SH3D's exact-match rule keeps both) but the same float in
+  metres. The exporter now de-duplicates the positions it writes (8 more triangles removed in Example7, 28 in Alps
+  Hotel).
+- **G5–G8 counters always present.** Tiny flat dropped no normals, so its report had no G8 entry; the report now
+  carries every G5–G8 counter, 0 when the rule found nothing.
+
+Other findings: the ground is several geometries (Ground3D splits it into an outer part and the area around the
+home), so G3 is checked on the whole mesh: X and Y ±50 000 m, top at −0.001 m. Alps Hotel lists 322 items with
+`nodes: []`: all but one on levels 2 and 3, which the home saves as not visible (level 1 is selected), so SH3D hides
+their shapes (G5) and the 30 lights there are skipped (G15).
+
+**Tooling:** `windows_test.sh --timeout SECONDS` (default 1800) now kills its own `javaw.exe` when a run overstays
+(checked with a 6 s limit: `taskkill.exe` ended it, exit 124, no `javaw.exe` left); `m2_check.py` kills a render
+that overstays its 900 s limit the same way (checked with 5 s). `./gradlew build` names a missing `.venv` or
+validator `node_modules` in one line.
+
+**For Suhayb (Step 4, by hand):**
+
+1. Build and install the plugin: `cd plugin && JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build`, then the
+   “Install plugin locally” command of CLAUDE.md, and restart SH3D.
+2. Open one of your own homes and run **Tools → Export Render Scene…**; keep the suggested folder
+   (`%LOCALAPPDATA%\Sunroom\exports\<home>-<yyyyMMdd-HHmmss>\`) or pick one. The folder chooser and the result
+   messages have not been tried by hand yet.
+3. Render the folder from a Windows command prompt:
+   `"%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd" render "%LOCALAPPDATA%\Sunroom\exports\<folder>\scene.sh3d_render.json" --preset draft`
+   (or the WSL form in CLAUDE.md, “Render a scene”); `final.png` lands next to the JSON.
+4. Look at the four golden images above (`%LOCALAPPDATA%\Sunroom\jobs\m2-<id>\final.png`), side by side with
+   SH3D's own photos if you like; re-run `m2_check.py` to make them again.

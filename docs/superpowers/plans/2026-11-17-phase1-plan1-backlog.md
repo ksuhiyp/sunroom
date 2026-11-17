@@ -6,7 +6,7 @@ were deliberately deferred survive the scratch workspace. Protocol facts for the
 
 ## Carries to later plans
 
-- Note for Plan 2: Khronos gltf-validator install via `npm install` was refused by the permission classifier; AC-10-1 needs it — plan an approved way (npx or user-approved install).
+- ~~Note for Plan 2: Khronos gltf-validator install via `npm install` was refused by the permission classifier; AC-10-1 needs it — plan an approved way (npx or user-approved install).~~ **Closed 17 Nov 2026 (Plan 2):** approved with the plan; `gltf-validator` 2.0.0-dev.3.10 is installed project-local with `npm ci --prefix plugin/tools/gltf-validator` (lockfile committed, ruling R9) and run by `plugin/tools/validate_package.py`; M2 validated the four golden exports with it (`docs/phase1-log.md`).
 - Carry to Phase 2 (contract §7 fields not applied in Phase 1): sun.gain, sun.tint, sky.groundAlbedo; fisheye/spherical/DOF lenses (design says rendered as pinhole in Phase 1).
 - Carry to Plan 3: bye/EOF waits for the running job without a timeout (uninterruptible cold-kernel compile inside Start()) — the Java client kills the process after its own timeout (same as R16b).
 - Carry to Plan 3: spec §6.3 "preset or halts" — protocol accepts `preset` only; halts come from the JSON quality block.

@@ -1,7 +1,10 @@
 # Scene contract v0.1 (draft)
 
 Status: **draft for review**, Phase 0 step 3, 16 Nov 2026. The renderer side is built (Phase 1 Plan 1,
-`render-core/`; it renders unlit and emissive materials as matte, Phase 1 design §6.2); the exporter side is not.
+`render-core/`; it renders unlit and emissive materials as matte, Phase 1 design §6.2). The exporter side is built
+too (Phase 1 Plan 2, package `sh3dgpu.exporter`, 17 Nov 2026): the four required golden homes export, pass the glTF
+validator and the schema, and render on the GPU (M2, `docs/phase1-log.md`). What Phase 1 writes of this contract,
+and what it leaves for Phase 2: §12.
 Source citations use the abbreviations of `docs/audit/sunflow-tuning.md` (PR, APR, YR, PRP,
 HPF3D), all under `vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/`.
 
@@ -85,9 +88,9 @@ own copy of `PhotoObject3DFactory` (CLAUDE.md rule 2).
 | G3 | Node `sh3d:ground`: square of side 1E5 m centred on the origin, top face at Z = −0.001 m; `extras.sh3d.type = "ground"` | AC-10-2 |
 | G4 | Wall, room and ground materials are always `OPAQUE`, never transmissive, whatever SH3D transparency says | AC-13-2 |
 | G5 | Shapes with `RenderingAttributes.visible = false` are not written; shapes with transparency exactly 1 are not written unless they are light sources | AC-10-2 |
-| G6 | Within each Java 3D geometry array, identical and reversed triangles are written once; the material gets `doubleSided = true` when a reversed duplicate was removed | AC-10-2 |
+| G6 | Within each Java 3D geometry array, identical and reversed triangles are written once, compared in the written metres (two corners one float apart in centimetres can be one float in metres); the material gets `doubleSided = true` when a reversed duplicate was removed | AC-10-2 |
 | G7 | `CULL_FRONT` geometry has its winding reversed (indexed and non-indexed paths); normals negated when `backFaceNormalFlip` | AC-10-2 |
-| G8 | A primitive whose normals contain NaN is written **without** `NORMAL`; one whose UVs exceed 1E9 is written without `TEXCOORD_0` and untextured. Both logged in `exportReport` | AC-10-1, AC-10-2 |
+| G8 | A primitive whose normals contain NaN is written **without** `NORMAL`; one whose UVs exceed 1E9 is written without `TEXCOORD_0` and untextured. Both logged in `exportReport`. The exporter also drops zero-length and infinite normals and NaN or infinite UVs (a glTF accessor cannot hold them) | AC-10-1, AC-10-2 |
 | G9 | Shapes named `sweethome3d_window_mirror…` get a mirror material: `metallic 1`, `roughness 0`, base colour = diffuse tint; `extras.sh3d.kind = "mirror"` | AC-14-1 |
 | G10 | Light-source shapes of a light with power > 0 get an emissive material and a `lights.mesh[]` entry; transparent ones are emitters with `visibleToCamera: false`; at power 0 they export as ordinary materials | AC-11-2 |
 | G11 | Observer camera + sky texture: `sky.mode = "texture"`; the `.glb` holds an equirectangular PNG built as PR:276–285 (sky in the top half shifted by X offset, mirrored copy below), referenced by `sky.texture.image` | AC-12-3 |
@@ -164,6 +167,7 @@ be confirmed against SunFlow output in Phase 2.
 | `compass` | Latitude, longitude, north direction (deg), time zone, local date-time | `Compass`, `Camera.getTime()` | AC-12-1 |
 | `sun.direction` | Unit vector from scene to sun, in C: J3D `getSunDirection` (APR:278–285, copied) → (d₀, −d₂, d₁) | G12 | AC-12-1 |
 | `sun.enabled` | `sin(elevation) > TH-11` | G12 | AC-12-2 |
+| `sun.azimuth_deg` | SH3D `Compass.getSunAzimuth(time)` in degrees: clockwise from true north, before `northDirection` is applied. Informational; the renderer uses `sun.direction` (decided 17 Nov 2026, R12) | G12 | — |
 | `sun.tint` | `lin(lightColor) / lin(0xD0)` per channel (1 at SH3D's default 0xD0D0D0) | T4 | AC-12-1 |
 | `sun.turbidity` | 6 (SunFlow's value, PR:531) until golden review | T5 | AC-17-1 |
 | `sky.mode` | `"texture"` for observer camera with a sky texture; else `"physical"` by day, `"none"` at night | G11, T5 | AC-12-2, AC-12-3, AC-17-1 |
@@ -304,3 +308,30 @@ Still open, minor:
 6. **Calibration constants** (`K_POINT`, `K_CEILING`, η, roughness floor, preset values) are
    tunables, not thresholds. A Tunables sheet in the workbook would keep them out of code
    (see `docs/requirements/review.md`); your workbook, your call.
+
+## 12. Phase 1 exporter: what it writes
+
+The Phase 1 exporter (`sh3dgpu.exporter`, 17 Nov 2026) writes this contract with these limits and choices, from the
+plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan 2”):
+
+- **Package:** `scene.glb` + `scene.sh3d_render.json` in a folder named after the home (§1's `<name>` is `scene`).
+  Export Render Scene… defaults to `%LOCALAPPDATA%\Sunroom\exports\<home>-<yyyyMMdd-HHmmss>\`
+  (`~/.local/share/Sunroom/exports` outside Windows).
+- **Lights:** point sources only (§8). `lights.mesh` and `lights.area` are empty arrays: light-source shapes (G10)
+  export as ordinary materials (`G10.lightSourceShapes`), fully transparent ones are skipped
+  (`G10.skippedInvisibleEmitters`), and a light with light-source material names gets no point light
+  (`G16.lightsWithoutPointSources`); no ceiling light (T3). Power above 1 is capped (`T1.clampedPowers`); a source
+  without a diameter gets the 3.25 cm default radius (`T1.defaultedRadii`). Hidden pieces inside a visible group
+  give neither geometry nor light (R13).
+- **Sky:** no sky texture (G11 is Phase 2): `sky.mode` is `physical` by day and `none` at night;
+  `sky.groundAlbedo` only with the physical sky.
+- **Items:** 3D labels and polylines are skipped (`D1.skippedItems`), line geometry too (`D1.lineGeometries`).
+  An item with no geometry (all its shapes hidden, e.g. on a level above the selected one) is still listed in
+  `objects[]`, with `nodes: []`.
+- **Materials:** walls, rooms and the ground stay `OPAQUE` even with an alpha texture (R10); a transparent,
+  untextured shape with no `Material` is unlit (R11). `TEXCOORD_0` is written only for a textured material.
+- **Textures:** the original PNG or JPEG bytes when the texture's file holds them, else the decoded image as PNG
+  (Java 3D has rescaled a non-power-of-two image by then); one glTF image per Java 3D texture; a texture has alpha
+  only if some pixel's alpha is below 255.
+- **Report:** `exportReport` always holds the counters of G5–G8 (0 when a rule removed nothing), plus any other
+  rule's counters that are not zero.

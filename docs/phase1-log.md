@@ -174,7 +174,7 @@ written with `-Xmx128m`; `GlbWriterTest.binaryDataReachesTheTempFileAsItIsAdded`
 adds that every golden home, the largest package Example7 included (172 MB, 2.04 million triangles), exports in
 3.3 s or less with no `OutOfMemoryError` at `-Xmx2048m`, the peak at most 1108 MB in every run recorded here. That
 is a test JVM with SH3D's launcher options but without SH3D's UI or its 3D view, which hold models and textures of
-their own; an export from inside SH3D with its 3D view open is still to be watched (Step 4, item 5).
+their own; Suhayb's run by hand with the 3D view open follows (Step 4 results, below).
 
 **Validation** (`gltf-validator` 2.0.0-dev.3.10, TH-14 = 0): 0 errors and **0 warnings** in every package, so there
 are no warning codes to list; the infos are all `IMAGE_NPOT_DIMENSIONS` (29, 16, 33 and 21: textures embedded with
@@ -253,20 +253,45 @@ puts the interop relay in a background process group, where a relay that touches
 (shown with `cmd.exe` in review). `m2_check.py` kills a render that overstays its 900 s limit the same way (checked
 with 5 s). `./gradlew build` names a missing `.venv` or validator `node_modules` in one line.
 
+**Step 4 results** (Suhayb, by hand, 17 Nov 2026, in SH3D 7.6.1 on the same PC):
+
+- The menu item **Tools → Export Render Scene…** appeared.
+- He exported one of his own homes and Alps Hotel from inside SH3D with the 3D view open.
+- Alps Hotel's export report was identical to the automated golden export in the table above: G5 `invisibleShapes`
+  2970, `transparentShapes` 0; G6 `removedTriangles` 36526, `doubleSidedPrimitives` 361; G7 `reversedGeometries` 639;
+  G8 `droppedNormalArrays` 47, `droppedUvArrays` 0, `texturesNotEmbedded` 0; D1 `skippedItems` 15; G15
+  `skippedLights` 30. So exporting with a live 3D view gives the same result as the test runner.
+- His own home's report: G5 4776 / 0; G6 892538 / 1823; G7 61; G8 2 / 0 / 0; D1 `lineGeometries` 14.
+- The render ended `done`, and the image is acceptable for Phase 1.
+- No memory problem, no error dialog, no freeze.
+- **Found: one folder bug, fixed in the commit series “Give every export its own folder under the chosen one”.** Both
+  exports wrote straight into `%LOCALAPPDATA%\Sunroom\exports\` (`scene.glb` and `scene.sh3d_render.json`), the
+  second replacing the first; the plan ruling is one `<home>-<yyyyMMdd-HHmmss>` folder per export. Cause: the folder
+  chooser (`DIRECTORIES_ONLY`) was given a suggested folder that did not exist yet, and on Windows it returns its
+  current folder (`exports`) instead; the automated tests never went through the dialog. A throwaway probe (not kept)
+  in SH3D's own Java with the Windows look and feel reproduced it (the old setup returned the parent after a click
+  on the approve button) and showed that the new setup returns the preselected existing folder the same way. Now the
+  chooser picks a **parent** folder (`exports` preselected), and the export thread creates `<home>-<yyyyMMdd-HHmmss>`
+  inside it, with `-2`, `-3`, … when that name is taken, so no export writes into or replaces an earlier package
+  (`ExportSceneActionTest`; `docs/decisions.md`, 17 Nov 2026).
+
 **For Suhayb (Step 4, by hand):**
 
 1. Build and install the plugin: `cd plugin && JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build`, then the
    “Install plugin locally” command of CLAUDE.md, and restart SH3D.
-2. Open one of your own homes and run **Tools → Export Render Scene…**; keep the suggested folder
-   (`%LOCALAPPDATA%\Sunroom\exports\<home>-<yyyyMMdd-HHmmss>\`) or pick one. The folder chooser and the result
-   messages have not been tried by hand yet.
+2. Open one of your own homes and run **Tools → Export Render Scene…**; the chooser opens at
+   `%LOCALAPPDATA%\Sunroom\exports` (keep it or pick another parent folder), and the export creates its own
+   `<home>-<yyyyMMdd-HHmmss>\` folder inside it. The result messages list both file paths.
 3. Render the folder from a Windows command prompt:
    `"%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd" render "%LOCALAPPDATA%\Sunroom\exports\<folder>\scene.sh3d_render.json" --preset draft`
+   or from PowerShell:
+   `& "$env:LOCALAPPDATA\Sunroom\renderer\sunroom-render.cmd" render "$env:LOCALAPPDATA\Sunroom\exports\<folder>\scene.sh3d_render.json" --preset draft`
    (or the WSL form in CLAUDE.md, “Render a scene”); `final.png` lands next to the JSON.
 4. Look at the four golden images above (`%LOCALAPPDATA%\Sunroom\jobs\m2-<id>\final.png`), side by side with
    SH3D's own photos if you like; re-run `m2_check.py` to make them again.
 5. Export Example7 or Alps Hotel (`golden/scenes/`) from inside SH3D with its 3D view open, and watch the heap
    (Task Manager's `javaw.exe` memory, or a tool such as VisualVM): the first export that reads models and
    textures shared with a live 3D view. The M2 runs had no UI and no 3D view.
-6. Re-export into the same folder (the package there is replaced), cancel the folder chooser once (nothing should be
+6. Re-export the same home: a re-export now creates a new folder (`<home>-<yyyyMMdd-HHmmss>`, with `-2`, `-3` if two
+   fall in the same second); it no longer replaces the package. Cancel the folder chooser once (nothing should be
    written), and export a home with textured furniture.

@@ -11,17 +11,20 @@
    (``-Dsunroom.vramHog=<the package's folder>``). Each test writes its measurements to ``sunroom.out/m3/*.json``;
    they are kept, with the JUnit XML and ``console.log``, in ``plugin/build/m3/<class>/``, because the next run
    replaces ``plugin/build/windows-out``.
-3. ``--cold`` (AC-04-3): LuxCore's GPU kernel cache ``%TEMP%\\luxcorerender.org\\cuda_kernel_cache`` is renamed
-   aside, then the fixture room (render-core/tests/fixturegen.py, 1024 x 768, in ``...\\jobs\\m3-cold\\``) is
-   rendered twice with the CLI renderer, timed from its output: a cold render (``preparing-gpu`` while the kernels
-   compile, about 2 minutes that cannot be interrupted, then the first frame) and a warm one. In a ``finally`` the
-   cache the cold render wrote is deleted and the original put back; the report lists its files before and after.
-   Refused while a renderer runs from the install (it could be using the cache).
+3. ``--cold`` (AC-04-3, ruling R-T7c): a true first run, M1's method. The fixture room
+   (render-core/tests/fixturegen.py, 1024 x 768) is written into ``...\\jobs\\m3-cold\\`` and rendered twice with the
+   CLI renderer, timed from its output, both renders with ``TEMP``/``TMP``, ``OPTIX_CACHE_PATH`` and
+   ``CUDA_CACHE_PATH`` pointing at new empty folders ``m3-cold\\cache-<time>\\temp``, ``optix``, ``cuda`` (passed
+   through ``WSLENV``): a cold render (``preparing-gpu`` while LuxCore, OptiX and CUDA compile, about 2 minutes that
+   cannot be interrupted, then the first frame) and a warm one on the now filled folders, which are deleted
+   afterwards. The user's own caches are never touched: ``%TEMP%\\luxcorerender.org`` is listed before and after
+   (paths, sizes, modification times), and a change is a failure. Refused while a renderer runs from the install.
 
 Prints one JSON report on stdout (progress on stderr): warm hello, the dialog's device line, first frame, largest
 gap between frames, stop to finished, VRAM after hello / peak / after stop (``nvidia-smi.exe``), crash detection, the
-out-of-memory outcome and message, and with ``--cold`` the cold and warm times; ``problems`` lists every check that
-failed. Thresholds come from ``config/thresholds.json``, the VRAM pass bar from ``checks`` in
+out-of-memory outcome (ruling R-T7b: ``out-of-memory``, ``crashed`` or ``out-of-core``, the last only for textures that
+need more than the GPU's memory) and its messages, and with ``--cold`` the cold and warm times; ``problems`` lists
+every check that failed. Thresholds come from ``config/thresholds.json``, the VRAM pass bar from ``checks`` in
 ``config/tunables.json`` (ruling R5). Exit 0 when every test passed and every check holds; 1 otherwise.
 """
 import argparse
@@ -52,9 +55,12 @@ HOG_FILES = ("scene.glb", "scene.sh3d_render.json")
 HOG_PROPERTY = "sunroom.vramHog"
 CLASSES = ("RendererClientWinTest", "GpuPhotoWinTest", "OutOfMemoryWinTest")
 THRESHOLD_IDS = ("TH-02", "TH-03", "TH-04", "TH-05", "TH-06", "TH-24")
+OUT_OF_MEMORY_OUTCOMES = ("out-of-memory", "crashed", "out-of-core")  # AC-09-2 passes (ruling R-T7b)
 COLD_JOB = "m3-cold"
 COLD_SCENE = "room.sh3d_render.json"
-CACHE = ("luxcorerender.org", "cuda_kernel_cache")
+USER_CACHE = "luxcorerender.org"  # LuxCore's kernel caches in %TEMP% (cuda_kernel_cache, ocl_kernel_cache)
+# The renderer's caches for --cold, by environment variable: LuxCore's (under TEMP), OptiX's, the CUDA driver's
+CACHE_VARIABLES = {"TEMP": "temp", "TMP": "temp", "OPTIX_CACHE_PATH": "optix", "CUDA_CACHE_PATH": "cuda"}
 CLASS_TIMEOUT_S = 1800  # the tool's own limit on one class's run; the longest takes a few minutes
 RENDER_SLACK_S = 300  # on top of TH-03 for the cold render, and the limit of the warm one
 
@@ -153,10 +159,11 @@ def renderers_running(local):
 
 
 def listing(folder):
-    """Every file under `folder`: relative path -> size; None when the folder does not exist."""
+    """Every file under `folder`: relative path -> [size, modification time in ns]; None when there is no folder."""
     if not folder.is_dir():
         return None
-    return {str(path.relative_to(folder)): path.stat().st_size for path in sorted(folder.rglob("*")) if path.is_file()}
+    return {str(path.relative_to(folder)): [path.stat().st_size, path.stat().st_mtime_ns]
+            for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
 def kill_windows_processes(marker):
@@ -167,12 +174,17 @@ def kill_windows_processes(marker):
         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", pid], capture_output=True, cwd="/mnt/c")
 
 
-def timed_render(renderer, scene_json, limit_s, keep_log):
-    """Renders with the CLI renderer, timing each event from the start; the event times and the last event. The job's
-    renderer.log (LuxCore's log) is copied to `keep_log`: the next render in the folder replaces it."""
+def timed_render(renderer, scene_json, limit_s, keep_log, variables):
+    """Renders with the CLI renderer, timing each event from the start; the event times and the last event.
+    `variables` (name -> Windows value) are set for the renderer through WSLENV. The job's renderer.log (LuxCore's
+    log) is copied to `keep_log`: the next render in the folder replaces it."""
+    env = dict(os.environ)
+    env.update(variables)
+    env["WSLENV"] = ":".join(list(variables) + ([env["WSLENV"]] if env.get("WSLENV") else []))
     started = time.monotonic()
     process = subprocess.Popen(["cmd.exe", "/c", "call", renderer, "render", scene_json, "--preset", "draft"],
-                               cwd="/mnt/c", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                               cwd="/mnt/c", env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE)
     events, errors = [], bytearray()
 
     def read_events():  # one JSON line per event; the CLI ends with done or error
@@ -224,24 +236,19 @@ def timed_render(renderer, scene_json, limit_s, keep_log):
 
 
 def cold_check(local, renderer, jobs, th03_s, problems):
-    """AC-04-3: a cold and a warm render around a renamed kernel cache, which is always put back."""
+    """AC-04-3: a cold and a warm render with empty caches of their own (ruling R-T7c); the user's caches are left
+    alone, and checked to be."""
     report = {}
     running = renderers_running(local)
     if running:
-        problems.append("--cold: a renderer runs from the install (process %s): the kernel cache was left alone"
-                        % ", ".join(running))
+        problems.append("--cold: a renderer runs from the install (process %s): not run" % ", ".join(running))
         return report
-    temp = powershell("[Console]::Out.Write($env:TEMP)")
-    cache = wsl_path(temp).joinpath(*CACHE)
-    aside = cache.with_name(cache.name + ".m3-aside-%d" % time.time())
-    before = listing(cache)
-    report.update({"cache": windows_path(cache), "before": before})
-    if before is None:
-        problems.append("--cold: no kernel cache at %s" % report["cache"])
-        return report
+    user_cache = wsl_path(powershell("[Console]::Out.Write($env:TEMP)")) / USER_CACHE
+    before = listing(user_cache)
+    report.update({"userCache": windows_path(user_cache), "userCacheBefore": before})
 
     folder = jobs / COLD_JOB
-    shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(folder, ignore_errors=True)  # m3_check's own folder: the fixture and an earlier run's caches
     make = subprocess.run([str(RENDER_CORE_PYTHON), "-c", "import sys; from pathlib import Path; "
                            "sys.path.insert(0, sys.argv[1]); import fixturegen; "
                            "fixturegen.make_package(Path(sys.argv[2]), width=1024, height=768)",
@@ -251,51 +258,72 @@ def cold_check(local, renderer, jobs, th03_s, problems):
         problems.append("--cold: the fixture package could not be written: " + make.stderr.strip()[-500:])
         return report
     scene_json = windows_path(folder / COLD_SCENE)
+    caches = folder / ("cache-%d" % time.time())
+    variables = {}
+    for name, sub in CACHE_VARIABLES.items():
+        (caches / sub).mkdir(parents=True, exist_ok=True)
+        variables[name] = windows_path(caches / sub)
+    report["variables"] = variables
 
-    log("--cold: moving the kernel cache aside to %s" % aside.name)
-    cache.rename(aside)
     try:
-        log("--cold: cold render (compiles the GPU kernels, about 2 minutes)")
+        log("--cold: cold render with empty caches (compiles the GPU kernels, about 2 minutes)")
         report["coldRender"] = timed_render(renderer, scene_json, th03_s + RENDER_SLACK_S,
-                                            KEPT / "cold" / "cold-renderer.log")
-        log("--cold: warm render")
-        report["warmRender"] = timed_render(renderer, scene_json, RENDER_SLACK_S, KEPT / "cold" / "warm-renderer.log")
-        report["cacheWrittenByTheColdRender"] = listing(cache)
-    except Exception as error:  # the cache goes back whatever happened; the failure is reported
+                                            KEPT / "cold" / "cold-renderer.log", variables)
+        report["filesInTheEmptyCaches"] = {sub: len(listing(caches / sub) or {})
+                                           for sub in sorted(set(CACHE_VARIABLES.values()))}
+        report["luxcoreCacheInTheEmptyTemp"] = sorted(listing(caches / "temp" / USER_CACHE) or {})
+        log("--cold: warm render on the same caches")
+        report["warmRender"] = timed_render(renderer, scene_json, RENDER_SLACK_S, KEPT / "cold" / "warm-renderer.log",
+                                            variables)
+    except Exception as error:  # the folders go whatever happened; the failure is reported
         problems.append("--cold: %s: %s" % (type(error).__name__, error))
     finally:
-        try:
-            if cache.exists():
-                shutil.rmtree(cache)
-            aside.rename(cache)
-        except OSError as error:
-            report["restoreError"] = "%s: %s" % (type(error).__name__, error)
-        report["after"] = listing(cache)
-        report["asideLeft"] = listing(aside)
-    report["restored"] = report["after"] == before and report["asideLeft"] is None
-    if not report["restored"]:
-        problems.append("--cold: the kernel cache was NOT restored: before %s, after %s, aside %s (%s)" % (
-            before, report["after"], report["asideLeft"], report.get("restoreError")))
+        for _ in range(3):  # a process that has just ended may hold a cache file for a moment
+            shutil.rmtree(caches, ignore_errors=True)
+            if not caches.exists():
+                break
+            time.sleep(1)
+        report["cachesDeleted"] = not caches.exists()
+    after = listing(user_cache)
+    report["userCacheUnchanged"] = after == before
+    if not report["cachesDeleted"]:
+        problems.append("--cold: could not delete %s" % windows_path(caches))
+    if not report["userCacheUnchanged"]:
+        problems.append("--cold: the user's cache %s changed: before %s, after %s" % (report["userCache"], before, after))
+    if "luxcoreCacheInTheEmptyTemp" in report and not report["luxcoreCacheInTheEmptyTemp"]:
+        problems.append("--cold: LuxCore wrote no cache under the empty TEMP: the renderer did not get the variables")
 
-    if "coldRender" not in report or "warmRender" not in report:
-        return report
-    cold, warm = report["coldRender"], report["warmRender"]
+    if "coldRender" in report and "warmRender" in report:
+        report["summary"] = cold_verdict(report["coldRender"], report["warmRender"], th03_s, problems)
+        report["summary"].update({"userCacheUnchanged": report["userCacheUnchanged"],
+                                  "cachesDeleted": report["cachesDeleted"]})
+    return report
+
+
+def cold_verdict(cold, warm, th03_s, problems):
+    """AC-04-3 from the two timed renders: the cold one sends preparing-gpu and its first frame within TH-03 after it,
+    the warm one reuses the caches (no preparing-gpu); both end done on the GPU. Returns the summary."""
     for name, render in (("cold", cold), ("warm", warm)):
         if render["status"] != "done" or render.get("device") != "gpu":
             problems.append("--cold: the %s render ended with %s on %s" % (name, render["status"], render.get("device")))
     if "preparing-gpu" not in cold["phases"]:
         problems.append("--cold: the cold render sent no preparing-gpu (phases %s)" % cold["phases"])
-    elif cold.get("preparingGpuToFirstFrame_s") is None or cold["preparingGpuToFirstFrame_s"] > th03_s:
+    elif cold.get("firstFrame_at_s") is None:
+        problems.append("--cold: the cold render sent preparing-gpu but never a frame: it ended %s with %s samples "
+                        "after %s s of rendering (phases %s)" % (cold["status"], cold.get("samples"),
+                                                                 (cold.get("times") or {}).get("render_s"),
+                                                                 cold["phases"]))
+    elif cold["preparingGpuToFirstFrame_s"] > th03_s:
         problems.append("--cold: preparing-gpu to the first frame %s s, TH-03 is %s s"
-                        % (cold.get("preparingGpuToFirstFrame_s"), th03_s))
+                        % (cold["preparingGpuToFirstFrame_s"], th03_s))
     if "preparing-gpu" in warm["phases"]:
         problems.append("--cold: the warm render compiled the kernels again: the cache was not reused")
-    report["summary"] = {"coldPreparingGpuToFirstFrame_s": cold.get("preparingGpuToFirstFrame_s"),
-                         "coldRenderToFirstFrame_s": cold.get("firstFrame_at_s"),
-                         "warmPreparingGpu": "preparing-gpu" in warm["phases"],
-                         "warmRenderToFirstFrame_s": warm.get("firstFrame_at_s"), "TH-03_s": th03_s,
-                         "cacheRestored": report["restored"]}
-    return report
+    return {"coldPreparingGpu": "preparing-gpu" in cold["phases"],
+            "coldPreparingGpu_at_s": cold.get("preparingGpu_at_s"),
+            "coldPreparingGpuToFirstFrame_s": cold.get("preparingGpuToFirstFrame_s"),
+            "coldRenderToFirstFrame_s": cold.get("firstFrame_at_s"), "coldSamples": cold.get("samples"),
+            "warmPreparingGpu": "preparing-gpu" in warm["phases"],
+            "warmRenderToFirstFrame_s": warm.get("firstFrame_at_s"), "TH-03_s": th03_s}
 
 
 # ---- the report ----
@@ -323,8 +351,10 @@ def summarise(metrics, thresholds, checks, problems):
         "vramAfterStopMB": value("AC-07-1-stop", "vramAfterStopMB"),
         "crashDetection_s": value("AC-09-1-crash", "crashDetection_s"),
         "crashShownInDialog_s": value("AC-09-1-controller", "crashShown_s"),
-        "outOfMemoryOutcome": value("AC-09-2-out-of-memory", "outcome"),
-        "outOfMemoryCode": value("AC-09-2-out-of-memory", "errorCode"),
+        "outOfMemoryOutcome": value("AC-09-2-out-of-memory", "outOfMemoryOutcome"),
+        "outOfMemoryJobEnd": value("AC-09-2-out-of-memory", "outcome"),
+        "outOfMemoryTextureNeedMB": value("AC-09-2-out-of-memory", "textureNeedMB"),
+        "outOfMemoryDeviceVramMB": value("AC-09-2-out-of-memory", "deviceVramMB"),
         "outOfMemoryRendererMessage": value("AC-09-2-out-of-memory", "rendererMessage"),
         "outOfMemoryControllerMessage": value("AC-09-2-out-of-memory", "controllerMessage"),
         "outOfMemoryNextRender": value("AC-09-2-out-of-memory", "nextRender"),
@@ -339,11 +369,15 @@ def summarise(metrics, thresholds, checks, problems):
         s["vramReturnDeltaMB"] = s["vramAfterStopMB"] - s["vramAfterHelloMB"]
         at_most("VRAM %s s after stop vs after hello (MB, absolute)" % checks["vramReturnAfter_s"],
                 abs(s["vramReturnDeltaMB"]), checks["vramReturnToleranceMB"])
-    oom_ok = (s["outOfMemoryOutcome"] == "ERROR" and s["outOfMemoryCode"] == "out-of-memory"
-              or s["outOfMemoryOutcome"] == "CRASHED")
-    if s["outOfMemoryOutcome"] is not None and not oom_ok:
-        problems.append("AC-09-2: the out-of-memory package ended with %s, not error out-of-memory or a renderer "
-                        "exit" % s["outOfMemoryOutcome"])
+    # Ruling R-T7b: a clear out-of-memory message, a detected renderer exit, or an out-of-core render (done on the GPU
+    # with textures that need more than the GPU's memory)
+    if s["outOfMemoryOutcome"] is not None and s["outOfMemoryOutcome"] not in OUT_OF_MEMORY_OUTCOMES:
+        problems.append("AC-09-2: the out-of-memory package ended with %s (%s), not one of %s"
+                        % (s["outOfMemoryOutcome"], s["outOfMemoryJobEnd"], ", ".join(OUT_OF_MEMORY_OUTCOMES)))
+    if s["outOfMemoryOutcome"] == "out-of-core" and not (
+            (s["outOfMemoryTextureNeedMB"] or 0) > (s["outOfMemoryDeviceVramMB"] or float("inf"))):
+        problems.append("AC-09-2: an out-of-core render needs textures larger than the GPU's memory: %s MB vs %s MB"
+                        % (s["outOfMemoryTextureNeedMB"], s["outOfMemoryDeviceVramMB"]))
     if s["outOfMemoryNextRender"] is not None and not str(s["outOfMemoryNextRender"]).startswith("DONE"):
         problems.append("AC-09-2: the next render ended with %s" % s["outOfMemoryNextRender"])
     return s

@@ -3,6 +3,7 @@
 package sh3dgpu.sidecar;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -21,12 +22,18 @@ import static sh3dgpu.WinTestKit.waitUntil;
 import static sh3dgpu.WinTestKit.writeMetrics;
 
 import com.eteks.sweethome3d.model.Home;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -49,17 +56,32 @@ import sh3dgpu.ui.ViewState;
 /**
  * AC-09-2 in SH3D's own Java on Windows: a scene whose textures need more VRAM than the GPU has (plan ruling: the
  * package of render-core/tools/make_vram_hog.py, 1.5 x TH-24 counted at 4 bytes per texel), rendered through GPU
- * Photo's controller with the real renderer client. The pass (plan ruling "AC-09-2"): the job ends with
- * {@code error out-of-memory}, whose message the controller shows and which names memory, or with a detected
- * renderer exit (CRASHED); then a Draft render of the small test room works. The package's folder comes from the
- * system property {@value #HOG_PROPERTY} (tools/m3_check.py passes {@code %LOCALAPPDATA%\Sunroom\jobs\ac-09-2});
- * the controller's export step copies it into the job folder. Slow: the renderer decodes about 9 GiB of textures.
- * The outcome, the messages and the times go to {@code sunroom.out/m3/AC-09-2-out-of-memory.json} before any
- * assertion, with LuxCore's log of the job next to it.
+ * Photo's controller with the real renderer client. The pass is what the requirement allows, "a clear out-of-memory
+ * message or an out-of-core render; SH3D never crashes" (ruling R-T7b), one of:
+ * <ul>
+ *   <li>{@code out-of-memory}: the job ends with {@code error out-of-memory}, and the controller shows its message,
+ *       which names memory;</li>
+ *   <li>{@code crashed}: the renderer exits (CRASHED), and the controller says so;</li>
+ *   <li>{@code out-of-core}: the job ends with {@code done} on the GPU, not stopped, for textures whose decoded size
+ *       (read from the package's PNG headers) exceeds the GPU's memory as {@code hello} reports it. On Windows the
+ *       NVIDIA driver's system-memory fallback does this.</li>
+ * </ul>
+ * In each case SH3D's Java and the controller carry on, the home is unchanged, and a Draft render of the small test
+ * room then ends {@code done}. The package's folder comes from the system property {@value #HOG_PROPERTY}
+ * (tools/m3_check.py passes {@code %LOCALAPPDATA%\Sunroom\jobs\ac-09-2}); the controller's export step copies it into
+ * the job folder. Slow: the renderer decodes about 9 GiB of textures. The outcome, the messages and the times go to
+ * {@code sunroom.out/m3/AC-09-2-out-of-memory.json} before any assertion, with LuxCore's log of the job next to it.
  */
 @Tag("slow")
 class OutOfMemoryWinTest {
   static final String HOG_PROPERTY = "sunroom.vramHog";
+  /** The three outcomes that pass (ruling R-T7b), as the metrics and tools/m3_check.py name them. */
+  static final String OUT_OF_MEMORY = "out-of-memory";
+  static final String CRASHED = "crashed";
+  static final String OUT_OF_CORE = "out-of-core";
+  private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  /** How the plan counts a texel (make_vram_hog.py's BYTES_PER_TEXEL). */
+  private static final int COUNTED_BYTES_PER_TEXEL = 4;
   private static final String JSON_NAME = "scene.sh3d_render.json";
   private static final String GLB_NAME = "scene.glb";
   private static final Path JOBS = STAGE.resolve("m3-out-of-memory-jobs");
@@ -74,19 +96,20 @@ class OutOfMemoryWinTest {
 
   @Test
   @Tag("AC-09-2")
-  void AC_09_2_aSceneLargerThanVramEndsWithAMemoryMessageAndTheNextRenderWorks() throws Exception {
+  void AC_09_2_aSceneLargerThanVramEndsClearlyOrRendersOutOfCoreAndTheNextRenderWorks() throws Exception {
     String property = System.getProperty(HOG_PROPERTY);
     assertNotNull(property, "-D" + HOG_PROPERTY + "=<folder of the package> is not set: run tools/m3_check.py, "
         + "or windows_test.sh --select OutOfMemoryWinTest -D" + HOG_PROPERTY + "=...");
     Path hog = Paths.get(property);
     assertTrue(Files.isRegularFile(hog.resolve(JSON_NAME)) && Files.isRegularFile(hog.resolve(GLB_NAME)),
         hog + " holds no package: render-core/tools/make_vram_hog.py writes it");
+    long[] need = textureNeed(hog.resolve(GLB_NAME));
 
     RendererClient client = WinTestKit.newClient();
     long renderer = -1;
     try {
       SpyRenderer spy = new SpyRenderer(client);
-      WinTestKit.hello(spy);
+      int deviceVramMB = WinTestKit.hello(spy).devices().get(0).vramMB();
       renderer = WinTestKit.pid(client);
       Home home = WinTestKit.smallHome("ac-09-2");
       RecordingView view = new RecordingView();
@@ -115,8 +138,15 @@ class OutOfMemoryWinTest {
         Files.copy(log, METRICS.resolve("AC-09-2-renderer.log"), StandardCopyOption.REPLACE_EXISTING);
       }
 
+      long needMB = need[0] >> 20;
+      String outOfMemoryOutcome = outOfMemoryOutcome(outcome, needMB, deviceVramMB);
+      BufferedImage image = onEdt(controller::image);
       Map<String, Object> metrics = new LinkedHashMap<String, Object>();
       metrics.put("hog", hog.toString());
+      metrics.put("outOfMemoryOutcome", outOfMemoryOutcome);
+      metrics.put("textureNeedMB", needMB);
+      metrics.put("textureNeedCountedMB", need[1] >> 20);
+      metrics.put("deviceVramMB", deviceVramMB);
       metrics.put("outcome", outcome.kind().toString());
       metrics.put("errorCode", outcome.error() != null ? outcome.error().code() : null);
       metrics.put("rendererMessage", outcome.error() != null ? outcome.error().message() : null);
@@ -126,6 +156,7 @@ class OutOfMemoryWinTest {
       metrics.put("controllerMessage", shown.message());
       metrics.put("controllerStatus", shown.statusLine());
       metrics.put("controllerError", shown.error());
+      metrics.put("controllerImage", image != null ? image.getWidth() + "x" + image.getHeight() : null);
       metrics.put("phases", job.phases());
       metrics.put("frames", job.frames.size());
       metrics.put("toEnd_s", round3(seconds(job.sentNanos, job.finishedNanos)));
@@ -160,10 +191,9 @@ class OutOfMemoryWinTest {
         return null;
       });
 
-      // The pass of plan ruling "AC-09-2".
-      switch (outcome.kind()) {
-        case ERROR:
-          assertEquals("out-of-memory", outcome.error().code(), outcome.toString());
+      // The pass of ruling R-T7b: what the requirement allows.
+      switch (outOfMemoryOutcome) {
+        case OUT_OF_MEMORY:
           assertEquals(text("GPU_PHOTO.outOfMemory"), shown.message(), "the controller's message");
           assertTrue(shown.message().toLowerCase(Locale.ROOT).contains("memory"), "it names memory: "
               + shown.message());
@@ -171,12 +201,22 @@ class OutOfMemoryWinTest {
           break;
         case CRASHED:
           assertEquals(text("GPU_PHOTO.crashed"), shown.message(), "the controller's message");
+          assertTrue(shown.error(), "shown as a failure");
+          break;
+        case OUT_OF_CORE:
+          assertTrue(needMB > deviceVramMB, "the textures need " + needMB + " MB, the GPU has " + deviceVramMB + " MB");
+          assertTrue(shown.statusLine().startsWith(text("GPU_PHOTO.done", "")), "the controller shows Done: "
+              + shown);
+          assertFalse(shown.error(), "no failure shown: " + shown.message());
+          assertNotNull(image, "the controller shows the final image");
           break;
         default:
-          fail("AC-09-2 wants error out-of-memory or a detected renderer exit, not " + outcome + " ("
-              + job.phases() + ", " + job.frames.size() + " frames, VRAM peak " + vramPeak + " MB; message: "
-              + shown.message() + ")");
+          fail("AC-09-2 wants error out-of-memory, a detected renderer exit or an out-of-core render, not "
+              + outOfMemoryOutcome + " (" + outcome + ", " + job.phases() + ", " + job.frames.size()
+              + " frames, VRAM peak " + vramPeak + " MB, textures " + needMB + " MB, GPU " + deviceVramMB
+              + " MB; message: " + shown.message() + ")");
       }
+      assertTrue(shown.renderEnabled(), "the controller offers Render again");
       assertEquals(modified, (boolean) onEdt(home::isModified), "the home is unchanged");
       assertEquals(JobOutcome.Kind.DONE, nextOutcome.kind(), "the next render works: " + nextOutcome);
       assertTrue(!nextOutcome.done().stopped() && "gpu".equals(nextOutcome.done().device()), nextOutcome.toString());
@@ -190,6 +230,56 @@ class OutOfMemoryWinTest {
         }
       }
     }
+  }
+
+  /**
+   * Which of the passing outcomes the job had, or a description of what it was instead: {@link #OUT_OF_MEMORY} for
+   * {@code error out-of-memory}, {@link #CRASHED}, {@link #OUT_OF_CORE} for a {@code done} on the GPU, not stopped,
+   * when the textures need more than the GPU's memory.
+   */
+  private static String outOfMemoryOutcome(JobOutcome outcome, long needMB, int deviceVramMB) {
+    switch (outcome.kind()) {
+      case ERROR:
+        return OUT_OF_MEMORY.equals(outcome.error().code()) ? OUT_OF_MEMORY : "error " + outcome.error().rawCode();
+      case CRASHED:
+        return CRASHED;
+      case DONE:
+        boolean onTheGpu = !outcome.done().stopped() && "gpu".equals(outcome.done().device());
+        return onTheGpu && needMB > deviceVramMB ? OUT_OF_CORE
+            : "done (" + outcome.done().device() + (outcome.done().stopped() ? ", stopped" : "") + ")";
+      default:
+        return outcome.kind().toString().toLowerCase(Locale.ROOT);
+    }
+  }
+
+  /**
+   * The memory the package's textures need, from its own files: {decoded bytes, bytes counted at
+   * {@value #COUNTED_BYTES_PER_TEXEL} per texel}. Each image's size, channels and bit depth come from its PNG header
+   * (IHDR) in the {@code .glb}'s binary chunk; nothing is decoded.
+   */
+  private static long[] textureNeed(Path glb) throws Exception {
+    JsonNode gltf = WinTestKit.glbJson(glb);
+    long decoded = 0;
+    long counted = 0;
+    try (FileChannel channel = FileChannel.open(glb, StandardOpenOption.READ)) {
+      ByteBuffer header = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
+      channel.read(header, 0);
+      long binStart = 20L + header.getInt(12) + 8;
+      for (JsonNode image : gltf.path("images")) {
+        JsonNode view = gltf.get("bufferViews").get(image.get("bufferView").asInt());
+        ByteBuffer png = ByteBuffer.allocate(26);   // signature, IHDR length and type, width, height, depth, colour
+        channel.read(png, binStart + view.path("byteOffset").asLong(0));
+        byte[] signature = new byte[PNG_SIGNATURE.length];
+        ((ByteBuffer) png.duplicate().position(0)).get(signature);
+        assertTrue(Arrays.equals(PNG_SIGNATURE, signature), "image " + image + " is a PNG");
+        long texels = (png.getInt(16) & 0xFFFFFFFFL) * (png.getInt(20) & 0xFFFFFFFFL);
+        int channels = new int[] {1, 0, 3, 3, 2, 0, 4}[png.get(25)];   // grey, -, RGB, palette (as RGB), grey+alpha, -, RGBA
+        decoded += texels * channels * Math.max(1, png.get(24) / 8);
+        counted += texels * COUNTED_BYTES_PER_TEXEL;
+      }
+    }
+    assertTrue(decoded > 0, glb + " holds no PNG texture");
+    return new long[] {decoded, counted};
   }
 
   /** GPU Photo's export step for the hog: its two files copied into the job folder (the snapshot is not used). */

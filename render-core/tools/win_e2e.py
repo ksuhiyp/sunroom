@@ -11,13 +11,14 @@ piped, and speaks protocol v1 with Windows paths (job folders on the Windows dis
   1. `hello`: time from process start (AC-04-1, TH-02); the GPU's VRAM in use then is the idle baseline (ruling R5)
   2. a short render in the job folder `jöb Ω 1`: `done` on the GPU, images on disk
   3. a long render, stopped LONG_RUN_S after its first frame: gaps between frames (AC-06-1, TH-04), `stop` to
-     `done` (AC-07-1, TH-05), VRAM at its peak and 3 s after `stop` (within VRAM_RETURN_MB of the baseline:
-     AC-07-1 as reworded in review.md)
+     `done` (AC-07-1, TH-05), VRAM at its peak and `vramReturnAfter_s` after `stop`, which must be within
+     `vramReturnToleranceMB` of the baseline (AC-07-1 as reworded in review.md; ruling R5)
   4. `bye`: the renderer exits with code 0
 
 It also checks that no raw protocol line from the Windows renderer contains `\\r` and that stdout holds nothing but
-protocol lines. VRAM is the whole GPU's, from `nvidia-smi.exe`. Thresholds come from config/thresholds.json. Prints
-one JSON report; the exit code is 1 when a check fails or cannot run.
+protocol lines. VRAM is the whole GPU's, from `nvidia-smi.exe`. Thresholds come from config/thresholds.json, the VRAM
+pass bar from the `checks` block of config/tunables.json (ruling R-T7a). Prints one JSON report; the exit code is 1
+when a check fails or cannot run.
 """
 import argparse
 import json
@@ -38,8 +39,6 @@ SCENE = "room.sh3d_render.json"
 SIZE = (1024, 768)  # the frame cadence is a full-size property (Task 5)
 LONG_HALT_S = 3600  # the long render never reaches its halt: it is stopped
 LONG_RUN_S = 12.0  # how long the long render runs, from its first frame, before `stop`
-VRAM_AFTER_STOP_S = 3.0  # AC-07-1 as reworded: VRAM is read this long after `stop`
-VRAM_RETURN_MB = 100  # ruling R5: back within this of the idle baseline (the CUDA context stays)
 VRAM_SAMPLE_S = 0.5
 SETTLE_S = 1.0  # after `hello`, before the idle baseline is read
 HELLO_TIMEOUT_S, JOB_TIMEOUT_S, EXIT_TIMEOUT_S = 60.0, 180.0, 15.0  # the tool's own limits, far above the thresholds
@@ -188,7 +187,7 @@ def phases(seen: list) -> list[str]:
 
 
 def measure(report: dict, renderer: Renderer, sampler: VramSampler, job_folder: Path) -> None:
-    thresholds, checks = report["thresholds"], report["checks"]
+    thresholds, checks, vram_bar = report["thresholds"], report["checks"], report["vramReturnBar"]
 
     # 1. hello and the idle baseline
     at, hello = renderer.until(("hello",), HELLO_TIMEOUT_S, [])
@@ -225,7 +224,7 @@ def measure(report: dict, renderer: Renderer, sampler: VramSampler, job_folder: 
     stats = frame_stats(sent, seen)
     report["long"] = {"phases": phases(seen), **stats, "done": done}
     report["stopLatency_s"] = round(at - stopped_at, 2)
-    time.sleep(max(stopped_at + VRAM_AFTER_STOP_S - time.monotonic(), 0))
+    time.sleep(max(stopped_at + vram_bar["vramReturnAfter_s"] - time.monotonic(), 0))
     report["vramAfterStop_MB"] = vram_used_mb()
     report["vramPeak_MB"] = sampler.peak_since(began)
     report["vramReturnDelta_MB"] = report["vramAfterStop_MB"] - report["vramIdleBefore_MB"]
@@ -233,7 +232,7 @@ def measure(report: dict, renderer: Renderer, sampler: VramSampler, job_folder: 
     checks["frameGaps"] = stats["frames"] >= 2 and stats["maxFrameGap_s"] <= thresholds["TH-04"]
     checks["stopLatency"] = (not ended and done["type"] == "done" and done["stopped"] is True
                              and report["stopLatency_s"] <= thresholds["TH-05"])
-    checks["vramReturns"] = report["vramReturnDelta_MB"] <= VRAM_RETURN_MB
+    checks["vramReturns"] = report["vramReturnDelta_MB"] <= vram_bar["vramReturnToleranceMB"]
     checks["kernelsWarm"] = "preparing-gpu" not in report["short"]["phases"] + report["long"]["phases"]
 
     # 4. bye
@@ -256,6 +255,8 @@ def run(install: Path, jobs: Path, keep: bool) -> dict:
     config = load_config()
     job_folder = jobs / JOB_FOLDER
     report: dict = {"thresholds": {key: config.thresholds[key]["value"] for key in ("TH-02", "TH-04", "TH-05")},
+                    "vramReturnBar": {key: config.tunables["checks"][key]  # ruling R-T7a (R5's pass bar)
+                                      for key in ("vramReturnToleranceMB", "vramReturnAfter_s")},
                     "jobFolder": windows_path(job_folder), "checks": {}}
     shutil.rmtree(job_folder, ignore_errors=True)
     renderer = Renderer(install / "sunroom-render.cmd", cwd=jobs)  # cwd on a Windows drive: no UNC warning from cmd.exe

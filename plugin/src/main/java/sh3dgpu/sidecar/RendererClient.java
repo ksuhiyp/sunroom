@@ -1,0 +1,710 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.sidecar;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalLong;
+import java.util.Properties;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import sh3dgpu.exporter.ExportConfig;
+import sh3dgpu.sidecar.RendererMessages.Done;
+import sh3dgpu.sidecar.RendererMessages.Frame;
+import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.Message;
+import sh3dgpu.sidecar.RendererMessages.RendererError;
+import sh3dgpu.sidecar.RendererMessages.Status;
+
+/**
+ * The renderer over protocol v1 ({@code docs/protocol-v1.md}): one renderer process at a time, started on first use
+ * ({@link #hello()} or {@link #render}), reused while it lives, started again on the next use after it died. One
+ * job at a time, whoever asks ({@link #busyOwner()}).
+ *
+ * <p>Rules (protocol sections 2, 4, 6 and 8): stdin is written as UTF-8, one line per message, by one writer thread;
+ * stderr is appended to the log file, where the client also writes what went wrong. A job ends with {@code done};
+ * with an {@code error} that {@link RendererError#endsJob() ends it}, or any {@code error} before the job's first
+ * {@code status}; with {@link JobOutcome.Kind#CRASHED} as soon as the process exits or closes its output, or writes
+ * a line that is not protocol v1 (ruling R-T2a: logged, the process killed); with
+ * {@link JobOutcome.Kind#STOP_TIMEOUT} when no {@code done} comes within TH-05 of {@code stop} (or of {@code bye} in
+ * {@link #close()}), the process then killed. {@code python.exe} is started directly, so killing the process ends
+ * the renderer (protocol section 8.3).
+ *
+ * <p>Threads, all daemons: per process a <em>watchdog</em> (starts the process, then watches for its exit, the hello
+ * timeout and the stop deadline), a <em>reader</em> (stdout) and a <em>writer</em> (stdin); per client one
+ * <em>events</em> thread (it ends when idle) that runs every callback in order: the {@link JobListener}, the busy
+ * listeners and the completion of the futures {@link #hello()} returns. Each thread catches {@code Throwable}: a
+ * client bug kills the process and ends the job as crashed, a callback that throws is logged. All state is guarded
+ * by one lock, never held while a callback runs, a process starts, or the client waits for or kills a process.
+ */
+public final class RendererClient implements Renderer {
+  private static final String THREAD_PREFIX = "Sunroom renderer ";
+  private static final int PROTOCOL = 1;
+  /** Queued after the last line of a process: the writer closes stdin and ends. Compared by identity. */
+  private static final String END_OF_INPUT = new String("end of input");
+  private static final long EVENTS_IDLE_SECONDS = 60;
+  private static final String LOG_NAME = "renderer-stderr.log";
+  private static RendererClient session;
+
+  private final RendererCommand command;
+  private final ClientTimings timings;
+  private final Path stderrLog;
+  private final ThreadPoolExecutor events;
+  private final List<Runnable> busyListeners = new CopyOnWriteArrayList<Runnable>();
+  private final Object logLock = new Object();
+  private final Object lock = new Object();
+  /** Guarded by {@link #lock}: after {@link #close()} nothing starts. */
+  private boolean closed;
+  /** Guarded by {@link #lock}: the renderer process in use, or null when none runs. */
+  private Connection connection;
+  /** Guarded by {@link #lock}: the job that holds the slot, or null when it is free. */
+  private Job job;
+
+  /**
+   * A client that has started nothing yet.
+   *
+   * @param stderrLog the file the renderer's stderr and the client's own notes are appended to; its folder is
+   *     created when the renderer starts
+   */
+  public RendererClient(RendererCommand command, ClientTimings timings, Path stderrLog) {
+    if (command == null || timings == null || stderrLog == null) {
+      throw new NullPointerException("command, timings and stderrLog are required");
+    }
+    this.command = command;
+    this.timings = timings;
+    this.stderrLog = stderrLog.toAbsolutePath();
+    this.events = new ThreadPoolExecutor(1, 1, EVENTS_IDLE_SECONDS, TimeUnit.SECONDS,
+        new LinkedBlockingQueue<Runnable>(), runnable -> daemon(runnable, "events"));
+    this.events.allowCoreThreadTimeOut(true);
+  }
+
+  /**
+   * The client SH3D's homes share, made on first call: the renderer {@link RendererCommand#locate found} from this
+   * JVM's environment and properties, the timings of {@link ClientTimings#from}, the log
+   * {@code <Sunroom>/logs/renderer-stderr.log}. A JVM shutdown hook {@link #close() closes} it, so quitting SH3D sends
+   * {@code bye} and leaves no renderer running.
+   */
+  public static synchronized RendererClient session() {
+    if (session == null) {
+      Map<String, String> environment = System.getenv();
+      Properties properties = System.getProperties();
+      RendererClient client = new RendererClient(RendererCommand.locate(environment, properties),
+          ClientTimings.from(ExportConfig.load()),
+          SunroomFolders.logsRoot(environment, properties.getProperty("user.home")).resolve(LOG_NAME));
+      Runtime.getRuntime().addShutdownHook(new Thread(client::close, THREAD_PREFIX + "shutdown"));
+      session = client;
+    }
+    return session;
+  }
+
+  @Override
+  public CompletableFuture<Hello> hello() {
+    CompletableFuture<Hello> source;
+    try {
+      source = connect().hello;
+    } catch (RendererUnavailableException unavailable) {
+      source = new CompletableFuture<Hello>();
+      source.completeExceptionally(unavailable);
+    }
+    // A future of the caller's own, completed on the events thread: callers cannot complete the shared one, and
+    // their dependent actions never run on a reader or watchdog thread.
+    CompletableFuture<Hello> answer = new CompletableFuture<Hello>();
+    source.whenComplete((hello, failure) -> post(() -> {
+      if (failure == null) {
+        answer.complete(hello);
+      } else {
+        answer.completeExceptionally(unwrap(failure));
+      }
+    }));
+    return answer;
+  }
+
+  @Override
+  public RenderHandle render(RenderRequest request, String owner, JobListener listener)
+      throws RendererBusyException, RendererUnavailableException {
+    if (request == null || owner == null || listener == null) {
+      throw new NullPointerException("request, owner and listener are required");
+    }
+    Job reserved = new Job(owner, listener);
+    synchronized (lock) {
+      if (closed) {
+        throw closedException();
+      }
+      if (job != null) {
+        throw new RendererBusyException(job.owner);
+      }
+      job = reserved;
+      postBusyChanged();
+    }
+    try {
+      Connection started = awaitHello();
+      String line = request.toLine();
+      synchronized (lock) {
+        if (closed) {
+          throw closedException();
+        }
+        if (started.ended) {
+          throw new RendererUnavailableException(started.endReason);
+        }
+        reserved.connection = started;
+        started.send(line);
+      }
+      log("Job for " + owner + ": " + line.trim());
+      return reserved;
+    } catch (RuntimeException | Error failure) {
+      synchronized (lock) {
+        if (job == reserved) {
+          job = null;
+          postBusyChanged();
+        }
+      }
+      throw failure;
+    }
+  }
+
+  @Override
+  public String busyOwner() {
+    synchronized (lock) {
+      return job != null ? job.owner : null;
+    }
+  }
+
+  /** {@inheritDoc} Busy listeners run on the client's events thread; one removed is not called afterwards. */
+  @Override
+  public void addBusyListener(Runnable listener) {
+    if (listener == null) {
+      throw new NullPointerException("listener");
+    }
+    busyListeners.add(listener);
+  }
+
+  @Override
+  public void removeBusyListener(Runnable listener) {
+    busyListeners.remove(listener);
+  }
+
+  /**
+   * Ends the session: sends {@code bye} (a running job stops and its {@code done} goes out), waits up to TH-05 for
+   * the renderer to exit, kills it otherwise (a running job then ends with {@link JobOutcome.Kind#STOP_TIMEOUT}).
+   * Returns once the process is gone. Afterwards {@link #hello()} and {@link #render} fail with
+   * {@link RendererUnavailableException}. Idempotent: a second call returns at once.
+   */
+  public void close() {
+    Connection running;
+    synchronized (lock) {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      running = connection;
+      if (running == null) {
+        return;
+      }
+      running.send(RendererMessages.BYE_LINE);
+      running.send(END_OF_INPUT);
+    }
+    if (!running.awaitEnd(timings.stopGraceMs())) {
+      synchronized (lock) {
+        running.stopTimedOut = true;
+      }
+      running.kill("The renderer did not exit within " + seconds(timings.stopGraceMs()) + " of bye: killed");
+    }
+  }
+
+  /**
+   * The renderer process's id while one runs; empty when none runs, or on Java 8, whose {@code Process} has no
+   * {@code pid()} (it is reached by reflection: the plugin is Java 8 bytecode).
+   */
+  public OptionalLong pid() {
+    Process process;
+    synchronized (lock) {
+      process = connection != null ? connection.process : null;
+    }
+    if (process == null) {
+      return OptionalLong.empty();
+    }
+    try {
+      return OptionalLong.of((Long) Process.class.getMethod("pid").invoke(process));
+    } catch (ReflectiveOperationException | RuntimeException noPid) {
+      return OptionalLong.empty();
+    }
+  }
+
+  /** The live process, or a new one being started; throws when closed or not installed. */
+  private Connection connect() {
+    synchronized (lock) {
+      if (closed) {
+        throw closedException();
+      }
+      if (connection == null || connection.ended) {
+        if (!command.installed()) {
+          throw new RendererUnavailableException(command.problem());
+        }
+        connection = new Connection();
+        connection.watchdog.start();
+      }
+      return connection;
+    }
+  }
+
+  /** Waits, on the calling thread, for the hello of the process in use; throws if there is none. */
+  private Connection awaitHello() {
+    Connection current = connect();
+    try {
+      // The watchdog fails the hello at the timeout and then kills the process; wait a little beyond both.
+      current.hello.get(timings.helloTimeoutMs() + timings.crashDetectMs(), TimeUnit.MILLISECONDS);
+      return current;
+    } catch (ExecutionException failure) {
+      throw unwrap(failure.getCause());
+    } catch (TimeoutException late) {
+      throw new RendererUnavailableException(noHello());
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new RendererUnavailableException("Interrupted while waiting for the renderer's hello");
+    }
+  }
+
+  /** Called with {@link #lock} held. */
+  private void endJob(Job ended, JobOutcome outcome) {
+    ended.over = true;
+    job = null;
+    post(() -> ended.listener.finished(outcome));
+    postBusyChanged();
+  }
+
+  /** Called with {@link #lock} held. */
+  private void postBusyChanged() {
+    post(() -> {
+      for (Runnable listener : busyListeners) {
+        try {
+          listener.run();
+        } catch (Throwable failure) {
+          log("A busy listener failed: " + stackTrace(failure));
+        }
+      }
+    });
+  }
+
+  /** Runs {@code callback} on the events thread, after every callback posted before it. Never blocks. */
+  private void post(Runnable callback) {
+    events.execute(() -> {
+      try {
+        callback.run();
+      } catch (Throwable failure) {
+        log("A listener failed: " + stackTrace(failure));
+      }
+    });
+  }
+
+  private static RendererUnavailableException unwrap(Throwable failure) {
+    Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+        ? failure.getCause() : failure;
+    return cause instanceof RendererUnavailableException ? (RendererUnavailableException) cause
+        : new RendererUnavailableException("The renderer failed: " + cause);
+  }
+
+  private static RendererUnavailableException closedException() {
+    return new RendererUnavailableException("The renderer client is closed (SH3D is exiting)");
+  }
+
+  private String noHello() {
+    return "The renderer sent no hello within " + seconds(timings.helloTimeoutMs());
+  }
+
+  private static String seconds(long millis) {
+    return (millis % 1000 == 0 ? Long.toString(millis / 1000) : Double.toString(millis / 1000.0)) + " s";
+  }
+
+  private static Thread daemon(Runnable body, String name) {
+    Thread thread = new Thread(body, THREAD_PREFIX + name);
+    thread.setDaemon(true);
+    return thread;
+  }
+
+  /** Waits for a process to exit; false if it still runs after {@code millis}. */
+  private static boolean waitFor(Process process, long millis) {
+    try {
+      return process.waitFor(millis, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      return !process.isAlive();
+    }
+  }
+
+  private static Integer exitCode(Process process) {
+    return process != null && !process.isAlive() ? Integer.valueOf(process.exitValue()) : null;
+  }
+
+  private static String stackTrace(Throwable failure) {
+    StringWriter text = new StringWriter();
+    failure.printStackTrace(new PrintWriter(text));
+    return text.toString().trim();
+  }
+
+  /** Appends one line to the log file (the renderer appends its stderr to the same file). Never throws. */
+  private void log(String text) {
+    String line = "[Sunroom client " + LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS) + "] " + text
+        + System.lineSeparator();
+    synchronized (logLock) {
+      try {
+        Files.createDirectories(stderrLog.getParent());
+        try (OutputStream out = Files.newOutputStream(stderrLog, StandardOpenOption.CREATE,
+            StandardOpenOption.APPEND)) {
+          out.write(line.getBytes(StandardCharsets.UTF_8));
+        }
+      } catch (IOException | RuntimeException unwritable) {
+        // nowhere left to report it
+      }
+    }
+  }
+
+  /** A job: its slot, its listener and its handle. */
+  private final class Job implements RenderHandle {
+    final String owner;
+    final JobListener listener;
+    /** Guarded by {@link #lock}: the process the job was sent to; null until {@code render} is queued. */
+    Connection connection;
+    /** Guarded by {@link #lock}: a {@code status} came, so {@code busy} and {@code bad-message} no longer end it. */
+    boolean sawStatus;
+    /** Guarded by {@link #lock}: {@code finished} is posted. */
+    boolean over;
+    /** Guarded by {@link #lock}: {@code stop} was sent and the renderer is killed at {@link #stopDeadline}. */
+    boolean stopSent;
+    long stopDeadline;
+
+    Job(String owner, JobListener listener) {
+      this.owner = owner;
+      this.listener = listener;
+    }
+
+    @Override
+    public void stop() {
+      synchronized (lock) {
+        if (over || stopSent || connection == null) {
+          return;
+        }
+        stopSent = true;
+        stopDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timings.stopGraceMs());
+        connection.send(RendererMessages.STOP_LINE);
+      }
+    }
+  }
+
+  /** One renderer process and its three threads. */
+  private final class Connection {
+    final CompletableFuture<Hello> hello = new CompletableFuture<Hello>();
+    final BlockingQueue<String> outbox = new LinkedBlockingQueue<String>();
+    final CountDownLatch endLatch = new CountDownLatch(1);
+    final long createdNanos = System.nanoTime();
+    final Thread watchdog = daemon(this::watch, "watchdog");
+    final Thread reader = daemon(this::read, "reader");
+    final Thread writer = daemon(this::write, "writer");
+    /** Set once, under {@link #lock}, when the process has started. */
+    volatile Process process;
+    /** Guarded by {@link #lock}: the process is gone (or going); nothing more is read from or sent to it. */
+    boolean ended;
+    String endReason;
+    /** Guarded by {@link #lock}: it was killed for not stopping; a running job ends as STOP_TIMEOUT. */
+    boolean stopTimedOut;
+    /**
+     * Guarded by {@link #lock}: why the client killed the process. It wins over the exit the reader and the watchdog
+     * then see, so a hello that never came is reported as such, not as the exit code of the kill.
+     */
+    String killReason;
+
+    /** Queues a line for stdin. Called with {@link #lock} held. */
+    void send(String line) {
+      if (!ended) {
+        outbox.add(line);
+      }
+    }
+
+    /** Waits until the connection has ended; false if it has not after {@code millis}. */
+    boolean awaitEnd(long millis) {
+      try {
+        return endLatch.await(millis, TimeUnit.MILLISECONDS);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        return endLatch.getCount() == 0;
+      }
+    }
+
+    /** The watchdog thread: starts the process, then watches it until the connection ends. */
+    private void watch() {
+      try {
+        if (!start()) {
+          return;
+        }
+        long pollMs = Math.max(10, Math.min(timings.helloTimeoutMs(),
+            Math.min(timings.stopGraceMs(), timings.crashDetectMs())) / 20);
+        long helloTimeout = TimeUnit.MILLISECONDS.toNanos(timings.helloTimeoutMs());
+        for (;;) {
+          if (process.waitFor(pollMs, TimeUnit.MILLISECONDS)) {
+            // Let the reader take what the process wrote before it exited (a done, then exit 0 after bye).
+            reader.join(Math.max(1, timings.crashDetectMs() / 2));
+            end(exitReason());
+            return;
+          }
+          String overdue = null;
+          synchronized (lock) {
+            if (ended) {
+              return;
+            }
+            long now = System.nanoTime();
+            if (!hello.isDone() && now - createdNanos >= helloTimeout) {
+              overdue = noHello();
+            } else if (job != null && job.connection == this && job.stopSent && now - job.stopDeadline >= 0) {
+              stopTimedOut = true;
+              overdue = "No done within " + seconds(timings.stopGraceMs()) + " of stop: the renderer was killed";
+            }
+          }
+          if (overdue != null) {
+            kill(overdue);
+            return;
+          }
+        }
+      } catch (Throwable failure) {
+        log("The renderer watchdog failed: " + stackTrace(failure));
+        kill("Renderer client failure: " + failure);
+      }
+    }
+
+    /** Starts the process and the reader and writer; false if it did not start or the connection ended meanwhile. */
+    private boolean start() {
+      Process started;
+      try {
+        Files.createDirectories(stderrLog.getParent());
+        ProcessBuilder builder = new ProcessBuilder(command.argv());
+        builder.environment().putAll(command.environment());
+        builder.redirectError(ProcessBuilder.Redirect.appendTo(stderrLog.toFile()));
+        started = builder.start();
+      } catch (IOException | RuntimeException failure) {
+        end("Cannot start the renderer " + command.argv().get(0) + ": " + failure.getMessage());
+        return false;
+      }
+      synchronized (lock) {
+        process = started;
+        if (ended) {
+          started.destroyForcibly();
+          return false;
+        }
+      }
+      log("Started the renderer: " + command);
+      reader.start();
+      writer.start();
+      return true;
+    }
+
+    /** The reader thread: every line of stdout, then the end of output. */
+    private void read() {
+      try {
+        BufferedReader in = new BufferedReader(new InputStreamReader(process.getInputStream(),
+            StandardCharsets.UTF_8));
+        String line;
+        while ((line = in.readLine()) != null) {
+          if (!hello.isDone()) {
+            readHello(line);
+          } else {
+            readMessage(line);
+          }
+        }
+      } catch (IOException closedUnderUs) {
+        // the process was killed: its output ends here
+      } catch (Throwable failure) {
+        log("The renderer reader failed: " + stackTrace(failure));
+        kill("Renderer client failure: " + failure);
+        return;
+      }
+      if (!waitFor(process, Math.max(1, timings.crashDetectMs() / 2))) {
+        log("The renderer closed its output but did not exit: killing it");
+        process.destroyForcibly();
+        waitFor(process, Math.max(1, timings.crashDetectMs() / 2));
+      }
+      end(exitReason());
+    }
+
+    private void readHello(String line) {
+      Message message;
+      try {
+        message = RendererMessages.parse(line);
+      } catch (IllegalArgumentException unreadable) {
+        log("The renderer's first line: " + line);
+        kill("The renderer's first line is not a protocol v1 hello: " + unreadable.getMessage());
+        return;
+      }
+      if (message instanceof RendererError) {
+        kill("The renderer could not start: " + ((RendererError) message).message());
+      } else if (!(message instanceof Hello)) {
+        kill("The renderer's first message is not a hello");
+      } else if (((Hello) message).protocol() != PROTOCOL) {
+        kill("The renderer speaks protocol " + ((Hello) message).protocol() + "; this plugin needs protocol "
+            + PROTOCOL);
+      } else {
+        Hello received = (Hello) message;
+        log("Hello: renderer " + received.renderer() + ", LuxCore " + received.luxcore() + ", "
+            + received.devices().size() + " CUDA GPU(s), OptiX " + received.optix() + ", notes " + received.notes());
+        hello.complete(received);
+      }
+    }
+
+    private void readMessage(String line) {
+      Message message;
+      try {
+        message = RendererMessages.parse(line);
+      } catch (IllegalArgumentException unreadable) {   // ruling R-T2a: a protocol breach
+        log("The renderer wrote a line that is not protocol v1 (" + unreadable.getMessage() + "): " + line);
+        kill("The renderer wrote a line that is not protocol v1");
+        return;
+      }
+      String note = null;
+      synchronized (lock) {
+        if (ended) {
+          return;
+        }
+        Job current = job != null && job.connection == this ? job : null;
+        if (message instanceof Status) {
+          if (current != null) {
+            Status status = (Status) message;
+            current.sawStatus = true;
+            post(() -> current.listener.status(status));
+          }
+        } else if (message instanceof Frame) {
+          if (current != null) {
+            Frame frame = (Frame) message;
+            post(() -> current.listener.frame(frame));
+          }
+        } else if (message instanceof Done) {
+          if (current != null) {
+            JobOutcome outcome = JobOutcome.ofDone((Done) message);
+            endJob(current, outcome);
+            note = "Job for " + current.owner + " ended: " + outcome;
+          } else {
+            note = "Ignored a done with no job";
+          }
+        } else if (message instanceof RendererError) {
+          RendererError error = (RendererError) message;
+          if (current != null && (!current.sawStatus || error.endsJob())) {
+            JobOutcome outcome = JobOutcome.ofError(error);
+            endJob(current, outcome);
+            note = "Job for " + current.owner + " ended: " + outcome;
+          } else {
+            note = "Ignored error " + error.rawCode() + ": " + error.message();
+          }
+        } else if (message instanceof Hello) {
+          note = "Ignored a second hello";
+        } // an unknown type is ignored (protocol section 8.5)
+      }
+      if (note != null) {
+        log(note);
+      }
+    }
+
+    /** The writer thread: the queued lines, as UTF-8 (protocol section 8.1), then stdin closed. */
+    private void write() {
+      OutputStream stdin = process.getOutputStream();
+      try {
+        for (;;) {
+          String line = outbox.take();
+          if (line == END_OF_INPUT) {
+            break;
+          }
+          stdin.write(line.getBytes(StandardCharsets.UTF_8));
+          stdin.flush();
+        }
+      } catch (IOException failure) {
+        boolean gone;
+        synchronized (lock) {
+          gone = ended;
+        }
+        if (!gone) {
+          log("Cannot write to the renderer: " + failure);
+          kill("The renderer stopped reading its input");
+        }
+      } catch (Throwable failure) {
+        log("The renderer writer failed: " + stackTrace(failure));
+        kill("Renderer client failure: " + failure);
+      } finally {
+        try {
+          stdin.close();
+        } catch (IOException alreadyGone) {
+          // the process is gone
+        }
+      }
+    }
+
+    private String exitReason() {
+      Integer code = exitCode(process);
+      return (code != null ? "The renderer exited with code " + code : "The renderer closed its output")
+          + (hello.isDone() ? "" : " before its hello");
+    }
+
+    /** Kills the process, waits up to TH-06 for it to be gone, and ends the connection. */
+    void kill(String reason) {
+      synchronized (lock) {
+        if (killReason == null) {
+          killReason = reason;
+        }
+      }
+      Process running = process;
+      if (running != null) {
+        running.destroyForcibly();
+        waitFor(running, timings.crashDetectMs());
+      }
+      end(reason);
+    }
+
+    /**
+     * Ends the connection once (later calls do nothing): a pending hello fails with the reason ({@link #killReason}
+     * if the client killed the process, else {@code reason}), a running job ends as crashed (or STOP_TIMEOUT), the
+     * next use starts a new process; a process still alive is killed.
+     */
+    private void end(String reason) {
+      Integer exitCode = exitCode(process);
+      String note;
+      synchronized (lock) {
+        if (ended) {
+          return;
+        }
+        ended = true;
+        endReason = killReason != null ? killReason : reason;
+        note = "The renderer is gone: " + endReason;
+        if (connection == this) {
+          connection = null;
+        }
+        outbox.add(END_OF_INPUT);
+        hello.completeExceptionally(new RendererUnavailableException(endReason));
+        if (job != null && job.connection == this) {
+          JobOutcome outcome = stopTimedOut ? JobOutcome.stopTimeout(exitCode) : JobOutcome.crashed(exitCode);
+          note += "; job for " + job.owner + " ended: " + outcome;
+          endJob(job, outcome);
+        }
+      }
+      endLatch.countDown();
+      Process running = process;
+      if (running != null && running.isAlive()) {
+        running.destroyForcibly();
+      }
+      log(note);
+    }
+  }
+}

@@ -1,0 +1,587 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.sidecar;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+import static sh3dgpu.sidecar.JobOutcome.Kind.CRASHED;
+import static sh3dgpu.sidecar.JobOutcome.Kind.DONE;
+import static sh3dgpu.sidecar.JobOutcome.Kind.ERROR;
+import static sh3dgpu.sidecar.JobOutcome.Kind.STOP_TIMEOUT;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import sh3dgpu.exporter.ExportConfig;
+import sh3dgpu.sidecar.RendererMessages.Done;
+import sh3dgpu.sidecar.RendererMessages.Frame;
+import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.RendererError;
+import sh3dgpu.sidecar.RendererMessages.Status;
+
+/**
+ * The renderer client against {@link FakeRenderer}, a JVM of its own per renderer process: one process per
+ * session, reused; the job's messages in order and one {@code finished}; the busy slot; the start-up failures
+ * (Review Focus 3); the crash rule (AC-09-1, TH-06) and the kill rule after {@code stop} and {@code bye} (AC-07-1,
+ * Review Focus 5, TH-05); a non-ASCII job folder (Review Focus 4). Timed assertions start after the fake's JVM has
+ * started (its start-up takes about 0.5 s in WSL) and use TH-05 and TH-06 from config/thresholds.json.
+ */
+class RendererClientTest {
+  private static final String SCENE = "scene.sh3d_render.json";
+  private static final long WAIT_S = 20;
+  /** The plan's margin on the kill after TH-05. */
+  private static final long KILL_MARGIN_MS = 500;
+  private static long th05Ms;
+  private static long th06Ms;
+
+  @TempDir
+  Path temp;
+
+  private final List<RendererClient> clients = new ArrayList<RendererClient>();
+
+  @BeforeAll
+  static void readThresholds() throws IOException {
+    JsonNode thresholds = new ObjectMapper()
+        .readTree(new File(System.getProperty("sunroom.configDir"), "thresholds.json")).get("thresholds");
+    th05Ms = seconds(thresholds.get("TH-05"));
+    th06Ms = seconds(thresholds.get("TH-06"));
+  }
+
+  private static long seconds(JsonNode threshold) {
+    assertEquals("s", threshold.get("unit").asText());
+    return Math.round(threshold.get("value").doubleValue() * 1000);
+  }
+
+  @AfterEach
+  void closeClients() {
+    for (RendererClient client : clients) {
+      client.close();
+    }
+  }
+
+  /** The fake renderer as a command, exactly as a renderer is started. */
+  static RendererCommand fake(String scenario) {
+    return RendererCommand.of(Arrays.asList(Paths.get(System.getProperty("java.home"), "bin", "java").toString(),
+        "-cp", System.getProperty("java.class.path"), "sh3dgpu.sidecar.FakeRenderer", scenario));
+  }
+
+  private RendererClient client(String scenario) {
+    return client(fake(scenario), ClientTimings.from(ExportConfig.load()));
+  }
+
+  private RendererClient client(RendererCommand command, ClientTimings timings) {
+    RendererClient client = new RendererClient(command, timings, log());
+    clients.add(client);
+    return client;
+  }
+
+  /** Short timings for the start-up failures; the hello timeout is the one that matters. */
+  private static ClientTimings shortTimings(long helloTimeoutMs) {
+    return new ClientTimings(helloTimeoutMs, 500, 500);
+  }
+
+  private Path log() {
+    return temp.resolve("logs").resolve("renderer-stderr.log");
+  }
+
+  private String logText() throws IOException {
+    return new String(Files.readAllBytes(log()), StandardCharsets.UTF_8);
+  }
+
+  /** A job folder holding a scene file, under a parent whose name has a space. */
+  private Path jobFolder(String name) throws IOException {
+    Path folder = Files.createDirectories(temp.resolve("Sunroom jobs").resolve(name));
+    Files.write(folder.resolve(SCENE), "{}".getBytes(StandardCharsets.US_ASCII));
+    return folder;
+  }
+
+  private static RenderRequest request(Path job, String preset) {
+    return new RenderRequest(job, SCENE, preset, "auto", Boolean.TRUE);
+  }
+
+  private static RendererUnavailableException unavailable(CompletableFuture<Hello> hello) {
+    ExecutionException failure = assertThrows(ExecutionException.class, () -> hello.get(WAIT_S, TimeUnit.SECONDS));
+    assertTrue(failure.getCause() instanceof RendererUnavailableException, String.valueOf(failure.getCause()));
+    return (RendererUnavailableException) failure.getCause();
+  }
+
+  private static long millisSince(long nanos, long earlierNanos) {
+    return TimeUnit.NANOSECONDS.toMillis(nanos - earlierNanos);
+  }
+
+  /** Whether a process lives, through {@code ProcessHandle} (Java 9+, so by reflection: tests compile for 8). */
+  private static boolean alive(long pid) throws ReflectiveOperationException {
+    Class<?> handles = Class.forName("java.lang.ProcessHandle");
+    Optional<?> handle = (Optional<?>) handles.getMethod("of", long.class).invoke(null, pid);
+    return handle.isPresent() && (Boolean) handles.getMethod("isAlive").invoke(handle.get());
+  }
+
+  private static void awaitTrue(BooleanSupplier condition, String what) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_S);
+    while (!condition.getAsBoolean()) {
+      if (System.nanoTime() > deadline) {
+        fail("Timed out waiting: " + what);
+      }
+      Thread.sleep(10);
+    }
+  }
+
+  /** Records what a job's listener receives, in order, and on which threads. */
+  static final class Recorder implements JobListener {
+    final List<Object> events = new CopyOnWriteArrayList<Object>();
+    final List<String> threads = new CopyOnWriteArrayList<String>();
+    final CompletableFuture<Frame> firstFrame = new CompletableFuture<Frame>();
+    final CompletableFuture<JobOutcome> finished = new CompletableFuture<JobOutcome>();
+    final AtomicInteger finishedCalls = new AtomicInteger();
+    volatile long finishedNanos;
+    volatile long finishedMillis;
+
+    @Override
+    public void status(Status status) {
+      record(status);
+    }
+
+    @Override
+    public void frame(Frame frame) {
+      record(frame);
+      firstFrame.complete(frame);
+    }
+
+    @Override
+    public void finished(JobOutcome outcome) {
+      finishedNanos = System.nanoTime();
+      finishedMillis = System.currentTimeMillis();
+      record(outcome);
+      finishedCalls.incrementAndGet();
+      finished.complete(outcome);
+    }
+
+    private void record(Object event) {
+      events.add(event);
+      threads.add(Thread.currentThread().getName());
+    }
+
+    JobOutcome await() throws Exception {
+      return finished.get(WAIT_S, TimeUnit.SECONDS);
+    }
+
+    List<String> phases() {
+      List<String> phases = new ArrayList<String>();
+      for (Object event : events) {
+        if (event instanceof Status) {
+          phases.add(((Status) event).phase());
+        }
+      }
+      return phases;
+    }
+
+    List<Frame> frames() {
+      List<Frame> frames = new ArrayList<Frame>();
+      for (Object event : events) {
+        if (event instanceof Frame) {
+          frames.add((Frame) event);
+        }
+      }
+      return frames;
+    }
+  }
+
+  @Test
+  void aJobGivesStatusesThenFramesThenOneDoneAndTheProcessIsReused() throws Exception {
+    RendererClient client = client("normal");
+    Hello hello = client.hello().get(WAIT_S, TimeUnit.SECONDS);
+    assertEquals(1, hello.protocol());
+    assertEquals(FakeRenderer.GPU_NAME, hello.devices().get(0).name());
+    long pid = client.pid().getAsLong();
+    Path job = jobFolder("normal");
+    Recorder recorder = new Recorder();
+
+    RenderHandle handle = client.render(request(job, "draft"), "Home A", recorder);
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind());
+    Done done = outcome.done();
+    assertFalse(done.stopped());
+    assertEquals(job.resolve("final.png"), done.png());
+    assertTrue(Files.isRegularFile(done.png()));
+    assertNull(outcome.error());
+    assertNull(outcome.exitCode());
+    assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING), recorder.phases());
+    assertEquals(3, recorder.frames().size());
+    for (int i = 0; i < 3; i++) {
+      assertEquals(i + 1, recorder.frames().get(i).seq());
+      assertEquals(job.resolve("preview.png"), recorder.frames().get(i).image());
+    }
+    assertEquals(6, recorder.events.size());
+    assertTrue(recorder.events.get(0) instanceof Status, "a status first");
+    assertSame(outcome, recorder.events.get(5), "the outcome last");
+    for (String thread : recorder.threads) {
+      assertTrue(thread.startsWith("Sunroom renderer"), "called on a client thread, not " + thread);
+    }
+    handle.stop();   // the job is over: nothing to stop
+
+    assertEquals(hello.renderer(), client.hello().get(WAIT_S, TimeUnit.SECONDS).renderer());
+    assertEquals(pid, client.pid().getAsLong(), "the second hello reuses the process");
+    Recorder second = new Recorder();
+    client.render(request(job, "draft"), "Home A", second);
+    assertEquals(DONE, second.await().kind());
+    assertEquals(pid, client.pid().getAsLong(), "the process stays up between jobs");
+    assertEquals(1, recorder.finishedCalls.get());
+    assertNull(client.busyOwner());
+    assertTrue(logText().contains("FakeRenderer normal started"), "the renderer's stderr goes to the log");
+  }
+
+  @Test
+  void aStopIsAnsweredWithAStoppedDoneWithinTH05AndBusyListenersFireOnStartAndEnd() throws Exception {
+    RendererClient client = client("normal");
+    List<String> ownersSeen = new CopyOnWriteArrayList<String>();
+    List<String> busyThreads = new CopyOnWriteArrayList<String>();
+    Runnable busyListener = () -> {
+      ownersSeen.add(String.valueOf(client.busyOwner()));
+      busyThreads.add(Thread.currentThread().getName());
+    };
+    client.addBusyListener(busyListener);
+    Recorder first = new Recorder();
+
+    RenderHandle handle = client.render(request(jobFolder("a"), "high"), "Maison d'été", first);
+    first.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    assertEquals("Maison d'été", client.busyOwner());
+    RendererBusyException busy = assertThrows(RendererBusyException.class,
+        () -> client.render(request(jobFolder("b"), "draft"), "Home B", new Recorder()));
+    assertEquals("Maison d'été", busy.owner());
+    assertTrue(busy.getMessage().contains("Maison d'été"), busy.getMessage());
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = first.await();
+    assertEquals(DONE, outcome.kind());
+    assertTrue(outcome.done().stopped());
+    assertTrue(outcome.done().notes().contains(FakeRenderer.STOPPED_NOTE));
+    assertTrue(millisSince(first.finishedNanos, stopAt) <= th05Ms);
+    awaitTrue(() -> ownersSeen.size() == 2, "the busy listener runs when the slot is freed");
+    assertEquals(Arrays.asList("Maison d'été", "null"), ownersSeen, "once when taken, once when freed");
+    for (String thread : busyThreads) {
+      assertTrue(thread.startsWith("Sunroom renderer"), "called on a client thread, not " + thread);
+    }
+
+    client.removeBusyListener(busyListener);
+    Recorder next = new Recorder();
+    client.render(request(jobFolder("b"), "draft"), "Home B", next);
+    assertEquals(DONE, next.await().kind());
+    assertEquals(pid, client.pid().getAsLong(), "a stopped job leaves the process up");
+    assertEquals(2, ownersSeen.size(), "a removed listener is not called");
+  }
+
+  @Test
+  @Tag("AC-09-1")
+  void AC_09_1_aCrashEndsTheJobWithinTH06() throws Exception {
+    RendererClient client = client("crash-mid-render");
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+    long firstPid = client.pid().getAsLong();
+    Path job = jobFolder("crash");
+    Recorder recorder = new Recorder();
+
+    client.render(request(job, "standard"), "Home A", recorder);
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(CRASHED, outcome.kind());
+    assertEquals(Integer.valueOf(FakeRenderer.CRASH_EXIT), outcome.exitCode());
+    long crashedAt = Long.parseLong(new String(Files.readAllBytes(job.resolve(FakeRenderer.CRASH_MARKER)),
+        StandardCharsets.US_ASCII));
+    long detectedMs = recorder.finishedMillis - crashedAt;
+    assertTrue(detectedMs <= th06Ms, "crash reported " + detectedMs + " ms after the exit; TH-06 is " + th06Ms);
+    assertEquals(2, recorder.frames().size());
+    assertFalse(alive(firstPid));
+    assertFalse(client.pid().isPresent(), "no process runs after the crash");
+    assertNull(client.busyOwner());
+
+    Recorder again = new Recorder();
+    client.render(request(job, "draft"), "Home A", again);
+    assertEquals(DONE, again.await().kind(), "the next render starts a new process and succeeds");
+    assertNotEquals(firstPid, client.pid().getAsLong());
+    assertEquals(1, recorder.finishedCalls.get());
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void AC_07_1_aStopThatIsNotHonouredKillsTheRendererAfterTH05() throws Exception {
+    RendererClient client = client("ignore-stop");
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("ignore-stop"), "draft"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    long elapsedMs = millisSince(recorder.finishedNanos, stopAt);
+    assertEquals(STOP_TIMEOUT, outcome.kind());
+    assertTrue(elapsedMs >= th05Ms, "killed after " + elapsedMs + " ms, before TH-05 (" + th05Ms + " ms)");
+    assertTrue(elapsedMs <= th05Ms + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms");
+    assertFalse(alive(pid), "the renderer process is dead");
+    assertFalse(client.pid().isPresent());
+    assertNull(client.busyOwner());
+    assertEquals(1, recorder.finishedCalls.get());
+  }
+
+  @Test
+  void closeWhileRenderingEndsTheProcessWithinTH05() throws Exception {   // Review Focus 5
+    RendererClient client = client("normal");
+    Recorder recorder = new Recorder();
+    client.render(request(jobFolder("close"), "high"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    long closeAt = System.nanoTime();
+    client.close();
+    long elapsedMs = millisSince(System.nanoTime(), closeAt);
+
+    assertTrue(elapsedMs <= th05Ms, "close() took " + elapsedMs + " ms");
+    assertFalse(alive(pid));
+    JobOutcome outcome = recorder.await();
+    assertEquals(DONE, outcome.kind(), "bye stops the job and its done goes out");
+    assertTrue(outcome.done().stopped());
+    assertTrue(unavailable(client.hello()).reason().contains("closed"));
+    RendererUnavailableException render = assertThrows(RendererUnavailableException.class,
+        () -> client.render(request(jobFolder("after"), "draft"), "Home A", new Recorder()));
+    assertTrue(render.reason().contains("closed"));
+    client.close();   // idempotent
+  }
+
+  @Test
+  void closeKillsARendererThatIgnoresByeAfterTH05() throws Exception {   // Review Focus 5, the cold-compile case
+    RendererClient client = client("ignore-stop");
+    Recorder recorder = new Recorder();
+    client.render(request(jobFolder("close-ignored"), "draft"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    long closeAt = System.nanoTime();
+    client.close();
+    long elapsedMs = millisSince(System.nanoTime(), closeAt);
+
+    assertTrue(elapsedMs >= th05Ms, "killed after " + elapsedMs + " ms, before TH-05");
+    assertTrue(elapsedMs <= th05Ms + KILL_MARGIN_MS, "close() took " + elapsedMs + " ms");
+    assertFalse(alive(pid), "no renderer is left");
+    assertEquals(STOP_TIMEOUT, recorder.await().kind());
+  }
+
+  @Test
+  void aStartUpErrorMakesTheRendererUnavailableAndSaysWhy() throws Exception {   // Review Focus 3
+    RendererClient client = client(fake("start-error"), shortTimings(10_000));
+
+    RendererUnavailableException failure = unavailable(client.hello());
+
+    assertTrue(failure.reason().contains(FakeRenderer.START_ERROR), failure.reason());
+    assertEquals(failure.reason(), failure.getMessage());
+    RendererUnavailableException fromRender = assertThrows(RendererUnavailableException.class,
+        () -> client.render(request(jobFolder("start-error"), "draft"), "Home A", new Recorder()));
+    assertTrue(fromRender.reason().contains(FakeRenderer.START_ERROR), fromRender.reason());
+    assertNull(client.busyOwner(), "the slot is free again");
+    assertFalse(client.pid().isPresent());
+  }
+
+  @Test
+  void aProgramThatCannotStartMakesTheRendererUnavailable() throws Exception {   // Review Focus 3
+    Path missing = temp.resolve("no such program");
+    RendererClient client = client(RendererCommand.of(Collections.singletonList(missing.toString())),
+        shortTimings(10_000));
+
+    RendererUnavailableException failure = unavailable(client.hello());
+
+    assertTrue(failure.reason().contains("Cannot start the renderer"), failure.reason());
+    assertTrue(failure.reason().contains(missing.toString()), failure.reason());
+    assertFalse(client.pid().isPresent());
+  }
+
+  @Test
+  void anotherProtocolVersionMakesTheRendererUnavailable() throws Exception {   // Review Focus 3
+    RendererClient client = client(fake("protocol-2"), shortTimings(10_000));
+
+    RendererUnavailableException failure = unavailable(client.hello());
+
+    assertTrue(failure.reason().contains("protocol 2"), failure.reason());
+    assertFalse(client.pid().isPresent(), "the renderer of another version is not kept running");
+  }
+
+  @Test
+  void noHelloInTimeMakesTheRendererUnavailable() throws Exception {   // Review Focus 3, ruling R-T2b
+    RendererClient client = client(fake("silent"), shortTimings(1_000));
+    List<String> ownersSeen = new CopyOnWriteArrayList<String>();
+    client.addBusyListener(() -> ownersSeen.add(String.valueOf(client.busyOwner())));
+
+    RendererUnavailableException failure = unavailable(client.hello());
+    assertTrue(failure.reason().contains("no hello"), failure.reason());
+    assertFalse(client.pid().isPresent(), "the silent renderer is killed");
+
+    RendererUnavailableException fromRender = assertThrows(RendererUnavailableException.class,
+        () -> client.render(request(jobFolder("silent"), "draft"), "Home A", new Recorder()));
+    assertTrue(fromRender.reason().contains("no hello"), fromRender.reason());
+    assertNull(client.busyOwner(), "render() released the slot");
+    awaitTrue(() -> ownersSeen.size() == 2, "busy listeners for the slot taken and released");
+    assertEquals("null", ownersSeen.get(1));
+  }
+
+  @Test
+  void aFirstLineThatIsNotJsonMakesTheRendererUnavailable() throws Exception {   // ruling R-T2a
+    RendererClient client = client(fake("garbled-hello"), shortTimings(10_000));
+
+    RendererUnavailableException failure = unavailable(client.hello());
+
+    assertTrue(failure.reason().contains("hello"), failure.reason());
+    assertFalse(client.pid().isPresent());
+  }
+
+  @Test
+  void aRendererThatIsNotInstalledIsUnavailableAndTheReasonNamesWhereItLooked() throws Exception {
+    Path missing = temp.resolve("no renderer");
+    Properties properties = new Properties();
+    properties.setProperty(RendererCommand.PROPERTY, missing.toString());
+    properties.setProperty("user.home", temp.toString());
+    RendererClient client = client(RendererCommand.locate(Collections.<String, String>emptyMap(), properties),
+        shortTimings(10_000));
+
+    assertTrue(unavailable(client.hello()).reason().contains(missing.toString()));
+    RendererUnavailableException fromRender = assertThrows(RendererUnavailableException.class,
+        () -> client.render(request(jobFolder("missing"), "draft"), "Home A", new Recorder()));
+    assertTrue(fromRender.reason().contains(missing.toString()));
+    assertNull(client.busyOwner());
+  }
+
+  @Test
+  void anErrorBeforeTheFirstStatusEndsTheJobButBusyAndBadMessageAfterItDoNot() throws Exception {
+    RendererClient client = client("bad-message");
+    Recorder refused = new Recorder();
+
+    client.render(request(jobFolder("refused"), "draft"), "Home A", refused);
+    JobOutcome outcome = refused.await();
+
+    assertEquals(ERROR, outcome.kind());
+    assertEquals(RendererError.BAD_MESSAGE, outcome.error().code());
+    assertTrue(refused.phases().isEmpty());
+    long pid = client.pid().getAsLong();
+    Recorder accepted = new Recorder();
+    client.render(request(jobFolder("accepted"), "draft"), "Home A", accepted);
+    assertEquals(DONE, accepted.await().kind(), "busy and bad-message after status loading leave the job running");
+    assertEquals(3, accepted.frames().size());
+    assertEquals(pid, client.pid().getAsLong());
+  }
+
+  @Test
+  void aJobFolderWithNonAsciiCharactersComesBackIntact() throws Exception {   // Review Focus 4
+    RendererClient client = client("normal");
+    Path job = jobFolder("Maison d'été/jöb Ω 1");
+    Recorder recorder = new Recorder();
+
+    client.render(request(job, "draft"), "Maison d'été", recorder);
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind(), "the renderer found the scene in the folder it was sent: " + outcome);
+    assertEquals(job.resolve("final.png"), outcome.done().png());
+    assertEquals(job.resolve("final.exr"), outcome.done().exr());
+    assertTrue(Files.isRegularFile(outcome.done().png()));
+    assertEquals(job.resolve("preview.png"), recorder.frames().get(0).image());
+  }
+
+  @Test
+  void aRendererWithoutGpuSaysSoInItsHello() throws Exception {   // ruling R-P1
+    RendererClient client = client("no-gpu");
+
+    Hello hello = client.hello().get(WAIT_S, TimeUnit.SECONDS);
+
+    assertFalse(hello.gpuAvailable());
+    assertTrue(hello.notes().contains(FakeRenderer.NO_GPU_NOTE), String.valueOf(hello.notes()));
+  }
+
+  @Test
+  void outOfMemoryEndsTheJobWithItsCodeAndTheProcessStaysUp() throws Exception {   // ruling R-P1
+    RendererClient client = client("out-of-memory");
+    Recorder recorder = new Recorder();
+
+    client.render(request(jobFolder("oom"), "draft"), "Home A", recorder);
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(ERROR, outcome.kind());
+    assertEquals(RendererError.OUT_OF_MEMORY, outcome.error().code());
+    assertEquals(FakeRenderer.OUT_OF_MEMORY, outcome.error().message());
+    assertEquals(Arrays.asList(Status.LOADING), recorder.phases());
+    long pid = client.pid().getAsLong();
+    Recorder next = new Recorder();
+    client.render(request(jobFolder("oom"), "draft"), "Home A", next);
+    assertEquals(DONE, next.await().kind());
+    assertEquals(pid, client.pid().getAsLong());
+  }
+
+  @Test
+  void preparingGpuIsDeliveredBeforeTheFrames() throws Exception {   // ruling R-P1
+    RendererClient client = client("preparing-gpu");
+    Recorder recorder = new Recorder();
+
+    client.render(request(jobFolder("cold"), "draft"), "Home A", recorder);
+
+    assertEquals(DONE, recorder.await().kind());
+    assertEquals(Arrays.asList(Status.LOADING, Status.PREPARING_GPU, Status.RENDERING), recorder.phases());
+    assertTrue(recorder.events.indexOf(recorder.frames().get(0)) > 2, "the frames come after the statuses");
+  }
+
+  @Test
+  void aLineThatIsNotProtocolV1EndsTheJobAsACrashAndIsLogged() throws Exception {   // ruling R-T2a
+    RendererClient client = client("garbled-line");
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+    Recorder recorder = new Recorder();
+
+    client.render(request(jobFolder("garbled"), "draft"), "Home A", recorder);
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(CRASHED, outcome.kind());
+    assertFalse(alive(pid), "the renderer that broke the protocol is killed");
+    assertTrue(logText().contains("{\"type\": \"frame\", \"image\""), "the line is in the log");
+  }
+
+  @Test
+  void theCommandsEnvironmentReachesTheRenderer() throws Exception {
+    RendererCommand command = fake("normal")
+        .withEnvironment(Collections.singletonMap(FakeRenderer.NOTE_VARIABLE, "set by the client"));
+    RendererClient client = client(command, ClientTimings.from(ExportConfig.load()));
+
+    assertTrue(client.hello().get(WAIT_S, TimeUnit.SECONDS).notes().contains("set by the client"));
+  }
+
+  @Test
+  void theSessionClientIsShared() {
+    assertSame(RendererClient.session(), RendererClient.session());
+  }
+}

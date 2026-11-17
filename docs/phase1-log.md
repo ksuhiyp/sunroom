@@ -150,10 +150,10 @@ also exports and renders the Review Focus 1 package, below). Each export is read
 SH3D's `HomeFileRecorder`, snapshotted on the Swing event thread and exported off it at 1024 × 768, preset `draft`.
 
 **Export** (heap peak: the sum of the heap pools' peaks while `SceneExporter.export` ran, an upper bound that counts
-garbage not yet collected, so it moves with what the JVM held before; the table is the first M2 run. The two
+garbage not yet collected, so it moves with what the JVM held before; the table is the first M2 run. The three
 final-review runs on the final code gave the same items, triangles, point lights, counters and `.glb` sizes, exports
-of 1.6–3.1 s, and heap peaks of 637–1108 MB per scene: Example7 729 and 637, Modern Flat 718 and 783, Tiny flat 931
-and 1024, Alps Hotel 1108 and 980 MB):
+of 1.6–3.1 s, and heap peaks of 499–1108 MB per scene: Example7 729, 637 and 499, Modern Flat 718, 783 and 870, Tiny
+flat 931, 1024 and 810, Alps Hotel 1108, 980 and 831 MB):
 
 | Scene | Items | Export | Heap peak | `.glb` | Triangles | Point lights | G5 invisible / transparent | G6 removed / double-sided | G7 reversed | G8 normals dropped |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -192,15 +192,16 @@ their original non-power-of-two sizes), 0 hints. The schema validates and `gltf.
 All four ended with `done` on the GPU. Loading dominates: LuxCore parses the scene shape by shape (Alps Hotel: 8570
 primitives, 52 s), so Plan 3's progress should show `loading` clearly.
 
-**Review Focus 1** (non-ASCII names; added to `m2_check.py` in the final review, two runs on the final code, exit 0
-in 174 s and 166 s): before the golden export, `m2_check.py` runs `windows_test.sh --select SceneExporterWinTest`
-(10 tests, 0 failures), whose two-room home named `Maison d'été` is exported into a folder `jöb Ω 1`. The package,
+**Review Focus 1** (non-ASCII names; added to `m2_check.py` in the final review, three runs on the final code, exit
+0 in 174, 166 and 166 s): before the golden export, `m2_check.py` runs
+`windows_test.sh --select SceneExporterWinTest` (10 tests, 0 failures), whose two-room home named `Maison d'été` is
+exported into a folder `jöb Ω 1`. The package,
 `plugin/build/test-packages/jöb Ω 1/`, has 0 validator errors and 0 warnings, a valid schema and a matching hash. It
 is copied to the job folder `%LOCALAPPDATA%\Sunroom\jobs\m2-jöb Ω 1\` (the `m2-` prefix keeps it apart from
 `win_e2e.py`'s `jöb Ω 1`, which that tool clears) and rendered with
 `sunroom-render.cmd render "%LOCALAPPDATA%\Sunroom\jobs\m2-jöb Ω 1\scene.sh3d_render.json" --preset draft`: `done`
-on the GPU both times, 4.8 and 4.9 s wall clock (load 0.3 s, render 2.0 and 2.2 s, denoise 1.3 s, 21 and 23
-samples, no notes); LuxCore wrote `final.exr` into the non-ASCII folder. `final.png` (800 × 600, copied next to the
+on the GPU each time, 4.8–4.9 s wall clock (load 0.3 s, render 2.0–2.2 s, denoise 1.3 s, 21–23 samples, no
+notes); LuxCore wrote `final.exr` into the non-ASCII folder. `final.png` (800 × 600, copied next to the
 package) shows the textured room `séjour` at noon from the virtual visitor's eye: the floor's test texture as
 coloured tiles with a sharp sun patch in the foreground, white walls and ceiling, the lamp (a 30 × 30 × 150 cm box)
 standing in the middle, and the window in the far wall, its pane bright with daylight.

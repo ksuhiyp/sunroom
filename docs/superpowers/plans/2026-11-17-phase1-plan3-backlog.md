@@ -3,8 +3,10 @@
 Extracted from the execution ledger when Plan 3's tasks finished (branch phase1-gpu-photo), so findings that were
 deliberately deferred survive the scratch workspace. Rulings and implementation choices are in `docs/decisions.md`
 (Plan 3 section); measurements in `docs/phase1-log.md` (M3–M5); the gate and Suhayb's checklist in
-`docs/phase1-gate.md`; the protocol in `docs/protocol-v1.md`. Only items still open on 17 Nov 2026 are listed; the
-final whole-branch review may still move some of them. File and line references are as of the task's review.
+`docs/phase1-gate.md`; the protocol in `docs/protocol-v1.md`. Completed after the final whole-branch review by its
+fix wave (17 Nov 2026, rulings R-F1–R-F5 in `docs/decisions.md`): every deferred finding of the ledger is here, and
+those resolved since are marked **Resolved** with how, not removed; everything else is open. File and line
+references are as of the task's review.
 
 ## Carries to Phase 2 and later
 
@@ -27,19 +29,40 @@ final whole-branch review may still move some of them. File and line references 
   image, a slower GPU or a busy disk can exceed it; previews came up to 2.45 s apart while the AC-09-2 package paged.
 - Carry to Phase 2 (look): small, dim renders show a fine grid pattern and fireflies (Task 6's 320 × 240 test room at
   night); Modern Flat shows white speckles at Standard (M5). Firefly clamping and exposure are Phase 2 work.
-- Not automated: a stop during the cold kernel compile on the real renderer (the kill after TH-05, Review Focus 5's
-  cold case). The scripted renderer's `ignore-stop` test covers the logic (`RendererClientTest`).
-- For the final review: the dialog shows samples above the target (“29/16”, “122/16”; LuxCore works in batches;
-  `GpuPhotoController.samplesText`, GpuPhotoController.java:565-567). Options: `min(samples, target)/target`, or the
-  count alone once past the target.
+- Not automated: a stop during the cold kernel compile on the real renderer (Review Focus 5's cold case). The kill
+  path it takes is now proven on Windows with a stop while the scene loads
+  (`RendererClientWinTest.AC_07_1_aStopDuringLoadingKillsTheRendererAfterTH05`, ruling R-F5), and the scripted
+  renderer's `ignore-stop` test covers the logic (`RendererClientTest`).
+- Carry to the next plan (renderer, ruling R-F5): make scene loading stoppable. A Stop or Close while the scene loads
+  (Example7 17–20 s, Alps Hotel 48 s) always ends in the TH-05 kill, because the renderer checks for a stop only
+  between steps (protocol §6); check the stop flag between shapes in `scene_loader.build_scene`, so the job ends
+  `done` stopped and the renderer stays for the session.
+- Carry to the next plan (renderer and dialog): a `denoising` status, so the dialog can show “Finishing…” and disable
+  Stop. A Stop during OIDN (about 2 s at 1024 × 768, more at large sizes) is not seen, so it kills a nearly
+  finished image.
+- Carry to the next plan (dialog memory, revisits R-T4a): decode previews subsampled to the preview's size
+  (`ImageReadParam.setSourceSubsampling`) and only `final.png` at full size, and cache a copy scaled to fit for
+  painting. At 8k a full-size preview is about 200 MB of SH3D's 2 GB heap, and the full-size image is rescaled on
+  every repaint on the event thread (Task 6 item below). R-T4a keeps the last decoded preview as the image after a
+  stop, so a subsampled preview needs that ruling revisited (save a stopped job's own `final.png`, or decode the
+  last preview at full size).
+- Carry to the next plan (client, ruling R-F4): locate the renderer again when it was missing.
+  `RendererClient.session()` locates it once, when GPU Photo first opens in an SH3D session, so a renderer installed
+  while SH3D runs is found only after a restart; the not-installed message now says to restart Sweet Home 3D.
+- ~~For the final review: the dialog shows samples above the target (“29/16”, “122/16”; LuxCore works in batches;
+  `GpuPhotoController.samplesText`, GpuPhotoController.java:565-567).~~ **Resolved 17 Nov 2026 (ruling R-F1):** the
+  figure is `min(samples, target)/target`, or the count alone without a sample halt; the exact count stays in
+  `done.samples` and the logs (`GpuPhotoControllerTest.AC_06_1_theSamplesFigureNeverExceedsTheTarget`, protocol §8.5).
 - For Suhayb's workbook: the AC-07-1 VRAM bar (now `checks` in `config/tunables.json`) and the AC-09-2 wording
   (`docs/requirements/review.md` §6).
 
 ## Not covered by automation (Suhayb's hands-on, `docs/phase1-gate.md` §4)
 
 - “keep 3D view proportions” with a 3D view on screen (the tests' 3D view has no area).
-- Export Render Scene…: disabled while it runs, the failure dialog before the export thread, the empty folder of a
-  failed export deleted (`ExportSceneAction.java:154-163`, untested).
+- Export Render Scene…: disabled while it runs, and a failure dialog, are checked by hand (gate step 10). The
+  failure dialog for a failure before the export thread, and the deletion of the empty folder of a failed export
+  (`ExportSceneAction.java:154-163`), are not provoked by any test or hand step: picking a folder Windows refuses
+  (`C:\Program Files`) fails in `createUniqueFolder` on the export thread, before a folder exists.
 - Save… through the file chooser, and onto a file another program holds open (the `IOException` path is coded, not
   provoked).
 
@@ -55,16 +78,21 @@ final whole-branch review may still move some of them. File and line references 
   (`stopTimedOut` is per connection and applies to the next job), `connect()` checks only `ended`, the hello is
   completed outside the lock (RendererClient.java:162-171, 259, 428, 474-482, 566, 697). Fix: a `dying` flag,
   `stopTimedOut` on the `Job`, the hello completed under the lock.
+- Task 2: `render()` waits `helloTimeoutMs` + `crashDetectMs` (and the kill's `waitFor`), not `helloTimeoutMs` as
+  R-T2b first read. **Resolved:** recorded in R-T2b as built (`docs/decisions.md`).
 - Task 2: the end of `read()` (`waitFor`, `destroyForcibly`, `end(exitReason())`) is outside its `catch Throwable`
   (RendererClient.java:538-543), against the rule that every thread catches `Throwable`.
 - Task 2: a truncated last line at EOF is logged as a protocol breach and replaces the exit reason in the log
   (574-578, 689).
 - Task 2: the events executor uses `allowCoreThreadTimeOut`, which can in theory reorder callbacks at the idle-timeout
   boundary (96-98); a single dispatcher thread would not.
-- Task 2: the `Renderer` javadoc says callbacks start “once this returns”, but `render` is sent before `render()`
+- ~~Task 2: the `Renderer` javadoc says callbacks start “once this returns”, but `render` is sent before `render()`
   returns, so a `status` can come before the handle (the controller handles it); `hello().get()` inside a callback
-  would deadlock the events thread.
+  would deadlock the events thread.~~ **Resolved 17 Nov 2026 (final fix wave):** the javadoc says both.
 - Task 2: `session()` locates the renderer once (111): a renderer installed while SH3D runs needs an SH3D restart.
+  **Partly resolved 17 Nov 2026 (ruling R-F4):** the not-installed message says to restart Sweet Home 3D, and
+  `GpuPhotoAction` and `docs/decisions.md` no longer claim that reopening the dialog finds it; locating it again is a
+  carry above.
 - Task 2: a file given as the renderer (for example `sunroom-render.cmd`) runs as it is, losing protocol §8.3's kill
   guarantee, with no warning (RendererCommand.java:69-72).
 - Task 2: RendererClient.java is 710 lines (`Connection`, about 300, could be its own file); `Math.max(1,
@@ -81,8 +109,8 @@ final whole-branch review may still move some of them. File and line references 
   “Stopping…” while it finishes) (GpuPhotoController.java:225-237, 401-405).
 - Task 4: `render()` catches only `RuntimeException` around `HomeSnapshot.take`: an `OutOfMemoryError` from cloning a
   huge home escapes on the event thread (:185).
-- Task 4: the `ExportConfig` parameter is accepted and never read (plan-mandated signature): keep or drop in the final
-  review.
+- Task 4: the `ExportConfig` parameter is accepted and never read (plan-mandated signature). **Resolved 17 Nov 2026
+  (ruling R-F3):** kept.
 - Task 4: `JobFolders.create`'s javadoc (“no unmarked folder is left behind”) overpromises when the clean-up's
   `deleteIfExists` fails (JobFolders.java:68, 78).
 - Task 4: `render()` clears the image before it submits, so a refused render loses the previous image and Save
@@ -103,7 +131,7 @@ final whole-branch review may still move some of them. File and line references 
 - Task 6: Escape closes the dialog and stops a running render without asking; not in design §6.1
   (GpuPhotoDialog.java:432-433).
 - Task 6: the full-size final image is rescaled (bilinear) on every repaint on the event thread
-  (PreviewPanel.java:62-63); cache a copy scaled to fit.
+  (PreviewPanel.java:62-63); cache a copy scaled to fit (with the subsampled previews, carry above).
 - Task 6: the elapsed label is sized for “00:00”; 100 minutes or more is cut (GpuPhotoDialog.java:194).
 - Task 6: the Windows test reads `home.isModified()` and the photo size off the event thread
   (GpuPhotoDialogWinTest.java:129-132, 183-185).
@@ -112,6 +140,10 @@ final whole-branch review may still move some of them. File and line references 
   `LABEL_KEYS` on a `JDialog` subclass forces AWT to load (GpuPhotoDialog.java:86, 695-743).
 - Task 6: GpuPhotoDialog.java is 744 lines (test accessors about 60; the Save flow could be its own class); the empty
   two-line message area leaves a gap above the buttons.
+- Task 6: the `ExportSceneAction` carry (`deleteIfEmpty`, re-enabling the command) is untested
+  (ExportSceneAction.java:154-163); see “Not covered by automation” above.
+- ~~Task 6: samples shown above the target (“29/16”, “122/16”), the controller's format
+  (GpuPhotoController.java:565-567).~~ **Resolved 17 Nov 2026 (ruling R-F1)**, as above.
 - Task 6: the home-close test writes a job folder into the user's real `%LOCALAPPDATA%\Sunroom\jobs` (the keep-5 prune
   applies; said in its javadoc).
 - Task 6: the close-mid-render proof relies on Standard 1024 × 768 outlasting TH-05 + 1 s after the first preview (a
@@ -139,6 +171,11 @@ final whole-branch review may still move some of them. File and line references 
   before adding more.
 - Task 7: the 3 s engine timing test for R-T7d needs a quiet machine (it failed with four copies running at once).
 - Task 7: `GpuPhotoDialogWinTest`'s `waitUntil` (:427) and `seconds` (:435) still duplicate WinTestKit's.
+- Task 7: the dialog test shares the single `WORKER` with the M3 classes under a full `./gradlew windowsTest` (one JVM).
+  **Resolved:** the full run at `9c43105` (69 tests, 0 failures) and the final fix wave's full run passed with it.
+- Task 7: the carries to Task 9 (the R5 row of `docs/decisions.md`, protocol-v1.md's R5 numbers and TH-04 margin,
+  `win_e2e.py`'s literals) and the stale `--cold` help of `m3_check.py`. **Resolved** by Task 9 (`02e324f`,
+  `991c522`).
 - Task 8: no test pins the diagonal branch of the non-maximum suppression: swapping `width ± 1` passes all 9 tests but
   under-reads 45° edges (EdgeAlignment.java:106). Add a blurred diamond shifted 3 px, expect 3/√2 ± 0.5.
 - Task 8: `AlignmentWinTest`'s javadoc cites PhotoPanel.java:852-858 wrongly for “no floor shadow” (the lowest-quality
@@ -147,6 +184,20 @@ final whole-branch review may still move some of them. File and line references 
   the rounded value (AlignmentWinTest.java:203-206, 139).
 - Task 8: AC-05-2's (M4) measurements land in `sunroom.out/m3/` through `WinTestKit.writeMetrics`
   (AlignmentWinTest.java:214).
+- Task 9: `GoldenRenderWinTest.java:134` calls `job.outcome.get()` without a timeout. The `waitUntil` before it makes
+  a hang unlikely, but a recorder that never gets an outcome (for example a render refused with the checked
+  `RendererBusyException`, which `SpyRenderer` leaves in `jobs`: Task 7 item) would block the run until
+  `windows_test.sh`'s timeout instead of failing with a message.
+- Task 9: `GoldenRenderWinTest.java:225` (`largestGap`) duplicates the gap computation of
+  `RendererClientWinTest.java:164-175`; move one copy into WinTestKit.
+- Task 9 and the final review, documentation: **Resolved 17 Nov 2026 (final fix wave)**: the install step (the
+  worktree build first, `main`'s only after the merge and rebuild); step 8 (a close while the scene loads ends in the
+  TH-05 kill) and step 10 (what picking `C:\Program Files` exercises); the AC-03-1 evidence
+  (`docs/phase0-results.md:19`), the Review Focus idle range, AC-04-3's R-T7d, the AC-07-1 kill-path numbers; the
+  “15 MB” cost as one CLI trial; the unsourced driver version; the gate images in
+  `%LOCALAPPDATA%\Sunroom\gate\phase1-m5\` (R-F2); `review.md`'s R5 bar; the Plan 1 backlog's ruling names and
+  the R-T7d run; “3.3 s or less” for the M2 exports; CLAUDE.md's R-T7a; phase1-log's full-run citation; the Plan 2
+  carries Plan 3 did not take; `GPU_PHOTO.noGpu` (“a usable NVIDIA (CUDA) GPU”).
 - Task 9: `GoldenRenderWinTest` asserts that a render was sent before it writes its measurements, so an export that
   fails leaves no `M5-golden-<id>.json` (`m3_check.py --golden` then reports “no measurements”, and the JUnit message
   carries the dialog's state).

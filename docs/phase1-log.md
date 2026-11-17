@@ -383,7 +383,8 @@ over four runs:
 - Tools → GPU Photo… a second time brings the same dialog to the front.
 
 The test's own 320 × 240 render (a small room at night, one lamp) shows a fine grid pattern and fireflies, and the
-samples read above the target (“122/16 samples”): Phase 2 look work and an open display rule.
+samples read above the target (“122/16 samples”): Phase 2 look work and an open display rule (ruled after the final
+review, R-F1: the figure stops at the target, `16/16`).
 
 **AC-05-1** (`PhotoSizeTest` in WSL; `GpuPhotoWinTest` on Windows): Example7 requested at 1024 × 768 renders
 1024 × 768; with its lens set to fisheye, 1024 × 1024 (TH-25 1:1), in all four M3 runs.

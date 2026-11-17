@@ -3,19 +3,24 @@
 
     .venv/bin/python plugin/tools/m2_check.py [--no-export]
 
-1. Export: ``windows_test.sh --select GoldenExportWinTest`` runs in SH3D's own Java on Windows (``-Xmx2048m``,
-   Review Focus 4). Each scene that ``golden/scenes.json`` marks ``required`` is read, exported at 1024 x 768,
-   preset ``draft``, and checked against the geometry rules (AC-10-1, AC-10-2). The packages land in
+1. Export: ``windows_test.sh --select SceneExporterWinTest`` first, for Review Focus 1: its home "Maison d'été"
+   is exported into a folder ``jöb Ω 1``, copied to ``plugin/build/test-packages/jöb Ω 1/``. Then
+   ``windows_test.sh --select GoldenExportWinTest`` runs in SH3D's own Java on Windows (``-Xmx2048m``, Review
+   Focus 4). Each scene that ``golden/scenes.json`` marks ``required`` is read, exported at 1024 x 768, preset
+   ``draft``, and checked against the geometry rules (AC-10-1, AC-10-2). The packages land in
    ``plugin/build/windows-out/golden/<id>/`` with ``export-metrics.json`` (export time, heap peak, triangles,
-   point lights). ``--no-export`` skips this step and uses the packages already there.
+   point lights). The golden run replaces ``plugin/build/windows-out``, not ``build/test-packages``, hence the order.
+   ``--no-export`` skips this step and uses the packages already there.
 2. Validate: ``validate_package.py`` on the packages: glTF validator errors at most TH-14
    (``config/thresholds.json``), the schema, the hash (AC-10-1).
-3. Render: one at a time, each package is copied to ``%LOCALAPPDATA%\\Sunroom\\jobs\\m2-<id>\\`` and rendered there
-   by the installed Windows renderer (``sunroom-render.cmd render <json> --preset draft``, CLAUDE.md "Render a
-   scene"); ``final.png`` and ``renderer.log`` are copied back next to the package.
+3. Render: one at a time, each golden package is copied to ``%LOCALAPPDATA%\\Sunroom\\jobs\\m2-<id>\\`` and the
+   Review Focus 1 package to ``...\\jobs\\m2-jöb Ω 1\\``, and rendered there by the installed Windows renderer
+   (``sunroom-render.cmd render <json> --preset draft``, CLAUDE.md "Render a scene"); ``final.png`` and
+   ``renderer.log`` are copied back next to the package.
 
-Prints one JSON report on stdout (progress goes to stderr). Exit 0 when every required scene exported, validated
-and rendered to ``done``; 1 otherwise. Needs the golden scenes (``python3 golden/fetch.py``), the validator
+Prints one JSON report on stdout (progress goes to stderr; ``reviewFocus1`` holds the non-ASCII package). Exit 0
+when every required scene and the Review Focus 1 package exported, validated and rendered to ``done``; 1 otherwise.
+Needs the golden scenes (``python3 golden/fetch.py``), the validator
 (``npm ci --prefix plugin/tools/gltf-validator``) and the renderer installed on Windows
 (``render-core/tools/install_windows.sh``).
 """
@@ -37,6 +42,11 @@ GOLDEN_OUT = PLUGIN / "build" / "windows-out" / "golden"
 WINDOWS_TEST = TOOLS / "windows_test.sh"
 VALIDATE = TOOLS / "validate_package.py"
 TEST_CLASS = "GoldenExportWinTest"
+# Review Focus 1: the package SceneExporterWinTest exports into a non-ASCII folder, rendered in a non-ASCII job
+# folder. Not win_e2e.py's "jöb Ω 1", which that tool clears on every run.
+NON_ASCII_CLASS = "SceneExporterWinTest"
+NON_ASCII_PACKAGE = PLUGIN / "build" / "test-packages" / "jöb Ω 1"
+NON_ASCII_JOB = "m2-jöb Ω 1"
 GRADLE_JDK = Path.home() / ".local" / "opt" / "jdk-21.0.13+9"  # Gradle's JDK (CLAUDE.md, Commands)
 ERROR_LIMIT_ID = "TH-14"  # glTF validator errors allowed
 PRESET = "draft"
@@ -81,12 +91,12 @@ def allowed_validator_errors():
 
 # ---- 1. export ----
 
-def export():
-    """Runs GoldenExportWinTest on Windows; returns its exit code and the runner's summary line."""
+def export(test_class):
+    """Runs one windowsTest class on Windows; returns its exit code and the runner's summary line."""
     env = dict(os.environ)
     env.setdefault("JAVA_HOME", str(GRADLE_JDK))
-    log("exporting the golden homes in SH3D's Java (%s)" % TEST_CLASS)
-    run = subprocess.run([str(WINDOWS_TEST), "--select", TEST_CLASS, "--timeout", str(EXPORT_TIMEOUT_S)],
+    log("exporting in SH3D's Java (%s)" % test_class)
+    run = subprocess.run([str(WINDOWS_TEST), "--select", test_class, "--timeout", str(EXPORT_TIMEOUT_S)],
                          env=env, stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
     return {"exitCode": run.returncode, "summary": run.stdout.strip()}
 
@@ -120,16 +130,16 @@ def kill_windows_processes(marker):
         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", pid], capture_output=True, cwd="/mnt/c")
 
 
-def render(scene_id, package, renderer, jobs):
-    """Renders one package in its own job folder on the Windows disk; returns what the renderer reported."""
-    job = jobs / ("m2-" + scene_id)
+def render(job_name, package, renderer, jobs):
+    """Renders one package in the job folder ``job_name`` on the Windows disk; returns what the renderer reported."""
+    job = jobs / job_name
     if job.exists():
         shutil.rmtree(job)
     job.mkdir(parents=True)
     for name in PACKAGE_FILES:
         shutil.copyfile(package / name, job / name)
     scene_json = windows_path(job / PACKAGE_FILES[1])
-    log("rendering %s in %s" % (scene_id, windows_path(job)))
+    log("rendering %s in %s" % (package.name, windows_path(job)))
     start = time.monotonic()
     # `call` keeps cmd.exe from splitting a command path that holds an `&`; cwd /mnt/c, as cmd.exe cannot start in
     # a \\wsl.localhost folder.
@@ -153,7 +163,7 @@ def render(scene_id, package, renderer, jobs):
             events.append({"type": "unparseable", "line": line})
     last = events[-1] if events else {}
     result = {"status": "timeout" if timed_out else last.get("type", "no output"), "render_s": round(seconds, 2),
-              "exitCode": process.returncode}
+              "exitCode": process.returncode, "job": windows_path(job)}
     if last.get("type") == "done":
         for key in ("device", "deviceName", "samples", "stopped", "times", "vramPeakMB", "notes"):
             result[key] = last.get(key)
@@ -169,6 +179,24 @@ def render(scene_id, package, renderer, jobs):
 
 # ---- the report ----
 
+def check(name, entry, package, validation, renderer, jobs, job_name, allowed_errors, problems):
+    """Adds a package's validation and render to ``entry``; what fails goes to ``problems`` under ``name``."""
+    renamed = {"ok": "validationOk", "problems": "validationProblems"}
+    for key in ("ok", "validatorErrors", "validatorWarnings", "validatorInfos", "validatorHints",
+                "validatorErrorCodes", "validatorWarningCodes", "validatorNotes", "schemaValid", "hashOk",
+                "problems"):
+        entry[renamed.get(key, key)] = validation.get(key)
+    if not validation["ok"] or (validation.get("validatorErrors") or 0) > allowed_errors:
+        problems.append("%s: validation failed: %s" % (name, "; ".join(validation["problems"])))
+
+    if wsl_path(renderer).is_file():
+        entry["render"] = render(job_name, package, renderer, jobs)
+        if entry["render"]["status"] != "done":
+            problems.append("%s: the render ended with %s" % (name, entry["render"]["status"]))
+        elif "final.png" not in entry["render"]:
+            problems.append("%s: no final.png" % name)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--no-export", action="store_true",
@@ -180,14 +208,19 @@ def main(argv):
     problems = []
     report = {"ok": False, "thresholds": {ERROR_LIMIT_ID: allowed_errors}, "scenes": [], "problems": problems}
 
+    non_ascii = {"package": os.path.relpath(NON_ASCII_PACKAGE, REPO)}
+    report["reviewFocus1"] = non_ascii
     if not args.no_export:
-        report["export"] = export()
-        if report["export"]["exitCode"] != 0:
-            problems.append("%s failed (exit code %d): %s" % (TEST_CLASS, report["export"]["exitCode"],
-                                                                report["export"]["summary"] or "no summary"))
+        shutil.rmtree(NON_ASCII_PACKAGE, ignore_errors=True)   # never render a package an earlier run left
+        non_ascii["export"] = export(NON_ASCII_CLASS)
+        report["export"] = export(TEST_CLASS)
+        for test_class, run in ((NON_ASCII_CLASS, non_ascii["export"]), (TEST_CLASS, report["export"])):
+            if run["exitCode"] != 0:
+                problems.append("%s failed (exit code %d): %s" % (test_class, run["exitCode"],
+                                                                    run["summary"] or "no summary"))
 
     packages = [GOLDEN_OUT / scene["id"] for scene in scenes]
-    exported = [p for p in packages if all((p / name).is_file() for name in PACKAGE_FILES)]
+    exported = [p for p in packages + [NON_ASCII_PACKAGE] if all((p / name).is_file() for name in PACKAGE_FILES)]
     validations = validate(exported)
 
     local = powershell("[Console]::Out.Write($env:LOCALAPPDATA)")
@@ -209,21 +242,14 @@ def main(argv):
         else:
             problems.append("%s: no %s" % (scene["id"], METRICS))
 
-        validation = validations[package.name]
-        renamed = {"ok": "validationOk", "problems": "validationProblems"}
-        for key in ("ok", "validatorErrors", "validatorWarnings", "validatorInfos", "validatorHints",
-                    "validatorErrorCodes", "validatorWarningCodes", "validatorNotes", "schemaValid", "hashOk",
-                    "problems"):
-            entry[renamed.get(key, key)] = validation.get(key)
-        if not validation["ok"] or (validation.get("validatorErrors") or 0) > allowed_errors:
-            problems.append("%s: validation failed: %s" % (scene["id"], "; ".join(validation["problems"])))
+        check(scene["id"], entry, package, validations[package.name], renderer, jobs, "m2-" + scene["id"],
+              allowed_errors, problems)
 
-        if wsl_path(renderer).is_file():
-            entry["render"] = render(scene["id"], package, renderer, jobs)
-            if entry["render"]["status"] != "done":
-                problems.append("%s: the render ended with %s" % (scene["id"], entry["render"]["status"]))
-            elif "final.png" not in entry["render"]:
-                problems.append("%s: no final.png" % scene["id"])
+    if NON_ASCII_PACKAGE in exported:
+        check("Review Focus 1", non_ascii, NON_ASCII_PACKAGE, validations[NON_ASCII_PACKAGE.name], renderer, jobs,
+              NON_ASCII_JOB, allowed_errors, problems)
+    else:
+        problems.append("Review Focus 1: no package in %s" % NON_ASCII_PACKAGE)
 
     report["ok"] = not problems
     print(json.dumps(report, ensure_ascii=False, indent=2))

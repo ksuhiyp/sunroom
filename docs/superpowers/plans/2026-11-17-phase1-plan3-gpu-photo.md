@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-16-phase1-first-gpu-image-design.md` (§1 gate, §6.1 dialog and sidecar client, §6.3, §7 M3–M5, §8, §9 calls 1–4). Binding: `docs/protocol-v1.md` (the renderer as built; §8 lists the client's obligations), `docs/scene-contract.md`. Criteria: `docs/requirements/requirements.md` with `docs/requirements/review.md` wording (spec §2 item 5). Carries: `docs/superpowers/plans/2026-11-17-phase1-plan1-backlog.md`, `…-plan2-backlog.md`.
 
-**Status:** draft for Suhayb's review, 17 Nov 2026. Execution (his standing preference): subagent-driven, branch `phase1-gpu-photo` in a worktree, merge only with his OK.
+**Status:** approved by Suhayb on 17 Nov 2026, including the rulings below. Execution: subagent-driven, on branch `phase1-gpu-photo` in a worktree; merge only with Suhayb's OK. Asked while reviewing: a custom samples-per-pixel setting stays out of Phase 1 (Phase 3, UC-21 presets); the dialog offers Draft, Standard and High only.
 
 ## Global Constraints
 

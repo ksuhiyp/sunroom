@@ -36,10 +36,6 @@ import org.junit.jupiter.api.io.TempDir;
 class GlbWriterTest {
   private static final ObjectMapper JSON = new ObjectMapper();
 
-  private static final int MAGIC_GLTF = 0x46546C67;
-  private static final int CHUNK_JSON = 0x4E4F534A;
-  private static final int CHUNK_BIN = 0x004E4942;
-
   // The triangle lies in the XY plane of the contract frame C (Z up), counter-clockwise seen from +Z.
   // 0.1 and friends are not exact floats, so the min/max assertions mean something.
   private static final float[] TRIANGLE_POSITIONS = {-1.5f, 0.1f, 0f, 2.25f, -0.7f, 0f, 0.3f, 1.9f, 0f};
@@ -85,59 +81,16 @@ class GlbWriterTest {
     }
   }
 
-  /** A .glb taken apart; the parser is deliberately independent of GlbWriter. */
-  private static final class Glb {
-    final byte[] bytes;
-    final int version;
-    final long declaredLength;
-    final int jsonType;
-    final int jsonLength;
-    final int binType;
-    final int binLength;
-    final int binStart;
-    final JsonNode json;
-
-    Glb(Path file) throws IOException {
-      bytes = Files.readAllBytes(file);
-      ByteBuffer in = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-      assertEquals(MAGIC_GLTF, in.getInt(0), "magic");
-      version = in.getInt(4);
-      declaredLength = in.getInt(8) & 0xFFFFFFFFL;
-      jsonLength = in.getInt(12);
-      jsonType = in.getInt(16);
-      json = JSON.readTree(bytes, 20, jsonLength);
-      int binHeader = 20 + jsonLength;
-      if (binHeader < bytes.length) {
-        binLength = in.getInt(binHeader);
-        binType = in.getInt(binHeader + 4);
-        binStart = binHeader + 8;
-      } else {
-        binLength = 0;
-        binType = 0;
-        binStart = binHeader;
-      }
-    }
-
-    /** Index of the last JSON byte that is not a space, plus one (the end of the JSON text itself). */
-    int jsonTextEnd() {
-      int end = 20 + jsonLength;
-      while (bytes[end - 1] == 0x20) {
-        end--;
-      }
-      return end;
-    }
-  }
-
   private static void assertWellFormed(Glb glb, boolean hasBin) {
     assertEquals(2, glb.version);
     assertEquals(glb.bytes.length, glb.declaredLength, "total length in the header");
-    assertEquals(CHUNK_JSON, glb.jsonType);
+    assertEquals(Glb.CHUNK_JSON, glb.jsonType);
     assertEquals(0, glb.jsonLength % 4, "JSON chunk length");
     for (int i = glb.jsonTextEnd(); i < 20 + glb.jsonLength; i++) {
       assertEquals(0x20, glb.bytes[i], "JSON padding byte " + i);
     }
     if (hasBin) {
-      assertEquals(CHUNK_BIN, glb.binType);
+      assertEquals(Glb.CHUNK_BIN, glb.binType);
       assertEquals(0, glb.binLength % 4, "BIN chunk length");
       assertEquals(glb.bytes.length, glb.binStart + glb.binLength, "BIN chunk ends the file");
       long bufferLength = glb.json.get("buffers").get(0).get("byteLength").asLong();

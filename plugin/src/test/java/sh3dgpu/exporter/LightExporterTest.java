@@ -195,6 +195,34 @@ class LightExporterTest {
     assertEquals(0.1, points.get(0).radius_m(), 1e-7, "PR:1440-1444: diameter * width / 2, in metres");
   }
 
+  @Test
+  void aSourceWithAZeroDiameterGetsTheDefaultRadiusAndIsCounted() {
+    ExportReport report = new ExportReport();
+
+    List<PointSource> points = export(report, light("flat", 0.5f, new LightSource(0.5f, 0.5f, 0.5f, 0xFFFFFF, 0f)),
+        light("fine", 0.5f, CENTRE_SOURCE));
+
+    assertEquals(0.0325, points.get(0).radius_m(), 1e-12, "the contract wants radius_m > 0: SH3D's default instead");
+    assertEquals(1, report.get("T1", "defaultedRadii"), "only the source with no size");
+  }
+
+  // ---- power above SH3D's range ----
+
+  @Test
+  void aPowerAboveOneIsClampedToOneAndCounted() {
+    ExportReport report = new ExportReport();
+
+    List<PointSource> points = export(report, light("over", 1.5f, CENTRE_SOURCE, CENTRE_SOURCE),
+        light("full", 1f, CENTRE_SOURCE));
+
+    assertEquals(3, points.size());
+    for (PointSource point : points) {
+      assertEquals(1, point.sh3dPower(), 0, "the contract's sh3dPower is at most 1 (SH3D's dialog stops at 100 %)");
+      assertEquals(LightUnits.pointPower_W(1f), point.power_W(), 0);
+    }
+    assertEquals(1, report.get("T1", "clampedPowers"), "one light, counted once");
+  }
+
   // ---- position (G19) ----
 
   @Test

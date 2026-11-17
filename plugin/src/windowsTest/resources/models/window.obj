@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Sunroom windowsTest model: a 1 x 1 x 1 window (Java 3D axes, y up). Sill and lintel use the opaque material
+# frame; the pane between them uses glass (d 0.3, so SH3D's transparency is 0.7, an untextured glass material).
+mtllib window.mtl
+v 0 0 0
+v 1 0 0
+v 1 0.1 0
+v 0 0.1 0
+v 0 0 1
+v 1 0 1
+v 1 0.1 1
+v 0 0.1 1
+v 0 0.9 0
+v 1 0.9 0
+v 1 1 0
+v 0 1 0
+v 0 0.9 1
+v 1 0.9 1
+v 1 1 1
+v 0 1 1
+v 0.1 0.1 0.45
+v 0.9 0.1 0.45
+v 0.9 0.9 0.45
+v 0.1 0.9 0.45
+v 0.1 0.1 0.55
+v 0.9 0.1 0.55
+v 0.9 0.9 0.55
+v 0.1 0.9 0.55
+vn 0 0 -1
+vn 0 0 1
+vn -1 0 0
+vn 1 0 0
+vn 0 -1 0
+vn 0 1 0
+g part0
+usemtl frame
+s off
+f 1//1 4//1 3//1 2//1
+f 5//2 6//2 7//2 8//2
+f 1//3 5//3 8//3 4//3
+f 2//4 3//4 7//4 6//4
+f 1//5 2//5 6//5 5//5
+f 4//6 8//6 7//6 3//6
+g part1
+usemtl frame
+s off
+f 9//1 12//1 11//1 10//1
+f 13//2 14//2 15//2 16//2
+f 9//3 13//3 16//3 12//3
+f 10//4 11//4 15//4 14//4
+f 9//5 10//5 14//5 13//5
+f 12//6 16//6 15//6 11//6
+g part2
+usemtl glass
+s off
+f 17//1 20//1 19//1 18//1
+f 21//2 22//2 23//2 24//2
+f 17//3 21//3 24//3 20//3
+f 18//4 19//4 23//4 22//4
+f 17//5 18//5 22//5 21//5
+f 20//6 24//6 23//6 19//6

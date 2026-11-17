@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+// The order of the export follows Sweet Home 3D's PhotoRenderer (c) Space Mushrooms, GPL-2.0-or-later; see the
+// citations below.
+package sh3dgpu.exporter;
+
+import com.eteks.sweethome3d.model.Camera;
+import com.eteks.sweethome3d.model.Elevatable;
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeEnvironment;
+import com.eteks.sweethome3d.model.HomeLight;
+import com.eteks.sweethome3d.model.HomeObject;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.Level;
+import com.eteks.sweethome3d.model.ObserverCamera;
+import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.Selectable;
+import com.eteks.sweethome3d.model.Wall;
+import java.awt.EventQueue;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.media.j3d.Node;
+import javax.media.j3d.Texture;
+
+/**
+ * Exports a {@link HomeSnapshot} as a scene package, {@code scene.glb} and {@code scene.sh3d_render.json}
+ * (docs/scene-contract.md): what Export Render Scene… and the GPU Photo dialog call, off the Swing event thread
+ * (CLAUDE.md rule 4), because it builds Java 3D nodes and loads models.
+ *
+ * <p>As SH3D's photo renderer does
+ * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:225-264, {@code PR:} below), the
+ * scene graph is built from the photo object factory one item at a time and walked at once ({@link SceneGraphWalker}),
+ * walls and rooms ignoring transparency (G4, PR:252); the ground is built the same way (G3, PR:258-264). Only one
+ * item's nodes are alive at a time, and each primitive's arrays go to the {@link GlbWriter}'s temporary file as they
+ * are walked. The glTF nodes, all under the root (docs/scene-contract.md section 3):
+ * <ol start="0">
+ *   <li>{@code SH3D_world}, turned by {@link AxisConvention#ROOT_ROTATION};</li>
+ *   <li>the camera ({@link CameraExporter});</li>
+ *   <li>the ground, {@code extras.sh3d = {id: "sh3d:ground", type: "ground"}};</li>
+ * </ol>
+ * then one mesh node per item that has geometry, then one {@code KHR_lights_punctual} node per point source, each with
+ * {@code extras.sh3d = {id, type}} of its item; {@code objects[]} lists the ground and every item with its nodes
+ * (docs/scene-contract.md section 10).
+ *
+ * <p>Materials come from {@link MaterialMapper}, one per primitive (the GLB writer keeps one of each); a double-sided
+ * primitive gets {@code doubleSided} on its material (ruling R4). A Java 3D texture becomes one glTF image and texture,
+ * however many shapes use it; a texture that holds no image leaves its primitives untextured and is counted,
+ * {@code G8.texturesNotEmbedded}. The point lights are {@link LightExporter}'s, placed by {@link ModelLightTransforms}
+ * on the snapshot's clone, for exactly the snapshot's lights (visible, viewable, groups flattened).
+ *
+ * <p>The {@code .glb} is written first, then the JSON with its hash. When the export fails, neither file is left.
+ */
+public final class SceneExporter {
+  /** The ground's glTF node (plan, Global Constraints). */
+  public static final int GROUND_NODE = 2;
+  /** The ground's id in {@code objects[]} and {@code extras.sh3d.id} (schema, {@code objects[].id}). */
+  public static final String GROUND_ID = "sh3d:ground";
+  /** docs/scene-contract.md section 6: the glTF camera's near plane, metres. */
+  private static final double CAMERA_ZNEAR_M = 0.01;
+  private static final String LIGHTS_EXTENSION = "KHR_lights_punctual";
+  private static final int NO_MESH = -1;
+  private static final int NO_TEXTURE = -1;
+
+  /** A Java 3D texture embedded in the {@code .glb}: its image and its glTF texture index. */
+  private static final class EmbeddedTexture {
+    final TextureRef image;
+    final int index;
+
+    EmbeddedTexture(TextureRef image, int index) {
+      this.image = image;
+      this.index = index;
+    }
+  }
+
+  private final HomeSnapshot snapshot;
+  private final Home home;
+  private final GlbWriter glb;
+  private final ExportConfig config = ExportConfig.load();
+  private final ExportReport report = new ExportReport();
+  private final List<Object> rootChildren = new ArrayList<Object>();
+  /** One glTF texture per Java 3D texture object; null for a texture that holds no image. */
+  private final Map<Texture, EmbeddedTexture> textures = new IdentityHashMap<Texture, EmbeddedTexture>();
+
+  private SceneExporter(HomeSnapshot snapshot, GlbWriter glb) {
+    this.snapshot = snapshot;
+    this.home = snapshot.home();
+    this.glb = glb;
+  }
+
+  /**
+   * Writes the package into {@code folder}, which is created if needed; an existing package there is replaced.
+   *
+   * @param snapshot the home, taken on the event thread
+   * @param options the image size asked for, the quality and where the export comes from
+   * @param folder the package's folder
+   * @return the files written, the {@code .glb}'s hash and the export report
+   * @throws IllegalStateException if called on the Swing event thread
+   * @throws IOException if a file cannot be written; then neither file is left
+   */
+  public static ScenePackage export(HomeSnapshot snapshot, ExportOptions options, Path folder) throws IOException {
+    if (EventQueue.isDispatchThread()) {
+      throw new IllegalStateException("SceneExporter.export builds Java 3D nodes and loads models: "
+          + "call it off the Swing event thread");
+    }
+    Files.createDirectories(folder);
+    Path glbFile = folder.resolve(RenderJsonWriter.GLB_NAME);
+    Path jsonFile = folder.resolve(RenderJsonWriter.JSON_NAME);
+    boolean written = false;
+    try (GlbWriter glb = new GlbWriter(folder)) {
+      ScenePackage exported = new SceneExporter(snapshot, glb).write(options, glbFile, jsonFile);
+      written = true;
+      return exported;
+    } finally {
+      if (!written) {
+        deleteQuietly(jsonFile);
+        deleteQuietly(glbFile);
+      }
+    }
+  }
+
+  /** Deletes a file of a failed export; never throws, so it cannot hide the failure. */
+  private static void deleteQuietly(Path file) {
+    try {
+      Files.deleteIfExists(file);
+    } catch (IOException ignored) {
+      // The export's own failure is the one to report.
+    }
+  }
+
+  private ScenePackage write(ExportOptions options, Path glbFile, Path jsonFile) throws IOException {
+    Camera camera = home.getCamera();
+    HomeEnvironment environment = home.getEnvironment();
+    int[] image = CameraExporter.imageShape(camera.getLens(), options.width(), options.height(), config);
+    CameraPose pose = CameraExporter.compute(camera, image[0], image[1]);
+    SunSkyInfo sunSky = SunSky.compute(home.getCompass(), camera.getTime(), environment.getLightColor(),
+        environment.getGroundColor(), config);
+    if (snapshot.skippedItems() > 0) {
+      report.add("D1", "skippedItems", snapshot.skippedItems());
+    }
+
+    requireNode(RenderJsonWriter.ROOT_NODE, glb.addNode(map("name", "SH3D_world",
+        "rotation", AxisConvention.ROOT_ROTATION, "children", rootChildren)));
+    requireNode(RenderJsonWriter.CAMERA_NODE, addChild(cameraNode(pose)));
+    int groundMesh = mesh(GroundBuilder.build(home), "ground", true, null);
+    requireNode(GROUND_NODE, addChild(itemNode(GROUND_ID, "ground", groundMesh)));
+
+    List<Selectable> items = snapshot.items();
+    List<List<Integer>> nodesOfItems = new ArrayList<List<Integer>>(items.size());
+    PhotoObjectFactory factory = new PhotoObjectFactory(!(camera instanceof ObserverCamera));   // G2
+    for (Selectable item : items) {
+      nodesOfItems.add(exportItem(factory, item));
+    }
+    List<PointSource> points = exportLights(items, nodesOfItems, environment.getLightColor());
+
+    List<ObjectEntry> objects = new ArrayList<ObjectEntry>();
+    objects.add(new ObjectEntry(GROUND_ID, "ground", null, null, new int[] {GROUND_NODE}));
+    for (int i = 0; i < items.size(); i++) {
+      objects.add(objectEntry(items.get(i), nodesOfItems.get(i)));
+    }
+
+    String sha256 = glb.write(glbFile);
+    RenderJsonWriter.write(options, pose, sunSky, points, objects, GROUND_NODE,
+        environment.getGroundTexture() != null, environment.getGroundColor(), sha256, report, config, jsonFile);
+    return new ScenePackage(glbFile, jsonFile, sha256, new LinkedHashMap<String, Object>(report.toMap()));
+  }
+
+  // ---- nodes ----
+
+  private static void requireNode(int expected, int actual) {
+    if (actual != expected) {
+      throw new IllegalStateException("glTF node " + actual + " where the contract wants node " + expected);
+    }
+  }
+
+  /** Adds a node under the root and returns its index. */
+  private int addChild(Map<String, Object> node) {
+    int index = glb.addNode(node);
+    rootChildren.add(index);
+    return index;
+  }
+
+  /** docs/scene-contract.md section 6: the camera's pose under the root, the projection glTF can hold. */
+  private Map<String, Object> cameraNode(CameraPose pose) {
+    int camera = glb.addCamera(map("type", "perspective", "perspective",
+        map("aspectRatio", pose.aspectRatio(), "yfov", pose.yfovRad(), "znear", CAMERA_ZNEAR_M)));
+    return map("name", "camera", "camera", camera, "translation", list(pose.position()),
+        "rotation", list(pose.rotation()));
+  }
+
+  private static Map<String, Object> itemNode(String id, String type, int mesh) {
+    Map<String, Object> node = map("name", id);
+    if (mesh != NO_MESH) {
+      node.put("mesh", mesh);
+    }
+    node.put("extras", map("sh3d", map("id", id, "type", type)));
+    return node;
+  }
+
+  // ---- items ----
+
+  /** Builds, walks and writes one item (PR:240-252); returns its nodes: one, or none if it has no geometry. */
+  private List<Integer> exportItem(PhotoObjectFactory factory, Selectable item) {
+    String type = objectType(item);
+    boolean wallOrRoom = item instanceof Wall || item instanceof Room;
+    String[] lightSourceMaterialNames = item instanceof HomeLight
+        ? ((HomeLight) item).getLightSourceMaterialNames() : null;
+    List<Integer> nodes = new ArrayList<Integer>();
+    Object object3D = factory.createObject3D(home, item, true);
+    if (object3D instanceof Node) {
+      int mesh = mesh((Node) object3D, wallOrRoom ? type : "furniture", wallOrRoom, lightSourceMaterialNames);
+      if (mesh != NO_MESH) {
+        nodes.add(addChild(itemNode(((HomeObject) item).getId(), type, mesh)));
+      }
+    }
+    return nodes;
+  }
+
+  /** {@code wall}, {@code room}, {@code light} (a {@code HomeLight}) or {@code furniture}. */
+  private static String objectType(Selectable item) {
+    if (item instanceof Wall) {
+      return "wall";
+    } else if (item instanceof Room) {
+      return "room";
+    } else if (item instanceof HomeLight) {
+      return "light";
+    } else if (item instanceof HomePieceOfFurniture) {
+      return "furniture";
+    }
+    throw new IllegalArgumentException("Not an item an export holds: " + item);
+  }
+
+  private static ObjectEntry objectEntry(Selectable item, List<Integer> nodes) {
+    Level level = ((Elevatable) item).getLevel();
+    String name = item instanceof Room ? ((Room) item).getName()
+        : item instanceof HomePieceOfFurniture ? ((HomePieceOfFurniture) item).getName() : null;
+    int[] indices = new int[nodes.size()];
+    for (int i = 0; i < indices.length; i++) {
+      indices[i] = nodes.get(i);
+    }
+    return new ObjectEntry(((HomeObject) item).getId(), objectType(item), level != null ? level.getId() : null, name,
+        indices);
+  }
+
+  // ---- meshes and materials ----
+
+  /** Walks {@code node} into one glTF mesh and returns its index, or {@link #NO_MESH} if no primitive came out. */
+  private int mesh(Node node, String itemKind, boolean ignoreTransparency, String[] lightSourceMaterialNames) {
+    final List<Map<String, Object>> primitives = new ArrayList<Map<String, Object>>();
+    SceneGraphWalker.walk(node, itemKind, ignoreTransparency, lightSourceMaterialNames,
+        primitive -> primitives.add(primitive(primitive)), report);
+    return primitives.isEmpty() ? NO_MESH : glb.addMesh(primitives);
+  }
+
+  /** One glTF primitive: its accessors, written now, and its material. */
+  private Map<String, Object> primitive(ExtractedPrimitive primitive) {
+    MaterialInput input = primitive.material();
+    // A mirror's material has no texture, and a texture cannot be mapped without UVs (G8).
+    EmbeddedTexture texture = input.texture() != null && primitive.uvs() != null && !input.mirror()
+        ? embedded(input.texture()) : null;
+    Map<String, Object> material = MaterialMapper.map(input, texture != null ? texture.image : null,
+        texture != null ? texture.index : NO_TEXTURE, config);
+    if (primitive.doubleSided()) {
+      material.put("doubleSided", true);   // R4; map() returns a new map on every call
+    }
+    Map<String, Object> attributes = map("POSITION", glb.positions(primitive.positions()));
+    if (primitive.normals() != null) {
+      attributes.put("NORMAL", glb.normals(primitive.normals()));
+    }
+    if (texture != null) {
+      attributes.put("TEXCOORD_0", glb.uvs(primitive.uvs()));
+    }
+    return map("attributes", attributes, "indices", glb.indices(primitive.indices()),
+        "material", glb.addMaterial(material));
+  }
+
+  /** The texture embedded on first use (one glTF image per Java 3D texture); null if it holds no image. */
+  private EmbeddedTexture embedded(Texture texture) {
+    if (textures.containsKey(texture)) {
+      return textures.get(texture);
+    }
+    TextureRef image = TextureEmbedder.embed(texture);
+    EmbeddedTexture embedded = null;
+    if (image == null) {
+      report.add("G8", "texturesNotEmbedded", 1);
+    } else {
+      embedded = new EmbeddedTexture(image, glb.addTexture(glb.addImage(image.bytes(), image.mimeType())));
+    }
+    textures.put(texture, embedded);
+    return embedded;
+  }
+
+  // ---- lights ----
+
+  /**
+   * The point sources of the snapshot's lights, each on its own node; the nodes are added to the light's own
+   * {@code nodesOfItems} entry.
+   */
+  private List<PointSource> exportLights(List<Selectable> items, List<List<Integer>> nodesOfItems,
+                                         int homeLightColor) {
+    ModelLightTransforms transforms = new ModelLightTransforms();
+    List<PointSource> points = new ArrayList<PointSource>();
+    for (int i = 0; i < items.size(); i++) {
+      if (items.get(i) instanceof HomeLight) {
+        List<HomeLight> light = Collections.singletonList((HomeLight) items.get(i));
+        for (PointSource source : LightExporter.export(light, homeLightColor, transforms, report)) {
+          int node = addChild(pointLightNode(source));
+          nodesOfItems.get(i).add(node);
+          points.add(source.withNode(node));
+        }
+      }
+    }
+    return points;
+  }
+
+  /**
+   * A {@code KHR_lights_punctual} point light at the source (docs/scene-contract.md section 8): glTF wants a colour
+   * in 0..1, so the colour is divided by its largest channel {@code m}, which the intensity carries instead.
+   */
+  private Map<String, Object> pointLightNode(PointSource source) {
+    float[] color = source.color();
+    double max = Math.max(color[0], Math.max(color[1], color[2]));
+    List<Object> unitColor = new ArrayList<Object>(3);
+    for (float channel : color) {
+      unitColor.add(max > 0 ? channel / max : 0.0);
+    }
+    int light = glb.addPointLight(map("color", unitColor,
+        "intensity", LightUnits.pointIntensity_cd(source.power_W(), max)));
+    return map("name", source.objectId() + " source " + source.sourceIndex(),
+        "translation", list(source.position()),
+        "extensions", map(LIGHTS_EXTENSION, map("light", light)),
+        "extras", map("sh3d", map("id", source.objectId(), "type", "light")));
+  }
+
+  // ---- building the tree ----
+
+  private static Map<String, Object> map(Object... keyValues) {
+    Map<String, Object> result = new LinkedHashMap<String, Object>();
+    for (int i = 0; i < keyValues.length; i += 2) {
+      result.put((String) keyValues[i], keyValues[i + 1]);
+    }
+    return result;
+  }
+
+  private static List<Object> list(double[] values) {
+    List<Object> list = new ArrayList<Object>(values.length);
+    for (double value : values) {
+      list.add(value);
+    }
+    return list;
+  }
+}

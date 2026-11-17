@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.exporter;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.eteks.sweethome3d.model.Camera;
+import com.eteks.sweethome3d.model.Compass;
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.ObserverCamera;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.GregorianCalendar;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TimeZone;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The {@code SH3D_render} document (AC-10-1): a writer fed fixed inputs writes JSON that the schema accepts, next to a
+ * tiny {@code .glb} whose nodes it names. The package lands in build/test-packages/json-only, which
+ * {@code ./gradlew validateTestPackages} checks with tools/validate_package.py (glTF validator, schema, hash).
+ * Expected config values are read from config/*.json, never written here as literals.
+ */
+class RenderJsonWriterTest {
+  private static final ObjectMapper JSON = new ObjectMapper();
+  private static final int GROUND_COLOR = 0x808080;
+  private static final int HOME_LIGHT_COLOR = 0xD0D0D0;
+  private static final Instant EXPORTED_AT = Instant.parse("2026-11-17T10:00:00Z");
+
+  @TempDir
+  Path tempDir;
+
+  private final ExportConfig config = ExportConfig.load();
+
+  // ---- fixed inputs ----
+
+  private static ExportOptions options(int width, int height) {
+    return new ExportOptions(width, height, "standard", "auto", true, "7.6.1", "0.1.0", EXPORTED_AT, "Maison d'été");
+  }
+
+  /** The example JSON's camera (normal lens). */
+  private static CameraPose normalLensCamera(int width, int height) {
+    ObserverCamera camera = new ObserverCamera(500, 1500, 170, 0.523599f, 0.174533f, 1.099557f);
+    camera.setLens(Camera.Lens.NORMAL);
+    return CameraExporter.compute(camera, width, height);
+  }
+
+  private SunSkyInfo noonInJune() {
+    Compass compass = new Compass(0, 0, 100);
+    compass.setLatitude((float) Math.toRadians(31.95));
+    compass.setLongitude((float) Math.toRadians(35.93));
+    compass.setTimeZone("Asia/Amman");
+    Calendar calendar = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+    calendar.clear();
+    calendar.set(2026, Calendar.JUNE, 21, 12, 0, 0);
+    return SunSky.compute(compass, calendar.getTimeInMillis(), HOME_LIGHT_COLOR, GROUND_COLOR, config);
+  }
+
+  private static Map<String, Object> map(Object... keyValues) {
+    Map<String, Object> result = new LinkedHashMap<String, Object>();
+    for (int i = 0; i < keyValues.length; i += 2) {
+      result.put((String) keyValues[i], keyValues[i + 1]);
+    }
+    return result;
+  }
+
+  private static Map<String, Object> sh3d(String id, String type) {
+    return map("sh3d", map("id", id, "type", type));
+  }
+
+  /**
+   * A .glb with the node layout of an export: 0 root, 1 camera, 2 ground, 3 a wall, 4 a lamp, 5 the lamp's point light.
+   * Returns its SHA-256.
+   */
+  private static String writeGlb(Path folder, CameraPose camera) throws Exception {
+    try (GlbWriter glb = new GlbWriter(folder)) {
+      List<Object> children = new ArrayList<Object>();
+      glb.addNode(map("name", "SH3D_world", "rotation", AxisConvention.ROOT_ROTATION, "children", children));
+      int cameraIndex = glb.addCamera(map("type", "perspective",
+          "perspective", map("aspectRatio", camera.aspectRatio(), "yfov", camera.yfovRad(), "znear", 0.01)));
+      children.add(glb.addNode(map("name", "camera", "camera", cameraIndex)));
+      int material = glb.addMaterial(map("pbrMetallicRoughness", map("baseColorFactor", Arrays.asList(1, 1, 1, 1))));
+      int mesh = glb.addMesh(Collections.singletonList(map(
+          "attributes", map("POSITION", glb.positions(new float[] {0, 0, 0, 1, 0, 0, 0, 1, 0})),
+          "indices", glb.indices(new int[] {0, 1, 2}), "material", material)));
+      children.add(glb.addNode(map("name", "sh3d:ground", "mesh", mesh, "extras", sh3d("sh3d:ground", "ground"))));
+      children.add(glb.addNode(map("name", "wall-1", "mesh", mesh, "extras", sh3d("wall-1", "wall"))));
+      children.add(glb.addNode(map("name", "lamp-1", "mesh", mesh, "extras", sh3d("lamp-1", "light"))));
+      int light = glb.addPointLight(map("color", Arrays.asList(1, 1, 1), "intensity", 63.5));
+      children.add(glb.addNode(map("name", "lamp-1 source 0", "translation", Arrays.asList(1.0, -2.0, 1.5),
+          "extensions", map("KHR_lights_punctual", map("light", light)), "extras", sh3d("lamp-1", "light"))));
+      return glb.write(folder.resolve(PackageCheck.GLB_NAME));
+    }
+  }
+
+  private static List<ObjectEntry> objects() {
+    return Arrays.asList(
+        new ObjectEntry("sh3d:ground", "ground", null, null, new int[] {2}),
+        new ObjectEntry("wall-1", "wall", null, null, new int[] {3}),
+        new ObjectEntry("lamp-1", "light", "level-1", "Lampe d'été", new int[] {4, 5}));
+  }
+
+  private static List<PointSource> points() {
+    return Collections.singletonList(new PointSource("lamp-1", 0, new double[] {1, -2, 1.5}, 0.0325,
+        LightUnits.pointPower_W(0.5f), LightUnits.pointColor(0xFFFFFF, HOME_LIGHT_COLOR), 0.5f).withNode(5));
+  }
+
+  /** Writes the JSON of the fixed inputs into {@code folder}, next to {@link #writeGlb}'s file, and returns it parsed. */
+  private JsonNode writePackage(Path folder) throws Exception {
+    Files.createDirectories(folder);
+    CameraPose camera = normalLensCamera(1024, 768);
+    String hash = writeGlb(folder, camera);
+    ExportReport report = new ExportReport();
+    report.add("G6", "removedTriangles", 12);
+    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(), points(), objects(), 2, false, GROUND_COLOR,
+        hash, report, config, folder.resolve(PackageCheck.JSON_NAME));
+    return PackageCheck.readJson(folder);
+  }
+
+  private static JsonNode tunables() throws Exception {
+    return JSON.readTree(new File(System.getProperty("sunroom.configDir"), "tunables.json"));
+  }
+
+  private static double lin(double c) {
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  // ---- the package ----
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_jsonOnlyPackageNamesItsGlbAndEveryNodeItHolds() throws Exception {
+    Path folder = new File(System.getProperty("sunroom.testPackages"), "json-only").toPath();
+
+    JsonNode render = writePackage(folder);
+
+    assertEquals(Collections.emptyList(), PackageCheck.problems(folder));
+    assertEquals("0.1.0", render.get("contractVersion").asText());
+    assertEquals("{\"length\":\"m\",\"up\":\"+Z\",\"handedness\":\"right\"}", render.get("units").toString());
+    assertEquals("scene.glb", render.get("gltf").get("uri").asText());
+    assertEquals(0, render.get("gltf").get("rootNode").asInt());
+    assertEquals(1, render.get("camera").get("node").asInt());
+    assertEquals(2, render.get("environment").get("ground").get("node").asInt());
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_theJsonIsUtf8WithTheHomeNameAsWritten() throws Exception {
+    writePackage(tempDir);
+
+    String text = new String(Files.readAllBytes(tempDir.resolve(PackageCheck.JSON_NAME)), StandardCharsets.UTF_8);
+    assertTrue(text.contains("\"homeName\":\"Maison d'été\""), "raw UTF-8, not escaped or Cp1252: " + text);
+    assertTrue(text.contains("Lampe d'été"));
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_sourceNamesSweetHome3DTheRunningVersionsAndSunroom() throws Exception {
+    JsonNode source = writePackage(tempDir).get("source");
+
+    assertEquals("Sweet Home 3D", source.get("application").asText());
+    assertEquals("7.6.1", source.get("applicationVersion").asText());
+    assertEquals(Home.CURRENT_VERSION, source.get("homeVersion").asLong());
+    assertEquals("{\"name\":\"Sunroom\",\"version\":\"0.1.0\"}", source.get("plugin").toString());
+    assertEquals("2026-11-17T10:00:00Z", source.get("exportedAt").asText());
+    assertEquals("Maison d'été", source.get("homeName").asText());
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_qualityIsThePresetsStopsFromTheTunables() throws Exception {
+    JsonNode render = writePackage(tempDir);
+    JsonNode quality = render.get("quality");
+    JsonNode standard = tunables().get("presets").get("standard");
+
+    assertEquals("standard", quality.get("preset").asText());
+    assertTrue(quality.get("haltSamples").isIntegralNumber(), "the schema wants an integer");
+    assertEquals(standard.get("haltSamples").asInt(), quality.get("haltSamples").asInt());
+    assertEquals(standard.get("haltTime_s").asDouble(), quality.get("haltTime_s").asDouble(), 0);
+    assertTrue(quality.get("maxPathDepth").isIntegralNumber(), "the schema wants an integer");
+    assertEquals(standard.get("maxPathDepth").asInt(), quality.get("maxPathDepth").asInt());
+    assertEquals("auto", quality.get("device").asText());
+    assertTrue(quality.get("denoise").asBoolean());
+    assertEquals("{\"tonemap\":\"auto\",\"exposure_EV\":0,\"output\":\"sRGB\"}",
+        render.get("imagePipeline").toString());
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_cameraIsNodeOneWithTheNormalLensDepthOfField() throws Exception {
+    JsonNode render = writePackage(tempDir);
+    JsonNode camera = render.get("camera");
+
+    assertEquals("{\"width\":1024,\"height\":768}", render.get("image").toString());
+    assertEquals("observer", camera.get("kind").asText());
+    assertEquals("normal", camera.get("lens").asText());
+    assertEquals(63, camera.get("horizontalFov_deg").asDouble(), 0.01);
+    assertEquals(2.5, camera.get("dof").get("focusDistance_m").asDouble(), 1e-12);
+    assertEquals(0.01, camera.get("dof").get("lensRadius_m").asDouble(), 1e-12);
+    assertEquals(500, camera.get("sh3d").get("x_cm").asDouble(), 1e-3);
+    assertEquals(3, camera.get("position").size());
+  }
+
+  @Test
+  void aFisheyeImageHasTheShapeOfTh25AndNoDepthOfField() throws Exception {
+    ObserverCamera fisheye = new ObserverCamera(0, 0, 170, 0, 0, 1);
+    fisheye.setLens(Camera.Lens.FISHEYE);
+    int[] shape = CameraExporter.imageShape(Camera.Lens.FISHEYE, 1024, 768, config);
+    CameraPose pose = CameraExporter.compute(fisheye, shape[0], shape[1]);
+
+    RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(), new ExportReport(), config,
+        tempDir.resolve(PackageCheck.JSON_NAME));
+
+    JsonNode render = PackageCheck.readJson(tempDir);
+    assertEquals(shape[0], render.get("image").get("width").asInt(), "the requested width");
+    assertEquals(shape[1], render.get("image").get("height").asInt(), "TH-25's fisheye height, not the requested 768");
+    assertFalse(render.get("camera").has("dof"), "only the normal lens has depth of field");
+  }
+
+  private static String zeros() {
+    return "0000000000000000000000000000000000000000000000000000000000000000";
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_environmentHasTheGroundTheSunAndThePhysicalSkyByDay() throws Exception {
+    JsonNode environment = writePackage(tempDir).get("environment");
+    JsonNode ground = environment.get("ground");
+    double grey = lin(0x80 / 255.0);
+
+    assertEquals(grey, ground.get("color").get(0).asDouble(), 1e-6);
+    assertEquals(grey, ground.get("color").get(2).asDouble(), 1e-6);
+    assertFalse(ground.get("textured").asBoolean());
+    assertEquals(-0.001, ground.get("topElevation_m").asDouble(), 0, "G3, the schema's const");
+    assertTrue(environment.get("sun").get("enabled").asBoolean());
+    assertEquals("physical", environment.get("sky").get("mode").asText());
+    assertEquals("Asia/Amman", environment.get("compass").get("timeZone").asText());
+    assertEquals("[1.0,1.0,1.0]", environment.get("homeLightColor").toString());
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_lightsHoldTheCalibrationThePointSourcesAndNoMeshOrAreaLights() throws Exception {
+    JsonNode lights = writePackage(tempDir).get("lights");
+    JsonNode units = tunables().get("lightUnits");
+    JsonNode point = lights.get("point").get(0);
+
+    assertEquals("sunflow-parity-v1", lights.get("calibration").get("model").asText());
+    assertEquals(units.get("kPoint_W").asDouble(), lights.get("calibration").get("kPoint_W").asDouble(), 0);
+    assertEquals("[]", lights.get("mesh").toString(), "Phase 1: no mesh lights");
+    assertEquals("[]", lights.get("area").toString(), "Phase 1: no ceiling lights");
+    assertEquals(1, lights.get("point").size());
+    assertEquals("lamp-1", point.get("objectId").asText());
+    assertEquals(0, point.get("sourceIndex").asInt());
+    assertEquals(5, point.get("node").asInt());
+    assertEquals(0.0325, point.get("radius_m").asDouble(), 0);
+    assertEquals(units.get("kPoint_W").asDouble() * 0.25, point.get("power_W").asDouble(), 1e-9);
+    assertEquals(0.5, point.get("sh3dPower").asDouble(), 0);
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_objectsListIdTypeLevelNameAndNodes() throws Exception {
+    JsonNode objects = writePackage(tempDir).get("objects");
+
+    assertEquals("{\"id\":\"sh3d:ground\",\"type\":\"ground\",\"nodes\":[2],\"levelId\":null,\"name\":null}",
+        objects.get(0).toString());
+    assertEquals("{\"id\":\"lamp-1\",\"type\":\"light\",\"nodes\":[4,5],\"levelId\":\"level-1\",\"name\":\"Lampe d'été\"}",
+        objects.get(2).toString());
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_theExportReportIsWrittenAsCounted() throws Exception {
+    assertEquals("{\"G6\":{\"removedTriangles\":12}}", writePackage(tempDir).get("exportReport").toString());
+  }
+
+  // ---- bad input ----
+
+  @Test
+  void aPointSourceWithoutItsNodeIsRefused() throws Exception {
+    PointSource unplaced = new PointSource("lamp-1", 0, new double[] {0, 0, 0}, 0.0325, 60, new float[] {1, 1, 1}, 0.5);
+
+    assertThrows(IllegalArgumentException.class, () -> RenderJsonWriter.write(options(10, 10),
+        normalLensCamera(10, 10), noonInJune(), Collections.singletonList(unplaced),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(), new ExportReport(), config,
+        tempDir.resolve(PackageCheck.JSON_NAME)));
+  }
+
+  @Test
+  void exportOptionsRefuseWhatTheContractCannotHold() {
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(0, 10, "standard", "auto", true, "7.6.1",
+        "0.1.0", EXPORTED_AT, null), "width 0");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(16385, 10, "standard", "auto", true, "7.6.1",
+        "0.1.0", EXPORTED_AT, null), "wider than the schema allows");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "custom", "auto", true, "7.6.1",
+        "0.1.0", EXPORTED_AT, null), "custom stops are not in the options");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "tpu", true, "7.6.1",
+        "0.1.0", EXPORTED_AT, null), "device");
+  }
+
+  @Test
+  void objectEntriesRefuseAnUnknownType() {
+    assertThrows(IllegalArgumentException.class, () -> new ObjectEntry("x", "label", null, null, new int[0]));
+    assertThrows(IllegalArgumentException.class, () -> new ObjectEntry("", "wall", null, null, new int[0]));
+  }
+}

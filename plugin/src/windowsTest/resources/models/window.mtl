@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Materials of window.obj: an opaque frame and a glass pane (d 0.3 is transparency 0.7, OBJLoader.java:1727-1743).
+newmtl frame
+Kd 0.9 0.9 0.9
+newmtl glass
+Kd 0.6 0.8 0.9
+d 0.3

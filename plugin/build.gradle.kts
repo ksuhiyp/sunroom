@@ -87,8 +87,21 @@ val generateExportConfig = tasks.register("generateExportConfig") {
     }
 }
 
+// Test helpers both test source sets use (a .glb parser, the package cross-check): plain Java and Jackson, no
+// tests of their own. Their classes land on the WSL test classpath and are staged with the windowsTest classes.
+val testSupport: SourceSet = sourceSets.create("testSupport") {
+    compileClasspath += sourceSets.main.get().output
+}
+dependencies {
+    "testSupportImplementation"("com.fasterxml.jackson.core:jackson-databind:2.23.0")
+}
+
 // Unit tests run in WSL, headless on purpose: Java 3D refuses headless mode, so code that builds a
 // Java 3D node fails loudly here and belongs in a windowsTest instead (see below).
+sourceSets.test {
+    compileClasspath += testSupport.output
+    runtimeClasspath += testSupport.output
+}
 dependencies {
     testImplementation(sh3d)
     testImplementation(platform("org.junit:junit-bom:5.14.4"))
@@ -97,7 +110,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 // Packages the tests write for the validator (validateTestPackages below): one folder each, holding
-// scene.glb and scene.sh3d_render.json. Windows-exported packages are copied in by hand.
+// scene.glb and scene.sh3d_render.json. tools/windows_test.sh copies the windowsTest packages in.
 val testPackagesDir = layout.buildDirectory.dir("test-packages")
 val schemaExample = rootDir.resolve("../schema/examples/example-home.sh3d_render.json")
 tasks.test {
@@ -108,7 +121,10 @@ tasks.test {
     systemProperty("sunroom.testPackages", testPackagesDir.get().asFile.path)
     inputs.files(thresholdsJson, tunablesJson, schemaExample)
     // A test run that finds its packages gone (a deleted build/test-packages) must run again, not stay "up to date".
-    outputs.upToDateWhen { testPackagesDir.get().asFile.resolve("triangle/scene.glb").isFile }
+    outputs.upToDateWhen {
+        val written = listOf("triangle/scene.glb", "json-only/scene.sh3d_render.json")
+        written.all { testPackagesDir.get().asFile.resolve(it).isFile }
+    }
 }
 
 tasks.processResources {
@@ -151,14 +167,14 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
 }
 tasks.check { dependsOn(integrationTestTask) }
 
-// AC-10-1 gate: every package under build/test-packages (the unit tests write theirs; Windows-exported ones
-// are copied in by hand) must pass the glTF validator (at most TH-14 errors), the schema and the hash check.
+// AC-10-1 gate: every package under build/test-packages (the unit tests write theirs; tools/windows_test.sh copies
+// the windowsTest ones in) must pass the glTF validator (at most TH-14 errors), the schema and the hash check.
 // Setup: `npm ci --prefix tools/gltf-validator` and the repo's .venv (CLAUDE.md, Commands). It validates what
-// is there, so it runs after `test` but does not depend on it; `check` runs both.
+// is there, so it runs after `test` and `windowsTest` but depends on neither; `check` runs it after `test`.
 val validateTestPackages = tasks.register<Exec>("validateTestPackages") {
     description = "Validates the packages in build/test-packages with the glTF validator, the schema and the hash (AC-10-1)."
     group = "verification"
-    mustRunAfter(tasks.test)
+    mustRunAfter(tasks.test, "windowsTest")
     workingDir = projectDir
     doFirst {
         val packages = testPackagesDir.get().asFile.listFiles { file -> file.isDirectory }.orEmpty().sortedBy { it.name }
@@ -174,8 +190,8 @@ tasks.check { dependsOn(validateTestPackages) }
 // cannot run in the WSL `test` task. tools/windows_test.sh runs them in SH3D's own Java on the Windows
 // desktop. `build` does not run them; run `./gradlew windowsTest`.
 val windowsTest: SourceSet = sourceSets.create("windowsTest") {
-    compileClasspath += sourceSets.main.get().output
-    runtimeClasspath += sourceSets.main.get().output
+    compileClasspath += sourceSets.main.get().output + testSupport.output
+    runtimeClasspath += sourceSets.main.get().output + testSupport.output
 }
 // `check` (and so `build`) compiles the windowsTest classes without running them, so an API change that breaks
 // them fails in WSL too.

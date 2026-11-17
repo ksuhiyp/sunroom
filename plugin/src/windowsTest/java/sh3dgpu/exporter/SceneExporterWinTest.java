@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.exporter;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.eteks.sweethome3d.model.Camera;
+import com.eteks.sweethome3d.model.CatalogDoorOrWindow;
+import com.eteks.sweethome3d.model.CatalogLight;
+import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
+import com.eteks.sweethome3d.model.CatalogTexture;
+import com.eteks.sweethome3d.model.Compass;
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeDoorOrWindow;
+import com.eteks.sweethome3d.model.HomeLight;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.HomeTexture;
+import com.eteks.sweethome3d.model.Label;
+import com.eteks.sweethome3d.model.Level;
+import com.eteks.sweethome3d.model.LightSource;
+import com.eteks.sweethome3d.model.PieceOfFurniture;
+import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.Sash;
+import com.eteks.sweethome3d.model.Wall;
+import com.eteks.sweethome3d.tools.URLContent;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.awt.EventQueue;
+import java.lang.reflect.InvocationTargetException;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.GregorianCalendar;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TimeZone;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Whole exports (AC-10-1, AC-10-2, AC-11-1; Review Focus 1, 3 and 5): a home built in the test, snapshotted on the
+ * Swing event thread and exported off it by {@link SceneExporter}, as Export Render Scene… does. Builds Java 3D nodes,
+ * so it runs on Windows in SH3D's own Java. Each package is written to {@code sunroom.out/packages/<name>};
+ * tools/windows_test.sh copies those folders into build/test-packages, where {@code ./gradlew validateTestPackages}
+ * runs the glTF validator, the schema and the hash check on them. Here, {@link PackageCheck} cross-checks every node
+ * index of the JSON against the {@code .glb}.
+ */
+class SceneExporterWinTest {
+  private static final Path PACKAGES = Paths.get(System.getProperty("sunroom.out"), "packages");
+  private static final String TIME_ZONE = "Asia/Amman";
+  private static final double TIGHT = 1e-6;
+
+  // ---- homes ----
+
+  /** A model under the windowsTest resources' models/ folder. */
+  private static URLContent model(String name) {
+    URL url = SceneExporterWinTest.class.getResource("/models/" + name);
+    assertNotNull(url, "test resource models/" + name);
+    return new URLContent(url);
+  }
+
+  private static HomePieceOfFurniture box(float x, float y, float size) {
+    HomePieceOfFurniture box = new HomePieceOfFurniture(new CatalogPieceOfFurniture(null, "box", null, null,
+        model("box.obj"), size, size, size, 0, true, PieceOfFurniture.IDENTITY_ROTATION, null, true, null, null));
+    box.setX(x);
+    box.setY(y);
+    return box;
+  }
+
+  /** A 30 x 30 x 150 cm lamp (box model) with two sources near its top, at power 0.5. */
+  private static HomeLight lamp(float x, float y) {
+    LightSource[] sources = {new LightSource(0.25f, 0.5f, 0.9f, 0xFFFFFF), new LightSource(0.75f, 0.5f, 0.9f, 0xFFE0C0)};
+    CatalogLight catalog = new CatalogLight("lamp", "lamp", null, model("box.obj"), model("box.obj"), 30, 30, 150, 0,
+        true, sources, PieceOfFurniture.IDENTITY_ROTATION, null, true, null, null);
+    HomeLight lamp = new HomeLight(catalog);
+    lamp.setX(x);
+    lamp.setY(y);
+    lamp.setPower(0.5f);
+    return lamp;
+  }
+
+  /** A 100 x 10 x 120 cm window (frame and glass pane) in the wall at y = 400, 80 cm above the floor. */
+  private static HomeDoorOrWindow window(float x) {
+    HomeDoorOrWindow window = new HomeDoorOrWindow(new CatalogDoorOrWindow("window", "window", null, null,
+        model("window.obj"), 100, 10, 120, 80, true, 1, 0, new Sash[0], PieceOfFurniture.IDENTITY_ROTATION, null,
+        true, null, null));
+    window.setX(x);
+    window.setY(400);
+    return window;
+  }
+
+  /** Four walls around 800 x 400 cm, one between two 400 x 400 rooms; walls and rooms on {@code level}. */
+  private static void addTwoRooms(Home home, Level level) {
+    float[][] corners = {{0, 0}, {800, 0}, {800, 400}, {0, 400}};
+    for (int i = 0; i < 4; i++) {
+      float[] a = corners[i];
+      float[] b = corners[(i + 1) % 4];
+      addWall(home, level, new Wall(a[0], a[1], b[0], b[1], 10, 250));
+    }
+    addWall(home, level, new Wall(400, 0, 400, 400, 10, 250));
+    Room textured = new Room(new float[][] {{0, 0}, {400, 0}, {400, 400}, {0, 400}});
+    textured.setName("séjour");
+    textured.setFloorTexture(new HomeTexture(new CatalogTexture("floor", model("texture.jpg"), 50, 50)));
+    Room plain = new Room(new float[][] {{400, 0}, {800, 0}, {800, 400}, {400, 400}});
+    for (Room room : new Room[] {textured, plain}) {
+      home.addRoom(room);
+      if (level != null) {
+        room.setLevel(level);   // after adding: Home.add* puts an item on the selected level
+      }
+    }
+  }
+
+  private static void addWall(Home home, Level level, Wall wall) {
+    home.addWall(wall);
+    if (level != null) {
+      wall.setLevel(level);   // after adding: Home.add* puts an item on the selected level
+    }
+  }
+
+  /**
+   * The two-room home: walls, a textured floor, a glass window, a box and a lit lamp, seen by the virtual visitor (a
+   * new home shows the aerial view), so the rooms have ceilings.
+   */
+  private static Home twoRoomHome() {
+    Home home = new Home();
+    home.setCamera(home.getObserverCamera());
+    addTwoRooms(home, null);
+    home.addPieceOfFurniture(window(200));
+    home.addPieceOfFurniture(box(600, 200, 60));
+    home.addPieceOfFurniture(lamp(200, 200));
+    return home;
+  }
+
+  /** SH3D keeps the wall-clock time of the compass's zone as if it were UTC (Camera.convertTimeToTimeZone). */
+  private static long localTime(int year, int month, int day, int hour, int minute) {
+    Calendar calendar = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+    calendar.clear();
+    calendar.set(year, month - 1, day, hour, minute, 0);
+    return calendar.getTimeInMillis();
+  }
+
+  // ---- export ----
+
+  private static HomeSnapshot snapshot(final Home home) throws Exception {
+    final HomeSnapshot[] snapshot = new HomeSnapshot[1];
+    try {
+      EventQueue.invokeAndWait(new Runnable() {
+        @Override
+        public void run() {
+          snapshot[0] = HomeSnapshot.take(home);
+        }
+      });
+    } catch (InvocationTargetException e) {
+      throw (Exception) e.getCause();
+    }
+    return snapshot[0];
+  }
+
+  /** Snapshots {@code home} on the event thread and exports it from this (test) thread into packages/{@code name}. */
+  private static ScenePackage export(Home home, String name) throws Exception {
+    HomeSnapshot snapshot = snapshot(home);
+    ExportOptions options = new ExportOptions(800, 600, "standard", "auto", true, "7.6.1", "0.1.0", Instant.now(),
+        snapshot.homeName());
+    Path folder = PACKAGES.resolve(name);
+    ScenePackage exported = SceneExporter.export(snapshot, options, folder);
+    assertEquals(Collections.emptyList(), PackageCheck.problems(folder), name);
+    return exported;
+  }
+
+  private static JsonNode gltf(ScenePackage exported) throws Exception {
+    return new Glb(exported.glb()).json;
+  }
+
+  private static JsonNode objectWithId(JsonNode render, String id) {
+    for (JsonNode object : render.get("objects")) {
+      if (id.equals(object.get("id").asText())) {
+        return object;
+      }
+    }
+    return null;
+  }
+
+  private static Set<String> materialExtensions(JsonNode gltf) {
+    Set<String> names = new HashSet<String>();
+    for (JsonNode material : gltf.path("materials")) {
+      material.path("extensions").fieldNames().forEachRemaining(names::add);
+    }
+    return names;
+  }
+
+  private static List<JsonNode> nodesWithPointLights(JsonNode gltf) {
+    List<JsonNode> nodes = new ArrayList<JsonNode>();
+    for (JsonNode node : gltf.get("nodes")) {
+      if (node.path("extensions").has("KHR_lights_punctual")) {
+        nodes.add(node);
+      }
+    }
+    return nodes;
+  }
+
+  // ---- the two-room home ----
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_twoRoomHomeIsAPackageWhoseHashAndNodesMatchItsObjects() throws Exception {
+    Home home = twoRoomHome();
+    Label label = new Label("salle à manger", 600, 300);
+    label.setPitch(0f);   // shown in 3D, so skipped and counted (D1)
+    home.addLabel(label);
+
+    ScenePackage exported = export(home, "two-rooms");
+
+    assertEquals(PACKAGES.resolve("two-rooms").resolve("scene.glb"), exported.glb());
+    assertEquals(PACKAGES.resolve("two-rooms").resolve("scene.sh3d_render.json"), exported.json());
+    assertEquals(PackageCheck.sha256(exported.glb()), exported.sha256(), "the hash is the file's");
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    assertEquals(exported.sha256(), render.get("gltf").get("sha256").asText());
+    List<String> ids = new ArrayList<String>();
+    for (JsonNode object : render.get("objects")) {
+      ids.add(object.get("id").asText());
+      assertFalse(object.get("nodes").size() == 0, object.get("id") + " exported no node");
+    }
+    List<String> expected = new ArrayList<String>(Collections.singletonList("sh3d:ground"));
+    for (Wall wall : home.getWalls()) {
+      expected.add(wall.getId());
+    }
+    for (Room room : home.getRooms()) {
+      expected.add(room.getId());
+    }
+    for (HomePieceOfFurniture piece : home.getFurniture()) {
+      expected.add(piece.getId());
+    }
+    assertEquals(expected, ids, "the ground, then every item in the snapshot's order, by SH3D id");
+    assertEquals("light", objectWithId(render, home.getFurniture().get(2).getId()).get("type").asText());
+    assertEquals("furniture", objectWithId(render, home.getFurniture().get(0).getId()).get("type").asText(),
+        "a window is furniture");
+    assertEquals("séjour", objectWithId(render, home.getRooms().get(0).getId()).get("name").asText());
+    assertEquals(1, render.get("exportReport").get("D1").get("skippedItems").asInt(), "the 3D label");
+    assertEquals(render.get("exportReport").toString(),
+        new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(exported.report()).toString(),
+        "the package's report is the JSON's");
+  }
+
+  @Test
+  @Tag("AC-10-2")
+  void AC_10_2_twoRoomHomeHasTheRootTheTexturedFloorTheGlassAndOpaqueWalls() throws Exception {
+    Home home = twoRoomHome();
+
+    ScenePackage exported = export(home, "two-rooms-materials");
+
+    JsonNode gltf = gltf(exported);
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    JsonNode root = gltf.get("nodes").get(0);
+    assertEquals("SH3D_world", root.get("name").asText());
+    assertEquals("[-0.70710678,0.0,0.0,0.70710678]", root.get("rotation").toString());
+    assertTrue(materialExtensions(gltf).contains("KHR_materials_transmission"), "the window's pane is glass (T9)");
+    assertEquals(1, gltf.get("images").size(), "one image for the floor's one texture");
+    assertEquals("image/jpeg", gltf.get("images").get(0).get("mimeType").asText(), "the JPEG's own bytes");
+    JsonNode floorNode = gltf.get("nodes").get(objectWithId(render, home.getRooms().get(0).getId())
+        .get("nodes").get(0).asInt());
+    boolean texturedFloor = false;
+    for (JsonNode primitive : gltf.get("meshes").get(floorNode.get("mesh").asInt()).get("primitives")) {
+      JsonNode material = gltf.get("materials").get(primitive.get("material").asInt());
+      texturedFloor |= material.path("pbrMetallicRoughness").has("baseColorTexture")
+          && primitive.get("attributes").has("TEXCOORD_0");
+    }
+    assertTrue(texturedFloor, "the first room's floor carries its texture");
+    for (Wall wall : home.getWalls()) {
+      JsonNode wallNode = gltf.get("nodes").get(objectWithId(render, wall.getId()).get("nodes").get(0).asInt());
+      for (JsonNode primitive : gltf.get("meshes").get(wallNode.get("mesh").asInt()).get("primitives")) {
+        JsonNode material = gltf.get("materials").get(primitive.get("material").asInt());
+        assertEquals("OPAQUE", material.get("alphaMode").asText(), "G4: walls are opaque");
+        assertFalse(material.has("extensions"), "G4: walls are never transmissive");
+      }
+    }
+    assertEquals(0, render.get("exportReport").path("G8").path("texturesNotEmbedded").asInt(), "every texture embedded");
+  }
+
+  @Test
+  @Tag("AC-11-1")
+  void AC_11_1_theLampsSourcesAreThePointLights() throws Exception {
+    Home home = twoRoomHome();
+    HomeLight lamp = (HomeLight) home.getFurniture().get(2);
+
+    ScenePackage exported = export(home, "two-rooms-lights");
+
+    JsonNode gltf = gltf(exported);
+    JsonNode points = PackageCheck.readJson(exported.json().getParent()).get("lights").get("point");
+    assertEquals(2, points.size(), "one entry per source of the lamp");
+    assertEquals(2, nodesWithPointLights(gltf).size());
+    JsonNode lights = gltf.get("extensions").get("KHR_lights_punctual").get("lights");
+    // Source 0 at normalised (0.25, 0.5, 0.9): Java 3D offset (x - 0.5, z - 0.5, 0.5 - y) * size = (-7.5, 60, 0) cm
+    // from the lamp's centre (200, 75, 200), so C = (192.5, -200, 135) / 100.
+    double[][] expected = {{1.925, -2.0, 1.35}, {2.075, -2.0, 1.35}};
+    for (int i = 0; i < 2; i++) {
+      JsonNode point = points.get(i);
+      assertEquals(lamp.getId(), point.get("objectId").asText());
+      assertEquals(i, point.get("sourceIndex").asInt());
+      double[] position = {point.get("position").get(0).asDouble(), point.get("position").get(1).asDouble(),
+                           point.get("position").get(2).asDouble()};
+      assertArrayEquals(expected[i], position, 1e-5, "G19 source " + i);
+      JsonNode node = gltf.get("nodes").get(point.get("node").asInt());
+      for (int axis = 0; axis < 3; axis++) {
+        assertEquals(position[axis], node.get("translation").get(axis).asDouble(), TIGHT, "node at the source");
+      }
+      JsonNode light = lights.get(node.get("extensions").get("KHR_lights_punctual").get("light").asInt());
+      double max = 0;
+      for (JsonNode channel : point.get("color")) {
+        max = Math.max(max, channel.asDouble());
+      }
+      for (int c = 0; c < 3; c++) {
+        assertEquals(point.get("color").get(c).asDouble() / max, light.get("color").get(c).asDouble(), TIGHT,
+            "glTF colour = colour / max channel");
+      }
+      assertEquals(LightUnits.pointIntensity_cd(point.get("power_W").asDouble(), max),
+          light.get("intensity").asDouble(), 1e-9, "candela per LightUnits");
+    }
+  }
+
+  @Test
+  @Tag("AC-11-1")
+  void AC_11_1_aLampAtPowerZeroExportsNoPointLight() throws Exception {
+    Home home = twoRoomHome();
+    HomeLight lamp = (HomeLight) home.getFurniture().get(2);
+    lamp.setPower(0);
+
+    ScenePackage exported = export(home, "lamp-off");
+
+    JsonNode gltf = gltf(exported);
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    assertEquals(0, render.get("lights").get("point").size(), "no contribution at power 0");
+    assertTrue(nodesWithPointLights(gltf).isEmpty(), "no KHR_lights_punctual node");
+    assertFalse(gltf.has("extensions"), "no KHR_lights_punctual lights at all");
+    assertFalse(gltf.get("extensionsUsed").toString().contains("KHR_lights_punctual"));
+    assertEquals(1, objectWithId(render, lamp.getId()).get("nodes").size(), "the lamp's own mesh is still there");
+  }
+
+  // ---- Review Focus 1, 3, 5 ----
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_aHomeWithANonAsciiNameExportsIntoANonAsciiFolder() throws Exception {
+    Home home = twoRoomHome();
+    home.setName("C:\\Users\\Suhayb\\Documents\\Maison d'été.sh3d");
+
+    ScenePackage exported = export(home, "jöb Ω 1");
+
+    assertTrue(Files.isRegularFile(PACKAGES.resolve("jöb Ω 1").resolve("scene.glb")));
+    assertTrue(Files.isRegularFile(PACKAGES.resolve("jöb Ω 1").resolve("scene.sh3d_render.json")));
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());   // strict UTF-8, not Cp1252
+    assertEquals("Maison d'été", render.get("source").get("homeName").asText());
+    assertEquals("scene.glb", render.get("gltf").get("uri").asText());
+    String text = new String(Files.readAllBytes(exported.json()), java.nio.charset.StandardCharsets.UTF_8);
+    assertTrue(text.contains("Maison d'été") && text.contains("séjour"), "the names as UTF-8 bytes, not escapes");
+  }
+
+  @Test
+  @Tag("AC-18-1")
+  void AC_18_1_aHiddenLevelExportsNoObjectsAndNoPointLights() throws Exception {
+    Home home = new Home();
+    Level ground = new Level("rez-de-chaussée", 0, 12, 250);
+    Level hidden = new Level("étage", 262, 12, 250);
+    home.addLevel(ground);
+    home.addLevel(hidden);
+    home.setSelectedLevel(ground);
+    addWall(home, ground, new Wall(0, 0, 800, 0, 10, 250));
+    addTwoRooms(home, hidden);
+    HomePieceOfFurniture sofa = box(600, 200, 80);
+    HomeLight hiddenLamp = lamp(200, 200);
+    for (HomePieceOfFurniture piece : new HomePieceOfFurniture[] {sofa, hiddenLamp}) {
+      home.addPieceOfFurniture(piece);
+      piece.setLevel(hidden);
+    }
+    hidden.setViewable(false);
+
+    ScenePackage exported = export(home, "hidden-level");
+
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    List<String> ids = new ArrayList<String>();
+    for (JsonNode object : render.get("objects")) {
+      ids.add(object.get("id").asText());
+    }
+    assertEquals(Arrays.asList("sh3d:ground", home.getWalls().iterator().next().getId()), ids,
+        "only the ground and the wall of the shown level");
+    assertEquals(0, render.get("lights").get("point").size(), "no point light from the hidden lamp (G15)");
+    JsonNode gltf = gltf(exported);
+    assertTrue(nodesWithPointLights(gltf).isEmpty());
+    for (JsonNode node : gltf.get("nodes")) {
+      String id = node.path("extras").path("sh3d").path("id").asText("");
+      assertFalse(id.equals(sofa.getId()) || id.equals(hiddenLamp.getId()), "a node of the hidden level: " + id);
+    }
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_anEmptyHomeAtNightFromTheAerialCameraIsTheGroundOnly() throws Exception {
+    Home home = new Home();
+    Compass compass = home.getCompass();
+    compass.setLatitude((float) Math.toRadians(31.95));
+    compass.setLongitude((float) Math.toRadians(35.93));
+    compass.setTimeZone(TIME_ZONE);
+    home.setCamera(home.getTopCamera());
+    home.getCamera().setTime(localTime(2026, 12, 21, 0, 0));
+
+    ScenePackage exported = export(home, "empty-night");
+
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    assertEquals("top", render.get("camera").get("kind").asText());
+    assertFalse(render.get("environment").get("sun").get("enabled").asBoolean(), "midnight: no sun (G12)");
+    assertEquals("none", render.get("environment").get("sky").get("mode").asText());
+    assertEquals(1, render.get("objects").size());
+    assertEquals("sh3d:ground", render.get("objects").get(0).get("id").asText());
+    assertEquals(0, render.get("lights").get("point").size());
+    JsonNode gltf = gltf(exported);
+    assertEquals(3, gltf.get("nodes").size(), "root, camera, ground");
+    assertEquals(1, gltf.get("meshes").size(), "the ground's mesh only");
+  }
+
+  // ---- threading ----
+
+  @Test
+  void exportingOnTheEventThreadFails() throws Exception {
+    final HomeSnapshot snapshot = snapshot(new Home());
+    final ExportOptions options = new ExportOptions(10, 10, "standard", "auto", true, "7.6.1", "0.1.0",
+        Instant.now(), null);
+    final Throwable[] thrown = new Throwable[1];
+    EventQueue.invokeAndWait(new Runnable() {
+      @Override
+      public void run() {
+        thrown[0] = assertThrows(IllegalStateException.class,
+            () -> SceneExporter.export(snapshot, options, PACKAGES.resolve("never")));
+      }
+    });
+    assertNotNull(thrown[0]);
+    assertFalse(Files.exists(PACKAGES.resolve("never")), "nothing written");
+  }
+
+  @Test
+  void theCameraIsNodeOneWithTheSnapshotsObserverCamera() throws Exception {
+    Home home = twoRoomHome();
+    home.getCamera().setLens(Camera.Lens.NORMAL);
+
+    ScenePackage exported = export(home, "two-rooms-camera");
+
+    JsonNode gltf = gltf(exported);
+    JsonNode camera = PackageCheck.readJson(exported.json().getParent()).get("camera");
+    JsonNode node = gltf.get("nodes").get(1);
+    assertEquals(1, camera.get("node").asInt());
+    assertEquals("observer", camera.get("kind").asText());
+    assertEquals("normal", camera.get("lens").asText());
+    JsonNode perspective = gltf.get("cameras").get(node.get("camera").asInt()).get("perspective");
+    assertEquals(800.0 / 600, perspective.get("aspectRatio").asDouble(), TIGHT);
+    for (int axis = 0; axis < 3; axis++) {
+      assertEquals(camera.get("position").get(axis).asDouble(), node.get("translation").get(axis).asDouble(), TIGHT);
+    }
+  }
+}

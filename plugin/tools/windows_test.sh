@@ -18,11 +18,12 @@
 # the tests: sunroom.golden (staged copy of golden/scenes) and sunroom.out (output folder, copied back).
 #
 # Results: plugin/build/test-results/windowsTest/ (JUnit XML and console.log), plugin/build/windows-out/ (what the
-# tests wrote to sunroom.out). The XML is the result channel. javaw.exe is a GUI-subsystem program with no console,
-# but WSL interop waits for it, hands back its exit code and gives it the shell's redirected stdout and stderr
-# (checked 17 Nov 2026, Zulu 11.0.18), so console.log has the launcher's output and the exit code is the
-# launcher's: 0 passed, 1 a test failed, 2 no test found. A JVM that fails to start shows javaw's message box
-# and waits for a click: close it, and the script then fails for want of reports.
+# tests wrote to sunroom.out). Each scene package a test writes to sunroom.out/packages/<name>/ is also copied to
+# plugin/build/test-packages/<name>/ for `./gradlew validateTestPackages`. The XML is the result channel. javaw.exe
+# is a GUI-subsystem program with no console, but WSL interop waits for it, hands back its exit code and gives it
+# the shell's redirected stdout and stderr (checked 17 Nov 2026, Zulu 11.0.18), so console.log has the launcher's
+# output and the exit code is the launcher's: 0 passed, 1 a test failed, 2 no test found. A JVM that fails to
+# start shows javaw's message box and waits for a click: close it, and the script then fails for want of reports.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)    # plugin/
@@ -114,6 +115,19 @@ rc=0
 cp -R "$stage/reports/." "$results/"
 rm -rf "$here/build/windows-out"; mkdir -p "$here/build/windows-out"
 cp -R "$stage/out/." "$here/build/windows-out/"
+
+# Scene packages the tests exported (sunroom.out/packages/<name>/) join the WSL tests' packages in
+# build/test-packages/<name>/, replacing a folder of the same name, so `./gradlew validateTestPackages` checks them
+# (AC-10-1). Folder names may be non-ASCII ("jöb Ω 1"): drvfs hands them to WSL as UTF-8 and cp keeps them.
+packages=$here/build/test-packages
+for package in "$here/build/windows-out/packages"/*/; do
+  [ -d "$package" ] || continue
+  name=$(basename "$package")
+  mkdir -p "$packages"
+  rm -rf "${packages:?}/$name"
+  cp -R "$package" "$packages/$name"
+  log "package $name -> build/test-packages/$name"
+done
 
 # The summary comes from the XML, not from the console.
 if summary=$(python3 -I - "$results" <<'PY'

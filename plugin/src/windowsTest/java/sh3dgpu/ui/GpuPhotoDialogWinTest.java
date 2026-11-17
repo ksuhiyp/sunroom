@@ -12,12 +12,19 @@ import com.eteks.sweethome3d.io.DefaultUserPreferences;
 import com.eteks.sweethome3d.model.CatalogLight;
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeApplication;
 import com.eteks.sweethome3d.model.HomeLight;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.HomeRecorder;
 import com.eteks.sweethome3d.model.LightSource;
 import com.eteks.sweethome3d.model.PieceOfFurniture;
 import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.model.Wall;
+import com.eteks.sweethome3d.plugin.HomePluginController;
+import com.eteks.sweethome3d.plugin.Plugin;
+import com.eteks.sweethome3d.plugin.PluginAction;
+import com.eteks.sweethome3d.plugin.PluginManager;
 import com.eteks.sweethome3d.swing.SwingViewFactory;
 import com.eteks.sweethome3d.tools.URLContent;
 import com.eteks.sweethome3d.viewcontroller.HomeController;
@@ -26,18 +33,25 @@ import java.awt.EventQueue;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.Robot;
+import java.awt.Window;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.text.MessageFormat;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.ResourceBundle;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -54,8 +68,13 @@ import sh3dgpu.sidecar.RendererMessages.Hello;
  * UC-04 to UC-08): the real {@link GpuPhotoDialog}, the real {@link GpuPhotoController} wired as GPU Photo… wires it
  * ({@code EventQueue::invokeLater}, one single-thread worker, {@code System::nanoTime}, {@code SceneExporter::export},
  * {@link RendererClient#session()}), a home built here with a real {@link HomeController}. Job folders go to
- * {@code sunroom.out/jobs} (copied back to build/windows-out), so the user's own jobs are never pruned. The dialog's
- * picture and the saved images are written to {@code sunroom.out} as evidence.
+ * {@code sunroom.out/jobs} (copied back to build/windows-out), so the user's own jobs are never pruned, except in the
+ * test that goes through SH3D's plugin machinery: GPU Photo… itself uses {@code <Sunroom>/jobs}. The dialog's picture
+ * and the saved images are written to {@code sunroom.out} as evidence.
+ *
+ * <p>Review Focus 1: closing the dialog, or the home, while a render runs stops the job, and the next dialog renders.
+ * Those renders are Standard at 1024 x 768, which takes this test home several seconds after its first preview, so
+ * a Close that did not stop the job would leave the renderer busy well past TH-05.
  */
 class GpuPhotoDialogWinTest {
   private static final Path OUT = Paths.get(System.getProperty("sunroom.out"));
@@ -68,6 +87,9 @@ class GpuPhotoDialogWinTest {
     return thread;
   });
   private static final long RENDER_LIMIT_S = 120;
+  private static final long FIRST_FRAME_LIMIT_S = 60;
+  /** Slack on TH-05 for the client's own bookkeeping after the renderer's done (as Task 7's "TH-05 + 1 s"). */
+  private static final double STOP_SLACK_S = 1.0;
   private static final long POLL_MS = 10;
 
   private static Hello hello;
@@ -185,6 +207,85 @@ class GpuPhotoDialogWinTest {
     assertEquals(storedHeight, home.getEnvironment().getPhotoHeight(), "the stored photo size is left alone");
   }
 
+  @Test
+  void closingTheDialogWhileItRendersStopsTheJobAndTheNextDialogRenders() throws Exception {
+    Home home = testHome();
+    dialog = build(home);
+    open(dialog);
+    waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
+    renderUntilTheFirstPreview(dialog, "standard", 1024, 768);
+    assertNotNull(RendererClient.session().busyOwner(), "the job still runs when Close is clicked");
+
+    long closed = System.nanoTime();
+    onEdt(() -> {
+      dialog.closeButton().doClick();
+      return null;
+    });
+    assertFalse(onEdt(() -> dialog.isDisplayable()), "Close disposes the dialog");
+    double idle = waitUntilTheRendererIsIdle(closed);
+    System.out.printf("Close mid-render: renderer idle %.2f s after Close (TH-05 %s s + %s s)%n", idle,
+        CONFIG.threshold("TH-05"), STOP_SLACK_S);
+
+    dialog = build(home);   // GPU Photo… again: a new dialog and a new controller
+    open(dialog);
+    waitUntil("Render is enabled again", 2 * (long) CONFIG.threshold("TH-02"),
+        () -> dialog.renderButton().isEnabled());
+    double took = renderToTheEnd(dialog, "draft", 320, 240);
+    System.out.printf("next dialog after Close: Draft 320 x 240 in %.2f s (%s)%n", took,
+        onEdt(() -> dialog.statusText()));
+  }
+
+  /**
+   * GPU Photo… and the home-closed hook through SH3D's own plugin machinery: a {@link PluginManager} reads
+   * ApplicationPlugin.properties from a plugin file holding only that (the classes come from this class path, the
+   * plugin class loader's parent), a {@link HomePluginController} hands itself to the plugin as SH3D does, the action
+   * opens one dialog per home, and {@code deleteHome} (SH3D closing the home) calls
+   * {@link sh3dgpu.plugin.GpuRenderPlugin#destroy()}, which closes the dialog and so stops the running job.
+   */
+  @Test
+  void closingTheHomeWhileItRendersClosesItsDialogAndStopsTheJob() throws Exception {
+    PluginManager manager = new PluginManager(new URL[] {pluginFile()});
+    Home home = testHome();
+    TestApplication application = onEdt(TestApplication::new);
+    PluginAction gpuPhoto = onEdt(() -> {
+      application.addHome(home);
+      HomePluginController controller = new HomePluginController(home, application, new SwingViewFactory(), null,
+          manager);
+      List<Plugin> plugins = controller.getPlugins();
+      assertEquals(1, plugins.size(), "the plugin SH3D loads");
+      for (PluginAction action : plugins.get(0).getActions()) {
+        if (LABELS.getString("GPU_PHOTO.NAME").equals(action.getPropertyValue(PluginAction.Property.NAME))) {
+          return action;
+        }
+      }
+      throw new AssertionError("no GPU Photo action");
+    });
+
+    onEdt(() -> {
+      gpuPhoto.execute();
+      return null;
+    });
+    dialog = onEdt(GpuPhotoDialogWinTest::theOpenDialog);
+    onEdt(() -> {
+      gpuPhoto.execute();   // a second click brings the same dialog to the front
+      return null;
+    });
+    assertTrue(dialog == onEdt(GpuPhotoDialogWinTest::theOpenDialog), "one dialog per home");
+    waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
+    renderUntilTheFirstPreview(dialog, "standard", 1024, 768);
+    assertNotNull(RendererClient.session().busyOwner(), "the job still runs when the home closes");
+
+    long closed = System.nanoTime();
+    onEdt(() -> {
+      application.deleteHome(home);   // what SH3D does when the home is closed: PluginManager calls destroy()
+      return null;
+    });
+    assertFalse(onEdt(() -> dialog.isDisplayable()), "closing the home closes its GPU Photo dialog");
+    double idle = waitUntilTheRendererIsIdle(closed);
+    System.out.printf("home closed mid-render: renderer idle %.2f s after deleteHome (TH-05 %s s + %s s)%n", idle,
+        CONFIG.threshold("TH-05"), STOP_SLACK_S);
+  }
+
   // ---- the dialog ----
 
   /** Builds the dialog and its controller on the event thread, as GPU Photo… does, without showing it. */
@@ -208,6 +309,101 @@ class GpuPhotoDialogWinTest {
       dialog.setVisible(true);
       return null;
     });
+  }
+
+  /** Sets the size and the quality, clicks Render, and waits for the job's first preview with Stop offered. */
+  private static void renderUntilTheFirstPreview(GpuPhotoDialog shown, String preset, int width, int height)
+      throws Exception {
+    clickRender(shown, preset, width, height);
+    waitUntil("the first preview", FIRST_FRAME_LIMIT_S, () -> shown.previewImage() != null
+        && shown.stopButton().isEnabled());
+  }
+
+  /** Renders to the end and checks it ended as Done with no error; returns the seconds from the click. */
+  private static double renderToTheEnd(GpuPhotoDialog shown, String preset, int width, int height) throws Exception {
+    long clicked = System.nanoTime();
+    clickRender(shown, preset, width, height);
+    waitUntil("the render ends", RENDER_LIMIT_S, () -> shown.renderButton().isEnabled()
+        && !shown.stopButton().isEnabled());
+    double took = seconds(clicked);
+    String status = onEdt(() -> shown.statusText());
+    String message = onEdt(() -> shown.messageText());
+    String done = MessageFormat.format(LABELS.getString("GPU_PHOTO.done"), "");
+    assertTrue(status.startsWith(done), "the job ran to its end: " + status + " / " + message);
+    assertFalse(onEdt(() -> shown.messageShownAsError()), "no error: " + message);
+    return took;
+  }
+
+  private static void clickRender(GpuPhotoDialog shown, String preset, int width, int height) throws Exception {
+    onEdt(() -> {
+      shown.keepProportionsBox().setSelected(false);
+      shown.widthSpinner().setValue(width);
+      shown.heightSpinner().setValue(height);
+      shown.qualityButton(preset).doClick();
+      shown.renderButton().doClick();
+      return null;
+    });
+  }
+
+  /**
+   * Waits until no job holds the renderer, at most TH-05 (the stop latency, after which the client kills a renderer
+   * that did not stop) plus {@link #STOP_SLACK_S}; returns the seconds since {@code since}.
+   */
+  private static double waitUntilTheRendererIsIdle(long since) throws Exception {
+    double limit = CONFIG.threshold("TH-05") + STOP_SLACK_S;
+    while (RendererClient.session().busyOwner() != null) {
+      assertTrue(seconds(since) <= limit, "the renderer is still busy " + seconds(since) + " s after closing, "
+          + "limit TH-05 + " + STOP_SLACK_S + " = " + limit + " s: the job was not stopped");
+      Thread.sleep(POLL_MS);
+    }
+    return seconds(since);
+  }
+
+  /** The one GPU Photo dialog that is open (displayable); fails if there is none or more than one. */
+  private static GpuPhotoDialog theOpenDialog() {
+    List<GpuPhotoDialog> open = new ArrayList<GpuPhotoDialog>();
+    for (Window window : Window.getWindows()) {
+      if (window instanceof GpuPhotoDialog && window.isDisplayable()) {
+        open.add((GpuPhotoDialog) window);
+      }
+    }
+    assertEquals(1, open.size(), "open GPU Photo dialogs");
+    return open.get(0);
+  }
+
+  /**
+   * A plugin file for {@link PluginManager}, which only reads zip files: ApplicationPlugin.properties from the staged
+   * classes and nothing else, so the plugin's classes are this class path's.
+   */
+  private static URL pluginFile() throws IOException {
+    Path file = OUT.resolve("plugin").resolve("Sunroom-wintest.sh3p");
+    Files.createDirectories(file.getParent());
+    try (InputStream properties = GpuPhotoDialogWinTest.class.getResourceAsStream("/ApplicationPlugin.properties");
+         ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
+      assertNotNull(properties, "ApplicationPlugin.properties among the staged classes");
+      zip.putNextEntry(new ZipEntry("ApplicationPlugin.properties"));
+      byte[] buffer = new byte[8192];
+      for (int read; (read = properties.read(buffer)) != -1; ) {
+        zip.write(buffer, 0, read);
+      }
+      zip.closeEntry();
+    }
+    return file.toUri().toURL();
+  }
+
+  /** The application SH3D would be: it holds the open homes and the user's preferences. */
+  private static final class TestApplication extends HomeApplication {
+    private final UserPreferences preferences = new DefaultUserPreferences();
+
+    @Override
+    public HomeRecorder getHomeRecorder() {
+      return null;
+    }
+
+    @Override
+    public UserPreferences getUserPreferences() {
+      return preferences;
+    }
   }
 
   /**

@@ -7,7 +7,8 @@ Each DIR holds one package: a ``*.sh3d_render.json`` and the ``.glb`` its ``gltf
 this checks, and prints one JSON report line for:
 
 * the glTF validator (Khronos ``gltf-validator``, run by ``gltf-validator/validate.mjs`` on Node):
-  errors must not exceed TH-14 (``config/thresholds.json``);
+  errors must not exceed TH-14 (``config/thresholds.json``); the line counts its errors and warnings per
+  code (``validatorErrorCodes``, ``validatorWarningCodes``) and lists the first few;
 * the JSON against ``schema/sh3d_render.schema.json`` (Draft 2020-12);
 * ``gltf.sha256`` equals the SHA-256 of the ``.glb`` file.
 
@@ -21,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -86,6 +88,12 @@ def check_schema(document, schema_validator):
     ], len(errors)
 
 
+def codes_of(messages, severity):
+    """How many issues of one severity the validator reported, per code, most frequent first."""
+    counts = Counter(m["code"] for m in messages if m["severity"] == severity)
+    return dict(counts.most_common())
+
+
 def check_package(directory, node, schema_validator, allowed_errors):
     """One package's report (a dict); ``ok`` is its verdict."""
     problems = []
@@ -131,6 +139,8 @@ def check_package(directory, node, schema_validator, allowed_errors):
             for m in messages if m["severity"] <= SEVERITY_WARNING
         ][:SHOWN_ISSUES]
         result["validatorNotes"] = sorted({m["code"] for m in messages if m["severity"] > SEVERITY_WARNING})
+        result["validatorErrorCodes"] = codes_of(messages, SEVERITY_ERROR)
+        result["validatorWarningCodes"] = codes_of(messages, SEVERITY_WARNING)
         if issues["numErrors"] > allowed_errors:
             problems.append("%d glTF validator errors, %s allows %s" % (issues["numErrors"], ERROR_LIMIT_ID, allowed_errors))
         if issues.get("truncated"):

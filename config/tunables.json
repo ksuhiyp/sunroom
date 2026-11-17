@@ -12,5 +12,6 @@
     "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
   },
   "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92},
-  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3}
+  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3},
+  "alignment": {"edgeFraction": 0.05}
 }

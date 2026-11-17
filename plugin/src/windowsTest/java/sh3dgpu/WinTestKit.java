@@ -76,16 +76,16 @@ import sh3dgpu.ui.SceneExport;
 import sh3dgpu.ui.ViewState;
 
 /**
- * What the GPU Photo Windows tests share (RendererClientWinTest, GpuPhotoWinTest, OutOfMemoryWinTest, and, for the
- * small test room, the event-thread helper and the worker, GpuPhotoDialogWinTest): the configuration,
+ * What the GPU Photo Windows tests share (RendererClientWinTest, GpuPhotoWinTest, OutOfMemoryWinTest, AlignmentWinTest,
+ * and, for the small test room, the event-thread helper and the worker, GpuPhotoDialogWinTest): the configuration,
  * the homes (Example7 read as SH3D reads it, and a small test room), exports, renderer clients of their own, the
  * Windows processes ({@code tasklist}, {@code taskkill}), the GPU's memory ({@code nvidia-smi}), recorders of what a
  * job and a controller report, and the measurements each test writes for tools/m3_check.py.
  *
  * <p>Where files go: measurements to {@code sunroom.out/m3/<name>.json} (copied back to WSL by
  * tools/windows_test.sh); exports and job folders, which hold Example7's 172 MB {@code .glb} and LuxCore's files, to
- * {@code m3-*} folders next to {@code sunroom.out} in the stage folder, which stay on Windows and are deleted after
- * each class.
+ * {@code m3-*} (AlignmentWinTest: {@code m4-alignment}) folders next to {@code sunroom.out} in the stage folder, which
+ * stay on Windows and are deleted after each class.
  */
 public final class WinTestKit {
   public static final ExportConfig CONFIG = ExportConfig.load();
@@ -176,7 +176,8 @@ public final class WinTestKit {
     });
   }
 
-  private static URLContent model(String name) {
+  /** A model of the windowsTest resources' {@code models/} folder ({@code box.obj}: a 1 x 1 x 1 box). */
+  public static URLContent model(String name) {
     URL url = WinTestKit.class.getResource("/models/" + name);
     assertNotNull(url, "test resource models/" + name);
     return new URLContent(url);

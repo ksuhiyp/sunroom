@@ -5,17 +5,22 @@
 # Run the plugin's windowsTest classes (JUnit 5) in SH3D's own Java on the Windows desktop, from WSL.
 # Java 3D refuses headless mode, so code that builds a Java 3D node cannot be tested in the WSL `test` task.
 #
-#   plugin/tools/windows_test.sh [--select CLASS]
+#   plugin/tools/windows_test.sh [--select CLASS] [--timeout SECONDS]
 #   cd plugin && ./gradlew windowsTest            (the same run, with Gradle's own dependencies)
 #
-#   --select CLASS   run one test class: a simple name (GoldenExportWinTest) or a full name; default: every
-#                    windowsTest class
+#   --select CLASS     run one test class: a simple name (GoldenExportWinTest) or a full name; default: every
+#                      windowsTest class
+#   --timeout SECONDS  end the run after this long (default 1800). WSL's `timeout` only ends the interop relay and
+#                      leaves javaw.exe running, so the script then kills the run's own javaw.exe, found by a marker
+#                      on its command line, with `taskkill.exe /T /F`; SH3D or any other javaw.exe is never touched.
+#                      A killed run writes no JUnit XML, and the script exits 124
 #
 # What it does: lists what to stage with Gradle (compiles the plugin and the windowsTest classes), copies the
 # classes, the jars they need and the golden scenes into %TEMP%\sunroom-wintest (a plain Windows folder, not a
 # \\wsl.localhost path), and runs ConsoleLauncher with the install's runtime\bin\javaw.exe, SH3D's own launcher
 # options (-Xmx2048m, java3d on java.library.path, ...) and never -Djava.awt.headless=true. System properties for
-# the tests: sunroom.golden (staged copy of golden/scenes) and sunroom.out (output folder, copied back).
+# the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json) and sunroom.out (output folder,
+# copied back).
 #
 # Results: plugin/build/test-results/windowsTest/ (JUnit XML and console.log), plugin/build/windows-out/ (what the
 # tests wrote to sunroom.out). Each scene package a test writes to sunroom.out/packages/<name>/ is also copied to
@@ -23,12 +28,14 @@
 # is a GUI-subsystem program with no console, but WSL interop waits for it, hands back its exit code and gives it
 # the shell's redirected stdout and stderr (checked 17 Nov 2026, Zulu 11.0.18), so console.log has the launcher's
 # output and the exit code is the launcher's: 0 passed, 1 a test failed, 2 no test found. A JVM that fails to
-# start shows javaw's message box and waits for a click: close it, and the script then fails for want of reports.
+# start shows javaw's message box and waits for a click: close it (or let --timeout kill it), and the script then
+# fails for want of reports.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)    # plugin/
 repo=$(dirname "$here")
 selected=
+limit=1800   # seconds (--timeout); the longest run, every class with the golden exports, takes a few minutes
 
 log() { echo "windows_test: $*" >&2; }
 die() { log "error: $*"; exit 1; }
@@ -36,14 +43,15 @@ die() { log "error: $*"; exit 1; }
 while [ $# -gt 0 ]; do
   case $1 in
     --select) [ $# -ge 2 ] || die "--select needs a class name"; selected=$2; shift 2 ;;
+    --timeout) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "--timeout needs a number of seconds"; limit=$2; shift 2 ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 [[ -z $selected || $selected =~ ^[A-Za-z0-9_.\$]+$ ]] || die "bad class name: $selected"
 
-for tool in cmd.exe wslpath python3 find; do
-  command -v "$tool" >/dev/null || die "$tool is not on PATH (WSL interop must be on for cmd.exe)"
+for tool in cmd.exe powershell.exe taskkill.exe wslpath python3 find timeout; do
+  command -v "$tool" >/dev/null || die "$tool is not on PATH (WSL interop must be on for the .exe tools)"
 done
 
 # Compile and list what to stage, unless Gradle (the windowsTest task) has just done it.
@@ -82,6 +90,7 @@ while IFS= read -r entry; do
 done < "$lists/classpath.txt"
 if [ -d "$repo/golden/scenes" ]; then
   cp -RuL "$repo/golden/scenes/." "$stage/golden/"                # real copies (golden/scenes may be a symlink); only new or changed files
+  cp "$repo/golden/scenes.json" "$stage/golden/"                  # which scenes are required (GoldenExportWinTest)
 else
   log "note: no golden/scenes (python3 golden/fetch.py): tests that need golden scenes will not find them"
 fi
@@ -101,16 +110,34 @@ else
   launcher+=("--scan-classpath=$stage_w\\classes")
 fi
 
-# SH3D's launcher options (install/windows/installerLaunch4j-x64.xml:53 and the java3d native libraries); no -Djava.awt.headless.
+# Kills this run's javaw.exe: the one whose command line holds the marker $1 (Win32_Process.CommandLine).
+kill_run() {
+  local pids pid
+  pids=$(cd /mnt/c && powershell.exe -NoProfile -NonInteractive -Command \
+    "Get-CimInstance Win32_Process -Filter \"Name = 'javaw.exe'\" | Where-Object { \$_.CommandLine -like '*$1*' } | ForEach-Object { \$_.ProcessId }" \
+    2>/dev/null | tr -d '\r') || true
+  [ -n "$pids" ] || { log "no javaw.exe of this run is left"; return 0; }
+  for pid in $pids; do
+    (cd /mnt/c && taskkill.exe /T /F /PID "$pid") >&2 || log "taskkill of javaw.exe $pid failed"
+  done
+}
+
+# SH3D's launcher options (install/windows/installerLaunch4j-x64.xml:53 and the java3d native libraries); no
+# -Djava.awt.headless. -Dsunroom.wintest.run marks the command line, so a run that overstays --timeout can be found.
 results=$here/build/test-results/windowsTest
 rm -rf "$results"; mkdir -p "$results"
-log "running ${selected:-every windowsTest class} in $javaw"
+run_id="sunroom-wintest-$$-$(date +%s%N)"
+log "running ${selected:-every windowsTest class} in $javaw (at most $limit s)"
 rc=0
-(cd "$stage" && "$javaw" -Xmx2048m "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6" \
+(cd "$stage" && timeout "$limit" "$javaw" -Xmx2048m "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6" \
     -Djogamp.gluegen.UseTempJarCache=false -Djava.locale.providers=COMPAT,SPI \
-    "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" \
+    "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" "-Dsunroom.wintest.run=$run_id" \
     -cp "$sh3d_w\\lib\\*;$sh3d_w\\lib\\java3d-1.6\\*;$stage_w\\lib\\*;$stage_w\\classes" \
     org.junit.platform.console.ConsoleLauncher execute "${launcher[@]}") > "$results/console.log" 2>&1 || rc=$?
+if [ "$rc" -eq 124 ]; then
+  log "error: the run took longer than $limit s (--timeout): killing its javaw.exe"
+  kill_run "$run_id"
+fi
 
 cp -R "$stage/reports/." "$results/"
 rm -rf "$here/build/windows-out"; mkdir -p "$here/build/windows-out"

@@ -180,8 +180,15 @@ val validateTestPackages = tasks.register<Exec>("validateTestPackages") {
         val packages = testPackagesDir.get().asFile.listFiles { file -> file.isDirectory }.orEmpty().sortedBy { it.name }
         // An empty folder must fail, never pass: a gate that checks nothing proves nothing.
         require(packages.isNotEmpty()) { "No test packages in ${testPackagesDir.get().asFile}: run ./gradlew test first" }
-        commandLine(listOf(rootDir.resolve("../.venv/bin/python").path, projectDir.resolve("tools/validate_package.py").path) +
-            packages.map { it.path })
+        // What validate_package.py needs, each missing one named in one line rather than a bare Exec failure.
+        val python = rootDir.resolve("../.venv/bin/python")
+        require(python.canExecute()) {
+            "No ${python.normalize()}: create the repo's .venv (CLAUDE.md, Commands: Python tools)"
+        }
+        require(projectDir.resolve("tools/gltf-validator/node_modules/gltf-validator").isDirectory) {
+            "No glTF validator in tools/gltf-validator/node_modules: run npm ci --prefix plugin/tools/gltf-validator"
+        }
+        commandLine(listOf(python.path, projectDir.resolve("tools/validate_package.py").path) + packages.map { it.path })
     }
 }
 tasks.check { dependsOn(validateTestPackages) }

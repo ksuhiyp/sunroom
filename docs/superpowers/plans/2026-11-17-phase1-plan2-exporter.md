@@ -12,6 +12,8 @@
 
 Plan 3 (GPU Photo dialog and renderer client) consumes `SceneExporter` from Task 7.
 
+**Status:** approved by Suhayb on 17 Nov 2026, including the rulings below and the project-local `npm ci` of `gltf-validator`. Execution: subagent-driven, on its own branch in a worktree; merge only with Suhayb's OK.
+
 ## Global Constraints
 
 - Bytecode `--release 8`; no runtime dependencies in the `.sh3p` (P-001): JSON and GLB writers are hand-written.

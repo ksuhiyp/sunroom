@@ -246,7 +246,7 @@
   ],
   "quality": {
     "preset": "standard",
-    "haltSamples": 256,
+    "haltSamples": 64,
     "haltTime_s": 120,
     "maxPathDepth": 12,
     "denoise": true,

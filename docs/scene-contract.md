@@ -222,6 +222,13 @@ What gets written:
   **and** `lights.point[]` with `power_W`, colour,
   `radius_m` (diameter × width / 2, else 0.0325 m; PR:1440–1444) for soft shadows. Skipped when
   P = 0, the level is hidden, or the light has light-source material names (G15, G16).
+  *Renderer note (LuxCore, `render-core`):* the renderer reads `lights.point[]`, not the glTF light,
+  and gives LuxCore a `sphere` light of radius `radius_m` with `normalizebycolor = false`, `color` =
+  the `color` of the entry as given (linear, not divided by its maximum channel) and `power` =
+  `power_W`. LuxCore's default `normalizebycolor = true` would divide the colour by its luminance
+  and brighten tinted lamps (measured 1.7× for (1, 0.5, 0.25)); with `false` the light's
+  radiance is power × colour per channel, as SunFlow's L ∝ c · h. The glTF line above stays as it
+  is: glTF's colour and intensity semantics (unit colour, candela) are separate from this.
 - **Mesh lights** → emissive material in glTF (visual) and `lights.mesh[]` with `power_W`,
   colour, area and `visibleToCamera`.
 - **Ceiling light option** → no geometry in glTF. `lights.area[]` gets one polygon per room with

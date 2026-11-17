@@ -1,7 +1,7 @@
 # SH3D GPU Render — project guide for Claude Code
 
 GPU photo rendering for Sweet Home 3D (SH3D), shipped as an SH3D **plugin** (no fork),
-with a native **sidecar** renderer that later doubles as a **cloud render worker**.
+with a separate **renderer** process (Python + LuxCore, `render-core/`) that later doubles as a **cloud render worker**.
 Owner: Suhayb. Build mode: AI-first — Claude writes specs, scope and code; Suhayb
 reviews PRs, judges image quality, and owns money/launch decisions.
 
@@ -16,7 +16,7 @@ Full R&D: `docs/rnd.md` (exported from the R&D doc). Read it before architectura
 | Denoiser | Intel Open Image Denoise 2.x |
 | Scope | Stills only (no video) |
 | Look | Physically based; images may differ from SunFlow |
-| Integration | Plugin (`.sh3p`) + separate native sidecar process over stdin/stdout |
+| Integration | Plugin (`.sh3p`) + separate renderer process (Python, decided 16 Nov) over stdin/stdout |
 | Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength/unlit, KHR_lights_punctual) + JSON extension `SH3D_render`; spec in `docs/scene-contract.md` |
 | Distribution path | Personal POC first; then one-click cloud render service |
 | Cloud stack | NestJS/TypeScript API, S3, SQS or BullMQ, spot NVIDIA L4 workers |
@@ -98,10 +98,11 @@ Fill these in as each component is scaffolded; keep them working.
 | Regenerate `config/thresholds.json` | `.venv/bin/python docs/requirements/thresholds_to_json.py` (after every workbook edit; tests read thresholds only from this file) |
 | Build and test plugin | `cd plugin && JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build` → `plugin/build/libs/Sunroom-<version>.sh3p`. Gradle runs on Temurin 21; JDK 11 toolchain, `--release 8`. `build` runs `integrationTest`, which loads the `.sh3p` with SH3D's real `PluginManager` (AC-03-1, AC-03-2). Needs `~/.gradle/gradle.properties`: `org.gradle.java.installations.paths=<JDK 11>`, `sunroom.sh3dJar`, `sunroom.java3dDir` (falls back to `out/sh3d-build`) |
 | Install plugin locally | From WSL: `A=$(cmd.exe /c 'echo %APPDATA%' 2>/dev/null); P="$(wslpath "${A%$'\r'}")/eTeks/Sweet Home 3D/plugins"; mkdir -p "$P" && cp plugin/build/libs/*.sh3p "$P"/`, then restart SH3D |
-| Install renderer on Windows | From WSL: `render-core/tools/install_windows.sh [--luxcore VERSION] [--target DIR]` → Python 3.13.17 embeddable (SHA-256 checked) + the pins of `render-core/requirements-windows.txt` in `%LOCALAPPDATA%\Sunroom\renderer` (default; no admin rights, nothing system-wide); prints the Windows path of `python.exe`; safe to re-run. Check OptiX and the GPU: `"$(wslpath -u "$(render-core/tools/install_windows.sh)")" render-core/tools/optix_check.py` → one JSON line, `"optixRender": "ok"` expected (first run on a new LuxCore version compiles GPU kernels, about 2 min). Pass files to Windows programs as Windows paths (`wslpath -w`): `/home/...` only resolves while the shell's current directory is inside WSL (from `/mnt/c` it fails as `C:\home\...`) |
-| Renderer tests | `cd render-core && uv venv --python 3.13 .venv && uv pip install -e '.[test]' && .venv/bin/pytest -q` (CPU, in WSL; needs `render-core/pyproject.toml` from Plan 1 Task 2, not there yet) |
-| Build sidecar | `cmake -S render-core -B render-core/build && cmake --build render-core/build` |
-| Render a golden scene | `render-core/build/sh3d-gpu-render --scene golden/<name>.glb --out out/<name>.png` |
+| Install renderer on Windows | From WSL: `render-core/tools/install_windows.sh [--luxcore VERSION] [--target DIR] [--no-prewarm]` → Python 3.13.17 embeddable (SHA-256 checked), the pins of `render-core/requirements-windows.txt`, the `sunroom_render` package with its config and `sunroom-render.cmd` (the plugin's renderer command) in `%LOCALAPPDATA%\Sunroom\renderer` (default; no admin rights, nothing system-wide); then one tiny GPU render compiles and caches LuxCore's GPU kernels (about 2 min the first time, TH-03). Built in `renderer.new` and swapped in after its smoke tests; refuses to run while a renderer runs from the folder; safe to re-run; prints the Windows path of `python.exe` |
+| Check OptiX and the GPU | `A=$(cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null); R="$(wslpath -u "${A%$'\r'}")/Sunroom/renderer"` (the install folder, no reinstall), then `"$R/python/python.exe" "$(wslpath -w render-core/tools/optix_check.py)"` → one JSON line, `"optixRender": "ok"` expected. Pass scripts and files to Windows programs as Windows paths (`wslpath -w`): `/home/...` only resolves while the shell's current directory is inside WSL (from `/mnt/c` it fails as `C:\home\...`) |
+| Render a scene (CLI) | Windows GPU: `cmd.exe /c call "%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd" render "$(wslpath -w <folder>/<name>.sh3d_render.json)" [--device auto\|gpu\|cpu] [--preset NAME] [--no-denoise]`; WSL: `render-core/.venv/bin/python -m sunroom_render render <json>`. Prints each event as one JSON line, ends with `done` (exit 0) or `error` (exit 1); `preview.png`, `final.png`, `final.exr` and `renderer.log` land in the JSON's folder (on Windows: a folder on a Windows drive, e.g. `%LOCALAPPDATA%\Sunroom\jobs\...`, not `\\wsl.localhost`). Without arguments the command serves protocol v1 on stdin/stdout, as the plugin starts it |
+| Renderer tests | Once: `uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'` (`--python` matters: without it uv may pick another checkout's `.venv`). Then `render-core/.venv/bin/pytest -q render-core/tests` (WSL, CPU; the GPU test skips without a CUDA GPU) |
+| Time the Windows renderer | After the install: `render-core/.venv/bin/python render-core/tools/win_e2e.py` → one JSON report (hello, first frame, frame gaps, stop latency, VRAM before / peak / 3 s after stop; job folder `jöb Ω 1`; no `\r` on stdout); exit 1 when a check fails (M1: AC-04-1, AC-06-1, AC-07-1) |
 
 SH3D plugins folder: Windows `%APPDATA%\eTeks\Sweet Home 3D\plugins`,
 Linux `~/.eteks/sweethome3d/plugins`.

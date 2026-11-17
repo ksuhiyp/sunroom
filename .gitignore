@@ -5,7 +5,6 @@ build/
 .gradle/
 *.class
 *.sh3p
-render-core/build/
 node_modules/
 .env
 *.log

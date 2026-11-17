@@ -150,8 +150,10 @@ also exports and renders the Review Focus 1 package, below). Each export is read
 SH3D's `HomeFileRecorder`, snapshotted on the Swing event thread and exported off it at 1024 × 768, preset `draft`.
 
 **Export** (heap peak: the sum of the heap pools' peaks while `SceneExporter.export` ran, an upper bound that counts
-garbage not yet collected; over the day's runs it ranged 371–995 MB per scene, depending on what the JVM held
-before):
+garbage not yet collected, so it moves with what the JVM held before; the table is the first M2 run. The two
+final-review runs on the final code gave the same items, triangles, point lights, counters and `.glb` sizes, exports
+of 1.6–3.1 s, and heap peaks of 637–1108 MB per scene: Example7 729 and 637, Modern Flat 718 and 783, Tiny flat 931
+and 1024, Alps Hotel 1108 and 980 MB):
 
 | Scene | Items | Export | Heap peak | `.glb` | Triangles | Point lights | G5 invisible / transparent | G6 removed / double-sided | G7 reversed | G8 normals dropped |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -164,8 +166,15 @@ Reading each home took 0.5–1.9 s more. No UV array was dropped and every textu
 (`G8.droppedUvArrays` and `G8.texturesNotEmbedded` 0 everywhere). Other counters: Modern Flat and Tiny flat have
 14 and 15 light-source shapes (G10, exported as ordinary materials in Phase 1) and 11 and 15 lights without point
 sources (G16); Tiny flat has one line geometry (`D1.lineGeometries`); Alps Hotel skips 15 3D labels or polylines
-(`D1.skippedItems`) and 30 lights of hidden levels (G15). **Review Focus 4 holds:** the largest package, Example7
-(172 MB, 2.04 million triangles), exports in about 3 s and the heap never came near SH3D's 2 GB.
+(`D1.skippedItems`) and 30 lights of hidden levels (G15).
+
+**Review Focus 4** (the largest home under SH3D's 2 GB heap): a heap peak cannot tell streaming from one in-memory
+buffer, so the streaming half rests on Task 2's check (20 meshes of a million vertices, 720 MB of binary data,
+written with `-Xmx128m`; `GlbWriterTest.binaryDataReachesTheTempFileAsItIsAdded` keeps the data-on-disk part). M2
+adds that every golden home, the largest package Example7 included (172 MB, 2.04 million triangles), exports in
+3.3 s or less with no `OutOfMemoryError` at `-Xmx2048m`, the peak at most 1108 MB in every run recorded here. That
+is a test JVM with SH3D's launcher options but without SH3D's UI or its 3D view, which hold models and textures of
+their own; an export from inside SH3D with its 3D view open is still to be watched (Step 4, item 5).
 
 **Validation** (`gltf-validator` 2.0.0-dev.3.10, TH-14 = 0): 0 errors and **0 warnings** in every package, so there
 are no warning codes to list; the infos are all `IMAGE_NPOT_DIMENSIONS` (29, 16, 33 and 21: textures embedded with
@@ -197,7 +206,8 @@ coloured tiles with a sharp sun patch in the foreground, white walls and ceiling
 standing in the middle, and the window in the far wall, its pane bright with daylight.
 
 **Images** (`plugin/build/windows-out/golden/<id>/final.png`, with `renderer.log`; also in
-`%LOCALAPPDATA%\Sunroom\jobs\m2-<id>\` until the next run; `plugin/build/` is replaced by the next Windows test run):
+`%LOCALAPPDATA%\Sunroom\jobs\m2-<id>\` until the next run; the next Windows test run replaces
+`plugin/build/windows-out/` and `plugin/build/test-results/windowsTest/`):
 
 - `example7/final.png`: the living and dining room by day. Sunlight through the tall windows lays patches on the
   floor; the garden, pool, fence and a tree show through the glass; the glass coffee-table top is clear. Textures sit
@@ -239,9 +249,8 @@ their shapes (G5) and the 30 lights there are skipped (G15).
 (checked with 5 and 6 s limits, from a terminal and without one: `taskkill.exe` ended it, exit 124, no `javaw.exe`
 left). It runs `timeout --foreground` with stdin from `/dev/null`, because plain `timeout` started from a terminal
 puts the interop relay in a background process group, where a relay that touches the terminal stops until the limit
-(shown with `cmd.exe` in review). `m2_check.py` kills a render
-that overstays its 900 s limit the same way (checked with 5 s). `./gradlew build` names a missing `.venv` or
-validator `node_modules` in one line.
+(shown with `cmd.exe` in review). `m2_check.py` kills a render that overstays its 900 s limit the same way (checked
+with 5 s). `./gradlew build` names a missing `.venv` or validator `node_modules` in one line.
 
 **For Suhayb (Step 4, by hand):**
 
@@ -255,3 +264,8 @@ validator `node_modules` in one line.
    (or the WSL form in CLAUDE.md, “Render a scene”); `final.png` lands next to the JSON.
 4. Look at the four golden images above (`%LOCALAPPDATA%\Sunroom\jobs\m2-<id>\final.png`), side by side with
    SH3D's own photos if you like; re-run `m2_check.py` to make them again.
+5. Export Example7 or Alps Hotel (`golden/scenes/`) from inside SH3D with its 3D view open, and watch the heap
+   (Task Manager's `javaw.exe` memory, or a tool such as VisualVM): the first export that reads models and
+   textures shared with a live 3D view. The M2 runs had no UI and no 3D view.
+6. Re-export into the same folder (the package there is replaced), cancel the folder chooser once (nothing should be
+   written), and export a home with textured furniture.

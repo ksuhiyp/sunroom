@@ -320,9 +320,10 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
 - **Lights:** point sources only (§8). `lights.mesh` and `lights.area` are empty arrays: light-source shapes (G10)
   export as ordinary materials (`G10.lightSourceShapes`), fully transparent ones are skipped
   (`G10.skippedInvisibleEmitters`), and a light with light-source material names gets no point light
-  (`G16.lightsWithoutPointSources`); no ceiling light (T3). Power above 1 is capped (`T1.clampedPowers`); a source
-  without a diameter gets the 3.25 cm default radius (`T1.defaultedRadii`). Hidden pieces inside a visible group
-  give neither geometry nor light (R13).
+  (`G16.lightsWithoutPointSources`); no ceiling light (T3). Power above 1 is capped (`T1.clampedPowers`). A source
+  without a diameter gets SH3D's 3.25 cm default radius, silently, as PR:1440–1444 does; one whose diameter × width
+  gives a radius that is not a positive finite number (a diameter of 0) gets the same default and is counted
+  (`T1.defaultedRadii`). Hidden pieces inside a visible group give neither geometry nor light (R13).
 - **Sky:** no sky texture (G11 is Phase 2): `sky.mode` is `physical` by day and `none` at night;
   `sky.groundAlbedo` only with the physical sky.
 - **Items:** 3D labels and polylines are skipped (`D1.skippedItems`), line geometry too (`D1.lineGeometries`).

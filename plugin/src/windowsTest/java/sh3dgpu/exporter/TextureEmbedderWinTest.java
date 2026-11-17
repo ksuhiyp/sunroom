@@ -62,7 +62,7 @@ class TextureEmbedderWinTest {
 
   @Test
   @Tag("AC-13-3")
-  void aPngFileWithATranslucentPixelKeepsItsPngBytesAndHasAlpha() throws IOException {
+  void AC_13_3_aPngFileWithATranslucentPixelKeepsItsPngBytesAndHasAlpha() throws IOException {
     BufferedImage image = argbImage(6, 5, 255);
     image.setRGB(1, 1, 0x80FF0000);   // alpha 128
     Path file = tempDir.resolve("leaf.png");
@@ -97,7 +97,7 @@ class TextureEmbedderWinTest {
 
   @Test
   @Tag("AC-13-3")
-  void anImageBuiltInMemoryWithOneTranslucentPixelBecomesAPngWithAlpha() throws IOException {
+  void AC_13_3_anImageBuiltInMemoryWithOneTranslucentPixelBecomesAPngWithAlpha() throws IOException {
     BufferedImage image = argbImage(8, 8, 255);
     image.setRGB(2, 3, 0x80102030);   // alpha 128
 
@@ -116,7 +116,7 @@ class TextureEmbedderWinTest {
 
   @Test
   @Tag("AC-13-3")
-  void anOpaqueArgbImageBecomesAPngWithoutAlpha() throws IOException {
+  void AC_13_3_anOpaqueArgbImageBecomesAPngWithoutAlpha() throws IOException {
     TextureRef ref = TextureEmbedder.embed(new TextureLoader(argbImage(8, 8, 255)).getTexture());
 
     assertNotNull(ref);

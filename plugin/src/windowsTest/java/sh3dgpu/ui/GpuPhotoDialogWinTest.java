@@ -7,26 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static sh3dgpu.WinTestKit.WORKER;
+import static sh3dgpu.WinTestKit.onEdt;
+import static sh3dgpu.WinTestKit.smallHome;
 
 import com.eteks.sweethome3d.io.DefaultUserPreferences;
-import com.eteks.sweethome3d.model.CatalogLight;
-import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeApplication;
-import com.eteks.sweethome3d.model.HomeLight;
-import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.HomeRecorder;
-import com.eteks.sweethome3d.model.LightSource;
-import com.eteks.sweethome3d.model.PieceOfFurniture;
-import com.eteks.sweethome3d.model.Room;
 import com.eteks.sweethome3d.model.UserPreferences;
-import com.eteks.sweethome3d.model.Wall;
 import com.eteks.sweethome3d.plugin.HomePluginController;
 import com.eteks.sweethome3d.plugin.Plugin;
 import com.eteks.sweethome3d.plugin.PluginAction;
 import com.eteks.sweethome3d.plugin.PluginManager;
 import com.eteks.sweethome3d.swing.SwingViewFactory;
-import com.eteks.sweethome3d.tools.URLContent;
 import com.eteks.sweethome3d.viewcontroller.HomeController;
 import java.awt.AWTException;
 import java.awt.EventQueue;
@@ -37,7 +31,6 @@ import java.awt.Window;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,8 +40,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.ResourceBundle;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -80,12 +71,6 @@ class GpuPhotoDialogWinTest {
   private static final Path OUT = Paths.get(System.getProperty("sunroom.out"));
   private static final ExportConfig CONFIG = ExportConfig.load();
   private static final ResourceBundle LABELS = ResourceBundle.getBundle("sh3dgpu.plugin.package");
-  /** One worker for every controller of the run, never shut down, as in SH3D (GpuPhotoController's javadoc). */
-  private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
-    Thread thread = new Thread(runnable, "GpuPhotoDialogWinTest worker");
-    thread.setDaemon(true);
-    return thread;
-  });
   private static final long RENDER_LIMIT_S = 120;
   private static final long FIRST_FRAME_LIMIT_S = 60;
   /** Slack on TH-05 for the client's own bookkeeping after the renderer's done (as Task 7's "TH-05 + 1 s"). */
@@ -123,7 +108,7 @@ class GpuPhotoDialogWinTest {
   void AC_04_1_theDeviceLineAppearsWithinTH02() throws Exception {
     double th02 = CONFIG.threshold("TH-02");
     String gpuName = hello.devices().get(0).name();
-    dialog = build(testHome());
+    dialog = build(smallHome(null));
 
     long opened = System.nanoTime();
     open(dialog);
@@ -147,7 +132,7 @@ class GpuPhotoDialogWinTest {
 
   @Test
   void aDraftRenderThroughTheDialogIsPreviewedSavedAtItsSizeAndClosedWithNoJobLeft() throws Exception {
-    Home home = testHome();
+    Home home = smallHome(null);
     int storedWidth = home.getEnvironment().getPhotoWidth();
     int storedHeight = home.getEnvironment().getPhotoHeight();
     dialog = build(home);
@@ -209,7 +194,7 @@ class GpuPhotoDialogWinTest {
 
   @Test
   void closingTheDialogWhileItRendersStopsTheJobAndTheNextDialogRenders() throws Exception {
-    Home home = testHome();
+    Home home = smallHome(null);
     dialog = build(home);
     open(dialog);
     waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
@@ -245,7 +230,7 @@ class GpuPhotoDialogWinTest {
   @Test
   void closingTheHomeWhileItRendersClosesItsDialogAndStopsTheJob() throws Exception {
     PluginManager manager = new PluginManager(new URL[] {pluginFile()});
-    Home home = testHome();
+    Home home = smallHome(null);
     TestApplication application = onEdt(TestApplication::new);
     PluginAction gpuPhoto = onEdt(() -> {
       application.addHome(home);
@@ -436,69 +421,7 @@ class GpuPhotoDialogWinTest {
     }
   }
 
-  // ---- the home ----
-
-  private static URLContent model(String name) {
-    URL url = GpuPhotoDialogWinTest.class.getResource("/models/" + name);
-    assertNotNull(url, "test resource models/" + name);
-    return new URLContent(url);
-  }
-
-  /**
-   * One 400 x 400 cm room with four walls, a lit lamp and a box, seen by the virtual visitor from its default place
-   * in a corner, looking across the room.
-   */
-  private static Home testHome() throws Exception {
-    return onEdt(() -> {
-      Home home = new Home();
-      home.setCamera(home.getObserverCamera());
-      float[][] corners = {{0, 0}, {400, 0}, {400, 400}, {0, 400}};
-      for (int i = 0; i < 4; i++) {
-        home.addWall(new Wall(corners[i][0], corners[i][1], corners[(i + 1) % 4][0], corners[(i + 1) % 4][1], 10,
-            250));
-      }
-      home.addRoom(new Room(corners));
-      LightSource[] sources = {new LightSource(0.5f, 0.5f, 0.9f, 0xFFFFFF)};
-      HomeLight lamp = new HomeLight(new CatalogLight("lamp", "lamp", null, model("box.obj"), model("box.obj"), 30,
-          30, 150, 0, true, sources, PieceOfFurniture.IDENTITY_ROTATION, null, true, null, null));
-      lamp.setX(250);
-      lamp.setY(250);
-      lamp.setPower(0.5f);
-      home.addPieceOfFurniture(lamp);
-      HomePieceOfFurniture box = new HomePieceOfFurniture(new CatalogPieceOfFurniture(null, "box", null, null,
-          model("box.obj"), 60, 60, 60, 0, true, PieceOfFurniture.IDENTITY_ROTATION, null, true, null, null));
-      box.setX(300);
-      box.setY(120);
-      home.addPieceOfFurniture(box);
-      return home;
-    });
-  }
-
   // ---- helpers ----
-
-  /** Runs {@code task} on the event thread and returns its result; its exception is rethrown here. */
-  private static <T> T onEdt(Callable<T> task) throws Exception {
-    Object[] result = new Object[1];
-    try {
-      EventQueue.invokeAndWait(() -> {
-        try {
-          result[0] = task.call();
-        } catch (Exception e) {
-          throw new IllegalStateException(e);
-        }
-      });
-    } catch (InvocationTargetException e) {
-      Throwable cause = e.getCause() instanceof IllegalStateException && e.getCause().getCause() instanceof Exception
-          ? e.getCause().getCause() : e.getCause();
-      if (cause instanceof Exception) {
-        throw (Exception) cause;
-      }
-      throw (Error) cause;
-    }
-    @SuppressWarnings("unchecked")
-    T value = (T) result[0];
-    return value;
-  }
 
   /** Polls {@code condition} on the event thread until it holds; fails after {@code limitSeconds}. */
   private static void waitUntil(String what, long limitSeconds, Callable<Boolean> condition) throws Exception {

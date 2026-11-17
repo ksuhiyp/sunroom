@@ -76,7 +76,8 @@ import sh3dgpu.ui.SceneExport;
 import sh3dgpu.ui.ViewState;
 
 /**
- * What the M3 Windows tests share (RendererClientWinTest, GpuPhotoWinTest, OutOfMemoryWinTest): the configuration,
+ * What the GPU Photo Windows tests share (RendererClientWinTest, GpuPhotoWinTest, OutOfMemoryWinTest, and, for the
+ * small test room, the event-thread helper and the worker, GpuPhotoDialogWinTest): the configuration,
  * the homes (Example7 read as SH3D reads it, and a small test room), exports, renderer clients of their own, the
  * Windows processes ({@code tasklist}, {@code taskkill}), the GPU's memory ({@code nvidia-smi}), recorders of what a
  * job and a controller report, and the measurements each test writes for tools/m3_check.py.
@@ -140,8 +141,9 @@ public final class WinTestKit {
   }
 
   /**
-   * One 400 x 400 cm room with four walls, a lit lamp and a box, seen by the virtual visitor (as in
-   * GpuPhotoDialogWinTest). {@code name} becomes the home's file name ({@code <name>.sh3d}), so its snapshot's
+   * One 400 x 400 cm room with four walls, a lit lamp and a box, seen by the virtual visitor from its default place
+   * in a corner, looking across the room (GpuPhotoDialogWinTest uses it too, as {@code smallHome(null)}).
+   * {@code name} becomes the home's file name ({@code <name>.sh3d}), so its snapshot's
    * {@link HomeSnapshot#homeName()} is {@code name}; null leaves the home unsaved.
    */
   public static Home smallHome(String name) throws Exception {

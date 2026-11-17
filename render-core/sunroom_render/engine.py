@@ -13,6 +13,10 @@ because LuxCore's adaptive sampler runs pipeline 0 every few dozen samples while
 stalled the render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). A stopped render is not denoised
 (ruling R17): final.png comes from PREVIEW and final.exr is the raw film. LuxCore's float buffers are bottom-up, so
 rows are flipped before a PNG is written.
+
+Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
+returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
+compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image.
 """
 import os
 import threading
@@ -37,7 +41,7 @@ DEVICES = ("auto", "gpu", "cpu")
 PREVIEW, FINAL, LINEAR = 0, 1, 2  # image pipeline indices (module docstring: why the preview is 0)
 STOPPED_NOTE = "stopped: not denoised"  # ruling R17
 _GAMMA = 2.2  # the PNGs are gamma encoded for display (imagePipeline.output "sRGB")
-_POLL_S = 0.1  # render loop period: LuxCore checks halts only when polled, and stop() is noticed within it
+_POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
 
 
@@ -70,8 +74,8 @@ def _says_out_of_memory(text: str) -> bool:
 
 @dataclass(frozen=True)
 class _Halts:
-    samples: int | None  # samples per pixel
-    time_s: float | None
+    samples: int | None  # samples per pixel (LuxCore's halt)
+    time_s: float | None  # seconds of rendering after Start() returned (the engine's halt, R-T7d)
     depth: int  # maximum path depth
 
 
@@ -206,10 +210,11 @@ class RenderJob:
                 else:
                     began = time.monotonic()
                     lux.session.Start()
+                    rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)
                     if not preparing:
                         self._status("rendering")
                     first_sample_s, stopped = self._render(lux.session, halts, preparing, folder / "preview.png",
-                                                           began)
+                                                           began, rendering_since)
                     samples = _poll(lux.session)[0]
                     render_s = time.monotonic() - began
                     lux.session.Stop()
@@ -272,8 +277,7 @@ class RenderJob:
         }
         if halts.samples is not None:
             values["batch.haltspp"] = halts.samples
-        if halts.time_s is not None:
-            values["batch.halttime"] = float(halts.time_s)
+        # No batch.halttime: the time halt is the engine's (_render), see the module docstring (R-T7d)
         if denoise:
             # OIDN uses albedo and normal guides only when the film has these channels; without them it smears
             # textures (Phase 0)
@@ -299,11 +303,12 @@ class RenderJob:
             settings.Set(pyluxcore.Property(name, value))
         return settings
 
-    def _render(self, session, halts: _Halts, preparing: bool, preview: Path,
-                began: float) -> tuple[float | None, bool]:
+    def _render(self, session, halts: _Halts, preparing: bool, preview: Path, began: float,
+                rendering_since: float) -> tuple[float | None, bool]:
         """Polls until a halt or stop(), writing and announcing a preview at least every TH-04 once samples exist;
         after `preparing-gpu`, the first finished pass sends `rendering`. Returns (seconds from start to the first
-        sample, or None; whether stop() ended it).
+        sample, or None; whether stop() ended it). `began` is when Start() was called; `rendering_since` when it
+        returned, from which the time halt and `progress` count (R-T7d). The sample halt is LuxCore's.
 
         A frame is due early enough that the poll cycle it waits for and its own poll and PNG write (each up to a
         few tenths of a second at full size: UpdateStats() sometimes runs LuxCore's noise estimation) still end
@@ -316,8 +321,9 @@ class RenderJob:
         seq = 0
         while not self._stop.wait(_POLL_S):
             polled = time.monotonic()
-            samples, render_time, done = _poll(session)
+            samples, done = _poll(session)
             slowest = max(slowest, time.monotonic() - polled)
+            rendered_s = polled - rendering_since
             if self._out_of_memory:
                 raise JobError("out-of-memory", self._out_of_memory)
             if samples > 0:
@@ -329,11 +335,11 @@ class RenderJob:
                         _write_png(session.GetFilm(), PREVIEW, preview):
                     seq += 1
                     self._emit({"type": "frame", "image": str(preview), "seq": seq, "samples": samples,
-                                "target": halts.samples or 0, "progress": _progress(samples, render_time, halts),
+                                "target": halts.samples or 0, "progress": _progress(samples, rendered_s, halts),
                                 "elapsed_s": self._elapsed()})
                     announced = time.monotonic()
                     cost = max(cost, announced - polled)
-            if done:
+            if done or (halts.time_s is not None and rendered_s >= halts.time_s):
                 return first_sample_s, False
         return first_sample_s, True
 
@@ -390,12 +396,10 @@ def _phase1_limits(render: dict) -> list[str]:
     return notes
 
 
-def _poll(session) -> tuple[int, float, bool]:
-    """(samples per pixel, LuxCore's render time, halted). LuxCore evaluates its halts here, in UpdateStats()."""
+def _poll(session) -> tuple[int, bool]:
+    """(samples per pixel, halted by LuxCore). LuxCore evaluates its halt, the sample halt, here, in UpdateStats()."""
     session.UpdateStats()
-    stats = session.GetStats()
-    return (stats.Get("stats.renderengine.pass").GetInt(), stats.Get("stats.renderengine.time").GetFloat(),
-            session.HasDone())
+    return session.GetStats().Get("stats.renderengine.pass").GetInt(), session.HasDone()
 
 
 def _write_png(film, index: int, path: Path) -> bool:
@@ -432,9 +436,10 @@ def _save_png(rgb: np.ndarray, path: Path) -> bool:
     return True
 
 
-def _progress(samples: int, render_time: float, halts: _Halts) -> int:
-    """Percent of the way to the halt that comes first."""
-    parts = [samples / halts.samples if halts.samples else 0.0, render_time / halts.time_s if halts.time_s else 0.0]
+def _progress(samples: int, rendered_s: float, halts: _Halts) -> int:
+    """Percent of the way to the halt that comes first; `rendered_s` counts from the end of Start(), as the time halt
+    does (R-T7d)."""
+    parts = [samples / halts.samples if halts.samples else 0.0, rendered_s / halts.time_s if halts.time_s else 0.0]
     return min(100, int(100 * max(parts)))
 
 

@@ -9,10 +9,10 @@ specified in `docs/scene-contract.md`.
 Where this differs from §6.3: error code `bad-message` is added (R7); `render` accepts `preset` only, not
 separate halts (§5.1); the messages carry no job id because there is one job at a time.
 
-References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19) are rulings made while building the renderer;
-R5, R7, R16b, R17 and R19 are in `docs/decisions.md`, the others are explained where they appear. TH-02, TH-04
-and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a preview at least every 1 s, a
-stop honoured within 2 s.
+References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
+renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
+where they appear. TH-02, TH-04 and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a
+preview at least every 1 s, a stop honoured within 2 s.
 
 ## 1. Transport
 
@@ -108,7 +108,7 @@ A preview image is ready. Sent at least every TH-04 once the first sample exists
 | `seq` | integer | 1, 2, 3, ... per job |
 | `samples` | integer | samples per pixel so far (at least 1); may exceed `target`, LuxCore works in batches |
 | `target` | integer | the sample halt of the job (the JSON's `haltSamples`, or the preset's); **0 when there is no sample halt** |
-| `progress` | integer | 0 to 100: percent of the way to the halt that comes first (samples or time); 0 if neither can be computed |
+| `progress` | integer | 0 to 100: percent of the way to the halt that comes first (samples or time; time counted as the time halt counts it, from the end of kernel preparation, §5.1); 0 if neither can be computed |
 | `elapsed_s` | number | seconds since the job started |
 
 `preview.png` is written to a temporary file and moved over the old one, so a reader never sees half an image.
@@ -137,7 +137,7 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | --- | --- | --- |
 | `load_s` | number | from the start of the job until the scene was built |
 | `firstSample_s` | number or null | from `Start()` to the first finished pass; **null when no sample was taken** (R18) |
-| `render_s` | number | rendering time, 0.0 when none |
+| `render_s` | number | from `Start()` to the end of rendering, a cold kernel compile included (§6); 0.0 when none |
 | `denoise_s` | number | time spent writing the final images, including OIDN; 0.0 when OIDN did not run |
 
 Notes the renderer writes today (the client displays them and must not parse them): `no CUDA GPU found:
@@ -206,6 +206,12 @@ Starts a job. Answered by `status`, `frame`..., then `done` or `error`.
 - Halts: the only way to choose them in the message is `preset`. Without it they come from the JSON's
   `quality` block (`haltSamples`, `haltTime_s`, `maxPathDepth`; at least one halt is required by the schema).
   Rendering stops at whichever halt comes first. A custom halt goes in the JSON.
+- **The time halt counts rendering time after kernel preparation (R-T7d).** The renderer measures `haltTime_s`
+  itself, from the moment LuxCore's `RenderSession.Start()` returns, and checks it every 0.1 s, as it checks
+  `stop`; LuxCore is not given a time halt (`batch.halttime`), because LuxCore's counts from the start of
+  `Start()`, where a cold GPU compiles its kernels for about 2 minutes (§6). The sample halt (`haltSamples`) is
+  LuxCore's own (`batch.haltspp`). A job that reaches either halt ends like any halted job: `done` with `stopped`
+  false, denoised when denoising is on.
 - Device: `auto` uses the first CUDA GPU and falls back to the CPU with a note; `gpu` without a CUDA GPU is
   `no-device`; `cpu` never touches the GPU.
 - Defaults (R19): without `device` and `denoise`, the package JSON's `quality.device` and `quality.denoise`
@@ -242,6 +248,12 @@ stdin (end of input) does the same.
   client: **if `done` does not arrive within TH-05 after `stop`, kill the renderer process tree** (and start a
   fresh one for the next job). Apply the same rule after `bye` or closing stdin: if the process has not exited
   within TH-05 plus a little slack, kill the tree. `bye` waits for the job without a timeout of its own.
+- **A time halt does not end a cold first run during the compile (R-T7d, §5.1).** The job renders for its whole
+  `haltTime_s` after `Start()` returns, or until its sample halt. Before R-T7d, LuxCore's own time halt counted
+  the compile (123 s on the Windows PC), so a first-ever Draft (30 s) or Standard (120 s) GPU render ended
+  `done` with 0 samples and a black image after "Preparing GPU... 2:03"; only High (600 s) rendered. With R-T7d
+  (`m3_check.py --cold`, 17 Nov, Draft, 1024 x 768 fixture): compile 124.4 s, `preparing-gpu` to the first
+  `frame` 126.9 s (TH-03: 10 min), then 16 samples and a denoised image.
 - **Exit codes.** `bye` and end of input: 0, after the running job's `done` has been written. 1: the start-up
   probe failed (`error internal` was sent instead of `hello`), or stdout is a broken pipe (the client is gone).
 - If the client dies, stdin closes, which acts as `bye`: the renderer stops the job and exits (but see the cold
@@ -286,9 +298,16 @@ it and ends with `error internal`. Job folders may contain spaces and non-ASCII 
 ## 9. Machine facts
 
 - **Kernel cache.** LuxCore's GPU kernel cache lives in `%TEMP%\luxcorerender.org\cuda_kernel_cache\`
-  (5 PTX files, 6.2 MB for 2.10.1). A Temp clean-up (Storage Sense) can make the next GPU render cold: 126.7 s
-  in the pre-warm measurement, uninterruptible, announced by `preparing-gpu`. TH-03 allows 10 min. The installer
-  pre-warms once; one warm-up covers 30 combinations of 5 fixture variants, 3 presets and denoise on or off.
+  (5 PTX files, 6.2 MB for 2.10.1). `HasCachedKernels()`, and so `preparing-gpu`, also depends on LuxCore's
+  0-byte entry `%TEMP%\luxcorerender.org\ocl_kernel_cache\LUXCORE_2_10_1\<hash>.ck`, not only on the PTX
+  files: with the `.ck` there and the PTX files gone, no `preparing-gpu` is sent and the PTX files are rebuilt
+  in about 11 s. A Temp clean-up (Storage Sense) can make the next GPU render cold: 126.7 s in the pre-warm
+  measurement, uninterruptible, announced by `preparing-gpu`; the time halt starts after it (§5.1). TH-03 allows
+  10 min. The installer pre-warms once; one warm-up covers 30 combinations of 5 fixture variants, 3 presets and
+  denoise on or off.
+- **A true cold run** also needs OptiX's cache and the CUDA driver's compute cache empty, not only LuxCore's.
+  `plugin/tools/m3_check.py --cold` makes one without touching the user's caches: the renderer gets new empty
+  folders as `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`, deleted afterwards.
 - **VRAM is the whole GPU's.** `done.vramPeakMB` and the AC-07-1 check read `nvidia-smi`, which counts every
   program: idle 2622 MB, peak 3612 MB, 3 s after `stop` 2622 MB on the Windows PC. The AC-07-1 pass bar is
   measured against the reading taken after `hello` and must be within 100 MB 3 s after `stop` (R5). Samples

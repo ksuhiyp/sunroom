@@ -254,6 +254,45 @@ def test_preset_overrides_the_json_halts(tmp_path, probe):
     assert {frame["target"] for frame in events.of("frame")} == {preset["haltSamples"]}
 
 
+TIME_HALT_S = 3  # the job's only halt in the slow Start() test
+SLOW_START_S = 3.0  # a Start() this slow stands for a cold GPU's kernel compile (123 s on the Windows PC, R-T7d)
+# Test slack. Alone, a frame arrived up to 0.3 s after the poll that computed its progress, and the job ended 0.3 to
+# 0.7 s after its halt. A busy CPU slows the polls: with four of these tests at once on 18 cores, up to 1.1 s and 3 s
+# (like the TH-04 and TH-05 tests, this one wants a quiet machine)
+FRAME_COST_S = 1.0  # from the poll that computes a frame's progress to the frame's arrival
+
+
+@pytest.mark.parametrize("start_delay_s", [0.0, SLOW_START_S])
+def test_time_halt_counts_rendering_time_after_start_returns(tmp_path, probe, monkeypatch, start_delay_s):
+    """Ruling R-T7d (AC-04-3): on a cold GPU, Start() compiles the kernels for about 2 minutes and cannot be
+    interrupted; LuxCore's own time halt counted that compile, so a first Draft render (30 s) ended `done` with 0
+    samples and a black image. The time halt counts rendering time from the moment Start() returns, and `progress`
+    uses the same clock. Here Start() returns `start_delay_s` late (LuxCore's clock already running, as during a
+    compile); the job still renders TIME_HALT_S after that, then ends as a halted job: not stopped, frames all along."""
+    returned = []
+
+    class SlowStart(pyluxcore.RenderSession):
+        def Start(self):
+            super().Start()
+            time.sleep(start_delay_s)
+            returned.append(time.monotonic())
+
+    monkeypatch.setattr(pyluxcore, "RenderSession", SlowStart)
+    halts = {"haltSamples": None, "haltTime_s": TIME_HALT_S}
+    done, events, _ = render(package(tmp_path / "job", halts), probe, device="cpu", denoise=False)
+    ended = time.monotonic()
+    assert done["type"] == "done", done
+    assert done["stopped"] is False
+    assert "stopped: not denoised" not in done["notes"]
+    assert TIME_HALT_S <= ended - returned[0] <= TIME_HALT_S + TH05  # the halt is seen as soon as a stop would be
+    frames = [(at - returned[0], event) for at, event in events.timed if event["type"] == "frame"]
+    assert frames[-1][0] >= TIME_HALT_S - TH04 - FRAME_SLACK_S  # previews all the way to the halt
+    assert done["samples"] > frames[0][1]["samples"]  # still sampling after the first frame
+    for since_start, frame in frames:  # percent of TIME_HALT_S since Start() returned, taken by the frame's poll
+        assert 100 * (since_start - FRAME_COST_S) / TIME_HALT_S - 1 <= frame["progress"], (since_start, frame)
+        assert frame["progress"] <= min(100, 100 * since_start / TIME_HALT_S), (since_start, frame)
+
+
 def oidn_runs(folder):
     return sum("Applying single OIDN" in line for line in log_lines(folder))
 
@@ -416,13 +455,25 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
     assert devices.cuda_selection([]) is None
 
 
-def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False) -> pyluxcore.Properties:
+def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False,
+                     halts: _Halts = _Halts(samples=16, time_s=None, depth=8)) -> pyluxcore.Properties:
     """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU."""
     cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
     probe = Probe(luxcore=pyluxcore.Version(), devices=cuda, optix=optix, notes=[])
     job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), CONFIG, probe)
     selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
-    return job._settings(Path("job"), 64, 48, _Halts(samples=16, time_s=None, depth=8), selection, denoise)
+    return job._settings(Path("job"), 64, 48, halts, selection, denoise)
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_luxcore_gets_the_sample_halt_but_not_the_time_halt(gpu):
+    """Ruling R-T7d (AC-04-3): LuxCore's time halt (batch.halttime) counts from the start of Start(), the GPU kernel
+    compile included, so the engine keeps the time halt itself; the sample halt stays LuxCore's."""
+    settings = luxcore_settings(gpu=gpu, halts=_Halts(samples=16, time_s=30, depth=8))
+    assert not settings.IsDefined("batch.halttime")
+    assert settings.IsDefined("batch.haltspp") and settings.Get("batch.haltspp").GetInt() == 16
+    time_only = luxcore_settings(gpu=gpu, halts=_Halts(samples=None, time_s=30, depth=8))
+    assert not time_only.IsDefined("batch.halttime") and not time_only.IsDefined("batch.haltspp")
 
 
 def film_output_types(settings: pyluxcore.Properties) -> list[str]:

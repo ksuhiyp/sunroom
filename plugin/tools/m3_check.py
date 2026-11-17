@@ -174,10 +174,21 @@ def kill_windows_processes(marker):
         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", pid], capture_output=True, cwd="/mnt/c")
 
 
-def timed_render(renderer, scene_json, limit_s, keep_log, variables):
+def brightest(png):
+    """The largest channel value (0 to 255) of a PNG; Pillow comes from render-core's venv."""
+    run = subprocess.run([str(RENDER_CORE_PYTHON), "-c", "import sys; from PIL import Image; "
+                          "print(max(high for _, high in Image.open(sys.argv[1]).convert('RGB').getextrema()))",
+                          str(png)], capture_output=True, check=True, text=True, stdin=subprocess.DEVNULL)
+    return int(run.stdout)
+
+
+def timed_render(renderer, scene_json, limit_s, keep, variables):
     """Renders with the CLI renderer, timing each event from the start; the event times and the last event.
     `variables` (name -> Windows value) are set for the renderer through WSLENV. The job's renderer.log (LuxCore's
-    log) is copied to `keep_log`: the next render in the folder replaces it."""
+    log) and final.png are copied to `keep` + ``-renderer.log`` and ``-final.png``: the next render in the folder
+    replaces them. ``finalPngMax`` is final.png's brightest channel value, 0 for a black image (ruling R-T7d)."""
+    job = wsl_path(scene_json).parent
+    (job / "final.png").unlink(missing_ok=True)  # an earlier render's image must not pass for this one's
     env = dict(os.environ)
     env.update(variables)
     env["WSLENV"] = ":".join(list(variables) + ([env["WSLENV"]] if env.get("WSLENV") else []))
@@ -212,10 +223,12 @@ def timed_render(renderer, scene_json, limit_s, keep_log, variables):
     for reader in readers:
         reader.join(10)
     stderr = errors.decode("utf-8", "replace").strip()
-    log_file = wsl_path(scene_json).parent / "renderer.log"
-    if log_file.is_file():
-        keep_log.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(log_file, keep_log)
+    kept = {}
+    for name in ("renderer.log", "final.png"):
+        if (job / name).is_file():
+            kept[name] = keep.with_name(keep.name + "-" + name)
+            kept[name].parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(job / name, kept[name])
 
     def first(kind, phase=None):
         return next((at for at, event in events if event.get("type") == kind
@@ -230,6 +243,7 @@ def timed_render(renderer, scene_json, limit_s, keep_log, variables):
         result["preparingGpuToFirstFrame_s"] = round(result["firstFrame_at_s"] - result["preparingGpu_at_s"], 2)
     if last.get("type") == "done":
         result.update({key: last.get(key) for key in ("device", "deviceName", "samples", "times", "notes")})
+        result["finalPngMax"] = brightest(kept["final.png"]) if "final.png" in kept else None
     else:
         result.update({"last": last, "stderr": stderr[-2000:]})
     return result
@@ -267,14 +281,13 @@ def cold_check(local, renderer, jobs, th03_s, problems):
 
     try:
         log("--cold: cold render with empty caches (compiles the GPU kernels, about 2 minutes)")
-        report["coldRender"] = timed_render(renderer, scene_json, th03_s + RENDER_SLACK_S,
-                                            KEPT / "cold" / "cold-renderer.log", variables)
+        report["coldRender"] = timed_render(renderer, scene_json, th03_s + RENDER_SLACK_S, KEPT / "cold" / "cold",
+                                            variables)
         report["filesInTheEmptyCaches"] = {sub: len(listing(caches / sub) or {})
                                            for sub in sorted(set(CACHE_VARIABLES.values()))}
         report["luxcoreCacheInTheEmptyTemp"] = sorted(listing(caches / "temp" / USER_CACHE) or {})
         log("--cold: warm render on the same caches")
-        report["warmRender"] = timed_render(renderer, scene_json, RENDER_SLACK_S, KEPT / "cold" / "warm-renderer.log",
-                                            variables)
+        report["warmRender"] = timed_render(renderer, scene_json, RENDER_SLACK_S, KEPT / "cold" / "warm", variables)
     except Exception as error:  # the folders go whatever happened; the failure is reported
         problems.append("--cold: %s: %s" % (type(error).__name__, error))
     finally:
@@ -302,10 +315,14 @@ def cold_check(local, renderer, jobs, th03_s, problems):
 
 def cold_verdict(cold, warm, th03_s, problems):
     """AC-04-3 from the two timed renders: the cold one sends preparing-gpu and its first frame within TH-03 after it,
-    the warm one reuses the caches (no preparing-gpu); both end done on the GPU. Returns the summary."""
+    the warm one reuses the caches (no preparing-gpu); both end done on the GPU with samples and a final.png that is
+    not black (ruling R-T7d: the time halt no longer ends the cold render during the compile). Returns the summary."""
     for name, render in (("cold", cold), ("warm", warm)):
         if render["status"] != "done" or render.get("device") != "gpu":
             problems.append("--cold: the %s render ended with %s on %s" % (name, render["status"], render.get("device")))
+        elif not render.get("samples") or not render.get("finalPngMax"):
+            problems.append("--cold: the %s render took %s samples, final.png's brightest value %s"
+                            % (name, render.get("samples"), render.get("finalPngMax")))
     if "preparing-gpu" not in cold["phases"]:
         problems.append("--cold: the cold render sent no preparing-gpu (phases %s)" % cold["phases"])
     elif cold.get("firstFrame_at_s") is None:
@@ -322,8 +339,9 @@ def cold_verdict(cold, warm, th03_s, problems):
             "coldPreparingGpu_at_s": cold.get("preparingGpu_at_s"),
             "coldPreparingGpuToFirstFrame_s": cold.get("preparingGpuToFirstFrame_s"),
             "coldRenderToFirstFrame_s": cold.get("firstFrame_at_s"), "coldSamples": cold.get("samples"),
-            "warmPreparingGpu": "preparing-gpu" in warm["phases"],
-            "warmRenderToFirstFrame_s": warm.get("firstFrame_at_s"), "TH-03_s": th03_s}
+            "coldFinalPngMax": cold.get("finalPngMax"), "warmPreparingGpu": "preparing-gpu" in warm["phases"],
+            "warmRenderToFirstFrame_s": warm.get("firstFrame_at_s"), "warmSamples": warm.get("samples"),
+            "warmFinalPngMax": warm.get("finalPngMax"), "TH-03_s": th03_s}
 
 
 # ---- the report ----

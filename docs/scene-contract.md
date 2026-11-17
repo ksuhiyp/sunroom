@@ -167,7 +167,7 @@ be confirmed against SunFlow output in Phase 2.
 | `compass` | Latitude, longitude, north direction (deg), time zone, local date-time | `Compass`, `Camera.getTime()` | AC-12-1 |
 | `sun.direction` | Unit vector from scene to sun, in C: J3D `getSunDirection` (APR:278–285, copied) → (d₀, −d₂, d₁) | G12 | AC-12-1 |
 | `sun.enabled` | `sin(elevation) > TH-11` | G12 | AC-12-2 |
-| `sun.azimuth_deg` | SH3D `Compass.getSunAzimuth(time)` in degrees: clockwise from true north, before `northDirection` is applied. Informational; the renderer uses `sun.direction` (decided 17 Nov 2026, R12) | G12 | — |
+| `sun.azimuth_deg` | SH3D `Compass.getSunAzimuth(time)` in degrees: clockwise from true north, before `northDirection` is applied. Informational; the renderer uses `sun.direction` (decided 17 Nov 2026, R12) | G12 | AC-12-1 |
 | `sun.tint` | `lin(lightColor) / lin(0xD0)` per channel (1 at SH3D's default 0xD0D0D0) | T4 | AC-12-1 |
 | `sun.turbidity` | 6 (SunFlow's value, PR:531) until golden review | T5 | AC-17-1 |
 | `sky.mode` | `"texture"` for observer camera with a sky texture; else `"physical"` by day, `"none"` at night | G11, T5 | AC-12-2, AC-12-3, AC-17-1 |

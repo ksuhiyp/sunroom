@@ -222,7 +222,10 @@ home), so G3 is checked on the whole mesh: X and Y ±50 000 m, top at −0.001 m
 their shapes (G5) and the 30 lights there are skipped (G15).
 
 **Tooling:** `windows_test.sh --timeout SECONDS` (default 1800) now kills its own `javaw.exe` when a run overstays
-(checked with a 6 s limit: `taskkill.exe` ended it, exit 124, no `javaw.exe` left); `m2_check.py` kills a render
+(checked with 5 and 6 s limits, from a terminal and without one: `taskkill.exe` ended it, exit 124, no `javaw.exe`
+left). It runs `timeout --foreground` with stdin from `/dev/null`, because plain `timeout` started from a terminal
+puts the interop relay in a background process group, where a relay that touches the terminal stops until the limit
+(shown with `cmd.exe` in review). `m2_check.py` kills a render
 that overstays its 900 s limit the same way (checked with 5 s). `./gradlew build` names a missing `.venv` or
 validator `node_modules` in one line.
 

@@ -7,10 +7,10 @@ were deliberately deferred survive the scratch workspace. Rulings and implementa
 
 ## Carries to later plans
 
-- Carry to Plan 3: the GPU Photo dialog needs a cancel hook and progress from `SceneExporter`.
+- ~~Carry to Plan 3: the GPU Photo dialog needs a cancel hook and progress from `SceneExporter`.~~ **Closed 17 Nov 2026 (Plan 3):** plan ruling “Stop while exporting”: no cancel hook (the largest golden home exports in 3.2 s or less); Stop during the export cancels before `render` is sent, and the dialog shows “Exporting the home… m:ss” meanwhile (`GpuPhotoControllerTest.stopDuringTheExportSendsNoRender`; `docs/decisions.md` Plan 3).
 - Carry to Plan 3: one `ExportConfig` path — `LightUnits` loads its own static copy (plan-mandated signatures); a load failure surfaces as `ExceptionInInitializerError` then `NoClassDefFoundError`. Pass one config in.
 - Carry to Plan 3: `source.homeVersion` is `Home.CURRENT_VERSION` inlined at compile time (7400 everywhere); read it at run time (`Home.class.getField(...)`) when the code is next touched.
-- Carry to Plan 3 (Export Render Scene… UX): no progress feedback and repeated clicks queue exports, each holding a clone; failures before the export thread (snapshot, chooser, options) get no dialog; `mkdirs` of the exports root runs on the EDT (the chooser needs the folder to preselect it; still true after the Step 4 fix); a failed export leaves the empty `<home>-<ts>` folder the action created.
+- Carry to Plan 3 (Export Render Scene… UX): ~~no progress feedback and repeated clicks queue exports, each holding a clone; failures before the export thread (snapshot, chooser, options) get no dialog;~~ `mkdirs` of the exports root runs on the EDT (the chooser needs the folder to preselect it; still true after the Step 4 fix); ~~a failed export leaves the empty `<home>-<ts>` folder the action created.~~ **Mostly closed 17 Nov 2026 (Plan 3, Task 6, `de4b691`):** the command is disabled while its export runs, so clicks cannot queue exports; every failure before the export thread shows the same failure dialog; the empty folder of a failed export is deleted (`deleteIfEmpty`). Untested by automation (Plan 3 backlog); Suhayb checks it by hand (`docs/phase1-gate.md` step 10). **Still open:** `mkdirs` of the exports root on the EDT.
 - Carry to Phase 2 / renderer: fields the Phase 1 renderer ignores — material `doubleSided`, the glTF `KHR_lights_punctual` lights (it reads `lights.point[]`), `sky.groundAlbedo`, `sun.tint`/`gain`, JPEG alpha on a BLEND material; the renderer takes luminous efficacy from its own tunables copy, not the JSON's `lights.calibration`.
 - Carry to Phase 2: draft renders show fireflies (Modern Flat) and a clipped sunlit window (Tiny flat) — exposure and firefly clamping.
 - Carry to Phase 3 (UC-22): `.glb` keeps vertices left unreferenced by G6 (~83 bytes per triangle); LuxCore load time 52 s on Alps Hotel.
@@ -43,5 +43,5 @@ were deliberately deferred survive the scratch workspace. Rulings and implementa
 
 ## Parked
 
-- Parked — CLAUDE.md "Export golden scenes (M2)" row does not describe the Review Focus 1 export and render that `m2_check.py` now runs (`SceneExporterWinTest`, `build/test-packages/jöb Ω 1/`, job folder `m2-jöb Ω 1`); the command in the row still works. Found by the last scoped re-review, after the single final fix wave; a one-line edit for the next change to CLAUDE.md.
+- ~~Parked — CLAUDE.md "Export golden scenes (M2)" row does not describe the Review Focus 1 export and render that `m2_check.py` now runs (`SceneExporterWinTest`, `build/test-packages/jöb Ω 1/`, job folder `m2-jöb Ω 1`); the command in the row still works. Found by the last scoped re-review, after the single final fix wave; a one-line edit for the next change to CLAUDE.md.~~ **Closed 17 Nov 2026 (Plan 3, Task 9):** the row now describes it.
 - Expected noise: the `JoglPipeline` "illegal reflective access" warning in the Windows `console.log` comes from SH3D's runtime.

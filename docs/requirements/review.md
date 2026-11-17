@@ -103,3 +103,12 @@ Proposed new rules (no AC needs rewriting, only the Tested by column):
   AC-01-1 names levels only for SunFlow.
 - **Phase tags.** AC-11-2 and AC-11-3 are P2 while UC-11 is P1; fine if intended (P1 = point
   lights only), worth a note in UC-11.
+
+## 6. From Phase 1 Plan 3 (17 Nov 2026)
+
+Found while building and measuring GPU Photo (`docs/phase1-log.md` M3–M5, `docs/phase1-gate.md`). Suggestions only.
+
+| Item | Problem | Suggested fix |
+| --- | --- | --- |
+| AC-07-1 pass bar (ruling R5) | `review.md` §1 words AC-07-1 as “VRAM returns to its idle baseline”, but no threshold says how close or when. The bar in use, 100 MB within 3 s after Stop against the reading taken after the renderer's `hello` (whole GPU, `nvidia-smi`), lives in the `checks` block of `config/tunables.json` (ruling R-T7a), outside the workbook. Measured: 0 MB difference in every M1 and M3 run | Add two rows to the Thresholds sheet, e.g. [TH-31] “VRAM back within this of the post-hello reading after Stop”, 100 MB, and [TH-32] “read this long after Stop”, 3 s, both Measured; reword AC-07-1 to “… and the GPU's memory in use returns within [TH-31] of its idle reading [TH-32] after Stop”. Then the generator carries them and `checks` goes |
+| AC-09-2 out-of-core pass | The Then clause allows “a clear out-of-memory message **or** an out-of-core render”, but does not say what makes an out-of-core render a pass, and TH-24 (8 GB) is not what triggers it (§1). On Suhayb's PC the NVIDIA driver's system-memory fallback renders a 9 GB texture scene out of core on the 8 GB card, so the message path is never seen there (ruling R-T7b). The out-of-core render is costly: free host memory fell to 15 MB, with about 30 s of heavy paging | “Given a scene whose textures need more memory than the GPU has, when it is rendered, then either a clear out-of-memory message is shown, or the render completes (out of core); in both cases SH3D keeps running, the home is unchanged and the next render works.” Attach no threshold, or a host-memory one for AC-22-1. Say in UC-09 that the outcome depends on the driver's “CUDA – Sysmem Fallback Policy” |

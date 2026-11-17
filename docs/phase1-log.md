@@ -295,3 +295,183 @@ with 5 s). `./gradlew build` names a missing `.venv` or validator `node_modules`
 6. Re-export the same home: a re-export now creates a new folder (`<home>-<yyyyMMdd-HHmmss>`, with `-2`, `-3` if two
    fall in the same second); it no longer replaces the package. Cancel the folder chooser once (nothing should be
    written), and export a home with textured furniture.
+
+## M3: plugin and renderer connected (GPU Photo's timed criteria)
+
+Date: 17 Nov 2026. Same PC (RTX 3070 Ti 8 GB, driver 621.01). Renderer 0.1.0 with LuxCore 2.10.1 and OptiX,
+reinstalled with `install_windows.sh --no-prewarm` after Task 3 and again after the R-T7d fix. Plan:
+`docs/superpowers/plans/2026-11-17-phase1-plan3-gpu-photo.md`. Rulings in `docs/decisions.md` (Plan 3 section).
+
+**Command:** `.venv/bin/python plugin/tools/m3_check.py [--cold]` (CLAUDE.md, “M3 check”). It runs
+`RendererClientWinTest`, `GpuPhotoWinTest` and `OutOfMemoryWinTest` in SH3D's `javaw.exe`, one class per run, each
+test writing its measurements before it asserts. Four runs on 17 Nov: run 1; a `--cold` run with the plan's
+renamed-cache method; a `--cold` run after ruling R-T7c; and a `--cold` run after the R-T7d renderer fix (the final
+code, exit 0). Timed tests use Example7 exported at 1024 × 768; the frame and stop
+tests render Standard.
+
+| Measure | Run 1 | `--cold`, renamed cache | `--cold`, R-T7c | `--cold`, R-T7d (final) | Bar |
+| --- | --- | --- | --- | --- | --- |
+| warm `hello` (AC-04-1) | 0.771 s | 0.760 s | 0.785 s | 0.775 s | TH-02 5 s |
+| device line, renderer started by the open (AC-04-1) | 0.798 s | 0.749 s | 0.754 s | 0.760 s | TH-02 5 s |
+| first frame after `render` (Example7 loads for about 17 s) | 20.68 s | 20.72 s | 19.07 s | 19.31 s | none |
+| largest gap between frames, 9–11 frames (AC-06-1) | 0.773 s | 0.770 s | 0.862 s | 0.879 s | TH-04 1 s |
+| `stop` → job finished (AC-07-1) | 0.484 s | 0.418 s | 0.517 s | 0.412 s | TH-05 2 s |
+| VRAM after `hello` / peak / 3 s after `stop` (AC-07-1) | 1201 / 2459 / 1201 MB | 1037 / 2295 / 1037 | 1111 / 2369 / 1111 | 1056 / 2314 / 1056 | back within 100 MB (`checks`, R-T7a) |
+| `taskkill /F` → job ended CRASHED (AC-09-1) | 0.190 s | 0.212 s | 0.194 s | 0.160 s | TH-06 2 s |
+| … crash message shown by the controller (AC-09-1) | 0.190 s | 0.223 s | 0.194 s | 0.154 s | TH-06 2 s |
+| client `close()` mid-render → process gone (Review Focus 5) | 0.462 s | 0.485 s | 0.459 s | 0.488 s | TH-05 + 1 s |
+| controller `close()` mid-render → renderer idle (Review Focus 1) | 0.347 s | 0.363 s | 0.345 s | 0.390 s | TH-05 + 1 s |
+| out-of-memory package (AC-09-2) | `done`, 68.8 s | `done`, 68.5 s | out-of-core, 67.7 s | out-of-core, 82.5 s | R-T7b |
+
+Single-class `windows_test.sh --select` runs gave the same picture: hello 0.754 s, device line 0.804 s, largest gap
+0.785 s, stop 0.383 s, crash 0.205 s (shown 0.179 s), VRAM 1200 / 2458 / 1200 MB. VRAM is the whole GPU's
+(`nvidia-smi`). A full `./gradlew windowsTest` (slow tests left out) ran 67 tests, 0 failures, in 341 s, and left no
+`python.exe` behind.
+
+Also checked in every run:
+
+- **AC-09-1:** after the kill, the home is not modified, Render is offered again, and the next render runs `done` on
+  a new process (23.7–25.6 s for Example7).
+- **Review Focus 2:** while Example7 renders, the second home's dialog says “Rendering SweetHome3DExample7…” with
+  Render disabled; when Example7 ends, Render is offered.
+- **Review Focus 4:** the home `Maison d'été` renders `done` in a job folder under `…\sunroom-wintest\m3 jöb Ω\jobs\`
+  (5.2–6.1 s), and `done.images.png` is that folder's `final.png`: the path survives SH3D's Cp1252 Java.
+- **AC-05-1 and AC-05-3** run in the same class (M4, below).
+
+**AC-09-2, out of memory (ruling R-T7b).** The package (`render-core/tools/make_vram_hog.py`, in
+`%LOCALAPPDATA%\Sunroom\jobs\ac-09-2\`) is the fixture room with its floor cut into 48 tiles, each with its own
+flat-colour 8192 × 8192 PNG: 12 288 MB counted at 4 bytes per texel (1.5 × TH-24), 9216 MB decoded, 10.4 MB on disk.
+The GPU has 8191 MB. On this PC it never runs out of memory: the NVIDIA driver's system-memory fallback lets LuxCore
+allocate the 9 GB texture buffer on the 8 GB card (its log: “ImageMaps buffer size: 9440256Kbytes”, no error), and
+the render ends `done` on the GPU after 68–83 s with a VRAM peak of 7768–7827 MB. SH3D's Java and the renderer
+survive, the home is unchanged, and the next Draft render of a small room ends `done` (5.9–7.3 s). The plan's pass
+(an out-of-memory error or a renderer exit) failed in the first two runs; R-T7b accepts the out-of-core render the
+requirement allows. The cost, from a CLI trial of the same package: the renderer's working set reached 22.6 GB and
+its commit 82 GB, free host memory fell from 18 GB to 15 MB, the page file grew from 12.66 to 14.88 GB, and Windows
+paged hard for about 30 s (recovered 3 s after the render). Previews came up to 2.45 s apart while it paged.
+
+**AC-04-3, the first run (rulings R-T7c and R-T7d).**
+
+- The plan's method renamed `cuda_kernel_cache` aside. That run was not cold: LuxCore's 0-byte
+  `ocl_kernel_cache\LUXCORE_2_10_1\<hash>.ck` entry stayed, `HasCachedKernels()` stayed true, no `preparing-gpu` was
+  sent and the PTX files were rebuilt in about 11 s (cold first frame 14.39 s, warm 3.19 s). The user's cache was
+  restored identical (7 files).
+- R-T7c gives the renderer new empty `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH` folders instead, as M1
+  did. That run was truly cold and found a renderer bug: LuxCore's time halt counted the 123 s kernel compile inside
+  `Start()`, so the first-ever Draft render ended `done` with 0 samples and a black image after “Preparing GPU…
+  2:03”. Standard (120 s) would have done the same.
+- R-T7d fixed it: the renderer enforces the time halt itself, from the end of `Start()` (`docs/protocol-v1.md`
+  §5.1, §6). The final run: `preparing-gpu` at 0.85 s, compile 124.4 s, `preparing-gpu` → first frame **126.89 s**
+  (TH-03 600 s), 16 samples, a non-black `final.png` (the fixture room with its window), 130.1 s in all. The warm
+  render on the same caches sent no `preparing-gpu` and showed its first frame after 1.77 s (17 samples). The empty
+  caches received 6 files under `temp`, 1 under `optix`, 6 under `cuda`; the user's `%TEMP%\luxcorerender.org` was
+  unchanged (9 files, sizes and times) and the empty folders were deleted.
+
+## M4: the dialog complete
+
+Date: 17 Nov 2026, same PC and renderer.
+
+**The dialog** (`GpuPhotoDialogWinTest`, the real `GpuPhotoDialog` on a home built in the test, with SH3D's
+`HomeController`): it follows the mock of design §6.1 row for row, plus a status line and a message area. Measured
+over four runs:
+
+- the device line appears 0.015–0.032 s after the dialog opens, with a renderer already running (TH-02 5 s);
+- Draft 320 × 240, click to “Done”: 1.54–3.13 s; Save writes PNG and JPEG, both read back at 320 × 240;
+- Close while a Standard render runs: renderer idle after 0.34–0.36 s; closing the home instead (SH3D's
+  `PluginManager` calls the plugin's `destroy()`): 0.33–0.36 s; the next dialog then renders Draft in 1.42–1.45 s
+  (TH-05 + 1 s);
+- Tools → GPU Photo… a second time brings the same dialog to the front.
+
+The test's own 320 × 240 render (a small room at night, one lamp) shows a fine grid pattern and fireflies, and the
+samples read above the target (“122/16 samples”): Phase 2 look work and an open display rule.
+
+**AC-05-1** (`PhotoSizeTest` in WSL; `GpuPhotoWinTest` on Windows): Example7 requested at 1024 × 768 renders
+1024 × 768; with its lens set to fisheye, 1024 × 1024 (TH-25 1:1), in all four M3 runs.
+
+**AC-05-2** (`AlignmentWinTest`, ruling R-T8a; passed at the limit, R-T8c). The test home: four 250 cm walls around a
+400 × 500 cm floor, each wall its own flat colour, three flat-coloured boxes, no ceiling; a pinhole observer camera
+at (200, 470, 170) cm with a 63° field of view; the sun at noon on 21 June at latitude 23.44° (almost overhead:
+shadows about 2 cm long). The reference is SH3D's own off-screen 3D view (`HomeComponent3D.getOffScreenImage`,
+1024 × 768, 0.26 s); the GPU image is a Standard render of the same home. Edges are the strongest 5 %
+(`alignment.edgeFraction`) of the Sobel gradient, thinned along the gradient; the measure is the 95th percentile of
+the distance from each 3D-view edge pixel to the nearest GPU edge pixel.
+
+| Home | p50 | p90 | p95 | p99 | max | 3D-view edge pixels | GPU edge pixels |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| test home (asserted, TH-09 2 px) | 1.0 | 2.0 | **2.0** | 2.0 | 5.83 | 11 375 | 14 309 |
+| Example7 (logged) | 1.0 | 25.0 | 48.4 | 87.3 | 206.5 | 22 538 | 20 629 |
+
+Before thinning the test home read p95 0.0, but that measure under-read a true 3 px shift as 2 px (the GPU's
+antialiased edges are bands 3–4 px wide), so it could pass a real misalignment. Example7's large figure comes from
+3D-view edges with no GPU counterpart (dark furniture on dark, low-contrast white walls), not from framing: the
+window frames, fireplace, plates and table coincide.
+
+The 2.0 is a real offset (ruling R-T8b, Phase 2). Measured against the analytic pinhole projection of the test's
+camera (sub-pixel crossing of each straight edge, means in px, positive is down or right), repeated to 0.01 px on a
+second render:
+
+| Edge | SH3D 3D view | GPU image |
+| --- | --- | --- |
+| far wall top (row ~62) | +0.005 | +1.335 |
+| red box top front (row ~510) | +0.005 | +1.27 |
+| teal box top front (row ~600) | +0.02 | +1.03 |
+| red box bottom (row ~740) | −0.13 | +0.93 |
+| far wall bottom (row ~515) | −0.13 | +0.79 |
+| far wall left corner (column) | −0.15 | +0.11 |
+| far wall right corner (column) | +0.12 | −0.15 |
+
+The GPU image sits about 1.0–1.3 px low and is right horizontally. The shift does not depend on depth (not the
+camera height) and is not half a pixel (not a pixel-centre convention); the renderer's PNG flip has no off-by-one.
+The likely cause is LuxCore's camera raster mapping or its film's row order. Moving the GPU image up 1 px reads
+p95 1.0; another 0.5 px of offset would fail the gate.
+
+**AC-05-3** (`GpuPhotoWinTest`): Render on Example7, and in the same event-thread task, before the worker exports,
+a wall moves 10 m. The job's package has the wall where it was (15.43–15.68 m, inside its old 15.295–15.815 m), and
+the event thread answered within 0.002–0.003 s throughout the render. The screen recording is Suhayb's
+(`docs/phase1-gate.md`).
+
+**AC-08-1** (`ImageSaverTest` in WSL): a 1600 × 1200 image saved as PNG and as baseline JPEG (quality
+`client.jpegQuality` 0.92) reads back at 1600 × 1200; written to a temporary file and moved, so a failed save leaves
+nothing. Opening the files in a viewer is Suhayb's.
+
+**AC-04-2** (`GpuPhotoControllerTest` in WSL): no CUDA GPU → **Render on CPU**, the device line names the cause, and
+the message offers Use SH3D photo…; no renderer → Render disabled with the reason. Checked against the installed
+renderer: with `CUDA_VISIBLE_DEVICES=-1` its `hello` lists no device and the note “no CUDA GPU found (OpenCL only:
+NVIDIA GeForce RTX 3070 Ti): renders use the CPU”. The screenshots are Suhayb's.
+
+## M5: the gate pack
+
+Date: 17 Nov 2026, same PC and renderer. The gate document with the criteria table and Suhayb's checklist is
+`docs/phase1-gate.md`.
+
+**Command:** `.venv/bin/python plugin/tools/m3_check.py --golden` (CLAUDE.md, “Golden renders through GPU Photo
+(M5)”): exit 0. `GoldenRenderWinTest`, 4 tests, 0 failures, 158 s. Each `required` home of `golden/scenes.json` is
+read with SH3D's `HomeFileRecorder` and rendered through `GpuPhotoController` with the real renderer client and the
+real exporter, as Tools → GPU Photo… renders it: the home's own camera, 1024 × 768, Standard (64 samples per
+pixel), device `auto`, denoising on, one renderer process for the four. Export, first frame and total count from the
+Render click; load, first sample, render and denoise are the renderer's `done.times`; VRAM is the whole GPU's.
+
+| Home | Camera | Read | Export | Load | First sample | First frame | Render | Denoise | Total | Frames | Samples | VRAM peak | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | observer | 1.1 s | 3.6 s | 19.5 s | 3.2 s | 26.8 s | 10.5 s | 2.1 s | 36.1 s | 10 | 65 | 3041 MB | none |
+| `modern-flat` | observer | 0.9 s | 3.5 s | 11.9 s | 2.7 s | 18.5 s | 10.7 s | 2.1 s | 28.7 s | 11 | 67 | 3073 MB | none |
+| `tiny-flat-35m2` | observer | 0.5 s | 2.3 s | 7.6 s | 2.3 s | 12.7 s | 10.5 s | 2.1 s | 23.0 s | 11 | 64 | 2960 MB | none |
+| `alps-hotel` | top | 2.0 s | 2.2 s | 47.8 s | 2.7 s | 53.1 s | 6.3 s | 2.2 s | 58.8 s | 5 | 69 | 3052 MB | none |
+
+Each job ended `done` on the GPU, not stopped; each image is 1024 × 768 (the size GPU Photo asked for: every camera
+is a pinhole), not black, and the home stayed unmodified. The largest gap between previews was 0.770–0.790 s. The
+images (`plugin/build/m3/GoldenRenderWinTest/gate/<id>/final.png`, with `renderer.log`) show the same views as M2's
+Draft renders, at 64 instead of 16 samples per pixel:
+
+- `example7`: the living and dining room by day, the garden, pool and trees through the tall windows, the
+  glass-topped coffee table, the brick fireplace with the sailing-boat painting, the dining table set with plates.
+- `modern-flat`: the open-plan living room towards the kitchen, wood floor, oval table and grey chairs, a palm, the
+  wall clock, the glazed doors on the left. Dim, with white speckles on the walls and ceiling (fireflies); the
+  recessed ceiling spots are mesh lights, rendered as matte in Phase 1.
+- `tiny-flat-35m2`: the bedroom, teal blanket and striped cushions, the headboard shelf with books, the dressing
+  table's mirrors reflecting the roses; the window clipped to flat yellow, as in M2 (exposure, Phase 2).
+- `alps-hotel`: the chalet from the aerial camera, log walls, red shutters, the balcony with deck chairs, the
+  first-floor rooms seen from above, snowy firs, a snowman with its sun shadow, the physical sky.
+
+Loading still dominates the larger homes (Alps Hotel: 47.8 s of 58.8 s), as in M2; the dialog shows “Loading the
+scene… m:ss” meanwhile.

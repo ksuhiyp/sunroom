@@ -64,7 +64,7 @@ PC, limit TH-02 5 s).
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
-| `notes` | array of strings | why renders will use the CPU, or why OptiX is off; empty when all is well |
+| `notes` | array of strings | why renders will use the CPU, or that the OptiX check failed with an error; empty when all is well (an OptiX that is simply not available gives `optix` false and no note) |
 
 `devices[]`:
 
@@ -128,7 +128,7 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `deviceName` | string | the GPU's name, or the CPU's model name |
 | `samples` | integer | samples per pixel taken; 0 when stopped before rendering |
 | `times` | object | see below |
-| `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs and when `nvidia-smi` cannot answer |
+| `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs, for a GPU job stopped before its LuxCore session was created, and when `nvidia-smi` cannot answer |
 | `notes` | array of strings | anything the user should know; free text, may be empty |
 
 `times` (seconds, 3 decimals):
@@ -267,33 +267,63 @@ The renderer writes only inside `job` and never deletes anything. After a job it
 | --- | --- |
 | `preview.png` | the latest preview (§3.3), present from the first `frame` |
 | `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised, the EXR linear and without tonemapping (R15) |
-| `renderer.log` | LuxCore's log, created once the package has loaded (no file for a `bad-scene` from an unreadable package) |
+| `renderer.log` | LuxCore's log, created once the package has loaded and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
 | `lux/` | meshes (`s<N>.ply`) and textures LuxCore reads, written while the scene is built |
 
 `final.png` must not be held open when the job ends: if another program holds it, the renderer cannot replace
 it and ends with `error internal`. Job folders may contain spaces and non-ASCII characters (tested with
 `jöb Ω 1`). Keeping or deleting old jobs is the client's business.
 
-## 8. Client obligations (Plan 3)
+## 8. Client obligations (Plan 3), and where the plugin meets them
+
+The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient` and its inner `Connection`,
+`RendererCommand`, `RendererMessages`, `RenderRequest`) and the GPU Photo controller
+`plugin/src/main/java/sh3dgpu/ui/GpuPhotoController.java`. Rulings R-T2a–R-T2c are in `docs/decisions.md` (Plan 3).
 
 1. **Write stdin as UTF-8, explicitly.** SH3D's Java 11 defaults to Cp1252 on Windows. The renderer decodes
    stdin with `errors="replace"`, so a non-ASCII path written in Cp1252 would not fail loudly: it would become
    a different path and the job would end with `bad-scene`.
+   *Met by* `RendererClient.Connection.write()`: one writer thread writes each line as
+   `line.getBytes(StandardCharsets.UTF_8)` and flushes it. Proven on Windows by `RendererClientWinTest`'s Review
+   Focus 4 test (`Maison d'été` in `m3 jöb Ω\jobs`).
 2. **Drain or redirect stderr.** Native code that prints to stdout is pointed at stderr; an undrained stderr
    pipe can fill up and block the renderer. Redirect it to a file or read it on a thread.
+   *Met by* `RendererClient.Connection.start()`: `ProcessBuilder.Redirect.appendTo` the log
+   `<Sunroom>\logs\renderer-stderr.log`, where the client also appends its own `[Sunroom client …]` lines.
 3. **Kill the process tree, not just the `.cmd`.** `sunroom-render.cmd` leaves `cmd.exe` as the parent of
    `python.exe`. Killing only the `cmd.exe` process was not tested and may leave `python.exe` running. Kill the
    tree (for example `taskkill /PID <pid> /T /F`), or start `python\python.exe -X utf8 -m sunroom_render`
    directly. Needed for the cold-compile rule in §6.
+   *Met by* `RendererCommand.locate()`, which starts `python\python.exe -X utf8 -m sunroom_render` from the
+   renderer folder (plan ruling “Process”), so `Connection.kill()`'s `destroyForcibly()` ends the renderer itself.
+   A file named by `-Dsunroom.renderer` or `SUNROOM_RENDERER` is run as it is, so a `.cmd` given there loses this
+   guarantee (Plan 3 backlog).
 4. **Show `preparing-gpu`** as "Preparing GPU... m:ss" (AC-04-3), and apply the TH-05 kill rule of §6 to a
    `stop` sent during it.
+   *Met by* `GpuPhotoController`, which shows `GPU_PHOTO.preparing` with the job's one clock (ruling R-P3), and by
+   `RendererClient.Connection.watch()`, which kills the process when no `done` comes within TH-05 of `stop`; the
+   job then ends `STOP_TIMEOUT` and the next use starts a new process (`RendererClientTest`, `ignore-stop`).
 5. **Accept the nullable fields:** `done.times.firstSample_s`, `done.vramPeakMB`, `hello.devices[].driver`;
    and `frame.target` 0. Treat an unknown `error` code like `internal` (the code list can grow), and ignore
    unknown message types and fields.
+   *Met by* `RendererMessages.parse()`: `Done.firstSampleS()` and `vramPeakMB()` and `Device.driver()` may be
+   null; an unknown code becomes `internal` with `rawCode()` kept; an unknown `type` is `Unknown`, which the client
+   ignores, as it ignores unknown fields. The controller shows `30` instead of `30/64` when `target` is 0.
 6. **Track the job yourself** (§4): `done`, or an `error` other than `busy` and `bad-message`, ends it.
+   *Met by* `RendererClient.Connection.readMessage()`: `done`, an `error` whose `endsJob()` is true, or any
+   `error` before the job's first `status`, ends the job; a line that cannot be parsed after `hello` is a protocol
+   breach: the process is killed and the job ends CRASHED (R-T2a).
 7. **Send what the renderer validates:** an absolute `job`, a bare `scene`, a JSON boolean for `denoise`.
+   *Met by* the `RenderRequest` constructor, which refuses a relative `job`, a `scene` with `/` or `\`, and a
+   preset or device the renderer does not know; `toLine()` writes `denoise` as a JSON boolean and `preset` only,
+   never separate halts.
 8. **Read `preview.png` and `final.png` briefly** and close them (§3.3, §7).
+   *Met by* `GpuPhotoController.decodeFrame()` and `loadFinal()`: `ImageIO.read(File)` on the worker thread, which
+   closes the file at once; Save writes the image held in memory and never opens the job's files.
 9. **On SH3D exit** send `bye` (or close stdin) and kill the tree if the process has not exited in time.
+   *Met by* the shutdown hook that `RendererClient.session()` registers: `close()` sends `bye` and kills the
+   process if it has not exited within TH-05 (plan ruling “Process”). Closing a home or its dialog stops that
+   home's job only; the renderer stays for the session.
 
 ## 9. Machine facts
 
@@ -310,10 +340,12 @@ it and ends with `error internal`. Job folders may contain spaces and non-ASCII 
   folders as `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`, deleted afterwards.
 - **VRAM is the whole GPU's.** `done.vramPeakMB` and the AC-07-1 check read `nvidia-smi`, which counts every
   program: idle 2622 MB, peak 3612 MB, 3 s after `stop` 2622 MB on the Windows PC. The AC-07-1 pass bar is
-  measured against the reading taken after `hello` and must be within 100 MB 3 s after `stop` (R5). Samples
+  measured against the reading taken after `hello` and must be within 100 MB 3 s after `stop` (R5; both numbers
+  are `checks.vramReturnToleranceMB` and `checks.vramReturnAfter_s` in `config/tunables.json`, ruling R-T7a). Samples
   are taken every 0.5 s plus one at the end, so a very short job can peak between samples.
-- **The TH-04 margin is thin.** The largest gap between previews was 0.76 to 0.80 s against the 1 s limit,
-  at 1024 x 768 on the RTX 3070 Ti (four runs). A larger image, a slower GPU or a busy disk can exceed it; the
+- **The TH-04 margin is thin.** The largest gap between previews was 0.76 to 0.80 s in M1 (the fixture room,
+  four runs) and 0.77 to 0.88 s in M3 (Example7 at Standard through the plugin's client, four runs; 0.879 s in the
+  final run), against the 1 s limit, at 1024 x 768 on the RTX 3070 Ti. A larger image, a slower GPU or a busy disk can exceed it; the
   client should add no delay of its own between receiving a `frame` and showing it.
 - **OptiX** is on under native Windows (`hello.optix` true) and off in WSL.
 - **First preview.** About 2.2 to 2.4 s after `render` for the 1024 x 768 fixture on a warm GPU (the first

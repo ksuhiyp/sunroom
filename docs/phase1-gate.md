@@ -1,0 +1,200 @@
+# Phase 1 gate
+
+Status on 17 Nov 2026: **ready for Suhayb's check, not yet passed.** The go/no-go is Suhayb's (section 4, step 12).
+
+- **13 of the 16 gate criteria have passed.** 12 by automated tests on the Windows PC and in WSL; AC-03-1 was done
+  before Plan 3 (Suhayb saw the Tools menu on 17 Nov) and the PluginManager test still passes.
+- **3 criteria wait for Suhayb:** AC-04-2 (screenshots), AC-05-3 (a screen recording), AC-08-1 (saved files opened
+  in a viewer). The logic behind each is already tested; the workbook asks for hands-on evidence.
+- **The four golden homes render from inside SH3D.** In SH3D's own Java, through GPU Photo's controller and the real
+  renderer, at 1024 × 768, Standard: all four ended `done` on the GPU (section 2). Their look is for Suhayb to judge,
+  side by side with SunFlow (step 11).
+- **Three weak points** (section 3): AC-05-2 passes exactly at its threshold; AC-09-2 passes as an out-of-core render
+  on this PC, so its error message was never shown by the real renderer; the preview-interval margin (TH-04) is 0.12 s.
+
+Machine: Suhayb's Windows PC (RTX 3070 Ti 8 GB, driver 621.01), SH3D 7.6.1, renderer 0.1.0 with LuxCore 2.10.1 and
+OptiX, installed in `%LOCALAPPDATA%\Sunroom\renderer`. Code: branch `phase1-gpu-photo`, not yet merged into `main`.
+Design: `docs/superpowers/specs/2026-11-16-phase1-first-gpu-image-design.md` §1. Criteria wording: `review.md` where
+it rewords one (design §2 item 5). Details of every measurement: `docs/phase1-log.md` (M2–M5). Rulings:
+`docs/decisions.md`.
+
+## 1. The criteria
+
+Thresholds come from `config/thresholds.json`; the VRAM bar of AC-07-1 from `checks` in `config/tunables.json`
+(ruling R-T7a). Ranges are over the M3 runs of 17 Nov (`m3_check.py`, four runs). WSL tests run in `./gradlew build`;
+Windows tests run in SH3D's `javaw.exe` against the installed renderer.
+
+| Criterion | Asks | Status | Evidence | Measured vs threshold |
+| --- | --- | --- | --- | --- |
+| AC-03-1 | “GPU Photo…” in the Tools menu after install | **Passed** (done before Plan 3); re-checked in step 1 | `PluginLoadingIT.ac03_1_gpuPhotoAndExportRenderSceneAreInTheToolsMenu` (SH3D's real `PluginManager` loads the `.sh3p`); Suhayb saw the Tools menu on 17 Nov (M2 Step 4) | both items in Tools, enabled |
+| AC-03-2 | `applicationMinimumVersion` not above 7.4 | **Passed** | `PluginLoadingIT` (three tests tagged AC-03-2) | 7.4 ≤ TH-01 7.4 |
+| AC-04-1 | GPU name, VRAM, driver and engine version shown within TH-02 | **Passed** | Windows: `RendererClientWinTest.AC_04_1_helloWithinTH02Warm`, `GpuPhotoWinTest.AC_04_1_theDeviceLineIsShownWithinTH02` (renderer started by the open), `GpuPhotoDialogWinTest.AC_04_1_theDeviceLineAppearsWithinTH02` (the real dialog) | hello 0.760–0.785 s; device line 0.749–0.798 s; in the dialog with a warm renderer 0.015–0.032 s; TH-02 5 s |
+| AC-04-2 | No usable GPU: a plain message names the cause, offers SunFlow; GPU render disabled | **For Suhayb** (screenshots, step 9) | WSL: `GpuPhotoControllerTest.AC_04_2_noGpuOffersCpuAndNamesTheCause`; no-renderer cases in `RendererClientTest`. Checked 17 Nov: with `CUDA_VISIBLE_DEVICES=-1` the installed renderer reports no CUDA GPU | — |
+| AC-04-3 | First run: “Preparing GPU” with elapsed time, done within TH-03; later runs reuse the cache | **Passed** | `m3_check.py --cold` (true first run with empty LuxCore, OptiX and CUDA caches, ruling R-T7c); WSL: `GpuPhotoControllerTest.AC_04_3_preparingGpuShowsElapsed` | `preparing-gpu` at 0.85 s; compile 124.4 s; `preparing-gpu` → first frame 126.89 s, TH-03 600 s; warm run: no `preparing-gpu`, first frame 1.77 s |
+| AC-05-1 | The requested width × height, with the fisheye and spherical rules | **Passed** | WSL: `PhotoSizeTest.AC_05_1_lensRulesApplyToTheRenderedSize`; Windows: `GpuPhotoWinTest.AC_05_1_theImageHasTheRequestedSizeAndAFisheyeIsSquare`; the four golden renders | Example7 1024 × 768 → 1024 × 768; fisheye → 1024 × 1024 (TH-25 1:1); golden homes 1024 × 768 each |
+| AC-05-2 | GPU edges within TH-09 of SH3D's 3D view (review.md method: 95th percentile of the edge distance) | **Passed at the limit** (weak point 1) | Windows: `AlignmentWinTest.AC_05_2_gpuEdgesLieWithinTH09OfThe3DView` on a test home of flat-coloured walls and boxes (plan ruling); edges thinned (R-T8a) | p95 2.0 px, TH-09 2 px (p99 2.0, max 5.83). Example7, logged only: p95 48.4 px, from lighting and textures, not framing |
+| AC-05-3 | The render uses the snapshot taken at start; SH3D stays responsive | Automated part **passed**; **for Suhayb** (screen recording, step 6) | Windows: `GpuPhotoWinTest.AC_05_3_aWallMovedDuringTheRenderIsNotInItsPackage`; WSL: `GpuPhotoControllerTest.AC_05_3_theRenderUsesTheSnapshotTakenAtRender` | wall moved 10 m in the same event as Render: the package's wall spans 15.43–15.68 m, inside its old place 15.295–15.815 m; slowest event-thread round trip 0.002–0.003 s |
+| AC-06-1 | After the first preview, a refresh at least every TH-04, with progress % and elapsed time | **Passed** (thin margin, weak point 3) | Windows: `RendererClientWinTest.AC_06_1_framesArriveWithinTH04AfterTheFirst` (Example7, Standard, 1024 × 768); WSL: `GpuPhotoControllerTest.AC_06_1_frameShowsProgressElapsedAndSamples` | largest gap 0.770–0.879 s, TH-04 1 s |
+| AC-07-1 | Stop halts within TH-05, the last preview stays, GPU memory returns to idle (review.md) | **Passed** | Windows: `RendererClientWinTest.AC_07_1_stopEndsTheJobWithinTH05AndVramReturns`; WSL: `GpuPhotoControllerTest.AC_07_1_stopKeepsTheLastPreview`, `RendererClientTest.AC_07_1_aStopThatIsNotHonouredKillsTheRendererAfterTH05` | stop → finished 0.412–0.517 s, TH-05 2 s; VRAM 3 s after stop minus after hello: 0 MB in every run, bar 100 MB; an ignored stop killed after 2.055–2.109 s (WSL) |
+| AC-08-1 | Saved PNG or JPEG has the full resolution and opens in a standard viewer | Automated part **passed**; **for Suhayb** (saved files, step 3) | WSL: `ImageSaverTest.AC_08_1_pngAndJpegKeepTheFullResolution`; Windows: `GpuPhotoDialogWinTest` saves PNG and JPEG | 1600 × 1200 read back at 1600 × 1200 (WSL); 320 × 240 read back at 320 × 240 (Windows) |
+| AC-09-1 | Renderer killed: an error within TH-06, SH3D usable, the home unchanged | **Passed** | Windows: `RendererClientWinTest.AC_09_1_aKilledRendererIsReportedWithinTH06`, `GpuPhotoWinTest.AC_09_1_aCrashIsShownWithinTH06AndTheHomeIsUnchanged` | crash detected 0.160–0.212 s, shown in GPU Photo 0.154–0.223 s, TH-06 2 s; home not modified; next render on a new process `done` |
+| AC-09-2 | A scene larger than VRAM: a clear out-of-memory message or an out-of-core render; SH3D never crashes | **Passed as out-of-core** (weak point 2) | Windows, slow: `OutOfMemoryWinTest.AC_09_2_aSceneLargerThanVramEndsClearlyOrRendersOutOfCoreAndTheNextRenderWorks` (ruling R-T7b); WSL: `GpuPhotoControllerTest.AC_09_2_outOfMemoryShowsAClearMessage` | textures 9216 MB against 8191 MB of VRAM; `done` on the GPU in 68–83 s, VRAM peak 7768–7827 MB; next Draft render `done`; home unchanged |
+| AC-10-1 | Each golden export: validator errors ≤ TH-14, the JSON validates against the schema | **Passed** (M2) | `GoldenExportWinTest` + `validate_package.py` (`m2_check.py`) | 0 errors and 0 warnings in all four packages, TH-14 0; schema valid; hash matches |
+| AC-10-2 | Metres, Z-up under `SH3D_world`; G1, G3, G5–G8 hold (review.md) | **Passed** (M2) | `GoldenExportWinTest`, `GeometryExtractorWinTest` (tests named AC_10_2) | every rule check holds on the four homes |
+| AC-11-1 | An off light contributes nothing (review.md: it is not exported) | **Passed** | WSL: `LightExporterTest.AC_11_1_offLightIsNotExported`; Windows: `SceneExporterWinTest.AC_11_1_theLampsSourcesAreThePointLights` | a light at power 0 gives no light entry |
+
+Review Focus of Plan 3, all passed on Windows: closing GPU Photo while it renders leaves the renderer idle in
+0.345–0.390 s (the dialog's Close button 0.34–0.36 s, closing the home 0.33–0.36 s), and the next dialog renders;
+while home A renders, home B shows “Rendering SweetHome3DExample7…” with Render disabled, then offers Render;
+`Maison d'été` renders in a job folder `m3 jöb Ω\jobs\…`; closing the client mid-render leaves no renderer process
+(0.459–0.488 s). Limits: TH-05 + 1 s.
+
+## 2. The golden homes from inside SH3D (M5)
+
+`.venv/bin/python plugin/tools/m3_check.py --golden` (17 Nov 2026, exit 0): `GoldenRenderWinTest`, 4 tests, 0
+failures, 158 s. Each home is read with SH3D's own `HomeFileRecorder` and rendered as Tools → GPU Photo… renders it:
+its own camera, 1024 × 768, Standard (64 samples per pixel), device `auto`, denoising on, one renderer for the four.
+Export and the first frame and total count from the Render click; load, render and denoise are the renderer's own
+times; VRAM is the whole GPU's.
+
+| Home | Camera | Export | Load | First frame | Render | Denoise | Total | Samples | VRAM peak | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | observer | 3.6 s | 19.5 s | 26.8 s | 10.5 s | 2.1 s | 36.1 s | 65 | 3041 MB | none |
+| `modern-flat` | observer | 3.5 s | 11.9 s | 18.5 s | 10.7 s | 2.1 s | 28.7 s | 67 | 3073 MB | none |
+| `tiny-flat-35m2` | observer | 2.3 s | 7.6 s | 12.7 s | 10.5 s | 2.1 s | 23.0 s | 64 | 2960 MB | none |
+| `alps-hotel` | top | 2.2 s | 47.8 s | 53.1 s | 6.3 s | 2.2 s | 58.8 s | 69 | 3052 MB | none |
+
+Every image is 1024 × 768, upright and framed as the home's stored camera. What they show:
+
+- **Example7:** the living and dining room by day. The garden, pool, deck chair, fence and trees through the tall
+  windows; the glass-topped coffee table; the brick fireplace with the sailing-boat painting; the dark dining table
+  set with plates, glasses and a bottle.
+- **Modern Flat:** the open-plan living room towards the kitchen: wood floor, dark oval table with grey chairs, a
+  palm, the wall clock, the glazed doors on the left, the sofa in front. Dim and grainy: white speckles on the
+  walls and ceiling. The recessed ceiling spots are mesh lights, which Phase 1 renders as matte.
+- **Tiny flat:** the bedroom: teal blanket, striped cushions, the wooden headboard shelf with books, the dressing
+  table whose mirrors reflect the roses. The window is clipped to flat yellow (sunlit grass with the exposure set for
+  the room), as in M2.
+- **Alps Hotel:** the chalet from the aerial camera: log walls, red shutters, the balcony with deck chairs, the
+  first-floor rooms seen from above (upper levels hidden, as in SH3D's 3D view), snowy firs, a snowman with its sun
+  shadow, the sky to the horizon.
+
+Images: `plugin/build/m3/GoldenRenderWinTest/gate/<id>/final.png` in the branch's checkout (Windows path in step 11).
+
+## 3. Weak points
+
+1. **AC-05-2 passes exactly at TH-09** (p95 2.0 px against 2 px; ruling R-T8c). The GPU image sits 1.0–1.3 px lower
+   than the camera's pinhole projection; SH3D's 3D view matches the projection within 0.15 px, and horizontally the
+   GPU image does too. The likely cause is LuxCore's camera raster or film row convention (R-T8b). Another 0.5 px of
+   offset would fail the gate. The fix is a Phase 2 item.
+2. **AC-09-2 passes as an out-of-core render on this PC** (ruling R-T7b). NVIDIA's driver setting “CUDA – Sysmem
+   Fallback Policy” (on by default since driver 536.40) lets the 9 GB of textures spill into system memory, so the
+   render finishes instead of failing. The out-of-memory message path is proven only in WSL, against a scripted
+   renderer. Another PC, or this one with “Prefer No Sysmem Fallback”, may take that path instead. The cost: the
+   test package drives free host memory down to about 15 MB with about 30 s of heavy paging on every `m3_check.py`
+   run, and a 16 GB PC would thrash (AC-22-1, Phase 3).
+3. **TH-04 margin is thin:** the largest gap between previews was 0.770–0.879 s against 1 s at 1024 × 768 on this
+   GPU. A larger image or a slower GPU can exceed it.
+
+Also visible, for Phase 2: the dialog shows samples above the target (“122/16 samples”: LuxCore works in batches);
+small dim renders show a fine grid pattern and fireflies, and Modern Flat shows white speckles at Standard.
+
+## 4. Suhayb's checklist
+
+Commands are for **Windows CMD** (Command Prompt) unless marked PowerShell; type them on Windows, not in WSL. The
+renderer is already installed and current. Keep the screenshots, the recording and the saved images: they are the
+evidence for AC-03-1, AC-04-2, AC-05-3 and AC-08-1.
+
+1. **Install the plugin (AC-03-1).** Close every SH3D window first: SH3D holds the plugin file open, and a new start
+   hands over to a running SH3D (`SweetHome3D.java:400-401`). In CMD, after the merge into `main` (Claude builds
+   the main checkout once after merging):
+
+   ```
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   ```
+
+   Before the merge, take the build from the branch's worktree:
+
+   ```
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase1-gpu-photo\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   ```
+
+   Start SH3D. **Tools** shows **GPU Photo…** and **Export Render Scene…** (screenshot).
+2. **GPU Photo on your own home (AC-04-1).** Open one of your homes, **Tools → GPU Photo…**. Within a second or two
+   the device line reads `NVIDIA GeForce RTX 3070 Ti · 8 GB · driver 621.01 · LuxCore 2.10.1 · OptiX`. Click
+   **Tools → GPU Photo…** again: the same dialog comes to the front, no second one opens.
+3. **Render, Stop, Render again, Save (AC-07-1, AC-08-1).** Pick Standard and click **Render**: “Exporting the
+   home… m:ss”, “Loading the scene… m:ss”, then the preview with the progress bar, percent, elapsed time and samples.
+   Click **Stop**: “Stopped after m:ss” within 2 s, and the last preview stays. Click **Render** again and let it finish (“Done in m:ss”). Then
+   **Save…** once as PNG and once as JPEG through the file chooser; open both in Photos: they have the size shown in
+   the dialog. Then hold one of the saved files open in **PowerShell** (put in your file's path):
+
+   ```
+   $f = [System.IO.File]::Open("C:\Users\Suhayb\Pictures\test.png", 'Open', 'Read', 'None')
+   ```
+
+   Save over that file from GPU Photo: expect a plain message “The image could not be saved to …”, no crash. Then
+   release it with `$f.Close()`.
+4. **3D view proportions.** With “keep 3D view proportions” ticked, change the width: the height follows the 3D
+   view's shape. Drag the border between the plan and the 3D view: the height changes with it. Untick the box: the
+   height can be typed.
+5. **Use SH3D photo….** The button opens SH3D's own photo dialog (SunFlow).
+6. **Edit while rendering (AC-05-3, screen recording).** Start recording the screen (Snipping Tool, Record). Render
+   at High, and while it runs move a piece of furniture and a wall in the plan. SH3D stays responsive. The finished
+   image shows the home as it was when you clicked Render. Stop the recording.
+7. **Two homes open.** Open a second home (File → Open) and GPU Photo… in both windows. Render home A at Standard:
+   home B's dialog shows “Rendering *A*…” and its Render button is disabled. When A finishes, B's Render is enabled.
+8. **Close while rendering.** Start a render, then close the home (File → Close): the dialog closes and the render
+   stops. In Task Manager (Details), `python.exe` stays (one renderer per SH3D session) but its GPU use drops to 0
+   within about 2 s. Quit SH3D while a render runs: `python.exe` is gone within a few seconds.
+9. **No usable GPU (AC-04-2, screenshots).** Close SH3D. In a new CMD window:
+
+   ```
+   set SUNROOM_RENDERER=C:\nowhere
+   "C:\Program Files\Sweet Home 3D\SweetHome3D.exe"
+   ```
+
+   Open a home, GPU Photo…: the device line reads “No GPU renderer”; a red message says the GPU renderer cannot be
+   used because `C:\nowhere` does not exist and points to Use SH3D photo…; Render is disabled (screenshot). Close SH3D
+   and that CMD window. In another new CMD window:
+
+   ```
+   set CUDA_VISIBLE_DEVICES=-1
+   "C:\Program Files\Sweet Home 3D\SweetHome3D.exe"
+   ```
+
+   GPU Photo…: the device line reads `CPU (no CUDA GPU found (OpenCL only: NVIDIA GeForce RTX 3070 Ti): renders use
+   the CPU) · LuxCore 2.10.1`, the button reads **Render on CPU**, and the message says the CPU is slower and offers
+   Use SH3D photo… (screenshot). A small Draft render on the CPU works but is slow. Close SH3D and the CMD window: the
+   variables live only in that window.
+10. **Export Render Scene….** Export one home: while it runs the menu item is greyed out, and the export lands in a
+    new `<home>-<yyyyMMdd-HHmmss>` folder. Export again and pick `C:\Program Files` as the folder: one plain failure
+    message, nothing created there.
+11. **Golden images side by side with SunFlow.** Copy the golden homes to your PC (CMD):
+
+    ```
+    mkdir "%USERPROFILE%\Documents\Sunroom golden"
+    copy "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\golden\scenes\*.sh3d" "%USERPROFILE%\Documents\Sunroom golden\"
+    ```
+
+    The four gate homes are `SweetHome3DExample7.sh3d`, `Modern_Flat.sh3d`, `Small-flat-35mq.sh3d` and
+    `AlpsHotel.sh3d`. Open each, render it with GPU Photo… at 1024 × 768, Standard, and with Use SH3D photo… at the
+    same size and best quality, and compare. The automated renders of section 2 are in
+    `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase1-gpu-photo\plugin\build\m3\GoldenRenderWinTest\gate\`
+    until the worktree is removed. The look is judged at the Phase 2 gate; here the question is whether each image
+    is a fair first GPU image of its home.
+12. **Go / no-go.** Tell Claude “go” or “no-go”, with what you found. Claude records the decision in
+    `docs/decisions.md`. A go lets the branch be merged into `main` (with your OK) and Phase 2 start.
+
+## 5. Carried to Phase 2 and later
+
+The full list, per task, is `docs/superpowers/plans/2026-11-17-phase1-plan3-backlog.md`. The main items:
+
+- The GPU image's 1.0–1.3 px vertical offset (R-T8b), the first thing to fix: AC-05-2 has no margin until then.
+- `done.times.render_s` and `firstSample_s` still include a cold kernel compile (R-T7d kept the fields).
+- Out-of-core host memory: about 2.5 × the texture size in host RAM (AC-22-1, Phase 3).
+- The TH-04 margin (0.12–0.23 s at 1024 × 768 Standard on the RTX 3070 Ti).
+- Grid pattern and fireflies on small dim renders; speckles at Standard (Phase 2 look and firefly work).
+- A stop during the cold kernel compile (the kill after TH-05 on the real renderer) is not automated on Windows; the
+  scripted renderer's `ignore-stop` test covers the logic.
+- Samples shown above the target (“29/16”, “122/16”): the display rule is still open.

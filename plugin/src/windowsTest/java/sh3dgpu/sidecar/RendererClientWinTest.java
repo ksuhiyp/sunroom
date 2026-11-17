@@ -34,6 +34,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,7 @@ import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.Status;
 
 /**
  * The renderer client against the installed renderer, timed, in SH3D's own Java on Windows (milestone M3: AC-04-1,
@@ -73,6 +75,10 @@ class RendererClientWinTest {
   private static final int STOP_AFTER_FRAME = 3;
   /** Slack on TH-05 for close(): bye, the renderer's done and exit, and the client's own bookkeeping. */
   private static final double CLOSE_SLACK_S = 1.0;
+  /** AC-07-1 kill path: stop this long after {@code status loading}; Example7 loads for 17 s or more. */
+  private static final long STOP_DURING_LOADING_MS = 1000;
+  /** AC-07-1 kill path: slack on TH-05 for the watchdog's poll, {@code destroyForcibly} and the wait for the exit. */
+  private static final double KILL_SLACK_S = 0.5;
 
   private static ScenePackage example7;
 
@@ -246,6 +252,77 @@ class RendererClientWinTest {
         + threshold("TH-05") + " s");
     assertTrue(Math.abs(afterStop - afterHello) <= tolerance, "VRAM " + after + " s after stop " + afterStop
         + " MB, after hello " + afterHello + " MB: more than " + tolerance + " MB apart (ruling R5)");
+  }
+
+  /**
+   * A stop while the scene loads: the renderer does not see it until the scene is built (protocol section 6), so no
+   * {@code done} comes and the client kills the process at TH-05 (the kill path of {@code destroyForcibly}, ruling
+   * R-F5). The job ends STOP_TIMEOUT, the process is gone, its GPU memory is freed, and the next render starts a new
+   * renderer.
+   */
+  @Test
+  @Tag("AC-07-1")
+  void AC_07_1_aStopDuringLoadingKillsTheRendererAfterTH05() throws Exception {
+    double tolerance = CONFIG.tunable("checks.vramReturnToleranceMB");
+    double after = CONFIG.tunable("checks.vramReturnAfter_s");
+    int beforeRenderer = vramUsedMB();
+    client = newClient();
+    hello(client);
+    Thread.sleep(SETTLE_MS);
+    int afterHello = vramUsedMB();
+    long killedPid = pid(client);
+    pids.add(killedPid);
+    JobRecorder job = render(client, request(example7, "standard"), OWNER);
+    WinTestKit.waitUntil("status loading", JOB_LIMIT_S, () -> !job.statuses.isEmpty() || job.outcome.isDone());
+    assertFalse(job.statuses.isEmpty(), "the job ended before its first status: " + job.outcome.getNow(null));
+    double loadingAt = seconds(job.sentNanos, job.statusNanos.get(0));
+    Thread.sleep(STOP_DURING_LOADING_MS);
+    List<String> phasesAtStop = job.phases();
+    long stopped = System.nanoTime();
+    job.handle.stop();
+    JobOutcome outcome = job.awaitFinished(JOB_LIMIT_S);
+    double stopToFinished = seconds(stopped, job.finishedNanos);
+    boolean gone = !alive(killedPid);
+    long readAt = stopped + TimeUnit.MILLISECONDS.toNanos(Math.round(after * 1000));
+    Thread.sleep(Math.max(0, TimeUnit.NANOSECONDS.toMillis(readAt - System.nanoTime())));
+    int afterStop = vramUsedMB();
+
+    JobRecorder next = render(client, request(example7, "draft"), OWNER);   // the client starts a new renderer
+    JobOutcome nextOutcome = next.awaitFinished(JOB_LIMIT_S);
+    long nextPid = pid(client);
+    pids.add(nextPid);
+
+    Map<String, Object> metrics = new LinkedHashMap<String, Object>();
+    metrics.put("outcome", outcome.toString());
+    metrics.put("loadingStatus_s", round3(loadingAt));
+    metrics.put("stopAfterLoading_s", STOP_DURING_LOADING_MS / 1000.0);
+    metrics.put("phasesAtStop", phasesAtStop);
+    metrics.put("phases", job.phases());
+    metrics.put("frames", job.frames.size());
+    metrics.put("stopToFinished_s", round3(stopToFinished));
+    metrics.put("limit_s", threshold("TH-05") + KILL_SLACK_S);
+    metrics.put("TH-05", threshold("TH-05"));
+    metrics.put("killedProcessGone", gone);
+    metrics.put("vramBeforeRendererMB", beforeRenderer);
+    metrics.put("vramAfterHelloMB", afterHello);
+    metrics.put("vramAfterStopMB", afterStop);
+    metrics.put("vramReadAfterStop_s", after);
+    metrics.put("vramReturnDeltaMB", afterStop - afterHello);
+    metrics.put("vramReturnToleranceMB", tolerance);
+    metrics.put("nextRender", nextOutcome.toString());
+    metrics.put("nextRender_s", round3(seconds(next.sentNanos, next.finishedNanos)));
+    metrics.put("newProcess", nextPid != killedPid);
+    writeMetrics("AC-07-1-kill", metrics);
+
+    assertEquals(Collections.singletonList(Status.LOADING), phasesAtStop, "the stop came while the scene loaded");
+    assertEquals(JobOutcome.Kind.STOP_TIMEOUT, outcome.kind(), outcome.toString());
+    assertTrue(stopToFinished <= threshold("TH-05") + KILL_SLACK_S, "stop to STOP_TIMEOUT " + stopToFinished
+        + " s, limit TH-05 + " + KILL_SLACK_S + " s");
+    assertTrue(gone, "the killed renderer " + killedPid + " is gone (tasklist)");
+    assertTrue(Math.abs(afterStop - afterHello) <= tolerance, "VRAM " + after + " s after stop " + afterStop
+        + " MB, after hello " + afterHello + " MB: more than " + tolerance + " MB apart (ruling R5)");
+    assertDone(nextOutcome, false);
+    assertNotEquals(killedPid, nextPid, "the next render runs in a new renderer process");
   }
 
   // ---- AC-09-1 ----

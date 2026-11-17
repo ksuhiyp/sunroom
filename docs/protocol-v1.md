@@ -144,7 +144,16 @@ Notes the renderer writes today (the client displays them and must not parse the
 rendered on the CPU` (`auto` without a CUDA GPU), `stopped: not denoised` (R17), `the scene has no light
 source: the image is black` (a night scene with no lights: a black image and `done`, not an error), and the
 scene loader's notes (`texture 3 unreadable`: a broken texture is replaced by the base colour; a sky texture
-is not supported in Phase 1).
+is not supported in Phase 1). Three more say what the package asks and Phase 1 does not do; each appears at most
+once per job, and none for a package that asks for nothing of it:
+
+- `<lens> lens rendered as pinhole (Phase 1)`, with `<lens>` `normal`, `fisheye` or `spherical` (`camera.lens`):
+  the camera is always a pinhole, with no depth of field and no fisheye or spherical projection. No note for
+  `pinhole`.
+- `mesh and area lights are not rendered in Phase 1`, when `lights.mesh` or `lights.area` is not empty: only
+  point lights are built.
+- `image pipeline settings are not applied in Phase 1`, when `imagePipeline.tonemap` is not `auto` or
+  `imagePipeline.exposure_EV` is not 0: the pipelines are fixed (auto exposure and gamma).
 
 ```json
 {"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": []}
@@ -166,10 +175,10 @@ is not supported in Phase 1).
 | --- | --- | --- |
 | `out-of-memory` | CUDA or host memory ran out: an exception that says "out of memory" (CUDA says `CUDA_ERROR_OUT_OF_MEMORY`), a `MemoryError`, or a LuxCore log line reporting it while rendering (render threads only log). Also during scene building | Yes. The job's LuxCore objects are released; the process stays up |
 | `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
-| `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read; LuxCore or the scene builder rejects the scene | Yes |
+| `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read; LuxCore or the scene builder rejects the scene (an `OSError` while building it is not this: see `internal`) | Yes |
 | `busy` | a `render` arrived while a job is running | **No.** The running job continues; the new `render` is dropped |
 | `bad-message` | a line the renderer cannot act on (R7, extra to §6.3): not JSON, not a JSON object, no string `type`, an unknown `type` (`hello` included), or a `render` with a missing or invalid field (§5) | **No.** Nothing starts, a running job continues, the loop goes on |
-| `internal` | any other failure: a bug, an unexpected exception, a locked `final.png`; also a start-up failure | Yes. At start-up it comes instead of `hello`, and the process then exits with code 1 |
+| `internal` | any other failure: a bug, an unexpected exception, a locked `final.png`; a disk error while the scene is built (an `OSError` that is not out of memory: disk full, a file locked by antivirus, a `lux/` folder that cannot be written); a job's result that cannot be written as JSON, which is replaced by this error so that the job still ends with a message; also a start-up failure | Yes. At start-up it comes instead of `hello`, and the process then exits with code 1 |
 
 Because `busy` and `bad-message` leave a running job alone and `error`s have no job id, the client's rule is:
 a job is over when it receives `done`, or an `error` whose code is not `busy` or `bad-message`.

@@ -15,7 +15,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import devices
+from sunroom_render import devices, engine
 from sunroom_render.config import load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
@@ -52,6 +52,18 @@ def package(folder, quality=None, **fixture):
         render = json.loads(path.read_text(encoding="utf-8"))
         render["quality"].update(quality)
         path.write_text(json.dumps(render), encoding="utf-8")
+    return path
+
+
+def edited_package(folder, **sections):
+    """The fixture package in `folder` with fields of top-level sections of its JSON replaced: `camera={"lens": ...}`
+    sets the camera's lens and leaves its other fields, and so on. The result must still satisfy the schema, or the
+    job ends in `bad-scene`."""
+    path = fixturegen.make_package(folder)
+    render = json.loads(path.read_text(encoding="utf-8"))
+    for section, fields in sections.items():
+        render[section].update(fields)
+    path.write_text(json.dumps(render), encoding="utf-8")
     return path
 
 
@@ -310,6 +322,91 @@ def test_out_of_memory_errors_get_their_own_code():
     assert error_code(cuda, "internal") == "out-of-memory"
     assert error_code(MemoryError(), "internal") == "out-of-memory"
     assert error_code(RuntimeError("No Optix context"), "internal") == "internal"
+
+
+def test_unwritable_lux_folder_is_internal_not_bad_scene(tmp_path, probe):
+    """A disk problem while the scene is built (here: a regular file where the `lux/` folder must go, which fails for
+    root too, unlike a read-only folder) is the renderer's, not the package's: `internal`, not `bad-scene`."""
+    path = package(tmp_path / "job")
+    (tmp_path / "job" / "lux").write_text("not a folder", encoding="utf-8")
+    result, _, _ = render(path, probe, device="cpu")
+    assert (result["type"], result["code"]) == ("error", "internal"), result
+    assert "lux" in result["message"]
+
+
+@pytest.mark.parametrize("failure, code", [
+    (OSError(28, "No space left on device"), "internal"),  # disk full
+    (PermissionError(13, "Permission denied"), "internal"),  # a file locked by antivirus
+    (OSError("CUDA_ERROR_OUT_OF_MEMORY: out of memory"), "out-of-memory"),  # out-of-memory detection still wins
+    (MemoryError(), "out-of-memory"),
+    (RuntimeError("Wrong triangle count"), "bad-scene"),  # what LuxCore or the builder rejects stays a bad scene
+    (ValueError("negative dimensions"), "bad-scene"),
+])
+def test_build_scene_failures_map_to_their_error_code(tmp_path, probe, monkeypatch, failure, code):
+    def build_scene(pkg, work, config):
+        raise failure
+
+    monkeypatch.setattr(engine, "build_scene", build_scene)
+    result, _, _ = render(package(tmp_path / "job"), probe, device="cpu")
+    assert (result["type"], result["code"]) == ("error", code), result
+
+
+MESH_LIGHT = {"objectId": "pieceOfFurniture-lamp-1", "node": 1, "material": 0, "area_m2": 0.04, "power_W": 3.0,
+              "color": [1, 1, 1], "visibleToCamera": True, "sh3dPower": 0.5}
+AREA_LIGHT = {"kind": "ceilingLight", "roomId": "room-1", "polygon": [[0, 0, 2.5], [0, 4, 2.5], [4, 4, 2.5]],
+              "normal": [0, 0, -1], "power_W": 10.0, "color": [1, 1, 1], "oneSided": True, "visibleToCamera": False}
+NOTE_MESH_AREA = "mesh and area lights are not rendered in Phase 1"
+NOTE_PIPELINE = "image pipeline settings are not applied in Phase 1"
+
+
+def render_notes(path, probe):
+    """`done.notes` of a quick CPU render of the package at `path`."""
+    done, _, _ = render(path, probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    return done["notes"]
+
+
+def camera_with(lens):
+    """The camera fields that set `lens`; the schema asks for a `dof` with the normal lens only."""
+    dof = {"dof": {"focusDistance_m": 2.5, "lensRadius_m": 0.01}} if lens == "normal" else {}
+    return {"lens": lens, **dof}
+
+
+@pytest.mark.parametrize("lens", ["normal", "fisheye", "spherical"])
+def test_lens_other_than_pinhole_is_noted(tmp_path, probe, lens):
+    """Phase 1 renders every lens as a pinhole, and says so."""
+    path = edited_package(tmp_path / "job", camera=camera_with(lens))
+    assert render_notes(path, probe) == [f"{lens} lens rendered as pinhole (Phase 1)"]
+
+
+@pytest.mark.parametrize("lights", [{"mesh": [MESH_LIGHT]}, {"area": [AREA_LIGHT]},
+                                    {"mesh": [MESH_LIGHT], "area": [AREA_LIGHT]}])
+def test_mesh_and_area_lights_are_noted_once(tmp_path, probe, lights):
+    notes = render_notes(edited_package(tmp_path / "job", lights=lights), probe)
+    assert notes == [NOTE_MESH_AREA]
+
+
+@pytest.mark.parametrize("pipeline", [{"tonemap": "linear"}, {"tonemap": "filmic"}, {"exposure_EV": 1.5},
+                                      {"exposure_EV": -0.5, "tonemap": "linear"}])
+def test_image_pipeline_settings_are_noted(tmp_path, probe, pipeline):
+    notes = render_notes(edited_package(tmp_path / "job", imagePipeline=pipeline), probe)
+    assert notes == [NOTE_PIPELINE]
+
+
+def test_pinhole_point_lights_and_default_pipeline_have_no_phase_1_note(tmp_path, probe):
+    """The fixture is a pinhole camera with a point light only, `auto` tonemap and 0 EV: nothing to say, whether the
+    package says so with explicit values (as the exporter writes them) or not."""
+    assert render_notes(edited_package(tmp_path / "job", imagePipeline={"tonemap": "auto", "exposure_EV": 0}),
+                        probe) == []
+    assert render_notes(edited_package(tmp_path / "again", camera={"lens": "pinhole"}, lights={"mesh": [], "area": []}),
+                        probe) == []
+
+
+def test_all_three_phase_1_notes_together(tmp_path, probe):
+    path = edited_package(tmp_path / "job", camera=camera_with("fisheye"),
+                          lights={"area": [AREA_LIGHT]}, imagePipeline={"tonemap": "filmic"})
+    assert sorted(render_notes(path, probe)) == sorted(
+        ["fisheye lens rendered as pinhole (Phase 1)", NOTE_MESH_AREA, NOTE_PIPELINE])
 
 
 def test_cuda_selection_uses_the_first_cuda_entry_only():

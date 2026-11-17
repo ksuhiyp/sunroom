@@ -394,3 +394,65 @@ def test_serve_returns_only_after_the_running_jobs_done_is_written(tmp_path, mon
     sent = [json.loads(line) for line in stdout.getvalue().splitlines()]
     assert [m["type"] for m in sent] == ["hello", "done"]
     assert sent[-1]["stopped"] is True
+
+
+class ResultJob:
+    """Stands in for RenderJob: ends at once with the result its class attribute `result` holds."""
+
+    result: dict = {}
+
+    def __init__(self, req, emit, config, probe):
+        pass
+
+    def stop(self):
+        pass
+
+    def run(self):
+        return type(self).result
+
+
+def circular_result() -> dict:
+    result = {"type": "done"}
+    result["self"] = result  # json.dumps raises ValueError
+    return result
+
+
+def render_and_wait(server, tmp_path) -> None:
+    server.handle(json.dumps({"type": "render", "job": str(tmp_path), "scene": "a.json"}))
+    server.finish()  # waits for the worker
+
+
+@pytest.mark.parametrize("result", [{"type": "done", "notes": {"a set is not JSON"}}, circular_result()],
+                         ids=["set", "circular"])
+def test_an_unsendable_result_becomes_error_internal_and_the_next_render_is_accepted(tmp_path, monkeypatch, result):
+    """The worker's last duty is to send the job's result. If that raises anything but OSError (a result that is not
+    JSON-able, say), the client still gets a message that ends the job, `error internal`, and the job slot is free: the
+    next `render` is accepted instead of `busy`."""
+    monkeypatch.setattr(protocol, "RenderJob", ResultJob)
+    stream = io.StringIO()
+    server = protocol._Server(protocol._Out(stream), CONFIG, None)
+    ResultJob.result = result
+    render_and_wait(server, tmp_path)
+    ResultJob.result = {"type": "done", "stopped": False}
+    render_and_wait(server, tmp_path)
+    sent = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [m["type"] for m in sent] == ["error", "done"], sent  # no `busy`, nothing else
+    assert sent[0]["code"] == "internal" and isinstance(sent[0]["message"], str)
+    assert sent[1] == {"type": "done", "stopped": False}
+
+
+def test_an_internal_error_that_cannot_be_sent_either_ends_the_worker_quietly(tmp_path, monkeypatch):
+    """The plugin is gone (the pipe is broken) and the result is not JSON-able: the error cannot go out either. The
+    worker ends without a traceback, and the slot is free."""
+    class BrokenPipe:
+        def write(self, text):
+            raise BrokenPipeError
+
+        def flush(self):
+            raise BrokenPipeError
+
+    monkeypatch.setattr(protocol, "RenderJob", ResultJob)
+    ResultJob.result = {"type": "done", "notes": {"a set is not JSON"}}
+    server = protocol._Server(protocol._Out(BrokenPipe()), CONFIG, None)
+    render_and_wait(server, tmp_path)
+    assert server._job is None

@@ -17,6 +17,7 @@ while a job runs gets `error busy` and the job continues.
 The main thread only reads stdin, so `stop` works while a job renders on its worker thread. Every stdout write goes
 through one lock and is flushed per line. A job is over, for `render`, when its `done` or `error` is written: the
 worker clears the job and writes the result under one lock, so a `render` sent on receipt of `done` is never `busy`.
+A result that cannot be written as JSON is replaced by `error internal`, so a job always ends with a message.
 """
 import json
 import threading
@@ -143,11 +144,16 @@ class _Server:
         except Exception as error:  # run() reports a failed job as a result; this is the last resort
             result = {"type": "error", "code": "internal", "message": f"{type(error).__name__}: {error}"}
         with self._state:
-            self._job = None
+            self._job = None  # first, so that nothing below can leave the slot taken
             try:
                 self._out.send(result)
             except OSError:  # the plugin is gone; the main thread sees it as the end of input
                 pass
+            except Exception as error:  # a result that is not JSON-able: json.dumps failed, nothing was written
+                try:
+                    self._out.error("internal", f"the job's result could not be sent: {type(error).__name__}: {error}")
+                except OSError:
+                    pass
 
 
 def _parse(line: str) -> dict:

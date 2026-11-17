@@ -164,6 +164,7 @@ class RenderJob:
             pkg = load_package(json_path)
         except ContractError as error:
             raise JobError(error.code, error.message) from error
+        notes += _phase1_limits(pkg.render)
         quality = pkg.render["quality"]
         halts = self._halts(quality)
         # The JSON's device and denoise are the defaults; the request overrides them when it says something (R19)
@@ -181,7 +182,10 @@ class RenderJob:
                     try:
                         lux.scene, stats = build_scene(pkg, folder, self._config)
                     except Exception as error:  # anything the package makes LuxCore or the builder reject (Task 4)
-                        raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
+                        # An OSError here is the disk (full, a file locked by antivirus), not the package. Running
+                        # out of memory is told apart first, whatever the exception class
+                        default = "internal" if isinstance(error, OSError) else BAD_SCENE
+                        raise JobError(error_code(error, default), f"{type(error).__name__}: {error}") from error
                     pkg = None  # the geometry now lives in LuxCore
                     notes = stats.notes + notes
                 load_s = time.monotonic() - self._started
@@ -368,6 +372,22 @@ class RenderJob:
 
     def _elapsed(self) -> float:
         return _round(time.monotonic() - self._started)
+
+
+def _phase1_limits(render: dict) -> list[str]:
+    """Notes for what the package asks and Phase 1 does not do: a lens other than pinhole (the camera is always a
+    pinhole, with no depth of field), mesh and area lights (only point lights are built), and image pipeline settings
+    (the pipelines are fixed: auto exposure and gamma)."""
+    notes = []
+    lens = render["camera"]["lens"]
+    if lens != "pinhole":
+        notes.append(f"{lens} lens rendered as pinhole (Phase 1)")
+    if render["lights"]["mesh"] or render["lights"]["area"]:
+        notes.append("mesh and area lights are not rendered in Phase 1")
+    pipeline = render["imagePipeline"]
+    if pipeline["tonemap"] != "auto" or pipeline["exposure_EV"] != 0:
+        notes.append("image pipeline settings are not applied in Phase 1")
+    return notes
 
 
 def _poll(session) -> tuple[int, float, bool]:

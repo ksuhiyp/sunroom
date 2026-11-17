@@ -10,6 +10,8 @@ import com.eteks.sweethome3d.viewcontroller.HomeController;
 import java.awt.Component;
 import java.awt.EventQueue;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.Instant;
@@ -35,6 +37,11 @@ import sh3dgpu.sidecar.SunroomFolders;
  * the export, folder creation included, runs on its own thread, so SH3D stays responsive and the user may go on
  * editing (CLAUDE.md rule 4). The image size is the home's stored photo size, with the {@code standard} preset,
  * device {@code auto} and denoising on.
+ *
+ * <p>The command is disabled from the moment its export is handed to the thread until it ends, success or failure,
+ * so clicks do not queue exports that each hold a copy of the home. Every failure, before the thread (the snapshot,
+ * the folder chooser, the options) or on it, ends in the same failure message; a failed export deletes the folder it
+ * created when that folder is still empty, and never one that holds anything.
  */
 final class ExportSceneAction extends PluginAction {
   private static final String BUNDLE = "sh3dgpu.plugin.package";
@@ -64,41 +71,75 @@ final class ExportSceneAction extends PluginAction {
   @Override
   public void execute() {
     ResourceBundle labels = ResourceBundle.getBundle(BUNDLE, Locale.getDefault(), plugin.getPluginClassLoader());
-    Home home = plugin.getHome();
-    HomeSnapshot snapshot = HomeSnapshot.take(home);
-    Path parent = chooseParent(labels, SunroomFolders.exportsRoot(System.getenv(), System.getProperty("user.home")));
-    if (parent == null) {
-      return;
+    try {
+      Home home = plugin.getHome();
+      HomeSnapshot snapshot = HomeSnapshot.take(home);
+      Path parent = chooseParent(labels, SunroomFolders.exportsRoot(System.getenv(), System.getProperty("user.home")));
+      if (parent == null) {
+        return;
+      }
+      LocalDateTime now = LocalDateTime.now();
+      HomeEnvironment environment = home.getEnvironment();
+      HomeController controller = plugin.getHomeController();
+      ExportOptions options = new ExportOptions(environment.getPhotoWidth(), environment.getPhotoHeight(), PRESET,
+          DEVICE, DENOISE, controller != null ? controller.getVersion() : "", plugin.getVersion(), Instant.now(),
+          snapshot.homeName());
+      setEnabled(false);   // until the export ends: export() enables it again on the event thread
+      executor.execute(() -> export(snapshot, options, parent, now, labels));
+    } catch (Throwable failure) {   // the snapshot, the chooser, the options or the hand-over: the same message
+      failure.printStackTrace();
+      setEnabled(true);
+      showFailure(failure, labels);
     }
-    LocalDateTime now = LocalDateTime.now();
-    HomeEnvironment environment = home.getEnvironment();
-    HomeController controller = plugin.getHomeController();
-    ExportOptions options = new ExportOptions(environment.getPhotoWidth(), environment.getPhotoHeight(), PRESET,
-        DEVICE, DENOISE, controller != null ? controller.getVersion() : "", plugin.getVersion(), Instant.now(),
-        snapshot.homeName());
-    executor.execute(() -> export(snapshot, options, parent, now, labels));
   }
 
-  /** Runs on the export thread; reports to the user on the event thread. */
+  /** Runs on the export thread; enables the command again and reports to the user, on the event thread. */
   private void export(HomeSnapshot snapshot, ExportOptions options, Path parent, LocalDateTime now,
       ResourceBundle labels) {
-    String message;
-    int type;
+    Runnable report = null;
+    Path folder = null;
     try {
-      Path folder = SunroomFolders.createUniqueFolder(parent, snapshot.homeName(), now);
+      folder = SunroomFolders.createUniqueFolder(parent, snapshot.homeName(), now);
       ScenePackage exported = SceneExporter.export(snapshot, options, folder);
-      message = MessageFormat.format(labels.getString(PREFIX + ".doneMessage"),
+      String message = MessageFormat.format(labels.getString(PREFIX + ".doneMessage"),
           exported.glb().toString(), exported.json().toString(), reportText(exported.report(), labels));
-      type = JOptionPane.INFORMATION_MESSAGE;
+      report = () -> JOptionPane.showMessageDialog(parentComponent(), message, labels.getString(PREFIX + ".title"),
+          JOptionPane.INFORMATION_MESSAGE);
     } catch (Throwable failure) {   // anything, out of memory included, must reach the user: the executor would drop it
       failure.printStackTrace();
-      message = MessageFormat.format(labels.getString(PREFIX + ".failedMessage"), failure.toString());
-      type = JOptionPane.ERROR_MESSAGE;
+      deleteIfEmpty(folder);
+      report = () -> showFailure(failure, labels);
+    } finally {
+      Runnable shown = report;
+      EventQueue.invokeLater(() -> {
+        setEnabled(true);
+        if (shown != null) {
+          shown.run();
+        }
+      });
     }
-    String shown = message;
-    int shownType = type;
-    EventQueue.invokeLater(() -> JOptionPane.showMessageDialog(parentComponent(), shown,
-        labels.getString(PREFIX + ".title"), shownType));
+  }
+
+  /** The export failed: one message, whatever failed and wherever. Event thread. */
+  private void showFailure(Throwable failure, ResourceBundle labels) {
+    JOptionPane.showMessageDialog(parentComponent(),
+        MessageFormat.format(labels.getString(PREFIX + ".failedMessage"), failure.toString()),
+        labels.getString(PREFIX + ".title"), JOptionPane.ERROR_MESSAGE);
+  }
+
+  /**
+   * Deletes the folder a failed export created if nothing is in it ({@link Files#delete} refuses a folder that is not
+   * empty, so a package, or anything else, is never deleted). Never throws: the export's failure is the one to report.
+   */
+  private static void deleteIfEmpty(Path folder) {
+    if (folder == null) {
+      return;
+    }
+    try {
+      Files.delete(folder);
+    } catch (IOException | RuntimeException kept) {
+      // not empty, already gone, or not deletable: left as it is
+    }
   }
 
   /** One {@code rule.counter: count} line per counter of the export report. */

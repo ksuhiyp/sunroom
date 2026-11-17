@@ -443,7 +443,9 @@ def test_an_unsendable_result_becomes_error_internal_and_the_next_render_is_acce
 
 def test_an_internal_error_that_cannot_be_sent_either_ends_the_worker_quietly(tmp_path, monkeypatch):
     """The plugin is gone (the pipe is broken) and the result is not JSON-able: the error cannot go out either. The
-    worker ends without a traceback, and the slot is free."""
+    worker ends without an uncaught exception, and the slot is free. Without the guard around the error message the
+    worker thread would die with BrokenPipeError: pytest only warns about that, so the thread's exceptions are
+    recorded here and must be none."""
     class BrokenPipe:
         def write(self, text):
             raise BrokenPipeError
@@ -451,8 +453,11 @@ def test_an_internal_error_that_cannot_be_sent_either_ends_the_worker_quietly(tm
         def flush(self):
             raise BrokenPipeError
 
+    uncaught = []  # what threading would print as "Exception in thread render-job"
+    monkeypatch.setattr(threading, "excepthook", uncaught.append)
     monkeypatch.setattr(protocol, "RenderJob", ResultJob)
     ResultJob.result = {"type": "done", "notes": {"a set is not JSON"}}
     server = protocol._Server(protocol._Out(BrokenPipe()), CONFIG, None)
     render_and_wait(server, tmp_path)
+    assert [(args.exc_type, str(args.exc_value)) for args in uncaught] == []
     assert server._job is None

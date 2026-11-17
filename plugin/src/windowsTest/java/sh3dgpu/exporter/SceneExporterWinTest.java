@@ -427,6 +427,21 @@ class SceneExporterWinTest {
     assertEquals(1, gltf.get("meshes").size(), "the ground's mesh only");
   }
 
+  @Test
+  @Tag("AC-10-2")
+  void AC_10_2_theReportHoldsEveryCounterOfG5ToG8EvenWhenItIsZero() throws Exception {
+    ScenePackage exported = export(new Home(), "empty-report");
+
+    JsonNode report = PackageCheck.readJson(exported.json().getParent()).get("exportReport");
+    String[][] counters = {{"G5", "invisibleShapes"}, {"G5", "transparentShapes"}, {"G6", "removedTriangles"},
+        {"G6", "doubleSidedPrimitives"}, {"G7", "reversedGeometries"}, {"G8", "droppedNormalArrays"},
+        {"G8", "droppedUvArrays"}, {"G8", "texturesNotEmbedded"}};
+    for (String[] counter : counters) {
+      assertTrue(report.path(counter[0]).path(counter[1]).isNumber(), counter[0] + "." + counter[1] + " in " + report);
+    }
+    assertEquals(0, report.get("G8").get("droppedNormalArrays").asInt(), "an empty home has nothing to drop");
+  }
+
   // ---- threading ----
 
   @Test

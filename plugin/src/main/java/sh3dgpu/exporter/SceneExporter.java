@@ -52,7 +52,8 @@ import javax.media.j3d.Texture;
  * <p>Materials come from {@link MaterialMapper}, one per primitive (the GLB writer keeps one of each); a double-sided
  * primitive gets {@code doubleSided} on its material (ruling R4). A Java 3D texture becomes one glTF image and texture,
  * however many shapes use it; a texture that holds no image leaves its primitives untextured and is counted,
- * {@code G8.texturesNotEmbedded}. The point lights are {@link LightExporter}'s, placed by {@link ModelLightTransforms}
+ * {@code G8.texturesNotEmbedded}. The report always holds the counters of G5 to G8, 0 when a rule removed nothing.
+ * The point lights are {@link LightExporter}'s, placed by {@link ModelLightTransforms}
  * on the snapshot's clone, for exactly the snapshot's lights (visible, viewable, groups flattened).
  *
  * <p>The {@code .glb} is written first, then the JSON with its hash. When the export fails, neither file is left.
@@ -65,6 +66,16 @@ public final class SceneExporter {
   /** docs/scene-contract.md section 6: the glTF camera's near plane, metres. */
   private static final double CAMERA_ZNEAR_M = 0.01;
   private static final String LIGHTS_EXTENSION = "KHR_lights_punctual";
+  /**
+   * The counters of the geometry rules G5-G8, always in the report: 0 says that the rule ran and removed nothing,
+   * which an absent counter cannot say (AC-10-2). {@link SceneGraphWalker} counts G5, {@link GeometryExtractor} G6
+   * to G8, this class {@code G8.texturesNotEmbedded}.
+   */
+  private static final String[][] GEOMETRY_RULE_COUNTERS = {
+      {"G5", "invisibleShapes"}, {"G5", "transparentShapes"},
+      {"G6", "removedTriangles"}, {"G6", "doubleSidedPrimitives"},
+      {"G7", "reversedGeometries"},
+      {"G8", "droppedNormalArrays"}, {"G8", "droppedUvArrays"}, {"G8", "texturesNotEmbedded"}};
   private static final int NO_MESH = -1;
   private static final int NO_TEXTURE = -1;
 
@@ -141,6 +152,9 @@ public final class SceneExporter {
     CameraPose pose = CameraExporter.compute(camera, image[0], image[1]);
     SunSkyInfo sunSky = SunSky.compute(home.getCompass(), camera.getTime(), environment.getLightColor(),
         environment.getGroundColor(), config);
+    for (String[] counter : GEOMETRY_RULE_COUNTERS) {
+      report.add(counter[0], counter[1], 0);
+    }
     if (snapshot.skippedItems() > 0) {
       report.add("D1", "skippedItems", snapshot.skippedItems());
     }

@@ -146,6 +146,28 @@ class GeometryExtractorWinTest {
 
   @Test
   @Tag("AC-10-2")
+  void AC_10_2_aReversedCopyThatMetresMakeIdenticalIsRemoved() {
+    // Golden homes (Porch light, Wall spotlight) hold copies of a face whose model vertices differ in the sixth
+    // decimal: one float apart in Java 3D centimetres, the same float once in metres. The file must not hold both.
+    float x = 949.2215f;
+    float next = Math.nextUp(x);
+    assertEquals((float) (x / 100.0), (float) (next / 100.0), "the premise: two centimetre floats, one metre float");
+    float[] corner = {x, 0, 0};
+    float[] nearCorner = {next, 0, 0};
+    float[] b = {x + 100, 0, 0};
+    float[] c = {x + 100, 0, -100};
+    GeometryArray array = coordinates(new TriangleArray(6, GeometryArray.COORDINATES), corner, b, c, c, b, nearCorner);
+    ExportReport report = new ExportReport();
+
+    ExtractedPrimitive primitive = extract(array, PolygonAttributes.CULL_BACK, report);
+
+    assertEquals(3, primitive.indices().length, "one triangle left: the reversed copy is the same in the file");
+    assertTrue(primitive.doubleSided(), "a reversed duplicate was removed (G6)");
+    assertEquals(1, report.get("G6", "removedTriangles"));
+  }
+
+  @Test
+  @Tag("AC-10-2")
   void AC_10_2_normalsAndUvsWithTheirOwnIndicesAreDeIndexedUnderAScaledTransform() {
     IndexedTriangleArray array = new IndexedTriangleArray(4,
         GeometryArray.COORDINATES | GeometryArray.NORMALS | GeometryArray.TEXTURE_COORDINATE_2, 6);

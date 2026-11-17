@@ -44,10 +44,10 @@ import javax.vecmath.Vector4f;
  *       corner, since a glTF primitive has one index per vertex (PR:1087-1122).</li>
  *   <li>Guards (G8, PR:1227-1251, see {@link GeometryGuards}): unusable normals or UVs are dropped for the whole
  *       array; a primitive without UVs loses its texture, which it could not map.</li>
- *   <li>{@code CULL_FRONT} reverses the winding (G7, APR:389-394, 439-444), then identical and reversed triangles
- *       are removed (G6, PR:891-895), comparing the transformed positions as SH3D does.</li>
- *   <li>Positions and normals to C ({@link AxisConvention}), and glTF's {@code v = 1 - t} ({@link MeshMath#toGltfV}).
- *       </li>
+ *   <li>{@code CULL_FRONT} reverses the winding (G7, APR:389-394, 439-444).</li>
+ *   <li>Positions to C ({@link AxisConvention}), then identical and reversed triangles are removed (G6, PR:891-895),
+ *       comparing the positions in C, as the file holds them; normals to C, and glTF's {@code v = 1 - t}
+ *       ({@link MeshMath#toGltfV}).</li>
  * </ol>
  *
  * <p>Counters added to the {@link ExportReport}: {@code D1.lineGeometries}, {@code G7.reversedGeometries},
@@ -66,6 +66,8 @@ import javax.vecmath.Vector4f;
  *       meaning); the original would read index arrays that Java 3D does not allocate.</li>
  *   <li>Normals by the inverse transpose and unit length, and the extended guards: see {@link MeshMath} and
  *       {@link GeometryGuards}.</li>
+ *   <li>G6 compares positions in metres (C), not in Java 3D centimetres as PR:891-895 does, so it also removes a
+ *       copy whose corners differ by a float's last bit in centimetres and are the same float in metres.</li>
  * </ul>
  */
 public final class GeometryExtractor {
@@ -117,6 +119,9 @@ public final class GeometryExtractor {
       MeshMath.reverseWinding(mesh.indices);
       report.add("G7", "reversedGeometries", 1);
     }
+    // G6 compares the positions as the file holds them, in metres: two corners one float apart in centimetres can
+    // be the same float in metres (golden homes: Porch light, Wall spotlight), and the file must not hold both faces.
+    toContract(mesh.positions, false);
     TriangleDeduplicator.Result kept = TriangleDeduplicator.dedupe(mesh.positions, mesh.indices);
     int removed = kept.removedIdentical() + kept.removedReversed();
     if (removed > 0) {
@@ -126,7 +131,6 @@ public final class GeometryExtractor {
       report.add("G6", "doubleSidedPrimitives", 1);
     }
 
-    toContract(mesh.positions, false);
     if (mesh.normals != null) {
       toContract(mesh.normals, true);
     }

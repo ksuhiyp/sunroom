@@ -13,7 +13,7 @@
 #   --timeout SECONDS  end the run after this long (default 1800). WSL's `timeout` only ends the interop relay and
 #                      leaves javaw.exe running, so the script then kills the run's own javaw.exe, found by a marker
 #                      on its command line, with `taskkill.exe /T /F`; SH3D or any other javaw.exe is never touched.
-#                      A killed run writes no JUnit XML, and the script exits 124
+#                      A killed run writes no JUnit XML, and the script exits 124 (137 if the relay also needed KILL)
 #
 # What it does: lists what to stage with Gradle (compiles the plugin and the windowsTest classes), copies the
 # classes, the jars they need and the golden scenes into %TEMP%\sunroom-wintest (a plain Windows folder, not a
@@ -124,17 +124,20 @@ kill_run() {
 
 # SH3D's launcher options (install/windows/installerLaunch4j-x64.xml:53 and the java3d native libraries); no
 # -Djava.awt.headless. -Dsunroom.wintest.run marks the command line, so a run that overstays --timeout can be found.
+# Started from a terminal, plain `timeout` puts the interop relay in a background process group, where touching the
+# terminal stops it until the limit (seen with cmd.exe, Task 8 review): so --foreground, and stdin from /dev/null
+# (javaw reads none). -k 30 sends KILL if TERM has not ended the relay; `timeout` then exits 137 instead of 124.
 results=$here/build/test-results/windowsTest
 rm -rf "$results"; mkdir -p "$results"
 run_id="sunroom-wintest-$$-$(date +%s%N)"
 log "running ${selected:-every windowsTest class} in $javaw (at most $limit s)"
 rc=0
-(cd "$stage" && timeout "$limit" "$javaw" -Xmx2048m "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6" \
+(cd "$stage" && timeout --foreground -k 30 "$limit" "$javaw" -Xmx2048m "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6" \
     -Djogamp.gluegen.UseTempJarCache=false -Djava.locale.providers=COMPAT,SPI \
     "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" "-Dsunroom.wintest.run=$run_id" \
     -cp "$sh3d_w\\lib\\*;$sh3d_w\\lib\\java3d-1.6\\*;$stage_w\\lib\\*;$stage_w\\classes" \
-    org.junit.platform.console.ConsoleLauncher execute "${launcher[@]}") > "$results/console.log" 2>&1 || rc=$?
-if [ "$rc" -eq 124 ]; then
+    org.junit.platform.console.ConsoleLauncher execute "${launcher[@]}") < /dev/null > "$results/console.log" 2>&1 || rc=$?
+if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
   log "error: the run took longer than $limit s (--timeout): killing its javaw.exe"
   kill_run "$run_id"
 fi

@@ -27,8 +27,10 @@ import sh3dgpu.ui.GpuPhotoDialog;
 
 /**
  * "GPU Photo…" in the Tools menu (UC-04, AC-03-1): opens the home's GPU Photo dialog, or brings it to the front, one
- * per home (spec section 6.1). Each opening builds a new dialog and a new {@link GpuPhotoController}, so a renderer
- * that was missing is looked for again (Review Focus 3); closing the dialog closes its controller, and
+ * per home (spec section 6.1). Each opening builds a new dialog and a new {@link GpuPhotoController}, which asks for
+ * the renderer's hello again, so a renderer that failed to start is started again. A renderer that was not installed
+ * when GPU Photo first opened in this SH3D session stays missing until SH3D restarts: {@link RendererClient#session()}
+ * locates it once (ruling R-F4; the message says so). Closing the dialog closes its controller, and
  * {@link GpuRenderPlugin#destroy()} closes the dialog when the home closes.
  *
  * <p>The controller's wiring: the Swing event thread ({@code EventQueue::invokeLater}), {@link Worker one worker

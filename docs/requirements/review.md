@@ -112,3 +112,22 @@ Found while building and measuring GPU Photo (`docs/phase1-log.md` M3–M5, `doc
 | --- | --- | --- |
 | AC-07-1 pass bar (ruling R5) | `review.md` §1 words AC-07-1 as “VRAM returns to its idle baseline”, but no threshold says how close or when. The bar in use, one VRAM reading taken 3 s after Stop that must be within 100 MB of the reading taken after the renderer's `hello` (whole GPU, `nvidia-smi`), lives in the `checks` block of `config/tunables.json` (ruling R-T7a), outside the workbook. Measured: 0 MB difference in every M1 and M3 run | Add two rows to the Thresholds sheet, e.g. [TH-31] “VRAM back within this of the post-hello reading after Stop”, 100 MB, and [TH-32] “read this long after Stop”, 3 s, both Measured; reword AC-07-1 to “… and the GPU's memory in use returns within [TH-31] of its idle reading [TH-32] after Stop”. Then the generator carries them and `checks` goes |
 | AC-09-2 out-of-core pass | The Then clause allows “a clear out-of-memory message **or** an out-of-core render”, but does not say what makes an out-of-core render a pass, and TH-24 (8 GB) is not what triggers it (§1). On Suhayb's PC the NVIDIA driver's system-memory fallback renders a 9 GB texture scene out of core on the 8 GB card, so the message path is never seen there (ruling R-T7b). The out-of-core render is costly: free host memory fell to 15 MB, with about 30 s of heavy paging | “Given a scene whose textures need more memory than the GPU has, when it is rendered, then either a clear out-of-memory message is shown, or the render completes (out of core); in both cases SH3D keeps running, the home is unchanged and the next render works.” Attach no threshold, or a host-memory one for AC-22-1. Say in UC-09 that the outcome depends on the driver's “CUDA – Sysmem Fallback Policy” |
+
+## 7. From the Phase 2 design (18 Nov 2026)
+
+From `docs/superpowers/specs/2026-11-18-phase2-visual-quality-design.md` (§6.1, §6.2, §8). Suggestions only. Until the
+workbook carries the thresholds, their bars live in the `checks` block of `config/tunables.json`, as R-T7a did for
+AC-07-1.
+
+| Proposed | Phase | What | Why |
+| --- | --- | --- | --- |
+| [UC-40] Render the same home again without waiting | P2, Must | “As a designer, I want a second render of an unchanged home to start without loading it again, so that I can try sizes and qualities quickly.” Trigger: Render on a home rendered before in the same SH3D session | Suhayb, 18 Nov: the same home rendered twice loads for about a minute each time. Measured: 47.8 s of Alps Hotel's 58.8 s is loading; on Windows LuxCore reads the renderer's PLY files about 28× slower than on Linux |
+| [AC-40-1] | P2 | Given the largest golden home (Alps Hotel) on the reference PC, when it is rendered the first time in a session, then the scene loads within [TH-33] | First load is the wait every new home pays |
+| [AC-40-2] | P2 | Given a home rendered before in the session and not changed since (camera, size and quality may differ), when it is rendered, then nothing is loaded again and the first preview shows within [TH-34] of Render | The wait Suhayb raised |
+| [TH-33] | P2 | Scene load, Alps Hotel, reference PC: **10 s** (Proposed; 47.8 s in Phase 1) | Claude proposal, to confirm after Plan 1's measurement |
+| [TH-34] | P2 | Render to first preview for an unchanged home: **10 s** (Proposed; about 5–7 s expected: export, GPU upload, first pass) | Claude proposal |
+| UC-31 (from §4) | P2, Must | Adjust exposure: automatic by default, a brighter/darker control | Now in the Phase 2 scope |
+| [AC-31-1] | P2 | Given a finished render, when nothing is adjusted, then the exposure is automatic, bright windows are not clipped to flat colour, and a lamp-lit night render stays darker than a day render but readable (golden image review) | Phase 1: Tiny Flat's window clipped to flat yellow, Modern Flat dim; Suhayb, 19 Nov: night still looks like night |
+| [AC-31-2] | P2 | Given a finished render, when the brightness control moves, then the image is re-toned without re-rendering within [TH-35], and Save writes the image as shown | The control must be cheap to try |
+| [TH-35] | P2 | Re-tone at 1024 × 768: **2 s** (Proposed) | Claude proposal |
+| [TH-13c] (from §2) | P2 | AC-20-1's similarity bar, set from Phase 2 data against a converged reference | §1, AC-20-1 |

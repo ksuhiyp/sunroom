@@ -46,25 +46,33 @@ import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.RendererMessages.Done;
+import sh3dgpu.sidecar.RendererMessages.Status;
 
 /**
- * Milestone M5, the Phase 1 gate pack: every golden home that {@code golden/scenes.json} marks {@code required}, read
- * with SH3D's own {@code HomeFileRecorder} and rendered through GPU Photo's controller with the real renderer client
- * and the real exporter, as Tools &gt; GPU Photo... renders it: 1024 x 768, Standard, the home's own camera, device
- * {@code auto}, denoising on. One renderer process serves the four homes, as one serves an SH3D session.
+ * Milestone M5, the Phase 1 gate pack, and Phase 2 Plan 1's speed bars (AC-40-1, AC-40-2): every golden home that
+ * {@code golden/scenes.json} marks {@code required}, read with SH3D's own {@code HomeFileRecorder} and rendered through
+ * GPU Photo's controller with the real renderer client and the real exporter, as Tools &gt; GPU Photo... renders it:
+ * 1024 x 768, Standard, the home's own camera, device {@code auto}, denoising on. One renderer process serves the four
+ * homes, as one serves an SH3D session. Each home is rendered twice: the second time Render is clicked again with
+ * nothing changed, and the renderer must reuse the scene it kept.
  *
  * <p>Per home, written to {@code sunroom.out/m3/M5-golden-<id>.json} before any assertion (tools/m3_check.py
- * --golden reads them): the read, export, load, first-frame, render, denoise and total times, the samples, the VRAM
- * peak and the renderer's notes. Export runs from Render to the render message (the snapshot on the event thread,
- * then the export on the worker); first frame (the first preview the dialog shows) and total (until it shows "Done")
- * count from Render, as the user waits; load, first sample, render and denoise are the renderer's own
- * {@code done.times}, and the VRAM peak is its {@code done.vramPeakMB} (the whole GPU). The job's {@code final.png}
- * and {@code renderer.log} are copied to {@code sunroom.out/gate/<id>/} (plugin/build/windows-out/gate/<id>/).
+ * --golden reads them): for the first render the read, export, load, start, first-frame, render, denoise and total
+ * times, whether the scene was reused, the samples, the VRAM peak and the renderer's notes; and a {@code second}
+ * object for the second render (its status phases, {@code sceneReused}, the renderer's load and start times, first
+ * frame and total from the click, and what is checked of it). Export runs from Render to the render message (the
+ * snapshot on the event thread, then the export on the worker); first frame (the first preview the dialog shows) and
+ * total (until it shows "Done") count from Render, as the user waits; load, first sample, start, render and denoise are
+ * the renderer's own {@code done.times}, and the VRAM peak is its {@code done.vramPeakMB} (the whole GPU). The first
+ * render's {@code final.png} and {@code renderer.log} are copied to {@code sunroom.out/gate/<id>/}
+ * (plugin/build/windows-out/gate/<id>/).
  *
- * <p>Asserted: the job ran to its halt on the GPU (not stopped) and took samples; the image has the size GPU Photo
- * asks for ({@link PhotoSize#rendered} for the camera's lens) and is not black; the controller shows "Done" with no
- * error; the home is unchanged. The look is Suhayb's to judge (docs/phase1-gate.md). Slow: the four homes take
- * several minutes, Alps Hotel alone loads for about 50 s.
+ * <p>Asserted: the first render's {@code load_s} is within {@code checks.sceneLoadMax_s} and it built its scene (AC-40-1);
+ * the second render's first status is {@code reusing}, {@code done.sceneReused} is true and its first preview shows within
+ * {@code checks.reRenderFirstPreviewMax_s} of the click (AC-40-2); both jobs ran to their halt on the GPU (not stopped)
+ * and took samples; each image has the size GPU Photo asks for ({@link PhotoSize#rendered} for the camera's lens) and
+ * is not black; the controller shows "Done" with no error; the home is unchanged. The look is Suhayb's to judge
+ * (docs/phase1-gate.md). Slow: the four homes take several minutes.
  */
 @Tag("slow")
 class GoldenRenderWinTest {
@@ -106,7 +114,11 @@ class GoldenRenderWinTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("requiredScenes")
-  void aGoldenHomeRendersThroughGpuPhotoToTheEnd(String id) throws Exception {
+  @Tag("AC-40-1")
+  @Tag("AC-40-2")
+  void aGoldenHomeRendersThroughGpuPhotoToTheEndAndAgainFromTheKeptScene(String id) throws Exception {
+    double loadMax = CONFIG.tunable("checks.sceneLoadMax_s");
+    double reRenderMax = CONFIG.tunable("checks.reRenderFirstPreviewMax_s");
     long reading = System.nanoTime();
     Home home = WinTestKit.readGolden(id);
     double readSeconds = seconds(reading);
@@ -120,77 +132,74 @@ class GoldenRenderWinTest {
       Camera.Lens lens = onEdt(() -> home.getCamera().getLens());
       int[] expected = PhotoSize.rendered(lens, WIDTH, HEIGHT, CONFIG);
 
-      int jobsBefore = renderer.jobs.size();
-      int statesBefore = view.states.size();
-      long clicked = System.nanoTime();
-      onEdt(() -> {
-        controller.render(WIDTH, HEIGHT, PRESET);
-        return null;
-      });
-      waitUntil(id + "'s render ends", JOB_LIMIT_S, () -> jobEnded(renderer, view, jobsBefore)
-          || view.states.size() > statesBefore && view.last().error() && view.last().renderEnabled());
-      assertTrue(renderer.jobs.size() > jobsBefore, "a render was sent: " + view.last());
-      JobRecorder job = renderer.lastJob();
-      JobOutcome outcome = job.outcome.get();
-      Done done = outcome.done();
-      ViewState shown = view.last();
-      BufferedImage image = onEdt(controller::image);
-      double[] brightness = image == null ? new double[] {0, 0} : brightness(image);
+      Click first = click(id + "'s first render", controller, view);
+      Click second = null;
+      if (first.outcome.kind() == JobOutcome.Kind.DONE) {   // nothing changed since: the kept scene must serve
+        second = click(id + "'s second render", controller, view);
+      }
 
       Path gate = GATE.resolve(id);
       Files.createDirectories(gate);
       for (String name : KEPT_FILES) {
-        Path file = job.request.job().resolve(name);
+        Path file = first.job.request.job().resolve(name);
         if (Files.isRegularFile(file)) {
           Files.copy(file, gate.resolve(name), StandardCopyOption.REPLACE_EXISTING);
         }
       }
 
+      Done done = first.done;
       Map<String, Object> metrics = new LinkedHashMap<String, Object>();
       metrics.put("scene", id);
       metrics.put("camera", camera);
       metrics.put("lens", lens.name());
       metrics.put("preset", PRESET);
       metrics.put("expectedImage", expected[0] + "x" + expected[1]);
-      metrics.put("image", image == null ? null : image.getWidth() + "x" + image.getHeight());
-      metrics.put("outcome", outcome.toString());
+      metrics.put("image", size(first.image));
+      metrics.put("outcome", first.outcome.toString());
       metrics.put("read_s", round3(readSeconds));
-      metrics.put("export_s", round3(seconds(clicked, job.sentNanos)));
+      metrics.put("export_s", first.exportS);
       metrics.put("load_s", done == null ? null : done.loadS());
+      metrics.put("start_s", done == null ? null : done.startS());
+      metrics.put("sceneReused", done == null ? null : done.sceneReused());
       metrics.put("firstSample_s", done == null ? null : done.firstSampleS());
-      metrics.put("firstFrame_s", firstPreview(view, statesBefore, clicked));
+      metrics.put("firstFrame_s", first.firstFrameS);
       metrics.put("render_s", done == null ? null : done.renderS());
       metrics.put("denoise_s", done == null ? null : done.denoiseS());
-      metrics.put("total_s", shownDone(view, statesBefore, clicked));
-      metrics.put("frames", job.frames.size());
-      metrics.put("largestFrameGap_s", largestGap(job.frameNanos));
+      metrics.put("total_s", first.totalS);
+      metrics.put("frames", first.job.frames.size());
+      metrics.put("largestFrameGap_s", largestGap(first.job.frameNanos));
       metrics.put("samples", done == null ? null : done.samples());
-      metrics.put("target", job.frames.isEmpty() ? null : job.frames.get(0).target());
+      metrics.put("target", first.job.frames.isEmpty() ? null : first.job.frames.get(0).target());
       metrics.put("device", done == null ? null : done.device());
       metrics.put("deviceName", done == null ? null : done.deviceName());
       metrics.put("stopped", done == null ? null : done.stopped());
       metrics.put("vramPeakMB", done == null ? null : done.vramPeakMB());
       metrics.put("notes", done == null ? null : done.notes());
-      metrics.put("phases", job.phases());
-      metrics.put("statusLine", shown.statusLine());
-      metrics.put("message", shown.message());
-      metrics.put("brightest", (int) brightness[0]);
-      metrics.put("meanLuma", round3(brightness[1]));
+      metrics.put("phases", first.job.phases());
+      metrics.put("statusLine", first.shown.statusLine());
+      metrics.put("message", first.shown.message());
+      metrics.put("brightest", (int) first.brightness[0]);
+      metrics.put("meanLuma", round3(first.brightness[1]));
+      metrics.put("second", second == null ? null : secondRender(second));
       metrics.put("homeModifiedBefore", modified);
       metrics.put("homeModifiedAfter", onEdt(home::isModified));
       metrics.put("kept", "gate/" + id);
       writeMetrics(METRICS_PREFIX + id, metrics);
 
-      assertEquals(JobOutcome.Kind.DONE, outcome.kind(), "the job ended with done: " + outcome);
-      assertFalse(done.stopped(), "the job ran to its halt");
-      assertEquals("gpu", done.device(), "rendered on the GPU: " + done.notes());
-      assertTrue(done.samples() > 0, "samples were taken");
-      assertJobDone(view);
-      assertNotNull(image, "the controller holds the final image");
-      assertEquals(expected[0], image.getWidth(), "the width GPU Photo asked for");
-      assertEquals(expected[1], image.getHeight(), "the height GPU Photo asked for (lens " + lens + ")");
-      assertTrue(brightness[0] > 0, "the image is not black");
+      assertRendered(first, expected, lens, "the first render");
+      assertTrue(first.done.loadS() <= loadMax, "the first load took " + first.done.loadS() + " s, the bar is "
+          + loadMax + " s (checks.sceneLoadMax_s, AC-40-1)");
+      assertFalse(first.done.sceneReused(), "the first render builds the scene: " + first.job.phases());
       assertTrue(Files.isRegularFile(gate.resolve("final.png")), "final.png kept in " + gate);
+
+      assertNotNull(second, "the first render ended " + first.outcome + ", so Render was not clicked again");
+      assertRendered(second, expected, lens, "the second render");
+      assertEquals(Status.REUSING, firstPhase(second.job), "the second render starts with the kept scene: "
+          + second.job.phases());
+      assertTrue(second.done.sceneReused(), "done.sceneReused of the second render: " + second.job.phases());
+      assertNotNull(second.firstFrameS, "the second render showed a preview");
+      assertTrue(second.firstFrameS <= reRenderMax, "Render to the first preview of the second render took "
+          + second.firstFrameS + " s, the bar is " + reRenderMax + " s (checks.reRenderFirstPreviewMax_s, AC-40-2)");
       assertEquals(modified, (boolean) onEdt(home::isModified), "the home is unchanged");
     } finally {
       onEdt(() -> {
@@ -198,6 +207,101 @@ class GoldenRenderWinTest {
         return null;
       });
     }
+  }
+
+  /** One click on Render, waited out, and what the test reads from the job it started. */
+  private static final class Click {
+    final JobRecorder job;
+    final JobOutcome outcome;
+    final Done done;   // null when the job ended without one
+    final ViewState shown;
+    final BufferedImage image;
+    final double[] brightness;
+    final double exportS;
+    final Double firstFrameS;
+    final Double totalS;
+
+    Click(JobRecorder job, JobOutcome outcome, ViewState shown, BufferedImage image, double exportS,
+          Double firstFrameS, Double totalS) {
+      this.job = job;
+      this.outcome = outcome;
+      this.done = outcome.done();
+      this.shown = shown;
+      this.image = image;
+      this.brightness = image == null ? new double[] {0, 0} : brightness(image);
+      this.exportS = exportS;
+      this.firstFrameS = firstFrameS;
+      this.totalS = totalS;
+    }
+  }
+
+  /** Clicks Render (on the event thread), waits until the job it started has ended, and collects what it showed. */
+  private static Click click(String what, GpuPhotoController controller, RecordingView view) throws Exception {
+    int jobsBefore = renderer.jobs.size();
+    int statesBefore = view.states.size();
+    long clicked = System.nanoTime();
+    onEdt(() -> {
+      controller.render(WIDTH, HEIGHT, PRESET);
+      return null;
+    });
+    waitUntil(what + " ends", JOB_LIMIT_S, () -> jobEnded(renderer, view, jobsBefore)
+        || view.states.size() > statesBefore && view.last().error() && view.last().renderEnabled());
+    assertTrue(renderer.jobs.size() > jobsBefore, "a render was sent: " + view.last());
+    JobRecorder job = renderer.lastJob();
+    JobOutcome outcome = job.awaitFinished(JOB_LIMIT_S);
+    return new Click(job, outcome, view.last(), onEdt(controller::image), round3(seconds(clicked, job.sentNanos)),
+        firstPreview(view, statesBefore, clicked), shownDone(view, statesBefore, clicked));
+  }
+
+  /** The measurements of the second render, as the metrics file holds them. */
+  private static Map<String, Object> secondRender(Click second) {
+    Done done = second.done;
+    Map<String, Object> measured = new LinkedHashMap<String, Object>();
+    measured.put("outcome", second.outcome.toString());
+    measured.put("phases", second.job.phases());
+    measured.put("sceneReused", done == null ? null : done.sceneReused());
+    measured.put("export_s", second.exportS);
+    measured.put("load_s", done == null ? null : done.loadS());
+    measured.put("start_s", done == null ? null : done.startS());
+    measured.put("firstSample_s", done == null ? null : done.firstSampleS());
+    measured.put("firstFrame_s", second.firstFrameS);
+    measured.put("render_s", done == null ? null : done.renderS());
+    measured.put("denoise_s", done == null ? null : done.denoiseS());
+    measured.put("total_s", second.totalS);
+    measured.put("image", size(second.image));
+    measured.put("samples", done == null ? null : done.samples());
+    measured.put("device", done == null ? null : done.device());
+    measured.put("stopped", done == null ? null : done.stopped());
+    measured.put("vramPeakMB", done == null ? null : done.vramPeakMB());
+    measured.put("notes", done == null ? null : done.notes());
+    measured.put("statusLine", second.shown.statusLine());
+    measured.put("message", second.shown.message());
+    measured.put("brightest", (int) second.brightness[0]);
+    return measured;
+  }
+
+  /** A job ran to its halt on the GPU and the controller shows its image, of the size asked for, not black. */
+  private static void assertRendered(Click click, int[] expected, Camera.Lens lens, String which) {
+    assertEquals(JobOutcome.Kind.DONE, click.outcome.kind(), which + " ended with done: " + click.outcome);
+    assertFalse(click.done.stopped(), which + " ran to its halt");
+    assertEquals("gpu", click.done.device(), which + " rendered on the GPU: " + click.done.notes());
+    assertTrue(click.done.samples() > 0, which + " took samples");
+    assertJobDone(click.shown);
+    assertNotNull(click.image, which + ": the controller holds the final image");
+    assertEquals(expected[0], click.image.getWidth(), which + ": the width GPU Photo asked for");
+    assertEquals(expected[1], click.image.getHeight(), which + ": the height GPU Photo asked for (lens " + lens + ")");
+    assertTrue(click.brightness[0] > 0, which + ": the image is not black");
+  }
+
+  /** The phase of the job's first status; null when it had none. */
+  private static String firstPhase(JobRecorder job) {
+    List<String> phases = job.phases();
+    return phases.isEmpty() ? null : phases.get(0);
+  }
+
+  /** The image's size as {@code WxH}; null when there is no image. */
+  private static String size(BufferedImage image) {
+    return image == null ? null : image.getWidth() + "x" + image.getHeight();
   }
 
   /** Seconds from Render to the first state, after the click, that shows a preview; null if none did. */

@@ -553,7 +553,11 @@ public final class WinTestKit {
 
   /** The view shows a job that ran to its end: "Done in m:ss", no error, the final image. */
   public static void assertJobDone(RecordingView view) {
-    ViewState state = view.last();
+    assertJobDone(view.last());
+  }
+
+  /** The state shows a job that ran to its end: "Done in m:ss", no error, the final image. */
+  public static void assertJobDone(ViewState state) {
     assertTrue(state.statusLine().startsWith(text("GPU_PHOTO.done", "")), "the job ran to its end: " + state);
     assertTrue(!state.error(), "no error: " + state.message());
     assertNotNull(state.image(), "the final image is shown");

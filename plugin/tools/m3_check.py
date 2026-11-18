@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Milestone M3: the GPU photo criteria timed on Windows (AC-04-1, AC-04-3, AC-06-1, AC-07-1, AC-09-1, AC-09-2).
-Milestone M5 with --golden: the golden homes rendered through GPU Photo, for the Phase 1 gate.
+Milestone M5 with --golden: the golden homes rendered through GPU Photo twice, for the Phase 1 gate and the speed bars
+of Phase 2 (AC-40-1, AC-40-2).
 
     .venv/bin/python plugin/tools/m3_check.py [--cold | --golden]
 
@@ -20,12 +21,17 @@ Milestone M5 with --golden: the golden homes rendered through GPU Photo, for the
    cannot be interrupted, then the first frame) and a warm one on the now filled folders, which are deleted
    afterwards. The user's own caches are never touched: ``%TEMP%\\luxcorerender.org`` is listed before and after
    (paths, sizes, modification times), and a change is a failure. Refused while a renderer runs from the install.
-4. ``--golden`` (M5, the gate pack) runs ``GoldenRenderWinTest`` instead of steps 1 to 3: every ``required`` home of
-   ``golden/scenes.json`` read with SH3D's ``HomeFileRecorder`` and rendered through GPU Photo's controller with the
-   real renderer client at 1024 x 768, Standard. The report has, per home, the export, load, first-frame, render,
-   denoise and total times, the samples, the VRAM peak and the renderer's notes, and re-checks each render (``done``
-   on the GPU, not stopped, samples taken, the size GPU Photo asked for, not black, the home unchanged, ``final.png``
-   kept). The images and ``renderer.log`` files are kept in ``plugin/build/m3/GoldenRenderWinTest/gate/<id>/``.
+4. ``--golden`` (M5, the gate pack; AC-40-1, AC-40-2) runs ``GoldenRenderWinTest`` instead of steps 1 to 3: every
+   ``required`` home of ``golden/scenes.json`` read with SH3D's ``HomeFileRecorder`` and rendered through GPU Photo's
+   controller with the real renderer client at 1024 x 768, Standard, and then rendered a second time with nothing
+   changed. The report has, per home, the export, load, start, first-frame, render, denoise and total times, the
+   samples, the VRAM peak and the renderer's notes of the first render, and a ``second`` object for the second one
+   (status phases, ``sceneReused``, load, start, first-frame and total times). It re-checks each render (``done`` on
+   the GPU, not stopped, samples taken, the size GPU Photo asked for, not black, the home unchanged, ``final.png``
+   kept) and adds a problem when a home's first ``load_s`` exceeds ``checks.sceneLoadMax_s``, when its second render
+   did not reuse the kept scene (first status ``reusing``, ``sceneReused`` true), or when the second render's first
+   preview, counted from the Render click, took more than ``checks.reRenderFirstPreviewMax_s``. The images and
+   ``renderer.log`` files of the first renders are kept in ``plugin/build/m3/GoldenRenderWinTest/gate/<id>/``.
 
 Prints one JSON report on stdout (progress on stderr): warm hello, the dialog's device line, first frame, largest
 gap between frames, stop to finished, VRAM after hello / peak / after stop (``nvidia-smi.exe``), crash detection, the
@@ -65,9 +71,9 @@ GOLDEN_CLASS = "GoldenRenderWinTest"
 GOLDEN_METRICS = "M5-golden-"  # GoldenRenderWinTest's measurements: sunroom.out/m3/M5-golden-<id>.json
 GATE_OUT = PLUGIN / "build" / "windows-out" / "gate"  # its final.png and renderer.log, per home
 SCENES = REPO / "golden" / "scenes.json"
-GOLDEN_FIELDS = ("camera", "lens", "image", "outcome", "read_s", "export_s", "load_s", "firstSample_s", "firstFrame_s",
-                 "render_s", "denoise_s", "total_s", "frames", "largestFrameGap_s", "samples", "target", "device",
-                 "vramPeakMB", "notes", "brightest", "meanLuma")
+GOLDEN_FIELDS = ("camera", "lens", "image", "outcome", "read_s", "export_s", "load_s", "start_s", "sceneReused",
+                 "firstSample_s", "firstFrame_s", "render_s", "denoise_s", "total_s", "frames", "largestFrameGap_s",
+                 "samples", "target", "device", "vramPeakMB", "notes", "brightest", "meanLuma", "second")
 THRESHOLD_IDS = ("TH-02", "TH-03", "TH-04", "TH-05", "TH-06", "TH-24")
 OUT_OF_MEMORY_OUTCOMES = ("out-of-memory", "crashed", "out-of-core")  # AC-09-2 passes (ruling R-T7b)
 COLD_JOB = "m3-cold"
@@ -360,7 +366,45 @@ def cold_verdict(cold, warm, th03_s, problems):
 
 # ---- 4. the golden homes through GPU Photo (M5) ----
 
-def golden_check(problems):
+def golden_speed(scene, measured, checks, problems):
+    """AC-40-1 and AC-40-2 for one home, from its measurements: the first load within checks.sceneLoadMax_s and a
+    scene built, not reused; the second render reusing the kept scene (first status ``reusing``, ``sceneReused``), done
+    on the GPU, not stopped, with samples, the size asked for and not black, and its first preview, counted from the
+    Render click, within checks.reRenderFirstPreviewMax_s."""
+    load_max, preview_max = checks["sceneLoadMax_s"], checks["reRenderFirstPreviewMax_s"]
+    load = measured.get("load_s")
+    if load is None or not load <= load_max:
+        problems.append("golden %s: the first load took %s s, the bar is %s s (checks.sceneLoadMax_s)"
+                        % (scene, load, load_max))
+    if measured.get("sceneReused") is not False:
+        problems.append("golden %s: the first render says sceneReused %s, it builds the scene"
+                        % (scene, measured.get("sceneReused")))
+    second = measured.get("second")
+    if not second:
+        problems.append("golden %s: no second render (the first ended %s)" % (scene, measured.get("outcome")))
+        return
+    phases = second.get("phases") or []
+    if not phases or phases[0] != "reusing" or second.get("sceneReused") is not True:
+        problems.append("golden %s: the second render did not reuse the scene (phases %s, sceneReused %s): "
+                        "compare the two job packages with the renderer's fingerprint command"
+                        % (scene, phases, second.get("sceneReused")))
+    if second.get("outcome") != "DONE" or second.get("device") != "gpu" or second.get("stopped") is not False:
+        problems.append("golden %s: the second render ended %s on %s (stopped %s)"
+                        % (scene, second.get("outcome"), second.get("device"), second.get("stopped")))
+    if not second.get("samples"):
+        problems.append("golden %s: the second render took no samples" % scene)
+    if second.get("image") != measured.get("expectedImage"):
+        problems.append("golden %s: the second render's image is %s, GPU Photo asked for %s"
+                        % (scene, second.get("image"), measured.get("expectedImage")))
+    if not second.get("brightest"):
+        problems.append("golden %s: the second render's image is black" % scene)
+    preview = second.get("firstFrame_s")
+    if preview is None or not preview <= preview_max:
+        problems.append("golden %s: Render to the second render's first preview took %s s, the bar is %s s "
+                        "(checks.reRenderFirstPreviewMax_s)" % (scene, preview, preview_max))
+
+
+def golden_check(checks, problems):
     """M5: GoldenRenderWinTest on every required golden home, each render re-checked, its files kept. Returns the
     golden report, the class's run and its measurements."""
     required = [scene["id"] for scene in read_json(SCENES)["scenes"] if scene.get("required")]
@@ -393,6 +437,7 @@ def golden_check(problems):
             problems.append("golden %s: rendering changed the home's modified state" % scene)
         if not image.is_file():
             problems.append("golden %s: no final.png in %s" % (scene, os.path.relpath(image.parent, REPO)))
+        golden_speed(scene, measured, checks, problems)
     return {"scenes": required, "gate": os.path.relpath(gate, REPO), "renders": renders}, run, metrics
 
 
@@ -459,7 +504,8 @@ def main(argv):
     choice.add_argument("--cold", action="store_true",
                         help="also time a cold and a warm render with empty caches of their own (AC-04-3)")
     choice.add_argument("--golden", action="store_true",
-                        help="instead of the M3 classes, render the required golden homes through GPU Photo (M5)")
+                        help="instead of the M3 classes, render the required golden homes through GPU Photo, "
+                             "each one twice (M5; first load and reused second render checked, AC-40-1, AC-40-2)")
     args = parser.parse_args(argv)
 
     configured = read_json(THRESHOLDS)["thresholds"]
@@ -476,7 +522,7 @@ def main(argv):
     jobs.mkdir(parents=True, exist_ok=True)
 
     if args.golden:
-        report["golden"], report["classes"][GOLDEN_CLASS], report["tests"] = golden_check(problems)
+        report["golden"], report["classes"][GOLDEN_CLASS], report["tests"] = golden_check(checks, problems)
         report["ok"] = not problems
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report["ok"] else 1

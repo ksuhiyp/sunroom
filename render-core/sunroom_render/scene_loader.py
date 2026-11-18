@@ -153,8 +153,25 @@ def apply_camera(scene: pyluxcore.Scene, render: dict) -> None:
         "scene.camera.lookat.target": target,
         "scene.camera.up": [float(x) for x in camera["up"]],
         "scene.camera.fieldofview": camera_fov_deg(camera["horizontalFov_deg"], image["width"], image["height"]),
+        "scene.camera.screenwindow": _screen_window(image["width"], image["height"]),
     })
     scene.Parse(props)
+
+
+def _screen_window(width: int, height: int) -> list[float]:
+    """LuxCore's default screen window `[x0, x1, y0, y1]` for this image size, moved down by one pixel.
+
+    LuxCore 2.10.1 draws the image one row below the camera's pinhole projection (R-T8b), horizontal edges 1.0 px
+    low and vertical ones within 0.05 px (measured on 19 Nov, test_edges_land_on_the_pinhole_projection). Moving
+    the window `y0` and `y1` by minus one pixel, in window units, puts the image back (plus one makes it 2 px low).
+    The window is set with the field of view, on every job, because the pixel follows the image size.
+    """
+    if width >= height:  # `fieldofview` is on the longer side: the window is 2 wide, or 2 high
+        x0, x1, y0, y1 = -1.0, 1.0, -height / width, height / width
+    else:
+        x0, x1, y0, y1 = -width / height, width / height, -1.0, 1.0
+    pixel = (y1 - y0) / height
+    return [x0, x1, y0 - pixel, y1 - pixel]
 
 
 def _add_sky(props: pyluxcore.Properties, environment: dict, notes: list[str]) -> bool:

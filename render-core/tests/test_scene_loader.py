@@ -278,7 +278,7 @@ def wall_package(half_width, half_height, width, height, texture=None, colour=(1
     return Package(render, Gltf(document, [wall], [texture] if texture else []), None)
 
 
-def render_rgb(package, work, white_sky=True, scene=None):
+def render_rgb(package, work, white_sky=True, scene=None, samples=SAMPLES):
     """Linear RGB, shape (height, width, 3), top row first, of `package`, under a white constant sky unless
     `white_sky` is off. `scene` is a ready scene of `package` (say, after `apply_camera`) to render instead of
     building one. LuxCore's float buffers are bottom-up (checked against its own saved PNG), so rows are flipped."""
@@ -291,7 +291,7 @@ def render_rgb(package, work, white_sky=True, scene=None):
         scene.Parse(sky)
     width, height = package.render["image"]["width"], package.render["image"]["height"]
     settings = pyluxcore.Properties()
-    for name, value in {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": SAMPLES,
+    for name, value in {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": samples,
                         "film.width": width, "film.height": height,
                         "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(work / "unused.exr")}.items():
         settings.Set(pyluxcore.Property(name, value))
@@ -318,6 +318,27 @@ def test_framing_follows_the_horizontal_fov(tmp_path, width, height, axis):
     line = image[height // 2] if axis == "horizontal" else image[:, width // 2]
     covered = np.count_nonzero(line[:, 1] < 0.5) / len(line)  # the sky is white, the wall has no green
     assert covered == pytest.approx(0.9, abs=0.05)
+
+
+@pytest.mark.parametrize("frac", [0.25, 0.5])
+@pytest.mark.parametrize("width, height", [(256, 192), (192, 256), (192, 192)])
+def test_edges_land_on_the_pinhole_projection(tmp_path, width, height, frac):
+    """AC-05-2, R-T8b. An edge at `frac` of the half-extent from the centre of the view lands where the pinhole
+    projection puts it: a horizontal edge above the centre, a vertical one to its right, each measured as the
+    wall's coverage along the middle column or row (the sky is white, the wall has no green), so to a fraction of a
+    pixel. Left alone, LuxCore puts the image one row too low."""
+    reach_x = DISTANCE_M * math.tan(math.radians(fixturegen.HORIZONTAL_FOV_DEG) / 2)
+    reach_y = reach_x * height / width
+    below = wall_package(100.0, 100.0, width, height)  # a wall below the line z = frac * reach_y
+    below.gltf.primitives[0].positions[:, 2] += frac * reach_y - 100.0
+    beside = wall_package(100.0, 100.0, width, height)  # a wall right of the line x = frac * reach_x
+    beside.gltf.primitives[0].positions[:, 0] += frac * reach_x + 100.0
+
+    column = render_rgb(below, tmp_path / "below", samples=64)[:, width // 2]
+    row = render_rgb(beside, tmp_path / "beside", samples=64)[height // 2]
+    measured = (height - np.sum(1 - column[:, 1]), width - np.sum(1 - row[:, 1]))  # the edge's row and column
+    expected = (height / 2 - frac * height / 2, width / 2 + frac * width / 2)
+    assert measured == pytest.approx(expected, abs=0.1)
 
 
 def test_apply_camera_moves_the_view(tmp_path):

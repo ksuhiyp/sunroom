@@ -8,7 +8,7 @@ import pytest
 
 import fixturegen
 from sunroom_render.contract import ContractError, Package, load_package
-from sunroom_render.glb import _split_chunks  # private: the test rebuilds a .glb with one node changed
+from sunroom_render.glb import split_chunks  # the test rebuilds a .glb with one node changed
 
 REPO = Path(__file__).resolve().parents[2]
 BUNDLED_SCHEMA = REPO / "render-core" / "sunroom_render" / "data" / "sh3d_render.schema.json"
@@ -85,7 +85,7 @@ def test_truncated_glb_with_matching_hash_is_bad_scene(tmp_path):
 def test_singular_node_transform_is_bad_scene(tmp_path):
     """R8: numpy's LinAlgError (normals need the inverse of a zero-scale node) is bad-scene too."""
     path = fixturegen.make_package(tmp_path)
-    document, binary = _split_chunks((tmp_path / "room.glb").read_bytes())
+    document, binary = split_chunks((tmp_path / "room.glb").read_bytes())
     document["nodes"][1]["scale"] = [0, 0, 0]  # node 1 is the floor, which has normals
     replace_glb(path, fixturegen.pack_glb(document, binary))
     assert_bad_scene(path)
@@ -94,7 +94,7 @@ def test_singular_node_transform_is_bad_scene(tmp_path):
 def test_structurally_odd_gltf_json_is_bad_scene(tmp_path):
     """R8 (clarified): TypeError and AttributeError from read_glb are bad-scene too; a node that is a string."""
     path = fixturegen.make_package(tmp_path)
-    document, binary = _split_chunks((tmp_path / "room.glb").read_bytes())
+    document, binary = split_chunks((tmp_path / "room.glb").read_bytes())
     document["nodes"][1] = "x"
     replace_glb(path, fixturegen.pack_glb(document, binary))
     assert_bad_scene(path)

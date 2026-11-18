@@ -1,0 +1,114 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""Scene fingerprint (AC-40-2): what a kept scene depends on counts, camera, image, quality and pipeline do not."""
+import hashlib
+import json
+import struct
+
+import pytest
+
+import fixturegen
+from sunroom_render.contract import ContractError, load_package, parse_package, read_package
+from sunroom_render.glb import split_chunks
+from sunroom_render.scene_cache import fingerprint_parts, scene_fingerprint
+
+PARTS = {"gltf", "bin", "render"}
+
+
+def make_variant(folder, edit):
+    """A fixture package in `folder`, read back after `edit(render, document, binary)` changed it in place.
+
+    `render` is the SH3D_render JSON, `document` the glTF JSON, `binary` the BIN chunk as a bytearray. The JSON's
+    `gltf.sha256` follows the edited `.glb`, so the package stays valid.
+    """
+    path = fixturegen.make_package(folder)
+    render = json.loads(path.read_text(encoding="utf-8"))
+    glb_path = folder / render["gltf"]["uri"]
+    document, binary = split_chunks(glb_path.read_bytes())
+    binary = bytearray(binary)
+    edit(render, document, binary)
+    glb = fixturegen.pack_glb(document, bytes(binary))
+    glb_path.write_bytes(glb)
+    render["gltf"]["sha256"] = hashlib.sha256(glb).hexdigest()
+    path.write_text(json.dumps(render), encoding="utf-8")
+    return read_package(path)
+
+
+def edit_camera_and_pipeline(render, document, binary):
+    """Everything the fingerprint leaves out: the camera node and camera in the .glb, four blocks of the JSON."""
+    document["nodes"][render["camera"]["node"]]["translation"] = [1.0, 1.0, 1.0]
+    document["cameras"][0]["perspective"]["yfov"] *= 0.5
+    render["camera"]["position"] = [1.0, 1.0, 1.0]
+    render["image"].update(width=render["image"]["width"] * 2, height=render["image"]["height"] * 2)
+    render["quality"]["haltSamples"] += 1
+    render["imagePipeline"]["exposure_EV"] += 1
+
+
+def edit_a_position(render, document, binary):
+    """One float of the first POSITION accessor, in the BIN chunk."""
+    accessor = document["accessors"][document["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    offset = document["bufferViews"][accessor["bufferView"]]["byteOffset"] + accessor.get("byteOffset", 0)
+    (value,) = struct.unpack_from("<f", binary, offset)
+    struct.pack_into("<f", binary, offset, value + 0.25)
+
+
+def edit_a_base_colour(render, document, binary):
+    document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = [0.1, 0.2, 0.3, 1]
+
+
+def edit_a_light_power(render, document, binary):
+    render["lights"]["point"][0]["power_W"] *= 2
+
+
+def edit_the_sun_direction(render, document, binary):
+    render["environment"]["sun"]["direction"] = [0, -1, 0]
+
+
+def test_fingerprint_ignores_camera_image_quality_and_pipeline(tmp_path):
+    """AC-40-2: camera, size and quality may differ for a home that is not changed."""
+    original = read_package(fixturegen.make_package(tmp_path / "original"))
+    other = make_variant(tmp_path / "other", edit_camera_and_pipeline)
+    assert other.render["image"] != original.render["image"]  # the edit did reach the package
+    assert fingerprint_parts(other) == fingerprint_parts(original)
+    assert scene_fingerprint(other) == scene_fingerprint(original)
+
+
+@pytest.mark.parametrize("edit, part", [
+    (edit_a_position, "bin"),
+    (edit_a_base_colour, "gltf"),
+    (edit_a_light_power, "render"),
+    (edit_the_sun_direction, "render"),
+], ids=["a-position", "a-base-colour", "a-light-power", "the-sun-direction"])
+def test_fingerprint_changes_with_the_scene(tmp_path, edit, part):
+    """AC-40-2: a change of the scene is seen, in the part that holds it and in no other."""
+    original = read_package(fixturegen.make_package(tmp_path / "original"))
+    other = make_variant(tmp_path / "other", edit)
+    before, after = fingerprint_parts(original), fingerprint_parts(other)
+    assert set(before) == set(after) == PARTS
+    assert {name for name in PARTS if before[name] != after[name]} == {part}
+    assert scene_fingerprint(other) != scene_fingerprint(original)
+
+
+def test_scene_fingerprint_is_the_digest_of_the_parts(tmp_path):
+    raw = read_package(fixturegen.make_package(tmp_path))
+    parts = fingerprint_parts(raw)
+    assert all(len(digest) == hashlib.sha256().digest_size * 2 for digest in parts.values())
+    text = f"gltf:{parts['gltf']}\nbin:{parts['bin']}\nrender:{parts['render']}"
+    assert scene_fingerprint(raw) == hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_load_package_is_read_then_parsed(tmp_path):
+    """AC-40-2: the package is read once (read_package), then parsed (parse_package); load_package is both."""
+    path = fixturegen.make_package(tmp_path)
+    whole = load_package(path)
+    raw = read_package(path)
+    assert raw.folder == tmp_path and raw.glb == (tmp_path / "room.glb").read_bytes()
+    parsed = parse_package(raw)
+    assert sum(len(p.indices) for p in parsed.gltf.primitives) == sum(len(p.indices) for p in whole.gltf.primitives)
+    assert parsed.gltf.json["materials"] == whole.gltf.json["materials"]
+    assert parsed.render == whole.render and parsed.folder == whole.folder
+
+    wrong = hashlib.sha256(b"not the scene").hexdigest()
+    path.write_text(json.dumps({**raw.render, "gltf": {**raw.render["gltf"], "sha256": wrong}}), encoding="utf-8")
+    with pytest.raises(ContractError) as caught:
+        read_package(path)
+    assert caught.value.code == "bad-scene" and "sha256" in str(caught.value)

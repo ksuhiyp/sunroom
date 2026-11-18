@@ -1,0 +1,53 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""Fingerprint of a package's scene: what a LuxCore scene built from it depends on, and nothing else.
+
+Two packages with the same fingerprint build the same scene, so the second can reuse the first's. What counts is the
+geometry and materials (the `.glb` without its cameras, and its BIN chunk), and the environment, lights and root node
+of the `SH3D_render` JSON. The camera, image size, quality, image pipeline, objects, source and export report do
+not: they are applied to a kept scene, or only describe the export.
+"""
+import hashlib
+import json
+
+from sunroom_render.contract import RawPackage
+from sunroom_render.glb import split_chunks
+
+_RENDER_KEYS = ("environment", "lights")  # of the SH3D_render JSON; the root node comes from its `gltf` block
+
+
+def fingerprint_parts(raw: RawPackage) -> dict[str, str]:
+    """SHA-256 hex digests of the three parts of the scene, by name: "gltf", "bin" and "render"."""
+    document, binary = split_chunks(raw.glb)
+    return {
+        "gltf": _digest(_canonical(_without_cameras(document))),
+        "bin": _digest(binary),
+        "render": _digest(_canonical(_render_part(raw.render))),
+    }
+
+
+def scene_fingerprint(raw: RawPackage) -> str:
+    """One SHA-256 hex digest of the three parts of `fingerprint_parts`."""
+    parts = fingerprint_parts(raw)
+    return _digest(f"gltf:{parts['gltf']}\nbin:{parts['bin']}\nrender:{parts['render']}".encode())
+
+
+def _without_cameras(document: dict) -> dict:
+    """The glTF JSON without `cameras`, each camera node an empty node, so node indices stay valid."""
+    scene = {key: value for key, value in document.items() if key != "cameras"}
+    if "nodes" in scene:
+        scene["nodes"] = [{} if isinstance(node, dict) and "camera" in node else node for node in scene["nodes"]]
+    return scene
+
+
+def _render_part(render: dict) -> dict:
+    scene = {key: render[key] for key in _RENDER_KEYS}
+    scene["rootNode"] = render["gltf"]["rootNode"]
+    return scene
+
+
+def _canonical(value) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()

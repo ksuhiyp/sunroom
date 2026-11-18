@@ -43,8 +43,13 @@ class Gltf:
 
 
 def read_glb(path: Path, root_node: int) -> Gltf:
-    """Primitives of every node below `root_node`, with node transforms composed into the vertices."""
-    document, binary = _split_chunks(Path(path).read_bytes())
+    """`parse_glb` of the file at `path`."""
+    return parse_glb(Path(path).read_bytes(), root_node)
+
+
+def parse_glb(data: bytes, root_node: int) -> Gltf:
+    """Primitives of every node below `root_node` of a `.glb` held in memory, node transforms composed into the vertices."""
+    document, binary = split_chunks(data)
     primitives = []
     for index, world in _walk(document, root_node):
         mesh = document["nodes"][index].get("mesh")
@@ -53,7 +58,8 @@ def read_glb(path: Path, root_node: int) -> Gltf:
     return Gltf(document, primitives, [_image(document, binary, i) for i in range(len(document.get("images", [])))])
 
 
-def _split_chunks(data: bytes) -> tuple[dict, bytes]:
+def split_chunks(data: bytes) -> tuple[dict, bytes]:
+    """The glTF JSON and the BIN chunk (empty when there is none) of a `.glb`."""
     if len(data) < 12:
         raise GlbError("file is shorter than a GLB header")
     magic, version, length = struct.unpack_from("<III", data)

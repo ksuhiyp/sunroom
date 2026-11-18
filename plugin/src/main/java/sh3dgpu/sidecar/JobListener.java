@@ -12,7 +12,11 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * should return quickly (post to the event thread); an exception they throw is logged and ignored.
  */
 public interface JobListener {
-  /** The job moved to a new phase; {@code loading} comes first. */
+  /**
+   * The job moved to a new phase. The first status is {@code loading} (the scene is built) or {@code reusing} (the
+   * kept scene serves), and comes once the renderer has read the package; a job stopped or failing before that gets
+   * no status at all, its {@link #finished} is the first call.
+   */
   void status(Status status);
 
   /** A new preview is in {@code preview.png}; read it briefly and close it. */

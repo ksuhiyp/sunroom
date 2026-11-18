@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.ui;
 
+import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.viewcontroller.HomeController;
 import com.eteks.sweethome3d.viewcontroller.View;
@@ -66,7 +67,8 @@ import sh3dgpu.exporter.ExportOptions;
  * The GPU Photo dialog (spec section 6.1): a thin Swing view of one home's {@link GpuPhotoController}, which decides
  * what it shows ({@link #show(ViewState)}). Non-modal, one per home (GPU Photo… keeps it), titled
  * "GPU Photo — Sunroom". From top to bottom: the device line; the size, "keep 3D view proportions" and, when the
- * camera's lens changes it, the size the image gets; Draft, Standard, High; the preview, scaled to fit; the status
+ * camera's lens changes it, the size the image gets; a line saying so when the lens is one that is not rendered yet
+ * (the view is rendered with the Default lens); Draft, Standard, High; the preview, scaled to fit; the status
  * line; the progress bar with the percentage, the elapsed time and the samples; a message (in an error colour for a
  * failure); Render, Stop, Save…, Use SH3D photo… and Close.
  *
@@ -119,6 +121,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final JSpinner heightSpinner;
   private final JCheckBox keepProportionsBox;
   private final JLabel lensSize = new JLabel(" ");
+  private final JLabel lensNotYet = new JLabel(" ");
   private final Map<String, JRadioButton> qualityButtons = new LinkedHashMap<String, JRadioButton>();
   private final PreviewPanel preview = new PreviewPanel(PREVIEW_SIZE);
   private final JLabel statusLine = new JLabel(" ");
@@ -197,6 +200,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     fixWidth(lensSize, text(Key.LENS_SIZE, widestSide, widestSide));
     stretchOnly(deviceLine);
     stretchOnly(statusLine);
+    stretchOnly(lensNotYet);
     ticker = new Timer(TICK_MS, event -> {
       if (controller != null) {
         controller.tick();
@@ -281,9 +285,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     addRow(content, 0, new JLabel(text(Key.DEVICE_LABEL)), deviceLine);
     addRow(content, 1, sizeLabel, row(widthSpinner, new JLabel(text(Key.SIZE_TIMES)), heightSpinner,
         new JLabel(text(Key.SIZE_UNIT)), keepProportionsBox, lensSize));
-    addRow(content, 2, new JLabel(text(Key.QUALITY_LABEL)), row(qualityButtons.values().toArray(new Component[0])));
-    addWide(content, 3, preview, GridBagConstraints.BOTH, 1);
-    addWide(content, 4, statusLine, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
+    addRow(content, 3, new JLabel(text(Key.QUALITY_LABEL)), row(qualityButtons.values().toArray(new Component[0])));
+    addWide(content, 4, preview, GridBagConstraints.BOTH, 1);
+    addWide(content, 5, statusLine, GridBagConstraints.HORIZONTAL, 0);
     JPanel progressRow = new JPanel(new GridBagLayout());
     GridBagConstraints bar = new GridBagConstraints();
     bar.weightx = 1;
@@ -294,8 +299,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       next.insets = new Insets(0, 2 * GAP, 0, 0);
       progressRow.add(figure, next);
     }
-    addWide(content, 5, progressRow, GridBagConstraints.HORIZONTAL, 0);
-    addWide(content, 6, message, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 6, progressRow, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 7, message, GridBagConstraints.HORIZONTAL, 0);
     JPanel buttons = new JPanel();
     buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
     buttons.add(renderButton);
@@ -308,7 +313,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     buttons.add(useSh3dPhotoButton);
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(closeButton);
-    addWide(content, 7, buttons, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 8, buttons, GridBagConstraints.HORIZONTAL, 0);
     return content;
   }
 
@@ -483,13 +488,20 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return keepProportionsBox.isSelected() && PhotoSize.hasProportions(view3DSize());
   }
 
-  /** Shows the size the camera's lens gives the image when it is not the size asked for (AC-05-1). */
+  /**
+   * Shows the size the camera's lens gives the image when it is not the size asked for (AC-05-1), and says so when
+   * the lens is one the renderer does not make yet and the view is rendered with the Default lens instead.
+   */
   private void updateLensSize() {
     int width = width();
     int height = height();
-    int[] rendered = PhotoSize.rendered(home.getCamera().getLens(), width, height, config);
+    Camera.Lens lens = home.getCamera().getLens();
+    int[] rendered = PhotoSize.rendered(lens, width, height, config);
     lensSize.setText(rendered[0] != width || rendered[1] != height
         ? text(Key.LENS_SIZE, String.valueOf(rendered[0]), String.valueOf(rendered[1])) : " ");
+    String notYet = PhotoSize.rendersAsDefault(lens) ? text(Key.LENS_NOT_YET, text(Key.LENS_NAMES.get(lens))) : "";
+    lensNotYet.setText(orBlank(notYet));
+    lensNotYet.setToolTipText(notYet.isEmpty() ? null : notYet);   // cut with an ellipsis in a narrow dialog
   }
 
   private void chooseAndSave() {
@@ -639,6 +651,16 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return statusLine.getText();
   }
 
+  /** The line under the size row, blank (a space) when the lens is rendered as it is. */
+  String lensNotYetText() {
+    return lensNotYet.getText();
+  }
+
+  /** Whether the lens line is wide enough for its text, that is not cut with an ellipsis. */
+  boolean lensNotYetFits() {
+    return lensNotYet.getWidth() >= lensNotYet.getFontMetrics(lensNotYet.getFont()).stringWidth(lensNotYet.getText());
+  }
+
   String messageText() {
     return message.getText();
   }
@@ -703,6 +725,9 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String SIZE_UNIT = add("sizeUnit");
     static final String KEEP_PROPORTIONS = add("keepProportions");
     static final String LENS_SIZE = add("lensSize");
+    static final String LENS_NOT_YET = add("lensNotYet");
+    /** Each lens that is rendered with the Default lens for now ({@link PhotoSize#rendersAsDefault}) and its name. */
+    static final Map<Camera.Lens, String> LENS_NAMES = lensNames();
     static final String QUALITY_LABEL = add("qualityLabel");
     /** Each of {@link ExportOptions#PRESETS} and its label, in that order. */
     static final Map<String, String> QUALITIES = qualities();
@@ -733,6 +758,16 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
         qualities.put(preset, add(preset));   // GPU_PHOTO.draft, GPU_PHOTO.standard, GPU_PHOTO.high
       }
       return Collections.unmodifiableMap(qualities);
+    }
+
+    private static Map<Camera.Lens, String> lensNames() {
+      Map<Camera.Lens, String> names = new LinkedHashMap<Camera.Lens, String>();
+      for (Camera.Lens lens : Camera.Lens.values()) {
+        if (PhotoSize.rendersAsDefault(lens)) {
+          names.put(lens, add("lensName." + lens.name()));   // GPU_PHOTO.lensName.NORMAL, .FISHEYE, .SPHERICAL
+        }
+      }
+      return Collections.unmodifiableMap(names);
     }
 
     private static String add(String name) {

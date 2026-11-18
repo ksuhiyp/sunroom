@@ -12,6 +12,7 @@ import static sh3dgpu.WinTestKit.onEdt;
 import static sh3dgpu.WinTestKit.smallHome;
 
 import com.eteks.sweethome3d.io.DefaultUserPreferences;
+import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeApplication;
 import com.eteks.sweethome3d.model.HomeRecorder;
@@ -28,6 +29,8 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.Robot;
 import java.awt.Window;
+import java.awt.event.WindowEvent;
+import java.awt.event.WindowListener;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
@@ -190,6 +193,55 @@ class GpuPhotoDialogWinTest {
     assertEquals(modified, home.isModified(), "the home is not modified");
     assertEquals(storedWidth, home.getEnvironment().getPhotoWidth(), "the stored photo size is left alone");
     assertEquals(storedHeight, home.getEnvironment().getPhotoHeight(), "the stored photo size is left alone");
+  }
+
+  /**
+   * A lens the renderer does not make yet is named under the size row ("The Fisheye lens is not rendered yet: GPU
+   * Photo renders this view with the Default lens."); the Default lens (pinhole) leaves the line blank. The line
+   * follows the home's camera when the dialog is activated again, as it does after SH3D's own camera dialog closes.
+   * The home is this test's own (as every test's), so its camera can be changed. No render: the line does not depend
+   * on the renderer.
+   */
+  @Test
+  void theLensLineNamesALensThatIsNotRenderedYetAndIsBlankForPinhole() throws Exception {
+    Home home = smallHome(null);
+    onEdt(() -> {
+      home.getCamera().setLens(Camera.Lens.FISHEYE);
+      return null;
+    });
+    dialog = build(home);
+    open(dialog);
+
+    String fisheye = onEdt(() -> dialog.lensNotYetText());
+    System.out.println("lens line for FISHEYE: " + fisheye);
+    assertTrue(fisheye.startsWith("The Fisheye lens is not rendered yet: "), fisheye);
+    assertTrue(fisheye.endsWith("with the Default lens."), fisheye);
+    assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.lensNotYet"), "Fisheye"), fisheye);
+
+    Camera.Lens[] lenses = {Camera.Lens.PINHOLE, Camera.Lens.SPHERICAL, Camera.Lens.NORMAL, Camera.Lens.FISHEYE,
+        Camera.Lens.PINHOLE};
+    String[] names = {null, "Spherical", "Normal", "Fisheye", null};
+    for (int i = 0; i < lenses.length; i++) {
+      Camera.Lens lens = lenses[i];
+      onEdt(() -> {
+        home.getCamera().setLens(lens);
+        // The dialog is the active window already, so AWT would swallow an activation sent through dispatchEvent:
+        // hand the event to the dialog's own listeners, which is what AWT does when SH3D's dialog closes.
+        WindowEvent activated = new WindowEvent(dialog, WindowEvent.WINDOW_ACTIVATED);
+        for (WindowListener listener : dialog.getWindowListeners()) {
+          listener.windowActivated(activated);
+        }
+        return null;
+      });
+      String line = onEdt(() -> dialog.lensNotYetText());
+      if (names[i] == null) {
+        assertEquals(" ", line, "the Default lens leaves the line blank (not empty: the row keeps its height)");
+      } else {
+        assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.lensNotYet"), names[i]), line, lens.name());
+        assertTrue(line.startsWith("The " + names[i] + " lens is not rendered yet: "), line);
+        assertTrue(onEdt(() -> dialog.lensNotYetFits()), "the line is not cut off in the dialog: " + line);
+      }
+    }
   }
 
   @Test

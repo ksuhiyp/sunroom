@@ -236,6 +236,51 @@ class GpuPhotoControllerTest {
     assertEquals("0:03", state().elapsed());
   }
 
+  @Test
+  @Tag("AC-40-2")
+  void AC_40_2_aReusedSceneShowsUsingTheLoadedHome() throws Exception {
+    open(controller, gpuHello());
+    render();
+    renderer.status(Status.REUSING);
+    settle();
+
+    clock.addAndGet(3 * SECOND);
+    onEdt(controller::tick);
+
+    assertTrue(label("GPU_PHOTO.reusing").startsWith("Using the loaded home"));
+    assertEquals(format("GPU_PHOTO.reusing", "0:03"), state().statusLine());
+    assertEquals("0:03", state().elapsed(), "the clock runs from the click, as for loading");
+    assertEquals(-1, state().progress(), "indeterminate until the first preview");
+    assertTrue(state().stopEnabled());
+  }
+
+  // ---- a job that ends before any status (the renderer sends none until it has read the package) ----
+
+  @Test
+  @Tag("AC-07-1")
+  void AC_07_1_aStopBeforeAnyStatusEndsAsStoppedAndRenderIsOfferedAgain() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    onEdt(controller::stop);
+    assertEquals(1, sent.stops);
+    Path png = writePng(sent.request.job().resolve("final.png"), BLUE); // black in reality: never shown
+
+    clock.addAndGet(2 * SECOND);
+    // The renderer was stopped before it had read the package: this done is the job's first message.
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, true, 0, Collections.<String>emptyList())));
+    settle();
+
+    ViewState state = state();
+    assertEquals(format("GPU_PHOTO.stopped", "0:02"), state.statusLine());
+    assertFalse(state.error());
+    assertNull(state.message());
+    assertNull(state.image());
+    assertFalse(state.saveEnabled());
+    assertTrue(state.renderEnabled());
+    assertFalse(state.stopEnabled());
+    assertEquals(0, state.progress());
+  }
+
   // ---- previews (AC-06-1) ----
 
   @Test

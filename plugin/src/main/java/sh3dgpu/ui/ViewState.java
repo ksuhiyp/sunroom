@@ -63,8 +63,8 @@ public final class ViewState {
   }
 
   /**
-   * What is happening: exporting, loading, "Preparing GPU… m:ss", rendering, stopping, how the last job ended, or
-   * "Rendering <i>other home</i>…"; empty when there is nothing to say.
+   * What is happening: exporting, loading or using the loaded home, "Preparing GPU… m:ss", rendering, stopping, how
+   * the last job ended, or "Rendering <i>other home</i>…"; empty when there is nothing to say.
    */
   public String statusLine() {
     return statusLine;

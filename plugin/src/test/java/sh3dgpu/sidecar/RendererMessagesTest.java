@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import sh3dgpu.exporter.JsonWriter;
 import sh3dgpu.sidecar.RendererMessages.Done;
@@ -31,7 +32,10 @@ class RendererMessagesTest {
   private static final String HELLO = "{\"type\": \"hello\", \"protocol\": 1, \"renderer\": \"0.1.0\", "
       + "\"luxcore\": \"2.10.1\", \"devices\": [{\"name\": \"NVIDIA GeForce RTX 3070 Ti\", \"type\": \"CUDA_GPU\", "
       + "\"vramMB\": 8191, \"driver\": \"621.01\"}], \"optix\": false, \"notes\": []}";
-  /** The example of docs/protocol-v1.md section 3.4, verbatim. */
+  /**
+   * The example of docs/protocol-v1.md section 3.4 as a Phase 1 renderer wrote it: without {@code sceneReused} and
+   * {@code times.start_s}, which a client must read as false and null.
+   */
   private static final String DONE = "{\"type\": \"done\", \"images\": {\"png\": \"C:\\\\jobs\\\\a\\\\final.png\", "
       + "\"exr\": \"C:\\\\jobs\\\\a\\\\final.exr\"}, \"stopped\": false, \"device\": \"gpu\", "
       + "\"deviceName\": \"NVIDIA GeForce RTX 3070 Ti\", \"samples\": 160, \"times\": {\"load_s\": 0.014, "
@@ -132,7 +136,7 @@ class RendererMessagesTest {
     Status status = assertInstanceOf(Status.class, RendererMessages.parse(STATUS));
     assertEquals("preparing-gpu", status.phase());
     assertEquals(12.345, status.elapsedS(), 0.0);
-    for (String phase : new String[] {"loading", "preparing-gpu", "rendering"}) {
+    for (String phase : new String[] {"loading", "reusing", "preparing-gpu", "rendering"}) {
       assertEquals(phase, ((Status) RendererMessages.parse(modified(STATUS, phase, "phase"))).phase());
     }
     // A whole number of seconds is still a number.
@@ -195,6 +199,32 @@ class RendererMessagesTest {
         modified(modified(DONE, REMOVE, "times", "firstSample_s"), REMOVE, "vramPeakMB"));
     assertNull(done.firstSampleS());
     assertNull(done.vramPeakMB());
+  }
+
+  @Test
+  void aDoneFromAnOlderRendererHasNoReusedSceneAndNoStartTime() {
+    Done done = assertInstanceOf(Done.class, RendererMessages.parse(DONE));
+    assertFalse(done.sceneReused());
+    assertNull(done.startS());
+    Done explicitNulls = (Done) RendererMessages.parse(modified(modified(DONE, null, "sceneReused"), null, "times",
+        "start_s"));
+    assertFalse(explicitNulls.sceneReused());
+    assertNull(explicitNulls.startS());
+  }
+
+  @Test
+  @Tag("AC-40-2")
+  void AC_40_2_aDoneReportsAReusedSceneAndTheTimeInsideStart() {
+    Done done = (Done) RendererMessages.parse(modified(modified(DONE, true, "sceneReused"), 1.5, "times", "start_s"));
+    assertTrue(done.sceneReused());
+    assertEquals(Double.valueOf(1.5), done.startS());
+    assertEquals(0.014, done.loadS(), 0.0, "the other times are read as before");
+    assertEquals(0.514, done.renderS(), 0.0);
+    // 0 is a whole number of seconds, and a job that built its scene says false.
+    Done notReused = (Done) RendererMessages.parse(modified(modified(DONE, false, "sceneReused"), 0L, "times",
+        "start_s"));
+    assertFalse(notReused.sceneReused());
+    assertEquals(Double.valueOf(0.0), notReused.startS());
   }
 
   @Test
@@ -377,13 +407,17 @@ class RendererMessagesTest {
       assertRefusedWith(DONE, bad, "times", "load_s");
       assertRefusedWith(DONE, bad, "times", "render_s");
       assertRefusedWith(DONE, bad, "times", "denoise_s");
-      if (bad != null) { // firstSample_s may be null
+      if (bad != null) { // firstSample_s and start_s may be null
         assertRefusedWith(DONE, bad, "times", "firstSample_s");
+        assertRefusedWith(DONE, bad, "times", "start_s");
       }
     }
     for (Object bad : notABoolean) {
       assertRefusedWith(HELLO, bad, "optix");
       assertRefusedWith(DONE, bad, "stopped");
+      if (bad != null) { // sceneReused may be null
+        assertRefusedWith(DONE, bad, "sceneReused");
+      }
     }
     for (Object bad : notAList) {
       assertRefusedWith(HELLO, bad, "devices");

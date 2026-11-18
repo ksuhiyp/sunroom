@@ -73,4 +73,13 @@ public final class PhotoSize {
   public static int[] rendered(Camera.Lens lens, int width, int height, ExportConfig config) {
     return CameraExporter.imageShape(lens, width, height, config);
   }
+
+  /**
+   * Whether GPU Photo renders a view seen through {@code lens} with the Default lens (the pinhole) instead: true for
+   * every lens but {@link Camera.Lens#PINHOLE}, which is what SH3D calls Default. The renderer builds no other
+   * projection yet, and the dialog says so.
+   */
+  public static boolean rendersAsDefault(Camera.Lens lens) {
+    return lens != Camera.Lens.PINHOLE;
+  }
 }

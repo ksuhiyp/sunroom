@@ -34,9 +34,10 @@ public final class RendererMessages {
    * an object without a string {@code type}; a known type with a field missing or of the wrong type, the
    * message naming it ({@code done.times.render_s must be a number, not a string}). Every field that section 3
    * lists is required, except the three it marks "or null" ({@code devices[].driver},
-   * {@code times.firstSample_s}, {@code vramPeakMB}): those may also be left out, and are then null. Integers
-   * must be integers ({@code 1.5} or {@code 1e3} is not one) that fit an {@code int}; the times may be written
-   * with or without a fraction.
+   * {@code times.firstSample_s}, {@code vramPeakMB}): those may also be left out, and are then null. So may the two
+   * fields a renderer before Phase 2 does not send, {@code done.sceneReused} (then false) and
+   * {@code done.times.start_s} (then null). Integers must be integers ({@code 1.5} or {@code 1e3} is not one) that
+   * fit an {@code int}; the times may be written with or without a fraction.
    *
    * <p>A {@code hello} is read in full whatever its {@code protocol}, so a renderer of another version whose
    * hello has other fields throws here: the caller treats an unreadable first line like a renderer it cannot use.
@@ -85,7 +86,8 @@ public final class RendererMessages {
     Fields times = f.object("times");
     return new Done(images.path("png"), images.path("exr"), f.bool("stopped"), f.string("device"),
         f.string("deviceName"), f.integer("samples"), times.optionalNumber("firstSample_s"), times.number("load_s"),
-        times.number("render_s"), times.number("denoise_s"), f.optionalInteger("vramPeakMB"), f.strings("notes"));
+        times.number("render_s"), times.number("denoise_s"), f.optionalInteger("vramPeakMB"), f.strings("notes"),
+        f.optionalBool("sceneReused"), times.optionalNumber("start_s"));
   }
 
   private static <T> List<T> copy(List<T> list) {
@@ -191,8 +193,10 @@ public final class RendererMessages {
 
   /** The job moved to a new phase (protocol section 3.2). */
   public static final class Status extends Message {
-    /** The job started: the package is being read and the scene built. */
+    /** The package was read and its scene is not the kept one: the scene is being built. */
     public static final String LOADING = "loading";
+    /** The package was read and its scene is the one kept from the last job: only the camera is applied. */
+    public static final String REUSING = "reusing";
     /** The GPU kernels are being compiled (about 2 minutes, not interruptible); show "Preparing GPU... m:ss". */
     public static final String PREPARING_GPU = "preparing-gpu";
     /** Samples are being taken. */
@@ -202,8 +206,8 @@ public final class RendererMessages {
     private final double elapsedS;
 
     /**
-     * @param phase {@link #LOADING}, {@link #PREPARING_GPU} or {@link #RENDERING}; a phase this client does not
-     *     know is kept as it came
+     * @param phase {@link #LOADING}, {@link #REUSING}, {@link #PREPARING_GPU} or {@link #RENDERING}; a phase this
+     *     client does not know is kept as it came
      */
     public Status(String phase, double elapsedS) {
       this.phase = phase;
@@ -293,10 +297,24 @@ public final class RendererMessages {
     private final double denoiseS;
     private final Integer vramPeakMB;
     private final List<String> notes;
+    private final boolean sceneReused;
+    private final Double startS;
 
+    /** A {@code done} of a renderer that does not say whether it reused the scene: not reused, no start time. */
     public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
                 Double firstSampleS, double loadS, double renderS, double denoiseS, Integer vramPeakMB,
                 List<String> notes) {
+      this(png, exr, stopped, device, deviceName, samples, firstSampleS, loadS, renderS, denoiseS, vramPeakMB, notes,
+          false, null);
+    }
+
+    /**
+     * @param sceneReused whether the job took the scene kept from an earlier job
+     * @param startS seconds inside LuxCore's {@code Start()}, or null when the renderer did not say
+     */
+    public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
+                Double firstSampleS, double loadS, double renderS, double denoiseS, Integer vramPeakMB,
+                List<String> notes, boolean sceneReused, Double startS) {
       this.png = png;
       this.exr = exr;
       this.stopped = stopped;
@@ -309,6 +327,8 @@ public final class RendererMessages {
       this.denoiseS = denoiseS;
       this.vramPeakMB = vramPeakMB;
       this.notes = copy(notes);
+      this.sceneReused = sceneReused;
+      this.startS = startS;
     }
 
     /** {@code final.png}; read it briefly and close it. */
@@ -372,6 +392,22 @@ public final class RendererMessages {
     /** Anything the user should know; shown, never parsed. Unmodifiable. */
     public List<String> notes() {
       return notes;
+    }
+
+    /**
+     * Whether the job took the scene the renderer kept from an earlier job instead of building one (its first
+     * {@code status} was {@code reusing}); false for a renderer that does not say.
+     */
+    public boolean sceneReused() {
+      return sceneReused;
+    }
+
+    /**
+     * Seconds spent inside LuxCore's {@code Start()}, a cold kernel compile included; 0 when the session was not
+     * started, null for a renderer that does not say.
+     */
+    public Double startS() {
+      return startS;
     }
   }
 
@@ -539,6 +575,11 @@ public final class RendererMessages {
         throw wrongType(key, "a boolean", value);
       }
       return (Boolean) value;
+    }
+
+    /** The boolean {@code key}, false when it is missing or null. */
+    boolean optionalBool(String key) {
+      return map.get(key) != null && bool(key);
     }
 
     Path path(String key) {

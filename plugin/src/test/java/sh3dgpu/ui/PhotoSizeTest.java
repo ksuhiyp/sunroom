@@ -70,6 +70,14 @@ class PhotoSizeTest {
     assertEquals(512, sphericalHeight, "TH-25 spherical is 2:1");
   }
 
+  @Test
+  void everyLensButThePinholeIsRenderedWithTheDefaultLens() {
+    assertFalse(PhotoSize.rendersAsDefault(Camera.Lens.PINHOLE), "the Default lens is what is rendered");
+    assertTrue(PhotoSize.rendersAsDefault(Camera.Lens.NORMAL));
+    assertTrue(PhotoSize.rendersAsDefault(Camera.Lens.FISHEYE));
+    assertTrue(PhotoSize.rendersAsDefault(Camera.Lens.SPHERICAL));
+  }
+
   // ---- heightFor: SH3D's rounding ----
 
   @Test

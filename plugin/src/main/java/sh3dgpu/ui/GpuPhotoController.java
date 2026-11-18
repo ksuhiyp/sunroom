@@ -50,14 +50,16 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * Swing event thread (G18, AC-05-3), and starts the elapsed clock (ruling R-P3: one clock from the click, export
  * included). On the {@code worker}, a job folder is created ({@link JobFolders}), the snapshot exported into it, and
  * the {@code render} sent, unless Stop came during the export (plan ruling: the export has no cancel hook, so the
- * render is simply not sent). The renderer's {@code status} messages then say loading, preparing the GPU or
- * rendering; each {@code frame}'s preview is decoded on the {@code worker}. The job ends with a {@code done} that ran
- * to its halt ({@code final.png} is read on the {@code worker} and becomes the image), a stopped {@code done} or a
- * stop the renderer did not honour in time (the last decoded preview stays, ruling R-T4a), a renderer {@code error},
- * or a crash; each ends with a plain message, never a stack trace, and Render offered again. After each job, old job
- * folders are pruned on the {@code worker}. While another home's job holds the renderer, Render is disabled and the
- * status line names that home (Review Focus 2). Without a usable renderer, Render stays disabled and the message says
- * why (Review Focus 3).
+ * render is simply not sent). Until the renderer's first {@code status} the line says "Exporting the home…", the
+ * renderer's reading of the package included; the {@code status} messages then say loading, using the loaded home (the
+ * renderer kept the last job's scene and only re-applies the camera), preparing the GPU or rendering; a job stopped
+ * or failing before its first status has none. Each {@code frame}'s preview is decoded on the {@code worker}. The job
+ * ends with a {@code done} that ran to its halt ({@code final.png} is read on the {@code worker} and becomes the
+ * image), a stopped {@code done} or a stop the renderer did not honour in time (the last decoded preview stays,
+ * ruling R-T4a), a renderer {@code error}, or a crash; each ends with a plain message, never a stack trace, and
+ * Render offered again. After each job, old job folders are pruned on the {@code worker}. While another home's job
+ * holds the renderer, Render is disabled and the status line names that home (Review Focus 2). Without a usable
+ * renderer, Render stays disabled and the message says why (Review Focus 3).
  *
  * <p>Threads: {@link #open}, {@link #render}, {@link #stop}, {@link #tick}, {@link #close} and {@link #image} are
  * called on the {@code ui} executor's thread, the Swing event thread in SH3D, where all the controller's state lives
@@ -549,6 +551,8 @@ public final class GpuPhotoController {
     switch (job.phase) {
       case Status.LOADING:
         return text(Key.LOADING, elapsed(job));
+      case Status.REUSING:
+        return text(Key.REUSING, elapsed(job));
       case Status.PREPARING_GPU:
         return text(Key.PREPARING, elapsed(job));
       default:
@@ -622,6 +626,7 @@ public final class GpuPhotoController {
     static final String UNSAVED_HOME = add("unsavedHome");
     static final String EXPORTING = add("exporting");
     static final String LOADING = add("loading");
+    static final String REUSING = add("reusing");
     static final String PREPARING = add("preparing");
     static final String RENDERING = add("rendering");
     static final String STOPPING = add("stopping");

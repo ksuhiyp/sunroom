@@ -1,28 +1,32 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Builds a LuxCore scene from a scene-contract package (docs/scene-contract.md sections 5 to 8).
 
-Geometry comes from the `.glb` (one PLY file per primitive, under `<work>/lux/`, named relative to it: see
-`_parse_in`), materials from
-`materials.material_props`, and camera, sun, sky and point lights from the `SH3D_render` JSON. The `.glb`'s own
-lights and camera are ignored. Building needs no GPU and no `pyluxcore.Init`.
+Geometry comes from the `.glb`, handed to LuxCore in memory (`Scene.DefineMesh`, one mesh per primitive: no mesh files;
+LuxCore reading a PLY file per primitive took 45 s for a large hotel, `DefineMesh` 3 s). Materials come from
+`materials.material_props`, and camera, sun, sky and point lights from the `SH3D_render` JSON. The `.glb`'s own lights and
+camera are ignored. Textures are the only files written, under `<work>/lux/`, and LuxCore opens them by absolute path
+through OpenImageIO, which reads non-ASCII paths on Windows (ruling R13's working-directory switch, needed only for
+LuxCore's narrow `fopen` of PLY files, is gone). Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
 import math
-import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 import pyluxcore
 from PIL import Image
 
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
-from sunroom_render.glb import Gltf, Primitive
+from sunroom_render.glb import Gltf
 from sunroom_render.materials import material_props
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
-_PLY_FACE = np.dtype([("count", "u1"), ("vertex_indices", "<u4", (3,))])  # `uchar uint` list of a triangle
+
+
+class LoadStopped(Exception):
+    """`build_scene`'s `should_stop` answered yes: loading ends here, the partly built scene is dropped."""
 
 
 @dataclass
@@ -45,65 +49,30 @@ def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
     return math.degrees(2 * math.atan(math.tan(math.radians(horizontal_fov_deg) / 2) * height / width))
 
 
-def write_ply(path: Path, prim: Primitive) -> None:
-    """Binary little-endian PLY of one primitive: `x y z`, then `nx ny nz` and `s t` when present.
+def build_scene(pkg: Package, work: Path, config: Config,
+                should_stop: Callable[[], bool] = lambda: False) -> tuple[pyluxcore.Scene, SceneStats]:
+    """The LuxCore scene of `pkg`; its textures go under `<work>/lux/`. Raises nothing for a broken texture: the
+    material keeps its base colour and a note says so.
 
-    UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as
-    glTF's v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a
-    `1 - v` turned it upside down). LuxCore 2.10.1 reads UVs from the vertex properties `s` and `t` only: `u` and
-    `v` are silently dropped.
+    `should_stop()` is asked before each primitive and before the scene is parsed; when it answers yes the build
+    ends with `LoadStopped` (a stop asked while a big home loads is then seen within one primitive, not at the end).
     """
-    columns, names = [prim.positions], ["x", "y", "z"]
-    if prim.normals is not None:
-        columns.append(prim.normals)
-        names += ["nx", "ny", "nz"]
-    if prim.uvs is not None:
-        columns.append(prim.uvs)
-        names += ["s", "t"]
-    vertices = np.hstack(columns).astype("<f4")
-    faces = np.empty(len(prim.indices), dtype=_PLY_FACE)
-    faces["count"] = 3
-    faces["vertex_indices"] = prim.indices
-    header = ["ply", "format binary_little_endian 1.0", f"element vertex {len(vertices)}"]
-    header += [f"property float {name}" for name in names]
-    header += [f"element face {len(faces)}", "property list uchar uint vertex_indices", "end_header"]
-    Path(path).write_bytes(("\n".join(header) + "\n").encode("ascii") + vertices.tobytes() + faces.tobytes())
-
-
-def build_scene(pkg: Package, work: Path, config: Config) -> tuple[pyluxcore.Scene, SceneStats]:
-    """The LuxCore scene of `pkg`; its files go under `<work>/lux/`. Raises nothing for a broken texture: the
-    material keeps its base colour and a note says so."""
     lux = Path(work).absolute() / "lux"
     lux.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
     props = pyluxcore.Properties()
+    scene = pyluxcore.Scene()
 
     texture_files = _write_textures(pkg.gltf, lux, notes)
-    triangles = _add_geometry(props, pkg.gltf, lux, texture_files, config.tunables)
-    _add_camera(props, pkg.render)
+    triangles = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop)
     sun = _add_sky(props, pkg.render["environment"], notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
 
-    scene = pyluxcore.Scene()
-    _parse_in(lux, scene, props)
+    if should_stop():
+        raise LoadStopped
+    scene.Parse(props)
+    apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, notes)
-
-
-def _parse_in(folder: Path, scene: pyluxcore.Scene, props: pyluxcore.Properties) -> None:
-    """`scene.Parse(props)` with `folder` as the working directory, restored afterwards (ruling R13).
-
-    Shapes name their PLY files relative to it (ASCII names): LuxCore opens PLY files with a narrow fopen, which on
-    Windows cannot open a non-ASCII path, while a relative name resolves against the working directory the OS keeps
-    in UTF-16. LuxCore reads every PLY inside Parse (measured on Linux and Windows: files deleted right after Parse
-    still render). The working directory is per process: nothing else may rely on it while a scene is built.
-    Textures keep absolute paths: LuxCore reads those through OpenImageIO, which opens non-ASCII paths on Windows.
-    """
-    previous = os.getcwd()
-    os.chdir(folder)
-    try:
-        scene.Parse(props)
-    finally:
-        os.chdir(previous)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -136,12 +105,21 @@ def _image_suffix(data: bytes) -> str | None:
         return None
 
 
-def _add_geometry(props: pyluxcore.Properties, gltf: Gltf, lux: Path, texture_files: dict[int, Path], tunables: dict) -> int:
-    """Shapes `s<i>` and objects `o<i>` for primitive i, materials `m<j>` for glTF material j; returns triangles."""
+def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
+                  tunables: dict, should_stop: Callable[[], bool]) -> int:
+    """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
+    (declared in `props`, for the caller to parse); returns triangles.
+
+    UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as glTF's
+    v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a `1 - v` turned
+    it upside down). `DefineMesh` takes lists of tuples only: a NumPy array raises "Wrong data type".
+    """
     materials = gltf.json.get("materials", [])
     defined: set[str] = set()
     triangles = 0
     for index, prim in enumerate(gltf.primitives):
+        if should_stop():
+            raise LoadStopped
         if len(prim.indices) == 0:
             continue
         material = _DEFAULT_MATERIAL if prim.material is None else f"m{prim.material}"
@@ -149,18 +127,26 @@ def _add_geometry(props: pyluxcore.Properties, gltf: Gltf, lux: Path, texture_fi
             mat = {} if prim.material is None else materials[prim.material]
             _set(props, material_props(material, mat, texture_files, tunables))
             defined.add(material)
-        ply = lux / f"s{index}.ply"
-        write_ply(ply, prim)
-        _set(props, {f"scene.shapes.s{index}.type": "mesh", f"scene.shapes.s{index}.ply": ply.name,  # see _parse_in
-                     f"scene.objects.o{index}.shape": f"s{index}", f"scene.objects.o{index}.material": material})
+        scene.DefineMesh(f"s{index}", _rows(prim.positions), _rows(prim.indices),
+                         None if prim.normals is None else _rows(prim.normals),
+                         None if prim.uvs is None else _rows(prim.uvs), None, None)
+        _set(props, {f"scene.objects.o{index}.shape": f"s{index}", f"scene.objects.o{index}.material": material})
         triangles += len(prim.indices)
     return triangles
 
 
-def _add_camera(props: pyluxcore.Properties, render: dict) -> None:
+def _rows(array) -> list[tuple]:
+    """The rows of a 2-D array as a list of tuples of Python numbers, the only form `DefineMesh` accepts."""
+    return list(map(tuple, array.tolist()))
+
+
+def apply_camera(scene: pyluxcore.Scene, render: dict) -> None:
+    """Sets the perspective camera of `scene` from `render["camera"]` and `render["image"]`, replacing the one it
+    has: a scene built before can be shown from another view without being built again."""
     camera, image = render["camera"], render["image"]
     position = [float(x) for x in camera["position"]]
     target = [float(p + f) for p, f in zip(position, camera["forward"])]
+    props = pyluxcore.Properties()
     _set(props, {
         "scene.camera.type": "perspective",
         "scene.camera.lookat.orig": position,
@@ -168,6 +154,7 @@ def _add_camera(props: pyluxcore.Properties, render: dict) -> None:
         "scene.camera.up": [float(x) for x in camera["up"]],
         "scene.camera.fieldofview": camera_fov_deg(camera["horizontalFov_deg"], image["width"], image["height"]),
     })
+    scene.Parse(props)
 
 
 def _add_sky(props: pyluxcore.Properties, environment: dict, notes: list[str]) -> bool:

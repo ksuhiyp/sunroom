@@ -2,9 +2,7 @@
 """Scene builder: contract package -> LuxCore scene. Building needs no GPU; tests read the scene back with ToProperties()."""
 import io
 import math
-import os
 import time
-from pathlib import Path
 
 import numpy as np
 import pyluxcore
@@ -15,7 +13,7 @@ import fixturegen
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
-from sunroom_render.scene_loader import SceneStats, build_scene, camera_fov_deg, write_ply
+from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene, camera_fov_deg
 
 CONFIG = load_config()
 TOLERANCE = 1e-6
@@ -191,29 +189,6 @@ def test_paths_with_spaces_and_non_ascii(tmp_path):
     assert scene.GetObjectCount() == len(package.gltf.primitives)
 
 
-def test_luxcore_gets_ascii_mesh_paths(tmp_path, monkeypatch):
-    """Ruling R13. LuxCore opens PLY files with a narrow fopen, which on Windows fails for a non-ASCII path (a job
-    folder under C:\\Users\\Jöns, or `jöb Ω 1`: "Unable to read PLY mesh file"). Shapes therefore name their files
-    relative to the working directory, which is the PLY folder during Parse and is restored afterwards."""
-    parsed = []
-
-    class RecordingScene(pyluxcore.Scene):
-        def Parse(self, props):
-            parsed.append((pyluxcore.Properties(props), os.getcwd()))
-            super().Parse(props)
-
-    monkeypatch.setattr(pyluxcore, "Scene", RecordingScene)
-    folder = tmp_path / "jöb Ω 1"
-    package = load_package(fixturegen.make_package(folder / "package"))
-    before = os.getcwd()
-    build_scene(package, folder / "work", CONFIG)
-    assert os.getcwd() == before
-    [(props, cwd)] = parsed
-    plys = [props.Get(f"{shape}.ply").GetString() for shape in props.GetAllUniqueSubNames("scene.shapes")]
-    assert len(plys) == len(package.gltf.primitives)
-    assert all(ply.isascii() and not os.path.isabs(ply) and (Path(cwd) / ply).is_file() for ply in plys), plys
-
-
 def test_primitive_without_material_gets_a_default(tmp_path):
     package = load_package(fixturegen.make_package(tmp_path / "package"))
     package.gltf.primitives[0].material = None
@@ -222,63 +197,56 @@ def test_primitive_without_material_gets_a_default(tmp_path):
     assert scene.GetObjectCount() == len(package.gltf.primitives)
 
 
-def read_ply(path):
-    """(vertex property names, vertex array (N, k), face index array (M, 3)) of a binary little-endian PLY."""
-    header, _, body = path.read_bytes().partition(b"end_header\n")
-    lines = header.decode("ascii").splitlines()
-    assert lines[:2] == ["ply", "format binary_little_endian 1.0"]
-    count = {line.split()[1]: int(line.split()[2]) for line in lines if line.startswith("element")}
-    names = [line.split()[2] for line in lines if line.startswith("property float")]
-    assert "property list uchar uint vertex_indices" in lines
-    vertex_bytes = count["vertex"] * len(names) * 4
-    vertices = np.frombuffer(body[:vertex_bytes], dtype="<f4").reshape(count["vertex"], len(names))
-    faces = np.frombuffer(body[vertex_bytes:], dtype=np.dtype([("n", "u1"), ("i", "<u4", (3,))]))
-    assert len(faces) == count["face"] and (faces["n"] == 3).all()
-    return names, vertices, faces["i"]
+def test_no_ply_files_are_written(tmp_path):
+    """AC-40-1: meshes go to LuxCore in memory; LuxCore reading a PLY file per primitive took 45 s for a hotel."""
+    package, scene, _ = build(tmp_path)
+    assert list((tmp_path / "work").rglob("*.ply")) == []
+    assert scene.GetObjectCount() == len(package.gltf.primitives)
 
 
-def quad(*, normals=True, uvs=True):
-    return Primitive(
-        positions=np.array([[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], dtype=np.float32),
-        normals=np.tile(np.array([0, -1, 0], dtype=np.float32), (4, 1)) if normals else None,
-        uvs=np.array([[0, 1], [1, 1], [1, 0.25], [0, 0]], dtype=np.float32) if uvs else None,
-        indices=np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32), material=None, node=0)
+def test_primitives_without_normals_or_uvs_build(tmp_path):
+    package = load_package(fixturegen.make_package(tmp_path / "package"))
+    package.gltf.primitives[0].normals = None
+    package.gltf.primitives[1].uvs = None
+    scene, stats = build_scene(package, tmp_path / "work", CONFIG)
+    assert stats.triangles == fixturegen.TRIANGLES
+    assert scene.GetObjectCount() == len(package.gltf.primitives)
 
 
-def test_write_ply_full(tmp_path):
-    prim = quad()
-    write_ply(tmp_path / "q.ply", prim)
-    names, vertices, faces = read_ply(tmp_path / "q.ply")
-    assert names == ["x", "y", "z", "nx", "ny", "nz", "s", "t"]
-    assert vertices[:, :3] == pytest.approx(prim.positions)
-    assert vertices[:, 3:6] == pytest.approx(prim.normals)
-    assert vertices[:, 6] == pytest.approx(prim.uvs[:, 0])
-    assert vertices[:, 7] == pytest.approx(prim.uvs[:, 1])  # v as glTF has it: LuxCore's t = 0 is the image's top too
-    assert (faces == prim.indices).all()
+def test_should_stop_between_primitives_raises(tmp_path):
+    """AC-07-1: a stop asked while the scene loads is seen between primitives, not after the whole scene."""
+    package = load_package(fixturegen.make_package(tmp_path / "package"))
+    calls = []
+
+    def stop_on_the_third_call():
+        calls.append(None)
+        return len(calls) == 3
+
+    with pytest.raises(LoadStopped):
+        build_scene(package, tmp_path / "work", CONFIG, stop_on_the_third_call)
+    assert len(calls) == 3
 
 
-def test_write_ply_without_normals_and_uvs(tmp_path):
-    write_ply(tmp_path / "bare.ply", quad(normals=False, uvs=False))
-    assert read_ply(tmp_path / "bare.ply")[0] == ["x", "y", "z"]
-    write_ply(tmp_path / "uv.ply", quad(normals=False))
-    assert read_ply(tmp_path / "uv.ply")[0] == ["x", "y", "z", "s", "t"]
+def test_should_stop_is_checked_before_the_scene_is_parsed(tmp_path, monkeypatch):
+    package = load_package(fixturegen.make_package(tmp_path / "package"))
+    primitives = len(package.gltf.primitives)
+    calls = []
 
+    def stop_after_the_primitives():
+        calls.append(None)
+        return len(calls) > primitives
 
-def test_luxcore_reads_the_ply_uvs(tmp_path):
-    """LuxCore 2.10.1 takes UVs from the properties `s` and `t` and silently drops `u` and `v`."""
-    write_ply(tmp_path / "q.ply", quad())
-    scene = pyluxcore.Scene()
-    props = pyluxcore.Properties()
-    props.Set(pyluxcore.Property("scene.shapes.s0.type", "mesh"))
-    props.Set(pyluxcore.Property("scene.shapes.s0.ply", str(tmp_path / "q.ply")))
-    props.Set(pyluxcore.Property("scene.materials.m0.type", "matte"))
-    props.Set(pyluxcore.Property("scene.objects.o0.shape", "s0"))
-    props.Set(pyluxcore.Property("scene.objects.o0.material", "m0"))
-    scene.Parse(props)
-    scene.SaveMesh("s0", str(tmp_path / "back.ply"))
-    names, vertices, faces = read_ply(tmp_path / "back.ply")
-    assert names[-2:] == ["s", "t"]
-    assert sorted(vertices[:, -1].tolist()) == pytest.approx(sorted([1, 1, 0.25, 0]))
+    parsed = []
+
+    class RecordingScene(pyluxcore.Scene):
+        def Parse(self, props):
+            parsed.append(props)
+            super().Parse(props)
+
+    monkeypatch.setattr(pyluxcore, "Scene", RecordingScene)
+    with pytest.raises(LoadStopped):
+        build_scene(package, tmp_path / "work", CONFIG, stop_after_the_primitives)
+    assert len(calls) == primitives + 1 and parsed == []
 
 
 # Real renders (PATHCPU, a few milliseconds): what LuxCore does with the camera and the UVs, not what we assume.
@@ -310,10 +278,12 @@ def wall_package(half_width, half_height, width, height, texture=None, colour=(1
     return Package(render, Gltf(document, [wall], [texture] if texture else []), None)
 
 
-def render_rgb(package, work, white_sky=True):
+def render_rgb(package, work, white_sky=True, scene=None):
     """Linear RGB, shape (height, width, 3), top row first, of `package`, under a white constant sky unless
-    `white_sky` is off. LuxCore's float buffers are bottom-up (checked against its own saved PNG), so rows are flipped."""
-    scene, _ = build_scene(package, work, CONFIG)
+    `white_sky` is off. `scene` is a ready scene of `package` (say, after `apply_camera`) to render instead of
+    building one. LuxCore's float buffers are bottom-up (checked against its own saved PNG), so rows are flipped."""
+    if scene is None:
+        scene, _ = build_scene(package, work, CONFIG)
     if white_sky:
         sky = pyluxcore.Properties()
         sky.Set(pyluxcore.Property("scene.lights.sky.type", "constantinfinite"))
@@ -348,6 +318,24 @@ def test_framing_follows_the_horizontal_fov(tmp_path, width, height, axis):
     line = image[height // 2] if axis == "horizontal" else image[:, width // 2]
     covered = np.count_nonzero(line[:, 1] < 0.5) / len(line)  # the sky is white, the wall has no green
     assert covered == pytest.approx(0.9, abs=0.05)
+
+
+def test_apply_camera_moves_the_view(tmp_path):
+    """The camera of a built scene can be replaced (a re-render of the same home from another view): a wall that
+    covers the left half of the image covers less of it once the camera is 0.5 m to the right."""
+    package = wall_package(100.0, 100.0, 64, 48)
+    package.gltf.primitives[0].positions[:, 0] -= 100.0  # the wall spans x in [-200, 0]: the left half of the view
+    scene, _ = build_scene(package, tmp_path / "work", CONFIG)
+
+    def covered_fraction():
+        row = render_rgb(package, tmp_path / "render", scene=scene)[24]
+        return np.count_nonzero(row[:, 1] < 0.5) / len(row)  # the sky is white, the wall has no green
+
+    assert covered_fraction() == pytest.approx(0.5, abs=0.05)
+    package.render["camera"]["position"][0] += 0.5
+    apply_camera(scene, package.render)
+    reach = DISTANCE_M * math.tan(math.radians(fixturegen.HORIZONTAL_FOV_DEG) / 2)
+    assert covered_fraction() == pytest.approx(0.5 - 0.5 / (2 * reach), abs=0.05)  # the edge moved 0.5 m left of centre
 
 
 def test_texture_is_upright(tmp_path):

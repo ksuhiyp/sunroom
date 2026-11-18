@@ -16,7 +16,7 @@ start.
   on this PC, so its error message was never shown by the real renderer; the preview-interval margin (TH-04) is 0.12 s.
 
 Machine: Suhayb's Windows PC (RTX 3070 Ti 8 GB, driver 621.01), SH3D 7.6.1, renderer 0.1.0 with LuxCore 2.10.1 and
-OptiX, installed in `%LOCALAPPDATA%\Sunroom\renderer`. Code: branch `phase1-gpu-photo`, not yet merged into `main`.
+OptiX, installed in `%LOCALAPPDATA%\Sunroom\renderer`. Code: branch `phase1-gpu-photo`, merged into `main` on 18 Nov 2026.
 Design: `docs/superpowers/specs/2026-11-16-phase1-first-gpu-image-design.md` §1. Criteria wording: `review.md` where
 it rewords one (design §2 item 5). Details of every measurement: `docs/phase1-log.md` (M2–M5). Rulings:
 `docs/decisions.md`.
@@ -116,22 +116,19 @@ renderer is already installed and current. Keep the screenshots, the recording a
 evidence for AC-03-1, AC-04-2, AC-05-3 and AC-08-1.
 
 1. **Install the plugin (AC-03-1).** Close every SH3D window first: SH3D holds the plugin file open, and a new start
-   hands over to a running SH3D (`SweetHome3D.java:400-401`). The branch is not merged, so install the build in its
-   worktree (built on 17 Nov with the final review's fixes). In **CMD**:
+   hands over to a running SH3D (`SweetHome3D.java:400-401`). Install the build from `main`. In **CMD**:
 
    ```
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase1-gpu-photo\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    ```
 
    or the same in **PowerShell**:
 
    ```
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase1-gpu-photo\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    ```
 
-   *After the merge, once Claude has rebuilt `main`:* the same copy from the main checkout,
-   `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p`.
-   Not before: until then that file is the old Plan 2 build, without the GPU Photo dialog.
+   The gate of 18 Nov installed the same code built in the `phase1-gpu-photo` worktree, before the merge.
 
    Start SH3D. **Tools** shows **GPU Photo…** and **Export Render Scene…** (screenshot).
 2. **GPU Photo on your own home (AC-04-1).** Open one of your homes, **Tools → GPU Photo…**. Within a second or two

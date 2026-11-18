@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Render jobs: devices, frames, stop, final images, the CLI. CPU renders of tiny fixtures; one GPU test."""
+import hashlib
 import json
 import os
 import shutil
@@ -19,6 +20,9 @@ from sunroom_render import devices, engine
 from sunroom_render.config import load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
+from sunroom_render.glb import split_chunks
+from sunroom_render.scene_cache import SceneCache
+from sunroom_render.scene_loader import _screen_window, camera_fov_deg
 
 CONFIG = load_config()
 TH04 = CONFIG.thresholds["TH-04"]["value"]  # preview refresh interval, s
@@ -28,7 +32,9 @@ STOP_AFTER_S = 2.0  # stop() this far into a long render (brief)
 LONG_RENDER = {"haltSamples": None, "haltTime_s": 3600}  # never reached: the tests stop these renders (R3)
 VRAM_RELEASE_SLACK_MB = 100  # Ruling R5: after a job, VRAM is back within 100 MB of idle
 NO_GPU = Probe(luxcore=pyluxcore.Version(), devices=[], optix=False, notes=[])
-DONE_KEYS = {"type", "images", "stopped", "device", "deviceName", "samples", "times", "vramPeakMB", "notes"}
+DONE_KEYS = {"type", "images", "stopped", "device", "deviceName", "samples", "times", "vramPeakMB", "notes",
+             "sceneReused"}
+TIMES_KEYS = {"load_s", "start_s", "firstSample_s", "render_s", "denoise_s"}
 FRAME_KEYS = {"type", "image", "seq", "samples", "target", "progress", "elapsed_s"}
 
 # What pyluxcore.GetOpenCLDeviceList() returns on the Windows PC (Task 1): the GPU three times, a useless CPU device
@@ -83,10 +89,11 @@ class Events:
         return [event["phase"] for event in self.of("status")]
 
 
-def render(json_path, probe, stop_after_s=None, **request):
-    """Run one job; with `stop_after_s`, stop() is called from another thread. Returns (result, events, stop time)."""
+def render(json_path, probe, stop_after_s=None, cache=None, **request):
+    """Run one job; with `stop_after_s`, stop() is called from another thread. `cache` is the SceneCache the job
+    shares with others (None: its own). Returns (result, events, stop time)."""
     events = Events()
-    job = RenderJob(RenderRequest(json_path, **request), events, CONFIG, probe)
+    job = RenderJob(RenderRequest(json_path, **request), events, CONFIG, probe, cache)
     stopped_at = []
     if stop_after_s is not None:
         def stop():
@@ -106,7 +113,9 @@ def test_render_produces_final_image(tmp_path, probe):
     done, events, _ = render(package(tmp_path / "job"), probe, device="cpu")
     assert done["type"] == "done", done
     assert set(done) == DONE_KEYS
-    assert set(done["times"]) == {"load_s", "firstSample_s", "render_s", "denoise_s"}
+    assert set(done["times"]) == TIMES_KEYS
+    assert done["times"]["start_s"] >= 0
+    assert done["sceneReused"] is False
     assert done["stopped"] is False
     assert done["device"] == "cpu"
     assert done["samples"] >= 1
@@ -187,19 +196,30 @@ def test_stop_before_run(tmp_path, probe):
     assert_stopped_before_rendering(job.run(), tmp_path / "job", started)
 
 
-def test_stop_during_loading(tmp_path, probe):
-    events, jobs = Events(), []
+@pytest.mark.parametrize("other_home_kept", [False, True], ids=["empty-cache", "another-home-kept"])
+def test_stop_during_loading(tmp_path, probe, other_home_kept):
+    """AC-07-1: a stop that arrives while the scene is built is seen between primitives and ends the job `done`
+    (stopped). The partly built scene is dropped, and so is the home kept before: nothing is kept, and the next job of
+    the package loads again."""
+    cache, events, jobs = SceneCache(), Events(), []
+    if other_home_kept:
+        run_cpu(package(tmp_path / "other", sun=False), probe, cache)
+        assert cache.fingerprint is not None
 
     def emit(event):  # stop() arrives while the job is loading: right after its `loading` status
         events(event)
         if event.get("phase") == "loading":
             jobs[0].stop()
 
-    jobs.append(RenderJob(RenderRequest(package(tmp_path / "job"), device="cpu"), emit, CONFIG, probe))
+    jobs.append(RenderJob(RenderRequest(package(tmp_path / "job"), device="cpu"), emit, CONFIG, probe, cache))
     started = time.monotonic()
     done = jobs[0].run()
     assert events.phases() == ["loading"]
     assert_stopped_before_rendering(done, tmp_path / "job", started)
+    assert done["sceneReused"] is False
+    assert cache.fingerprint is None
+    again, later = run_cpu(package(tmp_path / "again"), probe, cache)
+    assert again["stopped"] is False and later[0] == "loading"
 
 
 def test_png_and_exr_are_denoised_after_the_halt(tmp_path, probe):
@@ -382,12 +402,232 @@ def test_unwritable_lux_folder_is_internal_not_bad_scene(tmp_path, probe):
     (ValueError("negative dimensions"), "bad-scene"),
 ])
 def test_build_scene_failures_map_to_their_error_code(tmp_path, probe, monkeypatch, failure, code):
-    def build_scene(pkg, work, config):
+    def build_scene(pkg, work, config, should_stop):
         raise failure
 
     monkeypatch.setattr(engine, "build_scene", build_scene)
     result, _, _ = render(package(tmp_path / "job"), probe, device="cpu")
     assert (result["type"], result["code"]) == ("error", code), result
+
+
+# The kept scene (AC-40-2): the jobs of a test share one SceneCache, as the protocol server's jobs share its own.
+FLOAT32_TOLERANCE = 1e-4  # LuxCore keeps the camera's field of view and screen window as float32
+MOVED_VIEW_MIN = 0.05  # mean absolute difference (fraction of full scale) a moved camera must make: the view of this
+# test measured 0.21, two renders of one view differ by up to 0.01 (noise at 16 samples)
+
+
+def run_cpu(path, probe, cache):
+    """One quick CPU job of the package at `path` through `cache`; it must end `done`. Returns (done, its phases)."""
+    done, events, _ = render(path, probe, cache=cache, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    return done, events.phases()
+
+
+def mean_difference(first, second):
+    """Mean absolute difference of the two jobs' final.png (the same size), as a fraction of full scale."""
+    return float(np.abs(pixels(first["images"]["png"]) - pixels(second["images"]["png"])).mean())
+
+
+def watch_build_scene(monkeypatch, note=lambda: None):
+    """Wraps engine.build_scene; the list this returns gets `note()` at each call, taken before the build starts."""
+    calls, real = [], engine.build_scene
+
+    def build_scene(*args, **kwargs):
+        calls.append(note())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "build_scene", build_scene)
+    return calls
+
+
+def test_the_same_package_twice_reuses_the_scene(tmp_path, probe, monkeypatch):
+    """AC-40-2: an unchanged home (here a copy in another job folder) is not built again."""
+    builds = watch_build_scene(monkeypatch)
+    first_json = package(tmp_path / "first")
+    shutil.copytree(tmp_path / "first", tmp_path / "second")
+    cache = SceneCache()
+    first, first_phases = run_cpu(first_json, probe, cache)
+    second, second_phases = run_cpu(tmp_path / "second" / first_json.name, probe, cache)
+    assert first_phases[0] == "loading" and first["sceneReused"] is False
+    assert second_phases == ["reusing", "rendering"] and second["sceneReused"] is True
+    assert second["images"]["png"] == str(tmp_path / "second" / "final.png")
+    assert (tmp_path / "second" / "final.png").is_file() and second["times"]["start_s"] >= 0
+    assert second["samples"] >= 1 and second["stopped"] is False
+    assert len(builds) == 1  # one build for the two jobs
+
+
+def test_a_moved_camera_reuses_the_scene_and_moves_the_view(tmp_path, probe):
+    """AC-40-2: the camera is not part of the scene, so a new view of the same home is not built again, and the new
+    camera is the one rendered (the image is not the first one's)."""
+    cache = SceneCache()
+    first, _ = run_cpu(package(tmp_path / "first"), probe, cache)
+    nearer = edited_package(tmp_path / "second", camera={"position": [1.2, 1.5, 1.4]})  # still looks south
+    second, phases = run_cpu(nearer, probe, cache)
+    assert phases[0] == "reusing" and second["sceneReused"] is True
+    assert mean_difference(first, second) > MOVED_VIEW_MIN
+
+
+def test_a_changed_light_builds_again(tmp_path, probe):
+    """AC-40-2: the lights are part of the scene: a lamp of twice the power is a new scene."""
+    cache = SceneCache()
+    first_json = package(tmp_path / "first")
+    run_cpu(first_json, probe, cache)
+    lamps = json.loads(first_json.read_text(encoding="utf-8"))["lights"]["point"]
+    stronger = edited_package(tmp_path / "second", lights={"point": [{**lamp, "power_W": 2 * lamp["power_W"]}
+                                                                     for lamp in lamps]})
+    second, phases = run_cpu(stronger, probe, cache)
+    assert phases[0] == "loading" and second["sceneReused"] is False
+
+
+def test_homes_in_turn_never_reuse_the_other_home(tmp_path, probe):
+    """Review focus 1: home A, then B, then A again: every switch builds the scene, and the third image is A's, not
+    the one B's kept scene would give."""
+    cache = SceneCache()
+    day, night = package(tmp_path / "a1"), package(tmp_path / "b", sun=False)
+    results = [run_cpu(path, probe, cache) for path in (day, night, package(tmp_path / "a2"))]
+    assert [phases[0] for _, phases in results] == ["loading", "loading", "loading"]
+    assert [done["sceneReused"] for done, _ in results] == [False, False, False]
+    (first, _), (other, _), (third, _) = results
+    assert mean_difference(third, first) < mean_difference(third, other)
+
+
+def truncate(glb):
+    return glb[:len(glb) // 2]
+
+
+def lone_surrogate_in_a_name(glb):
+    """A node name that is not valid text: `json.loads` reads it, the fingerprint's canonical JSON cannot encode it."""
+    document, binary = split_chunks(glb)
+    document["nodes"][1]["name"] = "\ud800"
+    return fixturegen.pack_glb(document, binary)
+
+
+@pytest.mark.parametrize("damage", [truncate, lone_surrogate_in_a_name])
+def test_a_damaged_glb_with_a_matching_hash_is_bad_scene_not_internal(tmp_path, probe, damage):
+    """R8 for the fingerprint step: the scene's fingerprint is taken before it is parsed, and a `.glb` whose hash
+    matches but whose content is damaged breaks it, not the renderer. No status goes out, and the scene kept for
+    another home stays."""
+    cache = SceneCache()
+    run_cpu(package(tmp_path / "good"), probe, cache)
+    kept = cache.fingerprint
+    path = package(tmp_path / "bad")
+    glb = damage((tmp_path / "bad" / "room.glb").read_bytes())
+    (tmp_path / "bad" / "room.glb").write_bytes(glb)
+    render_json = json.loads(path.read_text(encoding="utf-8"))
+    render_json["gltf"]["sha256"] = hashlib.sha256(glb).hexdigest()
+    path.write_text(json.dumps(render_json), encoding="utf-8")
+    result, events, _ = render(path, probe, cache=cache, device="cpu")
+    assert (result["type"], result["code"]) == ("error", "bad-scene"), result
+    assert "room.glb" in result["message"]
+    assert events.phases() == []
+    assert cache.fingerprint == kept
+
+
+def test_a_new_image_shape_reframes_the_kept_scene(tmp_path, probe):
+    """Review focus 2 (AC-05-2): landscape, then portrait, then square, of one scene. Jobs 2 and 3 reuse it, and after
+    each the kept scene's camera has the field of view and screen window of that job's image size."""
+    cache = SceneCache()
+    for index, (width, height) in enumerate([(96, 64), (64, 96), (64, 64)]):
+        done, phases = run_cpu(package(tmp_path / str(index), width=width, height=height), probe, cache)
+        assert phases[0] == ("reusing" if index else "loading")
+        with Image.open(done["images"]["png"]) as image:
+            assert image.size == (width, height)
+        camera = cache.get(cache.fingerprint)[0].ToProperties()
+        assert camera.Get("scene.camera.fieldofview").GetFloat() == pytest.approx(
+            camera_fov_deg(fixturegen.HORIZONTAL_FOV_DEG, width, height), abs=FLOAT32_TOLERANCE)
+        assert camera.Get("scene.camera.screenwindow").GetFloats() == pytest.approx(
+            _screen_window(width, height), abs=FLOAT32_TOLERANCE)
+
+
+def test_a_failure_while_rendering_keeps_the_scene_for_the_next_job(tmp_path, probe, monkeypatch):
+    """Review focus 3: a job that runs out of memory in Start() (the scene was built before) ends `error`
+    `out-of-memory`; the next job of the home takes the kept scene and ends `done`."""
+    starts = []
+
+    class FailingFirstStart(pyluxcore.RenderSession):
+        def Start(self):
+            starts.append(1)
+            if len(starts) == 1:
+                raise RuntimeError("CUDA error: out of memory")
+            super().Start()
+
+    monkeypatch.setattr(pyluxcore, "RenderSession", FailingFirstStart)
+    cache = SceneCache()
+    failed, events, _ = render(package(tmp_path / "first"), probe, cache=cache, device="cpu", denoise=False)
+    assert (failed["type"], failed["code"]) == ("error", "out-of-memory"), failed
+    assert events.phases() == ["loading"]
+    done, phases = run_cpu(package(tmp_path / "second"), probe, cache)
+    assert phases[0] == "reusing" and done["sceneReused"] is True and done["stopped"] is False
+
+
+def test_the_old_scene_is_dropped_before_a_new_one_is_built(tmp_path, probe, monkeypatch):
+    """Review focus 4: when another home is built, the kept one is already gone, so host memory never holds two."""
+    cache = SceneCache()
+    held = watch_build_scene(monkeypatch, lambda: cache.fingerprint)
+    run_cpu(package(tmp_path / "a"), probe, cache)
+    day = cache.fingerprint
+    assert day is not None
+    run_cpu(package(tmp_path / "b", sun=False), probe, cache)
+    assert held == [None, None]  # nothing was kept when either build began
+    assert cache.fingerprint not in (None, day)  # and the second home is kept now
+
+
+def test_a_stop_while_reusing_keeps_the_scene(tmp_path, probe):
+    """Review focus 5 (AC-07-1): a stop that arrives with the `reusing` status ends the job `done` (stopped) within
+    TH-05, with no session; the scene is still kept and serves the next job."""
+    cache = SceneCache()
+    run_cpu(package(tmp_path / "a"), probe, cache)
+    events, jobs = Events(), []
+
+    def emit(event):
+        events(event)
+        if event.get("phase") == "reusing":
+            jobs[0].stop()
+
+    path = package(tmp_path / "b")
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", denoise=False), emit, CONFIG, probe, cache))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == ["reusing"]
+    assert_stopped_before_rendering(done, tmp_path / "b", started)
+    assert done["sceneReused"] is True
+    after, phases = run_cpu(package(tmp_path / "c"), probe, cache)
+    assert phases[0] == "reusing" and after["stopped"] is False
+
+
+def test_a_stop_while_the_package_is_fingerprinted_changes_nothing(tmp_path, probe, monkeypatch):
+    """AC-07-1: a stop that comes while the package is read and fingerprinted (neither can be interrupted) is seen as
+    soon as that is over, before anything is built or dropped: no status, `done` stopped, and the scene kept for the
+    other home stays."""
+    cache, jobs = SceneCache(), []
+    run_cpu(package(tmp_path / "other", sun=False), probe, cache)
+    kept = cache.fingerprint
+    real = engine.scene_fingerprint
+
+    def fingerprint_then_stop(raw):
+        jobs[0].stop()
+        return real(raw)
+
+    monkeypatch.setattr(engine, "scene_fingerprint", fingerprint_then_stop)
+    events = Events()
+    jobs.append(RenderJob(RenderRequest(package(tmp_path / "job"), device="cpu"), events, CONFIG, probe, cache))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == []
+    assert_stopped_before_rendering(done, tmp_path / "job", started)
+    assert done["sceneReused"] is False
+    assert cache.fingerprint == kept
+
+
+def test_a_kept_scene_does_not_need_the_first_jobs_folder(tmp_path, probe):
+    """The client deletes old job folders (`client.keepJobs`): once parsed, a scene keeps its textures in memory, so a
+    reused scene renders with the folder it was built in gone."""
+    cache = SceneCache()
+    run_cpu(package(tmp_path / "first", texture=b"png"), probe, cache)
+    shutil.rmtree(tmp_path / "first")
+    done, phases = run_cpu(package(tmp_path / "second", texture=b"png"), probe, cache)
+    assert phases[0] == "reusing"
+    assert pixels(done["images"]["png"]).max() > 0
 
 
 MESH_LIGHT = {"objectId": "pieceOfFurniture-lamp-1", "node": 1, "material": 0, "area_m2": 0.04, "power_W": 3.0,

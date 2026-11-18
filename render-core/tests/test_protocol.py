@@ -5,6 +5,7 @@ import io
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -236,6 +237,22 @@ def test_render_while_busy(tmp_path, renderer):
     assert not (second / "renderer.log").exists()  # the second job never started
 
 
+def test_two_renders_of_one_package_share_the_scene(tmp_path, renderer):
+    """AC-40-2: the process keeps the scene of the last job. The same package sent again from another job folder is
+    not loaded again: its first `status` is `reusing`, its `done` says `sceneReused`."""
+    first = package(tmp_path / "first")
+    shutil.copytree(tmp_path / "first", tmp_path / "second")
+    renderer.send(render_message(first))
+    messages = renderer.until(*ENDS)
+    assert (messages[0]["type"], messages[0]["phase"]) == ("status", "loading")
+    assert messages[-1]["type"] == "done" and messages[-1]["sceneReused"] is False, messages[-1]
+    renderer.send(render_message(tmp_path / "second" / first.name))
+    messages = renderer.until(*ENDS)
+    assert (messages[0]["type"], messages[0]["phase"]) == ("status", "reusing")
+    assert messages[-1]["type"] == "done" and messages[-1]["sceneReused"] is True, messages[-1]
+    assert messages[-1]["images"]["png"] == str(tmp_path / "second" / "final.png")
+
+
 def test_next_render_right_after_done(tmp_path, renderer):
     """A render sent as soon as `done` arrives is not `busy`: the job is over when its `done` is written."""
     for name in ("a", "b", "c"):
@@ -272,7 +289,8 @@ def test_garbage_line(tmp_path, renderer):
     '{"type": "render", "job": "/x", "scene": 3}',
     '{"type": "render", "job": 3, "scene": "a.json"}',
     '{"type": "render", "job": "", "scene": "a.json"}',
-    '{"type": "render", "job": "relative/folder", "scene": "a.json"}',  # R13: job folders are absolute
+    '{"type": "render", "job": "relative/folder", "scene": "a.json"}',  # R13: job folders are absolute (the renderer
+    # opens nothing relative to its working directory)
     '{"type": "render", "job": "/x", "scene": ""}',
 ])
 def test_malformed_messages_get_bad_message(tmp_path, renderer, line):
@@ -342,7 +360,7 @@ WRITE_S = 0.3  # how long the fake stdout takes to write a `done`; also the fake
 class FakeJob:
     """Stands in for RenderJob: runs for WRITE_S or until stopped; once stopped it takes WRITE_S to wind down."""
 
-    def __init__(self, req, emit, config, probe):
+    def __init__(self, req, emit, config, probe, cache):
         self.stopped = threading.Event()
 
     def stop(self):
@@ -401,7 +419,7 @@ class ResultJob:
 
     result: dict = {}
 
-    def __init__(self, req, emit, config, probe):
+    def __init__(self, req, emit, config, probe, cache):
         pass
 
     def stop(self):

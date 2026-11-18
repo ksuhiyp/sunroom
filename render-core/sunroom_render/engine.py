@@ -2,9 +2,15 @@
 """One render job: package -> LuxCore session on a CUDA GPU or the CPU -> preview frames -> final PNG and EXR.
 
 `RenderJob.run()` blocks, and its thread is the only one that talks to LuxCore; `stop()` may be called from any
-other thread and only sets an event that the job checks before it creates the session, before it starts it, and in
-the render loop. Events go to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last
-one, `done` or `error`, instead of emitting it.
+other thread and only sets an event that the job checks while it builds the scene (between primitives), before it
+creates the session, before it starts it, and in the render loop. Events go to `emit` as dicts shaped as protocol v1
+(design section 6.3); `run()` returns the last one, `done` or `error`, instead of emitting it.
+
+The scene: a job reads its package, fingerprints the scene (scene_cache), and takes the scene the SceneCache kept from
+an earlier job when the fingerprint matches, applying only its camera (status `reusing`); otherwise it empties the
+cache, builds the scene (status `loading`) and keeps it. The cache is the protocol server's, used by one job at a time,
+so it has no lock. A job that fails or is stopped after its scene is built leaves the scene in the cache; one that
+fails or is stopped while building it leaves the cache empty.
 
 Image pipelines: PREVIEW (auto exposure, gamma) for preview.png; FINAL (guided OIDN, auto exposure, gamma) for
 final.png; LINEAR (guided OIDN only) for final.exr, the denoised scene-referred HDR image (ruling R15). The two
@@ -33,9 +39,10 @@ from PIL import Image
 
 from sunroom_render import devices
 from sunroom_render.config import Config
-from sunroom_render.contract import BAD_SCENE, ContractError, load_package
+from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
-from sunroom_render.scene_loader import build_scene
+from sunroom_render.scene_cache import SceneCache, scene_fingerprint
+from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
 
 DEVICES = ("auto", "gpu", "cpu")
 PREVIEW, FINAL, LINEAR = 0, 1, 2  # image pipeline indices (module docstring: why the preview is 0)
@@ -81,8 +88,8 @@ class _Halts:
 
 class _Lux:
     """The LuxCore objects of a job. `close()` stops the session and drops them, session first, which frees their
-    memory, VRAM included. Nothing else may keep a reference: a stored GetStats() or GetFilm() result keeps the
-    session alive."""
+    memory, VRAM included (the scene is dropped too, but the SceneCache may keep it: a scene holds no VRAM). Nothing
+    else may keep a reference: a stored GetStats() or GetFilm() result keeps the session alive."""
 
     def __init__(self):
         self.scene = self.config = self.session = None
@@ -127,20 +134,24 @@ class _VramPeak:
 
 
 class RenderJob:
-    def __init__(self, req: RenderRequest, emit: Callable[[dict], None], config: Config, probe: Probe):
+    def __init__(self, req: RenderRequest, emit: Callable[[dict], None], config: Config, probe: Probe,
+                 cache: SceneCache | None = None):
+        """`cache` is shared with the jobs before and after this one; None gives the job one of its own (the CLI)."""
         self.req = req
         self._emit = emit
         self._config = config
         self._probe = probe
+        self._cache = SceneCache() if cache is None else cache
         self._stop = threading.Event()
         self._out_of_memory: str | None = None  # a LuxCore log line reporting it; set on LuxCore's threads
         self._started = time.monotonic()
 
     def stop(self) -> None:
-        """Thread-safe. Seen before the scene is built, before the session is created, before it is started and
-        within _POLL_S while rendering; a stop that comes first (even before run()) ends the job with black images
-        and no session. After run() returned it does nothing. A GPU kernel compilation already under way inside
-        Start() (cold kernel cache, first run) cannot be interrupted."""
+        """Thread-safe. Seen between the primitives while the scene is built, before the session is created, before it
+        is started and within _POLL_S while rendering; a stop that comes first (even before run()) ends the job with
+        black images and no session. After run() returned it does nothing. Reading the package, LuxCore's Parse of the
+        scene and a GPU kernel compilation already under way inside Start() (cold kernel cache, first run) cannot be
+        interrupted."""
         self._stop.set()
 
     def run(self) -> dict:
@@ -154,7 +165,6 @@ class RenderJob:
             return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}")
 
     def _run(self) -> dict:
-        self._status("loading")
         devices.init_luxcore()
         if self.req.device is not None and self.req.device not in DEVICES:
             raise JobError("bad-message", f"device {self.req.device!r} is not one of {', '.join(DEVICES)}")
@@ -165,33 +175,30 @@ class RenderJob:
         json_path = Path(self.req.package).absolute()
         folder = json_path.parent
         try:
-            pkg = load_package(json_path)
+            raw = read_package(json_path)
         except ContractError as error:
             raise JobError(error.code, error.message) from error
-        notes += _phase1_limits(pkg.render)
-        quality = pkg.render["quality"]
+        render = raw.render
+        notes += _phase1_limits(render)
+        quality = render["quality"]
         halts = self._halts(quality)
         # The JSON's device and denoise are the defaults; the request overrides them when it says something (R19)
         denoise = quality["denoise"] if self.req.denoise is None else self.req.denoise
         gpu = self._gpu(self.req.device or quality["device"], notes)
-        width, height = pkg.render["image"]["width"], pkg.render["image"]["height"]
+        width, height = render["image"]["width"], render["image"]["height"]
 
         with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
                 devices.log_sink(partial(self._log, log)):
             lux = _Lux()
             vram = vram_peak = first_sample_s = None
-            samples, render_s, denoise_s = 0, 0.0, 0.0
+            samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
+            reused = False
             try:
                 if not self._stop.is_set():
-                    try:
-                        lux.scene, stats = build_scene(pkg, folder, self._config)
-                    except Exception as error:  # anything the package makes LuxCore or the builder reject (Task 4)
-                        # An OSError here is the disk (full, a file locked by antivirus), not the package. Running
-                        # out of memory is told apart first, whatever the exception class
-                        default = "internal" if isinstance(error, OSError) else BAD_SCENE
-                        raise JobError(error_code(error, default), f"{type(error).__name__}: {error}") from error
-                    pkg = None  # the geometry now lives in LuxCore
-                    notes = stats.notes + notes
+                    stats, reused = self._load_scene(raw, lux)
+                    if stats is not None:  # None: a stop ended the build
+                        notes = stats.notes + notes
+                raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
                 if not self._stop.is_set():
@@ -211,6 +218,7 @@ class RenderJob:
                     began = time.monotonic()
                     lux.session.Start()
                     rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)
+                    start_s = rendering_since - began
                     if not preparing:
                         self._status("rendering")
                     first_sample_s, stopped = self._render(lux.session, halts, preparing, folder / "preview.png",
@@ -234,11 +242,51 @@ class RenderJob:
             "device": "gpu" if gpu else "cpu",
             "deviceName": gpu[1] if gpu else devices.cpu_name(),
             "samples": samples,
-            "times": {"load_s": _round(load_s), "firstSample_s": _round(first_sample_s), "render_s": _round(render_s),
-                      "denoise_s": _round(denoise_s)},
+            "times": {"load_s": _round(load_s), "start_s": _round(start_s), "firstSample_s": _round(first_sample_s),
+                      "render_s": _round(render_s), "denoise_s": _round(denoise_s)},
             "vramPeakMB": vram_peak,
             "notes": notes,
+            "sceneReused": reused,
         }
+
+    def _load_scene(self, raw: RawPackage, lux: _Lux) -> tuple[SceneStats | None, bool]:
+        """Puts the job's scene in `lux.scene`. Returns (its stats, whether the kept scene was reused); the stats are
+        None when a stop ended the job before the build began or during it.
+
+        On a fingerprint match the kept scene serves, shown from this package's camera (status `reusing`). Otherwise
+        the cache is emptied first, so the old home is gone before the new one is built and host memory never holds two
+        (status `loading`); the new scene is kept once it is built, so a stop or a failure while building leaves the
+        cache empty. A stop that came while the package was read and fingerprinted leaves the cache as it is and sends
+        no status."""
+        try:
+            fingerprint = scene_fingerprint(raw)
+        except Exception as error:
+            # R8, as for parse_package: the hash matched, so whatever breaks on the `.glb` is damage in the package
+            raise JobError(BAD_SCENE, f"{raw.render['gltf']['uri']} cannot be read: "
+                                      f"{type(error).__name__}: {error}") from error
+        if self._stop.is_set():
+            return None, False
+        kept = self._cache.get(fingerprint)
+        if kept is not None:
+            lux.scene, stats = kept
+            apply_camera(lux.scene, raw.render)
+            self._status("reusing")
+            return stats, True
+        self._cache.clear()
+        self._status("loading")
+        try:
+            lux.scene, stats = build_scene(parse_package(raw), raw.folder, self._config, should_stop=self._stop.is_set)
+        except LoadStopped:
+            return None, False
+        except ContractError as error:
+            raise JobError(error.code, error.message) from error
+        except Exception as error:  # anything the package makes LuxCore or the builder reject
+            # An OSError here is the disk (full, a file locked by antivirus), not the package. Running out of memory
+            # is told apart first, whatever the exception class
+            default = "internal" if isinstance(error, OSError) else BAD_SCENE
+            raise JobError(error_code(error, default), f"{type(error).__name__}: {error}") from error
+        self._cache.keep(fingerprint, lux.scene, stats)
+        return stats, False
 
     def _gpu(self, choice: str, notes: list[str]) -> tuple[str, str] | None:
         """(`opencl.devices.select`, GPU name) for a GPU job, None for a CPU job; `choice` is one of DEVICES."""

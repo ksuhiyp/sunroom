@@ -8,6 +8,11 @@ mode the SH3D plugin starts.
 scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's shapes,
 ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and denoising
 come from the JSON's quality block unless an option overrides them (ruling R19).
+
+`python -m sunroom_render fingerprint JSON` prints one JSON line, `{"fingerprint": ..., "parts": {...}}`: the scene
+fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
+(the renderer reuses a loaded scene only for an equal fingerprint). A package that cannot be read prints an `error`
+line, as a job would end, and exits with code 1. It needs no GPU and never initialises LuxCore.
 """
 import argparse
 import json
@@ -19,7 +24,9 @@ from typing import TextIO
 
 from sunroom_render import devices, protocol
 from sunroom_render.config import load_config
+from sunroom_render.contract import BAD_SCENE, ContractError, read_package
 from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
+from sunroom_render.scene_cache import fingerprint_parts, scene_fingerprint
 
 
 def protocol_stdout() -> TextIO:
@@ -48,7 +55,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="override the JSON's quality.denoise")
     render.add_argument("--no-denoise", dest="denoise", action="store_false", default=None,
                         help="override it the other way")
+    fingerprint = commands.add_parser("fingerprint", help="print the scene fingerprint of a package, as a JSON line")
+    fingerprint.add_argument("json", type=Path, help="the SH3D_render JSON")
     args = parser.parse_args(argv)
+    if args.command == "fingerprint":
+        return _fingerprint(args.json)
 
     out = protocol_stdout()
 
@@ -61,6 +72,18 @@ def main(argv: list[str] | None = None) -> int:
     result = job.run()
     emit(result)
     return 0 if result["type"] == "done" else 1
+
+
+def _fingerprint(json_path: Path) -> int:
+    """Prints the fingerprint line (exit code 0), or an `error` line for a package that cannot be read (exit code 1)."""
+    try:
+        raw = read_package(json_path)
+        line = {"fingerprint": scene_fingerprint(raw), "parts": fingerprint_parts(raw)}
+    except Exception as error:  # a damaged package, as a job would see it (engine._load_scene)
+        message = error.message if isinstance(error, ContractError) else f"{type(error).__name__}: {error}"
+        line = {"type": "error", "code": BAD_SCENE, "message": message}
+    print(json.dumps(line))
+    return 1 if "type" in line else 0
 
 
 if __name__ == "__main__":

@@ -1,18 +1,50 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""Fingerprint of a package's scene: what a LuxCore scene built from it depends on, and nothing else.
+"""Fingerprint of a package's scene, and the cache that keeps the last scene built.
 
 Two packages with the same fingerprint build the same scene, so the second can reuse the first's. What counts is the
 geometry and materials (the `.glb` without its cameras, and its BIN chunk), and the environment, lights and root node
 of the `SH3D_render` JSON. The camera, image size, quality, image pipeline, objects, source and export report do
 not: they are applied to a kept scene, or only describe the export.
+
+`SceneCache` holds one built `pyluxcore.Scene` (host memory only: a Scene kept without its RenderSession and
+RenderConfig holds no VRAM) under the fingerprint it was built for. Jobs run one at a time, each on its own thread but
+one after the other, so it takes no lock.
 """
 import hashlib
 import json
 
+import pyluxcore
+
 from sunroom_render.contract import RawPackage
 from sunroom_render.glb import split_chunks
+from sunroom_render.scene_loader import SceneStats
 
 _RENDER_KEYS = ("environment", "lights")  # of the SH3D_render JSON; the root node comes from its `gltf` block
+
+
+class SceneCache:
+    """The last scene a job built, with its stats, under the fingerprint of the package it came from."""
+
+    def __init__(self):
+        self._kept: tuple[str, pyluxcore.Scene, SceneStats] | None = None
+
+    @property
+    def fingerprint(self) -> str | None:
+        """The fingerprint of the scene kept, or None when the cache is empty."""
+        return None if self._kept is None else self._kept[0]
+
+    def get(self, fingerprint: str) -> tuple[pyluxcore.Scene, SceneStats] | None:
+        """The kept scene and its stats when they were built for `fingerprint`, else None; the cache is unchanged."""
+        if self._kept is None or self._kept[0] != fingerprint:
+            return None
+        return self._kept[1], self._kept[2]
+
+    def keep(self, fingerprint: str, scene: pyluxcore.Scene, stats: SceneStats) -> None:
+        """Keeps `scene`, dropping what was kept before."""
+        self._kept = (fingerprint, scene, stats)
+
+    def clear(self) -> None:
+        self._kept = None
 
 
 def fingerprint_parts(raw: RawPackage) -> dict[str, str]:

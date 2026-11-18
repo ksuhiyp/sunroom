@@ -3,13 +3,17 @@
 import hashlib
 import json
 import struct
+import subprocess
+import sys
 
+import pyluxcore
 import pytest
 
 import fixturegen
 from sunroom_render.contract import ContractError, load_package, parse_package, read_package
 from sunroom_render.glb import split_chunks
-from sunroom_render.scene_cache import fingerprint_parts, scene_fingerprint
+from sunroom_render.scene_cache import SceneCache, fingerprint_parts, scene_fingerprint
+from sunroom_render.scene_loader import SceneStats
 
 PARTS = {"gltf", "bin", "render"}
 
@@ -112,3 +116,70 @@ def test_load_package_is_read_then_parsed(tmp_path):
     with pytest.raises(ContractError) as caught:
         read_package(path)
     assert caught.value.code == "bad-scene" and "sha256" in str(caught.value)
+
+
+def entry(triangles=1):
+    """A scene and stats to keep: the scene is empty, the cache only holds it."""
+    return pyluxcore.Scene(), SceneStats(triangles, 0, False, [])
+
+
+def test_the_cache_starts_empty_and_knows_no_other_fingerprint():
+    cache = SceneCache()
+    assert cache.fingerprint is None
+    assert cache.get("a" * 64) is None
+    scene, stats = entry()
+    cache.keep("a" * 64, scene, stats)
+    assert cache.get("b" * 64) is None
+    assert cache.fingerprint == "a" * 64  # a miss does not drop what is kept
+
+
+def test_a_kept_scene_comes_back_as_the_same_objects():
+    """AC-40-2."""
+    cache, (scene, stats) = SceneCache(), entry()
+    cache.keep("a" * 64, scene, stats)
+    kept_scene, kept_stats = cache.get("a" * 64)
+    assert kept_scene is scene and kept_stats is stats
+
+
+def test_keeping_a_second_scene_replaces_the_first():
+    cache = SceneCache()
+    cache.keep("a" * 64, *entry())
+    scene, stats = entry(2)
+    cache.keep("b" * 64, scene, stats)
+    assert cache.get("a" * 64) is None
+    assert cache.get("b" * 64) == (scene, stats)
+    assert cache.fingerprint == "b" * 64
+
+
+def test_clear_empties_the_cache():
+    cache = SceneCache()
+    cache.keep("a" * 64, *entry())
+    cache.clear()
+    assert cache.fingerprint is None and cache.get("a" * 64) is None
+    cache.clear()  # clearing an empty cache is fine
+
+
+def run_fingerprint(*args):
+    return subprocess.run([sys.executable, "-m", "sunroom_render", "fingerprint", *args],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+
+def test_cli_fingerprint_prints_the_fingerprint_and_its_parts(tmp_path):
+    """AC-40-2: `fingerprint JSON` is how two exports of one home are compared (a different camera and size match);
+    stdout is one JSON line."""
+    original = fixturegen.make_package(tmp_path / "original")
+    other = fixturegen.make_package(tmp_path / "other", width=96, height=64)
+    ran = run_fingerprint(str(original))
+    assert ran.returncode == 0, ran.stderr
+    raw = read_package(original)
+    assert json.loads(ran.stdout) == {"fingerprint": scene_fingerprint(raw), "parts": fingerprint_parts(raw)}
+    assert len(ran.stdout.splitlines()) == 1
+    assert json.loads(run_fingerprint(str(other)).stdout) == json.loads(ran.stdout)
+
+
+def test_cli_fingerprint_of_a_broken_package_is_an_error_line_and_exit_1(tmp_path):
+    """The same code as a job's: a missing package is `bad-scene`."""
+    ran = run_fingerprint(str(tmp_path / "missing.sh3d_render.json"))
+    assert ran.returncode == 1
+    error = json.loads(ran.stdout)
+    assert (error["type"], error["code"]) == ("error", "bad-scene") and isinstance(error["message"], str)

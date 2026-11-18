@@ -2,12 +2,16 @@
 
 The renderer side of Phase 1 design §6.3 (`docs/superpowers/specs/2026-11-16-phase1-first-gpu-image-design.md`),
 as built in Phase 1 Plan 1 and verified on the Windows PC (`docs/phase1-log.md`, M1). The code is the final
-authority (`render-core/sunroom_render/protocol.py`, `engine.py`, `__main__.py`); this page records what it
-sends and accepts today, plus the facts the plugin's client (Plan 3) must respect. The scene package is
-specified in `docs/scene-contract.md`.
+authority (`render-core/sunroom_render/protocol.py`, `engine.py`, `scene_cache.py`, `__main__.py`); this page
+records what it sends and accepts today, plus the facts the plugin's client (Plan 3) must respect. The scene
+package is specified in `docs/scene-contract.md`.
 
 Where this differs from §6.3: error code `bad-message` is added (R7); `render` accepts `preset` only, not
 separate halts (§5.1); the messages carry no job id because there is one job at a time.
+
+Phase 2 Plan 1 added, still protocol v1 (additive; a client that does not know them ignores them): the status phase
+`reusing` (§3.2), `done.sceneReused` and `done.times.start_s` (§3.4), the kept scene they report (§7.1), and a
+different moment for the first status (§2).
 
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
@@ -35,7 +39,7 @@ preview at least every 1 s, a stop honoured within 2 s.
 ```
 renderer -> hello
 client   -> render
-renderer -> status loading, [status preparing-gpu], status rendering, frame (at least every TH-04), ..., done
+renderer -> status loading or reusing, [status preparing-gpu], status rendering, frame (at least every TH-04), ..., done
 client   -> stop            (any time while a job runs: it ends with done, stopped true)
 client   -> bye             (or closes stdin: stops a running job, its done goes out, the renderer exits 0)
 ```
@@ -43,8 +47,11 @@ client   -> bye             (or closes stdin: stops a running job, its done goes
 - `done` or `error` (other than `busy` and `bad-message`) is always the last message of a job; nothing follows
   it for that job. A `render` sent as soon as `done` is received is never `busy`.
 - A job that fails ends with `error` instead of `done`. The process stays up and idle; the next `render` works.
-- `status loading` is always the first message after a `render` that was accepted, even for a job that then
-  fails with `bad-scene`.
+- The first `status` of a job, `loading` or `reusing`, comes after the renderer has read the package and
+  fingerprinted its scene (§7.1), so it says which of the two the job does. A job that is stopped or fails before
+  that point (a package that cannot be read or fingerprinted, `no-device`, a `stop` right after `render` or while the
+  package is read) sends no `status`: its `done` or `error` is its first message. A job that fails later (building the
+  scene, rendering) has had its `status` first.
 
 ## 3. Messages, renderer to client
 
@@ -87,15 +94,19 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `type` | string | `"status"` |
-| `phase` | string | `"loading"`, `"preparing-gpu"` or `"rendering"` |
-| `elapsed_s` | number | seconds since the job started, 3 decimals |
+| `phase` | string | `"loading"`, `"reusing"`, `"preparing-gpu"` or `"rendering"` |
+| `elapsed_s` | number | seconds since the job started (the package was already read), 3 decimals |
 
-- `loading`: the job started (reading the package, building the scene).
+- `loading`: the package has been read and its scene is not the one the renderer kept, so the scene is being built
+  (textures, meshes, materials, lights). Sent before the build starts.
+- `reusing`: the package has been read and its scene is the one the renderer kept from an earlier job (§7.1): nothing
+  is built, the job's own camera was applied to it, and the job goes on to render. Sent instead of `loading`.
 - `preparing-gpu`: sent only on a GPU job whose kernels are not cached (LuxCore's `HasCachedKernels()` is
   false); `Start()` then compiles for about 2 minutes (R16b). Show "Preparing GPU... m:ss" (AC-04-3).
 - `rendering`: samples are being taken. On a warm GPU job and on CPU jobs it follows `Start()`; after
   `preparing-gpu` it comes with the first finished pass, just before the first `frame`.
-- A job stopped before it starts rendering sends only `loading` (and perhaps `preparing-gpu`), never `rendering`.
+- A job stopped before it starts rendering sends only `loading` or `reusing` (and perhaps `preparing-gpu`), never
+  `rendering`; if it was stopped before the first of them, it sends no `status` (§2).
 
 ### 3.3 `frame`
 
@@ -130,14 +141,16 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `times` | object | see below |
 | `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs, for a GPU job stopped before its LuxCore session was created, and when `nvidia-smi` cannot answer |
 | `notes` | array of strings | anything the user should know; free text, may be empty |
+| `sceneReused` | boolean | true when the job took the scene the renderer kept from an earlier job instead of building one (its first `status` was `reusing`, §7.1), a job stopped right then included; false when it built the scene, and for a job that ended before it had a fingerprint |
 
 `times` (seconds, 3 decimals):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `load_s` | number | from the start of the job until the scene was built |
+| `load_s` | number | from the start of the job until the scene was ready: reading the package and fingerprinting its scene, and then, when the scene is not reused, building it (small when it is reused: only the camera is applied) |
+| `start_s` | number | seconds spent inside `RenderSession.Start()`, a cold kernel compile included (§6); 0.0 when the session was not started |
 | `firstSample_s` | number or null | from `Start()` to the first finished pass; **null when no sample was taken** (R18) |
-| `render_s` | number | from `Start()` to the end of rendering, a cold kernel compile included (§6); 0.0 when none |
+| `render_s` | number | from `Start()` to the end of rendering, a cold kernel compile included (§6); 0.0 when none. `render_s - start_s` is the rendering without the start, comparable between a cold and a warm run |
 | `denoise_s` | number | time spent writing the final images, including OIDN; 0.0 when OIDN did not run |
 
 Notes the renderer writes today (the client displays them and must not parse them): `no CUDA GPU found:
@@ -156,7 +169,7 @@ once per job, and none for a package that asks for nothing of it:
   `imagePipeline.exposure_EV` is not 0: the pipelines are fixed (auto exposure and gamma).
 
 ```json
-{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": []}
+{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true}
 ```
 
 ### 3.5 `error`
@@ -198,10 +211,12 @@ Starts a job. Answered by `status`, `frame`..., then `done` or `error`.
 | `preset` | string | no | `"draft"`, `"standard"` or `"high"` (the keys of `config/tunables.json`, `custom` is not accepted); replaces the JSON's `haltSamples`, `haltTime_s` and `maxPathDepth` |
 | `denoise` | boolean | no | a JSON `true` or `false` (`1` and `"yes"` are rejected); overrides `quality.denoise` of the JSON only when present (R19) |
 
-- The renderer opens `job` + `scene`. `job` must be absolute because the renderer switches its working
-  directory while LuxCore loads the meshes (R13): a relative path would resolve against the wrong folder. A
-  relative `job` gets `bad-message`. `scene` is not checked: a name with folders or an absolute path would put
-  the outputs next to that file instead of in `job`, so send a bare name.
+- The renderer opens `job` + `scene`. `job` must be absolute: the renderer opens nothing relative to its working
+  directory, which is wherever the client started it (R13; the rule dates from the time LuxCore read the meshes from
+  files and the renderer switched its working directory while it did, which a relative path would not survive. The
+  meshes now go to LuxCore in memory and nothing is switched, but the rule stays). A relative `job` gets
+  `bad-message`. `scene` is not checked: a name with folders or an absolute path would put the outputs next to that
+  file instead of in `job`, so send a bare name.
 - `device`, `preset` and `denoise` set to `null` count as absent.
 - Halts: the only way to choose them in the message is `preset`. Without it they come from the JSON's
   `quality` block (`haltSamples`, `haltTime_s`, `maxPathDepth`; at least one halt is required by the schema).
@@ -229,9 +244,15 @@ stdin (end of input) does the same.
 
 ## 6. Stop, bye and exit
 
-- **Where a stop is seen.** `stop()` sets a flag that the job checks before the scene is built, before the
-  LuxCore session is created, before it is started, and every 0.1 s while rendering. Building the scene and
-  creating the session are not interrupted: a stop that arrives during them is honoured when they return.
+- **Where a stop is seen.** `stop()` sets a flag that the job checks when the package has been read, when its scene
+  has been fingerprinted (before anything is built or dropped), between the primitives while the scene is built,
+  before LuxCore parses the scene, before the LuxCore session is created, before it is started, and every 0.1 s
+  while rendering. A stop during loading therefore ends the job at the next primitive with `done` (stopped); the
+  partly built scene is dropped (§7.1). Not interrupted: reading and fingerprinting the package, LuxCore's own
+  `Parse` of the scene (it reads the textures; about 1 to 1.5 s on the golden homes, a Phase 2 Plan 1 estimate), and
+  creating the session. A stop that arrives during them is honoured when they return. The kill rule below is
+  unchanged: a stop not answered within TH-05 still gets the renderer killed, and a killed renderer takes its kept
+  scene with it.
 - **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
   limit TH-05, 2 s). A stop before rendering starts gives `done` almost at once.
 - **A stopped render is not denoised (R17).** `final.png` is the film at the moment of the stop through the
@@ -239,9 +260,10 @@ stdin (end of input) does the same.
   denoised), and `notes` contains `stopped: not denoised`. The note is added to every stopped job, also when
   denoising was off anyway. OIDN is skipped because its two runs take about 2 s at 1024 x 768 on the Windows PC
   (`denoise_s` 2.0 to 2.1), the whole TH-05 budget.
-- **A job stopped before it rendered** (a `stop` or `bye` right after `render`, or during `loading`): `done`
-  with `stopped` true, `samples` 0, `times.firstSample_s` null, black `final.png` (at the requested size) and
-  black `final.exr`, both on disk.
+- **A job stopped before it rendered** (a `stop` or `bye` right after `render`, or during `loading` or
+  `reusing`): `done` with `stopped` true, `samples` 0, `times.firstSample_s` null, `times.start_s` 0.0, black
+  `final.png` (at the requested size) and black `final.exr`, both on disk. A scene it was building is dropped; a
+  kept scene it was reusing stays (§7.1).
 - **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
   them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
   `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the
@@ -267,12 +289,39 @@ The renderer writes only inside `job` and never deletes anything. After a job it
 | --- | --- |
 | `preview.png` | the latest preview (§3.3), present from the first `frame` |
 | `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised, the EXR linear and without tonemapping (R15) |
-| `renderer.log` | LuxCore's log, created once the package has loaded and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
-| `lux/` | meshes (`s<N>.ply`) and textures LuxCore reads, written while the scene is built |
+| `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
+| `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |
 
 `final.png` must not be held open when the job ends: if another program holds it, the renderer cannot replace
 it and ends with `error internal`. Job folders may contain spaces and non-ASCII characters (tested with
-`jöb Ω 1`). Keeping or deleting old jobs is the client's business.
+`jöb Ω 1`). Keeping or deleting old jobs is the client's business: a kept scene needs nothing from the folder it
+was built in (§7.1).
+
+### 7.1 The kept scene
+
+The renderer keeps the scene of the last job that built one, so rendering an unchanged home again does not load it
+again.
+
+- **What is kept.** One LuxCore `Scene` per renderer process (not per home or per job folder), with the notes its build
+  produced, under the *scene fingerprint* of the package it was built from: a SHA-256 over three digests, the `.glb`'s
+  glTF JSON without its cameras (a camera node becomes an empty node), its BIN chunk, and the `environment`, `lights`
+  and root node of the `SH3D_render` JSON. The camera, image size, quality, image pipeline, objects and source do not
+  count: a different view, size or preset of an unchanged home has the same fingerprint, and a changed wall, material,
+  lamp or sun has another. `python -m sunroom_render fingerprint JSON` prints the fingerprint and its three parts for
+  a package, to check whether two exports of one home match.
+- **Where.** Host memory only. A `Scene` kept after its session and render configuration are deleted holds no VRAM
+  (measured on the RTX 3070 Ti, 19 Nov: 2289 MB with the scene kept, 2300 MB after the probe), so VRAM returns to idle
+  after every job as before (AC-07-1). It also holds its textures in memory, so the job folder it was built in may be
+  deleted.
+- **Reuse.** A job whose fingerprint equals the kept one takes the kept scene, applies its own camera to it (field of
+  view, screen window for its image size, position and direction), sends `status reusing` and renders:
+  `done.sceneReused` is true. The device, preset, halts and denoising are not part of the scene.
+- **What clears it.** A job whose fingerprint differs empties the cache before it builds, so the old home is gone
+  before the new one is built (host memory never holds two) and the new scene is kept once it is built. A build that
+  fails (`bad-scene`, `out-of-memory`, `internal`) or is stopped while building therefore leaves the cache empty. A job
+  that is stopped or fails after its scene is built or reused (while rendering, `out-of-memory` included) leaves it.
+  A job that fails or is stopped before its fingerprint is taken (package unreadable, damaged `.glb`, `no-device`, a
+  stop right after `render`) does not touch it. The process ending (`bye`, end of input, a kill) discards it: the next process loads every home once.
 
 ## 8. Client obligations (Plan 3), and where the plugin meets them
 

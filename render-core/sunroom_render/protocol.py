@@ -10,9 +10,13 @@ The renderer sends `hello` first, then answers the plugin's messages:
     bye, or end of input                             -> stop a running job, let its `done` go out, exit 0
 
 `job` is the job folder, an absolute path, and `scene` the JSON file name in it; the package path is their join, and
-no path is ever opened relative to the working directory (build_scene switches it while LuxCore parses, ruling R13).
-An unparseable line or a malformed message gets `error bad-message` (ruling R7) and the loop goes on; a `render`
-while a job runs gets `error busy` and the job continues.
+no path is ever opened relative to the working directory (ruling R13: the rule outlived the PLY mesh files that
+needed it). An unparseable line or a malformed message gets `error bad-message` (ruling R7) and the loop goes on; a
+`render` while a job runs gets `error busy` and the job continues.
+
+The server keeps the last scene a job built (one `scene_cache.SceneCache` for the whole session) and hands it to every
+job, so a package whose scene is unchanged is not loaded again. Jobs run one at a time, each on its own worker thread
+but only after the previous one has written its result, so the cache needs no lock of its own.
 
 The main thread only reads stdin, so `stop` works while a job renders on its worker thread. Every stdout write goes
 through one lock and is flushed per line. A job is over, for `render`, when its `done` or `error` is written: the
@@ -28,6 +32,7 @@ from sunroom_render import __version__, devices
 from sunroom_render.config import Config, load_config
 from sunroom_render.devices import Probe
 from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
+from sunroom_render.scene_cache import SceneCache
 
 PROTOCOL = 1
 
@@ -92,6 +97,7 @@ class _Server:
         self._out = out
         self._config = config
         self._probe = probe
+        self._cache = SceneCache()  # the scene of the last job; only the running job touches it
         self._state = threading.Lock()  # guards _job; the worker holds it while it clears _job and writes the result
         self._job: RenderJob | None = None  # the running job; None when idle
         self._worker: threading.Thread | None = None
@@ -134,7 +140,7 @@ class _Server:
             if self._job is not None:
                 self._out.error("busy", "a render is already running")
                 return
-            self._job = RenderJob(req, self._out.send, self._config, self._probe)
+            self._job = RenderJob(req, self._out.send, self._config, self._probe, self._cache)
             self._worker = threading.Thread(target=self._work, args=(self._job,), name="render-job")
             self._worker.start()
 

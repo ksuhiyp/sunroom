@@ -485,3 +485,5 @@ Draft renders, at 64 instead of 16 samples per pixel:
 
 Loading still dominates the larger homes (Alps Hotel: 47.8 s of 58.8 s), as in M2; the dialog shows “Loading the
 scene… m:ss” meanwhile.
+
+**Gate:** Suhayb gave his go on 18 Nov 2026 after his checklist (`docs/phase1-gate.md` §4; `docs/decisions.md`).

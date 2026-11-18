@@ -54,6 +54,10 @@ references are as of the task's review.
   `GpuPhotoController.samplesText`, GpuPhotoController.java:565-567).~~ **Resolved 17 Nov 2026 (ruling R-F1):** the
   figure is `min(samples, target)/target`, or the count alone without a sample halt; the exact count stays in
   `done.samples` and the logs (`GpuPhotoControllerTest.AC_06_1_theSamplesFigureNeverExceedsTheTarget`, protocol §8.5).
+- Carry to Phase 2 (dialog; lenses are Phase 2 work): GPU Photo renders the Fisheye, Spherical and Depth of field
+  lenses as a pinhole, and `done.notes` says so, but the dialog does not. At the gate, in step 2, Suhayb's own home
+  had a fisheye camera at 120°, and its objects looked stretched; a size check of the export found 199 of 211 pieces
+  within 2 %. Until the lenses are implemented, add a line in the dialog when the camera's lens is not Default.
 - For Suhayb's workbook: the AC-07-1 VRAM bar (now `checks` in `config/tunables.json`) and the AC-09-2 wording
   (`docs/requirements/review.md` §6).
 

@@ -180,12 +180,17 @@ evidence for AC-03-1, AC-04-2, AC-05-3 and AC-08-1.
    Open a home, GPU Photo…: the device line reads “No GPU renderer”; a red message says the GPU renderer cannot be
    used because `C:\nowhere` does not exist, says to restart Sweet Home 3D after installing the renderer (a renderer
    installed while SH3D runs is found only after a restart, ruling R-F4), and points to Use SH3D photo…; Render is
-   disabled (screenshot). Close SH3D and that CMD window. In another new CMD window:
+   disabled (screenshot). Close every SH3D window and that CMD window, and check in Task Manager that no
+   `SweetHome3D.exe` is left: SH3D runs as one process, and a start while it still runs only opens a window in that
+   process, which keeps its old variables (`vendor/.../SweetHome3D.java:400`). In another new CMD window:
 
    ```
+   set SUNROOM_RENDERER
    set CUDA_VISIBLE_DEVICES=-1
    "C:\Program Files\Sweet Home 3D\SweetHome3D.exe"
    ```
+
+   The first line must print “Environment variable SUNROOM_RENDERER not defined”.
 
    GPU Photo…: the device line reads `CPU (no CUDA GPU found (OpenCL only: NVIDIA GeForce RTX 3070 Ti): renders use
    the CPU) · LuxCore 2.10.1`, the button reads **Render on CPU**, and the message says that without a usable
@@ -205,12 +210,37 @@ evidence for AC-03-1, AC-04-2, AC-05-3 and AC-08-1.
     copy "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\golden\scenes\*.sh3d" "%USERPROFILE%\Documents\Sunroom golden\"
     ```
 
-    The four gate homes are `SweetHome3DExample7.sh3d`, `Modern_Flat.sh3d`, `Small-flat-35mq.sh3d` and
-    `AlpsHotel.sh3d`. Open each, render it with GPU Photo… at 1024 × 768, Standard, and with Use SH3D photo… at the
-    same size and best quality, and compare. The automated renders of section 2 are in
-    `%LOCALAPPDATA%\Sunroom\gate\phase1-m5\`; open the folder in CMD with
-    `explorer "%LOCALAPPDATA%\Sunroom\gate\phase1-m5"`. The look is judged at the Phase 2 gate; here the question is
-    whether each image is a fair first GPU image of its home.
+    Then, for each of the four gate homes in that folder (`SweetHome3DExample7.sh3d`, `Modern_Flat.sh3d`,
+    `Small-flat-35mq.sh3d`, `AlpsHotel.sh3d`):
+
+    1. **File → Open** the home. Leave the 3D view alone until both images are saved: both renders use the camera
+       it shows. All four homes are stored with the Default lens.
+    2. **Tools → GPU Photo…**: untick “keep 3D view proportions”, type 1024 and 768, pick **Standard**, **Render**
+       (25–60 s; Alps Hotel loads longest). **Save…** as `<home>-gpu.png` in `Documents\Sunroom golden`.
+    3. **Use SH3D photo…** (same dialog). In SH3D's photo dialog: drag **Quality** to **Best** (far right), tick
+       **Apply proportions:** and pick **4:3**, type 1024 as the width (the height becomes 768), leave **Lens** on
+       Default and leave Date, Time and **Add ceiling lights** as the home has them. **Create** (SunFlow on the
+       CPU: 3–5 min each). **Save…** as `<home>-sunflow.png`.
+    4. Close the home. These are copies, so saving it or not makes no difference.
+
+    Then compare each pair: open both images and press Windows key + ← on one and Windows key + → on the other.
+    The question is whether the GPU image is a fair first GPU image of its home. That means the framing matches
+    SunFlow's, and every object SunFlow shows is there at the same place and size, with the right materials and
+    textures. The lights, sun and sky must also sit where SunFlow has them.
+
+    Expected differences, judged at the Phase 2 gate:
+    - brightness and exposure (Phase 1 has no exposure control);
+    - glass tint, shadow softness, and grain or white speckles in dim rooms;
+    - in Modern Flat, SunFlow adds the home's ceiling lights and lights the recessed spots. Phase 1 renders those
+      spots as matte, because mesh lights and the ceiling-light option are Phase 2.
+
+    A no-go is anything wrong with the scene itself: objects missing, moved, stretched or the wrong size; wrong or
+    misplaced textures; a black or washed-out image; a different framing.
+
+    The automated renders of section 2 should look like your GPU images. Open them in CMD with
+    `explorer "%LOCALAPPDATA%\Sunroom\gate\phase1-m5"`. Alps Hotel's framing can differ slightly, because SH3D
+    re-fits the aerial view to the home when it opens the home (`vendor/.../HomeController3D.java:953`). The test read the
+    file without a 3D view.
 12. **Go / no-go.** Tell Claude “go” or “no-go”, with what you found. Claude records the decision in
     `docs/decisions.md`. A go lets the branch be merged into `main` (with your OK) and Phase 2 start.
 

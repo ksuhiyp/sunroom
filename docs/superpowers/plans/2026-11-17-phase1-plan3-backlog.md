@@ -5,20 +5,31 @@ deliberately deferred survive the scratch workspace. Rulings and implementation 
 (Plan 3 section); measurements in `docs/phase1-log.md` (M3–M5); the gate and Suhayb's checklist in
 `docs/phase1-gate.md`; the protocol in `docs/protocol-v1.md`. Completed after the final whole-branch review by its
 fix wave (17 Nov 2026, rulings R-F1–R-F5 in `docs/decisions.md`): every deferred finding of the ledger is here, and
-those resolved since are marked **Resolved** with how, not removed; everything else is open. File and line
-references are as of the task's review.
+those resolved since are marked **Resolved** with how, not removed; everything else is open. Phase 2 Plan 1
+(19 Nov 2026) resolved four of the carries below; what it deferred is in `2026-11-19-phase2-plan1-backlog.md`. File and
+line references are as of the task's review.
 
 ## Carries to Phase 2 and later
 
-- Carry to Phase 2 (renderer camera, ruling R-T8b): the GPU image sits 1.0–1.3 px lower than the pinhole projection
+- ~~Carry to Phase 2 (renderer camera, ruling R-T8b): the GPU image sits 1.0–1.3 px lower than the pinhole projection
   of the contract camera; SH3D's 3D view and the GPU image's horizontal position agree with it within 0.15 px. The
   shift is the same at every depth and is not half a pixel; likely LuxCore's camera raster mapping or its film's row
   convention, possibly with a vertical scale of about −0.1 %. AC-05-2 has no margin until it is fixed (p95 2.0 px at
   TH-09 2 px; R-T8c). A first check: render a 1 px horizontal line at a known height straight ahead (pitch 0) and see
-  which row LuxCore puts it in.
-- Carry to Phase 2 (renderer): `done.times.render_s` and `firstSample_s` still include a cold kernel compile (126.9 s
+  which row LuxCore puts it in.~~ **Resolved 19 Nov 2026 (Phase 2 Plan 1, `6f3a37e`):** the offset is exactly one row
+  (WSL, CPU: +1.000 and +0.969 px for horizontal edges, about 0 px for vertical ones), so the cause is LuxCore's
+  camera and film mapping, not the GPU, and there is no scale error. The renderer sets `scene.camera.screenwindow` on
+  every job to LuxCore's default window for the image shape, moved by one pixel along the vertical axis
+  (`scene_loader._screen_window`; it follows the image size). WSL: `test_edges_land_on_the_pinhole_projection` puts
+  edges within 0.045 px of the projection in six cases (three image shapes). Windows: `AlignmentWinTest` p95 1.0, p99
+  1.0, max 4.0 px (Phase 1: 2.0, 2.0, 5.83) against TH-09 2 px (`docs/phase2-log.md`).
+- ~~Carry to Phase 2 (renderer): `done.times.render_s` and `firstSample_s` still include a cold kernel compile (126.9 s
   and 126.4 s in the cold run); R-T7d kept the fields. A separate kernel-preparation time in `done`, or timing from
-  the end of `Start()`, would make them comparable.
+  the end of `Start()`, would make them comparable.~~ **Resolved 19 Nov 2026 (Phase 2 Plan 1, `ee4ac5a`):** `done.times`
+  has `start_s`, the seconds inside `RenderSession.Start()` (a cold compile included, 0.0 when the session was not
+  started); `render_s` and `firstSample_s` keep their meaning, so `render_s − start_s` compares a cold and a warm run
+  (`docs/protocol-v1.md` §3.4, §6). The plugin reads it as `Done.startS()` (null from a Phase 1 renderer). Warm starts
+  read 0.64 to 2.4 s on the golden homes; a cold run was not re-timed in Plan 1.
 - Carry to Phase 3 (AC-22-1, UC-22): an out-of-core render holds about 2.5 × the texture size in host memory (22.6 GB
   working set for 9 GB of textures, from one CLI trial of the AC-09-2 package); a 16 GB PC would thrash. In that trial
   free host memory fell from 18 GB to 15 MB with about 30 s of heavy paging; every `m3_check.py` run (without
@@ -33,11 +44,20 @@ references are as of the task's review.
 - Not automated: a stop during the cold kernel compile on the real renderer (Review Focus 5's cold case). The kill
   path it takes is now proven on Windows with a stop while the scene loads
   (`RendererClientWinTest.AC_07_1_aStopDuringLoadingKillsTheRendererAfterTH05`, ruling R-F5), and the scripted
-  renderer's `ignore-stop` test covers the logic (`RendererClientTest`).
-- Carry to the next plan (renderer, ruling R-F5): make scene loading stoppable. A Stop or Close while the scene loads
+  renderer's `ignore-stop` test covers the logic (`RendererClientTest`). **Update 19 Nov 2026 (Phase 2 Plan 1):** that
+  Windows test was replaced by `AC_07_1_aStopDuringLoadingEndsTheJobStoppedWithinTH05` (a stop during loading no longer
+  needs the kill), so **no Windows test drives the kill path any more**: it is covered by `RendererClientTest`'s
+  `ignore-stop` renderer and the Phase 1 run of R-F5 only (`docs/phase2-log.md`).
+- ~~Carry to the next plan (renderer, ruling R-F5): make scene loading stoppable. A Stop or Close while the scene loads
   (Example7 17–20 s, Alps Hotel 48 s) always ends in the TH-05 kill, because the renderer checks for a stop only
   between steps (protocol §6); check the stop flag between shapes in `scene_loader.build_scene`, so the job ends
-  `done` stopped and the renderer stays for the session.
+  `done` stopped and the renderer stays for the session.~~ **Resolved 19 Nov 2026 (Phase 2 Plan 1, `b18dcda`,
+  `ee4ac5a`):** meshes go to LuxCore in memory (`Scene.DefineMesh`, no PLY files), and `build_scene` asks
+  `should_stop` before every primitive and before `Parse`; a stop ends the job `done` (stopped), drops the half-built
+  scene, and the renderer stays. Not interruptible: reading and fingerprinting the package, LuxCore's own `Parse`,
+  creating the session (protocol §6). `RendererClientWinTest.AC_07_1_aStopDuringLoadingEndsTheJobStoppedWithinTH05`:
+  stop → finished 0.492 s (TH-05 2 s), phases `[loading]`, the same renderer process, VRAM delta 0 MB, the next render
+  `done`. The first load itself is now 3.1 to 5.5 s on the golden homes (47.8 s for Alps Hotel before).
 - Carry to the next plan (renderer and dialog): a `denoising` status, so the dialog can show “Finishing…” and disable
   Stop. A Stop during OIDN (about 2 s at 1024 × 768, more at large sizes) is not seen, so it kills a nearly
   finished image.
@@ -54,10 +74,16 @@ references are as of the task's review.
   `GpuPhotoController.samplesText`, GpuPhotoController.java:565-567).~~ **Resolved 17 Nov 2026 (ruling R-F1):** the
   figure is `min(samples, target)/target`, or the count alone without a sample halt; the exact count stays in
   `done.samples` and the logs (`GpuPhotoControllerTest.AC_06_1_theSamplesFigureNeverExceedsTheTarget`, protocol §8.5).
-- Carry to Phase 2 (dialog; lenses are Phase 2 work): GPU Photo renders the Fisheye, Spherical and Depth of field
+- ~~Carry to Phase 2 (dialog; lenses are Phase 2 work): GPU Photo renders the Fisheye, Spherical and Depth of field
   lenses as a pinhole, and `done.notes` says so, but the dialog does not. At the gate, in step 2, Suhayb's own home
   had a fisheye camera at 120°, and its objects looked stretched; a size check of the export found 199 of 211 pieces
-  within 2 %. Until the lenses are implemented, add a line in the dialog when the camera's lens is not Default.
+  within 2 %. Until the lenses are implemented, add a line in the dialog when the camera's lens is not Default.~~
+  **Resolved 19 Nov 2026 (Phase 2 Plan 1, `2dd931b`):** `GpuPhotoDialog` shows a line under the size row, “The
+  Fisheye lens is not rendered yet: GPU Photo renders this view with the Default lens.” (the lens named; Normal,
+  Fisheye or Spherical), and keeps the row blank for the Default lens so the preview does not jump
+  (`PhotoSize.rendersAsDefault`; `PhotoSizeTest.everyLensButThePinholeIsRenderedWithTheDefaultLens`,
+  `GpuPhotoDialogWinTest.theLensLineNamesALensThatIsNotRenderedYetAndIsBlankForPinhole`). Suhayb judges the blank row in
+  his Plan 1 checklist (`docs/phase2-log.md`). The line goes when Plan 3 renders the lenses.
 - For Suhayb's workbook: the AC-07-1 VRAM bar (now `checks` in `config/tunables.json`) and the AC-09-2 wording
   (`docs/requirements/review.md` §6).
 
@@ -150,7 +176,9 @@ references are as of the task's review.
 - ~~Task 6: samples shown above the target (“29/16”, “122/16”), the controller's format
   (GpuPhotoController.java:565-567).~~ **Resolved 17 Nov 2026 (ruling R-F1)**, as above.
 - Task 6: the home-close test writes a job folder into the user's real `%LOCALAPPDATA%\Sunroom\jobs` (the keep-5 prune
-  applies; said in its javadoc).
+  applies; said in its javadoc). **Cost seen 19 Nov 2026:** the Windows dialog tests' folders pushed Suhayb's own job
+  folders of 18 Nov out through the prune (render outputs lost, no homes); first item of
+  `2026-11-19-phase2-plan1-backlog.md`.
 - Task 6: the close-mid-render proof relies on Standard 1024 × 768 outlasting TH-05 + 1 s after the first preview (a
   much faster GPU could make it vacuous; guarded by `assertNotNull(busyOwner)`); the TH-05 + 1 s limit cannot tell a
   clean stop from the kill path.

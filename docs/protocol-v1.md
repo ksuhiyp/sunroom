@@ -248,13 +248,17 @@ stdin (end of input) does the same.
   has been fingerprinted (before anything is built or dropped), between the primitives while the scene is built,
   before LuxCore parses the scene, before the LuxCore session is created, before it is started, and every 0.1 s
   while rendering. A stop during loading therefore ends the job at the next primitive with `done` (stopped); the
-  partly built scene is dropped (§7.1). Not interrupted: reading and fingerprinting the package, LuxCore's own
-  `Parse` of the scene (it reads the textures; about 1 to 1.5 s on the golden homes, a Phase 2 Plan 1 estimate), and
-  creating the session. A stop that arrives during them is honoured when they return. The kill rule below is
+  partly built scene is dropped (§7.1). Not interrupted: reading and fingerprinting the package (0.15 to 0.43 s on the
+  golden homes, the `load_s` of a reused scene), LuxCore's own `Parse` of the scene (it reads the textures; not timed on
+  its own: the whole first load, `times.load_s`, is 3.1 to 5.5 s on the four golden homes, 4.75 s for Alps Hotel, on the
+  Windows PC in Phase 2 Plan 1, `docs/phase2-log.md`), and creating the session. A stop that arrives during them is
+  honoured when they return. The kill rule below is
   unchanged: a stop not answered within TH-05 still gets the renderer killed, and a killed renderer takes its kept
   scene with it.
 - **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
-  limit TH-05, 2 s). A stop before rendering starts gives `done` almost at once.
+  limit TH-05, 2 s). A stop during loading (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and
+  0.49 s (two runs, Phase 2 Plan 1), the renderer process staying. A stop before rendering starts gives `done` almost
+  at once.
 - **A stopped render is not denoised (R17).** `final.png` is the film at the moment of the stop through the
   preview pipeline (the previews' look: auto exposure, gamma, no OIDN), `final.exr` is the raw film (not
   denoised), and `notes` contains `stopped: not denoised`. The note is added to every stopped job, also when

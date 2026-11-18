@@ -68,11 +68,16 @@ section 8, and the load times of section 6.1.
    scenes; the gate pack on five homes.
 9. **Small carries:** `done.times` without the cold kernel compile; until Plan 3 lands, a line in the dialog when the
    lens is not Default (removed when lenses render).
+10. **Stop while the scene loads** ends the job cleanly, the renderer and its kept home staying (moved from the
+    non-goals into Plan 1 on 19 Nov, in Plan 1's rulings). Reason: once meshes go to LuxCore one primitive at a time from
+    Python (section 6.1), checking for a stop between primitives costs one line; without it a Stop during loading would
+    still kill the renderer, and the kill now also loses the kept home that the loading design depends on. Reading the
+    package and LuxCore's own `Parse` stay uninterruptible, and the client's kill rule stays for the cold kernel compile
+    and for denoising.
 
 **Non-goals (Phase 3 or later)**
 
-- Stop while the scene loads (it ends in the TH-05 kill, by design; much less painful once loading takes seconds),
-  and a `denoising` status (“Finishing…”).
+- A `denoising` status (“Finishing…”). (Stop while the scene loads was a non-goal here; it moved into Plan 1, goal 10.)
 - Previews decoded subsampled (heap use at 8k); the event-thread rescale of the final image.
 - Locating a renderer installed while SH3D runs (R-F4).
 - AC-09-2's out-of-memory path on Windows (“Prefer No Sysmem Fallback”); out-of-core host memory (AC-22-1).
@@ -274,7 +279,7 @@ Phase 1). Each ends with a short hands-on checklist for Suhayb, spelled out clic
 
 | Plan | Contents | Proves |
 | --- | --- | --- |
-| 1 Speed and framing | Load measurement on Suhayb's PC → fast mesh hand-off → kept scene with fingerprint, dialog wording, `done.times` → export determinism → 1 px fix → `done.times` without the cold compile → lens-not-Default line in the dialog | [AC-40-1], [AC-40-2], AC-05-2 with margin, AC-07-1 still passing with a kept scene |
+| 1 Speed and framing | Load measurement on Suhayb's PC → fast mesh hand-off, a Stop ending loading cleanly → kept scene with fingerprint, dialog wording, `done.times` → export determinism → 1 px fix → `done.times` without the cold compile → lens-not-Default line in the dialog | [AC-40-1], [AC-40-2], AC-05-2 with margin, AC-07-1 still passing with a kept scene, and for a Stop during loading |
 | 2 Look | Comparison tool and SunFlow references → exposure and tone, brightness control, re-tone message → fireflies and the grid pattern → mesh lights, ceiling light and calibration → unlit → sky texture → AC-15-1 checker floor, AC-12-1 shadow scene, AC-20-1 denoise check; glass calibration only if time allows | AC-11-2, AC-11-3, AC-12-1, AC-12-3, AC-15-1, AC-15-3, AC-19-1, AC-20-1, [AC-31-x] |
 | 3 Camera and gate | Normal lens, spherical, fisheye (model confirmed against SunFlow) → gate pack on the five homes, Suhayb's checklist | AC-05-1, AC-16-1, AC-16-2, Phase 2 gate |
 

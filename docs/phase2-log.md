@@ -1,0 +1,276 @@
+# Phase 2 log
+
+Running notes for Phase 2 (design: `docs/superpowers/specs/2026-11-18-phase2-visual-quality-design.md`). One section
+per plan. The renderer's protocol as built is in `docs/protocol-v1.md`; Phase 1's log is `docs/phase1-log.md`.
+
+## Plan 1: speed and framing
+
+Dates: 19 Nov 2026. Plan: `docs/superpowers/plans/2026-11-19-phase2-plan1-speed-framing.md`. Code: branch
+`phase2-plan1-speed` (a worktree; it merges into `main` only with Suhayb's OK). Machine: Suhayb's Windows PC (RTX 3070 Ti
+8 GB), driven from WSL2 through interop; renderer 0.1.0 with LuxCore (`pyluxcore`) 2.10.1, installed in
+`%LOCALAPPDATA%\Sunroom\renderer` from this branch. Deferred findings:
+`docs/superpowers/plans/2026-11-19-phase2-plan1-backlog.md`.
+
+**What the plan built**
+
+| Commit | What |
+| --- | --- |
+| `8218847` | The renderer reads a package's bytes once and fingerprints the scene (everything but camera, image, quality and pipeline): `contract.read_package`, `scene_cache.scene_fingerprint` (AC-40-2) |
+| `b18dcda` | Meshes go to LuxCore in memory (`Scene.DefineMesh`), no PLY files; a stop is checked between primitives, so a Stop while the scene loads ends the job `done` (stopped) (AC-40-1, AC-07-1) |
+| `6f3a37e` | The image moves up one row onto the pinhole projection: `scene.camera.screenwindow`, set on every job (AC-05-2, R-T8b) |
+| `ee4ac5a` | The renderer keeps the last built scene in host memory between jobs (`SceneCache`); an equal fingerprint re-applies only the camera. Protocol v1, additive: status `reusing`, `done.sceneReused`, `done.times.start_s`; CLI `fingerprint` (AC-40-2) |
+| `2dd931b` | GPU Photo says “Using the loaded home…” for `reusing`, reads the two new `done` fields, and shows a line when the camera's lens is not Default (AC-40-2) |
+| `ad3301e` | Windows timing tests: first load and second render of the golden homes, the clean stop during loading; bars `checks.sceneLoadMax_s` and `checks.reRenderFirstPreviewMax_s` (10 s each) in `config/tunables.json` (AC-40-1, AC-40-2, AC-07-1) |
+
+### Measured while planning
+
+Throwaway scripts, nothing in the repo.
+
+- **Load route** (Windows, installed renderer, Alps Hotel package `jobs\m2-alps-hotel`: 8,570 primitives, 1.83 M
+  triangles): LuxCore `Parse` of the PLY files **45.0 s**; the same primitives through `Scene.DefineMesh` **2.98 s**
+  (2.22 s of it converting arrays to lists of tuples); a whole build through `DefineMesh` (package, textures, meshes,
+  materials, lights) **5.15 s**. pyluxcore 2.10.1 refuses NumPy arrays: `RuntimeError: Wrong data type for the list of
+  vertices of method Scene.DefineMesh(): ndarray`.
+- **A kept scene holds no VRAM** (same package): 2300 MB after the probe, 3517 MB while rendering, **2289 MB** with the
+  session deleted and the `Scene` kept, 2289 MB after dropping it. A camera change on the kept scene (`Scene.Parse` of
+  `scene.camera.lookat.*`) takes about 0 s; the second session's `Start()` → first sample took 2.63 s (4.81 s for the
+  first).
+- **The offset is one row** (WSL, CPU, `render_rgb` of `test_scene_loader.py`, 256 × 192, 64 spp): a horizontal wall
+  edge at +0.25 and +0.5 of the vertical half-extent lands **+1.000 and +0.969 px** below the pinhole projection; a
+  vertical edge at +0.25 and +0.5 of the horizontal half-extent lands −0.015 and 0.000 px from it. Windows measured
+  1.0–1.3 px (R-T8b), so the cause is LuxCore's camera and film mapping, not the GPU.
+
+### The Windows runs (Task 6, 19 Nov)
+
+All green on the first attempt. No renderer or SH3D process was running beforehand, and none was killed.
+
+1. `render-core/tools/install_windows.sh`: exit 0. Smoke tests `Python 3.13.17 pyluxcore 2.10.1 sunroom_render 0.1.0`;
+   hello over the plugin's own command; the pre-warm ran twice, 0.84 s and 0.74 s, kernels already cached
+   (`coldBefore` false, within TH-03). The installed renderer has the `fingerprint` command and the two new bars.
+2. `cd plugin && ./gradlew build windowsTest validateTestPackages`: exit 0, BUILD SUCCESSFUL in 4 m 37 s. Unit tests 346,
+   `integrationTest` 9, `windowsTest` 71 tests (0 failures, 0 errors, 0 skipped), `validateTestPackages` ok on all 11
+   packages. Renderer tests (WSL, `pytest`): 221 passed at Task 4, 187 before the plan.
+3. `.venv/bin/python plugin/tools/m3_check.py`: exit 0, `problems: []` (M3 bars as in Phase 1).
+   - Warm hello 0.773 s; device line in the dialog 0.763 s; first frame 8.837 s after `render` (Phase 1 M3: 19.07 to
+     20.72 s); largest gap between frames 0.78 s (TH-04 1 s; Phase 1 0.77 to 0.88 s).
+   - Stop while rendering: stop → finished 0.308 s; VRAM after `hello` 2761 MB, peak 4019 MB, 3 s after the stop
+     2761 MB. That is **the VRAM with a scene kept**: the stopped job had built and kept it, and the reading returned to
+     the idle level (delta 0 MB, bar 100 MB; AC-07-1).
+   - Crash detected after 0.236 s, shown in the dialog after 0.182 s (TH-06 2 s). Out of memory: `out-of-core` as
+     before (texture need 9216 MB, device 8191 MB), the next render `DONE`.
+4. `.venv/bin/python plugin/tools/m3_check.py --golden`: exit 0, `problems: []`, `GoldenRenderWinTest` 4 tests, 0
+   failures, 138.5 s. Each home is rendered through GPU Photo's controller twice, at 1024 × 768, Standard; between the
+   two renders nothing changes. All times in seconds. “First preview” is Render click → first preview shown, so the
+   second one includes the export. Every job ended `done` on the GPU, not stopped, with no notes, an image of
+   1024 × 768 that is not black, the home unchanged; VRAM peak is the whole GPU's.
+5. `plugin/tools/windows_test.sh --select AlignmentWinTest`: exit 0, 2 tests, 0 failures (AC-05-2, below).
+
+**First render of each home** (Phase 1 in brackets, M5 of 17 Nov, same homes and settings):
+
+| Home | Read | Export | Load (`load_s`) | Start (`start_s`) | First sample | First preview | Render | Denoise | Total | Frames | Samples | VRAM peak |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | 1.162 | 3.654 | **5.506** (19.5) | 1.488 | 1.702 | 11.207 (26.8) | 10.269 | 2.207 | 21.949 (36.1) | 11 | 65 | 3142 MB |
+| `modern-flat` | 0.876 | 3.768 | **5.200** (11.9) | 1.012 | 2.782 | 12.156 (18.5) | 10.070 | 2.099 | 21.444 (28.7) | 10 | 64 | 3162 MB |
+| `tiny-flat-35m2` | 0.572 | 2.260 | **3.104** (7.6) | 0.641 | 2.297 | 8.068 (12.7) | 10.283 | 2.037 | 18.004 (23.0) | 11 | 65 | 3032 MB |
+| `alps-hotel` | 2.022 | 2.120 | **4.751** (47.8) | 2.411 | 2.514 | 9.749 (53.1) | 6.017 | 1.983 | 15.192 (58.8) | 5 | 69 | 3136 MB |
+
+`sceneReused` was false for all four. The first load is 3.1 to 5.5 s on every home (bar 10 s, [TH-33]); Alps Hotel,
+the bar's home, went from 47.8 s to 4.75 s.
+
+**Second render, nothing changed** (the same four homes, same renderer process):
+
+| Home | Phases | `sceneReused` | Load (`load_s`) | Start (`start_s`) | Export | First preview | Total | Samples |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | reusing, rendering | true | 0.347 | 1.426 | 0.968 | **3.313** | 14.889 | 73 |
+| `modern-flat` | reusing, rendering | true | 0.270 | 0.968 | 0.821 | **4.116** | 13.490 | 64 |
+| `tiny-flat-35m2` | reusing, rendering | true | 0.153 | 0.637 | 0.573 | **3.395** | 13.582 | 67 |
+| `alps-hotel` | reusing, rendering | true | 0.425 | 2.424 | 1.001 | **4.332** | 9.618 | 65 |
+
+Every second render reused the kept scene on the first try (the export is deterministic: no fingerprint diagnosis was
+needed), and its first preview came 3.3 to 4.3 s after the click against the 10 s bar ([TH-34]; the design expected 5
+to 7 s). The second render's `load_s` is only reading and fingerprinting the package (0.15 to 0.43 s). What is left on
+the reuse path: the export (0.6 to 1.0 s with the JVM warm), that read, the GPU session's start (`start_s` 0.64 to
+2.4 s) and the first samples. The golden test does not read VRAM after each render; the reading with a kept scene is
+the AC-07-1 one in item 3.
+
+`render_s` and `firstSample_s` keep their Phase 1 meaning (a cold kernel compile inside `Start()` is part of them);
+`start_s` is the time inside `Start()`, so `render_s − start_s` compares a cold and a warm run. Only warm starts were
+timed in this plan (the `--cold` run was not repeated).
+
+### AC-07-1: a Stop while the scene loads
+
+`RendererClientWinTest.AC_07_1_aStopDuringLoadingEndsTheJobStoppedWithinTH05` (metrics `AC-07-1-stop-loading.json`):
+new client, `hello`, Example7 at Standard; Stop is sent 200 ms after the first status (`loading`, which came 0.317 s
+after the render was sent). Result:
+
+- the job ended `done`, stopped; the phases at the stop and at the end are both `[loading]`, 0 frames;
+- **stop → finished 0.492 s** (TH-05 2 s); in the earlier full `windowsTest` run 0.481 s;
+- the same process (PID 21116) is alive after the stop, and the next render ran on it (no kill, no restart);
+- VRAM after `hello` 2761 MB, 3 s after the stop 2761 MB, **delta 0 MB** (bar 100 MB);
+- the next Draft render of Example7 ended `done`, phases `[loading, rendering]`, `load_s` 5.499, 11.608 s in all
+  (earlier run: load 5.297, 12.61 s).
+
+Phase 1's kill-path test of the same situation ended `STOP_TIMEOUT` after 2.0 to 2.1 s, with a new process after it.
+
+**What this changes in the coverage of the kill rule.** The Windows test
+`AC_07_1_aStopDuringLoadingKillsTheRendererAfterTH05` (ruling R-F5) was replaced by the one above, because a stop
+during loading no longer needs the kill. The client's kill rule itself is unchanged (a stop not answered within TH-05
+kills the renderer's process tree); it still applies to the two stops the renderer cannot see: the cold kernel compile
+inside `Start()` and denoising. **No Windows test drives it any more.** It is covered only by the WSL scripted-renderer
+tests (`RendererClientTest`, the `ignore-stop` renderer: `AC_07_1_aStopThatIsNotHonouredKillsTheRendererAfterTH05` and
+`closeKillsARendererThatIgnoresByeAfterTH05`) and by the Phase 1 Windows run of R-F5 (`docs/phase1-log.md`, M3). The
+Phase 1 records (`phase1-gate.md`, `phase1-log.md`, the R-F5 row of `decisions.md`) keep their text and still name the
+old test.
+
+### AC-05-2: the one-pixel offset
+
+`AlignmentWinTest.AC_05_2_gpuEdgesLieWithinTH09OfThe3DView` (the Phase 1 test home of flat-coloured walls and boxes,
+1024 × 768 Standard, edges thinned, the 95th percentile of the distance from each 3D-view edge pixel to the nearest
+GPU edge pixel; TH-09 2 px):
+
+| | p50 | p90 | p95 | p99 | max | 3D-view edge pixels | GPU edge pixels |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Phase 1 (17 Nov) | 1.0 | 2.0 | **2.0** | 2.0 | 5.83 | 11 375 | 14 309 |
+| Plan 1 (19 Nov) | 0.0 | 1.0 | **1.0** | 1.0 | 4.0 | 11 375 | 14 202 |
+
+75 samples. AC-05-2 now passes with a margin (p95 1.0 px against 2 px) where Phase 1 passed exactly at the limit. The
+measure counts whole pixels, so the sub-pixel check against the analytic projection of Phase 1 (1.0 to 1.3 px low) was
+not repeated on Windows; the same fix measured on the CPU in WSL puts horizontal and vertical edges within 0.045 px of
+the pinhole projection in six cases, three image shapes at two positions
+(`test_edges_land_on_the_pinhole_projection`, tolerance 0.1 px; before the fix about +1.0 px). Example7 (logged, not
+asserted): p95 50.249, p99 101.828, max 208.435 px (Phase 1: 48.4, 87.3, 206.5); as in Phase 1 that comes from edges
+with no counterpart in the other image (lighting and textures), not from framing.
+
+### A finding: the Windows tests deleted Suhayb's GPU Photo job folders
+
+After Task 6 ran the Windows dialog tests, `%LOCALAPPDATA%\Sunroom\jobs` held only test folders, and Suhayb's own
+GPU Photo job folders of 18 Nov were gone: `AlpsHotel-…`, `Modern_Flat-…`, `Modern_Office-…` and
+`rent-A9-20261118-200444`. The cause is a known Phase 1 backlog item (Plan 3 backlog, Task 6): the Windows dialog tests
+write job folders (`home-*`, marked `.sunroom-job`) into the real `%LOCALAPPDATA%\Sunroom\jobs`, and GPU Photo keeps
+only the `client.keepJobs` (5) newest marked folders, so the tests' folders pushed his out through the keep-5 prune.
+**Only render outputs were lost, never homes** (a job folder holds the exported package and the images of one render).
+It is the first item of the Plan 1 backlog. Until a test-only jobs root exists, any `windowsTest` run can do the same;
+the checklist below starts with saving the images he wants to keep.
+
+### rent-A9 (from Suhayb's check)
+
+The `rent-A9` job package of 18 Nov no longer exists (the finding above), so there is no automated number for it. The
+design asks for its times, by hand (§6.1, calls 10 and 11). Suhayb's checklist (steps 6 and 7) fills this row; before
+Plan 1, `rent-A9` loaded for about a minute (Suhayb), 7,595 primitives, `.glb` 489 MB.
+
+| Render | Export (“Exporting the home…”) | Render → first preview | Reused? |
+| --- | --- | --- | --- |
+| First | from Suhayb's check | from Suhayb's check | from Suhayb's check |
+| Second, nothing changed | from Suhayb's check | from Suhayb's check | from Suhayb's check |
+
+The dialog's blank lens row, for Default lenses (design call 7; Task 5 chose a reserved row so the preview does not jump
+when the lens changes): from Suhayb's check (acceptable, or collapse).
+
+### Where Plan 1 leaves the criteria
+
+| Criterion | Status | Evidence | Measured vs bar |
+| --- | --- | --- | --- |
+| [AC-40-1] first load | **Met** on the golden homes | `GoldenRenderWinTest` (tag AC-40-1), `m3_check.py --golden` | Alps Hotel `load_s` 4.751 s (47.8 s in Phase 1), all four 3.1 to 5.5 s; bar [TH-33] 10 s |
+| [AC-40-2] unchanged home | **Met** on the golden homes; `rent-A9` by Suhayb's hand | same test (tag AC-40-2); WSL: `test_engine.py` reuse tests, Review Focus 1 to 5 | all four reused, first preview 3.3 to 4.3 s; bar [TH-34] 10 s |
+| AC-05-2 | **Passed with margin** | `AlignmentWinTest` | p95 1.0 px (was 2.0), TH-09 2 px |
+| AC-07-1 | **Still passes**, now also for a Stop while loading | `RendererClientWinTest` (stop while rendering with a scene kept; stop during loading) | VRAM delta 0 MB (bar 100 MB); stop → finished 0.308 s and 0.492 s (TH-05 2 s) |
+
+[AC-40-1], [AC-40-2], [TH-33] and [TH-34] are proposals in `docs/requirements/review.md` §7 until Suhayb's workbook carries
+them; the tests read the bars from `checks` in `config/tunables.json`.
+
+### Suhayb's checklist
+
+Commands are for **Windows CMD** (Command Prompt) unless marked PowerShell; type them on Windows, not in WSL. The
+renderer is already installed and current (this branch's, installed on 19 Nov by Task 6); only the plugin needs
+installing. Use a stopwatch (your phone) for steps 6 and 7, and write the numbers down: they go into the “rent-A9” row
+above. Take a screenshot of the dialog in steps 4 and 5.
+
+1. **Save any GPU Photo image you want to keep, before the checks.** GPU Photo's job folders are temporary: it keeps
+   the five newest in `%LOCALAPPDATA%\Sunroom\jobs` and deletes older ones, and the Windows tests wrote into that folder
+   on 19 Nov (finding above). In CMD:
+
+   ```
+   explorer "%LOCALAPPDATA%\Sunroom\jobs"
+   ```
+
+   Each `<home>-<yyyyMMdd-HHmmss>` folder has a `final.png`. As of 19 Nov the folder holds only test folders (the four
+   of 18 Nov are gone), so there is probably nothing to copy; if one is yours, copy its `final.png` somewhere safe. From
+   now on, click **Save…** (PNG or JPEG) in the GPU Photo dialog on every image you want to keep. The checks below make
+   new folders that the keep-5 rule may delete later.
+2. **Install the plugin from this branch.** Close every SH3D window first, then open Task Manager (Ctrl+Shift+Esc),
+   **Details**, and check that no `SweetHome3D.exe` is left: SH3D runs as one process, a new start hands over to a
+   running one, and it holds the plugin file open. In **CMD**:
+
+   ```
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan1-speed\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   ```
+
+   or in **PowerShell**:
+
+   ```
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan1-speed\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   ```
+
+   The file is the build of this branch's last commit (Claude rebuilds it after the final review fixes; the name stays
+   `Sunroom-0.1.0.sh3p`, so it replaces the Phase 1 one). Start SH3D: **Tools** shows **GPU Photo…** and **Export Render
+   Scene…**.
+3. **Open `rent-A9`.** **File → Open…**, pick your `rent-A9` home. Leave the 3D view alone. When you close the home at the
+   end, answer **Don't save** to any question: the checks change it (a lamp, the lens) and none of that should reach your
+   file.
+4. **GPU Photo and the lens line.** **Tools → GPU Photo…**. Within a second or two the device line names the GPU
+   (`NVIDIA GeForce RTX 3070 Ti · 8 GB · driver … · LuxCore 2.10.1 · OptiX`). `rent-A9`'s camera uses the Fisheye lens, so
+   a line under the size row reads **The Fisheye lens is not rendered yet: GPU Photo renders this view with the Default
+   lens.** (The size row also shows the lens size, as before.) Pass: the line is there (a long one is cut with “…”;
+   hover it to read all). No-go: no line for a Fisheye camera. If the camera shows another lens, the line names that
+   one; if it is the Default lens there is no line: set Fisheye in step 5 and look then.
+5. **Judge the blank row (screenshot).** When the lens is Default, GPU Photo keeps the line's row but leaves it blank,
+   so the preview does not jump when the lens changes. To see it, leave GPU Photo open and, in SH3D's own window, open
+   **3D view → Create photo…** (SH3D's photo dialog). Drag **Quality** to **Best** (far right): the **Lens:** row
+   appears. Set **Lens:** to **Default**, close that dialog with its window's close button (do not click **Create**: it
+   starts a SunFlow render), and click the GPU Photo window (or **Tools → GPU Photo…**: it comes to the front, no
+   second dialog opens). The row under **Size:** is now an empty gap of about one line before **Quality:**
+   (screenshot). Then set **Lens:** back to **Fisheye** the same way (**Create photo…**, **Lens:**, close, GPU Photo to
+   the front): the line returns and the preview and buttons stay where they were. Tell Claude: **acceptable**, or
+   **collapse** (the row would be hidden for the Default lens, so the dialog grows by one line when the lens is not
+   Default and the preview moves then).
+6. **Render once, note the first render (AC-40-1).** In GPU Photo pick **Standard** and click **Render**, starting the
+   stopwatch at the click. The status line counts m:ss from the click through three lines. Write down:
+   - **Export:** the m:ss on **Exporting the home…** just before it is replaced by **Loading the scene…** (the export,
+     plus the renderer reading the package, about a second more on a big home);
+   - **Loading:** the m:ss when **Loading the scene…** is replaced by **Rendering…** (before this work: about a minute for
+     the load alone);
+   - **First preview:** the stopwatch when the first picture shows in the preview.
+
+   Let it finish (**Done in m:ss**). The first render of `rent-A9` is not judged against 10 s: there was no automated
+   number for it, and these are the figures for the log. Tell Claude if “Loading the scene…” lasts much more than 15
+   seconds: the golden homes load in 3 to 6 s.
+7. **Render again, nothing changed (AC-40-2).** Do not touch the home, the 3D view or any setting. Click **Render**,
+   stopwatch at the click. Pass:
+   - the status line reads **Using the loaded home…** and never **Loading the scene…**;
+   - the first picture shows within about 10 seconds of the click;
+   - the image is the same view as the first one (same framing, furniture and colours).
+
+   Write down the export m:ss and the stopwatch at the first picture again. No-go: **Loading the scene…** appears with
+   nothing changed, or the image differs from the first one. If the line did read **Using the loaded home…** but the
+   picture came after more than 10 seconds because **Exporting the home…** took most of them, the scene was reused: it
+   is the export that is slow. Write the numbers down and tell Claude (the design, §6.1, brings a slow export back to
+   you before more is planned).
+8. **Close and reopen the dialog.** After the render ends, close GPU Photo with **Close**, then **Tools → GPU Photo…**
+   and **Render**. Pass: **Using the loaded home…** again (the renderer keeps the home while SH3D runs, not the
+   dialog). No-go: **Loading the scene…**.
+9. **Move the camera.** In the 3D view, drag with the mouse (or use the arrow keys) to turn or move the view a little.
+   **Render**. Pass: **Using the loaded home…**, and the image shows the new view. No-go: a reload, or the old view.
+10. **Change the home: a lamp off.** In the plan, double-click a lamp (a light: its dialog has **Light power (%)**),
+    note the value of **Light power (%)**, set it to 0, **OK**. **Render**. Pass: **Loading the scene…** for a few seconds
+    (the change is noticed and the home is read again), and the finished image no longer has that lamp's light (a lamp
+    in view looks off). No-go: **Using the loaded home…** after the change (the image would be of the old home).
+11. **Stop while it loads.** Set the lamp's **Light power (%)** back to the value you noted, so the home differs from the
+    last render again. Open Task Manager on **Details** and note the PID of the renderer's `python.exe`. Click
+    **Render**, wait for **Loading the scene…**, and click **Stop**. Pass: **Stopped after m:ss** within 2 seconds, no
+    message that the renderer “did not stop in time”, the same `python.exe` PID, and **Render** works and says
+    **Loading the scene…** again (the half-built scene was dropped). Phase 1's checklist, step 8, said this Stop kills
+    the renderer; that no longer happens for a Stop while loading (it still does for the cold GPU compile and for
+    denoising). No-go: the “did not stop in time” message, or a new PID.
+12. **Go / no-go.** Close the home without saving. Tell Claude “go” or “no-go”, with the numbers from steps 6 and 7, the
+    verdict of step 5 (acceptable or collapse) and what you found. Claude records them in the `rent-A9` row above and in
+    `docs/decisions.md`. A go lets the branch be merged into `main` (with your OK) and Plan 2 (look) start.

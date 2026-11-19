@@ -16,6 +16,7 @@ node_modules/
 # Local tools and test data
 .venv/
 golden/scenes/
+golden/local-scenes.json
 .venv-lux/
 plugin/tools/gltf-validator/node_modules/
 

@@ -28,3 +28,25 @@ for them (site footer: © Space Mushrooms, all rights reserved; some are by comm
 authors). They are downloaded for local testing only: **do not commit or redistribute** the
 `.sh3d` files (`golden/scenes/` is git-ignored). Reference renders made from them stay
 internal too.
+
+## Local homes
+
+Suhayb's own homes join the SunFlow comparison (`ComparisonWinTest`) through
+`golden/local-scenes.json`, which is git-ignored: **never commit it**, nor the homes it names. It
+has the shape of `scenes.json` (a `scenes` list), and every entry in it is compared. An entry
+needs `id`, `file` (the home's absolute Windows path) and `sha256` (of the file now: the test
+refuses a home that has changed since); `required`, `bytes` and `role` are kept as in
+`scenes.json`:
+
+```json
+{
+  "scenes": [
+    {"id": "rent-A9", "file": "C:\\Users\\...\\rent-A9.sh3d", "sha256": "<64 hex digits>",
+     "bytes": 316344901, "required": true, "role": "..."}
+  ]
+}
+```
+
+`plugin/tools/windows_test.sh` stages the list next to `scenes.json`; the homes are read in
+place, never copied or written. After saving a home again, put its new SHA-256 in the list
+(`sha256sum /mnt/c/Users/.../rent-A9.sh3d`).

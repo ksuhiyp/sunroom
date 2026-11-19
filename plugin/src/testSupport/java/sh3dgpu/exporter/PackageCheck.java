@@ -5,6 +5,7 @@ package sh3dgpu.exporter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -54,17 +55,28 @@ public final class PackageCheck {
     return JSON.readTree(text);
   }
 
-  /** The SHA-256 of a file, lowercase hex. */
+  /**
+   * The SHA-256 of a file, lowercase hex. Read in chunks: a package's {@code .glb} or a home may be hundreds of MB,
+   * more than a test JVM's heap holds next to everything else.
+   */
   public static String sha256(Path file) throws IOException {
+    MessageDigest digest;
     try {
-      StringBuilder hex = new StringBuilder();
-      for (byte b : MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))) {
-        hex.append(String.format("%02x", b));
-      }
-      return hex.toString();
+      digest = MessageDigest.getInstance("SHA-256");
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
+    byte[] buffer = new byte[1 << 20];
+    try (InputStream in = Files.newInputStream(file)) {
+      for (int read; (read = in.read(buffer)) != -1; ) {
+        digest.update(buffer, 0, read);
+      }
+    }
+    StringBuilder hex = new StringBuilder();
+    for (byte b : digest.digest()) {
+      hex.append(String.format("%02x", b));
+    }
+    return hex.toString();
   }
 
   /** Everything wrong with the package in {@code folder}; empty when it passes. */
@@ -83,7 +95,7 @@ public final class PackageCheck {
     if (!sha256(glbFile).equals(gltfBlock.path("sha256").asText())) {
       problems.add("gltf.sha256 is not the SHA-256 of " + GLB_NAME);
     }
-    JsonNode gltf = new Glb(glbFile).json;
+    JsonNode gltf = Glb.readJsonChunk(glbFile);
     JsonNode nodes = gltf.path("nodes");
     int root = gltfBlock.path("rootNode").asInt(-1);
     if (root != 0 || !"SH3D_world".equals(nodes.path(0).path("name").asText())) {

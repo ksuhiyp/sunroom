@@ -12,7 +12,8 @@
 #                      tests included; default: every windowsTest class except the tests tagged slow
 #   --include-slow     with no --select: run the tests tagged slow too
 #   -Dname=value       a system property for the test JVM (for example -Dsunroom.vramHog=C:\...\ac-09-2); ASCII
-#                      only (javaw would mangle other characters), and not one the script sets itself
+#                      only (javaw would mangle other characters), and not one the script sets itself, except
+#                      sunroom.compare, which replaces the script's default
 #   --timeout SECONDS  end the run after this long (default 1800). WSL's `timeout` only ends the interop relay and
 #                      leaves javaw.exe running, so the script then kills the run's own javaw.exe, found by a marker
 #                      on its command line, with `taskkill.exe /T /F`; SH3D or any other javaw.exe is never touched.
@@ -22,9 +23,12 @@
 # classes, the jars they need and the golden scenes into %TEMP%\sunroom-wintest (a plain Windows folder, not a
 # \\wsl.localhost path), and runs ConsoleLauncher with the install's runtime\bin\javaw.exe, SH3D's own launcher
 # options (-Xmx2048m, java3d on java.library.path, ...) and never -Djava.awt.headless=true. System properties for
-# the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json), sunroom.out (output folder,
-# copied back) and sunroom.jobs (sunroom.out/plugin-jobs: where GPU Photo... puts its job folders when a test drives
-# it through SH3D's plugin machinery, so a test never writes into, nor prunes, the user's %LOCALAPPDATA%\Sunroom\jobs).
+# the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json and, when there is one, the
+# git-ignored golden/local-scenes.json), sunroom.out (output folder, copied back), sunroom.jobs
+# (sunroom.out/plugin-jobs: where GPU Photo... puts its job folders when a test drives it through SH3D's plugin
+# machinery, so a test never writes into, nor prunes, the user's %LOCALAPPDATA%\Sunroom\jobs) and sunroom.compare
+# (%LOCALAPPDATA%\Sunroom\compare, or -Dsunroom.compare=...: where ComparisonWinTest caches its SunFlow references,
+# kept between runs and never in the jobs folder).
 #
 # Results: plugin/build/test-results/windowsTest/ (JUnit XML and console.log), plugin/build/windows-out/ (what the
 # tests wrote to sunroom.out). Each scene package a test writes to sunroom.out/packages/<name>/ is also copied to
@@ -41,6 +45,7 @@ repo=$(dirname "$here")
 selected=
 include_slow=
 properties=()   # -Dname=value for the test JVM
+compare_given=   # set when -Dsunroom.compare=... replaces the default
 limit=1800   # seconds (--timeout); the longest run, every class with the golden exports, takes a few minutes
 
 log() { echo "windows_test: $*" >&2; }
@@ -53,7 +58,10 @@ while [ $# -gt 0 ]; do
     --include-slow) include_slow=1; shift ;;
     -D*)
       [[ $1 =~ ^-D([A-Za-z0-9_.-]+)= ]] || die "bad system property (want -Dname=value): $1"
-      case ${BASH_REMATCH[1]} in sunroom.golden|sunroom.out|sunroom.jobs|sunroom.wintest.run) die "the script sets ${BASH_REMATCH[1]} itself" ;; esac
+      case ${BASH_REMATCH[1]} in
+        sunroom.golden|sunroom.out|sunroom.jobs|sunroom.wintest.run) die "the script sets ${BASH_REMATCH[1]} itself" ;;
+        sunroom.compare) compare_given=1 ;;
+      esac
       [ -z "$(printf %s "$1" | LC_ALL=C tr -d '\040-\176')" ] || die "$1 is not ASCII: javaw would mangle it"
       properties+=("$1"); shift ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -90,6 +98,15 @@ stage_w=$(wslpath -w "$stage")
 [[ $stage_w =~ ^[A-Za-z]:\\ ]] || die "$stage_w is not on a Windows drive"
 sh3d_w=$(wslpath -w "$sh3d_home")
 
+# ComparisonWinTest's SunFlow cache: %LOCALAPPDATA%\Sunroom\compare, unless -Dsunroom.compare=... names another.
+if [ -z "$compare_given" ]; then
+  local_app=$(cd /mnt/c && cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r') || true
+  [ -n "$local_app" ] || die "could not read %LOCALAPPDATA% from Windows (cmd.exe failed or gave nothing)"
+  [ -z "$(printf %s "$local_app" | LC_ALL=C tr -d '\040-\176')" ] \
+    || die "%LOCALAPPDATA% ($local_app) is not an ASCII path: javaw would mangle it; pass -Dsunroom.compare=<ASCII folder>"
+  properties+=("-Dsunroom.compare=$local_app\\Sunroom\\compare")
+fi
+
 log "staging into $stage_w"
 rm -rf "${stage:?}/lib" "$stage/classes" "$stage/out" "$stage/reports"
 mkdir -p "$stage/lib" "$stage/classes" "$stage/out" "$stage/reports" "$stage/golden"
@@ -106,6 +123,10 @@ if [ -d "$repo/golden/scenes" ]; then
 else
   log "note: no golden/scenes (python3 golden/fetch.py): tests that need golden scenes will not find them"
 fi
+# Suhayb's own homes (git-ignored; golden/README.md, "Local homes"): the list only, each home is read from its own
+# absolute Windows path. A staged copy left by an earlier run goes when the list is gone.
+rm -f "$stage/golden/local-scenes.json"
+[ ! -f "$repo/golden/local-scenes.json" ] || cp "$repo/golden/local-scenes.json" "$stage/golden/"
 
 launcher=(--disable-banner --disable-ansi-colors --fail-if-no-tests --reports-dir "$stage_w\\reports")
 if [ -n "$selected" ]; then

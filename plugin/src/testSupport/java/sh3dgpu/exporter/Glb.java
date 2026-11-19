@@ -7,8 +7,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 /**
  * A {@code .glb} taken apart for tests: the header, the JSON chunk as a tree and where the BIN chunk lies. The parser
@@ -53,6 +55,33 @@ public final class Glb {
       binLength = 0;
       binType = 0;
       binStart = binHeader;
+    }
+  }
+
+  /**
+   * The JSON chunk of a {@code .glb} as a tree, read without its BIN chunk, for packages too big to hold whole (a
+   * large home's {@code .glb} is hundreds of MB).
+   *
+   * @throws IllegalArgumentException if the file does not start with the glTF magic or is shorter than its JSON chunk
+   */
+  public static JsonNode readJsonChunk(Path file) throws IOException {
+    try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+      ByteBuffer header = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN);
+      readFully(channel, header, file);
+      if (header.getInt(0) != MAGIC_GLTF) {
+        throw new IllegalArgumentException(file + " is not a .glb: no glTF magic");
+      }
+      ByteBuffer text = ByteBuffer.allocate(header.getInt(12));
+      readFully(channel, text, file);
+      return JSON.readTree(text.array());
+    }
+  }
+
+  private static void readFully(FileChannel channel, ByteBuffer buffer, Path file) throws IOException {
+    while (buffer.hasRemaining()) {
+      if (channel.read(buffer) < 0) {
+        throw new IllegalArgumentException(file + " is not a .glb: it ends inside its header or JSON chunk");
+      }
     }
   }
 

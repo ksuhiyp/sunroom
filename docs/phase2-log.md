@@ -97,6 +97,58 @@ the AC-07-1 one in item 3.
 `start_s` is the time inside `Start()`, so `render_s − start_s` compares a cold and a warm run. Only warm starts were
 timed in this plan (the `--cold` run was not repeated).
 
+### Re-run after the final fix wave (19 Nov)
+
+The whole-branch review's fixes, with the controller's rulings (every item is marked Resolved in the Plan 1 backlog):
+
+| Commit | What |
+| --- | --- |
+| `2b2c03d` | A test-only jobs root: GPU Photo… reads `-Dsunroom.jobs`, `windows_test.sh` sets it to `sunroom.out/plugin-jobs`, and the home-close test checks its job folder lies there (UC-04) |
+| `a852173` | A stop is also seen after the package is parsed and between textures; a camera failure on a kept scene and a fingerprint failure map like a build failure (`bad-scene`, out of memory told apart); `SceneStats` frozen; the `.glb` reader refuses NORMAL or TEXCOORD_0 counts other than POSITION's and an index past the last vertex (R8); the lens line names the NORMAL lens “Depth of field”, as SH3D does (AC-07-1, AC-40-2) |
+| `8fe5f84` | Test gaps: a failed build empties the shared cache, `start_s` 0.0 for a job stopped before rendering, the golden test keeps the first render's metrics when the second click fails (AC-07-1, AC-40-1, AC-40-2) |
+| `55cf3d5` | Docs: where a stop is not seen in time (above, AC-07-1), the protocol's kept-scene rules, this checklist |
+
+Runs in this order; before each Windows run no SH3D, Java or Python process was running, and none was killed.
+
+1. WSL: `render-core/.venv/bin/pytest -q render-core/tests` 238 passed (221 before the wave);
+   `cd plugin && ./gradlew build` BUILD SUCCESSFUL (unit tests 347, `integrationTest` 9, `validateTestPackages` ok).
+2. `render-core/tools/install_windows.sh`: exit 0. Smoke tests `Python 3.13.17 pyluxcore 2.10.1 sunroom_render 0.1.0`;
+   hello over the plugin's own command (RTX 3070 Ti, 8191 MB, driver 621.01, OptiX); pre-warm 0.83 s and 0.75 s,
+   kernels already cached (`coldBefore` false, within TH-03). The installed package carries the fix wave.
+3. `cd plugin && ./gradlew windowsTest validateTestPackages`: exit 0, BUILD SUCCESSFUL in 4 m 23 s; `windowsTest` 71
+   tests, 0 failures, 0 errors, 0 skipped; `validateTestPackages` ok on all 11 packages. The home-close test's job
+   folder was `%TEMP%\sunroom-wintest\out\plugin-jobs\home-20261119-033012` (back in WSL under
+   `plugin/build/windows-out/plugin-jobs/`), and the user's jobs folder gained none. The lens test passed with “Depth of
+   field” (the line fits the dialog). Stop during loading: stop → finished 0.482 s, phases `[loading]`, the same
+   process, VRAM delta −1 MB, the next render `done` (`[loading, rendering]`, `load_s` 5.235).
+   **`%LOCALAPPDATA%\Sunroom\jobs` before and after the run: the same 12 entries with the same times** (`ac-09-2`,
+   `home-20261119-015607`, `-015641`, `-015719`, `-015750`, `-020756`, the five `m2-*`, `m3-cold`): nothing added,
+   nothing deleted. Unchanged again after step 4.
+4. `.venv/bin/python plugin/tools/m3_check.py --golden`: exit 0, `problems: []`, `GoldenRenderWinTest` 4 tests, 0
+   failures, 141.4 s. Every job `done` on the GPU, not stopped, no notes, 1024 × 768, not black, the home unchanged.
+
+**First render of each home, re-run** (Task 6's figures above stay as they were):
+
+| Home | Read | Export | Load (`load_s`) | Start (`start_s`) | First sample | First preview | Render | Denoise | Total | Frames | Samples | VRAM peak |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | 1.101 | 3.666 | **5.284** | 1.443 | 3.098 | 12.477 | 11.500 | 2.241 | 23.035 | 11 | 76 | 3257 MB |
+| `modern-flat` | 0.817 | 3.282 | **5.155** | 1.015 | 2.651 | 11.483 | 10.850 | 2.157 | 21.769 | 11 | 70 | 3277 MB |
+| `tiny-flat-35m2` | 0.554 | 2.632 | **3.079** | 0.656 | 2.304 | 8.445 | 10.585 | 2.231 | 18.863 | 11 | 66 | 3147 MB |
+| `alps-hotel` | 1.941 | 2.542 | **4.807** | 2.471 | 2.576 | 10.275 | 6.042 | 2.062 | 15.811 | 5 | 69 | 3251 MB |
+
+**Second render, nothing changed, re-run:**
+
+| Home | Phases | `sceneReused` | Load (`load_s`) | Start (`start_s`) | Export | First preview | Total | Samples |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `example7` | reusing, rendering | true | 0.341 | 1.498 | 0.880 | **4.777** | 14.891 | 72 |
+| `modern-flat` | reusing, rendering | true | 0.270 | 0.978 | 0.734 | **4.032** | 13.686 | 65 |
+| `tiny-flat-35m2` | reusing, rendering | true | 0.147 | 0.631 | 0.587 | **3.437** | 13.524 | 65 |
+| `alps-hotel` | reusing, rendering | true | 0.434 | 2.432 | 1.111 | **4.435** | 10.005 | 69 |
+
+First load 3.1 to 5.3 s (Task 6: 3.1 to 5.5 s; bar 10 s, [TH-33]); every second render reused the scene, first preview
+3.4 to 4.8 s (Task 6: 3.3 to 4.3 s; bar 10 s, [TH-34]). The `.glb` reader's new checks (B5) did not slow the first
+load. Warm `start_s` 0.63 to 2.47 s over the eight renders (Task 6: 0.64 to 2.42 s).
+
 ### AC-07-1: a Stop while the scene loads
 
 `RendererClientWinTest.AC_07_1_aStopDuringLoadingEndsTheJobStoppedWithinTH05` (metrics `AC-07-1-stop-loading.json`):
@@ -168,7 +220,8 @@ folder from the system property `sunroom.jobs` when it is set, `plugin/tools/win
 home-close test (`GpuPhotoDialogWinTest.closingTheHomeWhileItRendersClosesItsDialogAndStopsTheJob`), the only test that
 goes through GPU Photo… itself, checks that its job folder lies there and not in `%LOCALAPPDATA%\Sunroom\jobs`. The
 other Windows tests already wrote to folders of their own. The test folders of 19 Nov (`home-*`, 01:56 to 02:07) stay
-in his jobs folder; nothing deletes them but GPU Photo's own prune.
+in his jobs folder; nothing deletes them but GPU Photo's own prune. The re-run after the fix wave left the folder
+unchanged (“Re-run after the final fix wave”, step 3).
 
 ### rent-A9 (from Suhayb's check)
 

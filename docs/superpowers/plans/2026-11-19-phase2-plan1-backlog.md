@@ -22,7 +22,8 @@ The finding stays recorded in `docs/phase2-log.md` as what happened on 19 Nov.
   `sunroom.out/plugin-jobs` and refuses it as a `-D` argument; the home-close test, the only test that goes through
   GPU Photo… itself, asserts that its job folder lies under `sunroom.jobs` and that the user's jobs folder gained no
   folder of its unsaved home. The other Windows tests already used folders of their own. The re-run after the fix wave
-  listed `%LOCALAPPDATA%\Sunroom\jobs` before and after (`docs/phase2-log.md`).
+  listed `%LOCALAPPDATA%\Sunroom\jobs` before and after: the same 12 entries, nothing added or deleted
+  (`docs/phase2-log.md`, “Re-run after the final fix wave”).
 
 ## The branch's final fix wave (resolved)
 

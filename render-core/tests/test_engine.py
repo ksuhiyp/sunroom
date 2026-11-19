@@ -21,6 +21,7 @@ from sunroom_render.config import load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
+from sunroom_render.linear_image import LinearImage
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render.scene_loader import _screen_window, camera_fov_deg
 
@@ -189,6 +190,16 @@ def test_stop_within_th05(tmp_path, probe):
     assert (tmp_path / "job" / "preview.png").is_file()
     assert os.path.isfile(done["images"]["png"]) and os.path.isfile(done["images"]["exr"])
     assert not any("Applying single OIDN" in line for line in log_lines(tmp_path / "job"))
+    assert LinearImage.load(tmp_path / "job" / "final.npz").radiance.any()  # the raw film, as final.exr
+
+
+def assert_zero_linear_image(folder):
+    """A job that did not render leaves a final.npz of the image's shape with no light in it."""
+    image = LinearImage.load(folder / "final.npz")
+    assert image.radiance.shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
+    assert image.radiance.dtype == np.float32
+    assert not image.radiance.any()
+    assert image.unlit_mask is None and image.unlit_colour is None
 
 
 def assert_stopped_before_rendering(done, folder, started):
@@ -204,6 +215,7 @@ def assert_stopped_before_rendering(done, folder, started):
     assert pixels(done["images"]["png"]).max() == 0
     assert pixels(done["images"]["png"]).shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
     assert os.path.isfile(done["images"]["exr"])
+    assert_zero_linear_image(folder)
     assert not any("Allocating intersection device" in line for line in log_lines(folder))
 
 
@@ -311,6 +323,64 @@ def test_png_and_exr_are_denoised_after_the_halt(tmp_path, probe):
     assert len(oidn) == 2  # final.png, then final.exr; none while rendering
     assert oidn[0] < oidn[1] < exr
     assert all("IntelOIDNPlugin" in line for line in lines[oidn[1]:exr])  # the EXR is the second OIDN run's output
+
+
+def film_rgb_of_the_halted_session(monkeypatch):
+    """Records the film's RGB output (bottom row first, as LuxCore has it) when the job writes its final images, the
+    session halted but alive: what final.exr holds when the job does not denoise. Returns the list it appends to."""
+    recorded = []
+    write_final = RenderJob._write_final
+
+    def spy(self, session, *args, **kwargs):
+        film = session.GetFilm()
+        rgb = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, rgb)
+        del film  # a kept film would keep the session alive
+        recorded.append(rgb)
+        return write_final(self, session, *args, **kwargs)
+
+    monkeypatch.setattr(RenderJob, "_write_final", spy)
+    return recorded
+
+
+def test_final_npz_holds_the_exr_pixels(tmp_path, probe, monkeypatch):
+    """UC-31: final.npz is the linear image of final.exr, top row first, saved with the package's tonemap. Without
+    denoising final.exr is the film's RGB output (LuxCore's rows run bottom-up). A job stopped before it rendered
+    writes zeros."""
+    recorded = film_rgb_of_the_halted_session(monkeypatch)
+    path = edited_package(tmp_path / "job", imagePipeline={"tonemap": "filmic"})
+    done, _, _ = render(path, probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert set(done["images"]) == {"png", "exr"}  # the protocol names no npz: it sits in the job folder
+    image = LinearImage.load(tmp_path / "job" / "final.npz")
+    assert image.radiance.shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
+    assert image.radiance.dtype == np.float32
+    assert image.radiance.any()
+    assert np.array_equal(image.radiance, recorded[0][::-1])
+    assert image.tonemap == "filmic"
+    assert image.unlit_mask is None and image.unlit_colour is None  # no unlit materials yet (Task 9)
+    assert not [entry for entry in (tmp_path / "job").iterdir() if entry.name.endswith(".tmp")]
+    # `done` always names images that exist, and a job stopped before it rendered leaves zeros of the same shape
+    job = RenderJob(RenderRequest(package(tmp_path / "stopped"), device="cpu"), Events(), CONFIG, probe)
+    job.stop()
+    assert job.run()["type"] == "done"
+    assert_zero_linear_image(tmp_path / "stopped")
+    assert LinearImage.load(tmp_path / "stopped" / "final.npz").tonemap == "auto"  # the package's, from its JSON
+
+
+def test_final_npz_is_denoised_when_the_exr_is(tmp_path, probe, monkeypatch):
+    """UC-31: with denoising final.npz holds the guided OIDN output that final.exr holds, not the raw film, and takes
+    no OIDN run of its own (still one for final.png and one for final.exr)."""
+    recorded = film_rgb_of_the_halted_session(monkeypatch)
+    done, _, _ = render(package(tmp_path / "job", {"haltSamples": 64, "haltTime_s": None}), probe, device="cpu",
+                        denoise=True)
+    assert done["type"] == "done", done
+    radiance = LinearImage.load(tmp_path / "job" / "final.npz").radiance
+    assert radiance.shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
+    assert np.isfinite(radiance).all() and radiance.any()
+    assert not np.array_equal(radiance, recorded[0][::-1])  # the denoiser changed the pixels
+    assert np.allclose(radiance.mean(), recorded[0].mean(), rtol=0.2)  # and kept the light: the same image, cleaned
+    assert oidn_runs(tmp_path / "job") == 2
 
 
 def test_night_without_lights_is_black_not_error(tmp_path, probe):

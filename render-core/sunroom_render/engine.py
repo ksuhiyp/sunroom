@@ -21,6 +21,10 @@ stalled the render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). A 
 (ruling R17): final.png comes from PREVIEW and final.exr is the raw film. LuxCore's float buffers are bottom-up, so
 rows are flipped before a PNG is written.
 
+Every job also writes final.npz (linear_image.LinearImage): the pixels of final.exr, top row first, with the package's
+tonemap. Without denoising they are the film's RGB output; with it, the LINEAR pipeline's output that final.exr was
+saved from, read back without running OIDN a third time. A job stopped before it rendered writes zeros.
+
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
 compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image.
@@ -42,6 +46,7 @@ from sunroom_render import devices
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
+from sunroom_render.linear_image import LinearImage
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
 
@@ -188,6 +193,7 @@ class RenderJob:
         denoise = quality["denoise"] if self.req.denoise is None else self.req.denoise
         gpu = self._gpu(self.req.device or quality["device"], notes)
         width, height = render["image"]["width"], render["image"]["height"]
+        tonemap = render["imagePipeline"]["tonemap"]
 
         with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
                 devices.log_sink(partial(self._log, log)):
@@ -215,7 +221,7 @@ class RenderJob:
                 # Last check before Start(), which on a cold kernel cache compiles for minutes and cannot be stopped
                 stopped = self._stop.is_set()
                 if stopped:
-                    png, exr = _write_blank(folder, width, height)
+                    png, exr = _write_blank(folder, width, height, tonemap)
                 else:
                     began = time.monotonic()
                     lux.session.Start()
@@ -228,7 +234,8 @@ class RenderJob:
                     samples = _poll(lux.session)[0]
                     render_s = time.monotonic() - began
                     lux.session.Stop()
-                    png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, denoise, notes)
+                    png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, denoise, notes,
+                                                            tonemap)
                 if stopped:
                     notes.append(STOPPED_NOTE)
                 vram_peak = vram.finish() if vram else None
@@ -401,9 +408,11 @@ class RenderJob:
                 return first_sample_s, False
         return first_sample_s, True
 
-    def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str]):
-        """final.png and final.exr from the halted session: from FINAL and LINEAR when denoising, else from PREVIEW
-        and the raw film. Returns their paths and the seconds spent on the denoised outputs (two OIDN runs)."""
+    def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str],
+                     tonemap: str):
+        """final.png, final.exr and final.npz from the halted session: from FINAL and LINEAR when denoising, else from
+        PREVIEW and the raw film. Returns the PNG's and the EXR's paths and the seconds spent on the denoised outputs
+        (two OIDN runs: the npz takes the EXR's pixels from the film's LINEAR output, which the EXR's save just made)."""
         png, exr = folder / "final.png", folder / "final.exr"
         film = session.GetFilm()
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
@@ -420,9 +429,12 @@ class RenderJob:
             linear = pyluxcore.Properties()
             linear.Set(pyluxcore.Property("index", LINEAR))
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, linear)
+            # SaveOutput ran the pipeline and left its result in the film: read it without running OIDN again
+            film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         denoise_s = time.monotonic() - began if denoise else 0.0
+        LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap).save(folder / "final.npz")
         return png, exr, denoise_s
 
     def _log(self, file: TextIO, message: str) -> None:
@@ -467,9 +479,9 @@ def _write_png(film, index: int, path: Path) -> bool:
     return _save_png((np.clip(pixels[::-1], 0, 1) * 255 + 0.5).astype(np.uint8), path)
 
 
-def _write_blank(folder: Path, width: int, height: int) -> tuple[Path, Path]:
-    """Black final.png and final.exr for a job stopped before it rendered, so `done` always names existing images.
-    The EXR comes from a stand-alone film: no session, no GPU."""
+def _write_blank(folder: Path, width: int, height: int, tonemap: str) -> tuple[Path, Path]:
+    """Black final.png and final.exr, and a zero final.npz, for a job stopped before it rendered, so `done` always
+    names existing images. The EXR comes from a stand-alone film: no session, no GPU."""
     png, exr = folder / "final.png", folder / "final.exr"
     if not _save_png(np.zeros((height, width, 3), dtype=np.uint8), png):
         raise JobError("internal", f"{png} is locked by another program")
@@ -478,6 +490,7 @@ def _write_blank(folder: Path, width: int, height: int) -> tuple[Path, Path]:
                         "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(exr)}.items():
         settings.Set(pyluxcore.Property(name, value))
     pyluxcore.Film(settings, True, False).SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
+    LinearImage(np.zeros((height, width, 3), dtype=np.float32), None, None, tonemap).save(folder / "final.npz")
     return png, exr
 
 

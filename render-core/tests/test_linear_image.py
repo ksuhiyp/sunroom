@@ -1,0 +1,98 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""LinearImage: the linear image file of a job (`final.npz`), saved whole or not at all (UC-31)."""
+import os
+
+import numpy as np
+import pytest
+
+from sunroom_render.linear_image import LinearImage
+
+HEIGHT, WIDTH = 6, 8
+
+
+def full_image(tonemap="auto"):
+    """An image with every layer, from a seeded generator (values that float32 rounds, so equality means bit for bit)."""
+    rng = np.random.default_rng(31)
+    return LinearImage(
+        radiance=(rng.random((HEIGHT, WIDTH, 3)) * 40).astype(np.float32),
+        unlit_mask=(rng.random((HEIGHT, WIDTH)) > 0.5).astype(np.float32),
+        unlit_colour=rng.random((HEIGHT, WIDTH, 3)).astype(np.float32),
+        tonemap=tonemap)
+
+
+def assert_same(loaded, saved):
+    assert loaded.tonemap == saved.tonemap
+    for name in ("radiance", "unlit_mask", "unlit_colour"):
+        wanted, got = getattr(saved, name), getattr(loaded, name)
+        if wanted is None:
+            assert got is None, name
+        else:
+            assert got.dtype == wanted.dtype and got.shape == wanted.shape, name
+            assert got.tobytes() == wanted.tobytes(), name  # bit for bit, NaNs and -0.0 included
+
+
+def test_save_then_load_round_trips_every_field(tmp_path):
+    image = full_image("filmic")
+    image.save(tmp_path / "final.npz")
+    assert_same(LinearImage.load(tmp_path / "final.npz"), image)
+
+
+def test_layers_that_are_none_stay_none(tmp_path):
+    image = LinearImage(np.ones((HEIGHT, WIDTH, 3), dtype=np.float32), None, None, "linear")
+    image.save(tmp_path / "final.npz")
+    loaded = LinearImage.load(tmp_path / "final.npz")
+    assert loaded.unlit_mask is None and loaded.unlit_colour is None
+    assert_same(loaded, image)
+
+
+def test_one_unlit_layer_alone_stays_alone(tmp_path):
+    image = full_image()
+    image.unlit_colour = None
+    image.save(tmp_path / "final.npz")
+    assert_same(LinearImage.load(tmp_path / "final.npz"), image)
+
+
+def test_save_is_uncompressed_and_leaves_no_temporary_file(tmp_path):
+    image = full_image()
+    image.save(tmp_path / "final.npz")
+    assert [path.name for path in tmp_path.iterdir()] == ["final.npz"]
+    # np.savez without compression stores the raw array: the file is at least as big as the radiance
+    assert (tmp_path / "final.npz").stat().st_size >= image.radiance.nbytes
+    with np.load(tmp_path / "final.npz", allow_pickle=False) as archive:  # a plain archive: no pickled objects
+        assert "radiance" in archive.files
+
+
+def test_saving_over_an_existing_file_replaces_it_in_one_step(tmp_path, monkeypatch):
+    """A reader never sees a half-written file: the new content is written next to it and moved over it."""
+    path = tmp_path / "final.npz"
+    old, new = full_image("linear"), full_image("filmic")
+    old.save(path)
+    moves = []
+    real_replace = os.replace
+
+    def replace(source, destination):
+        moves.append((source, destination))
+        assert_same(LinearImage.load(source), new)  # when it is moved, it is complete
+        assert_same(LinearImage.load(path), old)  # and the old file was still there, whole
+        real_replace(source, destination)
+
+    monkeypatch.setattr("sunroom_render.linear_image.os.replace", replace)
+    new.save(path)
+    assert len(moves) == 1 and moves[0][1] == path and moves[0][0] != path
+    assert_same(LinearImage.load(path), new)
+    assert [entry.name for entry in tmp_path.iterdir()] == ["final.npz"]
+
+
+def test_a_failed_save_keeps_the_old_file_and_leaves_no_temporary_one(tmp_path, monkeypatch):
+    path = tmp_path / "final.npz"
+    old = full_image("linear")
+    old.save(path)
+
+    def refuse(source, destination):
+        raise PermissionError("a reader holds the file open")
+
+    monkeypatch.setattr("sunroom_render.linear_image.os.replace", refuse)
+    with pytest.raises(PermissionError):
+        full_image("filmic").save(path)
+    assert_same(LinearImage.load(path), old)
+    assert [entry.name for entry in tmp_path.iterdir()] == ["final.npz"]

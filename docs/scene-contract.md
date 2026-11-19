@@ -402,8 +402,11 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   key of 0.18), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear` reaches
   255 at x = 1).
 - **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
-  `config/tunables.json` and nowhere else (`referenceLuminance` is provisional until it is measured on the golden
-  day homes, with `tone.log_average_luminance`; Phase 2 Plan 2's calibration, Task 11, sets the final values). The
+  `config/tunables.json` and nowhere else. `referenceLuminance` is the median L̄ (`tone.log_average_luminance`, in
+  LuxCore's radiance units) of the four golden day homes in the Phase 1 baseline of 20 Nov 2026
+  (`plugin/tools/compare.py`, run folder `%LOCALAPPDATA%\Sunroom\compare\20261120-021630`): Example7 385.076, Modern
+  Flat 29.512, Tiny Flat 98.085, Alps Hotel 5445.613, median 241.581. Phase 2 Plan 2's calibration (Task 11) sets
+  the final values. The
   package carries `tonemap` and the `exposure_EV` the job starts with (−20 to 20, the schema's range; GPU Photo's
   brightness from Phase 2 Plan 2 Task 4); the protocol's `tone` message changes the exposure of a running or finished
   job. The re-tone bar is TH-35 (proposed: 2 s at 1024 × 768), `checks.retoneMax_s`.

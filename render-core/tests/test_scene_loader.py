@@ -11,9 +11,11 @@ import pytest
 from PIL import Image
 
 import fixturegen
+from sunroom_render import engine, tone
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
+from sunroom_render.linear_image import LinearImage
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene, camera_fov_deg
 
 CONFIG = load_config()
@@ -54,6 +56,7 @@ def test_scene_counts(tmp_path):
     assert stats.triangles == fixturegen.TRIANGLES
     assert stats.point_lights == 1
     assert stats.sun is True
+    assert stats.unlit is False  # the fixture room has no unlit material
     assert stats.notes == ()
     assert scene.GetObjectCount() == len(package.gltf.primitives)
 
@@ -421,3 +424,171 @@ def test_point_light_radiance_follows_the_colour_per_channel(tmp_path, colour):
     tinted = lit_wall_radiance(tmp_path / "tinted", colour)
     assert white.min() > 0
     assert tinted / white == pytest.approx(colour, rel=0.03)
+
+
+# Unlit materials (T11, AC-15-3): real renders (PATHCPU) of a panel under different lights, read the way the engine reads
+# them (its film outputs and `read_unlit_layers`) and toned by `tone.display`.
+UNLIT_COLOUR = (0.9, 0.3, 0.1)  # linear; the brief's panel
+UNLIT_SAMPLES = 32
+UNLIT_SIZE = (96, 72)  # width, height
+EXPOSURE_OFFSETS = (-1.0, 0.0, 1.0)  # EV
+LAMP_POSITION = [0.8, -1.2, 1.6]
+SUN_DIRECTION = [0.3, -0.4, 0.866]  # towards the sun: from the camera's side, high; the panel's front is lit
+
+
+def unlit_package(*, lamp_W=None, sun=False, panel="unlit", double_sided=False, camera_y=-3.0):
+    """A grey floor (lit, matte) with a 1 m square panel standing on it in the plane y = 0, its front side towards -y.
+    The camera is at y = `camera_y` (behind the panel when positive) and looks at it. `panel` is "unlit" (colour
+    UNLIT_COLOUR), "black" (a black lit material: what an unlit panel would be if it lit nothing and showed nothing)
+    or "lit" (the same colour as an ordinary matte material). One point light of `lamp_W` watts, and the sun with its
+    sky, are optional."""
+    width, height = UNLIT_SIZE
+    floor = Primitive(np.array([[-3, -4, 0], [3, -4, 0], [3, 3, 0], [-3, 3, 0]], dtype=np.float32),
+                      np.tile(np.array([0, 0, 1], dtype=np.float32), (4, 1)), None,
+                      np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32), 0, 0)
+    # counter-clockwise seen from -y: the front side faces the camera at y < 0
+    corners = np.array([[-0.5, 0, 0], [0.5, 0, 0], [0.5, 0, 1], [-0.5, 0, 1]], dtype=np.float32)
+    front = Primitive(corners, np.tile(np.array([0, -1, 0], dtype=np.float32), (4, 1)), None,
+                      np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32), 1, 1)
+    colours = {"unlit": UNLIT_COLOUR, "black": (0, 0, 0), "lit": UNLIT_COLOUR}
+    material = {"pbrMetallicRoughness": {"baseColorFactor": [*colours[panel], 1], "roughnessFactor": 1}}
+    if panel == "unlit":
+        material["extensions"] = {"KHR_materials_unlit": {}}
+    if double_sided:
+        material["doubleSided"] = True
+    document = {"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1], "roughnessFactor": 1}},
+                              material]}
+    lamps = [] if lamp_W is None else [{"position": LAMP_POSITION, "radius_m": fixturegen.LAMP_RADIUS_M,
+                                       "color": [1, 1, 1], "power_W": lamp_W}]
+    direction = 1 if camera_y < 0 else -1
+    render = {
+        "image": {"width": width, "height": height},
+        "camera": {"position": [0, camera_y, 0.8], "forward": [0, direction, 0], "up": [0, 0, 1],
+                   "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
+        "environment": {"sun": {"enabled": sun, "direction": SUN_DIRECTION, "turbidity": 6},
+                        "sky": {"mode": "physical"} if sun else {"mode": "none"}},
+        "lights": {"point": lamps},
+    }
+    return Package(render, Gltf(document, [floor, front], []), None)
+
+
+def render_unlit_image(package, work, samples=UNLIT_SAMPLES):
+    """The package rendered on the CPU and read as the engine does: a `LinearImage` (radiance, the unlit layers)."""
+    scene, stats = build_scene(package, work, CONFIG)
+    width, height = package.render["image"]["width"], package.render["image"]["height"]
+    values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": samples,
+              "film.width": width, "film.height": height,
+              "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(work / "unused.exr")}
+    if stats.unlit:
+        values |= engine.unlit_film_outputs(1, work)
+    settings = pyluxcore.Properties()
+    for name, value in values.items():
+        settings.Set(pyluxcore.Property(name, value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    session.Start()
+    while not session.HasDone():
+        time.sleep(0.01)
+        session.UpdateStats()
+    session.Stop()
+    film = session.GetFilm()
+    radiance = np.zeros((height, width, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
+    mask, colour = engine.read_unlit_layers(film) if stats.unlit else (None, None)
+    return LinearImage(radiance[::-1], mask, colour, "auto")
+
+
+def solid_pixels(mask, margin=2):
+    """The pixels at least `margin` pixels inside the unlit surface (coverage 1 all round), as a boolean image."""
+    inside = mask >= 0.999
+    for _ in range(margin):
+        eroded = inside.copy()
+        eroded[1:] &= inside[:-1]
+        eroded[:-1] &= inside[1:]
+        eroded[:, 1:] &= inside[:, :-1]
+        eroded[:, :-1] &= inside[:, 1:]
+        inside = eroded
+    return inside
+
+
+def srgb_8_bit(colour):
+    return np.rint(tone.srgb_encode(np.array(colour, dtype=np.float32)) * 255)
+
+
+@pytest.mark.parametrize("light", ["lamp 30 W", "lamp 240 W", "sun"])
+def test_AC_15_3_unlit_shows_its_colour_whatever_the_light(tmp_path, light):
+    """T11: an unlit panel of colour (0.9, 0.3, 0.1) is srgb_encode(colour) x 255 (within 2) under a dim lamp, a strong
+    lamp and the sun, at the automatic exposure and one stop either side of it."""
+    lamp_W = {"lamp 30 W": 30, "lamp 240 W": 240}.get(light)
+    image = render_unlit_image(unlit_package(lamp_W=lamp_W, sun=light == "sun"), tmp_path)
+    solid = solid_pixels(image.unlit_mask)
+    assert solid.sum() > 100  # the panel is there to be measured
+    assert image.radiance[~solid].max() > 0.01  # and something else is lit, so the exposure has a scene to follow
+    for offset in EXPOSURE_OFFSETS:
+        rgb, _ = tone.display(image, offset, CONFIG.tunables)
+        assert np.abs(rgb[solid].astype(float) - srgb_8_bit(UNLIT_COLOUR)).max() <= 2, (light, offset)
+
+
+def test_AC_15_3_unlit_lights_nothing(tmp_path):
+    """T11: the floor beside an unlit panel is as bright as the floor beside a black panel, within 1 % (the planning
+    measurement: 22.972 against 22.971), where a lit panel of the same colour would add several per cent."""
+    unlit = render_unlit_image(unlit_package(lamp_W=240), tmp_path / "unlit")
+    black = render_unlit_image(unlit_package(lamp_W=240, panel="black"), tmp_path / "black")
+    lit = render_unlit_image(unlit_package(lamp_W=240, panel="lit"), tmp_path / "lit")
+    floor = unlit.unlit_mask == 0  # everything but the panel (the room has no walls: only the floor is lit)
+    light = {name: image.radiance[floor].mean(axis=0) for name, image in (("unlit", unlit), ("black", black), ("lit", lit))}
+    assert light["black"].min() > 0
+    assert light["unlit"] / light["black"] == pytest.approx([1, 1, 1], abs=0.01)
+    assert (light["lit"] / light["black"]).max() > 1.03  # the test can tell: an ordinary panel lights the floor
+
+
+def test_AC_15_3_unlit_edge_pixels_keep_the_colour_with_the_sky_behind(tmp_path):
+    """A pixel the panel covers in part holds the panel's colour, with the mask saying how much of the pixel it is: not
+    the colour times the coverage, and not the sky behind it added, which LuxCore's EMISSION output does (10^5 times
+    the colour at such a pixel). The panel's top edge borders the sky here."""
+    image = render_unlit_image(unlit_package(lamp_W=240, sun=True), tmp_path)
+    edge = (image.unlit_mask > 0.05) & (image.unlit_mask < 0.95)
+    assert edge.sum() > 20
+    assert image.unlit_colour[edge] / np.array(UNLIT_COLOUR) == pytest.approx(1.0, abs=0.05)
+    assert image.radiance[edge].max() > 0  # something is there to be mixed with
+
+
+@pytest.mark.parametrize("camera_y", [-3.0, 3.0], ids=["from the front", "from behind"])
+def test_a_double_sided_unlit_panel_shows_its_colour_from_behind(tmp_path, camera_y):
+    """T11, G6: emission is one-sided, so a double-sided unlit panel gets a reversed copy; both its faces show its
+    colour, every pixel of the face right (the copy sits a hair behind the face: with two coplanar faces the same one
+    won every tie, and the back showed black)."""
+    image = render_unlit_image(unlit_package(lamp_W=240, double_sided=True, camera_y=camera_y), tmp_path)
+    solid = solid_pixels(image.unlit_mask)
+    assert solid.sum() > 100
+    rgb, _ = tone.display(image, 0.0, CONFIG.tunables)
+    assert np.abs(rgb[solid].astype(float) - srgb_8_bit(UNLIT_COLOUR)).max() <= 2
+
+
+def test_a_single_sided_unlit_panel_is_black_from_behind(tmp_path):
+    """Without `doubleSided` no copy is made: the panel's back side emits nothing (what the reversed copy is for)."""
+    image = render_unlit_image(unlit_package(lamp_W=240, camera_y=3.0), tmp_path)
+    solid = solid_pixels(image.unlit_mask)
+    assert solid.sum() > 100
+    rgb, _ = tone.display(image, 0.0, CONFIG.tunables)
+    assert rgb[solid].max() == 0
+
+
+def test_the_reversed_copy_is_not_counted_and_lights_the_same(tmp_path):
+    """The stats describe the package: a copy adds an object to the scene, not triangles; a scene without unlit
+    materials says so."""
+    _, _, plain_stats = build(tmp_path / "plain")
+    assert plain_stats.unlit is False
+    single = unlit_package()
+    one_sided_scene, one_sided = build_scene(single, tmp_path / "single", CONFIG)
+    double_scene, double = build_scene(unlit_package(double_sided=True), tmp_path / "double", CONFIG)
+    assert one_sided.unlit and double.unlit
+    assert one_sided.triangles == double.triangles == 4
+    assert double_scene.GetObjectCount() == one_sided_scene.GetObjectCount() + 1
+
+
+def test_unlit_is_found_on_a_primitive_that_is_drawn(tmp_path):
+    """`unlit` is about what the camera can see in the scene: a primitive without triangles does not count."""
+    package = unlit_package()
+    package.gltf.primitives[1].indices = package.gltf.primitives[1].indices[:0]
+    _, stats = build_scene(package, tmp_path, CONFIG)
+    assert stats.unlit is False

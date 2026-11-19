@@ -1,7 +1,8 @@
 # Scene contract v0.1 (draft)
 
 Status: **draft for review**, Phase 0 step 3, 16 Nov 2026. The renderer side is built (Phase 1 Plan 1,
-`render-core/`; it renders unlit and emissive materials as matte, Phase 1 design §6.2). The exporter side is built
+`render-core/`; it renders emissive materials as matte, Phase 1 design §6.2; unlit ones as their own colour since Phase 2
+Plan 2, §5). The exporter side is built
 too (Phase 1 Plan 2, package `sh3dgpu.exporter`, 17 Nov 2026): the four required golden homes export, pass the glTF
 validator and the schema, and render on the GPU (M2, `docs/phase1-log.md`). What Phase 1 writes of this contract,
 and what it leaves for Phase 2: §12.
@@ -125,7 +126,27 @@ or glossiness 10^(−ln s / ln 5)) are engine-specific and dropped. Calibrated i
 a material test scene.
 
 Renderer requirement for unlit: the surface shows its colour unchanged by lights and does not
-light other surfaces (AC-15-3).
+light other surfaces (AC-15-3). As built (Phase 2 Plan 2, renderer 0.2.0), because LuxCore 2.10.1 cannot hide a
+surface's light from other surfaces (`visibility.indirect.*.enable = false` did not stop a matte panel from lighting
+the floor beside it):
+
+- **Material.** An unlit material (`KHR_materials_unlit`, and no texture: a textured material stays textured, the table's
+  order) is a LuxCore `matte` with `kd` 0 whose `emission` is its colour at `emission.gain` 1e-4 per channel
+  (`materials.UNLIT_GAIN`), and material `id` 4242 (`materials.UNLIT_ID`), the same for every unlit material. At that gain
+  it lights the floor beside it as a black panel does (22.972 against 22.971, measured; AC-15-3's second test holds the
+  floor within 1 %).
+- **Both faces.** LuxCore emits from the front of a surface only. A primitive whose material says `doubleSided` gets a
+  reversed copy (winding and normals reversed, same material), 0.1 mm behind its face along the reversed normal: two
+  coplanar faces tie, and the same one wins every pixel. The copy is not counted in the scene's triangles.
+- **Film.** When the scene has an unlit material, the job adds two film outputs: BY_MATERIAL_ID for id 4242 (the radiance
+  carried by paths whose first hit is an unlit material: colour × 1e-4 × the coverage of the pixel) and MATERIAL_ID_MASK
+  (that coverage, 0 to 1). EMISSION would also hold every light the camera sees directly, so at the edge of an unlit
+  surface with sky behind it the colour came out 10^5 times too large; BY_MATERIAL_ID does not.
+- **Image.** `final.npz` then carries `unlit_mask` (the coverage m) and `unlit_colour` (BY_MATERIAL_ID ÷ (1e-4 × m): the
+  surface's own colour), next to the radiance. Section 13: after toning, a pixel they cover is
+  (1 − m) × toned + m × sRGB(clip(colour, 0, 1)), at every exposure, in previews, `final.png` and re-tones alike, and
+  the automatic exposure leaves the pixels with m ≥ 0.5 out. The unlit colour is SH3D's own colour exactly, put through
+  the sRGB curve once; SunFlow puts the raw colour through its own curve, so the two differ a little.
 
 Renderer requirement for thin glass (Phase 0 finding): glass written without
 `KHR_materials_volume` is thin-walled and must let **shadow rays through** (LuxCore `archglass`).
@@ -363,7 +384,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   k = key / (L̄^a · L_ref^(1 − a)),  L̄ = exp(mean(log(max(Y, luminanceFloor))))
 
   where Y is the Rec. 709 luminance (0.2126 R + 0.7152 G + 0.0722 B) of each linear pixel, the mean is taken over
-  the image's pixels except the unlit materials' (whose own colour is put back after toning, Phase 2 Plan 2 Task 9),
+  the image's pixels except the unlit materials' (those they cover by half or more; their own colour is put back after
+  toning, section 5),
   `a` is the adaptation and L_ref the reference luminance. With `a` = 1 every image is brought to the key, so a night
   render would look as bright as a day one; with `a` = 0 every image gets one fixed exposure, key / L_ref. Between
   them, an image 100 times darker than another gets 100^a times the exposure (a = 0.8: about 5.3 EV more for 6.6 EV

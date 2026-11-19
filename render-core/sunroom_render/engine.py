@@ -58,6 +58,7 @@ from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
 from sunroom_render.linear_image import LinearImage
+from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
 
@@ -163,6 +164,7 @@ class RenderJob:
         self._started = time.monotonic()
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
+        self._unlit = False  # the scene has unlit materials: previews and the final image carry their layers
 
     def set_exposure(self, exposure_ev: float) -> None:
         """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
@@ -233,11 +235,12 @@ class RenderJob:
                     stats, reused = self._load_scene(raw, lux)
                     if stats is not None:  # None: a stop ended the build
                         notes = list(stats.notes) + notes
+                        self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
                 if not self._stop.is_set():
-                    settings = self._settings(folder, width, height, halts, gpu, denoise)
+                    settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
                         preparing = not lux.config.HasCachedKernels()
@@ -351,7 +354,7 @@ class RenderJob:
         return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
 
     def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
-                  denoise: bool) -> pyluxcore.Properties:
+                  denoise: bool, unlit: bool = False) -> pyluxcore.Properties:
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -376,6 +379,9 @@ class RenderJob:
             # textures (Phase 0)
             values |= {"film.outputs.2.type": "ALBEDO", "film.outputs.2.filename": str(folder / "albedo.exr"),
                        "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
+        if unlit:  # the layers of the unlit materials, numbered after the outputs above (read_unlit_layers)
+            used = [int(name.split(".")[2]) for name in values if name.startswith("film.outputs.")]
+            values |= unlit_film_outputs(max(used) + 1, folder)
         # Linear images only: the renderer tones them (tone.display). PREVIEW is an identity, LINEAR guided OIDN alone
         values |= {f"film.imagepipelines.{PREVIEW}.0.type": "TONEMAP_LINEAR",
                    f"film.imagepipelines.{PREVIEW}.0.scale": 1.0}
@@ -440,7 +446,8 @@ class RenderJob:
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
         exposure_ev = self._exposure()
-        rgb, _ = tone.display(LinearImage(radiance[::-1], None, None, tonemap), exposure_ev, self._config.tunables)
+        mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
+        rgb, _ = tone.display(LinearImage(radiance[::-1], mask, colour, tonemap), exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
 
     def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str],
@@ -468,7 +475,8 @@ class RenderJob:
             film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
-        image = LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap)
+        mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
+        image = LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap)
         png, exposure = self._write_toned(image, folder)
         denoise_s = time.monotonic() - began if denoise else 0.0
         return png, exr, denoise_s, exposure
@@ -511,6 +519,46 @@ class RenderJob:
 
     def _elapsed(self) -> float:
         return _round(time.monotonic() - self._started)
+
+
+def unlit_film_outputs(first: int, folder: Path) -> dict[str, object]:
+    """LuxCore film outputs `film.outputs.<first>` and `<first + 1>` for the unlit materials (T11): BY_MATERIAL_ID, the
+    radiance of the paths whose first hit is a material with id UNLIT_ID, and MATERIAL_ID_MASK, how much of each pixel
+    such a hit covers; `read_unlit_layers` reads them. `first` must be above the numbers of the outputs the job already
+    has. Neither is ever written (the engine saves its own images), but LuxCore wants a file name in a format it can
+    write: `.exr`.
+
+    BY_MATERIAL_ID, not EMISSION. EMISSION is the radiance of every light the camera sees directly (sky, sun, lamps),
+    so a pixel the unlit surface covers in part, with sky behind it, held 10^5 times its colour (measured, CPU and GPU).
+    BY_MATERIAL_ID holds only what the unlit material's own paths carry: colour x UNLIT_GAIN x coverage, exactly (measured
+    on the CPU, within 1.6 % at a few edge pixels, and on the GPU, exactly)."""
+    return {
+        f"film.outputs.{first}.type": "BY_MATERIAL_ID",
+        f"film.outputs.{first}.id": UNLIT_ID,
+        f"film.outputs.{first}.filename": str(Path(folder) / "unlit-colour.exr"),
+        f"film.outputs.{first + 1}.type": "MATERIAL_ID_MASK",
+        f"film.outputs.{first + 1}.id": UNLIT_ID,
+        f"film.outputs.{first + 1}.filename": str(Path(folder) / "unlit-mask.exr"),
+    }
+
+
+def read_unlit_layers(film) -> tuple[np.ndarray, np.ndarray]:
+    """The unlit layers of a film that has `unlit_film_outputs`: (mask, colour), float32, top row first. `mask`
+    (height, width) is the share of each pixel the unlit materials cover, 0 to 1. `colour` (height, width, 3) is their
+    own colour, the radiance they carry divided by UNLIT_GAIN and by the coverage (the film holds colour x gain x
+    coverage), so an anti-aliased edge pixel keeps the surface's colour and the mask says how much of the pixel it is;
+    it is 0 where the coverage is 0."""
+    height, width = film.GetHeight(), film.GetWidth()
+    mask = np.empty((height, width), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.MATERIAL_ID_MASK, mask)
+    carried = np.empty((height, width, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.BY_MATERIAL_ID, carried)
+    mask, carried = mask[::-1], carried[::-1]  # LuxCore's rows run bottom-up
+    colour = np.zeros(carried.shape, dtype=np.float32)
+    covered = mask > 0
+    if covered.any():  # a scene with unlit materials the camera does not see leaves both layers empty
+        colour[covered] = carried[covered] / (UNLIT_GAIN * mask[covered][:, None])
+    return np.ascontiguousarray(mask), colour
 
 
 def retone(job: Path, exposure_ev: float, config: Config) -> dict:

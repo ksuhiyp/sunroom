@@ -8,7 +8,7 @@ import pytest
 import fixturegen
 from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
-from sunroom_render.materials import material_props
+from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, material_props
 
 TOLERANCE = 1e-6
 TUNABLES = load_config().tunables
@@ -170,10 +170,47 @@ def test_untextured_blend_is_constant_opacity():
     assert own(props, "transparency") == pytest.approx(0.6, abs=TOLERANCE)
 
 
-def test_unlit_is_matte_in_phase_1():
-    props = props_of(material(roughness=0.29, extensions={"KHR_materials_unlit": {}}))
+UNLIT = {"KHR_materials_unlit": {}}
+
+
+def test_AC_15_3_unlit_is_a_faint_emitter_with_the_shared_id():
+    """T11: an unlit material is a black matte surface that emits its own colour at a gain so small it lights nothing
+    (measured: gain 1e-4 lit the floor as a black panel did), and every unlit material shares one material id, so that
+    the renderer can find them all in the image. Whatever roughness the material carries, it stays matte."""
+    props = props_of(material(roughness=0.29, extensions=UNLIT))
     assert own(props, "type") == "matte"
-    assert own(props, "kd") == COLOUR[:3]
+    assert own(props, "kd") == [0.0, 0.0, 0.0]
+    assert own(props, "emission") == COLOUR[:3]
+    assert own(props, "emission.gain") == [UNLIT_GAIN] * 3  # LuxCore's gain is a colour: one value per channel
+    assert own(props, "id") == UNLIT_ID
+    assert (UNLIT_ID, UNLIT_GAIN) == (4242, 1e-4)  # the planning measurement's values
+
+
+def test_unlit_with_opacity_keeps_its_transparency():
+    """A transparent shape with no Material is unlit and blended (R11): it still shows through."""
+    props = props_of(material(colour=[0.2, 0.4, 0.6, 0.6], extensions=UNLIT, alphaMode="BLEND"))
+    assert own(props, "emission") == COLOUR[:3]
+    assert own(props, "transparency") == pytest.approx(0.6, abs=TOLERANCE)
+
+
+def test_only_unlit_materials_carry_the_unlit_id():
+    """The mask of the unlit materials must not catch a lit, glass or mirror material."""
+    glass = props_of(material(extensions=TRANSMISSIVE))
+    mirror = props_of(material(extras={"sh3d": {"kind": "mirror"}}))
+    lit = props_of(material(roughness=0.29))
+    for props in (glass, mirror, lit):
+        assert PREFIX + "id" not in props and PREFIX + "emission" not in props
+
+
+def test_unlit_never_overrides_the_earlier_cases():
+    """Section 5's order: a mirror or a textured material that also says unlit is still a mirror or textured."""
+    mirror = props_of(material(extensions=UNLIT, extras={"sh3d": {"kind": "mirror"}}))
+    assert own(mirror, "type") == "mirror" and PREFIX + "id" not in mirror
+    textured = props_of(material(colour=WHITE, roughness=1, texture=3, extensions=UNLIT), {3: IMAGE})
+    assert PREFIX + "id" not in textured
+    assert texture(textured, own(textured, "kd"))["type"] == "imagemap"
+    glass = props_of(material(extensions={**UNLIT, **TRANSMISSIVE}))
+    assert own(glass, "type") == "archglass" and PREFIX + "id" not in glass
 
 
 def test_emissive_is_matte_in_phase_1():

@@ -8,16 +8,27 @@ caller (the scene loader) sets them on a pyluxcore scene. Cases are checked in t
 2. textured (a readable image for `baseColorTexture`)           -> `matte` or `glossy2`, `kd` = image x base colour
 3. untextured with `KHR_materials_transmission`                 -> `archglass`; with `KHR_materials_volume`, `glass`
 4. lit (roughness)                                              -> `matte` (roughness 1) or `glossy2`
-5. unlit, and emissive (light-source shapes)                    -> `matte`, until Phase 2
+5. unlit (`KHR_materials_unlit`, T11)                           -> `matte`, `kd` 0, the colour as a faint `emission`
+   emissive (light-source shapes)                               -> `matte`, until Phase 2 mesh lights
 
 glTF defaults apply to absent fields. `metallicFactor` is not read: the contract writes metallic 1 only
 for mirrors, which are recognised by `extras.sh3d.kind`. Colours are linear already; images are sRGB.
+
+Unlit (docs/scene-contract.md section 5): the surface must show its colour whatever the light, and light nothing. LuxCore
+2.10.1 cannot hide a surface's light from other surfaces (`visibility.indirect.*.enable = false` did not stop a matte panel
+lighting the floor beside it), so the surface is black (`kd` 0) and emits its colour at `UNLIT_GAIN`, 1e-4 of itself: it
+lights the floor as a black panel does (22.972 against 22.971, measured). The pixels it covers then carry its colour x
+1e-4, which the renderer reads back from the film by material id and divides by `UNLIT_GAIN`, so the image shows the
+colour exactly (engine.py `read_unlit_layers`, tone.py `display`). Every unlit material has the one id `UNLIT_ID`, so one
+pair of film outputs finds them all. A textured material that also says unlit stays textured (the contract's order).
 """
 from pathlib import Path
 
 SRGB_GAMMA = 2.2  # imagemap gamma for colour images (glTF: textures are sRGB)
 DIELECTRIC_F0 = 0.04  # reflectance at normal incidence of a dielectric (IOR 1.5): glossy2's `ks`
 DEFAULT_IOR = 1.5  # KHR_materials_ior default
+UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's unlit outputs are for it
+UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
 _OPACITY_MODES = ("BLEND", "MASK")  # contract section 2: alpha is cut-out opacity, never transmission
 
 
@@ -49,7 +60,12 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
         }
 
     props: dict[str, object] = {}
-    if image is None:
+    if image is None and "KHR_materials_unlit" in extensions:
+        props[f"{material}.kd"] = [0.0, 0.0, 0.0]
+        props[f"{material}.emission"] = colour
+        props[f"{material}.emission.gain"] = [UNLIT_GAIN] * 3  # LuxCore's gain is a colour: one value per channel
+        props[f"{material}.id"] = UNLIT_ID
+    elif image is None:
         props[f"{material}.kd"] = colour
     else:
         # glTF core: base colour = baseColorFactor x baseColorTexture. A white factor leaves the bare image.

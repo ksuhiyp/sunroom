@@ -188,3 +188,92 @@ def test_curves_at_known_points():
     assert tone.filmic(np.float32(0.0)) == 0.0
     assert tone.filmic(np.float32(1.0)) == pytest.approx(2.54 / 3.16, abs=1e-6)
     assert tone.filmic(np.float32(100.0)) == 1.0
+
+
+# Unlit materials (T11, AC-15-3): `display` puts their own colour back after toning, weighted by their coverage.
+PANEL = (slice(1, 3), slice(2, 5))  # rows and columns of the unlit panel in the 4 x 6 test image
+OWN = (0.9, 0.3, 0.1)  # the panel's colour, linear
+
+
+def with_panel(radiance, coverage=1.0, colour=OWN, tonemap="auto"):
+    """An image of `radiance` with a panel of this coverage and colour: the renderer's unlit layers, `radiance` as
+    it is (the panel's own pixels are whatever the caller put there)."""
+    mask = np.zeros(SHAPE, dtype=np.float32)
+    mask[PANEL] = coverage
+    paint = np.zeros((*SHAPE, 3), dtype=np.float32)
+    paint[PANEL] = colour
+    return LinearImage(radiance, mask, paint, tonemap)
+
+
+def own_colour_8_bit(colour):
+    """The brief's expected pixel: sRGB(colour) x 255, rounded."""
+    return np.rint(tone.srgb_encode(np.clip(np.array(colour, dtype=np.float32), 0, 1)) * 255).astype(int)
+
+
+@pytest.mark.parametrize("tonemap", tone.TONEMAPS)
+@pytest.mark.parametrize("offset", [-1.0, 0.0, 1.0])
+def test_AC_15_3_unlit_pixels_are_their_own_colour_at_any_exposure(tonemap, offset):
+    """The panel's pixels are srgb_encode(colour) x 255 (within 2) whatever the exposure and the tonemap, and the
+    pixels beside it are toned as without the panel."""
+    radiance = grey(0.5)
+    radiance[1:3, 2:5] = 1e-4  # a black unlit panel in the radiance: its own light is faint
+    rgb, _ = tone.display(with_panel(radiance, tonemap=tonemap), offset, TUNABLES)
+    assert np.abs(rgb[PANEL].astype(int) - own_colour_8_bit(OWN)).max() <= 2
+    lit_only = grey(0.5)
+    expected, _ = tone.display(image(lit_only, tonemap), offset, TUNABLES)
+    outside = np.ones(SHAPE, dtype=bool)
+    outside[PANEL] = False
+    assert np.array_equal(rgb[outside], expected[outside])  # the panel does not take part in the exposure either
+
+
+def test_AC_15_3_unlit_colour_is_clipped_to_the_display_range():
+    """The colour is a display colour: above 1 it clips (5 is white, not an overflow), and a negative or non-finite
+    value is black."""
+    radiance = grey(0.5)
+    rgb, _ = tone.display(with_panel(radiance, colour=(5.0, 0.3, 0.1)), 0.0, TUNABLES)
+    assert np.abs(rgb[1, 2].astype(int) - own_colour_8_bit((1.0, 0.3, 0.1))).max() <= 1
+    rgb, _ = tone.display(with_panel(radiance, colour=(-1.0, 0.3, np.nan)), 0.0, TUNABLES)
+    assert np.abs(rgb[1, 2].astype(int) - own_colour_8_bit((0.0, 0.3, 0.0))).max() <= 1
+
+
+def test_unlit_coverage_blends_its_colour_with_the_toned_image():
+    """A pixel the unlit surface covers by m shows (1 - m) of the toned image and m of its colour (an anti-aliased
+    edge): no step, and neither of the two is dropped. The image is one grey, so that leaving the covered pixels out of
+    the exposure (coverage 0.5 and more) changes nothing."""
+    radiance = grey(0.5)
+    plain, _ = tone.display(image(radiance), 0.0, TUNABLES)
+    for coverage in (0.25, 0.5, 0.75):
+        rgb, _ = tone.display(with_panel(radiance, coverage), 0.0, TUNABLES)
+        expected = (1 - coverage) * plain[PANEL].astype(float) + coverage * own_colour_8_bit(OWN)
+        assert np.abs(rgb[PANEL] - expected).max() <= 1.0, coverage
+
+
+def test_an_all_zero_mask_tones_as_an_image_without_unlit_layers():
+    """A job whose scene has unlit materials that the camera does not see tones exactly as one without them."""
+    radiance = grey(TONE["referenceLuminance"])
+    radiance[0] *= 7
+    empty = LinearImage(radiance, np.zeros(SHAPE, dtype=np.float32), np.zeros((*SHAPE, 3), dtype=np.float32), "auto")
+    assert np.array_equal(tone.display(empty, 0.3, TUNABLES)[0], tone.display(image(radiance), 0.3, TUNABLES)[0])
+    assert tone.display(empty, 0.3, TUNABLES)[1] == tone.display(image(radiance), 0.3, TUNABLES)[1]
+
+
+def test_unlit_layers_in_a_non_contiguous_image_tone_the_same():
+    """The renderer hands over the film's rows flipped (views with a negative stride): the composite must not care."""
+    flat = with_panel(grey(0.5))
+    stored = [np.ascontiguousarray(layer[::-1]) for layer in (flat.radiance, flat.unlit_mask, flat.unlit_colour)]
+    views = LinearImage(stored[0][::-1], stored[1][::-1], stored[2][::-1], "auto")
+    assert not views.unlit_colour.flags.c_contiguous
+    assert np.array_equal(tone.display(views, 0.0, TUNABLES)[0], tone.display(flat, 0.0, TUNABLES)[0])
+
+
+def test_non_finite_unlit_layers_tone_as_defined_pixels():
+    """The 8-bit cast must stay defined for a NaN or infinite colour or mask (as for the radiance)."""
+    radiance = grey(0.5)
+    damaged = with_panel(radiance)
+    damaged.unlit_colour[1, 2] = np.nan
+    damaged.unlit_colour[1, 3] = np.inf
+    damaged.unlit_mask[2, 2] = np.nan
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rgb, auto = tone.display(damaged, 0.0, TUNABLES)
+    assert rgb.dtype == np.uint8 and math.isfinite(auto)

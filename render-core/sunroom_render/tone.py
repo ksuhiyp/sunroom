@@ -9,9 +9,13 @@
     k = key / (L̄^a · L_ref^(1 − a)),    auto_EV = log2(k)
 
 where L̄ is the log-average Rec. 709 luminance of the image, exp(mean(log(max(Y, luminanceFloor)))), over the pixels
-not excluded (the unlit materials, Task 9), `a` the adaptation (1: every image as bright as the key, a night render as
-bright as a day one; 0: one fixed exposure for all) and L_ref the reference luminance (the L̄ of a typical day home).
-The four values are `tone` in config/tunables.json.
+not excluded (those the unlit materials cover by half or more), `a` the adaptation (1: every image as bright as the key,
+a night render as bright as a day one; 0: one fixed exposure for all) and L_ref the reference luminance (the L̄ of a
+typical day home). The four values are `tone` in config/tunables.json.
+
+Unlit materials (T11, AC-15-3) take no part in any of it. The image carries two more layers for them, their coverage m
+of each pixel and their own colour c; after the exposure, the curve and the sRGB encoding, a pixel they cover is
+(1 - m) x the toned pixel + m x sRGB(clip(c, 0, 1)): the colour as SH3D has it, at every exposure.
 """
 import math
 
@@ -73,11 +77,27 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.
     """`image` toned for display: (8-bit sRGB, (height, width, 3), top row first; the automatic EV used, 0.0 unless
     the tonemap is `auto`). `exposure_ev` is the brightness offset on top of the automatic exposure for `auto`, and
     the whole exposure for `filmic` and `linear`. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit
-    values are always defined."""
+    values are always defined. Unlit pixels are put back as the module docstring says."""
     if image.tonemap not in TONEMAPS:
         raise ValueError(f"unknown tonemap {image.tonemap!r}")
     auto = auto_ev(image.radiance, tunables, image.unlit_mask) if image.tonemap == "auto" else 0.0
     scaled = image.radiance * np.float32(2.0 ** (auto + exposure_ev))
     np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
     curved = np.clip(scaled, 0, 1) if image.tonemap == "linear" else filmic(scaled)
-    return (srgb_encode(curved) * 255 + 0.5).astype(np.uint8), auto
+    encoded = srgb_encode(curved) * 255
+    if image.unlit_mask is not None and image.unlit_colour is not None:
+        _put_back_unlit(encoded, image.unlit_mask, image.unlit_colour)
+    return (encoded + 0.5).astype(np.uint8), auto
+
+
+def _put_back_unlit(encoded: np.ndarray, mask: np.ndarray, colour: np.ndarray) -> None:
+    """Blends the unlit materials' own colour into `encoded` (sRGB x 255, float, changed in place) by their coverage
+    `mask`: (1 - m) x the pixel + m x sRGB(clip(colour, 0, 1)) x 255. Only the covered pixels are touched (a few of the
+    image), so it costs little at full size; a colour that is NaN or infinite is black, and a mask that is NaN covers
+    nothing."""
+    covered = mask > 0
+    if not covered.any():
+        return
+    weight = np.clip(mask[covered], 0, 1)[:, None]
+    own = np.nan_to_num(colour[covered], nan=0.0, posinf=0.0, neginf=0.0)
+    encoded[covered] = (1 - weight) * encoded[covered] + weight * (srgb_encode(np.clip(own, 0, 1)) * 255)

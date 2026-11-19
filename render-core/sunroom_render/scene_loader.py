@@ -14,15 +14,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import pyluxcore
 from PIL import Image
 
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
-from sunroom_render.glb import Gltf
-from sunroom_render.materials import material_props
+from sunroom_render.glb import Gltf, Primitive
+from sunroom_render.materials import UNLIT_ID, material_props
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
+# How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`). A tie-break, not
+# a look: 0.1 mm is 26 float32 steps at 50 m from the origin and invisible in a photo of a home. Measured on the CPU, from
+# 2 to 3 m: at 1 micron every pixel came out right; a coplanar copy was wrong for half the pixels in one scene and for the
+# whole back face in another (the first object in the scene wins every tie).
+REVERSED_COPY_OFFSET_M = 1e-4
 
 
 class LoadStopped(Exception):
@@ -36,6 +42,7 @@ class SceneStats:
     point_lights: int
     sun: bool
     notes: tuple[str, ...]  # things the renderer could not honour; the engine reports them in `done.notes`
+    unlit: bool = False  # a drawn primitive has an unlit material: the job reads the unlit layers from the film
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -66,7 +73,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     scene = pyluxcore.Scene()
 
     texture_files = _write_textures(pkg.gltf, lux, notes, should_stop)
-    triangles = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop)
+    triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop)
     sun = _add_sky(props, pkg.render["environment"], notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
 
@@ -74,7 +81,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
         raise LoadStopped
     scene.Parse(props)
     apply_camera(scene, pkg.render)
-    return scene, SceneStats(triangles, point_lights, sun, tuple(notes))
+    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -111,9 +118,11 @@ def _image_suffix(data: bytes) -> str | None:
 
 
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
-                  tunables: dict, should_stop: Callable[[], bool]) -> int:
+                  tunables: dict, should_stop: Callable[[], bool]) -> tuple[int, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
-    (declared in `props`, for the caller to parse); returns triangles.
+    (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit). A
+    double-sided unlit primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`); the triangles
+    counted are the package's, copies left out.
 
     UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as glTF's
     v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a `1 - v` turned
@@ -121,7 +130,9 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     """
     materials = gltf.json.get("materials", [])
     defined: set[str] = set()
+    unlit_materials: set[str] = set()
     triangles = 0
+    unlit = False
     for index, prim in enumerate(gltf.primitives):
         if should_stop():
             raise LoadStopped
@@ -130,14 +141,52 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
         material = _DEFAULT_MATERIAL if prim.material is None else f"m{prim.material}"
         if material not in defined:
             mat = {} if prim.material is None else materials[prim.material]
-            _set(props, material_props(material, mat, texture_files, tunables))
+            values = material_props(material, mat, texture_files, tunables)
+            _set(props, values)
             defined.add(material)
+            if values.get(f"scene.materials.{material}.id") == UNLIT_ID:
+                unlit_materials.add(material)
         scene.DefineMesh(f"s{index}", _rows(prim.positions), _rows(prim.indices),
                          None if prim.normals is None else _rows(prim.normals),
                          None if prim.uvs is None else _rows(prim.uvs), None, None)
         _set(props, {f"scene.objects.o{index}.shape": f"s{index}", f"scene.objects.o{index}.material": material})
         triangles += len(prim.indices)
-    return triangles
+        if material in unlit_materials:
+            unlit = True
+            if materials[prim.material].get("doubleSided", False):
+                _add_reversed_copy(scene, props, index, prim, material)
+    return triangles, unlit
+
+
+def _add_reversed_copy(scene: pyluxcore.Scene, props: pyluxcore.Properties, index: int, prim: Primitive,
+                       material: str) -> None:
+    """Mesh `s<index>r` and object `o<index>r`: primitive `index` turned inside out (winding and normals reversed), with
+    the same material, for a double-sided unlit primitive.
+
+    LuxCore emits light from the front side of a surface only (measured: an unlit panel is black seen from behind), so
+    one face would show its colour and the other would be black; the copy shows the other face. It sits
+    `REVERSED_COPY_OFFSET_M` behind the face, on the far side from the camera that sees the face: two coplanar faces tie in
+    the ray tracer and the wrong one can win every pixel (REVERSED_COPY_OFFSET_M). The copy is moved along its own
+    normal (the face's reversed), so from the face's side the face is hit first and from the other side the copy is.
+    Vertex normals are the primitive's, or the area-weighted face normals when it has none."""
+    normals = _vertex_normals(prim) if prim.normals is None else prim.normals
+    positions = prim.positions - np.float32(REVERSED_COPY_OFFSET_M) * normals  # along the copy's own normal, -normals
+    scene.DefineMesh(f"s{index}r", _rows(positions), _rows(prim.indices[:, [0, 2, 1]]),
+                     None if prim.normals is None else _rows(-prim.normals),
+                     None if prim.uvs is None else _rows(prim.uvs), None, None)
+    _set(props, {f"scene.objects.o{index}r.shape": f"s{index}r", f"scene.objects.o{index}r.material": material})
+
+
+def _vertex_normals(prim: Primitive) -> np.ndarray:
+    """Unit vertex normals (float32) for a primitive that has none: the normals of the faces around each vertex, summed
+    with each weighted by its area (the cross product's length)."""
+    corners = prim.positions[prim.indices].astype(np.float64)  # (faces, 3 corners, 3 coordinates)
+    faces = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    sums = np.zeros((len(prim.positions), 3))
+    for corner in range(3):
+        np.add.at(sums, prim.indices[:, corner], faces)
+    length = np.linalg.norm(sums, axis=1, keepdims=True)
+    return np.divide(sums, length, out=np.zeros_like(sums), where=length > 0).astype(np.float32)
 
 
 def _rows(array) -> list[tuple]:

@@ -25,6 +25,7 @@ def load(path):
     {"glass": False, "point_light": False, "sun": False},
     {"texture": b"png", "width": 48, "height": 64},
     {"texture": b"corrupt"},
+    {"unlit_panel": True},
 ])
 def test_package_is_contract_valid(tmp_path, options):
     render, _ = load(fixturegen.make_package(tmp_path, **options))
@@ -77,3 +78,20 @@ def test_every_triangle_faces_into_the_room(tmp_path):
         edge1 = prim.positions[prim.indices[:, 1]] - corner
         edge2 = prim.positions[prim.indices[:, 2]] - corner
         assert np.einsum("ij,ij->i", centre - corner, np.cross(edge1, edge2)).min() > 0
+
+
+def test_unlit_panel_is_unlit_and_faces_the_camera(tmp_path):
+    """`unlit_panel` writes SH3D's "lighting disabled" material as the exporter does, on a quad whose front side is
+    the camera's; the default room has none."""
+    _, plain = load(fixturegen.make_package(tmp_path / "plain"))
+    assert not any("KHR_materials_unlit" in m.get("extensions", {}) for m in plain.json["materials"])
+    render, gltf = load(fixturegen.make_package(tmp_path / "panel", unlit_panel=True))
+    (screen,) = [m for m in gltf.json["materials"] if "KHR_materials_unlit" in m.get("extensions", {})]
+    assert screen["pbrMetallicRoughness"]["baseColorFactor"] == fixturegen.PANEL_COLOUR + [1]
+    assert "KHR_materials_unlit" in gltf.json["extensionsUsed"]
+    (panel,) = [p for p in gltf.primitives if gltf.json["materials"][p.material] is screen]
+    assert len(panel.indices) == 2
+    corner = panel.positions[panel.indices[:, 0]].astype("float64")
+    normal = np.cross(panel.positions[panel.indices[:, 1]] - corner, panel.positions[panel.indices[:, 2]] - corner)
+    assert (normal @ (np.array(render["camera"]["position"]) - corner[0]) > 0).all()  # the camera sees its front
+    assert sum(len(p.indices) for p in gltf.primitives) == fixturegen.TRIANGLES + 2

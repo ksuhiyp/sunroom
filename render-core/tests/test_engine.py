@@ -22,6 +22,7 @@ from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
 from sunroom_render.linear_image import LinearImage
+from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render.scene_loader import _screen_window, camera_fov_deg
 
@@ -427,6 +428,104 @@ def test_final_png_is_the_toned_final_npz(tmp_path, probe, pipeline, denoise):
     if pipeline["tonemap"] != "auto":
         assert done["exposure"]["auto_EV"] == 0.0
     assert_png_is_the_toned_npz(done, tmp_path / "job")
+
+
+def panel_pixels(mask, margin=2):
+    """The fixture's unlit panel is a rectangle facing the camera: its pixels that are at least `margin` pixels inside it,
+    as a pair of slices (rows, columns)."""
+    rows, columns = np.nonzero(mask >= 0.999)
+    assert rows.size > 100, "the panel is not in the image"
+    return slice(rows.min() + margin, rows.max() + 1 - margin), slice(columns.min() + margin, columns.max() + 1 - margin)
+
+
+def panel_colour_8_bit():
+    return np.rint(tone.srgb_encode(np.array(fixturegen.PANEL_COLOUR, dtype=np.float32)) * 255)
+
+
+@pytest.mark.parametrize("denoise", [False, True])
+def test_AC_15_3_final_npz_carries_the_unlit_layers_and_retone_keeps_them(tmp_path, probe, denoise):
+    """T11: with unlit materials in the scene, final.npz holds their coverage and their colour next to the radiance
+    (top row first, the colour of the surface, not what it adds to the film), and final.png and every re-tone, at any
+    exposure, show the panel as its own colour. A scene without unlit materials writes neither layer."""
+    folder = tmp_path / "jöb Ω 1"
+    done, _, _ = render(package(folder, unlit_panel=True), probe, device="cpu", denoise=denoise)
+    assert done["type"] == "done", done
+    image = LinearImage.load(folder / "final.npz")
+    assert image.unlit_mask.shape == (fixturegen.HEIGHT, fixturegen.WIDTH)
+    assert image.unlit_colour.shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
+    assert image.unlit_mask.dtype == image.unlit_colour.dtype == np.float32
+    assert 0 <= image.unlit_mask.min() and image.unlit_mask.max() <= 1 + 1e-6
+    panel = panel_pixels(image.unlit_mask)
+    assert image.unlit_mask[panel] == pytest.approx(1.0, abs=1e-6)
+    assert np.abs(image.unlit_colour[panel] - np.array(fixturegen.PANEL_COLOUR)).max() <= 0.01  # exactly its colour
+    assert np.isfinite(image.unlit_colour).all()
+    assert_png_is_the_toned_npz(done, folder)
+    assert np.abs(png_rgb(folder / "final.png")[panel].astype(float) - panel_colour_8_bit()).max() <= 2
+    assert not list(folder.glob("unlit-*"))  # the outputs LuxCore was told of are never written
+    before = png_rgb(folder / "final.png")
+    for exposure in (-1.0, 1.0):
+        assert engine.retone(folder, exposure, CONFIG)["image"] == str(folder / "final.png")
+        after = png_rgb(folder / "final.png")
+        assert np.array_equal(after, tone.display(LinearImage.load(folder / "final.npz"), exposure, TUNABLES)[0])
+        assert np.abs(after[panel].astype(float) - panel_colour_8_bit()).max() <= 2  # the exposure does not move it
+        assert not np.array_equal(after, before)  # and the rest of the image follows it
+    plain, _, _ = render(package(tmp_path / "plain"), probe, device="cpu", denoise=denoise)
+    assert plain["type"] == "done", plain
+    without = LinearImage.load(tmp_path / "plain" / "final.npz")
+    assert without.unlit_mask is None and without.unlit_colour is None
+
+
+def test_AC_15_3_previews_show_unlit_colour_too(tmp_path, probe):
+    """The previews and the final image look the same: each preview is toned by the same function with the unlit layers
+    read from the film, so the panel is its own colour in them too. The job is stopped, and its raw film's final.npz
+    carries the layers as well."""
+    folder = tmp_path / "job"
+    events, jobs = Events(), []
+
+    def emit(event):
+        events(event)
+        if event["type"] == "frame" and event["seq"] == 2:
+            jobs[0].stop()
+
+    jobs.append(RenderJob(RenderRequest(package(folder, LONG_RENDER, unlit_panel=True), device="cpu"), emit, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"], done
+    panel = panel_pixels(LinearImage.load(folder / "final.npz").unlit_mask)
+    assert len(events.of("frame")) >= 2
+    assert np.abs(png_rgb(folder / "preview.png")[panel].astype(float) - panel_colour_8_bit()).max() <= 2
+    assert np.abs(png_rgb(folder / "final.png")[panel].astype(float) - panel_colour_8_bit()).max() <= 2
+
+
+def test_a_reused_scene_still_writes_the_unlit_layers(tmp_path, probe):
+    """The kept scene carries its stats: a job that reuses it knows it has unlit materials, as the one that built it did
+    (the film outputs are declared from them, per job)."""
+    cache = SceneCache()
+    first, _, _ = render(package(tmp_path / "first", unlit_panel=True), probe, device="cpu", cache=cache)
+    second, _, _ = render(package(tmp_path / "second", unlit_panel=True), probe, device="cpu", cache=cache)
+    assert first["sceneReused"] is False and second["sceneReused"] is True, (first, second)
+    for folder in ("first", "second"):
+        image = LinearImage.load(tmp_path / folder / "final.npz")
+        assert image.unlit_mask is not None and image.unlit_mask.max() == pytest.approx(1.0, abs=1e-6), folder
+        panel = panel_pixels(image.unlit_mask)
+        assert np.abs(png_rgb(tmp_path / folder / "final.png")[panel].astype(float) - panel_colour_8_bit()).max() <= 2
+
+
+def test_unlit_layers_in_the_npz_keep_the_retone_within_th35(tmp_path):
+    """AC-31-2: the two extra layers make final.npz 4 bytes x 4 channels per pixel larger; a re-tone at 1024 x 768 still
+    takes at most TH-35 (`checks.retoneMax_s`)."""
+    folder = tmp_path / "job"
+    write_npz(folder, *RETONE_SIZE)
+    image = LinearImage.load(folder / "final.npz")
+    mask = np.zeros(RETONE_SIZE, dtype=np.float32)
+    mask[200:500, 300:700] = 1.0
+    colour = np.zeros((*RETONE_SIZE, 3), dtype=np.float32)
+    colour[200:500, 300:700] = fixturegen.PANEL_COLOUR
+    LinearImage(image.radiance, mask, colour, "auto").save(folder / "final.npz")
+    started = time.monotonic()
+    toned = engine.retone(folder, 1.0, CONFIG)
+    elapsed = time.monotonic() - started
+    assert toned["image"] is not None, toned
+    assert elapsed <= TUNABLES["checks"]["retoneMax_s"], elapsed
 
 
 SET_EXPOSURE_AT = 2  # set_exposure() is called when this frame arrives
@@ -1086,14 +1185,14 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
     assert devices.cuda_selection([]) is None
 
 
-def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False,
+def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False, unlit: bool = False,
                      halts: _Halts = _Halts(samples=16, time_s=None, depth=8)) -> pyluxcore.Properties:
     """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU."""
     cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
     probe = Probe(luxcore=pyluxcore.Version(), devices=cuda, optix=optix, notes=[])
     job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), CONFIG, probe)
     selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
-    return job._settings(Path("job"), 64, 48, halts, selection, denoise)
+    return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit)
 
 
 @pytest.mark.parametrize("gpu", [True, False])
@@ -1155,6 +1254,27 @@ def test_denoising_jobs_have_albedo_and_normal_film_outputs(gpu):
     assert "ALBEDO" not in outputs and "AVG_SHADING_NORMAL" not in outputs
 
 
+@pytest.mark.parametrize("denoise", [True, False])
+@pytest.mark.parametrize("gpu", [True, False])
+def test_unlit_layers_are_film_outputs_only_for_a_scene_with_unlit_materials(gpu, denoise):
+    """T11: a scene with unlit materials adds the radiance their first hits carry (BY_MATERIAL_ID) and their coverage
+    (MATERIAL_ID_MASK), both for UNLIT_ID, under output numbers the pipeline, the albedo and the normal outputs of OIDN
+    do not use; a scene without them has neither (they cost film memory and a splat per sample). The outputs are never
+    written by LuxCore, but it wants a file name in a format it can write."""
+    plain = luxcore_settings(gpu=gpu, denoise=denoise)
+    assert not {"BY_MATERIAL_ID", "MATERIAL_ID_MASK", "EMISSION"} & set(film_output_types(plain))
+    settings = luxcore_settings(gpu=gpu, denoise=denoise, unlit=True)
+    names = [name for name in settings.GetAllNames("film.outputs.") if name.endswith(".type")]
+    by_type = {settings.Get(name).GetString(): name.removesuffix(".type") for name in names}
+    assert len(names) == len(by_type) == len(film_output_types(plain)) + 2  # no existing output was overwritten
+    for output in ("BY_MATERIAL_ID", "MATERIAL_ID_MASK"):
+        prefix = by_type[output]
+        assert settings.Get(f"{prefix}.id").GetInt() == UNLIT_ID == 4242
+        assert settings.Get(f"{prefix}.filename").GetString().endswith(".exr")
+    assert sorted(film_output_types(settings)) == sorted(film_output_types(plain) + ["BY_MATERIAL_ID", "MATERIAL_ID_MASK"])
+    assert pipelines(settings) == pipelines(plain)  # the unlit layers add no image pipeline
+
+
 def test_probe(probe):
     assert probe.luxcore == pyluxcore.Version()
     assert all(device.type == "CUDA_GPU" and device.vram_mb > 0 for device in probe.devices)
@@ -1202,6 +1322,31 @@ def test_gpu_render(tmp_path, probe):
     if shutil.which("nvidia-smi"):
         assert done["vramPeakMB"] > before
         assert after <= before + VRAM_RELEASE_SLACK_MB  # session, config and scene released
+
+
+@pytest.mark.gpu
+def test_AC_15_3_gpu_render_shows_the_unlit_panel_in_its_colour(tmp_path, probe):
+    """The unlit layers come out of a CUDA film too (PATHOCL, guided OIDN): where the panel's coverage is 1 its colour
+    is the package's, in final.npz, in final.png and in a re-tone. The image is 256 x 192 at 64 samples: a small film
+    at a few samples leaves pixels the GPU has not sampled yet (all layers 0 there, panel or not: the grid pattern of
+    plan 2 task 5), and those are left out of the check."""
+    if devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) is None:
+        pytest.skip("no CUDA GPU")
+    folder = tmp_path / "job"
+    path = package(folder, {"haltSamples": 64, "haltTime_s": None}, unlit_panel=True, width=256, height=192)
+    done, _, _ = render(path, probe, device="gpu", denoise=True)  # a first run may compile kernels
+    assert done["type"] == "done" and done["device"] == "gpu", done
+    image = LinearImage.load(folder / "final.npz")
+    rows, columns = np.nonzero(image.unlit_mask >= 0.999)
+    panel = (slice(rows.min() + 2, rows.max() - 1), slice(columns.min() + 2, columns.max() - 1))
+    solid = image.unlit_mask[panel] >= 0.999
+    assert solid.mean() > 0.9 and solid.sum() > 1000
+    assert np.abs(image.unlit_colour[panel][solid] - np.array(fixturegen.PANEL_COLOUR)).max() <= 0.01
+    for exposure in (None, 1.0):
+        if exposure is not None:
+            assert engine.retone(folder, exposure, CONFIG)["image"] is not None
+        shown = png_rgb(folder / "final.png")[panel][solid].astype(float)
+        assert np.abs(shown - panel_colour_8_bit()).max() <= 2
 
 
 @pytest.mark.gpu

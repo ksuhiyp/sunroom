@@ -3,7 +3,8 @@
 
 The room is 4 x 4 x 2.5 m with its floor corner at the origin, walls facing inward, a window
 opening in the south wall (y = 0) covered by a glass quad, one point light, and a ground plane
-1 mm under the floor. Vertex data is in contract frame C under one SH3D_world root.
+1 mm under the floor. Vertex data is in contract frame C under one SH3D_world root. `make_package(unlit_panel=True)`
+adds an unlit panel (SH3D's "lighting disabled", contract section 5) between the camera and the window wall.
 """
 import hashlib
 import io
@@ -27,6 +28,9 @@ CAMERA = (2.0, 3.5, 1.5)  # looks south, along -Y, at the window wall
 HORIZONTAL_FOV_DEG = 63.0
 WIDTH, HEIGHT = 64, 48
 GROUND_SIDE_M, GROUND_TOP_M = 1e5, -0.001  # G3
+PANEL = (1.2, 2.8, 0.8, 1.6)  # the unlit panel, facing the camera at y = PANEL_Y: x0, x1, z0, z1
+PANEL_Y = 1.0
+PANEL_COLOUR = [0.9, 0.3, 0.1]  # linear
 GROUND_COLOR = [0.3916, 0.0908, 0.0497]
 ROOT_ROTATION = [-0.70710678, 0, 0, 0.70710678]  # -90 deg about X: maps C to glTF's Y-up
 CAMERA_ROTATION = [0, 0.70710678, 0.70710678, 0]  # 180 deg about (0,1,1): looks along -Y, +Z up
@@ -149,11 +153,13 @@ def _material(name: str, colour: list, **pbr) -> dict:
 
 
 def make_package(folder: Path, *, glass=True, point_light=True, sun=True, texture=None,
-                 width=WIDTH, height=HEIGHT) -> Path:
+                 width=WIDTH, height=HEIGHT, unlit_panel=False) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
     b"corrupt", embedded as they are. The glass quad is transmissive with the default IOR (TH-12).
+    `unlit_panel` adds a quad of colour PANEL_COLOUR with `KHR_materials_unlit` (as the exporter writes it), 1 m in front
+    of the window wall and facing the camera; it is not part of TRIANGLES.
     """
     config = load_config()
     units, draft = config.tunables["lightUnits"], config.tunables["presets"]["draft"]
@@ -179,6 +185,12 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     which = {"floor": "floor", "ceiling": "paint", "walls": "paint", "glass": "glass", "ground": "ground"}
     nodes = {name: gltf.part(name, quads, materials[which[name]], uvs=name == "floor")
              for name, quads in _PARTS.items() if name != "glass" or glass}
+    if unlit_panel:
+        used.append("KHR_materials_unlit")
+        screen = {**_material("screen", PANEL_COLOUR + [1]), "extensions": {"KHR_materials_unlit": {}},
+                  "extras": {"sh3d": {"kind": "unlit"}}}
+        x0, x1, z0, z1 = PANEL
+        nodes["panel"] = gltf.part("panel", [_wall((x1, PANEL_Y), (x0, PANEL_Y), z0, z1)], gltf.add("materials", screen))
 
     power_W = units["kPoint_W"] * SH3D_POWER ** 2
     if point_light:
@@ -210,7 +222,8 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
 def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light) -> dict:
     elevation = 60.0 if sun else -30.0  # degrees; the sun shines in through the south window
     objects = [("sh3d:ground", "ground", ["ground"]), ("room-1", "room", ["floor", "ceiling"]), ("wall-1", "wall", ["walls"]),
-               ("window-1", "furniture", ["glass"]), ("pieceOfFurniture-lamp-1", "light", ["lamp"])]
+               ("window-1", "furniture", ["glass"]), ("pieceOfFurniture-lamp-1", "light", ["lamp"]),
+               ("pieceOfFurniture-panel-1", "furniture", ["panel"])]
     return {
         "contractVersion": "0.1.0",
         "units": {"length": "m", "up": "+Z", "handedness": "right"},

@@ -167,6 +167,9 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
         report["render_s"] = done["times"]["render_s"]
         notes += done["notes"]
         shutil.copyfile(gpu / "final.png", folder / "gpu-auto.png")
+        if not (gpu / "final.npz").is_file():  # a renderer from before UC-31 saves no linear image
+            raise RuntimeError("the job wrote no final.npz: the installed renderer is too old to write it "
+                               "(run render-core/tools/install_windows.sh)")
         radiance = LinearImage.load(gpu / "final.npz").radiance
         report["logAverageLuminance"] = log_average_luminance(radiance)
         with Image.open(case.sunflow_png) as image:

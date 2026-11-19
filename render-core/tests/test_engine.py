@@ -190,7 +190,8 @@ def test_stop_within_th05(tmp_path, probe):
     assert (tmp_path / "job" / "preview.png").is_file()
     assert os.path.isfile(done["images"]["png"]) and os.path.isfile(done["images"]["exr"])
     assert not any("Applying single OIDN" in line for line in log_lines(tmp_path / "job"))
-    assert LinearImage.load(tmp_path / "job" / "final.npz").radiance.any()  # the raw film, as final.exr
+    if done["samples"] > 0:  # a stop before the first sample is a valid outcome, and writes zeros
+        assert LinearImage.load(tmp_path / "job" / "final.npz").radiance.any()  # the raw film, as final.exr
 
 
 def assert_zero_linear_image(folder):

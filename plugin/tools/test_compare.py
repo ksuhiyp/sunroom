@@ -167,6 +167,23 @@ def test_UC_31_compare_case_writes_the_three_images_and_the_numbers(tmp_path):
     assert fixed.shape == sunflow.shape and abs(int(fixed.astype(int).mean()) - int(sunflow.astype(int).mean())) <= 3
 
 
+def test_UC_31_a_job_without_final_npz_says_the_renderer_is_too_old(tmp_path):
+    Image.fromarray(sunflow_image()).save(tmp_path / "sf.png")
+    package = write_package(tmp_path / "in" / "c1", "c1")
+
+    def old_renderer(source: Path, folder: Path) -> dict:  # a renderer from before UC-31: final.png and no final.npz
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
+        return {"times": {"render_s": 1.0}, "notes": []}
+
+    report = compare.compare_case(compare.Case("c1", package, tmp_path / "sf.png", {}), tmp_path / "run",
+                                  render=old_renderer)
+    assert report["matchedEV"] is None
+    assert len(report["notes"]) == 1
+    assert "too old" in report["notes"][0] and "install_windows.sh" in report["notes"][0]
+    assert "FileNotFoundError" not in report["notes"][0]
+    assert (tmp_path / "run" / "c1" / "gpu-auto.png").is_file()  # what the job did write is still laid out
+
+
 def test_UC_31_index_html_lays_the_three_images_side_by_side_with_the_numbers(tmp_path):
     reports = {"c1": {"matchedEV": -1.25, "patchRatios": [[1.0, float("nan")]], "logAverageLuminance": 0.5,
                       "render_s": 30.0, "notes": ["<b>x</b>"]}}

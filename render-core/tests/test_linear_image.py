@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """LinearImage: the linear image file of a job (`final.npz`), saved whole or not at all (UC-31)."""
 import os
+import zipfile
 
 import numpy as np
 import pytest
@@ -56,9 +57,11 @@ def test_save_is_uncompressed_and_leaves_no_temporary_file(tmp_path):
     image = full_image()
     image.save(tmp_path / "final.npz")
     assert [path.name for path in tmp_path.iterdir()] == ["final.npz"]
-    # np.savez without compression stores the raw array: the file is at least as big as the radiance
-    assert (tmp_path / "final.npz").stat().st_size >= image.radiance.nbytes
-    with np.load(tmp_path / "final.npz", allow_pickle=False) as archive:  # a plain archive: no pickled objects
+    with zipfile.ZipFile(tmp_path / "final.npz") as archive:  # np.savez: a zip with one member per layer
+        assert {info.filename for info in archive.infolist()} == {
+            "radiance.npy", "tonemap.npy", "unlit_mask.npy", "unlit_colour.npy"}
+        assert all(info.compress_type == zipfile.ZIP_STORED for info in archive.infolist())  # np.savez_compressed: DEFLATED
+    with np.load(tmp_path / "final.npz", allow_pickle=False) as archive:  # no pickled objects
         assert "radiance" in archive.files
 
 

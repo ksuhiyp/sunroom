@@ -227,7 +227,7 @@ class GpuPhotoDialogWinTest {
 
     Camera.Lens[] lenses = {Camera.Lens.PINHOLE, Camera.Lens.SPHERICAL, Camera.Lens.NORMAL, Camera.Lens.FISHEYE,
         Camera.Lens.PINHOLE};
-    String[] names = {null, "Spherical", "Normal", "Fisheye", null};
+    String[] names = {null, "Spherical", "Depth of field", "Fisheye", null};   // SH3D's own lens names
     for (int i = 0; i < lenses.length; i++) {
       Camera.Lens lens = lenses[i];
       onEdt(() -> {

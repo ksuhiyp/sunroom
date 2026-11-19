@@ -61,6 +61,24 @@ def package(folder, quality=None, **fixture):
     return path
 
 
+def replace_glb(path, glb):
+    """Swaps the `.glb` of the package whose JSON is at `path` for `glb` and updates the JSON's hash to match, so
+    whatever is wrong is in the `.glb`'s content (R8)."""
+    render = json.loads(path.read_text(encoding="utf-8"))
+    (path.parent / render["gltf"]["uri"]).write_bytes(glb)
+    render["gltf"]["sha256"] = hashlib.sha256(glb).hexdigest()
+    path.write_text(json.dumps(render), encoding="utf-8")
+
+
+def textured_package(folder, textures):
+    """The fixture package with its textured floor and `textures` glTF textures in all (copies of the floor's)."""
+    path = package(folder, texture=b"png")
+    document, binary = split_chunks((folder / "room.glb").read_bytes())
+    document["textures"] = document["textures"] * textures
+    replace_glb(path, fixturegen.pack_glb(document, binary))
+    return path
+
+
 def edited_package(folder, **sections):
     """The fixture package in `folder` with fields of top-level sections of its JSON replaced: `camera={"lens": ...}`
     sets the camera's lens and leaves its other fields, and so on. The result must still satisfy the schema, or the
@@ -220,6 +238,63 @@ def test_stop_during_loading(tmp_path, probe, other_home_kept):
     assert cache.fingerprint is None
     again, later = run_cpu(package(tmp_path / "again"), probe, cache)
     assert again["stopped"] is False and later[0] == "loading"
+
+
+STOP_AT_TEXTURE = 2  # the texture check that stops the job (of TEXTURES)
+TEXTURES = 3
+
+
+def test_a_stop_between_textures_ends_loading(tmp_path, probe, monkeypatch):
+    """AC-07-1: a stop that comes while the textures are written is seen before the next texture: the job ends `done`
+    (stopped) before rendering, no later texture is written, and nothing is kept (the other home was dropped when
+    loading began)."""
+    cache, jobs, checks = SceneCache(), [], []
+    run_cpu(package(tmp_path / "other", sun=False), probe, cache)
+    real = engine.build_scene
+
+    def build_scene(pkg, work, config, should_stop):
+        def stop_at_a_texture():
+            checks.append(None)
+            if len(checks) == STOP_AT_TEXTURE:
+                jobs[0].stop()
+            return should_stop()
+
+        return real(pkg, work, config, should_stop=stop_at_a_texture)
+
+    monkeypatch.setattr(engine, "build_scene", build_scene)
+    events = Events()
+    path = textured_package(tmp_path / "job", TEXTURES)
+    jobs.append(RenderJob(RenderRequest(path, device="cpu"), events, CONFIG, probe, cache))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == ["loading"]
+    assert_stopped_before_rendering(done, tmp_path / "job", started)
+    assert len(checks) == STOP_AT_TEXTURE
+    assert [file.name for file in (tmp_path / "job" / "lux").iterdir()] == ["texture_0.png"]
+    assert cache.fingerprint is None
+
+
+def test_a_stop_while_the_package_is_parsed_ends_before_building(tmp_path, probe, monkeypatch):
+    """AC-07-1: a stop that comes during `parse_package` (which cannot be interrupted) is seen as soon as it returns:
+    `done` (stopped), nothing built, nothing kept."""
+    cache, jobs = SceneCache(), []
+    run_cpu(package(tmp_path / "other", sun=False), probe, cache)
+    builds = watch_build_scene(monkeypatch)
+    real = engine.parse_package
+
+    def parse_then_stop(raw):
+        jobs[0].stop()
+        return real(raw)
+
+    monkeypatch.setattr(engine, "parse_package", parse_then_stop)
+    events = Events()
+    jobs.append(RenderJob(RenderRequest(package(tmp_path / "job"), device="cpu"), events, CONFIG, probe, cache))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == ["loading"]
+    assert_stopped_before_rendering(done, tmp_path / "job", started)
+    assert builds == []
+    assert cache.fingerprint is None
 
 
 def test_png_and_exr_are_denoised_after_the_halt(tmp_path, probe):
@@ -511,16 +586,61 @@ def test_a_damaged_glb_with_a_matching_hash_is_bad_scene_not_internal(tmp_path, 
     run_cpu(package(tmp_path / "good"), probe, cache)
     kept = cache.fingerprint
     path = package(tmp_path / "bad")
-    glb = damage((tmp_path / "bad" / "room.glb").read_bytes())
-    (tmp_path / "bad" / "room.glb").write_bytes(glb)
-    render_json = json.loads(path.read_text(encoding="utf-8"))
-    render_json["gltf"]["sha256"] = hashlib.sha256(glb).hexdigest()
-    path.write_text(json.dumps(render_json), encoding="utf-8")
+    replace_glb(path, damage((tmp_path / "bad" / "room.glb").read_bytes()))
     result, events, _ = render(path, probe, cache=cache, device="cpu")
     assert (result["type"], result["code"]) == ("error", "bad-scene"), result
     assert "room.glb" in result["message"]
     assert events.phases() == []
     assert cache.fingerprint == kept
+
+
+@pytest.mark.parametrize("damage", fixturegen.FLOOR_DAMAGES)
+def test_arrays_that_disagree_with_a_matching_hash_end_bad_scene(tmp_path, probe, damage):
+    """R8 (review Minor 1): such a `.glb` fingerprints, then fails to parse: `error` `bad-scene` after the `loading`
+    status, before LuxCore is handed arrays it would read past."""
+    path = package(tmp_path / "job")
+    replace_glb(path, fixturegen.damage_floor((tmp_path / "job" / "room.glb").read_bytes(), damage))
+    result, events, _ = render(path, probe, device="cpu")
+    assert (result["type"], result["code"]) == ("error", "bad-scene"), result
+    assert "room.glb cannot be read: GlbError" in result["message"]
+    assert events.phases() == ["loading"]
+
+
+def test_a_memory_error_while_fingerprinting_is_out_of_memory(tmp_path, probe, monkeypatch):
+    """A `MemoryError` while a huge `.glb` is fingerprinted is the host's memory, not damage: `out-of-memory`, as the
+    build step reports it (error_code). No status goes out, and the scene kept for another home stays."""
+    cache = SceneCache()
+    run_cpu(package(tmp_path / "good"), probe, cache)
+    kept = cache.fingerprint
+
+    def fingerprint(raw):
+        raise MemoryError()
+
+    monkeypatch.setattr(engine, "scene_fingerprint", fingerprint)
+    result, events, _ = render(package(tmp_path / "big"), probe, cache=cache, device="cpu")
+    assert (result["type"], result["code"]) == ("error", "out-of-memory"), result
+    assert "room.glb" in result["message"]
+    assert events.phases() == []
+    assert cache.fingerprint == kept
+
+
+@pytest.mark.parametrize("failure, code", [
+    (RuntimeError("camera rejected"), "bad-scene"),  # what LuxCore rejects in the package's camera
+    (MemoryError(), "out-of-memory"),  # out-of-memory detection still wins
+])
+def test_a_camera_failure_on_the_kept_scene_maps_as_on_a_build(tmp_path, probe, monkeypatch, failure, code):
+    """On a fingerprint match only the camera is applied: when that fails, the job ends as a failure while building
+    does (`bad-scene`, out of memory told apart), not `internal`. No status goes out."""
+    cache = SceneCache()
+    run_cpu(package(tmp_path / "first"), probe, cache)
+
+    def apply_camera(scene, render_json):
+        raise failure
+
+    monkeypatch.setattr(engine, "apply_camera", apply_camera)  # the hit path's; build_scene calls its own
+    result, events, _ = render(package(tmp_path / "second"), probe, cache=cache, device="cpu")
+    assert (result["type"], result["code"]) == ("error", code), result
+    assert events.phases() == []
 
 
 def test_a_new_image_shape_reframes_the_kept_scene(tmp_path, probe):

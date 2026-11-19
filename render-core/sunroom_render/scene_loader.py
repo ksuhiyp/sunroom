@@ -29,12 +29,13 @@ class LoadStopped(Exception):
     """`build_scene`'s `should_stop` answered yes: loading ends here, the partly built scene is dropped."""
 
 
-@dataclass
+@dataclass(frozen=True)
 class SceneStats:
+    """Frozen, notes a tuple: the SceneCache keeps them for every job that reuses the scene."""
     triangles: int
     point_lights: int
     sun: bool
-    notes: list[str]  # things the renderer could not honour; the engine reports them in `done.notes`
+    notes: tuple[str, ...]  # things the renderer could not honour; the engine reports them in `done.notes`
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -54,8 +55,9 @@ def build_scene(pkg: Package, work: Path, config: Config,
     """The LuxCore scene of `pkg`; its textures go under `<work>/lux/`. Raises nothing for a broken texture: the
     material keeps its base colour and a note says so.
 
-    `should_stop()` is asked before each primitive and before the scene is parsed; when it answers yes the build
-    ends with `LoadStopped` (a stop asked while a big home loads is then seen within one primitive, not at the end).
+    `should_stop()` is asked before each texture, before each primitive and before the scene is parsed; when it answers
+    yes the build ends with `LoadStopped` (a stop asked while a big home loads is then seen within one texture or one
+    primitive, not at the end). LuxCore's `Parse` of the whole scene cannot be interrupted.
     """
     lux = Path(work).absolute() / "lux"
     lux.mkdir(parents=True, exist_ok=True)
@@ -63,7 +65,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     props = pyluxcore.Properties()
     scene = pyluxcore.Scene()
 
-    texture_files = _write_textures(pkg.gltf, lux, notes)
+    texture_files = _write_textures(pkg.gltf, lux, notes, should_stop)
     triangles = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop)
     sun = _add_sky(props, pkg.render["environment"], notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
@@ -72,7 +74,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
         raise LoadStopped
     scene.Parse(props)
     apply_camera(scene, pkg.render)
-    return scene, SceneStats(triangles, point_lights, sun, notes)
+    return scene, SceneStats(triangles, point_lights, sun, tuple(notes))
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -80,10 +82,13 @@ def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
         props.Set(pyluxcore.Property(name, value))
 
 
-def _write_textures(gltf: Gltf, lux: Path, notes: list[str]) -> dict[int, Path]:
-    """Image files by glTF *texture* index (R9). A texture whose image cannot be decoded is left out."""
+def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callable[[], bool]) -> dict[int, Path]:
+    """Image files by glTF *texture* index (R9). A texture whose image cannot be decoded is left out. `should_stop()`
+    is asked before each texture (`LoadStopped`)."""
     files: dict[int, Path] = {}
     for index, texture in enumerate(gltf.json.get("textures", [])):
+        if should_stop():
+            raise LoadStopped
         source = texture.get("source")
         data = gltf.images[source] if isinstance(source, int) and 0 <= source < len(gltf.images) else b""
         suffix = _image_suffix(data)

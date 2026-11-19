@@ -2,9 +2,10 @@
 """One render job: package -> LuxCore session on a CUDA GPU or the CPU -> preview frames -> final PNG and EXR.
 
 `RenderJob.run()` blocks, and its thread is the only one that talks to LuxCore; `stop()` may be called from any
-other thread and only sets an event that the job checks while it builds the scene (between primitives), before it
-creates the session, before it starts it, and in the render loop. Events go to `emit` as dicts shaped as protocol v1
-(design section 6.3); `run()` returns the last one, `done` or `error`, instead of emitting it.
+other thread and only sets an event that the job checks while it loads the scene (after the package is parsed, between
+textures, between primitives), before it creates the session, before it starts it, and in the render loop. Events go
+to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last one, `done` or `error`, instead
+of emitting it.
 
 The scene: a job reads its package, fingerprints the scene (scene_cache), and takes the scene the SceneCache kept from
 an earlier job when the fingerprint matches, applying only its camera (status `reusing`); otherwise it empties the
@@ -147,11 +148,12 @@ class RenderJob:
         self._started = time.monotonic()
 
     def stop(self) -> None:
-        """Thread-safe. Seen between the primitives while the scene is built, before the session is created, before it
-        is started and within _POLL_S while rendering; a stop that comes first (even before run()) ends the job with
-        black images and no session. After run() returned it does nothing. Reading the package, LuxCore's Parse of the
-        scene and a GPU kernel compilation already under way inside Start() (cold kernel cache, first run) cannot be
-        interrupted."""
+        """Thread-safe. Seen after the package is fingerprinted, after it is parsed, between textures and between
+        primitives while the scene is built, before the session is created, before it is started and within _POLL_S
+        while rendering; a stop that comes first (even before run()) ends the job with black images and no session.
+        After run() returned it does nothing. Not interruptible, so a stop is seen only when they end: reading and
+        hashing the package, `parse_package`, LuxCore's Parse of the scene, Start() (warm: 0.6 to 2.4 s measured on the
+        golden homes; a cold GPU kernel cache compiles for minutes) and denoising."""
         self._stop.set()
 
     def run(self) -> dict:
@@ -197,7 +199,7 @@ class RenderJob:
                 if not self._stop.is_set():
                     stats, reused = self._load_scene(raw, lux)
                     if stats is not None:  # None: a stop ended the build
-                        notes = stats.notes + notes
+                        notes = list(stats.notes) + notes
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
@@ -255,27 +257,35 @@ class RenderJob:
 
         On a fingerprint match the kept scene serves, shown from this package's camera (status `reusing`). Otherwise
         the cache is emptied first, so the old home is gone before the new one is built and host memory never holds two
-        (status `loading`); the new scene is kept once it is built, so a stop or a failure while building leaves the
-        cache empty. A stop that came while the package was read and fingerprinted leaves the cache as it is and sends
-        no status."""
+        (status `loading`); the new scene is kept once it is built, so a stop or a failure while parsing or building
+        leaves the cache empty (a stop that comes during LuxCore's Parse, which cannot be interrupted, keeps the
+        complete scene). A stop that came while the package was read and fingerprinted leaves the cache as it is and
+        sends no status."""
         try:
             fingerprint = scene_fingerprint(raw)
         except Exception as error:
-            # R8, as for parse_package: the hash matched, so whatever breaks on the `.glb` is damage in the package
-            raise JobError(BAD_SCENE, f"{raw.render['gltf']['uri']} cannot be read: "
-                                      f"{type(error).__name__}: {error}") from error
+            # R8, as for parse_package: the hash matched, so whatever breaks on the `.glb` is damage in the package;
+            # running out of memory on a huge one is told apart
+            raise JobError(error_code(error, BAD_SCENE), f"{raw.render['gltf']['uri']} cannot be read: "
+                                                         f"{type(error).__name__}: {error}") from error
         if self._stop.is_set():
             return None, False
         kept = self._cache.get(fingerprint)
         if kept is not None:
             lux.scene, stats = kept
-            apply_camera(lux.scene, raw.render)
+            try:
+                apply_camera(lux.scene, raw.render)
+            except Exception as error:  # what LuxCore rejects in the package's camera, as when the scene is built
+                raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
             self._status("reusing")
             return stats, True
         self._cache.clear()
         self._status("loading")
         try:
-            lux.scene, stats = build_scene(parse_package(raw), raw.folder, self._config, should_stop=self._stop.is_set)
+            pkg = parse_package(raw)
+            if self._stop.is_set():  # parse_package cannot be interrupted: a stop that came meanwhile is seen here
+                raise LoadStopped
+            lux.scene, stats = build_scene(pkg, raw.folder, self._config, should_stop=self._stop.is_set)
         except LoadStopped:
             return None, False
         except ContractError as error:

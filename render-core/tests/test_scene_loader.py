@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Scene builder: contract package -> LuxCore scene. Building needs no GPU; tests read the scene back with ToProperties()."""
+import dataclasses
 import io
 import math
 import time
@@ -53,7 +54,7 @@ def test_scene_counts(tmp_path):
     assert stats.triangles == fixturegen.TRIANGLES
     assert stats.point_lights == 1
     assert stats.sun is True
-    assert stats.notes == []
+    assert stats.notes == ()
     assert scene.GetObjectCount() == len(package.gltf.primitives)
 
 
@@ -106,7 +107,7 @@ def test_sun_and_sky_follow_the_environment(tmp_path):
 def test_night_scene_has_no_lights(tmp_path):
     _, scene, stats = build(tmp_path, sun=False, point_light=False)
     assert scene.GetLightCount() == 0
-    assert (stats.sun, stats.point_lights, stats.notes) == (False, 0, [])
+    assert (stats.sun, stats.point_lights, stats.notes) == (False, 0, ())
     assert stats.triangles == fixturegen.TRIANGLES  # the room is still there
 
 
@@ -156,7 +157,17 @@ def test_texture_is_written_and_used(tmp_path):
     image = tmp_path / "work" / "lux"
     file = props.Get(f"scene.textures.m{floor}_tex.file").GetString()
     assert file.startswith(str(image)) and (image / file.removeprefix(str(image) + "/")).is_file()
-    assert stats.notes == []
+    assert stats.notes == ()
+
+
+def test_scene_stats_cannot_be_changed(tmp_path):
+    """The SceneCache keeps a scene's stats for every job that reuses it, so no job may change them."""
+    _, _, stats = build(tmp_path, texture=b"corrupt")
+    assert stats.notes == ("texture 0 unreadable",)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        stats.notes = ()
+    with pytest.raises(AttributeError):
+        stats.notes.append("another note")
 
 
 def test_corrupt_texture_is_a_note(tmp_path):
@@ -185,7 +196,7 @@ def test_paths_with_spaces_and_non_ascii(tmp_path):
     folder = tmp_path / "jöb Ω 1"
     package = load_package(fixturegen.make_package(folder / "package", texture=b"png"))
     scene, stats = build_scene(package, folder / "work", CONFIG)
-    assert stats.triangles == fixturegen.TRIANGLES and stats.notes == []
+    assert stats.triangles == fixturegen.TRIANGLES and stats.notes == ()
     assert scene.GetObjectCount() == len(package.gltf.primitives)
 
 
@@ -225,6 +236,22 @@ def test_should_stop_between_primitives_raises(tmp_path):
     with pytest.raises(LoadStopped):
         build_scene(package, tmp_path / "work", CONFIG, stop_on_the_third_call)
     assert len(calls) == 3
+
+
+def test_should_stop_is_checked_before_each_texture(tmp_path):
+    """AC-07-1: a stop asked while the textures are written is seen before the next texture, not after them all."""
+    package = load_package(fixturegen.make_package(tmp_path / "package", texture=b"png"))
+    package.gltf.json["textures"] *= 3  # three textures of the one image
+    calls = []
+
+    def stop_on_the_second_call():
+        calls.append(None)
+        return len(calls) == 2
+
+    with pytest.raises(LoadStopped):
+        build_scene(package, tmp_path / "work", CONFIG, stop_on_the_second_call)
+    assert len(calls) == 2
+    assert [file.name for file in (tmp_path / "work" / "lux").iterdir()] == ["texture_0.png"]
 
 
 def test_should_stop_is_checked_before_the_scene_is_parsed(tmp_path, monkeypatch):

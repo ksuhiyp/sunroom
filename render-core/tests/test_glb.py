@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import fixturegen
-from sunroom_render.glb import GlbError, read_glb
+from sunroom_render.glb import GlbError, parse_glb, read_glb
 
 TOLERANCE = 1e-6
 
@@ -149,3 +149,13 @@ def test_rejects_integer_positions_and_uvs(tmp_path, damage):
     """Only FLOAT is read for POSITION, NORMAL and TEXCOORD_0; indices stay integer."""
     with pytest.raises(GlbError, match="FLOAT"):
         read_glb(_triangle_glb(tmp_path / "bad.glb", **damage), 0)
+
+
+@pytest.mark.parametrize("damage, problem", [("normals", "NORMAL"), ("uvs", "TEXCOORD_0"), ("indices", "index")])
+def test_rejects_arrays_that_disagree(tmp_path, damage, problem):
+    """R8 (review Minor 1): NORMAL or TEXCOORD_0 with another count than POSITION, or an index past the last vertex,
+    would have LuxCore read outside the arrays it is handed, so the reader refuses them."""
+    render = json.loads(fixturegen.make_package(tmp_path).read_text(encoding="utf-8"))
+    glb = fixturegen.damage_floor((tmp_path / render["gltf"]["uri"]).read_bytes(), damage)
+    with pytest.raises(GlbError, match=problem):
+        parse_glb(glb, render["gltf"]["rootNode"])

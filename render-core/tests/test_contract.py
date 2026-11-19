@@ -112,3 +112,12 @@ def test_root_node_outside_the_glb_is_bad_scene(tmp_path):
     path = fixturegen.make_package(tmp_path)
     edit_json(path, lambda r: r["gltf"].update(rootNode=10_000))
     assert_bad_scene(path)
+
+
+@pytest.mark.parametrize("damage", fixturegen.FLOOR_DAMAGES)
+def test_arrays_that_disagree_with_a_matching_hash_are_bad_scene(tmp_path, damage):
+    """R8 (review Minor 1): a `.glb` whose NORMAL or TEXCOORD_0 count differs from POSITION's, or with an index past
+    the last vertex, and whose hash was updated, is bad-scene."""
+    path = fixturegen.make_package(tmp_path)
+    replace_glb(path, fixturegen.damage_floor((tmp_path / "room.glb").read_bytes(), damage))
+    assert_bad_scene(path, "room.glb cannot be read: GlbError")

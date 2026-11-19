@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 
 from sunroom_render.config import load_config
+from sunroom_render.glb import split_chunks
 
 ROOM = (4.0, 4.0, 2.5)  # X, Y, Z extents in metres
 WINDOW = (1.0, 3.0, 0.9, 2.0)  # opening in the south wall: x0, x1, z0, z1
@@ -64,6 +65,29 @@ def pack_glb(document: dict, binary: bytes) -> bytes:
     binary += bytes(-len(binary) % 4)
     chunks = struct.pack("<II", len(text), 0x4E4F534A) + text + struct.pack("<II", len(binary), 0x004E4942) + binary
     return struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks
+
+
+FLOOR_DAMAGES = ("normals", "uvs", "indices")  # what damage_floor can do
+
+
+def damage_floor(glb: bytes, damage: str) -> bytes:
+    """A package's `.glb` with the floor's arrays made to disagree, as a damaged file whose hash was updated can (R8):
+    "normals" and "uvs" give NORMAL and TEXCOORD_0 one entry fewer than POSITION; "indices" makes the floor's first
+    index point one past its last vertex."""
+    document, binary = split_chunks(glb)
+    binary = bytearray(binary)
+    (floor,) = [node for node in document["nodes"] if node.get("name") == "floor"]
+    (prim,) = document["meshes"][floor["mesh"]]["primitives"]
+    accessors = document["accessors"]
+    if damage in ("normals", "uvs"):
+        accessors[prim["attributes"]["NORMAL" if damage == "normals" else "TEXCOORD_0"]]["count"] -= 1
+    elif damage == "indices":
+        indices = accessors[prim["indices"]]
+        offset = document["bufferViews"][indices["bufferView"]]["byteOffset"] + indices.get("byteOffset", 0)
+        struct.pack_into("<I", binary, offset, accessors[prim["attributes"]["POSITION"]]["count"])  # _UINT indices
+    else:
+        raise ValueError(f"unknown damage {damage!r}, not one of {FLOOR_DAMAGES}")
+    return pack_glb(document, bytes(binary))
 
 
 class _Gltf:

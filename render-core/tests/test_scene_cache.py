@@ -120,7 +120,7 @@ def test_load_package_is_read_then_parsed(tmp_path):
 
 def entry(triangles=1):
     """A scene and stats to keep: the scene is empty, the cache only holds it."""
-    return pyluxcore.Scene(), SceneStats(triangles, 0, False, [])
+    return pyluxcore.Scene(), SceneStats(triangles, 0, False, ())
 
 
 def test_the_cache_starts_empty_and_knows_no_other_fingerprint():

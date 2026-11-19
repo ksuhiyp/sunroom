@@ -122,6 +122,13 @@ def _primitive(document: dict, binary: bytes, prim: dict, node: int, world: np.n
         normals = np.divide(normals, length, out=np.zeros_like(normals), where=length > 0)
     uvs = _accessor(document, binary, attributes["TEXCOORD_0"], floats=True) if "TEXCOORD_0" in attributes else None
     indices = _accessor(document, binary, prim["indices"]).astype(np.uint32).reshape(-1, 3)
+    # LuxCore's DefineMesh trusts these arrays: it would read past one that is too short (R8)
+    vertices = len(positions)
+    for name, values in (("NORMAL", normals), ("TEXCOORD_0", uvs)):
+        if values is not None and len(values) != vertices:
+            raise GlbError(f"{name} has {len(values)} entries, POSITION {vertices}")
+    if indices.size and int(indices.max()) >= vertices:
+        raise GlbError(f"an index ({int(indices.max())}) points past the last of {vertices} vertices")
     if np.linalg.det(linear) < 0:  # a mirroring node reverses front faces (glTF 2.0 spec); keep them
         indices = indices[:, [0, 2, 1]]
     return Primitive(

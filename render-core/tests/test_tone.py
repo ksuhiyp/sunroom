@@ -2,6 +2,7 @@
 """Toning (UC-31): automatic exposure with partial adaptation, then the filmic curve, then sRGB, in one function for
 previews, the final image and re-tones. The tone values come from config/tunables.json (`tone`), never from here."""
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -128,6 +129,44 @@ def test_a_black_or_fully_excluded_image_gets_a_finite_exposure():
     everything = np.ones(SHAPE, dtype=np.float32)
     assert tone.auto_ev(grey(5.0), TUNABLES, everything) == pytest.approx(
         tone.auto_ev(grey(TONE["referenceLuminance"]), TUNABLES), abs=1e-5)
+
+
+def with_bad_pixels(radiance):
+    """A copy of `radiance` with a NaN pixel and an infinite one in its first row."""
+    bad = radiance.copy()
+    bad[0, 0] = np.nan
+    bad[0, 1] = np.inf
+    return bad
+
+
+def test_non_finite_pixels_are_left_out_of_the_log_average():
+    """One NaN or infinite pixel says nothing about the image's light: it is left out of L̄, instead of sending the
+    whole measure back to L_ref."""
+    reference = TONE["referenceLuminance"]
+    radiance = grey(reference / 10)
+    radiance[1:, :] = 10 * reference  # L̄ of the finite pixels is about 4 times L_ref, far from the fallback
+    finite = np.ones(SHAPE, dtype=np.float32)
+    finite[0, :2] = 0.0
+    measured = tone.log_average_luminance(with_bad_pixels(radiance), TUNABLES)
+    assert measured == pytest.approx(tone.log_average_luminance(radiance, TUNABLES, exclude=1 - finite), rel=1e-6)
+    assert tone.auto_ev(with_bad_pixels(radiance), TUNABLES) == pytest.approx(
+        tone.auto_ev(radiance, TUNABLES, exclude=1 - finite), abs=1e-6)
+    assert tone.auto_ev(with_bad_pixels(radiance), TUNABLES) != pytest.approx(
+        tone.auto_ev(grey(reference), TUNABLES), abs=0.5)  # not the nothing-to-measure fallback
+
+
+@pytest.mark.parametrize("tonemap", tone.TONEMAPS)
+def test_non_finite_pixels_tone_as_black(tonemap):
+    """A NaN or infinite pixel tones as 0, so the 8-bit cast is defined (numpy would warn and give any value); the
+    other pixels are toned as without it."""
+    radiance = grey(TONE["referenceLuminance"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # "invalid value encountered in cast" fails the test
+        rgb, auto = tone.display(image(with_bad_pixels(radiance), tonemap), 0.5, TUNABLES)
+    assert (rgb[0, :2] == 0).all()
+    expected, _ = tone.display(image(radiance, tonemap), 0.5, TUNABLES)
+    assert np.array_equal(rgb[0, 2:], expected[0, 2:]) and np.array_equal(rgb[1:], expected[1:])
+    assert math.isfinite(auto)
 
 
 def test_display_is_8_bit_rgb_top_row_first():

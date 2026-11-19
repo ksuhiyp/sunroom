@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 import compare
+from sunroom_render import tone
 
 HEIGHT, WIDTH = 48, 64
 EV_TOLERANCE = 0.01
@@ -102,12 +103,18 @@ def test_UC_31_gpu_fixed_is_the_srgb_of_the_clipped_scaled_radiance():
     assert (fixed[0, 1] == 255).all()
 
 
-def test_UC_31_log_average_luminance_is_the_geometric_mean_of_the_lit_pixels():
+def test_UC_31_log_average_luminance_is_the_l_bar_of_the_automatic_exposure():
+    """The report's logAverageLuminance is the renderer's own L̄ (tone.log_average_luminance with the repo's tunables),
+    so tone.referenceLuminance can be set from it: black pixels count as the luminance floor, not left out."""
+    tunables = json.loads(compare.TUNABLES.read_text(encoding="utf-8"))
+    floor = tunables["tone"]["luminanceFloor"]
     radiance = np.zeros((2, 2, 3), dtype=np.float32)
     radiance[0, 0] = 0.5  # Rec. 709 weights sum to 1, so a grey pixel's luminance is its value
     radiance[0, 1] = 2.0
-    assert compare.log_average_luminance(radiance) == pytest.approx(1.0)  # sqrt(0.5 * 2); black pixels left out
-    assert compare.log_average_luminance(np.zeros((2, 2, 3), dtype=np.float32)) is None
+    assert compare.log_average_luminance(radiance) == pytest.approx((0.5 * 2.0 * floor * floor) ** 0.25)
+    assert compare.log_average_luminance(radiance) == pytest.approx(
+        tone.log_average_luminance(radiance, tunables), rel=1e-9)
+    assert compare.log_average_luminance(np.zeros((2, 2, 3), dtype=np.float32)) == pytest.approx(floor)
 
 
 # ---- the report, from fake renders ----

@@ -31,10 +31,14 @@ def luminance(radiance: np.ndarray) -> np.ndarray:
 
 def log_average_luminance(radiance: np.ndarray, tunables: dict, exclude: np.ndarray | None = None) -> float:
     """L̄ of the automatic exposure: exp(mean(log(max(Y, tone.luminanceFloor)))) over the pixels whose `exclude` value
-    is below 0.5 (all of them when `exclude` is None). NaN when no pixel is left; not finite when a pixel is not."""
+    is below 0.5 (all of them when `exclude` is None) and whose luminance is finite (a NaN or infinite pixel says
+    nothing about the image's light). NaN when no pixel is left."""
     y = luminance(radiance)
+    keep = np.isfinite(y)
     if exclude is not None:
-        y = y[np.asarray(exclude) < 0.5]
+        keep &= np.asarray(exclude) < 0.5
+    if not keep.all():
+        y = y[keep]
     if y.size == 0:
         return math.nan
     logs = np.log(np.maximum(y, np.float32(tunables["tone"]["luminanceFloor"])))
@@ -43,7 +47,7 @@ def log_average_luminance(radiance: np.ndarray, tunables: dict, exclude: np.ndar
 
 def auto_ev(radiance: np.ndarray, tunables: dict, exclude: np.ndarray | None = None) -> float:
     """log2 of the automatic exposure's scale k (module docstring). An image with nothing to measure (every pixel
-    excluded, or a pixel that is not finite) gets L̄ = L_ref, so the result is always a finite number."""
+    excluded or not finite) gets L̄ = L_ref, so the result is always a finite number."""
     tone = tunables["tone"]
     reference = tone["referenceLuminance"]
     average = log_average_luminance(radiance, tunables, exclude)
@@ -68,10 +72,12 @@ def srgb_encode(x):
 def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.ndarray, float]:
     """`image` toned for display: (8-bit sRGB, (height, width, 3), top row first; the automatic EV used, 0.0 unless
     the tonemap is `auto`). `exposure_ev` is the brightness offset on top of the automatic exposure for `auto`, and
-    the whole exposure for `filmic` and `linear`."""
+    the whole exposure for `filmic` and `linear`. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit
+    values are always defined."""
     if image.tonemap not in TONEMAPS:
         raise ValueError(f"unknown tonemap {image.tonemap!r}")
     auto = auto_ev(image.radiance, tunables, image.unlit_mask) if image.tonemap == "auto" else 0.0
     scaled = image.radiance * np.float32(2.0 ** (auto + exposure_ev))
+    np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
     curved = np.clip(scaled, 0, 1) if image.tonemap == "linear" else filmic(scaled)
     return (srgb_encode(curved) * 255 + 0.5).astype(np.uint8), auto

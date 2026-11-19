@@ -7,9 +7,9 @@ The renderer sends `hello` first, then answers the plugin's messages:
                                                          device and denoise override the package JSON's
                                                          quality.device and quality.denoise only when present (R19)
     stop                                             -> the running job ends with `done` (stopped); idle: ignored
-    tone {job, exposure_EV}                          -> the running job's folder: its next previews and its final
-                                                         image take the exposure, nothing is sent; any other folder:
-                                                         re-toned from its final.npz (engine.retone), then `toned`
+    tone {job, exposure_EV}                          -> the `job` of the running job's `render`: its next previews and
+                                                         its final image take the exposure, nothing is sent; any other
+                                                         folder: re-toned from its final.npz (engine.retone), `toned`
     bye, or end of input                             -> stop a running job, let its `done` go out, exit 0
 
 `job` is the job folder, an absolute path, and `scene` the JSON file name in it; the package path is their join, and
@@ -19,8 +19,11 @@ needed it). An unparseable line or a malformed message gets `error bad-message` 
 that cannot be re-toned gets `toned` with `image` null and a message. `toned.job` is the request's `job` as sent, so
 the plugin matches the answer to its request by it.
 
-A re-tone runs on the main thread, while a job may render on its worker thread: it only reads final.npz and writes
-final.png of a folder that is not the running job's (about a tenth of a second at 1024 x 768), and messages wait for it.
+A `tone` is for the running job when its `job` is the path the job's `render` named (compared as paths, so another
+spelling of the same folder matches); the job's outputs may then lie in a subfolder, if `render`'s `scene` had one. A
+re-tone runs on the main thread, while a job may render on its worker thread: it only reads final.npz and writes
+final.png of another folder. At 1024 x 768 it takes about 0.75 s in all (measured in WSL under load: about 0.1 s of
+toning, the rest mostly the PNG write), and other messages, `stop` included, wait for it.
 
 The server keeps the last scene a job built (one `scene_cache.SceneCache` for the whole session) and hands it to every
 job, so a package whose scene is unchanged is not loaded again. Jobs run one at a time, each on its own worker thread
@@ -109,6 +112,7 @@ class _Server:
         self._cache = SceneCache()  # the scene of the last job; only the running job touches it
         self._state = threading.Lock()  # guards _job; the worker holds it while it clears _job and writes the result
         self._job: RenderJob | None = None  # the running job; None when idle
+        self._job_folder: Path | None = None  # the `job` of the running job's `render` (what `tone` names it by)
         self._worker: threading.Thread | None = None
 
     def handle(self, line: str) -> bool:
@@ -121,7 +125,7 @@ class _Server:
             if kind == "stop":
                 self._stop()
             elif kind == "render":
-                self._render(_request(message, self._config))
+                self._render(_request(message, self._config), Path(message["job"]))
             elif kind == "tone":
                 self._tone(*_tone_request(message))
             else:
@@ -146,22 +150,23 @@ class _Server:
             if self._job is not None:
                 self._job.stop()
 
-    def _render(self, req: RenderRequest) -> None:
+    def _render(self, req: RenderRequest, folder: Path) -> None:
+        """Starts the job `req` unless one is running; `folder` is the message's `job`, which a `tone` names it by."""
         with self._state:
             if self._job is not None:
                 self._out.error("busy", "a render is already running")
                 return
-            self._job = RenderJob(req, self._out.send, self._config, self._probe, self._cache)
+            self._job, self._job_folder = RenderJob(req, self._out.send, self._config, self._probe, self._cache), folder
             self._worker = threading.Thread(target=self._work, args=(self._job,), name="render-job")
             self._worker.start()
 
     def _tone(self, job: str, exposure_ev: float) -> None:
-        """The running job's folder: its next previews and its final image take the exposure, and nothing is sent (the
-        frames and `done.exposure` say which exposure they have). Any other folder is re-toned here, and `toned` is
-        sent. A job that has just ended but has not sent its `done` yet still counts as running: its final.png keeps
-        the exposure it had, which `done.exposure` says."""
+        """`job` naming the running job (the `job` of its `render`, compared as paths): its next previews and its final
+        image take the exposure, and nothing is sent (the frames and `done.exposure` say which exposure they have).
+        Any other folder is re-toned here, and `toned` is sent. A job that has just ended but has not sent its `done`
+        yet still counts as running: its final.png keeps the exposure it had, which `done.exposure` says."""
         with self._state:
-            if self._job is not None and self._job.folder == Path(job):
+            if self._job is not None and self._job_folder == Path(job):
                 self._job.set_exposure(exposure_ev)
                 return
         # Outside the lock, so that a running job's `done` is not held up; only this thread starts jobs
@@ -173,7 +178,7 @@ class _Server:
         except Exception as error:  # run() reports a failed job as a result; this is the last resort
             result = {"type": "error", "code": "internal", "message": f"{type(error).__name__}: {error}"}
         with self._state:
-            self._job = None  # first, so that nothing below can leave the slot taken
+            self._job, self._job_folder = None, None  # first, so that nothing below can leave the slot taken
             try:
                 self._out.send(result)
             except OSError:  # the plugin is gone; the main thread sees it as the end of input

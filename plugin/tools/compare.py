@@ -18,9 +18,11 @@
 The run folder gets ``index.html`` (the three images side by side per case, with the numbers) and ``report.json``:
 ``{"run", "preset", "cases": {<id>: {"matchedEV", "patchRatios", "logAverageLuminance", "render_s", "notes"}}}``, after
 every case, so a stopped run keeps what it has. ``matchedEV`` and ``patchRatios`` are None, and ``notes`` says why,
-for a case that could not be compared. ``logAverageLuminance`` is the geometric mean of the GPU radiance's Rec. 709
-luminance over the lit pixels, and ``render_s`` the renderer's ``done.times.render_s``. The GPU radiance is the job's
-``final.npz`` (``sunroom_render.linear_image``).
+for a case that could not be compared. ``logAverageLuminance`` is the L̄ of the renderer's automatic exposure,
+``sunroom_render.tone.log_average_luminance`` of the GPU radiance with the tunables of ``config/tunables.json``
+(Rec. 709 luminance, black pixels counted at ``tone.luminanceFloor``): the value ``tone.referenceLuminance`` is set
+from (the median of the golden day homes'). ``render_s`` is the renderer's ``done.times.render_s``. The GPU radiance
+is the job's ``final.npz`` (``sunroom_render.linear_image``).
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
@@ -43,6 +45,7 @@ from urllib.parse import quote
 import numpy as np
 from PIL import Image
 
+from sunroom_render import tone
 from sunroom_render.linear_image import LinearImage
 
 REPO = Path(__file__).resolve().parents[2]
@@ -117,11 +120,11 @@ def gpu_fixed(gpu_radiance, ev) -> np.ndarray:
     return srgb(np.clip(np.asarray(gpu_radiance, dtype=np.float64) * 2.0 ** ev, 0, 1))
 
 
-def log_average_luminance(gpu_radiance) -> float | None:
-    """Geometric mean of the Rec. 709 luminance over the pixels that have any; None for a black image."""
-    luma = luminance(gpu_radiance)
-    lit = luma[luma > 0]
-    return float(np.exp(np.log(lit).mean())) if lit.size else None
+def log_average_luminance(gpu_radiance) -> float:
+    """The L̄ of the renderer's automatic exposure: `sunroom_render.tone.log_average_luminance` with the tunables of
+    config/tunables.json (a black pixel counts as `tone.luminanceFloor`; NaN, written as null, for an image with no
+    finite pixel)."""
+    return tone.log_average_luminance(gpu_radiance, json.loads(TUNABLES.read_text(encoding="utf-8")))
 
 
 # ---- one case ----

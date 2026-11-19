@@ -164,11 +164,6 @@ class RenderJob:
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
 
-    @property
-    def folder(self) -> Path:
-        """The job folder: the package's folder, where every output goes."""
-        return Path(self.req.package).absolute().parent
-
     def set_exposure(self, exposure_ev: float) -> None:
         """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
         the automatic exposure for tonemap `auto`, the whole exposure for `filmic` and `linear`. A value set before

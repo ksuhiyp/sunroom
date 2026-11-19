@@ -394,6 +394,47 @@ def test_tone_for_a_folder_without_a_job_answers_toned_without_an_image(tmp_path
     assert str(folder) in toned["message"]
 
 
+def test_tone_names_the_running_job_by_the_job_of_its_render(tmp_path, renderer):
+    """A `tone` is for the running job when its `job` is the one the job's `render` named, also when `render`'s
+    `scene` lies in a subfolder (the outputs then go there): the frames take the exposure and no `toned` comes."""
+    job = tmp_path / "job"
+    path = package(job / "sub", LONG_RENDER)
+    renderer.send({"type": "render", "job": str(job), "scene": f"sub/{path.name}", "device": "cpu"})
+    messages = renderer.until("frame")
+    renderer.send({"type": "tone", "job": str(job), "exposure_EV": TONE_EV})
+    messages += renderer.until("frame") + renderer.until("frame")
+    renderer.send({"type": "stop"})
+    messages += renderer.until(*ENDS)
+    assert "toned" not in [m["type"] for m in messages]
+    assert [m for m in messages if m["type"] == "frame"][-1]["exposure_EV"] == TONE_EV
+    assert messages[-1]["type"] == "done" and messages[-1]["exposure"]["exposure_EV"] == TONE_EV, messages[-1]
+    assert messages[-1]["images"]["png"] == str(job / "sub" / "final.png")
+
+
+RETONE_SIZE = (768, 1024)  # height, width: a re-tone at the size of TH-35 (1024 x 768)
+
+
+def test_a_stop_right_after_a_retone_ends_the_running_job_within_th05(tmp_path, renderer):
+    """AC-07-1: a re-tone runs on the main thread, which also reads `stop`. A `tone` for a finished job's folder (a
+    1024 x 768 image) followed at once by `stop` still ends the running job with `done` within TH-05 of the stop, and
+    the `tone` gets its `toned`."""
+    finished = tmp_path / "finished"
+    finished.mkdir()
+    rows, columns = np.mgrid[0:RETONE_SIZE[0], 0:RETONE_SIZE[1]].astype(np.float32)
+    radiance = np.repeat(((rows + columns) / sum(RETONE_SIZE))[..., None], 3, axis=2)  # smooth, like a render
+    LinearImage(np.ascontiguousarray(radiance), None, None, "auto").save(finished / "final.npz")
+    renderer.send(render_message(package(tmp_path / "long", LONG_RENDER)))
+    assert renderer.until("frame")[-1]["type"] == "frame"
+    renderer.send({"type": "tone", "job": str(finished), "exposure_EV": TONE_EV})
+    stopped_at = time.monotonic()
+    renderer.send({"type": "stop"})
+    messages = renderer.until(*ENDS)
+    assert renderer.last_at - stopped_at <= TH05
+    assert messages[-1]["type"] == "done" and messages[-1]["stopped"] is True, messages[-1]
+    toned = [m for m in messages if m["type"] == "toned"]
+    assert len(toned) == 1 and toned[0]["image"] == str(finished / "final.png"), toned
+
+
 def test_stop_while_rendering(tmp_path, renderer):
     """AC-07-1: `stop` during a render ends it with `done` (stopped) within TH-05; the process stays for the next job."""
     renderer.send(render_message(package(tmp_path / "long", LONG_RENDER)))

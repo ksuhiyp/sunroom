@@ -12,6 +12,7 @@
     "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
   },
   "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92},
-  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10},
-  "alignment": {"edgeFraction": 0.05}
+  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2},
+  "alignment": {"edgeFraction": 0.05},
+  "tone": {"key": 0.18, "adaptation": 0.8, "referenceLuminance": 0.18, "luminanceFloor": 0.0001}
 }

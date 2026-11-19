@@ -1,11 +1,12 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""One render job: package -> LuxCore session on a CUDA GPU or the CPU -> preview frames -> final PNG and EXR.
+"""One render job: package -> LuxCore session on a CUDA GPU or the CPU -> preview frames -> final PNG and EXR; and
+`retone`, which tones a finished job's image again without rendering.
 
-`RenderJob.run()` blocks, and its thread is the only one that talks to LuxCore; `stop()` may be called from any
-other thread and only sets an event that the job checks while it loads the scene (after the package is parsed, between
-textures, between primitives), before it creates the session, before it starts it, and in the render loop. Events go
-to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last one, `done` or `error`, instead
-of emitting it.
+`RenderJob.run()` blocks, and its thread is the only one that talks to LuxCore; `stop()` and `set_exposure()` may be
+called from any other thread. `stop()` only sets an event that the job checks while it loads the scene (after the
+package is parsed, between textures, between primitives), before it creates the session, before it starts it, and in
+the render loop. Events go to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last one,
+`done` or `error`, instead of emitting it.
 
 The scene: a job reads its package, fingerprints the scene (scene_cache), and takes the scene the SceneCache kept from
 an earlier job when the fingerprint matches, applying only its camera (status `reusing`); otherwise it empties the
@@ -13,17 +14,27 @@ cache, builds the scene (status `loading`) and keeps it. The cache is the protoc
 so it has no lock. A job that fails or is stopped after its scene is built leaves the scene in the cache; one that
 fails or is stopped while building it leaves the cache empty.
 
-Image pipelines: PREVIEW (auto exposure, gamma) for preview.png; FINAL (guided OIDN, auto exposure, gamma) for
-final.png; LINEAR (guided OIDN only) for final.exr, the denoised scene-referred HDR image (ruling R15). The two
-OIDN pipelines exist only when denoising and run only after the halt, one OIDN run each. PREVIEW is pipeline 0
-because LuxCore's adaptive sampler runs pipeline 0 every few dozen samples while rendering: with OIDN in it each run
-stalled the render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). A stopped render is not denoised
-(ruling R17): final.png comes from PREVIEW and final.exr is the raw film. LuxCore's float buffers are bottom-up, so
-rows are flipped before a PNG is written.
+Image pipelines: LuxCore only makes linear images; the renderer tones them itself, in one function for every preview,
+final.png and every re-tone (tone.display: automatic exposure, filmic curve, sRGB; docs/scene-contract.md section 13),
+so previews and the final image look the same. PREVIEW (pipeline 0) is TONEMAP_LINEAR at scale 1, an identity: the
+film's linear radiance, read for each preview. LINEAR (pipeline 1, only when denoising) is guided OIDN alone; it runs
+once, after the halt, when final.exr is saved from it (the denoised scene-referred HDR image, ruling R15), and
+final.npz and final.png take that same output. PREVIEW is pipeline 0 because LuxCore's adaptive sampler runs pipeline
+0 every few dozen samples while rendering: with OIDN in it each run stalled the render loop for 1.5 to 7 s at 1024 x
+768 (measured, GPU and CPU). A stopped render is not denoised (ruling R17): final.exr and final.npz are the raw film,
+final.png the raw film toned as the previews are. LuxCore's float buffers are bottom-up, so rows are flipped before
+anything is toned or saved.
 
-Every job also writes final.npz (linear_image.LinearImage): the pixels of final.exr, top row first, with the package's
+Every job writes final.npz (linear_image.LinearImage): the pixels of final.exr, top row first, with the package's
 tonemap. Without denoising they are the film's RGB output; with it, the LINEAR pipeline's output that final.exr was
-saved from, read back without running OIDN a third time. A job stopped before it rendered writes zeros.
+saved from, read back without running OIDN again. final.png is final.npz through tone.display, byte for byte. A job
+stopped before it rendered writes zeros (and a black final.png, toned the same way).
+
+Exposure: a job starts from its package's imagePipeline.exposure_EV, unless set_exposure() came first; set_exposure()
+(the protocol's `tone` for the running job) changes it for the next preview and for the final image. Each `frame` says
+which exposure its preview has, and `done.exposure` which one final.png has: a value set after final.png was toned is
+not in it, and the client re-tones. `retone` tones a finished job's final.npz again into its final.png, without
+LuxCore, for any job folder.
 
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
@@ -42,7 +53,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import devices
+from sunroom_render import devices, tone
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -51,9 +62,8 @@ from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
 
 DEVICES = ("auto", "gpu", "cpu")
-PREVIEW, FINAL, LINEAR = 0, 1, 2  # image pipeline indices (module docstring: why the preview is 0)
+PREVIEW, LINEAR = 0, 1  # image pipeline indices (module docstring: why the preview is 0); LINEAR only when denoising
 STOPPED_NOTE = "stopped: not denoised"  # ruling R17
-_GAMMA = 2.2  # the PNGs are gamma encoded for display (imagePipeline.output "sRGB")
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
 
@@ -151,6 +161,25 @@ class RenderJob:
         self._stop = threading.Event()
         self._out_of_memory: str | None = None  # a LuxCore log line reporting it; set on LuxCore's threads
         self._started = time.monotonic()
+        self._exposure_lock = threading.Lock()
+        self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
+
+    @property
+    def folder(self) -> Path:
+        """The job folder: the package's folder, where every output goes."""
+        return Path(self.req.package).absolute().parent
+
+    def set_exposure(self, exposure_ev: float) -> None:
+        """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
+        the automatic exposure for tonemap `auto`, the whole exposure for `filmic` and `linear`. A value set before
+        the job has read its package is newer than the package's imagePipeline.exposure_EV and is kept. Once
+        final.png is toned it changes nothing (`done.exposure` says which value final.png has)."""
+        with self._exposure_lock:
+            self._exposure_ev = float(exposure_ev)
+
+    def _exposure(self) -> float:
+        with self._exposure_lock:
+            return self._exposure_ev
 
     def stop(self) -> None:
         """Thread-safe. Seen after the package is fingerprinted, after it is parsed, between textures and between
@@ -194,6 +223,9 @@ class RenderJob:
         gpu = self._gpu(self.req.device or quality["device"], notes)
         width, height = render["image"]["width"], render["image"]["height"]
         tonemap = render["imagePipeline"]["tonemap"]
+        with self._exposure_lock:
+            if self._exposure_ev is None:  # a set_exposure() that came first is newer than the package
+                self._exposure_ev = float(render["imagePipeline"]["exposure_EV"])
 
         with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
                 devices.log_sink(partial(self._log, log)):
@@ -221,7 +253,7 @@ class RenderJob:
                 # Last check before Start(), which on a cold kernel cache compiles for minutes and cannot be stopped
                 stopped = self._stop.is_set()
                 if stopped:
-                    png, exr = _write_blank(folder, width, height, tonemap)
+                    png, exr, exposure = self._write_blank(folder, width, height, tonemap)
                 else:
                     began = time.monotonic()
                     lux.session.Start()
@@ -230,12 +262,12 @@ class RenderJob:
                     if not preparing:
                         self._status("rendering")
                     first_sample_s, stopped = self._render(lux.session, halts, preparing, folder / "preview.png",
-                                                           began, rendering_since)
+                                                           tonemap, began, rendering_since)
                     samples = _poll(lux.session)[0]
                     render_s = time.monotonic() - began
                     lux.session.Stop()
-                    png, exr, denoise_s = self._write_final(lux.session, folder, samples, stopped, denoise, notes,
-                                                            tonemap)
+                    png, exr, denoise_s, exposure = self._write_final(lux.session, folder, samples, stopped, denoise,
+                                                                      notes, tonemap)
                 if stopped:
                     notes.append(STOPPED_NOTE)
                 vram_peak = vram.finish() if vram else None
@@ -256,6 +288,7 @@ class RenderJob:
             "vramPeakMB": vram_peak,
             "notes": notes,
             "sceneReused": reused,
+            "exposure": exposure,
         }
 
     def _load_scene(self, raw: RawPackage, lux: _Lux) -> tuple[SceneStats | None, bool]:
@@ -335,8 +368,8 @@ class RenderJob:
             "film.width": width,
             "film.height": height,
             "film.outputs.0.type": "RGB_IMAGEPIPELINE",
-            "film.outputs.0.index": FINAL,
-            "film.outputs.0.filename": str(folder / "final.png"),
+            "film.outputs.0.index": PREVIEW,
+            "film.outputs.0.filename": str(folder / "preview.png"),
             "film.outputs.1.type": "RGB",
             "film.outputs.1.filename": str(folder / "final.exr"),
         }
@@ -348,14 +381,11 @@ class RenderJob:
             # textures (Phase 0)
             values |= {"film.outputs.2.type": "ALBEDO", "film.outputs.2.filename": str(folder / "albedo.exr"),
                        "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
-        display = ["TONEMAP_AUTOLINEAR", "GAMMA_CORRECTION"]
-        oidn = ["INTEL_OIDN"] if denoise else []
-        pipelines = {PREVIEW: display, FINAL: oidn + display} | ({LINEAR: oidn} if oidn else {})
-        for index, steps in pipelines.items():
-            for step, kind in enumerate(steps):
-                values[f"film.imagepipelines.{index}.{step}.type"] = kind
-                if kind == "GAMMA_CORRECTION":
-                    values[f"film.imagepipelines.{index}.{step}.value"] = _GAMMA
+        # Linear images only: the renderer tones them (tone.display). PREVIEW is an identity, LINEAR guided OIDN alone
+        values |= {f"film.imagepipelines.{PREVIEW}.0.type": "TONEMAP_LINEAR",
+                   f"film.imagepipelines.{PREVIEW}.0.scale": 1.0}
+        if denoise:
+            values[f"film.imagepipelines.{LINEAR}.0.type"] = "INTEL_OIDN"
         if gpu:
             values |= {"opencl.cpu.use": False, "opencl.gpu.use": True, "opencl.devices.select": gpu[0],
                        "opencl.native.threads.count": 0}  # GPU only: no CPU helper threads
@@ -368,15 +398,15 @@ class RenderJob:
             settings.Set(pyluxcore.Property(name, value))
         return settings
 
-    def _render(self, session, halts: _Halts, preparing: bool, preview: Path, began: float,
+    def _render(self, session, halts: _Halts, preparing: bool, preview: Path, tonemap: str, began: float,
                 rendering_since: float) -> tuple[float | None, bool]:
         """Polls until a halt or stop(), writing and announcing a preview at least every TH-04 once samples exist;
         after `preparing-gpu`, the first finished pass sends `rendering`. Returns (seconds from start to the first
         sample, or None; whether stop() ended it). `began` is when Start() was called; `rendering_since` when it
         returned, from which the time halt and `progress` count (R-T7d). The sample halt is LuxCore's.
 
-        A frame is due early enough that the poll cycle it waits for and its own poll and PNG write (each up to a
-        few tenths of a second at full size: UpdateStats() sometimes runs LuxCore's noise estimation) still end
+        A frame is due early enough that the poll cycle it waits for and its own poll, tone and PNG write (each up to
+        a few tenths of a second at full size: UpdateStats() sometimes runs LuxCore's noise estimation) still end
         within TH-04 of the previous frame."""
         th04 = self._config.thresholds["TH-04"]["value"]
         first_sample_s = None
@@ -396,35 +426,45 @@ class RenderJob:
                     first_sample_s = polled - began
                     if preparing:
                         self._status("rendering")
-                if (announced is None or polled >= announced + th04 - _POLL_S - slowest - cost) and \
-                        _write_png(session.GetFilm(), PREVIEW, preview):
-                    seq += 1
-                    self._emit({"type": "frame", "image": str(preview), "seq": seq, "samples": samples,
-                                "target": halts.samples or 0, "progress": _progress(samples, rendered_s, halts),
-                                "elapsed_s": self._elapsed()})
-                    announced = time.monotonic()
-                    cost = max(cost, announced - polled)
+                if announced is None or polled >= announced + th04 - _POLL_S - slowest - cost:
+                    exposure_ev = self._write_preview(session.GetFilm(), tonemap, preview)
+                    if exposure_ev is not None:
+                        seq += 1
+                        self._emit({"type": "frame", "image": str(preview), "seq": seq, "samples": samples,
+                                    "target": halts.samples or 0, "progress": _progress(samples, rendered_s, halts),
+                                    "elapsed_s": self._elapsed(), "exposure_EV": exposure_ev})
+                        announced = time.monotonic()
+                        cost = max(cost, announced - polled)
             if done or (halts.time_s is not None and rendered_s >= halts.time_s):
                 return first_sample_s, False
         return first_sample_s, True
 
+    def _write_preview(self, film, tonemap: str, path: Path) -> float | None:
+        """preview.png: the PREVIEW pipeline's linear pixels toned with the job's exposure as it is now (see _save_png).
+        Returns that exposure, or None when a reader holds preview.png open (the frame is skipped)."""
+        radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
+        exposure_ev = self._exposure()
+        rgb, _ = tone.display(LinearImage(radiance[::-1], None, None, tonemap), exposure_ev, self._config.tunables)
+        return exposure_ev if _save_png(rgb, path) else None
+
     def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str],
-                     tonemap: str):
-        """final.png, final.exr and final.npz from the halted session: from FINAL and LINEAR when denoising, else from
-        PREVIEW and the raw film. Returns the PNG's and the EXR's paths and the seconds spent on the denoised outputs
-        (two OIDN runs: the npz takes the EXR's pixels from the film's LINEAR output, which the EXR's save just made)."""
-        png, exr = folder / "final.png", folder / "final.exr"
+                     tonemap: str) -> tuple[Path, Path, float, dict]:
+        """final.exr, final.npz and final.png from the halted session. When denoising, final.exr is the LINEAR
+        pipeline's output (one guided OIDN run), which final.npz reads back from the film; else both are the raw film.
+        final.png is final.npz toned (_write_toned). Returns the PNG's and the EXR's paths, the seconds spent writing
+        the three when OIDN ran (else 0.0), and `done.exposure`."""
+        exr = folder / "final.exr"
         film = session.GetFilm()
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
         lit = bool(np.any(radiance > 0))
         if samples > 0 and not lit:
             notes.append("the scene has no light source: the image is black")
-        # OIDN invents faint speckles on a black film, which auto exposure turns white: a film without light skips it
+        # OIDN invents faint speckles on a black film, which the automatic exposure turns white: a film without light
+        # skips it
         denoise = denoise and lit and not stopped
         began = time.monotonic()
-        if not _write_png(film, FINAL if denoise else PREVIEW, png):
-            raise JobError("internal", f"{png} is locked by another program")
         if denoise:
             linear = pyluxcore.Properties()
             linear.Set(pyluxcore.Property("index", LINEAR))
@@ -433,9 +473,37 @@ class RenderJob:
             film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
+        image = LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap)
+        png, exposure = self._write_toned(image, folder)
         denoise_s = time.monotonic() - began if denoise else 0.0
-        LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap).save(folder / "final.npz")
-        return png, exr, denoise_s
+        return png, exr, denoise_s, exposure
+
+    def _write_blank(self, folder: Path, width: int, height: int, tonemap: str) -> tuple[Path, Path, dict]:
+        """Black final.exr, a zero final.npz and the black final.png it tones to, for a job stopped before it
+        rendered, so `done` always names existing images. The EXR comes from a stand-alone film: no session, no GPU.
+        Returns the PNG's and the EXR's paths and `done.exposure`."""
+        exr = folder / "final.exr"
+        settings = pyluxcore.Properties()
+        for name, value in {"film.width": width, "film.height": height, "film.opencl.enable": False,
+                            "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(exr)}.items():
+            settings.Set(pyluxcore.Property(name, value))
+        pyluxcore.Film(settings, True, False).SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB,
+                                                         pyluxcore.Properties())
+        png, exposure = self._write_toned(
+            LinearImage(np.zeros((height, width, 3), dtype=np.float32), None, None, tonemap), folder)
+        return png, exr, exposure
+
+    def _write_toned(self, image: LinearImage, folder: Path) -> tuple[Path, dict]:
+        """final.npz from `image`, then final.png: `image` toned with the job's exposure as it is now. Returns the PNG's
+        path and `done.exposure`, how final.png was toned. The npz comes first, so a re-tone can still mend a
+        final.png that was held open."""
+        exposure_ev = self._exposure()
+        rgb, auto_ev = tone.display(image, exposure_ev, self._config.tunables)
+        image.save(folder / "final.npz")
+        png = folder / "final.png"
+        if not _save_png(rgb, png):
+            raise JobError("internal", f"{png} is locked by another program")
+        return png, {"tonemap": image.tonemap, "auto_EV": auto_ev, "exposure_EV": exposure_ev}
 
     def _log(self, file: TextIO, message: str) -> None:
         """Log sink of the job, called on LuxCore's threads: renderer.log, and out-of-memory reports."""
@@ -450,19 +518,45 @@ class RenderJob:
         return _round(time.monotonic() - self._started)
 
 
+def retone(job: Path, exposure_ev: float, config: Config) -> dict:
+    """Tones a finished job's image again, without rendering: `<job>/final.npz` through tone.display with
+    `exposure_ev`, written over `<job>/final.png` (see _save_png). Any job folder will do, from this process or an
+    earlier one; nothing here touches LuxCore. Returns the protocol's `toned`: `image` is final.png's path, or None
+    with a one-line `message` when the folder is gone, final.npz is missing or unreadable, or a reader holds final.png
+    open. Never raises."""
+    job = Path(job)
+    exposure_ev = float(exposure_ev)
+    toned = {"type": "toned", "job": str(job), "image": None, "exposure_EV": exposure_ev, "message": None}
+    npz, png = job / "final.npz", job / "final.png"
+    try:
+        if not job.is_dir():
+            message = f"the job folder {job} is gone: its image can no longer be adjusted"
+        elif not npz.is_file():
+            message = f"{job} holds no final.npz: there is no finished job there to adjust"
+        else:
+            try:
+                image = LinearImage.load(npz)
+            except Exception as error:
+                message = f"{npz} cannot be read: {type(error).__name__}: {error}"
+            else:
+                rgb, _ = tone.display(image, exposure_ev, config.tunables)
+                if _save_png(rgb, png):
+                    return toned | {"image": str(png)}
+                message = f"{png} is locked by another program"
+    except Exception as error:  # a disk error, a final.npz whose layers do not fit together, ...
+        message = f"{job} could not be re-toned: {type(error).__name__}: {error}"
+    return toned | {"message": " ".join(message.splitlines())}
+
+
 def _phase1_limits(render: dict) -> list[str]:
     """Notes for what the package asks and Phase 1 does not do: a lens other than pinhole (the camera is always a
-    pinhole, with no depth of field), mesh and area lights (only point lights are built), and image pipeline settings
-    (the pipelines are fixed: auto exposure and gamma)."""
+    pinhole, with no depth of field) and mesh and area lights (only point lights are built)."""
     notes = []
     lens = render["camera"]["lens"]
     if lens != "pinhole":
         notes.append(f"{lens} lens rendered as pinhole (Phase 1)")
     if render["lights"]["mesh"] or render["lights"]["area"]:
         notes.append("mesh and area lights are not rendered in Phase 1")
-    pipeline = render["imagePipeline"]
-    if pipeline["tonemap"] != "auto" or pipeline["exposure_EV"] != 0:
-        notes.append("image pipeline settings are not applied in Phase 1")
     return notes
 
 
@@ -470,28 +564,6 @@ def _poll(session) -> tuple[int, bool]:
     """(samples per pixel, halted by LuxCore). LuxCore evaluates its halt, the sample halt, here, in UpdateStats()."""
     session.UpdateStats()
     return session.GetStats().Get("stats.renderengine.pass").GetInt(), session.HasDone()
-
-
-def _write_png(film, index: int, path: Path) -> bool:
-    """Image pipeline `index` as an 8-bit PNG at `path` (see _save_png)."""
-    pixels = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
-    film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, pixels, index)
-    return _save_png((np.clip(pixels[::-1], 0, 1) * 255 + 0.5).astype(np.uint8), path)
-
-
-def _write_blank(folder: Path, width: int, height: int, tonemap: str) -> tuple[Path, Path]:
-    """Black final.png and final.exr, and a zero final.npz, for a job stopped before it rendered, so `done` always
-    names existing images. The EXR comes from a stand-alone film: no session, no GPU."""
-    png, exr = folder / "final.png", folder / "final.exr"
-    if not _save_png(np.zeros((height, width, 3), dtype=np.uint8), png):
-        raise JobError("internal", f"{png} is locked by another program")
-    settings = pyluxcore.Properties()
-    for name, value in {"film.width": width, "film.height": height, "film.opencl.enable": False,
-                        "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(exr)}.items():
-        settings.Set(pyluxcore.Property(name, value))
-    pyluxcore.Film(settings, True, False).SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
-    LinearImage(np.zeros((height, width, 3), dtype=np.float32), None, None, tonemap).save(folder / "final.npz")
-    return png, exr
 
 
 def _save_png(rgb: np.ndarray, path: Path) -> bool:

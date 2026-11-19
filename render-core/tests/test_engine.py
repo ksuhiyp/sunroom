@@ -16,7 +16,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import devices, engine
+from sunroom_render import devices, engine, tone
 from sunroom_render.config import load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
@@ -26,6 +26,7 @@ from sunroom_render.scene_cache import SceneCache
 from sunroom_render.scene_loader import _screen_window, camera_fov_deg
 
 CONFIG = load_config()
+TUNABLES = CONFIG.tunables
 TH04 = CONFIG.thresholds["TH-04"]["value"]  # preview refresh interval, s
 TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
 FRAME_SLACK_S = 0.5  # test slack on TH-04 (brief)
@@ -34,9 +35,10 @@ LONG_RENDER = {"haltSamples": None, "haltTime_s": 3600}  # never reached: the te
 VRAM_RELEASE_SLACK_MB = 100  # Ruling R5: after a job, VRAM is back within 100 MB of idle
 NO_GPU = Probe(luxcore=pyluxcore.Version(), devices=[], optix=False, notes=[])
 DONE_KEYS = {"type", "images", "stopped", "device", "deviceName", "samples", "times", "vramPeakMB", "notes",
-             "sceneReused"}
+             "sceneReused", "exposure"}
 TIMES_KEYS = {"load_s", "start_s", "firstSample_s", "render_s", "denoise_s"}
-FRAME_KEYS = {"type", "image", "seq", "samples", "target", "progress", "elapsed_s"}
+EXPOSURE_KEYS = {"tonemap", "auto_EV", "exposure_EV"}
+FRAME_KEYS = {"type", "image", "seq", "samples", "target", "progress", "elapsed_s", "exposure_EV"}
 
 # What pyluxcore.GetOpenCLDeviceList() returns on the Windows PC (Task 1): the GPU three times, a useless CPU device
 WINDOWS_DEVICE_LIST = [
@@ -128,11 +130,29 @@ def pixels(path):
         return np.asarray(image.convert("RGB"), dtype=np.float64) / 255
 
 
+def png_rgb(path):
+    """The PNG's 8-bit RGB values, top row first."""
+    with Image.open(path) as image:
+        return np.asarray(image.convert("RGB"))
+
+
+def assert_png_is_the_toned_npz(done, folder):
+    """final.png is final.npz through tone.display with the exposure `done.exposure` names, byte for byte, and
+    `done.exposure` says how it was toned: the npz's tonemap and the automatic EV display used."""
+    assert set(done["exposure"]) == EXPOSURE_KEYS
+    image = LinearImage.load(folder / "final.npz")
+    rgb, auto = tone.display(image, done["exposure"]["exposure_EV"], TUNABLES)
+    assert np.array_equal(png_rgb(folder / "final.png"), rgb)
+    assert done["exposure"]["tonemap"] == image.tonemap
+    assert done["exposure"]["auto_EV"] == auto
+
+
 def test_render_produces_final_image(tmp_path, probe):
     done, events, _ = render(package(tmp_path / "job"), probe, device="cpu")
     assert done["type"] == "done", done
     assert set(done) == DONE_KEYS
     assert set(done["times"]) == TIMES_KEYS
+    assert set(done["exposure"]) == EXPOSURE_KEYS
     assert done["times"]["start_s"] >= 0
     assert done["sceneReused"] is False
     assert done["stopped"] is False
@@ -147,10 +167,12 @@ def test_render_produces_final_image(tmp_path, probe):
 
 
 def test_final_image_is_upright(tmp_path, probe):
-    """LuxCore's float buffers are bottom-up. Through the window the sky (white at this exposure) is above the
-    red-brown ground."""
+    """LuxCore's float buffers are bottom-up. Through the window the sky is above the red-brown ground in the linear
+    image, and final.png is that image toned, row for row. The colours are checked before toning: how bright the
+    sunlit ground looks (near white, at some exposures) is the tone's business, not the orientation's."""
     done, _, _ = render(package(tmp_path / "job"), probe, device="cpu", denoise=False)
-    image = pixels(done["images"]["png"])
+    assert_png_is_the_toned_npz(done, tmp_path / "job")
+    image = LinearImage.load(tmp_path / "job" / "final.npz").radiance
     centre = fixturegen.WIDTH // 2
     sky, ground = image[20, centre], image[30, centre]  # rows inside the window opening, above and below the horizon
     red_over_blue = 1.5
@@ -181,7 +203,8 @@ def log_lines(folder):
 
 
 def test_stop_within_th05(tmp_path, probe):
-    """Ruling R17: a stopped render is not denoised (final.png from the preview pipeline, final.exr the raw film)."""
+    """Ruling R17: a stopped render is not denoised (final.exr and final.npz the raw film, final.png the raw film toned
+    as the previews are)."""
     done, _, stopped_at = render(package(tmp_path / "job", LONG_RENDER), probe, stop_after_s=STOP_AFTER_S, device="cpu")
     assert time.monotonic() - stopped_at <= TH05
     assert done["type"] == "done", done
@@ -217,6 +240,7 @@ def assert_stopped_before_rendering(done, folder, started):
     assert pixels(done["images"]["png"]).shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
     assert os.path.isfile(done["images"]["exr"])
     assert_zero_linear_image(folder)
+    assert_png_is_the_toned_npz(done, folder)
     assert not any("Allocating intersection device" in line for line in log_lines(folder))
 
 
@@ -312,18 +336,20 @@ def test_a_stop_while_the_package_is_parsed_ends_before_building(tmp_path, probe
 
 
 def test_png_and_exr_are_denoised_after_the_halt(tmp_path, probe):
-    """Ruling R15: final.png and final.exr (linear, no tonemapping) both come from guided OIDN, run after the halt.
-    LuxCore's adaptive sampler runs image pipeline 0 every few dozen samples while rendering; OIDN there would run
-    each time and stall the render loop for seconds at full size (measured: 1.5 to 7 s at 1024 x 768)."""
+    """Ruling R15: final.exr (linear, no tonemapping) comes from guided OIDN, run once after the halt, and final.png is
+    toned from the same denoised pixels (final.npz). LuxCore's adaptive sampler runs image pipeline 0 every few dozen
+    samples while rendering; OIDN there would run each time and stall the render loop for seconds at full size
+    (measured: 1.5 to 7 s at 1024 x 768)."""
     many_samples = {"haltSamples": 512, "haltTime_s": None}  # well past the adaptive sampler's warm-up
     done, _, _ = render(package(tmp_path / "job", many_samples), probe, device="cpu")
     assert done["type"] == "done", done
     lines = log_lines(tmp_path / "job")
     oidn = [index for index, line in enumerate(lines) if "Applying single OIDN" in line]
     exr = next(index for index, line in enumerate(lines) if "Outputting film:" in line and "final.exr" in line)
-    assert len(oidn) == 2  # final.png, then final.exr; none while rendering
-    assert oidn[0] < oidn[1] < exr
-    assert all("IntelOIDNPlugin" in line for line in lines[oidn[1]:exr])  # the EXR is the second OIDN run's output
+    assert len(oidn) == 1  # for final.exr, whose pixels final.npz and final.png take; none while rendering
+    assert oidn[0] < exr
+    assert all("IntelOIDNPlugin" in line for line in lines[oidn[0]:exr])  # the EXR is the OIDN run's output
+    assert_png_is_the_toned_npz(done, tmp_path / "job")
 
 
 def film_rgb_of_the_halted_session(monkeypatch):
@@ -371,7 +397,7 @@ def test_final_npz_holds_the_exr_pixels(tmp_path, probe, monkeypatch):
 
 def test_final_npz_is_denoised_when_the_exr_is(tmp_path, probe, monkeypatch):
     """UC-31: with denoising final.npz holds the guided OIDN output that final.exr holds, not the raw film, and takes
-    no OIDN run of its own (still one for final.png and one for final.exr)."""
+    no OIDN run of its own (one in all, for final.exr, whose pixels final.npz and final.png take)."""
     recorded = film_rgb_of_the_halted_session(monkeypatch)
     done, _, _ = render(package(tmp_path / "job", {"haltSamples": 64, "haltTime_s": None}), probe, device="cpu",
                         denoise=True)
@@ -381,7 +407,163 @@ def test_final_npz_is_denoised_when_the_exr_is(tmp_path, probe, monkeypatch):
     assert np.isfinite(radiance).all() and radiance.any()
     assert not np.array_equal(radiance, recorded[0][::-1])  # the denoiser changed the pixels
     assert np.allclose(radiance.mean(), recorded[0].mean(), rtol=0.2)  # and kept the light: the same image, cleaned
-    assert oidn_runs(tmp_path / "job") == 2
+    assert oidn_runs(tmp_path / "job") == 1
+
+
+@pytest.mark.parametrize("pipeline, denoise", [
+    ({"tonemap": "auto", "exposure_EV": 0}, True),
+    ({"tonemap": "auto", "exposure_EV": -0.7}, False),
+    ({"tonemap": "filmic", "exposure_EV": 1.5}, False),
+    ({"tonemap": "linear", "exposure_EV": 0.5}, True),
+])
+def test_final_png_is_the_toned_final_npz(tmp_path, probe, pipeline, denoise):
+    """AC-31-1: final.png is final.npz toned by tone.display with the package's tonemap and exposure, byte for byte,
+    denoised or not, so that a re-tone at the same exposure gives the same image; `done.exposure` says how it was
+    toned."""
+    done, _, _ = render(edited_package(tmp_path / "job", imagePipeline=pipeline), probe, device="cpu", denoise=denoise)
+    assert done["type"] == "done", done
+    assert done["exposure"]["exposure_EV"] == pipeline["exposure_EV"]
+    assert done["exposure"]["tonemap"] == pipeline["tonemap"]
+    if pipeline["tonemap"] != "auto":
+        assert done["exposure"]["auto_EV"] == 0.0
+    assert_png_is_the_toned_npz(done, tmp_path / "job")
+
+
+SET_EXPOSURE_AT = 2  # set_exposure() is called when this frame arrives
+FRAMES_AFTER = 2  # frames with the new exposure before the job is stopped
+
+
+def test_previews_and_frames_carry_the_exposure(tmp_path, probe):
+    """AC-31-2: a frame carries the exposure its preview was toned with: the JSON's imagePipeline.exposure_EV, then,
+    from the next preview on, the value set_exposure() gave while the job ran (the preview gets brighter); the final
+    image takes it too."""
+    json_ev, new_ev = -0.5, 1.0
+    events, jobs, brightness = Events(), [], {}
+
+    def emit(event):
+        events(event)
+        if event["type"] == "frame":
+            brightness[event["seq"]] = pixels(event["image"]).mean()
+            if event["seq"] == SET_EXPOSURE_AT:
+                jobs[0].set_exposure(new_ev)
+            elif event["seq"] == SET_EXPOSURE_AT + FRAMES_AFTER:
+                jobs[0].stop()
+
+    path = edited_package(tmp_path / "job", quality=LONG_RENDER, imagePipeline={"exposure_EV": json_ev})
+    jobs.append(RenderJob(RenderRequest(path, device="cpu"), emit, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done", done
+    frames = events.of("frame")
+    assert len(frames) >= SET_EXPOSURE_AT + FRAMES_AFTER
+    assert [frame["exposure_EV"] for frame in frames] == \
+        [json_ev] * SET_EXPOSURE_AT + [new_ev] * (len(frames) - SET_EXPOSURE_AT)
+    assert brightness[SET_EXPOSURE_AT + 1] > brightness[SET_EXPOSURE_AT]
+    assert done["exposure"]["exposure_EV"] == new_ev
+    assert_png_is_the_toned_npz(done, tmp_path / "job")
+
+
+def test_an_exposure_set_before_the_package_is_read_wins_over_the_json(tmp_path, probe):
+    """A `tone` can reach the job before it has read its package: the newer value is kept, not the JSON's."""
+    events = Events()
+    path = edited_package(tmp_path / "job", imagePipeline={"exposure_EV": -0.5})
+    job = RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe)
+    job.set_exposure(0.75)
+    done = job.run()
+    assert done["type"] == "done", done
+    assert {frame["exposure_EV"] for frame in events.of("frame")} == {0.75}
+    assert done["exposure"]["exposure_EV"] == 0.75
+    assert_png_is_the_toned_npz(done, tmp_path / "job")
+
+
+def test_one_oidn_run_per_job(tmp_path, probe):
+    """Plan ruling: LuxCore keeps an identity pipeline for the previews (0) and, when denoising, one OIDN pipeline for
+    the linear image (1), and no third: a job runs OIDN once. The toning is the renderer's own (tone.display)."""
+    for gpu in (True, False):
+        denoising = luxcore_settings(gpu=gpu, denoise=True)
+        assert pipelines(denoising) == {0: ["TONEMAP_LINEAR"], 1: ["INTEL_OIDN"]}
+        assert denoising.Get("film.imagepipelines.0.0.scale").GetFloat() == 1.0
+        assert pipelines(luxcore_settings(gpu=gpu, denoise=False)) == {0: ["TONEMAP_LINEAR"]}
+    done, _, _ = render(package(tmp_path / "job"), probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    assert oidn_runs(tmp_path / "job") == 1
+
+
+def no_rendering(*args, **kwargs):
+    raise AssertionError("a re-tone must not render")
+
+
+def test_retone_rewrites_final_png_without_rendering(tmp_path, probe, monkeypatch):
+    """AC-31-2: a re-tone of a finished job reads its final.npz and writes final.png toned with the new exposure,
+    without LuxCore (no session is created), in a folder with spaces and non-ASCII characters. Re-toned at the job's
+    own exposure, final.png is the job's image again."""
+    folder = tmp_path / "jöb Ω 1"
+    done, _, _ = render(package(folder), probe, device="cpu")
+    assert done["type"] == "done", done
+    before = png_rgb(folder / "final.png")
+    monkeypatch.setattr(pyluxcore, "RenderSession", no_rendering)
+    toned = engine.retone(folder, 1.0, CONFIG)
+    assert toned == {"type": "toned", "job": str(folder), "image": str(folder / "final.png"), "exposure_EV": 1.0,
+                     "message": None}
+    after = png_rgb(folder / "final.png")
+    assert np.array_equal(after, tone.display(LinearImage.load(folder / "final.npz"), 1.0, TUNABLES)[0])
+    assert after.mean() > before.mean()  # one stop brighter than the job's 0 EV
+    assert not [entry for entry in folder.iterdir() if entry.name.endswith(".tmp")]
+    assert engine.retone(folder, done["exposure"]["exposure_EV"], CONFIG)["image"] == str(folder / "final.png")
+    assert np.array_equal(png_rgb(folder / "final.png"), before)
+
+
+def test_retone_of_a_missing_folder_says_so(tmp_path):
+    """Review focus 3: a job folder that is gone (pruned by keep-5, or deleted) gives `toned` without an image and a
+    one-line message that names the folder; nothing raises, nothing is created."""
+    folder = tmp_path / "pruned jöb"
+    toned = engine.retone(folder, 0.5, CONFIG)
+    assert (toned["type"], toned["job"], toned["image"], toned["exposure_EV"]) == ("toned", str(folder), None, 0.5)
+    assert str(folder) in toned["message"] and "\n" not in toned["message"]
+    assert not folder.exists()
+
+
+def write_npz(folder, height=fixturegen.HEIGHT, width=fixturegen.WIDTH):
+    """A final.npz of random light in `folder`, as a finished job leaves it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    radiance = (np.random.default_rng(31).random((height, width, 3)) * 2).astype(np.float32)
+    LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
+
+
+@pytest.mark.parametrize("trouble, named", [("no npz", "final.npz"), ("damaged npz", "final.npz"),
+                                            ("png held open", "final.png")])
+def test_retone_says_why_it_cannot(tmp_path, monkeypatch, trouble, named):
+    """A folder without final.npz, a final.npz that cannot be read, or a final.png that another program holds open
+    (Windows then refuses to replace it) give `toned` without an image and a one-line message naming the file;
+    nothing raises and no temporary file is left."""
+    folder = tmp_path / "job"
+    folder.mkdir()
+    if trouble == "damaged npz":
+        (folder / "final.npz").write_bytes(b"not an archive")
+    elif trouble == "png held open":
+        write_npz(folder)
+
+        def refuse(source, target):
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+
+        monkeypatch.setattr(os, "replace", refuse)
+    toned = engine.retone(folder, -1.0, CONFIG)
+    assert (toned["type"], toned["image"], toned["exposure_EV"]) == ("toned", None, -1.0), toned
+    assert named in toned["message"] and "\n" not in toned["message"]
+    assert not [entry for entry in folder.iterdir() if entry.name.endswith(".tmp")]
+
+
+RETONE_SIZE = (768, 1024)  # height, width: TH-35 is a re-tone at 1024 x 768
+
+
+def test_retone_at_1024_x_768_within_th35(tmp_path):
+    """AC-31-2: a re-tone at 1024 x 768 takes at most TH-35 (`checks.retoneMax_s`, proposed); noise is the PNG
+    encoder's worst case."""
+    write_npz(tmp_path / "job", *RETONE_SIZE)
+    started = time.monotonic()
+    toned = engine.retone(tmp_path / "job", 1.0, CONFIG)
+    elapsed = time.monotonic() - started
+    assert toned["image"] is not None, toned
+    assert elapsed <= TUNABLES["checks"]["retoneMax_s"], elapsed
 
 
 def test_night_without_lights_is_black_not_error(tmp_path, probe):
@@ -495,9 +677,10 @@ def test_json_denoise_false_runs_no_oidn(tmp_path, probe):
     assert oidn_runs(tmp_path / "job") == 0
 
 
-@pytest.mark.parametrize("json_denoise, override, runs", [(False, True, 2), (True, False, 0)])
+@pytest.mark.parametrize("json_denoise, override, runs", [(False, True, 1), (True, False, 0)])
 def test_request_denoise_beats_the_json(tmp_path, probe, json_denoise, override, runs):
-    """R19: a request's denoise overrides the JSON's, either way (final.png and final.exr: two OIDN runs)."""
+    """R19: a request's denoise overrides the JSON's, either way (one OIDN run, for final.exr, final.npz and
+    final.png)."""
     done, _, _ = render(package(tmp_path / "job", {"denoise": json_denoise}), probe, device="cpu", denoise=override)
     assert done["type"] == "done", done
     assert oidn_runs(tmp_path / "job") == runs
@@ -844,7 +1027,6 @@ MESH_LIGHT = {"objectId": "pieceOfFurniture-lamp-1", "node": 1, "material": 0, "
 AREA_LIGHT = {"kind": "ceilingLight", "roomId": "room-1", "polygon": [[0, 0, 2.5], [0, 4, 2.5], [4, 4, 2.5]],
               "normal": [0, 0, -1], "power_W": 10.0, "color": [1, 1, 1], "oneSided": True, "visibleToCamera": False}
 NOTE_MESH_AREA = "mesh and area lights are not rendered in Phase 1"
-NOTE_PIPELINE = "image pipeline settings are not applied in Phase 1"
 
 
 def render_notes(path, probe):
@@ -876,9 +1058,10 @@ def test_mesh_and_area_lights_are_noted_once(tmp_path, probe, lights):
 
 @pytest.mark.parametrize("pipeline", [{"tonemap": "linear"}, {"tonemap": "filmic"}, {"exposure_EV": 1.5},
                                       {"exposure_EV": -0.5, "tonemap": "linear"}])
-def test_image_pipeline_settings_are_noted(tmp_path, probe, pipeline):
-    notes = render_notes(edited_package(tmp_path / "job", imagePipeline=pipeline), probe)
-    assert notes == [NOTE_PIPELINE]
+def test_image_pipeline_settings_are_applied_without_a_note(tmp_path, probe, pipeline):
+    """The renderer tones the image itself now (tone.display): every tonemap and exposure is applied, so there is
+    nothing to note."""
+    assert render_notes(edited_package(tmp_path / "job", imagePipeline=pipeline), probe) == []
 
 
 def test_pinhole_point_lights_and_default_pipeline_have_no_phase_1_note(tmp_path, probe):
@@ -890,11 +1073,10 @@ def test_pinhole_point_lights_and_default_pipeline_have_no_phase_1_note(tmp_path
                         probe) == []
 
 
-def test_all_three_phase_1_notes_together(tmp_path, probe):
+def test_the_phase_1_notes_together(tmp_path, probe):
     path = edited_package(tmp_path / "job", camera=camera_with("fisheye"),
                           lights={"area": [AREA_LIGHT]}, imagePipeline={"tonemap": "filmic"})
-    assert sorted(render_notes(path, probe)) == sorted(
-        ["fisheye lens rendered as pinhole (Phase 1)", NOTE_MESH_AREA, NOTE_PIPELINE])
+    assert sorted(render_notes(path, probe)) == sorted(["fisheye lens rendered as pinhole (Phase 1)", NOTE_MESH_AREA])
 
 
 def test_cuda_selection_uses_the_first_cuda_entry_only():
@@ -923,6 +1105,16 @@ def test_luxcore_gets_the_sample_halt_but_not_the_time_halt(gpu):
     assert settings.IsDefined("batch.haltspp") and settings.Get("batch.haltspp").GetInt() == 16
     time_only = luxcore_settings(gpu=gpu, halts=_Halts(samples=None, time_s=30, depth=8))
     assert not time_only.IsDefined("batch.halttime") and not time_only.IsDefined("batch.haltspp")
+
+
+def pipelines(settings: pyluxcore.Properties) -> dict[int, list[str]]:
+    """{index: [step types, in order]} of the job's LuxCore image pipelines."""
+    steps: dict[int, dict[int, str]] = {}
+    for name in settings.GetAllNames("film.imagepipelines."):
+        if name.endswith(".type"):
+            _, _, index, step, _ = name.split(".")
+            steps.setdefault(int(index), {})[int(step)] = settings.Get(name).GetString()
+    return {index: [kinds[step] for step in sorted(kinds)] for index, kinds in steps.items()}
 
 
 def film_output_types(settings: pyluxcore.Properties) -> list[str]:

@@ -13,14 +13,19 @@ import time
 import tomllib
 from pathlib import Path
 
+import numpy as np
 import pyluxcore
 import pytest
+from PIL import Image
 
 import fixturegen
-from sunroom_render import protocol
+import sunroom_render
+from sunroom_render import protocol, tone
 from sunroom_render.config import load_config
+from sunroom_render.linear_image import LinearImage
 
 CONFIG = load_config()
+RENDERER_VERSION = "0.2.0"  # Phase 2 Plan 2: tone, toned, frame.exposure_EV, done.exposure (the plugin needs 0.2.0)
 TH02 = CONFIG.thresholds["TH-02"]["value"]  # hello time limit, s
 TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
 READ_TIMEOUT_S = 60  # test slack: longest wait for any one line (the longest quiet period is a CPU render's start)
@@ -144,6 +149,7 @@ def test_hello_first_within_th02(start):
     assert set(hello) == HELLO_KEYS
     assert hello["type"] == "hello" and hello["protocol"] == 1
     assert hello["luxcore"] == pyluxcore.Version()
+    assert hello["renderer"] == RENDERER_VERSION == sunroom_render.__version__
     assert hello["renderer"] == tomllib.loads(PROJECT.read_text(encoding="utf-8"))["project"]["version"]
     assert isinstance(hello["optix"], bool)
     assert isinstance(hello["notes"], list)
@@ -292,6 +298,16 @@ def test_garbage_line(tmp_path, renderer):
     '{"type": "render", "job": "relative/folder", "scene": "a.json"}',  # R13: job folders are absolute (the renderer
     # opens nothing relative to its working directory)
     '{"type": "render", "job": "/x", "scene": ""}',
+    '{"type": "tone", "exposure_EV": 0}',  # no job
+    '{"type": "tone", "job": "", "exposure_EV": 0}',
+    '{"type": "tone", "job": "relative/folder", "exposure_EV": 0}',  # absolute, as for `render` (R13)
+    '{"type": "tone", "job": "/x"}',  # no exposure
+    '{"type": "tone", "job": "/x", "exposure_EV": null}',
+    '{"type": "tone", "job": "/x", "exposure_EV": "1"}',
+    '{"type": "tone", "job": "/x", "exposure_EV": true}',
+    '{"type": "tone", "job": "/x", "exposure_EV": NaN}',
+    '{"type": "tone", "job": "/x", "exposure_EV": 20.5}',  # the schema's range for imagePipeline.exposure_EV
+    '{"type": "tone", "job": "/x", "exposure_EV": -21}',
 ])
 def test_malformed_messages_get_bad_message(tmp_path, renderer, line):
     """R7: missing or invalid fields and unknown types get `error bad-message`, no job starts, the loop goes on."""
@@ -310,6 +326,72 @@ def test_missing_scene_is_a_bad_scene_error_and_the_loop_goes_on(tmp_path, rende
     assert messages[-1]["type"] == "error" and messages[-1]["code"] == "bad-scene", messages
     renderer.send(render_message(package(tmp_path / "job")))
     assert renderer.until(*ENDS)[-1]["type"] == "done"
+
+
+TONE_EV = 1.5  # the brightness offset the tone tests ask for
+
+
+def png_rgb(path):
+    with Image.open(path) as image:
+        return np.asarray(image.convert("RGB"))
+
+
+def toned_npz(folder, exposure_ev):
+    """The job's final.npz toned at `exposure_ev`: what its final.png holds after a re-tone."""
+    return tone.display(LinearImage.load(folder / "final.npz"), exposure_ev, CONFIG.tunables)[0]
+
+
+def test_tone_for_the_running_job_changes_its_frames_and_sends_no_toned(tmp_path, renderer):
+    """AC-31-2: `tone` naming the running job's folder sets the exposure of its next previews and of its final image,
+    and nothing answers it: the frames say which exposure they have."""
+    path = package(tmp_path / "long", LONG_RENDER)
+    renderer.send(render_message(path))
+    before = renderer.until("frame")
+    renderer.send({"type": "tone", "job": str(path.parent), "exposure_EV": TONE_EV})
+    after = renderer.until("frame") + renderer.until("frame")
+    renderer.send({"type": "stop"})
+    after += renderer.until(*ENDS)
+    assert [m["exposure_EV"] for m in before if m["type"] == "frame"] == [0]
+    exposures = [m["exposure_EV"] for m in after if m["type"] == "frame"]
+    assert exposures[-1] == TONE_EV and exposures == sorted(exposures), exposures  # a frame on its way may have 0
+    assert "toned" not in [m["type"] for m in before + after]
+    done = after[-1]
+    assert done["type"] == "done" and done["exposure"]["exposure_EV"] == TONE_EV, done
+
+
+def test_tone_for_a_finished_job_answers_toned_with_the_image(tmp_path, renderer):
+    """AC-31-2: `tone` naming a finished job's folder is answered with `toned`: final.png re-toned from final.npz,
+    without rendering. It works while another job runs too, and leaves that job's exposure alone. Job folders may hold
+    any character."""
+    folder = tmp_path / "jöb Ω 1"
+    renderer.send(render_message(package(folder)))
+    assert renderer.until(*ENDS)[-1]["type"] == "done"
+    renderer.send({"type": "tone", "job": str(folder), "exposure_EV": TONE_EV})
+    assert renderer.next() == {"type": "toned", "job": str(folder), "image": str(folder / "final.png"),
+                               "exposure_EV": TONE_EV, "message": None}
+    assert np.array_equal(png_rgb(folder / "final.png"), toned_npz(folder, TONE_EV))
+    renderer.send(render_message(package(tmp_path / "running", LONG_RENDER)))
+    messages = renderer.until("frame")
+    renderer.send({"type": "tone", "job": str(folder), "exposure_EV": -TONE_EV})
+    messages += renderer.until("toned")
+    toned = messages[-1]
+    assert (toned["job"], toned["image"], toned["exposure_EV"]) == (str(folder), str(folder / "final.png"), -TONE_EV)
+    assert np.array_equal(png_rgb(folder / "final.png"), toned_npz(folder, -TONE_EV))
+    messages += renderer.until("frame")
+    renderer.send({"type": "stop"})
+    messages += renderer.until(*ENDS)
+    assert messages[-1]["type"] == "done" and messages[-1]["exposure"]["exposure_EV"] == 0, messages[-1]
+    assert {m["exposure_EV"] for m in messages if m["type"] == "frame"} == {0}
+
+
+def test_tone_for_a_folder_without_a_job_answers_toned_without_an_image(tmp_path, renderer):
+    """Review focus 3: a well-formed `tone` is never an `error`. A folder that is gone (pruned by keep-5) gets `toned`
+    with `image` null and a message naming the folder."""
+    folder = tmp_path / "pruned"
+    renderer.send({"type": "tone", "job": str(folder), "exposure_EV": 0})
+    toned = renderer.next()
+    assert (toned["type"], toned["job"], toned["image"], toned["exposure_EV"]) == ("toned", str(folder), None, 0)
+    assert str(folder) in toned["message"]
 
 
 def test_stop_while_rendering(tmp_path, renderer):

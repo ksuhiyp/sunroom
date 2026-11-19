@@ -177,7 +177,7 @@ be confirmed against SunFlow output in Phase 2.
 
 Sun and sky use the engine's physical model (LuxCore `sun` + `sky2`) at gain 1; SunFlow's sphere
 sun and its powers 10/40 (T4) and ambient occlusion (T6) are dropped. Exposure is handled by
-`imagePipeline` (auto exposure by default), not by scaling lights.
+`imagePipeline` (auto exposure by default, §13), not by scaling lights.
 
 ## 8. Lights and power conversion (T1, T2, T3)
 
@@ -340,3 +340,43 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
   only if some pixel's alpha is below 255.
 - **Report:** `exportReport` always holds the counters of G5–G8 (0 when a rule removed nothing), plus any other
   rule's counters that are not zero.
+
+## 13. Image pipeline
+
+`imagePipeline` says how the renderer turns its linear image into the 8-bit sRGB image people see (UC-31; Phase 2
+Plan 2, renderer 0.2.0). LuxCore only renders linear images (with guided OIDN when denoising); the renderer tones
+them itself, in one NumPy function (`render-core/sunroom_render/tone.py`, `display`), for every preview, `final.png`
+and every re-tone, so the previews and the final image look the same. Each job saves its linear image as `final.npz`
+next to `final.exr` (the same pixels), so a finished job can be toned again without rendering
+(`docs/protocol-v1.md` §5.4).
+
+| `tonemap` | Scale before the curve | Curve | Use |
+| --- | --- | --- | --- |
+| `auto` (default) | 2^(auto_EV + `exposure_EV`) | filmic | everything; `exposure_EV` is the brightness offset on the automatic exposure (0 = automatic) |
+| `filmic` | 2^`exposure_EV` | filmic | a fixed exposure with the same curve |
+| `linear` | 2^`exposure_EV` | clip to [0, 1] | comparisons (no curve) |
+
+Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, rounded. `output` is always `"sRGB"`.
+
+- **Automatic exposure** (`auto`): auto_EV = log2 k, with
+
+  k = key / (L̄^a · L_ref^(1 − a)),  L̄ = exp(mean(log(max(Y, luminanceFloor))))
+
+  where Y is the Rec. 709 luminance (0.2126 R + 0.7152 G + 0.0722 B) of each linear pixel, the mean is taken over
+  the image's pixels except the unlit materials' (whose own colour is put back after toning, Phase 2 Plan 2 Task 9),
+  `a` is the adaptation and L_ref the reference luminance. With `a` = 1 every image is brought to the key, so a night
+  render would look as bright as a day one; with `a` = 0 every image gets one fixed exposure, key / L_ref. Between
+  them, an image 100 times darker than another gets 100^a times the exposure (a = 0.8: about 5.3 EV more for 6.6 EV
+  less light), so a lamp-lit night stays darker than the day but readable (AC-31-1). L_ref is the L̄ of a typical day
+  home. An image with nothing to measure gets L̄ = L_ref.
+- **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
+  f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
+  values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 35 times a
+  key of 0.18), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear` reaches
+  255 at x = 1).
+- **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
+  `config/tunables.json` and nowhere else (`referenceLuminance` is provisional until it is measured on the golden
+  day homes, with `tone.log_average_luminance`; Phase 2 Plan 2's calibration, Task 11, sets the final values). The
+  package carries `tonemap` and the `exposure_EV` the job starts with (−20 to 20, the schema's range; GPU Photo's
+  brightness from Phase 2 Plan 2 Task 4); the protocol's `tone` message changes the exposure of a running or finished
+  job. The re-tone bar is TH-35 (proposed: 2 s at 1024 × 768), `checks.retoneMax_s`.

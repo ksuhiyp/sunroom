@@ -49,6 +49,12 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(json.loads(_SCHEMA.read_text(encoding="utf-8")))
 
 
+def exposure_range() -> tuple[float, float]:
+    """The least and the greatest `imagePipeline.exposure_EV` the schema allows: also the range of a `tone` message."""
+    exposure = _validator().schema["properties"]["imagePipeline"]["properties"]["exposure_EV"]
+    return exposure["minimum"], exposure["maximum"]
+
+
 def load_package(json_path: Path) -> Package:
     return parse_package(read_package(json_path))
 

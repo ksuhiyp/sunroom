@@ -7,11 +7,18 @@ records what it sends and accepts today, plus the facts the plugin's client (Pla
 package is specified in `docs/scene-contract.md`.
 
 Where this differs from §6.3: error code `bad-message` is added (R7); `render` accepts `preset` only, not
-separate halts (§5.1); the messages carry no job id because there is one job at a time.
+separate halts (§5.1); the messages carry no job id because there is one job at a time (`tone` and `toned` name a
+job folder, §3.6, §5.4).
 
 Phase 2 Plan 1 added, still protocol v1 (additive; a client that does not know them ignores them): the status phase
 `reusing` (§3.2), `done.sceneReused` and `done.times.start_s` (§3.4), the kept scene they report (§7.1), and a
 different moment for the first status (§2).
+
+Phase 2 Plan 2 added, still protocol v1 and additive (renderer **0.2.0**): the renderer tones its images itself (one
+function for previews, `final.png` and re-tones: automatic exposure, filmic curve, sRGB; `docs/scene-contract.md`
+§13); `frame.exposure_EV` (§3.3); `done.exposure` (§3.4); the client message `tone` (§5.4) and its answer `toned`
+(§3.6), which re-tone a finished job without rendering or change the running job's exposure; `final.npz` in the job
+folder (§7). The image pipeline note of `done.notes` is gone: the package's `imagePipeline` is applied.
 
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
@@ -31,8 +38,8 @@ preview at least every 1 s, a stop honoured within 2 s.
 - stdin is decoded as UTF-8 with `errors="replace"`. Unknown fields in a message are ignored. A blank line is
   not skipped: it is an unparseable line and gets `error bad-message`.
 - Lines written before `hello` has been read are queued by the pipe and handled after `hello`.
-- One job at a time. The job in flight is the one the client last sent `render` for, so no message carries a
-  job id.
+- One job at a time. The job in flight is the one the client last sent `render` for, so no message about it carries
+  a job id. Only `tone` and `toned` name a job folder, because a re-tone can be for any finished job (§5.4).
 
 ## 2. Conversation
 
@@ -41,8 +48,13 @@ renderer -> hello
 client   -> render
 renderer -> status loading or reusing, [status preparing-gpu], status rendering, frame (at least every TH-04), ..., done
 client   -> stop            (any time while a job runs: it ends with done, stopped true)
+client   -> tone            (any time; the running job's folder: no answer, its next frames carry the exposure;
+                             any other folder: renderer -> toned)
 client   -> bye             (or closes stdin: stops a running job, its done goes out, the renderer exits 0)
 ```
+
+- A `toned` can come between a running job's `frame`s: it answers a `tone` for another folder, not the job. It is
+  never the last message of a job and does not end one.
 
 - `done` or `error` (other than `busy` and `bad-message`) is always the last message of a job; nothing follows
   it for that job. A `render` sent as soon as `done` is received is never `busy`.
@@ -67,7 +79,7 @@ PC, limit TH-02 5 s).
 | --- | --- | --- |
 | `type` | string | `"hello"` |
 | `protocol` | integer | `1` |
-| `renderer` | string | renderer version, `"0.1.0"` (`render-core/pyproject.toml`) |
+| `renderer` | string | renderer version, `"0.2.0"` (`render-core/pyproject.toml`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
@@ -83,7 +95,7 @@ PC, limit TH-02 5 s).
 | `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
 
 ```json
-{"type": "hello", "protocol": 1, "renderer": "0.1.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+{"type": "hello", "protocol": 1, "renderer": "0.2.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
 ```
 
 A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of
@@ -121,6 +133,15 @@ A preview image is ready. Sent at least every TH-04 once the first sample exists
 | `target` | integer | the sample halt of the job (the JSON's `haltSamples`, or the preset's); **0 when there is no sample halt** |
 | `progress` | integer | 0 to 100: percent of the way to the halt that comes first (samples or time; time counted as the time halt counts it, from the end of kernel preparation, §5.1); 0 if neither can be computed |
 | `elapsed_s` | number | seconds since the job started |
+| `exposure_EV` | number | the exposure this preview was toned with (renderer 0.2.0): the package's `imagePipeline.exposure_EV`, or the value of the last `tone` for this job's folder (§5.4) that came before the preview was toned |
+
+```json
+{"type": "frame", "image": "C:\\jobs\\a\\preview.png", "seq": 3, "samples": 24, "target": 64, "progress": 37, "elapsed_s": 4.512, "exposure_EV": 0.667}
+```
+
+The preview is the film's linear image toned by the renderer exactly as `final.png` is (`docs/scene-contract.md`
+§13), so the previews and the final image look the same; with denoising on, only the final image is denoised. The
+toning runs on the CPU for every preview (at 1024 x 768 about a tenth of a second in WSL, plus the PNG write).
 
 `preview.png` is written to a temporary file and moved over the old one, so a reader never sees half an image.
 On Windows the move fails while another program holds `preview.png` open; that frame is then skipped (nothing is
@@ -142,6 +163,18 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs, for a GPU job stopped before its LuxCore session was created, and when `nvidia-smi` cannot answer |
 | `notes` | array of strings | anything the user should know; free text, may be empty |
 | `sceneReused` | boolean | true when the job took the scene the renderer kept from an earlier job instead of building one (its first `status` was `reusing`, §7.1), a job stopped right then included; false when it built the scene, and for a job that ended before it had a fingerprint |
+| `exposure` | object | how `final.png` was toned (renderer 0.2.0); see below |
+
+`exposure`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `tonemap` | string | the package's `imagePipeline.tonemap`: `"auto"`, `"filmic"` or `"linear"` (`docs/scene-contract.md` §13) |
+| `auto_EV` | number | the automatic exposure `final.png` got, in EV (log2 of the scale); `0.0` unless `tonemap` is `auto` |
+| `exposure_EV` | number | the exposure `final.png` was toned with: the package's `imagePipeline.exposure_EV`, or the last `tone` for the job's folder (§5.4) that came before `final.png` was toned. A `tone` that came later is not in `final.png`: when this differs from the brightness the client wants, it sends `tone` again, which re-tones the finished job |
+
+`final.png` is `final.npz` toned with `exposure_EV` (§7), byte for byte, so a `tone` with the same value gives the
+same image.
 
 `times` (seconds, 3 decimals):
 
@@ -151,13 +184,13 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `start_s` | number | seconds spent inside `RenderSession.Start()`, a cold kernel compile included (§6); 0.0 when the session was not started |
 | `firstSample_s` | number or null | from `Start()` to the first finished pass; **null when no sample was taken** (R18) |
 | `render_s` | number | from `Start()` to the end of rendering, a cold kernel compile included (§6); 0.0 when none. `render_s - start_s` is the rendering without the start, comparable between a cold and a warm run |
-| `denoise_s` | number | time spent writing the final images, including OIDN; 0.0 when OIDN did not run |
+| `denoise_s` | number | time spent writing the final images, including OIDN (one run) and toning `final.png`; 0.0 when OIDN did not run |
 
 Notes the renderer writes today (the client displays them and must not parse them): `no CUDA GPU found:
 rendered on the CPU` (`auto` without a CUDA GPU), `stopped: not denoised` (R17), `the scene has no light
 source: the image is black` (a night scene with no lights: a black image and `done`, not an error), and the
 scene loader's notes (`texture 3 unreadable`: a broken texture is replaced by the base colour; a sky texture
-is not supported in Phase 1). Three more say what the package asks and Phase 1 does not do; each appears at most
+is not supported in Phase 1). Two more say what the package asks and Phase 1 does not do; each appears at most
 once per job, and none for a package that asks for nothing of it:
 
 - `<lens> lens rendered as pinhole (Phase 1)`, with `<lens>` `normal`, `fisheye` or `spherical` (`camera.lens`):
@@ -165,11 +198,12 @@ once per job, and none for a package that asks for nothing of it:
   `pinhole`.
 - `mesh and area lights are not rendered in Phase 1`, when `lights.mesh` or `lights.area` is not empty: only
   point lights are built.
-- `image pipeline settings are not applied in Phase 1`, when `imagePipeline.tonemap` is not `auto` or
-  `imagePipeline.exposure_EV` is not 0: the pipelines are fixed (auto exposure and gamma).
+
+(Renderer 0.1.0 also noted `image pipeline settings are not applied in Phase 1`; since 0.2.0 the package's
+`imagePipeline` is applied.)
 
 ```json
-{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true}
+{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true, "exposure": {"tonemap": "auto", "auto_EV": -9.871, "exposure_EV": 0.667}}
 ```
 
 ### 3.5 `error`
@@ -182,6 +216,28 @@ once per job, and none for a package that asks for nothing of it:
 
 **Errors carry no job id.** Whether an `error` ends the job in flight depends on its code (§4).
 
+### 3.6 `toned`
+
+The answer to a `tone` for a folder that is not the running job's (§5.4), renderer 0.2.0. Every well-formed `tone`
+for such a folder gets exactly one `toned`, never an `error`; it can come between the running job's frames and does
+not end that job.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `type` | string | `"toned"` |
+| `job` | string | the request's `job`, exactly as sent: the client matches a `toned` to its request by it |
+| `image` | string or null | absolute path of the job's `final.png`, now toned with `exposure_EV`; null when it could not be: the folder is gone (pruned, deleted), it holds no readable `final.npz`, or another program holds `final.png` open (Windows refuses the replace; the old image stays) |
+| `exposure_EV` | number | the exposure asked for |
+| `message` | string or null | null with an image; else one line of English saying why (it names the folder or the file), for a log or a dialog, not for parsing |
+
+```json
+{"type": "toned", "job": "C:\\jobs\\a", "image": "C:\\jobs\\a\\final.png", "exposure_EV": 0.667, "message": null}
+```
+
+The re-tone reads `final.npz` and writes `final.png` like a job does (temporary file, then one move), on the
+renderer's main thread: at 1024 x 768 it takes well under TH-35 (`checks.retoneMax_s` in `config/tunables.json`,
+2 s; about 0.1 s for the toning and the rest for the PNG write, measured in WSL), and other messages wait for it.
+
 ## 4. Error codes
 
 | Code | When | Ends the job in flight? |
@@ -190,7 +246,7 @@ once per job, and none for a package that asks for nothing of it:
 | `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
 | `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read (its arrays disagree included: a NORMAL or TEXCOORD_0 count other than POSITION's, an index past the last vertex); LuxCore or the scene builder rejects the scene, or the camera applied to a kept scene (an `OSError` while building it is not this: see `internal`) | Yes |
 | `busy` | a `render` arrived while a job is running | **No.** The running job continues; the new `render` is dropped |
-| `bad-message` | a line the renderer cannot act on (R7, extra to §6.3): not JSON, not a JSON object, no string `type`, an unknown `type` (`hello` included), or a `render` with a missing or invalid field (§5) | **No.** Nothing starts, a running job continues, the loop goes on |
+| `bad-message` | a line the renderer cannot act on (R7, extra to §6.3): not JSON, not a JSON object, no string `type`, an unknown `type` (`hello` included, and `tone` for a renderer older than 0.2.0), or a `render` or `tone` with a missing or invalid field (§5) | **No.** Nothing starts, a running job continues, the loop goes on |
 | `internal` | any other failure: a bug, an unexpected exception, a locked `final.png`; a disk error while the scene is built (an `OSError` that is not out of memory: disk full, a file locked by antivirus, a `lux/` folder that cannot be written); a job's result that cannot be written as JSON, which is replaced by this error so that the job still ends with a message; also a start-up failure | Yes. At start-up it comes instead of `hello`, and the process then exits with code 1 |
 
 Because `busy` and `bad-message` leave a running job alone and `error`s have no job id, the client's rule is:
@@ -242,6 +298,34 @@ running it is ignored and nothing is sent back.
 `{"type": "bye"}`. Stops a running job, lets its `done` go out, then the renderer exits with code 0. Closing
 stdin (end of input) does the same.
 
+### 5.4 `tone`
+
+Sets the brightness of a job's image (renderer 0.2.0; AC-31-2). Answered by `toned` (§3.6), or by nothing for the
+running job.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `type` | string | yes | `"tone"` |
+| `job` | string | yes | a job folder: an **absolute** path, non-empty, as for `render` (R13) |
+| `exposure_EV` | number | yes | a JSON number from -20 to 20 (the schema's range for `imagePipeline.exposure_EV`); `true`, `"1"`, `null` and NaN are rejected. For tonemap `auto` it is the offset on the automatic exposure (0 = automatic), for `filmic` and `linear` the whole exposure (`docs/scene-contract.md` §13) |
+
+```json
+{"type": "tone", "job": "C:\\jobs\\a", "exposure_EV": 0.667}
+```
+
+- **The running job's folder** (the `job` of its `render`, compared as paths): the job's next previews and its
+  `final.png` are toned with `exposure_EV`, and nothing is sent; the next `frame`s carry it (§3.3; a preview already
+  being written keeps the old value). A `tone` that comes after the job has toned `final.png` (it is finishing) is
+  not in it: `done.exposure.exposure_EV` says which value `final.png` has, and the client sends `tone` again once
+  `done` is in, which re-tones the finished job.
+- **Any other folder**: a re-tone. The renderer reads `<job>\final.npz`, tones it with `exposure_EV` and writes
+  `<job>\final.png` over the old one, without rendering (no LuxCore, no GPU), and answers `toned`. It works for any
+  finished job folder, from this renderer process or an earlier one; a job stopped before it rendered re-tones to
+  black. With no job running, every `tone` is a re-tone.
+- A malformed `tone` (no `job`, a relative one, an `exposure_EV` that is missing, not a number or out of range) gets
+  `error bad-message`, like a malformed `render`; nothing else is a reason for an `error`.
+- The client must not hold `final.png` open while it waits (§7); it reads the new image when `toned` arrives.
+
 ## 6. Stop, bye and exit
 
 - **Where a stop is seen.** `stop()` sets a flag that the job checks when the package has been read, when its scene
@@ -265,11 +349,11 @@ stdin (end of input) does the same.
   limit TH-05, 2 s). A stop during loading (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and
   0.49 s (two runs, Phase 2 Plan 1), the renderer process staying. A stop before rendering starts gives `done` almost
   at once.
-- **A stopped render is not denoised (R17).** `final.png` is the film at the moment of the stop through the
-  preview pipeline (the previews' look: auto exposure, gamma, no OIDN), `final.exr` is the raw film (not
-  denoised), and `notes` contains `stopped: not denoised`. The note is added to every stopped job, also when
-  denoising was off anyway. OIDN is skipped because its two runs take about 2 s at 1024 x 768 on the Windows PC
-  (`denoise_s` 2.0 to 2.1), the whole TH-05 budget.
+- **A stopped render is not denoised (R17).** `final.exr` and `final.npz` are the raw film at the moment of the stop
+  (not denoised), `final.png` is that film toned as the previews are (no OIDN), and `notes` contains `stopped: not
+  denoised`. The note is added to every stopped job, also when denoising was off anyway. OIDN is skipped because it
+  would take a large part of the TH-05 budget at 1024 x 768: two runs took 2.0 to 2.1 s (`denoise_s`) on the Windows
+  PC before Phase 2 Plan 2; a job now runs OIDN once (§7).
 - **A job stopped before it rendered** (a `stop` or `bye` right after `render`, or during `loading` or
   `reusing`): `done` with `stopped` true, `samples` 0, `times.firstSample_s` null, `times.start_s` 0.0, black
   `final.png` (at the requested size) and black `final.exr`, both on disk. A scene it was building is dropped; a
@@ -294,19 +378,21 @@ stdin (end of input) does the same.
 
 ## 7. The job folder
 
-The renderer writes only inside `job` and never deletes anything. After a job it holds:
+The renderer writes only inside `job` (a job's, or a `tone`'s, §5.4) and never deletes anything. After a job it holds:
 
 | File | Content |
 | --- | --- |
 | `preview.png` | the latest preview (§3.3), present from the first `frame` |
-| `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised, the EXR linear and without tonemapping (R15) |
+| `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised (one OIDN run), the EXR linear and without tonemapping (R15). `final.png` is `final.npz` toned (`done.exposure`); a `tone` for the folder writes it again |
+| `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr`, top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`); a job stopped before it rendered writes zeros. What a `tone` re-tones; the client never reads it |
 | `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
 | `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |
 
-`final.png` must not be held open when the job ends: if another program holds it, the renderer cannot replace
-it and ends with `error internal`. Job folders may contain spaces and non-ASCII characters (tested with
-`jöb Ω 1`). Keeping or deleting old jobs is the client's business: a kept scene needs nothing from the folder it
-was built in (§7.1).
+`final.png` must not be held open when the job ends, nor while a `tone` for its folder runs: if another program
+holds it, the renderer cannot replace it, and the job ends with `error internal` (its `final.npz` is written first,
+so a later `tone` can still make the image), or the `toned` comes without an image. Job folders may contain spaces
+and non-ASCII characters (tested with `jöb Ω 1`). Keeping or deleting old jobs is the client's business: a kept
+scene needs nothing from the folder it was built in (§7.1); a deleted folder can no longer be re-toned (§3.6).
 
 ### 7.1 The kept scene
 

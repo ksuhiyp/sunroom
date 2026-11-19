@@ -7,12 +7,20 @@ The renderer sends `hello` first, then answers the plugin's messages:
                                                          device and denoise override the package JSON's
                                                          quality.device and quality.denoise only when present (R19)
     stop                                             -> the running job ends with `done` (stopped); idle: ignored
+    tone {job, exposure_EV}                          -> the running job's folder: its next previews and its final
+                                                         image take the exposure, nothing is sent; any other folder:
+                                                         re-toned from its final.npz (engine.retone), then `toned`
     bye, or end of input                             -> stop a running job, let its `done` go out, exit 0
 
 `job` is the job folder, an absolute path, and `scene` the JSON file name in it; the package path is their join, and
 no path is ever opened relative to the working directory (ruling R13: the rule outlived the PLY mesh files that
 needed it). An unparseable line or a malformed message gets `error bad-message` (ruling R7) and the loop goes on; a
-`render` while a job runs gets `error busy` and the job continues.
+`render` while a job runs gets `error busy` and the job continues. A well-formed `tone` is never an `error`: a folder
+that cannot be re-toned gets `toned` with `image` null and a message. `toned.job` is the request's `job` as sent, so
+the plugin matches the answer to its request by it.
+
+A re-tone runs on the main thread, while a job may render on its worker thread: it only reads final.npz and writes
+final.png of a folder that is not the running job's (about a tenth of a second at 1024 x 768), and messages wait for it.
 
 The server keeps the last scene a job built (one `scene_cache.SceneCache` for the whole session) and hands it to every
 job, so a package whose scene is unchanged is not loaded again. Jobs run one at a time, each on its own worker thread
@@ -30,8 +38,9 @@ from typing import TextIO
 
 from sunroom_render import __version__, devices
 from sunroom_render.config import Config, load_config
+from sunroom_render.contract import exposure_range
 from sunroom_render.devices import Probe
-from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
+from sunroom_render.engine import DEVICES, RenderJob, RenderRequest, retone
 from sunroom_render.scene_cache import SceneCache
 
 PROTOCOL = 1
@@ -113,6 +122,8 @@ class _Server:
                 self._stop()
             elif kind == "render":
                 self._render(_request(message, self._config))
+            elif kind == "tone":
+                self._tone(*_tone_request(message))
             else:
                 raise _BadMessage(f"unknown message type {kind!r}" if isinstance(kind, str)
                                   else "the message has no string `type`")
@@ -144,6 +155,18 @@ class _Server:
             self._worker = threading.Thread(target=self._work, args=(self._job,), name="render-job")
             self._worker.start()
 
+    def _tone(self, job: str, exposure_ev: float) -> None:
+        """The running job's folder: its next previews and its final image take the exposure, and nothing is sent (the
+        frames and `done.exposure` say which exposure they have). Any other folder is re-toned here, and `toned` is
+        sent. A job that has just ended but has not sent its `done` yet still counts as running: its final.png keeps
+        the exposure it had, which `done.exposure` says."""
+        with self._state:
+            if self._job is not None and self._job.folder == Path(job):
+                self._job.set_exposure(exposure_ev)
+                return
+        # Outside the lock, so that a running job's `done` is not held up; only this thread starts jobs
+        self._out.send(retone(Path(job), exposure_ev, self._config) | {"job": job})
+
     def _work(self, job: RenderJob) -> None:
         try:
             result = job.run()
@@ -174,9 +197,7 @@ def _parse(line: str) -> dict:
 
 def _request(message: dict, config: Config) -> RenderRequest:
     """The job a `render` message asks for; _BadMessage for a missing or invalid field."""
-    job, scene = _text(message, "job"), _text(message, "scene")
-    if not Path(job).is_absolute():
-        raise _BadMessage(f"render: job must be an absolute path, not {job!r}")
+    job, scene = _job(message), _text(message, "scene")
     device = message.get("device")
     if device is not None and device not in DEVICES:
         raise _BadMessage(f"render: device must be one of {', '.join(DEVICES)}, not {device!r}")
@@ -190,8 +211,27 @@ def _request(message: dict, config: Config) -> RenderRequest:
     return RenderRequest(Path(job) / scene, device, preset, denoise)  # absent device, denoise: the JSON's (R19)
 
 
+def _tone_request(message: dict) -> tuple[str, float]:
+    """(job folder, exposure) of a `tone` message; _BadMessage for a missing or invalid field. The exposure is a JSON
+    number in the range the schema allows for imagePipeline.exposure_EV."""
+    job = _job(message)
+    exposure = message.get("exposure_EV")
+    low, high = exposure_range()
+    if isinstance(exposure, bool) or not isinstance(exposure, (int, float)) or not low <= exposure <= high:
+        raise _BadMessage(f"tone: exposure_EV must be a number from {low} to {high}, not {exposure!r}")
+    return job, float(exposure)
+
+
+def _job(message: dict) -> str:
+    """The message's `job`: an absolute path (ruling R13)."""
+    job = _text(message, "job")
+    if not Path(job).is_absolute():
+        raise _BadMessage(f"{message['type']}: job must be an absolute path, not {job!r}")
+    return job
+
+
 def _text(message: dict, name: str) -> str:
     value = message.get(name)
     if not isinstance(value, str) or not value:
-        raise _BadMessage(f"render: {name} must be a non-empty string")
+        raise _BadMessage(f"{message['type']}: {name} must be a non-empty string")
     return value

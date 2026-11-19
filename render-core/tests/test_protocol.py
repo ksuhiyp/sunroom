@@ -444,6 +444,42 @@ def test_a_stop_right_after_a_retone_ends_the_running_job_within_th05(tmp_path, 
     assert len(toned) == 1 and toned[0]["image"] == str(finished / "final.png"), toned
 
 
+LARGE_RETONE_SIZE = (3072, 4096)  # height, width: noise this large re-tones for several seconds, well past TH-05
+RETONE_UNDER_WAY_S = 0.3  # `bye` this long after the `tone`: the re-tone is then in progress
+
+
+@pytest.mark.parametrize("how", ["bye", "eof", "bye-while-rendering"])
+def test_bye_during_a_long_retone_exits_zero_within_th05(tmp_path, renderer, how):
+    """AC-07-1 (review, fix round 3): `bye` or the end of input while a re-tone is in progress that outlasts TH-05 (a
+    large image) ends the process with exit code 0 within TH-05 plus slack, after a running job's `done`. Before the
+    fix, Python's shutdown tore the re-tone's daemon thread down inside NumPy or Pillow and the process died with
+    SIGSEGV (exit -11). Every line that came out is whole."""
+    folder = tmp_path / "large"
+    folder.mkdir()
+    radiance = np.random.default_rng(31).random((*LARGE_RETONE_SIZE, 3), dtype=np.float32)  # the PNG encoder's worst
+    LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
+    del radiance
+    if how == "bye-while-rendering":
+        renderer.send(render_message(package(tmp_path / "long", LONG_RENDER)))
+        assert renderer.until("frame")[-1]["type"] == "frame"
+    renderer.send({"type": "tone", "job": str(folder), "exposure_EV": 0})
+    time.sleep(RETONE_UNDER_WAY_S)
+    asked_at = time.monotonic()
+    if how == "eof":
+        renderer.process.stdin.close()
+    else:
+        renderer.send({"type": "bye"})
+    assert renderer.exit_code(TH05 + EXIT_SLACK_S) == 0
+    assert time.monotonic() - asked_at <= TH05 + EXIT_SLACK_S
+    after = []
+    while (line := renderer.lines.get(timeout=1)[1]) is not None:  # what came out before the exit, every line whole
+        assert line.endswith(b"\n"), line
+        after.append(json.loads(line)["type"])
+    assert set(after) <= {"frame", "toned", "done"}, after
+    if how == "bye-while-rendering":
+        assert "done" in after, after  # the job's `done` went out before the exit
+
+
 def test_two_tones_for_one_folder_are_answered_in_order(tmp_path, renderer):
     """Ruling R19: re-tones run one at a time, in the order they came. Two `tone`s for one finished folder, back to
     back, get two `toned`s in that order, and final.png is the second one's image."""
@@ -721,15 +757,20 @@ def test_bye_waits_for_the_retone_in_progress_up_to_th05(tmp_path, monkeypatch, 
     """`bye` or the end of input (finish()) lets the re-tone in progress send its `toned`, waiting for it at most
     TH-05 (the worker is a daemon thread: it does not keep the process alive); a re-tone still queued is dropped."""
     release, started = threading.Event(), threading.Event()
+    out = TimedOut()
+    server = protocol._Server(out, CONFIG, None)
 
     def retone(job, exposure_ev, config):
         started.set()
-        release.wait(WRITE_S if ends else READ_TIMEOUT_S)
+        if ends:  # it ends once finish() has dropped the queued re-tone and queued the end marker, not on a timer
+            deadline = time.monotonic() + READ_TIMEOUT_S
+            while list(server._retones.queue) != [None] and time.monotonic() < deadline:
+                release.wait(0.01)
+        else:
+            release.wait(READ_TIMEOUT_S)
         return answer(job, exposure_ev)
 
     monkeypatch.setattr(protocol, "retone", retone)
-    out = TimedOut()
-    server = protocol._Server(out, CONFIG, None)
     server.handle(tone_line(tmp_path, 1))
     server.handle(tone_line(tmp_path, 2))  # queued behind the first
     assert started.wait(READ_TIMEOUT_S)

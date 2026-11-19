@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     if not argv:
         # The plugin writes UTF-8 whatever the console code page is (job folders can hold any character)
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-        return protocol.serve(sys.stdin, protocol_stdout())
+        return protocol.serve(sys.stdin, protocol_stdout(), exit_process=True)
     config = load_config()
     parser = argparse.ArgumentParser(prog="python -m sunroom_render")
     commands = parser.add_subparsers(dest="command", required=True)

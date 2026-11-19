@@ -333,7 +333,9 @@ running job.
   is never delayed by a re-tone, so TH-05 holds (AC-07-1). Should a re-tone fail in an unexpected way, its `toned`
   still comes, with `image` null and the error in `message`, and the next re-tone runs.
 - On `bye` or the end of input, re-tones still waiting are dropped (they get no `toned`); the one in progress gets
-  until TH-05 after the stop to finish and send its `toned`, then the renderer exits regardless.
+  until TH-05 after the stop to finish and send its `toned`, then the renderer exits regardless, with exit code 0
+  (§6). A re-tone cut off that way sends no `toned` and leaves the job's `final.png` as it was (at most a
+  `final.png.tmp` beside it).
 - A malformed `tone` (no `job`, a relative one, an `exposure_EV` that is missing, not a number or out of range) gets
   `error bad-message`, like a malformed `render`; nothing else is a reason for an `error`.
 - The client must not hold `final.png` open while it waits (§7); it reads the new image when `toned` arrives.
@@ -383,8 +385,9 @@ running job.
   `done` with 0 samples and a black image after "Preparing GPU... 2:03"; only High (600 s) rendered. With R-T7d
   (`m3_check.py --cold`, 17 Nov, Draft, 1024 x 768 fixture): compile 124.4 s, `preparing-gpu` to the first
   `frame` 126.9 s (TH-03: 10 min), then 16 samples and a denoised image.
-- **Exit codes.** `bye` and end of input: 0, after the running job's `done` has been written. 1: the start-up
-  probe failed (`error internal` was sent instead of `hello`), or stdout is a broken pipe (the client is gone).
+- **Exit codes.** `bye` and end of input: 0, after the running job's `done` has been written, also when a re-tone
+  is still in progress after TH-05 (§5.4: the renderer then ends at once, its output flushed). 1: the start-up probe
+  failed (`error internal` was sent instead of `hello`), or stdout is a broken pipe (the client is gone).
 - If the client dies, stdin closes, which acts as `bye`: the renderer stops the job and exits (but see the cold
   compile above).
 

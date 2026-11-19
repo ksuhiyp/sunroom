@@ -30,7 +30,8 @@ the PNG write; 4096 x 3072 toning alone takes 0.7 s). Its `toned` goes out throu
 else, so it can come between, or after, a running job's messages. Should engine.retone raise after all, the worker
 answers `toned` with `image` null and the error, and goes on. On `bye` or the end of input, re-tones still queued are
 dropped (no `toned`) and the one in progress gets until TH-05 after the stop to finish; the worker is a daemon thread,
-so it never keeps the process alive.
+so it never keeps the process alive. If it is still running then, the renderer ends with os._exit and exit code 0
+(serve's `exit_process`), because Python's shutdown would tear the thread down inside NumPy or Pillow (SIGSEGV).
 
 The server keeps the last scene a job built (one `scene_cache.SceneCache` for the whole session) and hands it to every
 job, so a package whose scene is unchanged is not loaded again. Jobs run one at a time, each on its own worker thread
@@ -42,7 +43,9 @@ worker clears the job and writes the result under one lock, so a `render` sent o
 A result that cannot be written as JSON is replaced by `error internal`, so a job always ends with a message.
 """
 import json
+import os
 import queue
+import sys
 import threading
 import time
 from pathlib import Path
@@ -79,6 +82,17 @@ class _Out:
     def error(self, code: str, message: str) -> None:
         self.send({"type": "error", "code": code, "message": message})
 
+    def exit_now(self, code: int) -> None:
+        """Ends the process at once with `code` (os._exit), after flushing this stream, sys.stdout and sys.stderr. It
+        holds the stream lock, so the last line out is whole and no thread writes after it."""
+        with self._lock:
+            for stream in (self._stream, sys.stdout, sys.stderr):
+                try:
+                    stream.flush()
+                except Exception:  # a broken pipe, a closed stream: nothing more can be done for it
+                    pass
+            os._exit(code)
+
 
 def hello(probe: Probe) -> dict:
     return {"type": "hello", "protocol": PROTOCOL, "renderer": __version__, "luxcore": probe.luxcore,
@@ -87,10 +101,17 @@ def hello(probe: Probe) -> dict:
             "optix": probe.optix, "notes": probe.notes}
 
 
-def serve(stdin: TextIO, stdout: TextIO) -> int:
+def serve(stdin: TextIO, stdout: TextIO, exit_process: bool = False) -> int:
     """Runs the protocol until `bye` or the end of `stdin`; returns the process exit code: 0 for those, 1 when the
     start-up probe failed or a pipe broke (the plugin is gone). `stdout` must be a stream that only protocol lines
-    are written to (`__main__.protocol_stdout`); `stdin` must decode UTF-8."""
+    are written to (`__main__.protocol_stdout`); `stdin` must decode UTF-8.
+
+    `exit_process` is for the renderer's own entry point: when a re-tone is still in progress after the bounded wait
+    of `_Server.finish` (an image that takes longer than TH-05), the process ends there with os._exit and the exit
+    code, after the running job's `done` and the flushes, instead of returning. Python's shutdown would tear the
+    re-tone's daemon thread down inside NumPy or Pillow, and the process died with SIGSEGV (review of Task 3, fix round
+    3); the unfinished re-tone leaves at most a `final.png.tmp` beside an intact final.png. In-process callers (tests)
+    leave it False."""
     out = _Out(stdout)
     try:
         config, probe = load_config(), devices.probe()  # slow-ish: LuxCore and CUDA start here, before `hello`
@@ -106,11 +127,14 @@ def serve(stdin: TextIO, stdout: TextIO) -> int:
         while line := stdin.readline():  # "" is the end of input
             if not server.handle(line):
                 break
-        return 0
+        code = 0
     except OSError:
-        return 1
+        code = 1
     finally:
-        server.finish()
+        settled = server.finish()
+    if exit_process and not settled:
+        out.exit_now(code)
+    return code
 
 
 class _Server:
@@ -146,10 +170,11 @@ class _Server:
             self._out.error("bad-message", str(error))
         return True
 
-    def finish(self) -> None:
+    def finish(self) -> bool:
         """Stops a running job and waits for it, so its `done` is written. It ends within TH-05 of the stop, except
         for a first-run GPU kernel compilation inside Start(), which cannot be interrupted. Re-tones still queued are
-        dropped; the one in progress gets until TH-05 after the stop to send its `toned`."""
+        dropped; the one in progress gets until TH-05 after the stop to send its `toned`. Returns False when that
+        re-tone is still running (see serve's `exit_process`), True when every thread but the caller's is done."""
         stopped_at = time.monotonic()
         with self._state:
             job, worker = self._job, self._worker
@@ -165,8 +190,10 @@ class _Server:
             self._retones.put(None)
         if worker is not None:
             worker.join()
-        if retoner is not None:
-            retoner.join(max(0.0, stopped_at + self._config.thresholds["TH-05"]["value"] - time.monotonic()))
+        if retoner is None:
+            return True
+        retoner.join(max(0.0, stopped_at + self._config.thresholds["TH-05"]["value"] - time.monotonic()))
+        return not retoner.is_alive()
 
     def _stop(self) -> None:
         with self._state:

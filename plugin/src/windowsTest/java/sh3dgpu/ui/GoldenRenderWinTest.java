@@ -60,7 +60,9 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * --golden reads them): for the first render the read, export, load, start, first-frame, render, denoise and total
  * times, whether the scene was reused, the samples, the VRAM peak and the renderer's notes; and a {@code second}
  * object for the second render (its status phases, {@code sceneReused}, the renderer's load and start times, first
- * frame and total from the click, and what is checked of it). Export runs from Render to the render message (the
+ * frame and total from the click, and what is checked of it). The file and the first render's gate files are written
+ * when the first render ends, and the file again with {@code second} when the second ends, so a second click that
+ * fails loses nothing: its failure is recorded as {@code second: {"error": ...}} before it is rethrown. Export runs from Render to the render message (the
  * snapshot on the event thread, then the export on the worker); first frame (the first preview the dialog shows) and
  * total (until it shows "Done") count from Render, as the user waits; load, first sample, start, render and denoise are
  * the renderer's own {@code done.times}, and the VRAM peak is its {@code done.vramPeakMB} (the whole GPU). The first
@@ -133,11 +135,9 @@ class GoldenRenderWinTest {
       int[] expected = PhotoSize.rendered(lens, WIDTH, HEIGHT, CONFIG);
 
       Click first = click(id + "'s first render", controller, view);
-      Click second = null;
-      if (first.outcome.kind() == JobOutcome.Kind.DONE) {   // nothing changed since: the kept scene must serve
-        second = click(id + "'s second render", controller, view);
-      }
 
+      // The first render's files and metrics are written before Render is clicked again, so a second click that
+      // fails cannot lose them
       Path gate = GATE.resolve(id);
       Files.createDirectories(gate);
       for (String name : KEPT_FILES) {
@@ -180,11 +180,24 @@ class GoldenRenderWinTest {
       metrics.put("message", first.shown.message());
       metrics.put("brightest", (int) first.brightness[0]);
       metrics.put("meanLuma", round3(first.brightness[1]));
-      metrics.put("second", second == null ? null : secondRender(second));
+      metrics.put("second", null);   // rewritten below once Render was clicked again
       metrics.put("homeModifiedBefore", modified);
       metrics.put("homeModifiedAfter", onEdt(home::isModified));
       metrics.put("kept", "gate/" + id);
       writeMetrics(METRICS_PREFIX + id, metrics);
+
+      Click second = null;
+      if (first.outcome.kind() == JobOutcome.Kind.DONE) {   // nothing changed since: the kept scene must serve
+        try {
+          second = click(id + "'s second render", controller, view);
+        } catch (Throwable failure) {
+          Map<String, Object> failed = new LinkedHashMap<String, Object>();
+          failed.put("error", String.valueOf(failure));
+          rewriteMetrics(id, metrics, failed, home, failure);
+          throw failure;
+        }
+        rewriteMetrics(id, metrics, secondRender(second), home, null);
+      }
 
       assertRendered(first, expected, lens, "the first render");
       assertTrue(first.done.loadS() <= loadMax, "the first load took " + first.done.loadS() + " s, the bar is "
@@ -251,6 +264,25 @@ class GoldenRenderWinTest {
     JobOutcome outcome = job.awaitFinished(JOB_LIMIT_S);
     return new Click(job, outcome, view.last(), onEdt(controller::image), round3(seconds(clicked, job.sentNanos)),
         firstPreview(view, statesBefore, clicked), shownDone(view, statesBefore, clicked));
+  }
+
+  /**
+   * Writes the home's metrics again with {@code second} (the second render's measurements, or {@code {"error": ...}}
+   * when its click failed) and whether the home is modified now. With a {@code failure} to report, a failure to write
+   * is added to it as suppressed, so the click's own failure is the one the test reports.
+   */
+  private static void rewriteMetrics(String id, Map<String, Object> metrics, Map<String, Object> second, Home home,
+                                     Throwable failure) throws Exception {
+    try {
+      metrics.put("second", second);
+      metrics.put("homeModifiedAfter", onEdt(home::isModified));
+      writeMetrics(METRICS_PREFIX + id, metrics);
+    } catch (Exception | Error writing) {
+      if (failure == null) {
+        throw writing;
+      }
+      failure.addSuppressed(writing);
+    }
   }
 
   /** The measurements of the second render, as the metrics file holds them. */

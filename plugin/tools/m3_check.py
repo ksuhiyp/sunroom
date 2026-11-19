@@ -383,6 +383,9 @@ def golden_speed(scene, measured, checks, problems):
     if not second:
         problems.append("golden %s: no second render (the first ended %s)" % (scene, measured.get("outcome")))
         return
+    if "error" in second:  # the second click failed: GoldenRenderWinTest recorded why and rethrew it
+        problems.append("golden %s: the second render failed: %s" % (scene, second["error"]))
+        return
     phases = second.get("phases") or []
     if not phases or phases[0] != "reusing" or second.get("sceneReused") is not True:
         problems.append("golden %s: the second render did not reuse the scene (phases %s, sceneReused %s): "

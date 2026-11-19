@@ -320,6 +320,7 @@ class RendererClientWinTest {
     assertTrue(Math.abs(afterStop - afterHello) <= tolerance, "VRAM " + after + " s after stop " + afterStop
         + " MB, after hello " + afterHello + " MB: more than " + tolerance + " MB apart (ruling R5)");
     assertDone(nextOutcome, false);
+    assertFalse(next.phases().isEmpty(), "the next render sent a status");
     assertEquals(Status.LOADING, next.phases().get(0), "the next render builds the scene again: " + next.phases());
     assertEquals(rendererPid, nextPid, "the next render runs in the same renderer process");
   }

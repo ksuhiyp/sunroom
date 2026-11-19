@@ -198,6 +198,7 @@ def assert_stopped_before_rendering(done, folder, started):
     assert done["type"] == "done", done
     assert done["stopped"] is True
     assert done["samples"] == 0
+    assert done["times"]["start_s"] == 0.0  # protocol section 3.4: 0.0 when the session was not started
     assert done["times"]["firstSample_s"] is None  # ruling R18
     assert "stopped: not denoised" in done["notes"]
     assert pixels(done["images"]["png"]).max() == 0
@@ -690,6 +691,23 @@ def test_the_old_scene_is_dropped_before_a_new_one_is_built(tmp_path, probe, mon
     run_cpu(package(tmp_path / "b", sun=False), probe, cache)
     assert held == [None, None]  # nothing was kept when either build began
     assert cache.fingerprint not in (None, day)  # and the second home is kept now
+
+
+def test_a_failed_build_leaves_the_shared_cache_empty(tmp_path, probe, monkeypatch):
+    """Task 4: a home is kept; another home's build then fails. The kept home was dropped when that build began and
+    nothing new is kept: the shared cache is empty, and the next job of either home loads again."""
+    cache = SceneCache()
+    run_cpu(package(tmp_path / "kept"), probe, cache)
+    assert cache.fingerprint is not None
+
+    def build_scene(pkg, work, config, should_stop):
+        raise RuntimeError("Wrong triangle count")
+
+    monkeypatch.setattr(engine, "build_scene", build_scene)
+    result, events, _ = render(package(tmp_path / "other", sun=False), probe, cache=cache, device="cpu")
+    assert (result["type"], result["code"]) == ("error", "bad-scene"), result
+    assert events.phases() == ["loading"]
+    assert cache.fingerprint is None
 
 
 def test_a_stop_while_reusing_keeps_the_scene(tmp_path, probe):

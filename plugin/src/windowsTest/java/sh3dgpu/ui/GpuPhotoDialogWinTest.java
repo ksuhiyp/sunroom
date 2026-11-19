@@ -220,7 +220,6 @@ class GpuPhotoDialogWinTest {
     open(dialog);
 
     String fisheye = onEdt(() -> dialog.lensNotYetText());
-    System.out.println("lens line for FISHEYE: " + fisheye);
     assertTrue(fisheye.startsWith("The Fisheye lens is not rendered yet: "), fisheye);
     assertTrue(fisheye.endsWith("with the Default lens."), fisheye);
     assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.lensNotYet"), "Fisheye"), fisheye);

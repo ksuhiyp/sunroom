@@ -344,12 +344,13 @@ Take a screenshot of the dialog in steps 4 and 5.
 11. **Stop while it loads, on Example7.** Open Example7 from your golden copies: **File → Open…**,
     `%USERPROFILE%\Documents\Sunroom golden\SweetHome3DExample7.sh3d` (it opens in a window of its own; `rent-A9`
     stays open). In Example7's window, **Tools → GPU Photo…**, **Render**, and click **Stop** while the status line
-    shows **Loading the scene…** (after **Exporting the home…**, for about 5 seconds). Pass: the status changes (to
-    **Stopped after m:ss**) within 2 seconds of the click, and **Render** works again (click it and let it finish).
-    No-go: the status does not change within 2 seconds, or **Render** does not work again. On large homes, a Stop in
-    the first seconds of loading or just as rendering starts can still end with “The renderer did not stop in time…”:
-    that is by design (the next Render starts a new renderer and loads the home again), not a no-go; tell Claude when
-    it happens. Close Example7 and answer **Do not save**.
+    shows **Loading the scene…** (after **Exporting the home…**, for about 5 seconds). The status line shows
+    **Stopping…** at once. Pass: **Stopped after m:ss** replaces **Stopping…** within 2 seconds of the click, and
+    **Render** works again (click it and let it finish). No-go: **Render** does not work again. If instead the message
+    “The renderer did not stop in time, so it was closed…” appears, that is not a no-go: it can happen, Example7
+    included, when the Stop lands while the renderer reads the home's package or just as rendering starts, and the next
+    **Render** starts a new renderer and loads the home again (by design). Tell Claude which of the two you saw, then
+    click **Render** and check that it works. Close Example7 and answer **Do not save**.
 12. **Go / no-go.** Close `rent-A9` and answer **Do not save**. Tell Claude “go” or “no-go”, with the numbers from steps
     6 and 7, the verdict of step 5 (acceptable or collapse) and what you found. Claude records them in the `rent-A9` row
     above and in `docs/decisions.md`. A go lets the branch be merged into `main` (with your OK) and Plan 2 (look) start.

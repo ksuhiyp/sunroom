@@ -98,6 +98,21 @@ named are in `render-core/tests` unless they are Java.
   running out of host memory while parsing a huge `.glb` is reported as a damaged scene (B3 fixed this for the
   fingerprint step only).
 
+## From the fix wave's re-review (19 Nov 2026)
+
+- The warm `Start()` range is quoted as “0.64 to 2.42 s” (Task 6's runs) in `docs/phase2-log.md`, `docs/protocol-v1.md`
+  §6, the spec's goal 10 and the backlogs; the re-run after the fix wave measured 0.631–2.471 s (Alps Hotel 2.471 s).
+  The conclusion (Alps Hotel's warm `Start()` can exceed TH-05) is unchanged; say “about 0.6–2.5 s” next time these
+  docs are touched.
+- `docs/phase2-log.md` says the Windows stop test's Stop lands “while the meshes are added”; with the post-parse check
+  (fix wave B1) a Stop 200 ms after `loading` most likely lands inside `parse_package` and is caught after it. The same
+  holds for `test_engine.py::test_stop_during_loading`'s docstring and `RendererClientWinTest.java:256`'s javadoc. The
+  between-primitives path is covered by the `scene_loader` unit tests only.
+- `GpuPhotoDialogWinTest`'s A3 check reads the user's real jobs folder (read-only) and could fail spuriously if Suhayb
+  renders an unsaved home while `windowsTest` runs.
+- `SunroomFolders.jobsRoot(…, property)` does not catch `InvalidPathException` for a bad hand-set `-Dsunroom.jobs`
+  (`RendererCommand.locate` does).
+
 ## Deferred minor findings (per task)
 
 - Task 1: `read_package` parses the JSON, `fingerprint_parts` parses the glTF, and on a miss `parse_package` parses it

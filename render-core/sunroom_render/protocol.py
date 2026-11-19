@@ -9,7 +9,8 @@ The renderer sends `hello` first, then answers the plugin's messages:
     stop                                             -> the running job ends with `done` (stopped); idle: ignored
     tone {job, exposure_EV}                          -> the `job` of the running job's `render`: its next previews and
                                                          its final image take the exposure, nothing is sent; any other
-                                                         folder: re-toned from its final.npz (engine.retone), `toned`
+                                                         folder: queued for the re-tone worker, which re-tones it from
+                                                         its final.npz (engine.retone) and answers `toned`
     bye, or end of input                             -> stop a running job, let its `done` go out, exit 0
 
 `job` is the job folder, an absolute path, and `scene` the JSON file name in it; the package path is their join, and
@@ -20,10 +21,16 @@ that cannot be re-toned gets `toned` with `image` null and a message. `toned.job
 the plugin matches the answer to its request by it.
 
 A `tone` is for the running job when its `job` is the path the job's `render` named (compared as paths, so another
-spelling of the same folder matches); the job's outputs may then lie in a subfolder, if `render`'s `scene` had one. A
-re-tone runs on the main thread, while a job may render on its worker thread: it only reads final.npz and writes
-final.png of another folder. At 1024 x 768 it takes about 0.75 s in all (measured in WSL under load: about 0.1 s of
-toning, the rest mostly the PNG write), and other messages, `stop` included, wait for it.
+spelling of the same folder matches); the job's outputs may then lie in a subfolder, if `render`'s `scene` had one.
+Any other `tone` is a re-tone, which runs on the re-tone worker (ruling R19): one thread, started by the first re-tone,
+that takes the re-tones one at a time in the order they came, so two `tone`s for one folder never write its final.png
+at once and the last one wins. The main thread only queues it and reads on, so a `stop` is never held behind a re-tone
+(at 1024 x 768 a re-tone takes about 0.75 s in all, measured in WSL under load: about 0.1 s of toning, the rest mostly
+the PNG write; 4096 x 3072 toning alone takes 0.7 s). Its `toned` goes out through the same stream lock as everything
+else, so it can come between, or after, a running job's messages. Should engine.retone raise after all, the worker
+answers `toned` with `image` null and the error, and goes on. On `bye` or the end of input, re-tones still queued are
+dropped (no `toned`) and the one in progress gets until TH-05 after the stop to finish; the worker is a daemon thread,
+so it never keeps the process alive.
 
 The server keeps the last scene a job built (one `scene_cache.SceneCache` for the whole session) and hands it to every
 job, so a package whose scene is unchanged is not loaded again. Jobs run one at a time, each on its own worker thread
@@ -35,7 +42,9 @@ worker clears the job and writes the result under one lock, so a `render` sent o
 A result that cannot be written as JSON is replaced by `error internal`, so a job always ends with a message.
 """
 import json
+import queue
 import threading
+import time
 from pathlib import Path
 from typing import TextIO
 
@@ -54,8 +63,8 @@ class _BadMessage(Exception):
 
 
 class _Out:
-    """The protocol stream. One lock for every writer (main thread, worker thread, the job's `emit`), one flush per
-    line. `send` raises OSError when the stream is broken."""
+    """The protocol stream. One lock for every writer (main thread, job worker, the job's `emit`, re-tone worker), one
+    flush per line. `send` raises OSError when the stream is broken."""
 
     def __init__(self, stream: TextIO):
         self._stream = stream
@@ -114,6 +123,8 @@ class _Server:
         self._job: RenderJob | None = None  # the running job; None when idle
         self._job_folder: Path | None = None  # the `job` of the running job's `render` (what `tone` names it by)
         self._worker: threading.Thread | None = None
+        self._retones: queue.Queue = queue.Queue()  # (job, exposure_EV) for the re-tone worker; None ends it
+        self._retoner: threading.Thread | None = None  # the re-tone worker, started by the first re-tone
 
     def handle(self, line: str) -> bool:
         """Acts on one input line; False after `bye`."""
@@ -137,13 +148,25 @@ class _Server:
 
     def finish(self) -> None:
         """Stops a running job and waits for it, so its `done` is written. It ends within TH-05 of the stop, except
-        for a first-run GPU kernel compilation inside Start(), which cannot be interrupted."""
+        for a first-run GPU kernel compilation inside Start(), which cannot be interrupted. Re-tones still queued are
+        dropped; the one in progress gets until TH-05 after the stop to send its `toned`."""
+        stopped_at = time.monotonic()
         with self._state:
             job, worker = self._job, self._worker
         if job is not None:
             job.stop()
+        retoner, self._retoner = self._retoner, None  # a later re-tone (tests only) starts a new worker
+        if retoner is not None:
+            while True:
+                try:
+                    self._retones.get_nowait()
+                except queue.Empty:
+                    break
+            self._retones.put(None)
         if worker is not None:
             worker.join()
+        if retoner is not None:
+            retoner.join(max(0.0, stopped_at + self._config.thresholds["TH-05"]["value"] - time.monotonic()))
 
     def _stop(self) -> None:
         with self._state:
@@ -163,14 +186,37 @@ class _Server:
     def _tone(self, job: str, exposure_ev: float) -> None:
         """`job` naming the running job (the `job` of its `render`, compared as paths): its next previews and its final
         image take the exposure, and nothing is sent (the frames and `done.exposure` say which exposure they have).
-        Any other folder is re-toned here, and `toned` is sent. A job that has just ended but has not sent its `done`
-        yet still counts as running: its final.png keeps the exposure it had, which `done.exposure` says."""
+        Any other folder goes to the re-tone worker, which answers `toned`. A job that has just ended but has not sent
+        its `done` yet still counts as running: its final.png keeps the exposure it had, which `done.exposure` says."""
         with self._state:
             if self._job is not None and self._job_folder == Path(job):
                 self._job.set_exposure(exposure_ev)
                 return
-        # Outside the lock, so that a running job's `done` is not held up; only this thread starts jobs
-        self._out.send(retone(Path(job), exposure_ev, self._config) | {"job": job})
+        if self._retoner is None:  # only this thread starts it
+            self._retoner = threading.Thread(target=self._retone_all, name="retone", daemon=True)
+            self._retoner.start()
+        self._retones.put((job, exposure_ev))
+
+    def _retone_all(self) -> None:
+        """The re-tone worker: re-tones one at a time, in the order they were queued, until None. It never dies of an
+        error: a re-tone that raises (engine.retone should not) is answered with `image` null and the error."""
+        while (request := self._retones.get()) is not None:
+            job, exposure_ev = request
+            try:
+                result = retone(Path(job), exposure_ev, self._config) | {"job": job}
+            except Exception as error:
+                result = {"type": "toned", "job": job, "image": None, "exposure_EV": exposure_ev,
+                          "message": _one_line(f"{job} could not be re-toned: {type(error).__name__}: {error}")}
+            try:
+                self._out.send(result)
+            except OSError:  # the plugin is gone; the main thread sees it as the end of input
+                pass
+            except Exception as error:  # an answer that is not JSON-able: nothing was written
+                try:
+                    self._out.send({"type": "toned", "job": job, "image": None, "exposure_EV": exposure_ev,
+                                    "message": _one_line(f"the re-tone's answer could not be sent: {error}")})
+                except Exception:
+                    pass
 
     def _work(self, job: RenderJob) -> None:
         try:
@@ -233,6 +279,10 @@ def _job(message: dict) -> str:
     if not Path(job).is_absolute():
         raise _BadMessage(f"{message['type']}: job must be an absolute path, not {job!r}")
     return job
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.splitlines())
 
 
 def _text(message: dict, name: str) -> str:

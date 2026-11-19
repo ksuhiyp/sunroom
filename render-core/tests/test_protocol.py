@@ -414,25 +414,47 @@ def test_tone_names_the_running_job_by_the_job_of_its_render(tmp_path, renderer)
 RETONE_SIZE = (768, 1024)  # height, width: a re-tone at the size of TH-35 (1024 x 768)
 
 
+def smooth_npz(folder, size=RETONE_SIZE):
+    """A final.npz in `folder` of a smooth gradient (as a render is, for the PNG encoder), `size` = (height, width)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    rows, columns = np.mgrid[0:size[0], 0:size[1]].astype(np.float32)
+    radiance = np.repeat(((rows + columns) / sum(size))[..., None], 3, axis=2)
+    LinearImage(np.ascontiguousarray(radiance), None, None, "auto").save(folder / "final.npz")
+
+
 def test_a_stop_right_after_a_retone_ends_the_running_job_within_th05(tmp_path, renderer):
-    """AC-07-1: a re-tone runs on the main thread, which also reads `stop`. A `tone` for a finished job's folder (a
-    1024 x 768 image) followed at once by `stop` still ends the running job with `done` within TH-05 of the stop, and
-    the `tone` gets its `toned`."""
+    """AC-07-1, ruling R19: a re-tone runs on the re-tone worker, not on the thread that reads `stop`. A `tone` for a
+    finished job's folder (a 1024 x 768 image) followed at once by `stop` ends the running job with `done` within
+    TH-05 of the stop, however long the re-tone takes; its `toned` comes too, before or after the `done`."""
     finished = tmp_path / "finished"
-    finished.mkdir()
-    rows, columns = np.mgrid[0:RETONE_SIZE[0], 0:RETONE_SIZE[1]].astype(np.float32)
-    radiance = np.repeat(((rows + columns) / sum(RETONE_SIZE))[..., None], 3, axis=2)  # smooth, like a render
-    LinearImage(np.ascontiguousarray(radiance), None, None, "auto").save(finished / "final.npz")
+    smooth_npz(finished)
     renderer.send(render_message(package(tmp_path / "long", LONG_RENDER)))
     assert renderer.until("frame")[-1]["type"] == "frame"
     renderer.send({"type": "tone", "job": str(finished), "exposure_EV": TONE_EV})
     stopped_at = time.monotonic()
     renderer.send({"type": "stop"})
     messages = renderer.until(*ENDS)
-    assert renderer.last_at - stopped_at <= TH05
-    assert messages[-1]["type"] == "done" and messages[-1]["stopped"] is True, messages[-1]
+    done_after_s = renderer.last_at - stopped_at
+    if "toned" not in [m["type"] for m in messages]:
+        messages += renderer.until("toned")
+    assert done_after_s <= TH05, done_after_s
+    done = next(m for m in messages if m["type"] in ENDS)
+    assert done["type"] == "done" and done["stopped"] is True, done
     toned = [m for m in messages if m["type"] == "toned"]
     assert len(toned) == 1 and toned[0]["image"] == str(finished / "final.png"), toned
+
+
+def test_two_tones_for_one_folder_are_answered_in_order(tmp_path, renderer):
+    """Ruling R19: re-tones run one at a time, in the order they came. Two `tone`s for one finished folder, back to
+    back, get two `toned`s in that order, and final.png is the second one's image."""
+    folder = tmp_path / "finished"
+    smooth_npz(folder)
+    renderer.send({"type": "tone", "job": str(folder), "exposure_EV": TONE_EV})
+    renderer.send({"type": "tone", "job": str(folder), "exposure_EV": -TONE_EV})
+    answers = [renderer.next(), renderer.next()]
+    assert [(m["type"], m["exposure_EV"], m["image"]) for m in answers] == \
+        [("toned", TONE_EV, str(folder / "final.png")), ("toned", -TONE_EV, str(folder / "final.png"))]
+    assert np.array_equal(png_rgb(folder / "final.png"), toned_npz(folder, -TONE_EV))
 
 
 def test_stop_while_rendering(tmp_path, renderer):
@@ -602,3 +624,120 @@ def test_an_internal_error_that_cannot_be_sent_either_ends_the_worker_quietly(tm
     render_and_wait(server, tmp_path)
     assert [(args.exc_type, str(args.exc_value)) for args in uncaught] == []
     assert server._job is None
+
+
+# The re-tone worker (ruling R19), in-process with a stand-in for engine.retone, so the tests do not depend on how
+# long a real re-tone takes.
+FINISH_SLACK_S = 0.5  # test slack on TH-05 for finish() with a re-tone that does not end
+
+
+class TimedOut:
+    """The protocol stream's `send` and `error`, recording (time, message); `wait_for` blocks until enough messages
+    of one type have been sent."""
+
+    def __init__(self):
+        self.sent = []
+        self._changed = threading.Condition()
+
+    def send(self, message):
+        with self._changed:
+            self.sent.append((time.monotonic(), message))
+            self._changed.notify_all()
+
+    def error(self, code, message):
+        self.send({"type": "error", "code": code, "message": message})
+
+    def of(self, kind):
+        return [(at, message) for at, message in self.sent if message["type"] == kind]
+
+    def wait_for(self, kind, count=1):
+        with self._changed:
+            assert self._changed.wait_for(lambda: len(self.of(kind)) >= count, READ_TIMEOUT_S), self.sent
+            return self.of(kind)
+
+
+def tone_line(job, exposure_ev):
+    return json.dumps({"type": "tone", "job": str(job), "exposure_EV": exposure_ev})
+
+
+def answer(job, exposure_ev):
+    """What a successful engine.retone returns."""
+    return {"type": "toned", "job": str(job), "image": str(job / "final.png"), "exposure_EV": exposure_ev,
+            "message": None}
+
+
+def test_a_stop_is_not_held_behind_a_retone_that_outlasts_th05(tmp_path, monkeypatch):
+    """AC-07-1, ruling R19: while a re-tone takes longer than TH-05 (a 4096 x 3072 image on a busy machine), the main
+    thread goes on reading: a `stop` right behind the `tone` ends the running job within TH-05, and the `toned`
+    follows when the re-tone ends."""
+    release = threading.Event()
+
+    def slow_retone(job, exposure_ev, config):
+        release.wait(READ_TIMEOUT_S)  # until the test lets it end, well after TH-05
+        return answer(job, exposure_ev)
+
+    monkeypatch.setattr(protocol, "retone", slow_retone)
+    monkeypatch.setattr(protocol, "RenderJob", FakeJob)
+    out = TimedOut()
+    server = protocol._Server(out, CONFIG, None)
+    server.handle(json.dumps({"type": "render", "job": str(tmp_path / "running"), "scene": "a.json"}))
+    server.handle(tone_line(tmp_path / "finished", 1))
+    stopped_at = time.monotonic()
+    server.handle(json.dumps({"type": "stop"}))
+    [(done_at, done)] = out.wait_for("done")
+    assert done["stopped"] is True and done_at - stopped_at <= TH05
+    assert out.of("toned") == []  # the re-tone is still going
+    release.set()
+    [(toned_at, toned)] = out.wait_for("toned")
+    assert toned == answer(tmp_path / "finished", 1.0) and toned_at > done_at
+    server.finish()
+
+
+def test_a_retone_that_raises_is_answered_and_the_worker_goes_on(tmp_path, monkeypatch):
+    """Ruling R19: should engine.retone raise after all, its `tone` still gets a `toned` (`image` null, the error on one
+    line) and the worker takes the next re-tone."""
+    calls = []
+
+    def retone(job, exposure_ev, config):
+        calls.append(exposure_ev)
+        if len(calls) == 1:
+            raise RuntimeError("the disk went away\nsecond line")
+        return answer(job, exposure_ev)
+
+    monkeypatch.setattr(protocol, "retone", retone)
+    out = TimedOut()
+    server = protocol._Server(out, CONFIG, None)
+    server.handle(tone_line(tmp_path, 1))
+    server.handle(tone_line(tmp_path, 2))
+    (_, first), (_, second) = out.wait_for("toned", 2)
+    assert (first["job"], first["image"], first["exposure_EV"]) == (str(tmp_path), None, 1.0)
+    assert "RuntimeError: the disk went away second line" in first["message"] and "\n" not in first["message"]
+    assert second == answer(tmp_path, 2.0)
+    server.finish()
+
+
+@pytest.mark.parametrize("ends", [True, False], ids=["retone-ends", "retone-hangs"])
+def test_bye_waits_for_the_retone_in_progress_up_to_th05(tmp_path, monkeypatch, ends):
+    """`bye` or the end of input (finish()) lets the re-tone in progress send its `toned`, waiting for it at most
+    TH-05 (the worker is a daemon thread: it does not keep the process alive); a re-tone still queued is dropped."""
+    release, started = threading.Event(), threading.Event()
+
+    def retone(job, exposure_ev, config):
+        started.set()
+        release.wait(WRITE_S if ends else READ_TIMEOUT_S)
+        return answer(job, exposure_ev)
+
+    monkeypatch.setattr(protocol, "retone", retone)
+    out = TimedOut()
+    server = protocol._Server(out, CONFIG, None)
+    server.handle(tone_line(tmp_path, 1))
+    server.handle(tone_line(tmp_path, 2))  # queued behind the first
+    assert started.wait(READ_TIMEOUT_S)
+    began = time.monotonic()
+    server.finish()
+    took = time.monotonic() - began
+    try:
+        assert [message["exposure_EV"] for _, message in out.of("toned")] == ([1.0] if ends else [])
+        assert took <= TH05 + FINISH_SLACK_S, took
+    finally:
+        release.set()

@@ -53,8 +53,8 @@ client   -> tone            (any time; the running job's folder: no answer, its 
 client   -> bye             (or closes stdin: stops a running job, its done goes out, the renderer exits 0)
 ```
 
-- A `toned` can come between a running job's `frame`s: it answers a `tone` for another folder, not the job. It is
-  never the last message of a job and does not end one.
+- A `toned` can come between a running job's `frame`s, or after its `done`: it answers a `tone` for another folder,
+  not the job. It is never the last message of a job and does not end one.
 
 - `done` or `error` (other than `busy` and `bad-message`) is always the last message of a job; nothing follows
   it for that job. A `render` sent as soon as `done` is received is never `busy`.
@@ -234,9 +234,13 @@ not end that job.
 {"type": "toned", "job": "C:\\jobs\\a", "image": "C:\\jobs\\a\\final.png", "exposure_EV": 0.667, "message": null}
 ```
 
-The re-tone reads `final.npz` and writes `final.png` like a job does (temporary file, then one move), on the
-renderer's main thread: at 1024 x 768 it takes well under TH-35 (`checks.retoneMax_s` in `config/tunables.json`,
-2 s; about 0.1 s for the toning and the rest for the PNG write, measured in WSL), and other messages wait for it.
+The re-tone reads `final.npz` and writes `final.png` like a job does (temporary file, then one move). It runs on the
+renderer's re-tone worker, one thread that takes the re-tones one at a time in the order the `tone`s came (ruling
+R19), so the renderer keeps reading messages meanwhile: a `stop` is never held behind a re-tone, however large the
+image. At 1024 x 768 a re-tone takes well under TH-35 (`checks.retoneMax_s` in `config/tunables.json`, 2 s; about
+0.75 s in all measured in WSL under load: about 0.1 s of toning, the rest mostly the PNG write); 4096 x 3072 toning
+alone takes about 0.7 s. The `toned` goes out when the re-tone is done, through the same stdout lock as every other
+message, so it may come after messages the renderer sent meanwhile (a running job's `frame`s or `done`).
 
 ## 4. Error codes
 
@@ -295,8 +299,8 @@ running it is ignored and nothing is sent back.
 
 ### 5.3 `bye`
 
-`{"type": "bye"}`. Stops a running job, lets its `done` go out, then the renderer exits with code 0. Closing
-stdin (end of input) does the same.
+`{"type": "bye"}`. Stops a running job, lets its `done` go out (and the `toned` of a re-tone in progress, waiting
+for it at most TH-05, §5.4), then the renderer exits with code 0. Closing stdin (end of input) does the same.
 
 ### 5.4 `tone`
 
@@ -322,6 +326,14 @@ running job.
   `<job>\final.png` over the old one, without rendering (no LuxCore, no GPU), and answers `toned`. It works for any
   finished job folder, from this renderer process or an earlier one; a job stopped before it rendered re-tones to
   black. With no job running, every `tone` is a re-tone.
+- **Re-tones run on the re-tone worker** (ruling R19), not on the thread that reads the messages: one at a time, in
+  the order the `tone`s came, each answered by its own `toned` in that order. Two `tone`s for one folder sent back to
+  back (a slider being dragged) therefore never write `final.png` at once, and the image ends as the last one asked
+  for. Meanwhile every other message is read and acted on at once: a `stop` (or another `tone` for the running job)
+  is never delayed by a re-tone, so TH-05 holds (AC-07-1). Should a re-tone fail in an unexpected way, its `toned`
+  still comes, with `image` null and the error in `message`, and the next re-tone runs.
+- On `bye` or the end of input, re-tones still waiting are dropped (they get no `toned`); the one in progress gets
+  until TH-05 after the stop to finish and send its `toned`, then the renderer exits regardless.
 - A malformed `tone` (no `job`, a relative one, an `exposure_EV` that is missing, not a number or out of range) gets
   `error bad-message`, like a malformed `render`; nothing else is a reason for an `error`.
 - The client must not hold `final.png` open while it waits (§7); it reads the new image when `toned` arrives.

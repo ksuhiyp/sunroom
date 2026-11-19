@@ -70,7 +70,10 @@ public final class ViewState {
     return statusLine;
   }
 
-  /** The progress bar, 0 to 100; -1 for an indeterminate bar (exporting, loading, preparing the GPU). */
+  /**
+   * The progress bar, 0 to 100; -1 for an indeterminate bar (exporting, loading, using the loaded home, preparing the
+   * GPU).
+   */
   public int progress() {
     return progress;
   }

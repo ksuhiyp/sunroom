@@ -71,9 +71,12 @@ section 8, and the load times of section 6.1.
 10. **Stop while the scene loads** ends the job cleanly, the renderer and its kept home staying (moved from the
     non-goals into Plan 1 on 19 Nov, in Plan 1's rulings). Reason: once meshes go to LuxCore one primitive at a time from
     Python (section 6.1), checking for a stop between primitives costs one line; without it a Stop during loading would
-    still kill the renderer, and the kill now also loses the kept home that the loading design depends on. Reading the
-    package and LuxCore's own `Parse` stay uninterruptible, and the client's kill rule stays for the cold kernel compile
-    and for denoising.
+    still kill the renderer, and the kill now also loses the kept home that the loading design depends on. As built
+    (corrected after Plan 1's final review, `docs/protocol-v1.md` §6): the stop is seen between primitives, after the
+    package is parsed and between textures. Not interruptible: reading and hashing the package, parsing it (about 1 s
+    for Alps Hotel's 170 MB package in WSL; larger homes longer), LuxCore's own `Parse` and a warm `Start()` (0.64 to
+    2.42 s on the golden homes), besides the cold kernel compile and denoising. A Stop in those windows on a large home
+    can still end in the client's TH-05 kill, which drops the kept home; the next Render starts a new renderer.
 
 **Non-goals (Phase 3 or later)**
 

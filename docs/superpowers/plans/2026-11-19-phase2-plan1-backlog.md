@@ -7,39 +7,95 @@ protocol is `docs/protocol-v1.md`. File and line references are as of each task'
 (`2026-11-17-phase1-plan3-backlog.md`) stays the place for what Phase 1 left; its items that Plan 1 resolved are marked
 there, and the ones still open are listed at the end of this file.
 
-## First: the Windows tests delete Suhayb's GPU Photo job folders (open)
+## First: the Windows tests deleted Suhayb's GPU Photo job folders (resolved)
 
 Found on 19 Nov 2026, during Task 6. Running the Windows dialog tests (`windowsTest`) wrote marked job folders
 (`home-*`, `.sunroom-job`) into the real `%LOCALAPPDATA%\Sunroom\jobs`; GPU Photo's keep-5 prune (`client.keepJobs`)
 then deleted Suhayb's own GPU Photo job folders of 18 Nov: `AlpsHotel-…`, `Modern_Flat-…`, `Modern_Office-…` and
-`rent-A9-20261118-200444`. Only render outputs were lost, never homes. It is the known Phase 1 item “the home-close test
-writes a job folder into the user's real `%LOCALAPPDATA%\Sunroom\jobs`” (Plan 3 backlog, Task 6), now with a cost.
+`rent-A9-20261118-200444`. Only render outputs were lost, never homes. It was the known Phase 1 item “the home-close
+test writes a job folder into the user's real `%LOCALAPPDATA%\Sunroom\jobs`” (Plan 3 backlog, Task 6), then with a cost.
+The finding stays recorded in `docs/phase2-log.md` as what happened on 19 Nov.
 
-- Fix: the tests that go through the plugin's own GPU Photo action need a test-only jobs root (a system property read by
-  `SunroomFolders.jobsRoot`, or a `jobsRoot` argument), so no test writes into the user's folder. To be settled in the
-  branch's final fix wave: fixed there if the test-only root is cheap, otherwise this stays the first item to do.
-- Until then every `windowsTest` run can do it again. Suhayb's checklist (`docs/phase2-log.md`) starts with saving any
-  image he wants to keep with **Save…**, since job folders are temporary.
+- **Resolved 19 Nov 2026 (final fix wave A1–A3, `2b2c03d`):** GPU Photo… takes its jobs folder from the system property
+  `sunroom.jobs` when it is set (`SunroomFolders.jobsRoot(environment, userHome, property)`, unit-tested in
+  `SunroomFoldersTest`; unset leaves `<Sunroom>/jobs`); `plugin/tools/windows_test.sh` sets it to
+  `sunroom.out/plugin-jobs` and refuses it as a `-D` argument; the home-close test, the only test that goes through
+  GPU Photo… itself, asserts that its job folder lies under `sunroom.jobs` and that the user's jobs folder gained no
+  folder of its unsaved home. The other Windows tests already used folders of their own. The re-run after the fix wave
+  listed `%LOCALAPPDATA%\Sunroom\jobs` before and after (`docs/phase2-log.md`).
 
-## To be fixed in the branch's final fix wave
+## The branch's final fix wave (resolved)
 
-The reviewers' findings that the controller routed to one fix wave after Task 7 (listed so they are not lost if the wave
-is cut short; when fixed, mark them **Resolved** here).
+The reviewers' findings that the controller routed to one fix wave after Task 7, and the whole-branch review's, with
+the controller's rulings (the brief is in the SDD workspace, `fix-wave-brief.md`). All **Resolved 19 Nov 2026**; tests
+named are in `render-core/tests` unless they are Java.
 
-- Task 4 (renderer): a stop that arrives during LuxCore's `Parse` keeps the complete scene, while `docs/protocol-v1.md`
-  §6 and §7.1 say a scene being built is dropped: either align the docs or check the stop flag before `cache.keep`,
-  with a test.
-- Task 4: `apply_camera` failing on a cache hit ends `internal`, while on a miss it ends `bad-scene`: wrap the hit path
-  the same way.
-- Task 4: the kept `SceneStats.notes` is a mutable list shared by every job that reuses the scene: make it a tuple or
-  freeze it.
-- Task 4: no test that a build failure leaves a shared cache empty.
-- Task 5 (plugin): a leftover `System.out.println` in the new `GpuPhotoDialogWinTest` test.
-- Task 5: `ViewState.java:73`, the `progress()` javadoc, lacks “using the loaded home”.
-- Task 6 (Windows tests): a failing second click in `GoldenRenderWinTest` loses the first render's metrics and gate
-  image: write the metrics after the first click, or record the second's error and rethrow.
-- Task 6: about 18 metric keys are written twice, for the first render and in `secondRender()`: one shared map.
-- Task 6: `RendererClientWinTest.java:323`, `next.phases().get(0)` without asserting the list is not empty.
+- A1–A3 (test-only jobs root): above.
+- B1 (review Important 1b): a stop is now also seen right after `parse_package` and before each texture
+  (`scene_loader._write_textures` raises `LoadStopped`), `a852173`. Tests: `test_should_stop_is_checked_before_each_texture`,
+  `test_a_stop_between_textures_ends_loading`, `test_a_stop_while_the_package_is_parsed_ends_before_building`.
+- ~~Task 4 (renderer): a stop that arrives during LuxCore's `Parse` keeps the complete scene, while
+  `docs/protocol-v1.md` §6 and §7.1 say a scene being built is dropped: either align the docs or check the stop flag
+  before `cache.keep`, with a test.~~ **Resolved (D2):** the docs now say it: the scene is complete and valid, so it is
+  kept and saves the next load (`docs/protocol-v1.md` §6, §7.1).
+- ~~Task 4: `apply_camera` failing on a cache hit ends `internal`, while on a miss it ends `bad-scene`.~~ **Resolved
+  (B2, `a852173`):** the hit path maps through `error_code(error, BAD_SCENE)`;
+  `test_a_camera_failure_on_the_kept_scene_maps_as_on_a_build`.
+- ~~Task 4: a `MemoryError` while fingerprinting a huge `.glb` ends `bad-scene`, not `out-of-memory`.~~ **Resolved
+  (B3, review Minor 2, `a852173`):** the fingerprint step maps through `error_code(error, BAD_SCENE)`;
+  `test_a_memory_error_while_fingerprinting_is_out_of_memory`.
+- ~~Task 4: the kept `SceneStats.notes` is a mutable list shared by every job that reuses the scene.~~ **Resolved (B4,
+  `a852173`):** `SceneStats` is frozen and `notes` a tuple; the engine copies it (`list(stats.notes) + notes`);
+  `test_scene_stats_cannot_be_changed`.
+- B5 (review Minor 1, R8): `glb._primitive` raises `GlbError` when NORMAL or TEXCOORD_0 has another count than
+  POSITION, or an index points past the last vertex; LuxCore rendered such arrays without complaint before (`done`, on
+  the CPU). `a852173`; `test_glb.py::test_rejects_arrays_that_disagree`,
+  `test_contract.py::test_arrays_that_disagree_with_a_matching_hash_are_bad_scene`,
+  `test_engine.py::test_arrays_that_disagree_with_a_matching_hash_end_bad_scene` (`fixturegen.damage_floor`).
+- B6 (Task 7 #11): the lens line names the NORMAL lens as SH3D's own photo dialog does, “Depth of field”
+  (`GPU_PHOTO.lensName.NORMAL`, vendor `swing/package.properties:2026`), `a852173`; `GpuPhotoDialogWinTest` expects it
+  and checks it fits (`lensNotYetFits()`).
+- ~~Task 4: no test that a build failure leaves a shared cache empty.~~ **Resolved (C1, `8fe5f84`):**
+  `test_a_failed_build_leaves_the_shared_cache_empty`.
+- ~~Task 4: `start_s == 0.0` for a job stopped before it rendered is documented (§6) and untested.~~ **Resolved (C2,
+  `8fe5f84`):** `assert_stopped_before_rendering` asserts it.
+- ~~Task 5 (plugin): a leftover `System.out.println` in the new `GpuPhotoDialogWinTest` test.~~ **Resolved (C3,
+  `8fe5f84`).**
+- ~~Task 5: `ViewState.java:73`, the `progress()` javadoc, lacks “using the loaded home”.~~ **Resolved (D3).**
+- ~~Task 6 (Windows tests): a failing second click in `GoldenRenderWinTest` loses the first render's metrics and gate
+  image.~~ **Resolved (C4, `8fe5f84`):** the metrics and gate files are written after the first render and rewritten
+  with `second` after the second; a failed second click is recorded as `second: {"error": …}` and rethrown, and
+  `m3_check.py --golden` reports it as such.
+- ~~Task 6: `RendererClientWinTest.java:323`, `next.phases().get(0)` without asserting the list is not empty.~~
+  **Resolved (C5, `8fe5f84`).**
+- Docs (D1–D9): the stop-latency claims corrected with measured figures (`docs/decisions.md`, `docs/phase2-log.md`, the
+  design's goal 10, `docs/protocol-v1.md` §6, the Phase 1 Plan 3 backlog); protocol §6, §7.1 and §8.5 (kept scene
+  after a stop during `Parse`; fingerprint vs parse failures; missing `sceneReused` / `start_s` tolerated); Suhayb's
+  checklist corrected (button **Do not save**, where the m:ss shows, the 10 s bar, the slow-preview case, the Stop pass
+  bar, “let it finish”, step 10's check is the reload, step 11 on Example7); CLAUDE.md names `sunroom.jobs`.
+
+## Added by the final fix wave
+
+- Task 6 (C6, dropped from the fix wave): about 18 metric keys are written twice in `GoldenRenderWinTest`, for the
+  first render and in `secondRender()`: one shared map (test-only tidying).
+- Interleave `parse_glb` and `DefineMesh` per primitive: the parse becomes stoppable between primitives and the peak
+  memory drops (today the whole `.glb` is parsed into arrays before the first mesh goes to LuxCore).
+- Phase 3: a client-visible “starting” phase around `RenderSession.Start()`, or a longer grace than TH-05 there, so a
+  Stop during a warm `Start()` (0.64 to 2.42 s on the golden homes) does not end in the kill.
+- `memoryview` slices in `glb.split_chunks` (and its callers): a miss holds about 3× the `.glb` in memory (about 1.5 GB
+  for `rent-A9`).
+- Plan 2: version bump of the renderer and the plugin, with the “update the renderer” message (design §5).
+- Re-run Phase 1's analytic GPU sub-pixel alignment check once on Windows (design §6.6 expects < 0.3 px); Plan 1
+  measured whole pixels on Windows and sub-pixels only on the CPU in WSL.
+- A guard test that every key of the render JSON that `build_scene` reads is covered by the scene fingerprint, before
+  Plan 2 adds mesh and area lights.
+- Found while fixing (B3's first test name): a LuxCore log line is scanned for “out of memory” with `_` read as a
+  space, and LuxCore logs the job's paths (`[SDL] Film output definition: RGB [<job>/final.exr]`), so a job folder
+  whose name holds “out of memory” or `out_of_memory` (a home called so) ends `error out-of-memory` on a good render.
+  Match LuxCore's own out-of-memory messages only, or strip paths before matching.
+- Found while fixing: `contract.parse_package` turns every exception into `bad-scene`, a `MemoryError` included, so
+  running out of host memory while parsing a huge `.glb` is reported as a damaged scene (B3 fixed this for the
+  fingerprint step only).
 
 ## Deferred minor findings (per task)
 
@@ -63,14 +119,14 @@ is cut short; when fixed, mark them **Resolved** here).
   drop the date; no test with a tiny image.
 - Task 4: `renderer.log` is now created for a damaged `.glb` (the log opens after `read_package`), which
   `docs/protocol-v1.md` §7 does not say clearly.
-- Task 4: `start_s == 0.0` for a job stopped before it rendered is documented (§6) and untested.
+- ~~Task 4: `start_s == 0.0` for a job stopped before it rendered is documented (§6) and untested.~~ Resolved (C2).
 - Task 4: the folder-deletion test (`test_a_kept_scene_does_not_need_the_first_jobs_folder`) asserts only that a maximum
   is above 0.
 - Task 4: the CLI `fingerprint` error line lacks the job's “<uri> cannot be read” prefix, and the damaged-`.glb` path of
   the CLI is untested.
-- Task 4: a `MemoryError` while fingerprinting a huge `.glb` ends `bad-scene`, not `out-of-memory` (the ruling maps every
-  fingerprint failure to `bad-scene`); `engine.py` grew from 451 to 499 lines, the reuse logic is one method
-  (`_load_scene`): watch.
+- ~~Task 4: a `MemoryError` while fingerprinting a huge `.glb` ends `bad-scene`, not `out-of-memory`.~~ Resolved (B3).
+  Watch: `engine.py` grew from 451 to 499 lines in Plan 1 and to 509 in the fix wave; the reuse logic is one method
+  (`_load_scene`).
 - Task 4: a kept scene shared between a CPU job and a GPU job is not tested (the fingerprint does not include the
   device; Task 6's GPU runs rendered each home twice on the GPU only).
 - Task 5: the Windows lens test builds `lenses[]` and `names[]` as parallel arrays.

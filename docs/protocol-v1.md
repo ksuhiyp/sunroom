@@ -186,9 +186,9 @@ once per job, and none for a package that asks for nothing of it:
 
 | Code | When | Ends the job in flight? |
 | --- | --- | --- |
-| `out-of-memory` | CUDA or host memory ran out: an exception that says "out of memory" (CUDA says `CUDA_ERROR_OUT_OF_MEMORY`), a `MemoryError`, or a LuxCore log line reporting it while rendering (render threads only log). Also during scene building | Yes. The job's LuxCore objects are released; the process stays up |
+| `out-of-memory` | CUDA or host memory ran out: an exception that says "out of memory" (CUDA says `CUDA_ERROR_OUT_OF_MEMORY`), a `MemoryError`, or a LuxCore log line reporting it while rendering (render threads only log). Also during scene building and while the `.glb` is fingerprinted | Yes. The job's LuxCore objects are released; the process stays up |
 | `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
-| `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read; LuxCore or the scene builder rejects the scene (an `OSError` while building it is not this: see `internal`) | Yes |
+| `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read (its arrays disagree included: a NORMAL or TEXCOORD_0 count other than POSITION's, an index past the last vertex); LuxCore or the scene builder rejects the scene, or the camera applied to a kept scene (an `OSError` while building it is not this: see `internal`) | Yes |
 | `busy` | a `render` arrived while a job is running | **No.** The running job continues; the new `render` is dropped |
 | `bad-message` | a line the renderer cannot act on (R7, extra to §6.3): not JSON, not a JSON object, no string `type`, an unknown `type` (`hello` included), or a `render` with a missing or invalid field (§5) | **No.** Nothing starts, a running job continues, the loop goes on |
 | `internal` | any other failure: a bug, an unexpected exception, a locked `final.png`; a disk error while the scene is built (an `OSError` that is not out of memory: disk full, a file locked by antivirus, a `lux/` folder that cannot be written); a job's result that cannot be written as JSON, which is replaced by this error so that the job still ends with a message; also a start-up failure | Yes. At start-up it comes instead of `hello`, and the process then exits with code 1 |
@@ -245,16 +245,22 @@ stdin (end of input) does the same.
 ## 6. Stop, bye and exit
 
 - **Where a stop is seen.** `stop()` sets a flag that the job checks when the package has been read, when its scene
-  has been fingerprinted (before anything is built or dropped), between the primitives while the scene is built,
-  before LuxCore parses the scene, before the LuxCore session is created, before it is started, and every 0.1 s
-  while rendering. A stop during loading therefore ends the job at the next primitive with `done` (stopped); the
-  partly built scene is dropped (§7.1). Not interrupted: reading and fingerprinting the package (0.15 to 0.43 s on the
-  golden homes, the `load_s` of a reused scene), LuxCore's own `Parse` of the scene (it reads the textures; not timed on
-  its own: the whole first load, `times.load_s`, is 3.1 to 5.5 s on the four golden homes, 4.75 s for Alps Hotel, on the
-  Windows PC in Phase 2 Plan 1, `docs/phase2-log.md`), and creating the session. A stop that arrives during them is
-  honoured when they return. The kill rule below is
-  unchanged: a stop not answered within TH-05 still gets the renderer killed, and a killed renderer takes its kept
-  scene with it.
+  has been fingerprinted (before anything is built or dropped), when the `.glb` has been parsed (`parse_package`),
+  before each texture and each primitive while the scene is built, before LuxCore parses the scene, before the
+  LuxCore session is created, before it is started, and every 0.1 s while rendering. A stop during loading therefore
+  ends the job at the next of these checks with `done` (stopped); the partly built scene is dropped (§7.1).
+- **Not interruptible**, so a stop that arrives during them is seen only when they return: reading and hashing the
+  package and fingerprinting it (0.15 to 0.43 s on the golden homes on the Windows PC, the `load_s` of a reused
+  scene); `parse_package`, which reads the `.glb`'s arrays (about 1 s for Alps Hotel's 170 MB package, 8,570
+  primitives: 1.0 to 1.1 s in the whole-branch review, 0.78 to 0.94 s after the fix wave, both in WSL; larger homes
+  longer); LuxCore's own `Parse` of the scene (it reads the textures; not timed on its own: the whole first load,
+  `times.load_s`, is 3.1 to 5.5 s on the four golden homes, 4.75 s for Alps Hotel, on the Windows PC in Phase 2 Plan
+  1, `docs/phase2-log.md`); creating the session; a warm `RenderSession.Start()` (`start_s` 0.64 to 2.42 s on the
+  golden homes, Alps Hotel 2.41 to 2.42 s); besides the cold kernel compile and denoising below. A stop that comes
+  during LuxCore's `Parse` is seen once the scene is complete, and that scene is kept (§7.1). **On a large home a
+  Stop in the first seconds of loading, or just as rendering starts, can therefore still miss TH-05**, and the kill
+  rule below, which is unchanged, applies: the client kills the renderer ("The renderer did not stop in time…"),
+  and a killed renderer takes its kept scene with it; the next render starts a new renderer and loads the home again.
 - **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
   limit TH-05, 2 s). A stop during loading (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and
   0.49 s (two runs, Phase 2 Plan 1), the renderer process staying. A stop before rendering starts gives `done` almost
@@ -267,7 +273,8 @@ stdin (end of input) does the same.
 - **A job stopped before it rendered** (a `stop` or `bye` right after `render`, or during `loading` or
   `reusing`): `done` with `stopped` true, `samples` 0, `times.firstSample_s` null, `times.start_s` 0.0, black
   `final.png` (at the requested size) and black `final.exr`, both on disk. A scene it was building is dropped; a
-  kept scene it was reusing stays (§7.1).
+  kept scene it was reusing stays (§7.1). A stop that came during LuxCore's `Parse` is seen only after it, when the
+  scene is complete: that scene is kept (it is valid, and it saves the next render of the home its load).
 - **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
   them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
   `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the
@@ -322,10 +329,13 @@ again.
   `done.sceneReused` is true. The device, preset, halts and denoising are not part of the scene.
 - **What clears it.** A job whose fingerprint differs empties the cache before it builds, so the old home is gone
   before the new one is built (host memory never holds two) and the new scene is kept once it is built. A build that
-  fails (`bad-scene`, `out-of-memory`, `internal`) or is stopped while building therefore leaves the cache empty. A job
-  that is stopped or fails after its scene is built or reused (while rendering, `out-of-memory` included) leaves it.
-  A job that fails or is stopped before its fingerprint is taken (package unreadable, damaged `.glb`, `no-device`, a
-  stop right after `render`) does not touch it. The process ending (`bye`, end of input, a kill) discards it: the next process loads every home once.
+  fails (`bad-scene`, `out-of-memory`, `internal`) or is stopped while parsing or building therefore leaves the cache
+  empty; that includes a damaged `.glb` that fingerprints but fails to parse (`bad-scene` after the `loading`
+  status). A stop that came during LuxCore's `Parse` is seen only when the scene is complete, and that scene is kept
+  (§6). A job that is stopped or fails after its scene is built or reused (while rendering, `out-of-memory` included)
+  leaves it. A job that fails or is stopped before its fingerprint is taken (package unreadable, a `.glb` that cannot
+  be fingerprinted, `no-device`, a stop right after `render`) does not touch it. The process ending (`bye`, end of
+  input, a kill) discards it: the next process loads every home once.
 
 ## 8. Client obligations (Plan 3), and where the plugin meets them
 
@@ -357,10 +367,12 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
    `RendererClient.Connection.watch()`, which kills the process when no `done` comes within TH-05 of `stop`; the
    job then ends `STOP_TIMEOUT` and the next use starts a new process (`RendererClientTest`, `ignore-stop`).
 5. **Accept the nullable fields:** `done.times.firstSample_s`, `done.vramPeakMB`, `hello.devices[].driver`;
-   and `frame.target` 0. Treat an unknown `error` code like `internal` (the code list can grow), and ignore
-   unknown message types and fields.
+   and `frame.target` 0. Tolerate a missing `done.sceneReused` or `done.times.start_s` (a renderer from before Phase
+   2 Plan 1 does not send them): read them as false and null. Treat an unknown `error` code like `internal` (the code
+   list can grow), and ignore unknown message types and fields.
    *Met by* `RendererMessages.parse()`: `Done.firstSampleS()` and `vramPeakMB()` and `Device.driver()` may be
-   null; an unknown code becomes `internal` with `rawCode()` kept; an unknown `type` is `Unknown`, which the client
+   null; a missing (or null) `sceneReused` is false and a missing `start_s` null (`RendererMessagesTest`); an unknown
+   code becomes `internal` with `rawCode()` kept; an unknown `type` is `Unknown`, which the client
    ignores, as it ignores unknown fields. The controller shows the samples as `min(samples, target)/target`
    (`30/64`; `16/16` for 122 samples of a 16-sample halt, since LuxCore works in batches), and the count alone
    (`30`) when `target` is 0; the exact count stays in `done.samples` and the logs (ruling R-F1).

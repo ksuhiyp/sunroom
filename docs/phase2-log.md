@@ -115,12 +115,25 @@ Phase 1's kill-path test of the same situation ended `STOP_TIMEOUT` after 2.0 to
 **What this changes in the coverage of the kill rule.** The Windows test
 `AC_07_1_aStopDuringLoadingKillsTheRendererAfterTH05` (ruling R-F5) was replaced by the one above, because a stop
 during loading no longer needs the kill. The client's kill rule itself is unchanged (a stop not answered within TH-05
-kills the renderer's process tree); it still applies to the two stops the renderer cannot see: the cold kernel compile
-inside `Start()` and denoising. **No Windows test drives it any more.** It is covered only by the WSL scripted-renderer
+kills the renderer's process tree); it still applies to the stops the renderer cannot see in time: always the cold
+kernel compile inside `Start()` and denoising, and on a large home possibly a stop in loading's uninterruptible
+windows (next paragraph). **No Windows test drives it any more.** It is covered only by the WSL scripted-renderer
 tests (`RendererClientTest`, the `ignore-stop` renderer: `AC_07_1_aStopThatIsNotHonouredKillsTheRendererAfterTH05` and
 `closeKillsARendererThatIgnoresByeAfterTH05`) and by the Phase 1 Windows run of R-F5 (`docs/phase1-log.md`, M3). The
 Phase 1 records (`phase1-gate.md`, `phase1-log.md`, the R-F5 row of `decisions.md`) keep their text and still name the
 old test.
+
+**Where a stop is not seen at once (corrected by the final fix wave, 19 Nov).** The test above sends its Stop while
+the meshes are added, where the job checks between primitives. After the fix wave the job also checks right after the
+package is parsed and before each texture. Not interruptible, so a stop there is seen only when they end: reading and
+hashing the package (with the fingerprint, 0.15 to 0.43 s on the golden homes, the reused `load_s` above);
+`parse_package`, which reads the `.glb`'s arrays (Alps Hotel's 170 MB package, 8,570 primitives: 1.0 to 1.1 s in the
+whole-branch review, 0.78 to 0.94 s after the fix wave, both in WSL; larger homes longer); LuxCore's `Parse` of the
+scene; and a warm `RenderSession.Start()` (`start_s` 0.64 to 2.42 s in the runs above, Alps Hotel 2.41 and 2.42 s);
+besides the cold kernel compile and denoising. So a Stop in the first seconds of loading a large home, or just as
+rendering starts, can still end in the client's TH-05 kill (“The renderer did not stop in time…”), which also drops
+the kept home: the next Render starts a new renderer and loads the home again. A stop that comes during LuxCore's
+`Parse` finds the scene complete and keeps it (`docs/protocol-v1.md` §6, §7.1).
 
 ### AC-05-2: the one-pixel offset
 
@@ -149,8 +162,13 @@ GPU Photo job folders of 18 Nov were gone: `AlpsHotel-…`, `Modern_Flat-…`, `
 write job folders (`home-*`, marked `.sunroom-job`) into the real `%LOCALAPPDATA%\Sunroom\jobs`, and GPU Photo keeps
 only the `client.keepJobs` (5) newest marked folders, so the tests' folders pushed his out through the keep-5 prune.
 **Only render outputs were lost, never homes** (a job folder holds the exported package and the images of one render).
-It is the first item of the Plan 1 backlog. Until a test-only jobs root exists, any `windowsTest` run can do the same;
-the checklist below starts with saving the images he wants to keep.
+It was the first item of the Plan 1 backlog. **Fixed in the final fix wave** (`2b2c03d`): GPU Photo… takes its jobs
+folder from the system property `sunroom.jobs` when it is set, `plugin/tools/windows_test.sh` sets it to
+`sunroom.out/plugin-jobs` (inside the test stage, copied back to `plugin/build/windows-out/plugin-jobs`), and the
+home-close test (`GpuPhotoDialogWinTest.closingTheHomeWhileItRendersClosesItsDialogAndStopsTheJob`), the only test that
+goes through GPU Photo… itself, checks that its job folder lies there and not in `%LOCALAPPDATA%\Sunroom\jobs`. The
+other Windows tests already wrote to folders of their own. The test folders of 19 Nov (`home-*`, 01:56 to 02:07) stay
+in his jobs folder; nothing deletes them but GPU Photo's own prune.
 
 ### rent-A9 (from Suhayb's check)
 
@@ -181,22 +199,25 @@ them; the tests read the bars from `checks` in `config/tunables.json`.
 ### Suhayb's checklist
 
 Commands are for **Windows CMD** (Command Prompt) unless marked PowerShell; type them on Windows, not in WSL. The
-renderer is already installed and current (this branch's, installed on 19 Nov by Task 6); only the plugin needs
-installing. Use a stopwatch (your phone) for steps 6 and 7, and write the numbers down: they go into the “rent-A9” row
-above. Take a screenshot of the dialog in steps 4 and 5.
+renderer is installed and current: this branch's, reinstalled on 19 Nov 2026 after the final fix wave
+(`render-core/tools/install_windows.sh`); only the plugin needs installing, the file `Sunroom-0.1.0.sh3p` (step 2).
+Use a stopwatch (your phone) for steps 6 and 7, and write the numbers down: they go into the “rent-A9” row above.
+Take a screenshot of the dialog in steps 4 and 5.
 
 1. **Save any GPU Photo image you want to keep, before the checks.** GPU Photo's job folders are temporary: it keeps
-   the five newest in `%LOCALAPPDATA%\Sunroom\jobs` and deletes older ones, and the Windows tests wrote into that folder
-   on 19 Nov (finding above). In CMD:
+   the five newest in `%LOCALAPPDATA%\Sunroom\jobs` and deletes older ones. On 19 Nov the Windows tests wrote into that
+   folder and the prune deleted four of your folders (finding above); the fix wave stopped that (the tests now write
+   their job folders under their own output folder), so from now on only your own GPU Photo renders count towards the
+   five. In CMD:
 
    ```
    explorer "%LOCALAPPDATA%\Sunroom\jobs"
    ```
 
-   Each `<home>-<yyyyMMdd-HHmmss>` folder has a `final.png`. As of 19 Nov the folder holds only test folders (the four
-   of 18 Nov are gone), so there is probably nothing to copy; if one is yours, copy its `final.png` somewhere safe. From
-   now on, click **Save…** (PNG or JPEG) in the GPU Photo dialog on every image you want to keep. The checks below make
-   new folders that the keep-5 rule may delete later.
+   Each `<home>-<yyyyMMdd-HHmmss>` folder has a `final.png`. As of 19 Nov the folder holds only test folders (`home-*`,
+   the four of 18 Nov are gone), so there is probably nothing to copy; if one is yours, copy its `final.png` somewhere
+   safe. Click **Save…** (PNG or JPEG) in the GPU Photo dialog on every image you want to keep: the checks below make
+   new folders, and the keep-5 rule deletes the oldest.
 2. **Install the plugin from this branch.** Close every SH3D window first, then open Task Manager (Ctrl+Shift+Esc),
    **Details**, and check that no `SweetHome3D.exe` is left: SH3D runs as one process, a new start hands over to a
    running one, and it holds the plugin file open. In **CMD**:
@@ -211,12 +232,12 @@ above. Take a screenshot of the dialog in steps 4 and 5.
    Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan1-speed\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    ```
 
-   The file is the build of this branch's last commit (Claude rebuilds it after the final review fixes; the name stays
-   `Sunroom-0.1.0.sh3p`, so it replaces the Phase 1 one). Start SH3D: **Tools** shows **GPU Photo…** and **Export Render
+   The file is the build of this branch after the final fix wave (19 Nov; the name stays `Sunroom-0.1.0.sh3p`, so it
+   replaces the Phase 1 one). Start SH3D: **Tools** shows **GPU Photo…** and **Export Render
    Scene…**.
 3. **Open `rent-A9`.** **File → Open…**, pick your `rent-A9` home. Leave the 3D view alone. When you close the home at the
-   end, answer **Don't save** to any question: the checks change it (a lamp, the lens) and none of that should reach your
-   file.
+   end, answer **Do not save** to any question: the checks change it (a lamp, the lens) and none of that should reach
+   your file.
 4. **GPU Photo and the lens line.** **Tools → GPU Photo…**. Within a second or two the device line names the GPU
    (`NVIDIA GeForce RTX 3070 Ti · 8 GB · driver … · LuxCore 2.10.1 · OptiX`). `rent-A9`'s camera uses the Fisheye lens, so
    a line under the size row reads **The Fisheye lens is not rendered yet: GPU Photo renders this view with the Default
@@ -234,43 +255,48 @@ above. Take a screenshot of the dialog in steps 4 and 5.
    **collapse** (the row would be hidden for the Default lens, so the dialog grows by one line when the lens is not
    Default and the preview moves then).
 6. **Render once, note the first render (AC-40-1).** In GPU Photo pick **Standard** and click **Render**, starting the
-   stopwatch at the click. The status line counts m:ss from the click through three lines. Write down:
+   stopwatch at the click. **Exporting the home…** and **Loading the scene…** show m:ss counted from the click;
+   **Rendering…** shows none (the time since the click is beside the progress bar). Write down:
    - **Export:** the m:ss on **Exporting the home…** just before it is replaced by **Loading the scene…** (the export,
-     plus the renderer reading the package, about a second more on a big home);
-   - **Loading:** the m:ss when **Loading the scene…** is replaced by **Rendering…** (before this work: about a minute for
-     the load alone);
+     plus the renderer reading the package);
+   - **Loading:** the m:ss on **Loading the scene…** just before it is replaced by **Rendering…** (before this work:
+     about a minute for the load alone);
    - **First preview:** the stopwatch when the first picture shows in the preview.
 
-   Let it finish (**Done in m:ss**). The first render of `rent-A9` is not judged against 10 s: there was no automated
-   number for it, and these are the figures for the log. Tell Claude if “Loading the scene…” lasts much more than 15
-   seconds: the golden homes load in 3 to 6 s.
+   Let it finish (**Done in m:ss**). This first render of `rent-A9` is not a go/no-go (there was no automated number for
+   it; these are the figures for the log), but the bar for a first load is 10 s ([TH-33]; the golden homes load in 3 to
+   6 s): if **Loading the scene…** lasts longer than 10 seconds, tell Claude the number.
 7. **Render again, nothing changed (AC-40-2).** Do not touch the home, the 3D view or any setting. Click **Render**,
    stopwatch at the click. Pass:
    - the status line reads **Using the loaded home…** and never **Loading the scene…**;
    - the first picture shows within about 10 seconds of the click;
    - the image is the same view as the first one (same framing, furniture and colours).
 
-   Write down the export m:ss and the stopwatch at the first picture again. No-go: **Loading the scene…** appears with
-   nothing changed, or the image differs from the first one. If the line did read **Using the loaded home…** but the
-   picture came after more than 10 seconds because **Exporting the home…** took most of them, the scene was reused: it
-   is the export that is slow. Write the numbers down and tell Claude (the design, §6.1, brings a slow export back to
-   you before more is planned).
+   Write down the export m:ss and the stopwatch at the first picture again. Let it finish. No-go: **Loading the
+   scene…** appears with nothing changed, or the image differs from the first one. If the line did read **Using the
+   loaded home…** but the picture came after more than 10 seconds, that is not a no-go for reuse (the scene was
+   reused; most likely **Exporting the home…** took most of the time), but report the number to Claude, with the
+   export m:ss (the design, §6.1, brings a slow export back to you before more is planned).
 8. **Close and reopen the dialog.** After the render ends, close GPU Photo with **Close**, then **Tools → GPU Photo…**
-   and **Render**. Pass: **Using the loaded home…** again (the renderer keeps the home while SH3D runs, not the
-   dialog). No-go: **Loading the scene…**.
+   and **Render**; let it finish (**Done in m:ss**). Pass: **Using the loaded home…** again (the renderer keeps the
+   home while SH3D runs, not the dialog). No-go: **Loading the scene…**.
 9. **Move the camera.** In the 3D view, drag with the mouse (or use the arrow keys) to turn or move the view a little.
-   **Render**. Pass: **Using the loaded home…**, and the image shows the new view. No-go: a reload, or the old view.
+   **Render**, and let it finish. Pass: **Using the loaded home…**, and the image shows the new view. No-go: a reload,
+   or the old view.
 10. **Change the home: a lamp off.** In the plan, double-click a lamp (a light: its dialog has **Light power (%)**),
-    note the value of **Light power (%)**, set it to 0, **OK**. **Render**. Pass: **Loading the scene…** for a few seconds
-    (the change is noticed and the home is read again), and the finished image no longer has that lamp's light (a lamp
-    in view looks off). No-go: **Using the loaded home…** after the change (the image would be of the old home).
-11. **Stop while it loads.** Set the lamp's **Light power (%)** back to the value you noted, so the home differs from the
-    last render again. Open Task Manager on **Details** and note the PID of the renderer's `python.exe`. Click
-    **Render**, wait for **Loading the scene…**, and click **Stop**. Pass: **Stopped after m:ss** within 2 seconds, no
-    message that the renderer “did not stop in time”, the same `python.exe` PID, and **Render** works and says
-    **Loading the scene…** again (the half-built scene was dropped). Phase 1's checklist, step 8, said this Stop kills
-    the renderer; that no longer happens for a Stop while loading (it still does for the cold GPU compile and for
-    denoising). No-go: the “did not stop in time” message, or a new PID.
-12. **Go / no-go.** Close the home without saving. Tell Claude “go” or “no-go”, with the numbers from steps 6 and 7, the
-    verdict of step 5 (acceptable or collapse) and what you found. Claude records them in the `rent-A9` row above and in
-    `docs/decisions.md`. A go lets the branch be merged into `main` (with your OK) and Plan 2 (look) start.
+    set **Light power (%)** to 0, **OK**. **Render**, and let it finish. Pass: **Loading the
+    scene…** for a few seconds (the change is noticed and the home is read again). That reload is the check: a daytime
+    render may not show the lamp's light at all, so whether the lamp looks off does not count. No-go: **Using the
+    loaded home…** after the change (the image would be of the old home).
+11. **Stop while it loads, on Example7.** Open Example7 from your golden copies: **File → Open…**,
+    `%USERPROFILE%\Documents\Sunroom golden\SweetHome3DExample7.sh3d` (it opens in a window of its own; `rent-A9`
+    stays open). In Example7's window, **Tools → GPU Photo…**, **Render**, and click **Stop** while the status line
+    shows **Loading the scene…** (after **Exporting the home…**, for about 5 seconds). Pass: the status changes (to
+    **Stopped after m:ss**) within 2 seconds of the click, and **Render** works again (click it and let it finish).
+    No-go: the status does not change within 2 seconds, or **Render** does not work again. On large homes, a Stop in
+    the first seconds of loading or just as rendering starts can still end with “The renderer did not stop in time…”:
+    that is by design (the next Render starts a new renderer and loads the home again), not a no-go; tell Claude when
+    it happens. Close Example7 and answer **Do not save**.
+12. **Go / no-go.** Close `rent-A9` and answer **Do not save**. Tell Claude “go” or “no-go”, with the numbers from steps
+    6 and 7, the verdict of step 5 (acceptable or collapse) and what you found. Claude records them in the `rent-A9` row
+    above and in `docs/decisions.md`. A go lets the branch be merged into `main` (with your OK) and Plan 2 (look) start.

@@ -54,8 +54,11 @@ line references are as of the task's review.
   `done` stopped and the renderer stays for the session.~~ **Resolved 19 Nov 2026 (Phase 2 Plan 1, `b18dcda`,
   `ee4ac5a`):** meshes go to LuxCore in memory (`Scene.DefineMesh`, no PLY files), and `build_scene` asks
   `should_stop` before every primitive and before `Parse`; a stop ends the job `done` (stopped), drops the half-built
-  scene, and the renderer stays. Not interruptible: reading and fingerprinting the package, LuxCore's own `Parse`,
-  creating the session (protocol §6). `RendererClientWinTest.AC_07_1_aStopDuringLoadingEndsTheJobStoppedWithinTH05`:
+  scene, and the renderer stays. The final fix wave (`a852173`) added checks right after `parse_package` and before
+  every texture. Not interruptible (protocol §6): reading, hashing and fingerprinting the package, `parse_package`
+  (about 1 s for Alps Hotel's 170 MB package in WSL; larger homes longer), LuxCore's own `Parse`, creating the session
+  and a warm `Start()` (`start_s` 0.64 to 2.42 s on the golden homes), besides the cold compile and denoising, so a Stop
+  in those windows on a large home can still end in the TH-05 kill, which drops the kept home. `RendererClientWinTest.AC_07_1_aStopDuringLoadingEndsTheJobStoppedWithinTH05`:
   stop → finished 0.492 s (TH-05 2 s), phases `[loading]`, the same renderer process, VRAM delta 0 MB, the next render
   `done`. The first load itself is now 3.1 to 5.5 s on the golden homes (47.8 s for Alps Hotel before).
 - Carry to the next plan (renderer and dialog): a `denoising` status, so the dialog can show “Finishing…” and disable
@@ -175,10 +178,11 @@ line references are as of the task's review.
   (ExportSceneAction.java:154-163); see “Not covered by automation” above.
 - ~~Task 6: samples shown above the target (“29/16”, “122/16”), the controller's format
   (GpuPhotoController.java:565-567).~~ **Resolved 17 Nov 2026 (ruling R-F1)**, as above.
-- Task 6: the home-close test writes a job folder into the user's real `%LOCALAPPDATA%\Sunroom\jobs` (the keep-5 prune
-  applies; said in its javadoc). **Cost seen 19 Nov 2026:** the Windows dialog tests' folders pushed Suhayb's own job
-  folders of 18 Nov out through the prune (render outputs lost, no homes); first item of
-  `2026-11-19-phase2-plan1-backlog.md`.
+- ~~Task 6: the home-close test writes a job folder into the user's real `%LOCALAPPDATA%\Sunroom\jobs` (the keep-5 prune
+  applies; said in its javadoc).~~ **Cost seen 19 Nov 2026:** the Windows dialog tests' folders pushed Suhayb's own job
+  folders of 18 Nov out through the prune (render outputs lost, no homes). **Resolved 19 Nov 2026 (Phase 2 Plan 1 fix
+  wave, `2b2c03d`):** GPU Photo… reads `-Dsunroom.jobs`, `windows_test.sh` sets it to `sunroom.out/plugin-jobs`, and
+  the test checks its job folder lies there (`2026-11-19-phase2-plan1-backlog.md`, first item).
 - Task 6: the close-mid-render proof relies on Standard 1024 × 768 outlasting TH-05 + 1 s after the first preview (a
   much faster GPU could make it vacuous; guarded by `assertNotNull(busyOwner)`); the TH-05 + 1 s limit cannot tell a
   clean stop from the kill path.

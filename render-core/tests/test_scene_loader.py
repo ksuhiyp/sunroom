@@ -472,9 +472,15 @@ def unlit_package(*, lamp_W=None, sun=False, panel="unlit", double_sided=False, 
     return Package(render, Gltf(document, [floor, front], []), None)
 
 
-def render_unlit_image(package, work, samples=UNLIT_SAMPLES):
-    """The package rendered on the CPU and read as the engine does: a `LinearImage` (radiance, the unlit layers)."""
+def render_unlit_image(package, work, samples=UNLIT_SAMPLES, white_sky=False):
+    """The package rendered on the CPU and read as the engine does: a `LinearImage` (radiance, the unlit layers), under a
+    white constant sky when `white_sky` is on."""
     scene, stats = build_scene(package, work, CONFIG)
+    if white_sky:
+        sky = pyluxcore.Properties()
+        sky.Set(pyluxcore.Property("scene.lights.sky.type", "constantinfinite"))
+        sky.Set(pyluxcore.Property("scene.lights.sky.color", [1.0, 1.0, 1.0]))
+        scene.Parse(sky)
     width, height = package.render["image"]["width"], package.render["image"]["height"]
     values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": samples,
               "film.width": width, "film.height": height,
@@ -550,6 +556,27 @@ def test_AC_15_3_unlit_edge_pixels_keep_the_colour_with_the_sky_behind(tmp_path)
     assert edge.sum() > 20
     assert image.unlit_colour[edge] / np.array(UNLIT_COLOUR) == pytest.approx(1.0, abs=0.05)
     assert image.radiance[edge].max() > 0  # something is there to be mixed with
+
+
+def test_AC_15_3_unlit_edges_blend_the_colour_with_the_background_beside_them(tmp_path):
+    """R21 on real LuxCore data: under a uniform white sky the background beside the panel's top edge is the same toned
+    value as the background two rows above it, so an edge pixel of coverage m shows (1 - m) of that and m of the panel's
+    colour, within 3 levels (weighted twice it is 8 to 10 levels too dark at m = 0.5)."""
+    image = render_unlit_image(unlit_package(), tmp_path, samples=64, white_sky=True)
+    rgb, _ = tone.display(image, 0.0, CONFIG.tunables)
+    mask, own = image.unlit_mask, srgb_8_bit(UNLIT_COLOUR)
+    solid = solid_pixels(mask)
+    columns = np.nonzero(solid.any(axis=0))[0][3:-3]  # away from the side edges
+    checked = 0
+    for column in columns:
+        first = np.nonzero(mask[:, column] > 0)[0].min()  # the top edge of the panel in this column
+        beside = rgb[first - 3, column].astype(float)
+        for row in range(first, first + 3):
+            if 0.2 < mask[row, column] < 0.8:
+                expected = (1 - mask[row, column]) * beside + mask[row, column] * own
+                assert np.abs(rgb[row, column] - expected).max() <= 3, (row, column, mask[row, column])
+                checked += 1
+    assert checked > 10
 
 
 @pytest.mark.parametrize("camera_y", [-3.0, 3.0], ids=["from the front", "from behind"])

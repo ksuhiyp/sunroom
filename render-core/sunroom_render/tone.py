@@ -14,8 +14,11 @@ a night render as bright as a day one; 0: one fixed exposure for all) and L_ref 
 typical day home). The four values are `tone` in config/tunables.json.
 
 Unlit materials (T11, AC-15-3) take no part in any of it. The image carries two more layers for them, their coverage m
-of each pixel and their own colour c; after the exposure, the curve and the sRGB encoding, a pixel they cover is
-(1 - m) x the toned pixel + m x sRGB(clip(c, 0, 1)): the colour as SH3D has it, at every exposure.
+of each pixel and their own colour c. At a pixel they cover in part the film's radiance is already (1 - m) x the
+background (they add almost nothing of their own), so the background is toned un-weighted, from radiance / (1 - m)
+(R21: weighted twice, an m = 0.5 edge came out 8 to 10 levels too dark); after the exposure, the curve and the sRGB
+encoding, the pixel is (1 - m) x the toned background + m x sRGB(clip(c, 0, 1)): the colour as SH3D has it, at every
+exposure. At m = 0 and m = 1 that changes nothing: the pixel as it is, or the colour.
 """
 import math
 
@@ -77,27 +80,41 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.
     """`image` toned for display: (8-bit sRGB, (height, width, 3), top row first; the automatic EV used, 0.0 unless
     the tonemap is `auto`). `exposure_ev` is the brightness offset on top of the automatic exposure for `auto`, and
     the whole exposure for `filmic` and `linear`. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit
-    values are always defined. Unlit pixels are put back as the module docstring says."""
+    values are always defined. Unlit pixels are put back as the module docstring says (their background un-weighted
+    first, then blended)."""
     if image.tonemap not in TONEMAPS:
         raise ValueError(f"unknown tonemap {image.tonemap!r}")
     auto = auto_ev(image.radiance, tunables, image.unlit_mask) if image.tonemap == "auto" else 0.0
     scaled = image.radiance * np.float32(2.0 ** (auto + exposure_ev))
     np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+    unlit = image.unlit_mask is not None and image.unlit_colour is not None
+    coverage = np.clip(image.unlit_mask, 0, 1) if unlit else None  # a NaN stays NaN: it covers nothing below
+    if unlit:
+        _unweight_background(scaled, coverage)
     curved = np.clip(scaled, 0, 1) if image.tonemap == "linear" else filmic(scaled)
     encoded = srgb_encode(curved) * 255
-    if image.unlit_mask is not None and image.unlit_colour is not None:
-        _put_back_unlit(encoded, image.unlit_mask, image.unlit_colour)
+    if unlit:
+        _put_back_unlit(encoded, coverage, image.unlit_colour)
     return (encoded + 0.5).astype(np.uint8), auto
 
 
-def _put_back_unlit(encoded: np.ndarray, mask: np.ndarray, colour: np.ndarray) -> None:
-    """Blends the unlit materials' own colour into `encoded` (sRGB x 255, float, changed in place) by their coverage
-    `mask`: (1 - m) x the pixel + m x sRGB(clip(colour, 0, 1)) x 255. Only the covered pixels are touched (a few of the
-    image), so it costs little at full size; a colour that is NaN or infinite is black, and a mask that is NaN covers
-    nothing."""
-    covered = mask > 0
+def _unweight_background(scaled: np.ndarray, coverage: np.ndarray) -> None:
+    """Divides `scaled` (the exposed radiance, changed in place) by 1 - m at the pixels the unlit materials cover in part
+    (0 < m < 1): there the film holds (1 - m) x the background, and the background is what gets toned. Not at m = 0
+    (nothing to undo) or m = 1 (the background has no weight, and 1 - m is 0). `coverage` is m in [0, 1] or NaN."""
+    partly = (coverage > 0) & (coverage < 1)
+    if partly.any():
+        scaled[partly] /= (1 - coverage[partly])[:, None]
+
+
+def _put_back_unlit(encoded: np.ndarray, coverage: np.ndarray, colour: np.ndarray) -> None:
+    """Blends the unlit materials' own colour into `encoded` (sRGB x 255, float, changed in place) by their coverage m
+    (in [0, 1] or NaN): (1 - m) x the pixel + m x sRGB(clip(colour, 0, 1)) x 255. Only the covered pixels are touched (a
+    few of the image), so it costs little at full size; a colour that is NaN or infinite is black, and a coverage that is
+    NaN covers nothing."""
+    covered = coverage > 0
     if not covered.any():
         return
-    weight = np.clip(mask[covered], 0, 1)[:, None]
+    weight = coverage[covered][:, None]
     own = np.nan_to_num(colour[covered], nan=0.0, posinf=0.0, neginf=0.0)
     encoded[covered] = (1 - weight) * encoded[covered] + weight * (srgb_encode(np.clip(own, 0, 1)) * 255)

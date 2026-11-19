@@ -166,9 +166,9 @@ def _add_reversed_copy(scene: pyluxcore.Scene, props: pyluxcore.Properties, inde
     LuxCore emits light from the front side of a surface only (measured: an unlit panel is black seen from behind), so
     one face would show its colour and the other would be black; the copy shows the other face. It sits
     `REVERSED_COPY_OFFSET_M` behind the face, on the far side from the camera that sees the face: two coplanar faces tie in
-    the ray tracer and the wrong one can win every pixel (REVERSED_COPY_OFFSET_M). The copy is moved along its own
-    normal (the face's reversed), so from the face's side the face is hit first and from the other side the copy is.
-    Vertex normals are the primitive's, or the area-weighted face normals when it has none."""
+    the ray tracer, and the wrong one can win every pixel (the constant's comment has the measurements). The copy is moved
+    along its own normal (the face's reversed), so from the face's side the face is hit first and from the other side the
+    copy is. Vertex normals are the primitive's, or the area-weighted face normals when it has none."""
     normals = _vertex_normals(prim) if prim.normals is None else prim.normals
     positions = prim.positions - np.float32(REVERSED_COPY_OFFSET_M) * normals  # along the copy's own normal, -normals
     scene.DefineMesh(f"s{index}r", _rows(positions), _rows(prim.indices[:, [0, 2, 1]]),

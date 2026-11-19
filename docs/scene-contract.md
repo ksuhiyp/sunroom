@@ -145,8 +145,13 @@ the floor beside it):
 - **Image.** `final.npz` then carries `unlit_mask` (the coverage m) and `unlit_colour` (BY_MATERIAL_ID ÷ (1e-4 × m): the
   surface's own colour), next to the radiance. Section 13: after toning, a pixel they cover is
   (1 − m) × toned + m × sRGB(clip(colour, 0, 1)), at every exposure, in previews, `final.png` and re-tones alike, and
-  the automatic exposure leaves the pixels with m ≥ 0.5 out. The unlit colour is SH3D's own colour exactly, put through
-  the sRGB curve once; SunFlow puts the raw colour through its own curve, so the two differ a little.
+  the automatic exposure leaves the pixels with m ≥ 0.5 out. Where 0 < m < 1 the film's radiance is already (1 − m) ×
+  the background, so the background is toned as radiance ÷ (1 − m) (R21: weighted twice, an m = 0.5 edge came out 8 to
+  10 levels too dark). The unlit colour is SH3D's own colour exactly, put through the sRGB curve once; SunFlow puts the
+  raw colour through its own curve, so the two differ a little.
+- **Limits.** Only a first hit carries the unlit layers, so an unlit surface seen through glass or in a mirror shows
+  black (its own faint light is all that reaches the camera), and a single-sided unlit primitive is black from behind
+  (the exporter marks thin parts `doubleSided`, which get the reversed copy).
 
 Renderer requirement for thin glass (Phase 0 finding): glass written without
 `KHR_materials_volume` is thin-walled and must let **shadow rays through** (LuxCore `archglass`).

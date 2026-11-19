@@ -354,7 +354,7 @@ class RenderJob:
         return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
 
     def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
-                  denoise: bool, unlit: bool = False) -> pyluxcore.Properties:
+                  denoise: bool, unlit: bool) -> pyluxcore.Properties:
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -379,9 +379,8 @@ class RenderJob:
             # textures (Phase 0)
             values |= {"film.outputs.2.type": "ALBEDO", "film.outputs.2.filename": str(folder / "albedo.exr"),
                        "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
-        if unlit:  # the layers of the unlit materials, numbered after the outputs above (read_unlit_layers)
-            used = [int(name.split(".")[2]) for name in values if name.startswith("film.outputs.")]
-            values |= unlit_film_outputs(max(used) + 1, folder)
+        if unlit:  # the unlit layers (read_unlit_layers), numbered after outputs 0 and 1 and, when denoising, 2 and 3
+            values |= unlit_film_outputs(4 if denoise else 2, folder)
         # Linear images only: the renderer tones them (tone.display). PREVIEW is an identity, LINEAR guided OIDN alone
         values |= {f"film.imagepipelines.{PREVIEW}.0.type": "TONEMAP_LINEAR",
                    f"film.imagepipelines.{PREVIEW}.0.scale": 1.0}

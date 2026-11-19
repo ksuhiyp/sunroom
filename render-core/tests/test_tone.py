@@ -236,16 +236,46 @@ def test_AC_15_3_unlit_colour_is_clipped_to_the_display_range():
     assert np.abs(rgb[1, 2].astype(int) - own_colour_8_bit((0.0, 0.3, 0.0))).max() <= 1
 
 
-def test_unlit_coverage_blends_its_colour_with_the_toned_image():
-    """A pixel the unlit surface covers by m shows (1 - m) of the toned image and m of its colour (an anti-aliased
-    edge): no step, and neither of the two is dropped. The image is one grey, so that leaving the covered pixels out of
-    the exposure (coverage 0.5 and more) changes nothing."""
-    radiance = grey(0.5)
-    plain, _ = tone.display(image(radiance), 0.0, TUNABLES)
-    for coverage in (0.25, 0.5, 0.75):
-        rgb, _ = tone.display(with_panel(radiance, coverage), 0.0, TUNABLES)
-        expected = (1 - coverage) * plain[PANEL].astype(float) + coverage * own_colour_8_bit(OWN)
-        assert np.abs(rgb[PANEL] - expected).max() <= 1.0, coverage
+@pytest.mark.parametrize("tonemap", ["filmic", "linear"])
+@pytest.mark.parametrize("coverage", [0.25, 0.5, 0.75])
+def test_AC_15_3_unlit_coverage_blends_over_the_true_background(tonemap, coverage):
+    """R21. A pixel the unlit surface covers by m shows (1 - m) of the toned background and m of its colour. The film's
+    radiance there is already (1 - m) x the background, so the background is toned un-weighted (radiance / (1 - m)) before
+    the blend: weighted twice, an m = 0.5 edge came out 8 to 10 levels too dark. The exposure is fixed, so that covered
+    pixels taking part in an automatic exposure (m below 0.5) change nothing."""
+    background = 0.4  # linear, in the curve's middle for both tonemaps
+    radiance = grey(background)
+    radiance[PANEL] = (1 - coverage) * background  # what the film holds at a partly covered pixel
+    rgb, _ = tone.display(with_panel(radiance, coverage, tonemap=tonemap), 0.0, TUNABLES)
+    toned, _ = tone.display(image(grey(background), tonemap), 0.0, TUNABLES)  # the background alone, toned
+    expected = (1 - coverage) * toned[PANEL].astype(float) + coverage * own_colour_8_bit(OWN)
+    assert np.abs(rgb[PANEL] - expected).max() <= 1.0, (tonemap, coverage)
+    outside = np.ones(SHAPE, dtype=bool)
+    outside[PANEL] = False
+    assert np.array_equal(rgb[outside], toned[outside])  # beside the surface nothing changes
+
+
+def test_unlit_coverage_of_zero_and_one_change_nothing_else():
+    """R21 at the ends: m = 1 shows the colour whatever the radiance there (even a huge or a NaN one: the background is
+    not divided by 1 - m = 0), m just below 1 is the colour to within a level, and m = 0 is the image as it is."""
+    radiance = grey(0.4)
+    radiance[1, 2] = 1e6
+    radiance[1, 3] = np.nan
+    radiance[1, 4] = 0.4 * 1e-4  # almost covered: radiance / (1 - m) must not blow up
+    mask = np.zeros(SHAPE, dtype=np.float32)
+    mask[1, 2:4] = 1.0
+    mask[1, 4] = 1.0 - 1e-4
+    paint = np.zeros((*SHAPE, 3), dtype=np.float32)
+    paint[1, 2:5] = OWN
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rgb, _ = tone.display(LinearImage(radiance, mask, paint, "filmic"), 0.0, TUNABLES)
+    for column in (2, 3, 4):
+        assert np.abs(rgb[1, column].astype(int) - own_colour_8_bit(OWN)).max() <= 1, column
+    untouched, _ = tone.display(image(grey(0.4), "filmic"), 0.0, TUNABLES)
+    keep = np.ones(SHAPE, dtype=bool)
+    keep[1, 2:5] = False
+    assert np.array_equal(rgb[keep], untouched[keep])
 
 
 def test_an_all_zero_mask_tones_as_an_image_without_unlit_layers():

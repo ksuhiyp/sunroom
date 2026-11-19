@@ -271,22 +271,22 @@ Take a screenshot of the dialog in steps 4 and 5.
    the four of 18 Nov are gone), so there is probably nothing to copy; if one is yours, copy its `final.png` somewhere
    safe. Click **Save…** (PNG or JPEG) in the GPU Photo dialog on every image you want to keep: the checks below make
    new folders, and the keep-5 rule deletes the oldest.
-2. **Install the plugin from this branch.** Close every SH3D window first, then open Task Manager (Ctrl+Shift+Esc),
+2. **Install the plugin from `main`.** Close every SH3D window first, then open Task Manager (Ctrl+Shift+Esc),
    **Details**, and check that no `SweetHome3D.exe` is left: SH3D runs as one process, a new start hands over to a
    running one, and it holds the plugin file open. In **CMD**:
 
    ```
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan1-speed\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    ```
 
    or in **PowerShell**:
 
    ```
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan1-speed\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    ```
 
-   The file is the build of this branch after the final fix wave (19 Nov; the name stays `Sunroom-0.1.0.sh3p`, so it
-   replaces the Phase 1 one). Start SH3D: **Tools** shows **GPU Photo…** and **Export Render
+   The file is the build of `main` after Plan 1 was merged (19 Nov, the final fix wave included; the name stays
+   `Sunroom-0.1.0.sh3p`, so it replaces the Phase 1 one). Start SH3D: **Tools** shows **GPU Photo…** and **Export Render
    Scene…**.
 3. **Open `rent-A9`.** **File → Open…**, pick your `rent-A9` home. Leave the 3D view alone. When you close the home at the
    end, answer **Do not save** to any question: the checks change it (a lamp, the lens) and none of that should reach

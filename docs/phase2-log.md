@@ -231,11 +231,40 @@ Plan 1, `rent-A9` loaded for about a minute (Suhayb), 7,595 primitives, `.glb` 4
 
 | Render | Export (“Exporting the home…”) | Render → first preview | Reused? |
 | --- | --- | --- | --- |
-| First | from Suhayb's check | from Suhayb's check | from Suhayb's check |
-| Second, nothing changed | from Suhayb's check | from Suhayb's check | from Suhayb's check |
+| First (19 Nov 21:50:44, Standard 1920 × 1080; from the logs) | 2–3 s | not timed; the scene was loaded about 15.3 s after the render message and the render threads started 18.4 s after it (see below) | no (loaded: 148 textures read) |
+| Second, nothing changed (19 Nov 22:04:19, Draft 1920 × 555; Suhayb's stopwatch) | 3 s | 7 s (done at about 10 s) | yes: “Using the loaded home…”, no texture read in `renderer.log` |
+
+How the first row was read: by the time of the checklist the renderer had kept `rent-A9` since a render of 21:50, so
+the checklist's step 6 render already reused it (all three checklist renders, 22:04:19, 22:04:34 and 22:05:00, read no
+texture). The first load is the 21:50:44 job: client log `renderer-stderr.log` (render message 21:50:46.724) against
+LuxCore's own clock in the job's `renderer.log`, whose zero is 21:50:28.2 (from the four reused jobs, whose first
+LuxCore line comes right after their render message): `Preprocessing DataSet done` at 33.875 s, `Starting 1 OpenCL
+render threads` at 36.906 s. So **`rent-A9`'s first load is about 15 s**, above the 10 s that the golden homes meet
+([TH-33], Alps Hotel 4.75 s); it has 148 textures (Alps Hotel 46). The export (2–3 s) is not the longer wait, so the
+design's §6.1 condition (a slow export comes back to Suhayb) is not met; the slow first load is reported to him with
+Plan 2's checklist.
+
+**`rent-A9`'s camera is not a fisheye.** Its saved observer camera (`Home.xml`) and every job of 19 Nov have the
+**Default** lens (`PINHOLE`, `"lens": "pinhole"` in the package) with a 120° field of view (`fieldOfView` 2.0944).
+The stretched look of 18 Nov is that wide pinhole, which SunFlow renders the same way; the design's premise “`rent-A9`
+uses a 120° fisheye” (§1 item 4, §6.7) was wrong, and Plan 3's fisheye work does not change `rent-A9`'s image.
 
 The dialog's blank lens row, for Default lenses (design call 7; Task 5 chose a reserved row so the preview does not jump
-when the lens changes): from Suhayb's check (acceptable, or collapse).
+when the lens changes): kept as built. Suhayb's step 5 screenshot shows the blank row for the Default lens, and his
+step 5 re-check shows the Fisheye line and `(lens: 1920 × 1920 px)` once the lens is Fisheye; he did not ask for the
+row to collapse.
+
+### Suhayb's checklist: results (19 Nov 2026)
+
+**Go.** Steps 1–2: the installed `Sunroom-0.1.0.sh3p` is byte for byte `main`'s build after the Plan 1 merge. Step 4:
+the device line names the RTX 3070 Ti, 8 GB, driver 621.01, LuxCore 2.10.1, OptiX; the lens row is blank, which is
+right for `rent-A9`'s Default lens (above). Step 5: the blank row for Default, and the Fisheye line with the lens size
+after **Create photo…** set the lens to Fisheye (his first try rendered before the switch reached the camera: the
+packages of 22:04 and 22:05 are all `pinhole`). Steps 6–7: the `rent-A9` rows above. Step 8: pass (reused after the
+dialog was closed and reopened). Step 9: pass (the camera moved between 21:52 and 22:04, and the render reused the
+home). Step 10: pass (a lamp at 0 → “Loading the scene…”). Step 11: Example7 **stopped cleanly** (“Stopped after
+m:ss”, no kill), and Render worked again. Step 12: go. Also seen: white speckles across his Standard render of
+`rent-A9` (fireflies; Plan 2 Task 5).
 
 ### Where Plan 1 leaves the criteria
 

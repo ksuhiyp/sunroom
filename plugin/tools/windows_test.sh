@@ -22,8 +22,9 @@
 # classes, the jars they need and the golden scenes into %TEMP%\sunroom-wintest (a plain Windows folder, not a
 # \\wsl.localhost path), and runs ConsoleLauncher with the install's runtime\bin\javaw.exe, SH3D's own launcher
 # options (-Xmx2048m, java3d on java.library.path, ...) and never -Djava.awt.headless=true. System properties for
-# the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json) and sunroom.out (output folder,
-# copied back).
+# the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json), sunroom.out (output folder,
+# copied back) and sunroom.jobs (sunroom.out/plugin-jobs: where GPU Photo... puts its job folders when a test drives
+# it through SH3D's plugin machinery, so a test never writes into, nor prunes, the user's %LOCALAPPDATA%\Sunroom\jobs).
 #
 # Results: plugin/build/test-results/windowsTest/ (JUnit XML and console.log), plugin/build/windows-out/ (what the
 # tests wrote to sunroom.out). Each scene package a test writes to sunroom.out/packages/<name>/ is also copied to
@@ -52,7 +53,7 @@ while [ $# -gt 0 ]; do
     --include-slow) include_slow=1; shift ;;
     -D*)
       [[ $1 =~ ^-D([A-Za-z0-9_.-]+)= ]] || die "bad system property (want -Dname=value): $1"
-      case ${BASH_REMATCH[1]} in sunroom.golden|sunroom.out|sunroom.wintest.run) die "the script sets ${BASH_REMATCH[1]} itself" ;; esac
+      case ${BASH_REMATCH[1]} in sunroom.golden|sunroom.out|sunroom.jobs|sunroom.wintest.run) die "the script sets ${BASH_REMATCH[1]} itself" ;; esac
       [ -z "$(printf %s "$1" | LC_ALL=C tr -d '\040-\176')" ] || die "$1 is not ASCII: javaw would mangle it"
       properties+=("$1"); shift ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -147,7 +148,8 @@ log "running ${selected:-every windowsTest class}$([ -n "$selected$include_slow"
 rc=0
 (cd "$stage" && timeout --foreground -k 30 "$limit" "$javaw" -Xmx2048m "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6" \
     -Djogamp.gluegen.UseTempJarCache=false -Djava.locale.providers=COMPAT,SPI \
-    "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" "-Dsunroom.wintest.run=$run_id" \
+    "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" "-Dsunroom.jobs=$stage_w\\out\\plugin-jobs" \
+    "-Dsunroom.wintest.run=$run_id" \
     ${properties[@]+"${properties[@]}"} \
     -cp "$sh3d_w\\lib\\*;$sh3d_w\\lib\\java3d-1.6\\*;$stage_w\\lib\\*;$stage_w\\classes" \
     org.junit.platform.console.ConsoleLauncher execute "${launcher[@]}") < /dev/null > "$results/console.log" 2>&1 || rc=$?

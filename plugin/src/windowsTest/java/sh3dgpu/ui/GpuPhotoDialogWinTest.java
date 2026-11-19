@@ -35,13 +35,16 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.text.MessageFormat;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.ResourceBundle;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
@@ -56,15 +59,17 @@ import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.SunroomFolders;
 
 /**
  * The GPU Photo dialog in SH3D's own Java on the Windows desktop, against the installed renderer (spec section 6.1,
  * UC-04 to UC-08): the real {@link GpuPhotoDialog}, the real {@link GpuPhotoController} wired as GPU Photo… wires it
  * ({@code EventQueue::invokeLater}, one single-thread worker, {@code System::nanoTime}, {@code SceneExporter::export},
  * {@link RendererClient#session()}), a home built here with a real {@link HomeController}. Job folders go to
- * {@code sunroom.out/jobs} (copied back to build/windows-out), so the user's own jobs are never pruned, except in the
- * test that goes through SH3D's plugin machinery: GPU Photo… itself uses {@code <Sunroom>/jobs}. The dialog's picture
- * and the saved images are written to {@code sunroom.out} as evidence.
+ * {@code sunroom.out/jobs} (copied back to build/windows-out), so the user's own jobs are never pruned; the test that
+ * goes through SH3D's plugin machinery uses GPU Photo…'s own folder, which tools/windows_test.sh points at
+ * {@code sunroom.out/plugin-jobs} with {@code -Dsunroom.jobs}, and checks that its job folder lies there. The dialog's
+ * picture and the saved images are written to {@code sunroom.out} as evidence.
  *
  * <p>Review Focus 1: closing the dialog, or the home, while a render runs stops the job, and the next dialog renders.
  * Those renders are Standard at 1024 x 768, which takes this test home several seconds after its first preview, so
@@ -79,6 +84,8 @@ class GpuPhotoDialogWinTest {
   /** Slack on TH-05 for the client's own bookkeeping after the renderer's done (as Task 7's "TH-05 + 1 s"). */
   private static final double STOP_SLACK_S = 1.0;
   private static final long POLL_MS = 10;
+  /** How a job folder of a home never saved starts ({@link SunroomFolders#folderName}): this class's homes. */
+  private static final String UNSAVED_HOME_JOB = "home-";
 
   private static Hello hello;
 
@@ -277,10 +284,20 @@ class GpuPhotoDialogWinTest {
    * ApplicationPlugin.properties from a plugin file holding only that (the classes come from this class path, the
    * plugin class loader's parent), a {@link HomePluginController} hands itself to the plugin as SH3D does, the action
    * opens one dialog per home, and {@code deleteHome} (SH3D closing the home) calls
-   * {@link sh3dgpu.plugin.GpuRenderPlugin#destroy()}, which closes the dialog and so stops the running job.
+   * {@link sh3dgpu.plugin.GpuRenderPlugin#destroy()}, which closes the dialog and so stops the running job. Its job
+   * folder lies in {@code sunroom.jobs} ({@code sunroom.out/plugin-jobs}), never in the user's own
+   * {@code %LOCALAPPDATA%\Sunroom\jobs}, whose marked folders GPU Photo's keep-{@code client.keepJobs} prune would
+   * otherwise delete (Plan 1 backlog, 19 Nov).
    */
   @Test
   void closingTheHomeWhileItRendersClosesItsDialogAndStopsTheJob() throws Exception {
+    String jobsProperty = System.getProperty(SunroomFolders.JOBS_PROPERTY);
+    assertNotNull(jobsProperty, "tools/windows_test.sh sets -D" + SunroomFolders.JOBS_PROPERTY);
+    Path testJobs = Paths.get(jobsProperty).toAbsolutePath();
+    Path userJobs = SunroomFolders.jobsRoot(System.getenv(), System.getProperty("user.home")).toAbsolutePath();
+    assertFalse(testJobs.startsWith(userJobs), testJobs + " is not in the user's jobs folder " + userJobs);
+    Set<Path> testJobsBefore = jobFolders(testJobs);
+    Set<Path> userJobsBefore = jobFolders(userJobs);
     PluginManager manager = new PluginManager(new URL[] {pluginFile()});
     Home home = smallHome(null);
     TestApplication application = onEdt(TestApplication::new);
@@ -311,6 +328,19 @@ class GpuPhotoDialogWinTest {
     waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
     renderUntilTheFirstPreview(dialog, "standard", 1024, 768);
     assertNotNull(RendererClient.session().busyOwner(), "the job still runs when the home closes");
+    Set<Path> newTestJobs = jobFolders(testJobs);
+    newTestJobs.removeAll(testJobsBefore);
+    Set<Path> newUserJobs = jobFolders(userJobs);
+    newUserJobs.removeAll(userJobsBefore);
+    System.out.printf("GPU Photo... job folder: %s (user's jobs folder gained %s)%n", newTestJobs, newUserJobs);
+    assertEquals(1, newTestJobs.size(), "GPU Photo...'s job folder lies in sunroom.jobs " + testJobs + ": "
+        + newTestJobs + "; new in the user's " + userJobs + ": " + newUserJobs);
+    Path jobFolder = newTestJobs.iterator().next();
+    assertTrue(jobFolder.startsWith(testJobs) && !jobFolder.startsWith(userJobs), jobFolder.toString());
+    for (Path gained : newUserJobs) {
+      assertFalse(gained.getFileName().toString().startsWith(UNSAVED_HOME_JOB),
+          "this test's unsaved home wrote a job folder into the user's jobs folder: " + gained);
+    }
 
     long closed = System.nanoTime();
     onEdt(() -> {
@@ -394,6 +424,22 @@ class GpuPhotoDialogWinTest {
       Thread.sleep(POLL_MS);
     }
     return seconds(since);
+  }
+
+  /** The marked job folders ({@link JobFolders#MARKER}) in {@code root}, absolute; none when it does not exist. */
+  private static Set<Path> jobFolders(Path root) throws IOException {
+    Set<Path> folders = new HashSet<Path>();
+    if (!Files.isDirectory(root)) {
+      return folders;
+    }
+    try (DirectoryStream<Path> entries = Files.newDirectoryStream(root)) {
+      for (Path entry : entries) {
+        if (Files.isRegularFile(entry.resolve(JobFolders.MARKER))) {
+          folders.add(entry.toAbsolutePath());
+        }
+      }
+    }
+    return folders;
   }
 
   /** The one GPU Photo dialog that is open (displayable); fails if there is none or more than one. */

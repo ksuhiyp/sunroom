@@ -20,6 +20,8 @@ import java.util.regex.Pattern;
  * environment and the home folder are parameters, so the rules are testable on any system.
  */
 public final class SunroomFolders {
+  /** The system property naming another jobs folder (an absolute folder), for the tests: see {@code jobsRoot}. */
+  public static final String JOBS_PROPERTY = "sunroom.jobs";
   /** Plan ruling: an export's or a job's folder is {@code <home>-<yyyyMMdd-HHmmss>}. */
   private static final DateTimeFormatter FOLDER_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
   private static final String UNSAVED_HOME = "home";
@@ -48,6 +50,21 @@ public final class SunroomFolders {
   /** Where GPU Photo's job folders go: {@code <root>/jobs}. */
   public static Path jobsRoot(Map<String, String> environment, String userHome) {
     return root(environment, userHome).resolve("jobs");
+  }
+
+  /**
+   * Where GPU Photo… puts its job folders: the folder named by the system property {@value #JOBS_PROPERTY} when it is
+   * set and not empty (made absolute, as {@code -Dsunroom.renderer} is), else {@link #jobsRoot(Map, String)}. The
+   * Windows tests set it to their own output folder (tools/windows_test.sh), so a test never writes into, nor prunes,
+   * the user's own jobs.
+   *
+   * @param jobsProperty the property's value ({@code System.getProperty(JOBS_PROPERTY)}), or null
+   */
+  public static Path jobsRoot(Map<String, String> environment, String userHome, String jobsProperty) {
+    if (jobsProperty != null && !jobsProperty.isEmpty()) {
+      return Paths.get(jobsProperty).toAbsolutePath();
+    }
+    return jobsRoot(environment, userHome);
   }
 
   /** Where the renderer's stderr log goes: {@code <root>/logs}. */

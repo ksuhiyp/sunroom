@@ -114,6 +114,25 @@ class SunroomFoldersTest {
         SunroomFolders.rendererRoot(none, "/home/me"));
   }
 
+  /**
+   * The Windows tests set {@code -Dsunroom.jobs} to their own output folder (tools/windows_test.sh), so GPU Photo…
+   * driven by a test never writes into, nor prunes, the user's {@code <Sunroom>/jobs} (Plan 1 backlog, 19 Nov).
+   */
+  @Test
+  void theSunroomJobsPropertyReplacesTheJobsFolderOnlyWhenSet() {
+    Map<String, String> environment = Collections.singletonMap("LOCALAPPDATA", LOCAL_APP_DATA);
+    Path testJobs = parent.resolve("plugin-jobs").toAbsolutePath();
+    Path userJobs = Paths.get(LOCAL_APP_DATA, "Sunroom", "jobs");
+
+    assertEquals("sunroom.jobs", SunroomFolders.JOBS_PROPERTY);
+    assertEquals(testJobs, SunroomFolders.jobsRoot(environment, "/home/me", testJobs.toString()));
+    assertEquals(Paths.get("relative", "jobs").toAbsolutePath(),
+        SunroomFolders.jobsRoot(environment, "/home/me", Paths.get("relative", "jobs").toString()),
+        "made absolute, as -Dsunroom.renderer is");
+    assertEquals(userJobs, SunroomFolders.jobsRoot(environment, "/home/me", null), "unset: the user's jobs folder");
+    assertEquals(userJobs, SunroomFolders.jobsRoot(environment, "/home/me", ""), "empty counts as unset");
+  }
+
   @Test
   void anEmptyVariableCountsAsAbsent() {
     Map<String, String> environment = new HashMap<String, String>();

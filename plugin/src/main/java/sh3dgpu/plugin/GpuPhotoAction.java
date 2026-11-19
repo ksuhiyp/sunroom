@@ -36,7 +36,8 @@ import sh3dgpu.ui.GpuPhotoDialog;
  * <p>The controller's wiring: the Swing event thread ({@code EventQueue::invokeLater}), {@link Worker one worker
  * thread} shared by every home's controller for the whole session, {@code System::nanoTime}, the renderer the homes
  * share ({@link RendererClient#session()}), {@code SceneExporter::export}, and the job folders in
- * {@code <Sunroom>/jobs}, the {@code client.keepJobs} newest kept.
+ * {@code <Sunroom>/jobs} (or the folder of {@code -Dsunroom.jobs}, which the Windows tests set), the
+ * {@code client.keepJobs} newest kept.
  */
 final class GpuPhotoAction extends PluginAction {
   private static final String BUNDLE = "sh3dgpu.plugin.package";
@@ -84,8 +85,8 @@ final class GpuPhotoAction extends PluginAction {
     Home home = plugin.getHome();
     HomeController homeController = plugin.getHomeController();
     ExportConfig config = ExportConfig.load();
-    JobFolders jobs = new JobFolders(SunroomFolders.jobsRoot(System.getenv(), System.getProperty("user.home")),
-        (int) config.tunable("client.keepJobs"));
+    JobFolders jobs = new JobFolders(SunroomFolders.jobsRoot(System.getenv(), System.getProperty("user.home"),
+        System.getProperty(SunroomFolders.JOBS_PROPERTY)), (int) config.tunable("client.keepJobs"));
     String version = plugin.getVersion() != null ? plugin.getVersion() : "";
     GpuPhotoDialog opened = new GpuPhotoDialog(homeWindow(), home, homeController, config, labels);
     try {

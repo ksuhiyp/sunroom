@@ -920,14 +920,21 @@ def view_factor_to_a_square_above(side, height):
 def test_AC_19_1_a_ceiling_light_lights_the_floor_and_is_not_seen(tmp_path):
     """A 4 x 4 m room with its ceiling light on: its floor is lit; looking up, the camera sees the ceiling, lit by the
     floor's light, and not the light 1 cm in front of it, which a camera that may see it shows as a glowing panel many
-    times brighter."""
+    times brighter. And the light gives all its watts, though it stops no ray: under a 3 x 3 m light (open above, so
+    the light is direct only) the floor's centre has the radiance of a matte floor of albedo 0.5 under a Lambertian
+    square of exitance P x efficacy / area seen under its view factor, (0.5 / pi) x (P x efficacy / 9) x F(3 m)."""
     floor = seen(ceiling_package(4), tmp_path / "floor")
     ceiling = seen(ceiling_package(4, look="up"), tmp_path / "ceiling")
     glowing = seen(ceiling_package(4, look="up", visible=True), tmp_path / "glowing")
-    print(f"AC-19-1 4 x 4 m room: floor {floor:.4f}, ceiling seen {ceiling:.4f}, the light seen {glowing:.4f}")
+    direct = seen(ceiling_package(3, ceiling=False), tmp_path / "direct")
+    efficacy = CONFIG.tunables["lightUnits"]["luminousEfficacy_lm_per_W"]
+    expected = 0.5 / math.pi * (K_CEILING_W_PER_M * 3 * efficacy / 9) * view_factor_to_a_square_above(3, CEILING_LIGHT_M)
+    print(f"AC-19-1 4 x 4 m room: floor {floor:.4f}, ceiling seen {ceiling:.4f}, the light seen {glowing:.4f}; "
+          f"3 x 3 m, direct only: floor {direct:.4f}, expected {expected:.4f}")
     assert floor > 0.1
     assert ceiling > 0.01 * floor  # the ceiling is there, lit by the room
     assert ceiling < glowing / 5  # and it is not the light
+    assert direct == pytest.approx(expected, rel=0.03)  # the transparent emitter loses no energy
 
 
 def test_the_ceiling_behind_a_ceiling_light_still_reflects_into_the_room(tmp_path):

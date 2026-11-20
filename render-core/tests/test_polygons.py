@@ -93,10 +93,29 @@ def test_a_polygon_without_area_has_no_triangles():
 
 
 def test_many_corners_triangulate_quickly_and_exactly():
-    """A round room of 400 corners (SH3D draws arcs as many points) with a notch: ear clipping in NumPy stays fast."""
+    """A round room of 400 corners (SH3D draws arcs as many points): ear clipping in NumPy stays fast."""
     angles = np.linspace(0, 2 * math.pi, 400, endpoint=False)
     circle = [(3 * math.cos(a), -3 * math.sin(a)) for a in angles]  # clockwise seen from above, as the exporter's
     points = at_height(circle)
     triangles = polygons.triangulate(points)
     assert len(triangles) == 398
     assert triangulated_area(points, triangles) == pytest.approx(polygons.area(points), rel=1e-12)
+
+
+def test_a_polygon_that_is_not_simple_still_ends():
+    """An outline that crosses itself (the exporter never sends one: it splits them, CeilingLights) runs out of ears;
+    the clipping still ends, with triangles of its own corners, at most n - 2 of them, whose area is unspecified."""
+    points = at_height([(4, 3), (1, 1), (2, 1), (3, 2), (0, 4)])  # crosses itself; clipping finds no ear after one
+    calls = []
+    find_ear = polygons._find_ear
+
+    def spy(*args):
+        calls.append(find_ear(*args))
+        return calls[-1]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(polygons, "_find_ear", spy)
+        triangles = polygons.triangulate(points)
+    assert None in calls  # the fallback ran
+    assert len(triangles) <= len(points) - 2
+    assert set(triangles.ravel()) <= set(range(len(points)))

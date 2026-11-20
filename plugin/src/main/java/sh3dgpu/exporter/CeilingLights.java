@@ -24,7 +24,8 @@ import java.util.List;
  * contract puts one soft light over the room's outline instead, 1 cm under its ceiling, facing down. Plain model
  * objects and {@code java.awt.geom}, no Java 3D. Sources under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/:
  * <ul>
- *   <li>none when the home's ceiling light colour is not above 0 ({@code getCeillingLightColor}, PR:302-303);</li>
+ *   <li>none when the ceiling light colour is not above 0 (the home's {@code getCeillingLightColor}, PR:302-303, or
+ *       the colour the caller passes: {@link #colorWithTheOptionOn} for GPU Photo's ticked box);</li>
  *   <li>a room is lit when its ceiling is visible and its level is null or viewable and visible (PR:305-308);</li>
  *   <li>the ceiling's height is PR's, the top of the room's level, or on the last level the height of the wall point
  *       closest to the room's centre ({@link #ceilingHeight}, PR:309-345, copied);</li>
@@ -61,14 +62,38 @@ public final class CeilingLights {
   }
 
   /**
-   * The ceiling lights of {@code rooms}, in their order, each room's outlines in the order of its area's sub-paths.
+   * The ceiling lights of {@code rooms} in the home's own ceiling light colour:
+   * {@link #areaLights(Home, List, int) areaLights(home, rooms, the home's getCeillingLightColor())}.
    *
    * @param home the home the rooms belong to: its ceiling light colour, light colour, levels, walls and wall height
    * @param rooms the rooms to light ({@code home.getRooms()}, as PR:305)
    */
   public static List<AreaLight> areaLights(Home home, List<Room> rooms) {
+    return areaLights(home, rooms, home.getEnvironment().getCeillingLightColor());
+  }
+
+  /**
+   * The ceiling light colour of an export whose ceiling-light option is on (GPU Photo's box ticked): the home's own,
+   * or SH3D's default when the home's is not above 0. SH3D's photo panel writes that default into the home when its
+   * box is ticked (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/PhotoPanel.java:449); here it is only
+   * passed on, and nothing is written.
+   *
+   * @param homeCeilingLightColor the home's {@code getCeillingLightColor()}
+   */
+  public static int colorWithTheOptionOn(int homeCeilingLightColor) {
+    return homeCeilingLightColor > 0 ? homeCeilingLightColor : DEFAULT_COLOR;
+  }
+
+  /**
+   * The ceiling lights of {@code rooms}, in their order, each room's outlines in the order of its area's sub-paths, in
+   * the given ceiling light colour. The home is only read.
+   *
+   * @param home the home the rooms belong to: its light colour, levels, walls and wall height
+   * @param rooms the rooms to light ({@code home.getRooms()}, as PR:305)
+   * @param ceilingLightColor the ceiling light colour, 0xRRGGBB; none when it is not above 0 (PR:302-303)
+   */
+  public static List<AreaLight> areaLights(Home home, List<Room> rooms, int ceilingLightColor) {
     List<AreaLight> lights = new ArrayList<AreaLight>();
-    int ceilingLightColor = home.getEnvironment().getCeillingLightColor();
     if (ceilingLightColor <= 0) {   // PR:302-303
       return lights;
     }

@@ -510,7 +510,6 @@ class RenderJsonWriterTest {
         null).exposureEv(), 0.0);
   }
 
-
   @Test
   void objectEntriesRefuseAnUnknownType() {
     assertThrows(IllegalArgumentException.class, () -> new ObjectEntry("x", "label", null, null, new int[0]));

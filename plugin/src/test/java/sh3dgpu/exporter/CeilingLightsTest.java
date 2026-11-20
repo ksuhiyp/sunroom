@@ -160,6 +160,43 @@ class CeilingLightsTest {
 
   @Test
   @Tag("AC-19-1")
+  void AC_19_1_theBoxTickedOnAHomeWhoseColourIsZeroLightsItInSh3dsDefaultAndWritesNothing() {
+    Home home = new Home();
+    home.getEnvironment().setCeillingLightColor(0);
+    home.getEnvironment().setLightColor(0xC0D0FF);
+    Room first = rectangle(0, 0, 400, 400);
+    Room second = rectangle(400, 0, 700, 300);
+    Room noCeiling = rectangle(0, 400, 400, 600);
+    noCeiling.setCeilingVisible(false);
+    add(home, null, first, second, noCeiling);
+    boolean modified = home.isModified();
+
+    int color = CeilingLights.colorWithTheOptionOn(home.getEnvironment().getCeillingLightColor());
+    List<AreaLight> lights = CeilingLights.areaLights(home, home.getRooms(), color);
+
+    assertEquals(0xD0D0D0, color, "what SH3D's photo panel sets when its box is ticked (PhotoPanel:449)");
+    assertEquals(2, lights.size(), "one light per room with a visible ceiling");
+    assertEquals(first.getId(), lights.get(0).roomId());
+    assertEquals(second.getId(), lights.get(1).roomId());
+    for (AreaLight light : lights) {
+      assertArrayEquals(toDouble(LightUnits.ceilingColor(0xD0D0D0, 0xC0D0FF)), toDouble(light.color()), 0,
+          "SH3D's default ceiling light colour under the home's light colour");
+    }
+    assertEquals(LightUnits.ceilingPower_W(16), lights.get(0).power_W(), TIGHT);
+    assertEquals(0, home.getEnvironment().getCeillingLightColor(), "the home still reads 0");
+    assertEquals(modified, home.isModified());
+  }
+
+  @Test
+  void theOptionKeepsTheHomesOwnColourWhenItHasOne() {
+    assertEquals(0xFFE0C0, CeilingLights.colorWithTheOptionOn(0xFFE0C0));
+    assertEquals(CeilingLights.DEFAULT_COLOR, CeilingLights.colorWithTheOptionOn(0));
+    assertEquals(CeilingLights.DEFAULT_COLOR, CeilingLights.colorWithTheOptionOn(0xFF000000),
+        "not above 0, as PR:303 reads it");
+  }
+
+  @Test
+  @Tag("AC-19-1")
   void aRoomOnAHiddenLevelOrWithoutCeilingGetsNone() {
     Home home = new Home();
     Level shown = new Level("shown", 0, 12, 250);

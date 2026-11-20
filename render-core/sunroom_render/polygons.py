@@ -31,7 +31,12 @@ def area(points) -> float:
 def triangulate(points) -> np.ndarray:
     """(M, 3) indices into `points`, the triangles of a simple planar polygon by ear clipping, each wound as the polygon
     is (M is N - 2 when no corner is straight). Straight corners (on a straight edge, or a spike back along an edge) are
-    clipped without a triangle; a polygon of no area has none."""
+    clipped without a triangle; a polygon of no area has none.
+
+    The polygon must be simple (its edges meet only at its corners), as the exporter's outlines are: each is one closed
+    outline of a `java.awt.geom.Area`. For any other (an outline that crosses or touches itself) the clipping can run out
+    of ears; it then clips its most convex corner anyway, so it always ends, but the triangles are unspecified: they may
+    overlap, or leave part of the polygon uncovered."""
     p = np.asarray(points, dtype=np.float64)
     n = normal(p)
     length = np.linalg.norm(n)
@@ -43,7 +48,7 @@ def triangulate(points) -> np.ndarray:
     triangles = []
     while len(remaining) > 3:
         ear = _find_ear(xy, remaining, flat)
-        if ear is None:  # numerically no ear left (a polygon that touches itself): clip the most convex corner
+        if ear is None:  # no ear left (a polygon that is not simple): clip the most convex corner, result unspecified
             ear = max(range(len(remaining)), key=lambda i: _cross(xy, *_corner(remaining, i)))
         a, b, c = _corner(remaining, ear)
         if _cross(xy, a, b, c) > flat:

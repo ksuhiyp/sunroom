@@ -829,4 +829,36 @@ class SceneExporterWinTest {
         "the box off: no ceiling light");
     assertEquals(ceilingColor, home.getEnvironment().getCeillingLightColor(), "the home keeps its setting");
   }
+
+  /**
+   * GPU Photo's box ticked on a home whose ceiling light colour is 0 (SH3D's option off): the two rooms get their
+   * ceiling lights in SH3D's default colour 0xD0D0D0 (what SH3D's photo panel would write, PhotoPanel:449) under the
+   * home's light colour, and nothing is written: the home and its snapshot still read 0, and the home is not modified
+   * (AC-19-1). The package goes to packages/two-rooms-ceiling-default for validateTestPackages.
+   */
+  @Test
+  @Tag("AC-19-1")
+  void AC_19_1_theBoxOnAHomeWhoseColourIsZeroGivesDefaultLightsAndWritesNothing() throws Exception {
+    Home home = twoRoomHome();
+    home.getEnvironment().setCeillingLightColor(0);
+    home.getEnvironment().setLightColor(0xC0D0FF);
+    boolean modified = home.isModified();
+    HomeSnapshot snapshot = snapshot(home);
+
+    ScenePackage exported = export(snapshot, "two-rooms-ceiling-default", true);
+
+    JsonNode area = PackageCheck.readJson(exported.json().getParent()).get("lights").get("area");
+    assertEquals(2, area.size(), "one light per room");
+    List<String> rooms = new ArrayList<String>();
+    for (JsonNode entry : area) {
+      rooms.add(entry.get("roomId").asText());
+      assertArrayEquals(doubles(LightUnits.ceilingColor(0xD0D0D0, 0xC0D0FF)), doubles(entry.get("color")), 1e-6,
+          "SH3D's default ceiling light colour under the home's light colour");
+      assertEquals(LightUnits.ceilingPower_W(16), entry.get("power_W").asDouble(), 1e-4, "a 4 x 4 m room");
+    }
+    assertEquals(Arrays.asList(home.getRooms().get(0).getId(), home.getRooms().get(1).getId()), rooms);
+    assertEquals(0, home.getEnvironment().getCeillingLightColor(), "the home still reads 0");
+    assertEquals(0, snapshot.home().getEnvironment().getCeillingLightColor(), "and so does its snapshot");
+    assertEquals(modified, home.isModified(), "the home is not modified");
+  }
 }

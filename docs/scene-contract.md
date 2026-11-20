@@ -370,13 +370,13 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
   Plan 2) when the export asks for them (`ExportOptions.ceilingLights`: GPU Photo's **Ceiling lights** box, which starts
   from the home's ceiling light colour > 0 as SH3D's photo panel reads it, PhotoPanel:440; Export Render Scene… takes
   the home's setting), else it is empty. The colour is the home's ceiling light colour, or SH3D's default 0xD0D0D0 when
-  the home's is 0 and the box is on (what SH3D's own box sets, PhotoPanel:449), set on the snapshot's clone: the open
-  home is never changed. Rooms are the home's (PR:305), the ceiling height is copied from PR:309–345. A light
-  with light-source material names gets no point light (`G16.lightsWithoutPointSources`). When its power is above 0,
-  its light-source shapes (G10, `G10.lightSourceShapes`) are mesh lights (Phase 2 Plan 2): each keeps the material of
-  its §5 case with `emissiveFactor` = colour / max(1, largest channel) added (visual only), and `lights.mesh[]` has
-  one entry per (glTF node of the light's mesh, glTF material), the pair the renderer matches primitives by:
-  `area_m2` = the sum of those primitives' triangle areas in C, `power_W` = `K_POINT · P² · area_m2 / A_REF` (the
+  the home's is 0 and the box is on (what SH3D's own box writes, PhotoPanel:449), passed to `CeilingLights`: no home is
+  written, the snapshot's clone included. Rooms are the home's (PR:305), the ceiling height is copied from PR:309–345.
+  A light with light-source material names gets no point light (`G16.lightsWithoutPointSources`). When its power is
+  above 0, its light-source shapes (G10, `G10.lightSourceShapes`) are mesh lights (Phase 2 Plan 2): each keeps the
+  material of its §5 case with `emissiveFactor` = colour / max(1, largest channel) added (visual only), and
+  `lights.mesh[]` has one entry per (glTF node of the light's mesh, glTF material), the pair the renderer matches
+  primitives by: `area_m2` = the sum of those primitives' triangle areas in C, `power_W` = `K_POINT · P² · area_m2 / A_REF` (the
   light's power spread over its primitives by area), colour = lin(the Material's diffuse colour, else the
   ColoringAttributes colour, else black; PR:778–787) · `homeLightColor`, and `visibleToCamera` false when every one of
   them is fully transparent: those are emitters now, no longer skipped (`G10.invisibleEmitters`; SunFlow's

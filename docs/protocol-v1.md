@@ -130,7 +130,7 @@ A preview image is ready. Sent at least every TH-04 once the first sample exists
 | `image` | string | absolute path of `preview.png` in the job folder: the same file for every frame |
 | `seq` | integer | 1, 2, 3, ... per job |
 | `samples` | integer | samples per pixel so far (at least 1); may exceed `target`, LuxCore works in batches |
-| `target` | integer | the sample halt of the job (the JSON's `haltSamples`, or the preset's); **0 when there is no sample halt** |
+| `target` | integer | the sample halt of the job (the JSON's `haltSamples`, or the preset's; times `render.nightSampleFactor` when the package's sun is off, contract §13); **0 when there is no sample halt** |
 | `progress` | integer | 0 to 100: percent of the way to the halt that comes first (samples or time; time counted as the time halt counts it, from the end of kernel preparation, §5.1); 0 if neither can be computed |
 | `elapsed_s` | number | seconds since the job started |
 | `exposure_EV` | number | the exposure this preview was toned with (renderer 0.2.0): the package's `imagePipeline.exposure_EV`, or the value of the last `tone` for this job's folder (§5.4) that came before the preview was toned |

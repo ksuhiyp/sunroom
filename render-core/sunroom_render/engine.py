@@ -387,6 +387,10 @@ class RenderJob:
         clamp = radiance_clamp(self._config.tunables, sun)
         if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
             values["path.clamping.variance.maxvalue"] = clamp
+        # No `lightstrategy.*`: LuxCore's default, LOG_POWER. DLS_CACHE (the direct-light sampling cache) was tried for
+        # the night grain and dropped: in 2.10.1 it builds without bound at its defaults (a 22-triangle room: 111 s and
+        # 21.7 GB; a real home: over 9.7 GB in 38 s on the GPU) and, bounded, delays the scene start by 4 to 66 s and
+        # worsens the grain (docs/scene-contract.md section 13, "Night grain"); night_halts adds samples instead
         if halts.samples is not None:
             values["batch.haltspp"] = halts.samples
         # No batch.halttime: the time halt is the engine's (_render), see the module docstring (R-T7d)

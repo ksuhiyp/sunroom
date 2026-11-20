@@ -1323,6 +1323,16 @@ def test_UC_20_every_sobol_bucket_is_one_pixel(gpu):
     assert luxcore_settings(gpu=gpu).Get("sampler.sobol.bucketsize").GetInt() == 1
 
 
+@pytest.mark.parametrize("gpu", [True, False])
+@pytest.mark.parametrize("sun", [True, False])
+def test_UC_20_the_light_strategy_stays_luxcores_default(gpu, sun):
+    """UC-20, controller ruling R13: no `lightstrategy.*` setting, so LuxCore's own LOG_POWER. Its direct-light sampling
+    cache (DLS_CACHE) was tried for the night grain and dropped: unbounded memory at its defaults and, bounded, a scene
+    start 4 to 66 s later with more grain (docs/scene-contract.md section 13, "Night grain")."""
+    settings = luxcore_settings(gpu=gpu, sun=sun)
+    assert settings.GetAllNames("lightstrategy.") == []
+
+
 def with_night_factor(factor: float) -> dict:
     return TUNABLES | {"render": TUNABLES["render"] | {"nightSampleFactor": factor}}
 

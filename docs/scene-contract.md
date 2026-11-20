@@ -438,7 +438,8 @@ sets them:
 | `high` | 128 | 600 s | 16 | on (AC-20-1) |
 | `custom` | as given | as given | as given | as given |
 
-Rendering stops at whichever halt comes first. `quality.device` is `auto` (GPU, then CPU
+Rendering stops at whichever halt comes first. A package whose sun is off takes `render.nightSampleFactor` times the
+halt samples and the halt time (§13, "Night grain"; 2.0 at present). `quality.device` is `auto` (GPU, then CPU
 fallback), `gpu` or `cpu`. The renderer uses `quality.device` and `quality.denoise` unless the render
 request overrides them (`docs/protocol-v1.md`).
 
@@ -609,6 +610,37 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   `example7-night` and `rent-A9` the brightest 1 % (lamps seen directly) loses more than 10 % at every value that
   takes speckles away, so the night value is the one that meets it on the most homes (`modern-flat-night`, from about
   1400 to 3000) with the fewest speckles (`docs/phase2-log.md`, Plan 2, “Clean images”).
+- **Night grain** (UC-20, design §6.1; Phase 2 look fixes Task 2, as built): a lamp-lit wall shows fine white dots that
+  the day homes do not. They are counted by `grain` (`render-core/tools/clean_check.py`, `ImageMetrics.grain` in the
+  plugin: the share of the pixels in flat 16 × 16 tiles that are at least 32 levels above their 3 × 3 box mean); the
+  bar is `checks.nightGrainOverDayMax` (1.0): the largest grain of the night homes (`example7-night`,
+  `modern-flat-night`, `rent-A9`) at most 1.0 times the largest of the day homes (the five day cases), in one run with
+  one set of renderer settings. What the renderer does: a package whose `environment.sun.enabled` is false takes
+  `render.nightSampleFactor` times the preset's samples and time halt (`engine.night_halts`; 1 is off, 2 the most the
+  design allows; **2.0**, so Standard's 64 samples and 120 s are 128 samples and 240 s at night; the sun on: the
+  preset's own). **LuxCore's light strategy stays its default, `LOG_POWER`**: `render.dlsCache.*` and any
+  `lightstrategy.*` setting do not exist. Its direct-light sampling cache (`lightstrategy.type` `DLS_CACHE`) was tried
+  first and dropped: at its defaults it builds without bound (the fixture room on the CPU: 111 s and 21.7 GB; a bounded
+  `lightstrategy.maxsamplescount` 100 builds in 1 s there; on the Windows GPU a package passed 9.7 GB in 38 s and was
+  killed), and with `maxsamplescount` 500 or 5000 it delays the scene start by 4 or 10 s (`example7-night`) and 29 or
+  66 s (`modern-flat-night`) and makes the grain worse (`example7-night` 2.81e-3 to 3.47e-3 and 3.91e-3,
+  `modern-flat-night` 2.49e-3 to 4.03e-3 and 4.38e-3). `POWER` (grain 2.75e-3 and 1.59e-3 on the two) and `UNIFORM`
+  (2.90e-3 and 4.44e-3) did not meet the bar either.
+  Measured at Standard on the final Plan 2 run's packages (`...\compare\20261120-165039`), Windows GPU, one run each
+  with `clean_check.py` (the folders kept: `...\compare\clean-baseline64-20261120-213122`, the Plan 2 settings, 64
+  samples at night too, and `...\compare\clean-nightx2final-20261120-212213`, the renderer's own settings as built).
+  Grain, night over day: Plan 2's settings **1.52** (`example7-night` 2.810e-3, `modern-flat-night` 2.714e-3,
+  `rent-A9` 2.8e-5, over the day maximum 1.846e-3, Modern Flat); 1.5 times the samples 1.51 and 2.0 times 1.14 in an
+  earlier sweep (batch.haltspp 96 and 128 by `--sampler`, 2.048e-3 at 2.0); as built, 2.0 times by `night_halts`
+  **1.05**: `example7-night` 1.936e-3, `modern-flat-night` 2.67e-4 (his no-go; now far under Modern Flat's 1.841e-3),
+  `rent-A9` 3e-6, over the day maximum 1.841e-3. **Missed:** `example7-night` stays above the bar at the largest
+  factor the design allows; its grain figure moves 5 to 10 % between runs (1.14 and 1.05 are the same setting), so the
+  miss is about that size. Its speckles fall from 386 to 252, the other two night homes have none. Per design §6.1 the
+  work stops there: no other grain fix and no despeckle pass on the image (it removes real glints); the figure goes to
+  Suhayb with the checklist. The day homes' grain and time are unchanged (Modern Flat 1.846e-3 and 1.841e-3 across the
+  two runs). Render time at 2.0: 18.8 s, 24.9 s and 23.8 s (`example7-night`, `modern-flat-night`, `rent-A9`) against
+  9.8 s, 12.7 s and 12.9 s with 64 samples in the same session (1.85 to 1.95 times: inside the design's 2 times, with
+  little room) and 9.9 s, 13.1 s and 13.2 s in Plan 2's run.
 - **How the tone, sky and night figures are measured** (Task 11; `plugin/tools/compare.py --summary RUN [--no-sky
   FOLDER]` recomputes them, reading only; the regions are `LOOK_BOXES` in `compare.py`, the case lists `DAY_CASES`,
   `GOLDEN_DAY_CASES`, `NIGHT_PAIRS` and `NIGHT_SKY_CASE` beside it):

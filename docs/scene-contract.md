@@ -41,12 +41,13 @@ values computed with the formulas below; sun values made up). Validation command
 | `KHR_materials_volume` | Glass on meshes the exporter proves closed | **Phase 2.** v1 writes thin-walled glass only |
 | `KHR_materials_emissive_strength` | Allowed, **not emitted** | A light-source shape (G10) carries core `emissiveFactor` only (colour / max(1, largest channel), visual only, §12); light **power** is in `SH3D_render.lights.mesh`, which is what the renderer reads |
 | `KHR_materials_unlit` | Unlit materials (T11) | Added 16 Nov 2026. Renderer shows the base colour flat and never lets it light other surfaces |
+| `KHR_materials_specular` | Lit or textured materials with Java 3D shininess `s > 1` and a specular colour that is not black (T8) | Added 20 Nov 2026 (look fixes; Suhayb). Only `specularColorFactor` = the Java 3D `Material`'s specular colour, **linearised like every colour of this contract**; `specularFactor` stays at its default 1. Never on a mirror, glass or unlit material. Renderer 0.3.0 draws SunFlow's `uber` layer from it (§5) |
 | `KHR_lights_punctual` (`point`) | Furniture light sources (T1) | `intensity` in candela = `power_W` × η / 4π; radius in `SH3D_render` |
 | `KHR_texture_transform` | Allowed, **not emitted in v1** | v1 bakes texture transforms into `TEXCOORD_0`, as PR does (APR:353–366). See flags |
 | Node and material `extras.sh3d` | SH3D id and material kind, for tests and debugging | `SH3D_render.objects` is the authoritative id map |
 
 `extensionsUsed` lists exactly the KHR extensions present; `extensionsRequired` stays empty,
-because every extension above degrades gracefully in a viewer that lacks it (glass shows opaque).
+because every extension above degrades gracefully in a viewer that lacks it (glass shows opaque, a shiny sofa matte).
 The sidecar must support all of them.
 
 ## 3. Units and axes
@@ -115,16 +116,37 @@ HPF3D:994), `t` = Java 3D transparency (0–1), `d` = diffuse colour.
 | SH3D case (checked in this order) | glTF material | Replaces | Tested by |
 | --- | --- | --- | --- |
 | Mirror shape (G9) | `baseColor = lin(d)`, `metallic 1`, `roughness 0` | — | AC-14-1 |
-| Textured | `baseColorTexture`; if `t > 0` (not wall/room/ground) or the image has alpha: `alphaMode BLEND`, `baseColorFactor.a = 1 − t` | T10 | AC-13-3 |
+| Textured | `baseColorTexture`; if `t > 0` (not wall/room/ground) or the image has alpha: `alphaMode BLEND`, `baseColorFactor.a = 1 − t`; `roughness = r(s)` and the specular layer as the lit row, from the Material's shininess and specular colour (PR:1316–1322) | T10, T8 | AC-13-3 |
 | Untextured, `t > 0`, not wall/room/ground | Glass: `baseColor = t + (1 − t)·lin(d)` (SunFlow's tint, PR:1360–1363), `transmission 1`, `ior` per T9, `roughness 0` | T9 | AC-13-1 |
-| Lighting enabled | `baseColor = lin(d)`, `metallic 0`, `roughness = r(s)` | T8 | AC-15-2 |
+| Lighting enabled | `baseColor = lin(d)`, `metallic 0`, `roughness = r(s)`; with `s > 1` and a specular colour that is not black also `KHR_materials_specular` with `specularColorFactor = lin(specular colour)` | T8 | AC-15-2, T8 |
 | Lighting disabled, or no `Material` | `baseColor = lin(colour)` (black when there is no colour, PR:1392–1401), `KHR_materials_unlit`, `extras.sh3d.kind = "unlit"` | T11 | AC-15-3 |
 
-Roughness mapping (T8, proposal): `r(s) = clamp(1 − ln(s) / ln(128), 0.05, 1)`. Matte (s ≤ 1)
-→ 1; SH3D “shiny” 0.25 (s = 32) → 0.29; s = 128 → 0.05. It is monotonic, reaches near-mirror at
-SH3D's maximum, and has one tunable floor. SunFlow's own mappings (shininess / 512 reflection,
-or glossiness 10^(−ln s / ln 5)) are engine-specific and dropped. Calibrated in Phase 2 against
-a material test scene.
+Roughness mapping (T8; SunFlow's, since the look fixes, 20 Nov 2026, plugin 0.3.0): SunFlow's glossiness
+`g = 10^(−ln s / ln 5)` (PR:1326, 1378), the Phong exponent `n = 1 / g`, the Beckmann width `α = √(2 / (n + 2))` and
+`roughnessFactor = √α`, clamped to `[0.05, 1]` (`roughnessFloor`, `config/tunables.json`); matte (`s ≤ 1`) → 1. The
+renderer squares the factor, so LuxCore's `glossy2` roughness is `α`. `s` = 2, 16, 64, 128 give 0.808, 0.437, 0.268,
+0.2096; SH3D's “shiny” 0.25 (`s` = 32) 0.343. This replaces Phase 2 Plan 2's proposal `r(s) = clamp(1 − ln(s) / ln(128),
+0.05, 1)` (`s` = 32 → 0.29, `s` = 128 → the floor), which had no SunFlow basis and no specular colour. The function takes
+the shininess only: a shiny material whose specular colour is black gets the roughness above but no layer (below).
+
+Specular layer (T8, `KHR_materials_specular`, decided with Suhayb on 20 Nov 2026). For an observer camera at best quality,
+the way every SunFlow reference is made and SH3D's own best photos of observer views come out (PR:676–684, 218), SunFlow
+draws a material with `s > 1` with its **`uber`** shader (PR:1316–1336 textured, 1369–1387 lit): the diffuse colour (or
+texture) plus a glossy layer of colour `√(Ks) / 2` per channel (PR:1323–1325, 1375–1377), `Ks` being the Java 3D
+`Material`'s specular colour (the model's MTL `Ks`; Java 3D's default white when the MTL gives none; `(s', s', s')` for a
+piece with its own shininess `s'`, HPF3D:993) — a mirror reflection of strength `s / 512` (`shiny_diffuse`) is only the
+top camera's and the lower qualities' shortcut, and GPU Photo has one mapping for every camera. The exporter writes the
+specular colour as `extensions.KHR_materials_specular.specularColorFactor` for a lit or textured material with `s > 1`
+and a specular colour that is not black; never for a mirror, glass or an unlit material; a black specular colour or
+`s ≤ 1` has no extension and renders as Plan 2 did. The colour is **linearised like every colour of this contract** (§3).
+The renderer (0.3.0): `glossy2`, `kd` as without the extension, `ks = √(specularColorFactor) / 2` per channel on that linear
+value (not on SunFlow's raw `Ks`) and roughness `roughnessFactor²`; without the extension, `ks` is the dielectric 0.04
+below roughness 1, else `matte`, as Plan 2 had it. The reason for the square root and the half on the linear value: our
+diffuse colour is linear too, so the specular-to-diffuse ratio stays nearer SunFlow's (for a grey `Ks` and a grey diffuse
+of 0.5 as SH3D stores them, `ks / kd` is 0.71 in SunFlow, 1.08 here, 1.65 with the raw `Ks` over the linear diffuse).
+LuxCore's `glossy2` takes its share of the diffuse light by channel, so a strongly tinted specular colour tints the
+surface a little (a red specular colour (1, 0.05, 0.05) on a grey panel: its red 0.64 of its green; the highlight's red 4.1
+times its green).
 
 Renderer requirement for unlit: the surface shows its colour unchanged by lights and does not
 light other surfaces (AC-15-3). As built (Phase 2 Plan 2, renderer 0.2.0), because LuxCore 2.10.1 cannot hide a
@@ -566,6 +588,12 @@ Still open, minor:
    tunables, not thresholds. A Tunables sheet in the workbook would keep them out of code
    (see `docs/requirements/review.md`); your workbook, your call.
 
+Decided later:
+
+7. **Specular colour:** `KHR_materials_specular` added to the extension list (§2, §5), decided
+   with Suhayb on 20 Nov 2026 (look fixes, T8); rejected: carrying the colour in `SH3D_render`
+   (only our renderer would understand it).
+
 ## 12. The exporter: what it writes
 
 The exporter (`sh3dgpu.exporter`; Phase 1, 17 Nov 2026, with Phase 2 Plan 2's additions of 20 Nov 2026 and the look
@@ -617,7 +645,10 @@ fixes' ceiling spheres, plugin 0.3.0) writes this contract with these limits and
   show (its UVs dropped by G8, or a texture that did not embed) is written untextured but never as glass: it keeps
   its lit or unlit colour and, when transparent (not wall, room or ground), `alphaMode BLEND` with
   `baseColorFactor.a = 1 − t`, the opacity of the textured row (T10). `TEXCOORD_0` is written only for a textured
-  material.
+  material. A lit or textured material with Java 3D shininess above 1 and a specular colour that is not black (read
+  where the shininess is read: `MaterialInput`) carries `KHR_materials_specular` (T8, §5), and every material with a
+  shininess above 1 has SunFlow's roughness; without a `Ks` and an `Ns` in its MTL a model keeps Java 3D's defaults
+  (specular white, shininess 64), which SunFlow draws as `uber` too.
 - **Textures:** the original PNG or JPEG bytes when the texture's file holds them, else the decoded image as PNG
   (Java 3D has rescaled a non-power-of-two image by then); one glTF image per Java 3D texture; a texture has alpha
   only if some pixel's alpha is below 255.

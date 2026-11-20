@@ -21,10 +21,9 @@ import javax.vecmath.Color3f;
  *
  * <p>Sources ({@code PR:} = vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java):
  * the mirror test at PR:797-800 and {@code exportAppearance} at PR:1265-1404, which reads the material's diffuse
- * colour (1274-1276, 1341-1343), shininess (1316-1318, 1371) and specular colour (1322, 1374), lighting
- * switch (1369), the transparency unless
- * {@code ignoreTransparency} (1281-1289, 1345-1348), an OBJ material's optical density (1349-1351), the coloring
- * attributes' colour when there is no material (1392-1401) and the texture (1270).
+ * colour (1274-1276, 1341-1343), shininess (1316-1318, 1371) and specular colour (1322, 1374), lighting switch
+ * (1369), the transparency unless {@code ignoreTransparency} (1281-1289, 1345-1348), an OBJ material's optical
+ * density (1349-1351), the coloring attributes' colour when there is no material (1392-1401) and the texture (1270).
  */
 public final class MaterialInput {
   /** The item kinds of the export: what SH3D item the shape belongs to. */
@@ -51,8 +50,7 @@ public final class MaterialInput {
    * @param lightingEnabled the material's lighting switch; false without a material
    * @param diffuseColor the material's diffuse colour, red, green, blue in 0..1 as SH3D stores them (sRGB);
    *     null without a material
-   * @param shininess the material's shininess, Java 3D's 1..128 scale; 1 without a material (the specular colour is
-   *     not given here: this constructor leaves it null, as a material that has none; see the package-private one)
+   * @param shininess the material's shininess, Java 3D's 1..128 scale; 1 without a material
    * @param transparency 0 (opaque) .. 1; 0 when the walk ignores transparency (G4)
    * @param coloringColor the {@code ColoringAttributes} colour (0..1), or null if the appearance has none
    * @param opticalDensity an OBJ material's optical density ({@code Ni}) when set, else null
@@ -189,9 +187,11 @@ public final class MaterialInput {
   }
 
   /**
-   * The material's specular colour (0..1, sRGB as stored), a copy; null without a material, or when not given. Java 3D's
-   * default is white, SH3D's OBJ loader reads {@code Ks} (black without one) and a piece's own shininess sets it to
-   * (shininess, shininess, shininess) (j3d/OBJLoader.java:1695-1697, j3d/HomePieceOfFurniture3D.java:993).
+   * The material's specular colour (0..1, sRGB as stored), a copy; null without a material, or when the constructor
+   * that gave none was used (the public one: the mapping then writes no specular layer). In SH3D's models it is the OBJ
+   * material's {@code Ks} (black when the MTL's illumination model is below 2, j3d/OBJLoader.java:1687-1698), Java 3D's
+   * default (white, shininess 64) when the MTL gives no {@code Ks} and no {@code Ns}, and (shininess, shininess,
+   * shininess) for a piece with a shininess of its own (j3d/HomePieceOfFurniture3D.java:993).
    */
   public float[] specularColor() {
     return specularColor == null ? null : specularColor.clone();

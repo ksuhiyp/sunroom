@@ -17,7 +17,7 @@ Full R&D: `docs/rnd.md` (exported from the R&D doc). Read it before architectura
 | Scope | Stills only (no video) |
 | Look | Physically based; images may differ from SunFlow |
 | Integration | Plugin (`.sh3p`) + separate renderer process (Python, decided 16 Nov) over stdin/stdout |
-| Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength/unlit, KHR_lights_punctual) + JSON extension `SH3D_render`; spec in `docs/scene-contract.md` |
+| Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength/unlit/specular, KHR_lights_punctual) + JSON extension `SH3D_render`; spec in `docs/scene-contract.md`. `KHR_materials_specular` (a shiny material's specular colour, `specularColorFactor`) added 20 Nov 2026 |
 | Distribution path | Personal POC first; then one-click cloud render service |
 | Cloud stack | NestJS/TypeScript API, S3, SQS or BullMQ, spot NVIDIA L4 workers |
 

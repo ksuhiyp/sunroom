@@ -18,7 +18,8 @@ from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
-from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene, camera_fov_deg
+from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_RADIANCE, LoadStopped, SceneStats, apply_camera,
+                                         build_scene, camera_fov_deg)
 
 CONFIG = load_config()
 TOLERANCE = 1e-6
@@ -1148,3 +1149,156 @@ def test_an_unreadable_sky_texture_is_a_note_and_the_physical_sky_by_day(tmp_pat
         assert lights_of_type(scene, "infinite") == []
         assert len(lights_of_type(scene, "sky2")) == (1 if sun else 0)
         assert len(stats.notes) == 1 and "sky texture" in stats.notes[0]
+
+
+# The sky at its own colour (AC-12-3, design section 6.3): by day, with a sky picture, the film marks the pixels where the
+# camera sees the sky, directly or through architectural glass, and the tone step paints the picture's own colour there.
+# The mark is the light group of `skymark`, a camera-only `constantinfinite` light the scene loader adds beside the sky
+# picture (scene_loader.SKY_MARKER_*). The scene: a grey wall 3 m in front of the camera, with an open window (a dark
+# mullion across it), a window of architectural glass, and below them a mirror tilted to reflect the sky above.
+WINDOW_SIZE = (96, 72)  # width, height
+WINDOW_SAMPLES = 64
+WALL_X = -3.0
+OPEN_WINDOW = (-1.5, -0.5, 1.2, 2.6)  # y0, y1, z0, z1 of the opening (the image's right is +Y)
+GLAZED_WINDOW = (0.5, 1.5, 1.2, 2.6)
+MULLION = (-1.1, -0.9)  # y0, y1 of a vertical bar across the open window, 5 px wide
+MIRROR_Z = (0.3, 0.9)  # tilted 45 degrees, its normal (1, 0, 1): a level ray reflects up, to the sky
+WALL, GLASS, MIRROR, FRAME = 0, 1, 2, 3  # glTF materials
+# Pixel boxes (rows, columns) inside each part, 3 px from its edges (the pixel filter reaches 2), from the pinhole
+# projection (78.3 px per unit of y / distance)
+OPEN_PIXELS = [(slice(11, 41), slice(12, 17)), (slice(11, 41), slice(28, 32))]
+GLAZED_PIXELS = [(slice(11, 41), slice(64, 85))]
+WALL_PIXELS = [(slice(10, 42), slice(38, 59)), (slice(0, 5), slice(0, 96))]
+MIRROR_PIXELS = [(slice(57, 72), slice(8, 88))]
+
+
+def quad(corners, material, node):
+    """A quad (two triangles) with these corners, counter-clockwise seen from the side it faces."""
+    corners = np.array(corners, dtype=np.float32)
+    normal = np.cross(corners[1] - corners[0], corners[2] - corners[0])
+    normal /= np.linalg.norm(normal)
+    return Primitive(corners, np.tile(normal, (4, 1)).astype(np.float32), None,
+                     np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32), material, node)
+
+
+def facing_the_camera(y0, y1, z0, z1, x=WALL_X):
+    """The corners of an upright rectangle at `x`, facing +X (towards the camera, whose right is +Y)."""
+    return [(x, y0, z0), (x, y1, z0), (x, y1, z1), (x, y0, z1)]
+
+
+def window_wall_package(image, *, sun=True, glass_colour=(1, 1, 1), mullion=True, fixed_exposure=False):
+    """The window wall under the sky picture `image` (glTF image 0), seen from 1.5 m above the origin along -X, 63
+    degrees wide, WINDOW_SIZE. The sun, when on, is high behind the camera, out of the view and of the mirror.
+    `fixed_exposure` makes the tonemap `filmic`, so that toned images compare at one exposure."""
+    y0, y1, z0, z1 = OPEN_WINDOW
+    g0, g1 = GLAZED_WINDOW[:2]
+    wall = [facing_the_camera(-3, 3, 0, z0), facing_the_camera(-3, 3, z1, 3),  # below and above the windows
+            facing_the_camera(-3, y0, z0, z1), facing_the_camera(y1, g0, z0, z1), facing_the_camera(g1, 3, z0, z1)]
+    primitives = [quad(corners, WALL, 0) for corners in wall]
+    primitives.append(quad(facing_the_camera(g0, g1, z0, z1), GLASS, 1))
+    if mullion:
+        primitives.append(quad(facing_the_camera(*MULLION, z0, z1), FRAME, 2))
+    bottom, top = MIRROR_Z
+    middle = (bottom + top) / 2
+    mirror = [(-2.5 - (z - middle), y, z) for y, z in ((-1.5, bottom), (1.5, bottom), (1.5, top), (-1.5, top))]
+    primitives.append(quad(mirror, MIRROR, 3))
+
+    def matte(colour):
+        return {"pbrMetallicRoughness": {"baseColorFactor": [*colour, 1], "roughnessFactor": 1}}
+
+    glass = {"pbrMetallicRoughness": {"baseColorFactor": [*glass_colour, 1], "roughnessFactor": 0},
+             "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}, "KHR_materials_ior": {"ior": 1.5}}}
+    mirror_material = {"pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.9, 0.9, 1], "metallicFactor": 1,
+                                                "roughnessFactor": 0}, "extras": {"sh3d": {"kind": "mirror"}}}
+    document = {"materials": [matte((0.5, 0.5, 0.5)), glass, mirror_material, matte((0.15, 0.08, 0.04))]}
+    width, height = WINDOW_SIZE
+    texture = {"image": 0, "xOffset": 0.0, "mirroredBelowHorizon": True, "gain": SKY_GAIN}
+    render = {
+        "image": {"width": width, "height": height},
+        "camera": {"position": [0, 0, 1.5], "forward": [-1, 0, 0], "up": [0, 0, 1],
+                   "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG, "lens": "pinhole"},
+        "environment": {"sun": {"enabled": sun, "direction": [0.5, 0.3, 0.81], "turbidity": 6},
+                        "sky": {"mode": "texture", "texture": texture}},
+        "lights": {"point": [], "mesh": [], "area": []},
+        "imagePipeline": {"tonemap": "filmic" if fixed_exposure else "auto", "exposure_EV": 0, "output": "sRGB"},
+    }
+    return Package(render, Gltf(document, primitives, [image]), None)
+
+
+def lux_settings(width, height, work, samples, outputs, gpu=False):
+    """CPU (PATHCPU) or CUDA (PATHOCL) render settings with the RGB film output and `outputs` (film output properties
+    numbered from 1)."""
+    values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": samples,
+              "film.width": width, "film.height": height,
+              "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(work / "unused.exr")} | outputs
+    if gpu:
+        values |= {"renderengine.type": "PATHOCL", "sampler.sobol.bucketsize": 1, "opencl.cpu.use": False,
+                   "opencl.gpu.use": True, "opencl.native.threads.count": 0,
+                   "opencl.devices.select": engine.devices.cuda_selection(pyluxcore.GetOpenCLDeviceList())[0]}
+    settings = pyluxcore.Properties()
+    for name, value in values.items():
+        settings.Set(pyluxcore.Property(name, value))
+    return settings
+
+
+def run_session(settings, scene):
+    """Renders to the halt; returns the film (the session is stopped, the film still readable)."""
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    session.Start()
+    while not session.HasDone():
+        time.sleep(0.01)
+        session.UpdateStats()
+    session.Stop()
+    return session.GetFilm(), session
+
+
+def marker_coverage(package, work, samples=WINDOW_SAMPLES, gpu=False):
+    """The sky marker's light group divided by its radiance, per pixel and channel, top row first: the share of each
+    pixel's camera paths that reach the environment directly or through architectural glass, times the glass's
+    transmission."""
+    scene, _ = build_scene(package, work, CONFIG)
+    width, height = package.render["image"]["width"], package.render["image"]["height"]
+    outputs = {"film.outputs.1.type": "RADIANCE_GROUP", "film.outputs.1.id": SKY_MARKER_GROUP,
+               "film.outputs.1.filename": str(work / "marker.exr")}
+    film, session = run_session(lux_settings(width, height, work, samples, outputs, gpu), scene)
+    marked = np.zeros((height, width, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, marked, SKY_MARKER_GROUP)
+    del film, session
+    return marked[::-1] / np.float32(SKY_MARKER_RADIANCE)
+
+
+def pixels_of(image, boxes):
+    """The pixels of `image` in these (rows, columns) boxes, as one array of rows."""
+    return np.concatenate([image[rows, columns].reshape(-1, *image.shape[2:]) for rows, columns in boxes])
+
+
+def no_cuda_gpu():
+    engine.devices.init_luxcore()  # LuxCore lists its devices only once it is initialised
+    return engine.devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) is None
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only(tmp_path, device):
+    """Task 3's experiment, pinned: the marker's light group is 1 where the camera sees the sky through an open window,
+    the glass's transmission through architectural glass (a tinted pane gives its tint, per channel), and 0 on the wall
+    and in the mirror, which shows the sky by reflection. Through glass each pixel's value is noisy (LuxCore passes a
+    camera ray through archglass at random, three times in four, and weights it by 4/3: a standard deviation of 2 to 6 %
+    at 64 to 512 samples, varying from run to run with the render threads), so the glass is held by its mean and median. (Measured on 2.10.1, CPU and CUDA:
+    open 1.000, glass 1.000, tinted (0.5, 0.8, 0.5) 0.500/0.800/0.500, wall and mirror 0. ALPHA gives 0.750 through
+    the glass; the sky picture's own light group carries its light on the wall too, 0.39 to 0.65 of the wall's; a
+    marker that direct-light sampling can pick (importance 1) lights the wall to 0.71, one that bounced paths can see,
+    the wall to 0.80 and the mirror to 0.90.)"""
+    if device == "gpu" and no_cuda_gpu():
+        pytest.skip("no CUDA GPU")
+    picture = sky_map()
+    samples = 256 if device == "gpu" else WINDOW_SAMPLES  # the GPU samples a small film unevenly at first
+    clear = marker_coverage(window_wall_package(picture), tmp_path / "clear", samples, device == "gpu")
+    assert pixels_of(clear, OPEN_PIXELS) == pytest.approx(1.0, abs=1e-4)
+    glazed = pixels_of(clear, GLAZED_PIXELS)
+    assert glazed.mean() == pytest.approx(1.0, abs=0.02) and np.median(glazed) >= 0.9
+    assert pixels_of(clear, WALL_PIXELS).max() == 0
+    assert pixels_of(clear, MIRROR_PIXELS).max() == 0
+    tint = (0.5, 0.8, 0.5)
+    tinted = marker_coverage(window_wall_package(picture, glass_colour=tint), tmp_path / "tinted", samples,
+                             device == "gpu")
+    assert pixels_of(tinted, GLAZED_PIXELS).mean(axis=0) == pytest.approx(tint, abs=0.01)

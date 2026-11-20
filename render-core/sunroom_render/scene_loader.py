@@ -332,14 +332,25 @@ SKY_TEXTURE_TRANSFORMATION = [1.0, 0.0, 0.0, 0.0,
                               0.0, 0.0, 0.0, 1.0]
 SKY_TEXTURE_GAMMA = 2.2  # the map is an sRGB-encoded PNG
 SKY_TEXTURE_LIGHT = "skytex"
+# The sky marker (AC-12-3, design section 6.3): by day, beside the sky picture, a `constantinfinite` light that only camera
+# rays see, in a light group of its own, so the film's RADIANCE_GROUP output for that group, divided by its radiance, is
+# the share of each pixel's camera paths that reach the environment directly or through architectural glass (LuxCore
+# passes a camera ray through `archglass`, three times in four, weighting it up), times the glass's transmission. Its
+# `importance` 0 keeps direct-light sampling from ever picking it, and bounced paths are blind to it, so it lights nothing
+# and shows in no mirror (measured, Task 3: an importance of 1 lit a wall to 0.71 of the mark, bounced paths seeing it
+# lit the wall to 0.80 and the mirror to 0.90). Every other light stays in group 0. Its radiance, 1e-4, adds at most that
+# to a sky pixel whose radiance is about 10^4: nothing an image can show (the unlit materials' gain is the same).
+SKY_MARKER_LIGHT = "skymark"
+SKY_MARKER_GROUP = 1
+SKY_MARKER_RADIANCE = 1e-4
 
 
 def _add_sky_texture(props: pyluxcore.Properties, texture: dict, day: bool, gltf: Gltf, lux: Path, tunables: dict,
                      notes: list[str]) -> bool:
     """The sky map (glTF image `texture.image`, written to `<lux>/sky.<ext>`) as an `infinite` light facing as SunFlow's
     does, at gain `texture.gain` by day and that times `sky.textureNightFactor` at night (`day` false: the sun is off),
-    as LuxCore's three-component gain (R4). The map already holds SH3D's X offset and its mirror below the horizon.
-    Returns False, with a note, when the image is missing or cannot be decoded."""
+    as LuxCore's three-component gain (R4); by day the sky marker joins it. The map already holds SH3D's X offset and its
+    mirror below the horizon. Returns False, with a note, when the image is missing or cannot be decoded."""
     index = texture["image"]
     data = gltf.images[index] if 0 <= index < len(gltf.images) else b""
     suffix = _image_suffix(data)
@@ -355,6 +366,13 @@ def _add_sky_texture(props: pyluxcore.Properties, texture: dict, day: bool, gltf
                  f"{light}.gamma": SKY_TEXTURE_GAMMA,
                  f"{light}.gain": [gain] * 3,
                  f"{light}.transformation": SKY_TEXTURE_TRANSFORMATION})
+    if day:
+        marker = f"scene.lights.{SKY_MARKER_LIGHT}"
+        _set(props, {f"{marker}.type": "constantinfinite",
+                     f"{marker}.color": [SKY_MARKER_RADIANCE] * 3,
+                     f"{marker}.id": SKY_MARKER_GROUP,
+                     f"{marker}.importance": 0.0,
+                     **{f"{marker}.visibility.indirect.{kind}.enable": False for kind in ("diffuse", "glossy", "specular")}})
     return True
 
 

@@ -2,19 +2,23 @@
 """How clean a render is (UC-20): speckles, the grid pattern and the brightest highlights, per package and setting.
 
     render-core/.venv/bin/python render-core/tools/clean_check.py [NAME=]PACKAGE... [--preset NAME] [--clamp V ...]
-        [--sampler SPEC ...] [--denoise | --no-denoise] [--wsl] [--region X0,Y0,X1,Y1]
+        [--sampler SPEC ...] [--denoise | --no-denoise] [--wsl] [--region X0,Y0,X1,Y1] [--tag WORD]
 
 Renders each package (its `.sh3d_render.json`; the `.glb` it names sits beside it) with each setting, one render at a
 time, on the installed Windows renderer (`%LOCALAPPDATA%\\Sunroom\\renderer`, its `python.exe` and `sunroom_render`, on
 the GPU), or with `--wsl` in WSL with `render-core/.venv` (on the CPU). Each package is copied once into the run
-folder, `%LOCALAPPDATA%\\Sunroom\\compare\\clean-<yyyyMMdd-HHmmss>\\<package>\\package\\` (never into
-`...\\Sunroom\\jobs`, never rendered in place); each render runs there, and its images (`final.png`, `final.npz`,
-`final.exr`, `preview.png`, the OIDN guides) and `renderer.log` are then moved into `<package>\\<setting>\\`, beside
-`setting.json` and the worker's stderr. A setting is one clamp value and one sampler spec (every combination of the
-two lists):
+folder, `%LOCALAPPDATA%\\Sunroom\\compare\\clean-<yyyyMMdd-HHmmss>\\<package>\\package\\` (`clean-<WORD>-<...>` with
+`--tag WORD`, such as `clean-night-...`; never into `...\\Sunroom\\jobs`, never rendered in place); each render runs
+there, and its images (`final.png`, `final.npz`, `final.exr`, `preview.png`, the OIDN guides) and `renderer.log` are
+then moved into `<package>\\<setting>\\`, beside `setting.json` and the worker's stderr. A setting is one clamp value
+and one sampler spec (every combination of the two lists):
 
-- `--clamp V`: `render.radianceClamp`, LuxCore's `path.clamping.variance.maxvalue`; 0 is off. `Nx` is N times
-  `tone.referenceLuminance` (both from the renderer's own config). Without `--clamp`, the renderer's own value.
+- `--clamp V`: the firefly clamp, LuxCore's `path.clamping.variance.maxvalue`, in its radiance units; 0 is off. It
+  replaces both `render.radianceClamp` (packages with the sun on) and `render.radianceClampNight` (sun off), so the
+  job uses it whichever its package is. `Nx` is N times the renderer's own `tone.referenceLuminance` (191.402 since
+  Plan 2's final tone values, so `100x` is 19140.2, not the 24158.1 of `render.radianceClamp`, which was 100 times the
+  earlier 241.581): to compare with the configured clamps, give absolute values. Without `--clamp`, the renderer's own
+  value for the package (`engine.radiance_clamp`).
 - `--sampler SPEC`: LuxCore properties set over the job's own, `NAME=VALUE[,NAME=VALUE...]` (the sampler's, such as
   `sampler.type=RANDOM` or `sampler.sobol.adaptive.strength=0`, or any other: `batch.haltspp=64`,
   `film.imagepipelines.1.0.prefilter.enable=1`), or `default` for none.
@@ -24,12 +28,14 @@ Prints one JSON line per render: the package, the setting, the renderer's device
 - `speckles`: isolated bright pixels of final.png (more than 96 of 255 above the brightest of their 8 neighbours), as
   `ImageMetrics.isolatedBrightPixels` counts them in the plugin (`speckles` below);
 - `gridPeak`: the largest peak of the 2-D FFT of the luma of a flat region of final.png, other than the mean and the
-  shading (`grid_peak` below), relative to the mean, and the region (`--region`, or the flattest one found);
+  shading (`grid_peak` below), relative to the mean, and the region (`--region`, or the flattest one found); null, with
+  a note, when no region is flat and mid-grey (a dark night render can have none: give `--region` then);
 - `brightest1pct`: the mean Rec. 709 luminance of the brightest 1 % of final.npz's linear pixels, to see a clamp
   darken the highlights.
 
-Progress goes to stderr. Exit code 1 when a render did not end `done`. The worker side (`--worker`) is what runs a
-render, in the renderer's own Python: it is not for people.
+A number that cannot be measured (no flat region, an unreadable `final.png` or `final.npz`) is null or left out, and
+`measureNotes` says why: the run goes on. Progress goes to stderr. Exit code 1 when a render did not end `done`. The
+worker side (`--worker`) is what runs a render, in the renderer's own Python: it is not for people.
 """
 import argparse
 import json
@@ -164,6 +170,13 @@ def parse_clamp(text: str) -> str:
     return text
 
 
+def parse_tag(text: str) -> str:
+    """A word for the run folder's name: letters, digits, `-` and `_` only (no path)."""
+    if not text or not all(c.isascii() and (c.isalnum() or c in "-_") for c in text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a word of letters, digits, - and _")
+    return text
+
+
 def label(clamp: str | None, spec: str) -> str:
     parts = ([] if clamp is None else [f"clamp-{clamp}"]) + ([] if spec == "default" else [spec])
     name = "_".join(parts) or "default"
@@ -185,10 +198,15 @@ def work(json_path: Path, setting_path: Path) -> int:
     config = load_config()
     tunables = json.loads(json.dumps(config.tunables))
     clamp = setting["clamp"]
-    if clamp is not None:
+    if clamp is not None:  # both clamps: the job takes the one its package's sun calls for
         value = float(clamp[:-1]) * tunables["tone"]["referenceLuminance"] if clamp.endswith("x") else float(clamp)
-        tunables.setdefault("render", {})["radianceClamp"] = value
+        tunables.setdefault("render", {}).update(radianceClamp=value, radianceClampNight=value)
     config = Config(config.thresholds, tunables)
+    render = json.loads(json_path.read_text(encoding="utf-8"))
+    sun = render["environment"]["sun"]["enabled"]
+    used = tunables.get("render", {}).get("radianceClamp" if sun else "radianceClampNight")
+    if used is None:  # an installed renderer older than the night clamp: one clamp for every package
+        used = tunables.get("render", {}).get("radianceClamp")
     own_settings = RenderJob._settings
 
     def settings(self, *args, **kwargs):
@@ -205,7 +223,7 @@ def work(json_path: Path, setting_path: Path) -> int:
 
     request = RenderRequest(json_path, setting["device"], setting["preset"], setting["denoise"])
     done = RenderJob(request, emit, config, devices.probe()).run()
-    done["radianceClamp"] = tunables.get("render", {}).get("radianceClamp")
+    done["radianceClamp"], done["sun"] = used, sun
     print(json.dumps(done), flush=True)
     return 0 if done["type"] == "done" else 1
 
@@ -257,13 +275,33 @@ def render(json_path: Path, out: Path, setting: dict, python: list[str], convert
 
 
 def measure(out: Path, region: tuple[int, int, int, int] | None) -> dict:
+    """speckles, gridPeak (and its region) and brightest1pct of the render in `out`. Never raises: what cannot be
+    measured is null or left out, and `measureNotes` says why (a dark render with no flat mid-grey region has no
+    gridPeak; a missing or broken `final.png` or `final.npz` loses what it gives)."""
     from sunroom_render.linear_image import LinearImage
 
-    with Image.open(out / "final.png") as image:
-        rgb8 = np.asarray(image.convert("RGB"))
-    region = region or flattest_region(rgb8)
-    return {"speckles": speckles(rgb8), "gridPeak": round(grid_peak(rgb8, region), 5), "gridRegion": list(region),
-            "brightest1pct": round(brightest_mean(LinearImage.load(out / "final.npz").radiance), 4)}
+    result, notes = {}, []
+    try:
+        with Image.open(out / "final.png") as image:
+            rgb8 = np.asarray(image.convert("RGB"))
+    except Exception as error:
+        rgb8 = None
+        notes.append(f"final.png: {type(error).__name__}: {error}")
+    if rgb8 is not None:
+        result["speckles"] = speckles(rgb8)
+        result |= {"gridPeak": None, "gridRegion": None}
+        try:
+            found = region or flattest_region(rgb8)
+            result |= {"gridPeak": round(grid_peak(rgb8, found), 5), "gridRegion": list(found)}
+        except Exception as error:  # ValueError: no flat mid-grey region (a dark render); give --region
+            notes.append(f"gridPeak: {type(error).__name__}: {error}")
+    try:
+        result["brightest1pct"] = round(brightest_mean(LinearImage.load(out / "final.npz").radiance), 4)
+    except Exception as error:
+        notes.append(f"brightest1pct: final.npz: {type(error).__name__}: {error}")
+    if notes:
+        result["measureNotes"] = notes
+    return result
 
 
 def main(argv=None) -> int:
@@ -282,6 +320,7 @@ def main(argv=None) -> int:
     parser.add_argument("--no-denoise", dest="denoise", action="store_false", default=None)
     parser.add_argument("--wsl", action="store_true", help="render in WSL on the CPU, not on the Windows GPU")
     parser.add_argument("--region", help="gridPeak's region X0,Y0,X1,Y1 (default: the flattest one found)")
+    parser.add_argument("--tag", type=parse_tag, help="a word in the run folder's name: clean-WORD-<time>")
     args = parser.parse_args(argv)
     for spec in args.sampler:
         parse_spec(spec)  # fails early on a bad spec
@@ -295,7 +334,8 @@ def main(argv=None) -> int:
         if not exe.is_file():
             sys.exit(f"clean_check: {exe} not found: run render-core/tools/install_windows.sh")
         python, convert, device = [str(exe), "-X", "utf8"], windows_path, "gpu"
-    run = wsl_path(local) / "Sunroom" / "compare" / ("clean-" + time.strftime("%Y%m%d-%H%M%S"))
+    run = wsl_path(local) / "Sunroom" / "compare" / ("-".join(["clean", *filter(None, [args.tag]),
+                                                               time.strftime("%Y%m%d-%H%M%S")]))
     run.mkdir(parents=True)
     log(f"run folder {windows_path(run)}")
 
@@ -312,7 +352,7 @@ def main(argv=None) -> int:
                 out = run / name / label(clamp, spec)
                 log(f"{name}: {out.name}")
                 done = render(copy, out, setting, python, convert)
-                line = {"package": name, "setting": out.name, "clamp": clamp,
+                line = {"package": name, "setting": out.name, "clamp": clamp, "sun": done.get("sun"),
                         "radianceClamp": done.get("radianceClamp"), "luxcore": setting["luxcore"],
                         "denoise": args.denoise, "preset": args.preset, "type": done["type"]}
                 if done["type"] == "done":

@@ -240,7 +240,8 @@ class RenderJob:
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
                 if not self._stop.is_set():
-                    settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit)
+                    sun = render["environment"]["sun"]["enabled"]  # which firefly clamp (radiance_clamp)
+                    settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
                         preparing = not lux.config.HasCachedKernels()
@@ -354,7 +355,9 @@ class RenderJob:
         return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
 
     def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
-                  denoise: bool, unlit: bool) -> pyluxcore.Properties:
+                  denoise: bool, unlit: bool, sun: bool) -> pyluxcore.Properties:
+        """The job's LuxCore settings; `sun` is the package's `environment.sun.enabled` (the firefly clamp's
+        choice, radiance_clamp)."""
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -380,9 +383,9 @@ class RenderJob:
             "film.outputs.1.type": "RGB",
             "film.outputs.1.filename": str(folder / "final.exr"),
         }
-        clamp = self._config.tunables["render"]["radianceClamp"]
+        clamp = radiance_clamp(self._config.tunables, sun)
         if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
-            values["path.clamping.variance.maxvalue"] = float(clamp)
+            values["path.clamping.variance.maxvalue"] = clamp
         if halts.samples is not None:
             values["batch.haltspp"] = halts.samples
         # No batch.halttime: the time halt is the engine's (_render), see the module docstring (R-T7d)
@@ -530,6 +533,21 @@ class RenderJob:
 
     def _elapsed(self) -> float:
         return _round(time.monotonic() - self._started)
+
+
+def radiance_clamp(tunables: dict, sun: bool) -> float:
+    """The firefly clamp (UC-20, design section 6.5) for a package whose sun is on (`sun`, its
+    `environment.sun.enabled`) or off: LuxCore's `path.clamping.variance.maxvalue`, in its radiance units; 0 is off.
+    It limits each sample's radiance, not a light. Both values are in `render` of config/tunables.json, each chosen
+    with tools/clean_check.py by one rule (the largest value that leaves at most a tenth of the unclamped speckles
+    while the brightest 1 % loses under 10 % of its mean): `radianceClamp` on the golden day renders (Plan 2 Task 5),
+    `radianceClampNight` on the golden night renders (Plan 2's final fix wave; no value met the rule on all three
+    night homes, so it is the one meeting it on the most with the fewest speckles: docs/phase2-log.md). A day clamp
+    sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5 to 41 in the night
+    renders), which the night's automatic exposure then brightens; the sun flag tells the two light scales apart, so
+    a lamp-lit day scene (sun on) keeps the day clamp."""
+    render = tunables["render"]
+    return float(render["radianceClamp"] if sun else render["radianceClampNight"])
 
 
 def unlit_film_outputs(first: int, folder: Path) -> dict[str, object]:

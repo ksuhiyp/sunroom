@@ -1235,15 +1235,15 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
 
 def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False, unlit: bool = False,
                      halts: _Halts = _Halts(samples=16, time_s=None, depth=8),
-                     tunables: dict | None = None) -> pyluxcore.Properties:
+                     tunables: dict | None = None, sun: bool = True) -> pyluxcore.Properties:
     """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU. `tunables`
-    replaces config/tunables.json."""
+    replaces config/tunables.json; `sun` is the package's environment.sun.enabled."""
     cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
     probe = Probe(luxcore=pyluxcore.Version(), devices=cuda, optix=optix, notes=[])
     config = CONFIG if tunables is None else type(CONFIG)(CONFIG.thresholds, tunables)
     job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), config, probe)
     selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
-    return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit)
+    return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit, sun)
 
 
 @pytest.mark.parametrize("gpu", [True, False])
@@ -1269,6 +1269,46 @@ def test_UC_20_clamp_comes_from_the_tunables(gpu):
     assert settings.Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(clamp)
     off = luxcore_settings(gpu=gpu, tunables=TUNABLES | {"render": TUNABLES["render"] | {"radianceClamp": 0}})
     assert not off.IsDefined("path.clamping.variance.maxvalue")
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_UC_20_a_package_without_sun_takes_the_night_clamp(gpu):
+    """UC-20, the night twin of the test above: a package whose environment.sun.enabled is false (a night, lamps only)
+    is clamped at render.radianceClampNight, chosen with tools/clean_check.py on the golden night renders; the day
+    clamp sits at sun and sky radiance, far above a lamp-lit night's fireflies. 0 leaves the clamp unset, and the night
+    value never reaches a package with the sun on."""
+    night, day = TUNABLES["render"]["radianceClampNight"], TUNABLES["render"]["radianceClamp"]
+    assert 0 < night < day
+    settings = luxcore_settings(gpu=gpu, sun=False)
+    assert settings.IsDefined("path.clamping.variance.maxvalue")
+    assert settings.Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(night)
+    off = luxcore_settings(gpu=gpu, sun=False,
+                           tunables=TUNABLES | {"render": TUNABLES["render"] | {"radianceClampNight": 0}})
+    assert not off.IsDefined("path.clamping.variance.maxvalue")
+    day_only_off = TUNABLES | {"render": TUNABLES["render"] | {"radianceClamp": 0}}
+    assert luxcore_settings(gpu=gpu, sun=False, tunables=day_only_off).Get(
+        "path.clamping.variance.maxvalue").GetFloat() == pytest.approx(night)
+    assert luxcore_settings(gpu=gpu, sun=True).Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(day)
+
+
+@pytest.mark.parametrize("sun", [True, False])
+def test_UC_20_a_job_takes_the_clamp_its_package_sun_calls_for(tmp_path, probe, monkeypatch, sun):
+    """UC-20: the job reads environment.sun.enabled from its package and hands it to the settings, so the fixture at
+    night (sun off) renders with the night clamp and by day with the day clamp (a tiny CPU render)."""
+    seen = []
+    own_settings = RenderJob._settings
+
+    def settings(self, *args, **kwargs):
+        properties = own_settings(self, *args, **kwargs)
+        seen.append(properties.Get("path.clamping.variance.maxvalue").GetFloat())
+        return properties
+
+    monkeypatch.setattr(RenderJob, "_settings", settings)
+    path = package(tmp_path, quality={"haltSamples": 1}, sun=sun, width=32, height=24)
+    result, _, _ = render(path, probe, device="cpu")
+    assert result["type"] == "done", result
+    expected = TUNABLES["render"]["radianceClamp" if sun else "radianceClampNight"]
+    assert seen == [pytest.approx(expected)]
 
 
 @pytest.mark.parametrize("gpu", [True, False])

@@ -595,6 +595,20 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   package carries `tonemap` and the `exposure_EV` the job starts with (−20 to 20, the schema's range; GPU Photo's
   brightness from Phase 2 Plan 2 Task 4); the protocol's `tone` message changes the exposure of a running or finished
   job. The re-tone bar is TH-35 (proposed: 2 s at 1024 × 768), `checks.retoneMax_s`.
+- **Fireflies** (UC-20, design §6.5; LuxCore's side, before any toning): the renderer sets LuxCore's variance clamp,
+  `path.clamping.variance.maxvalue`, in LuxCore's radiance units, from `render` in `config/tunables.json`:
+  `radianceClamp` (24158.1) when the package's `environment.sun.enabled` is true, `radianceClampNight` (1600) when it
+  is false; 0 is off (`engine.radiance_clamp`). It limits each sample, not a light: lamps keep their power. A clamp
+  chosen on day scenes sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5
+  to 41 in the night renders), which the night's automatic exposure then brightens; the sun flag tells the two light
+  scales apart, so a lamp-lit scene with the sun on keeps the day clamp. Both values come from
+  `render-core/tools/clean_check.py` and one rule (the largest value that leaves at most a tenth of the unclamped
+  speckles while the brightest 1 % of the linear image loses under 10 % of its mean): the day value from Modern Flat
+  and Example7 by day (Plan 2 Task 5); the night value from the golden night renders, `example7-night`,
+  `modern-flat-night` and `rent-A9` (Plan 2's final fix wave). No night value met the rule on all three: on
+  `example7-night` and `rent-A9` the brightest 1 % (lamps seen directly) loses more than 10 % at every value that
+  takes speckles away, so the night value is the one that meets it on the most homes (`modern-flat-night`, from about
+  1400 to 3000) with the fewest speckles (`docs/phase2-log.md`, Plan 2, “Clean images”).
 - **How the tone, sky and night figures are measured** (Task 11; `plugin/tools/compare.py --summary RUN [--no-sky
   FOLDER]` recomputes them, reading only; the regions are `LOOK_BOXES` in `compare.py`, the case lists `DAY_CASES`,
   `GOLDEN_DAY_CASES`, `NIGHT_PAIRS` and `NIGHT_SKY_CASE` beside it):

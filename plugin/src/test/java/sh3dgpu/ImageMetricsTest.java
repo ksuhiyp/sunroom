@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.awt.image.BufferedImage;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * The speckle count of UC-20 (design section 6.5), {@link ImageMetrics#isolatedBrightPixels}, on drawn images: plain
@@ -19,13 +21,23 @@ class ImageMetricsTest {
   private static final int WHITE = 0xFFFFFF;
 
   private static BufferedImage grey() {
+    return filled(GREY & 0xFF);
+  }
+
+  /** An image of the grey whose components are all {@code value}. */
+  private static BufferedImage filled(int value) {
     BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
     for (int y = 0; y < HEIGHT; y++) {
       for (int x = 0; x < WIDTH; x++) {
-        image.setRGB(x, y, GREY);
+        image.setRGB(x, y, grey(value));
       }
     }
     return image;
+  }
+
+  /** The RGB of the grey whose components are all {@code value} (0 to 255). */
+  private static int grey(int value) {
+    return (value << 16) | (value << 8) | value;
   }
 
   @Test
@@ -36,6 +48,33 @@ class ImageMetricsTest {
     image.setRGB(20, 12, WHITE);
     image.setRGB(33, 24, WHITE);
     assertEquals(3, ImageMetrics.isolatedBrightPixels(image));
+  }
+
+  /**
+   * The 96 of the metric's definition, pinned: a grey pixel exactly 96 of 255 above the brightest of its 8 neighbours
+   * is no speckle, 97 above is one (the luma of a grey is exact). clean_check.py's test pins the same.
+   */
+  @ParameterizedTest(name = "UC-20: {0} above the brightest neighbour is {1} speckle(s)")
+  @CsvSource({"96, 0", "97, 1"})
+  @Tag("UC-20")
+  void UC_20_theStepIsMoreThan96AboveTheBrightestNeighbour(int above, int count) {
+    BufferedImage image = filled(100);
+    image.setRGB(21, 12, grey(110)); // the brightest of the pixel's neighbours; the other seven are 100
+    image.setRGB(20, 12, grey(110 + above));
+    assertEquals(count, ImageMetrics.isolatedBrightPixels(image));
+  }
+
+  /** The border rows and columns have no full neighbourhood and are never counted. */
+  @Test
+  @Tag("UC-20")
+  void UC_20_aWhitePixelOnTheBorderIsNoSpeckle() {
+    BufferedImage image = grey();
+    image.setRGB(5, 0, WHITE);
+    image.setRGB(17, HEIGHT - 1, WHITE);
+    image.setRGB(0, 13, WHITE);
+    image.setRGB(WIDTH - 1, 8, WHITE);
+    image.setRGB(0, 0, WHITE);
+    assertEquals(0, ImageMetrics.isolatedBrightPixels(image));
   }
 
   @Test

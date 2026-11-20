@@ -1367,14 +1367,27 @@ def test_AC_12_3_sky_colour_image_matches_the_rendered_sky(tmp_path, width, heig
     assert np.abs(rendered[inside] - expected[inside] ** 2.2).max() <= 0.05
 
 
+def composite_expected(image, exposure_ev):
+    """What the sky composite should show at each pixel, worked out here from the layers (design section 6.3, contract
+    section 13), for an image without unlit layers and a filmic curve: (1 - s) x the toned background + s x D x 255,
+    the background being (radiance - the sky's radiance) / (1 - s) at the image's exposure, D the picture's colour the
+    composite paints (through the glass's tint)."""
+    _, auto = tone.display(image, exposure_ev, CONFIG.tunables)  # the automatic EV only
+    scale = np.float32(2.0 ** (auto + exposure_ev))
+    s = np.clip(image.sky_mask, 0, 1)[..., None]
+    rest = np.maximum(image.radiance - image.sky_radiance, 0) * scale
+    background = np.where(s < 1, rest / np.maximum(1 - s, np.float32(1e-6)), 0)
+    return (1 - s) * tone.srgb_encode(tone.filmic(background)) * 255 + s * image.sky_colour * 255
+
+
 @pytest.mark.parametrize("glass", ["open", "glazed"])
 def test_AC_12_3_the_window_shows_the_pictures_colour(tmp_path, glass):
-    """By day, seen from a room, the toned image shows the sky picture's own colour (sky_colour_image x 255) through an
-    open window within 2 levels, at the automatic exposure and one stop either side, while the wall beside it follows the
-    exposure. Through architectural glass it shows the glass's transmission of that colour, the rest being what the glass
-    reflects: LuxCore's archglass passes 98.8 to 100 % across this pane (less where the view is oblique), so with this
-    map's pure red against the room the glazed window is within 3 levels of the picture's colour and within 1 on average
-    (the brief's 2 holds where the glass passes 99 % or more)."""
+    """By day, seen from a room, at the automatic exposure and one stop either side (ruling R15): through an open window
+    the toned image shows the sky picture's own colour (sky_colour_image x 255) within 2 levels. Through architectural
+    glass every pixel is the composite's own blend within 2 levels, (1 - s) x the toned background (what the glass
+    reflects) + s x the picture's colour through the glass, and where the glass passes 99 % or more (s >= 0.99) the
+    picture's colour itself within 2 (LuxCore's archglass passes 98.8 to 100 % across this pane, less where the view is
+    oblique). The wall beside the windows follows the exposure."""
     png = sky_map()
     package = window_wall_package(png, room=True)
     image = render_with_sky_layers(package, tmp_path)
@@ -1385,9 +1398,12 @@ def test_AC_12_3_the_window_shows_the_pictures_colour(tmp_path, glass):
     walls = []
     for offset in EXPOSURE_OFFSETS:
         rgb, _ = tone.display(image, offset, CONFIG.tunables)
-        error = np.abs(pixels_of(rgb, boxes).astype(float) - picture)
-        assert error[clear].max() <= 2, offset
-        assert error.max() <= (2 if glass == "open" else 3) and error.mean() <= 1, offset
+        shown = pixels_of(rgb, boxes).astype(float)
+        if glass == "open":
+            assert np.abs(shown - picture).max() <= 2, offset
+        else:
+            assert np.abs(shown - pixels_of(composite_expected(image, offset), boxes)).max() <= 2, offset
+            assert np.abs(shown[clear] - picture[clear]).max() <= 2, offset
         walls.append(pixels_of(rgb, WALL_PIXELS[:1]).mean())
     assert clear.mean() > 0.5
     assert walls[0] < walls[1] < walls[2]

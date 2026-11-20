@@ -271,16 +271,24 @@ with the physical sky are not touched.
   the renderer gives it to LuxCore, the picture facing as `skytex` does, its columns wrapping and its rows held at the
   zenith), computed once per job; through tinted glass (channels passing more than 0.001 apart) it is scaled per
   channel by the transmission over its largest channel, in linear light. The sky's radiance: the film's `EMISSION`
-  where s > 0 (what the camera sees directly or through archglass), and for a denoised final image shifted by the
-  denoiser's change there, so that the radiance minus it is what the raw film holds besides the sky.
+  where s > 0 (what the camera sees directly or through archglass), so that the radiance minus it is what the raw film
+  holds besides the sky. For a denoised final image it is corrected so that the denoised radiance minus it is a
+  denoised background (`engine.rebase_on_denoised`): a pixel the sky covers in part (s at most 0.9 times the largest s
+  within 3 pixels) takes as background the mean denoised radiance of the pixels within 3 pixels that the sky does not
+  touch (the frame, wall or ground beside it), any other the raw remainder. Without it the denoiser's moves across a
+  window's edges left dark specks and halos in its rim (at 128 × 96, 64 samples: up to 63–115 levels below and 16–24
+  above the pixels round them), and the raw remainder the raw film's grain (up to 89 levels at 64 × 48).
 - **`final.npz`** carries the three as `sky_mask` (height × width), `sky_colour` and `sky_radiance` (height × width × 3),
   float32, top row first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file
   have none, and a 0.2.0 file re-tones byte for byte as before (Review focus 4). §13 says how they are toned.
 - **As measured.** Task 3's window wall (`render-core/tests/test_scene_loader.py`, the `AC_12_3` tests): an open
-  window shows the picture's colour within 2 levels at −1, 0 and +1 EV; a clear archglass window within 2 where it
-  passes 99 % or more and within 3 elsewhere (the pane passes 98.8–100 %, less where the view is oblique; the rest is
-  what the glass reflects), 1 on average; at a window frame's edge a pixel is (1 − s) × the frame + s × the picture's
-  colour within 3 levels, with no halo (Review focus 2). Cost at 1024 × 768 (CPU, WSL): the picture along the camera's
+  window shows the picture's colour within 2 levels at −1, 0 and +1 EV; through clear archglass every pixel is the
+  composite's blend, (1 − s) × the toned background + s × the picture's colour, within 2 levels, and the picture's
+  colour itself within 2 where the glass passes 99 % or more (the pane passes 98.8–100 %, less where the view is
+  oblique; the rest shows what the glass reflects); at a window frame's edge a pixel is (1 − s) × the frame + s × the
+  picture's colour within 3 levels, with no halo (Review focus 2), and on the denoised final image of the fixture a
+  rim pixel lies between the pixels beside it and the picture's colour (`test_engine.py`, 0 levels outside, 3 allowed).
+  Cost at 1024 × 768 (CPU, WSL): the picture along the camera's
   rays 0.2 s once per job; each preview 0.05 to 0.10 s more (the sky 7 to 25 % of the image; TH-04: 1 s). The visible-sky figures above (2.89 and 3.54 ×
   SunFlow) are Plan 2's: the composite changes them, and Task 6's comparison run measures them again.
 

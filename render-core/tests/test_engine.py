@@ -587,6 +587,45 @@ def test_AC_12_3_final_npz_carries_the_sky_layers_and_retone_keeps_them(tmp_path
     assert without.sky_mask is None and without.sky_colour is None and without.sky_radiance is None
 
 
+def rim_excess(image, exposure_ev, radius=3):
+    """For each pixel the sky covers in part (0.2 < s < 0.8) with a pixel at s = 0 within `radius`: how many levels the
+    toned image puts it outside the range of those pixels' toned colours and the picture's colour there (0 inside it).
+    Such a pixel is a blend of the frame, wall or ground beside it and the sky: above that range is a halo, below it a
+    dark speck."""
+    rgb = tone.display(image, exposure_ev, TUNABLES)[0].astype(float)
+    mask, picture = image.sky_mask, image.sky_colour * 255
+    excess = []
+    for row, column in zip(*np.nonzero((mask > 0.2) & (mask < 0.8))):
+        around = (slice(max(row - radius, 0), row + radius + 1), slice(max(column - radius, 0), column + radius + 1))
+        beside = rgb[around][mask[around] == 0]
+        if len(beside):
+            low = np.minimum(beside.min(axis=0), picture[row, column])
+            high = np.maximum(beside.max(axis=0), picture[row, column])
+            excess.append(max((rgb[row, column] - high).max(), (low - rgb[row, column]).max(), 0))
+    return np.array(excess)
+
+
+@pytest.mark.parametrize("glass", [False, True], ids=["open window", "archglass"])
+def test_AC_12_3_window_rims_blend_without_a_halo_on_the_denoised_image(tmp_path, probe, glass):
+    """Review focus 2 on the default path, final.png denoised: a rim pixel of the window (the sky covering it in part)
+    lies between the pixels beside it and the picture's colour, within 3 levels, at -1, 0 and +1 EV (measured: 0). The
+    denoiser moves light across the window's edges (and smooths the glass's random pass-through), so the denoised
+    radiance minus the raw film's sky share leaves dark specks and halos there: with engine.rebase_on_denoised's call
+    removed, up to 63 to 115 levels below and 16 to 24 above; with its correction subtracted, up to 99 to 105 below and
+    21 to 40 above (Task 3 fix round 1); the raw remainder as background left the raw film's grain (up to 89 levels at
+    64 x 48). At 128 x 96, 64 samples, the fixture's window seen from the room."""
+    folder = tmp_path / "job"
+    path = package(folder, {"haltSamples": 64, "haltTime_s": None}, glass=glass, sky_texture=sky_picture(), width=128,
+                   height=96)
+    done, _, _ = render(path, probe, device="cpu", denoise=True)
+    assert done["type"] == "done" and oidn_runs(folder) == 1, done
+    image = LinearImage.load(folder / "final.npz")
+    for exposure in (-1.0, 0.0, 1.0):
+        excess = rim_excess(image, exposure)
+        assert len(excess) > 40, exposure  # the window's four edges are there to be checked
+        assert excess.max() <= 3, (exposure, excess.max(), int((excess > 3).sum()))
+
+
 def test_AC_12_3_no_sky_layers_at_night(tmp_path, probe):
     """At night the sky picture is dim (Plan 2) and not drawn at its own colour: no sky layer."""
     done, _, _ = render(package(tmp_path / "job", glass=False, sun=False, sky_texture=sky_picture()), probe,

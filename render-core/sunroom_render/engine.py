@@ -87,6 +87,7 @@ _TINT_EPSILON = 1e-3  # a glass whose channels pass within this of each other is
 SETTLE_RADIUS_PX = 7  # the sky's coverage inside a window is averaged over a 15 x 15 box (_settled)
 SETTLE_FLOOR = 0.05  # a mark below this is no sky: a wall, a frame, the pixel filter's tail beside them
 SETTLE_NEAR = 0.9  # near a window's edge, a mark this close to the window's mean is taken as the window's
+REBASE_RADIUS_PX = 3  # a rim pixel of a denoised image takes its background from the pixels beside it within this
 
 
 @dataclass
@@ -518,7 +519,7 @@ class RenderJob:
         raw = None
         if denoise:
             if self._sky is not None:
-                raw = radiance[::-1].copy()  # the sky's share is that of the raw film: rebase_on_denoised
+                raw = radiance[::-1].copy()  # the raw film, for rebase_on_denoised
             linear = pyluxcore.Properties()
             linear.Set(pyluxcore.Property("index", LINEAR))
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, linear)
@@ -788,13 +789,37 @@ def _through_glass(colour: np.ndarray, seen: np.ndarray, sky: np.ndarray) -> np.
 
 
 def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.ndarray, raw: np.ndarray) -> None:
-    """For a denoised final image: changes `sky_radiance` (in place) where the sky covers the pixel so that the denoised
-    radiance minus it is what the raw film holds besides the sky (raw - EMISSION), as for an image that is not denoised.
-    Through glass the sky's share follows the raw film's random pass-throughs, which the denoiser smooths away: the
-    denoised radiance minus the raw share would leave bright and dark specks of sky in the background tone.display puts
-    back. `denoised` and `raw` are top row first."""
+    """For a denoised final image: changes `sky_radiance` (in place, by a correction added where the sky covers the
+    pixel) so that the denoised radiance minus it is the background tone.display puts back, denoised too. `denoised` and
+    `raw` are top row first.
+
+    The film's EMISSION is the sky's share of the raw film, sample for sample; the denoiser moves light across the edges
+    of a window (and smooths the random pass-through of glass), so the denoised radiance minus that share left, in the
+    rim pixels the sky covers in part, bright halos and black specks (where it falls below 0); the raw remainder (raw -
+    EMISSION) left the raw film's grain there instead (Task 3, fix round 1: up to 89 levels below the pixels round it at 64
+    samples, a halo of up to 36 levels without the correction). So a pixel the sky covers in part takes as its
+    background the mean of the denoised radiance of the pixels the sky does not touch (s = 0) within REBASE_RADIUS_PX:
+    the frame, the wall or the ground beside it, as the denoiser left them; the pixel is then toned as (1 - s) x that +
+    s x the picture's colour. In part: s at most SETTLE_NEAR times the largest s within REBASE_RADIUS_PX, so that a pixel
+    wholly behind a pane that passes less than all the light (s 0.92, say) keeps the glass's reflection as its
+    background. A pixel with no pixel at s = 0 near (inside a bar under REBASE_RADIUS_PX wide), and any other pixel the
+    sky covers, take the raw remainder (the radiance minus it is raw - EMISSION)."""
     sky = mask > 0
-    sky_radiance[sky] += denoised[sky] - raw[sky]
+    if not sky.any():
+        return
+    weight = (mask == 0).astype(np.float64)
+    count = _box_sum(weight, REBASE_RADIUS_PX)
+    beside = np.stack([_box_sum(denoised[..., channel] * weight, REBASE_RADIUS_PX) for channel in range(3)], axis=2)
+    beside /= np.maximum(count, 1)[..., None]
+    largest = mask
+    for _ in range(REBASE_RADIUS_PX):
+        largest = _spread(largest, np.maximum)
+    partly = (mask <= SETTLE_NEAR * largest) & (count > 0)
+    # The background in the radiance: (1 - s) x the pixels beside, or the raw remainder; the correction to the sky's share
+    # makes `denoised - sky_radiance` that
+    background = np.where(partly[..., None], (1 - mask)[..., None] * beside, raw - sky_radiance).astype(np.float32)
+    correction = denoised - background - sky_radiance
+    sky_radiance[sky] += correction[sky]
 
 
 def retone(job: Path, exposure_ev: float, config: Config) -> dict:

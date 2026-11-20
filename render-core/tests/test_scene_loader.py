@@ -1119,7 +1119,7 @@ def test_the_sun_stays_with_a_sky_texture(tmp_path):
     assert props.Get(f"{sun}.dir").GetFloats() == pytest.approx(toward_the_sun, abs=FLOAT32_TOLERANCE)
     assert lights_of_type(scene, "sky2") == []
     [(sky, props)] = lights_of_type(scene, "infinite")
-    assert props.Get(f"{sky}.gain").GetFloats() == pytest.approx([SKY_GAIN] * 3, abs=TOLERANCE)
+    assert props.Get(f"{sky}.gain").GetFloats() == pytest.approx([SKY_GAIN] * 3, rel=1e-6)  # GetFloats() is float32
     assert Path(props.Get(f"{sky}.file").GetString()).read_bytes() == package.gltf.images[0]
     assert (stats.sun, stats.notes) == (True, ())
 

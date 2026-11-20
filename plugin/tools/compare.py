@@ -2,6 +2,7 @@
 """GPU renders beside SunFlow's (UC-31): the comparison packages rendered on the Windows GPU and laid out side by side.
 
     render-core/.venv/bin/python plugin/tools/compare.py [--cases ID,...] [--preset standard]
+    render-core/.venv/bin/python plugin/tools/compare.py --calibration [--cases ID,...] [--from RUN]
 
 ``ComparisonWinTest`` (``windows_test.sh --select ComparisonWinTest``) leaves, per case, a folder
 ``plugin/build/windows-out/compare/<id>/`` with the GPU package (``<name>.sh3d_render.json`` and its ``.glb``) and a
@@ -23,6 +24,13 @@ for a case that could not be compared. ``logAverageLuminance`` is the L̄ of the
 (Rec. 709 luminance, black pixels counted at ``tone.luminanceFloor``): the value ``tone.referenceLuminance`` is set
 from (the median of the golden day homes'). ``render_s`` is the renderer's ``done.times.render_s``. The GPU radiance
 is the job's ``final.npz`` (``sunroom_render.linear_image``).
+
+``--calibration`` renders only the calibration homes (``ComparisonWinTest`` with ``-Dsunroom.calibration=true``
+leaves a ``patches.json`` beside each of their packages) into ``<yyyyMMdd-HHmmss>-calibration``, then measures each
+patch (24 x 24 px boxes of ``patches.json``): the mean of SunFlow's ``lin()`` and of the GPU's linear radiance
+(``final.npz``), SunFlow clipped when any channel of any of its pixels there is at ``CLIP_LEVEL`` or more. It writes
+``calibration.json`` (the patches and the rows) and ``calibration.md``, the ratio table of contract §8 step 5
+(``calibration_rows``). ``--calibration --from RUN`` measures a run folder already rendered, rendering nothing.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
@@ -63,10 +71,15 @@ def log(message):
 
 # ---- the numbers ----
 
+def decode(encoded) -> np.ndarray:
+    """The sRGB decode (IEC 61966-2-1) of values in 0..1: float64 of the same shape."""
+    encoded = np.asarray(encoded, dtype=np.float64)
+    return np.where(encoded <= 0.04045, encoded / 12.92, ((encoded + 0.055) / 1.055) ** 2.4)
+
+
 def lin(rgb8) -> np.ndarray:
     """The sRGB decode of 8-bit values: float64 in 0..1 of the same shape."""
-    encoded = np.asarray(rgb8, dtype=np.float64) / 255
-    return np.where(encoded <= 0.04045, encoded / 12.92, ((encoded + 0.055) / 1.055) ** 2.4)
+    return decode(np.asarray(rgb8, dtype=np.float64) / 255)
 
 
 def srgb(linear) -> np.ndarray:
@@ -189,7 +202,9 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
 # ---- the run folder ----
 
 def _json_safe(value):
-    """`value` with every NaN or infinite float replaced by None, for strict JSON."""
+    """`value` with every NaN or infinite float replaced by None and NumPy scalars made Python ones, for strict JSON."""
+    if isinstance(value, np.generic):
+        value = value.item()
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, dict):
@@ -235,6 +250,276 @@ def write_index(run: Path, reports: dict) -> None:
         parts += [f"<p>{html.escape(note)}</p>" for note in report["notes"]]
         parts.append("</section>")
     (run / "index.html").write_text("\n".join(parts) + "\n", encoding="utf-8")
+
+
+# ---- calibration (contract §8: AC-11-3, AC-19-1) ----
+
+PATCHES_FILE = "patches.json"  # beside a calibration package (ComparisonWinTest, CalibrationScenes.patchesJson)
+TOLERANCE = 0.10  # every ratio within 10 % of its expected value (Phase 2 Plan 2, Task 11, Step 2)
+CEILING_REFERENCE = 0xD0  # SH3D's default ceiling and home light channel: colour factor 1 (contract §7, §8)
+SUNFLOW_CEILING_DROP_CM = 25  # SunFlow's ceiling light: a 20 cm sphere 25 cm under the ceiling (PR:347-353)
+GPU_CEILING_DROP_CM = 1  # the GPU's: the room outline 0.01 m under the ceiling, facing down (contract §8)
+CEILING_CELLS = 200  # the ceiling light's outline is integrated over this many cells a side
+POWERS = (1, 0.5, 0.25)
+POINT_COLOURS = ("white", "red", "warm")
+CHANNELS = "rgb"
+
+
+def power_name(power) -> str:
+    """A power as the case ids write it: 1, 0.5, 0.25 (CalibrationScenes.powerName)."""
+    return str(int(power)) if float(power).is_integer() else str(float(power))
+
+
+def _hex_bytes(colour: str) -> np.ndarray:
+    return np.array([int(colour[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float64)
+
+
+def light_colours(light: dict) -> tuple[list[float], list[float]]:
+    """(SunFlow's colour, the contract's linear colour) of a calibration light, per channel, 1 = white. SunFlow scales
+    a point source by its colour bytes (PR:1423-1428), a mesh light by its diffuse colour as Java 3D holds it
+    (PR:788-790) and the ceiling light by its colour / 0xD0 (PR:347-353); the contract by lin() of the same (§8)."""
+    if light["type"] == "point":
+        colour = _hex_bytes(light["colour"])
+        sunflow, contract = colour / 255, lin(colour)
+    elif light["type"] == "mesh":
+        sunflow = np.asarray(light["diffuse"], dtype=np.float64)
+        contract = decode(sunflow)
+    elif light["type"] == "ceiling":
+        colour = _hex_bytes(light["colour"])
+        sunflow, contract = colour / CEILING_REFERENCE, lin(colour) / lin(np.array([CEILING_REFERENCE]))[0]
+    else:
+        raise ValueError(f"unknown light type {light['type']!r}")
+    return [float(value) for value in sunflow], [float(value) for value in contract]
+
+
+def luminance_factor(lights: list[dict]) -> float:
+    """What the contract's colours do to a case's luminance against SunFlow's: Y(lin(c)) / Y(c) (ruling: expected GPU
+    ratio = SunFlow's x lin(c)/c of the colours involved). For several lights, their mean; calib-mixed gives both of
+    its lights the same colour so that they share it."""
+    factors = [float(luminance(np.array(contract)) / luminance(np.array(sunflow)))
+               for sunflow, contract in map(light_colours, lights)]
+    return sum(factors) / len(factors)
+
+
+def measure_patches(sunflow_rgb8, radiance, patches: list[dict]) -> dict:
+    """Per patch (patches.json's `box`: x, y, width, height in pixels): the mean of SunFlow's lin() and of the GPU's
+    linear radiance per channel, their Rec. 709 luminance, and whether SunFlow is clipped there (any channel of any
+    pixel at CLIP_LEVEL or more)."""
+    measured = {}
+    for patch in patches:
+        x, y, width, height = patch["box"]
+        sunflow = np.asarray(sunflow_rgb8)[y:y + height, x:x + width].reshape(-1, 3)
+        gpu = np.asarray(radiance, dtype=np.float64)[y:y + height, x:x + width].reshape(-1, 3)
+        sunflow_rgb = lin(sunflow).mean(axis=0)
+        gpu_rgb = gpu.mean(axis=0)
+        measured[patch["name"]] = {
+            "world_cm": patch.get("world_cm"),
+            "sunflow": {"rgb": [float(v) for v in sunflow_rgb], "Y": float(luminance(sunflow_rgb)),
+                        "clipped": bool((sunflow >= CLIP_LEVEL).any())},
+            "gpu": {"rgb": [float(v) for v in gpu_rgb], "Y": float(luminance(gpu_rgb))}}
+    return measured
+
+
+def irradiance_per_watt_point(centre, point, normal) -> float:
+    """Direct irradiance at `point` (surface `normal`) per watt of a point light at `centre`, unoccluded: cos / 4 pi d²
+    (a sphere light seen from many radii away)."""
+    to_light = np.asarray(centre, dtype=np.float64) - np.asarray(point, dtype=np.float64)
+    distance = float(np.linalg.norm(to_light))
+    return max(0.0, float(np.dot(normal, to_light)) / distance) / (4 * math.pi * distance ** 2)
+
+
+def irradiance_per_watt_ceiling(side, height, point, normal, cells=CEILING_CELLS) -> float:
+    """Direct irradiance at `point` (surface `normal`) per watt of a one-sided Lambertian square [0, side]² at
+    `height`, facing down, unoccluded (the GPU's ceiling light, contract §8): radiance 1 / (pi area), integrated over
+    `cells` x `cells` cells at their centres."""
+    step = side / cells
+    centres = (np.arange(cells) + 0.5) * step
+    qx, qy = np.meshgrid(centres, centres)
+    d = np.stack([qx - point[0], qy - point[1], np.full_like(qx, height - point[2])], axis=-1)
+    distance2 = (d ** 2).sum(axis=-1)
+    cos_emitter = np.clip(d[..., 2], 0, None) / np.sqrt(distance2)
+    cos_receiver = np.clip(d @ np.asarray(normal, dtype=np.float64), 0, None) / np.sqrt(distance2)
+    return float((cos_emitter * cos_receiver / distance2).sum() * step * step / (math.pi * side * side))
+
+
+def _normal(world, room) -> list[float]:
+    """The inward normal of the room surface a calibration patch lies on (CalibrationScenes: floor or a wall)."""
+    side = room["side_cm"]
+    x, y, z = world
+    for at, normal in ((z == 0, [0, 0, 1]), (y == side, [0, -1, 0]), (x == side, [-1, 0, 0]), (y == 0, [0, 1, 0]),
+                       (x == 0, [1, 0, 0])):
+        if at:
+            return normal
+    raise ValueError(f"patch at {world} cm is on no surface of a {side} cm room")
+
+
+def _geometry(case: dict, patch: str) -> float:
+    """The GPU's over SunFlow's direct irradiance per watt at the patch, for a case's light: 1 but for the ceiling
+    light, which is SunFlow's sphere and the GPU's soft light over the ceiling (T3)."""
+    light = case["lights"][0]
+    if light["type"] != "ceiling":
+        return 1.0
+    room = case["room"]
+    side, height = room["side_cm"], room["height_cm"]
+    world = case["patches"][patch]["world_cm"]
+    normal = _normal(world, room)
+    sphere = irradiance_per_watt_point([side / 2, side / 2, height - SUNFLOW_CEILING_DROP_CM], world, normal)
+    return irradiance_per_watt_ceiling(side, height - GPU_CEILING_DROP_CM, world, normal) / sphere
+
+
+def _row(check, light, pair, cases, a, b, patch_a, patch_b=None, factor=1.0, geometry=None) -> dict | None:
+    """One ratio row: case a's patch over case b's, SunFlow's and the GPU's luminance, the expected GPU ratio
+    (SunFlow's x `factor`), the error, and, where the two engines' lights differ in shape, `geometry` and the expected
+    ratio at equal flux (expected x geometry). None when a case was not measured."""
+    patch_b = patch_b or patch_a
+    if a not in cases or b not in cases:
+        return None
+    pa, pb = cases[a]["patches"][patch_a], cases[b]["patches"][patch_b]
+    gpu = pa["gpu"]["Y"] / pb["gpu"]["Y"]
+    clipped = [f"{case} {name}" for case, name, patch in ((a, patch_a, pa), (b, patch_b, pb))
+               if patch["sunflow"]["clipped"]]
+    row = {"check": check, "light": light, "pair": pair, "cases": a if a == b else f"{a} / {b}",
+           "patch": patch_a if patch_a == patch_b else f"{patch_a} / {patch_b}", "sunflow": None, "expected": None,
+           "gpu": gpu, "error": None, "within": None, "geometry": geometry, "expectedEqualFlux": None,
+           "errorEqualFlux": None, "leftOut": "", "note": ""}
+    if clipped:
+        row["leftOut"] = "left out: SunFlow clipped in " + ", ".join(clipped)
+        return row
+    row["sunflow"] = pa["sunflow"]["Y"] / pb["sunflow"]["Y"]
+    row["expected"] = row["sunflow"] * factor
+    row["error"] = gpu / row["expected"] - 1
+    row["within"] = abs(row["error"]) <= TOLERANCE
+    if geometry is not None:
+        row["expectedEqualFlux"] = row["expected"] * geometry
+        row["errorEqualFlux"] = gpu / row["expectedEqualFlux"] - 1
+    return row
+
+
+def _hue_rows(cases, case_id, light_name) -> list[dict]:
+    """The GPU's chroma of a single-light case against the contract's linear colour, per patch: the other channels
+    over green, or over red when the contract colour has no green. SunFlow's chroma is listed beside it."""
+    if case_id not in cases:
+        return []
+    case = cases[case_id]
+    sunflow_colour, contract = light_colours(case["lights"][0])
+    reference = 1 if contract[1] > 0 else 0
+    rows = []
+    for patch_name, patch in case["patches"].items():
+        for channel in (c for c in range(3) if c != reference):
+            expected = contract[channel] / contract[reference]
+            gpu = patch["gpu"]["rgb"][channel] / patch["gpu"]["rgb"][reference]
+            error = gpu / expected - 1 if expected else gpu - expected
+            clipped = patch["sunflow"]["clipped"]
+            rows.append({"check": "hue", "light": light_name, "pair": f"{CHANNELS[channel]}/{CHANNELS[reference]}",
+                         "cases": case_id, "patch": patch_name,
+                         "sunflow": None if clipped else patch["sunflow"]["rgb"][channel]
+                         / patch["sunflow"]["rgb"][reference],
+                         "expected": expected, "gpu": gpu, "error": error, "within": abs(error) <= TOLERANCE,
+                         "geometry": None, "expectedEqualFlux": None, "errorEqualFlux": None, "leftOut": "",
+                         "note": "SunFlow clipped there" if clipped else
+                         f"SunFlow's colour {sunflow_colour[channel] / sunflow_colour[reference]:.4g}"
+                         if sunflow_colour[reference] else ""})
+    return rows
+
+
+def calibration_rows(cases: dict) -> list[dict]:
+    """The calibration table of contract §8 step 5 from measured cases ({id: {"lights", "room", "patches"}}, ids as
+    CalibrationScenes names them): the P² law (P 1 vs 0.5 and 0.5 vs 0.25), colour vs white, mesh vs point (separate
+    homes and calib-mixed), ceiling vs point and √area across 9, 16 and 36 m², and hue per colour. Each row: SunFlow's
+    ratio, the expected GPU ratio (SunFlow's x lin(c)/c of the colours involved, `luminance_factor`), the GPU's, the
+    error and whether it is within TOLERANCE; a SunFlow patch at CLIP_LEVEL leaves its row out and says so."""
+    def factor(a, b):
+        return luminance_factor(cases[a]["lights"]) / luminance_factor(cases[b]["lights"])
+
+    def point(power, colour):
+        return f"calib-point-{power_name(power)}-{colour}"
+
+    def mesh(power):
+        return f"calib-mesh-{power_name(power)}"
+
+    rows = []
+    lights = [(f"point {colour}", lambda power, colour=colour: point(power, colour)) for colour in POINT_COLOURS]
+    for light, case in lights + [("mesh", mesh)]:
+        for high, low in zip(POWERS, POWERS[1:]):
+            for patch in ("floor", "wall"):
+                rows.append(_row("P² law", light, f"P {power_name(high)} / {power_name(low)}", cases, case(high),
+                                 case(low), patch, factor=1.0))
+    for colour in POINT_COLOURS[1:]:
+        for power in POWERS:
+            for patch in ("floor", "wall"):
+                a, b = point(power, colour), point(power, "white")
+                if a in cases and b in cases:
+                    rows.append(_row("colour vs white", f"point {colour}", f"P {power_name(power)}", cases, a, b,
+                                     patch, factor=factor(a, b)))
+    for power in POWERS:
+        for patch in ("floor", "wall"):
+            a, b = mesh(power), point(power, "white")
+            if a in cases and b in cases:
+                rows.append(_row("mesh vs point", "mesh / point white", f"P {power_name(power)}", cases, a, b, patch,
+                                 factor=factor(a, b)))
+    if "calib-mixed" in cases:
+        mixed = cases["calib-mixed"]
+        row = _row("mixed: mesh vs point", "mesh / point", f"P {power_name(mixed['lights'][0]['power'])}", cases,
+                   "calib-mixed", "calib-mixed", "floor-mesh", "floor-point")
+        own = [luminance_factor([light]) for light in mixed["lights"]]
+        row["note"] = f"colour factors {', '.join(f'{f:.4f}' for f in own)} (the same colour: expected = SunFlow's)"
+        rows.append(row)
+    for a, b, check, pair in (("calib-ceiling-16", point(0.5, "white"), "ceiling vs point", "16 m² / P 0.5"),
+                              ("calib-ceiling-36", "calib-ceiling-16", "√area", "36 / 16 m²"),
+                              ("calib-ceiling-16", "calib-ceiling-9", "√area", "16 / 9 m²")):
+        for patch in ("floor", "wall"):
+            if a in cases and b in cases:
+                rows.append(_row(check, "ceiling" if check == "√area" else "ceiling / point white", pair, cases, a, b,
+                                 patch, factor=factor(a, b),
+                                 geometry=_geometry(cases[a], patch) / _geometry(cases[b], patch)))
+    for power in POWERS:
+        for colour in POINT_COLOURS:
+            rows += _hue_rows(cases, point(power, colour), f"point {colour}")
+        rows += _hue_rows(cases, mesh(power), "mesh")
+    return [row for row in rows if row is not None]
+
+
+def _cell(value, spec="", percent=False) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "**no**"
+    return f"{value * 100:+.1f} %" if percent else format(value, spec)
+
+
+def calibration_table(rows: list[dict]) -> str:
+    """The rows as a Markdown table (contract §8 step 5)."""
+    lines = ["| Check | Light | Pair | Patch | Cases | SunFlow | Expected GPU | GPU | Error | Within 10 % "
+             "| Geometry | Equal-flux expected | Equal-flux error | Note |",
+             "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |"]
+    for row in rows:
+        note = "; ".join(text for text in (row["leftOut"], row["note"]) if text)
+        lines.append("| " + " | ".join([
+            row["check"], row["light"], row["pair"], row["patch"], row["cases"], _cell(row["sunflow"], ".4g"),
+            _cell(row["expected"], ".4g"), _cell(row["gpu"], ".4g"), _cell(row["error"], percent=True),
+            _cell(row["within"]), _cell(row["geometry"], ".4g"), _cell(row["expectedEqualFlux"], ".4g"),
+            _cell(row["errorEqualFlux"], percent=True), note]) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def measure_case(folder: Path) -> dict:
+    """A calibration case from its run folder: `patches.json`, `sunflow.png` and `gpu/final.npz`."""
+    patches = json.loads((folder / PATCHES_FILE).read_text(encoding="utf-8"))
+    with Image.open(folder / "sunflow.png") as image:
+        sunflow = np.asarray(image.convert("RGB"))
+    radiance = LinearImage.load(folder / "gpu" / "final.npz").radiance
+    return {"lights": patches["lights"], "room": patches["room"],
+            "patches": measure_patches(sunflow, radiance, patches["patches"])}
+
+
+def write_calibration(run: Path, measured: dict) -> list[dict]:
+    """calibration.json (the measured patches and the rows) and calibration.md (the table) in the run folder."""
+    rows = calibration_rows(measured)
+    (run / "calibration.json").write_text(
+        json.dumps(_json_safe({"run": run.name, "cases": measured, "rows": rows}), indent=2, ensure_ascii=False)
+        + "\n", encoding="utf-8")
+    (run / "calibration.md").write_text(calibration_table(rows), encoding="utf-8")
+    return rows
 
 
 # ---- Windows ----
@@ -303,10 +588,26 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--cases", help="only these case ids, comma separated (default: every case found)")
     parser.add_argument("--preset", default=DEFAULT_PRESET, choices=presets, help="renderer preset (default standard)")
+    parser.add_argument("--calibration", action="store_true",
+                        help="the calibration homes (a patches.json beside the package): render them, measure their "
+                             "patches and write the ratio table of contract §8")
+    parser.add_argument("--from", dest="from_run", metavar="RUN",
+                        help="with --calibration: measure this run folder (WSL or Windows path), rendering nothing")
     args = parser.parse_args(argv)
+    if args.from_run:
+        if not args.calibration:
+            parser.error("--from needs --calibration")
+        run = wsl_path(args.from_run) if ":" in args.from_run else Path(args.from_run)
+        measured = {folder.name: measure_case(folder) for folder in sorted(run.iterdir())
+                    if (folder / PATCHES_FILE).is_file() and (folder / "gpu" / "final.npz").is_file()}
+        rows = write_calibration(run, measured)
+        print(json.dumps(_json_safe(_calibration_summary(run, rows)), indent=2, ensure_ascii=False))
+        return 0
 
     ids = args.cases.split(",") if args.cases else None
     cases = read_cases(CASES, ids)
+    if args.calibration:
+        cases = [case for case in cases if (case.package.parent / PATCHES_FILE).is_file()]
     if not cases or (ids and len(cases) != len(ids)):
         found = sorted(path.parent.name for path in CASES.glob("*/case.json"))
         sys.exit(f"compare: no such case in {CASES} for {ids or 'any id'}; found: {', '.join(found) or 'none'}. "
@@ -315,21 +616,37 @@ def main(argv=None) -> int:
     renderer = local + "\\Sunroom\\renderer\\sunroom-render.cmd"
     if not wsl_path(renderer).is_file():
         sys.exit(f"compare: {renderer} not found: run render-core/tools/install_windows.sh")
-    run = wsl_path(local) / "Sunroom" / "compare" / time.strftime("%Y%m%d-%H%M%S")
+    run = wsl_path(local) / "Sunroom" / "compare" / (time.strftime("%Y%m%d-%H%M%S")
+                                                     + ("-calibration" if args.calibration else ""))
     run.mkdir(parents=True)
     log(f"run folder {windows_path(run)}")
 
     render = partial(render_on_windows, renderer=renderer, preset=args.preset)
-    reports = {}
+    reports, measured, rows = {}, {}, []
     for case in cases:
         log(f"{case.id} ({len(reports) + 1} of {len(cases)})")
         reports[case.id] = compare_case(case, run, render)
         write_report(run, reports, args.preset)
         write_index(run, reports)
         log(f"  matched EV {_number(reports[case.id]['matchedEV'], '+.2f')}, notes: {reports[case.id]['notes']}")
-    print(json.dumps(_json_safe({"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset,
-                                 "cases": reports}), indent=2))
+        if args.calibration and (run / case.id / "gpu" / "final.npz").is_file():
+            shutil.copyfile(case.package.parent / PATCHES_FILE, run / case.id / PATCHES_FILE)
+            measured[case.id] = measure_case(run / case.id)
+            rows = write_calibration(run, measured)
+    summary = {"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset, "cases": reports}
+    if args.calibration:
+        summary["calibration"] = _calibration_summary(run, rows)
+    print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
     return 0 if all(report["matchedEV"] is not None for report in reports.values()) else 1
+
+
+def _calibration_summary(run: Path, rows: list[dict]) -> dict:
+    """The rows out of tolerance and those left out, and where the table is."""
+    return {"table": str(run / "calibration.md"), "rows": len(rows),
+            "missed": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: {row['error'] * 100:+.1f} %"
+                       for row in rows if row["within"] is False],
+            "leftOut": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: {row['leftOut']}"
+                        for row in rows if row["leftOut"]]}
 
 
 if __name__ == "__main__":

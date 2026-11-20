@@ -17,6 +17,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TimeZone;
+import sh3dgpu.compare.CalibrationScenes.CalibrationCase;
+import sh3dgpu.exporter.PackageCheck;
 
 /**
  * The homes compared with SunFlow (ComparisonWinTest, tools/compare.py): the {@code required} entries of
@@ -24,7 +26,7 @@ import java.util.TimeZone;
  * homes, same entry shape, {@code file} an absolute Windows path; golden/README.md, "Local homes"), then three
  * variants: Example7 and Modern Flat at night, and Modern Flat with its ceiling light off, which with Modern Flat as
  * saved (ceiling light on) makes the A/B pair of AC-19-1. A variant changes the snapshot clone only, never the home or
- * its file.
+ * its file. {@link #calibration} gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
  *
  * <p>Vendor citations are under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/.
  */
@@ -63,6 +65,7 @@ public final class ComparisonCases {
     private final String sha256;
     private final String variant;
     private final Boolean ceilingLights;
+    private final CalibrationCase calibration;
 
     /**
      * @param id the case's id, unique among the cases: a home's id, or the home's id and the variant
@@ -72,6 +75,15 @@ public final class ComparisonCases {
      * @param ceilingLights the ceiling light on or off, or null for the home's own setting
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
+      this(id, homeFile, sha256, variant, ceilingLights, null);
+    }
+
+    /**
+     * A case of a calibration home: as {@link #Case(String, Path, String, String, Boolean)}, plus the calibration
+     * case the home was built from (its patches and lights).
+     */
+    public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
+                CalibrationCase calibration) {
       if (!DAY.equals(variant) && !NIGHT.equals(variant)) {
         throw new IllegalArgumentException("Variant '" + variant + "' of " + id + " is not day or night");
       }
@@ -83,6 +95,7 @@ public final class ComparisonCases {
       this.sha256 = sha256;
       this.variant = variant;
       this.ceilingLights = ceilingLights;
+      this.calibration = calibration;
     }
 
     public String id() {
@@ -108,6 +121,11 @@ public final class ComparisonCases {
 
     public boolean isNight() {
       return NIGHT.equals(variant);
+    }
+
+    /** The calibration home this case renders, or null for a golden or local home. */
+    public CalibrationCase calibration() {
+      return calibration;
     }
 
     /** The ceiling setting as a word: {@code on}, {@code off}, or {@code home} for the home's own. */
@@ -187,6 +205,22 @@ public final class ComparisonCases {
       if (!ids.add(comparison.id())) {
         throw new IllegalStateException("Comparison case " + comparison.id() + " is listed twice");
       }
+    }
+    return cases;
+  }
+
+  /**
+   * The calibration homes of contract §8 ({@link CalibrationScenes#build}), each saved as {@code <calibDir>/<id>.sh3d}
+   * unless it is there from the same recipe ({@link CalibrationScenes#save}), at night ({@link #NIGHT}) with the
+   * home's own ceiling setting (on in the {@code calib-ceiling-*} homes only).
+   *
+   * @param calibDir {@code <sunroom.compare>/calib}: outside git, never the jobs folder
+   */
+  public static List<Case> calibration(Path calibDir) throws IOException {
+    List<Case> cases = new ArrayList<Case>();
+    for (CalibrationCase calibration : CalibrationScenes.build()) {
+      Path file = CalibrationScenes.save(calibration, calibDir);
+      cases.add(new Case(calibration.id(), file, PackageCheck.sha256(file), NIGHT, null, calibration));
     }
     return cases;
   }

@@ -12,15 +12,15 @@ import com.eteks.sweethome3d.model.HomeLight;
 
 /**
  * Lights of SH3D's default furniture catalog (lib/Furniture.jar, on the Windows launcher's class path), for the Windows
- * tests that need a real catalog lamp (ModelLightTransformsWinTest, SceneExporterWinTest). Catalog ids, not names:
- * names change with the user's language.
+ * tests that need a real catalog lamp (ModelLightTransformsWinTest, SceneExporterWinTest, and the calibration homes of
+ * sh3dgpu.compare.CalibrationScenes). Catalog ids, not names: names change with the user's language.
  */
-final class CatalogLamps {
+public final class CatalogLamps {
   private CatalogLamps() {
   }
 
   /** A new home light of the catalog light with this id; fails the test if the catalog has none. */
-  static HomeLight catalogLamp(String id) {
+  public static HomeLight catalogLamp(String id) {
     for (FurnitureCategory category : new DefaultFurnitureCatalog().getCategories()) {
       for (CatalogPieceOfFurniture piece : category.getFurniture()) {
         if (piece instanceof CatalogLight && id.equals(piece.getId())) {

@@ -2,6 +2,7 @@
 """compare.py's numbers (UC-31): the EV that matches a GPU image to its SunFlow reference, and the patch ratios.
 Run with render-core/.venv/bin/pytest (NumPy and Pillow come from that venv)."""
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -204,3 +205,186 @@ def test_UC_31_index_html_lays_the_three_images_side_by_side_with_the_numbers(tm
     loaded = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"), parse_constant=pytest.fail)  # no NaN
     assert loaded["preset"] == "standard" and loaded["run"] == tmp_path.name
     assert loaded["cases"]["c1"]["patchRatios"] == [[1.0, None]]
+
+
+# ---- calibration (contract §8, AC-11-3, AC-19-1) ----
+
+ROOM = {"side_cm": 400, "height_cm": 250, "surface": "#1F1F1F"}
+
+
+def point_light(power, colour, at=(200, 200, 225)):
+    return {"type": "point", "power": power, "colour": colour, "centre_cm": list(at)}
+
+
+def mesh_light(power):
+    return {"type": "mesh", "power": power, "diffuse": [1.0, 0.88, 0.72], "materials": ["Lamp"], "at_cm": [200, 200]}
+
+
+def ceiling_light(area_m2):
+    return {"type": "ceiling", "colour": "#D0D0D0", "area_m2": area_m2}
+
+
+def test_AC_11_3_measure_patches_takes_box_means_and_flags_sunflow_clipping():
+    sunflow = np.full((HEIGHT, WIDTH, 3), 100, dtype=np.uint8)
+    sunflow[10:14, 20:24] = (200, 120, 60)
+    sunflow[30:34, 40:44] = (249, 10, 10)
+    sunflow[30, 43] = (10, 250, 10)  # one channel of one pixel at 250: the whole patch is clipped
+    radiance = np.zeros((HEIGHT, WIDTH, 3), dtype=np.float32)
+    radiance[10:14, 20:24] = (3.0, 2.0, 1.0)
+    patches = [{"name": "floor", "box": [20, 10, 4, 4]}, {"name": "wall", "box": [40, 30, 4, 4]}]
+
+    measured = compare.measure_patches(sunflow, radiance, patches)
+
+    floor = measured["floor"]
+    assert floor["sunflow"]["rgb"] == pytest.approx(list(compare.lin(np.array([200, 120, 60]))))
+    assert floor["sunflow"]["Y"] == pytest.approx(float(compare.luminance(compare.lin(np.array([200, 120, 60])))))
+    assert floor["sunflow"]["clipped"] is False
+    assert floor["gpu"]["rgb"] == pytest.approx([3.0, 2.0, 1.0])
+    assert floor["gpu"]["Y"] == pytest.approx(0.2126 * 3 + 0.7152 * 2 + 0.0722)
+    assert measured["wall"]["sunflow"]["clipped"] is True
+
+
+def test_AC_11_3_colour_factors_are_lin_c_over_c_of_each_light():
+    """Expected GPU ratio = SunFlow's x lin(c)/c (ruling): SunFlow scales a light by its colour bytes c (a point
+    source's colour, a mesh light's diffuse, the ceiling light's colour / 0xD0), the contract by lin(c)."""
+    assert compare.light_colours(point_light(1, "#FFFFFF")) == (pytest.approx([1, 1, 1]), pytest.approx([1, 1, 1]))
+    sunflow, contract = compare.light_colours(point_light(1, "#FFC080"))
+    assert sunflow == pytest.approx([1, 0xC0 / 255, 0x80 / 255])
+    assert contract == pytest.approx(list(compare.lin(np.array([255, 0xC0, 0x80]))))
+    sunflow, contract = compare.light_colours(mesh_light(1))
+    assert sunflow == pytest.approx([1.0, 0.88, 0.72])
+    assert contract == pytest.approx([1.0, ((0.88 + 0.055) / 1.055) ** 2.4, ((0.72 + 0.055) / 1.055) ** 2.4])
+    assert compare.light_colours(ceiling_light(16)) == (pytest.approx([1, 1, 1]), pytest.approx([1, 1, 1]))
+    warm = compare.luminance_factor([point_light(1, "#FFC080")])
+    assert warm == pytest.approx(float(compare.luminance(compare.lin(np.array([255, 0xC0, 0x80])))
+                                       / compare.luminance(np.array([1, 0xC0 / 255, 0x80 / 255]))))
+    assert compare.luminance_factor([point_light(1, "#FFFFFF")]) == pytest.approx(1.0)
+
+
+def fake_case(lights, sunflow_y, rgb=(1.0, 1.0, 1.0), clipped=(), room=ROOM):
+    """A measured case whose patches have SunFlow luminance `sunflow_y` and the GPU luminance a GPU that follows the
+    contract gives (SunFlow's x the lights' luminance factor), both in colour `rgb`; patches where CalibrationScenes
+    puts them."""
+    factor = compare.luminance_factor(lights)
+    scale = float(compare.luminance(np.array(rgb)))
+    side = room["side_cm"]
+    world = {"floor": [side / 2, side / 2, 0], "wall": [side / 2, side, 125], "floor-point": [130, 270, 0],
+             "floor-mesh": [270, 130, 0]}
+    patches = {}
+    for name, y in sunflow_y.items():
+        patches[name] = {"world_cm": world[name],
+                         "sunflow": {"rgb": [y * c / scale for c in rgb], "Y": y, "clipped": name in clipped},
+                         "gpu": {"rgb": [y * factor * c / scale for c in rgb], "Y": y * factor}}
+    return {"lights": lights, "room": room, "patches": patches}
+
+
+def calibration_run(gpu_mesh_factor=1.0, clipped_mesh=False):
+    """Every calibration case, SunFlow following the P² law and the GPU the contract (its mesh lamp off by a factor)."""
+    cases = {}
+    for power in (0.25, 0.5, 1):
+        name = compare.power_name(power)
+        for colour, hex_colour in (("white", "#FFFFFF"), ("red", "#FF0000"), ("warm", "#FFC080")):
+            rgb = compare.light_colours(point_light(power, hex_colour))[1]
+            cases[f"calib-point-{name}-{colour}"] = fake_case(
+                [point_light(power, hex_colour)], {"floor": 0.4 * power ** 2, "wall": 0.2 * power ** 2}, rgb=rgb)
+        mesh = fake_case([mesh_light(power)], {"floor": 1.6 * power ** 2, "wall": 0.3 * power ** 2},
+                         rgb=compare.light_colours(mesh_light(power))[1],
+                         clipped=("floor",) if clipped_mesh and power == 1 else ())
+        for patch in mesh["patches"].values():
+            patch["gpu"]["Y"] *= gpu_mesh_factor
+            patch["gpu"]["rgb"] = [value * gpu_mesh_factor for value in patch["gpu"]["rgb"]]
+        cases[f"calib-mesh-{name}"] = mesh
+    for area in (9, 16, 36):
+        room = {"side_cm": round(math.sqrt(area) * 100), "height_cm": 250, "surface": "#1F1F1F"}
+        cases[f"calib-ceiling-{area}"] = fake_case([ceiling_light(area)], {"floor": 0.01 * math.sqrt(area),
+                                                                           "wall": 0.005 * math.sqrt(area)}, room=room)
+    cases["calib-mixed"] = fake_case([point_light(0.5, "#FFE0B8", (130, 270, 225)), mesh_light(0.5)],
+                                     {"floor-point": 0.2, "floor-mesh": 0.45, "wall": 0.1})
+    return cases
+
+
+def test_AC_11_3_AC_19_1_a_gpu_that_follows_the_contract_passes_every_row():
+    rows = compare.calibration_rows(calibration_run())
+    checks = {row["check"] for row in rows}
+    for check in ("P² law", "mesh vs point", "mixed: mesh vs point", "ceiling vs point", "√area", "colour vs white",
+                  "hue"):
+        assert check in checks, check
+    for row in rows:
+        assert row["within"], row
+    p2 = [row for row in rows if row["check"] == "P² law" and row["light"] == "point white" and row["patch"] == "floor"]
+    assert [row["pair"] for row in p2] == ["P 1 / 0.5", "P 0.5 / 0.25"]
+    assert p2[0]["sunflow"] == pytest.approx(4.0) and p2[0]["expected"] == pytest.approx(4.0)
+    mesh = next(row for row in rows if row["check"] == "mesh vs point" and row["pair"] == "P 0.5")
+    assert mesh["expected"] == pytest.approx(mesh["sunflow"] * compare.luminance_factor([mesh_light(1)]))
+
+
+def test_AC_11_3_a_mesh_light_off_by_more_than_10_percent_misses_its_rows():
+    rows = compare.calibration_rows(calibration_run(gpu_mesh_factor=0.8))
+    missed = {row["check"] for row in rows if row["within"] is False}
+    assert missed == {"mesh vs point"}
+    mesh = next(row for row in rows if row["check"] == "mesh vs point" and row["patch"] == "wall")
+    assert mesh["error"] == pytest.approx(-0.2)
+
+
+def test_AC_11_3_a_clipped_sunflow_patch_is_left_out_and_said():
+    rows = compare.calibration_rows(calibration_run(clipped_mesh=True))
+    left_out = [row for row in rows if row["leftOut"]]
+    assert left_out and all("calib-mesh-1 floor" in row["leftOut"] for row in left_out)
+    assert all(row["error"] is None and row["within"] is None for row in left_out)
+    assert {row["check"] for row in left_out} == {"P² law", "mesh vs point"}
+    # A hue row compares the GPU with the contract, not with SunFlow: it stays, without SunFlow's clipped chroma
+    hue = [row for row in rows if row["check"] == "hue" and row["cases"] == "calib-mesh-1" and row["patch"] == "floor"]
+    assert hue and all(row["sunflow"] is None and row["within"] and "clipped" in row["note"] for row in hue)
+
+
+def test_AC_11_3_hue_rows_compare_the_gpu_chroma_with_the_contracts_linear_colour():
+    rows = [row for row in compare.calibration_rows(calibration_run()) if row["check"] == "hue"]
+    warm = next(row for row in rows if row["light"] == "point warm" and row["pair"] == "r/g")
+    lin_warm = compare.lin(np.array([255, 0xC0, 0x80]))
+    assert warm["expected"] == pytest.approx(lin_warm[0] / lin_warm[1])
+    assert warm["gpu"] == pytest.approx(lin_warm[0] / lin_warm[1])
+    red = [row for row in rows if row["light"] == "point red"]
+    assert {row["pair"] for row in red} == {"g/r", "b/r"}  # green is 0: chroma against red
+    assert all(row["expected"] == 0 and row["error"] == pytest.approx(0) for row in red)
+
+
+def test_AC_19_1_ceiling_rows_carry_the_direct_light_geometry_of_the_two_lights():
+    """SunFlow's ceiling light is a 20 cm sphere 25 cm under the ceiling, the GPU's a soft light over the whole
+    ceiling (T3): equal flux lights a patch differently. `geometry` is the GPU's over SunFlow's direct irradiance per
+    watt at the patch (over the same for the row's other case), so expected x geometry is what equal flux gives."""
+    rows = compare.calibration_rows(calibration_run())
+    ceiling = next(row for row in rows if row["check"] == "ceiling vs point" and row["patch"] == "floor")
+    sphere = compare.irradiance_per_watt_point([200, 200, 225], [200, 200, 0], [0, 0, 1])
+    area = compare.irradiance_per_watt_ceiling(400, 249, [200, 200, 0], [0, 0, 1])
+    assert ceiling["geometry"] == pytest.approx(area / sphere, rel=1e-6)
+    assert ceiling["expectedEqualFlux"] == pytest.approx(ceiling["expected"] * ceiling["geometry"])
+    assert next(row for row in rows if row["check"] == "P² law")["geometry"] is None
+
+
+def test_AC_19_1_irradiance_per_watt_of_a_point_and_of_a_lambertian_ceiling():
+    assert compare.irradiance_per_watt_point([0, 0, 200], [0, 0, 0], [0, 0, 1]) == pytest.approx(
+        1 / (4 * math.pi * 200 ** 2))
+    assert compare.irradiance_per_watt_point([0, 0, 200], [0, 0, 0], [0, 0, -1]) == 0
+    # A Lambertian square of side a facing down at height h, over its centre: E per watt = form factor / area, the
+    # form factor of four a/2 x a/2 rectangles each with a corner over the point
+    a, h = 400.0, 249.0
+    x = (a / 2) / h
+    corner = 2 * (x / math.sqrt(1 + x * x)) * math.atan(x / math.sqrt(1 + x * x)) / (2 * math.pi)
+    assert compare.irradiance_per_watt_ceiling(a, h, [a / 2, a / 2, 0], [0, 0, 1]) == pytest.approx(
+        4 * corner / (a * a), rel=2e-3)
+
+
+def test_AC_11_3_write_calibration_writes_strict_json_and_the_table(tmp_path):
+    rows = compare.write_calibration(tmp_path, calibration_run(clipped_mesh=True))
+    loaded = json.loads((tmp_path / "calibration.json").read_text(encoding="utf-8"), parse_constant=pytest.fail)
+    assert len(loaded["rows"]) == len(rows) and loaded["run"] == tmp_path.name
+    assert all(isinstance(row["within"], (bool, type(None))) for row in loaded["rows"])
+    assert (tmp_path / "calibration.md").read_text(encoding="utf-8") == compare.calibration_table(rows)
+
+
+def test_AC_11_3_the_calibration_table_is_markdown_with_one_line_per_row():
+    rows = compare.calibration_rows(calibration_run(clipped_mesh=True))
+    lines = compare.calibration_table(rows).strip().splitlines()
+    assert lines[0].startswith("| Check |") and set(lines[1]) <= set("|- :")
+    assert len(lines) == len(rows) + 2
+    assert any("left out" in line for line in lines)

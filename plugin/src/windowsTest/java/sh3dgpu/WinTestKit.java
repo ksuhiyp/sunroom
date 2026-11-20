@@ -207,9 +207,18 @@ public final class WinTestKit {
    * lights: the renderer tests time and measure the same scenes as before the ceiling-light option (T3).
    */
   public static ScenePackage export(Home home, Path folder, int width, int height, String preset) throws Exception {
+    return export(home, folder, width, height, preset, false);
+  }
+
+  /**
+   * Exports {@code home} into {@code folder} as {@link #export(Home, Path, int, int, String)} does, with SH3D's
+   * ceiling-light option on or off ({@code ExportOptions#ceilingLights}, T3), as GPU Photo's Ceiling lights box.
+   */
+  public static ScenePackage export(Home home, Path folder, int width, int height, String preset,
+                                    boolean ceilingLights) throws Exception {
     HomeSnapshot snapshot = snapshot(home);
-    ExportOptions options = new ExportOptions(width, height, preset, "auto", true, 0, false, "7.6.1", "wintest",
-        Instant.now(), snapshot.homeName());
+    ExportOptions options = new ExportOptions(width, height, preset, "auto", true, 0, ceilingLights, "7.6.1",
+        "wintest", Instant.now(), snapshot.homeName());
     return SceneExporter.export(snapshot, options, folder);
   }
 

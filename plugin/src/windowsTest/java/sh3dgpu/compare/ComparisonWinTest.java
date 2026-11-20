@@ -58,8 +58,14 @@ import sh3dgpu.exporter.PackageCheck;
  *       preset {@code standard}, {@code imagePipeline.tonemap} {@code "auto"}), with {@code case.json} beside it, which
  *       names the case's SunFlow reference by absolute path for tools/compare.py (ruling R1).</li>
  * </ul>
- * Both images have the shape SH3D's photo panel gives the camera's lens ({@link ComparisonCases#imageShape}). The home
- * file's bytes must be the same afterwards: nothing here writes a home.
+ * Both images have the shape SH3D's photo panel gives the camera's lens ({@link ComparisonCases#imageShape}). The GPU
+ * package has the clone's ceiling setting, as GPU Photo's Ceiling lights box starts from it (ceiling light colour > 0,
+ * PhotoPanel:440). The home file's bytes must be the same afterwards: nothing here writes a home.
+ *
+ * <p>With {@code -Dsunroom.calibration=true} the cases are the calibration homes of contract §8 instead
+ * ({@link ComparisonCases#calibration}, built in code and saved under {@code <sunroom.compare>/calib/}), and each
+ * package folder also gets {@code patches.json} ({@link CalibrationScenes#patchesJson}) for
+ * {@code tools/compare.py --calibration}; the package's lights are checked against the home's (AC-11-3, AC-19-1).
  *
  * <p>tools/windows_test.sh sets {@code sunroom.compare} to {@code %LOCALAPPDATA%\Sunroom\compare} (never the jobs
  * folder; another folder with {@code -Dsunroom.compare=...}), and copies {@code sunroom.out} back to
@@ -79,6 +85,11 @@ class ComparisonWinTest {
   /** The comparison packages, which tools/compare.py reads from plugin/build/windows-out/compare/. */
   private static final Path PACKAGES = OUT.resolve("compare");
   private static final String CASES_PROPERTY = "sunroom.compare.cases";
+  /** {@code true}: the calibration homes instead of the golden and local ones. */
+  private static final String CALIBRATION_PROPERTY = "sunroom.calibration";
+  private static final String PATCHES_FILE = "patches.json";
+  /** Relative tolerance on a light's watts and colour in the package (float32 in the exporter). */
+  private static final double LIGHT_TOLERANCE = 1e-4;
   private static final String PRESET = "standard";
   private static final String TONEMAP = "auto";
   private static final String CASE_FILE = "case.json";
@@ -94,7 +105,8 @@ class ComparisonWinTest {
 
   /** The cases of this run: every case, or those {@code sunroom.compare.cases} names, in its order. */
   static List<Case> cases() throws IOException {
-    List<Case> all = ComparisonCases.all(GOLDEN);
+    List<Case> all = Boolean.getBoolean(CALIBRATION_PROPERTY)
+        ? ComparisonCases.calibration(compareRoot().resolve("calib")) : ComparisonCases.all(GOLDEN);
     String wanted = System.getProperty(CASES_PROPERTY, "").trim();
     if (wanted.isEmpty()) {
       return all;
@@ -110,7 +122,8 @@ class ComparisonWinTest {
   @MethodSource("cases")
   @Tag("UC-31")
   @Tag("AC-11-3")
-  void UC_31_AC_11_3_everyCaseHasASunflowReferenceAndAGpuPackage(Case comparison) throws Exception {
+  @Tag("AC-19-1")
+  void UC_31_AC_11_3_AC_19_1_everyCaseHasASunflowReferenceAndAGpuPackage(Case comparison) throws Exception {
     CaseRun run = run(comparison);
 
     BufferedImage image = ImageIO.read(run.png.toFile());
@@ -131,6 +144,12 @@ class ComparisonWinTest {
     assertEquals(comparison.ceiling(), written.path("ceiling").asText());
     assertEquals(run.png.toAbsolutePath().toString(), written.path("sunflowPng").asText());
     assertTrue(Files.isRegularFile(Paths.get(written.path("sunflowJson").asText())), "case.json names the .json");
+    assertEquals(run.ceilingOn, render.path("lights").path("area").size() > 0,
+        comparison.id() + ": ceiling lights in the package as the clone's ceiling setting says");
+    if (comparison.calibration() != null) {
+      assertTrue(Files.isRegularFile(run.folder.resolve(PATCHES_FILE)), comparison.id() + ": " + PATCHES_FILE);
+      assertCalibrationLights(comparison.calibration(), render.path("lights"));
+    }
   }
 
   @Test
@@ -164,14 +183,16 @@ class ComparisonWinTest {
     final Path folder;
     final int[] shape;
     final String lens;
+    final boolean ceilingOn;
 
-    CaseRun(Path png, Path json, boolean cached, Path folder, int[] shape, String lens) {
+    CaseRun(Path png, Path json, boolean cached, Path folder, int[] shape, String lens, boolean ceilingOn) {
       this.png = png;
       this.json = json;
       this.cached = cached;
       this.folder = folder;
       this.shape = shape;
       this.lens = lens;
+      this.ceilingOn = ceilingOn;
     }
   }
 
@@ -182,10 +203,16 @@ class ComparisonWinTest {
     final long time;
     final String timeZone;
     final double sunElevation;
+    /** The clone's ceiling setting, as GPU Photo's Ceiling lights box starts from it (PhotoPanel:440). */
+    final boolean ceilingOn;
+    /** A copy of the clone's camera, for the patches' projection off the event thread. */
+    final Camera view;
 
     Shot(Home clone) {
       Camera camera = clone.getCamera();
       Compass compass = clone.getCompass();
+      this.ceilingOn = clone.getEnvironment().getCeillingLightColor() > 0;
+      this.view = camera.clone();
       this.lens = camera.getLens();
       this.camera = camera instanceof ObserverCamera ? "observer" : "top";
       this.time = camera.getTime();
@@ -255,7 +282,7 @@ class ComparisonWinTest {
     }
 
     Path folder = PACKAGES.resolve(comparison.id());
-    WinTestKit.export(clone, folder, shape[0], shape[1], PRESET);
+    WinTestKit.export(clone, folder, shape[0], shape[1], PRESET, shot.ceilingOn);
     if (comparison.isNight()) {
       assertFalse(PackageCheck.readJson(folder).path("environment").path("sun").path("enabled").asBoolean(true),
           comparison.id() + ": the night package exports sun.enabled false");
@@ -271,11 +298,67 @@ class ComparisonWinTest {
     written.put("sunflowPng", png.toAbsolutePath().toString());
     written.put("sunflowJson", json.toAbsolutePath().toString());
     Files.write(folder.resolve(CASE_FILE), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(written));
+    if (comparison.calibration() != null) {
+      Files.write(folder.resolve(PATCHES_FILE), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(
+          CalibrationScenes.patchesJson(comparison.calibration(), shot.view, shape[0], shape[1])));
+    }
 
     assertEquals(sha256, PackageCheck.sha256(file), comparison.id() + ": the home file's bytes are unchanged");
     System.out.println("compare " + comparison.id() + ": SunFlow " + sunflowSeconds + " s"
         + (cached ? " (cached)" : "") + ", " + png + "; package " + folder);
-    return new CaseRun(png, json, cached, folder, shape, shot.lensName());
+    return new CaseRun(png, json, cached, folder, shape, shot.lensName(), shot.ceilingOn);
+  }
+
+  /**
+   * The package's lights are the calibration home's: a point source of {@code kPoint_W · P²} in {@code lin(colour)}
+   * per point lamp, mesh lights in {@code lin(diffuse)} at {@code P} for the mesh lamp (which checks
+   * {@link CalibrationScenes#MESH_DIFFUSE} against the model), area lights only with the ceiling light (AC-11-3,
+   * AC-19-1; contract §8).
+   */
+  private static void assertCalibrationLights(CalibrationScenes.CalibrationCase calibration, JsonNode lights) {
+    List<JsonNode> points = new ArrayList<JsonNode>();
+    lights.path("point").forEach(points::add);
+    int pointLamps = 0;
+    boolean meshLamp = false;
+    boolean ceiling = false;
+    for (Map<String, Object> light : calibration.lights()) {
+      String type = (String) light.get("type");
+      if ("point".equals(type)) {
+        double power = ((Number) light.get("power")).doubleValue();
+        int colour = Integer.parseInt(((String) light.get("colour")).substring(1), 16);
+        assertTrue(pointLamps < points.size(), calibration.id() + ": a point source for each point lamp");
+        JsonNode point = points.get(pointLamps++);
+        assertEquals(WinTestKit.CONFIG.tunable("lightUnits.kPoint_W") * power * power, point.path("power_W").asDouble(),
+            LIGHT_TOLERANCE * point.path("power_W").asDouble(), calibration.id() + ": point source watts");
+        for (int channel = 0; channel < 3; channel++) {
+          double expected = lin(((colour >> (16 - 8 * channel)) & 0xFF) / 255.0);
+          assertEquals(expected, point.path("color").get(channel).asDouble(), LIGHT_TOLERANCE,
+              calibration.id() + ": point source colour, channel " + channel);
+        }
+      } else if ("mesh".equals(type)) {
+        meshLamp = true;
+        float power = ((Number) light.get("power")).floatValue();
+        assertTrue(lights.path("mesh").size() > 0, calibration.id() + ": the mesh lamp has mesh lights");
+        for (JsonNode mesh : lights.path("mesh")) {
+          assertEquals(power, mesh.path("sh3dPower").asDouble(), LIGHT_TOLERANCE, calibration.id() + ": mesh P");
+          for (int channel = 0; channel < 3; channel++) {
+            assertEquals(lin(CalibrationScenes.MESH_DIFFUSE[channel]), mesh.path("color").get(channel).asDouble(),
+                1e-3, calibration.id() + ": mesh light colour is lin(MESH_DIFFUSE), channel " + channel);
+          }
+        }
+      } else if ("ceiling".equals(type)) {
+        ceiling = true;
+      }
+    }
+    assertEquals(pointLamps, points.size(), calibration.id() + ": one point source per point lamp");
+    assertEquals(meshLamp, lights.path("mesh").size() > 0, calibration.id() + ": mesh lights only with the mesh lamp");
+    assertEquals(ceiling, lights.path("area").size() > 0,
+        calibration.id() + ": area lights only with the ceiling light");
+  }
+
+  /** The sRGB decode (IEC 61966-2-1) of a value in 0..1. */
+  private static double lin(double encoded) {
+    return encoded <= 0.04045 ? encoded / 12.92 : Math.pow((encoded + 0.055) / 1.055, 2.4);
   }
 
   // ---- helpers ----

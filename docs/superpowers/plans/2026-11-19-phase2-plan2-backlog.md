@@ -10,21 +10,28 @@ there. “Tn” is the plan's task the finding came from.
 ## Next: look fixes before Plan 3 (Suhayb's checklist, 20 Nov 2026)
 
 Chosen by Suhayb from his checklist (`docs/phase2-log.md`, “Suhayb's checklist (Plan 2): results”); a short plan of its
-own comes before Plan 3.
+own comes before Plan 3. **All five are done on branch `phase2-look-fixes` (21 Nov 2026), awaiting Suhayb's verdicts:**
+what was built, the numbers and the rulings are in `docs/phase2-log.md`, “Look fixes”; what that work leaves open is in
+`2026-11-20-phase2-look-fixes-backlog.md`.
 
-- **Night grain.** `modern-flat-night` (and `example7-night`'s walls) show a fine grain below the speckle metric's 96
+- ~~**Night grain.**~~ **Done** (grain measure, night at 2 × samples; missed by under 1 % on one case, for his verdict). `modern-flat-night` (and `example7-night`'s walls) show a fine grain below the speckle metric's 96
   step; the metric's 0 is not “clean”. First a measure that counts what the eye sees, then more samples or a stronger
   clean-up at night. The night clamp stays 1600.
-- **The day clamp, chosen again.** On today's packages the configured 24158.1 removes 13.7 % of Example7's light (floor
+- ~~**The day clamp, chosen again.**~~ **Done** (80000 by a 2 % light limit). On today's packages the configured 24158.1 removes 13.7 % of Example7's light (floor
   −19 %, wall −27 %), because the sky texture's physical light reaches it; choose it again with the sky texture, mesh
   and ceiling lights in the packages.
-- **The sky seen through windows at its own colour.** Seen directly it is 2.9–3.5 × SunFlow's and blows out to white and
+- ~~**The sky seen through windows at its own colour.**~~ **Done** (camera-only marker light; about half SunFlow's brightness through glass, for his verdict). Seen directly it is 2.9–3.5 × SunFlow's and blows out to white and
   yellow (Tiny Flat); draw the sky texture's own colour there (as unlit materials are drawn), its light in the room
   staying physical (R29).
-- **A smaller ceiling light.** The whole-ceiling light fills shadows in, and the on/off pair looks the same on screen;
+- ~~**A smaller ceiling light.**~~ **Done** (SunFlow's sphere per room, `lights.ceiling`). The whole-ceiling light fills shadows in, and the on/off pair looks the same on screen;
   make it a smaller source per room, recalibrated against SunFlow (contract §8).
-- **Shininess to roughness.** Sofas and a mattress render matte where SunFlow shows them shiny; recalibrate the mapping
+- ~~**Shininess to roughness.**~~ **Done** (`KHR_materials_specular`, SunFlow's roughness). Sofas and a mattress render matte where SunFlow shows them shiny; recalibrate the mapping
   against SunFlow on shiny furniture.
+
+Also resolved by that work: the grain count beside `speckles` (“For a later plan”, last item), the visible sky at about 3 ×
+SunFlow's, the ceiling light's shape and its by-day invisibility (judged at night now), and the night ceiling-off
+comparison case (`modern-flat-night-ceiling-off`). Left as they were: lamps by day, SunFlow's night shadows, the dusk
+jump, `rent-A9`'s first load, the night preview's exposure drift and the 4096 × 3072 Stop.
 
 Noted, not chosen: lamps hardly show by day at real-bulb strength (design §2 item 5); SunFlow's night shadows are harder
 because it renders nights without bounced light; the dusk jump and `rent-A9`'s 15 s first load are acceptable for now.

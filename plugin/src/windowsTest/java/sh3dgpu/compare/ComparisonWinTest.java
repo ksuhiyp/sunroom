@@ -13,6 +13,8 @@ import static sh3dgpu.WinTestKit.seconds;
 import static sh3dgpu.WinTestKit.threshold;
 
 import com.eteks.sweethome3d.io.HomeFileRecorder;
+import com.eteks.sweethome3d.j3d.ModelManager;
+import com.eteks.sweethome3d.j3d.TextureManager;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
@@ -36,6 +38,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 import javax.imageio.ImageIO;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -150,6 +153,19 @@ class ComparisonWinTest {
       assertTrue(Files.isRegularFile(run.folder.resolve(PATCHES_FILE)), comparison.id() + ": " + PATCHES_FILE);
       assertCalibrationLights(comparison.calibration(), render.path("lights"));
     }
+  }
+
+  /**
+   * Lets go of the 3D models and textures of the case just run. SH3D's ModelManager and TextureManager keep every model
+   * and texture they load for the whole session (vendor j3d/ModelManager.java:294, TextureManager.java:93 clear them),
+   * so the nine cases of 21 Nov 2026, rent-A9's scene among them, and this class's two more exports of
+   * {@link #CACHE_CASE} filled the 2 GB heap of SH3D's launcher options; SunFlow also ran out rendering a ninth
+   * reference after eight exports. The next case loads its own models again; both managers start their loaders anew.
+   */
+  @AfterEach
+  void forgetTheLoadedModels() {
+    ModelManager.getInstance().clear();
+    TextureManager.getInstance().clear();
   }
 
   @Test

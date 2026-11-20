@@ -1316,6 +1316,8 @@ MESH_LIGHT = {"objectId": "pieceOfFurniture-lamp-1", "node": 1, "material": 0, "
               "color": [1, 1, 1], "visibleToCamera": True, "sh3dPower": 0.5}  # the fixture's floor: node 1, material 0
 AREA_LIGHT = {"kind": "ceilingLight", "roomId": "room-1", "polygon": [[0, 0, 2.49], [0, 4, 2.49], [4, 4, 2.49]],
               "normal": [0, 0, -1], "power_W": 10.0, "color": [1, 1, 1], "oneSided": True, "visibleToCamera": False}
+CEILING_SPHERE = {"kind": "ceilingLight", "roomId": "room-1", "position": [2, 2, 2.25], "radius_m": 0.2, "power_W": 27.0,
+                  "color": [1, 1, 1], "visibleToCamera": False}
 
 
 def render_notes(path, probe):
@@ -1341,11 +1343,14 @@ def test_lens_other_than_pinhole_is_noted(tmp_path, probe, lens):
 @pytest.mark.parametrize("lights, notes", [
     ({"mesh": [MESH_LIGHT]}, []),
     ({"area": [AREA_LIGHT]}, []),
+    ({"ceiling": [CEILING_SPHERE]}, []),
     ({"mesh": [MESH_LIGHT], "area": [AREA_LIGHT]}, []),
+    ({"mesh": [MESH_LIGHT], "ceiling": [CEILING_SPHERE]}, []),
     ({"mesh": [{**MESH_LIGHT, "node": 99}]}, ["mesh light pieceOfFurniture-lamp-1 has no geometry"]),
-], ids=["mesh", "area", "mesh-and-area", "mesh-without-geometry"])
+], ids=["mesh", "area", "ceiling", "mesh-and-area", "mesh-and-ceiling", "mesh-without-geometry"])
 def test_mesh_and_area_lights_are_rendered_without_a_note(tmp_path, probe, lights, notes):
-    """Mesh lights and ceiling lights are rendered now (Phase 2): no note, unless a mesh light matches no geometry."""
+    """Mesh lights and ceiling lights (the polygons of 0.2.0, the spheres of 0.3.0) are rendered: no note, unless a mesh
+    light matches no geometry."""
     assert render_notes(edited_package(tmp_path / "job", lights=lights), probe) == notes
 
 
@@ -1358,6 +1363,25 @@ def test_AC_19_1_a_ceiling_light_alone_lights_a_night_room(tmp_path, probe):
             data = json.loads(path.read_text(encoding="utf-8"))
             polygon = [[0, 0, 2.49], [0, 4, 2.49], [4, 4, 2.49], [4, 0, 2.49]]
             data["lights"]["area"] = [{**AREA_LIGHT, "polygon": polygon, "power_W": 39.4}]
+            path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    cache = SceneCache()
+    dark, _, _ = render(night(tmp_path / "dark", False), probe, cache=cache, device="cpu", denoise=False)
+    assert dark["notes"] == ["the scene has no light source: the image is black"]
+    lit, events, _ = render(night(tmp_path / "lit", True), probe, cache=cache, device="cpu", denoise=False)
+    assert lit["notes"] == [] and lit["sceneReused"] is False and "reusing" not in events.phases()
+    assert pixels(lit["images"]["png"]).max() > 0.1
+
+
+def test_AC_19_1_a_ceiling_sphere_alone_lights_a_night_room(tmp_path, probe):
+    """A night room with no point light and no sun is black; the same room with SunFlow's ceiling sphere (`lights.ceiling`,
+    renderer 0.3.0) is not, and turning the light on is a change of the scene: the kept scene is not reused."""
+    def night(folder, ceiling_light):
+        path = fixturegen.make_package(folder, sun=False, point_light=False)
+        if ceiling_light:  # the fixture room's centre, 25 cm under its 2.5 m ceiling
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["lights"]["ceiling"] = [CEILING_SPHERE]
             path.write_text(json.dumps(data), encoding="utf-8")
         return path
 

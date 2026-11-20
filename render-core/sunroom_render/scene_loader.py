@@ -4,8 +4,9 @@
 Geometry comes from the `.glb`, handed to LuxCore in memory (`Scene.DefineMesh`, one mesh per primitive: no mesh files;
 LuxCore reading a PLY file per primitive took 45 s for a large hotel, `DefineMesh` 3 s). Materials come from
 `materials.material_props`, and camera, sun, sky, point lights, mesh lights and ceiling lights from the `SH3D_render`
-JSON (a mesh light is the material of the primitives it covers made to emit; a ceiling light is a mesh of its own, built
-from its polygon). The `.glb`'s own lights and camera are ignored. Textures and the sky texture's map (`sky.<ext>`) are
+JSON (a mesh light is the material of the primitives it covers made to emit; a ceiling light is a sphere light as SunFlow's
+is, `lights.ceiling`, or, in a package of renderer 0.2.0, a mesh of its own built from its polygon, `lights.area`). The
+`.glb`'s own lights and camera are ignored. Textures and the sky texture's map (`sky.<ext>`) are
 the only files written, under `<work>/lux/`, and LuxCore opens them by absolute path through OpenImageIO, which reads
 non-ASCII paths on Windows (ruling R13's working-directory switch, needed only for LuxCore's narrow `fopen` of PLY
 files, is gone). Building needs no GPU and no `pyluxcore.Init`.
@@ -51,6 +52,7 @@ class SceneStats:
     # The sky picture (its encoded bytes) when the scene draws it by day, with the sky marker: the job reads the sky
     # layers from the film and paints the picture's own colour where the camera sees the sky (AC-12-3); else None
     sky_picture: bytes | None = None
+    ceiling_lights: int = 0  # `lights.ceiling[]` entries that emit: SunFlow's ceiling spheres that are not black
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -86,13 +88,15 @@ def build_scene(pkg: Package, work: Path, config: Config,
     triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop, emitters)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
+    ceiling_lights = _add_ceiling_lights(props, pkg.render["lights"].get("ceiling", []), config.tunables, notes)
     area_lights = _add_area_lights(scene, props, pkg.render["lights"]["area"], config.tunables, notes)
 
     if should_stop():
         raise LoadStopped
     scene.Parse(props)
     apply_camera(scene, pkg.render)
-    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture)
+    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
+                             ceiling_lights)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -387,19 +391,43 @@ def _add_point_lights(props: pyluxcore.Properties, lights: list[dict], tunables:
     tinted lamp; `normalizebycolor = false` turns that off, so `color` stays the JSON's linear colour and
     `power` stays `power_W` (R12). A black light adds nothing and is skipped.
     """
+    return _add_sphere_lights(props, "p", lights, tunables)
+
+
+def _add_ceiling_lights(props: pyluxcore.Properties, lights: list[dict], tunables: dict, notes: list[str]) -> int:
+    """Each `lights.ceiling[]` entry (SunFlow's ceiling light: a sphere of `radius_m` at `position` in the room, contract
+    section 8, T3) as a LuxCore `sphere` light `c<i>`, exactly as a point light is (`_add_sphere_lights`): the entry's
+    colour and watts, LuxCore's default light group, like every light but the sky marker (`SKY_MARKER_GROUP`). Returns the
+    entries that emit.
+
+    A LuxCore light is not geometry, so no camera ray ends at it and no ray stops at it: the room's ceiling is seen and
+    lit as it is without a light, and the sphere lights the ceiling above it, as SunFlow's does. Its radius gives the soft
+    shadow of a 20 cm source. An entry with `visibleToCamera` true (the exporter writes false) is rendered the same, with
+    a note: the sphere has no body to show. A black entry adds nothing, as a black point light does.
+    """
+    for light in lights:
+        if light["visibleToCamera"] and max(light["color"]) > 0:
+            notes.append(f"ceiling light {light['roomId']} is visible to the camera: rendered invisible")
+    return _add_sphere_lights(props, "c", lights, tunables)
+
+
+def _add_sphere_lights(props: pyluxcore.Properties, prefix: str, lights: list[dict], tunables: dict) -> int:
+    """LuxCore `sphere` lights `<prefix><i>` (a point light with a radius), one per entry of `lights` that is not black,
+    numbered from 0 among those that are; the entry's `position`, `radius_m`, `color` and `power_W` (with the contract's
+    luminous efficacy), no light group set, so group 0. Returns how many."""
     efficacy = float(tunables["lightUnits"]["luminousEfficacy_lm_per_W"])
     count = 0
     for light in lights:
         if max(light["color"]) <= 0:
             continue
         _set(props, {
-            f"scene.lights.p{count}.type": "sphere",
-            f"scene.lights.p{count}.position": [float(x) for x in light["position"]],
-            f"scene.lights.p{count}.radius": float(light["radius_m"]),
-            f"scene.lights.p{count}.color": [float(c) for c in light["color"]],
-            f"scene.lights.p{count}.normalizebycolor": False,
-            f"scene.lights.p{count}.power": float(light["power_W"]),
-            f"scene.lights.p{count}.efficency": efficacy,  # LuxCore's spelling
+            f"scene.lights.{prefix}{count}.type": "sphere",
+            f"scene.lights.{prefix}{count}.position": [float(x) for x in light["position"]],
+            f"scene.lights.{prefix}{count}.radius": float(light["radius_m"]),
+            f"scene.lights.{prefix}{count}.color": [float(c) for c in light["color"]],
+            f"scene.lights.{prefix}{count}.normalizebycolor": False,
+            f"scene.lights.{prefix}{count}.power": float(light["power_W"]),
+            f"scene.lights.{prefix}{count}.efficency": efficacy,  # LuxCore's spelling
         })
         count += 1
     return count

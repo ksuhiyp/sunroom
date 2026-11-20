@@ -853,7 +853,8 @@ def test_an_unlit_material_that_emits_is_an_emitter_not_an_unlit_surface(tmp_pat
     assert colour_of(props, "scene.materials.e0_1.emission") == [1.0, 1.0, 1.0]  # the entry's colour, not the panel's
 
 
-# Ceiling lights (T3, AC-19-1): each `lights.area[]` entry is a soft light over a room's outline 1 cm under its ceiling,
+# Ceiling lights of a package of renderer 0.2.0 (T3, AC-19-1), which renderer 0.3.0 still renders (the exporter now writes
+# `lights.ceiling` spheres, tested below): each `lights.area[]` entry is a soft light over a room's outline 1 cm under its ceiling,
 # emitting its watts downwards, seen by no camera ray and stopping no ray. Real renders (PATHCPU) of a grey floor (z = 0)
 # and, when asked, a white ceiling at 2.5 m, read through a narrow camera 1 m above the floor's centre, looking straight
 # down at it or straight up.
@@ -1021,6 +1022,193 @@ def test_a_two_sided_area_light_is_rendered_one_sided_and_says_so(tmp_path):
     _, stats = build_scene(ceiling_package(3, entries=entries), tmp_path, CONFIG)
     assert stats.area_lights == 1
     assert stats.notes == ("ceiling light room-1 is two-sided: rendered one-sided",)
+
+
+# Ceiling lights as SunFlow's sphere (AC-19-1, design section 6.4): each `lights.ceiling[]` entry is a LuxCore `sphere`
+# light, as a point light is, in the default light group, that no camera ray sees and that casts the soft shadow of its
+# radius. Renders (PATHCPU) from the camera of `emitter_package`, 3 m back and 1 m up, looking along +y at the floor
+# below the light (rows 48 to 50, columns 31 to 33 of its 64 x 64 image) and at the sky above the horizon.
+SPHERE_RADIUS_M = CONFIG.tunables["ceilingLight"]["radius_m"]
+SPHERE_HEIGHT_M = 2.25
+SPHERE_WATTS = 60.0
+
+
+def sphere_entry(*, position=(0, 0, SPHERE_HEIGHT_M), power_W=SPHERE_WATTS, radius_m=SPHERE_RADIUS_M, colour=(1, 1, 1),
+                 room="room-1", visible=False):
+    return {"kind": "ceilingLight", "roomId": room, "position": list(position), "radius_m": radius_m, "power_W": power_W,
+            "color": list(colour), "visibleToCamera": visible}
+
+
+def box(x0, x1, y0, y1, z0, z1, material=0, node=7):
+    """A closed box as one primitive: six quads of four vertices, their normals pointing out."""
+    faces = [((0, 0, 1), [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
+             ((0, 0, -1), [(x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0)]),
+             ((0, -1, 0), [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)]),
+             ((0, 1, 0), [(x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1)]),
+             ((-1, 0, 0), [(x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1)]),
+             ((1, 0, 0), [(x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)])]
+    corners = np.array([corner for _, quad in faces for corner in quad], dtype=np.float32)
+    normals = np.array([normal for normal, _ in faces for _ in range(4)], dtype=np.float32)
+    indices = np.array([[4 * face, 4 * face + 1, 4 * face + 2, 4 * face, 4 * face + 2, 4 * face + 3]
+                        for face in range(len(faces))], dtype=np.uint32).reshape(-1, 3)
+    return Primitive(corners, normals, None, indices, material, node)
+
+
+def sphere_package(*entries, plate=False):
+    """`emitter_package`'s grey floor and camera, no lamp, the ceiling spheres `entries` (one over the floor's centre when
+    none is given); with `plate` a 0.8 m square slab, 5 cm thick, hovering 1.2 m above the floor under the sphere."""
+    package = emitter_package(light="point")
+    package.render["lights"]["point"] = []
+    package.render["lights"]["ceiling"] = list(entries) or [sphere_entry()]
+    if plate:
+        package.gltf.primitives.append(box(-0.4, 0.4, -0.4, 0.4, 1.2, 1.25))
+    return package
+
+
+def floor_patches(package, work):
+    """Mean linear radiance of the floor right below the light (2 x 2 pixels, as `floor_below_lamp`) and of two patches of
+    floor 1.5 m to either side of it (4 x 3 pixels: left and right agree, whichever way the camera's X runs)."""
+    image = render_rgb(package, work, white_sky=False, samples=LAMP_SAMPLES)
+    beside = (image[48:51, 5:9].mean() + image[48:51, 55:59].mean()) / 2
+    return float(image[48:50, 31:33].mean()), float(beside)
+
+
+def test_AC_19_1_a_ceiling_sphere_casts_a_shadow(tmp_path):
+    """A slab hovering under the sphere shades the floor below it: there the floor reads less than half what it reads
+    1.5 m to the side (where the sphere's light arrives at 0.83 of the angle and 0.4 of the distance squared, so 0.57 of
+    the floor-centre's), and less than half what the same spot reads without the slab. The sphere is a light of the
+    room, not a glow: objects in the room shade it."""
+    open_below, open_beside = floor_patches(sphere_package(), tmp_path / "open")
+    shaded_below, shaded_beside = floor_patches(sphere_package(plate=True), tmp_path / "shaded")
+    print(f"AC-19-1 floor below / beside the light: open {open_below:.4f} / {open_beside:.4f}, "
+          f"under a slab {shaded_below:.4f} / {shaded_beside:.4f}")
+    assert open_below > 0.05 and open_beside > 0.03  # the sphere lights the floor
+    assert shaded_below < 0.5 * shaded_beside
+    assert shaded_below < 0.5 * open_below
+    assert shaded_beside == pytest.approx(open_beside, rel=0.1)  # the slab shades its own shadow only
+
+
+def test_AC_19_1_a_ceiling_sphere_casts_a_soft_shadow(tmp_path):
+    """The sphere has its 20 cm radius: the edge of the slab's shadow on the floor is a penumbra 0.46 m wide (2 x 0.2 x
+    1.2 / 1.05), 8 pixels of the camera's row of floor at 0.058 m a pixel, 6 of them between 10 and 90 % of the way from
+    the shadow to the light; a point light's edge (radius 1 mm) is the film filter's 3."""
+    def penumbra_pixels(package, work):
+        row = render_rgb(package, work, white_sky=False, samples=LAMP_SAMPLES)[48:51].mean(axis=(0, 2))
+        edge, dark = row[8:28], row[31:33].mean()  # the left edge of the shadow, from the light's side to the umbra
+        edge = edge[edge.argmax():]  # the lit floor rises towards the shadow; the edge starts at its peak
+        between = (edge > dark + 0.1 * (edge[0] - dark)) & (edge < dark + 0.9 * (edge[0] - dark))
+        return int(between.sum())
+
+    soft = penumbra_pixels(sphere_package(plate=True), tmp_path / "soft")
+    sharp = penumbra_pixels(sphere_package(sphere_entry(radius_m=0.001), plate=True), tmp_path / "sharp")
+    print(f"AC-19-1 shadow edge: {soft} pixels from the 20 cm sphere, {sharp} from a 1 mm one")
+    assert soft >= 5
+    assert soft >= sharp + 2
+
+
+def test_AC_19_1_the_sphere_is_not_seen(tmp_path):
+    """Over a white sky of radiance 1, the pixels where the sphere is (it is 22.6 degrees up, 20 cm across at 3.25 m: a
+    disc of about 7 pixels at row 10) read 1.0 like the sky around them: no camera ray ends at a sphere light. It lights
+    the floor all the same."""
+    package = sphere_package(sphere_entry(power_W=SPHERE_WATTS * 100))  # 100 times the watts: seen, it would be far above 1
+    sky = render_rgb(package, tmp_path / "sky", samples=LAMP_SAMPLES)[:32]
+    assert sky[4:17, 24:41] == pytest.approx(1.0, abs=0.02)
+    assert sky == pytest.approx(1.0, abs=0.02)
+    assert floor_patches(sphere_package(), tmp_path / "floor")[0] > 0.05
+
+
+def test_AC_19_1_a_ceiling_sphere_gives_its_watts(tmp_path):
+    """Right below it, at 2.25 m, the floor gets what a point light of those watts gives (a sphere light spreads them as
+    one does): irradiance P x efficacy / (4 pi d^2), a matte floor of albedo 0.5 reading 0.5 / pi of that."""
+    below, _ = floor_patches(sphere_package(), tmp_path / "watts")
+    efficacy = CONFIG.tunables["lightUnits"]["luminousEfficacy_lm_per_W"]
+    expected = 0.5 / math.pi * SPHERE_WATTS * efficacy / (4 * math.pi * SPHERE_HEIGHT_M ** 2)
+    print(f"AC-19-1 floor below the sphere: {below:.4f}, expected {expected:.4f}")
+    assert below == pytest.approx(expected, rel=0.05)
+
+
+def test_a_ceiling_sphere_is_a_sphere_light_of_the_entrys_values(tmp_path):
+    """One LuxCore `sphere` light per entry, as a point light is (position, radius, colour as it is, watts, efficacy,
+    `normalizebycolor` off), in LuxCore's default light group 0 and nothing else: no geometry, no object."""
+    entries = [sphere_entry(position=(1.0, -2.0, 2.25), power_W=71.0, colour=(1.0, 0.5, 0.25)),
+               sphere_entry(position=(5.0, 3.0, 2.75), power_W=33.0, radius_m=0.3, room="room-2")]
+    package = sphere_package(*entries)
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    props = scene.ToProperties()
+    efficacy = CONFIG.tunables["lightUnits"]["luminousEfficacy_lm_per_W"]
+    spheres = lights_of_type(scene, "sphere")
+    assert stats.ceiling_lights == 2 and stats.point_lights == 0 and stats.area_lights == 0 and stats.notes == ()
+    assert len(spheres) == 2 and scene.GetLightCount() == 2
+    assert stats.triangles == 2  # the floor: the spheres are not in the .glb
+    for (name, _), entry in zip(sorted(spheres), entries):
+        assert props.Get(f"{name}.position").GetFloats() == pytest.approx(entry["position"], abs=TOLERANCE)
+        assert props.Get(f"{name}.radius").GetFloat() == pytest.approx(entry["radius_m"], abs=TOLERANCE)
+        assert props.Get(f"{name}.power").GetFloat() == pytest.approx(entry["power_W"], abs=TOLERANCE)
+        assert props.Get(f"{name}.efficiency").GetFloat() == pytest.approx(efficacy, abs=TOLERANCE)
+        assert props.Get(f"{name}.color").GetFloats() == pytest.approx(entry["color"], abs=TOLERANCE)
+        assert props.Get(f"{name}.normalizebycolor").GetBool() is False
+        assert props.Get(f"{name}.id").GetInt() == 0  # the default light group, where the other lights are
+
+
+def test_ceiling_spheres_and_point_lights_number_their_lights_apart(tmp_path):
+    """A package with both keeps both: the point lights `p<i>` and the ceiling spheres, none replacing another."""
+    package = sphere_package(sphere_entry(), sphere_entry(position=(3, 0, 2.25), room="room-2"))
+    package.render["lights"]["point"] = [{"position": [0, 1, 1], "radius_m": 0.0325, "color": [1, 1, 1], "power_W": 10.0}]
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    names = [name for name, _ in lights_of_type(scene, "sphere")]
+    assert (stats.point_lights, stats.ceiling_lights) == (1, 2)
+    assert len(names) == len(set(names)) == 3
+
+
+def test_a_ceiling_sphere_leaves_the_sky_markers_light_group_alone(tmp_path):
+    """The sky marker owns light group 1 (Task 3): a package with a sky picture by day and a ceiling sphere keeps the
+    marker there and the sphere in group 0, so the film's group-1 layer is still only the sky's."""
+    package = sky_package(png_of(np.full((4, 8, 3), GREY, dtype=np.uint8)), sun=True)
+    package.render["lights"]["ceiling"] = [sphere_entry()]
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    props = scene.ToProperties()
+    assert stats.sky_picture is not None and stats.ceiling_lights == 1
+    assert props.Get(f"scene.lights.{SKY_MARKER_LIGHT}.id").GetInt() == SKY_MARKER_GROUP
+    [(name, _)] = lights_of_type(scene, "sphere")
+    assert props.Get(f"{name}.id").GetInt() == 0 != SKY_MARKER_GROUP
+    groups = {light: props.Get(f"{light}.id").GetInt() for light in props.GetAllUniqueSubNames("scene.lights")}
+    assert [light for light, group in groups.items() if group == SKY_MARKER_GROUP] == [f"scene.lights.{SKY_MARKER_LIGHT}"]
+
+
+def test_a_ceiling_sphere_that_asks_to_be_seen_is_not_and_says_so(tmp_path):
+    """`visibleToCamera` is false in every package the exporter writes; a sphere light has no body for a camera ray to
+    end at, so an entry that says true is rendered like the others, with a note."""
+    package = sphere_package(sphere_entry(visible=True))
+    scene, stats = build_scene(package, tmp_path / "scene", CONFIG)
+    assert stats.ceiling_lights == 1
+    assert stats.notes == ("ceiling light room-1 is visible to the camera: rendered invisible",)
+    sky = render_rgb(package, tmp_path / "sky", samples=LAMP_SAMPLES)[:32]
+    assert sky == pytest.approx(1.0, abs=0.02)
+
+
+def test_a_black_ceiling_sphere_adds_nothing(tmp_path):
+    package = sphere_package(sphere_entry(colour=(0, 0, 0)))
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    assert (stats.ceiling_lights, stats.notes, scene.GetLightCount()) == (0, (), 0)
+
+
+def test_a_package_without_a_ceiling_array_has_no_sphere(tmp_path):
+    """`lights.ceiling` is optional: a Plan 2 package has none."""
+    package = emitter_package(light="point")
+    assert "ceiling" not in package.render["lights"]
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    assert (stats.ceiling_lights, stats.point_lights) == (0, 1)
+
+
+def test_AC_19_1_a_plan2_package_still_renders_its_area_lights(tmp_path):
+    """Review Focus 4. A package of renderer 0.2.0 (`lights.area` polygons, no `lights.ceiling`) renders as before: its
+    polygon is the emitting mesh it was, and its floor is lit as the polygon's watts give (the Plan 2 tests above)."""
+    package = ceiling_package(4)
+    assert "ceiling" not in package.render["lights"] and len(package.render["lights"]["area"]) == 1
+    scene, stats = build_scene(package, tmp_path / "scene", CONFIG)
+    assert (stats.area_lights, stats.ceiling_lights, stats.notes) == (1, 0, ())
+    assert scene.GetLightCount() == 2 + 0  # the polygon's two triangles
+    assert seen(package, tmp_path / "floor") > 0.1
 
 
 # The sky texture (G11, AC-12-3): the equirectangular map the exporter builds (SH3D's sky in the top half, its mirror

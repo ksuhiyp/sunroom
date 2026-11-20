@@ -47,6 +47,47 @@ def test_schema_copy_matches_repo():
     assert BUNDLED_SCHEMA.read_bytes() == (REPO / "schema" / "sh3d_render.schema.json").read_bytes()
 
 
+CEILING_SPHERE = {"kind": "ceilingLight", "roomId": "room-1", "position": [2, -2, 2.25], "radius_m": 0.2, "power_W": 27.0,
+                  "color": [1, 1, 1], "visibleToCamera": False}
+PLAN2_AREA_LIGHT = {"kind": "ceilingLight", "roomId": "room-1", "polygon": [[0, 0, 2.49], [4, 0, 2.49], [4, -4, 2.49]],
+                    "normal": [0, 0, -1], "power_W": 27.0, "color": [1, 1, 1], "oneSided": True, "visibleToCamera": False}
+
+
+def test_AC_19_1_a_package_with_ceiling_spheres_loads(tmp_path):
+    path = fixturegen.make_package(tmp_path)
+    edit_json(path, lambda r: r["lights"].update(ceiling=[CEILING_SPHERE]))
+    assert load_package(path).render["lights"]["ceiling"] == [CEILING_SPHERE]
+
+
+def test_AC_19_1_a_plan2_package_has_area_lights_and_no_ceiling_array_and_loads(tmp_path):
+    """Review Focus 4: `lights.ceiling` is optional and `lights.area` stays in the schema."""
+    path = fixturegen.make_package(tmp_path)
+    assert "ceiling" not in load_package(path).render["lights"]
+    edit_json(path, lambda r: r["lights"].update(area=[PLAN2_AREA_LIGHT]))
+    assert load_package(path).render["lights"]["area"] == [PLAN2_AREA_LIGHT]
+
+
+@pytest.mark.parametrize("change", [
+    {"polygon": [[0, 0, 2.49], [4, 0, 2.49], [4, -4, 2.49]]},  # a Plan 2 key: no extra key
+    {"radius_m": 0},
+    {"power_W": 0},
+    {"position": [2, -2]},
+    {"color": [1, 1]},
+    {"kind": "lamp"},
+], ids=["extra-key", "radius", "power", "position", "colour", "kind"])
+def test_a_ceiling_sphere_the_schema_cannot_hold_is_bad_scene(tmp_path, change):
+    path = fixturegen.make_package(tmp_path)
+    edit_json(path, lambda r: r["lights"].update(ceiling=[{**CEILING_SPHERE, **change}]))
+    assert_bad_scene(path, "lights/ceiling")
+
+
+def test_a_ceiling_sphere_without_visible_to_camera_is_bad_scene(tmp_path):
+    path = fixturegen.make_package(tmp_path)
+    broken = {key: value for key, value in CEILING_SPHERE.items() if key != "visibleToCamera"}
+    edit_json(path, lambda r: r["lights"].update(ceiling=[broken]))
+    assert_bad_scene(path, "visibleToCamera")
+
+
 def test_hash_mismatch_is_bad_scene(tmp_path):
     path = fixturegen.make_package(tmp_path)
     glb = tmp_path / "room.glb"

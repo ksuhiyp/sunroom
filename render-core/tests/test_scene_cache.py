@@ -75,7 +75,14 @@ def edit_a_mesh_light(render, document, binary):
 
 
 def edit_the_ceiling_lights(render, document, binary):
-    """GPU Photo's Ceiling lights box turned on: the scene reloads (design section 9, call 2)."""
+    """GPU Photo's Ceiling lights box turned on: the scene reloads (design section 9, call 2). Since 0.3.0 the lights
+    are `lights.ceiling` spheres."""
+    render["lights"]["ceiling"] = [{"kind": "ceilingLight", "roomId": "room-1", "position": [2, -2, 2.25],
+                                    "radius_m": 0.2, "power_W": 27.0, "color": [1, 1, 1], "visibleToCamera": False}]
+
+
+def edit_a_plan2_area_light(render, document, binary):
+    """A package of renderer 0.2.0 with its polygon ceiling light: still part of the scene."""
     render["lights"]["area"].append({"kind": "ceilingLight", "roomId": "room-1", "normal": [0, 0, -1],
                                      "polygon": [[0, 0, 2.49], [0, 4, 2.49], [4, 4, 2.49], [4, 0, 2.49]],
                                      "power_W": 39.4, "color": [1, 1, 1], "oneSided": True, "visibleToCamera": False})
@@ -97,7 +104,9 @@ def test_fingerprint_ignores_camera_image_quality_and_pipeline(tmp_path):
     (edit_the_sun_direction, "render"),
     (edit_a_mesh_light, "render"),
     (edit_the_ceiling_lights, "render"),
-], ids=["a-position", "a-base-colour", "a-light-power", "the-sun-direction", "a-mesh-light", "the-ceiling-lights"])
+    (edit_a_plan2_area_light, "render"),
+], ids=["a-position", "a-base-colour", "a-light-power", "the-sun-direction", "a-mesh-light", "the-ceiling-lights",
+        "a-plan2-area-light"])
 def test_fingerprint_changes_with_the_scene(tmp_path, edit, part):
     """AC-40-2: a change of the scene is seen, in the part that holds it and in no other."""
     original = read_package(fixturegen.make_package(tmp_path / "original"))
@@ -146,7 +155,7 @@ def test_every_render_key_build_scene_reads_is_fingerprinted(tmp_path):
 
     scene_reads = {path for path in reads if path[0] not in APPLIED_TO_A_KEPT_SCENE}
     assert {path[0] for path in scene_reads} == {"environment", "lights"}
-    assert {("lights", "point"), ("lights", "mesh"), ("lights", "area"), ("environment", "sun"),
+    assert {("lights", "point"), ("lights", "mesh"), ("lights", "area"), ("lights", "ceiling"), ("environment", "sun"),
             ("environment", "sky")} <= scene_reads
     assert {path[0] for path in reads} - {path[0] for path in scene_reads} == APPLIED_TO_A_KEPT_SCENE
     before = fingerprint_parts(raw)["render"]

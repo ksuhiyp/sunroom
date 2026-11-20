@@ -17,12 +17,26 @@ open is listed under “From the final runs” below.
 
 ## From the final runs (Task 13)
 
-- **Night speckles (a gate item that fails its proposed bar).** The night comparison renders keep hundreds of
-  isolated bright pixels: `example7-night` 635, `modern-flat-night` 237, `rent-A9` 195 (Phase 1 baseline 602, 333,
-  471; every day render 0). The clamp (`render.radianceClamp` 24158.1) is an absolute radiance set on day scenes; a
-  night's fireflies (luminance 5 to 41) sit far below it, and the night's automatic exposure brightens them. A clamp
-  relative to the image's own light (for example a multiple of its L̄), or a separate night value, is the likely fix;
-  the proposed [TH-36] (5) is met by day and missed at night. Suhayb decides whether it blocks this merge.
+- **Night speckles (a gate item that failed its proposed bar; fixed in part by the final fix wave, R36).** With the day
+  clamp alone (`render.radianceClamp` 24158.1, far above a night's fireflies) the night comparison renders kept
+  hundreds of isolated bright pixels: `example7-night` 635, `modern-flat-night` 237, `rent-A9` 195 (Phase 1 baseline
+  602, 333, 471; every day render 0). A package without sun now takes `render.radianceClampNight` 1600: 385 / 0 / 0 in
+  the final run `20261120-165039`. No value met the clamp rule on all three night homes, because the brightest 1 % of
+  `example7-night` and `rent-A9` (lamps seen directly) loses more than 10 % of its linear light at every clamp that
+  removes speckles (−60 % and −52 % at 1600; on screen `rent-A9`'s brightest areas 174 → 146 of 255). Open: the
+  ~385 dots left on `example7-night` (0 takes a clamp near 212, at −73 % of its brightest 1 %; 636.5 leaves 180), and
+  a highlight measure that sees what the screen shows (the linear brightest 1 % counts lamps far above white). Suhayb
+  decides whether 1600 stays (judgement item 1).
+- **Stop → `done` at 4096 × 3072: 5.42 s against TH-05 2 s** (the final fix wave, measured once on the Windows GPU,
+  Example7 at 4096 × 3072 over the protocol). Previews at that size take 3.2–3.4 s each and a stop is seen only between
+  them; a stopped job then writes `final.exr`, `final.npz` and `final.png` at 12.6 megapixels before `done`. At
+  1024 × 768 the stop takes 0.35–0.68 s. Not fixed: seeing the stop during a preview write, and writing a stopped job's
+  images after `done` (or smaller), are the likely routes; GPU Photo's large sizes are what a user stops.
+- **The automatic exposure drifts across a night render's previews** (the final fix wave, `example7-night` at
+  1024 × 768 Standard): `auto_EV` −1.20 at the first preview (12 samples), −1.96 at the last (60), −2.39 for the final
+  image (74, denoised), so the image darkens by 0.43 EV when the render ends and the first previews are 1.2 EV too
+  bright. Noise lowers L̄; the denoised image has none. No bar covers it; toning the previews with an L̄ that ignores
+  the noise (for example the luminance floor raised for previews, or L̄ from a blurred copy) would shrink the jump.
 - Everything else measured passed: TH-04 and AC-07-1 with ceiling lights, mesh lights, the sky texture and an unlit
   panel (largest gaps 0.74–0.84 s, VRAM delta 0 MB, the unlit colour exact under OptiX); the GPU's mesh-light and
   ceiling-light energy equal the CPU's within 0.5 %; a sky-texture job in `jöb Ω sky` rendered without a note.
@@ -45,6 +59,11 @@ open is listed under “From the final runs” below.
   −36 % / −20 % (equal flux within 0.6 %); no constant fixes ratios between room sizes (T11).
 - **By day the ceiling light hardly shows**: Modern Flat with and without it differs by 3.6 % in L̄ and 0.5 % on screen
   (the automatic exposure takes it back), where SunFlow's differ 3.7 × (T11; contract §8).
+- **For Plan 3's gate pack: a night ceiling-off comparison case** (`modern-flat-night-ceiling-off`, one SunFlow
+  reference, about an hour). The day A/B pair of AC-19-1 (`modern-flat` and `modern-flat-ceiling-off`, ruling R11)
+  barely differs on the GPU (0.1809 against 0.1819 mean display luminance), so in hindsight it shows little of the
+  ceiling light; at night, where the lamps and the ceiling light are the only light, the pair would show what the box
+  changes (as `rent-A9` without its ceiling lights did: light −35 %, pools round the lamps, darker corners).
 - **rent-A9's first load is about 15 s** ([TH-33] 10 s, met on the golden homes): Plan 1's checklist, read from the
   logs; Plan 2 did not change loading.
 - **Calibration by day**: the calibration homes are night scenes (SunFlow's day GI is ambient occlusion), so the light
@@ -93,6 +112,8 @@ open is listed under “From the final runs” below.
   quiet machine before the merge~~: done in Task 13, 434 passed at load 3 to 10; the known
   `test_time_halt_counts_rendering_time_after_start_returns` flake, R-T7d, still fails under heavy load.)
 - T3: `np.nan_to_num` after scaling turns a finite radiance that overflows to infinity black.
+- T3: `test_bye_waits_for_the_retone_in_progress_up_to_th05[retone-ends]` has a 0.3 s timing window, which a loaded
+  machine can miss.
 - T3: the process-level `bye` test cannot assert that the `os._exit` path was taken (a fast machine passes without it);
   `exit_now` waits on the stream lock if the client stops reading (the client's kill rule covers it).
 - T3: a `tone` for a folder followed by a `render` into that same folder could have the worker write `final.png` while
@@ -106,8 +127,11 @@ open is listed under “From the final runs” below.
 
 ## Clean images (T5)
 
-- The 96 step is not pinned (add 96 → 0, 97 → 1 and a border pixel → 0).
-- `clean_check.py`'s `measure()` can crash the run (`flattest_region` raises `ValueError` on a dark render).
+- ~~The 96 step is not pinned~~: **fixed in the final fix wave** (`ImageMetricsTest` and `test_clean_check.py`: 96 → 0,
+  97 → 1, a white border pixel → 0).
+- ~~`clean_check.py`'s `measure()` can crash the run~~: **fixed in the final fix wave**: a render with no flat mid-grey
+  region (a dark night) gets `gridPeak` null and a note (or give `--region`), and any measuring failure is a note in its
+  JSON line (`measureNotes`), not a crash.
 - `clean_check.py`'s default package name `gpu` collides for the comparison run layout (`<case>\gpu\`).
 - A 126-character Javadoc line in `GoldenRenderWinTest` (line 66); duplicate luma tables.
 - The CPU's speed with buckets of 1 is unmeasured (the GPU's is unchanged).
@@ -122,10 +146,10 @@ open is listed under “From the final runs” below.
   material merge with `visibleToCamera` true (contrived: a mirror-named emitter or one with no Material); the commit
   names AC-11-2/3 while the tests also cover AC-11-1 and AC-10-1; the `+Infinity` area path.
 - T7: no test with a `BLEND` alpha-0 transparent emitter material (the review measured 1.000001 on the CPU); the
-  fingerprint guard's recording sees `[]` and `.get` only (not `in`, `items`, iteration), so soften its docstring or
-  extend it; duplicate (node, material) entries overwrite silently (unreachable from the exporter); `AREA_LIGHT`
-  spacing nit; the `MESH_LIGHT` fixture's `area_m2` 0.04 against a 16 m² emitter; the efficacy spelling comment
-  (`efficency` is LuxCore's).
+  fingerprint guard's recording sees `[]` and `.get` only (not `in`, `items`, iteration): its docstrings say so since
+  the final fix wave (not extended); duplicate (node, material) entries overwrite silently (unreachable from the
+  exporter); `AREA_LIGHT` spacing nit; the `MESH_LIGHT` fixture's `area_m2` 0.04 against a 16 m² emitter; the efficacy
+  spelling comment (`efficency` is LuxCore's).
 - T7: the renderer shares an entry's watts by the geometry's area, not by `area_m2` (equal for every exported package;
   Task 6 checked 26 golden entries).
 - T7: a black entry is skipped silently, as a black point light is; an emitter whose material is also unlit is an
@@ -170,8 +194,8 @@ open is listed under “From the final runs” below.
 ## Plan text superseded by rulings (the plan file is left as approved)
 
 - Line 79 (T1 Step 1) asserts every reference is 1024 × 768: each lens's own image shape instead (R2).
-- Line 82 (T1 Step 4) expects 3–5 min per SunFlow reference: measured 139 s (Alps Hotel) to 58.6 min (Modern Flat);
-  the full run takes `--timeout 3600` only once every reference is cached (R7, R10).
+- Line 82 (T1 Step 4) expects 3–5 min per SunFlow reference: measured 139 s (Alps Hotel) to 66.6 min (Modern Flat at
+  night, 3993.8 s); the full run takes `--timeout 3600` only once every reference is cached (R7, R10).
 - Line 75 (T1) and T11: comparison packages now carry the clone's ceiling setting (they were exported with the option
   off until Task 11).
 - Line 121 (T3) runs a re-tone on the main thread: re-tones run on one worker thread, and `bye` waits at most TH-05
@@ -206,21 +230,21 @@ to the proposal and its method (the numbers are in the log), and §1's AC-15-1 m
 the `scene_loader.py` docstring; the schema example's winding.
 
 Left as they are (code comments and test docstrings; this task changed no code but one docstring): the labels of this
-plan's rulings in `render-core/sunroom_render/tone.py` (R21), `scene_loader.py` line 341 (R4), `protocol.py` line 25
-(R19, the re-tone worker, in the same docstring as Phase 1's R19 at lines 8 and 289: a real collision),
-`render-core/tests/test_tone.py` (R21), `test_scene_loader.py` (R4, R21), `test_protocol.py` (R19, the re-tone tests),
-`plugin/src/main/java/sh3dgpu/ui/GpuPhotoController.java` and `GpuPhotoControllerTest.java` (R23),
-`ComparisonWinTest.java` (R1, R6), `AlignmentWinTest.java` (R32), `render-core/tools/denoise_check.py` (“R3”): replace
-each by the rule it stands for when the file is next touched. (`engine.py`'s and `test_engine.py`'s R19, and
-`MaterialMapper.java`'s R4, are Phase 1's, in `docs/decisions.md`.) Plan 1's backlog lists its own stale spots (the
-warm `Start()` range, the Windows stop test's docstrings).
+plan's rulings in `render-core/sunroom_render/tone.py` (R21), `scene_loader.py` line 341 (R4), ~~`protocol.py` line 25
+(R19, the re-tone worker, in the same docstring as Phase 1's R19 at lines 8 and 289: a real collision)~~ (the final
+fix wave states the rule there now), `render-core/tests/test_tone.py` (R21), `test_scene_loader.py` (R4, R21),
+`test_protocol.py` (R19, the re-tone tests), `plugin/src/main/java/sh3dgpu/ui/GpuPhotoController.java` and
+`GpuPhotoControllerTest.java` (R23), `ComparisonWinTest.java` (R1, R6), `AlignmentWinTest.java` (R32),
+`render-core/tools/denoise_check.py` (“R3”): replace each by the rule it stands for when the file is next touched.
+(`engine.py`'s and `test_engine.py`'s R19, and `MaterialMapper.java`'s R4, are Phase 1's, in `docs/decisions.md`.)
+Plan 1's backlog lists its own stale spots (the warm `Start()` range, the Windows stop test's docstrings).
 
 ## Carries still open from Plan 1 and Phase 1
 
 `2026-11-19-phase2-plan1-backlog.md` keeps them; Plan 2 resolved the version bump with “update the renderer”, the
-fingerprint guard, and the grid pattern and fireflies. Still open there: interleaving `parse_glb` and `DefineMesh`, a
-“starting” phase around a warm `Start()`, `memoryview` slices in `glb.split_chunks`, the sub-pixel alignment check on
-Windows, the out-of-memory match on job paths, `parse_package`'s `MemoryError`, the Windows kill path driven by no
-test, the TH-04 margin to watch (Plan 2's figures are in the log), and the Phase 1 carries (out-of-core host memory,
-the out-of-memory message path on Windows, the `denoising` status, subsampled previews, a renderer installed while SH3D
-runs, the workbook proposals).
+fingerprint guard, and the grid pattern and the fireflies by day (at night in part). Still open there: interleaving
+`parse_glb` and `DefineMesh`, a “starting” phase around a warm `Start()`, `memoryview` slices in `glb.split_chunks`,
+the sub-pixel alignment check on Windows, the out-of-memory match on job paths, `parse_package`'s `MemoryError`, the
+Windows kill path driven by no test, the TH-04 margin to watch (Plan 2's figures are in the log), and the Phase 1
+carries (out-of-core host memory, the out-of-memory message path on Windows, the `denoising` status, subsampled
+previews, a renderer installed while SH3D runs, the workbook proposals).

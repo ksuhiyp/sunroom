@@ -245,9 +245,10 @@ The re-tone reads `final.npz` and writes `final.png` like a job does (temporary 
 renderer's re-tone worker, one thread that takes the re-tones one at a time in the order the `tone`s came (a Phase 2
 Plan 2 choice, `docs/decisions.md`, 20 Nov 2026), so the renderer keeps reading messages meanwhile: a `stop` is never
 held behind a re-tone, however large the image. At 1024 x 768 a re-tone takes well under TH-35 (`checks.retoneMax_s`
-in `config/tunables.json`, 2 s; about 0.75 s in all measured in WSL under load: about 0.1 s of toning, the rest mostly the PNG write); 4096 x 3072 toning
-alone takes about 0.7 s. The `toned` goes out when the re-tone is done, through the same stdout lock as every other
-message, so it may come after messages the renderer sent meanwhile (a running job's `frame`s or `done`).
+in `config/tunables.json`, 2 s; about 0.75 s in all measured in WSL under load: about 0.1 s of toning, the rest mostly
+the PNG write); 4096 x 3072 toning alone takes about 0.7 s. The `toned` goes out when the re-tone is done, through the
+same stdout lock as every other message, so it may come after messages the renderer sent meanwhile (a running job's
+`frame`s or `done`).
 
 ## 4. Error codes
 
@@ -408,7 +409,7 @@ The renderer writes only inside `job` (a job's, or a `tone`'s, §5.4) and never 
 | `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised (one OIDN run), the EXR linear and without tonemapping (R15). `final.png` is `final.npz` toned (`done.exposure`); a `tone` for the folder writes it again |
 | `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr`, top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`); a job stopped before it rendered writes zeros. What a `tone` re-tones; the client never reads it |
 | `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
-| `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |
+| `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |
 
 `final.png` must not be held open when the job ends, nor while a `tone` for its folder runs: if another program
 holds it, the renderer cannot replace it, and the job ends with `error internal` (its `final.npz` is written first,

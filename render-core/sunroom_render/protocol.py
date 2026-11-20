@@ -22,16 +22,17 @@ the plugin matches the answer to its request by it.
 
 A `tone` is for the running job when its `job` is the path the job's `render` named (compared as paths, so another
 spelling of the same folder matches); the job's outputs may then lie in a subfolder, if `render`'s `scene` had one.
-Any other `tone` is a re-tone, which runs on the re-tone worker (ruling R19): one thread, started by the first re-tone,
-that takes the re-tones one at a time in the order they came, so two `tone`s for one folder never write its final.png
-at once and the last one wins. The main thread only queues it and reads on, so a `stop` is never held behind a re-tone
-(at 1024 x 768 a re-tone takes about 0.75 s in all, measured in WSL under load: about 0.1 s of toning, the rest mostly
-the PNG write; 4096 x 3072 toning alone takes 0.7 s). Its `toned` goes out through the same stream lock as everything
-else, so it can come between, or after, a running job's messages. Should engine.retone raise after all, the worker
-answers `toned` with `image` null and the error, and goes on. On `bye` or the end of input, re-tones still queued are
-dropped (no `toned`) and the one in progress gets until TH-05 after the stop to finish; the worker is a daemon thread,
-so it never keeps the process alive. If it is still running then, the renderer ends with os._exit and exit code 0
-(serve's `exit_process`), because Python's shutdown would tear the thread down inside NumPy or Pillow (SIGSEGV).
+Any other `tone` is a re-tone, which runs on the re-tone worker, never on the thread that reads `stop`: one thread,
+started by the first re-tone, that takes the re-tones one at a time in the order they came, so two `tone`s for one
+folder never write its final.png at once and the last one wins. The main thread only queues it and reads on, so a
+`stop` is never held behind a re-tone (at 1024 x 768 a re-tone takes about 0.75 s in all, measured in WSL under load:
+about 0.1 s of toning, the rest mostly the PNG write; 4096 x 3072 toning alone takes 0.7 s). Its `toned` goes out
+through the same stream lock as everything else, so it can come between, or after, a running job's messages. Should
+engine.retone raise after all, the worker answers `toned` with `image` null and the error, and goes on. On `bye` or
+the end of input, re-tones still queued are dropped (no `toned`) and the one in progress gets until TH-05 after the
+stop to finish; the worker is a daemon thread, so it never keeps the process alive. If it is still running then, the
+renderer ends with os._exit and exit code 0 (serve's `exit_process`), because Python's shutdown would tear the thread
+down inside NumPy or Pillow (SIGSEGV).
 
 The server keeps the last scene a job built (one `scene_cache.SceneCache` for the whole session) and hands it to every
 job, so a package whose scene is unchanged is not loaded again. Jobs run one at a time, each on its own worker thread

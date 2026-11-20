@@ -109,8 +109,9 @@ def test_fingerprint_changes_with_the_scene(tmp_path, edit, part):
 
 
 class Recording(dict):
-    """A dict that notes every key read through it, and through the dicts inside it, as a path from the top, e.g.
-    `("lights", "mesh")`; a `get` of a key that is absent is a read too."""
+    """A dict that notes the keys read through it with `[]` or `get`, and through the dicts inside it, as a path from
+    the top, e.g. `("lights", "mesh")`; a `get` of a key that is absent is a read too. It does not see `in`, `keys()`,
+    `items()`, `values()` or iteration, so a key only tested for or walked over goes unnoticed."""
 
     def __init__(self, data, reads, path=()):
         super().__init__(data)
@@ -133,8 +134,10 @@ APPLIED_TO_A_KEPT_SCENE = {"camera", "image"}  # read by `apply_camera`, which t
 def test_every_render_key_build_scene_reads_is_fingerprinted(tmp_path):
     """AC-40-2: a kept scene is reused for an equal fingerprint, so everything of the `SH3D_render` JSON that
     `build_scene` bakes into the scene (the sun and sky of `environment`, the point and mesh lights of `lights`) must be
-    in the fingerprint's `render` part, or a home edited there would render with the old scene. Each key it reads is
-    changed in turn: the part must change. (`camera` and `image` are applied to a kept scene by `apply_camera`.)"""
+    in the fingerprint's `render` part, or a home edited there would render with the old scene. Each key it reads with
+    `[]` or `get` is changed in turn: the part must change. (`camera` and `image` are applied to a kept scene by
+    `apply_camera`.) A guard, not a proof: keys `build_scene` only tests with `in` or walks with `items()` are not
+    recorded (Recording); they are covered as far as they sit under a key that is."""
     raw = read_package(fixturegen.make_package(tmp_path / "package"))
     reads: set[tuple[str, ...]] = set()
     package = parse_package(raw)

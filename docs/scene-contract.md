@@ -210,33 +210,33 @@ sun and its powers 10/40 (T4) and ambient occlusion (T6) are dropped. Exposure i
 (PR:276–285): as wide as the sky image and twice as high; the top half is the sky shifted **right** by
 `xOffset × width`, drawn at `W·xOffset` and `W·(xOffset − 1)` so it wraps around; the bottom half is the top half's
 vertical mirror (SunFlow mirrors the unwrapped image, which leaves a black strip when `xOffset > 0`; the contract
-mirrors the wrapped one). The renderer writes the image to `lux/sky.png` and adds a LuxCore `infinite` light
-`skytex`: `gamma` 2.2, `gain` = `(g, g, g)` with g = `sky.texture.gain` when `sun.enabled`, and
-g × `sky.textureNightFactor` (`config/tunables.json`) when it is not (dim but visible at night: SunFlow shows the
-texture at night too); no `sky2`, the `sun` kept when `sun.enabled`. Its `transformation` is `diag(1, −1, 1, 1)`, a
-mirror of Y: LuxCore reads its frame's direction d at u = atan2(d.y, d.x)/2π, v = acos(d.z)/π (measured); SunFlow's
-`ibl` (PR:294–295) shows, in C, the image's horizontal centre along −X, a quarter of its width along −Y, three
-quarters along +Y and its top row towards +Z; the mirror maps the one onto the other. `sky.textureGain`
-is 24281 and `sky.textureNightFactor` 0.0001 (Phase 2 Plan 2, Task 11, 20 Nov 2026). The gain was measured on
-20 Nov 2026: a white floor under the open sky, sun off, CPU, gets the same luminance from golden Tiny Flat's sky map at
-that gain as from `sky2` at sun elevation 45° (floor Y 7757.2 from `sky2`, 0.31947 from the map at gain 1). It stays
-there (the physical gain is kept, `docs/decisions.md`, 20 Nov 2026): SunFlow's sky texture is a background that
-lights nothing, while this one lights the room, so matching its visible brightness to SunFlow's would scale a light to
-SunFlow's brightness, which the design's anti-goal forbids (the sun and sky stay at gain 1). The plan's check "the sky
-seen through the windows within 0.7–1.4 times SunFlow's display luminance there" is recorded, not enforced: measured
-as §13 says, it is 2.89 (Example7) and 3.54 (Tiny Flat). Lowering the gain would meet it for Example7 only (1.36 at 900; Tiny Flat stays
-about 3 times SunFlow's at any gain from 800 to 24281, its room being lit by that sky so that the automatic exposure
-gives back what a lower gain takes), and it cut the rooms' daylight 27 times at 900 and turned Tiny Flat's room
-yellow-green (mean blue over green 0.67 to 0.23). The night factor follows its own rule at this gain: Example7 at
-night shows its sky (display luminance 0.17 in a sky area of its windows, 0.01 with no sky) darker than the lamp-lit
-walls (0.56 times them) and adding 0.15 % to the room's mean linear luminance (rule: under 5 %); 0.00005 also passes
-(0.27 times the walls), 0.0002 puts the sky above the walls (1.08 times; +3.0 %), and the first value, 0.001, added
-27 % and showed the sky 2.4–2.9 times as bright as the walls. At dusk the step at TH-11 is therefore a factor 10000
-on the sky's light: Example7 with its sun at −0.070 rad (on, below the horizon, so lighting nothing itself) and at
-−0.080 rad (off) measured a room mean linear luminance 303 times as high just above the threshold and an image 2.03
-times as bright on screen (mean display luminance 0.263 and 0.130); the 0.01 rad between the two is about 3.5
-minutes of camera time at Example7's place and date, and the step itself is instantaneous at the threshold. An image
-the renderer cannot decode is a note
+mirrors the wrapped one). The renderer writes the image to `lux/sky.png` and adds a LuxCore `infinite` light `skytex`:
+`gamma` 2.2, `gain` = `(g, g, g)` with g = `sky.texture.gain` when `sun.enabled`, and g × `sky.textureNightFactor`
+(`config/tunables.json`) when it is not (dim but visible at night: SunFlow shows the texture at night too); no `sky2`,
+the `sun` kept when `sun.enabled`. Its `transformation` is `diag(1, −1, 1, 1)`, a mirror of Y: LuxCore reads its
+frame's direction d at u = atan2(d.y, d.x)/2π, v = acos(d.z)/π (measured); SunFlow's `ibl` (PR:294–295) shows, in C,
+the image's horizontal centre along −X, a quarter of its width along −Y, three quarters along +Y and its top row
+towards +Z; the mirror maps the one onto the other. `sky.textureGain` is 24281 and `sky.textureNightFactor` 0.0001
+(Phase 2 Plan 2, Task 11, 20 Nov 2026). The gain was measured on 20 Nov 2026: a white floor under the open sky, sun
+off, CPU, gets the same luminance from golden Tiny Flat's sky map at that gain as from `sky2` at sun elevation 45°
+(floor Y 7757.2 from `sky2`, 0.31947 from the map at gain 1). It stays there (the physical gain is kept,
+`docs/decisions.md`, 20 Nov 2026): SunFlow's sky texture is a background that lights nothing, while this one lights
+the room, so matching its visible brightness to SunFlow's would scale a light to SunFlow's brightness, which the
+design's anti-goal forbids (the sun and sky stay at gain 1). The plan's check "the sky seen through the windows within
+0.7–1.4 times SunFlow's display luminance there" is recorded, not enforced: measured as §13 says, it is 2.89
+(Example7) and 3.54 (Tiny Flat). Lowering the gain would meet it for Example7 only (1.36 at 900; Tiny Flat stays about
+3 times SunFlow's at any gain from 800 to 24281, its room being lit by that sky so that the automatic exposure gives
+back what a lower gain takes), and it cut the rooms' daylight 27 times at 900 and turned Tiny Flat's room yellow-green
+(mean blue over green 0.67 to 0.23). The night factor follows its own rule at this gain: Example7 at night shows its
+sky (display luminance 0.17 in a sky area of its windows, 0.01 with no sky) darker than the lamp-lit walls (0.56 times
+them) and adding 0.15 % to the room's mean linear luminance (rule: under 5 %; with the night clamp of §13, 0.69 times
+the walls and +2.1 %, against a no-sky night rendered with it too); 0.00005 also passes (0.27 times the walls), 0.0002
+puts the sky above the walls (1.08 times; +3.0 %), and the first value, 0.001, added 27 % and showed the sky 2.4–2.9
+times as bright as the walls. At dusk the step at TH-11 is therefore a factor 10000 on the sky's light: Example7 with
+its sun at −0.070 rad (on, below the horizon, so lighting nothing itself) and at −0.080 rad (off) measured a room mean
+linear luminance 303 times as high just above the threshold and an image 2.03 times as bright on screen (mean display
+luminance 0.263 and 0.130); the 0.01 rad between the two is about 3.5 minutes of camera time at Example7's place and
+date, and the step itself is instantaneous at the threshold. An image the renderer cannot decode is a note
 (`sky texture unreadable`), and the physical sky is rendered by day instead.
 
 ## 8. Lights and power conversion (T1, T2, T3)
@@ -579,7 +579,7 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   Flat 0.365, Tiny Flat 0.916, Alps Hotel 0.488, Modern Flat with the ceiling light off 1.365; rent-A9, whose own
   camera time is 23:00, is a night image and left out: 0.194);
   (b) each night home's mean display luminance is 42.8 % (Example7) and 50.7 % (Modern Flat) of its day render's
-  (rule 35–70 %);
+  (rule 35–70 %; 41.2 % and 49.6 % with the night clamp of the final fix wave, run `20261120-165039`);
   (c) **missed**: the pixels with a channel at 255 inside the window boxes are 1.026 % of the image for Tiny Flat
   (rule: at most 1 %) and 0 % for Example7. They are Tiny Flat's sky through its window, about 1 % of the image and
   flat white at every setting that keeps (a) and (b) (1.024–1.033 %); the sky gain stays physical (§7), so (c) is the

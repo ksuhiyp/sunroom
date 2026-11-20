@@ -182,10 +182,13 @@ From `2026-11-17-phase1-plan3-backlog.md`, which keeps the full text and the per
   Plan 2 (20 Nov, toning in NumPy on every preview): `m3_check.py` 0.741 s; with ceiling lights, mesh lights, the sky
   texture or an unlit panel 0.74 to 0.84 s; the golden homes through GPU Photo 0.59 to 0.83 s (`docs/phase2-log.md`,
   Plan 2).
-- ~~Plan 2 (look): the grid pattern and fireflies on small dim renders; the speckles of Modern Flat at Standard.~~
-  **Resolved 20 Nov 2026 (Phase 2 Plan 2, `5a82667`):** the grid was LuxCore's Sobol buckets of 16 pixels on the GPU
-  (`sampler.sobol.bucketsize` 1 now), the fireflies are clamped (`render.radianceClamp` 24158.1); Modern Flat's
-  isolated speckles at Standard 10.3 → 0 (`docs/phase2-log.md`, Plan 2).
+- Plan 2 (look): ~~the grid pattern~~ and fireflies on small dim renders; ~~the speckles of Modern Flat at Standard~~.
+  **By day resolved 20 Nov 2026 (Phase 2 Plan 2, `5a82667`):** the grid was LuxCore's Sobol buckets of 16 pixels on the
+  GPU (`sampler.sobol.bucketsize` 1 now), the fireflies are clamped (`render.radianceClamp` 24158.1); Modern Flat's
+  isolated speckles at Standard 10.3 → 0, every day render 0. **At night resolved in part (the final fix wave,
+  `c5a1268`):** a package without sun takes `render.radianceClampNight` 1600; the night comparison renders went from
+  635 / 237 / 195 speckles to 385 / 0 / 0 (`example7-night`, `modern-flat-night`, `rent-A9`), so `example7-night` keeps
+  hundreds and `rent-A9`'s brightest areas are dimmer (`docs/phase2-log.md`, Plan 2; Plan 2's backlog).
 - Not automated: a stop during the cold kernel compile on the real renderer, and (since Plan 1) no Windows test drives
   the client's kill path at all (above).
 - Phase 3: a `denoising` status so the dialog can show “Finishing…” and disable Stop (a Stop during OIDN is not seen and

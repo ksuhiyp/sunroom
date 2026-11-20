@@ -410,6 +410,8 @@ in `jobs\`); the images are not in git, only their paths.
 | `c87e3de` | The home's sky texture is the environment light (an `infinite` light from SH3D's equirectangular map), the sun kept; dim at night (AC-12-3, G11) |
 | `29433cd`, `06df70f`, `26d8430` | Calibration of the lights against SunFlow, the tone values and the sky gains (rulings R29, R30); contract §13's measuring procedure and `compare.py --summary` (AC-11-3, AC-19-1, AC-31-1, AC-12-3) |
 | `037d56e`, `0beb936` | Criterion scenes: the checker floor (AC-15-1), the sun's shadow (AC-12-1), denoising and the proposed [TH-13c] (`denoise_check.py`, AC-20-1) |
+| `990b9e6`, `3a08c2e` | Task 13: the commands, contract and protocol as built; this log and Suhayb's checklist |
+| `c5a1268` | The final fix wave: the night clamp (`render.radianceClampNight` 1600 for a package without sun, R36), `clean_check.py` on dark renders, the speckle step pinned (UC-20); then the review's doc fixes |
 
 ### Measured while planning
 
@@ -500,8 +502,10 @@ visible-sky check (sky boxes within 0.7–1.4 × SunFlow) is recorded, not enfor
 lamp-lit wall, +0.15 % to the room's mean (rule: darker than the walls, under 5 %). At the first Task 11 values (sky
 gain 900) (a) was 0.918, (b) 39.9 % and 49.7 %, (c) Tiny Flat 0.809 %, and Example7's sky 1.36 ×, but the rooms got 27
 times less daylight and Tiny Flat turned yellow-green (blue over green 0.67 → 0.23): R29 put the physical gain back.
-**Dusk** (Example7, sun at −0.070 rad, on, and −0.080 rad, off, around TH-11): room mean linear luminance ×303 and the
-image ×2.03 on screen (0.263 against 0.130); the step is the sky texture's night factor.
+With the night clamp of the final fix wave (“Plan 2's final fix wave: the re-run” below): (b) 41.2 % and 49.6 %, night
+sky 0.69 × the lamp-lit wall and +2.1 % to the room's mean; (a) and (c) unchanged. **Dusk** (Example7, sun at −0.070
+rad, on, and −0.080 rad, off, around TH-11): room mean linear luminance ×303 and the image ×2.03 on screen (0.263
+against 0.130); the step is the sky texture's night factor.
 
 **Re-tone time** ([TH-35] proposed 2 s at 1024 × 768; `GpuPhotoWinTest.AC_31_2…`, Example7 1024 × 768 rendered at
 Draft, then the slider to +1 EV):
@@ -560,11 +564,87 @@ at 30 ×, 780 at 10 ×): for Suhayb's judgement (below). The clamp costs no time
 
 **Speckles before and after** (the same metric): Modern Flat 10.3 → 0 and Example7 2.7 → 0 at Standard (the clamp, three
 renders each); the four golden homes through GPU Photo 0 each (Task 13, below); the comparison cases from the Phase 1
-baseline to the final run: day cases 1–55 → **0**, night cases 602 / 333 / 471 → **635 / 237 / 195**
-(`example7-night`, `modern-flat-night`, `rent-A9`). **The night renders keep their speckles**: real white dots on walls
-and ceilings (luminance 5 to 41 in LuxCore's units, against a clamp of 24158), which the night's automatic exposure
-brightens. The clamp is an absolute radiance, fitted to day scenes. The proposed bar ([AC-20-2], [TH-36]: at most 5 in a
-1024 × 768 image, `docs/requirements/review.md` §7) is met by every day render and missed by every night one.
+baseline to the final run: day cases 1–55 → **0**, night cases 602 / 333 / 471 → 635 / 237 / 195 with the day clamp
+alone (`20261120-154127`), and → **385 / 0 / 0** with the night clamp below (`20261120-165039`, the final run after the
+fix wave) (`example7-night`, `modern-flat-night`, `rent-A9`). With the day clamp alone the night renders kept their
+speckles: real white dots on walls and ceilings (luminance 5 to 41 in LuxCore's units, against a clamp of 24158), which
+the night's automatic exposure brightens. The proposed bar ([AC-20-2], [TH-36]: at most 5 in a 1024 × 768 image,
+`docs/requirements/review.md` §7) is now met by every day render and by `modern-flat-night` and `rent-A9` at night;
+`example7-night` misses it (385).
+
+**The night clamp** (ruling R36, the final fix wave, 20 Nov). A clamp chosen on day scenes sits at sun and sky
+radiance; at night the fireflies are hundreds of times below it, and the night's automatic exposure brightens them. A
+second value, `render.radianceClampNight`, is used for a package whose `environment.sun.enabled` is false
+(`engine.radiance_clamp`); every package with the sun on keeps `render.radianceClamp`, a lamp-lit day scene included.
+It was chosen by the same rule with `clean_check.py` at Standard, on copies of the three night packages of the final
+comparison run (`20261120-154127`): candidates first as multiples of each image's own L̄ (`example7-night` 0.2122,
+`modern-flat-night` 1.3336, `rent-A9` 6.2583), then larger ones where the highlights came back, then the candidates
+near the one home that met the rule, three renders each (folders `compare\clean-night-20261120-162001` to
+`clean-night-20261120-164653`, 69 renders; the brightest 1 % is the change of its mean from the mean of the unclamped
+renders):
+
+| Night home (L̄) | Clamp | × its L̄ | Renders | Speckles (mean) | Brightest 1 % | Rule |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `example7-night` (0.2122) | off |  | 5 | 619.0 | 13.8 |  |
+| `example7-night` (0.2122) | 2.122 | 10 | 1 | 0.0 | −94.3 % | misses: highlights |
+| `example7-night` (0.2122) | 6.365 | 30 | 1 | 0.0 | −94.1 % | misses: highlights |
+| `example7-night` (0.2122) | 21.22 | 100 | 1 | 0.0 | −90.4 % | misses: highlights |
+| `example7-night` (0.2122) | 63.65 | 300 | 1 | 0.0 | −85.6 % | misses: highlights |
+| `example7-night` (0.2122) | 212.2 | 1,000 | 1 | 0.0 | −72.5 % | misses: highlights |
+| `example7-night` (0.2122) | 636.5 | 3,000 | 1 | 180.0 | −65.4 % | misses: speckles and highlights |
+| `example7-night` (0.2122) | **1600** | 7,542 | 3 | 381.3 | −60.3 % | misses: speckles and highlights |
+| `example7-night` (0.2122) | 2000 | 9,427 | 3 | 432.7 | −58.5 % | misses: speckles and highlights |
+| `example7-night` (0.2122) | 2121.6 | 10,000 | 1 | 445.0 | −58.0 % | misses: speckles and highlights |
+| `example7-night` (0.2122) | 2667.2 | 12,572 | 3 | 495.7 | −56.0 % | misses: speckles and highlights |
+| `example7-night` (0.2122) | 6364.7 | 30,000 | 1 | 585.0 | −45.8 % | misses: speckles and highlights |
+| `example7-night` (0.2122) | 21216 | 100,002 | 1 | 631.0 | −25.2 % | misses: speckles and highlights |
+| `example7-night` (0.2122) | 63648 | 300,007 | 1 | 625.0 | −6.1 % | misses: speckles |
+| `example7-night` (0.2122) | 212160 | 1,000,022 | 1 | 615.0 | −0.1 % | misses: speckles |
+| `example7-night` (0.2122) | 636480 | 3,000,066 | 1 | 617.0 | −0.0 % | misses: speckles |
+| `modern-flat-night` (1.334) | off |  | 4 | 223.0 | 159.2 |  |
+| `modern-flat-night` (1.334) | 13.34 | 10 | 1 | 0.0 | −91.3 % | misses: highlights |
+| `modern-flat-night` (1.334) | 40.01 | 30 | 1 | 0.0 | −76.3 % | misses: highlights |
+| `modern-flat-night` (1.334) | 133.4 | 100 | 1 | 0.0 | −38.9 % | misses: highlights |
+| `modern-flat-night` (1.334) | 400.1 | 300 | 1 | 0.0 | −28.6 % | misses: highlights |
+| `modern-flat-night` (1.334) | 1333.6 | 1,000 | 1 | 0.0 | −10.0 % | **meets it** |
+| `modern-flat-night` (1.334) | **1600** | 1,200 | 3 | 0.0 | −8.1 % | **meets it** |
+| `modern-flat-night` (1.334) | 2000 | 1,500 | 3 | 1.0 | −5.9 % | **meets it** |
+| `modern-flat-night` (1.334) | 2667.2 | 2,000 | 4 | 6.2 | −3.8 % | **meets it** |
+| `modern-flat-night` (1.334) | 4000.8 | 3,000 | 1 | 37.0 | −1.6 % | misses: speckles |
+| `modern-flat-night` (1.334) | 13336 | 10,000 | 1 | 219.0 | −0.5 % | misses: speckles |
+| `rent-A9` (6.258) | off |  | 4 | 417.8 | 40.71 |  |
+| `rent-A9` (6.258) | 62.58 | 10 | 1 | 0.0 | −82.5 % | misses: highlights |
+| `rent-A9` (6.258) | 187.8 | 30 | 1 | 0.0 | −70.4 % | misses: highlights |
+| `rent-A9` (6.258) | 625.8 | 100 | 1 | 0.0 | −57.9 % | misses: highlights |
+| `rent-A9` (6.258) | **1600** | 256 | 3 | 0.0 | −51.7 % | misses: highlights |
+| `rent-A9` (6.258) | 1877.5 | 300 | 1 | 0.0 | −50.8 % | misses: highlights |
+| `rent-A9` (6.258) | 2000 | 320 | 3 | 0.0 | −50.4 % | misses: highlights |
+| `rent-A9` (6.258) | 2667.2 | 426 | 3 | 0.0 | −48.4 % | misses: highlights |
+| `rent-A9` (6.258) | 6258.3 | 1,000 | 1 | 0.0 | −40.8 % | misses: highlights |
+| `rent-A9` (6.258) | 12517 | 2,000 | 1 | 73.0 | −32.7 % | misses: speckles and highlights |
+| `rent-A9` (6.258) | 18775 | 3,000 | 1 | 143.0 | −28.1 % | misses: speckles and highlights |
+| `rent-A9` (6.258) | 24158.1 | 3,860 | 1 | 197.0 | −25.6 % | misses: speckles and highlights |
+| `rent-A9` (6.258) | 62583 | 10,000 | 1 | 344.0 | −19.2 % | misses: speckles and highlights |
+
+**No value meets the rule on all three homes.** On `example7-night` and `rent-A9` the brightest 1 % loses more than
+10 % at every clamp that takes speckles away, and the speckles are back to their unclamped count before it is within
+10 %: `example7-night` −6.1 % at 63648 with 625 speckles, `rent-A9` still −19.2 % at 62583 with 344. Their brightest
+pixels are largely lamps seen directly, whose linear radiance the clamp cuts: in `example7-night` the 90 pixels above
+100 hold 43 % of the brightest 1 %'s sum. Only `modern-flat-night` meets the rule, from about 1330 (1333.6: −10.0 %,
+on the line, one render) to about 3000 (4000.8: 37 speckles against a tenth of 223). The ruling's rule for this case
+(the value that meets the rule on the most homes and gives the fewest speckles without breaking the highlight
+condition there) gives **`render.radianceClampNight` = 1600** (1200 × `modern-flat-night`'s L̄), the smallest
+candidate that meets it in all three of its renders with a margin: `modern-flat-night` 223 → **0** speckles, brightest
+1 % −8.1 %; `rent-A9` 418 → **0**, −51.7 %; `example7-night` 619 → **381**, −60.3 %. The last two miss the highlight
+condition, and `example7-night` the speckle condition too: reported, not loosened. On screen (Rec. 709 luma of
+`final.png`'s 8-bit values over the unclamped render's brightest 1 %, the speckles' 3 × 3 neighbourhoods left out; one
+render each): `example7-night` 229.1 → 225.7, `modern-flat-night` 202.3 → 194.0, **`rent-A9` 174.5 → 146.0** (its
+brightest areas visibly dimmer: for Suhayb's eye, judgement item 1); the whole image's mean luma moves by 0.5 to 2.3
+levels (the automatic exposure takes most of the lost light back: linear means −22 %, −6 % and −18 %). A value keeping
+the brightest 1 % within 10 % on all three homes would have to be above 62583 (`rent-A9`), above the day clamp: it
+would leave the night speckles at their unclamped counts, more than the day clamp left (`rent-A9` 197 at 24158.1). The
+clamp costs no time (render s with and without it: `example7-night` 9.7–11.3, `modern-flat-night` 12.6–15.8, `rent-A9`
+12.8–14.9).
 
 ### Lights (Tasks 6, 7, 8, 11)
 
@@ -701,8 +781,9 @@ No SH3D, Java or renderer process was running before (checked with `tasklist`), 
 `load_s` 0.15–0.43 s; warm `start_s` 0.65–2.95 s. First load 3.2–5.6 s (bar 10 s, [TH-33]). AC-40-1 and AC-40-2 still
 hold with the Phase 2 look on.
 
-**The final comparison run** (`20261120-154127`; mean display luminance as contract §13; speckles by `ImageMetrics`'s
-metric on the GPU's `final.png`, `gridPeak` at most 0.0029 in every case):
+**The final comparison run** (`20261120-154127`, before the night clamp; the final fix wave's re-run, `20261120-165039`,
+replaces it below; mean display luminance as contract §13; speckles by `ImageMetrics`'s metric on the GPU's
+`final.png`, `gridPeak` at most 0.0029 in every case):
 
 | Case | GPU mean display | SunFlow | GPU ÷ SunFlow | L̄ | Matched EV | Render s | Speckles |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -755,7 +836,8 @@ drives it; its folders under `compare\`: `gate-20261120-154423` (timing), `-1545
    both.
 4. **Speckles per golden home.** 0 for each of the four (step 4) and for the five day comparison cases; the night cases
    635, 237 and 195 (the table above). The proposed bar, at most 5 in a 1024 × 768 image ([TH-36], `review.md` §7), is
-   met by day and **missed at night**: reported, not loosened (“For Suhayb's judgement”, item 1).
+   met by day and **missed at night**: reported, not loosened (“For Suhayb's judgement”, item 1). The final fix wave's
+   night clamp took them to 385, 0 and 0 (“Plan 2's final fix wave: the re-run” below).
 
 Also measured, for the checklist (step 5f): `rent-A9`'s comparison package rendered again with its 13 ceiling lights
 taken out of the JSON (`gate-20261120-154659\rent-A9-ceiling-off`): the mean linear luminance falls by 35 % (9.73 to
@@ -763,9 +845,91 @@ taken out of the JSON (`gate-20261120-154659\rent-A9-ceiling-off`): the mean lin
 up most of it; what changes is where the light falls (pools round the lamps, darker corners; 3.7 % of the pixels lose
 more than half their light). Its speckles go from 195 to 319.
 
+### Plan 2's final fix wave: the re-run (20 Nov)
+
+The night clamp changed the renderer, so the comparison run was made again. No SH3D, Java or renderer process was
+running (`tasklist`); none was killed. In this order (from WSL, the worktree's tree at `c5a1268`):
+
+1. `render-core/tools/install_windows.sh`: exit 0; hello renderer 0.2.0, LuxCore 2.10.1, RTX 3070 Ti, driver 621.01,
+   OptiX; pre-warm 0.84 s and 0.76 s (kernels cached); the installed `data/tunables.json` has `"radianceClampNight":
+   1600`.
+2. `plugin/tools/windows_test.sh --select ComparisonWinTest`: exit 0, 9 tests, 0 failures (references cached).
+3. `render-core/.venv/bin/python plugin/tools/compare.py`: exit 0, no notes. **New final side-by-side folder:
+   `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261120-165039`** (`index.html`); it replaces `20261120-154127`
+   as the final run (that one stays the day-clamp-only reference until judged).
+4. A no-sky night with the night clamp, for the night-sky rule: that run's `example7-night` package with the sky
+   texture's gain 0, rendered by the CLI on the GPU at Standard into `...\compare\nosky-night-20261120-165335\
+   example7-night-f0`: exit 0.
+5. `compare.py --summary 20261120-165039 --no-sky ...\nosky-night-20261120-165335\example7-night-f0`: exit 0, no notes.
+6. Speckles and `gridPeak` per case (`ImageMetrics`'s metric on each case's `gpu\final.png`, as Task 13 measured).
+7. `.venv/bin/python plugin/tools/m3_check.py`: exit 0, `problems: []` (`RendererClientWinTest` 7, `GpuPhotoWinTest` 8,
+   `OutOfMemoryWinTest` 1, no failures). Warm hello 0.88 s; first frame 8.933 s; **largest frame gap 0.766 s** at
+   1024 × 768 Standard (TH-04 1 s; Task 13 0.741 s); stop → finished 0.676 s; VRAM after hello 1799 MB, peak 3067 MB,
+   3 s after the stop 1799 MB (**AC-07-1: delta 0 MB**, bar 100 MB); stop during loading 0.632 s, delta −2 MB, the next
+   render `DONE`; crash detected 0.226 s; out of memory `out-of-core`, the next render `DONE`; re-tone 0.187 s, shown
+   0.231 s; the 0.1.0 renderer refused.
+8. Two measurements the final review asked for, once each (a scratch tool, not committed, under
+   `...\compare\drift-20261120-170033` and `...\compare\stop4k-20261120-170103`; below).
+9. WSL: `render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py` **443 passed** in 227 s (under
+   a load of 34 to 38 from other work; no time-halt flake); `cd plugin && ./gradlew build` BUILD SUCCESSFUL (unit tests
+   424, `integrationTest` 9, `validateTestPackages` ok); `Sunroom-0.2.0.sh3p` 227,766 bytes.
+
+| Case | GPU mean display | SunFlow | GPU ÷ SunFlow | L̄ | Matched EV | Render s | Speckles (before) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alps-hotel` | 0.3159 | 0.6479 | 0.488 | 4618.942 | −13.486 | 7.6 | 0 (0) |
+| `example7` | 0.3032 | 0.1992 | 1.522 | 278.771 | −12.332 | 10.0 | 0 (0) |
+| `example7-night` | 0.1250 | 0.1211 | 1.032 | 0.1943 | −2.046 | 9.9 | **385** (635) |
+| `modern-flat` | 0.1810 | 0.4958 | 0.365 | 30.106 | −7.875 | 12.3 | 0 (0) |
+| `modern-flat-ceiling-off` | 0.1819 | 0.1332 | 1.365 | 29.063 | −9.050 | 10.9 | 0 (0) |
+| `modern-flat-night` | 0.0897 | 0.4858 | 0.185 | 1.3008 | −2.310 | 13.1 | **0** (237) |
+| `rent-A9` (its own time, 23:00) | 0.1230 | 0.6744 | 0.182 | 5.4852 | −3.959 | 13.2 | **0** (195) |
+| `tiny-flat-35m2` | 0.1956 | 0.2135 | 0.916 | 104.167 | −10.026 | 10.6 | 0 (0) |
+
+`gridPeak` at most 0.0029 in every case (0.00289, Modern Flat). The day cases are the same images as before within
+noise (their L̄ within 0.12 %). The night images lose 8 % (`example7-night`), 2.5 % (`modern-flat-night`) and 12 %
+(`rent-A9`) of their L̄; the automatic exposure takes most of it back (mean display luminance −3.8 %, −2.2 %, −5.9 %).
+
+**The tone rules before and after** (contract §13, `compare.py --summary`):
+
+| Rule | Before (`20261120-154127`) | After (`20261120-165039`) | Bar |
+| --- | --- | --- | --- |
+| (a) day GPU ÷ SunFlow, median | 0.916 | **0.916** | 0.9–1.1 |
+| (b) night ÷ its day, mean display | 42.8 % (Example7), 50.7 % (Modern Flat) | **41.2 %, 49.6 %** | 35–70 % |
+| (c) flat 255 in the window boxes | Tiny Flat 1.026 %, Example7 0 % | **1.026 %, 0 %** (missed, R31, as before) | ≤ 1 % |
+| Visible sky ÷ SunFlow (recorded) | 2.89, 3.54 | 2.89, 3.54 | 0.7–1.4, not enforced |
+| Night sky over the lamp-lit wall | 0.56 | **0.69** | below 1 |
+| What the night sky adds to the room mean | +0.15 % | **+2.1 %** | under 5 % |
+| `referenceLuminance` (median day L̄) | 191.404 | 191.469 | config 191.402 |
+
+The night-sky figures now compare with a no-sky night rendered with the night clamp too (step 4): the clamp takes some
+of the lamps' light (paths through shades and glass), not the dim sky's, so the sky's share rises; measured against the
+old no-sky render (day clamp) the room mean would read −17.9 %, which mixes the two clamps. Every rule holds where it
+held: (a) and (c) unchanged, (b) and the night sky within their bars.
+
+**The automatic exposure across the previews of a night render** (`example7-night`, 1024 × 768 Standard, on the GPU:
+one job in the installed renderer's own Python with `tone.display` wrapped to record each `auto_EV`; protocol
+unchanged). The previews' automatic exposure falls as samples come in, and the final image is darker again:
+
+| Preview | 1 | 2 | 3 | 5 | 6 | 8 | 10 | 12 (last) | Final (`done.exposure`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Samples | 12 | 13 | 23 | 37 | 41 | 49 | 60 | 60 | 74, denoised |
+| `auto_EV` | −1.200 | −1.267 | −1.627 | −1.794 | −1.828 | −1.875 | −1.921 | −1.963 | **−2.390** |
+
+The first preview is **1.19 EV** brighter than the final image and the last one **0.43 EV** brighter, so at night the
+image visibly darkens when the render ends. Noise lowers the log-average L̄ (dark and unsampled pixels count at the
+luminance floor), and the denoised final image has none of it. No bar covers it; it is in Plan 2's backlog.
+
+**Stop → `done` at 4096 × 3072 on the Windows GPU** (Example7's package of the run at 4096 × 3072, halt lifted, over
+the protocol as the plugin drives it, stopped 12 s after the first preview): **5.42 s**, against TH-05 2 s
+(`config/thresholds.json`): **missed**, reported, not fixed. `done` stopped, 9 samples, not denoised, exit 0 after
+`bye`. Previews at that size come every 3.2–3.4 s (TH-04 is set at 1024 × 768), the first after 34.7 s (load 9.0 s,
+first sample 22.2 s). A stop is seen only between previews, and a stopped job still writes `final.exr`, `final.npz`
+and the toned `final.png` at 12.6 megapixels before `done` (toning alone about 0.7 s). At 1024 × 768 the stop takes
+0.35–0.68 s.
+
 ### Rulings made during execution
 
-The controller's rulings (R1–R33), one line each; the ledger with their reasons stayed in the scratch workspace, and the
+The controller's rulings (R1–R36), one line each; the ledger with their reasons stayed in the scratch workspace, and the
 ones that change behaviour or the contract are in `docs/decisions.md` (20 Nov row).
 
 - R1: each comparison case folder gets a `case.json` naming its SunFlow reference, which `compare.py` reads.
@@ -777,14 +941,17 @@ ones that change behaviour or the contract are in `docs/decisions.md` (20 Nov ro
 - R5: if no single change removed the grid, park its fix and go on (not needed: R27).
 - R6: the comparison cache test's 10 s bound is a named constant of the test, not a config threshold.
 - R7: the full comparison run uses `--timeout 3600` (eight references take longer than the 1800 s default).
-- R8: a stop-gap for Plan 1's checklist results, still blank when the plan started; superseded by Suhayb's go
-  (`d10b0be`). R9: no entry in the ledger.
+- R8: when Suhayb first replied “start” without Plan 1's checklist results, Task 1 started without them, to ask again
+  at the merge; superseded the same evening, when he did the checklist (go, recorded in `d10b0be`).
+- R9: `rent-A9` is `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`, entered in the git-ignored `golden/local-scenes.json`:
+  the only `rent-A9` home found on the PC; not confirmed by Suhayb.
 - R10: Task 1 committed while the Modern Flat references still rendered; the full cached run became Task 2's baseline.
 - R11: `modern-flat-ceiling-off` is Modern Flat by day with the ceiling light off, the other half of AC-19-1's pair.
 - R12: `rent-A9` keeps its own camera time (23:00, ceiling light on), so its case is a night image: out of the day
   median, no day pair.
 - R13: the test-support package check reads large files in chunks (`rent-A9`'s 510 MB `.glb` ran the 2 GB heap out).
-- R14: Task 2's Windows baseline waited for SH3D to be closed and for the Modern Flat references; Task 3 waited for it.
+- R14: Task 2's Windows baseline waited for SH3D to be closed and for the Modern Flat references; Task 3 was to wait for
+  it too, until R16 let it start before the baseline with a provisional `referenceLuminance`.
 - R15: Task 2's three small review findings (a test that could not fail, a load-flaky check, an install hint) fixed in
   their own commit.
 - R16: Task 3 ran with a provisional `tone.referenceLuminance` (0.18), set from the baseline afterwards (241.581).
@@ -814,23 +981,31 @@ ones that change behaviour or the contract are in `docs/decisions.md` (20 Nov ro
 - R31: Tiny Flat's window at 1.026 % flat white (rule (c), 1 %) is accepted for Suhayb's review.
 - R32: AC-15-1 scores the checker pattern's edges; every edge is logged.
 - R33: the proposed [TH-13c] is 0.94, from a reference at another seed; the shared-seed 0.966 is recorded beside it.
+- R34: the night speckles found by the final runs were not to be fixed in this plan, only reported (an absolute clamp
+  set on day scenes was read as the design's choice); superseded by R36.
+- R35: Task 13's review findings joined the final whole-branch review's findings in one final fix wave, not a separate
+  Task 13 fix round.
+- R36: a second clamp, `render.radianceClampNight`, chosen by Task 5's rule on the golden night renders and used when
+  the package's `environment.sun.enabled` is false (design §6.5 says “chosen from the golden renders”, not day only);
+  if no value meets the rule on all three night homes, the one that meets it on the most with the fewest speckles,
+  without breaking the highlight condition, reported as a concern. Outcome: 1600 (“Clean images” above).
 
 ### Where Plan 2 leaves the criteria
 
 | Criterion | Status | Evidence | Measured vs bar |
 | --- | --- | --- | --- |
-| [AC-31-1] automatic exposure | (a), (b) met, (c) **missed** by Tiny Flat (R31); Suhayb's review | `compare.py --summary`, contract §13 | (a) 0.916 (0.9–1.1); (b) 42.8 %, 50.7 % (35–70 %); (c) 1.026 % (≤ 1 %) |
+| [AC-31-1] automatic exposure | (a), (b) met, (c) **missed** by Tiny Flat (R31); Suhayb's review | `compare.py --summary`, contract §13 | (a) 0.916 (0.9–1.1); (b) 41.2 %, 49.6 % with the night clamp (42.8 %, 50.7 % before) (35–70 %); (c) 1.026 % (≤ 1 %) |
 | [AC-31-2] brightness without rendering | **Met** | `GpuPhotoWinTest` (AC-31-2), `GpuPhotoControllerTest`, `test_engine.py`, `test_protocol.py` | `tone` → `toned` 0.146–0.192 s ([TH-35] 2 s); Save writes the shown image |
 | AC-11-2, AC-11-3 mesh lights | **Met** (energy and ratios); look by Suhayb | `SceneExporterWinTest`, `test_scene_loader.py`, calibration | mesh/point 3.971 (4.0 ± 0.2); mesh vs point +2.7 to +6.5 % of SunFlow; GPU = CPU (Task 13) |
 | AC-19-1 ceiling light | **Met** as built (one soft light per room, the box); ratios to SunFlow off by the light's shape (R30) | `CeilingLightsTest`, `SceneExporterWinTest`, `GpuPhotoDialogWinTest`, `test_scene_loader.py` | √area 1.0271 (1.0265); floor +19 %, wall −16 % of SunFlow's ratio |
 | AC-12-3 sky texture | **Met**; visible sky 2.9–3.5 × SunFlow's (R29) | `SkyTextureTest`, `SceneExporterWinTest`, `test_scene_loader.py` | facing and seam tests; non-ASCII folder on Windows (Task 13) |
 | AC-15-3 unlit | **Met** | `test_scene_loader.py`, `test_tone.py`, `test_engine.py` (GPU, CPU), Windows run (Task 13) | colour within 2 levels at any exposure; lights nothing (1.0000) |
-| UC-20 clean (proposed [AC-20-2]) | Day **met**; night **not met** | `clean_check.py`, `GoldenRenderWinTest`, final run | day speckles 0; night 195–635 ([TH-36] proposed 5); gridPeak ≤ 0.0029 (0.0074) |
+| UC-20 clean (proposed [AC-20-2]) | Day **met**; night met by `modern-flat-night` and `rent-A9`, **not met** by `example7-night` | `clean_check.py`, `GoldenRenderWinTest`, final run `20261120-165039` | day speckles 0; night 385 / 0 / 0 with the night clamp (635 / 237 / 195 before) ([TH-36] proposed 5); gridPeak ≤ 0.0029 (0.0074) |
 | AC-15-1 | **Met** | `AlignmentWinTest` | p95 1.414 px (TH-09 2) |
 | AC-12-1 | **Met** | `SunShadowWinTest` | 0.005° (TH-10 2°) |
 | AC-20-1 | **Met** against the proposed [TH-13c] | `denoise_check.py` | 0.944–0.946 (0.94); without OIDN 0.52 |
 | AC-40-1, AC-40-2 | **Still met** | `GoldenRenderWinTest` | first load 3.2–5.6 s; reuse, first preview 3.5–6.4 s (10 s each) |
-| AC-07-1, TH-04 | **Still met**, with the Phase 2 features on | `m3_check.py`, golden, Task 13 gate runs | largest gap 0.59–0.84 s (1 s); VRAM delta 0 MB; stop 0.35–0.65 s (2 s) |
+| AC-07-1, TH-04 | **Still met** at 1024 × 768, with the Phase 2 features on; TH-05 **missed at 4096 × 3072** (5.42 s) | `m3_check.py`, golden, Task 13 gate runs, the final fix wave's re-run | largest gap 0.59–0.84 s (1 s); VRAM delta 0 MB; stop 0.35–0.68 s (2 s); 4096 × 3072: stop 5.42 s, previews every 3.2–3.4 s |
 
 [AC-31-1], [AC-31-2], [AC-20-2], [TH-35], [TH-36] and [TH-13c] are proposals in `docs/requirements/review.md` §7 until
 Suhayb's workbook carries them.
@@ -840,14 +1015,22 @@ Suhayb's workbook carries them.
 Things the rules could not settle; each needs his eye or his call. Tell Claude a verdict on each (the checklist's last
 step).
 
-1. **Night speckles (found by the final runs).** Every night render shows white dots on walls and ceilings:
-   `example7-night` 635, `modern-flat-night` 237, `rent-A9` 195 isolated bright pixels (day renders 0). The clamp is an
-   absolute radiance, set on day scenes; at night the fireflies sit far below it and the automatic exposure brightens
-   them. Plan 2 did not fix it: is it a no-go for this merge, or Plan 3's first job (a clamp relative to the image's own
-   light, or a lower one at night)?
-2. **The firefly clamp, 100 × or 30 × `referenceLuminance`.** By the plan's rule 100 × (24158.1): highlights −0.5 %
-   (Modern Flat) and −1.0 % (Example7). By eye 30 × removes much more of the faint ceiling grain on Modern Flat, at
-   −1.6 % and −3.3 % on the highlights. The renders: `compare\clean-20261120-035408\<home>\clamp-<value>\final.png`.
+1. **The night clamp (fixed in part by the final fix wave, R36).** With the day clamp alone every night render showed
+   white dots on walls and ceilings: `example7-night` 635, `modern-flat-night` 237, `rent-A9` 195 isolated bright
+   pixels. A package without sun now takes `render.radianceClampNight` = 1600 (“Clean images” above): the final run
+   `20261120-165039` has **385, 0 and 0** (day renders 0). No value met the clamp rule on all three night homes: on
+   `example7-night` and `rent-A9` the brightest 1 % loses more than 10 % of its linear light at every clamp that takes
+   speckles away (−60 % and −52 % at 1600; mostly lamps seen directly), so 1600 is the value that meets the rule on the
+   most homes (`modern-flat-night`, −8 %) with the fewest speckles. On screen: `example7-night` keeps 385 dots (635
+   before); **`rent-A9`'s brightest areas are dimmer** (their mean luma 174 → 146 of 255 in the clean-check renders).
+   Compare `rent-A9` and `example7-night` on the two side-by-side pages (step 4 opens the new one; the old one, day
+   clamp only, is `...\compare\20261120-154127\index.html`). Verdict: keep 1600; or a higher night clamp (fewer
+   highlights lost, more dots: at 6258 `rent-A9` has 0 dots and −41 %, at 12517 73 dots and −33 %); or no-go for the
+   merge.
+2. **The day clamp, 100 × or 30 × the `referenceLuminance` of Task 5 (241.581).** By the plan's rule 100 × (24158.1):
+   highlights −0.5 % (Modern Flat) and −1.0 % (Example7). By eye 30 × (7247.4) removes much more of the faint ceiling
+   grain on Modern Flat, at −1.6 % and −3.3 % on the highlights. The checklist's step 6 opens the renders
+   (`compare\clean-20261120-035408\<home>\clamp-100x` and `clamp-30x`; `clamp-100x` is the configured 24158.1).
 3. **Tiny Flat's window clips at Auto**: 1.026 % of the image flat white against the 1 % rule (R31), its sky through the
    window. The Brightness control darkens it.
 4. **The sky seen through the windows is 2.9 × (Example7) and 3.5 × (Tiny Flat) as bright as SunFlow's**, because the sky
@@ -857,28 +1040,31 @@ step).
    √area rows −36 % and −20 % on the floor: our light covers the ceiling, SunFlow's is a 20 cm sphere. By day it hardly
    shows on screen (Modern Flat with and without: 0.1809 and 0.1819 mean display luminance), where SunFlow's differ
    3.7 ×.
-6. **`rent-A9`'s own camera time is night** (23:00, R12), so its comparison case is a night image, and the GPU shows it at
-   0.19 × SunFlow's mean display luminance (SunFlow lights it with 13 ceiling spheres and no global illumination: very
-   bright).
+6. **`rent-A9`'s own camera time is night** (23:00, R12), so its comparison case is a night image, and the GPU shows it
+   at 0.18 × SunFlow's mean display luminance (0.19 before the night clamp) (SunFlow lights it with 13 ceiling spheres
+   and no global illumination: very bright).
 7. **`rent-A9`'s first load is about 15 s** (Plan 1's checklist, from the logs), above the 10 s [TH-33] that the golden
    homes meet (3.2–5.6 s); Plan 2 did not change loading.
 8. **The dusk jump.** When the sun passes the TH-11 threshold the sky texture's light steps by 10000: Example7's image is
-   2.03 × brighter just above it than just below (about 3.5 minutes of camera time apart).
+   2.03 × brighter just above it than just below (about 3.5 minutes of camera time apart). There are no images to open
+   for it: judge it from these numbers.
 9. **The proposed [TH-13c] 0.94** (R33): measured against a reference at another seed (0.944–0.946); against the CLI's
    own seed it reads 0.966, flattered. Your workbook, your call.
 10. **Disk.** The comparison, clean-check, denoise and gate folders under `%LOCALAPPDATA%\Sunroom\compare\` take about 21 GB
     (each comparison run is about 1.8 GB: `rent-A9`'s 510 MB package and the others). Keep `sunflow\` (12 MB, the
     references: hours to render again), `calib\` (the calibration homes), `20261120-021630` (the Phase 1 baseline),
     `20261120-130525-calibration` (its `calibration.md` has all 89 rows contract §8 sums up), `20261120-135605`
-    (`denoise_check.py`'s default source) and `20261120-154127` (the final run): together about 5.8 GB. The rest, about
-    16 GB (the other `20261120-*` run folders, 10.4 GB; `clean-*`, 2.3 GB; `denoise-*`, 2.1 GB; `gate-*`, 1.1 GB), may
-    be deleted once you have judged: the docs keep their numbers, the images go.
+    (`denoise_check.py`'s default source) and `20261120-165039` (the final run, 1.9 GB): together about 5.9 GB. The rest
+    may be deleted once you have judged (the docs keep their numbers, the images go): the other `20261120-*` run folders
+    (about 12 GB, `20261120-154127` among them, the day-clamp-only run judgement item 1 compares with), `clean-*`
+    (2.3 GB), `clean-night-*` (the night clamp's 69 renders, 5.9 GB), `nosky-night-*` (0.2 GB), `denoise-*` (2.1 GB)
+    and `gate-*` (1.1 GB): about 24 GB.
 
 ### Suhayb's checklist (Plan 2)
 
 Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Command Prompt: Start → type `cmd` →
 Enter) and for **PowerShell** (Start → type `powershell` → Enter); use either. The renderer is already installed and
-current: Claude reinstalled this branch's renderer, 0.2.0, on 20 Nov 2026 before the final runs
+current: Claude reinstalled this branch's renderer, 0.2.0, on 20 Nov 2026 after the final fix wave (the night clamp)
 (`render-core/tools/install_windows.sh`), so only the plugin needs installing (step 3). Read “For Suhayb's judgement”
 above first: the checklist asks for a verdict on each item there.
 
@@ -897,11 +1083,16 @@ above first: the checklist asks for a verdict on each item there.
    explorer "$env:LOCALAPPDATA\Sunroom\jobs"
    ```
 
-   Each `<home>-<yyyyMMdd-HHmmss>` folder has a `final.png`; copy any you want somewhere safe.
+   Each `<home>-<yyyyMMdd-HHmmss>` folder has a `final.png`; copy any you want somewhere safe. Pass: every image you
+   want to keep is copied outside `jobs` (or there is none: if Explorer opens another folder, such as Documents,
+   GPU Photo has no jobs folder yet and there is nothing to save). No-go: a copy fails (access denied, disk full): stop
+   here and tell Claude, because the renders below may delete those folders.
 2. **Close Sweet Home 3D completely.** Close every SH3D window (**File → Exit**, or each window's close button; answer
    for each open home as you wish). Then open Task Manager (**Ctrl+Shift+Esc**), click **Details**, and sort by
    **Name**: no `SweetHome3D.exe` may be left. If one is, select it and click **End task**. (SH3D runs as one process:
    a new start hands over to a running one, and the running one keeps the old plugin loaded and its file open.)
+   Pass: the **Details** list has no `SweetHome3D.exe`. No-go: one is still listed a few seconds after **End task**
+   (do not go on to step 3: the plugin file is held open; tell Claude).
 3. **Install the plugin 0.2.0 and delete 0.1.0.** Two versions in the plugins folder would both load, so the old file
    must go first.
 
@@ -921,44 +1112,49 @@ above first: the checklist asks for a verdict on each item there.
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
-   Pass: the listing shows `Sunroom-0.2.0.sh3p` (227,759 bytes) and no other `Sunroom-*.sh3p`. No-go: the copy fails,
+   Pass: the listing shows `Sunroom-0.2.0.sh3p` (227,766 bytes) and no other `Sunroom-*.sh3p`. No-go: the copy fails,
    or a second `Sunroom-*.sh3p` is still listed (delete it the same way and list again). The file is this branch's
-   build of 20 Nov 2026 (it merges into `main` only with your OK).
+   build of 20 Nov 2026, 17:06, after the final fix wave (it merges into `main` only with your OK).
 4. **Judge the eight comparison cases.** Open the final side-by-side page in your browser:
 
    CMD:
 
    ```
-   start "" "%LOCALAPPDATA%\Sunroom\compare\20261120-154127\index.html"
+   start "" "%LOCALAPPDATA%\Sunroom\compare\20261120-165039\index.html"
    ```
 
    PowerShell:
 
    ```
-   Start-Process "$env:LOCALAPPDATA\Sunroom\compare\20261120-154127\index.html"
+   Start-Process "$env:LOCALAPPDATA\Sunroom\compare\20261120-165039\index.html"
    ```
 
    Each case shows three images in a row: **SunFlow** (SH3D's own photo, best quality), **GPU, fixed exposure** (the GPU
    image brightened or darkened to SunFlow's mean, to compare light and colour) and **GPU, automatic exposure** (what GPU
    Photo shows you: judge this one). To see an image at full size, right-click it → **Open image in new tab**. For each
    case write down **pass** or **no-go**, with a word on why. Pass: the GPU image at automatic exposure is a fair match
-   in brightness, windows keep detail, night is darker than day but readable, no speckles and no grid pattern; no-go:
-   a case you would not switch to GPU Photo for. What to look at in each (the numbers are in “The final comparison
-   run” above; items 1–6 of “For Suhayb's judgement” say why some differ):
+   in brightness, windows keep detail, night is darker than day but readable, no grid pattern, and no white dots
+   (speckles) except on `example7-night`, which keeps 385 with the night clamp (judgement item 1: judge whether they are
+   acceptable); no-go: a case you would not switch to GPU Photo for. What to look at in each (the numbers are in “Plan
+   2's final fix wave: the re-run” above; items 1–6 of “For Suhayb's judgement” say why some differ):
 
    - **alps-hotel** (top view, day): GPU about half as bright as SunFlow on average (0.49): fair or too dark?
    - **example7** (day, sky texture): the room 1.5 × SunFlow's brightness; the sky through the windows much brighter
      than SunFlow's (judgement item 4); window frames and the view outside keep detail.
-   - **example7-night**: darker than `example7` (43 % of it) but readable; the sky through the windows dim, darker than
-     the lamp-lit walls. **Speckles**: zoom into the walls and the table (judgement item 1).
+   - **example7-night**: darker than `example7` (41 % of it) but readable; the sky through the windows dim, darker than
+     the lamp-lit walls. **Speckles**: zoom into the walls and the table: 385 remain (635 before the night clamp;
+     judgement item 1).
    - **modern-flat** (day, ceiling light on): GPU 0.37 × SunFlow's brightness; SunFlow's ceiling light is very strong by
      day.
    - **modern-flat-ceiling-off** (the same view, ceiling light off): compare it with `modern-flat`. Pass: they differ
      only by the rooms' soft light from above. Expect very little difference on the GPU by day (the automatic exposure
      evens it out: 0.1809 and 0.1819 mean display luminance), where SunFlow's two differ 3.7 × (judgement item 5).
-   - **modern-flat-night**: darker than `modern-flat` (51 % of it) but readable; **speckles** on the ceiling (item 1).
+   - **modern-flat-night**: darker than `modern-flat` (50 % of it) but readable; no speckles left on the ceiling (237
+     before the night clamp; item 1).
    - **rent-A9** (your home, at its own camera time 23:00, ceiling light on): a night image; SunFlow's is far brighter
-     (GPU 0.19 ×, judgement item 6); speckles on walls and floor (item 1). Is it the night image you want?
+     (GPU 0.18 ×, judgement item 6); no speckles left (195 before), but its brightest areas are dimmer with the night
+     clamp (item 1: compare with the same case on the old page, `...\compare\20261120-154127\index.html`). Is it the
+     night image you want?
    - **tiny-flat-35m2** (day, sky texture): the window on the left: its sky is flat white over about 1 % of the image
      (judgement item 3); the room 0.92 × SunFlow's brightness.
 
@@ -982,7 +1178,8 @@ above first: the checklist asks for a verdict on each item there.
       “Rendering…”, no progress. No-go: a new render starts, or “The brightness could not be applied: …” appears (write
       down the text).
    c. **Auto.** Click **Auto**. Pass: the label reads **0.0 EV**, the slider is back in the middle and the image is as it
-      was when the render finished.
+      was when the render finished. No-go: the label or the image stays at +1.0 EV, a new render starts, or “The
+      brightness could not be applied: …” appears (write down the text).
    d. **Save writes what is shown.** Move the slider to **+1.0 EV**, wait for the brighter image, click **Save…**, and in
       the **File name** box type `C:\Users\Suhayb\rentA9-plus1.png`, then **Save**. Open the file:
 
@@ -1012,19 +1209,68 @@ above first: the checklist asks for a verdict on each item there.
       tick **Ceiling lights** again and **Render**: “Loading the scene…” again, and the soft, even light is back.
       No-go: “Using the loaded home…” after you changed the box (the change did not reach the renderer), or the two
       images look the same.
-   g. Close GPU Photo, then close `rent-A9` (**File → Close**) and answer **Do not save**: nothing in these steps should
-      reach your file.
+   g. Close GPU Photo, then close `rent-A9` (**File → Close**) and, if SH3D asks whether to save, answer **Do not
+      save**: nothing in these steps should reach your file. Then look at the file in Explorer
+      (`C:\Users\Suhayb\OneDrive\Home`, **Date modified** column). Pass: it does not show the minute you just closed
+      the home (GPU Photo never writes the home; the Ceiling lights box changes only the export). No-go: it does: the
+      home was written (tell Claude what you clicked).
 
    Not yours to check: a renderer older than 0.2.0 being refused is automated (`GpuPhotoWinTest.aRenderer010IsRefused`,
    passed on 20 Nov: “This renderer is version 0.1.0; GPU Photo needs 0.2.0 or later. Update the renderer, then restart
    Sweet Home 3D.”, Render off).
-6. **Go / no-go.** Tell Claude, in one message:
+6. **The firefly clamp by day, 100 × or 30 × (judgement item 2).** Claude rendered Modern Flat and Example7 by day at
+   Standard with several clamps (Task 5, 20 Nov). Open Modern Flat's two folders; each opens in its own Explorer
+   window:
+
+   CMD:
+
+   ```
+   explorer "%LOCALAPPDATA%\Sunroom\compare\clean-20261120-035408\modern-flat\clamp-100x"
+   explorer "%LOCALAPPDATA%\Sunroom\compare\clean-20261120-035408\modern-flat\clamp-30x"
+   ```
+
+   PowerShell:
+
+   ```
+   explorer "$env:LOCALAPPDATA\Sunroom\compare\clean-20261120-035408\modern-flat\clamp-100x"
+   explorer "$env:LOCALAPPDATA\Sunroom\compare\clean-20261120-035408\modern-flat\clamp-30x"
+   ```
+
+   In each window double-click `final.png` and zoom into the **ceiling** (Ctrl and the mouse wheel in Photos). Compare
+   the faint white grain on Modern Flat's ceiling: Claude saw it still there at 100 × and much less at 30 ×. Then the
+   same for Example7, where the price shows: its sunlit patches lose 1.0 % of their brightness at 100 × and 3.3 % at
+   30 ×:
+
+   CMD:
+
+   ```
+   explorer "%LOCALAPPDATA%\Sunroom\compare\clean-20261120-035408\example7\clamp-100x"
+   explorer "%LOCALAPPDATA%\Sunroom\compare\clean-20261120-035408\example7\clamp-30x"
+   ```
+
+   PowerShell:
+
+   ```
+   explorer "$env:LOCALAPPDATA\Sunroom\compare\clean-20261120-035408\example7\clamp-100x"
+   explorer "$env:LOCALAPPDATA\Sunroom\compare\clean-20261120-035408\example7\clamp-30x"
+   ```
+
+   How to read them: these renders predate the final tone values (they were toned with `key` 0.18, `adaptation` 0.8
+   and `referenceLuminance` 241.581), so judge the grain and the highlights between the two folders, not their overall
+   brightness against step 4's page. The folder names count in that old `referenceLuminance`: **`clamp-100x` is
+   24158.1, exactly the day clamp configured now** (`render.radianceClamp`), so it shows what GPU Photo does today;
+   `clamp-30x` is 7247.4. (With today's `referenceLuminance`, 191.402, “100 ×” would be 19140, which is not what is
+   configured.) The night clamp (item 1) is separate and not on trial here. Pass: you can say which you prefer, 100 ×
+   or 30 ×. No-go: a folder does not open or has no `final.png` (tell Claude). The dusk jump (item 8) has no images to
+   open: judge it from the numbers given there.
+7. **Go / no-go.** Tell Claude, in one message:
    - the eight verdicts of step 4 (pass or no-go, with your notes);
-   - step 5: pass or no-go for a to f, with any message text you saw;
-   - a verdict on each item of “For Suhayb's judgement”: (1) the night speckles: no-go now, or Plan 3's first job;
-     (2) the clamp: keep 100 ×, or 30 ×; (3) Tiny Flat's window: acceptable or not; (4) the sky's brightness through the
-     windows: acceptable or not; (5) the ceiling light's look; (6) `rent-A9`'s night image; (7) its 15 s first load:
-     acceptable for now or not; (8) the dusk jump: acceptable or not; (9) [TH-13c] 0.94: put it in the workbook or not;
+   - step 5: pass or no-go for a to g, with any message text you saw;
+   - a verdict on each item of “For Suhayb's judgement”: (1) the night clamp: keep 1600, a higher one (fewer
+     highlights lost, more dots), or no-go for the merge; (2) the day clamp: keep 100 × (24158.1), or 30 × (7247.4)
+     (step 6); (3) Tiny Flat's window: acceptable or not; (4) the sky's brightness through the windows: acceptable or
+     not; (5) the ceiling light's look; (6) `rent-A9`'s night image; (7) its 15 s first load: acceptable for now or
+     not; (8) the dusk jump, from its numbers: acceptable or not; (9) [TH-13c] 0.94: put it in the workbook or not;
      (10) whether Claude may tell you which folders to delete (you delete them);
    - **go** or **no-go** for merging `phase2-plan2-look` into `main`.
 

@@ -216,22 +216,26 @@ texture at night too); no `sky2`, the `sun` kept when `sun.enabled`. Its `transf
 mirror of Y: LuxCore reads its frame's direction d at u = atan2(d.y, d.x)/2π, v = acos(d.z)/π (measured); SunFlow's
 `ibl` (PR:294–295) shows, in C, the image's horizontal centre along −X, a quarter of its width along −Y, three
 quarters along +Y and its top row towards +Z; the mirror maps the one onto the other. `sky.textureGain`
-is 900 and `sky.textureNightFactor` 0.003 (Phase 2 Plan 2, Task 11, 20 Nov 2026), set against SunFlow with the tone
-values of §13: the sky seen through Example7's windows by day has 1.36 times SunFlow's display luminance there (rule:
-0.7–1.4), and at night it shows (display luminance 0.21 in a sky area of its windows, 0.01 with no sky) but stays
-darker than the lamp-lit walls (0.64 times them) and adds 0.7 % to the room's mean linear luminance (rule: under
-5 %). Tiny Flat's sky stays at about 3 times SunFlow's at any gain tried (800 to 24281): its room is lit by that sky,
-so the automatic exposure gives back what a lower gain takes. 900 is 1/27 of the first value, 24281, measured on
-20 Nov 2026 (a white floor under the open sky, sun off, CPU, gets the same luminance from golden Tiny Flat's sky map
-at that gain as from `sky2` at sun elevation 45°: floor Y 7757.2 from `sky2`, 0.31947 from the map at gain 1): a
-textured sky now lights a room far less than the physical sky would, and the sun, at gain 1, far more by comparison
-(the rooms of Tiny Flat and Example7 turn yellow-green and warm: their mean blue over green falls from 0.67 to 0.23
-and from 0.86 to 0.55, SunFlow 0.82 and 0.84; Suhayb's look review decides). At dusk the step at TH-11
-is a factor 333 (1/0.003) on the sky's light. Measured with night factor 0.001 (a step of 1000), Example7 with its
-sun at −0.070 rad (on, below the horizon, so lighting nothing itself) and at −0.080 rad (off): the room's mean linear
-luminance 12.5 times as high just above the threshold, and its image 1.59 times as bright on screen (mean display
-luminance 0.221 and 0.139); the 0.01 rad between the two is about 3.5 minutes of camera time at Example7's place
-and date, and the step itself is instantaneous at the threshold. An image the renderer cannot decode is a note
+is 24281 and `sky.textureNightFactor` 0.0001 (Phase 2 Plan 2, Task 11, 20 Nov 2026). The gain was measured on
+20 Nov 2026: a white floor under the open sky, sun off, CPU, gets the same luminance from golden Tiny Flat's sky map at
+that gain as from `sky2` at sun elevation 45° (floor Y 7757.2 from `sky2`, 0.31947 from the map at gain 1). It stays
+there (ruling R29): SunFlow's sky texture is a background that lights nothing, while this one lights the room, so
+matching its visible brightness to SunFlow's would scale a light to SunFlow's brightness, which the design's
+anti-goal forbids (the sun and sky stay at gain 1). The plan's check "the sky seen through the windows within
+0.7–1.4 times SunFlow's display luminance there" is recorded, not enforced: with the tone values of §13 it is 2.89
+(Example7) and 3.54 (Tiny Flat). Lowering the gain would meet it for Example7 only (1.36 at 900; Tiny Flat stays
+about 3 times SunFlow's at any gain from 800 to 24281, its room being lit by that sky so that the automatic exposure
+gives back what a lower gain takes), and it cut the rooms' daylight 27 times at 900 and turned Tiny Flat's room
+yellow-green (mean blue over green 0.67 to 0.23). The night factor follows its own rule at this gain: Example7 at
+night shows its sky (display luminance 0.17 in a sky area of its windows, 0.01 with no sky) darker than the lamp-lit
+walls (0.56 times them) and adding 0.15 % to the room's mean linear luminance (rule: under 5 %); 0.00005 also passes
+(0.27 times the walls), 0.0002 puts the sky above the walls (1.08 times; +3.0 %), and the first value, 0.001, added
+27 % and showed the sky 2.4–2.9 times as bright as the walls. At dusk the step at TH-11 is therefore a factor 10000
+on the sky's light: Example7 with its sun at −0.070 rad (on, below the horizon, so lighting nothing itself) and at
+−0.080 rad (off) measured a room mean linear luminance 303 times as high just above the threshold and an image 2.03
+times as bright on screen (mean display luminance 0.263 and 0.130); the 0.01 rad between the two is about 3.5
+minutes of camera time at Example7's place and date, and the step itself is instantaneous at the threshold. An image
+the renderer cannot decode is a note
 (`sky texture unreadable`), and the physical sky is rendered by day instead.
 
 ## 8. Lights and power conversion (T1, T2, T3)
@@ -255,8 +259,10 @@ formulas with c = colour byte (0–255), h = home light colour byte, d = diffuse
 
 `A_REF = 20π·255/32 cm² = 0.05007 m²` makes a white mesh light of that area equal one white
 point source of the same P, exactly as in SunFlow. `K_CEILING = 0.04101 · K_POINT` W per metre
-of √area (same ratio as SunFlow at default colours). Each point source of a multi-source lamp
-gets the full power, as in SunFlow (PR:1410–1413).
+of √area gives the flux SunFlow's ceiling light emits (same ratio as SunFlow at default colours); the calibration of
+20 Nov 2026 sets `kCeilingFactor` to 0.0281 instead (ruling R30, below), because the soft light over the whole
+ceiling (T3) puts more of the same flux on the floor and walls than SunFlow's sphere. Each point source of a
+multi-source lamp gets the full power, as in SunFlow (PR:1410–1413).
 
 Colour (linear, per channel, 1 = white under default light colour):
 
@@ -266,13 +272,14 @@ mesh:    colour = lin(d)           · lin(homeLightColor) / lin(0xD0)
 ceiling: colour = lin(ceilingLightColor)/lin(0xD0) · lin(homeLightColor)/lin(0xD0)
 ```
 
-Constants (`lightUnits` in `config/tunables.json`; checked by the calibration of 20 Nov 2026 below, none changed):
+Constants (`lightUnits` in `config/tunables.json`; checked by the calibration of 20 Nov 2026 below, which set
+`kCeilingFactor`):
 
 | Constant | Value | Why |
 | --- | --- | --- |
 | `K_POINT` | 240 W | SH3D default P = 0.5 → 60 W, a familiar bulb |
 | `A_REF` | 0.05007 m² | Derived from PR, not tuned |
-| `K_CEILING` | 9.84 W/m (= 0.04101 · K_POINT) | 9 m² → 30 W, 16 m² → 39 W, 36 m² → 59 W |
+| `K_CEILING` | 6.744 W/m (= 0.0281 · K_POINT; was 9.84 W/m = 0.04101 · K_POINT, SunFlow's flux) | 9 m² → 20 W, 16 m² → 27 W, 36 m² → 40 W; calibrated (R30) |
 | η | 13.3 lm/W | Incandescent-equivalent watts |
 
 What gets written:
@@ -380,8 +387,10 @@ point and mesh lights have the same shape in both engines.
 | Mesh vs point white | P 0.25 | floor | 3.761 | 3.291 | 3.456 | +5.0 % | | |
 | Mesh vs point white | P 0.25 | wall | 1.047 | 0.9162 | 0.9426 | +2.9 % | | |
 | Mixed: mesh vs point | P 0.5 | floor under each | 2.248 | 2.248 | 2.395 | +6.5 % | | |
-| Ceiling vs point white | 16 m² / P 0.5 | floor | 0.6581 | 0.6581 | 1.143 | **+73.6 %** | 1.167 | −2.1 % |
-| Ceiling vs point white | 16 m² / P 0.5 | wall | 0.6567 | 0.6567 | 0.8048 | **+22.6 %** | 0.8112 | −0.8 % |
+| Ceiling vs point white, `kCeilingFactor` 0.04101 | 16 m² / P 0.5 | floor | 0.6581 | 0.6581 | 1.143 | **+73.6 %** | 1.167 | −2.1 % |
+| Ceiling vs point white, `kCeilingFactor` 0.04101 | 16 m² / P 0.5 | wall | 0.6567 | 0.6567 | 0.8048 | **+22.6 %** | 0.8112 | −0.8 % |
+| Ceiling vs point white, `kCeilingFactor` 0.0281 | 16 m² / P 0.5 | floor | 0.6581 | 0.6581 | 0.7831 | **+19.0 %** | 1.167 | −32.9 % |
+| Ceiling vs point white, `kCeilingFactor` 0.0281 | 16 m² / P 0.5 | wall | 0.6567 | 0.6567 | 0.5514 | **−16.0 %** | 0.8112 | −32.0 % |
 | √area, ceiling | 36 / 16 m² | floor | 1.490 | 1.490 | 0.9572 | **−35.8 %** | 0.9542 | +0.3 % |
 | √area, ceiling | 36 / 16 m² | wall | 0.7947 | 0.7947 | 0.8242 | +3.7 % | 0.8188 | +0.7 % |
 | √area, ceiling | 16 / 9 m² | floor | 1.338 | 1.338 | 1.066 | **−20.3 %** | 1.073 | −0.6 % |
@@ -393,13 +402,18 @@ its colour bytes'): white r/g, b/g 1 → 0.9976–0.9993 (−0.2 to −0.1 %); r
 1.00, 0.88, 0.72) r/g 1.336 → 1.330–1.346 (−0.4 to +0.7 %), b/g 0.6373 → 0.6374–0.6430 (+0.0 to +0.9 %), SunFlow
 1.136 and 0.818. No hue miss.
 
-Outcome: the P² law, the colours and mesh vs point (`A_REF`) hold within 10 %; `K_POINT`, `A_REF` and
-`kCeilingFactor` are unchanged. Ceiling vs point and the floor's √area rows miss SunFlow's ratio, but at equal flux
-they hold within 2.1 %: the ceiling light's watts are SunFlow's, and the miss is its shape (T3's soft light over the
-ceiling instead of a sphere). No value of `kCeilingFactor` brings both ceiling-vs-point patches within 10 % (the floor
-asks for 0.58 times it, the wall for 0.82 times), and none can change a ratio between room sizes. The renderer is not
-the cause: `calib-ceiling-16` on the Windows GPU and on the WSL CPU (CLI, preset Standard) agree to 0.03 % (floor) and
-0.43 % (wall), `calib-point-0.5-white` to 0.04 %, so the transparent ceiling emitter's energy is the same on both.
+Outcome: the P² law, the colours and mesh vs point (`A_REF`) hold within 10 %; `K_POINT` and `A_REF` are unchanged.
+With `kCeilingFactor` 0.04101 (SunFlow's flux) ceiling vs point missed SunFlow's ratio by +73.6 % (floor) and +22.6 %
+(wall), while at equal flux it held within 2.1 %: the cause is the light's shape, T3's soft light over the whole
+ceiling against SunFlow's 20 cm sphere, which per watt lights the floor centre 1.77 times and the far wall 1.24 times
+as much. The renderer is not the cause: `calib-ceiling-16` on the Windows GPU and on the WSL CPU (CLI, preset
+Standard) agree to 0.03 % (floor) and 0.43 % (wall), `calib-point-0.5-white` to 0.04 %, so the transparent ceiling
+emitter's energy is the same on both. No single value brings both patches within 10 % (the floor asks for 0.58 times
+the factor, the wall for 0.82 times); ruling R30 sets `kCeilingFactor` to 0.0281 (0.685 times, about their geometric
+mean), which minimises the larger of the two errors: re-rendered (run `...\compare\20261120-134540-calibration`), the
+floor is +19.0 % and the wall −16.0 % off SunFlow's ratio, so the ceiling light now gives 0.685 times SunFlow's flux.
+The floor's √area rows (−35.8 %, −20.3 %) are the shape alone (equal flux +0.3 %, −0.6 %) and no constant changes a
+ratio between room sizes; they are unchanged by R30.
 
 Pass criteria: AC-11-1 (power 0 or off = no contribution), AC-11-3 (ordering and hue follow the
 table), AC-19-1 (ceiling light on/off).
@@ -526,8 +540,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   toning, section 5),
   `a` is the adaptation and L_ref the reference luminance. With `a` = 1 every image is brought to the key, so a night
   render would look as bright as a day one; with `a` = 0 every image gets one fixed exposure, key / L_ref. Between
-  them, an image 100 times darker than another gets 100^a times the exposure (a = 0.8: about 5.3 EV more for 6.6 EV
-  less light), so a lamp-lit night stays darker than the day but readable (AC-31-1). L_ref is the L̄ of a typical day
+  them, an image 100 times darker than another gets 100^a times the exposure (a = 0.85: about 5.6 EV more for 6.6
+  EV less light), so a lamp-lit night stays darker than the day but readable (AC-31-1). L_ref is the L̄ of a typical day
   home. An image with nothing to measure gets L̄ = L_ref.
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
@@ -535,29 +549,35 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   key of 0.18), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear` reaches
   255 at x = 1).
 - **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
-  `config/tunables.json` and nowhere else. Set by Phase 2 Plan 2's calibration (Task 11, 20 Nov 2026): `key` 0.133,
-  `adaptation` 0.8, `referenceLuminance` 85.085, `luminanceFloor` 0.0001 (unchanged). `referenceLuminance` is the
-  median L̄ (`tone.log_average_luminance`, in LuxCore's radiance units) of the four golden day homes rendered with
-  the final `sky.textureGain` (900, §7) by `plugin/tools/compare.py`: Example7 139.520, Modern Flat 30.650, Tiny
-  Flat 16.437, Alps Hotel 4615.628 (the final run `%LOCALAPPDATA%\Sunroom\compare\20261120-133247` measured 139.531,
-  30.651, 16.463 and 4615.628: median 85.091). Before it was 241.581, the same median in the Phase 1 baseline
-  (`...\compare\20261120-021630`), with `key` 0.18. The values meet the three rules of the calibration on the
-  comparison cases of `ComparisonCases` (the final run, the renderer's own `final.png`), with "mean display
-  luminance" the mean over all pixels of Rec. 709 luminance of the sRGB decode of the 8-bit image (the same for
+  `config/tunables.json` and nowhere else. Set by Phase 2 Plan 2's calibration (Task 11, 20 Nov 2026, rulings R29
+  and R30): `key` 0.105, `adaptation` 0.85, `referenceLuminance` 191.402, `luminanceFloor` 0.0001 (unchanged); before
+  they were 0.18, 0.8 and 241.581. `referenceLuminance` is the median L̄ (`tone.log_average_luminance`, in
+  LuxCore's radiance units) of the four golden day homes rendered with the final lights and sky (`sky.textureGain`
+  24281, `kCeilingFactor` 0.0281) by `plugin/tools/compare.py`, run `%LOCALAPPDATA%\Sunroom\compare\20261120-134921`:
+  Example7 278.647, Modern Flat 30.121, Tiny Flat 104.156, Alps Hotel 4615.628 (the final run
+  `...\compare\20261120-135605` measured 278.655, 30.103, 104.173 and 4615.628: median 191.414); the Phase 1
+  baseline (`...\compare\20261120-021630`) gave 241.581.
+  On the comparison cases of `ComparisonCases` (the final run, the renderer's own `final.png`), with "mean display
+  luminance" the mean over all pixels of the Rec. 709 luminance of the sRGB decode of the 8-bit image (the same for
   SunFlow's PNG):
-  (a) the day homes' GPU over SunFlow mean display luminance has median 0.918 (rule 0.9–1.1; Example7 1.733, Modern
-  Flat 0.479, Tiny Flat 0.918, Alps Hotel 0.742, Modern Flat with the ceiling light off 1.787; rent-A9, whose own
-  camera time is 23:00, is a night image and left out: 0.262);
-  (b) each night home's mean display luminance is 39.9 % (Example7) and 49.7 % (Modern Flat) of its day render's
+  (a) the day homes' GPU over SunFlow mean display luminance has median 0.916 (rule 0.9–1.1; Example7 1.522, Modern
+  Flat 0.365, Tiny Flat 0.916, Alps Hotel 0.488, Modern Flat with the ceiling light off 1.365; rent-A9, whose own
+  camera time is 23:00, is a night image and left out: 0.194);
+  (b) each night home's mean display luminance is 42.8 % (Example7) and 50.7 % (Modern Flat) of its day render's
   (rule 35–70 %);
-  (c) the pixels with a channel at 255 inside the glazed area (a box round all of a home's windows as the camera sees
-  them: Tiny Flat x 0–152, y 0–224; Example7 x 0–352, y 0–336) are 0.809 % (Tiny Flat) and 0 % (Example7) of the
-  image (rule: at most 1 %).
-  The search, re-toning each job's `final.npz` offline (`tone.display`): `key` 0.18 with the old reference failed (a)
-  (1.39) and (c) (1.04 %, Tiny Flat's sky through its window flat white); `key` 0.115–0.13 met (a) and (b) but not
-  (c) at the old sky gain, whose sky clips whatever the key; at sky gain 900, `key` 0.1325–0.135 at `adaptation` 0.8
-  meet all three (0.133 chosen; 0.13 gives (a) 0.899, 0.1375 gives (c) 1.19 %), `adaptation` 0.85 fails (c) (1.3–1.8 %,
-  the sunlit ground outside Tiny Flat's window), 0.6 and 0.7 fail (b) (Example7's night at 11–29 % of its day). The
+  (c) **missed**: the pixels with a channel at 255 inside the glazed area (a box round all of a home's windows as the
+  camera sees them: Tiny Flat x 0–152, y 0–224; Example7 x 0–352, y 0–336) are 1.026 % of the image for Tiny Flat
+  (rule: at most 1 %) and 0 % for Example7. They are Tiny Flat's sky through its window, about 1 % of the image and
+  flat white at every setting that keeps (a) and (b) (1.024–1.033 %); the sky gain stays (§7, R29), so (c) is the
+  closest the tone values get without breaking (a) or (b). The plan's visible-sky check (the sky through the windows
+  within 0.7–1.4 times SunFlow's display luminance there; recorded, not enforced, R29) gives 2.89 (Example7) and 3.54
+  (Tiny Flat) with these values.
+  The search, re-toning each job's `final.npz` offline (`tone.display`) at the final lights and sky: `adaptation` 0.8
+  now fails (b) (Example7's night at 28–35 % of its day: its sky at night is dimmer than before and Modern Flat's
+  ceiling light weaker), 0.75 too (19–24 %), 0.95 breaks (b) the other way (76–81 %); at 0.825–0.9 `key`
+  0.105–0.12 keeps (a) and (b) and (c) stays at 1.024–1.033 %. The literal minimum of (c), 1.0239 % at 0.825 and
+  0.105, sits on the bounds of (a) (0.9025) and (b) (35.6 %); 0.85 and 0.105 gives up 0.002 points of (c) for margins
+  ((a) 0.916, (b) 43 % and 51 %). The
   package carries `tonemap` and the `exposure_EV` the job starts with (−20 to 20, the schema's range; GPU Photo's
   brightness from Phase 2 Plan 2 Task 4); the protocol's `tone` message changes the exposure of a running or finished
   job. The re-tone bar is TH-35 (proposed: 2 s at 1024 × 768), `checks.retoneMax_s`.

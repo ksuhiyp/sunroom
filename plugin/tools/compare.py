@@ -3,6 +3,7 @@
 
     render-core/.venv/bin/python plugin/tools/compare.py [--cases ID,...] [--preset standard]
     render-core/.venv/bin/python plugin/tools/compare.py --calibration [--cases ID,...] [--from RUN]
+    render-core/.venv/bin/python plugin/tools/compare.py --summary RUN [--no-sky FOLDER]
 
 ``ComparisonWinTest`` (``windows_test.sh --select ComparisonWinTest``) leaves, per case, a folder
 ``plugin/build/windows-out/compare/<id>/`` with the GPU package (``<name>.sh3d_render.json`` and its ``.glb``) and a
@@ -32,6 +33,10 @@ patch (24 x 24 px boxes of ``patches.json``): the mean of SunFlow's ``lin()`` an
 ``calibration.json`` (the patches and the rows) and ``calibration.md``, the ratio table of contract §8 step 5
 (``calibration_rows``). ``--calibration --from RUN`` measures a run folder already rendered, rendering nothing.
 
+``--summary RUN [--no-sky FOLDER]`` prints the tone, sky and night figures of contract §13 for a run folder
+(``look_summary``; the regions are ``LOOK_BOXES``), reading only: the GPU images are its ``final.npz`` toned with
+``config/tunables.json``.
+
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
 report as one JSON object on stdout (progress on stderr); exit 1 when a case could not be compared.
@@ -41,6 +46,7 @@ import html
 import json
 import math
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -370,21 +376,30 @@ def _geometry(case: dict, patch: str) -> float:
 def _row(check, light, pair, cases, a, b, patch_a, patch_b=None, factor=1.0, geometry=None) -> dict | None:
     """One ratio row: case a's patch over case b's, SunFlow's and the GPU's luminance, the expected GPU ratio
     (SunFlow's x `factor`), the error, and, where the two engines' lights differ in shape, `geometry` and the expected
-    ratio at equal flux (expected x geometry). None when a case was not measured."""
+    ratio at equal flux (expected x geometry). None when a case was not measured. A black patch (luminance 0 in either
+    engine) makes a failed row (`within` False, no error) whose note names it."""
     patch_b = patch_b or patch_a
     if a not in cases or b not in cases:
         return None
     pa, pb = cases[a]["patches"][patch_a], cases[b]["patches"][patch_b]
-    gpu = pa["gpu"]["Y"] / pb["gpu"]["Y"]
     clipped = [f"{case} {name}" for case, name, patch in ((a, patch_a, pa), (b, patch_b, pb))
                if patch["sunflow"]["clipped"]]
+    black = [f"{label} {case} {name}" for case, name, patch in ((a, patch_a, pa), (b, patch_b, pb))
+             for engine, label in (("gpu", "GPU"), ("sunflow", "SunFlow")) if not patch[engine]["Y"] > 0]
     row = {"check": check, "light": light, "pair": pair, "cases": a if a == b else f"{a} / {b}",
            "patch": patch_a if patch_a == patch_b else f"{patch_a} / {patch_b}", "sunflow": None, "expected": None,
-           "gpu": gpu, "error": None, "within": None, "geometry": geometry, "expectedEqualFlux": None,
+           "gpu": None, "error": None, "within": None, "geometry": geometry, "expectedEqualFlux": None,
            "errorEqualFlux": None, "leftOut": "", "note": ""}
     if clipped:
         row["leftOut"] = "left out: SunFlow clipped in " + ", ".join(clipped)
+        if pb["gpu"]["Y"] > 0:
+            row["gpu"] = pa["gpu"]["Y"] / pb["gpu"]["Y"]
         return row
+    if black:
+        row["within"] = False
+        row["note"] = "black patch: " + ", ".join(black)
+        return row
+    gpu = row["gpu"] = pa["gpu"]["Y"] / pb["gpu"]["Y"]
     row["sunflow"] = pa["sunflow"]["Y"] / pb["sunflow"]["Y"]
     row["expected"] = row["sunflow"] * factor
     row["error"] = gpu / row["expected"] - 1
@@ -405,20 +420,31 @@ def _hue_rows(cases, case_id, light_name) -> list[dict]:
     reference = 1 if contract[1] > 0 else 0
     rows = []
     for patch_name, patch in case["patches"].items():
+        gpu_reference = patch["gpu"]["rgb"][reference]
+        sunflow_reference = patch["sunflow"]["rgb"][reference]
+        clipped = patch["sunflow"]["clipped"]
         for channel in (c for c in range(3) if c != reference):
             expected = contract[channel] / contract[reference]
-            gpu = patch["gpu"]["rgb"][channel] / patch["gpu"]["rgb"][reference]
-            error = gpu / expected - 1 if expected else gpu - expected
-            clipped = patch["sunflow"]["clipped"]
-            rows.append({"check": "hue", "light": light_name, "pair": f"{CHANNELS[channel]}/{CHANNELS[reference]}",
-                         "cases": case_id, "patch": patch_name,
-                         "sunflow": None if clipped else patch["sunflow"]["rgb"][channel]
-                         / patch["sunflow"]["rgb"][reference],
-                         "expected": expected, "gpu": gpu, "error": error, "within": abs(error) <= TOLERANCE,
-                         "geometry": None, "expectedEqualFlux": None, "errorEqualFlux": None, "leftOut": "",
-                         "note": "SunFlow clipped there" if clipped else
-                         f"SunFlow's colour {sunflow_colour[channel] / sunflow_colour[reference]:.4g}"
-                         if sunflow_colour[reference] else ""})
+            row = {"check": "hue", "light": light_name, "pair": f"{CHANNELS[channel]}/{CHANNELS[reference]}",
+                   "cases": case_id, "patch": patch_name, "sunflow": None, "expected": expected, "gpu": None,
+                   "error": None, "within": False, "geometry": None, "expectedEqualFlux": None,
+                   "errorEqualFlux": None, "leftOut": "", "note": ""}
+            if not gpu_reference > 0:
+                row["note"] = f"black patch: GPU {case_id} {patch_name} ({CHANNELS[reference]} is 0)"
+                rows.append(row)
+                continue
+            row["gpu"] = patch["gpu"]["rgb"][channel] / gpu_reference
+            row["error"] = row["gpu"] / expected - 1 if expected else row["gpu"] - expected
+            row["within"] = abs(row["error"]) <= TOLERANCE
+            if clipped:
+                row["note"] = "SunFlow clipped there"
+            elif not sunflow_reference > 0:
+                row["note"] = "SunFlow black there"
+            else:
+                row["sunflow"] = patch["sunflow"]["rgb"][channel] / sunflow_reference
+                if sunflow_colour[reference]:
+                    row["note"] = f"SunFlow's colour {sunflow_colour[channel] / sunflow_colour[reference]:.4g}"
+            rows.append(row)
     return rows
 
 
@@ -512,6 +538,16 @@ def measure_case(folder: Path) -> dict:
             "patches": measure_patches(sunflow, radiance, patches["patches"])}
 
 
+def measure_case_safely(folder: Path, report: dict) -> dict | None:
+    """`measure_case`, or None with a note in `report["notes"]` when the case cannot be measured (a file missing or
+    unreadable, a patches.json that is not what CalibrationScenes writes), so that a batch goes on."""
+    try:
+        return measure_case(folder)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        report["notes"].append(f"{folder.name}: cannot measure the patches: {type(error).__name__}: {error}")
+        return None
+
+
 def write_calibration(run: Path, measured: dict) -> list[dict]:
     """calibration.json (the measured patches and the rows) and calibration.md (the table) in the run folder."""
     rows = calibration_rows(measured)
@@ -520,6 +556,109 @@ def write_calibration(run: Path, measured: dict) -> list[dict]:
         + "\n", encoding="utf-8")
     (run / "calibration.md").write_text(calibration_table(rows), encoding="utf-8")
     return rows
+
+
+# ---- the look summary (Task 11 step 3: AC-31-1, AC-12-3; contract §13) ----
+
+LOOK_IMAGE_SIZE = (1024, 768)  # width, height of the comparison images the boxes refer to (ComparisonCases)
+# The regions behind the tone, sky and night figures of contract §13, which names this table: pixels from the image's
+# top left corner, (x0, y0, x1, y1) with x1 and y1 left out, chosen by looking at both engines' images (Task 11).
+# "window": a box round all of a home's windows as the camera sees them (rule (c)); "sky": inside the sky seen
+# through the windows in both engines (the visible-sky check, by day; Example7's also at night); "wall": a lamp-lit
+# wall at night.
+LOOK_BOXES = {
+    "window": {"tiny-flat-35m2": ((0, 0, 152, 224),), "example7": ((0, 0, 352, 336),)},
+    "sky": {"tiny-flat-35m2": ((4, 4, 76, 70),), "example7": ((200, 8, 310, 100),)},
+    "wall": {"example7-night": ((560, 30, 700, 110),)},
+}
+DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel", "modern-flat-ceiling-off")  # rule (a)
+GOLDEN_DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel")  # tone.referenceLuminance's median
+NIGHT_PAIRS = {"example7-night": "example7", "modern-flat-night": "modern-flat"}  # rule (b): a night and its day
+NIGHT_SKY_CASE = "example7-night"  # the night factor's rule
+
+
+def mean_display_luminance(rgb8, mask=None) -> float:
+    """The mean over the pixels (all, or those of `mask`) of the Rec. 709 luminance of lin() of an 8-bit image."""
+    values = luminance(lin(rgb8))
+    return float(values.mean() if mask is None else values[mask].mean())
+
+
+def box_mask(shape, boxes) -> np.ndarray:
+    """(height, width) booleans, True inside any of `boxes` (LOOK_BOXES' form)."""
+    mask = np.zeros(shape[:2], dtype=bool)
+    for x0, y0, x1, y1 in boxes:
+        mask[y0:y1, x0:x1] = True
+    return mask
+
+
+def _toned(folder: Path, tunables: dict) -> tuple[np.ndarray, LinearImage]:
+    """A case's GPU image as the renderer shows it with `tunables`: tone.display of gpu/final.npz, offset 0."""
+    image = LinearImage.load(folder / "gpu" / "final.npz")
+    return tone.display(image, 0.0, tunables)[0], image
+
+
+def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
+    """The tone, sky and night figures of contract §13 from a run folder, reading only: per case the mean display
+    luminance of the GPU image (`final.npz` toned with `tunables`, which is the renderer's own final.png when it runs
+    with them) and of SunFlow's PNG, and L-bar; (a) the day cases' GPU over SunFlow ratios and their median; (b) each
+    night's GPU mean display luminance over its day's; (c) per window case, the pixels with a channel at 255 inside its
+    window boxes and anywhere, as fractions of the image; the sky boxes' GPU over SunFlow display luminance; for
+    NIGHT_SKY_CASE its sky and lamp-lit wall display luminance and the mean linear luminance of its room (the pixels
+    outside its home's window boxes), and with `no_sky` (a case folder of the same night rendered with no sky) the
+    same of that render and how much the sky adds to the room. Figures only, no pass marks; `notes` names an image
+    that is not LOOK_IMAGE_SIZE, the size the boxes refer to."""
+    gpu, sunflow, radiance, lbar = {}, {}, {}, {}
+    for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
+                         and (path / "sunflow.png").is_file()):
+        gpu[folder.name], image = _toned(folder, tunables)
+        radiance[folder.name] = image.radiance
+        lbar[folder.name] = tone.log_average_luminance(image.radiance, tunables, image.unlit_mask)
+        with Image.open(folder / "sunflow.png") as png:
+            sunflow[folder.name] = np.asarray(png.convert("RGB"))
+    mean = {case: {"gpu": mean_display_luminance(gpu[case]), "sunflow": mean_display_luminance(sunflow[case])}
+            for case in gpu}
+    for figures in mean.values():
+        figures["ratio"] = figures["gpu"] / figures["sunflow"]
+    day = {case: mean[case]["ratio"] for case in DAY_CASES if case in mean}
+    golden = [lbar[case] for case in GOLDEN_DAY_CASES if case in lbar]
+    summary = {
+        "run": str(run), "tone": tunables["tone"], "meanDisplayLuminance": mean, "logAverageLuminance": lbar,
+        "referenceLuminance": {"median": statistics.median(golden) if golden else None,
+                               "of": [case for case in GOLDEN_DAY_CASES if case in lbar]},
+        "a": {"dayRatios": day, "median": statistics.median(day.values()) if day else None},
+        "b": {night: mean[night]["gpu"] / mean[home]["gpu"] for night, home in NIGHT_PAIRS.items()
+              if night in mean and home in mean},
+        "c": {}, "sky": {}, "nightSky": {},
+        "notes": [f"{case}: {image.shape[1]} x {image.shape[0]}, not the {LOOK_IMAGE_SIZE[0]} x {LOOK_IMAGE_SIZE[1]} "
+                  "the boxes refer to" for case, image in gpu.items()
+                  if (image.shape[1], image.shape[0]) != LOOK_IMAGE_SIZE]}
+    for case, boxes in LOOK_BOXES["window"].items():
+        if case in gpu:
+            flat = (gpu[case] == 255).any(axis=-1)
+            summary["c"][case] = {"window": float((flat & box_mask(flat.shape, boxes)).sum() / flat.size),
+                                  "image": float(flat.sum() / flat.size)}
+    for case, boxes in LOOK_BOXES["sky"].items():
+        if case in gpu:
+            mask = box_mask(gpu[case].shape, boxes)
+            summary["sky"][case] = (mean_display_luminance(gpu[case], mask)
+                                    / mean_display_luminance(sunflow[case], mask))
+    if NIGHT_SKY_CASE in gpu:
+        home = NIGHT_PAIRS[NIGHT_SKY_CASE]
+        shape = gpu[NIGHT_SKY_CASE].shape
+        sky_mask = box_mask(shape, LOOK_BOXES["sky"][home])
+        room = ~box_mask(shape, LOOK_BOXES["window"][home])
+        night = summary["nightSky"] = {
+            "case": NIGHT_SKY_CASE,
+            "sky": mean_display_luminance(gpu[NIGHT_SKY_CASE], sky_mask),
+            "wall": mean_display_luminance(gpu[NIGHT_SKY_CASE], box_mask(shape, LOOK_BOXES["wall"][NIGHT_SKY_CASE])),
+            "roomMean": float(luminance(radiance[NIGHT_SKY_CASE])[room].mean())}
+        night["skyOverWall"] = night["sky"] / night["wall"]
+        if no_sky is not None:
+            shown, image = _toned(Path(no_sky), tunables)
+            night["noSky"] = {"folder": str(no_sky), "sky": mean_display_luminance(shown, sky_mask),
+                              "roomMean": float(luminance(image.radiance)[room].mean())}
+            night["roomMeanIncrease"] = night["roomMean"] / night["noSky"]["roomMean"] - 1
+    return summary
 
 
 # ---- Windows ----
@@ -593,16 +732,37 @@ def main(argv=None) -> int:
                              "patches and write the ratio table of contract §8")
     parser.add_argument("--from", dest="from_run", metavar="RUN",
                         help="with --calibration: measure this run folder (WSL or Windows path), rendering nothing")
+    parser.add_argument("--summary", metavar="RUN",
+                        help="print the tone, sky and night figures of a run folder (WSL or Windows path; contract "
+                             "§13), with the tone values of config/tunables.json; reads only, renders nothing")
+    parser.add_argument("--no-sky", metavar="FOLDER",
+                        help="with --summary: a case folder of the night-sky case rendered without its sky")
     args = parser.parse_args(argv)
+    if args.summary:
+        def local(path):
+            return wsl_path(path) if ":" in path else Path(path)
+        tunables = json.loads(TUNABLES.read_text(encoding="utf-8"))
+        summary = look_summary(local(args.summary), tunables, local(args.no_sky) if args.no_sky else None)
+        print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
+        return 0
+    if args.no_sky:
+        parser.error("--no-sky needs --summary")
     if args.from_run:
         if not args.calibration:
             parser.error("--from needs --calibration")
         run = wsl_path(args.from_run) if ":" in args.from_run else Path(args.from_run)
-        measured = {folder.name: measure_case(folder) for folder in sorted(run.iterdir())
-                    if (folder / PATCHES_FILE).is_file() and (folder / "gpu" / "final.npz").is_file()}
+        notes = {"notes": []}
+        measured = {}
+        for folder in sorted(run.iterdir()):
+            if (folder / PATCHES_FILE).is_file():
+                case = measure_case_safely(folder, notes)
+                if case is not None:
+                    measured[folder.name] = case
         rows = write_calibration(run, measured)
-        print(json.dumps(_json_safe(_calibration_summary(run, rows)), indent=2, ensure_ascii=False))
-        return 0
+        summary = _calibration_summary(run, rows)
+        summary["notes"] = notes["notes"]
+        print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
+        return 0 if not notes["notes"] else 1
 
     ids = args.cases.split(",") if args.cases else None
     cases = read_cases(CASES, ids)
@@ -631,8 +791,14 @@ def main(argv=None) -> int:
         log(f"  matched EV {_number(reports[case.id]['matchedEV'], '+.2f')}, notes: {reports[case.id]['notes']}")
         if args.calibration and (run / case.id / "gpu" / "final.npz").is_file():
             shutil.copyfile(case.package.parent / PATCHES_FILE, run / case.id / PATCHES_FILE)
-            measured[case.id] = measure_case(run / case.id)
-            rows = write_calibration(run, measured)
+            measurement = measure_case_safely(run / case.id, reports[case.id])
+            if measurement is not None:
+                measured[case.id] = measurement
+            try:
+                rows = write_calibration(run, measured)
+            except OSError as error:
+                reports[case.id]["notes"].append(f"calibration table not written: {type(error).__name__}: {error}")
+            write_report(run, reports, args.preset)
     summary = {"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset, "cases": reports}
     if args.calibration:
         summary["calibration"] = _calibration_summary(run, rows)
@@ -643,7 +809,8 @@ def main(argv=None) -> int:
 def _calibration_summary(run: Path, rows: list[dict]) -> dict:
     """The rows out of tolerance and those left out, and where the table is."""
     return {"table": str(run / "calibration.md"), "rows": len(rows),
-            "missed": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: {row['error'] * 100:+.1f} %"
+            "missed": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: "
+                       + (f"{row['error'] * 100:+.1f} %" if row["error"] is not None else row["note"])
                        for row in rows if row["within"] is False],
             "leftOut": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: {row['leftOut']}"
                         for row in rows if row["leftOut"]]}

@@ -3,6 +3,7 @@
 Run with render-core/.venv/bin/pytest (NumPy and Pillow come from that venv)."""
 import json
 import math
+import statistics
 from pathlib import Path
 
 import numpy as np
@@ -388,3 +389,127 @@ def test_AC_11_3_the_calibration_table_is_markdown_with_one_line_per_row():
     assert lines[0].startswith("| Check |") and set(lines[1]) <= set("|- :")
     assert len(lines) == len(rows) + 2
     assert any("left out" in line for line in lines)
+
+
+def black_patch(case, name, engine):
+    patch = case["patches"][name][engine]
+    patch["rgb"], patch["Y"] = [0.0, 0.0, 0.0], 0.0
+
+
+def test_AC_11_3_a_black_patch_fails_its_rows_with_a_note_instead_of_raising():
+    cases = calibration_run()
+    black_patch(cases["calib-point-0.5-white"], "floor", "gpu")  # the denominator of P² and mesh vs point rows
+    black_patch(cases["calib-mesh-0.25"], "wall", "sunflow")
+    rows = compare.calibration_rows(cases)
+
+    failed = [row for row in rows if row["within"] is False]
+    assert failed and all("black" in row["note"] for row in failed)
+    assert {row["check"] for row in failed} == {"P² law", "colour vs white", "mesh vs point", "ceiling vs point",
+                                                "hue"}
+    hue = [row for row in failed if row["check"] == "hue"]
+    assert hue and all(row["cases"] == "calib-point-0.5-white" and row["patch"] == "floor" for row in hue)
+    assert all(row["error"] is None for row in failed)
+    mesh_wall = next(row for row in rows if row["check"] == "mesh vs point" and row["pair"] == "P 0.25"
+                     and row["patch"] == "wall")
+    assert mesh_wall["within"] is False and "SunFlow" in mesh_wall["note"]
+    compare.calibration_table(rows)  # and the table is still written
+
+
+def test_AC_11_3_a_case_that_cannot_be_measured_is_a_note_and_the_batch_goes_on(tmp_path):
+    folder = tmp_path / "calib-x"
+    (folder / "gpu").mkdir(parents=True)
+    (folder / compare.PATCHES_FILE).write_text("{not json", encoding="utf-8")
+    report = {"notes": []}
+    assert compare.measure_case_safely(folder, report) is None
+    assert len(report["notes"]) == 1 and "calib-x" in report["notes"][0] and "measure" in report["notes"][0]
+
+
+# ---- the look summary (Task 11 step 3: AC-31-1, AC-12-3) ----
+
+def srgb8(linear):
+    return compare.srgb(np.clip(np.asarray(linear, dtype=np.float64), 0, 1))
+
+
+def write_look_case(run: Path, case: str, gpu: np.ndarray, sunflow: np.ndarray):
+    """A case folder as compare.py lays it out: sunflow.png and gpu/final.npz (tonemap linear, so the GPU's display
+    image is the sRGB of the clipped radiance)."""
+    from sunroom_render.linear_image import LinearImage
+    (run / case / "gpu").mkdir(parents=True)
+    Image.fromarray(sunflow).save(run / case / "sunflow.png")
+    radiance = np.ascontiguousarray(gpu, dtype=np.float32)
+    LinearImage(radiance, None, None, "linear").save(run / case / "gpu" / "final.npz")
+
+
+def look_image(value, boxes=(), inside=None):
+    width, height = compare.LOOK_IMAGE_SIZE
+    image = np.full((height, width, 3), value, dtype=np.float64)
+    for x0, y0, x1, y1 in boxes:
+        image[y0:y1, x0:x1] = inside
+    return image
+
+
+def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figures(tmp_path):
+    run = tmp_path / "run"
+    grey = srgb8(look_image(0.2))  # SunFlow: linear 0.2 everywhere but in the sky boxes
+    window, sky = compare.LOOK_BOXES["window"], compare.LOOK_BOXES["sky"]
+    day_ratios = {"example7": 1.5, "modern-flat": 0.9, "tiny-flat-35m2": 0.4, "alps-hotel": 0.5,
+                  "modern-flat-ceiling-off": 1.4}  # GPU over SunFlow outside the sky: median 0.9 (Modern Flat)
+    for case, ratio in day_ratios.items():
+        gpu, sunflow = look_image(0.2 * ratio), grey
+        if case in sky:  # the sky seen through the windows: the GPU at twice SunFlow's linear 0.25
+            gpu = look_image(0.2 * ratio, sky[case], 0.5)
+            sunflow = srgb8(look_image(0.2, sky[case], 0.25))
+        if case == "tiny-flat-35m2":  # 1000 pixels at 255 inside its window box, 500 more outside every box
+            x0, y0 = window[case][0][:2]
+            gpu[y0 + 100:y0 + 110, x0 + 20:x0 + 120] = 3.0
+            gpu[700:705, 900:1000] = 3.0
+        write_look_case(run, case, gpu, sunflow)
+    # Example7 at night: its sky a quarter of its lamp-lit wall; Modern Flat's night a third of its day
+    night = look_image(0.15, compare.LOOK_BOXES["wall"]["example7-night"], 0.4)
+    night[8:100, 200:310] = 0.1  # inside Example7's sky box (200, 8, 310, 100)
+    write_look_case(run, "example7-night", night, grey)
+    write_look_case(run, "modern-flat-night", look_image(0.2 * 0.9 / 3), grey)
+    write_look_case(run, "rent-A9", look_image(0.05), grey)
+    # The same night without its sky: the sky box black, the room outside the glazed area 2 % darker
+    without = night.copy()
+    without[8:100, 200:310] = 0.0
+    room = np.ones(without.shape[:2], bool)
+    for x0, y0, x1, y1 in window["example7"]:
+        room[y0:y1, x0:x1] = False
+    without[room] /= 1.02
+    write_look_case(tmp_path, "no-sky", without, grey)
+    before = sorted(str(path) for path in run.rglob("*"))
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK, no_sky=tmp_path / "no-sky")
+
+    assert sorted(str(path) for path in run.rglob("*")) == before  # it writes nothing in the run folder
+    assert set(summary["a"]["dayRatios"]) == set(compare.DAY_CASES)
+    assert summary["a"]["median"] == pytest.approx(0.9, rel=0.02)
+    assert summary["b"]["modern-flat-night"] == pytest.approx(1 / 3, rel=0.02)
+    assert summary["c"]["tiny-flat-35m2"]["window"] == pytest.approx(1000 / (1024 * 768))
+    assert summary["c"]["tiny-flat-35m2"]["image"] == pytest.approx(1500 / (1024 * 768))
+    assert summary["c"]["example7"] == {"window": 0.0, "image": 0.0}
+    assert summary["sky"]["tiny-flat-35m2"] == pytest.approx(2.0, rel=0.02)
+    assert summary["sky"]["example7"] == pytest.approx(2.0, rel=0.02)
+    night_sky = summary["nightSky"]
+    shown = [float(compare.luminance(compare.lin(srgb8(np.full(3, value))))) for value in (0.1, 0.4)]
+    assert night_sky["sky"] == pytest.approx(shown[0]) and night_sky["wall"] == pytest.approx(shown[1])
+    assert night_sky["skyOverWall"] == pytest.approx(shown[0] / shown[1])
+    assert night_sky["noSky"]["sky"] == 0.0
+    assert night_sky["roomMeanIncrease"] == pytest.approx(0.02, rel=1e-3)
+    assert summary["meanDisplayLuminance"]["rent-A9"]["ratio"] == pytest.approx(0.25, rel=0.02)
+    assert summary["referenceLuminance"]["median"] == pytest.approx(
+        statistics.median(summary["logAverageLuminance"][case] for case in compare.GOLDEN_DAY_CASES))
+    assert summary["notes"] == []
+    assert compare.look_summary(run, TUNABLES_FOR_LOOK)["nightSky"].get("roomMeanIncrease") is None
+
+
+
+def test_AC_31_1_the_look_summary_names_an_image_that_is_not_the_size_its_boxes_refer_to(tmp_path):
+    small = np.full((HEIGHT, WIDTH, 3), 0.2)
+    write_look_case(tmp_path, "modern-flat", small, srgb8(small))
+    summary = compare.look_summary(tmp_path, TUNABLES_FOR_LOOK)
+    assert summary["notes"] == [f"modern-flat: {WIDTH} x {HEIGHT}, not the 1024 x 768 the boxes refer to"]
+    assert summary["a"]["dayRatios"]["modern-flat"] == pytest.approx(1.0, rel=0.01)
+
+TUNABLES_FOR_LOOK = json.loads(compare.TUNABLES.read_text(encoding="utf-8"))

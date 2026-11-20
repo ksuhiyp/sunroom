@@ -3,16 +3,19 @@
 package sh3dgpu;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
+import java.util.Random;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /**
- * The speckle count of UC-20 (design section 6.5), {@link ImageMetrics#isolatedBrightPixels}, on drawn images: plain
- * AWT, so this runs headless in WSL.
+ * The speckle count and the grain of UC-20 (design section 6.5), {@link ImageMetrics#isolatedBrightPixels} and
+ * {@link ImageMetrics#grain}, on drawn images: plain AWT, so this runs headless in WSL. The grain's cases are the
+ * ones render-core/tests/test_clean_check.py runs on the NumPy side.
  */
 class ImageMetricsTest {
   private static final int WIDTH = 40;
@@ -87,5 +90,109 @@ class ImageMetricsTest {
       }
     }
     assertEquals(0, ImageMetrics.isolatedBrightPixels(image));
+  }
+
+  @Test
+  @Tag("UC-20")
+  void UC_20_grainOfAFlatGreyIsZero() {
+    BufferedImage image = new BufferedImage(128, 96, BufferedImage.TYPE_INT_RGB);
+    fill(image, GREY);
+    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+  }
+
+  /**
+   * Grey 128 plus seeded Gaussian noise of deviation sigma, the same in all three channels: the residual of a pixel
+   * from its 3 x 3 mean has deviation sigma x sqrt(8/9), so the grain is a little under sigma (rounding to 8 bits adds
+   * a little back).
+   */
+  @ParameterizedTest(name = "UC-20: noise of sigma {0} has a grain between {1} and {2}")
+  @CsvSource({"4, 3.0, 4.5", "2, 1.5, 2.3"})
+  @Tag("UC-20")
+  void UC_20_grainOfGaussianNoiseFollowsSigma(double sigma, double low, double high) {
+    BufferedImage image = new BufferedImage(128, 96, BufferedImage.TYPE_INT_RGB);
+    Random random = new Random(20);
+    for (int y = 0; y < 96; y++) {
+      for (int x = 0; x < 128; x++) {
+        image.setRGB(x, y, grey((int) Math.max(0, Math.min(255, Math.round(128 + sigma * random.nextGaussian())))));
+      }
+    }
+    double grain = ImageMetrics.grain(image);
+    assertTrue(grain >= low && grain <= high, "grain " + grain + " not within " + low + " to " + high);
+  }
+
+  /**
+   * A black and white checker of 16 px squares (period 32 px) offset by 8 px in both directions: every 16 x 16 tile
+   * straddles an edge in x and in y, so its 4 x 4 block means differ by 255 and no tile is flat. The grain is 0, not
+   * the edges' large residual.
+   */
+  @Test
+  @Tag("UC-20")
+  void UC_20_edgesAreNotGrain() {
+    BufferedImage image = new BufferedImage(128, 96, BufferedImage.TYPE_INT_RGB);
+    for (int y = 0; y < 96; y++) {
+      for (int x = 0; x < 128; x++) {
+        image.setRGB(x, y, ((x + 8) / 16 + (y + 8) / 16) % 2 == 0 ? 0x000000 : WHITE);
+      }
+    }
+    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+  }
+
+  /**
+   * A 40 x 40 grey whose only noise lies in the last 6 columns and rows, more than a pixel beyond the two full tiles
+   * each way (0 to 32): those partial tiles are dropped, so the grain is 0.
+   */
+  @Test
+  @Tag("UC-20")
+  void UC_20_partialTilesAtTheRightAndBottomEdgesAreDropped() {
+    BufferedImage image = new BufferedImage(40, 40, BufferedImage.TYPE_INT_RGB);
+    fill(image, GREY);
+    Random random = new Random(3);
+    for (int y = 0; y < 40; y++) {
+      for (int x = 0; x < 40; x++) {
+        if (x >= 34 || y >= 34) {
+          image.setRGB(x, y, grey(100 + random.nextInt(56)));
+        }
+      }
+    }
+    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+  }
+
+  @Test
+  @Tag("UC-20")
+  void UC_20_anImageSmallerThanATileHasNoGrain() {
+    BufferedImage image = new BufferedImage(40, 15, BufferedImage.TYPE_INT_RGB);
+    fill(image, GREY);
+    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+    image = new BufferedImage(15, 40, BufferedImage.TYPE_INT_RGB);
+    fill(image, GREY);
+    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+  }
+
+  /**
+   * The one value both languages give for the 64 x 48 image of grey 128 with a 1-px checker of +-4 levels (132 where
+   * x + y is even, 124 where odd), worked out once by a plain-loop reference of the definition. test_clean_check.py's
+   * PINNED_CHECKER_GRAIN is the same number. (Away from the border the residual of every pixel is 32/9; the tiles on
+   * the border see replicated edge pixels, which is why the 90th percentile is higher.)
+   */
+  private static final double PINNED_CHECKER_GRAIN = 3.6708664395026194;
+
+  @Test
+  @Tag("UC-20")
+  void UC_20_javaAndNumpyAgree() {
+    BufferedImage image = new BufferedImage(64, 48, BufferedImage.TYPE_INT_RGB);
+    for (int y = 0; y < 48; y++) {
+      for (int x = 0; x < 64; x++) {
+        image.setRGB(x, y, grey((x + y) % 2 == 0 ? 132 : 124));
+      }
+    }
+    assertEquals(PINNED_CHECKER_GRAIN, ImageMetrics.grain(image), 1e-9);
+  }
+
+  private static void fill(BufferedImage image, int rgb) {
+    for (int y = 0; y < image.getHeight(); y++) {
+      for (int x = 0; x < image.getWidth(); x++) {
+        image.setRGB(x, y, rgb);
+      }
+    }
   }
 }

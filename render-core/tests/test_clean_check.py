@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""tools/clean_check.py's numbers (UC-20): the speckle count, the same as the plugin's ImageMetrics, and gridPeak, on
-drawn images; measuring a render folder, dark or incomplete; and its settings."""
+"""tools/clean_check.py's numbers (UC-20): the speckle count and the grain, the same as the plugin's ImageMetrics, and
+gridPeak, on drawn images; measuring a render folder, dark or incomplete; and its settings."""
 import sys
 from pathlib import Path
 
@@ -52,6 +52,58 @@ def test_UC_20_a_white_pixel_on_the_border_is_no_speckle():
     for y, x in ((0, 5), (29, 17), (13, 0), (8, 39), (0, 0)):
         image[y, x] = WHITE
     assert clean_check.speckles(image) == 0
+
+
+def test_UC_20_grain_of_a_flat_grey_is_zero():
+    """ImageMetricsTest's flat grey: nothing varies, so every tile is flat and its residual is 0."""
+    assert clean_check.grain(grey(96, 128)) == 0.0
+
+
+@pytest.mark.parametrize("sigma, low, high", [(4, 3.0, 4.5), (2, 1.5, 2.3)])
+def test_UC_20_grain_of_gaussian_noise_follows_sigma(sigma, low, high):
+    """Grey 128 plus seeded Gaussian noise of deviation sigma, the same in all three channels: the residual of a
+    pixel from its 3 x 3 mean has deviation sigma x sqrt(8/9), so the grain is a little under sigma (rounding to
+    8 bits adds a little back)."""
+    noise = np.rint(128 + np.random.default_rng(20).normal(0, sigma, (96, 128))).astype(np.uint8)
+    assert low <= clean_check.grain(np.repeat(noise[..., None], 3, axis=-1)) <= high
+
+
+def test_UC_20_edges_are_not_grain():
+    """A black and white checker of 16 px squares (period 32 px) offset by 8 px in both directions: every 16 x 16 tile
+    straddles an edge in x and in y, so its 4 x 4 block means differ by 255 and no tile is flat. The grain is 0, not
+    the edges' large residual."""
+    squares = (np.arange(96)[:, None] + 8) // 16 + (np.arange(128)[None, :] + 8) // 16
+    checker = np.where(squares % 2 == 0, 0, 255).astype(np.uint8)
+    assert clean_check.grain(np.repeat(checker[..., None], 3, axis=-1)) == 0.0
+
+
+def test_UC_20_partial_tiles_at_the_right_and_bottom_edges_are_dropped():
+    """A 40 x 40 grey whose only noise lies in the last 6 columns and rows, more than a pixel beyond the two full
+    tiles each way (0..32): those partial tiles are dropped, so the grain is 0."""
+    noise = np.random.default_rng(3).integers(100, 156, (40, 40)).astype(np.uint8)
+    image = np.full((40, 40), GREY, dtype=np.uint8)
+    image[34:, :] = noise[34:, :]
+    image[:, 34:] = noise[:, 34:]
+    assert clean_check.grain(np.repeat(image[..., None], 3, axis=-1)) == 0.0
+
+
+def test_UC_20_an_image_smaller_than_a_tile_has_no_grain():
+    assert clean_check.grain(grey(15, 40)) == 0.0
+    assert clean_check.grain(grey(40, 15)) == 0.0
+
+
+#: ImageMetricsTest.PINNED_CHECKER_GRAIN: the one value both languages give for the 64 x 48 image of grey 128 with a
+#: 1-px checker of +-4 levels, worked out once by a plain-loop reference of the definition (no NumPy).
+PINNED_CHECKER_GRAIN = 3.6708664395026194
+
+
+def test_UC_20_java_and_numpy_agree():
+    """The same image, built the same way in ImageMetricsTest (grey 128, 132 where x + y is even, 124 where odd): both
+    tests pin the same value, so the two implementations of the one definition cannot drift apart. (Away from the
+    border the residual of every pixel is 32/9; the tiles on the border see replicated edge pixels, which is why the
+    90th percentile is higher.)"""
+    levels = np.where((np.arange(48)[:, None] + np.arange(64)[None, :]) % 2 == 0, 132, 124).astype(np.uint8)
+    assert clean_check.grain(np.repeat(levels[..., None], 3, axis=-1)) == pytest.approx(PINNED_CHECKER_GRAIN, abs=1e-9)
 
 
 def write_render(folder: Path, rgb8, radiance=None) -> Path:

@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """How clean a render is (UC-20): speckles, the grid pattern and the brightest highlights, per package and setting.
+(The module also holds `grain`, the fine grain of flat areas that `plugin/tools/compare.py --summary` reports.)
 
     render-core/.venv/bin/python render-core/tools/clean_check.py [NAME=]PACKAGE... [--preset NAME] [--clamp V ...]
         [--sampler SPEC ...] [--denoise | --no-denoise] [--wsl] [--region X0,Y0,X1,Y1] [--tag WORD]
@@ -52,6 +53,10 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[2]
 VENV_PYTHON = REPO / "render-core" / ".venv" / "bin" / "python"
 SPECKLE_STEP = 96  # of 255: the speckle metric's definition (ImageMetrics.isolatedBrightPixels), not a threshold
+GRAIN_TILE = 16  # grain: the side of the square tiles the image is cut into, from (0, 0); partial tiles are dropped
+GRAIN_BLOCK = 4  # grain: a tile is judged flat on the means of its GRAIN_BLOCK x GRAIN_BLOCK blocks
+GRAIN_FLAT = 2.0  # grain: a tile is flat when its block means have a standard deviation below this, in luma levels
+GRAIN_PERCENTILE = 90  # grain: the percentile of the flat tiles' residual deviations that is reported
 BRIGHTEST_SHARE = 0.01  # brightest1pct: the brightest 1 % of the pixels
 REGION_SIDE = 64  # gridPeak: the side of the square region the flattest one is looked for at
 REGION_STEP = 16  # gridPeak: where the candidate regions start, every REGION_STEP pixels
@@ -86,6 +91,44 @@ def speckles(rgb8) -> int:
     windows = np.lib.stride_tricks.sliding_window_view(y, (3, 3)).reshape(height - 2, width - 2, 9)
     brightest = np.delete(windows, 4, axis=-1).max(axis=-1)  # of the 8 around the pixel
     return int(np.count_nonzero(y[1:-1, 1:-1] - brightest > SPECKLE_STEP * 10000))
+
+
+def grain(rgb8) -> float:
+    """The fine grain of the flat areas of an 8-bit sRGB image (height, width, 3 or more), in luma levels: what a
+    viewer sees as noise on a wall or a ceiling, which `speckles` (isolated pixels far above their neighbours) does not
+    count. The same number as the plugin's `ImageMetrics.grain`, to floating-point noise. The definition:
+
+    1. luma Y = 0.2126 R + 0.7152 G + 0.0722 B of the encoded values (Rec. 709, 0..255, floats);
+    2. the image is cut into GRAIN_TILE x GRAIN_TILE tiles from (0, 0); partial tiles at the right and bottom edges
+       are dropped (an image smaller than a tile has none);
+    3. a tile is flat when the population standard deviation (ddof 0) of the means of its 16 non-overlapping
+       GRAIN_BLOCK x GRAIN_BLOCK blocks is below GRAIN_FLAT; edges and gradients are not flat, so they are not grain;
+    4. the residual of a pixel is its Y minus the mean of the 3 x 3 box around it, over the whole image with the
+       border pixels replicated outward; a flat tile's value is the population standard deviation of the residual over
+       its 256 pixels;
+    5. grain is the GRAIN_PERCENTILE-th percentile of the flat tiles' values (linear interpolation between the two
+       nearest ranks, NumPy's default), 0.0 when no tile is flat.
+
+    The constants are this measure's definition, not pass bars (the bar is `checks.nightGrainOverDayMax`). White noise
+    of deviation s in a flat area gives a grain of about s x sqrt(8/9)."""
+    y = luma(rgb8)
+    height, width = y.shape
+    rows, columns = height // GRAIN_TILE, width // GRAIN_TILE
+    if rows == 0 or columns == 0:
+        return 0.0
+    padded = np.pad(y, 1, mode="edge")
+    box = sum(padded[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)) / 9
+    cut = rows * GRAIN_TILE, columns * GRAIN_TILE
+
+    def tiles(plane):  # (rows, GRAIN_TILE, columns, GRAIN_TILE)
+        return plane[:cut[0], :cut[1]].reshape(rows, GRAIN_TILE, columns, GRAIN_TILE)
+
+    per_block = GRAIN_TILE // GRAIN_BLOCK
+    blocks = tiles(y).reshape(rows, per_block, GRAIN_BLOCK, columns, per_block, GRAIN_BLOCK).mean(axis=(2, 5))
+    flat = blocks.std(axis=(1, 3)) < GRAIN_FLAT  # (rows, columns)
+    if not flat.any():
+        return 0.0
+    return float(np.percentile(tiles(y - box).std(axis=(1, 3))[flat], GRAIN_PERCENTILE))
 
 
 def flattest_region(rgb8, side=REGION_SIDE) -> tuple[int, int, int, int]:

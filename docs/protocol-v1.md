@@ -242,10 +242,10 @@ not end that job.
 ```
 
 The re-tone reads `final.npz` and writes `final.png` like a job does (temporary file, then one move). It runs on the
-renderer's re-tone worker, one thread that takes the re-tones one at a time in the order the `tone`s came (ruling
-R19), so the renderer keeps reading messages meanwhile: a `stop` is never held behind a re-tone, however large the
-image. At 1024 x 768 a re-tone takes well under TH-35 (`checks.retoneMax_s` in `config/tunables.json`, 2 s; about
-0.75 s in all measured in WSL under load: about 0.1 s of toning, the rest mostly the PNG write); 4096 x 3072 toning
+renderer's re-tone worker, one thread that takes the re-tones one at a time in the order the `tone`s came (a Phase 2
+Plan 2 choice, `docs/decisions.md`, 20 Nov 2026), so the renderer keeps reading messages meanwhile: a `stop` is never
+held behind a re-tone, however large the image. At 1024 x 768 a re-tone takes well under TH-35 (`checks.retoneMax_s`
+in `config/tunables.json`, 2 s; about 0.75 s in all measured in WSL under load: about 0.1 s of toning, the rest mostly the PNG write); 4096 x 3072 toning
 alone takes about 0.7 s. The `toned` goes out when the re-tone is done, through the same stdout lock as every other
 message, so it may come after messages the renderer sent meanwhile (a running job's `frame`s or `done`).
 
@@ -333,7 +333,7 @@ running job.
   `<job>\final.png` over the old one, without rendering (no LuxCore, no GPU), and answers `toned`. It works for any
   finished job folder, from this renderer process or an earlier one; a job stopped before it rendered re-tones to
   black. With no job running, every `tone` is a re-tone.
-- **Re-tones run on the re-tone worker** (ruling R19), not on the thread that reads the messages: one at a time, in
+- **Re-tones run on the re-tone worker** (§3.6), not on the thread that reads the messages: one at a time, in
   the order the `tone`s came, each answered by its own `toned` in that order. Two `tone`s for one folder sent back to
   back (a slider being dragged) therefore never write `final.png` at once, and the image ends as the last one asked
   for. Meanwhile every other message is read and acted on at once: a `stop` (or another `tone` for the running job)

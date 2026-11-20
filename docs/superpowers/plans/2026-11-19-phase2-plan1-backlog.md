@@ -85,11 +85,20 @@ named are in `render-core/tests` unless they are Java.
   Stop during a warm `Start()` (0.64 to 2.42 s on the golden homes) does not end in the kill.
 - `memoryview` slices in `glb.split_chunks` (and its callers): a miss holds about 3× the `.glb` in memory (about 1.5 GB
   for `rent-A9`).
-- Plan 2: version bump of the renderer and the plugin, with the “update the renderer” message (design §5).
+- ~~Plan 2: version bump of the renderer and the plugin, with the “update the renderer” message (design §5).~~
+  **Resolved 20 Nov 2026 (Phase 2 Plan 2):** the renderer is 0.2.0 (`5b1f662`; `test_protocol.py` checks
+  `pyproject.toml`, `__init__.py` and `hello` agree), the plugin 0.2.0, so the file is `Sunroom-0.2.0.sh3p` (`5fde5ad`);
+  GPU Photo refuses a renderer older than 0.2.0 with “This renderer is version {0}; GPU Photo needs 0.2.0 or later.
+  Update the renderer, then restart Sweet Home 3D.” and keeps Render off (`RendererVersion`, `GpuPhotoController`;
+  Windows test `GpuPhotoWinTest.aRenderer010IsRefused`).
 - Re-run Phase 1's analytic GPU sub-pixel alignment check once on Windows (design §6.6 expects < 0.3 px); Plan 1
   measured whole pixels on Windows and sub-pixels only on the CPU in WSL.
-- A guard test that every key of the render JSON that `build_scene` reads is covered by the scene fingerprint, before
-  Plan 2 adds mesh and area lights.
+- ~~A guard test that every key of the render JSON that `build_scene` reads is covered by the scene fingerprint, before
+  Plan 2 adds mesh and area lights.~~ **Resolved 20 Nov 2026 (Phase 2 Plan 2, `b23ff32`):**
+  `test_scene_cache.py::test_every_render_key_build_scene_reads_is_fingerprinted` records every key path `build_scene`
+  reads (top level exactly `environment` and `lights`, plus `camera` and `image`, which a kept scene re-applies) and
+  checks that changing each one changes the fingerprint's `render` part; it covers `lights.mesh`, `lights.area` (Task 8)
+  and `environment.sky.texture` (Task 10).
 - Found while fixing (B3's first test name): a LuxCore log line is scanned for “out of memory” with `_` read as a
   space, and LuxCore logs the job's paths (`[SDL] Film output definition: RGB [<job>/final.exr]`), so a job folder
   whose name holds “out of memory” or `out_of_memory` (a home called so) ends `error out-of-memory` on a good render.
@@ -170,7 +179,13 @@ From `2026-11-17-phase1-plan3-backlog.md`, which keeps the full text and the per
 - AC-09-2's out-of-memory message path is proven only in WSL against the scripted renderer (R-T7b); a run with “CUDA –
   Sysmem Fallback Policy” on “Prefer No Sysmem Fallback” would exercise it on Windows.
 - Watch: the TH-04 margin. The M3 run of 19 Nov had a largest gap of 0.78 s against 1 s (Phase 1: 0.77 to 0.88 s).
-- Plan 2 (look): the grid pattern and fireflies on small dim renders; the speckles of Modern Flat at Standard.
+  Plan 2 (20 Nov, toning in NumPy on every preview): `m3_check.py` 0.741 s; with ceiling lights, mesh lights, the sky
+  texture or an unlit panel 0.74 to 0.84 s; the golden homes through GPU Photo 0.59 to 0.83 s (`docs/phase2-log.md`,
+  Plan 2).
+- ~~Plan 2 (look): the grid pattern and fireflies on small dim renders; the speckles of Modern Flat at Standard.~~
+  **Resolved 20 Nov 2026 (Phase 2 Plan 2, `5a82667`):** the grid was LuxCore's Sobol buckets of 16 pixels on the GPU
+  (`sampler.sobol.bucketsize` 1 now), the fireflies are clamped (`render.radianceClamp` 24158.1); Modern Flat's
+  isolated speckles at Standard 10.3 → 0 (`docs/phase2-log.md`, Plan 2).
 - Not automated: a stop during the cold kernel compile on the real renderer, and (since Plan 1) no Windows test drives
   the client's kill path at all (above).
 - Phase 3: a `denoising` status so the dialog can show “Finishing…” and disable Stop (a Stop during OIDN is not seen and

@@ -5,7 +5,7 @@ Geometry comes from the `.glb`, handed to LuxCore in memory (`Scene.DefineMesh`,
 LuxCore reading a PLY file per primitive took 45 s for a large hotel, `DefineMesh` 3 s). Materials come from
 `materials.material_props`, and camera, sun, sky, point lights, mesh lights and ceiling lights from the `SH3D_render`
 JSON (a mesh light is the material of the primitives it covers made to emit; a ceiling light is a mesh of its own, built
-from its polygon). The `.glb`'s own lights and camera are ignored. Textures are
+from its polygon). The `.glb`'s own lights and camera are ignored. Textures and the sky texture's map (`sky.<ext>`) are
 the only files written, under `<work>/lux/`, and LuxCore opens them by absolute path through OpenImageIO, which reads
 non-ASCII paths on Windows (ruling R13's working-directory switch, needed only for LuxCore's narrow `fopen` of PLY
 files, is gone). Building needs no GPU and no `pyluxcore.Init`.

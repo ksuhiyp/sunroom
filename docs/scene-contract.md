@@ -4,8 +4,8 @@ Status: **draft for review**, Phase 0 step 3, 16 Nov 2026. The renderer side is 
 `render-core/`; it renders emissive materials as matte, Phase 1 design §6.2; unlit ones as their own colour since Phase 2
 Plan 2, §5). The exporter side is built
 too (Phase 1 Plan 2, package `sh3dgpu.exporter`, 17 Nov 2026): the four required golden homes export, pass the glTF
-validator and the schema, and render on the GPU (M2, `docs/phase1-log.md`). What Phase 1 writes of this contract,
-and what it leaves for Phase 2: §12.
+validator and the schema, and render on the GPU (M2, `docs/phase1-log.md`). What the exporter writes of this contract
+(Phase 1, with Phase 2 Plan 2's mesh lights, ceiling lights, sky texture and brightness, 20 Nov 2026): §12.
 Source citations use the abbreviations of `docs/audit/sunflow-tuning.md` (PR, APR, YR, PRP,
 HPF3D), all under `vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/`.
 
@@ -38,7 +38,7 @@ values computed with the formulas below; sun values made up). Validation command
 | `KHR_materials_transmission` | Glass (T9) | `transmissionFactor = 1` |
 | `KHR_materials_ior` | Glass IOR (T9) | MTL optical density if > 1, else TH-12 (1.55) |
 | `KHR_materials_volume` | Glass on meshes the exporter proves closed | **Phase 2.** v1 writes thin-walled glass only |
-| `KHR_materials_emissive_strength` | Light-source shapes (G10) | Visual only; light **power** is in `SH3D_render.lights.mesh` |
+| `KHR_materials_emissive_strength` | Allowed, **not emitted** | A light-source shape (G10) carries core `emissiveFactor` only (colour / max(1, largest channel), visual only, §12); light **power** is in `SH3D_render.lights.mesh`, which is what the renderer reads |
 | `KHR_materials_unlit` | Unlit materials (T11) | Added 16 Nov 2026. Renderer shows the base colour flat and never lets it light other surfaces |
 | `KHR_lights_punctual` (`point`) | Furniture light sources (T1) | `intensity` in candela = `power_W` × η / 4π; radius in `SH3D_render` |
 | `KHR_texture_transform` | Allowed, **not emitted in v1** | v1 bakes texture transforms into `TEXCOORD_0`, as PR does (APR:353–366). See flags |
@@ -146,9 +146,10 @@ the floor beside it):
   surface's own colour), next to the radiance. Section 13: after toning, a pixel they cover is
   (1 − m) × toned + m × sRGB(clip(colour, 0, 1)), at every exposure, in previews, `final.png` and re-tones alike, and
   the automatic exposure leaves the pixels with m ≥ 0.5 out. Where 0 < m < 1 the film's radiance is already (1 − m) ×
-  the background, so the background is toned as radiance ÷ (1 − m) (R21: weighted twice, an m = 0.5 edge came out 8 to
-  10 levels too dark). The unlit colour is SH3D's own colour exactly, put through the sRGB curve once; SunFlow puts the
-  raw colour through its own curve, so the two differ a little.
+  the background, so the background is toned as radiance ÷ (1 − m) before the blend (the plan's formula without that
+  division weighted the background twice: an m = 0.5 edge came out 8 to 10 levels too dark). The unlit colour is
+  SH3D's own colour exactly, put through the sRGB curve once; SunFlow puts the raw colour through its own curve, so the
+  two differ a little.
 - **Limits.** Only a first hit carries the unlit layers, so an unlit surface seen through glass or in a mirror shows
   black (its own faint light is all that reaches the camera), and a single-sided unlit primitive is black from behind
   (the exporter marks thin parts `doubleSided`, which get the reversed copy).
@@ -219,11 +220,11 @@ quarters along +Y and its top row towards +Z; the mirror maps the one onto the o
 is 24281 and `sky.textureNightFactor` 0.0001 (Phase 2 Plan 2, Task 11, 20 Nov 2026). The gain was measured on
 20 Nov 2026: a white floor under the open sky, sun off, CPU, gets the same luminance from golden Tiny Flat's sky map at
 that gain as from `sky2` at sun elevation 45° (floor Y 7757.2 from `sky2`, 0.31947 from the map at gain 1). It stays
-there (ruling R29): SunFlow's sky texture is a background that lights nothing, while this one lights the room, so
-matching its visible brightness to SunFlow's would scale a light to SunFlow's brightness, which the design's
-anti-goal forbids (the sun and sky stay at gain 1). The plan's check "the sky seen through the windows within
-0.7–1.4 times SunFlow's display luminance there" is recorded, not enforced: measured as §13 says, it is 2.89
-(Example7) and 3.54 (Tiny Flat). Lowering the gain would meet it for Example7 only (1.36 at 900; Tiny Flat stays
+there (the physical gain is kept, `docs/decisions.md`, 20 Nov 2026): SunFlow's sky texture is a background that
+lights nothing, while this one lights the room, so matching its visible brightness to SunFlow's would scale a light to
+SunFlow's brightness, which the design's anti-goal forbids (the sun and sky stay at gain 1). The plan's check "the sky
+seen through the windows within 0.7–1.4 times SunFlow's display luminance there" is recorded, not enforced: measured
+as §13 says, it is 2.89 (Example7) and 3.54 (Tiny Flat). Lowering the gain would meet it for Example7 only (1.36 at 900; Tiny Flat stays
 about 3 times SunFlow's at any gain from 800 to 24281, its room being lit by that sky so that the automatic exposure
 gives back what a lower gain takes), and it cut the rooms' daylight 27 times at 900 and turned Tiny Flat's room
 yellow-green (mean blue over green 0.67 to 0.23). The night factor follows its own rule at this gain: Example7 at
@@ -260,7 +261,7 @@ formulas with c = colour byte (0–255), h = home light colour byte, d = diffuse
 `A_REF = 20π·255/32 cm² = 0.05007 m²` makes a white mesh light of that area equal one white
 point source of the same P, exactly as in SunFlow. `K_CEILING = 0.04101 · K_POINT` W per metre
 of √area gives the flux SunFlow's ceiling light emits (same ratio as SunFlow at default colours); the calibration of
-20 Nov 2026 sets `kCeilingFactor` to 0.0281 instead (ruling R30, below), because the soft light over the whole
+20 Nov 2026 sets `kCeilingFactor` to 0.0281 instead (calibration result, below), because the soft light over the whole
 ceiling (T3) puts more of the same flux on the floor and walls than SunFlow's sphere. Each point source of a
 multi-source lamp gets the full power, as in SunFlow (PR:1410–1413).
 
@@ -279,7 +280,7 @@ Constants (`lightUnits` in `config/tunables.json`; checked by the calibration of
 | --- | --- | --- |
 | `K_POINT` | 240 W | SH3D default P = 0.5 → 60 W, a familiar bulb |
 | `A_REF` | 0.05007 m² | Derived from PR, not tuned |
-| `K_CEILING` | 6.744 W/m (= 0.0281 · K_POINT; was 9.84 W/m = 0.04101 · K_POINT, SunFlow's flux) | 9 m² → 20 W, 16 m² → 27 W, 36 m² → 40 W; calibrated (R30) |
+| `K_CEILING` | 6.744 W/m (= 0.0281 · K_POINT; was 9.84 W/m = 0.04101 · K_POINT, SunFlow's flux) | 9 m² → 20 W, 16 m² → 27 W, 36 m² → 40 W; calibrated (the factor that minimises the larger of the floor and wall errors, below) |
 | η | 13.3 lm/W | Incandescent-equivalent watts |
 
 What gets written:
@@ -409,12 +410,12 @@ ceiling against SunFlow's 20 cm sphere, which per watt lights the floor centre 1
 as much. The renderer is not the cause: `calib-ceiling-16` on the Windows GPU and on the WSL CPU (CLI, preset
 Standard) agree to 0.03 % (floor) and 0.43 % (wall), `calib-point-0.5-white` to 0.04 %, so the transparent ceiling
 emitter's energy is the same on both. No single value brings both patches within 10 % (the floor asks for 0.58 times
-the factor, the wall for 0.82 times); ruling R30 sets `kCeilingFactor` to 0.0281 (0.685 times, about their geometric
+the factor, the wall for 0.82 times); so `kCeilingFactor` is set to 0.0281 (0.685 times, about their geometric
 mean), which minimises the larger ratio error (GPU ÷ expected, as a factor: 1.19 on the floor, 1 / 0.84 = 1.19
 on the wall): re-rendered (run `...\compare\20261120-134540-calibration`), the
 floor is +19.0 % and the wall −16.0 % off SunFlow's ratio, so the ceiling light now gives 0.685 times SunFlow's flux.
 The floor's √area rows (−35.8 %, −20.3 %) are the shape alone (equal flux +0.3 %, −0.6 %) and no constant changes a
-ratio between room sizes; they are unchanged by R30.
+ratio between room sizes; they are unchanged by the new factor.
 
 Day A/B pair (AC-19-1; final run `%LOCALAPPDATA%\Sunroom\compare\20261120-135605`, measured as §13 says): Modern Flat
 by day with its ceiling light on and off gives a GPU mean display luminance of 0.1809 and 0.1819 (the automatic
@@ -472,10 +473,11 @@ Still open, minor:
    tunables, not thresholds. A Tunables sheet in the workbook would keep them out of code
    (see `docs/requirements/review.md`); your workbook, your call.
 
-## 12. Phase 1 exporter: what it writes
+## 12. The exporter: what it writes
 
-The Phase 1 exporter (`sh3dgpu.exporter`, 17 Nov 2026) writes this contract with these limits and choices, from the
-plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan 2”):
+The exporter (`sh3dgpu.exporter`; Phase 1, 17 Nov 2026, with Phase 2 Plan 2's additions of 20 Nov 2026, plugin 0.2.0)
+writes this contract with these limits and choices, from the plans' rulings and the decisions of `docs/decisions.md`
+(the section “Phase 1 Plan 2” and the 20 Nov 2026 row):
 
 - **Package:** `scene.glb` + `scene.sh3d_render.json` in a folder named after the home (§1's `<name>` is `scene`).
   Export Render Scene… defaults to `%LOCALAPPDATA%\Sunroom\exports\<home>-<yyyyMMdd-HHmmss>\`
@@ -486,6 +488,10 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
   the home's setting), else it is empty. The colour is the home's ceiling light colour, or SH3D's default 0xD0D0D0 when
   the home's is 0 and the box is on (what SH3D's own box writes, PhotoPanel:449), passed to `CeilingLights`: no home is
   written, the snapshot's clone included. Rooms are the home's (PR:305), the ceiling height is copied from PR:309–345.
+  Each entry: `kind` `"ceilingLight"`, the room's id, one closed outline of the room's area (§8: a self-crossing room
+  gives one per region, a hole is cut through), counter-clockwise seen from below, 0.01 m under the ceiling; `normal`
+  (0, 0, −1), `oneSided` true, `visibleToCamera` false; `power_W` the room's `K_CEILING · √area` shared by area, the
+  area being its polygons' (equal to `Room.getArea()` unless the outline goes round a region twice).
   A light with light-source material names gets no point light (`G16.lightsWithoutPointSources`). When its power is
   above 0, its light-source shapes (G10, `G10.lightSourceShapes`) are mesh lights (Phase 2 Plan 2): each keeps the
   material of its §5 case with `emissiveFactor` = colour / max(1, largest channel) added (visual only), and
@@ -502,9 +508,13 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
   default and is counted (`T1.defaultedRadii`). Hidden pieces inside a visible group give neither geometry nor light
   (R13).
 - **Sky:** `sky.mode` is `texture` for the observer camera of a home with a sky texture, by day and at night (G11,
-  Phase 2 Plan 2: the map is one more image of the `.glb`, §7), else `physical` by day and `none` at night;
-  `sky.groundAlbedo` only with the physical sky. A sky image Java cannot read fails the export, as it fails SH3D's
-  photo (PR:272–274).
+  Phase 2 Plan 2: the map is one more image of the `.glb`, a PNG that no texture uses, §7; `sky.texture` names it with
+  the home's X offset, already applied, `mirroredBelowHorizon` true and `gain` = `sky.textureGain`), else `physical`
+  by day and `none` at night; `sky.groundAlbedo` only with the physical sky. A sky image Java cannot read fails the
+  export, as it fails SH3D's photo (PR:272–274).
+- **Image pipeline:** `tonemap` `"auto"`; `exposure_EV` is the brightness GPU Photo starts the job with (its
+  Brightness row, −3 to +3 EV, Phase 2 Plan 2; 0 from Export Render Scene…), written as a number such as `0.0`;
+  `output` `"sRGB"` (§13).
 - **Items:** 3D labels and polylines are skipped (`D1.skippedItems`), line geometry too (`D1.lineGeometries`).
   An item with no geometry (all its shapes hidden, e.g. on a level above the selected one) is still listed in
   `objects[]`, with `nodes: []`.
@@ -555,9 +565,10 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   `tone.key`, 0.105), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
 - **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
-  `config/tunables.json` and nowhere else. Set by Phase 2 Plan 2's calibration (Task 11, 20 Nov 2026, rulings R29
-  and R30): `key` 0.105, `adaptation` 0.85, `referenceLuminance` 191.402, `luminanceFloor` 0.0001 (unchanged); before
-  they were 0.18, 0.8 and 241.581. `referenceLuminance` is the median L̄ (`tone.log_average_luminance`, in
+  `config/tunables.json` and nowhere else. Set by Phase 2 Plan 2's calibration (Task 11, 20 Nov 2026, with the sky
+  gain kept physical (§7) and `kCeilingFactor` 0.0281 (§8)): `key` 0.105, `adaptation` 0.85, `referenceLuminance`
+  191.402, `luminanceFloor` 0.0001 (unchanged); before they were 0.18, 0.8 and 241.581. `referenceLuminance` is the
+  median L̄ (`tone.log_average_luminance`, in
   LuxCore's radiance units) of the four golden day homes rendered with the final lights and sky (`sky.textureGain`
   24281, `kCeilingFactor` 0.0281) by `plugin/tools/compare.py`, run `%LOCALAPPDATA%\Sunroom\compare\20261120-134921`:
   Example7 278.647, Modern Flat 30.121, Tiny Flat 104.156, Alps Hotel 4615.628 (the final run
@@ -571,9 +582,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   (rule 35–70 %);
   (c) **missed**: the pixels with a channel at 255 inside the window boxes are 1.026 % of the image for Tiny Flat
   (rule: at most 1 %) and 0 % for Example7. They are Tiny Flat's sky through its window, about 1 % of the image and
-  flat white at every setting that keeps (a) and (b) (1.024–1.033 %); the sky gain stays (§7, R29), so (c) is the
+  flat white at every setting that keeps (a) and (b) (1.024–1.033 %); the sky gain stays physical (§7), so (c) is the
   closest the tone values get without breaking (a) or (b). The plan's visible-sky check (the sky through the windows
-  within 0.7–1.4 times SunFlow's display luminance there; recorded, not enforced, R29) gives 2.89 (Example7) and 3.54
+  within 0.7–1.4 times SunFlow's display luminance there; recorded, not enforced, §7) gives 2.89 (Example7) and 3.54
   (Tiny Flat) with these values.
   The search, re-toning each job's `final.npz` offline (`tone.display`) at the final lights and sky: `adaptation` 0.8
   now fails (b) (Example7's night at 28–35 % of its day: its sky at night is dimmer than before and Modern Flat's
@@ -595,7 +606,7 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   - Mean display luminance: the mean over the pixels (all, or a box's) of 0.2126 lin(R) + 0.7152 lin(G) +
     0.0722 lin(B), lin the IEC 61966-2-1 decode of the 8-bit value / 255; the same for both engines.
   - (a): GPU over SunFlow mean display luminance of the day cases example7, modern-flat, tiny-flat-35m2, alps-hotel
-    and modern-flat-ceiling-off (rent-A9 is a night image, R12), and their median.
+    and modern-flat-ceiling-off (rent-A9 is a night image: its own camera time is 23:00), and their median.
   - (b): the GPU mean display luminance of example7-night over example7's, and of modern-flat-night over
     modern-flat's.
   - (c): window boxes, round all of a home's windows as the camera sees them: Tiny Flat (0, 0, 152, 224), Example7

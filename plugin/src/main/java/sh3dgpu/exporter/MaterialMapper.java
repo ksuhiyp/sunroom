@@ -33,7 +33,8 @@ import java.util.Map;
  * (or is unusable, G8) passes {@link #NO_TEXTURE} and is mapped by the lit or unlit case, but never as glass: SH3D
  * still draws it textured (T10; glass is for shapes without a texture, T9), so when transparent it keeps the textured
  * case's opacity, {@code BLEND} with alpha {@code 1 - t} ({@link MaterialInput#textured()}). Not mapped here:
- * {@code doubleSided} (the caller adds it, ruling R4) and the light-source emission of G10.
+ * {@code doubleSided} (the caller adds it, ruling R4). A light-source shape (G10) is mapped by its case like any
+ * other, then {@link #emissive} adds its emission.
  *
  * <p>Colours are written linear ({@link AxisConvention#lin(float)}); image textures stay sRGB (glTF's rule).
  */
@@ -90,6 +91,24 @@ public final class MaterialMapper {
       return lit(input, alpha, config);
     }
     return unlit(input, alpha);
+  }
+
+  /**
+   * Makes {@code material} (a result of {@link #map}) the material of a light-source shape (G10): adds
+   * {@code emissiveFactor} = the light's colour divided by {@code max(1, largest channel)}, since glTF's factor stops
+   * at 1. Visual only: the light's power and true colour are in {@code lights.mesh}, which the renderer reads. The
+   * material keeps its case; an ordinary material never has the key, so {@code GlbWriter} never merges an emitter
+   * with a shape that does not emit.
+   *
+   * @param material a map from {@link #map}; changed in place
+   * @param lightColor the mesh light's linear colour ({@link LightUnits#meshColor}), channels 0 or more
+   * @return {@code material}
+   */
+  public static Map<String, Object> emissive(Map<String, Object> material, float[] lightColor) {
+    float scale = Math.max(1f, Math.max(lightColor[0], Math.max(lightColor[1], lightColor[2])));
+    material.put("emissiveFactor", new ArrayList<Object>(
+        Arrays.<Object>asList(lightColor[0] / scale, lightColor[1] / scale, lightColor[2] / scale)));
+    return material;
   }
 
   /** The roughness of Java 3D shininess {@code s}: {@code clamp(1 - ln(s) / ln(128), floor, 1)}, 1 for s <= 1. */

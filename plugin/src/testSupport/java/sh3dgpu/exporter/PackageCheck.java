@@ -24,8 +24,9 @@ import java.util.Set;
 /**
  * What tests check of a scene package beyond tools/validate_package.py (glTF validator, schema, hash): the JSON is
  * strict UTF-8 and names {@code scene.glb}, and every glTF node index the JSON holds exists in the {@code .glb},
- * hangs under the root and carries the right {@code extras.sh3d.id}. Shared by the WSL tests and the Windows tests
- * (source set {@code testSupport}).
+ * hangs under the root and carries the right {@code extras.sh3d.id}. A {@code lights.mesh} entry also names a
+ * (node, material) pair once, and the node's mesh has a primitive of that material, an emissive one: the pair the
+ * renderer matches its primitives by. Shared by the WSL tests and the Windows tests (source set {@code testSupport}).
  */
 public final class PackageCheck {
   public static final String JSON_NAME = "scene.sh3d_render.json";
@@ -161,7 +162,41 @@ public final class PackageCheck {
         problems.add(where + " is not among the nodes of objects[" + id + "]");
       }
     }
+
+    Set<String> emitters = new HashSet<String>();
+    for (JsonNode entry : render.path("lights").path("mesh")) {
+      String id = entry.path("objectId").asText();
+      int node = entry.path("node").asInt(-1);
+      int material = entry.path("material").asInt(-1);
+      String where = "lights.mesh[" + id + "] node " + node + " material " + material;
+      if (!emitters.add(node + "/" + material)) {
+        problems.add(where + " is listed twice");
+      }
+      if (checkNode(problems, where, node, nodes, children)) {
+        checkId(problems, where, node, nodes, id);
+        if (!meshHasMaterial(gltf, nodes.get(node).path("mesh").asInt(-1), material)) {
+          problems.add(where + ": no primitive of the node's mesh has that material (the renderer matches both)");
+        }
+        if (!gltf.path("materials").path(material).has("emissiveFactor")) {
+          problems.add(where + ": the material has no emissiveFactor (G10)");
+        }
+      }
+      Set<Integer> own = nodesOfObject.get(id);
+      if (own == null || !own.contains(node)) {
+        problems.add(where + " is not among the nodes of objects[" + id + "]");
+      }
+    }
     return problems;
+  }
+
+  /** True if a primitive of glTF mesh {@code mesh} has material {@code material}. */
+  private static boolean meshHasMaterial(JsonNode gltf, int mesh, int material) {
+    for (JsonNode primitive : gltf.path("meshes").path(mesh).path("primitives")) {
+      if (primitive.path("material").asInt(-1) == material) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** True if {@code node} exists and is a child of the root; else adds a problem. */

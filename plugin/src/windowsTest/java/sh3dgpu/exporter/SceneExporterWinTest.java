@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static sh3dgpu.exporter.CatalogLamps.catalogLamp;
 
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.CatalogDoorOrWindow;
@@ -45,12 +46,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TimeZone;
+import javax.media.j3d.Node;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Whole exports (AC-10-1, AC-10-2, AC-11-1; Review Focus 1, 3 and 5): a home built in the test, snapshotted on the
- * Swing event thread and exported off it by {@link SceneExporter}, as Export Render Scene… does. Builds Java 3D nodes,
+ * Whole exports (AC-10-1, AC-10-2, AC-11-1, AC-11-2; Review Focus 1, 3 and 5 of Phase 1 Plan 2, and 4 of Phase 2
+ * Plan 2): a home built in the test, snapshotted on the Swing event thread and exported off it by
+ * {@link SceneExporter}, as Export Render Scene… does. Builds Java 3D nodes,
  * so it runs on Windows in SH3D's own Java. Each package is written to {@code sunroom.out/packages/<name>};
  * tools/windows_test.sh copies those folders into build/test-packages, where {@code ./gradlew validateTestPackages}
  * runs the glTF validator, the schema and the hash check on them. Here, {@link PackageCheck} cross-checks every node
@@ -60,6 +63,14 @@ class SceneExporterWinTest {
   private static final Path PACKAGES = Paths.get(System.getProperty("sunroom.out"), "packages");
   private static final String TIME_ZONE = "Asia/Amman";
   private static final double TIGHT = 1e-6;
+  /**
+   * SH3D's default catalog "Outdoor light", 74.4 x 27.8 x 402.2 cm: its model's material {@code Lamp} is the light's
+   * light-source material ({@code lightSourceMaterialName}), {@code Base} is not.
+   */
+  private static final String OUTDOOR_LIGHT = "SpaceMushrooms#uYwtvpcB9QyNjZnYsdCc";
+  /** emitters.obj's light-source squares as a 100 cm piece: bulb 0.5 x 0.5 m, glow (transparency 1) 1 x 0.5 m. */
+  private static final double BULB_AREA_M2 = 0.25;
+  private static final double GLOW_AREA_M2 = 0.5;
 
   // ---- homes ----
 
@@ -87,6 +98,22 @@ class SceneExporterWinTest {
     lamp.setX(x);
     lamp.setY(y);
     lamp.setPower(0.5f);
+    return lamp;
+  }
+
+  /**
+   * A 100 x 100 x 100 cm lamp of emitters.obj whose light-source materials are {@code bulb} and {@code glow} (glow
+   * fully transparent), with one source, which it does not use (G16).
+   */
+  private static HomeLight emittersLamp(float power) {
+    LightSource[] sources = {new LightSource(0.5f, 0.5f, 0.9f, 0xFFFFFF)};
+    CatalogLight catalog = new CatalogLight("emitters", "emitters", null, model("emitters.obj"), model("emitters.obj"),
+        100, 100, 100, 0, true, sources, PieceOfFurniture.IDENTITY_ROTATION, null, true, null, null);
+    HomeLight lamp = new HomeLight(catalog);
+    lamp.setLightSourceMaterialNames(new String[] {"bulb", "glow"});
+    lamp.setX(200);
+    lamp.setY(200);
+    lamp.setPower(power);
     return lamp;
   }
 
@@ -197,6 +224,64 @@ class SceneExporterWinTest {
       material.path("extensions").fieldNames().forEachRemaining(names::add);
     }
     return names;
+  }
+
+  /** The sum of the triangle areas of {@code indices} over {@code positions} (x, y, z per vertex). */
+  private static double triangleArea(float[] p, int[] indices) {
+    double area = 0;
+    for (int i = 0; i < indices.length; i += 3) {
+      int a = indices[i] * 3;
+      int b = indices[i + 1] * 3;
+      int c = indices[i + 2] * 3;
+      double[] ab = {p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]};
+      double[] ac = {p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]};
+      double x = ab[1] * ac[2] - ab[2] * ac[1];
+      double y = ab[2] * ac[0] - ab[0] * ac[2];
+      double z = ab[0] * ac[1] - ab[1] * ac[0];
+      area += Math.sqrt(x * x + y * y + z * z) / 2;
+    }
+    return area;
+  }
+
+  /** The triangle area of a glTF primitive, read back from the {@code .glb}: what the renderer will see. */
+  private static double area(Glb glb, JsonNode primitive) {
+    return triangleArea(glb.floats(primitive.get("attributes").get("POSITION").asInt()),
+        glb.ints(primitive.get("indices").asInt()));
+  }
+
+  /** The primitives of the mesh of glTF node {@code node}. */
+  private static JsonNode primitivesOfNode(JsonNode gltf, int node) {
+    return gltf.get("meshes").get(gltf.get("nodes").get(node).get("mesh").asInt()).get("primitives");
+  }
+
+  /** The only glTF node of the item with SH3D id {@code id}. */
+  private static int onlyNodeOf(JsonNode render, String id) {
+    JsonNode nodes = objectWithId(render, id).get("nodes");
+    assertEquals(1, nodes.size(), id + ": one mesh node, no point-light node");
+    return nodes.get(0).asInt();
+  }
+
+  private static double[] doubles(JsonNode array) {
+    double[] values = new double[array.size()];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = array.get(i).asDouble();
+    }
+    return values;
+  }
+
+  private static double[] doubles(float[] array) {
+    double[] values = new double[array.length];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = array[i];
+    }
+    return values;
+  }
+
+  /** The mesh-light colour of a primitive's material under the home light colour (contract section 8). */
+  private static float[] meshColor(MaterialInput material, int homeLightColor) {
+    float[] diffuse = material.diffuseColor();
+    return LightUnits.meshColor(new float[] {AxisConvention.lin(diffuse[0]), AxisConvention.lin(diffuse[1]),
+        AxisConvention.lin(diffuse[2])}, homeLightColor);
   }
 
   private static List<JsonNode> nodesWithPointLights(JsonNode gltf) {
@@ -344,6 +429,172 @@ class SceneExporterWinTest {
     assertFalse(gltf.has("extensions"), "no KHR_lights_punctual lights at all");
     assertFalse(gltf.get("extensionsUsed").toString().contains("KHR_lights_punctual"));
     assertEquals(1, objectWithId(render, lamp.getId()).get("nodes").size(), "the lamp's own mesh is still there");
+  }
+
+  // ---- mesh lights (G10, T2) ----
+
+  @Test
+  @Tag("AC-11-2")
+  void AC_11_2_onlyTheListedLightSourceMaterialsEmit() throws Exception {
+    Home home = new Home();
+    HomeLight lamp = catalogLamp(OUTDOOR_LIGHT);
+    lamp.setX(200);
+    lamp.setY(200);
+    home.addPieceOfFurniture(lamp);
+    float power = lamp.getPower();
+    assertEquals("[Lamp]", Arrays.toString(lamp.getLightSourceMaterialNames()), "the catalog's light-source material");
+    assertTrue(power > 0 && power <= 1, "the catalog lamp is on: " + power);
+    // The oracle: the lamp's own photo scene graph, walked with its light-source names, areas summed here.
+    List<ExtractedPrimitive> walked = new ArrayList<ExtractedPrimitive>();
+    SceneGraphWalker.walk((Node) new PhotoObjectFactory(false).createObject3D(home, lamp, true), "furniture", false,
+        lamp.getLightSourceMaterialNames(), walked::add, new ExportReport());
+    int listed = 0;
+    double listedArea = 0;
+    float[] listedColor = null;
+    for (ExtractedPrimitive primitive : walked) {
+      if (primitive.lightSource()) {
+        listed++;
+        listedArea += triangleArea(primitive.positions(), primitive.indices());
+        listedColor = meshColor(primitive.material(), home.getEnvironment().getLightColor());
+      }
+    }
+    assertTrue(listed > 0 && listed < walked.size(), "the lamp has shapes of its Lamp material and others: " + listed
+        + " of " + walked.size());
+
+    ScenePackage exported = export(home, "mesh-lamp");
+
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    JsonNode mesh = render.get("lights").get("mesh");
+    int lampNode = onlyNodeOf(render, lamp.getId());
+    assertEquals(0, render.get("lights").get("point").size(), "no point light: the lamp emits from its shapes (G16)");
+    assertEquals(1, render.get("exportReport").get("G16").get("lightsWithoutPointSources").asInt());
+    assertEquals(listed, render.get("exportReport").get("G10").get("lightSourceShapes").asInt());
+    assertTrue(mesh.size() > 0, "the lamp's Lamp shapes are mesh lights");
+    Glb glb = new Glb(exported.glb());
+    assertTrue(nodesWithPointLights(glb.json).isEmpty());
+    Set<Integer> emitterMaterials = new HashSet<Integer>();
+    double area = 0;
+    double watts = 0;
+    for (JsonNode entry : mesh) {
+      assertEquals(lamp.getId(), entry.get("objectId").asText());
+      assertEquals(lampNode, entry.get("node").asInt(), "the glTF node that carries the lamp's mesh");
+      assertTrue(entry.get("visibleToCamera").asBoolean(), "the Lamp material is opaque");
+      assertEquals(power, entry.get("sh3dPower").asDouble(), 0);
+      assertEquals(LightUnits.meshPower_W(power, entry.get("area_m2").asDouble()), entry.get("power_W").asDouble(),
+          1e-9, "K_POINT * P^2 * area / A_REF");
+      assertArrayEquals(doubles(listedColor), doubles(entry.get("color")), TIGHT,
+          "lin(Lamp's diffuse) * home light colour (contract section 8)");
+      assertTrue(emitterMaterials.add(entry.get("material").asInt()), "one entry per (node, material)");
+      area += entry.get("area_m2").asDouble();
+      watts += entry.get("power_W").asDouble();
+    }
+    int emitting = 0;
+    double emittingArea = 0;
+    for (JsonNode primitive : primitivesOfNode(glb.json, lampNode)) {
+      int material = primitive.get("material").asInt();
+      boolean emissive = glb.json.get("materials").get(material).has("emissiveFactor");
+      assertEquals(emitterMaterials.contains(material), emissive,
+          "a primitive emits (emissive material) exactly when an entry names its material");
+      if (emissive) {
+        emitting++;
+        emittingArea += area(glb, primitive);
+      }
+    }
+    assertEquals(listed, emitting, "every primitive of the listed shapes emits, and nothing else");
+    assertEquals(listedArea, area, 1e-6 * listedArea, "the lamp's area is the sum of its listed shapes' areas");
+    assertEquals(emittingArea, area, 1e-6 * area, "and the sum of the areas of the primitives the renderer matches");
+    assertEquals(LightUnits.meshPower_W(power, listedArea), watts, 1e-6 * watts, "the lamp's whole power");
+  }
+
+  @Test
+  @Tag("AC-11-1")
+  void AC_11_1_aLampAtPowerZeroHasNoMeshLight() throws Exception {
+    Home home = new Home();
+    HomeLight lamp = catalogLamp(OUTDOOR_LIGHT);
+    home.addPieceOfFurniture(lamp);
+    lamp.setPower(0);
+    HomeLight emitters = emittersLamp(0);
+    home.addPieceOfFurniture(emitters);
+
+    ScenePackage exported = export(home, "mesh-lamp-off");
+
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    assertEquals(0, render.get("lights").get("mesh").size(), "no contribution at power 0");
+    assertEquals(0, render.get("lights").get("point").size());
+    JsonNode gltf = gltf(exported);
+    for (JsonNode material : gltf.get("materials")) {
+      assertFalse(material.has("emissiveFactor"), "light-source shapes export as ordinary materials: " + material);
+    }
+    JsonNode report = render.get("exportReport");
+    assertFalse(report.has("G10"), "no light-source shape at power 0: " + report);
+    assertEquals(1, report.get("G5").get("transparentShapes").asInt(),
+        "emitters.obj's fully transparent glow is a hidden shape again (PR:776, 791)");
+    assertTrue(primitivesOfNode(gltf, onlyNodeOf(render, lamp.getId())).size() > 0, "the lamp's own mesh is there");
+    assertEquals(2, primitivesOfNode(gltf, onlyNodeOf(render, emitters.getId())).size(), "base and bulb, no glow");
+  }
+
+  @Test
+  @Tag("AC-11-2")
+  void aTransparentLightSourceShapeIsAnInvisibleEmitter() throws Exception {
+    Home home = new Home();
+    float power = 0.8f;
+    HomeLight lamp = emittersLamp(power);
+    home.addPieceOfFurniture(lamp);
+
+    ScenePackage exported = export(home, "invisible-emitter");
+
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    JsonNode mesh = render.get("lights").get("mesh");
+    int lampNode = onlyNodeOf(render, lamp.getId());
+    assertEquals(2, mesh.size(), "bulb and glow, two materials");
+    JsonNode bulb = mesh.get(0).get("visibleToCamera").asBoolean() ? mesh.get(0) : mesh.get(1);
+    JsonNode glow = mesh.get(0).get("visibleToCamera").asBoolean() ? mesh.get(1) : mesh.get(0);
+    assertTrue(bulb.get("visibleToCamera").asBoolean());
+    assertFalse(glow.get("visibleToCamera").asBoolean(),
+        "transparency 1: it lights the room, the camera sees through it");
+    assertEquals(BULB_AREA_M2, bulb.get("area_m2").asDouble(), 1e-6);
+    assertEquals(GLOW_AREA_M2, glow.get("area_m2").asDouble(), 1e-6);
+    double watts = 0;
+    for (JsonNode entry : mesh) {
+      assertEquals(lamp.getId(), entry.get("objectId").asText());
+      assertEquals(lampNode, entry.get("node").asInt());
+      assertEquals(power, entry.get("sh3dPower").asDouble(), 0);
+      watts += entry.get("power_W").asDouble();
+    }
+    assertEquals(LightUnits.meshPower_W(power, BULB_AREA_M2 + GLOW_AREA_M2), watts, 1e-6 * watts,
+        "the lamp's whole power, spread over both shapes by area");
+    assertEquals(2, glow.get("power_W").asDouble() / bulb.get("power_W").asDouble(), 1e-5, "glow has twice the area");
+    int homeLight = home.getEnvironment().getLightColor();
+    assertArrayEquals(doubles(LightUnits.meshColor(new float[] {1, AxisConvention.lin(0.9f), AxisConvention.lin(0.8f)},
+        homeLight)), doubles(bulb.get("color")), TIGHT, "emitters.mtl's bulb Kd 1 0.9 0.8");
+    assertArrayEquals(doubles(LightUnits.meshColor(new float[] {1, AxisConvention.lin(0.6f), AxisConvention.lin(0.3f)},
+        homeLight)), doubles(glow.get("color")), TIGHT, "emitters.mtl's glow Kd 1 0.6 0.3");
+    assertTrue(bulb.get("material").asInt() != glow.get("material").asInt());
+    JsonNode gltf = gltf(exported);
+    assertEquals(3, primitivesOfNode(gltf, lampNode).size(), "base, bulb and glow");
+    JsonNode report = render.get("exportReport");
+    assertEquals(2, report.get("G10").get("lightSourceShapes").asInt());
+    assertEquals(1, report.get("G10").get("invisibleEmitters").asInt());
+    assertEquals(0, report.get("G5").get("transparentShapes").asInt());
+    assertEquals(0, render.get("lights").get("point").size(), "G16: no point light for its source");
+  }
+
+  @Test
+  @Tag("AC-11-3")
+  void AC_11_3_aMeshLampAbovePowerOneIsCappedAndCountedOnce() throws Exception {
+    Home home = new Home();
+    home.addPieceOfFurniture(emittersLamp(1.5f));
+
+    ScenePackage exported = export(home, "mesh-lamp-capped");
+
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    JsonNode mesh = render.get("lights").get("mesh");
+    assertEquals(2, mesh.size());
+    for (JsonNode entry : mesh) {
+      assertEquals(1, entry.get("sh3dPower").asDouble(), 0, "SH3D's 100 %");
+      assertEquals(LightUnits.meshPower_W(1f, entry.get("area_m2").asDouble()), entry.get("power_W").asDouble(), 1e-9);
+    }
+    assertEquals(1, render.get("exportReport").get("T1").get("clampedPowers").asInt(), "once per lamp, not per shape");
   }
 
   // ---- Review Focus 1, 3, 5 ----

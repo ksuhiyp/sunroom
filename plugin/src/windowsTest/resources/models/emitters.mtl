@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Materials of emitters.obj. bulb and glow are the lamp's light-source materials (the test names them); glow's d 0
+# (dissolve 0) becomes transparency 1 in SH3D's OBJLoader (OBJLoader.java:1727-1743).
+newmtl base
+Kd 0.2 0.2 0.2
+newmtl bulb
+Kd 1 0.9 0.8
+newmtl glow
+Kd 1 0.6 0.3
+d 0

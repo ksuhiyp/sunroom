@@ -72,11 +72,7 @@ public final class LightExporter {
         report.add("G16", "lightsWithoutPointSources", 1);
         continue;
       }
-      float power = light.getPower();
-      if (power > MAX_POWER) {
-        report.add("T1", "clampedPowers", 1);
-        power = MAX_POWER;
-      }
+      float power = sh3dPower(light, report);
       LightSource[] sources = light.getLightSources();
       for (int i = 0; i < sources.length; i++) {
         PointSource point = export(light, power, i, sources[i], homeLightColor, transforms, report);
@@ -88,6 +84,19 @@ public final class LightExporter {
       }
     }
     return points;
+  }
+
+  /**
+   * The SH3D power an export gives a light that is on, point sources and mesh lights (T2) alike: its power, or 1 for a
+   * power above 1, counted once per call, {@code T1.clampedPowers}.
+   */
+  static float sh3dPower(HomeLight light, ExportReport report) {
+    float power = light.getPower();
+    if (power > MAX_POWER) {
+      report.add("T1", "clampedPowers", 1);
+      power = MAX_POWER;
+    }
+    return power;
   }
 
   private static PointSource export(HomeLight light, float power, int sourceIndex, LightSource source,

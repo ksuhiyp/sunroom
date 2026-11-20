@@ -151,6 +151,59 @@ class SceneGraphWalkerWinTest {
   }
 
   @Test
+  @Tag("AC-11-2")
+  void AC_11_2_lightSourceShapesAreFlaggedAndAFullyTransparentOneIsKeptAsAnInvisibleEmitter() {
+    Home home = new Home();
+    HomePieceOfFurniture lamp = piece("emitters.obj", 100, 100, 100);
+    home.addPieceOfFurniture(lamp);
+    Node node = (Node) new PhotoObjectFactory(false).createObject3D(home, lamp, true);
+    ExportReport report = new ExportReport();
+
+    List<ExtractedPrimitive> primitives = walk(node, "furniture", false, new String[] {"bulb", "glow"}, report);
+
+    assertEquals(3, primitives.size(), "base, bulb and glow: the transparent light-source shape is not skipped");
+    int lightSources = 0;
+    int transparentLightSources = 0;
+    for (ExtractedPrimitive primitive : primitives) {
+      float[] diffuse = primitive.material().diffuseColor();
+      boolean base = diffuse[0] < 0.5f;   // emitters.mtl: base 0.2, bulb and glow 1
+      assertEquals(!base, primitive.lightSource(), "only the shapes of the named materials are light sources");
+      if (primitive.lightSource()) {
+        lightSources++;
+        if (primitive.material().transparency() == 1) {
+          transparentLightSources++;
+          assertArrayEquals(new float[] {1f, 0.6f, 0.3f}, diffuse, 1e-6f, "glow, emitters.mtl's d 0 material");
+        }
+      }
+    }
+    assertEquals(2, lightSources);
+    assertEquals(1, transparentLightSources, "glow: transparency 1, still exported (PR:757-758)");
+    assertEquals(2, report.get("G10", "lightSourceShapes"));
+    assertEquals(1, report.get("G10", "invisibleEmitters"));
+    assertEquals(0, report.get("G5", "transparentShapes"), "a transparent light source is no hidden shape");
+  }
+
+  @Test
+  @Tag("AC-11-1")
+  void AC_11_1_withoutLightSourceNamesNothingIsALightSourceAndTheTransparentShapeIsSkipped() {
+    Home home = new Home();
+    HomePieceOfFurniture lamp = piece("emitters.obj", 100, 100, 100);
+    home.addPieceOfFurniture(lamp);
+    ExportReport report = new ExportReport();
+
+    List<ExtractedPrimitive> primitives = walk(new PhotoObjectFactory(false).createObject3D(home, lamp, true),
+        "furniture", false, report);
+
+    assertEquals(2, primitives.size(), "base and bulb; glow is fully transparent (G5)");
+    for (ExtractedPrimitive primitive : primitives) {
+      assertFalse(primitive.lightSource(), "no names (a lamp at power 0 or no lamp): no light source");
+    }
+    assertEquals(1, report.get("G5", "transparentShapes"));
+    assertEquals(0, report.get("G10", "lightSourceShapes"));
+    assertEquals(0, report.get("G10", "invisibleEmitters"));
+  }
+
+  @Test
   @Tag("AC-10-2")
   void AC_10_2_mirrorShapeIsMarkedMirror() {
     Home home = new Home();
@@ -194,9 +247,14 @@ class SceneGraphWalkerWinTest {
 
   private static List<ExtractedPrimitive> walk(Object node, String itemKind, boolean ignoreTransparency,
                                                ExportReport report) {
+    return walk(node, itemKind, ignoreTransparency, null, report);
+  }
+
+  private static List<ExtractedPrimitive> walk(Object node, String itemKind, boolean ignoreTransparency,
+                                               String[] lightSourceMaterialNames, ExportReport report) {
     assertNotNull(node, "no 3D node");
     List<ExtractedPrimitive> primitives = new ArrayList<ExtractedPrimitive>();
-    SceneGraphWalker.walk((Node)node, itemKind, ignoreTransparency, null, primitives::add, report);
+    SceneGraphWalker.walk((Node)node, itemKind, ignoreTransparency, lightSourceMaterialNames, primitives::add, report);
     return primitives;
   }
 

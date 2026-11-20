@@ -57,6 +57,14 @@ import javax.media.j3d.Texture;
  * The point lights are {@link LightExporter}'s, placed by {@link ModelLightTransforms}
  * on the snapshot's clone, for exactly the snapshot's lights (visible, viewable, groups flattened).
  *
+ * <p>Mesh lights (G10, T2): a lamp whose power is above 0 passes its light-source material names to the walk
+ * (PR:236, 250, 776; at power 0 its shapes are ordinary). Each light-source primitive's material gets its emission
+ * ({@link MaterialMapper#emissive}), and the lamp gets one {@link MeshLight} per glTF material of its light-source
+ * primitives, on the lamp's mesh node: the sum of their triangle areas in C, {@link LightUnits#meshPower_W} of that
+ * area at the lamp's power (above 1 taken as 1, {@code T1.clampedPowers} once per lamp), the colour SH3D's radiance
+ * takes (PR:778-790) through {@link LightUnits#meshColor}, and {@code visibleToCamera} false when every one of them is
+ * fully transparent (PR:1222). Such a lamp has no point light (G16, {@link LightExporter}).
+ *
  * <p>The {@code .glb} is written first, then the JSON with its hash. When the export fails, neither file is left.
  */
 public final class SceneExporter {
@@ -102,6 +110,21 @@ public final class SceneExporter {
   private final List<Object> rootChildren = new ArrayList<Object>();
   /** One glTF texture per Java 3D texture object; null for a texture that holds no image. */
   private final Map<Texture, EmbeddedTexture> textures = new IdentityHashMap<Texture, EmbeddedTexture>();
+  private final List<MeshLight> meshLights = new ArrayList<MeshLight>();
+
+  /**
+   * The light-source primitives of one glTF material of the lamp being walked (G10): the colour of the first, their
+   * area so far, and whether one of them is not fully transparent.
+   */
+  private static final class Emitter {
+    final float[] color;
+    double area_m2;
+    boolean visibleToCamera;
+
+    Emitter(float[] color) {
+      this.color = color;
+    }
+  }
 
   private SceneExporter(HomeSnapshot snapshot, GlbWriter glb) {
     this.snapshot = snapshot;
@@ -166,7 +189,7 @@ public final class SceneExporter {
     requireNode(RenderJsonWriter.ROOT_NODE, glb.addNode(map("name", "SH3D_world",
         "rotation", AxisConvention.ROOT_ROTATION, "children", rootChildren)));
     requireNode(RenderJsonWriter.CAMERA_NODE, addChild(cameraNode(pose)));
-    int groundMesh = mesh(GroundBuilder.build(home), "ground", true, null);
+    int groundMesh = mesh(GroundBuilder.build(home), "ground", true, null, null);
     requireNode(GROUND_NODE, addChild(itemNode(GROUND_ID, "ground", groundMesh)));
 
     List<Selectable> items = snapshot.items();
@@ -184,7 +207,7 @@ public final class SceneExporter {
     }
 
     String sha256 = glb.write(glbFile);
-    RenderJsonWriter.write(options, pose, sunSky, points, objects, GROUND_NODE,
+    RenderJsonWriter.write(options, pose, sunSky, points, meshLights, objects, GROUND_NODE,
         environment.getGroundTexture() != null, environment.getGroundColor(), sha256, report, config, jsonFile);
     return new ScenePackage(glbFile, jsonFile, sha256, new LinkedHashMap<String, Object>(report.toMap()));
   }
@@ -223,18 +246,29 @@ public final class SceneExporter {
 
   // ---- items ----
 
-  /** Builds, walks and writes one item (PR:240-252); returns its nodes: one, or none if it has no geometry. */
+  /**
+   * Builds, walks and writes one item (PR:240-252), and the mesh lights of a lamp that is on; returns its nodes: one,
+   * or none if it has no geometry.
+   */
   private List<Integer> exportItem(PhotoObjectFactory factory, Selectable item) {
     String type = objectType(item);
     boolean wallOrRoom = item instanceof Wall || item instanceof Room;
-    String[] lightSourceMaterialNames = item instanceof HomeLight
-        ? ((HomeLight) item).getLightSourceMaterialNames() : null;
+    HomeLight light = item instanceof HomeLight ? (HomeLight) item : null;
+    // G10: only a lamp that is on emits from its light-source shapes (PR:776).
+    String[] lightSourceMaterialNames = light != null && light.getPower() > 0
+        && light.getLightSourceMaterialNames().length > 0 ? light.getLightSourceMaterialNames() : null;
+    Map<Integer, Emitter> emitters = lightSourceMaterialNames != null ? new LinkedHashMap<Integer, Emitter>() : null;
     List<Integer> nodes = new ArrayList<Integer>();
     Object object3D = factory.createObject3D(home, item, true);
     if (object3D instanceof Node) {
-      int mesh = mesh((Node) object3D, wallOrRoom ? type : "furniture", wallOrRoom, lightSourceMaterialNames);
+      int mesh = mesh((Node) object3D, wallOrRoom ? type : "furniture", wallOrRoom, lightSourceMaterialNames,
+          emitters);
       if (mesh != NO_MESH) {
-        nodes.add(addChild(itemNode(((HomeObject) item).getId(), type, mesh)));
+        int node = addChild(itemNode(((HomeObject) item).getId(), type, mesh));
+        nodes.add(node);
+        if (emitters != null && !emitters.isEmpty()) {
+          addMeshLights(light, node, emitters);
+        }
       }
     }
     return nodes;
@@ -268,16 +302,25 @@ public final class SceneExporter {
 
   // ---- meshes and materials ----
 
-  /** Walks {@code node} into one glTF mesh and returns its index, or {@link #NO_MESH} if no primitive came out. */
-  private int mesh(Node node, String itemKind, boolean ignoreTransparency, String[] lightSourceMaterialNames) {
+  /**
+   * Walks {@code node} into one glTF mesh and returns its index, or {@link #NO_MESH} if no primitive came out.
+   *
+   * @param lightSourceMaterialNames the names of a lamp that is on, or null
+   * @param emitters receives the light-source primitives by glTF material; not null when names are given
+   */
+  private int mesh(Node node, String itemKind, boolean ignoreTransparency, String[] lightSourceMaterialNames,
+                   Map<Integer, Emitter> emitters) {
     final List<Map<String, Object>> primitives = new ArrayList<Map<String, Object>>();
     SceneGraphWalker.walk(node, itemKind, ignoreTransparency, lightSourceMaterialNames,
-        primitive -> primitives.add(primitive(primitive)), report);
+        primitive -> primitives.add(primitive(primitive, emitters)), report);
     return primitives.isEmpty() ? NO_MESH : glb.addMesh(primitives);
   }
 
-  /** One glTF primitive: its accessors, written now, and its material. */
-  private Map<String, Object> primitive(ExtractedPrimitive primitive) {
+  /**
+   * One glTF primitive: its accessors, written now, and its material; a light-source primitive's material is emissive
+   * and the primitive is added to {@code emitters} under its glTF material.
+   */
+  private Map<String, Object> primitive(ExtractedPrimitive primitive, Map<Integer, Emitter> emitters) {
     MaterialInput input = primitive.material();
     // A mirror's material has no texture, and a texture cannot be mapped without UVs (G8).
     EmbeddedTexture texture = input.texture() != null && primitive.uvs() != null && !input.mirror()
@@ -287,6 +330,11 @@ public final class SceneExporter {
     if (primitive.doubleSided()) {
       material.put("doubleSided", true);   // R4; map() returns a new map on every call
     }
+    float[] lightColor = null;
+    if (primitive.lightSource()) {
+      lightColor = LightUnits.meshColor(emissionColor(input), home.getEnvironment().getLightColor());
+      MaterialMapper.emissive(material, lightColor);
+    }
     Map<String, Object> attributes = map("POSITION", glb.positions(primitive.positions()));
     if (primitive.normals() != null) {
       attributes.put("NORMAL", glb.normals(primitive.normals()));
@@ -294,8 +342,50 @@ public final class SceneExporter {
     if (texture != null) {
       attributes.put("TEXCOORD_0", glb.uvs(primitive.uvs()));
     }
-    return map("attributes", attributes, "indices", glb.indices(primitive.indices()),
-        "material", glb.addMaterial(material));
+    int materialIndex = glb.addMaterial(material);
+    if (lightColor != null) {
+      Emitter emitter = emitters.get(materialIndex);
+      if (emitter == null) {
+        emitter = new Emitter(lightColor);
+        emitters.put(materialIndex, emitter);
+      }
+      emitter.area_m2 += area_m2(primitive.positions(), primitive.indices());
+      emitter.visibleToCamera |= input.transparency() != 1;   // the walker's test of a fully transparent shape
+    }
+    return map("attributes", attributes, "indices", glb.indices(primitive.indices()), "material", materialIndex);
+  }
+
+  /**
+   * The linear colour of a light-source shape's emission before the home light colour: its Material's diffuse colour,
+   * else its ColoringAttributes colour, else black (PR:778-787).
+   */
+  private static float[] emissionColor(MaterialInput input) {
+    float[] color = input.hasMaterial() ? input.diffuseColor() : input.coloringColor();
+    if (color == null) {
+      return new float[] {0, 0, 0};
+    }
+    return new float[] {AxisConvention.lin(color[0]), AxisConvention.lin(color[1]), AxisConvention.lin(color[2])};
+  }
+
+  /** The sum of the triangle areas of a primitive in C, square metres. */
+  private static double area_m2(float[] positions, int[] indices) {
+    double area = 0;
+    for (int i = 0; i < indices.length; i += 3) {
+      int a = indices[i] * 3;
+      int b = indices[i + 1] * 3;
+      int c = indices[i + 2] * 3;
+      double abX = positions[b] - positions[a];
+      double abY = positions[b + 1] - positions[a + 1];
+      double abZ = positions[b + 2] - positions[a + 2];
+      double acX = positions[c] - positions[a];
+      double acY = positions[c + 1] - positions[a + 1];
+      double acZ = positions[c + 2] - positions[a + 2];
+      double x = abY * acZ - abZ * acY;
+      double y = abZ * acX - abX * acZ;
+      double z = abX * acY - abY * acX;
+      area += Math.sqrt(x * x + y * y + z * z) / 2;
+    }
+    return area;
   }
 
   /** The texture embedded on first use (one glTF image per Java 3D texture); null if it holds no image. */
@@ -315,6 +405,23 @@ public final class SceneExporter {
   }
 
   // ---- lights ----
+
+  /**
+   * One mesh light per glTF material of the lamp's light-source primitives (G10, T2), on glTF node {@code node}. A
+   * material whose triangles have no area emits nothing and is counted, {@code G10.emittersWithoutArea}.
+   */
+  private void addMeshLights(HomeLight light, int node, Map<Integer, Emitter> emitters) {
+    float power = LightExporter.sh3dPower(light, report);
+    for (Map.Entry<Integer, Emitter> entry : emitters.entrySet()) {
+      Emitter emitter = entry.getValue();
+      if (emitter.area_m2 > 0) {
+        meshLights.add(new MeshLight(light.getId(), node, entry.getKey(), emitter.area_m2,
+            LightUnits.meshPower_W(power, emitter.area_m2), emitter.color, emitter.visibleToCamera, power));
+      } else {
+        report.add("G10", "emittersWithoutArea", 1);
+      }
+    }
+  }
 
   /**
    * The point sources of the snapshot's lights, each on its own node; the nodes are added to the light's own

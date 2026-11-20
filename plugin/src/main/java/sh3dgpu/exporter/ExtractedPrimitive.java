@@ -10,7 +10,7 @@ package sh3dgpu.exporter;
  * <p>Invariants: {@code positions} holds three floats per vertex; {@code normals}, when present, three per vertex,
  * finite and unit length; {@code uvs}, when present, two per vertex in glTF's convention (v down); {@code indices}
  * holds three vertex indices per triangle, wound counter-clockwise seen from the front. A primitive without UVs has
- * no texture in its material.
+ * no texture in its material. A light-source primitive belongs to a light-source shape of a lamp that is on (G10).
  */
 public final class ExtractedPrimitive {
   private final float[] positions;
@@ -19,15 +19,26 @@ public final class ExtractedPrimitive {
   private final int[] indices;
   private final boolean doubleSided;
   private final MaterialInput material;
+  private final boolean lightSource;
 
+  /** A primitive that is not a light source. */
   public ExtractedPrimitive(float[] positions, float[] normals, float[] uvs, int[] indices, boolean doubleSided,
                             MaterialInput material) {
+    this(positions, normals, uvs, indices, doubleSided, material, false);
+  }
+
+  /**
+   * @param lightSource true if the primitive belongs to a light-source shape of a lamp whose power is above 0 (G10)
+   */
+  public ExtractedPrimitive(float[] positions, float[] normals, float[] uvs, int[] indices, boolean doubleSided,
+                            MaterialInput material, boolean lightSource) {
     this.positions = positions;
     this.normals = normals;
     this.uvs = uvs;
     this.indices = indices;
     this.doubleSided = doubleSided;
     this.material = material;
+    this.lightSource = lightSource;
   }
 
   /** Vertex positions in C, x, y, z per vertex. Not a copy. */
@@ -58,5 +69,13 @@ public final class ExtractedPrimitive {
   /** The material input of the shape the array belongs to. */
   public MaterialInput material() {
     return material;
+  }
+
+  /**
+   * True if the shape the array belongs to is a light-source shape (its appearance is named in the lamp's
+   * light-source material names) of a lamp whose power is above 0: it emits (G10, T2).
+   */
+  public boolean lightSource() {
+    return lightSource;
   }
 }

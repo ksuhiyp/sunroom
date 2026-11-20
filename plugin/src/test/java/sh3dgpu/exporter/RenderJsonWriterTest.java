@@ -44,6 +44,9 @@ class RenderJsonWriterTest {
   private static final Instant EXPORTED_AT = Instant.parse("2026-11-17T10:00:00Z");
   /** GPU Photo's brightness for the package: a third of an EV, as the slider gives it. */
   private static final double EXPOSURE_EV = -2 / 3.0;
+  /** The glTF materials of lamp-2's two emitters in {@link #writeGlb}'s file. */
+  private static final int VISIBLE_EMITTER = 1;
+  private static final int INVISIBLE_EMITTER = 2;
 
   @TempDir
   Path tempDir;
@@ -88,8 +91,10 @@ class RenderJsonWriterTest {
   }
 
   /**
-   * A .glb with the node layout of an export: 0 root, 1 camera, 2 ground, 3 a wall, 4 a lamp, 5 the lamp's point light.
-   * Returns its SHA-256.
+   * A .glb with the node layout of an export: 0 root, 1 camera, 2 ground, 3 a wall, 4 a lamp, 5 the lamp's point light,
+   * 6 a lamp with light-source shapes, whose mesh has a primitive of material {@link #VISIBLE_EMITTER} and one of
+   * {@link #INVISIBLE_EMITTER} (materials with {@code emissiveFactor}, as SceneExporter writes them). Returns its
+   * SHA-256.
    */
   private static String writeGlb(Path folder, CameraPose camera) throws Exception {
     try (GlbWriter glb = new GlbWriter(folder)) {
@@ -108,6 +113,18 @@ class RenderJsonWriterTest {
       int light = glb.addPointLight(map("color", Arrays.asList(1, 1, 1), "intensity", 63.5));
       children.add(glb.addNode(map("name", "lamp-1 source 0", "translation", Arrays.asList(1.0, -2.0, 1.5),
           "extensions", map("KHR_lights_punctual", map("light", light)), "extras", sh3d("lamp-1", "light"))));
+      int visible = glb.addMaterial(map("pbrMetallicRoughness", map("baseColorFactor", Arrays.asList(1, 1, 1, 1)),
+          "emissiveFactor", Arrays.asList(1, 1, 1)));
+      int invisible = glb.addMaterial(map("pbrMetallicRoughness", map("baseColorFactor", Arrays.asList(1, 1, 1, 0)),
+          "alphaMode", "BLEND", "emissiveFactor", Arrays.asList(1, 1, 1)));
+      assertEquals(VISIBLE_EMITTER, visible);
+      assertEquals(INVISIBLE_EMITTER, invisible);
+      int emitters = glb.addMesh(Arrays.asList(
+          map("attributes", map("POSITION", glb.positions(new float[] {0, 0, 2, 0, 0.2f, 2, 0.15f, 0, 2})),
+              "indices", glb.indices(new int[] {0, 1, 2}), "material", visible),
+          map("attributes", map("POSITION", glb.positions(new float[] {0, 0, 1, 0, 0.2f, 1, 0.3f, 0, 1})),
+              "indices", glb.indices(new int[] {0, 1, 2}), "material", invisible)));
+      children.add(glb.addNode(map("name", "lamp-2", "mesh", emitters, "extras", sh3d("lamp-2", "light"))));
       return glb.write(folder.resolve(PackageCheck.GLB_NAME));
     }
   }
@@ -116,12 +133,24 @@ class RenderJsonWriterTest {
     return Arrays.asList(
         new ObjectEntry("sh3d:ground", "ground", null, null, new int[] {2}),
         new ObjectEntry("wall-1", "wall", null, null, new int[] {3}),
-        new ObjectEntry("lamp-1", "light", "level-1", "Lampe d'été", new int[] {4, 5}));
+        new ObjectEntry("lamp-1", "light", "level-1", "Lampe d'été", new int[] {4, 5}),
+        new ObjectEntry("lamp-2", "light", "level-1", "Plafonnier", new int[] {6}));
   }
 
   private static List<PointSource> points() {
     return Collections.singletonList(new PointSource("lamp-1", 0, new double[] {1, -2, 1.5}, 0.0325,
         LightUnits.pointPower_W(0.5f), LightUnits.pointColor(0xFFFFFF, HOME_LIGHT_COLOR), 0.5f).withNode(5));
+  }
+
+  /**
+   * lamp-2's two emitters at P 0.5: a visible one of 0.015 m^2 and a fully transparent one of 0.03 m^2 (the triangles
+   * of {@link #writeGlb}), one entry per (node, material).
+   */
+  private static List<MeshLight> meshLights() {
+    float[] warm = LightUnits.meshColor(new float[] {1f, 0.75f, 0.5f}, HOME_LIGHT_COLOR);
+    return Arrays.asList(
+        new MeshLight("lamp-2", 6, VISIBLE_EMITTER, 0.015, LightUnits.meshPower_W(0.5f, 0.015), warm, true, 0.5f),
+        new MeshLight("lamp-2", 6, INVISIBLE_EMITTER, 0.03, LightUnits.meshPower_W(0.5f, 0.03), warm, false, 0.5f));
   }
 
   /** Writes the JSON of the fixed inputs into {@code folder}, next to {@link #writeGlb}'s file, and returns it parsed. */
@@ -131,8 +160,8 @@ class RenderJsonWriterTest {
     String hash = writeGlb(folder, camera);
     ExportReport report = new ExportReport();
     report.add("G6", "removedTriangles", 12);
-    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(), points(), objects(), 2, false, GROUND_COLOR,
-        hash, report, config, folder.resolve(PackageCheck.JSON_NAME));
+    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(), points(), meshLights(), objects(), 2, false,
+        GROUND_COLOR, hash, report, config, folder.resolve(PackageCheck.JSON_NAME));
     return PackageCheck.readJson(folder);
   }
 
@@ -236,8 +265,8 @@ class RenderJsonWriterTest {
     CameraPose pose = CameraExporter.compute(fisheye, shape[0], shape[1]);
 
     RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
-        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(), new ExportReport(), config,
-        tempDir.resolve(PackageCheck.JSON_NAME));
+        Collections.<MeshLight>emptyList(), Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME));
 
     JsonNode render = PackageCheck.readJson(tempDir);
     assertEquals(shape[0], render.get("image").get("width").asInt(), "the requested width");
@@ -250,8 +279,8 @@ class RenderJsonWriterTest {
     CameraPose pose = normalLensCamera(640, 480);
 
     RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
-        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(), new ExportReport(), config,
-        tempDir.resolve(PackageCheck.JSON_NAME));
+        Collections.<MeshLight>emptyList(), Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME));
 
     assertEquals("{\"width\":640,\"height\":480}", PackageCheck.readJson(tempDir).get("image").toString(),
         "the image and the camera's field of view come from one size; the writer does not recompute it");
@@ -280,15 +309,14 @@ class RenderJsonWriterTest {
 
   @Test
   @Tag("AC-10-1")
-  void AC_10_1_lightsHoldTheCalibrationThePointSourcesAndNoMeshOrAreaLights() throws Exception {
+  void AC_10_1_lightsHoldTheCalibrationThePointSourcesAndNoAreaLights() throws Exception {
     JsonNode lights = writePackage(tempDir).get("lights");
     JsonNode units = tunables().get("lightUnits");
     JsonNode point = lights.get("point").get(0);
 
     assertEquals("sunflow-parity-v1", lights.get("calibration").get("model").asText());
     assertEquals(units.get("kPoint_W").asDouble(), lights.get("calibration").get("kPoint_W").asDouble(), 0);
-    assertEquals("[]", lights.get("mesh").toString(), "Phase 1: no mesh lights");
-    assertEquals("[]", lights.get("area").toString(), "Phase 1: no ceiling lights");
+    assertEquals("[]", lights.get("area").toString(), "no ceiling lights yet");
     assertEquals(1, lights.get("point").size());
     assertEquals("lamp-1", point.get("objectId").asText());
     assertEquals(0, point.get("sourceIndex").asInt());
@@ -296,6 +324,65 @@ class RenderJsonWriterTest {
     assertEquals(0.0325, point.get("radius_m").asDouble(), 0);
     assertEquals(units.get("kPoint_W").asDouble() * 0.25, point.get("power_W").asDouble(), 1e-9);
     assertEquals(0.5, point.get("sh3dPower").asDouble(), 0);
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  void AC_10_1_meshLightsAreWrittenPerTheSchema() throws Exception {
+    JsonNode mesh = writePackage(tempDir).get("lights").get("mesh");
+    JsonNode units = tunables().get("lightUnits");
+    File schemaFile = new File(System.getProperty("sunroom.repoRoot"), "schema/sh3d_render.schema.json");
+    JsonNode required = JSON.readTree(schemaFile).get("properties").get("lights").get("properties").get("mesh")
+        .get("items").get("required");
+
+    assertEquals(2, mesh.size(), "one entry per (node, material)");
+    for (JsonNode entry : mesh) {
+      List<String> keys = new ArrayList<String>();
+      entry.fieldNames().forEachRemaining(keys::add);
+      assertEquals(required.toString(), JSON.valueToTree(keys).toString(),
+          "the schema's keys in the schema's order, nothing else (additionalProperties: false)");
+    }
+    JsonNode visible = mesh.get(0);
+    JsonNode invisible = mesh.get(1);
+    assertEquals("lamp-2", visible.get("objectId").asText());
+    assertEquals(6, visible.get("node").asInt(), "the glTF node that carries the lamp's mesh");
+    assertEquals(VISIBLE_EMITTER, visible.get("material").asInt(), "the glTF material of its primitives");
+    assertEquals(0.015, visible.get("area_m2").asDouble(), 0);
+    assertEquals(units.get("kPoint_W").asDouble() * 0.25 * 0.015 / units.get("aRef_m2").asDouble(),
+        visible.get("power_W").asDouble(), 1e-9, "K_POINT * P^2 * area / A_REF");
+    assertTrue(visible.get("visibleToCamera").asBoolean());
+    assertEquals(0.5, visible.get("sh3dPower").asDouble(), 0);
+    assertEquals(1, visible.get("color").get(0).asDouble(), 1e-6, "lin(d) * lin(home) / lin(0xD0)");
+    assertEquals(0.5, visible.get("color").get(2).asDouble(), 1e-6);
+    assertEquals(INVISIBLE_EMITTER, invisible.get("material").asInt());
+    assertFalse(invisible.get("visibleToCamera").asBoolean(), "the fully transparent emitter");
+    assertEquals(2 * visible.get("power_W").asDouble(), invisible.get("power_W").asDouble(), 1e-9,
+        "twice the area, twice the watts");
+  }
+
+  @Test
+  void aMeshLightTheSchemaCannotHoldIsRefused() {
+    float[] white = {1, 1, 1};
+    assertThrows(IllegalArgumentException.class, () -> new MeshLight("lamp", 6, 1, 0, 1, white, true, 0.5),
+        "area_m2 must be above 0");
+    assertThrows(IllegalArgumentException.class, () -> new MeshLight("lamp", 6, 1, 0.1, 0, white, true, 0.5),
+        "power_W must be above 0");
+    assertThrows(IllegalArgumentException.class,
+        () -> new MeshLight("lamp", 6, 1, Double.NaN, 1, white, true, 0.5), "area_m2 NaN");
+    assertThrows(IllegalArgumentException.class,
+        () -> new MeshLight("lamp", 6, 1, 0.1, Double.POSITIVE_INFINITY, white, true, 0.5), "power_W infinite");
+    assertThrows(IllegalArgumentException.class, () -> new MeshLight("lamp", -1, 1, 0.1, 1, white, true, 0.5),
+        "a glTF node index");
+    assertThrows(IllegalArgumentException.class, () -> new MeshLight("lamp", 6, -1, 0.1, 1, white, true, 0.5),
+        "a glTF material index");
+    assertThrows(IllegalArgumentException.class, () -> new MeshLight("lamp", 6, 1, 0.1, 1, white, true, 1.5),
+        "sh3dPower stops at 1");
+    assertThrows(IllegalArgumentException.class, () -> new MeshLight("lamp", 6, 1, 0.1, 1, white, true, 0),
+        "a lamp at power 0 has no mesh light (AC-11-1)");
+    assertThrows(IllegalArgumentException.class,
+        () -> new MeshLight("lamp", 6, 1, 0.1, 1, new float[] {1, 1}, true, 0.5), "three channels");
+    assertThrows(IllegalArgumentException.class,
+        () -> new MeshLight("lamp", 6, 1, 0.1, 1, new float[] {1, -0.1f, 1}, true, 0.5), "no negative channel");
   }
 
   @Test
@@ -323,8 +410,8 @@ class RenderJsonWriterTest {
 
     assertThrows(IllegalArgumentException.class, () -> RenderJsonWriter.write(options(10, 10),
         normalLensCamera(10, 10), noonInJune(), Collections.singletonList(unplaced),
-        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(), new ExportReport(), config,
-        tempDir.resolve(PackageCheck.JSON_NAME)));
+        Collections.<MeshLight>emptyList(), Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME)));
   }
 
   @Test

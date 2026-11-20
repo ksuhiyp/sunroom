@@ -27,12 +27,14 @@ import javax.media.j3d.TransparencyAttributes;
  * group (728-730), and each {@code Shape3D} is exported unless it is hidden (G5, 754-758):
  * <ul>
  *   <li>invisible ({@code RenderingAttributes.visible} false): skipped, {@code G5.invisibleShapes};</li>
- *   <li>transparency exactly 1 (738-739): skipped, {@code G5.transparentShapes}, or
- *       {@code G10.skippedInvisibleEmitters} for a light-source shape (in SH3D an invisible mesh light; Phase 1 has
- *       no mesh lights);</li>
- *   <li>a light-source shape, its appearance named in {@code lightSourceMaterialNames} (741-752), otherwise exports as
- *       an ordinary material in Phase 1 and is counted, {@code G10.lightSourceShapes}.</li>
+ *   <li>transparency exactly 1 (738-739): skipped, {@code G5.transparentShapes}, unless a light-source shape;</li>
+ *   <li>a light-source shape, its appearance named in {@code lightSourceMaterialNames} (741-752), is exported with
+ *       {@link ExtractedPrimitive#lightSource()} set and counted, {@code G10.lightSourceShapes}: it emits (G10, T2).
+ *       A fully transparent one is kept too (757-758) and also counted, {@code G10.invisibleEmitters}: in SH3D it is a
+ *       mesh light the camera does not see ({@code invisible_triangle_mesh_light}, 1222).</li>
  * </ul>
+ * The caller passes the names only for a lamp whose power is above 0, as SH3D emits only then (776): at power 0 the
+ * shapes are ordinary, and a fully transparent one is skipped like any other.
  * The shape's name (its user data, 759) sets the mirror flag of its {@link MaterialInput}; its appearance gives the
  * {@link ShapeState} (763-796); every geometry array goes through {@link GeometryExtractor} (806-810), which also
  * counts lines (D1) and the G6, G7 and G8 rules. Differences from the original: an appearance-less shape is not
@@ -61,7 +63,8 @@ public final class SceneGraphWalker {
    * @param node the root of one item's scene graph, not live
    * @param itemKind {@code wall}, {@code room}, {@code ground} or {@code furniture} (see {@link MaterialInput})
    * @param ignoreTransparency true for walls, rooms and the ground (G4, PR:252, 264)
-   * @param lightSourceMaterialNames the light's light-source material names, or null for an item that is no light
+   * @param lightSourceMaterialNames the light's light-source material names when its power is above 0, or null for
+   *     an item that is no light or a light that is off
    * @param consumer receives each primitive, in scene-graph order
    * @param report receives the counters
    * @throws IllegalArgumentException if {@code itemKind} is not one of {@link MaterialInput#ITEM_KINDS}
@@ -107,16 +110,15 @@ public final class SceneGraphWalker {
       report.add("G5", "invisibleShapes", 1);
       return;
     }
-    if (transparent) {
-      if (lightSourceShape) {
-        report.add("G10", "skippedInvisibleEmitters", 1);
-      } else {
-        report.add("G5", "transparentShapes", 1);
-      }
+    if (transparent && !lightSourceShape) {
+      report.add("G5", "transparentShapes", 1);
       return;
     }
     if (lightSourceShape) {
       report.add("G10", "lightSourceShapes", 1);
+      if (transparent) {
+        report.add("G10", "invisibleEmitters", 1);
+      }
     }
 
     String shapeName = shape.getUserData() instanceof String ? (String)shape.getUserData() : null;
@@ -127,10 +129,16 @@ public final class SceneGraphWalker {
       if (geometry instanceof GeometryArray) {
         ExtractedPrimitive primitive = GeometryExtractor.extract((GeometryArray)geometry, transform, state, report);
         if (primitive != null) {
-          consumer.accept(primitive);
+          consumer.accept(lightSourceShape ? lightSource(primitive) : primitive);
         }
       }
     }
+  }
+
+  /** The same primitive, marked as a light source: the arrays are shared, as nobody changes them. */
+  private static ExtractedPrimitive lightSource(ExtractedPrimitive primitive) {
+    return new ExtractedPrimitive(primitive.positions(), primitive.normals(), primitive.uvs(), primitive.indices(),
+        primitive.doubleSided(), primitive.material(), true);
   }
 
   /** True if the appearance's name is one of the light-source material names (PR:740-752). */

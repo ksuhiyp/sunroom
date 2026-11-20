@@ -379,6 +379,32 @@ class MaterialMapperTest {
     assertColor(new double[] {1, 1, 1}, 1, material, "SunFlow's mirror shader defaults to white when PR:1273 sets no colour");
   }
 
+  // ---- light-source shapes (G10) ----
+
+  @Test
+  @Tag("AC-11-2")
+  void AC_11_2_aLightSourceMaterialIsEmissive() throws IOException {
+    MaterialInput input = lit("furniture", 32f, 0f);
+    JsonNode plain = map(input);
+
+    JsonNode emissive = written(MaterialMapper.emissive(
+        MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config), new float[] {0.5f, 0.25f, 0.125f}));
+    JsonNode bright = written(MaterialMapper.emissive(
+        MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config), new float[] {2f, 1f, 0.5f}));
+
+    assertEquals("[0.5,0.25,0.125]", emissive.get("emissiveFactor").toString(),
+        "a colour within 0..1 is the emissive factor as it is");
+    assertEquals("[1.0,0.5,0.25]", bright.get("emissiveFactor").toString(),
+        "a colour above 1 is divided by its largest channel: glTF's factor stops at 1");
+    ((com.fasterxml.jackson.databind.node.ObjectNode) emissive).remove("emissiveFactor");
+    assertEquals(plain, emissive, "the emitter keeps the material of its case (here lit); only the emission is added");
+    assertFalse(plain.has("emissiveFactor"), "an ordinary material has no emission, so GlbWriter never merges the two");
+    JsonNode black = written(MaterialMapper.emissive(
+        MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config), new float[] {0, 0, 0}));
+    assertEquals("[0.0,0.0,0.0]", black.get("emissiveFactor").toString(),
+        "a black emitter still says it is one");
+  }
+
   // ---- shape of the result ----
 
   @Test

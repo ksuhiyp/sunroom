@@ -60,7 +60,45 @@ class LightUnitsTest {
         "the P squared law of SunFlow's 5 P^2 / r^2 (PR:1423)");
   }
 
+  @Test
+  @Tag("AC-11-3")
+  void AC_11_3_meshPowerIsKPointPSquaredTimesAreaOverARef() throws IOException {
+    double kPoint = tunable("lightUnits", "kPoint_W");
+    double aRef = tunable("lightUnits", "aRef_m2");
+
+    assertEquals(kPoint * 0.25, LightUnits.meshPower_W(0.5f, aRef), TIGHT,
+        "P 0.5 over A_REF: one point source of the same P (60 W at kPoint_W 240)");
+    assertEquals(LightUnits.pointPower_W(0.5f), LightUnits.meshPower_W(0.5f, aRef), TIGHT,
+        "A_REF is the area at which a white mesh light equals a white point source (contract section 8)");
+    assertEquals(2 * kPoint * 0.25, LightUnits.meshPower_W(0.5f, 2 * aRef), TIGHT,
+        "twice the area, twice the watts (120 W at kPoint_W 240)");
+    assertEquals(4, LightUnits.meshPower_W(1f, aRef) / LightUnits.meshPower_W(0.5f, aRef), TIGHT,
+        "the P squared law of SunFlow's 32 P^2 (PR:788-790)");
+    assertEquals(0, LightUnits.meshPower_W(0f, aRef), 0);
+    assertEquals(0, LightUnits.meshPower_W(0.5f, 0), 0);
+  }
+
   // ---- colour ----
+
+  @Test
+  @Tag("AC-11-3")
+  void AC_11_3_meshColourIsDiffuseTimesHomeLightColour() {
+    float[] diffuseLinear = {0.8f, 0.5f, 0.2f};
+    int home = 0xFFE0C0;
+
+    float[] color = LightUnits.meshColor(diffuseLinear, home);
+
+    int[] homeBytes = {(home >> 16) & 0xFF, (home >> 8) & 0xFF, home & 0xFF};
+    double[] expected = new double[3];
+    for (int i = 0; i < 3; i++) {
+      expected[i] = diffuseLinear[i] * lin(homeBytes[i] / 255.0) / lin(0xD0 / 255.0);
+    }
+    assertArrayEquals(expected, toDouble(color), TIGHT, "lin(d) * lin(home) / lin(0xD0), per channel");
+    assertArrayEquals(new double[] {1, 1, 1}, toDouble(LightUnits.meshColor(new float[] {1, 1, 1}, 0xD0D0D0)), TIGHT,
+        "a white emitter under the default home light colour is exactly white");
+    assertArrayEquals(toDouble(new float[] {0.8f, 0.5f, 0.2f}), toDouble(diffuseLinear), 0,
+        "the diffuse colour is not changed");
+  }
 
   @Test
   @Tag("AC-11-3")

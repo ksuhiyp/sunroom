@@ -15,9 +15,12 @@ import java.util.Map;
  * <p>The scale constants come from config/tunables.json through {@link ExportConfig} ({@code lightUnits.*}); the
  * class loads them once. SunFlow's own formulas are the model (v1 keeps SunFlow's relative brightness):
  * a point source has radiance {@code 5 P^2 / r^2 * colour * home light colour}
- * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:1420-1428), which emits
- * {@code 20 pi^2 P^2 c h} whatever its radius, so the contract gives every source {@code kPoint_W * P^2}.
- * Mesh and ceiling lights (T2, T3) are Phase 2 and have no conversion here yet.
+ * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:1420-1428, {@code PR:} below),
+ * which emits {@code 20 pi^2 P^2 c h} whatever its radius, so the contract gives every source {@code kPoint_W * P^2}.
+ * A mesh light (T2) is a one-sided triangle mesh of radiance {@code 32 P^2 * diffuse * home light colour}
+ * (PR:788-790, 1216-1222), which emits {@code 32 pi P^2 d h A}: in proportion to its area, so the contract gives it
+ * {@code kPoint_W * P^2 * A / aRef_m2}, {@code aRef_m2} being the area at which a white mesh light equals a white point
+ * source. The ceiling light (T3) has no conversion here yet.
  */
 public final class LightUnits {
   /**
@@ -46,6 +49,27 @@ public final class LightUnits {
   /** The power in watts of one point source of a light of SH3D power {@code power} (0 to 1): {@code kPoint_W * P^2}. */
   public static double pointPower_W(float power) {
     return Constants.K_POINT_W * power * power;
+  }
+
+  /**
+   * The power in watts of the light-source shapes of a light of SH3D power {@code power} (0 to 1) that emit over
+   * {@code area_m2} square metres (T2): {@code kPoint_W * P^2 * area / aRef_m2}. Proportional to the area, so a lamp's
+   * power is the same whether its emitting area is one mesh light or several.
+   */
+  public static double meshPower_W(float power, double area_m2) {
+    return Constants.K_POINT_W * power * power * area_m2 / Constants.A_REF_M2;
+  }
+
+  /**
+   * A mesh light's linear colour, 1 = white under the default home light colour:
+   * {@code lin(d) * lin(home light colour) / lin(0xD0)} per channel (T2). May exceed 1.
+   *
+   * @param diffuseLinear the light-source shape's diffuse colour (PR:778-787), already linear; not changed
+   * @param homeLightColor the home's light colour, 0xRRGGBB
+   */
+  public static float[] meshColor(float[] diffuseLinear, int homeLightColor) {
+    float[] home = homeLightColor(homeLightColor);
+    return new float[] {diffuseLinear[0] * home[0], diffuseLinear[1] * home[1], diffuseLinear[2] * home[2]};
   }
 
   /**

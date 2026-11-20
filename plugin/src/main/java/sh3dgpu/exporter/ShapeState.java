@@ -42,9 +42,9 @@ public final class ShapeState {
    *
    * <p>Source: vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:763-796. Defaults
    * {@code CULL_BACK}, no flip, no generation and an identity texture transform, as there, when the appearance or
-   * the attributes are missing. The light-source branch (PR:776-790) is not copied: in Phase 1 a light-source shape
-   * exports as an ordinary material (Plan 2 rulings), and fully transparent shapes never reach this point
-   * ({@link SceneGraphWalker}), so the generation and the texture transform are always read (PR:791-796).
+   * the attributes are missing. The light-source branch (PR:776-790) is not copied: a light-source shape, fully
+   * transparent or not, exports its own material with the emission added ({@link MaterialMapper#emissive}) rather
+   * than SunFlow's bare light, so the generation and the texture transform are always read (PR:791-796).
    */
   static ShapeState read(Appearance appearance, MaterialInput material) {
     int cullFace = PolygonAttributes.CULL_BACK;

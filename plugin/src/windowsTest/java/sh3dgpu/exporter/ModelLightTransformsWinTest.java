@@ -8,12 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
+import static sh3dgpu.exporter.CatalogLamps.catalogLamp;
 
-import com.eteks.sweethome3d.io.DefaultFurnitureCatalog;
 import com.eteks.sweethome3d.model.CatalogLight;
-import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
-import com.eteks.sweethome3d.model.FurnitureCategory;
 import com.eteks.sweethome3d.model.HomeLight;
 import com.eteks.sweethome3d.model.LightSource;
 import com.eteks.sweethome3d.model.PieceOfFurniture;
@@ -32,8 +29,8 @@ import org.junit.jupiter.api.Test;
  * G17 with the real {@link ModelLightTransforms}: where each light source of a light lands in Java 3D world
  * coordinates (centimetres, Y up) once the light is pitched, or its model is deformed, as SH3D's own photo renderer
  * places it. Loading models needs Java 3D, which refuses headless mode, so this runs on Windows in SH3D's own Java.
- * The catalog lights come from SH3D's default catalog (lib/Furniture.jar, on the launcher's class path); the
- * adjustable lamp is a model in the windowsTest resources.
+ * The catalog lights come from SH3D's default catalog ({@link CatalogLamps}); the adjustable lamp is a model in the
+ * windowsTest resources.
  */
 class ModelLightTransformsWinTest {
   /** Catalog ids, not names: names change with the user's language. */
@@ -47,18 +44,6 @@ class ModelLightTransformsWinTest {
   private final ModelLightTransforms transforms = new ModelLightTransforms();
 
   // ---- helpers ----
-
-  private static HomeLight catalogLamp(String id) {
-    for (FurnitureCategory category : new DefaultFurnitureCatalog().getCategories()) {
-      for (CatalogPieceOfFurniture piece : category.getFurniture()) {
-        if (piece instanceof CatalogLight && id.equals(piece.getId())) {
-          return new HomeLight((CatalogLight) piece);
-        }
-      }
-    }
-    fail("SH3D's default catalog has no light with id " + id + " (is lib/Furniture.jar on the class path?)");
-    return null;
-  }
 
   /** A 100 x 100 x 200 cm adjustable lamp (resource model), a source in the arm and one in the base. */
   private static HomeLight adjustableLamp() {

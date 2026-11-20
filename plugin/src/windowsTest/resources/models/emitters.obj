@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Sunroom windowsTest model: a lamp whose light-source shapes are two squares, one of them fully transparent
+# (Review Focus 4 of Phase 2 Plan 2). Bounds 1 x 1 x 1 (Java 3D axes, y up), so as a 100 cm piece one model unit
+# is one metre. Every face wound counter-clockwise seen from the side it faces.
+#   base (material base): the floor square, y 0, x 0..1, z 0..1, facing up; not a light source.
+#   bulb (material bulb): y 1, x 0..0.5, z 0..0.5, facing down: 0.25 square units.
+#   glow (material glow, d 0, so transparency 1): y 0.5, x 0..1, z 0.5..1, facing down: 0.5 square units.
+mtllib emitters.mtl
+v 0 0 0
+v 0 0 1
+v 1 0 1
+v 1 0 0
+v 0 1 0
+v 0.5 1 0
+v 0.5 1 0.5
+v 0 1 0.5
+v 0 0.5 0.5
+v 1 0.5 0.5
+v 1 0.5 1
+v 0 0.5 1
+g base
+usemtl base
+f 1 2 3 4
+g bulb
+usemtl bulb
+f 5 6 7 8
+g glow
+usemtl glow
+f 9 10 11 12

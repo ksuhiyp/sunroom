@@ -343,13 +343,22 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
 - **Package:** `scene.glb` + `scene.sh3d_render.json` in a folder named after the home (§1's `<name>` is `scene`).
   Export Render Scene… defaults to `%LOCALAPPDATA%\Sunroom\exports\<home>-<yyyyMMdd-HHmmss>\`
   (`~/.local/share/Sunroom/exports` outside Windows).
-- **Lights:** point sources only (§8). `lights.mesh` and `lights.area` are empty arrays: light-source shapes (G10)
-  export as ordinary materials (`G10.lightSourceShapes`), fully transparent ones are skipped
-  (`G10.skippedInvisibleEmitters`), and a light with light-source material names gets no point light
-  (`G16.lightsWithoutPointSources`); no ceiling light (T3). Power above 1 is capped (`T1.clampedPowers`). A source
-  without a diameter gets SH3D's 3.25 cm default radius, silently, as PR:1440–1444 does; one whose diameter × width
-  gives a radius that is not a positive finite number (a diameter of 0) gets the same default and is counted
-  (`T1.defaultedRadii`). Hidden pieces inside a visible group give neither geometry nor light (R13).
+- **Lights:** point sources and mesh lights (§8); `lights.area` is an empty array (no ceiling light, T3). A light
+  with light-source material names gets no point light (`G16.lightsWithoutPointSources`). When its power is above 0,
+  its light-source shapes (G10, `G10.lightSourceShapes`) are mesh lights (Phase 2 Plan 2): each keeps the material of
+  its §5 case with `emissiveFactor` = colour / max(1, largest channel) added (visual only), and `lights.mesh[]` has
+  one entry per (glTF node of the light's mesh, glTF material), the pair the renderer matches primitives by:
+  `area_m2` = the sum of those primitives' triangle areas in C, `power_W` = `K_POINT · P² · area_m2 / A_REF` (the
+  light's power spread over its primitives by area), colour = lin(the Material's diffuse colour, else the
+  ColoringAttributes colour, else black; PR:778–787) · `homeLightColor`, and `visibleToCamera` false when every one of
+  them is fully transparent: those are emitters now, no longer skipped (`G10.invisibleEmitters`; SunFlow's
+  `invisible_triangle_mesh_light`, PR:1222). A material whose triangles have no area gets no entry
+  (`G10.emittersWithoutArea`). At power 0 the shapes export as ordinary materials and a fully transparent one is
+  skipped (`G5.transparentShapes`). Power above 1 is capped, once per light, for point sources and mesh lights alike
+  (`T1.clampedPowers`). A source without a diameter gets SH3D's 3.25 cm default radius, silently, as PR:1440–1444
+  does; one whose diameter × width gives a radius that is not a positive finite number (a diameter of 0) gets the same
+  default and is counted (`T1.defaultedRadii`). Hidden pieces inside a visible group give neither geometry nor light
+  (R13).
 - **Sky:** no sky texture (G11 is Phase 2): `sky.mode` is `physical` by day and `none` at night;
   `sky.groundAlbedo` only with the physical sky.
 - **Items:** 3D labels and polylines are skipped (`D1.skippedItems`), line geometry too (`D1.lineGeometries`).

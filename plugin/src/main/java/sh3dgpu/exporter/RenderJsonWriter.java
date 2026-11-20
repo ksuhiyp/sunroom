@@ -19,8 +19,7 @@ import java.util.Map;
  * (docs/scene-contract.md): everything the {@code .glb} cannot say, keyed in the schema's order. The file is UTF-8
  * whatever the platform's default (ruling R6, Review Focus 1).
  *
- * <p>Phase 1 writes {@code lights.mesh} and {@code lights.area} empty (plan ruling: light-source shapes export as
- * ordinary materials, the ceiling light option is Phase 2), and no sky texture (G11 is Phase 2).
+ * <p>{@code lights.area} is written empty (the ceiling light option comes later), and there is no sky texture (G11).
  */
 public final class RenderJsonWriter {
   /** The contract version this writer follows. */
@@ -53,6 +52,7 @@ public final class RenderJsonWriter {
    *     the document's {@code image}
    * @param sunSky the compass, sun and sky
    * @param points the point sources, each carrying its glTF node ({@link PointSource#withNode})
+   * @param meshLights the mesh lights, one per (lamp node, glTF material) of light-source shapes (G10, T2)
    * @param objects the exported items, ground included
    * @param groundNode the ground's glTF node
    * @param groundTextured whether the ground has a texture
@@ -64,8 +64,9 @@ public final class RenderJsonWriter {
    * @throws IllegalArgumentException if a point source has no glTF node
    */
   public static void write(ExportOptions options, CameraPose camera, SunSkyInfo sunSky, List<PointSource> points,
-                           List<ObjectEntry> objects, int groundNode, boolean groundTextured, int groundColor,
-                           String glbSha256, ExportReport report, ExportConfig config, Path jsonFile)
+                           List<MeshLight> meshLights, List<ObjectEntry> objects, int groundNode,
+                           boolean groundTextured, int groundColor, String glbSha256, ExportReport report,
+                           ExportConfig config, Path jsonFile)
       throws IOException {
     Map<String, Object> document = new LinkedHashMap<String, Object>();
     document.put("contractVersion", CONTRACT_VERSION);
@@ -75,7 +76,7 @@ public final class RenderJsonWriter {
     document.put("image", map("width", camera.imageWidth(), "height", camera.imageHeight()));   // G13, TH-25
     document.put("camera", camera(camera));
     document.put("environment", environment(sunSky, groundNode, groundTextured, groundColor));
-    document.put("lights", lights(points));
+    document.put("lights", lights(points, meshLights));
     document.put("objects", objects(objects));
     document.put("quality", quality(options, config));
     document.put("imagePipeline", map("tonemap", "auto", "exposure_EV", options.exposureEv(), "output", "sRGB"));
@@ -130,8 +131,8 @@ public final class RenderJsonWriter {
         "homeLightColor", list(sunSky.homeLightColor()));
   }
 
-  /** docs/scene-contract.md section 8; Phase 1 has point lights only. */
-  private static Map<String, Object> lights(List<PointSource> points) {
+  /** docs/scene-contract.md section 8: point and mesh lights, no ceiling light yet. */
+  private static Map<String, Object> lights(List<PointSource> points, List<MeshLight> meshLights) {
     List<Object> point = new ArrayList<Object>();
     for (PointSource source : points) {
       if (source.node() == PointSource.NO_NODE) {
@@ -142,8 +143,13 @@ public final class RenderJsonWriter {
           "position", list(source.position()), "radius_m", source.radius_m(), "power_W", source.power_W(),
           "color", list(source.color()), "sh3dPower", source.sh3dPower()));
     }
-    return map("calibration", LightUnits.calibration(), "point", point,
-        "mesh", Collections.emptyList(), "area", Collections.emptyList());
+    List<Object> mesh = new ArrayList<Object>();
+    for (MeshLight light : meshLights) {
+      mesh.add(map("objectId", light.objectId(), "node", light.node(), "material", light.material(),
+          "area_m2", light.area_m2(), "power_W", light.power_W(), "color", list(light.color()),
+          "visibleToCamera", light.visibleToCamera(), "sh3dPower", light.sh3dPower()));
+    }
+    return map("calibration", LightUnits.calibration(), "point", point, "mesh", mesh, "area", Collections.emptyList());
   }
 
   /** docs/scene-contract.md section 10. */

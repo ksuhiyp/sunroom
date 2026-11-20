@@ -85,6 +85,66 @@ public final class Glb {
     }
   }
 
+  /**
+   * The values of a {@code FLOAT} accessor ({@code VEC3}, {@code VEC2} or {@code SCALAR}), tightly packed as
+   * {@link GlbWriter} writes them.
+   *
+   * @throws IllegalArgumentException if the accessor is not {@code FLOAT} or its view is interleaved
+   */
+  public float[] floats(int accessor) {
+    JsonNode a = json.get("accessors").get(accessor);
+    requireComponentType(a, 5126, accessor);
+    int components = components(a.get("type").asText());
+    float[] values = new float[a.get("count").asInt() * components];
+    data(a, 4 * components, accessor).asFloatBuffer().get(values);
+    return values;
+  }
+
+  /**
+   * The values of an {@code UNSIGNED_INT} {@code SCALAR} accessor (an index accessor).
+   *
+   * @throws IllegalArgumentException if the accessor is not {@code UNSIGNED_INT} or its view is interleaved
+   */
+  public int[] ints(int accessor) {
+    JsonNode a = json.get("accessors").get(accessor);
+    requireComponentType(a, 5125, accessor);
+    int[] values = new int[a.get("count").asInt()];
+    data(a, 4, accessor).asIntBuffer().get(values);
+    return values;
+  }
+
+  private ByteBuffer data(JsonNode a, int bytesPerElement, int accessor) {
+    JsonNode view = json.get("bufferViews").get(a.get("bufferView").asInt());
+    if (view.has("byteStride") && view.get("byteStride").asInt() != bytesPerElement) {
+      throw new IllegalArgumentException("accessor " + accessor + " is interleaved");
+    }
+    int start = binStart + view.path("byteOffset").asInt(0) + a.path("byteOffset").asInt(0);
+    return ByteBuffer.wrap(bytes, start, a.get("count").asInt() * bytesPerElement).slice()
+        .order(ByteOrder.LITTLE_ENDIAN);
+  }
+
+  private static void requireComponentType(JsonNode a, int componentType, int accessor) {
+    if (a.get("componentType").asInt() != componentType) {
+      throw new IllegalArgumentException("accessor " + accessor + " has componentType "
+          + a.get("componentType").asInt() + ", not " + componentType);
+    }
+  }
+
+  private static int components(String type) {
+    switch (type) {
+      case "SCALAR":
+        return 1;
+      case "VEC2":
+        return 2;
+      case "VEC3":
+        return 3;
+      case "VEC4":
+        return 4;
+      default:
+        throw new IllegalArgumentException("accessor type " + type);
+    }
+  }
+
   /** Index of the last JSON byte that is not a space, plus one (the end of the JSON text itself). */
   public int jsonTextEnd() {
     int end = 20 + jsonLength;

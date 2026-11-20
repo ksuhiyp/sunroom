@@ -2,7 +2,7 @@
   "lightUnits": {
     "kPoint_W": 240,
     "aRef_m2": 0.05007,
-    "kCeilingFactor": 0.0281,
+    "kCeilingFactor": 0.04101,
     "luminousEfficacy_lm_per_W": 13.3
   },
   "ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},

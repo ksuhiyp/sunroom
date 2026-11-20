@@ -5,7 +5,8 @@ Status: **draft for review**, Phase 0 step 3, 16 Nov 2026. The renderer side is 
 Plan 2, §5). The exporter side is built
 too (Phase 1 Plan 2, package `sh3dgpu.exporter`, 17 Nov 2026): the four required golden homes export, pass the glTF
 validator and the schema, and render on the GPU (M2, `docs/phase1-log.md`). What the exporter writes of this contract
-(Phase 1, with Phase 2 Plan 2's mesh lights, ceiling lights, sky texture and brightness, 20 Nov 2026): §12.
+(Phase 1, with Phase 2 Plan 2's mesh lights, sky texture and brightness, 20 Nov 2026, and the look fixes' ceiling
+spheres, plugin and renderer 0.3.0): §12.
 Source citations use the abbreviations of `docs/audit/sunflow-tuning.md` (PR, APR, YR, PRP,
 HPF3D), all under `vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/`.
 
@@ -309,14 +310,16 @@ formulas with c = colour byte (0–255), h = home light colour byte, d = diffuse
 | --- | --- | --- | --- |
 | Point source (T1) | sphere r, L = 5P²/r² · c · h (PR:1423–1428) | 4π²r²·L = **20π²·P²·c·h**: radius cancels | `power_W = K_POINT · P²` per source |
 | Mesh light (T2) | one-sided triangle mesh, L = 32P²·d·h (PR:788–790) | π·L·A = 32π·P²·d·h·A | `power_W = K_POINT · P² · A / A_REF`, A = emitting area |
-| Ceiling light (T3) | sphere r 20 cm, L = (√area/3)·(cc/0xD0)·(h/255) (PR:347–353) | 4π²·400·L | `power_W = K_CEILING · √(area_m²)` per room |
+| Ceiling light (T3) | sphere r 20 cm, L = (√area/3)·(cc/0xD0)·(h/255) (PR:347–353) | 4π²·400·L | `power_W = K_CEILING · √(area_m²)` per room, as the same 20 cm sphere |
 
 `A_REF = 20π·255/32 cm² = 0.05007 m²` makes a white mesh light of that area equal one white
 point source of the same P, exactly as in SunFlow. `K_CEILING = 0.04101 · K_POINT` W per metre
-of √area gives the flux SunFlow's ceiling light emits (same ratio as SunFlow at default colours); the calibration of
-20 Nov 2026 sets `kCeilingFactor` to 0.0281 instead (calibration result, below), because the soft light over the whole
-ceiling (T3) puts more of the same flux on the floor and walls than SunFlow's sphere. Each point source of a
-multi-source lamp gets the full power, as in SunFlow (PR:1410–1413).
+of √area gives the flux SunFlow's ceiling light emits (same ratio as SunFlow at default colours). Phase 2 Plan 2 set
+`kCeilingFactor` to 0.0281 instead, because its soft light over the whole ceiling put more of the same flux on the floor
+and walls than SunFlow's sphere (calibration result of Plan 2, below); the look fixes gave the ceiling light SunFlow's own
+shape again (a 20 cm sphere, as the ceiling bullet below says), and the calibration of 20 Nov 2026 (look fixes, below)
+puts `kCeilingFactor` back at 0.04101. Each point source of a multi-source lamp gets the full power, as in SunFlow
+(PR:1410–1413).
 
 Colour (linear, per channel, 1 = white under default light colour):
 
@@ -326,14 +329,16 @@ mesh:    colour = lin(d)           · lin(homeLightColor) / lin(0xD0)
 ceiling: colour = lin(ceilingLightColor)/lin(0xD0) · lin(homeLightColor)/lin(0xD0)
 ```
 
-Constants (`lightUnits` in `config/tunables.json`; checked by the calibration of 20 Nov 2026 below, which set
-`kCeilingFactor`):
+Constants (`lightUnits` and `ceilingLight` in `config/tunables.json`; checked by the calibrations of 20 Nov 2026 below,
+which set `kCeilingFactor`):
 
 | Constant | Value | Why |
 | --- | --- | --- |
 | `K_POINT` | 240 W | SH3D default P = 0.5 → 60 W, a familiar bulb |
 | `A_REF` | 0.05007 m² | Derived from PR, not tuned |
-| `K_CEILING` | 6.744 W/m (= 0.0281 · K_POINT; was 9.84 W/m = 0.04101 · K_POINT, SunFlow's flux) | 9 m² → 20 W, 16 m² → 27 W, 36 m² → 40 W; calibrated (the factor that minimises the larger of the floor and wall errors, below) |
+| `K_CEILING` | 9.8424 W/m (= 0.04101 · K_POINT, SunFlow's flux; 6.744 W/m = 0.0281 · K_POINT for Plan 2's polygon light) | 9 m² → 29.5 W, 16 m² → 39.4 W, 36 m² → 59.1 W; calibrated with the sphere (ceiling vs point within 0.3 % of SunFlow's ratio on floor and wall, below) |
+| `ceilingLight.radius_m` | 0.20 m | SunFlow's sphere radius (PR:355) |
+| `ceilingLight.belowCeiling_m` | 0.25 m | How far under the ceiling SunFlow puts the sphere (PR:354) |
 | η | 13.3 lm/W | Incandescent-equivalent watts |
 
 What gets written:
@@ -364,21 +369,30 @@ What gets written:
   half space below and a point light spreads them over a sphere, so right below at 2 m the floor gets 4.0 times the
   light (planning measurement; 3.97 on the CPU, `test_scene_loader.py`'s AC-11-3 test). An entry that matches no
   primitive, or whose colour is black, adds no light (the first with a note).
-- **Ceiling light option** → no geometry in glTF. `lights.area[]` gets one polygon per room with
-  a visible ceiling on a visible level: the room outline 0.01 m below the ceiling height
-  (computed as PR:313–345), facing down, one-sided, invisible to camera. A soft area light, not
-  SunFlow's 20 cm sphere (T3). The outline is the area the room's points enclose (`new Area(room shape)`, as
-  `Room.getArea()` and the 3D view take it): each closed outline of it is one entry, so a self-crossing room gives one
-  per region and a region its outline goes round twice is lit once; an outline round a hole is cut through the hole
-  until no piece has one (a polygon holds no hole). The room's `K_CEILING · √area` is shared among its entries by area.
-  *Renderer note (LuxCore, `render-core`):* each entry is a mesh of its own, its polygon ear-clipped in its plane
-  (`polygons.py`, NumPy) and turned to face `normal`, with a black material emitting `power_W` in `color` as a mesh
-  light's does (efficacy η, `normalizebycolor` false). Invisible to the camera, it is also fully transparent
-  (`transparency` 0, object `camerainvisible`): no ray stops at it, so the ceiling 1 cm behind is seen and lit, lamps
-  under it still light the ceiling, and the light comes back off the ceiling into the room. (A light that stopped rays
-  left the ceiling black and the floor 5 % darker; the transparent one lights the floor as an opaque one does, to
-  0.02 %, PATHCPU.) LuxCore emits from the front face only, which is `oneSided`; an entry with `oneSided` false is
-  rendered one-sided with a note, one of no area adds a note, a black one is skipped.
+- **Ceiling light option** → no geometry in glTF. `lights.ceiling[]` gets one **sphere light** per room with a visible
+  ceiling on a visible level, as SunFlow's (PR:313–356; renderer and exporter 0.3.0, Phase 2 look fixes): its centre is
+  the room's centre in the plan (`room.getXCenter()`, `room.getYCenter()`, the middle of the bounds of the room's
+  points: for an L-shaped room it can fall outside the floor, and the sphere goes there all the same), at the ceiling
+  height computed there as PR:309–345 minus 0.25 m (`ceilingLight.belowCeiling_m`, PR:354), in frame C; its radius is
+  `radius_m` = 0.20 m (`ceilingLight.radius_m`, PR:355); `power_W` is the room's `K_CEILING · √area`, area being the area
+  the room's points enclose (`new Area(room shape)`, as `Room.getArea()` and the 3D view take it: a region the outline
+  goes round twice counts once, a hole is out); `color` as above; `visibleToCamera` false. Each entry is `{kind:
+  "ceilingLight", roomId, position, radius_m, power_W, color, visibleToCamera}`. One per room, whatever its outline.
+  `lights.ceiling` is optional in the schema (a package of exporter 0.2.0 has none); `lights.area[]` stays in the schema
+  and is written `[]`.
+  *Renderer note (LuxCore, `render-core`):* each entry is a LuxCore `sphere` light, exactly as a point light is: its
+  `position`, `radius` = `radius_m`, `color` as given (`normalizebycolor` false), `power` = `power_W` at efficacy η. It
+  stays in LuxCore's default light group 0, like every light but the sky marker (§7); it is not geometry, so no camera
+  ray ends at it and no ray stops at it (the ceiling above it is seen and lit as without a light, and the sphere lights
+  that ceiling, as SunFlow's does), and its radius gives the soft shadow of a 20 cm source (`test_scene_loader.py`:
+  an object under it shades the floor below, a penumbra 6 pixels wide where a 1 mm light has 3, and its watts give the
+  floor right below it the irradiance of a point light of the same watts to 0.8 %). A black entry is skipped; an entry
+  with `visibleToCamera` true (the exporter writes false) is rendered invisible too, with a note. A package
+  of renderer 0.2.0 (`lights.area` polygons, no `lights.ceiling`) is still rendered as it was: each polygon is a mesh of
+  its own, its polygon ear-clipped in its plane (`polygons.py`, NumPy) and turned to face `normal`, with a black material
+  emitting `power_W` in `color` as a mesh light's does, fully transparent and `camerainvisible` when `visibleToCamera`
+  is false, so that no ray stops at it (a light that stopped rays left the ceiling black and the floor 5 % darker, PATHCPU);
+  an entry with `oneSided` false is rendered one-sided with a note, one of no area adds a note.
 
 ### Calibration plan (Phase 2)
 
@@ -413,7 +427,7 @@ What gets written:
    two-sided.
 5. **Record** the calibration table in this file and the constants in config; Suhayb signs off on the images.
 
-**Calibration result (20 Nov 2026, renderer 0.2.0, RTX 3070 Ti; run folder
+**Calibration result of Phase 2 Plan 2, with the polygon ceiling light (20 Nov 2026, renderer 0.2.0, RTX 3070 Ti; run folder
 `%LOCALAPPDATA%\Sunroom\compare\20261120-130525-calibration`, its `calibration.md` holding all 89 rows).** Error =
 GPU ÷ expected − 1. "Equal flux" is the ratio the two engines' light shapes give at equal flux, direct light only:
 SunFlow's ceiling light is a 20 cm sphere 25 cm under the ceiling, the GPU's a Lambertian light over the whole
@@ -475,6 +489,31 @@ by day with its ceiling light on and off gives a GPU mean display luminance of 0
 exposure takes the difference back) and L̄ 30.103 and 29.067, so the ceiling light adds about 3.6 % to L̄ by day;
 SunFlow gives 0.4958 and 0.1332 (3.7 times).
 
+**Calibration result of the look fixes (20 Nov 2026, renderer 0.3.0, RTX 3070 Ti): the ceiling light as SunFlow's
+sphere.** The sphere is SunFlow's shape (§8, ceiling bullet), so the floor/wall split of the polygon light is gone and one
+factor fits both patches. The calibration homes' SunFlow references are Plan 2's (cached), the GPU packages are exported
+again by the plugin 0.3.0 (`lights.ceiling`) and rendered at Standard: all 15 cases, 89 rows. At the first value, Plan 2's
+0.0281, ceiling vs point (16 m² / P 0.5) was −31.7 % (floor) and −31.5 % (wall) off SunFlow's ratio (GPU 0.4496 against
+0.6581 and 0.6567; run `%LOCALAPPDATA%\Sunroom\compare\20261120-233511-calibration`): the same error on both patches, so
+a single factor of 1.4638 (floor) and 1.4607 (wall) corrects them, 0.04113 and 0.04104, which are SunFlow's flux, 0.04101,
+within 0.3 %. `kCeilingFactor` is set to **0.04101**, the derived value, not fitted to the last digit; re-rendered (run
+`...\compare\20261120-233946-calibration`, `calibration.md` with all 89 rows):
+
+| Check | Pair | Patch | SunFlow | Expected GPU | GPU | Error (0.0281 → 0.04101) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Ceiling vs point white | 16 m² / P 0.5 | floor | 0.6581 | 0.6581 | 0.6561 | −31.7 % → **−0.3 %** |
+| Ceiling vs point white | 16 m² / P 0.5 | wall | 0.6567 | 0.6567 | 0.6561 | −31.5 % → **−0.1 %** |
+| √area, ceiling | 36 / 16 m² | floor | 1.490 | 1.490 | 1.492 | +0.1 % |
+| √area, ceiling | 36 / 16 m² | wall | 0.7947 | 0.7947 | 0.7954 | +0.1 % |
+| √area, ceiling | 16 / 9 m² | floor | 1.338 | 1.338 | 1.328 | −0.8 % |
+| √area, ceiling | 16 / 9 m² | wall | 0.9304 | 0.9304 | 0.9298 | −0.1 % |
+
+The √area rows, which no constant could move under Plan 2's polygon (−35.8 % and −20.3 % on the floor), now hold within
+0.8 % (the 0.0281 run gave the same, they do not depend on the factor). Every other row is as in Plan 2 (P² law, colours,
+mesh vs point: within 10 %; none missed; the two mesh rows at P 1 on the floor are left out, SunFlow's patch clipped).
+The table's *Geometry* and *Equal-flux* columns (`plugin/tools/compare.py`) still describe Plan 2's polygon light against
+SunFlow's sphere and mean nothing for these runs: with the same shape the geometry factor is 1.
+
 Pass criteria: AC-11-1 (power 0 or off = no contribution), AC-11-3 (ordering and hue follow the
 table), AC-19-1 (ceiling light on/off).
 
@@ -529,23 +568,24 @@ Still open, minor:
 
 ## 12. The exporter: what it writes
 
-The exporter (`sh3dgpu.exporter`; Phase 1, 17 Nov 2026, with Phase 2 Plan 2's additions of 20 Nov 2026, plugin 0.2.0)
-writes this contract with these limits and choices, from the plans' rulings and the decisions of `docs/decisions.md`
+The exporter (`sh3dgpu.exporter`; Phase 1, 17 Nov 2026, with Phase 2 Plan 2's additions of 20 Nov 2026 and the look
+fixes' ceiling spheres, plugin 0.3.0) writes this contract with these limits and choices, from the plans' rulings and the decisions of `docs/decisions.md`
 (the section “Phase 1 Plan 2” and the 20 Nov 2026 row):
 
 - **Package:** `scene.glb` + `scene.sh3d_render.json` in a folder named after the home (§1's `<name>` is `scene`).
   Export Render Scene… defaults to `%LOCALAPPDATA%\Sunroom\exports\<home>-<yyyyMMdd-HHmmss>\`
   (`~/.local/share/Sunroom/exports` outside Windows).
-- **Lights:** point sources, mesh lights and ceiling lights (§8). `lights.area` holds the ceiling lights (T3, Phase 2
-  Plan 2) when the export asks for them (`ExportOptions.ceilingLights`: GPU Photo's **Ceiling lights** box, which starts
+- **Lights:** point sources, mesh lights and ceiling lights (§8). `lights.ceiling` holds the ceiling lights (T3; spheres
+  since the look fixes, plugin 0.3.0; Phase 2 Plan 2's `lights.area` polygons are no longer written, the array stays and
+  is `[]`) when the export asks for them (`ExportOptions.ceilingLights`: GPU Photo's **Ceiling lights** box, which starts
   from the home's ceiling light colour > 0 as SH3D's photo panel reads it, PhotoPanel:440; Export Render Scene… takes
   the home's setting), else it is empty. The colour is the home's ceiling light colour, or SH3D's default 0xD0D0D0 when
   the home's is 0 and the box is on (what SH3D's own box writes, PhotoPanel:449), passed to `CeilingLights`: no home is
   written, the snapshot's clone included. Rooms are the home's (PR:305), the ceiling height is copied from PR:309–345.
-  Each entry: `kind` `"ceilingLight"`, the room's id, one closed outline of the room's area (§8: a self-crossing room
-  gives one per region, a hole is cut through), counter-clockwise seen from below, 0.01 m under the ceiling; `normal`
-  (0, 0, −1), `oneSided` true, `visibleToCamera` false; `power_W` the room's `K_CEILING · √area` shared by area, the
-  area being its polygons' (equal to `Room.getArea()` unless the outline goes round a region twice).
+  Each entry: `kind` `"ceilingLight"`, the room's id, one sphere per room (§8: the room's centre, whatever its outline,
+  25 cm under the ceiling height, radius 0.20 m, both from `config/tunables.json`); `visibleToCamera` false; `power_W`
+  the room's `K_CEILING · √area`, the area being the one the room's points enclose (equal to `Room.getArea()` unless the
+  outline goes round a region twice). A room whose points enclose no area gets no sphere.
   A light with light-source material names gets no point light (`G16.lightsWithoutPointSources`). When its power is
   above 0, its light-source shapes (G10, `G10.lightSourceShapes`) are mesh lights (Phase 2 Plan 2): each keeps the
   material of its §5 case with `emissiveFactor` = colour / max(1, largest channel) added (visual only), and

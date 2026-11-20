@@ -113,7 +113,7 @@
       "model": "sunflow-parity-v1",
       "kPoint_W": 240.0,
       "aRef_m2": 0.05007,
-      "kCeiling_W_per_m": 6.744,
+      "kCeiling_W_per_m": 9.8424,
       "luminousEfficacy_lm_per_W": 13.3
     },
     "point": [
@@ -163,7 +163,7 @@
           2.25
         ],
         "radius_m": 0.2,
-        "power_W": 26.976,
+        "power_W": 39.3696,
         "color": [
           1,
           1,

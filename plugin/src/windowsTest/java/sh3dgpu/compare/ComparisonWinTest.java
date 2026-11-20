@@ -144,7 +144,7 @@ class ComparisonWinTest {
     assertEquals(comparison.ceiling(), written.path("ceiling").asText());
     assertEquals(run.png.toAbsolutePath().toString(), written.path("sunflowPng").asText());
     assertTrue(Files.isRegularFile(Paths.get(written.path("sunflowJson").asText())), "case.json names the .json");
-    assertEquals(run.ceilingOn, render.path("lights").path("area").size() > 0,
+    assertEquals(run.ceilingOn, render.path("lights").path("ceiling").size() > 0,
         comparison.id() + ": ceiling lights in the package as the clone's ceiling setting says");
     if (comparison.calibration() != null) {
       assertTrue(Files.isRegularFile(run.folder.resolve(PATCHES_FILE)), comparison.id() + ": " + PATCHES_FILE);
@@ -352,8 +352,8 @@ class ComparisonWinTest {
     }
     assertEquals(pointLamps, points.size(), calibration.id() + ": one point source per point lamp");
     assertEquals(meshLamp, lights.path("mesh").size() > 0, calibration.id() + ": mesh lights only with the mesh lamp");
-    assertEquals(ceiling, lights.path("area").size() > 0,
-        calibration.id() + ": area lights only with the ceiling light");
+    assertEquals(ceiling, lights.path("ceiling").size() > 0,
+        calibration.id() + ": ceiling lights only with the ceiling light");
   }
 
   /** The sRGB decode (IEC 61966-2-1) of a value in 0..1. */

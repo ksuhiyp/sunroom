@@ -5,6 +5,7 @@
     "kCeilingFactor": 0.0281,
     "luminousEfficacy_lm_per_W": 13.3
   },
+  "ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},
   "roughnessFloor": 0.05,
   "render": {"radianceClamp": 24158.1, "radianceClampNight": 1600, "nightSampleFactor": 2.0},
   "presets": {

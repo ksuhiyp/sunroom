@@ -101,7 +101,7 @@ import sh3dgpu.sidecar.SunroomFolders;
  *       renderer's first status is {@code reusing} ("Using the loaded home…", no "Loading the scene…"),
  *       {@code done.exposure.exposure_EV} is 1.0 and the image is brighter than step a's final; then Auto;
  *   <li><b>f</b>, Ceiling lights off, Render: a reload ({@code loading}); on again, Render: a reload again; the two
- *       packages differ in their {@code lights.area} and the two images differ (mean luma, and the mean luma of a
+ *       packages differ in their {@code lights.ceiling} and the two images differ (mean luma, and the mean luma of a
  *       4 x 4 grid and of the top and bottom thirds, to see where the light falls);
  *   <li><b>g</b>: everything closed, the home file's SHA-256 and last-modified time are unchanged and
  *       {@code Home.isModified()} is false.
@@ -537,9 +537,9 @@ class Plan2ChecklistWinTest {
     Map<String, Object> difference = difference(offImage, onImage);
     put("offVersusOn", difference);
     check(((Number) difference.get("differingPixels")).longValue() > 0, "the two images differ");
-    check(((Number) off.get("areaLights")).intValue() == 0, "unticked: the package has no ceiling light (lights.area)");
-    check(((Number) on.get("areaLights")).intValue() > 0, "ticked: the package has the rooms' ceiling lights "
-        + "(lights.area)");
+    check(((Number) off.get("ceilingLights")).intValue() == 0, "unticked: the package has no ceiling light (lights.ceiling)");
+    check(((Number) on.get("ceilingLights")).intValue() > 0, "ticked: the package has the rooms' ceiling lights "
+        + "(lights.ceiling)");
     check(onEdt(() -> home.getEnvironment().getCeillingLightColor()) != 0, "the home's ceiling light is left on");
   }
 
@@ -574,7 +574,7 @@ class Plan2ChecklistWinTest {
     copy(folder.resolve("final.npz"), EVIDENCE.resolve(name + ".npz"));
     copy(folder.resolve(job.request.scene()), EVIDENCE.resolve(name + ".sh3d_render.json"));
     JsonNode render = JSON.readTree(folder.resolve(job.request.scene()).toFile());
-    facts.put("areaLights", render.path("lights").path("area").size());
+    facts.put("ceilingLights", render.path("lights").path("ceiling").size());
     facts.put("packageExposure_EV", render.path("imagePipeline").path("exposure_EV").asDouble(Double.NaN));
     check(ticked == onEdt(() -> dialog.ceilingLightsBox().isSelected()), name + ": the box is "
         + (ticked ? "ticked" : "unticked"));

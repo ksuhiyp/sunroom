@@ -48,6 +48,7 @@ import java.util.Collections;
 import java.util.GregorianCalendar;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -752,17 +753,18 @@ class SceneExporterWinTest {
   // ---- the ceiling-light option (T3) ----
 
   /**
-   * The golden Modern Flat with GPU Photo's Ceiling lights box on (AC-19-1, T3): one {@code lights.area} entry per
-   * closed outline of each room with a visible ceiling on a viewable and visible level (PR:305-308), each naming one of
-   * the home's rooms, which is a room of {@code objects[]}; a room's entries add up to its floor area and to
-   * {@code K_CEILING * sqrt(area)}; flat, facing down, one-sided, invisible to the camera, in the home's ceiling light
-   * colour (SH3D's default 0xD0D0D0 when the home's is 0, as SH3D's photo panel sets it, PhotoPanel:449) under its
-   * light colour. The package goes to packages/modern-flat-ceiling, where validateTestPackages checks it against the
-   * schema (AC-10-1). With the box off: no entry.
+   * The golden Modern Flat with GPU Photo's Ceiling lights box on (AC-19-1, T3): one {@code lights.ceiling} entry per
+   * room with a visible ceiling on a viewable and visible level (PR:305-308), each naming one of the home's rooms,
+   * which is a room of {@code objects[]}: SunFlow's sphere, at the room's centre ({@code getXCenter}, {@code
+   * getYCenter}, PR:354), 25 cm under the ceiling height of PR:309-345, of radius 20 cm, of power {@code K_CEILING *
+   * sqrt(floor area)}, invisible to the camera, in the home's ceiling light colour (SH3D's default 0xD0D0D0 when the
+   * home's is 0, as SH3D's photo panel sets it, PhotoPanel:449) under its light colour; {@code lights.area} is empty.
+   * The package goes to packages/modern-flat-ceiling, where validateTestPackages checks it against the schema
+   * (AC-10-1). With the box off: no entry.
    */
   @Test
   @Tag("AC-19-1")
-  void AC_19_1_modernFlatExportsOneCeilingLightPerRoomWithACeiling() throws Exception {
+  void AC_19_1_modernFlatExportsOneCeilingSpherePerRoomWithACeiling() throws Exception {
     Home home = WinTestKit.readGolden("modern-flat");
     Map<String, Room> lit = new LinkedHashMap<String, Room>();
     for (Room room : home.getRooms()) {
@@ -775,63 +777,53 @@ class SceneExporterWinTest {
     float[] color = LightUnits.ceilingColor(ceilingColor > 0 ? ceilingColor : 0xD0D0D0,
         home.getEnvironment().getLightColor());
     assertFalse(lit.isEmpty(), "Modern Flat has rooms with ceilings");
+    double radius = ExportConfig.load().tunable("ceilingLight.radius_m");
+    double below = ExportConfig.load().tunable("ceilingLight.belowCeiling_m");
 
     ScenePackage on = export(snapshot(home), "modern-flat-ceiling", true);
 
     JsonNode render = PackageCheck.readJson(on.json().getParent());
-    JsonNode area = render.get("lights").get("area");
-    Map<String, double[]> perRoom = new LinkedHashMap<String, double[]>();   // room id -> {m2, W, entries}
-    for (JsonNode entry : area) {
+    JsonNode ceiling = render.get("lights").get("ceiling");
+    assertEquals("[]", render.get("lights").get("area").toString(), "no polygon any more");
+    Set<String> seen = new LinkedHashSet<String>();
+    StringBuilder rooms = new StringBuilder();
+    for (JsonNode entry : ceiling) {
       String roomId = entry.get("roomId").asText();
-      assertTrue(lit.containsKey(roomId), "a room with a visible ceiling on a visible level: " + roomId);
+      Room room = lit.get(roomId);
+      assertTrue(room != null, "a room with a visible ceiling on a visible level: " + roomId);
+      assertTrue(seen.add(roomId), roomId + ": one sphere per room");
       assertEquals("room", objectWithId(render, roomId).get("type").asText(), roomId + " is a room of objects[]");
       assertEquals("ceilingLight", entry.get("kind").asText());
-      assertEquals("[0.0,0.0,-1.0]", entry.get("normal").toString());
-      assertTrue(entry.get("oneSided").asBoolean());
       assertFalse(entry.get("visibleToCamera").asBoolean());
+      assertEquals(radius, entry.get("radius_m").asDouble(), 0, roomId + ": SunFlow's 20 cm");
       assertArrayEquals(doubles(color), doubles(entry.get("color")), 1e-6, roomId);
-      JsonNode polygon = entry.get("polygon");
-      double z = polygon.get(0).get(2).asDouble();
-      double twice = 0;
-      for (int i = 0; i < polygon.size(); i++) {
-        JsonNode a = polygon.get(i);
-        JsonNode b = polygon.get((i + 1) % polygon.size());
-        assertEquals(z, a.get(2).asDouble(), 1e-9, roomId + ": a flat polygon");
-        twice += a.get(0).asDouble() * b.get(1).asDouble() - b.get(0).asDouble() * a.get(1).asDouble();
-      }
-      Level level = lit.get(roomId).getLevel();
+      JsonNode position = entry.get("position");
+      assertEquals(room.getXCenter() / 100.0, position.get(0).asDouble(), 1e-6, roomId + ": the room's centre, x");
+      assertEquals(-room.getYCenter() / 100.0, position.get(1).asDouble(), 1e-6, roomId + ": the room's centre, y");
+      double z = position.get(2).asDouble();
+      assertEquals(CeilingLights.ceilingHeight(home, room) / 100.0 - below, z, 1e-6,
+          roomId + ": 25 cm under the ceiling height of PR:309-345");
+      Level level = room.getLevel();
       double floor = level == null ? 0 : level.getElevation() / 100.0;
       assertTrue(z > floor && z < floor + 10, roomId + " at " + z + " m, its floor at " + floor + " m");
-      assertTrue(twice < 0, roomId + ": counter-clockwise seen from below, facing down");
-      double[] sums = perRoom.computeIfAbsent(roomId, id -> new double[3]);
-      sums[0] -= twice / 2;
-      sums[1] += entry.get("power_W").asDouble();
-      sums[2]++;
+      double floorArea = room.getArea() / 10_000;
+      assertEquals(LightUnits.ceilingPower_W(floorArea), entry.get("power_W").asDouble(),
+          1e-3 * entry.get("power_W").asDouble(), roomId + ": K_CEILING * sqrt(floor area)");
+      rooms.append(String.format(Locale.ROOT, "%n  %s \"%s\": (%.2f, %.2f, %.2f) m, %.2f m2, %.1f W", roomId,
+          room.getName(), position.get(0).asDouble(), position.get(1).asDouble(), z, floorArea,
+          entry.get("power_W").asDouble()));
     }
-    assertEquals(lit.keySet(), perRoom.keySet(), "every room with a visible ceiling has its light");
-    for (Map.Entry<String, double[]> room : perRoom.entrySet()) {
-      double floorArea = lit.get(room.getKey()).getArea() / 10_000;
-      double[] sums = room.getValue();
-      assertEquals(floorArea, sums[0], 1e-3 * floorArea, room.getKey() + ": the emitting area is the floor area");
-      assertEquals(LightUnits.ceilingPower_W(sums[0]), sums[1], 1e-6, room.getKey() + ": K_CEILING * sqrt(area)");
-      if (lit.get(room.getKey()).isSingular()) {
-        assertEquals(1, (int) sums[2], room.getKey() + ": one outline, one light");
-      }
-    }
-    StringBuilder rooms = new StringBuilder();
-    for (Map.Entry<String, double[]> room : perRoom.entrySet()) {
-      rooms.append(String.format(Locale.ROOT, "%n  %s \"%s\": %d light(s), %.2f m2, %.1f W", room.getKey(),
-          lit.get(room.getKey()).getName(), (int) room.getValue()[2], room.getValue()[0], room.getValue()[1]));
-    }
-    System.out.printf("AC-19-1 Modern Flat: %d ceiling lights for %d of %d rooms (ceiling light colour %06X)%s%n",
-        area.size(), lit.size(), home.getRooms().size(), ceilingColor, rooms);
+    assertEquals(lit.keySet(), seen, "every room with a visible ceiling has its light");
+    System.out.printf("AC-19-1 Modern Flat: %d ceiling spheres for %d of %d rooms (ceiling light colour %06X)%s%n",
+        ceiling.size(), lit.size(), home.getRooms().size(), ceilingColor, rooms);
 
     Path offFolder = Paths.get(System.getProperty("sunroom.out"), "modern-flat-ceiling-off");
     HomeSnapshot offSnapshot = snapshot(home);
     ScenePackage off = SceneExporter.export(offSnapshot, new ExportOptions(800, 600, "standard", "auto", true, 0,
         false, "7.6.1", "0.1.0", Instant.now(), offSnapshot.homeName()), offFolder);
-    assertEquals("[]", PackageCheck.readJson(off.json().getParent()).get("lights").get("area").toString(),
-        "the box off: no ceiling light");
+    JsonNode offLights = PackageCheck.readJson(off.json().getParent()).get("lights");
+    assertEquals("[]", offLights.get("ceiling").toString(), "the box off: no ceiling light");
+    assertEquals("[]", offLights.get("area").toString());
     assertEquals(ceilingColor, home.getEnvironment().getCeillingLightColor(), "the home keeps its setting");
   }
 
@@ -852,10 +844,10 @@ class SceneExporterWinTest {
 
     ScenePackage exported = export(snapshot, "two-rooms-ceiling-default", true);
 
-    JsonNode area = PackageCheck.readJson(exported.json().getParent()).get("lights").get("area");
-    assertEquals(2, area.size(), "one light per room");
+    JsonNode ceiling = PackageCheck.readJson(exported.json().getParent()).get("lights").get("ceiling");
+    assertEquals(2, ceiling.size(), "one light per room");
     List<String> rooms = new ArrayList<String>();
-    for (JsonNode entry : area) {
+    for (JsonNode entry : ceiling) {
       rooms.add(entry.get("roomId").asText());
       assertArrayEquals(doubles(LightUnits.ceilingColor(0xD0D0D0, 0xC0D0FF)), doubles(entry.get("color")), 1e-6,
           "SH3D's default ceiling light colour under the home's light colour");

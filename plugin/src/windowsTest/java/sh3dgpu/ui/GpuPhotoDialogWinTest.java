@@ -256,7 +256,7 @@ class GpuPhotoDialogWinTest {
   /**
    * The Ceiling lights box sits on the Quality row and starts from the home's setting, a ceiling light colour above 0
    * as SH3D's photo panel reads it (PhotoPanel:440); it never changes the home. What it says goes into the job's
-   * package: no {@code lights.area} with the box off, one entry for the small room with it on (AC-19-1).
+   * package: no {@code lights.ceiling} with the box off, one entry for the small room with it on (AC-19-1).
    */
   @Test
   @Tag("AC-19-1")
@@ -290,10 +290,10 @@ class GpuPhotoDialogWinTest {
     JsonNode off = renderWithTheBox(false, jobsRoot);
     JsonNode on = renderWithTheBox(true, jobsRoot);
 
-    assertEquals(0, off.get("lights").get("area").size(), "the box off: no ceiling light");
-    JsonNode area = on.get("lights").get("area");
-    assertEquals(1, area.size(), "the box on: one for the small home's one room");
-    assertEquals(home.getRooms().get(0).getId(), area.get(0).get("roomId").asText());
+    assertEquals(0, off.get("lights").get("ceiling").size(), "the box off: no ceiling light");
+    JsonNode ceiling = on.get("lights").get("ceiling");
+    assertEquals(1, ceiling.size(), "the box on: one for the small home's one room");
+    assertEquals(home.getRooms().get(0).getId(), ceiling.get(0).get("roomId").asText());
     assertEquals(colour, home.getEnvironment().getCeillingLightColor(), "the home's setting is left alone");
     assertEquals(modified, home.isModified(), "the home is not modified");
   }

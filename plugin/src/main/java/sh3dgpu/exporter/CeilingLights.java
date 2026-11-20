@@ -11,38 +11,34 @@ import java.awt.geom.Area;
 import java.awt.geom.GeneralPath;
 import java.awt.geom.PathIterator;
 import java.awt.geom.Point2D;
-import java.awt.geom.Rectangle2D;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 
 /**
- * The ceiling-light option (T3, AC-19-1; docs/scene-contract.md section 8). SH3D's photo renderer puts a 20 cm sphere
- * light 25 cm under the ceiling of each room
- * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:301-358, {@code PR:} below); the
- * contract puts one soft light over the room's outline instead, 1 cm under its ceiling, facing down. Plain model
- * objects and {@code java.awt.geom}, no Java 3D. Sources under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/:
+ * The ceiling-light option (T3, AC-19-1; docs/scene-contract.md section 8): SunFlow's own light. SH3D's photo renderer
+ * puts a sphere light of radius 20 cm at the centre of each room, 25 cm under the ceiling
+ * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java:301-358, {@code PR:} below), and so
+ * does this: {@link CeilingSphere}s, one per room, whatever its outline. Plain model objects and
+ * {@code java.awt.geom}, no Java 3D. Sources under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/:
  * <ul>
  *   <li>none when the ceiling light colour is not above 0 (the home's {@code getCeillingLightColor}, PR:302-303, or
  *       the colour the caller passes: {@link #colorWithTheOptionOn} for GPU Photo's ticked box);</li>
  *   <li>a room is lit when its ceiling is visible and its level is null or viewable and visible (PR:305-308);</li>
+ *   <li>the sphere's centre is {@code room.getXCenter()}, {@code room.getYCenter()} (PR:309-310, 354): the middle of the
+ *       bounds of the room's points, which for an L-shaped room can fall outside its floor, where the sphere goes all
+ *       the same, at the height of the ceiling there;</li>
  *   <li>the ceiling's height is PR's, the top of the room's level, or on the last level the height of the wall point
- *       closest to the room's centre ({@link #ceilingHeight}, PR:309-345, copied);</li>
- *   <li>the outline is the area the room's points enclose, {@code new Area(the room's shape)}, as
- *       {@code model/Room.java:698-700} and the 3D view ({@code j3d/Room3D.java:326}) take it: each closed sub-path of
- *       it is one polygon. An outline that crosses itself gives one polygon per region (a bow tie gives two triangles),
- *       and a region it goes round twice is covered once (the non-zero rule of the shape), so no light is doubled. The
- *       sub-paths that run the other way are holes ({@code j3d/Object3DBranch.java:411-417}), which a polygon of the
- *       contract cannot hold: the area is cut through each hole, along the plan's y axis, until no piece has one;</li>
- *   <li>the power is {@link LightUnits#ceilingPower_W} of the polygons' area, shared among them by area. That area is
- *       {@code Room.getArea()} (PR:347) for every room but one whose outline goes round a region twice, which
- *       {@code getArea} counts twice ({@code model/Room.java:701-702});</li>
+ *       closest to the room's centre ({@link #ceilingHeight}, PR:309-345, copied), less {@code ceilingLight.
+ *       belowCeiling_m} (25 cm, PR:354), and the radius is {@code ceilingLight.radius_m} (20 cm, PR:355), both from
+ *       config/tunables.json;</li>
+ *   <li>the power is {@link LightUnits#ceilingPower_W} of the room's area. That area is {@code Room.getArea()} (PR:347)
+ *       for every room but one whose outline goes round a region twice, which {@code getArea} counts twice
+ *       ({@code model/Room.java:701-702}) and here counts once: the area the room's points enclose, as
+ *       {@code model/Room.java:698-700} and the 3D view ({@code j3d/Room3D.java:326}) take it, holes taken out;</li>
  *   <li>the colour is {@link LightUnits#ceilingColor} of the ceiling light colour and the home's light colour
  *       (PR:348-351).</li>
  * </ul>
- * Each polygon is in the contract frame C ({@link AxisConvention#toContract}), its points counter-clockwise seen from
- * below, the side it lights.
+ * Each sphere's position is in the contract frame C ({@link AxisConvention#toContract}).
  */
 public final class CeilingLights {
   /**
@@ -50,26 +46,19 @@ public final class CeilingLights {
    * when its ceiling light box is ticked ({@code swing/PhotoPanel.java:449}).
    */
   public static final int DEFAULT_COLOR = 0xD0D0D0;
-  /** How far under its ceiling the light sits, centimetres (docs/scene-contract.md section 8: 0.01 m). */
-  private static final float UNDER_THE_CEILING_CM = 1;
+  private static final double CM_PER_M = 100;
   private static final double CM2_PER_M2 = 10_000;
   /** As SH3D's 3D view flattens a room's area ({@code j3d/Room3D.java:337}); a room's shape has no curve anyway. */
   private static final double FLATNESS_CM = 1;
-  /** A cut opens one hole at least; past this many for one room, the holes left are lit over. */
-  private static final int MAX_CUTS = 64;
 
-  private CeilingLights() {
+  /** Loaded on first use, so a missing config fails where the values are needed. */
+  private static final class Constants {
+    static final ExportConfig CONFIG = ExportConfig.load();
+    static final double RADIUS_M = CONFIG.tunable("ceilingLight.radius_m");
+    static final double BELOW_CEILING_CM = CONFIG.tunable("ceilingLight.belowCeiling_m") * CM_PER_M;
   }
 
-  /**
-   * The ceiling lights of {@code rooms} in the home's own ceiling light colour:
-   * {@link #areaLights(Home, List, int) areaLights(home, rooms, the home's getCeillingLightColor())}.
-   *
-   * @param home the home the rooms belong to: its ceiling light colour, light colour, levels, walls and wall height
-   * @param rooms the rooms to light ({@code home.getRooms()}, as PR:305)
-   */
-  public static List<AreaLight> areaLights(Home home, List<Room> rooms) {
-    return areaLights(home, rooms, home.getEnvironment().getCeillingLightColor());
+  private CeilingLights() {
   }
 
   /**
@@ -85,44 +74,32 @@ public final class CeilingLights {
   }
 
   /**
-   * The ceiling lights of {@code rooms}, in their order, each room's outlines in the order of its area's sub-paths, in
-   * the given ceiling light colour. The home is only read.
+   * The ceiling spheres of {@code rooms}, in their order, in the given ceiling light colour. The home is only read.
    *
    * @param home the home the rooms belong to: its light colour, levels, walls and wall height
    * @param rooms the rooms to light ({@code home.getRooms()}, as PR:305)
    * @param ceilingLightColor the ceiling light colour, 0xRRGGBB; none when it is not above 0 (PR:302-303)
    */
-  public static List<AreaLight> areaLights(Home home, List<Room> rooms, int ceilingLightColor) {
-    List<AreaLight> lights = new ArrayList<AreaLight>();
+  public static List<CeilingSphere> spheres(Home home, List<Room> rooms, int ceilingLightColor) {
+    List<CeilingSphere> spheres = new ArrayList<CeilingSphere>();
     if (ceilingLightColor <= 0) {   // PR:302-303
-      return lights;
+      return spheres;
     }
     float[] color = LightUnits.ceilingColor(ceilingLightColor, home.getEnvironment().getLightColor());
     for (Room room : rooms) {
       Level roomLevel = room.getLevel();
       if (room.isCeilingVisible() && (roomLevel == null || roomLevel.isViewableAndVisible())) {   // PR:307-308
-        addRoom(lights, room, ceilingHeight(home, room) - UNDER_THE_CEILING_CM, color);
+        double area_m2 = area_m2(room);
+        if (!(area_m2 > 0)) {
+          continue;   // points on a line: no floor, no light
+        }
+        double heightCm = ceilingHeight(home, room) - Constants.BELOW_CEILING_CM;   // PR:354
+        spheres.add(new CeilingSphere(room.getId(),
+            AxisConvention.toContract(room.getXCenter(), heightCm, room.getYCenter()),   // Java 3D: (x, elevation, y)
+            Constants.RADIUS_M, LightUnits.ceilingPower_W(area_m2), color));
       }
     }
-    return lights;
-  }
-
-  /** One light per outline of {@code room} at {@code heightCm}, sharing the room's power by area. */
-  private static void addRoom(List<AreaLight> lights, Room room, float heightCm, float[] color) {
-    List<double[][]> outlines = outlines(new Area(shape(room.getPoints())));
-    double[] areas = new double[outlines.size()];
-    double total = 0;
-    for (int i = 0; i < areas.length; i++) {
-      areas[i] = Math.abs(signedArea(outlines.get(i))) / CM2_PER_M2;
-      total += areas[i];
-    }
-    if (!(total > 0)) {
-      return;   // points on a line: no floor, no light
-    }
-    double power = LightUnits.ceilingPower_W(total);
-    for (int i = 0; i < areas.length; i++) {
-      lights.add(new AreaLight(room.getId(), toContract(outlines.get(i), heightCm), power * areas[i] / total, color));
-    }
+    return spheres;
   }
 
   /**
@@ -188,128 +165,38 @@ public final class CeilingLights {
   }
 
   /**
-   * The outlines of {@code area} without holes, as plan points in centimetres, each closed (the first point not
-   * repeated). A piece with a hole is cut in two along a line {@code x = } the middle of the hole's bounds, which runs
-   * through the hole and so opens it in both halves; the halves are cut again until no piece has a hole.
+   * The area in square metres the room's points enclose, each part of it once, holes out: {@code Area} gives its outer
+   * outlines one way round and its holes the other, so the signed areas of its closed sub-paths add up to minus the
+   * region's area ({@code j3d/Object3DBranch.java:411-417} sorts them the same way).
    */
-  private static List<double[][]> outlines(Area area) {
-    List<double[][]> outlines = new ArrayList<double[][]>();
-    Deque<Area> pieces = new ArrayDeque<Area>();
-    pieces.push(area);
-    int cuts = 0;
-    while (!pieces.isEmpty()) {
-      Area piece = pieces.pop();
-      List<double[][]> outer = new ArrayList<double[][]>();
-      List<double[][]> holes = new ArrayList<double[][]>();
-      subPaths(piece, outer, holes);
-      if (holes.isEmpty() || cuts >= MAX_CUTS) {
-        outlines.addAll(outer);
-        continue;
-      }
-      cuts++;
-      double[][] hole = holes.get(0);
-      double minX = Double.POSITIVE_INFINITY;
-      double maxX = Double.NEGATIVE_INFINITY;
-      for (double[] point : hole) {
-        minX = Math.min(minX, point[0]);
-        maxX = Math.max(maxX, point[0]);
-      }
-      double x = (minX + maxX) / 2;
-      Rectangle2D bounds = piece.getBounds2D();
-      double top = bounds.getMinY() - 1;
-      double height = bounds.getHeight() + 2;
-      Area left = new Area(new Rectangle2D.Double(bounds.getMinX() - 1, top, x - bounds.getMinX() + 1, height));
-      Area right = new Area(new Rectangle2D.Double(x, top, bounds.getMaxX() + 1 - x, height));
-      left.intersect(piece);
-      right.intersect(piece);
-      pieces.push(right);
-      pieces.push(left);   // the left half first
-    }
-    return outlines;
-  }
-
-  /**
-   * The closed sub-paths of {@code area} with an area, sorted into outer outlines and holes. {@code Area} gives its
-   * outer outlines one way round and its holes the other: a hole's points are clockwise in SH3D's sense
-   * ({@code Room.isClockwise}, model/Room.java:731-749), which is a positive {@link #signedArea}
-   * (j3d/Object3DBranch.java:411-417). A point equal to the one before it, and the first point repeated at the end,
-   * are dropped (j3d/Object3DBranch.java:396-408).
-   */
-  private static void subPaths(Area area, List<double[][]> outer, List<double[][]> holes) {
-    List<double[]> points = new ArrayList<double[]>();
-    for (PathIterator it = area.getPathIterator(null, FLATNESS_CM); !it.isDone(); it.next()) {
-      double[] point = new double[6];
+  private static double area_m2(Room room) {
+    double twice = 0;
+    double firstX = 0;
+    double firstY = 0;
+    double previousX = 0;
+    double previousY = 0;
+    double[] point = new double[6];
+    for (PathIterator it = new Area(shape(room.getPoints())).getPathIterator(null, FLATNESS_CM); !it.isDone();
+         it.next()) {
       switch (it.currentSegment(point)) {
         case PathIterator.SEG_MOVETO:
-          points.clear();
-          points.add(point);
+          firstX = previousX = point[0];
+          firstY = previousY = point[1];
           break;
         case PathIterator.SEG_LINETO:
-          if (!points.isEmpty() && !samePoint(point, points.get(points.size() - 1))) {
-            points.add(point);
-          }
+          twice += previousX * point[1] - point[0] * previousY;
+          previousX = point[0];
+          previousY = point[1];
           break;
         case PathIterator.SEG_CLOSE:
-          if (points.size() > 1 && samePoint(points.get(0), points.get(points.size() - 1))) {
-            points.remove(points.size() - 1);
-          }
-          if (points.size() >= 3) {
-            double[][] outline = new double[points.size()][];
-            for (int i = 0; i < outline.length; i++) {
-              outline[i] = new double[] {points.get(i)[0], points.get(i)[1]};
-            }
-            double signed = signedArea(outline);
-            if (signed < 0) {
-              outer.add(outline);
-            } else if (signed > 0) {
-              holes.add(outline);
-            }
-          }
-          points.clear();
+          twice += previousX * firstY - firstX * previousY;
+          previousX = firstX;
+          previousY = firstY;
           break;
         default:
           throw new IllegalStateException("A flattened path has no curve segment");
       }
     }
-  }
-
-  private static boolean samePoint(double[] a, double[] b) {
-    return a[0] == b[0] && a[1] == b[1];
-  }
-
-  /** The shoelace area of plan points, cm^2: negative for an outer outline of an {@code Area}, positive for a hole. */
-  private static double signedArea(double[][] points) {
-    double twice = 0;
-    for (int i = 0; i < points.length; i++) {
-      double[] a = points[i];
-      double[] b = points[(i + 1) % points.length];
-      twice += a[0] * b[1] - b[0] * a[1];
-    }
-    return twice / 2;
-  }
-
-  /**
-   * An outline of plan points at {@code heightCm} in C, counter-clockwise seen from below: clockwise seen from above,
-   * a negative shoelace area in C's X and Y.
-   */
-  private static double[][] toContract(double[][] outline, float heightCm) {
-    double[][] polygon = new double[outline.length][];
-    double twice = 0;
-    for (int i = 0; i < outline.length; i++) {
-      polygon[i] = AxisConvention.toContract(outline[i][0], heightCm, outline[i][1]);   // Java 3D: (x, elevation, y)
-    }
-    for (int i = 0; i < polygon.length; i++) {
-      double[] a = polygon[i];
-      double[] b = polygon[(i + 1) % polygon.length];
-      twice += a[0] * b[1] - b[0] * a[1];
-    }
-    if (twice > 0) {
-      for (int i = 0, j = polygon.length - 1; i < j; i++, j--) {
-        double[] swap = polygon[i];
-        polygon[i] = polygon[j];
-        polygon[j] = swap;
-      }
-    }
-    return polygon;
+    return Math.abs(twice / 2) / CM2_PER_M2;
   }
 }

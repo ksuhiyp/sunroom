@@ -152,44 +152,23 @@
         "sh3dPower": 0.5
       }
     ],
-    "area": [
+    "area": [],
+    "ceiling": [
       {
         "kind": "ceilingLight",
         "roomId": "room-1",
-        "polygon": [
-          [
-            0,
-            0,
-            2.49
-          ],
-          [
-            4,
-            0,
-            2.49
-          ],
-          [
-            4,
-            -4,
-            2.49
-          ],
-          [
-            0,
-            -4,
-            2.49
-          ]
+        "position": [
+          2,
+          -2,
+          2.25
         ],
-        "normal": [
-          0,
-          0,
-          -1
-        ],
+        "radius_m": 0.2,
         "power_W": 26.976,
         "color": [
           1,
           1,
           1
         ],
-        "oneSided": true,
         "visibleToCamera": false
       }
     ]

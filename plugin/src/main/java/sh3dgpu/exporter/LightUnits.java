@@ -23,7 +23,7 @@ import java.util.Map;
  * source. SH3D's ceiling light (T3) is a 20 cm sphere per room of radiance
  * {@code sqrt(area) / 3 * ceiling light colour / 0xD0 * home light colour / 255} (PR:347-353), which emits in
  * proportion to the square root of the room's area: the contract gives each room
- * {@code kCeilingFactor * kPoint_W * sqrt(area)}, as one soft light over its outline.
+ * {@code kCeilingFactor * kPoint_W * sqrt(area)}, as the same 20 cm sphere (see {@link CeilingLights}).
  */
 public final class LightUnits {
   /**
@@ -66,7 +66,7 @@ public final class LightUnits {
   /**
    * The power in watts of the ceiling light of a room of {@code area_m2} square metres (T3):
    * {@code K_CEILING * sqrt(area)}, {@code K_CEILING = kCeilingFactor * kPoint_W} (SunFlow's {@code sqrt(area) / 3},
-   * PR:347). A room of several outlines shares it among them by area.
+   * PR:347).
    */
   public static double ceilingPower_W(double area_m2) {
     return Constants.K_CEILING_W_PER_M * Math.sqrt(area_m2);

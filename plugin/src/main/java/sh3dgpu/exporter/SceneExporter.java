@@ -65,8 +65,8 @@ import javax.media.j3d.Texture;
  * takes (PR:778-790) through {@link LightUnits#meshColor}, and {@code visibleToCamera} false when every one of them is
  * fully transparent (PR:1222). Such a lamp has no point light (G16, {@link LightExporter}).
  *
- * <p>Ceiling lights (T3): with {@link ExportOptions#ceilingLights()} on, {@code lights.area} holds
- * {@link CeilingLights} of the clone's rooms; off, it is empty. Their colour is the home's ceiling light colour, or
+ * <p>Ceiling lights (T3): with {@link ExportOptions#ceilingLights()} on, {@code lights.ceiling} holds the
+ * {@link CeilingLights} spheres of the clone's rooms; off, it is empty ({@code lights.area} is always empty). Their colour is the home's ceiling light colour, or
  * SH3D's default when the home's is not above 0 (SH3D's option off), the colour SH3D's photo panel writes when its box
  * is ticked (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/PhotoPanel.java:449,
  * {@link CeilingLights#colorWithTheOptionOn}). It is passed to {@link CeilingLights}; no home is written, the clone
@@ -211,10 +211,10 @@ public final class SceneExporter {
       nodesOfItems.add(exportItem(factory, item));
     }
     List<PointSource> points = exportLights(items, nodesOfItems, environment.getLightColor());
-    List<AreaLight> areaLights = options.ceilingLights()
-        ? CeilingLights.areaLights(home, home.getRooms(),
+    List<CeilingSphere> ceilingSpheres = options.ceilingLights()
+        ? CeilingLights.spheres(home, home.getRooms(),
             CeilingLights.colorWithTheOptionOn(environment.getCeillingLightColor()))
-        : Collections.<AreaLight>emptyList();
+        : Collections.<CeilingSphere>emptyList();
 
     List<ObjectEntry> objects = new ArrayList<ObjectEntry>();
     objects.add(new ObjectEntry(GROUND_ID, "ground", null, null, new int[] {GROUND_NODE}));
@@ -227,7 +227,7 @@ public final class SceneExporter {
         : RenderJsonWriter.NO_SKY_IMAGE;
 
     String sha256 = glb.write(glbFile);
-    RenderJsonWriter.write(options, pose, sunSky, points, meshLights, areaLights, objects, GROUND_NODE,
+    RenderJsonWriter.write(options, pose, sunSky, points, meshLights, ceilingSpheres, objects, GROUND_NODE,
         environment.getGroundTexture() != null, environment.getGroundColor(), skyImage, sha256, report, config,
         jsonFile);
     return new ScenePackage(glbFile, jsonFile, sha256, new LinkedHashMap<String, Object>(report.toMap()));

@@ -45,8 +45,8 @@ public final class ExportOptions {
    * @param denoise whether the renderer denoises
    * @param exposureEv the image's exposure, EV, {@link #MIN_EXPOSURE_EV} to {@link #MAX_EXPOSURE_EV}: the offset on
    *     the automatic exposure ({@code imagePipeline.exposure_EV}; 0 for the automatic exposure itself)
-   * @param ceilingLights whether SH3D's ceiling-light option is on for this export (T3): one soft light per room with a
-   *     visible ceiling ({@code lights.area}, {@link CeilingLights}); off, none
+   * @param ceilingLights whether SH3D's ceiling-light option is on for this export (T3): one sphere light per room with a
+   *     visible ceiling ({@code lights.ceiling}, {@link CeilingLights}); off, none
    * @param applicationVersion SH3D's version as it reports it ({@code HomeController.getVersion()})
    * @param pluginVersion Sunroom's version
    * @param exportedAt when the export was asked for

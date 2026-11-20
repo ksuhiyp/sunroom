@@ -11,6 +11,10 @@ import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Level;
 import com.eteks.sweethome3d.model.Room;
 import com.eteks.sweethome3d.model.Wall;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -18,16 +22,19 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * The ceiling-light option (T3, AC-19-1; docs/scene-contract.md section 8): one soft area light per closed outline of
- * each room with a visible ceiling on a visible level, 1 cm under its ceiling, facing down. Plain model objects (rooms,
- * levels and walls of a {@link Home}), no Java 3D. Areas and heights below are worked out by hand, in centimetres on
- * SH3D's plan, then converted to the contract frame C (metres, {@code Y = -plan y}).
+ * The ceiling-light option (T3, AC-19-1; docs/scene-contract.md section 8): one sphere light per room with a visible
+ * ceiling on a visible level, SunFlow's own (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/
+ * PhotoRenderer.java:313-356): 20 cm in radius, at the room's centre, 25 cm under the ceiling height computed there.
+ * Plain model objects (rooms, levels and walls of a {@link Home}), no Java 3D. Areas and heights below are worked out
+ * by hand, in centimetres on SH3D's plan, then converted to the contract frame C (metres, {@code Y = -plan y}). The
+ * radius and the distance under the ceiling are read from config/tunables.json.
  */
 class CeilingLightsTest {
   private static final double TIGHT = 1e-9;
-  /** Float coordinates of the room points: an area in m^2 is good to about this much. */
+  /** Float coordinates of the room points: an area in m^2 is good to about this much (the power follows its root). */
   private static final double AREA_TOLERANCE_M2 = 1e-5;
   private static final double CM2_PER_M2 = 10_000;
+  private static final ObjectMapper JSON = new ObjectMapper();
 
   // ---- helpers ----
 
@@ -48,57 +55,36 @@ class CeilingLightsTest {
     }
   }
 
-  private static List<AreaLight> lights(Home home) {
-    return CeilingLights.areaLights(home, home.getRooms());
+  private static List<CeilingSphere> spheres(Home home) {
+    return CeilingLights.spheres(home, home.getRooms(), home.getEnvironment().getCeillingLightColor());
   }
 
-  /** The signed area of a polygon in C seen from above (+Z): positive counter-clockwise, m^2. */
-  private static double signedAreaSeenFromAbove(double[][] polygon) {
-    double twice = 0;
-    for (int i = 0; i < polygon.length; i++) {
-      double[] a = polygon[i];
-      double[] b = polygon[(i + 1) % polygon.length];
-      twice += a[0] * b[1] - b[0] * a[1];
-    }
-    return twice / 2;
+  private static JsonNode tunables() throws IOException {
+    return JSON.readTree(new File(System.getProperty("sunroom.configDir"), "tunables.json"));
   }
 
-  /** Every point at height z (m), and the outline counter-clockwise seen from below (the emitting side); its area. */
-  private static double checkedArea(AreaLight light, double z) {
-    for (double[] point : light.polygon()) {
-      assertEquals(3, point.length);
-      assertEquals(z, point[2], 1e-6, "every point 1 cm under the ceiling");
-    }
-    assertTrue(light.polygon().length >= 3, "a polygon has 3 points or more");
-    double area = signedAreaSeenFromAbove(light.polygon());
-    assertTrue(area < 0, "clockwise seen from above is counter-clockwise seen from below, facing down: " + area);
-    double[] first = light.polygon()[0];
-    double[] last = light.polygon()[light.polygon().length - 1];
-    assertFalse(first[0] == last[0] && first[1] == last[1], "the first point is not repeated");
-    return -area;
+  /** {@code ceilingLight.belowCeiling_m} of config/tunables.json, in metres. */
+  private static double below() throws IOException {
+    return tunables().get("ceilingLight").get("belowCeiling_m").asDouble();
   }
 
-  private static double totalPower(List<AreaLight> lights) {
-    double power = 0;
-    for (AreaLight light : lights) {
-      power += light.power_W();
-    }
-    return power;
+  /** {@code ceilingLight.radius_m} of config/tunables.json, in metres. */
+  private static double radius() throws IOException {
+    return tunables().get("ceilingLight").get("radius_m").asDouble();
   }
 
-  /** Whether the plan point (x, y) cm lies inside the polygon in C (even-odd test on X, Y). */
-  private static boolean contains(double[][] polygon, double xCm, double yCm) {
-    double x = xCm / 100;
-    double y = -yCm / 100;
-    boolean inside = false;
-    for (int i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-      double[] a = polygon[i];
-      double[] b = polygon[j];
-      if ((a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) {
-        inside = !inside;
-      }
-    }
-    return inside;
+  /** What the power of a sphere is for a room of {@code area_m2}: {@code kCeilingFactor * kPoint_W * sqrt(area)}. */
+  private static double powerFromConfig(double area_m2) throws IOException {
+    JsonNode units = tunables().get("lightUnits");
+    return units.get("kCeilingFactor").asDouble() * units.get("kPoint_W").asDouble() * Math.sqrt(area_m2);
+  }
+
+  /** The sphere's height in C: the ceiling's, in metres, less the distance the config gives. */
+  private static void assertAt(CeilingSphere sphere, double xCm, double yCm, double ceiling_m) throws IOException {
+    assertEquals(3, sphere.position().length);
+    assertEquals(xCm / 100, sphere.position()[0], 1e-6, "X of C is the plan's x");
+    assertEquals(-yCm / 100, sphere.position()[1], 1e-6, "Y of C is minus the plan's y");
+    assertEquals(ceiling_m - below(), sphere.position()[2], 1e-6, "Z of C is the ceiling less the config's distance");
   }
 
   private static double[] toDouble(float[] values) {
@@ -113,7 +99,7 @@ class CeilingLightsTest {
 
   @Test
   @Tag("AC-19-1")
-  void AC_19_1_eachRoomWithAVisibleCeilingGetsOneLight() {
+  void AC_19_1_oneSpherePerRoomWithAVisibleCeiling() throws IOException {
     Home home = new Home();   // ceiling light colour 0xD0D0D0, light colour 0xD0D0D0, wall height 250 cm
     Room living = rectangle(0, 0, 400, 400);
     Room kitchen = rectangle(400, 0, 700, 300);
@@ -121,20 +107,18 @@ class CeilingLightsTest {
     terrace.setCeilingVisible(false);
     add(home, null, living, kitchen, terrace);
 
-    List<AreaLight> lights = lights(home);
+    List<CeilingSphere> spheres = spheres(home);
 
-    assertEquals(2, lights.size(), "one per room with a ceiling; the terrace has none");
-    assertEquals(living.getId(), lights.get(0).roomId());
-    assertEquals(kitchen.getId(), lights.get(1).roomId());
-    assertEquals(16, checkedArea(lights.get(0), 2.49), AREA_TOLERANCE_M2, "4 x 4 m at 250 - 1 cm");
-    assertEquals(9, checkedArea(lights.get(1), 2.49), AREA_TOLERANCE_M2);
-    assertEquals(LightUnits.ceilingPower_W(16), lights.get(0).power_W(), TIGHT, "K_CEILING * sqrt(area)");
-    assertEquals(LightUnits.ceilingPower_W(9), lights.get(1).power_W(), TIGHT);
-    assertArrayEquals(toDouble(LightUnits.ceilingColor(0xD0D0D0, 0xD0D0D0)), toDouble(lights.get(0).color()), 0);
-    assertArrayEquals(new double[] {1, 1, 1}, toDouble(lights.get(0).color()), 1e-6,
+    assertEquals(2, spheres.size(), "one per room with a ceiling; the terrace has none");
+    assertEquals(living.getId(), spheres.get(0).roomId());
+    assertEquals(kitchen.getId(), spheres.get(1).roomId());
+    assertAt(spheres.get(0), 200, 200, 2.5);
+    assertAt(spheres.get(1), 550, 150, 2.5);
+    assertEquals(powerFromConfig(16), spheres.get(0).power_W(), 1e-6, "K_CEILING * sqrt(area)");
+    assertEquals(powerFromConfig(9), spheres.get(1).power_W(), 1e-6);
+    assertArrayEquals(toDouble(LightUnits.ceilingColor(0xD0D0D0, 0xD0D0D0)), toDouble(spheres.get(0).color()), 0);
+    assertArrayEquals(new double[] {1, 1, 1}, toDouble(spheres.get(0).color()), 1e-6,
         "white at SH3D's default colours (contract section 8)");
-    assertTrue(contains(lights.get(1).polygon(), 550, 150), "the kitchen's light is over the kitchen, in C");
-    assertFalse(contains(lights.get(1).polygon(), 200, 200));
   }
 
   @Test
@@ -145,22 +129,24 @@ class CeilingLightsTest {
     home.getEnvironment().setLightColor(0xC0D0FF);
     add(home, null, rectangle(0, 0, 300, 300));
 
-    assertArrayEquals(toDouble(LightUnits.ceilingColor(0xFFE0C0, 0xC0D0FF)), toDouble(lights(home).get(0).color()), 0);
+    assertArrayEquals(toDouble(LightUnits.ceilingColor(0xFFE0C0, 0xC0D0FF)), toDouble(spheres(home).get(0).color()), 0);
   }
 
   @Test
   @Tag("AC-19-1")
-  void noLightWhenTheHomeCeilingColourIsZero() {
+  void noLightWhenTheBoxIsOff() {
     Home home = new Home();
     home.getEnvironment().setCeillingLightColor(0);
     add(home, null, rectangle(0, 0, 400, 400));
 
-    assertEquals(0, lights(home).size(), "SH3D's ceiling light option is off (PR:302-303)");
+    assertEquals(0, spheres(home).size(), "SH3D's ceiling light option is off (PR:302-303)");
+    assertEquals(0, CeilingLights.spheres(home, home.getRooms(), 0).size());
+    assertEquals(0, CeilingLights.spheres(home, home.getRooms(), -1).size(), "not above 0");
   }
 
   @Test
   @Tag("AC-19-1")
-  void AC_19_1_theBoxTickedOnAHomeWhoseColourIsZeroLightsItInSh3dsDefaultAndWritesNothing() {
+  void theHomeIsNeverWritten() {
     Home home = new Home();
     home.getEnvironment().setCeillingLightColor(0);
     home.getEnvironment().setLightColor(0xC0D0FF);
@@ -172,19 +158,23 @@ class CeilingLightsTest {
     boolean modified = home.isModified();
 
     int color = CeilingLights.colorWithTheOptionOn(home.getEnvironment().getCeillingLightColor());
-    List<AreaLight> lights = CeilingLights.areaLights(home, home.getRooms(), color);
+    List<CeilingSphere> spheres = CeilingLights.spheres(home, home.getRooms(), color);
 
     assertEquals(0xD0D0D0, color, "what SH3D's photo panel sets when its box is ticked (PhotoPanel:449)");
-    assertEquals(2, lights.size(), "one light per room with a visible ceiling");
-    assertEquals(first.getId(), lights.get(0).roomId());
-    assertEquals(second.getId(), lights.get(1).roomId());
-    for (AreaLight light : lights) {
-      assertArrayEquals(toDouble(LightUnits.ceilingColor(0xD0D0D0, 0xC0D0FF)), toDouble(light.color()), 0,
+    assertEquals(2, spheres.size(), "one sphere per room with a visible ceiling");
+    assertEquals(first.getId(), spheres.get(0).roomId());
+    assertEquals(second.getId(), spheres.get(1).roomId());
+    for (CeilingSphere sphere : spheres) {
+      assertArrayEquals(toDouble(LightUnits.ceilingColor(0xD0D0D0, 0xC0D0FF)), toDouble(sphere.color()), 0,
           "SH3D's default ceiling light colour under the home's light colour");
     }
-    assertEquals(LightUnits.ceilingPower_W(16), lights.get(0).power_W(), TIGHT);
     assertEquals(0, home.getEnvironment().getCeillingLightColor(), "the home still reads 0");
+    assertEquals(0xC0D0FF, home.getEnvironment().getLightColor());
     assertEquals(modified, home.isModified());
+    assertEquals(3, home.getRooms().size(), "the rooms are the home's, none added or removed");
+    assertFalse(noCeiling.isCeilingVisible(), "no room changed");
+    assertTrue(first.isCeilingVisible() && second.isCeilingVisible(), "no room changed");
+    assertEquals(0, home.getWalls().size());
   }
 
   @Test
@@ -214,17 +204,75 @@ class CeilingLightsTest {
     add(home, hidden, rectangle(0, 400, 400, 800));
     add(home, notViewable, rectangle(400, 400, 800, 800));
 
-    List<AreaLight> lights = lights(home);
+    List<CeilingSphere> spheres = spheres(home);
 
-    assertEquals(1, lights.size(), "only the room with a ceiling on the level that is viewable and visible");
-    assertEquals(lit.getId(), lights.get(0).roomId());
+    assertEquals(1, spheres.size(), "only the room with a ceiling on the level that is viewable and visible");
+    assertEquals(lit.getId(), spheres.get(0).roomId());
   }
 
-  // ---- where ----
+  @Test
+  void onlyTheRoomsPassedAreLit() {
+    Home home = new Home();
+    Room first = rectangle(0, 0, 400, 400);
+    Room second = rectangle(400, 0, 800, 400);
+    add(home, null, first, second);
+
+    List<CeilingSphere> spheres = CeilingLights.spheres(home, Arrays.asList(second), CeilingLights.DEFAULT_COLOR);
+
+    assertEquals(1, spheres.size());
+    assertEquals(second.getId(), spheres.get(0).roomId());
+  }
+
+  // ---- where, and how big ----
 
   @Test
   @Tag("AC-19-1")
-  void theLightSits1cmUnderTheCeilingOfItsLevel() {
+  void AC_19_1_theSphereSitsAtSunflowsPlace() throws IOException {
+    Home home = new Home();   // wall height 250 cm
+    add(home, null, rectangle(0, 0, 400, 400));
+
+    CeilingSphere sphere = spheres(home).get(0);
+
+    assertAt(sphere, 200, 200, 2.5);   // the centre of a 4 x 4 m room, 25 cm under the 2.5 m ceiling
+    assertEquals(radius(), sphere.radius_m(), TIGHT, "ceilingLight.radius_m");
+    assertEquals(2.0, sphere.position()[0], 1e-6);
+    assertEquals(-2.0, sphere.position()[1], 1e-6);
+    assertEquals(2.25, sphere.position()[2], 1e-6, "2.50 m - 0.25 m, as PR:354 (roomHeight - 25 cm)");
+  }
+
+  @Test
+  @Tag("AC-19-1")
+  void theConfigHoldsSunflowsRadiusAndDistance() throws IOException {
+    assertEquals(0.20, radius(), 0, "PR:355: radius 20 cm");
+    assertEquals(0.25, below(), 0, "PR:354: 25 cm under the ceiling height");
+  }
+
+  @Test
+  @Tag("AC-19-1")
+  void AC_19_1_anLShapedRoomTakesSunflowsCentre() throws IOException {
+    // Review Focus 3. An L with 2 m arms: its bounding box is 9 x 9 m, so SunFlow's centre (Room.getXCenter,
+    // getYCenter: the middle of the points' bounds) is (450, 450), in the notch, where the room has no floor. The sphere
+    // goes there all the same, at the ceiling height PR works out there: the home has one wall, 3 m high, near it.
+    Home home = new Home();
+    Room l = room(new float[] {0, 0}, new float[] {900, 0}, new float[] {900, 200}, new float[] {200, 200},
+        new float[] {200, 900}, new float[] {0, 900});
+    add(home, null, l);
+    Wall wall = new Wall(440, 440, 460, 440, 10, 300);
+    home.addWall(wall);
+
+    List<CeilingSphere> spheres = spheres(home);
+
+    assertEquals(1, spheres.size(), "one sphere, whatever the outline");
+    assertFalse(l.containsPoint(450, 450, 0), "the centre is outside the floor");
+    assertAt(spheres.get(0), 450, 450, 3.0);   // the wall's height, as PR:319-345
+    assertEquals(l.getXCenter(), spheres.get(0).position()[0] * 100, 1e-4);
+    assertEquals(l.getYCenter(), -spheres.get(0).position()[1] * 100, 1e-4);
+    assertEquals(powerFromConfig(32), spheres.get(0).power_W(), 1e-6, "the L's 32 m^2: 9 x 2 + 2 x 7");
+  }
+
+  @Test
+  @Tag("AC-19-1")
+  void theSphereSits25cmUnderTheCeilingOfItsLevel() throws IOException {
     Home home = new Home();
     Level ground = new Level("ground", 0, 12, 250);
     Level upstairs = new Level("upstairs", 262, 12, 300);
@@ -245,19 +293,19 @@ class CeilingLightsTest {
     Room nearTheEnd = rectangle(1250, 0, 1400, 400);
     add(home, upstairs, nearTheEnd);
 
-    List<AreaLight> lights = lights(home);
+    List<CeilingSphere> spheres = spheres(home);
 
-    assertEquals(4, lights.size());
-    checkedArea(lights.get(0), 2.49);   // a level below the last: its elevation + its height, 0 + 250
+    assertEquals(4, spheres.size());
+    assertAt(spheres.get(0), 200, 200, 2.5);   // a level below the last: its elevation + its height, 0 + 250
     // The attic is on the last level too: the wall's start is its closest wall point as well, 262 + 280
-    checkedArea(lights.get(1), (262 + 280 - 1) / 100.0);
-    checkedArea(lights.get(2), (262 + 280 - 1) / 100.0);
-    checkedArea(lights.get(3), (262 + 320 - 1) / 100.0);
+    assertAt(spheres.get(1), 200, 200, (262 + 280) / 100.0);
+    assertAt(spheres.get(2), 1100, 200, (262 + 280) / 100.0);
+    assertAt(spheres.get(3), 1325, 200, (262 + 320) / 100.0);
   }
 
   @Test
   @Tag("AC-19-1")
-  void aRoomOfTheLastLevelWithoutWallsTakesItsLevelsHeight() {
+  void aRoomOfTheLastLevelWithoutWallsTakesItsLevelsHeight() throws IOException {
     Home home = new Home(999);   // the home's wall height is for a home without levels
     Level ground = new Level("ground", 0, 12, 250);
     Level upstairs = new Level("upstairs", 262, 12, 300);
@@ -265,76 +313,55 @@ class CeilingLightsTest {
     home.addLevel(upstairs);
     add(home, upstairs, rectangle(0, 0, 400, 400));
 
-    checkedArea(lights(home).get(0), (262 + 300 - 1) / 100.0);
+    assertAt(spheres(home).get(0), 200, 200, (262 + 300) / 100.0);
   }
 
   @Test
   @Tag("AC-19-1")
-  void aRoomOfAHomeWithoutLevelsTakesTheHomesWallHeight() {
+  void aRoomOfAHomeWithoutLevelsTakesTheHomesWallHeight() throws IOException {
     Home home = new Home(270);
     add(home, null, rectangle(0, 0, 400, 400));
 
-    checkedArea(lights(home).get(0), 2.69);
+    assertAt(spheres(home).get(0), 200, 200, 2.7);
   }
 
-  // ---- Review Focus 5: outlines ----
+  // ---- the power: K_CEILING * sqrt(area) ----
 
   @Test
   @Tag("AC-19-1")
-  void anLShapedRoomGivesOnePolygonOfItsArea() {
+  void AC_19_1_powerIsKCeilingTimesRootArea() throws IOException {
     Home home = new Home();
-    Room l = room(new float[] {0, 0}, new float[] {600, 0}, new float[] {600, 300}, new float[] {300, 300},
-        new float[] {300, 600}, new float[] {0, 600});
-    add(home, null, l);
+    add(home, null, rectangle(0, 0, 300, 300), rectangle(1000, 0, 1600, 600));
 
-    List<AreaLight> lights = lights(home);
+    List<CeilingSphere> spheres = spheres(home);
 
-    assertEquals(1, lights.size());
-    double area = checkedArea(lights.get(0), 2.49);
-    assertEquals(27, area, AREA_TOLERANCE_M2, "6 x 6 m less the 3 x 3 m notch");
-    assertEquals(l.getArea() / CM2_PER_M2, area, AREA_TOLERANCE_M2, "the room's floor area");
-    assertEquals(6, lights.get(0).polygon().length, "the L's six corners");
-    assertEquals(LightUnits.ceilingPower_W(27), lights.get(0).power_W(), 1e-6);
-    assertTrue(contains(lights.get(0).polygon(), 150, 450), "over the L's arm");
-    assertFalse(contains(lights.get(0).polygon(), 450, 450), "not over the notch");
+    assertEquals(powerFromConfig(9), spheres.get(0).power_W(), 1e-6, "3 x 3 m");
+    assertEquals(powerFromConfig(36), spheres.get(1).power_W(), 1e-6, "6 x 6 m");
+    assertEquals(LightUnits.ceilingPower_W(9), spheres.get(0).power_W(), TIGHT, "LightUnits does it, in one place");
+    assertEquals(2, spheres.get(1).power_W() / spheres.get(0).power_W(), 1e-9, "twice the side, root: twice the watts");
   }
 
   @Test
   @Tag("AC-19-1")
-  void aSelfCrossingOutlineGivesSeveralPolygonsWhosePowersAddUp() {
+  void aSelfCrossingOutlineIsOneSphereOfItsRegionsArea() {
     Home home = new Home();
     // A bow tie: the outline crosses itself at (200, 200); a triangle of 4 m^2 on its left, one on its right
     Room bowTie = room(new float[] {0, 0}, new float[] {400, 400}, new float[] {400, 0}, new float[] {0, 400});
     add(home, null, bowTie);
 
-    List<AreaLight> lights = lights(home);
+    List<CeilingSphere> spheres = spheres(home);
 
-    assertEquals(2, lights.size(), "one polygon per closed outline");
-    double area = 0;
-    for (AreaLight light : lights) {
-      assertEquals(bowTie.getId(), light.roomId());
-      double each = checkedArea(light, 2.49);
-      assertEquals(4, each, AREA_TOLERANCE_M2);
-      assertEquals(3, light.polygon().length, "a triangle, its crossing point once");
-      area += each;
-      assertEquals(LightUnits.ceilingPower_W(8) / 2, light.power_W(), 1e-6, "the power split by area");
-    }
-    assertEquals(bowTie.getArea() / CM2_PER_M2, area, AREA_TOLERANCE_M2);
-    assertEquals(LightUnits.ceilingPower_W(8), totalPower(lights), 1e-6, "the room's power, once");
-    assertTrue(contains(lights.get(0).polygon(), 100, 200) != contains(lights.get(1).polygon(), 100, 200),
-        "the left triangle is lit, once");
-    assertTrue(contains(lights.get(0).polygon(), 300, 200) != contains(lights.get(1).polygon(), 300, 200),
-        "the right triangle is lit, once");
-    assertFalse(contains(lights.get(0).polygon(), 200, 100) || contains(lights.get(1).polygon(), 200, 100),
-        "the bow tie's open sides are not lit");
+    assertEquals(1, spheres.size(), "one per room, whatever its outline (SunFlow's rule)");
+    assertEquals(LightUnits.ceilingPower_W(8), spheres.get(0).power_W(), 1e-6, "its two triangles, 8 m^2");
+    assertEquals(bowTie.getArea() / CM2_PER_M2, 8, AREA_TOLERANCE_M2, "as Room.getArea() has it");
   }
 
   @Test
   @Tag("AC-19-1")
-  void whereAnOutlineCrossesOverItselfTheLightIsNotDoubled() {
+  void whereAnOutlineCrossesOverItselfTheAreaIsNotDoubled() {
     // A pentagram drawn with SH3D's room tool: its outline goes over the central pentagon twice. Room.getArea() counts
-    // that pentagon twice (Room.java:700-702: a singular area takes the outline's signed area); the light covers the
-    // star once, with the power of the star's area.
+    // that pentagon twice (Room.java:700-702: a singular area takes the outline's signed area); the sphere's power
+    // takes the star's area, covered once, as the exporter has done since Plan 2.
     double radius = 300;
     float[][] points = new float[5][];
     for (int i = 0; i < 5; i++) {
@@ -348,48 +375,29 @@ class CeilingLightsTest {
     double starArea = 5 * radius * inner * Math.sin(Math.toRadians(36)) / CM2_PER_M2;
     double pentagonArea = 2.5 * inner * inner * Math.sin(Math.toRadians(72)) / CM2_PER_M2;
 
-    List<AreaLight> lights = lights(home);
+    List<CeilingSphere> spheres = spheres(home);
 
-    double area = 0;
-    for (AreaLight light : lights) {
-      area += checkedArea(light, 2.49);
-    }
-    assertEquals(starArea, area, 1e-4, "the star, its centre once");
+    assertEquals(1, spheres.size());
     assertEquals(starArea + pentagonArea, star.getArea() / CM2_PER_M2, 1e-4, "SH3D's own area counts it twice");
-    assertEquals(LightUnits.ceilingPower_W(starArea), totalPower(lights), 1e-4);
-    int covering = 0;
-    for (AreaLight light : lights) {
-      covering += contains(light.polygon(), 500, 500) ? 1 : 0;
-    }
-    assertEquals(1, covering, "one light over the centre, not two");
+    assertEquals(LightUnits.ceilingPower_W(starArea), spheres.get(0).power_W(), 1e-4, "the star, its centre once");
   }
 
   @Test
   @Tag("AC-19-1")
-  void aRoomAroundAHoleEmitsAroundItOnly() {
+  void aRoomAroundAHoleTakesTheFloorsArea() {
     // An outline that runs into the room and around a 4 x 4 m hole and back out: the floor has the hole (the area
-    // SH3D's 3D view draws). The polygons have no holes (schema), so the outline is cut into pieces around it.
+    // SH3D's 3D view draws), 100 - 16 m^2.
     Home home = new Home();
     Room ring = room(new float[] {0, 0}, new float[] {1000, 0}, new float[] {1000, 1000}, new float[] {0, 1000},
         new float[] {0, 500}, new float[] {300, 500}, new float[] {300, 700}, new float[] {700, 700},
         new float[] {700, 300}, new float[] {300, 300}, new float[] {300, 500}, new float[] {0, 500});
     add(home, null, ring);
 
-    List<AreaLight> lights = lights(home);
+    List<CeilingSphere> spheres = spheres(home);
 
-    double area = 0;
-    for (AreaLight light : lights) {
-      area += checkedArea(light, 2.49);
-      assertFalse(contains(light.polygon(), 500, 500), "nothing over the hole");
-    }
-    assertEquals(100 - 16, area, AREA_TOLERANCE_M2);
-    assertEquals(ring.getArea() / CM2_PER_M2, area, AREA_TOLERANCE_M2, "the room's floor area");
-    assertEquals(LightUnits.ceilingPower_W(84), totalPower(lights), 1e-6);
-    int covering = 0;
-    for (AreaLight light : lights) {
-      covering += contains(light.polygon(), 100, 100) ? 1 : 0;
-    }
-    assertEquals(1, covering, "the ring is lit once");
+    assertEquals(1, spheres.size());
+    assertEquals(ring.getArea() / CM2_PER_M2, 84, AREA_TOLERANCE_M2, "the room's floor area");
+    assertEquals(LightUnits.ceilingPower_W(84), spheres.get(0).power_W(), 1e-6);
   }
 
   @Test
@@ -397,19 +405,6 @@ class CeilingLightsTest {
     Home home = new Home();
     add(home, null, room(new float[] {0, 0}, new float[] {400, 0}, new float[] {800, 0}));
 
-    assertEquals(new ArrayList<AreaLight>(), lights(home), "three points on a line: no floor, no light");
-  }
-
-  @Test
-  void onlyTheRoomsPassedAreLit() {
-    Home home = new Home();
-    Room first = rectangle(0, 0, 400, 400);
-    Room second = rectangle(400, 0, 800, 400);
-    add(home, null, first, second);
-
-    List<AreaLight> lights = CeilingLights.areaLights(home, Arrays.asList(second));
-
-    assertEquals(1, lights.size());
-    assertEquals(second.getId(), lights.get(0).roomId());
+    assertEquals(new ArrayList<CeilingSphere>(), spheres(home), "three points on a line: no floor, no light");
   }
 }

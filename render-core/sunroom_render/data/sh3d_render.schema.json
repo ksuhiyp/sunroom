@@ -229,6 +229,7 @@
           }
         },
         "area": {
+          "description": "Ceiling lights as soft lights over a room's outline (Plan 2, exporter 0.2.0). Exporter 0.3.0 writes []: its ceiling lights are lights.ceiling. The renderer still reads the entries of an older package.",
           "type": "array",
           "items": {
             "type": "object",
@@ -247,6 +248,24 @@
               "power_W": { "type": "number", "exclusiveMinimum": 0 },
               "color": { "$ref": "#/$defs/color" },
               "oneSided": { "type": "boolean" },
+              "visibleToCamera": { "type": "boolean" }
+            }
+          }
+        },
+        "ceiling": {
+          "description": "Ceiling lights as SunFlow's: one sphere light per room with a visible ceiling (scene-contract section 8), absent in a package of exporter 0.2.0 or earlier.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "roomId", "position", "radius_m", "power_W", "color", "visibleToCamera"],
+            "properties": {
+              "kind": { "const": "ceilingLight" },
+              "roomId": { "type": "string" },
+              "position": { "$ref": "#/$defs/vec3", "description": "The sphere's centre in frame C: the room's centre in the plan, 25 cm under the ceiling height SunFlow computes there." },
+              "radius_m": { "type": "number", "exclusiveMinimum": 0 },
+              "power_W": { "type": "number", "exclusiveMinimum": 0 },
+              "color": { "$ref": "#/$defs/color" },
               "visibleToCamera": { "type": "boolean" }
             }
           }

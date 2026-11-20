@@ -1323,6 +1323,60 @@ def test_UC_20_every_sobol_bucket_is_one_pixel(gpu):
     assert luxcore_settings(gpu=gpu).Get("sampler.sobol.bucketsize").GetInt() == 1
 
 
+def with_night_factor(factor: float) -> dict:
+    return TUNABLES | {"render": TUNABLES["render"] | {"nightSampleFactor": factor}}
+
+
+def test_UC_20_night_halts_scale_only_without_sun():
+    """UC-20, design section 6.1: with the sun off (a night, lamps only) the samples and the time are
+    `render.nightSampleFactor` times the preset's, at most twice (the design's bound on night render time); with the sun
+    on, or with the factor at 1, they are the preset's own. The depth never changes; a halt that is not set stays so."""
+    halts = _Halts(samples=64, time_s=120, depth=12)
+    twice, once, middle = with_night_factor(2), with_night_factor(1), with_night_factor(1.5)
+    night = engine.night_halts(halts, twice, sun=False)
+    assert night == _Halts(samples=128, time_s=240, depth=12)
+    assert luxcore_settings(gpu=False, halts=night).Get("batch.haltspp").GetInt() == 128  # what LuxCore is told
+    assert engine.night_halts(halts, twice, sun=True) == halts
+    assert engine.night_halts(halts, once, sun=False) == halts
+    assert engine.night_halts(halts, middle, sun=False) == _Halts(samples=96, time_s=180, depth=12)
+    odd = engine.night_halts(_Halts(samples=33, time_s=None, depth=8), middle, sun=False)
+    assert odd == _Halts(samples=50, time_s=None, depth=8)  # a whole number of samples, rounded
+    assert engine.night_halts(_Halts(samples=None, time_s=30, depth=8), twice, sun=False) == _Halts(None, 60, 8)
+    assert 1 <= TUNABLES["render"]["nightSampleFactor"] <= 2  # the shipped value
+
+
+@pytest.mark.parametrize("factor", [0.5, 0.99, 2.01, 3])
+def test_UC_20_a_night_factor_outside_one_to_two_is_refused(factor):
+    """UC-20: 1 is off and 2 is the most the design allows; a value outside is a mistake in the tunables, not a render
+    setting to carry out."""
+    with pytest.raises(ValueError, match="nightSampleFactor"):
+        engine.night_halts(_Halts(samples=64, time_s=120, depth=12), with_night_factor(factor), sun=False)
+
+
+def test_UC_20_each_job_takes_the_halts_its_package_asks_for(tmp_path, probe, monkeypatch):
+    """UC-20: two jobs on one renderer (one scene cache), the sun on, then off, then on again: each job's
+    `batch.haltspp` follows its own package's sun flag (the night's samples never leak into the day job after it, nor
+    the day's into the night job), and the frames' target says the same."""
+    seen = []
+    own_settings = RenderJob._settings
+
+    def settings(self, *args, **kwargs):
+        properties = own_settings(self, *args, **kwargs)
+        seen.append(properties.Get("batch.haltspp").GetInt())
+        return properties
+
+    monkeypatch.setattr(RenderJob, "_settings", settings)
+    config = type(CONFIG)(CONFIG.thresholds, with_night_factor(2))
+    cache = SceneCache()
+    for index, sun in enumerate([True, False, True]):
+        path = package(tmp_path / f"job{index}", quality={"haltSamples": 3}, sun=sun, width=32, height=24)
+        events = Events()
+        done = RenderJob(RenderRequest(path, device="cpu"), events, config, probe, cache).run()
+        assert done["type"] == "done", done
+        assert {event["target"] for event in events.of("frame")} <= {6 if not sun else 3}
+    assert seen == [3, 6, 3]
+
+
 def pipelines(settings: pyluxcore.Properties) -> dict[int, list[str]]:
     """{index: [step types, in order]} of the job's LuxCore image pipelines."""
     steps: dict[int, dict[int, str]] = {}

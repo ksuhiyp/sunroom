@@ -38,7 +38,8 @@ LuxCore, for any job folder.
 
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
-compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image.
+compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image. A package with the
+sun off takes `render.nightSampleFactor` times the preset's samples and time (night_halts; 1 is off).
 """
 import os
 import threading
@@ -214,7 +215,8 @@ class RenderJob:
         render = raw.render
         notes += _phase1_limits(render)
         quality = render["quality"]
-        halts = self._halts(quality)
+        sun = render["environment"]["sun"]["enabled"]  # which firefly clamp (radiance_clamp) and halts (night_halts)
+        halts = night_halts(self._halts(quality), self._config.tunables, sun)
         # The JSON's device and denoise are the defaults; the request overrides them when it says something (R19)
         denoise = quality["denoise"] if self.req.denoise is None else self.req.denoise
         gpu = self._gpu(self.req.device or quality["device"], notes)
@@ -240,7 +242,6 @@ class RenderJob:
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
                 if not self._stop.is_set():
-                    sun = render["environment"]["sun"]["enabled"]  # which firefly clamp (radiance_clamp)
                     settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
@@ -548,6 +549,22 @@ def radiance_clamp(tunables: dict, sun: bool) -> float:
     a lamp-lit day scene (sun on) keeps the day clamp."""
     render = tunables["render"]
     return float(render["radianceClamp"] if sun else render["radianceClampNight"])
+
+
+def night_halts(halts: _Halts, tunables: dict, sun: bool) -> _Halts:
+    """The halts of a job whose package has the sun on (`sun`, its `environment.sun.enabled`) or off (UC-20, design
+    section 6.1): with the sun on, the preset's own; with it off (a night, lamps only), the samples and the time are
+    `render.nightSampleFactor` times the preset's, a factor from 1 (off) to 2 (the most the design allows: a night render
+    may take twice the time). A lamp-lit wall's fine white dots are noise from lamps that reach each point by chance
+    paths; more samples per pixel average them out, and a day scene, lit by the sun and the sky, has none of them. The
+    samples become a whole number; a halt that is not set stays unset; the depth is the preset's."""
+    factor = float(tunables["render"]["nightSampleFactor"])
+    if not 1 <= factor <= 2:
+        raise ValueError(f"render.nightSampleFactor is {factor}: it is from 1 (off) to 2 (config/tunables.json)")
+    if sun or factor == 1:
+        return halts
+    return _Halts(samples=None if halts.samples is None else round(halts.samples * factor),
+                  time_s=None if halts.time_s is None else halts.time_s * factor, depth=halts.depth)
 
 
 def unlit_film_outputs(first: int, folder: Path) -> dict[str, object]:

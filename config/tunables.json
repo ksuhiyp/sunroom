@@ -6,7 +6,7 @@
     "luminousEfficacy_lm_per_W": 13.3
   },
   "roughnessFloor": 0.05,
-  "render": {"radianceClamp": 24158.1, "radianceClampNight": 1600},
+  "render": {"radianceClamp": 24158.1, "radianceClampNight": 1600, "nightSampleFactor": 1},
   "presets": {
     "draft": {"haltSamples": 16, "haltTime_s": 30, "maxPathDepth": 8},
     "standard": {"haltSamples": 64, "haltTime_s": 120, "maxPathDepth": 12},

@@ -22,15 +22,19 @@ import static sh3dgpu.WinTestKit.writeMetrics;
 import com.eteks.sweethome3d.io.DefaultUserPreferences;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
+import com.eteks.sweethome3d.model.CatalogTexture;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.HomeTexture;
 import com.eteks.sweethome3d.model.ObserverCamera;
 import com.eteks.sweethome3d.model.PieceOfFurniture;
 import com.eteks.sweethome3d.model.Room;
 import com.eteks.sweethome3d.model.Wall;
 import com.eteks.sweethome3d.swing.HomeComponent3D;
+import com.eteks.sweethome3d.tools.URLContent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Calendar;
@@ -39,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.TimeZone;
+import java.util.function.Function;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -69,6 +74,12 @@ import sh3dgpu.sidecar.RendererMessages.Done;
  * <p>Outputs, written before the assertion: {@code sunroom.out/alignment/<home>-3d-view.png}, {@code -gpu.png},
  * {@code -overlay.png} (the 3D view's edges in red over the GPU image) and {@code -edges.png} (the 3D view's edges
  * red, the GPU image's green, both yellow); the distances in {@code sunroom.out/m3/AC-05-2-<home>.json}.
+ *
+ * <p>AC-15-1 is the same measurement on the same room with a black-and-white checker floor ({@code HomeTexture}
+ * 50 cm wide, turned 30 degrees, offset 0.3 and 0.1 of its size), so the pattern's edges are the strongest in both
+ * images: the p95 distance from the pattern's edges in the 3D view (not every edge, see the test) to the GPU image's is
+ * also at most TH-09 (distances in {@code sunroom.out/m3/AC-15-1-checker-floor.json}, images
+ * {@code checker-floor-*.png}).
  */
 class AlignmentWinTest {
   private static final Path EXPORTS = STAGE.resolve("m4-alignment");
@@ -80,6 +91,15 @@ class AlignmentWinTest {
   private static final int RED = 0xFF0000;
   private static final int GREEN = 0x00FF00;
   private static final int YELLOW = 0xFFFF00;
+  /** The checker floor's texture (AC-15-1): one 256 x 256 px tile of 2 x 2 squares, 50 cm wide, so 25 cm squares. */
+  private static final int CHECKER_PX = 256;
+  private static final float CHECKER_WIDTH_CM = 50;
+  private static final float CHECKER_ANGLE_DEG = 30;
+  private static final float CHECKER_X_OFFSET = 0.3f;
+  private static final float CHECKER_Y_OFFSET = 0.1f;
+  /** patternEdges: the most that red, green and blue differ for a grey, and the half-width of the neighbourhood. */
+  private static final int NO_CHROMA = 2;
+  private static final int PATTERN_MARGIN = 2;
   /** Slack on TH-05 for close(): bye, the renderer's exit and the client's bookkeeping (as RendererClientWinTest). */
   private static final double CLOSE_SLACK_S = 1.0;
 
@@ -134,11 +154,32 @@ class AlignmentWinTest {
   @Test
   @Tag("AC-05-2")
   void AC_05_2_gpuEdgesLieWithinTH09OfThe3DView() throws Exception {
-    Map<String, Object> metrics = measure(testHome(), "test-home");
+    Map<String, Object> metrics = measure(testHome(null), "test-home", "AC-05-2", null);
 
     double p95 = (Double) metrics.get("p95_px");
     assertTrue(p95 <= threshold("TH-09"), "95th-percentile edge distance " + p95 + " px, TH-09 is "
         + threshold("TH-09") + " px; see " + IMAGES.resolve("test-home-overlay.png"));
+  }
+
+  /**
+   * AC-15-1: the checker floor's squares fall where SH3D's 3D view puts them: the p95 distance from the pattern's edges
+   * in the 3D view to the GPU image's edges is at most TH-09. The pattern's edges are the 3D view's edge pixels that
+   * have no chroma within 2 px ({@link #patternEdges}): the checker is black and white, every wall and box a colour.
+   * Scoring every edge, as AC-05-2 does, measures something else here: the checker's strong, wide edges (and its
+   * reflections in the boxes) fill the 5 % of the GPU image that counts as edges, so the walls' and boxes' weaker
+   * edges, which the 3D view's sharper image still keeps, have no counterpart (20 Nov 2026: all-edge p95 7 px, the
+   * pattern's own 1.4 px). p50, p95, p99 and the maximum of the pattern's, and the all-edge ones, are logged.
+   */
+  @Test
+  @Tag("AC-15-1")
+  void AC_15_1_aCheckerFloorAlignsWithThe3DView() throws Exception {
+    Map<String, Object> metrics = measure(testHome(checkerTexture()), "checker-floor", "AC-15-1",
+        AlignmentWinTest::patternEdges);
+
+    double p95 = (Double) metrics.get("p95_px");
+    assertTrue(p95 <= threshold("TH-09"), "95th-percentile pattern edge distance " + p95 + " px (p50 "
+        + metrics.get("p50_px") + ", p99 " + metrics.get("p99_px") + ", max " + metrics.get("p100_px")
+        + "), TH-09 is " + threshold("TH-09") + " px; see " + IMAGES.resolve("checker-floor-overlay.png"));
   }
 
   /** Example7 with its own camera, made a pinhole: measured and logged, not asserted (plan ruling). */
@@ -149,16 +190,20 @@ class AlignmentWinTest {
       home.getCamera().setLens(Camera.Lens.PINHOLE);
       return null;
     });
-    measure(home, "example7");
+    measure(home, "example7", "AC-05-2", null);
   }
 
   // ---- the measurement ----
 
   /**
    * Renders {@code home} both ways, writes the images, and writes and returns the distances from the 3D view's edges
-   * to the GPU image's.
+   * to the GPU image's, in {@code sunroom.out/m3/<criterion>-<name>.json}. With {@code scored}, the distances
+   * ({@code p50_px} ... {@code p100_px}) are those of the 3D view's edges it keeps (it takes the 3D view, and gives
+   * one flag per pixel), and the distances of all the 3D view's edges are logged as {@code allEdgesP50_px} ...
+   * {@code allEdgesP100_px}; with null every edge is scored.
    */
-  private Map<String, Object> measure(Home home, String name) throws Exception {
+  private Map<String, Object> measure(Home home, String name, String criterion,
+                                      Function<BufferedImage, boolean[]> scored) throws Exception {
     client = WinTestKit.newClient();
     WinTestKit.hello(client);
     WinTestKit.deleteQuietly(EXPORTS.resolve(name));
@@ -199,9 +244,21 @@ class AlignmentWinTest {
     metrics.put("preset", PRESET);
     metrics.put("edgeFraction", fraction);
     metrics.put("TH-09_px", threshold("TH-09"));
+    boolean[] reference = viewEdges;
+    if (scored != null) {
+      reference = scored.apply(view3d).clone();
+      for (int i = 0; i < reference.length; i++) {
+        reference[i] &= viewEdges[i];
+      }
+      metrics.put("scoredEdgePixels", count(reference));
+      for (double percentile : LOGGED_PERCENTILES) {
+        metrics.put("allEdgesP" + (int) percentile + "_px",
+            round3(EdgeAlignment.percentileDistance(viewEdges, gpuEdges, WIDTH, HEIGHT, percentile)));
+      }
+    }
     for (double percentile : LOGGED_PERCENTILES) {
       metrics.put("p" + (int) percentile + "_px",
-          round3(EdgeAlignment.percentileDistance(viewEdges, gpuEdges, WIDTH, HEIGHT, percentile)));
+          round3(EdgeAlignment.percentileDistance(reference, gpuEdges, WIDTH, HEIGHT, percentile)));
     }
     metrics.put("reverseP95_px", round3(EdgeAlignment.percentileDistance(gpuEdges, viewEdges, WIDTH, HEIGHT, P95)));
     metrics.put("edgePixels3dView", count(viewEdges));
@@ -211,8 +268,39 @@ class AlignmentWinTest {
     metrics.put("render_s", done.renderS());
     metrics.put("view3d_s", round3(view3dSeconds));
     metrics.put("camera", onEdt(() -> describe(home.getCamera())));
-    writeMetrics("AC-05-2-" + name, metrics);
+    writeMetrics(criterion + "-" + name, metrics);
     return metrics;
+  }
+
+  /**
+   * The pixels of {@code view3d} whose 5 x 5 neighbourhood has no chroma (the largest minus the smallest of red, green
+   * and blue at most {@link #NO_CHROMA}): the checker floor's black, white and grey in between, and none of the
+   * coloured walls, boxes and sky around it (the border rows and columns have no full neighbourhood and are out).
+   */
+  private static boolean[] patternEdges(BufferedImage view3d) {
+    boolean[] grey = new boolean[WIDTH * HEIGHT];
+    for (int y = 0; y < HEIGHT; y++) {
+      for (int x = 0; x < WIDTH; x++) {
+        int rgb = view3d.getRGB(x, y);
+        int red = (rgb >> 16) & 0xFF;
+        int green = (rgb >> 8) & 0xFF;
+        int blue = rgb & 0xFF;
+        grey[y * WIDTH + x] = Math.max(red, Math.max(green, blue)) - Math.min(red, Math.min(green, blue)) <= NO_CHROMA;
+      }
+    }
+    boolean[] pattern = new boolean[grey.length];
+    for (int y = PATTERN_MARGIN; y < HEIGHT - PATTERN_MARGIN; y++) {
+      for (int x = PATTERN_MARGIN; x < WIDTH - PATTERN_MARGIN; x++) {
+        boolean all = true;
+        for (int dy = -PATTERN_MARGIN; dy <= PATTERN_MARGIN && all; dy++) {
+          for (int dx = -PATTERN_MARGIN; dx <= PATTERN_MARGIN && all; dx++) {
+            all = grey[(y + dy) * WIDTH + x + dx];
+          }
+        }
+        pattern[y * WIDTH + x] = all;
+      }
+    }
+    return pattern;
   }
 
   /** The GPU image with the 3D view's edge pixels painted red. */
@@ -255,10 +343,31 @@ class AlignmentWinTest {
   // ---- the test home ----
 
   /**
-   * Four joined walls 250 cm high around a 400 x 500 cm floor with no ceiling, three boxes, each surface a flat colour
-   * of its own, seen by the virtual visitor through a pinhole lens from a fixed place, at 12:00 on 21 June.
+   * The checker floor's texture (AC-15-1): a black-and-white PNG of 2 x 2 squares written in code to
+   * {@code m4-alignment/checker.png}, laid 50 cm wide, turned 30 degrees, offset by 0.3 and 0.1 of its size.
    */
-  private static Home testHome() throws Exception {
+  private static HomeTexture checkerTexture() throws IOException {
+    BufferedImage image = new BufferedImage(CHECKER_PX, CHECKER_PX, BufferedImage.TYPE_INT_RGB);
+    for (int y = 0; y < CHECKER_PX; y++) {
+      for (int x = 0; x < CHECKER_PX; x++) {
+        image.setRGB(x, y, (x < CHECKER_PX / 2) == (y < CHECKER_PX / 2) ? 0x000000 : 0xFFFFFF);
+      }
+    }
+    Files.createDirectories(EXPORTS);
+    Path file = EXPORTS.resolve("checker.png");
+    ImageIO.write(image, "png", file.toFile());
+    CatalogTexture tile = new CatalogTexture("checker", new URLContent(file.toUri().toURL()), CHECKER_WIDTH_CM,
+        CHECKER_WIDTH_CM);
+    return new HomeTexture(tile, CHECKER_X_OFFSET, CHECKER_Y_OFFSET, (float) Math.toRadians(CHECKER_ANGLE_DEG), 1,
+        true);
+  }
+
+  /**
+   * Four joined walls 250 cm high around a 400 x 500 cm floor with no ceiling, three boxes, each surface a flat colour
+   * of its own (the floor too, unless {@code floorTexture} is given), seen by the virtual visitor through a pinhole
+   * lens from a fixed place, at 12:00 on 21 June.
+   */
+  private static Home testHome(HomeTexture floorTexture) throws Exception {
     return onEdt(() -> {
       Home home = new Home();
       float[][] corners = {{0, 0}, {ROOM_WIDTH, 0}, {ROOM_WIDTH, ROOM_DEPTH}, {0, ROOM_DEPTH}};
@@ -277,7 +386,11 @@ class AlignmentWinTest {
         next.setWallAtStart(walls[i]);
       }
       Room floor = new Room(corners);
-      floor.setFloorColor(FLOOR_COLOUR);
+      if (floorTexture != null) {
+        floor.setFloorTexture(floorTexture);
+      } else {
+        floor.setFloorColor(FLOOR_COLOUR);
+      }
       floor.setCeilingVisible(false);
       home.addRoom(floor);
       for (int[] box : BOXES) {

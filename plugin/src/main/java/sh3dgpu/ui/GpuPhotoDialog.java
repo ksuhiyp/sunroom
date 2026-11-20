@@ -752,6 +752,19 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return ceilingLightsBox;
   }
 
+  JSlider brightnessSlider() {
+    return brightness;
+  }
+
+  /** The brightness row's value as shown: {@code 0.0 EV}, {@code +1.0 EV}. */
+  String brightnessText() {
+    return brightnessValue.getText();
+  }
+
+  JButton autoButton() {
+    return autoButton;
+  }
+
   JButton renderButton() {
     return renderButton;
   }

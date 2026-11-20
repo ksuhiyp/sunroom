@@ -895,6 +895,16 @@ public final class GpuPhotoController {
     ui.execute(task);
   }
 
+  // ---- for the Windows test (same package) ----
+
+  /**
+   * The exposure the preview shown was toned with, EV (its frame's {@code exposure_EV}, or the package's), while a job
+   * runs; NaN when none does. On the ui executor.
+   */
+  double previewEv() {
+    return job != null ? job.previewEv : Double.NaN;
+  }
+
   /** The keys of package.properties this controller reads; {@link #ALL} fills as they are initialised. */
   private static final class Key {
     private static final String PREFIX = "GPU_PHOTO.";

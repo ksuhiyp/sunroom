@@ -1276,3 +1276,55 @@ above first: the checklist asks for a verdict on each item there.
 
    Claude records them here and in `docs/decisions.md`. A go lets the branch be merged (with your OK) and Plan 3
    (camera and gate) start.
+
+### Suhayb's checklist (Plan 2): results (20 Nov 2026)
+
+**Go, with look fixes next** (before Plan 3). Plan 2 had been merged into `main` (`b976c02`) at Suhayb's choice before
+the checklist; the verdicts were collected in the chat, steps 5 and 6 run by Claude on his PC.
+
+**Step 4, the eight cases** (page `compare\20261120-165039\index.html`):
+
+| Case | Verdict | Suhayb's note | Cause (Claude) |
+| --- | --- | --- | --- |
+| alps-hotel | pass | the lamps inside the hotel rooms do not show by day | exported (64 point lights) at real-bulb strength; the automatic exposure follows the sunlit snow, so by day they hardly show (design §2 item 5) |
+| example7 | pass | | |
+| example7-night | pass | shadows missing; sofas matte, SunFlow's shiny | SunFlow renders nights with direct light only (no bounced light), so its shadows are hard and dark; ours computes bounced light. The shininess-to-roughness mapping makes glossy materials too rough |
+| modern-flat | pass | shadows not there | the ceiling light covers each whole ceiling and fills shadows in; SunFlow's is a 20 cm sphere per room |
+| modern-flat-ceiling-off | pass | differs on shadows | as above |
+| modern-flat-night | **no-go** | “I still see white dots” | a fine grain below the speckle metric's 96 step (R25): the metric's 0 does not mean clean |
+| rent-A9 | pass | | |
+| tiny-flat-35m2 | note | the colours through the window are odd: white and yellow, SunFlow's blue and green; the mattress matte, SunFlow's shiny | the sky seen directly is 3.5 × SunFlow's and blows out to white/yellow through the tone curve (R29); shininess as above |
+
+**Step 5, automated** (`Plan2ChecklistWinTest` on branch `phase2-plan2-checklist`, the real GPU Photo dialog and
+renderer on `rent-A9`, 1920 × 1440, Standard; page `compare\checklist-20261120-184113\index.html`): every rule passes.
+Opening: the device line, `0.0 EV`, Auto off, Ceiling lights ticked. (a) +1 EV reached a preview 0.73 s after the
+move (luma 125.6 → 136.9 → 125.9 back at 0). (b) re-tone 0.429 s (bar 2 s), no new job. (c) Auto: identical to the
+final image. (d) the saved PNG equals the shown image. (e) +1.0 EV kept on reopening; `reusing`, load 0.88 s. (f) both
+box changes reload; area lights 0 and 13; the room's linear light −31 %, the image's mean −3 %. (g) the home file's
+SHA-256, time and size unchanged, `isModified` false. Suhayb's look: **the ceiling on/off pair looks the same**.
+
+**Step 6, the day clamp** (re-rendered on today's packages; page `compare\clamp-choice-20261120-184234\index.html`):
+0 speckles in all four renders, brightest 1 % 1483.1 / 1447.2 (Modern Flat, 24158.1 / 7247.4) and 7609.4 / 7541.2
+(Example7). **Finding:** against an unclamped render the configured day clamp 24158.1 removes 13.7 % of Example7's
+light (floor −19 %, wall −27 %) and 7247.4 removes 39 %: the sky texture's physical light (gain 24281, Task 10) reaches
+the clamp, which Task 5 chose before the sky texture existed. Verdict: keep 24158.1 for now and choose the day clamp
+again on today's packages.
+
+**For Suhayb's judgement**: (1) the night clamp: keep 1600, fix the fine grain next; (2) the day clamp: choose it again
+(step 6); (3, 4) the sky through windows: draw the sky seen directly at its own colour, the room's light staying
+physical; (5) the ceiling light: a smaller source per room so shadows come back, recalibrated against SunFlow;
+(6) `rent-A9`'s night image: pass (step 4); (7) its 15 s first load: acceptable for now; (8) the dusk jump: acceptable,
+judged on `compare\20261120-135926-r29dusk\index.html`; (9) [TH-13c] 0.94: Suhayb adds it to the workbook;
+(10) Claude lists the folders he may delete (below). Also: recalibrate the shininess-to-roughness mapping (sofas,
+mattress).
+
+**Next: a short look-fixes plan before Plan 3**, with these items: the night grain (a metric that counts what the eye
+sees, then more samples or a stronger clean-up), the sky seen through windows at its own colour, a smaller ceiling light,
+the shininess mapping, and the day clamp chosen again. The shadow difference at night (SunFlow without bounced light) is
+noted; the physically based look stays (`CLAUDE.md` Decisions).
+
+**Folders Suhayb may delete** under `%LOCALAPPDATA%\Sunroom\compare\` (about 21 GB; the docs keep the numbers): every
+`20261120-*` run folder except `20261120-021630` (Phase 1 baseline), `20261120-130525-calibration` (the 89 calibration
+rows), `20261120-135605` (`denoise_check.py`'s default source) and `20261120-165039` (the final run); every `clean-*`,
+`clean-night-*`, `clean-unclamped-*`, `denoise-*`, `denoise-seed-*`, `drift-*`, `gate-*`, `nosky-night-*` and
+`stop4k-*`. Keep `sunflow\`, `calib\`, `checklist-20261120-184113` and `clamp-choice-20261120-184234`.

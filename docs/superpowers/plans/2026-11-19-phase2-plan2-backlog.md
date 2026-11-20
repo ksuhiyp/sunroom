@@ -7,6 +7,28 @@ decisions are in `docs/decisions.md` (20 Nov row). File and line references are 
 backlog (`2026-11-19-phase2-plan1-backlog.md`) stays the place for what Plan 1 left; the items Plan 2 resolved are marked
 there. “Tn” is the plan's task the finding came from.
 
+## Next: look fixes before Plan 3 (Suhayb's checklist, 20 Nov 2026)
+
+Chosen by Suhayb from his checklist (`docs/phase2-log.md`, “Suhayb's checklist (Plan 2): results”); a short plan of its
+own comes before Plan 3.
+
+- **Night grain.** `modern-flat-night` (and `example7-night`'s walls) show a fine grain below the speckle metric's 96
+  step; the metric's 0 is not “clean”. First a measure that counts what the eye sees, then more samples or a stronger
+  clean-up at night. The night clamp stays 1600.
+- **The day clamp, chosen again.** On today's packages the configured 24158.1 removes 13.7 % of Example7's light (floor
+  −19 %, wall −27 %), because the sky texture's physical light reaches it; choose it again with the sky texture, mesh
+  and ceiling lights in the packages.
+- **The sky seen through windows at its own colour.** Seen directly it is 2.9–3.5 × SunFlow's and blows out to white and
+  yellow (Tiny Flat); draw the sky texture's own colour there (as unlit materials are drawn), its light in the room
+  staying physical (R29).
+- **A smaller ceiling light.** The whole-ceiling light fills shadows in, and the on/off pair looks the same on screen;
+  make it a smaller source per room, recalibrated against SunFlow (contract §8).
+- **Shininess to roughness.** Sofas and a mattress render matte where SunFlow shows them shiny; recalibrate the mapping
+  against SunFlow on shiny furniture.
+
+Noted, not chosen: lamps hardly show by day at real-bulb strength (design §2 item 5); SunFlow's night shadows are harder
+because it renders nights without bounced light; the dusk jump and `rent-A9`'s 15 s first load are acceptable for now.
+
 ## Gate items measured at the end (Task 13)
 
 The task reviews left these to the final runs; the results are in `docs/phase2-log.md` (Plan 2, “The final runs”):

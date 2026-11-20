@@ -622,7 +622,8 @@ def _night_cases(run: Path, cases, notes: list[str]) -> list[str]:
 def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     """The tone, sky and night figures of contract §13 from a run folder, reading only: per case the mean display
     luminance of the GPU image (`final.npz` toned with `tunables`, which is the renderer's own final.png when it runs
-    with them) and of SunFlow's PNG, and L-bar; (a) the day cases' GPU over SunFlow ratios and their median; (b) each
+    with them) and of SunFlow's PNG, and L-bar (over the pixels the automatic exposure keeps: unlit and sky pixels
+    left out, `tone.left_out`); (a) the day cases' GPU over SunFlow ratios and their median; (b) each
     night's GPU mean display luminance over its day's; (c) per window case, the pixels with a channel at 255 inside its
     window boxes and anywhere, as fractions of the image; the sky boxes' GPU over SunFlow display luminance; for
     NIGHT_SKY_CASE its sky and lamp-lit wall display luminance and the mean linear luminance of its room (the pixels
@@ -639,7 +640,7 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
                          and (path / "sunflow.png").is_file()):
         gpu[folder.name], image = _toned(folder, tunables)
         radiance[folder.name] = image.radiance
-        lbar[folder.name] = tone.log_average_luminance(image.radiance, tunables, image.unlit_mask)
+        lbar[folder.name] = tone.log_average_luminance(image.radiance, tunables, tone.left_out(image))
         with Image.open(folder / "sunflow.png") as png:
             sunflow[folder.name] = np.asarray(png.convert("RGB"))
     mean = {case: {"gpu": mean_display_luminance(gpu[case]), "sunflow": mean_display_luminance(sunflow[case])}

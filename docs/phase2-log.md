@@ -383,3 +383,650 @@ Take a screenshot of the dialog in steps 4 and 5.
 12. **Go / no-go.** Close `rent-A9` and answer **Do not save**. Tell Claude “go” or “no-go”, with the numbers from steps
     6 and 7, the verdict of step 5 (acceptable or collapse) and what you found. Claude records them in the `rent-A9` row
     above and in `docs/decisions.md`. A go lets the branch be merged into `main` (with your OK) and Plan 2 (look) start.
+
+## Plan 2: look
+
+Dates: 19–20 Nov 2026. Plan: `docs/superpowers/plans/2026-11-19-phase2-plan2-look.md` (approved by Suhayb on 19 Nov with
+its rulings). Code: branch `phase2-plan2-look` (a worktree; it merges into `main` only with Suhayb's OK). Machine:
+Suhayb's Windows PC (RTX 3070 Ti 8 GB, driver 621.01), driven from WSL2 through interop; renderer **0.2.0** with
+LuxCore (`pyluxcore`) 2.10.1 and OptiX, installed in `%LOCALAPPDATA%\Sunroom\renderer` from this branch; plugin
+**0.2.0** (`Sunroom-0.2.0.sh3p`). Deferred findings: `docs/superpowers/plans/2026-11-19-phase2-plan2-backlog.md`. Every
+comparison, clean-check and denoise folder named below lies under `%LOCALAPPDATA%\Sunroom\compare\` on that PC (never
+in `jobs\`); the images are not in git, only their paths.
+
+**What the plan built**
+
+| Commit | What |
+| --- | --- |
+| `462f589` | SunFlow references and comparison packages by script: `ComparisonCases` (the golden homes, Suhayb's own homes from the git-ignored `golden/local-scenes.json`, two night variants, Modern Flat with the ceiling light off), `SunflowReference` (SH3D's own `PhotoRenderer`, cached), `ComparisonWinTest` (UC-31, AC-11-3) |
+| `86ff002`, `f00ec38` | Each job saves its linear image as `final.npz`; `plugin/tools/compare.py` renders the packages on the Windows GPU and writes SunFlow, the GPU at a matched fixed exposure and the GPU at its own exposure side by side (`index.html`, `report.json`) (UC-31) |
+| `5b1f662`, `55dd69c`, `631dc11`, `575d9cc` | Toning moves out of LuxCore into one NumPy function (`tone.py`) for previews, `final.png` and re-tones; automatic exposure with partial adaptation, filmic curve, sRGB; one OIDN run per job; protocol v1, additive: `tone` / `toned`, `frame.exposure_EV`, `done.exposure`; re-tones on one worker thread, so a `stop` is never held behind one; renderer 0.2.0 (AC-31-1, AC-31-2, AC-07-1) |
+| `5bb44cf`, `fc27695` | Unlit materials show their own colour and light nothing: a faint emitter (gain 1e-4, material id 4242), two film layers, the colour put back after toning (AC-15-3, T11) |
+| `d378b5b` | `tone.referenceLuminance` from the Phase 1 baseline (AC-31-1) |
+| `5fde5ad`, `ee41574` | GPU Photo's **Brightness** row (−3 to +3 EV in thirds, **Auto**): re-tones a finished image without rendering, kept per home for the session; GPU Photo refuses a renderer older than 0.2.0 (“Update the renderer…”); plugin 0.2.0 (AC-31-2) |
+| `5a82667` | The firefly clamp (`render.radianceClamp`), the grid pattern's fix (`sampler.sobol.bucketsize` 1), the `speckles` count (`ImageMetrics`, `clean_check.py`) (UC-20) |
+| `7b33c1f`, `b23ff32` | Light-source shapes of a lamp at power > 0 are mesh lights: `lights.mesh[]` at `K_POINT · P² · area / A_REF`, spread over the primitives by area; a fully transparent one emits but is not seen (AC-11-2, AC-11-3, G10, T2) |
+| `6b32d6b`, `7c8d182` | The ceiling-light option: one soft light per room with a visible ceiling (`lights.area[]`, `K_CEILING · √area`), a transparent emitter the camera does not see; GPU Photo's **Ceiling lights** box (AC-19-1, T3) |
+| `c87e3de` | The home's sky texture is the environment light (an `infinite` light from SH3D's equirectangular map), the sun kept; dim at night (AC-12-3, G11) |
+| `29433cd`, `06df70f`, `26d8430` | Calibration of the lights against SunFlow, the tone values and the sky gains (rulings R29, R30); contract §13's measuring procedure and `compare.py --summary` (AC-11-3, AC-19-1, AC-31-1, AC-12-3) |
+| `037d56e`, `0beb936` | Criterion scenes: the checker floor (AC-15-1), the sun's shadow (AC-12-1), denoising and the proposed [TH-13c] (`denoise_check.py`, AC-20-1) |
+
+### Measured while planning
+
+Throwaway scripts on 19 Nov, nothing in the repo (WSL, CPU).
+
+- **Tone in NumPy** (luminance, log-average, filmic curve, sRGB, 8-bit): 0.035 s at 1024 × 768, 0.19 s at 2048 × 1536,
+  0.69 s at 4096 × 3072; `np.save` / `np.load` of the linear image 0.006 / 0.004 s at 1024 × 768.
+- **pyluxcore and Pillow cannot read an EXR**, so a re-tone cannot start from `final.exr`: hence `final.npz`.
+- **Mesh-light watts:** a one-sided emitting square of area `A_REF` at 60 W lit the floor 2 m below 3.98 × as much as a
+  60 W `sphere` light (4.0 expected: Lambertian against isotropic at equal flux).
+- **LuxCore applies `emission.power` per mesh:** the same square cut into two meshes at full power each doubled the
+  light (2.00 ×); at power × area share, 1.00 ×.
+- **Unlit:** `visibility.indirect.*.enable = false` did not stop a matte panel lighting the floor (25.02 against 25.01;
+  22.97 for a black panel); a black panel emitting its colour at gain 1e-4 lit the floor as the black panel did
+  (22.972 against 22.971), and `EMISSION` ÷ gain returned the colour under full coverage. Emission is one-sided.
+- **An environment light cannot be shown without lighting:** the same flags on a `constantinfinite` light left the
+  floor's light unchanged (0.800 both).
+- **SunFlow, from the source:** material and light colours go in raw (only PNG textures are linearised); the image is a
+  hard clip and the sRGB curve, no exposure; its sky texture is background only (observer camera only, PR:218, 268),
+  shifted right with wrap-around, the mirrored half not wrapped (PR:280–283); daylight indoors is an invisible sun
+  sphere plus an ambient-occlusion fill (PR:548–571); a renderer object is used for one image only.
+
+### SunFlow references and the side by side (Tasks 1, 2)
+
+`ComparisonWinTest` renders each case's SunFlow reference in SH3D's own `javaw.exe` (`PhotoRenderer`, best quality,
+1024 × 768) and caches it in `%LOCALAPPDATA%\Sunroom\compare\sunflow\`, keyed by the home's SHA-256, size, variant and
+ceiling setting; it exports the GPU package from the same snapshot clone. A reference took far longer than the plan's
+3–5 minutes (with other load on the machine):
+
+| Case | SunFlow s | Case | SunFlow s |
+| --- | ---: | --- | ---: |
+| `alps-hotel` | 139.4 | `modern-flat` | 3515.2 |
+| `example7` | 350.0 | `modern-flat-ceiling-off` | 3797.2 |
+| `example7-night` | 247.4 | `modern-flat-night` | 3993.8 |
+| `rent-A9` | 272.2 | `tiny-flat-35m2` | 742.4 |
+
+Once cached, the eight cases take about a minute (reading, export, checks). `rent-A9` (Suhayb's home,
+`C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`, read in place, never copied into the repo) ran SH3D's 2 GB heap out in the
+test's package check (its `.glb` is 510 MB): the check now reads in 1 MB chunks (R13). The calibration homes' SunFlow
+references (night, direct light only) took 1 to 27 s each.
+
+**The Phase 1 baseline** (Task 2, before any look change: the pre-Task-3 renderer, LuxCore's own tone mapping, no clamp,
+Sobol buckets of 16): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261120-021630`. L̄ is
+`tone.log_average_luminance` of the linear image (LuxCore's radiance units); speckles as `ImageMetrics` counts them
+(below), on that run's `final.png`:
+
+| Case | L̄ | Matched EV | Render s | Speckles |
+| --- | ---: | ---: | ---: | ---: |
+| `alps-hotel` | 5445.613 | −13.643 | 6.229 | 1 |
+| `example7` | 385.076 | −12.854 | 11.647 | 10 |
+| `example7-night` | 0.16957 | −2.143 | 10.271 | 602 |
+| `modern-flat` | 29.512 | −7.878 | 10.079 | 55 |
+| `modern-flat-ceiling-off` | 29.523 | −9.092 | 10.727 | 50 |
+| `modern-flat-night` | 0.10449 | +1.088 | 12.220 | 333 |
+| `rent-A9` | 4.1535 | −3.608 | 12.360 | 471 |
+| `tiny-flat-35m2` | 98.085 | −9.984 | 10.699 | 13 |
+
+The median L̄ of the four golden day homes, 241.581, was the first `tone.referenceLuminance`. (`modern-flat` and
+`modern-flat-ceiling-off` were the same GPU package then: comparison packages carried no ceiling light until Task 11.)
+
+### Tone and Brightness (Tasks 3, 4, 11)
+
+The renderer tones every preview, `final.png` and every re-tone with `tone.display` (contract §13): auto_EV = log2 of
+key / (L̄^a · L_ref^(1−a)), L̄ the log-average luminance without the unlit pixels, then the Narkowicz ACES fit, then
+sRGB. LuxCore keeps an identity preview pipeline and one OIDN pipeline, so a job runs OIDN once (twice before).
+`final.npz` holds the linear image (and the unlit layers); a `tone` message for a finished job folder re-tones it on the
+re-tone worker and answers `toned`; for the running job it changes the exposure of the next previews and of the final
+image. A `bye` waits at most TH-05 for a re-tone in progress, then exits 0 (a cut-off re-tone leaves `final.png` as it
+was).
+
+**Tone values** (`tone` and `sky` in `config/tunables.json`; `luminanceFloor` 0.0001 throughout):
+
+| When | `key` | `adaptation` | `referenceLuminance` | `sky.textureGain` | `sky.textureNightFactor` | `kCeilingFactor` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Task 3 (provisional, R16) | 0.18 | 0.8 | 0.18 | | | 0.04101 |
+| From the Phase 1 baseline (`d378b5b`) | 0.18 | 0.8 | 241.581 | | | 0.04101 |
+| Task 10 (sky gain measured) | 0.18 | 0.8 | 241.581 | 24281 | 0.001 | 0.04101 |
+| Task 11, first (`29433cd`) | 0.133 | 0.8 | 85.085 | 900 | 0.003 | 0.04101 |
+| **Final** (`06df70f`, R29, R30) | **0.105** | **0.85** | **191.402** | **24281** | **0.0001** | **0.0281** |
+
+The plan's rules, measured as contract §13 says (`compare.py --summary`), on the final values: (a) day homes' GPU over
+SunFlow mean display luminance, median 0.9–1.1: **0.916** (Example7 1.522, Modern Flat 0.365, Tiny Flat 0.916, Alps
+Hotel 0.488, Modern Flat with the ceiling light off 1.365); (b) night at 35–70 % of its day: **42.8 %** (Example7) and
+**50.7 %** (Modern Flat); (c) flat 255 inside the window boxes at most 1 % of the image: Example7 **0 %**, Tiny Flat
+**1.026 %, missed** (its sky through the window, flat white at every tone setting that keeps (a) and (b): R31). The
+visible-sky check (sky boxes within 0.7–1.4 × SunFlow) is recorded, not enforced (R29): **2.89** (Example7) and **3.54**
+(Tiny Flat). Night sky (Example7 at night): display luminance 0.174 in its sky box against 0.010 with no sky, 0.56 × the
+lamp-lit wall, +0.15 % to the room's mean (rule: darker than the walls, under 5 %). At the first Task 11 values (sky
+gain 900) (a) was 0.918, (b) 39.9 % and 49.7 %, (c) Tiny Flat 0.809 %, and Example7's sky 1.36 ×, but the rooms got 27
+times less daylight and Tiny Flat turned yellow-green (blue over green 0.67 → 0.23): R29 put the physical gain back.
+**Dusk** (Example7, sun at −0.070 rad, on, and −0.080 rad, off, around TH-11): room mean linear luminance ×303 and the
+image ×2.03 on screen (0.263 against 0.130); the step is the sky texture's night factor.
+
+**Re-tone time** ([TH-35] proposed 2 s at 1024 × 768; `GpuPhotoWinTest.AC_31_2…`, Example7 1024 × 768 rendered at
+Draft, then the slider to +1 EV):
+
+| Run | `tone` → `toned` | Move → new image shown | `final.png` mean grey |
+| --- | ---: | ---: | --- |
+| Task 4 (`5fde5ad`) | 0.192 s | 0.240 s | 136.9 → 162.8 |
+| Task 4 fix round (`ee41574`) | 0.186 s | 0.219 s | 136.9 → 162.8 |
+| Task 13 (`m3_check.py`) | 0.146 s | 0.188 s | 114.3 → 142.2 |
+
+In WSL on a loaded CPU a whole re-tone took about 0.75 s (toning about 0.06–0.16 s, the PNG write the rest). A renderer
+0.1.0 is refused: “This renderer is version 0.1.0; GPU Photo needs 0.2.0 or later. Update the renderer, then restart
+Sweet Home 3D.”, Render off, the device line still names the GPU (`aRenderer010IsRefused`).
+
+### Clean images (Task 5)
+
+**The grid pattern: cause and fix.** Reproduced on the fixture room at night, 320 × 240, Draft: a 4 × 4 lattice of dark
+pixels (FFT peaks at period 4). LuxCore's Sobol sampler gives each GPU task a bucket of 16 pixels (a 4 × 4 Morton
+block) and the task walks it one pixel per sample; PATHOCL runs 262144 tasks, so at 320 × 240 about 55 tasks share a
+bucket in step and one round is about 55 samples per pixel. A halt part way through a round leaves the bucket's last
+positions with tens of samples fewer, or none: per-pixel counts (LuxCore's `SAMPLECOUNT`) of 0 to 65 at a mean of 49,
+14065 pixels with none at a mean of 37; OIDN turns that into the grid. The CPU never shows it (each thread holds one
+bucket). None of the plan's candidates removed it (`RANDOM` sampler, OIDN prefilter, 64 samples, denoising off);
+**`sampler.sobol.bucketsize` 1** does (R27): counts 39 to 46 at a mean of 42, every lattice position 41.92–41.96.
+`gridPeak` (the largest non-DC FFT peak of a flat region's luma over its mean): 0.0101 to 0.24 in 13 of 34 Windows GPU
+renders before, at most 0.0026 after (Windows GPU), 0.0022 (CPU), 0.0037 (WSL CUDA); `checks.gridPeakMax` = 0.0074.
+Speed unchanged (Example7 Standard: 6.26 spp/s before, 6.40 after). The adaptive sampler working on the linear image
+(Task 3's change) had no measurable effect on dark against bright regions (±1 spp, noise within 2 %).
+
+**The speckle metric (R25):** a pixel whose Rec. 709 luma is more than 96 of 255 above the brightest of its 8
+neighbours (`ImageMetrics.isolatedBrightPixels`, the same integer arithmetic in `clean_check.speckles`). Two adjacent
+fireflies, and faint grain 32 to 64 levels above its neighbours, are not counted.
+
+**The clamp** (`path.clamping.variance.maxvalue` = `render.radianceClamp`; N × = N × `tone.referenceLuminance` 241.581;
+`clean_check.py`, Standard, three renders per value, folders `clean-20261120-035408`, `-093802`, `-094151`):
+
+| Home | Clamp | Value | Speckles (mean of 3) | Brightest 1 % (linear) |
+| --- | --- | ---: | ---: | ---: |
+| Modern Flat | off | 0 | 10.3 | 1457 |
+| Modern Flat | 1000 × | 241581 | 9.0 | −0.1 % |
+| Modern Flat | 300 × | 72474.3 | 6.3 | −0.1 % |
+| Modern Flat | **100 ×** | **24158.1** | **0** | **−0.5 %** |
+| Modern Flat | 30 × | 7247.43 | 0 | −1.6 % |
+| Modern Flat | 10 × | 2415.81 | 0 | −6.2 % |
+| Example7 | off | 0 | 2.7 | 10528 |
+| Example7 | 1000 × | 241581 | 0 | −0.9 % |
+| Example7 | 300 × | 72474.3 | 0 | −1.0 % |
+| Example7 | **100 ×** | **24158.1** | **0** | **−1.0 %** |
+| Example7 | 30 × | 7247.43 | 0 | −3.3 % |
+| Example7 | 10 × | 2415.81 | 0 | −45.2 % |
+
+The plan's rule (the largest value with at most a tenth of the unclamped speckles and the brightest 1 % losing under
+10 %) gives **100 × = 24158.1** (R26). By eye the faint ceiling grain on Modern Flat is still there at 100 ×, much less
+at 30 ×, almost gone at 10 × (pixels more than 32 above the median of their neighbours: 4023 off, 3600 at 100 ×, 1063
+at 30 ×, 780 at 10 ×): for Suhayb's judgement (below). The clamp costs no time.
+
+**Speckles before and after** (the same metric): Modern Flat 10.3 → 0 and Example7 2.7 → 0 at Standard (the clamp, three
+renders each); the four golden homes through GPU Photo 0 each (Task 13, below); the comparison cases from the Phase 1
+baseline to the final run: day cases 1–55 → **0**, night cases 602 / 333 / 471 → **635 / 237 / 195**
+(`example7-night`, `modern-flat-night`, `rent-A9`). **The night renders keep their speckles**: real white dots on walls
+and ceilings (luminance 5 to 41 in LuxCore's units, against a clamp of 24158), which the night's automatic exposure
+brightens. The clamp is an absolute radiance, fitted to day scenes. The proposed bar ([AC-20-2], [TH-36]: at most 5 in a
+1024 × 768 image, `docs/requirements/review.md` §7) is met by every day render and missed by every night one.
+
+### Lights (Tasks 6, 7, 8, 11)
+
+**Mesh lights.** Modern Flat: 11 lamps → 11 entries, 14 light-source shapes, 55.1 W; Tiny Flat 35 m²: 15 lamps → 15
+entries, 35.1 W; Example7 and Alps Hotel have none. Every entry's (node, material) matches the renderer's primitives
+with equal area (26 golden entries checked). CPU measurements (Sobol, deterministic): mesh light of area `A_REF` against
+a point light of equal watts, floor right below at 2 m, **3.971** (4.0 ± 0.2); a lamp split into 2 or 3 primitives
+1.0000 / 1.0015 / 1.0011 of one piece; an invisible emitter lights the floor at 0.9999 of a visible one; a double-sided
+emitter facing down 0.9999 of a single-sided one (front face only, no reversed copy).
+
+**Ceiling light.** Modern Flat (ceiling light colour 0xD0D0D0): 6 rooms, 5 with a ceiling, 5 entries; each entry's
+area equals `Room.getArea()`. At `kCeilingFactor` 0.04101 they were 40.07 m² 62.3 W, 4.15 m² 20.1 W, 16.45 m² 39.9 W,
+8.34 m² 28.4 W, 14.32 m² 37.2 W (× 0.685 since R30). √area law, CPU: 9 against 36 m² rooms **1.0271** (view-factor
+expectation 1.0265); absolute floor radiance under a 3 × 3 m light 2.1719 against 2.1736 computed. The emitter is fully
+transparent and invisible to the camera: as an opaque emitter it left the ceiling black (0.0) and the floor 5 % darker;
+transparent, the ceiling reads 0.73 and its bounce reaches the floor (+4.8 %), direct light equal within 0.02 %.
+L-shaped room: one polygon of 27 m²; a bow tie: two triangles of 4 m², each lit once; a room round a hole: the ring
+only (84 m² = `getArea()`).
+
+**Calibration against SunFlow** (contract §8 has every row; run `20261120-130525-calibration`, ceiling rows at 0.0281
+`20261120-134540-calibration`). Error = GPU ÷ expected − 1, expected = SunFlow's ratio × `lin(c)/c` of the colours:
+
+| Check | Rows | Error | Within 10 % |
+| --- | ---: | --- | --- |
+| P² law, point white / red / warm | 12 | −0.8 to +0.2 % | all |
+| P² law, mesh | 3 (+1 left out: SunFlow clipped) | +0.1 to +0.4 % | all |
+| Red vs white, warm vs white | 12 | −0.9 to +0.3 % | all |
+| Mesh vs point, white (`A_REF`) | 5 (+1 left out) | +2.7 to +5.7 % | all |
+| Mixed room: mesh vs point | 1 | +6.5 % | yes |
+| Ceiling vs point, `kCeilingFactor` 0.04101 | 2 | floor **+73.6 %**, wall **+22.6 %** (equal flux −2.1 %, −0.8 %) | no |
+| Ceiling vs point, `kCeilingFactor` **0.0281** (R30) | 2 | floor **+19.0 %**, wall **−16.0 %** | no |
+| √area (36/16, 16/9 m²) | 4 | floor **−35.8 %, −20.3 %** (equal flux +0.3 %, −0.6 %); wall +3.7 %, −0.2 % | floor no |
+| Hue against the contract's linear colour | 44 | −0.4 to +0.9 % | all |
+
+`K_POINT` (240 W) and `A_REF` stay. The ceiling misses are the light's shape (T3's soft light over the whole ceiling
+against SunFlow's 20 cm sphere: per watt 1.77 × the floor centre, 1.24 × the far wall); no single factor brings floor
+and wall within 10 % (they ask for 0.58 × and 0.82 ×), so R30 takes 0.0281 (about their geometric mean). The GPU's
+ceiling-light energy equals the CPU's: `calib-ceiling-16` 0.03 % (floor) and 0.43 % (wall) apart,
+`calib-point-0.5-white` 0.04 % (Task 11); the mesh light's within 0.5 % (Task 13, below). By day the ceiling light adds
+3.6 % to Modern Flat's L̄ (30.107 against 29.028) and the automatic exposure takes it back (mean display luminance
+0.1809 against 0.1819), where SunFlow's two images differ 3.7 ×.
+
+### Unlit and the sky texture (Tasks 9, 10)
+
+**Unlit.** An unlit material is a black `matte` emitting its colour at gain 1e-4 with material id 4242; the job adds
+`BY_MATERIAL_ID` and `MATERIAL_ID_MASK` outputs for that id; the colour is `BY_MATERIAL_ID` ÷ (1e-4 × coverage) (R20)
+and goes back over the toned image, the background at partly covered pixels un-weighted first (R21). It lights the
+floor as a black panel does (1.0000, 1.0000, 1.0001 of it; a lit panel of the same colour 1.006–1.056). Edge pixels
+under a white sky: within 0.65 levels of the expected blend (0.47 mean; the plan's formula 18.3 levels off). Preview cost
+at 1024 × 768 with an 18 % panel: about +40 ms per preview on a quiet machine, +110 ms in a loaded GPU job, +145 ms
+for a frame that is all unlit, and +13–16 ms per 0.1 s poll; on Windows the preview gaps stayed under TH-04 (Task 13,
+below). Double-sided unlit primitives get a reversed copy 0.1 mm behind; an unlit surface seen through glass or in a
+mirror shows black (contract §5).
+
+**Sky texture.** The exporter builds SH3D's map (as wide as the sky image, twice as high, shifted right with
+wrap-around, the bottom half the wrapped top's mirror) as one more image of the `.glb`; the renderer makes it an
+`infinite` light, `gamma` 2.2, transformation `diag(1, −1, 1)` (the only one that faces as SunFlow's: identity fails the
+test), the sun kept by day. `sky.textureGain` 24281 makes Tiny Flat's map light a white floor under the open sky as
+`sky2` does at a 45° sun (floor Y 7757.2 against 0.31947 at gain 1; per channel the cloudy map is warmer). At night
+the gain × 0.0001: visible, darker than the lamp-lit walls (above). An image the renderer cannot decode is a note and
+the physical sky by day; one the exporter cannot read fails the export, as SH3D's photo does.
+
+### Criterion scenes (Task 12)
+
+**AC-15-1** (`AlignmentWinTest.AC_15_1_aCheckerFloorAlignsWithThe3DView`; the AC-05-2 room with a black-and-white checker
+floor, 50 cm, 30°, offsets 0.3 and 0.1; TH-09 2 px):
+
+| Scored edges | p50 | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: |
+| The pattern's edges (5202 of the 3D view's 16499 edge pixels), asserted (R32) | 1.0 | **1.414** | 2.236 | 4.0 |
+| Every edge, as AC-05-2 scores, logged | 1.0 | 6.083 | 27.313 | 174.385 |
+
+The large all-edge distances are wall and box edges the 3D view keeps in its strongest 5 % and the GPU image does not
+(the checker's edges and their reflections fill the GPU's 5 %); every checker line lies within 2 px. AC-05-2's own room
+in the same runs: p95 1.0, max 2.236.
+
+**AC-12-1** (`SunShadowWinTest.AC_12_1_theShadowPointsAwayFromTheSunWithinTH10`; a 10 × 10 × 200 cm box on the ground,
+latitude 31.95, longitude 35.93, north 30°, 21 June 2026 13:30 UTC, top camera turned 4.4 rad): sun 37.885° high,
+expected shadow −36.237° (from the exported `sun.direction`, and the same from the compass), measured **−36.233°**:
+**0.005°** off (TH-10 2°); 3636 shadow pixels, elongation 19.2.
+
+**AC-20-1** (`denoise_check.py`, Example7's comparison package, High, 1024 × 768, RTX 3070 Ti): SSIM (luma,
+`bench/lux/compare.py`) of `final.png` against a reference at 4 × High's samples, denoised:
+
+| Reference | Run folders (`compare\`) | High, denoised | High, `--no-denoise` | `denoise_s` High / without |
+| --- | --- | ---: | ---: | --- |
+| another seed (7, three runs; 1) | `denoise-20261120-150444`, `-150706`, `-151540`; `-150927` | **0.9436, 0.9449, 0.9449; 0.9454** | 0.525, 0.520, 0.524; 0.519 | 1.1–1.5 s / 0.0 |
+| seeds 7 and 12345, one-off script | `denoise-seed-20261120-145101` | 0.9456 | | |
+| the CLI's own seed (shares High's noise) | `denoise-20261120-144431`, `-144754`, `-145626`, `-151323` | 0.965, 0.966, 0.966, 0.965 | 0.548–0.560 | 1.1–1.4 s / 0.0 |
+
+High delivers about 130 samples, the reference 4.0–4.1 × that. Two references at different seeds agree at only 0.972.
+Proposed [TH-13c] **0.94** (R33; `review.md` §7).
+
+### The final runs (Task 13, 20 Nov)
+
+No SH3D, Java or renderer process was running before (checked with `tasklist`), and none was killed. In this order:
+
+1. `render-core/tools/install_windows.sh`: exit 0. Hello over the plugin's command: renderer 0.2.0, LuxCore 2.10.1, RTX
+   3070 Ti 8191 MB, driver 621.01, OptiX; pre-warm 0.89 s and 0.75 s, kernels already cached (within TH-03).
+2. `cd plugin && ./gradlew build windowsTest validateTestPackages`: exit 0, BUILD SUCCESSFUL in 5 m 12 s. Unit tests 421
+   (up to date from the last run on this tree), `integrationTest` 9, `windowsTest` **89 tests, 0 failures, 0 errors, 0
+   skipped**, `validateTestPackages` ok on all 19 packages (0 validator errors, schema valid, hash ok). The plugin file:
+   `plugin/build/libs/Sunroom-0.2.0.sh3p` (227,759 bytes).
+3. `.venv/bin/python plugin/tools/m3_check.py`: exit 0, `problems: []`. Warm hello 0.77 s; device line 0.764 s; first
+   frame 9.217 s; **largest frame gap 0.741 s** (TH-04 1 s; Plan 1 0.78 s, Phase 1 0.77–0.88 s), toning on every preview;
+   stop → finished 0.436 s; VRAM after hello 1764 MB, peak 3032 MB, 3 s after the stop 1764 MB (**delta 0 MB**, bar
+   100 MB); stop during loading 0.521 s, same process, delta 0 MB; crash detected 0.221 s, shown 0.299 s; out of memory
+   `out-of-core` as before, the next render `DONE`; re-tone 0.146 s, shown 0.188 s; the 0.1.0 renderer refused.
+4. `.venv/bin/python plugin/tools/m3_check.py --golden`: exit 0, `problems: []`, `GoldenRenderWinTest` 4 tests, 0
+   failures, 139.7 s. Every home through GPU Photo's controller at 1024 × 768 Standard with its own ceiling setting
+   (Modern Flat's is on), `done` on the GPU, not stopped, no notes, not black, the home unchanged.
+5. `plugin/tools/windows_test.sh --select ComparisonWinTest --timeout 3600`: exit 0, 9 tests, 0 failures (every
+   reference cached; 64 s).
+6. `render-core/.venv/bin/python plugin/tools/compare.py`: exit 0, no notes. **Final side-by-side folder:
+   `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261120-154127`** (`index.html`). `compare.py --summary` on it
+   (with the no-sky night of `20261120-134732-r29night\example7-night-f0`): exit 0, the figures of “Tone and Brightness”
+   above to the last digit (the GPU renders are deterministic: Task 11's final run `20261120-135605` gave the same).
+7. WSL, after this task's doc edits (the schema example is an input of the unit tests): `cd plugin && ./gradlew test
+   validateTestPackages` exit 0, 421 tests, 0 failures, 19 packages ok; `render-core/.venv/bin/pytest -q
+   render-core/tests plugin/tools/test_compare.py` **434 passed** in 127 s on a quiet machine (load 3 to 10), the known
+   time-halt flake absent: the full suite is green before the merge.
+
+**First render of each golden home** (all times in seconds; Plan 1's re-run in brackets):
+
+| Home | Ceiling lights | Read | Export | Load | Start | First preview | Render | Denoise | Total | Frames | Largest gap | Samples | VRAM peak | Speckles |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `example7` | off | 1.058 | 3.667 | **5.615** (5.284) | 1.487 | 13.065 | 10.141 | 1.163 | 20.956 | 10 | 0.815 | 66 | 2240 MB | **0** |
+| `modern-flat` | **on** (5 rooms) | 0.818 | 3.260 | **5.408** (5.155) | 1.140 | 11.992 | 12.676 | 1.147 | 22.834 | 14 | 0.828 | 64 | 2254 MB | **0** |
+| `tiny-flat-35m2` | off | 0.524 | 2.671 | **3.206** (3.079) | 0.662 | 8.836 | 12.018 | 1.085 | 19.320 | 13 | 0.826 | 74 | 2130 MB | **0** |
+| `alps-hotel` | off | 1.934 | 2.280 | **4.771** (4.807) | 2.820 | 12.051 | 6.255 | 1.217 | 14.895 | 3 | 0.594 | 72 | 2224 MB | **0** |
+
+**Second render, nothing changed:** every home `reusing, rendering`, `sceneReused` true; first preview from the click
+5.139 (Example7), 4.294 (Modern Flat), 3.474 (Tiny Flat), 6.409 s (Alps Hotel) (bar 10 s, [TH-34]; Plan 1 3.4–4.8 s);
+`load_s` 0.15–0.43 s; warm `start_s` 0.65–2.95 s. First load 3.2–5.6 s (bar 10 s, [TH-33]). AC-40-1 and AC-40-2 still
+hold with the Phase 2 look on.
+
+**The final comparison run** (`20261120-154127`; mean display luminance as contract §13; speckles by `ImageMetrics`'s
+metric on the GPU's `final.png`, `gridPeak` at most 0.0029 in every case):
+
+| Case | GPU mean display | SunFlow | GPU ÷ SunFlow | L̄ | Matched EV | Render s | Speckles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alps-hotel` | 0.3159 | 0.6479 | 0.488 | 4615.627 | −13.486 | 6.3 | 0 |
+| `example7` | 0.3032 | 0.1992 | 1.522 | 278.643 | −12.331 | 10.0 | 0 |
+| `example7-night` | 0.1299 | 0.1211 | 1.073 | 0.2122 | −2.239 | 9.9 | **635** |
+| `modern-flat` | 0.1809 | 0.4958 | 0.365 | 30.107 | −7.876 | 12.6 | 0 |
+| `modern-flat-ceiling-off` | 0.1819 | 0.1332 | 1.365 | 29.028 | −9.049 | 10.3 | 0 |
+| `modern-flat-night` | 0.0917 | 0.4858 | 0.189 | 1.3336 | −2.366 | 12.6 | **237** |
+| `rent-A9` (its own time, 23:00) | 0.1307 | 0.6744 | 0.194 | 6.2583 | −4.184 | 13.4 | **195** |
+| `tiny-flat-35m2` | 0.1956 | 0.2135 | 0.916 | 104.166 | −10.027 | 10.7 | 0 |
+
+**Gate items the task reviews left for these runs** (a scratch tool reusing `render-core/tools/win_e2e.py`'s renderer,
+VRAM sampler and frame statistics, run from WSL against the installed renderer over the protocol, as the plugin
+drives it; its folders under `compare\`: `gate-20261120-154423` (timing), `-154536` and `-154918` (energy), `-154641`
+(non-ASCII sky folder), `-154659` (`rent-A9` without its ceiling lights)):
+
+1. **TH-04 and AC-07-1 with the Phase 2 features on.** One renderer process per case: `hello`, the idle VRAM reading,
+   a render at 1024 × 768 Standard with its halt lifted, stopped 12 s after its first preview, VRAM 3 s after the stop,
+   `bye` (as `win_e2e.py` does with its plain fixture room; `win_e2e.py` itself cannot take another package):
+
+   | Case | Phase 2 features | Frames | Largest gap | Stop → `done` | VRAM idle / peak / 3 s after the stop |
+   | --- | --- | ---: | ---: | ---: | --- |
+   | Modern Flat by day (its comparison package) | 5 ceiling lights, 11 mesh lights | 18 | **0.74 s** | 0.65 s | 965 / 2247 / 965 MB (delta 0) |
+   | Tiny Flat by day | 15 mesh lights, the sky texture (`infinite` light) | 17 | **0.84 s** | 0.35 s | 965 / 2123 / 965 MB (delta 0) |
+   | The fixture room with an unlit panel (18 % of the frame) | unlit layers read and composited on every preview | 18 | **0.84 s** | 0.55 s | 965 / 1977 / 965 MB (delta 0) |
+
+   Every check passed (TH-04 1 s, TH-05 2 s, the VRAM bar 100 MB), the phases were `loading, rendering` (no
+   `preparing-gpu`: emitters and the extra film outputs needed no new kernels), and each renderer exited 0 after `bye`.
+   The unlit panel's pixels in the stopped job's `final.png` are (243, 149, 89), the sRGB of its colour exactly: the
+   unlit layers work under CUDA and OptiX on Windows. Through GPU Photo's controller (step 4) Modern Flat with its
+   ceiling lights on had a largest gap of 0.828 s and Tiny Flat 0.826 s; `m3_check.py`'s plain scene 0.741 s.
+2. **The GPU's energy of emitters** (the calibration packages rendered by the CLI on the Windows GPU and in WSL on the
+   CPU, the same settings; mean linear luminance of the 24 × 24 px patches of `patches.json`):
+
+   | Package | Samples GPU / CPU | Floor, GPU ÷ CPU | Wall, GPU ÷ CPU |
+   | --- | --- | ---: | ---: |
+   | `calib-mesh-0.5` (the Outdoor light's lamp panel, 99.5 W), Standard | 81 / 64 | 1.011 | 0.987 |
+   | `calib-mesh-0.5` at 256 samples per pixel (the noise of 64 taken out) | 257 / 256 | **1.005** | **0.998** |
+   | `calib-ceiling-16` (26.98 W over 16 m²), Standard | 64 / 64 | **1.000** | **1.004** |
+
+   The mesh light's energy on the GPU equals the CPU's within 0.5 % once the noise of 64 samples is out (the Standard
+   pair, 1.1 % and 1.3 % apart, was noise: the GPU halted at 81 samples, the CPU at 64), as the ceiling light's does
+   (Task 11: 0.03 % and 0.43 %; here 0.01 % and 0.4 %). Folders `gate-20261120-154536` (Standard) and
+   `gate-20261120-154918` (256 samples).
+3. **A sky-texture job in a non-ASCII folder.** Tiny Flat's package of the final run copied into
+   `...\compare\gate-20261120-154641\jöb Ω sky\` and rendered over the protocol on the GPU, as the plugin sends it:
+   `done`, 64 samples, no notes (no “sky texture unreadable”); the renderer wrote `lux\sky.png` in that folder and
+   LuxCore read it; `final.png` (1024 × 768) differs from the final run's by 0.21 levels on average, the sky box 252.8 in
+   both.
+4. **Speckles per golden home.** 0 for each of the four (step 4) and for the five day comparison cases; the night cases
+   635, 237 and 195 (the table above). The proposed bar, at most 5 in a 1024 × 768 image ([TH-36], `review.md` §7), is
+   met by day and **missed at night**: reported, not loosened (“For Suhayb's judgement”, item 1).
+
+Also measured, for the checklist (step 5f): `rent-A9`'s comparison package rendered again with its 13 ceiling lights
+taken out of the JSON (`gate-20261120-154659\rent-A9-ceiling-off`): the mean linear luminance falls by 35 % (9.73 to
+6.35, L̄ 6.26 to 4.08), the mean display luminance only by 7 % (0.1307 to 0.1210), because the automatic exposure makes
+up most of it; what changes is where the light falls (pools round the lamps, darker corners; 3.7 % of the pixels lose
+more than half their light). Its speckles go from 195 to 319.
+
+### Rulings made during execution
+
+The controller's rulings (R1–R33), one line each; the ledger with their reasons stayed in the scratch workspace, and the
+ones that change behaviour or the contract are in `docs/decisions.md` (20 Nov row).
+
+- R1: each comparison case folder gets a `case.json` naming its SunFlow reference, which `compare.py` reads.
+- R2: references and packages take the image shape of the camera's lens (Fisheye 1024 × 1024, Spherical 1024 × 512),
+  not 1024 × 768 for all.
+- R3: `clean_check.py` and `denoise_check.py` render under `%LOCALAPPDATA%\Sunroom\compare\<tool>-<time>\`, never in
+  `jobs\`.
+- R4: “× 3” in the unlit and sky gains means LuxCore's three-component gain (g, g, g), not a factor 3.
+- R5: if no single change removed the grid, park its fix and go on (not needed: R27).
+- R6: the comparison cache test's 10 s bound is a named constant of the test, not a config threshold.
+- R7: the full comparison run uses `--timeout 3600` (eight references take longer than the 1800 s default).
+- R8: a stop-gap for Plan 1's checklist results, still blank when the plan started; superseded by Suhayb's go
+  (`d10b0be`). R9: no entry in the ledger.
+- R10: Task 1 committed while the Modern Flat references still rendered; the full cached run became Task 2's baseline.
+- R11: `modern-flat-ceiling-off` is Modern Flat by day with the ceiling light off, the other half of AC-19-1's pair.
+- R12: `rent-A9` keeps its own camera time (23:00, ceiling light on), so its case is a night image: out of the day
+  median, no day pair.
+- R13: the test-support package check reads large files in chunks (`rent-A9`'s 510 MB `.glb` ran the 2 GB heap out).
+- R14: Task 2's Windows baseline waited for SH3D to be closed and for the Modern Flat references; Task 3 waited for it.
+- R15: Task 2's three small review findings (a test that could not fail, a load-flaky check, an install hint) fixed in
+  their own commit.
+- R16: Task 3 ran with a provisional `tone.referenceLuminance` (0.18), set from the baseline afterwards (241.581).
+- R17: Task 3's review findings 1–5 fixed together (a stop-after-re-tone test, non-finite pixels, matching the running
+  job by its `job`, `compare.py`'s L̄ = the tone's).
+- R18: Task 9 (unlit, Python only) ran before Task 4 while Windows was busy with the baseline.
+- R19: re-tones run on one worker thread, in order, never on the thread that reads `stop`; `bye` waits at most TH-05
+  for one in progress.
+- R20: the unlit colour is `BY_MATERIAL_ID` ÷ (gain × coverage), not `EMISSION` ÷ gain (which fringes every unlit edge
+  against a bright background).
+- R21: the unlit composite un-weights the background at partly covered pixels before blending (the plan's formula
+  weighted it twice).
+- R22: setting the measured `referenceLuminance` needed no separate review (one number R16 defined).
+- R23: the Brightness slider is off when the shown image cannot be re-toned (a crash, an error, a stop timeout), and on
+  when `final.png` is unreadable but `final.npz` is there (one re-tone rebuilds the image).
+- R24: `GPU_PHOTO.retoneFailed` reads “The brightness could not be applied: {0}” (the renderer's reason), plus
+  `GPU_PHOTO.retoneRendererStopped`.
+- R25: a speckle is a pixel more than 96 above the **brightest** of its 8 neighbours (the brief's median version
+  counted every bright corner and line).
+- R26: the firefly clamp is the plan's rule's value, 100 × `referenceLuminance` = 24158.1; the 30 × note goes to Suhayb.
+- R27: the grid fix `sampler.sobol.bucketsize` 1 is accepted, though not in the plan's list of changes to try.
+- R28: the CPU grid test stays as the plan wrote it (a smoke test: the CPU never had the grid); the bucket-size test is
+  the deterministic guard.
+- R29: `sky.textureGain` stays physical (24281); the visible-sky check is recorded, not enforced (matching SunFlow's
+  background-only sky would scale a light to SunFlow); tone values re-tuned at that gain, night factor re-derived.
+- R30: `kCeilingFactor` 0.0281, the value that minimises the larger of the floor and wall errors (+19 % / −16 %).
+- R31: Tiny Flat's window at 1.026 % flat white (rule (c), 1 %) is accepted for Suhayb's review.
+- R32: AC-15-1 scores the checker pattern's edges; every edge is logged.
+- R33: the proposed [TH-13c] is 0.94, from a reference at another seed; the shared-seed 0.966 is recorded beside it.
+
+### Where Plan 2 leaves the criteria
+
+| Criterion | Status | Evidence | Measured vs bar |
+| --- | --- | --- | --- |
+| [AC-31-1] automatic exposure | (a), (b) met, (c) **missed** by Tiny Flat (R31); Suhayb's review | `compare.py --summary`, contract §13 | (a) 0.916 (0.9–1.1); (b) 42.8 %, 50.7 % (35–70 %); (c) 1.026 % (≤ 1 %) |
+| [AC-31-2] brightness without rendering | **Met** | `GpuPhotoWinTest` (AC-31-2), `GpuPhotoControllerTest`, `test_engine.py`, `test_protocol.py` | `tone` → `toned` 0.146–0.192 s ([TH-35] 2 s); Save writes the shown image |
+| AC-11-2, AC-11-3 mesh lights | **Met** (energy and ratios); look by Suhayb | `SceneExporterWinTest`, `test_scene_loader.py`, calibration | mesh/point 3.971 (4.0 ± 0.2); mesh vs point +2.7 to +6.5 % of SunFlow; GPU = CPU (Task 13) |
+| AC-19-1 ceiling light | **Met** as built (one soft light per room, the box); ratios to SunFlow off by the light's shape (R30) | `CeilingLightsTest`, `SceneExporterWinTest`, `GpuPhotoDialogWinTest`, `test_scene_loader.py` | √area 1.0271 (1.0265); floor +19 %, wall −16 % of SunFlow's ratio |
+| AC-12-3 sky texture | **Met**; visible sky 2.9–3.5 × SunFlow's (R29) | `SkyTextureTest`, `SceneExporterWinTest`, `test_scene_loader.py` | facing and seam tests; non-ASCII folder on Windows (Task 13) |
+| AC-15-3 unlit | **Met** | `test_scene_loader.py`, `test_tone.py`, `test_engine.py` (GPU, CPU), Windows run (Task 13) | colour within 2 levels at any exposure; lights nothing (1.0000) |
+| UC-20 clean (proposed [AC-20-2]) | Day **met**; night **not met** | `clean_check.py`, `GoldenRenderWinTest`, final run | day speckles 0; night 195–635 ([TH-36] proposed 5); gridPeak ≤ 0.0029 (0.0074) |
+| AC-15-1 | **Met** | `AlignmentWinTest` | p95 1.414 px (TH-09 2) |
+| AC-12-1 | **Met** | `SunShadowWinTest` | 0.005° (TH-10 2°) |
+| AC-20-1 | **Met** against the proposed [TH-13c] | `denoise_check.py` | 0.944–0.946 (0.94); without OIDN 0.52 |
+| AC-40-1, AC-40-2 | **Still met** | `GoldenRenderWinTest` | first load 3.2–5.6 s; reuse, first preview 3.5–6.4 s (10 s each) |
+| AC-07-1, TH-04 | **Still met**, with the Phase 2 features on | `m3_check.py`, golden, Task 13 gate runs | largest gap 0.59–0.84 s (1 s); VRAM delta 0 MB; stop 0.35–0.65 s (2 s) |
+
+[AC-31-1], [AC-31-2], [AC-20-2], [TH-35], [TH-36] and [TH-13c] are proposals in `docs/requirements/review.md` §7 until
+Suhayb's workbook carries them.
+
+### For Suhayb's judgement
+
+Things the rules could not settle; each needs his eye or his call. Tell Claude a verdict on each (the checklist's last
+step).
+
+1. **Night speckles (found by the final runs).** Every night render shows white dots on walls and ceilings:
+   `example7-night` 635, `modern-flat-night` 237, `rent-A9` 195 isolated bright pixels (day renders 0). The clamp is an
+   absolute radiance, set on day scenes; at night the fireflies sit far below it and the automatic exposure brightens
+   them. Plan 2 did not fix it: is it a no-go for this merge, or Plan 3's first job (a clamp relative to the image's own
+   light, or a lower one at night)?
+2. **The firefly clamp, 100 × or 30 × `referenceLuminance`.** By the plan's rule 100 × (24158.1): highlights −0.5 %
+   (Modern Flat) and −1.0 % (Example7). By eye 30 × removes much more of the faint ceiling grain on Modern Flat, at
+   −1.6 % and −3.3 % on the highlights. The renders: `compare\clean-20261120-035408\<home>\clamp-<value>\final.png`.
+3. **Tiny Flat's window clips at Auto**: 1.026 % of the image flat white against the 1 % rule (R31), its sky through the
+   window. The Brightness control darkens it.
+4. **The sky seen through the windows is 2.9 × (Example7) and 3.5 × (Tiny Flat) as bright as SunFlow's**, because the sky
+   gain stays physical (R29): our sky lights the room, SunFlow's is only a background. A lower gain cut the daylight 27
+   times and turned Tiny Flat's room yellow-green.
+5. **The ceiling light's residuals.** Against SunFlow's ratios the floor is +19 % and the wall −16 % (R30), and the
+   √area rows −36 % and −20 % on the floor: our light covers the ceiling, SunFlow's is a 20 cm sphere. By day it hardly
+   shows on screen (Modern Flat with and without: 0.1809 and 0.1819 mean display luminance), where SunFlow's differ
+   3.7 ×.
+6. **`rent-A9`'s own camera time is night** (23:00, R12), so its comparison case is a night image, and the GPU shows it at
+   0.19 × SunFlow's mean display luminance (SunFlow lights it with 13 ceiling spheres and no global illumination: very
+   bright).
+7. **`rent-A9`'s first load is about 15 s** (Plan 1's checklist, from the logs), above the 10 s [TH-33] that the golden
+   homes meet (3.2–5.6 s); Plan 2 did not change loading.
+8. **The dusk jump.** When the sun passes the TH-11 threshold the sky texture's light steps by 10000: Example7's image is
+   2.03 × brighter just above it than just below (about 3.5 minutes of camera time apart).
+9. **The proposed [TH-13c] 0.94** (R33): measured against a reference at another seed (0.944–0.946); against the CLI's
+   own seed it reads 0.966, flattered. Your workbook, your call.
+10. **Disk.** The comparison, clean-check, denoise and gate folders under `%LOCALAPPDATA%\Sunroom\compare\` take about 21 GB
+    (each comparison run is about 1.8 GB: `rent-A9`'s 510 MB package and the others). Keep `sunflow\` (12 MB, the
+    references: hours to render again), `calib\` (the calibration homes), `20261120-021630` (the Phase 1 baseline),
+    `20261120-130525-calibration` (its `calibration.md` has all 89 rows contract §8 sums up), `20261120-135605`
+    (`denoise_check.py`'s default source) and `20261120-154127` (the final run): together about 5.8 GB. The rest, about
+    16 GB (the other `20261120-*` run folders, 10.4 GB; `clean-*`, 2.3 GB; `denoise-*`, 2.1 GB; `gate-*`, 1.1 GB), may
+    be deleted once you have judged: the docs keep their numbers, the images go.
+
+### Suhayb's checklist (Plan 2)
+
+Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Command Prompt: Start → type `cmd` →
+Enter) and for **PowerShell** (Start → type `powershell` → Enter); use either. The renderer is already installed and
+current: Claude reinstalled this branch's renderer, 0.2.0, on 20 Nov 2026 before the final runs
+(`render-core/tools/install_windows.sh`), so only the plugin needs installing (step 3). Read “For Suhayb's judgement”
+above first: the checklist asks for a verdict on each item there.
+
+1. **Save any GPU Photo image you want to keep.** GPU Photo keeps only the five newest job folders in
+   `%LOCALAPPDATA%\Sunroom\jobs` and deletes older ones; the renders below make new ones. Open the folder:
+
+   CMD:
+
+   ```
+   explorer "%LOCALAPPDATA%\Sunroom\jobs"
+   ```
+
+   PowerShell:
+
+   ```
+   explorer "$env:LOCALAPPDATA\Sunroom\jobs"
+   ```
+
+   Each `<home>-<yyyyMMdd-HHmmss>` folder has a `final.png`; copy any you want somewhere safe.
+2. **Close Sweet Home 3D completely.** Close every SH3D window (**File → Exit**, or each window's close button; answer
+   for each open home as you wish). Then open Task Manager (**Ctrl+Shift+Esc**), click **Details**, and sort by
+   **Name**: no `SweetHome3D.exe` may be left. If one is, select it and click **End task**. (SH3D runs as one process:
+   a new start hands over to a running one, and the running one keeps the old plugin loaded and its file open.)
+3. **Install the plugin 0.2.0 and delete 0.1.0.** Two versions in the plugins folder would both load, so the old file
+   must go first.
+
+   CMD (three lines; the first may say “Could Not Find”: then the file is already gone):
+
+   ```
+   del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan2-look\plugin\build\libs\Sunroom-0.2.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   PowerShell:
+
+   ```
+   Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan2-look\plugin\build\libs\Sunroom-0.2.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   Pass: the listing shows `Sunroom-0.2.0.sh3p` (227,759 bytes) and no other `Sunroom-*.sh3p`. No-go: the copy fails,
+   or a second `Sunroom-*.sh3p` is still listed (delete it the same way and list again). The file is this branch's
+   build of 20 Nov 2026 (it merges into `main` only with your OK).
+4. **Judge the eight comparison cases.** Open the final side-by-side page in your browser:
+
+   CMD:
+
+   ```
+   start "" "%LOCALAPPDATA%\Sunroom\compare\20261120-154127\index.html"
+   ```
+
+   PowerShell:
+
+   ```
+   Start-Process "$env:LOCALAPPDATA\Sunroom\compare\20261120-154127\index.html"
+   ```
+
+   Each case shows three images in a row: **SunFlow** (SH3D's own photo, best quality), **GPU, fixed exposure** (the GPU
+   image brightened or darkened to SunFlow's mean, to compare light and colour) and **GPU, automatic exposure** (what GPU
+   Photo shows you: judge this one). To see an image at full size, right-click it → **Open image in new tab**. For each
+   case write down **pass** or **no-go**, with a word on why. Pass: the GPU image at automatic exposure is a fair match
+   in brightness, windows keep detail, night is darker than day but readable, no speckles and no grid pattern; no-go:
+   a case you would not switch to GPU Photo for. What to look at in each (the numbers are in “The final comparison
+   run” above; items 1–6 of “For Suhayb's judgement” say why some differ):
+
+   - **alps-hotel** (top view, day): GPU about half as bright as SunFlow on average (0.49): fair or too dark?
+   - **example7** (day, sky texture): the room 1.5 × SunFlow's brightness; the sky through the windows much brighter
+     than SunFlow's (judgement item 4); window frames and the view outside keep detail.
+   - **example7-night**: darker than `example7` (43 % of it) but readable; the sky through the windows dim, darker than
+     the lamp-lit walls. **Speckles**: zoom into the walls and the table (judgement item 1).
+   - **modern-flat** (day, ceiling light on): GPU 0.37 × SunFlow's brightness; SunFlow's ceiling light is very strong by
+     day.
+   - **modern-flat-ceiling-off** (the same view, ceiling light off): compare it with `modern-flat`. Pass: they differ
+     only by the rooms' soft light from above. Expect very little difference on the GPU by day (the automatic exposure
+     evens it out: 0.1809 and 0.1819 mean display luminance), where SunFlow's two differ 3.7 × (judgement item 5).
+   - **modern-flat-night**: darker than `modern-flat` (51 % of it) but readable; **speckles** on the ceiling (item 1).
+   - **rent-A9** (your home, at its own camera time 23:00, ceiling light on): a night image; SunFlow's is far brighter
+     (GPU 0.19 ×, judgement item 6); speckles on walls and floor (item 1). Is it the night image you want?
+   - **tiny-flat-35m2** (day, sky texture): the window on the left: its sky is flat white over about 1 % of the image
+     (judgement item 3); the room 0.92 × SunFlow's brightness.
+
+5. **`rent-A9` in GPU Photo: the Brightness row and the Ceiling lights box.** Start SH3D (Start menu → **Sweet Home 3D**).
+   **File → Open…** → `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`. Leave the 3D view as it opens. Then **Tools → GPU
+   Photo…**. Pass for opening: the device line names the GPU (`NVIDIA GeForce RTX 3070 Ti · 8 GB · driver 621.01 ·
+   LuxCore 2.10.1 · OptiX`); under the preview a **Brightness:** row shows a slider in the middle, **0.0 EV** and an
+   **Auto** button (greyed until there is an image); on the **Quality:** row, after High, **Ceiling lights** is ticked
+   (`rent-A9` has its ceiling light on). No-go: “This renderer is version …; GPU Photo needs 0.2.0 or later” (the
+   installed renderer is older than the plugin: tell Claude), or no Brightness row (the old plugin loaded: back to
+   step 2).
+
+   a. **While it renders.** Pick **Standard** and click **Render**. The first time this takes a while: “Exporting the
+      home…”, then “Loading the scene…” (about 15 s for `rent-A9`), then “Rendering…” with previews. As soon as a
+      preview shows, drag the Brightness slider to the right until the label reads **+1.0 EV** (three notches; or click
+      the slider once and press the → key three times). Pass: within about a second the next preview is clearly
+      brighter. Then drag it back to **0.0 EV** (or ← three times): the next preview is as dark as before. No-go: the
+      previews do not change, or an error message appears.
+   b. **After it ends.** Let the render finish (“Done in m:ss”), then move the slider to **+1.0 EV** again. Pass: within
+      about 2 seconds the image gets brighter, and nothing renders: the status line still reads “Done in m:ss”, no
+      “Rendering…”, no progress. No-go: a new render starts, or “The brightness could not be applied: …” appears (write
+      down the text).
+   c. **Auto.** Click **Auto**. Pass: the label reads **0.0 EV**, the slider is back in the middle and the image is as it
+      was when the render finished.
+   d. **Save writes what is shown.** Move the slider to **+1.0 EV**, wait for the brighter image, click **Save…**, and in
+      the **File name** box type `C:\Users\Suhayb\rentA9-plus1.png`, then **Save**. Open the file:
+
+      CMD:
+
+      ```
+      start "" "%USERPROFILE%\rentA9-plus1.png"
+      ```
+
+      PowerShell:
+
+      ```
+      Start-Process "$env:USERPROFILE\rentA9-plus1.png"
+      ```
+
+      Pass: the saved picture is the brighter one the dialog shows. No-go: it is the darker 0.0 EV image.
+   e. **The brightness is kept.** Click **Close**, then **Tools → GPU Photo…** again. Pass: the Brightness label reads
+      **+1.0 EV** (the slider greyed until there is an image: it applies to the next render). Click **Render**: “Using
+      the loaded home…” (no reload), and the image comes out at +1.0 EV, brighter than step a's. When it is done, click
+      **Auto** to go back to 0.0 EV. No-go: the label reads 0.0 EV after reopening.
+   f. **Ceiling lights off and on.** Untick **Ceiling lights** and click **Render**. Pass: “Loading the scene…” appears
+      (a reload is expected: the lights changed), and the finished image shows the rooms without their soft light from
+      above: bright pools of light on the walls and floor around each lamp and darker corners, where with the box ticked
+      the walls and floor were evenly lit. The image as a whole gets only a little darker (Claude measured `rent-A9`'s
+      comparison view: the light in the rooms drops by about a third, the image's mean brightness by 7 %, because the
+      automatic exposure makes up most of it), so look at where the light falls, not at the overall brightness. Then
+      tick **Ceiling lights** again and **Render**: “Loading the scene…” again, and the soft, even light is back.
+      No-go: “Using the loaded home…” after you changed the box (the change did not reach the renderer), or the two
+      images look the same.
+   g. Close GPU Photo, then close `rent-A9` (**File → Close**) and answer **Do not save**: nothing in these steps should
+      reach your file.
+
+   Not yours to check: a renderer older than 0.2.0 being refused is automated (`GpuPhotoWinTest.aRenderer010IsRefused`,
+   passed on 20 Nov: “This renderer is version 0.1.0; GPU Photo needs 0.2.0 or later. Update the renderer, then restart
+   Sweet Home 3D.”, Render off).
+6. **Go / no-go.** Tell Claude, in one message:
+   - the eight verdicts of step 4 (pass or no-go, with your notes);
+   - step 5: pass or no-go for a to f, with any message text you saw;
+   - a verdict on each item of “For Suhayb's judgement”: (1) the night speckles: no-go now, or Plan 3's first job;
+     (2) the clamp: keep 100 ×, or 30 ×; (3) Tiny Flat's window: acceptable or not; (4) the sky's brightness through the
+     windows: acceptable or not; (5) the ceiling light's look; (6) `rent-A9`'s night image; (7) its 15 s first load:
+     acceptable for now or not; (8) the dusk jump: acceptable or not; (9) [TH-13c] 0.94: put it in the workbook or not;
+     (10) whether Claude may tell you which folders to delete (you delete them);
+   - **go** or **no-go** for merging `phase2-plan2-look` into `main`.
+
+   Claude records them here and in `docs/decisions.md`. A go lets the branch be merged (with your OK) and Plan 3
+   (camera and gate) start.

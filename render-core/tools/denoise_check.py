@@ -2,6 +2,7 @@
 """Denoising (AC-20-1, UC-20): High with and without OIDN, each against a reference at 4 x High's samples.
 
     render-core/.venv/bin/python render-core/tools/denoise_check.py [--run FOLDER] [--case NAME]
+        [--reference-seed SEED|default]
 
 Takes the comparison package of a case (default `example7`: the case folder's `gpu\\scene.sh3d_render.json` and the
 `.glb` it names) from a comparison run folder (default the final one of 20 Nov 2026,
@@ -14,7 +15,18 @@ in `...\\Sunroom\\jobs`) and renders it there, one render at a time, with the in
   by default";
 - `high-no-denoise`: `--preset high --no-denoise`: AC-20-1's "can be turned off"; `done.times.denoise_s` must be 0;
 - `reference`: the package with `quality.haltSamples` at 4 x the samples the `high` render delivered (LuxCore halts at
-  the first poll past the halt, so that is a little over High's 128) and `quality.haltTime_s` at 4 x High's, denoised.
+  the first poll past the halt, so that is a little over High's 128) and `quality.haltTime_s` at 4 x High's, denoised,
+  rendered with LuxCore seed `--reference-seed` (default 7; see below).
+
+The seed. The renderer sets none, so every CLI render runs with LuxCore's own default seed and gives the same noise
+(two denoised High renders of different runs agree at SSIM 0.997, two undenoised ones at 0.979): a reference rendered
+the same way shares High's first samples, and the SSIM comes out higher than against an independent reference (Example7:
+0.966 against 0.945). The CLI has no seed option and the renderer is not changed for this, so the reference runs through
+this script's own worker (`--worker`, not for people): the installed renderer's `python.exe` runs this file, which wraps
+`RenderJob._settings` (as clean_check.py does) to add the LuxCore property `renderengine.seed` = SEED to the job's own
+settings and then runs the job as the CLI does. Seeds 1, 7 and 12345 all gave independent noise (SSIM 0.944 to 0.946).
+`--reference-seed default` renders the reference by the CLI like High, with LuxCore's own seed, which reproduces the
+shared-seed figure (0.966). `high` and `high-no-denoise` always go through the CLI.
 
 Each render's images (`final.png`, `final.npz`, `final.exr`, `preview.png`, the OIDN guides) and `renderer.log` are moved
 into `<run>\\<setting>\\`, beside the renderer's stderr (`renderer-stderr.log`).
@@ -26,9 +38,8 @@ file, so it stays one): on the luma of final.png (Rec. 709 weights on the encode
 mean of the local SSIM in 8 px box windows with C1 = 0.01^2 and C2 = 0.03^2. final.png is what the user gets, each render
 at its own automatic exposure; `ssimAtReferenceExposure` is the same SSIM with each render's `final.npz` toned
 (`sunroom_render.tone.display`, `config/tunables.json`) at the reference's exposure, since a noisy image's automatic
-exposure is not a clean one's (`exposure.auto_EV` is in the report). No seed is set, so the three renders share LuxCore's
-default one and High's samples are very likely the first ones of the reference's: the reference is not independent of
-them, which flatters the SSIM a little.
+exposure is not a clean one's (`exposure.auto_EV` is in the report). `proposedTH13c` is only as independent as the
+reference is: with `--reference-seed default` it is flattered.
 
 Exit code 1 when a render does not end `done` on the GPU, when `high` did not denoise or `high-no-denoise` did, or when
 the reference has fewer than 4 x High's samples. Needs NumPy, Pillow and `sunroom_render` (all in `render-core/.venv`)
@@ -57,6 +68,7 @@ DEFAULT_RUN = "20261120-135605"
 DEFAULT_CASE = "example7"
 PRESET = "high"
 FACTOR = 4  # the reference's samples over High's (AC-20-1)
+DEFAULT_REFERENCE_SEED = 7  # any other than the CLI's own gives noise independent of High's (1, 7, 12345 did)
 BAR_STEP = 0.01  # [TH-13c] is proposed in steps of this
 MOVED = ("final.png", "final.npz", "final.exr", "preview.png", "renderer.log", "albedo.exr", "normal.exr")
 _REC709 = np.array([0.2126, 0.7152, 0.0722])
@@ -127,13 +139,14 @@ def kill_windows_processes(marker: str) -> None:
         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", pid], capture_output=True, cwd="/mnt/c")
 
 
-def render(scene: Path, renderer: str, options: list[str], stderr_log: Path) -> dict:
-    """Renders the package at `scene` (in its own folder) with the renderer's CLI and `options`; returns the `done`
-    event, and a RuntimeError says what the renderer ended with when it was anything else."""
+def run_windows(command: list[str], scene: Path, stderr_log: Path) -> dict:
+    """Runs a Windows `command` that renders the package at `scene` and prints its events as JSON lines (the CLI's, or
+    the worker's `done`), the stderr in `stderr_log`; returns the `done` event, and a RuntimeError says what it ended
+    with when it was anything else."""
     last, started = None, time.monotonic()
     with stderr_log.open("wb") as stderr:
-        process = subprocess.Popen(["cmd.exe", "/c", "call", renderer, "render", windows_path(scene), *options],
-                                   cwd="/mnt/c", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr)
+        process = subprocess.Popen(command, cwd="/mnt/c", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=stderr)
         try:
             for raw in process.stdout:  # one JSON line per event; the CLI ends with done or error
                 try:
@@ -154,24 +167,69 @@ def render(scene: Path, renderer: str, options: list[str], stderr_log: Path) -> 
     return last
 
 
-def render_setting(package: Path, scene: Path, name: str, run: Path, renderer: str, options: list[str]) -> dict:
-    """One render of `scene` (a JSON in `package`) with `options`, its images moved into `run/name`; returns `done`."""
-    log(f"{name}: render {' '.join(options) or '(the package as it is)'}")
+def work(json_path: Path, seed: int) -> int:
+    """The worker: runs the job of the package at `json_path` as the CLI does, with the LuxCore seed `seed`, and prints
+    its last event as one JSON line. Imports the `sunroom_render` of the Python it runs in: the installed renderer's."""
+    import pyluxcore
+    from sunroom_render import devices
+    from sunroom_render.config import load_config
+    from sunroom_render.engine import RenderJob, RenderRequest
+
+    own_settings = RenderJob._settings
+
+    def settings(self, *args, **kwargs):
+        properties = own_settings(self, *args, **kwargs)
+        properties.Set(pyluxcore.Property("renderengine.seed", seed))
+        return properties
+
+    RenderJob._settings = settings
+
+    def emit(event: dict) -> None:
+        if event["type"] == "status":
+            print(f"denoise_check worker: {event['phase']}", file=sys.stderr, flush=True)
+
+    done = RenderJob(RenderRequest(json_path, None, None, None), emit, load_config(), devices.probe()).run()
+    print(json.dumps(done), flush=True)
+    return 0 if done["type"] == "done" else 1
+
+
+def render_setting(package: Path, scene: Path, name: str, run: Path, command: list[str], how: str) -> dict:
+    """One render of `scene` (a JSON in `package`) by `command`, its images moved into `run/name`; returns `done`."""
+    log(f"{name}: {how}")
     out = run / name
     out.mkdir()
-    done = render(scene, renderer, options, out / "renderer-stderr.log")
+    done = run_windows(command, scene, out / "renderer-stderr.log")
     for item in MOVED:
         if (package / item).exists():
             shutil.move(package / item, out / item)
     return done
 
 
+def seed_argument(text: str) -> int | None:
+    """`--reference-seed`: a 32-bit unsigned integer, or `default` (None): the CLI's own seed."""
+    if text == "default":
+        return None
+    try:
+        seed = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is neither an integer nor 'default'") from None
+    if not 0 <= seed < 2 ** 32:
+        raise argparse.ArgumentTypeError(f"{seed} is not a 32-bit unsigned integer")
+    return seed
+
+
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--worker"]:
+        return work(Path(argv[1]), int(argv[2]))
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--run", default=DEFAULT_RUN, help="the comparison run folder to take the package from: a "
                         "Windows or WSL path, or the name of a folder of %%LOCALAPPDATA%%\\Sunroom\\compare "
                         f"(default {DEFAULT_RUN})")
     parser.add_argument("--case", default=DEFAULT_CASE, help=f"the case in the run folder (default {DEFAULT_CASE})")
+    parser.add_argument("--reference-seed", type=seed_argument, default=DEFAULT_REFERENCE_SEED, metavar="SEED",
+                        help="the LuxCore seed of the reference: an integer (default %d), or 'default' for the "
+                             "CLI's own, High's, which flatters the SSIM" % DEFAULT_REFERENCE_SEED)
     args = parser.parse_args(argv)
 
     local = powershell("[Console]::Out.Write($env:LOCALAPPDATA)")
@@ -180,9 +238,10 @@ def main(argv=None) -> int:
     source = source / args.case / "gpu" / "scene.sh3d_render.json"
     if not source.is_file():
         sys.exit(f"denoise_check: no package at {source}")
-    renderer = local + "\\Sunroom\\renderer\\sunroom-render.cmd"
-    if not wsl_path(renderer).is_file():
-        sys.exit(f"denoise_check: {renderer} not found: run render-core/tools/install_windows.sh")
+    install = local + "\\Sunroom\\renderer\\"
+    renderer, python = install + "sunroom-render.cmd", wsl_path(install + "python\\python.exe")
+    if not wsl_path(renderer).is_file() or not python.is_file():
+        sys.exit(f"denoise_check: the renderer is not installed in {install}: run render-core/tools/install_windows.sh")
     high = json.loads(TUNABLES.read_text(encoding="utf-8"))["presets"][PRESET]
     ssim = load_ssim()
 
@@ -197,16 +256,28 @@ def main(argv=None) -> int:
 
     renders, problems = {}, []
     try:
-        renders["high"] = render_setting(package, scene, "high", run, renderer, ["--preset", PRESET])
+        cli = ["cmd.exe", "/c", "call", renderer, "render"]
+        renders["high"] = render_setting(package, scene, "high", run, [*cli, windows_path(scene), "--preset", PRESET],
+                                         f"CLI render --preset {PRESET}")
         reference_scene = package / "reference.sh3d_render.json"
         reference_document = json.loads(json.dumps(document))
         reference_document["quality"] |= {
             "preset": "custom", "haltSamples": FACTOR * renders["high"]["samples"],
             "haltTime_s": FACTOR * high["haltTime_s"], "maxPathDepth": high["maxPathDepth"], "denoise": True}
         reference_scene.write_text(json.dumps(reference_document, indent=2), encoding="utf-8")
-        renders["high-no-denoise"] = render_setting(package, scene, "high-no-denoise", run, renderer,
-                                                    ["--preset", PRESET, "--no-denoise"])
-        renders["reference"] = render_setting(package, reference_scene, "reference", run, renderer, [])
+        renders["high-no-denoise"] = render_setting(
+            package, scene, "high-no-denoise", run, [*cli, windows_path(scene), "--preset", PRESET, "--no-denoise"],
+            f"CLI render --preset {PRESET} --no-denoise")
+        if args.reference_seed is None:
+            renders["reference"] = render_setting(package, reference_scene, "reference", run,
+                                                  [*cli, windows_path(reference_scene)],
+                                                  "CLI render, LuxCore's own seed")
+        else:
+            renders["reference"] = render_setting(
+                package, reference_scene, "reference", run,
+                [str(python), "-X", "utf8", windows_path(Path(__file__).resolve()), "--worker",
+                 windows_path(reference_scene), str(args.reference_seed)],
+                f"worker render, LuxCore seed {args.reference_seed}")
     except RuntimeError as error:
         sys.exit(f"denoise_check: {error}")
 
@@ -233,7 +304,9 @@ def main(argv=None) -> int:
                                     reference)), 4) for name in scores}
     report = {
         "runFolder": windows_path(run), "package": windows_path(source.parent), "case": args.case,
-        "preset": PRESET, "referenceFactor": FACTOR, "formula": "bench/lux/compare.py ssim on the luma of final.png",
+        "preset": PRESET, "referenceFactor": FACTOR,
+        "referenceSeed": "default" if args.reference_seed is None else args.reference_seed,
+        "formula": "bench/lux/compare.py ssim on the luma of final.png",
         "renders": {name: {"device": done["device"], "deviceName": done["deviceName"], "samples": done["samples"],
                            "times": done["times"], "exposure": done["exposure"], "notes": done["notes"],
                            "folder": windows_path(run / name)} for name, done in renders.items()},

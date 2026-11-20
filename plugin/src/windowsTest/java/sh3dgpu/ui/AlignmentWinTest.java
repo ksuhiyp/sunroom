@@ -165,10 +165,14 @@ class AlignmentWinTest {
    * AC-15-1: the checker floor's squares fall where SH3D's 3D view puts them: the p95 distance from the pattern's edges
    * in the 3D view to the GPU image's edges is at most TH-09. The pattern's edges are the 3D view's edge pixels that
    * have no chroma within 2 px ({@link #patternEdges}): the checker is black and white, every wall and box a colour.
-   * Scoring every edge, as AC-05-2 does, measures something else here: the checker's strong, wide edges (and its
+   *
+   * <p>The all-edges score is logged ({@code allEdgesP50_px} ... {@code allEdgesP100_px}) but is not the criterion:
+   * AC-15-1 is about the texture's alignment (scale, angle, offset), and the walls and boxes it also counts are
+   * AC-05-2's. Here it measures the edge selection, not the pattern: the checker's strong, wide edges (and its
    * reflections in the boxes) fill the 5 % of the GPU image that counts as edges, so the walls' and boxes' weaker
-   * edges, which the 3D view's sharper image still keeps, have no counterpart (20 Nov 2026: all-edge p95 7 px, the
-   * pattern's own 1.4 px). p50, p95, p99 and the maximum of the pattern's, and the all-edge ones, are logged.
+   * edges, which the 3D view's sharper image still keeps, have no counterpart (20 Nov 2026: all-edge p95 6 to 7 px, the
+   * pattern's own 1.4 px; at an edge fraction of 0.08 to 0.15 every edge scores p95 1.4 px). Ruling R32.
+   * p50, p95, p99 and the maximum of the pattern's are logged too.
    */
   @Test
   @Tag("AC-15-1")

@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""How clean a render is (UC-20): speckles, the grid pattern and the brightest highlights, per package and setting.
-(The module also holds `grain`, the fine grain of flat areas that `plugin/tools/compare.py --summary` reports.)
+"""How clean a render is (UC-20): speckles, grain, the grid pattern and the brightest highlights, per package and
+setting.
 
     render-core/.venv/bin/python render-core/tools/clean_check.py [NAME=]PACKAGE... [--preset NAME] [--clamp V ...]
         [--sampler SPEC ...] [--denoise | --no-denoise] [--wsl] [--region X0,Y0,X1,Y1] [--tag WORD]
@@ -28,6 +28,9 @@ Prints one JSON line per render: the package, the setting, the renderer's device
 
 - `speckles`: isolated bright pixels of final.png (more than 96 of 255 above the brightest of their 8 neighbours), as
   `ImageMetrics.isolatedBrightPixels` counts them in the plugin (`speckles` below);
+- `grain`: the share of the pixels in the flat areas of final.png that are bright dots, at least 32 levels above the
+  mean of their 3 x 3 box (`grain` below, as `ImageMetrics.grain` counts it in the plugin; the fine grain that
+  `speckles` misses, and the figure `compare.py --summary` reports per case);
 - `gridPeak`: the largest peak of the 2-D FFT of the luma of a flat region of final.png, other than the mean and the
   shading (`grid_peak` below), relative to the mean, and the region (`--region`, or the flattest one found); null, with
   a note, when no region is flat and mid-grey (a dark night render can have none: give `--region` then);
@@ -327,7 +330,7 @@ def render(json_path: Path, out: Path, setting: dict, python: list[str], convert
 
 
 def measure(out: Path, region: tuple[int, int, int, int] | None) -> dict:
-    """speckles, gridPeak (and its region) and brightest1pct of the render in `out`. Never raises: what cannot be
+    """speckles, grain, gridPeak (and its region) and brightest1pct of the render in `out`. Never raises: what cannot be
     measured is null or left out, and `measureNotes` says why (a dark render with no flat mid-grey region has no
     gridPeak; a missing or broken `final.png` or `final.npz` loses what it gives)."""
     from sunroom_render.linear_image import LinearImage
@@ -341,6 +344,7 @@ def measure(out: Path, region: tuple[int, int, int, int] | None) -> dict:
         notes.append(f"final.png: {type(error).__name__}: {error}")
     if rgb8 is not None:
         result["speckles"] = speckles(rgb8)
+        result["grain"] = round(grain(rgb8), 6)
         result |= {"gridPeak": None, "gridRegion": None}
         try:
             found = region or flattest_region(rgb8)

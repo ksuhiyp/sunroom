@@ -169,6 +169,15 @@ def write_render(folder: Path, rgb8, radiance=None) -> Path:
     return folder
 
 
+def test_UC_20_measure_reports_the_grain_beside_the_speckles(tmp_path):
+    """measure() puts the grain of final.png in the per-render JSON next to the speckles: one dot of 60 in every tile of
+    a grey image is a grain of 1 / 196 (6 decimals) and no speckle (60 is under the 96 step)."""
+    result = clean_check.measure(write_render(tmp_path / "dots", with_dots(grey(96, 128), 1)), None)
+    assert result["speckles"] == 0
+    assert result["grain"] == pytest.approx(1 / 196, abs=1e-6)
+    assert list(result)[:2] == ["speckles", "grain"]
+
+
 def test_UC_20_a_dark_render_has_no_grid_region_and_is_still_measured(tmp_path):
     """A night render can have no flat mid-grey region (flattest_region raises): gridPeak is null with a note, and
     the speckles and the brightest 1 % are measured all the same, so a run of night packages goes on."""
@@ -178,7 +187,7 @@ def test_UC_20_a_dark_render_has_no_grid_region_and_is_still_measured(tmp_path):
     with pytest.raises(ValueError):
         clean_check.flattest_region(image)
     result = clean_check.measure(write_render(tmp_path / "night", image, radiance), None)
-    assert result["speckles"] == 1
+    assert result["speckles"] == 1 and result["grain"] == 0.0  # the dot's own tile is not flat, the others have none
     assert result["gridPeak"] is None and result["gridRegion"] is None
     assert result["brightest1pct"] == pytest.approx(0.01)
     assert any(note.startswith("gridPeak: ValueError") for note in result["measureNotes"])
@@ -189,7 +198,8 @@ def test_UC_20_a_dark_render_has_no_grid_region_and_is_still_measured(tmp_path):
 def test_UC_20_a_render_with_missing_images_is_a_note_not_a_crash(tmp_path):
     """measure() never raises: a missing final.npz loses brightest1pct, a missing final.png the image's numbers."""
     no_npz = clean_check.measure(write_render(tmp_path / "no-npz", grey(96, 128)), None)
-    assert no_npz["speckles"] == 0 and no_npz["gridPeak"] is not None and "brightest1pct" not in no_npz
+    assert no_npz["speckles"] == 0 and no_npz["grain"] == 0.0 and no_npz["gridPeak"] is not None
+    assert "brightest1pct" not in no_npz
     assert [note.split(":")[0] for note in no_npz["measureNotes"]] == ["brightest1pct"]
     (tmp_path / "empty").mkdir()
     nothing = clean_check.measure(tmp_path / "empty", None)

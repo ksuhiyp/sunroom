@@ -5,6 +5,7 @@ package sh3dgpu.ui;
 import com.eteks.sweethome3d.model.Home;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.Instant;
@@ -73,17 +74,23 @@ import sh3dgpu.sidecar.RendererVersion;
  * on its last value without a queue of re-tones (plan Review Focus 1). The re-toned PNG is read on the
  * {@code worker} and replaces the shown image, which is what Save writes. A job whose {@code final.png} (or, when it
  * was stopped, last preview) was toned with another value than the slider's, because the slider moved while it
- * finished, is re-toned at once (Review Focus 2). A re-tone that gives no image (its folder pruned or deleted, the
- * renderer gone) keeps the image shown and says it can no longer be adjusted (Review Focus 3).
+ * finished, is re-toned at once (Review Focus 2). A re-tone that gives no image keeps the image shown; the
+ * {@code worker} then looks for the job's {@code final.npz}: while it is there the failure was passing
+ * ({@code final.png} held open for a moment), and the slider's value is sent again, once per value, without a word;
+ * when it is gone (the folder pruned or deleted), or the second try fails too, the message says why, in the
+ * renderer's words (Review Focus 3). A renderer that exited before answering is said to be restarted by the next
+ * move. A {@code final.png} that cannot be read at the end of a job is rebuilt by one re-tone when its
+ * {@code final.npz} is there (ruling R23); a preview left by a crash, an error or a stop timeout cannot be re-toned.
  *
  * <p>Threads: {@link #open}, {@link #render}, {@link #stop}, {@link #setExposure}, {@link #tick}, {@link #close} and
  * {@link #image} are called on the {@code ui} executor's thread, the Swing event thread in SH3D, where all the
  * controller's state lives and every {@link GpuPhotoView#show} happens. Renderer callbacks come on a renderer thread
  * and are posted to {@code ui} (frames and re-toned images by way of the {@code worker}, which decodes them); nothing
- * here waits for the renderer on the event thread or on a renderer thread. The {@code worker} should run one task at a time (a single thread); frames
- * stay in order even if it does not. A task the {@code worker} refuses never raises on the event thread or a renderer
- * thread: a refused render ends with a message, a refused preview is dropped, a refused final image ends the job as
- * unreadable, a refused prune waits for the next job. After {@link #close} nothing is shown again (Review Focus 1).
+ * here waits for the renderer on the event thread or on a renderer thread. The {@code worker} should run one task at
+ * a time (a single thread); frames stay in order even if it does not. A task the {@code worker} refuses never raises
+ * on the event thread or a renderer thread: a refused render ends with a message, a refused preview is dropped, a
+ * refused final image ends the job as unreadable, a refused prune waits for the next job. After {@link #close}
+ * nothing is shown again (Review Focus 1).
  */
 public final class GpuPhotoController {
   /**
@@ -105,6 +112,8 @@ public final class GpuPhotoController {
   private static final String NOTE_SEPARATOR = "; ";
   /** Two exposures closer than this are the same: the steps are a third of an EV apart. */
   private static final double SAME_EV = 1e-6;
+  /** The job's linear image, which a re-tone tones (protocol section 7): while it is there, a re-tone can work. */
+  private static final String FINAL_NPZ = "final.npz";
 
   private final Home home;
   private final String applicationVersion;
@@ -149,8 +158,16 @@ public final class GpuPhotoController {
   private boolean retoning;
   /** Counts the images that can be re-toned: an answer for an earlier one is ignored. */
   private int toneGeneration;
-  /** {@link #message} says that a re-tone failed: a re-tone that works clears it. */
-  private boolean retoneFailureShown;
+  /** The value already re-sent once after a re-tone failed while final.npz was there (NaN: none). */
+  private double retriedEv = Double.NaN;
+  /** What the last job's end said, put back by a re-tone that works after a failure. */
+  private String jobMessage;
+  private boolean jobError;
+  /**
+   * {@link #message} says the shown image is not what it should be (a re-tone failed, or final.png could not be
+   * read): a re-tone that works puts {@link #jobMessage} back.
+   */
+  private boolean messageAwaitsRetone;
 
   /**
    * @param home the open home; read only on the event thread, by {@link HomeSnapshot#take}
@@ -377,11 +394,27 @@ public final class GpuPhotoController {
     post(() -> frameDecoded(running, frame, decoded));
   }
 
-  /** Reads {@code final.png}, then prunes the job folders. */
+  /** Reads {@code final.png} (and, when it cannot, looks for {@code final.npz}), then prunes the job folders. */
   private void loadFinal(Job ended, Done done) {
     BufferedImage loaded = read(done.png());
-    post(() -> finalLoaded(ended, done, loaded));
+    boolean linearThere = loaded == null && linearImageThere(ended.folder);
+    post(() -> finalLoaded(ended, done, loaded, linearThere));
     prune();
+  }
+
+  /** Whether {@code folder} holds {@code final.npz}, so a re-tone can still work there. Never throws. */
+  private static boolean linearImageThere(Path folder) {
+    try {
+      return folder != null && Files.isRegularFile(folder.resolve(FINAL_NPZ));
+    } catch (RuntimeException unreadable) {
+      return false;
+    }
+  }
+
+  /** After a re-tone that gave no image: is {@code final.npz} still there? Then back to the event thread. */
+  private void checkLinearImage(int generation, double asked, Path folder, String why) {
+    boolean there = linearImageThere(folder);
+    post(() -> retoneRefused(generation, asked, why, there));
   }
 
   /** Reads a re-toned {@code final.png}; it is opened, read and closed at once (protocol section 7). */
@@ -512,7 +545,7 @@ public final class GpuPhotoController {
           if (submit(() -> loadFinal(ended, done))) {
             show();
           } else {
-            finalLoaded(ended, done, null); // ends the job: the final image cannot be read
+            finalLoaded(ended, done, null, false); // ends the job: the final image cannot be read
           }
           return;
         }
@@ -537,7 +570,11 @@ public final class GpuPhotoController {
     submit(this::prune);
   }
 
-  private void finalLoaded(Job ended, Done done, BufferedImage loaded) {
+  /**
+   * The job ran to its halt and {@code final.png} was read, or not: then, when {@code final.npz} is there
+   * ({@code linearThere}), one re-tone rebuilds it (ruling R23); the slider is on meanwhile.
+   */
+  private void finalLoaded(Job ended, Done done, BufferedImage loaded, boolean linearThere) {
     if (closed || ended != job) {
       return;
     }
@@ -548,13 +585,21 @@ public final class GpuPhotoController {
       keepToneFolder(ended.folder, done.exposureEv() != null ? done.exposureEv() : ended.exportEv);
       end(Key.DONE, notesText(done.notes()), false);
       retoneIfNeeded();   // the slider moved while the job finished: final.png has an older value (Review Focus 2)
+    } else if (linearThere && ended.folder != null) {
+      keepToneFolder(ended.folder, Double.NaN);   // no value is "the same": the re-tone goes whatever the slider says
+      end(Key.DONE, text(Key.FINAL_UNREADABLE, done.png().toString()), true);
+      jobMessage = notesText(done.notes());   // what a re-tone that rebuilds the image puts back
+      jobError = false;
+      messageAwaitsRetone = true;
+      retoneIfNeeded();
     } else {
       end(Key.DONE, text(Key.FINAL_UNREADABLE, done.png().toString()), true);
     }
   }
 
   /**
-   * A re-tone's answer: its PNG is read on the worker; without one, the image stays and the message says why. A
+   * A re-tone's answer: its PNG is read on the worker. Without an image, the worker looks for {@code final.npz}
+   * ({@link #retoneRefused}). A renderer that exited before it answered is restarted by the next one: said so, and a
    * value newer than the one asked goes now.
    */
   private void tonedArrived(int generation, double asked, Toned toned, Throwable failure) {
@@ -567,16 +612,38 @@ public final class GpuPhotoController {
       }
       return;
     }
-    retoning = false;
-    String why;
-    if (failure != null) {
-      why = reason(failure);   // the renderer could not be reached, or exited before it answered
-    } else if (toned != null && toned.message() != null) {
-      why = toned.message();   // the folder is gone, or holds no readable final.npz
-    } else {
-      why = String.valueOf(toned != null ? toned.job() : null);
+    if (failure != null || toned == null) {
+      retoning = false;
+      showRetoneProblem(text(Key.RETONE_RENDERER_STOPPED, failure != null ? reason(failure) : "no answer"));
+      if (!same(asked, exposureEv)) {
+        retoneIfNeeded();
+      }
+      return;
     }
-    retoneFailed(text(Key.RETONE_FAILED, why));
+    String why = toned.message() != null ? toned.message() : toned.job().toString();   // the renderer's words
+    Path folder = toneFolder;
+    if (!submit(() -> checkLinearImage(generation, asked, folder, why))) {
+      retoneRefused(generation, asked, why, false);
+    }
+  }
+
+  /**
+   * A re-tone gave no image. With {@code final.npz} still there ({@code linearThere}) the failure was passing (another
+   * program, or this dialog reading the last answer, held {@code final.png} open as the renderer replaced it): the
+   * slider's value goes again, once per value, and nothing is said. Else, or when that second try failed too, the
+   * image stays and the message gives the renderer's reason; a value newer than the one asked goes now.
+   */
+  private void retoneRefused(int generation, double asked, String why, boolean linearThere) {
+    if (closed || generation != toneGeneration) {
+      return;
+    }
+    if (linearThere && !same(retriedEv, exposureEv)) {
+      retriedEv = exposureEv;
+      sendRetone();   // retoning stays on
+      return;
+    }
+    retoning = false;
+    showRetoneProblem(text(Key.RETONE_FAILED, why));
     if (!same(asked, exposureEv)) {
       retoneIfNeeded();
     }
@@ -589,7 +656,7 @@ public final class GpuPhotoController {
     }
     retoning = false;
     if (loaded == null) {
-      retoneFailed(text(Key.FINAL_UNREADABLE, toned.image().toString()));
+      showRetoneProblem(text(Key.FINAL_UNREADABLE, toned.image().toString()));
       if (!same(asked, exposureEv)) {
         retoneIfNeeded();
       }
@@ -599,10 +666,11 @@ public final class GpuPhotoController {
     // The value the renderer says the image has: an answer to an earlier tone of this folder (one that reached the
     // job as it ended) can come for this request, and is then followed by one with the slider's value.
     toneShownEv = toned.exposureEv();
-    if (retoneFailureShown) {
-      message = null;
-      error = false;
-      retoneFailureShown = false;
+    retriedEv = Double.NaN;
+    if (messageAwaitsRetone) {   // the job's own end message (its notes), not the failure, is true again
+      message = jobMessage;
+      error = jobError;
+      messageAwaitsRetone = false;
     }
     show();
     retoneIfNeeded();
@@ -633,6 +701,9 @@ public final class GpuPhotoController {
     }
     message = why;
     error = failed;
+    jobMessage = why;
+    jobError = failed;
+    messageAwaitsRetone = false;
     busyElsewhere = renderer.busyOwner(); // the slot is never this job's any more: someone else's, or free
     show();
   }
@@ -663,7 +734,8 @@ public final class GpuPhotoController {
     toneFolder = null;
     retoning = false;
     toneGeneration++;
-    retoneFailureShown = false;
+    retriedEv = Double.NaN;
+    messageAwaitsRetone = false;
   }
 
   /**
@@ -674,6 +746,11 @@ public final class GpuPhotoController {
     if (closed || job != null || toneFolder == null || retoning || same(toneShownEv, exposureEv)) {
       return;
     }
+    sendRetone();
+  }
+
+  /** Asks the renderer to re-tone {@link #toneFolder} with the slider's value; the answer goes to tonedArrived. */
+  private void sendRetone() {
     retoning = true;
     int generation = toneGeneration;
     double asked = exposureEv;
@@ -688,11 +765,11 @@ public final class GpuPhotoController {
     answer.whenComplete((toned, failure) -> post(() -> tonedArrived(generation, asked, toned, failure)));
   }
 
-  /** The shown image stays; the message says why it could not be adjusted. */
-  private void retoneFailed(String why) {
+  /** The shown image stays; the message says why it is not the slider's, until a re-tone works. */
+  private void showRetoneProblem(String why) {
     message = why;
     error = true;
-    retoneFailureShown = true;
+    messageAwaitsRetone = true;
     show();
   }
 
@@ -704,9 +781,12 @@ public final class GpuPhotoController {
     return !closed && hello != null && unavailable == null && job == null && busyElsewhere == null;
   }
 
-  /** A job runs, or the image shown is a finished job's that can be re-toned. */
+  /**
+   * A job runs, or a finished job's image, shown or to be rebuilt, can be re-toned: not a preview left by a crash, an
+   * error or a stop timeout, which has no {@code final.npz} behind it (ruling R23).
+   */
   private boolean exposureEnabled() {
-    return !closed && (job != null || image != null && toneFolder != null);
+    return !closed && (job != null || toneFolder != null);
   }
 
   private void show() {
@@ -850,6 +930,7 @@ public final class GpuPhotoController {
     static final String NOT_STARTED = add("notStarted");
     static final String RENDERER_TOO_OLD = add("rendererTooOld");
     static final String RETONE_FAILED = add("retoneFailed");
+    static final String RETONE_RENDERER_STOPPED = add("retoneRendererStopped");
 
     private Key() {
     }

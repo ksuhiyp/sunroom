@@ -66,8 +66,10 @@ import sh3dgpu.exporter.JsonWriter;
  *     on a worker thread and answered by one {@code toned}: {@code final.png} rewritten in a grey that grows with the
  *     exposure, or no image and a message when the folder holds no {@code final.png}. A folder holding
  *     {@value #SLOW_RETONE} takes {@value #SLOW_RETONE_MS} ms to re-tone; one holding {@value #ANSWER_TWICE} gets
- *     its {@code toned} twice. The other scenarios are a renderer 0.1.0: {@code tone} is an unknown type
- *     ({@code bad-message}).
+ *     its {@code toned} twice; one holding {@value #STRAY_FIRST} (an exposure, as text) gets, once, a {@code toned}
+ *     with that exposure {@value #STRAY_DELAY_MS} ms before the real one, as a running job's {@code tone} that reached
+ *     the renderer after its {@code done} would give. The other scenarios are a renderer 0.1.0: {@code tone} is an
+ *     unknown type ({@code bad-message}).
  * </ul>
  * The environment variable {@value #NOTE_VARIABLE}, when set, is added to the {@code hello} notes. Whatever
  * happens, the JVM halts after {@value #LIFETIME_MS} ms, so a test run never leaves one behind.
@@ -81,6 +83,9 @@ public final class FakeRenderer {
   static final String SLOW_RETONE = "fake-slow-retone";
   static final long SLOW_RETONE_MS = 10_000;
   static final String ANSWER_TWICE = "fake-answer-twice";
+  /** Holds an exposure: the next re-tone of the folder first sends a toned with it, after a short delay. */
+  static final String STRAY_FIRST = "fake-stray-first";
+  static final long STRAY_DELAY_MS = 300;
   static final double AUTO_EV = -1.5;
   static final String GPU_NAME = "Fake GPU";
   static final String NO_GPU_NOTE = "no CUDA GPU found: renders use the CPU";
@@ -267,12 +272,32 @@ public final class FakeRenderer {
 
   /** One re-tone, on the worker: final.png rewritten, then {@code toned}. */
   private void retone(String job, Path folder, double ev) {
-    Map<String, Object> toned = object("type", "toned", "job", job, "image", null, "exposure_EV", ev,
-        "message", null);
     try {
+      Path stray = folder.resolve(STRAY_FIRST);
+      if (Files.exists(stray)) {   // once: a toned nobody asked for comes first, as after a late tone of a job
+        double strayEv = Double.parseDouble(new String(Files.readAllBytes(stray), StandardCharsets.US_ASCII).trim());
+        Files.delete(stray);
+        Thread.sleep(STRAY_DELAY_MS);
+        send(retoned(job, folder, strayEv));
+      }
       if (Files.exists(folder.resolve(SLOW_RETONE))) {
         Thread.sleep(SLOW_RETONE_MS);
       }
+    } catch (Throwable e) {
+      // the real answer still comes
+    }
+    Map<String, Object> toned = retoned(job, folder, ev);
+    send(toned);
+    if (Files.exists(folder.resolve(ANSWER_TWICE))) {
+      send(toned);
+    }
+  }
+
+  /** final.png rewritten with {@code ev}, and the {@code toned} that says so (or why not). */
+  private static Map<String, Object> retoned(String job, Path folder, double ev) {
+    Map<String, Object> toned = object("type", "toned", "job", job, "image", null, "exposure_EV", ev,
+        "message", null);
+    try {
       Path png = folder.resolve("final.png");
       if (!Files.isRegularFile(png)) {
         toned.put("message", job + " could not be re-toned: it holds no final.npz");
@@ -285,10 +310,7 @@ public final class FakeRenderer {
     } catch (Throwable e) {
       toned.put("message", job + " could not be re-toned: " + e);
     }
-    send(toned);
-    if (Files.exists(folder.resolve(ANSWER_TWICE))) {
-      send(toned);
-    }
+    return toned;
   }
 
   /** One job, on its own thread, as the real renderer's worker. */

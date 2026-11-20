@@ -1080,8 +1080,13 @@ class GpuPhotoControllerTest {
   void aRetoneOfAGoneFolderKeepsTheImageAndSaysSo() throws Exception {   // Review Focus 3
     open(controller, gpuHello());
     ScriptedRenderer.Sent sent = render();
-    finish(sent, BLUE, 0.0);
-    String gone = sent.request.job() + " could not be re-toned: it holds no final.npz";
+    String cpuNote = "no CUDA GPU found: rendered on the CPU";
+    Path png = writePng(sent.request.job().resolve("final.png"), BLUE);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.singletonList(cpuNote), 0.0)));
+    settle();
+    Path folder = sent.request.job();
+    deleteTree(folder);   // pruned by keep-5, or deleted: no final.npz any more
+    String gone = "the job folder " + folder + " is gone: its image can no longer be adjusted";   // the renderer's
 
     onEdt(() -> controller.setExposure(1.0));
     renderer.retones.get(0).fail(gone);
@@ -1090,32 +1095,123 @@ class GpuPhotoControllerTest {
     ViewState state = state();
     assertEquals(BLUE, rgb(state.image()), "the image stays");
     assertEquals(BLUE, rgb(imageOnEdt()), "and is what Save writes");
-    assertEquals(format("GPU_PHOTO.retoneFailed", gone), state.message());
+    assertEquals(format("GPU_PHOTO.retoneFailed", gone), state.message(), "the renderer's reason");
+    assertEquals(state.message().indexOf("no longer"), state.message().lastIndexOf("no longer"), "said once");
     assertTrue(state.error());
     assertTrue(state.saveEnabled(), "Save still works");
     assertTrue(state.renderEnabled());
     assertEquals(1.0, state.exposureEv(), 0.0, "the slider keeps its value, for the next render");
-    assertEquals(1, renderer.retones.size(), "no retry of the same value");
+    assertEquals(1, renderer.retones.size(), "final.npz is gone: no retry");
 
-    // The renderer exits while the next re-tone waits: said the same way.
+    // The renderer exits while the next re-tone waits: the next move starts it again, and the dialog says so.
     String exited = "The renderer exited with code 1";
     onEdt(() -> controller.setExposure(2.0));
     renderer.retones.get(1).answer.completeExceptionally(new RendererUnavailableException(exited));
     settle();
-    assertEquals(format("GPU_PHOTO.retoneFailed", exited), state().message());
+    assertEquals(format("GPU_PHOTO.retoneRendererStopped", exited), state().message());
+    assertFalse(state().message().contains("no longer"), "not said to be for good: " + state().message());
+    assertTrue(state().message().contains("Move the slider again"), state().message());
     assertEquals(BLUE, rgb(state().image()));
     assertTrue(state().saveEnabled());
+    assertEquals(2, renderer.retones.size(), "no retry of the same value");
 
-    // A re-tone that works again clears the message. (Back at 0, the image's own value, nothing is re-toned.)
+    // A re-tone that works again puts the job's own notes back. (Back at 0, the image's own value: nothing to do.)
     onEdt(() -> controller.setExposure(0.0));
     assertEquals(2, renderer.retones.size(), "the image shown already has 0");
-    Path png = writePng(sent.request.job().resolve("final.png"), RED);
+    Files.createDirectories(folder);
+    writePng(png, RED);
     onEdt(() -> controller.setExposure(1.0));
     renderer.retones.get(2).answer(png);
     settle();
     assertEquals(RED, rgb(state().image()));
-    assertNull(state().message());
+    assertEquals(format("GPU_PHOTO.notes", cpuNote), state().message(), "the job's notes, as at its end");
     assertFalse(state().error());
+  }
+
+  /**
+   * A re-tone without an image while the job's final.npz is still there was a passing failure (final.png held open as
+   * the renderer replaced it, on Windows): the slider's value goes again, once, and nothing is said. A second failure
+   * of the same value is said.
+   */
+  @Test
+  void aPassingRetoneFailureIsTriedOnceMoreWithoutAWord() throws Exception {   // Review Focus 1, 3
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    Path png = finish(sent, BLUE, 0.0);
+    Files.write(sent.request.job().resolve("final.npz"), new byte[] {'P', 'K'});
+    String locked = png + " is locked by another program";
+    int shown = view.states.size();
+
+    onEdt(() -> controller.setExposure(1.0));
+    renderer.retones.get(0).fail(locked);
+    settle();
+
+    assertEquals(2, renderer.retones.size(), "sent again");
+    assertEquals(1.0, renderer.retones.get(1).exposureEv, 0.0, "with the slider's value");
+    for (ViewState each : view.states.subList(shown, view.states.size())) {
+      assertNull(each.message(), "nothing said about a passing failure");
+      assertFalse(each.error());
+    }
+    writePng(png, RED);
+    renderer.retones.get(1).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()), "the image ends at the slider's value");
+    assertNull(state().message());
+
+    // The same value failing twice is said; it is not tried a third time.
+    onEdt(() -> controller.setExposure(2.0));
+    renderer.retones.get(2).fail(locked);
+    settle();
+    assertEquals(4, renderer.retones.size(), "the once-more try of 2.0 is out");
+    assertEquals(2.0, renderer.retones.get(3).exposureEv, 0.0);
+    assertNull(state().message());
+    renderer.retones.get(3).fail(locked);
+    settle();
+    assertEquals(4, renderer.retones.size(), "not a third time");
+    assertEquals(format("GPU_PHOTO.retoneFailed", locked), state().message());
+    assertEquals(RED, rgb(state().image()));
+  }
+
+  /** Ruling R23: final.png unreadable at the end of the job, final.npz there: one re-tone rebuilds the image. */
+  @Test
+  void anUnreadableFinalImageIsRebuiltByARetoneWhenFinalNpzIsThere() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    frame(sent, 1, 8, 16, 50, RED);
+    Path png = Files.write(sent.request.job().resolve("final.png"), "not a PNG".getBytes(StandardCharsets.US_ASCII));
+    Files.write(sent.request.job().resolve("final.npz"), new byte[] {'P', 'K'});
+    String note = "the scene has no light source: the image is black";
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.singletonList(note), 0.0)));
+    settle();
+
+    assertEquals(format("GPU_PHOTO.finalUnreadable", png.toString()), state().message());
+    assertTrue(state().exposureEnabled(), "the image can be rebuilt");
+    assertEquals(1, renderer.retones.size(), "one re-tone, at the slider's value");
+    assertEquals(0.0, renderer.retones.get(0).exposureEv, 0.0);
+    writePng(png, BLUE);
+    renderer.retones.get(0).answer(png);
+    settle();
+
+    assertEquals(BLUE, rgb(state().image()), "the final image, rebuilt");
+    assertEquals(format("GPU_PHOTO.notes", note), state().message(), "the job's notes instead of the failure");
+    assertFalse(state().error());
+    assertTrue(state().saveEnabled());
+    assertEquals(1, renderer.retones.size());
+  }
+
+  @Test
+  void anUnreadableFinalImageWithoutFinalNpzCannotBeAdjusted() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    frame(sent, 1, 8, 16, 50, RED);
+    Path png = Files.write(sent.request.job().resolve("final.png"), "not a PNG".getBytes(StandardCharsets.US_ASCII));
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList(), 0.0)));
+    settle();
+
+    assertEquals(format("GPU_PHOTO.finalUnreadable", png.toString()), state().message());
+    assertEquals(RED, rgb(state().image()), "the last preview stays");
+    assertFalse(state().exposureEnabled());
+    assertTrue(renderer.retones.isEmpty());
   }
 
   @Test
@@ -1234,10 +1330,11 @@ class GpuPhotoControllerTest {
   @Test
   void theBrightnessAndUpdateLabelsAreReadAndSayWhatThePlanSays() {
     assertTrue(GpuPhotoController.LABEL_KEYS.containsAll(Arrays.asList("GPU_PHOTO.rendererTooOld",
-        "GPU_PHOTO.retoneFailed")), "the controller lists the keys it reads");
+        "GPU_PHOTO.retoneFailed", "GPU_PHOTO.retoneRendererStopped")), "the controller lists the keys it reads");
     assertEquals("This renderer is version 0.1.0; GPU Photo needs 0.2.0 or later. Update the renderer, then restart "
         + "Sweet Home 3D.", format("GPU_PHOTO.rendererTooOld", "0.1.0", "0.2.0"));
-    assertEquals("The finished image can no longer be adjusted: why", format("GPU_PHOTO.retoneFailed", "why"));
+    // The renderer's reason says whether the image can no longer be adjusted; the dialog does not say it again.
+    assertEquals("The brightness could not be applied: why", format("GPU_PHOTO.retoneFailed", "why"));
     assertEquals("Brightness:", label("GPU_PHOTO.brightnessLabel"));
     assertEquals("+0.3 EV", format("GPU_PHOTO.brightnessValue", "+0.3"));
     assertEquals("Auto", label("GPU_PHOTO.auto"));
@@ -1335,6 +1432,16 @@ class GpuPhotoControllerTest {
     g.dispose();
     ImageIO.write(image, "png", file.toFile());
     return file;
+  }
+
+  /** Deletes a folder and what it holds (a job folder: no subfolders). */
+  private static void deleteTree(Path folder) throws IOException {
+    try (Stream<Path> entries = Files.list(folder)) {
+      for (Path entry : (Iterable<Path>) entries::iterator) {
+        Files.delete(entry);
+      }
+    }
+    Files.delete(folder);
   }
 
   private long markedFolders() throws IOException {

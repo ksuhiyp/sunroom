@@ -43,9 +43,11 @@ public interface Renderer {
    * Re-tones a finished job's image without rendering (protocol section 5.4, renderer 0.2.0): its
    * {@code final.npz} is toned with {@code exposureEv} into its {@code final.png}. Never blocks and never takes the
    * job slot: a re-tone can go while any job runs, and the renderer is started when none runs (a re-tone works for a
-   * job of an earlier renderer process). The future completes with the next {@code toned} whose {@code job} equals
-   * {@code job}, so several re-tones of different jobs can wait at once; its {@code image} is null, with a
-   * {@code message}, when the job could not be re-toned (its folder is gone). It fails with
+   * job of an earlier renderer process). The future completes with a {@code toned} whose {@code job} equals
+   * {@code job}: the first with {@code exposureEv} too, else the first for the job, so several re-tones can wait at
+   * once and a {@code toned} nobody asked for does not take another value's place; its {@code image} is null, with a
+   * {@code message}, when the job could not be re-toned (its folder is gone, or {@code final.png} is held open by
+   * another program for a moment). It fails with
    * {@link RendererUnavailableException} when there is no usable renderer or it exits before answering. A
    * {@code toned} nobody waits for is logged and dropped. Not for the running job's folder: the renderer takes that
    * as the running job's exposure and sends no answer; use {@link RenderHandle#tone}.

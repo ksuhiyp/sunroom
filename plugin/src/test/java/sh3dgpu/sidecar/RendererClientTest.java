@@ -654,6 +654,32 @@ class RendererClientTest {
         "the stray answer did not complete the next request");
   }
 
+  /**
+   * A toned nobody asked for (here 2.0, before the answer to 1.0) goes to the request of its own value, not to the
+   * oldest one: each request gets the answer with its value, and the one left over is logged and dropped.
+   */
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_aStrayTonedBeforeTheRequestedOneGoesToTheRequestOfItsValue() throws Exception {
+    RendererClient client = client("tone");
+    Path job = jobFolder("stray Ω");
+    FakeRenderer.writeGrey(10, job.resolve("final.png"));
+    Files.write(job.resolve(FakeRenderer.STRAY_FIRST), "2.0".getBytes(StandardCharsets.US_ASCII));
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+
+    CompletableFuture<Toned> one = client.tone(job, 1.0);   // answered by a stray 2.0 first, then 1.0
+    CompletableFuture<Toned> two = client.tone(job, 2.0);
+
+    assertEquals(1.0, one.get(WAIT_S, TimeUnit.SECONDS).exposureEv(), 0.0, "the request for 1.0 got 1.0");
+    assertEquals(2.0, two.get(WAIT_S, TimeUnit.SECONDS).exposureEv(), 0.0, "the request for 2.0 got 2.0");
+    assertEquals(job.resolve("final.png"), one.get().image());
+    awaitTrue(() -> logContains("nobody waits for"), "the answer left over is logged and dropped");
+
+    // With no request of its value waiting, an answer still goes to the oldest request for the job.
+    Files.write(job.resolve(FakeRenderer.STRAY_FIRST), "-1.0".getBytes(StandardCharsets.US_ASCII));
+    assertEquals(-1.0, client.tone(job, 0.5).get(WAIT_S, TimeUnit.SECONDS).exposureEv(), 0.0);
+  }
+
   @Test
   void aReToneStillWaitingFailsWhenTheRendererExits() throws Exception {
     RendererClient client = client("tone");

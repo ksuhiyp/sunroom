@@ -53,8 +53,9 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  * the renderer (protocol section 8.3).
  *
  * <p>Re-tones ({@link #tone}, protocol sections 3.6 and 5.4) are outside the job slot: each is remembered with the
- * process it was sent to until a {@code toned} with its {@code job} comes (the first one waiting for that job takes
- * it); a {@code toned} nobody waits for is logged and dropped; the re-tones still waiting fail when the process ends.
+ * process it was sent to until a {@code toned} with its {@code job} comes (the oldest waiting for that job and that
+ * exposure takes it, else the oldest waiting for that job); a {@code toned} nobody waits for is logged and dropped;
+ * the re-tones still waiting fail when the process ends.
  *
  * <p>Threads, all daemons: per process a <em>watchdog</em> (starts the process, then watches for its exit, the hello
  * timeout and the stop deadline), a <em>reader</em> (stdout) and a <em>writer</em> (stdin); per client one
@@ -207,7 +208,7 @@ public final class RendererClient implements Renderer {
         if (current.ended) {
           throw new RendererUnavailableException(current.endReason);
         }
-        current.retones.add(new Retone(job, answer));
+        current.retones.add(new Retone(job, exposureEv, answer));
         current.send(line);
       }
     } catch (RendererUnavailableException unavailable) {
@@ -415,10 +416,12 @@ public final class RendererClient implements Renderer {
   /** A re-tone waiting for its {@code toned}. */
   private static final class Retone {
     final Path job;
+    final double exposureEv;
     final CompletableFuture<Toned> answer;
 
-    Retone(Path job, CompletableFuture<Toned> answer) {
+    Retone(Path job, double exposureEv, CompletableFuture<Toned> answer) {
       this.job = job;
+      this.exposureEv = exposureEv;
       this.answer = answer;
     }
   }
@@ -673,7 +676,7 @@ public final class RendererClient implements Renderer {
           }
         } else if (message instanceof Toned) {
           Toned toned = (Toned) message;
-          Retone waiting = takeRetone(toned.job());
+          Retone waiting = takeRetone(toned.job(), toned.exposureEv());
           if (waiting == null) {
             note = "Ignored a toned nobody waits for: " + toned.job() + " at " + toned.exposureEv() + " EV";
           } else {
@@ -692,14 +695,27 @@ public final class RendererClient implements Renderer {
       }
     }
 
-    /** The first re-tone of {@code job} still waiting, taken off the list; null if none. With {@link #lock} held. */
-    private Retone takeRetone(Path job) {
+    /**
+     * The re-tone a {@code toned} answers, taken off the list: the oldest waiting for {@code job} with that exposure
+     * (the renderer echoes the value asked exactly), else the oldest waiting for {@code job}; null if none waits for
+     * it. Matching the exposure first keeps a stray {@code toned} (a running job's {@code tone} that reached the
+     * renderer after its {@code done}, so the renderer re-toned the folder) from answering, and shifting, the
+     * requests of another value. With {@link #lock} held.
+     */
+    private Retone takeRetone(Path job, double exposureEv) {
+      int oldest = -1;
       for (int i = 0; i < retones.size(); i++) {
-        if (retones.get(i).job.equals(job)) {
-          return retones.remove(i);
+        Retone waiting = retones.get(i);
+        if (waiting.job.equals(job)) {
+          if (waiting.exposureEv == exposureEv) {
+            return retones.remove(i);
+          }
+          if (oldest < 0) {
+            oldest = i;
+          }
         }
       }
-      return null;
+      return oldest >= 0 ? retones.remove(oldest) : null;
     }
 
     /** The writer thread: the queued lines, as UTF-8 (protocol section 8.1), then stdin closed. */

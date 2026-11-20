@@ -22,7 +22,8 @@ import java.util.Map;
  * <li><b>textured</b> (T10, PR:1279-1337): {@code baseColorTexture}; blended with alpha {@code 1 - t} when the shape
  *     is transparent (PR:1283-1286) or the image has alpha;</li>
  * <li><b>glass</b> (T9, PR:1340-1368): a shape with no texture, with a Material and {@code t > 0};</li>
- * <li><b>lit</b> (T8, PR:1369-1387): {@code roughness} from the shininess;</li>
+ * <li><b>lit</b> (T8, PR:1369-1387): {@code roughness} from the shininess, and for a material with a specular colour
+ *     that is not black a {@code KHR_materials_specular} extension;</li>
  * <li><b>unlit</b> (T11, PR:1388-1401): lighting disabled, or no Material.</li>
  * </ol>
  * Walls, rooms and the ground ignore transparency (G4, PR:252, 264) and are never blended: they stay
@@ -35,6 +36,14 @@ import java.util.Map;
  * case's opacity, {@code BLEND} with alpha {@code 1 - t} ({@link MaterialInput#textured()}). Not mapped here:
  * {@code doubleSided} (the caller adds it, ruling R4). A light-source shape (G10) is mapped by its case like any
  * other, then {@link #emissive} adds its emission.
+ *
+ * <p>Shininess (T8): for a lit or textured material whose Java 3D shininess is above 1 and whose specular colour is not
+ * black, SunFlow's best-quality shader for observer views is {@code uber}: the diffuse colour (or texture) plus a glossy
+ * layer of colour {@code sqrt(specular) / 2} and glossiness {@code 10^(-ln s / ln 5)} (PR:1316-1328, 1369-1380; PR:676-684
+ * for when it applies). The specular colour travels as {@code KHR_materials_specular}'s {@code specularColorFactor} (the
+ * Java 3D colour, linearised like every contract colour); the renderer takes the square root and halves it
+ * ({@code render-core/sunroom_render/materials.py}). The roughness is {@link #roughness} for any shininess above 1,
+ * specular colour or not. A mirror, glass and an unlit material never have the layer.
  *
  * <p>Colours are written linear ({@link AxisConvention#lin(float)}); image textures stay sRGB (glTF's rule).
  */
@@ -49,11 +58,7 @@ public final class MaterialMapper {
   /** Item kinds whose transparency SH3D ignores in the photo renderer (G4, PR:252, 264). */
   private static final List<String> OPAQUE_ITEM_KINDS = Collections.unmodifiableList(Arrays.asList("wall", "room", "ground"));
 
-  /**
-   * Java 3D's largest shininess: SH3D's 0..1 value times 128 (j3d/HomePieceOfFurniture3D.java:994), an OBJ {@code Ns} clamped
-   * to 1..128 (j3d/OBJLoader.java:1708). The roughness mapping reaches its floor here (docs/scene-contract.md section 5).
-   */
-  private static final double MAX_SHININESS = 128;
+  private static final String SPECULAR_EXTENSION = "KHR_materials_specular";
   private static final String GLASS_IOR_THRESHOLD = "TH-12";
   private static final String ROUGHNESS_FLOOR = "roughnessFloor";
 
@@ -111,12 +116,36 @@ public final class MaterialMapper {
     return material;
   }
 
-  /** The roughness of Java 3D shininess {@code s}: {@code clamp(1 - ln(s) / ln(128), floor, 1)}, 1 for s <= 1. */
+  /**
+   * The roughness of Java 3D shininess {@code s}, from SunFlow's glossiness: {@code g = 10^(-ln s / ln 5)} (PR:1326, 1378),
+   * the Phong exponent {@code n = 1 / g}, the Beckmann width {@code alpha = sqrt(2 / (n + 2))} and the glTF
+   * {@code roughnessFactor = sqrt(alpha)}, which the renderer squares back to {@code alpha}; clamped to
+   * {@code [floor, 1]}. 1 (matte) for s <= 1, where SunFlow draws no specular layer. s = 2, 16 and 128 give 0.808, 0.437
+   * and 0.2096 (docs/scene-contract.md section 5).
+   */
   static double roughness(float shininess, double floor) {
     if (!(shininess > 1)) {   // also NaN: matte
       return 1;
     }
-    return Math.max(floor, Math.min(1, 1 - Math.log(shininess) / Math.log(MAX_SHININESS)));
+    double glossiness = Math.pow(10, -Math.log(shininess) / Math.log(5));
+    double exponent = 1 / glossiness;
+    double alpha = Math.sqrt(2 / (exponent + 2));
+    return Math.max(floor, Math.min(1, Math.sqrt(alpha)));
+  }
+
+  /**
+   * The {@code extensions} of a lit or textured material for SunFlow's {@code uber} layer (T8), or null when it has
+   * none: needs a Material, a shininess above 1 and a specular colour that is not black. The colour is linearised.
+   */
+  private static Map<String, Object> specularExtensions(MaterialInput input) {
+    float[] specular = input.specularColor();
+    if (!input.hasMaterial() || !(input.shininess() > 1) || specular == null
+        || !(Math.max(specular[0], Math.max(specular[1], specular[2])) > 0)) {
+      return null;
+    }
+    Map<String, Object> layer = map("specularColorFactor", new ArrayList<Object>(Arrays.<Object>asList(
+        AxisConvention.lin(specular[0]), AxisConvention.lin(specular[1]), AxisConvention.lin(specular[2]))));
+    return map(SPECULAR_EXTENSION, layer);
   }
 
   // ---- the cases ----
@@ -132,14 +161,15 @@ public final class MaterialMapper {
 
   /**
    * PR:1279-1337. The image supplies the colour (a white factor: SH3D resets a textured shape's diffuse colour to
-   * white, j3d/ModelManager.java:1470-1483, and SunFlow's textured shaders ignore it), the shininess the roughness (PR:1316-1318).
+   * white, j3d/ModelManager.java:1470-1483, and SunFlow's textured shaders ignore it), the shininess the roughness and
+   * the specular colour the specular layer (PR:1316-1322).
    */
   private static Map<String, Object> textured(MaterialInput input, int textureIndex, boolean textureHasAlpha,
                                               float transparency, boolean opaqueOnly, ExportConfig config) {
     boolean blend = !opaqueOnly && (transparency > 0 || textureHasAlpha);
     return material(rgba(1, 1, 1, 1 - transparency), Integer.valueOf(textureIndex), 0,
         roughness(input.hasMaterial() ? input.shininess() : 1, config.tunable(ROUGHNESS_FLOOR)),
-        blend ? "BLEND" : "OPAQUE", null, null);
+        blend ? "BLEND" : "OPAQUE", specularExtensions(input), null);
   }
 
   /**
@@ -164,12 +194,13 @@ public final class MaterialMapper {
     return transparency + (1 - transparency) * AxisConvention.lin(diffuseChannel);
   }
 
-  /** PR:1369-1387 (T8); blended when {@code alpha < 1}. */
+  /** PR:1369-1387 (T8): roughness from the shininess, the specular layer from the specular colour; blended when {@code alpha < 1}. */
   private static Map<String, Object> lit(MaterialInput input, float alpha, ExportConfig config) {
     float[] diffuse = requireDiffuse(input);
     return material(
         rgba(AxisConvention.lin(diffuse[0]), AxisConvention.lin(diffuse[1]), AxisConvention.lin(diffuse[2]), alpha),
-        null, 0, roughness(input.shininess(), config.tunable(ROUGHNESS_FLOOR)), alphaMode(alpha), null, null);
+        null, 0, roughness(input.shininess(), config.tunable(ROUGHNESS_FLOOR)), alphaMode(alpha),
+        specularExtensions(input), null);
   }
 
   /**

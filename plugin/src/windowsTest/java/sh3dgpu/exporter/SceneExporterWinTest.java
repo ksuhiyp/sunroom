@@ -92,8 +92,13 @@ class SceneExporterWinTest {
   }
 
   private static HomePieceOfFurniture box(float x, float y, float size) {
+    return box("box.obj", x, y, size);
+  }
+
+  /** A cube of the model {@code modelName} of the windowsTest resources. */
+  private static HomePieceOfFurniture box(String modelName, float x, float y, float size) {
     HomePieceOfFurniture box = new HomePieceOfFurniture(new CatalogPieceOfFurniture(null, "box", null, null,
-        model("box.obj"), size, size, size, 0, true, PieceOfFurniture.IDENTITY_ROTATION, null, true, null, null));
+        model(modelName), size, size, size, 0, true, PieceOfFurniture.IDENTITY_ROTATION, null, true, null, null));
     box.setX(x);
     box.setY(y);
     return box;
@@ -904,5 +909,71 @@ class SceneExporterWinTest {
     System.out.printf("AC-12-3 Tiny Flat: sky texture %s %d x %d, X offset %.3f -> map %d x %d (%d bytes)%n",
         sky.getName(), skyImage.getWidth(), skyImage.getHeight(), sky.getXOffset(), map.getWidth(), map.getHeight(),
         view.get("byteLength").asInt());
+  }
+
+  /**
+   * T8 on real Java 3D materials. SH3D sets a piece's own shininess s' (0..1) as the material's specular colour (s', s',
+   * s') and its Java 3D shininess 128 s' (j3d/HomePieceOfFurniture3D.java:993-994): a piece at 0.5 (s = 64) exports
+   * {@code KHR_materials_specular} at the linearised colour and SunFlow's roughness, a piece at 0 (s = 0) none. A model
+   * whose MTL has no {@code Ks} and {@code Ns} keeps Java 3D's defaults, specular white and shininess 64, which SunFlow
+   * draws as {@code uber} too (box.obj); one with {@code Ks 0 0 0} and {@code Ns 50} (blackspec.obj) has a shininess above 1
+   * but no specular colour, so no layer, and SunFlow's roughness all the same. The package goes to packages/ for the
+   * Khronos validator, which must accept the extension.
+   */
+  @Test
+  @Tag("T8")
+  void T8_aShinyPieceExportsItsSpecularColourAndAMatteOneDoesNot() throws Exception {
+    Home home = new Home();
+    home.setCamera(home.getObserverCamera());
+    HomePieceOfFurniture shiny = box(200, 200, 60);
+    shiny.setShininess(0.5f);
+    HomePieceOfFurniture byDefault = box(400, 200, 60);
+    HomePieceOfFurniture matte = box(600, 200, 60);
+    matte.setShininess(0f);
+    HomePieceOfFurniture blackSpecular = box("blackspec.obj", 800, 200, 60);
+    HomePieceOfFurniture[] pieces = {shiny, byDefault, matte, blackSpecular};
+    for (HomePieceOfFurniture piece : pieces) {
+      home.addPieceOfFurniture(piece);
+    }
+
+    ScenePackage exported = export(home, "shiny-materials");
+
+    JsonNode gltf = gltf(exported);
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    JsonNode[] materials = new JsonNode[pieces.length];
+    for (int i = 0; i < pieces.length; i++) {
+      JsonNode primitives = primitivesOfNode(gltf, onlyNodeOf(render, pieces[i].getId()));
+      assertEquals(1, primitives.size(), pieces[i].getId() + ": the box is one primitive");
+      materials[i] = gltf.get("materials").get(primitives.get(0).get("material").asInt());
+    }
+    double floor = ExportConfig.load().tunable("roughnessFloor");
+    double[] expectedRoughness = {sunflowRoughness(64, floor), sunflowRoughness(64, floor), 1, sunflowRoughness(50, floor)};
+    double[] expectedSpecular = {0.5, 1, Double.NaN, Double.NaN};   // sRGB; NaN: none
+    for (int i = 0; i < pieces.length; i++) {
+      assertEquals(expectedRoughness[i], materials[i].get("pbrMetallicRoughness").get("roughnessFactor").asDouble(), 1e-6,
+          "roughness of box " + i);
+      JsonNode factor = materials[i].path("extensions").path("KHR_materials_specular").path("specularColorFactor");
+      if (Double.isNaN(expectedSpecular[i])) {
+        assertFalse(materials[i].has("extensions"), "box " + i + " has no specular layer (black specular or s <= 1)");
+      } else {
+        assertEquals(3, factor.size(), "box " + i + " has the specular layer");
+        for (int c = 0; c < 3; c++) {
+          assertEquals(AxisConvention.lin((float) expectedSpecular[i]), factor.get(c).asDouble(), 1e-6,
+              "box " + i + ": linearised specular colour, channel " + c);
+        }
+      }
+    }
+    assertTrue(gltf.get("extensionsUsed").toString().contains("KHR_materials_specular"), "listed in extensionsUsed");
+    System.out.printf("T8 shiny box: %s roughness %.4f; by default: %s; matte: %s; black specular: %s roughness %.4f%n",
+        materials[0].path("extensions"), materials[0].get("pbrMetallicRoughness").get("roughnessFactor").asDouble(),
+        materials[1].path("extensions"), materials[2].path("extensions"), materials[3].path("extensions"),
+        materials[3].get("pbrMetallicRoughness").get("roughnessFactor").asDouble());
+  }
+
+  /** SunFlow's roughness (MaterialMapper.roughness), written out again here: glossiness, Phong exponent, Beckmann width. */
+  private static double sunflowRoughness(double shininess, double floor) {
+    double glossiness = Math.pow(10, -Math.log(shininess) / Math.log(5));
+    double alpha = Math.sqrt(2 / (1 / glossiness + 2));
+    return Math.max(floor, Math.min(1, Math.sqrt(alpha)));
   }
 }

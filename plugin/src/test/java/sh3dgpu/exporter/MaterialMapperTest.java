@@ -56,6 +56,23 @@ class MaterialMapperTest {
     return new MaterialInput(itemKind, false, true, true, DIFFUSE, shininess, transparency, null, null, null);
   }
 
+  /** A lit material with a specular colour (T8): lighting on, no texture, the given shininess and specular colour. */
+  private static MaterialInput shiny(String itemKind, float shininess, float[] specular) {
+    return new MaterialInput(itemKind, false, true, true, DIFFUSE, shininess, specular, 0f, null, null, null, false);
+  }
+
+  /**
+   * SunFlow's shininess to roughness (PR:1326, 1378): glossiness g = 10^(-ln s / ln 5), Phong exponent n = 1 / g, Beckmann
+   * alpha = sqrt(2 / (n + 2)), glTF roughness = sqrt(alpha) (the renderer squares it). Written out here step by step,
+   * not by calling the mapper; the floor is applied by the caller.
+   */
+  private static double sunflowRoughness(double shininess) {
+    double glossiness = Math.pow(10, -Math.log(shininess) / Math.log(5));
+    double exponent = 1 / glossiness;
+    double alpha = Math.sqrt(2 / (exponent + 2));
+    return Math.sqrt(alpha);
+  }
+
   /** The material as it is written to the .glb, so list and number types are what a reader sees. */
   private static JsonNode written(Map<String, Object> material) throws IOException {
     StringWriter text = new StringWriter();
@@ -95,6 +112,10 @@ class MaterialMapperTest {
     return kind.isMissingNode() ? null : kind.asText();
   }
 
+  private static JsonNode specularColorFactor(JsonNode material) {
+    return material.path("extensions").path("KHR_materials_specular").path("specularColorFactor");
+  }
+
   private static boolean hasExtension(JsonNode material, String name) {
     return material.has("extensions") && material.get("extensions").has(name);
   }
@@ -103,12 +124,12 @@ class MaterialMapperTest {
 
   @Test
   @Tag("AC-15-2")
-  void AC_15_2_roughnessFollowsTheContractFormulaWithTheTunedFloor() throws IOException {
+  void AC_15_2_roughnessFollowsSunflowsFormulaWithTheTunedFloor() throws IOException {
     double floor = readTunable("roughnessFloor");
-    for (float shininess : new float[] {1f, 32f, 128f}) {
+    for (float shininess : new float[] {1.5f, 32f, 128f}) {
       JsonNode material = map(lit("furniture", shininess, 0f));
 
-      double expected = Math.max(floor, Math.min(1, 1 - Math.log(shininess) / Math.log(128)));
+      double expected = Math.max(floor, Math.min(1, sunflowRoughness(shininess)));
       assertEquals(expected, roughness(material), EPSILON, "roughness at shininess " + shininess);
       assertEquals(0, material.get("pbrMetallicRoughness").get("metallicFactor").asDouble(), 0,
           "a lit material is dielectric at shininess " + shininess);
@@ -118,8 +139,9 @@ class MaterialMapperTest {
       assertFalse(hasExtension(material, "KHR_materials_unlit"));
     }
     assertEquals(1, roughness(map(lit("furniture", 1f, 0f))), 0, "matte (s = 1) is fully rough");
-    assertEquals(floor, roughness(map(lit("furniture", 128f, 0f))), 0, "s = 128 gives the floor");
     assertTrue(roughness(map(lit("furniture", 32f, 0f))) < 1, "SH3D's shiny 0.25 (s = 32) is smoother than matte");
+    assertTrue(roughness(map(lit("furniture", 128f, 0f))) < roughness(map(lit("furniture", 32f, 0f))),
+        "a higher shininess is smoother");
   }
 
   @Test
@@ -130,7 +152,106 @@ class MaterialMapperTest {
     assertEquals(1, roughness(map(lit("furniture", 0.5f, 0f))), 0, "below 1 reads as matte");
     assertEquals(1, roughness(map(lit("furniture", 0f, 0f))), 0, "zero reads as matte, not infinity");
     assertEquals(1, roughness(map(lit("furniture", Float.NaN, 0f))), 0, "NaN reads as matte");
-    assertEquals(floor, roughness(map(lit("furniture", 500f, 0f))), 0, "above 128 stops at the floor");
+    assertEquals(sunflowRoughness(500), roughness(map(lit("furniture", 500f, 0f))), EPSILON,
+        "above 128 goes on along the formula");
+    assertEquals(floor, roughness(map(lit("furniture", 1e6f, 0f))), 0, "a huge shininess stops at the floor");
+  }
+
+  @Test
+  @Tag("T8")
+  void T8_roughnessFollowsSunflowsGlossiness() throws IOException {
+    // Checked by hand from PR:1326 (g = 10^(-ln s / ln 5)): s 2 -> g 0.371, n 2.69, alpha 0.653, roughness 0.808;
+    // s 16 -> g 0.0189, n 52.8, alpha 0.191, roughness 0.437; s 128 -> g 9.7e-4, n 1035, alpha 0.0439, roughness 0.2096.
+    double[][] cases = {{2, 0.808}, {16, 0.437}, {128, 0.2096}};
+    double floor = readTunable("roughnessFloor");
+    for (double[] c : cases) {
+      float shininess = (float) c[0];
+
+      assertEquals(c[1], sunflowRoughness(shininess), 5e-4, "the test's own formula at s " + shininess);
+      assertEquals(sunflowRoughness(shininess), roughness(map(lit("furniture", shininess, 0f))), EPSILON,
+          "lit roughness at s " + shininess);
+      assertEquals(sunflowRoughness(shininess), roughness(map(lit("furniture", shininess, 0f), OPAQUE_IMAGE)), EPSILON,
+          "textured roughness at s " + shininess);
+      assertEquals(sunflowRoughness(shininess), MaterialMapper.roughness(shininess, floor), EPSILON,
+          "the mapper's own function at s " + shininess);
+      assertTrue(sunflowRoughness(shininess) > floor, "s " + shininess + " is above the floor, so the floor does not show");
+    }
+    assertEquals(1, MaterialMapper.roughness(1f, floor), 0, "s = 1 stays matte");
+    assertEquals(floor, MaterialMapper.roughness(1e6f, floor), 0, "the floor still clamps from below");
+  }
+
+  @Test
+  @Tag("T8")
+  void T8_aShinyMaterialCarriesItsSpecularColour() throws IOException {
+    float[] grey = {0.5f, 0.5f, 0.5f};
+    float[] tinted = {0.5f, 0.25f, 1f};
+    for (float[] specular : new float[][] {grey, tinted}) {
+      JsonNode material = map(shiny("furniture", 64f, specular));
+
+      JsonNode factor = specularColorFactor(material);
+      assertEquals(3, factor.size(), "specularColorFactor is r, g, b");
+      for (int i = 0; i < 3; i++) {
+        assertEquals(lin(specular[i]), factor.get(i).asDouble(), EPSILON, "linearised like every contract colour, channel " + i);
+      }
+      assertEquals(1, material.get("extensions").size(), "the one extension; no specularFactor (its default 1 stands)");
+      assertFalse(material.get("extensions").get("KHR_materials_specular").has("specularFactor"));
+      assertEquals(sunflowRoughness(64), roughness(material), EPSILON, "its roughness is SunFlow's");
+      assertColor(linear(DIFFUSE), 1, material, "the base colour is the diffuse colour as before");
+      assertEquals(0, material.get("pbrMetallicRoughness").get("metallicFactor").asDouble(), 0);
+      assertNull(kind(material));
+    }
+    // The textured case (PR:1316-1322): the image is the base colour, the specular layer the same.
+    JsonNode textured = map(shiny("furniture", 64f, tinted), OPAQUE_IMAGE);
+    assertEquals(lin(0.25), specularColorFactor(textured).get(1).asDouble(), EPSILON, "a textured shiny material too");
+    assertEquals(TEXTURE_INDEX, textured.get("pbrMetallicRoughness").get("baseColorTexture").get("index").asInt());
+    assertColor(new double[] {1, 1, 1}, 1, textured, "the image supplies the colour");
+    // A blended lit material (a transparent shape whose texture could not be shown) keeps the layer.
+    MaterialInput curtain = new MaterialInput("furniture", false, true, true, DIFFUSE, 64f, grey, 0.25f, null, null, null, true);
+    JsonNode blended = map(curtain);
+    assertEquals("BLEND", blended.get("alphaMode").asText());
+    assertEquals(lin(0.5), specularColorFactor(blended).get(0).asDouble(), EPSILON);
+    // The extension is a plain value that a caller may add to, like the rest of the map.
+    Map<String, Object> first = MaterialMapper.map(shiny("furniture", 64f, grey), MaterialMapper.NO_TEXTURE, false, config);
+    Map<String, Object> second = MaterialMapper.map(shiny("furniture", 64f, grey), MaterialMapper.NO_TEXTURE, false, config);
+    assertNotSame(first.get("extensions"), second.get("extensions"));
+  }
+
+  @Test
+  @Tag("T8")
+  void T8_noSpecularForBlackSpecularOrLowShininess() throws IOException {
+    float[] white = {1f, 1f, 1f};
+    float[] black = {0f, 0f, 0f};
+    // Review Focus 5: black specular, or shininess of 1 or less, stays as Plan 2 maps it.
+    JsonNode blackSpecular = map(shiny("furniture", 64f, black));
+    assertFalse(hasExtension(blackSpecular, "KHR_materials_specular"), "black specular colour: no layer");
+    assertFalse(blackSpecular.has("extensions"));
+    assertEquals(sunflowRoughness(64), roughness(blackSpecular), EPSILON, "its roughness still follows s");
+    assertFalse(hasExtension(map(shiny("furniture", 64f, black), OPAQUE_IMAGE), "KHR_materials_specular"));
+    assertFalse(hasExtension(map(lit("furniture", 64f, 0f)), "KHR_materials_specular"), "no specular colour given: none");
+    for (float shininess : new float[] {1f, 0.5f, 0f, Float.NaN}) {
+      JsonNode matte = map(shiny("furniture", shininess, white));
+      assertFalse(hasExtension(matte, "KHR_materials_specular"), "shininess " + shininess + " is matte");
+      assertEquals(1, roughness(matte), 0, "shininess " + shininess);
+      assertFalse(hasExtension(map(shiny("furniture", shininess, white), OPAQUE_IMAGE), "KHR_materials_specular"),
+          "textured, shininess " + shininess);
+    }
+    // Never a mirror, glass or unlit material.
+    MaterialInput mirror = new MaterialInput("furniture", true, true, true, DIFFUSE, 64f, white, 0f, null, null, null, false);
+    assertFalse(hasExtension(map(mirror), "KHR_materials_specular"), "a mirror");
+    assertFalse(hasExtension(map(mirror, ALPHA_IMAGE), "KHR_materials_specular"), "a textured mirror");
+    MaterialInput glass = new MaterialInput("furniture", false, true, true, DIFFUSE, 64f, white, 0.6f, null, null, null, false);
+    assertFalse(hasExtension(map(glass), "KHR_materials_specular"), "glass");
+    assertTrue(hasExtension(map(glass), "KHR_materials_transmission"), "(still glass)");
+    MaterialInput unlit = new MaterialInput("furniture", false, true, false, DIFFUSE, 64f, white, 0f, null, null, null, false);
+    assertFalse(hasExtension(map(unlit), "KHR_materials_specular"), "unlit");
+    assertTrue(hasExtension(map(unlit), "KHR_materials_unlit"), "(still unlit)");
+    MaterialInput noMaterial = new MaterialInput("furniture", false, false, false, null, 64f, white, 0f,
+        new float[] {0.5f, 0.5f, 0.5f}, null, null, false);
+    assertFalse(hasExtension(map(noMaterial), "KHR_materials_specular"), "no Material at all");
+    // Walls, rooms and the ground are lit materials like any other.
+    for (String itemKind : new String[] {"wall", "room", "ground"}) {
+      assertTrue(hasExtension(map(shiny(itemKind, 64f, white)), "KHR_materials_specular"), itemKind + " is lit");
+    }
   }
 
   // ---- G4: walls, rooms and the ground are never transmissive or blended ----
@@ -249,7 +370,7 @@ class MaterialMapperTest {
 
     assertEquals("OPAQUE", material.get("alphaMode").asText());
     assertColor(new double[] {1, 1, 1}, 1, material, "textured");
-    assertEquals(1 - Math.log(32) / Math.log(128), roughness(material), EPSILON, "textured shiny (PR:1316-1318)");
+    assertEquals(sunflowRoughness(32), roughness(material), EPSILON, "textured shiny (PR:1316-1318)");
     assertEquals(0, material.get("pbrMetallicRoughness").get("metallicFactor").asDouble(), 0);
   }
 
@@ -281,7 +402,7 @@ class MaterialMapperTest {
     assertFalse(hasExtension(material, "KHR_materials_ior"));
     assertNull(kind(material), "an ordinary material");
     assertFalse(material.get("pbrMetallicRoughness").has("baseColorTexture"), "no image to sample");
-    assertEquals(1 - Math.log(32) / Math.log(128), roughness(material), EPSILON, "the lit case's roughness");
+    assertEquals(sunflowRoughness(32), roughness(material), EPSILON, "the lit case's roughness");
     MaterialInput constant = new MaterialInput("furniture", false, true, false, DIFFUSE, 1f, t, null, null, null, true);
     JsonNode unlit = map(constant);
     assertEquals("unlit", kind(unlit), "lighting off: the unlit case, still not glass");

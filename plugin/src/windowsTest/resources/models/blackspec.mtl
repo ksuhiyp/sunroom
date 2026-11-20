@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Material of blackspec.obj: a shiny material (Ns 50) whose specular colour is black (T8: SunFlow's uber then adds no
+# highlight, and the exporter writes no KHR_materials_specular).
+newmtl blackspec
+Ka 0.2 0.1 0.05
+Kd 0.8 0.4 0.2
+Ks 0 0 0
+Ns 50

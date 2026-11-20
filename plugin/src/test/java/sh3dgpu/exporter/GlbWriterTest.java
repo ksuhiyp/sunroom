@@ -322,6 +322,25 @@ class GlbWriterTest {
   }
 
   @Test
+  @Tag("T8")
+  @Tag("AC-10-1")
+  void T8_aShinyMaterialsSpecularExtensionIsListedAndOtherwiseNot() throws Exception {
+    Path shiny = tempDir.resolve("shiny.glb");
+    try (GlbWriter writer = new GlbWriter(tempDir)) {
+      writer.addNode(map("name", "SH3D_world"));
+      writer.addMaterial(map("name", "matte"));
+      writer.addMaterial(map("name", "sofa", "extensions",
+          map("KHR_materials_specular", map("specularColorFactor", java.util.Arrays.asList(0.2f, 0.2f, 0.2f)))));
+      writer.write(shiny);
+    }
+    JsonNode json = new Glb(shiny).json;
+    assertEquals("[\"KHR_materials_specular\"]", json.get("extensionsUsed").toString());
+    assertFalse(json.has("extensionsRequired"), "a viewer without it shows the sofa matte: nothing is required");
+    assertEquals("[0.2,0.2,0.2]",
+        json.get("materials").get(1).get("extensions").get("KHR_materials_specular").get("specularColorFactor").toString());
+  }
+
+  @Test
   @Tag("AC-10-1")
   void AC_10_1_extensionsUsedIsBuiltFromMaterialsNodesAndLights() throws Exception {
     Path none = tempDir.resolve("none.glb");

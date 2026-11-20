@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +18,9 @@ import java.util.Map;
  * (docs/scene-contract.md): everything the {@code .glb} cannot say, keyed in the schema's order. The file is UTF-8
  * whatever the platform's default (ruling R6, Review Focus 1).
  *
- * <p>{@code lights.area} is written empty (the ceiling light option comes later), and there is no sky texture (G11).
+ * <p>{@code lights.area} holds the ceiling lights it is given (T3): each a {@code ceilingLight} facing down
+ * ({@code normal [0, 0, -1]}), one-sided and invisible to the camera, a soft light over the room's outline
+ * (docs/scene-contract.md section 8). There is no sky texture (G11).
  */
 public final class RenderJsonWriter {
   /** The contract version this writer follows. */
@@ -40,6 +41,9 @@ public final class RenderJsonWriter {
    */
   private static final double GROUND_TOP_ELEVATION_M = -0.001;
   private static final String PHYSICAL_SKY = "physical";
+  /** The schema's {@code lights.area[].kind}, and the direction every ceiling light faces in C. */
+  private static final String CEILING_LIGHT = "ceilingLight";
+  private static final double[] DOWN = {0, 0, -1};
 
   private RenderJsonWriter() {
   }
@@ -53,6 +57,8 @@ public final class RenderJsonWriter {
    * @param sunSky the compass, sun and sky
    * @param points the point sources, each carrying its glTF node ({@link PointSource#withNode})
    * @param meshLights the mesh lights, one per (lamp node, glTF material) of light-source shapes (G10, T2)
+   * @param areaLights the ceiling lights, one per closed outline of a room with a visible ceiling (T3); empty when the
+   *     ceiling-light option is off
    * @param objects the exported items, ground included
    * @param groundNode the ground's glTF node
    * @param groundTextured whether the ground has a texture
@@ -64,9 +70,9 @@ public final class RenderJsonWriter {
    * @throws IllegalArgumentException if a point source has no glTF node
    */
   public static void write(ExportOptions options, CameraPose camera, SunSkyInfo sunSky, List<PointSource> points,
-                           List<MeshLight> meshLights, List<ObjectEntry> objects, int groundNode,
-                           boolean groundTextured, int groundColor, String glbSha256, ExportReport report,
-                           ExportConfig config, Path jsonFile)
+                           List<MeshLight> meshLights, List<AreaLight> areaLights, List<ObjectEntry> objects,
+                           int groundNode, boolean groundTextured, int groundColor, String glbSha256,
+                           ExportReport report, ExportConfig config, Path jsonFile)
       throws IOException {
     Map<String, Object> document = new LinkedHashMap<String, Object>();
     document.put("contractVersion", CONTRACT_VERSION);
@@ -76,7 +82,7 @@ public final class RenderJsonWriter {
     document.put("image", map("width", camera.imageWidth(), "height", camera.imageHeight()));   // G13, TH-25
     document.put("camera", camera(camera));
     document.put("environment", environment(sunSky, groundNode, groundTextured, groundColor));
-    document.put("lights", lights(points, meshLights));
+    document.put("lights", lights(points, meshLights, areaLights));
     document.put("objects", objects(objects));
     document.put("quality", quality(options, config));
     document.put("imagePipeline", map("tonemap", "auto", "exposure_EV", options.exposureEv(), "output", "sRGB"));
@@ -131,8 +137,9 @@ public final class RenderJsonWriter {
         "homeLightColor", list(sunSky.homeLightColor()));
   }
 
-  /** docs/scene-contract.md section 8: point and mesh lights, no ceiling light yet. */
-  private static Map<String, Object> lights(List<PointSource> points, List<MeshLight> meshLights) {
+  /** docs/scene-contract.md section 8: point, mesh and ceiling lights. */
+  private static Map<String, Object> lights(List<PointSource> points, List<MeshLight> meshLights,
+                                            List<AreaLight> areaLights) {
     List<Object> point = new ArrayList<Object>();
     for (PointSource source : points) {
       if (source.node() == PointSource.NO_NODE) {
@@ -149,7 +156,16 @@ public final class RenderJsonWriter {
           "area_m2", light.area_m2(), "power_W", light.power_W(), "color", list(light.color()),
           "visibleToCamera", light.visibleToCamera(), "sh3dPower", light.sh3dPower()));
     }
-    return map("calibration", LightUnits.calibration(), "point", point, "mesh", mesh, "area", Collections.emptyList());
+    List<Object> area = new ArrayList<Object>();
+    for (AreaLight light : areaLights) {
+      List<Object> polygon = new ArrayList<Object>(light.polygon().length);
+      for (double[] corner : light.polygon()) {
+        polygon.add(list(corner));
+      }
+      area.add(map("kind", CEILING_LIGHT, "roomId", light.roomId(), "polygon", polygon, "normal", list(DOWN),
+          "power_W", light.power_W(), "color", list(light.color()), "oneSided", true, "visibleToCamera", false));
+    }
+    return map("calibration", LightUnits.calibration(), "point", point, "mesh", mesh, "area", area);
   }
 
   /** docs/scene-contract.md section 10. */

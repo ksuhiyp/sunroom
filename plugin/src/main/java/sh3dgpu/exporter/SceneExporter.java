@@ -65,6 +65,12 @@ import javax.media.j3d.Texture;
  * takes (PR:778-790) through {@link LightUnits#meshColor}, and {@code visibleToCamera} false when every one of them is
  * fully transparent (PR:1222). Such a lamp has no point light (G16, {@link LightExporter}).
  *
+ * <p>Ceiling lights (T3): with {@link ExportOptions#ceilingLights()} on, {@code lights.area} holds
+ * {@link CeilingLights} of the clone's rooms; off, it is empty. A home whose ceiling light colour is not above 0 has
+ * SH3D's option off, and the option on gives it SH3D's default colour, as SH3D's photo panel does when its box is
+ * ticked (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/PhotoPanel.java:449): here on the snapshot's
+ * clone, which only the export reads, never on the open home. The ceiling lights add nothing to the {@code .glb}.
+ *
  * <p>The {@code .glb} is written first, then the JSON with its hash. When the export fails, neither file is left.
  */
 public final class SceneExporter {
@@ -199,6 +205,8 @@ public final class SceneExporter {
       nodesOfItems.add(exportItem(factory, item));
     }
     List<PointSource> points = exportLights(items, nodesOfItems, environment.getLightColor());
+    List<AreaLight> areaLights = options.ceilingLights() ? ceilingLights(environment)
+        : Collections.<AreaLight>emptyList();
 
     List<ObjectEntry> objects = new ArrayList<ObjectEntry>();
     objects.add(new ObjectEntry(GROUND_ID, "ground", null, null, new int[] {GROUND_NODE}));
@@ -207,7 +215,7 @@ public final class SceneExporter {
     }
 
     String sha256 = glb.write(glbFile);
-    RenderJsonWriter.write(options, pose, sunSky, points, meshLights, objects, GROUND_NODE,
+    RenderJsonWriter.write(options, pose, sunSky, points, meshLights, areaLights, objects, GROUND_NODE,
         environment.getGroundTexture() != null, environment.getGroundColor(), sha256, report, config, jsonFile);
     return new ScenePackage(glbFile, jsonFile, sha256, new LinkedHashMap<String, Object>(report.toMap()));
   }
@@ -421,6 +429,19 @@ public final class SceneExporter {
         report.add("G10", "emittersWithoutArea", 1);
       }
     }
+  }
+
+  /**
+   * The ceiling lights of the clone's rooms (T3), the option being on: the clone gets SH3D's default ceiling light
+   * colour when its own is not above 0 (PhotoPanel:449), so that the option shows.
+   *
+   * @param environment the clone's environment
+   */
+  private List<AreaLight> ceilingLights(HomeEnvironment environment) {
+    if (environment.getCeillingLightColor() <= 0) {
+      environment.setCeillingLightColor(CeilingLights.DEFAULT_COLOR);
+    }
+    return CeilingLights.areaLights(home, home.getRooms());
   }
 
   /**

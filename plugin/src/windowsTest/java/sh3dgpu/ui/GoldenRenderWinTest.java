@@ -135,8 +135,10 @@ class GoldenRenderWinTest {
       String camera = onEdt(() -> home.getCamera() == home.getTopCamera() ? "top" : "observer");
       Camera.Lens lens = onEdt(() -> home.getCamera().getLens());
       int[] expected = PhotoSize.rendered(lens, WIDTH, HEIGHT, CONFIG);
+      // GPU Photo's Ceiling lights box starts from the home's setting (PhotoPanel:440), and the gate keeps it
+      boolean ceilingLights = onEdt(() -> home.getEnvironment().getCeillingLightColor() > 0);
 
-      Click first = click(id + "'s first render", controller, view);
+      Click first = click(id + "'s first render", controller, view, ceilingLights);
 
       // The first render's files and metrics are written before Render is clicked again, so a second click that
       // fails cannot lose them
@@ -155,6 +157,7 @@ class GoldenRenderWinTest {
       metrics.put("camera", camera);
       metrics.put("lens", lens.name());
       metrics.put("preset", PRESET);
+      metrics.put("ceilingLights", ceilingLights);
       metrics.put("expectedImage", expected[0] + "x" + expected[1]);
       metrics.put("image", size(first.image));
       metrics.put("outcome", first.outcome.toString());
@@ -192,7 +195,7 @@ class GoldenRenderWinTest {
       Click second = null;
       if (first.outcome.kind() == JobOutcome.Kind.DONE) {   // nothing changed since: the kept scene must serve
         try {
-          second = click(id + "'s second render", controller, view);
+          second = click(id + "'s second render", controller, view, ceilingLights);
         } catch (Throwable failure) {
           Map<String, Object> failed = new LinkedHashMap<String, Object>();
           failed.put("error", String.valueOf(failure));
@@ -251,13 +254,17 @@ class GoldenRenderWinTest {
     }
   }
 
-  /** Clicks Render (on the event thread), waits until the job it started has ended, and collects what it showed. */
-  private static Click click(String what, GpuPhotoController controller, RecordingView view) throws Exception {
+  /**
+   * Clicks Render (on the event thread) with the Ceiling lights box as given, waits until the job it started has ended,
+   * and collects what it showed.
+   */
+  private static Click click(String what, GpuPhotoController controller, RecordingView view, boolean ceilingLights)
+      throws Exception {
     int jobsBefore = renderer.jobs.size();
     int statesBefore = view.states.size();
     long clicked = System.nanoTime();
     onEdt(() -> {
-      controller.render(WIDTH, HEIGHT, PRESET);
+      controller.render(WIDTH, HEIGHT, PRESET, ceilingLights);
       return null;
     });
     waitUntil(what + " ends", JOB_LIMIT_S, () -> jobEnded(renderer, view, jobsBefore)

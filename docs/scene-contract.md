@@ -277,7 +277,18 @@ What gets written:
 - **Ceiling light option** → no geometry in glTF. `lights.area[]` gets one polygon per room with
   a visible ceiling on a visible level: the room outline 0.01 m below the ceiling height
   (computed as PR:313–345), facing down, one-sided, invisible to camera. A soft area light, not
-  SunFlow's 20 cm sphere (T3).
+  SunFlow's 20 cm sphere (T3). The outline is the area the room's points enclose (`new Area(room shape)`, as
+  `Room.getArea()` and the 3D view take it): each closed outline of it is one entry, so a self-crossing room gives one
+  per region and a region its outline goes round twice is lit once; an outline round a hole is cut through the hole
+  until no piece has one (a polygon holds no hole). The room's `K_CEILING · √area` is shared among its entries by area.
+  *Renderer note (LuxCore, `render-core`):* each entry is a mesh of its own, its polygon ear-clipped in its plane
+  (`polygons.py`, NumPy) and turned to face `normal`, with a black material emitting `power_W` in `color` as a mesh
+  light's does (efficacy η, `normalizebycolor` false). Invisible to the camera, it is also fully transparent
+  (`transparency` 0, object `camerainvisible`): no ray stops at it, so the ceiling 1 cm behind is seen and lit, lamps
+  under it still light the ceiling, and the light comes back off the ceiling into the room. (A light that stopped rays
+  left the ceiling black and the floor 5 % darker; the transparent one lights the floor as an opaque one does, to
+  0.02 %, PATHCPU.) LuxCore emits from the front face only, which is `oneSided`; an entry with `oneSided` false is
+  rendered one-sided with a note, one of no area adds a note, a black one is skipped.
 
 ### Calibration plan (Phase 2)
 
@@ -355,7 +366,12 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
 - **Package:** `scene.glb` + `scene.sh3d_render.json` in a folder named after the home (§1's `<name>` is `scene`).
   Export Render Scene… defaults to `%LOCALAPPDATA%\Sunroom\exports\<home>-<yyyyMMdd-HHmmss>\`
   (`~/.local/share/Sunroom/exports` outside Windows).
-- **Lights:** point sources and mesh lights (§8); `lights.area` is an empty array (no ceiling light, T3). A light
+- **Lights:** point sources, mesh lights and ceiling lights (§8). `lights.area` holds the ceiling lights (T3, Phase 2
+  Plan 2) when the export asks for them (`ExportOptions.ceilingLights`: GPU Photo's **Ceiling lights** box, which starts
+  from the home's ceiling light colour > 0 as SH3D's photo panel reads it, PhotoPanel:440; Export Render Scene… takes
+  the home's setting), else it is empty. The colour is the home's ceiling light colour, or SH3D's default 0xD0D0D0 when
+  the home's is 0 and the box is on (what SH3D's own box sets, PhotoPanel:449), set on the snapshot's clone: the open
+  home is never changed. Rooms are the home's (PR:305), the ceiling height is copied from PR:309–345. A light
   with light-source material names gets no point light (`G16.lightsWithoutPointSources`). When its power is above 0,
   its light-source shapes (G10, `G10.lightSourceShapes`) are mesh lights (Phase 2 Plan 2): each keeps the material of
   its §5 case with `emissiveFactor` = colour / max(1, largest channel) added (visual only), and `lights.mesh[]` has

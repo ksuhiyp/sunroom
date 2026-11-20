@@ -9,8 +9,9 @@ import java.util.List;
 
 /**
  * What the caller of an export decides, as opposed to what the home says: the image size asked for, the quality
- * preset and device, the exposure (GPU Photo's brightness), and where the export comes from
- * ({@code SH3D_render.source}). Plain data, immutable; the constructor refuses what the contract cannot hold.
+ * preset and device, the exposure (GPU Photo's brightness), whether the ceiling lights are on (GPU Photo's Ceiling
+ * lights box), and where the export comes from ({@code SH3D_render.source}). Plain data, immutable; the constructor
+ * refuses what the contract cannot hold.
  */
 public final class ExportOptions {
   /** The presets whose stops config/tunables.json holds. {@code custom} needs stops these options do not carry. */
@@ -29,6 +30,7 @@ public final class ExportOptions {
   private final String device;
   private final boolean denoise;
   private final double exposureEv;
+  private final boolean ceilingLights;
   private final String applicationVersion;
   private final String pluginVersion;
   private final Instant exportedAt;
@@ -43,6 +45,8 @@ public final class ExportOptions {
    * @param denoise whether the renderer denoises
    * @param exposureEv the image's exposure, EV, {@link #MIN_EXPOSURE_EV} to {@link #MAX_EXPOSURE_EV}: the offset on
    *     the automatic exposure ({@code imagePipeline.exposure_EV}; 0 for the automatic exposure itself)
+   * @param ceilingLights whether SH3D's ceiling-light option is on for this export (T3): one soft light per room with a
+   *     visible ceiling ({@code lights.area}, {@link CeilingLights}); off, none
    * @param applicationVersion SH3D's version as it reports it ({@code HomeController.getVersion()})
    * @param pluginVersion Sunroom's version
    * @param exportedAt when the export was asked for
@@ -50,7 +54,8 @@ public final class ExportOptions {
    * @throws IllegalArgumentException if a value is outside those ranges, or a required one is null
    */
   public ExportOptions(int width, int height, String preset, String device, boolean denoise, double exposureEv,
-                       String applicationVersion, String pluginVersion, Instant exportedAt, String homeName) {
+                       boolean ceilingLights, String applicationVersion, String pluginVersion, Instant exportedAt,
+                       String homeName) {
     requireSide("width", width);
     requireSide("height", height);
     if (!PRESETS.contains(preset)) {
@@ -72,6 +77,7 @@ public final class ExportOptions {
     this.device = device;
     this.denoise = denoise;
     this.exposureEv = exposureEv;
+    this.ceilingLights = ceilingLights;
     this.applicationVersion = applicationVersion;
     this.pluginVersion = pluginVersion;
     this.exportedAt = exportedAt;
@@ -112,6 +118,11 @@ public final class ExportOptions {
   /** The image's exposure, EV: the offset on the automatic exposure, 0 for the automatic exposure itself. */
   public double exposureEv() {
     return exposureEv;
+  }
+
+  /** Whether SH3D's ceiling-light option is on for this export: one soft light per room with a visible ceiling. */
+  public boolean ceilingLights() {
+    return ceilingLights;
   }
 
   /** SH3D's version as it reports it. */

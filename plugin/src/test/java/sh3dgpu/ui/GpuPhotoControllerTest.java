@@ -183,7 +183,7 @@ class GpuPhotoControllerTest {
     assertEquals(format("GPU_PHOTO.unavailable", reason), state.message());
     assertFalse(state.message().contains("Exception"), "no stack trace: " + state.message());
 
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
     assertEquals(0, export.calls, "render() does nothing without a renderer");
     assertTrue(renderer.renders.isEmpty());
@@ -195,7 +195,7 @@ class GpuPhotoControllerTest {
   void aRenderStartsWithTheExportAndOnlyStopIsOffered() throws Exception {
     open(controller, gpuHello());
 
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
 
     ViewState state = state();
     assertEquals(format("GPU_PHOTO.exporting", "0:00"), state.statusLine());
@@ -560,7 +560,7 @@ class GpuPhotoControllerTest {
   @Tag("AC-05-3")
   void AC_05_3_theRenderUsesTheSnapshotTakenAtRender() throws Exception {
     open(controller, gpuHello());
-    onEdt(() -> controller.render(1024, 768, "standard"));
+    onEdt(() -> controller.render(1024, 768, "standard", false));
     onEdt(() -> {
       wall.setXEnd(900);
       wall.setHeight(300f);
@@ -602,9 +602,36 @@ class GpuPhotoControllerTest {
   }
 
   @Test
+  @Tag("AC-19-1")
+  void AC_19_1_theCeilingBoxGoesIntoTheExportAndNeverIntoTheHome() throws Exception {
+    open(controller, gpuHello());
+    onEdt(() -> home.getEnvironment().setCeillingLightColor(0xD0D0D0));   // SH3D's option on (PR:302-303)
+
+    onEdt(() -> controller.render(320, 240, "draft", false));   // the box off
+    settle();
+    finish(renderer.last(), RED, 0);
+
+    assertFalse(export.options.ceilingLights(), "the box off: no ceiling lights in the export");
+    assertEquals(0xD0D0D0, home.getEnvironment().getCeillingLightColor(), "the home keeps its own");
+    assertEquals(0xD0D0D0, export.snapshot.home().getEnvironment().getCeillingLightColor(),
+        "the snapshot is the home as it is");
+
+    onEdt(() -> home.getEnvironment().setCeillingLightColor(0));   // SH3D's option off
+    boolean modified = home.isModified();
+    onEdt(() -> controller.render(320, 240, "draft", true));   // the box on
+    settle();
+
+    assertTrue(export.options.ceilingLights(), "the box on: ceiling lights in the export");
+    assertEquals(0, home.getEnvironment().getCeillingLightColor(), "the home is not changed");
+    assertEquals(0, export.snapshot.home().getEnvironment().getCeillingLightColor(),
+        "the snapshot is the home as it is: the exporter gives it a colour for the export (SceneExporter)");
+    assertEquals(modified, home.isModified());
+  }
+
+  @Test
   void stopDuringTheExportSendsNoRender() throws Exception {
     open(controller, gpuHello());
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
 
     onEdt(controller::stop);
     assertEquals(label("GPU_PHOTO.stopping"), state().statusLine());
@@ -624,7 +651,7 @@ class GpuPhotoControllerTest {
     export.failure = new IOException("There is not enough space on the disk");
     open(controller, gpuHello());
 
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
 
     assertTrue(renderer.renders.isEmpty());
@@ -640,7 +667,7 @@ class GpuPhotoControllerTest {
     renderer.unavailableOnRender = new RendererUnavailableException(reason);
     open(controller, gpuHello());
 
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
 
     assertTrue(state().error());
@@ -653,7 +680,7 @@ class GpuPhotoControllerTest {
   void aStatusThatArrivesBeforeTheHandleIsShownAndAStopStillReachesTheJob() throws Exception {
     renderer.duringRender = listener -> listener.status(new Status(Status.LOADING, 0.0));
     open(controller, gpuHello());
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     runWorker(); // the export, then render(): its status is posted before the handle
 
     runUi();
@@ -666,7 +693,7 @@ class GpuPhotoControllerTest {
   @Test
   void aStopClickedWhileTheRenderIsBeingSentReachesTheJobWhenItsHandleArrives() throws Exception {
     open(controller, gpuHello());
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     runWorker(); // render() returned on the worker; the handle is not on the event thread yet
 
     onEdt(controller::stop);
@@ -689,7 +716,7 @@ class GpuPhotoControllerTest {
     renderer.hello.complete(gpuHello());
     settle();
 
-    onEdt(() -> other.render(320, 240, "draft"));
+    onEdt(() -> other.render(320, 240, "draft", false));
     settle();
 
     ScriptedRenderer.Sent sent = renderer.last();
@@ -723,7 +750,7 @@ class GpuPhotoControllerTest {
     clock.addAndGet(5 * SECOND);
     onEdt(controller::tick);
     onEdt(controller::stop);
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
 
     assertEquals(shown, view.states.size(), "no view update after close()");
@@ -734,7 +761,7 @@ class GpuPhotoControllerTest {
   @Test
   void closeDuringTheExportSendsNoRenderAndShowsNothing() throws Exception {
     open(controller, gpuHello());
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     int shown = view.states.size();
 
     onEdt(controller::close);
@@ -748,7 +775,7 @@ class GpuPhotoControllerTest {
   @Test
   void closeWhileTheRenderIsBeingSentStopsTheJobWhenItsHandleArrives() throws Exception {
     open(controller, gpuHello());
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     runWorker();
     int shown = view.states.size();
 
@@ -791,7 +818,7 @@ class GpuPhotoControllerTest {
     assertFalse(other.renderEnabled());
     assertEquals(format("GPU_PHOTO.busyElsewhere", HOME_NAME), other.statusLine());
     assertNull(state().busyElsewhere(), "a home's own job is not 'elsewhere'");
-    onEdt(() -> villaController.render(320, 240, "draft"));
+    onEdt(() -> villaController.render(320, 240, "draft", false));
     settle();
     assertEquals(1, renderer.renders.size(), "render() does nothing while another home renders");
 
@@ -823,7 +850,7 @@ class GpuPhotoControllerTest {
     open(controller, gpuHello());
     renderer.takeSilentlyFor("Villa B"); // taken between the click and the worker's render()
 
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
 
     assertTrue(renderer.renders.isEmpty());
@@ -843,7 +870,7 @@ class GpuPhotoControllerTest {
     open(controller, gpuHello());
     workerRefuses = true;
 
-    onEdt(() -> controller.render(320, 240, "draft")); // must not throw on the event thread
+    onEdt(() -> controller.render(320, 240, "draft", false)); // must not throw on the event thread
     settle();
 
     ViewState state = state();
@@ -1258,7 +1285,7 @@ class GpuPhotoControllerTest {
     assertEquals(format("GPU_PHOTO.rendererTooOld", "0.1.0", "0.2.0"), state.message());
     assertTrue(state.message().contains("Update the renderer"), state.message());
     assertFalse(state.exposureEnabled());
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
     assertEquals(0, export.calls, "nothing is rendered with it");
     assertTrue(renderer.renders.isEmpty());
@@ -1280,7 +1307,7 @@ class GpuPhotoControllerTest {
     onEdt(reopened::open);
     settle();
     assertEquals(-2 / 3.0, again.last().exposureEv(), 0.0, "GPU Photo opens with the home's brightness");
-    onEdt(() -> reopened.render(320, 240, "draft"));
+    onEdt(() -> reopened.render(320, 240, "draft", false));
     settle();
     assertEquals(-2 / 3.0, export.options.exposureEv(), 0.0, "and the next job's package carries it");
     assertEquals(modified, home.isModified(), "the home itself is not changed");
@@ -1375,7 +1402,7 @@ class GpuPhotoControllerTest {
   /** Clicks Render (Draft, 320 x 240) and lets the export run and the render go out. */
   private ScriptedRenderer.Sent render() throws Exception {
     int before = renderer.renders.size();
-    onEdt(() -> controller.render(320, 240, "draft"));
+    onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
     assertEquals(before + 1, renderer.renders.size(), "a render was sent");
     return renderer.last();

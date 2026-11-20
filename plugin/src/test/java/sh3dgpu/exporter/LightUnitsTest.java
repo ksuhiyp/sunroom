@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * The one place SH3D's unit-less light power becomes watts (CLAUDE.md rule 6, docs/scene-contract.md section 8, T1).
+ * The one place SH3D's unit-less light power becomes watts (CLAUDE.md rule 6, docs/scene-contract.md section 8, T1 to
+ * T3).
  * Constants are read from config/tunables.json, never written here. The calibration block is checked against the
  * schema's own list of required keys.
  */
@@ -78,7 +79,40 @@ class LightUnitsTest {
     assertEquals(0, LightUnits.meshPower_W(0.5f, 0), 0);
   }
 
+  @Test
+  @Tag("AC-19-1")
+  void AC_19_1_ceilingPowerIsKCeilingTimesRootArea() throws IOException {
+    double kCeiling = tunable("lightUnits", "kCeilingFactor") * tunable("lightUnits", "kPoint_W");
+
+    assertEquals(3 * kCeiling, LightUnits.ceilingPower_W(9), TIGHT, "9 m2: 29.5 W at today's config");
+    assertEquals(4 * kCeiling, LightUnits.ceilingPower_W(16), TIGHT, "16 m2: 39.4 W");
+    assertEquals(6 * kCeiling, LightUnits.ceilingPower_W(36), TIGHT, "36 m2: 59.1 W");
+    assertEquals(2, LightUnits.ceilingPower_W(36) / LightUnits.ceilingPower_W(9), TIGHT,
+        "four times the area, twice the watts: SunFlow's sqrt(area) / 3 (PR:347)");
+    assertEquals(0, LightUnits.ceilingPower_W(0), 0);
+  }
+
   // ---- colour ----
+
+  @Test
+  @Tag("AC-19-1")
+  void AC_19_1_ceilingColourIsItsColourAndTheHomeLightColourEachOverTheDefault() {
+    int ceiling = 0xFFE0C0;
+    int home = 0xC0D0FF;
+
+    float[] color = LightUnits.ceilingColor(ceiling, home);
+
+    int[] ceilingBytes = {(ceiling >> 16) & 0xFF, (ceiling >> 8) & 0xFF, ceiling & 0xFF};
+    int[] homeBytes = {(home >> 16) & 0xFF, (home >> 8) & 0xFF, home & 0xFF};
+    double[] expected = new double[3];
+    for (int i = 0; i < 3; i++) {
+      expected[i] = lin(ceilingBytes[i] / 255.0) / lin(0xD0 / 255.0) * lin(homeBytes[i] / 255.0) / lin(0xD0 / 255.0);
+    }
+    assertArrayEquals(expected, toDouble(color), TIGHT,
+        "lin(ceiling) / lin(0xD0) * lin(home) / lin(0xD0), per channel (PR:349-351)");
+    assertArrayEquals(new double[] {1, 1, 1}, toDouble(LightUnits.ceilingColor(0xD0D0D0, 0xD0D0D0)), TIGHT,
+        "SH3D's default ceiling light under its default light colour is exactly white");
+  }
 
   @Test
   @Tag("AC-11-3")

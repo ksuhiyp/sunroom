@@ -69,10 +69,14 @@ import sh3dgpu.exporter.ExportOptions;
  * what it shows ({@link #show(ViewState)}). Non-modal, one per home (GPU Photo… keeps it), titled
  * "GPU Photo — Sunroom". From top to bottom: the device line; the size, "keep 3D view proportions" and, when the
  * camera's lens changes it, the size the image gets; a line saying so when the lens is one that is not rendered yet
- * (the view is rendered with the Default lens); Draft, Standard, High; the preview, scaled to fit; Brightness: a
- * slider from -3 to +3 EV in thirds, its value and Auto (back to 0), on while a job runs or a finished image is shown
- * (AC-31-2); the status line; the progress bar with the percentage, the elapsed time and the samples; a message (in
- * an error colour for a failure); Render, Stop, Save…, Use SH3D photo… and Close.
+ * (the view is rendered with the Default lens); Draft, Standard, High and Ceiling lights; the preview, scaled to fit;
+ * Brightness: a slider from -3 to +3 EV in thirds, its value and Auto (back to 0), on while a job runs or a finished
+ * image is shown (AC-31-2); the status line; the progress bar with the percentage, the elapsed time and the samples; a
+ * message (in an error colour for a failure); Render, Stop, Save…, Use SH3D photo… and Close.
+ *
+ * <p>Ceiling lights (T3, AC-19-1) starts from the home's setting, a ceiling light colour above 0, as SH3D's photo panel
+ * reads it (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/PhotoPanel.java:440), and goes with each
+ * Render ({@link GpuPhotoController#render}); unlike SH3D's box, it never writes the home's ceiling light colour.
  *
  * <p>The size starts as the home's stored photo size, its height taken from the 3D view's proportions while "keep 3D
  * view proportions" is on and the 3D view has an area ({@link PhotoSize}); the height then follows the width and the
@@ -127,6 +131,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final JLabel lensSize = new JLabel(" ");
   private final JLabel lensNotYet = new JLabel(" ");
   private final Map<String, JRadioButton> qualityButtons = new LinkedHashMap<String, JRadioButton>();
+  private final JCheckBox ceilingLightsBox;
   private final PreviewPanel preview = new PreviewPanel(PREVIEW_SIZE);
   /** The brightness in steps of a third of an EV: the value is EV x 3, -9 to 9. */
   private final JSlider brightness = new JSlider(-BRIGHTNESS_STEPS, BRIGHTNESS_STEPS, 0);
@@ -184,6 +189,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       quality.add(button);
       qualityButtons.put(preset.getKey(), button);
     }
+    ceilingLightsBox = new JCheckBox(text(Key.CEILING_LIGHTS), home.getEnvironment().getCeillingLightColor() > 0);
     renderButton = new JButton(text(Key.RENDER_ON_CPU));
     Dimension widestRender = renderButton.getPreferredSize();   // the button keeps its width when its label changes
     renderButton.setText(text(Key.RENDER));
@@ -313,7 +319,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     addRow(content, 1, sizeLabel, row(widthSpinner, new JLabel(text(Key.SIZE_TIMES)), heightSpinner,
         new JLabel(text(Key.SIZE_UNIT)), keepProportionsBox, lensSize));
     addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
-    addRow(content, 3, new JLabel(text(Key.QUALITY_LABEL)), row(qualityButtons.values().toArray(new Component[0])));
+    List<Component> qualityRow = new ArrayList<Component>(qualityButtons.values());
+    qualityRow.add(Box.createHorizontalStrut(3 * GAP));   // the box apart from the presets, as in the spec's mock
+    qualityRow.add(ceilingLightsBox);
+    addRow(content, 3, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
     addWide(content, 4, preview, GridBagConstraints.BOTH, 1);
     JLabel brightnessLabel = new JLabel(text(Key.BRIGHTNESS_LABEL));
     brightnessLabel.setLabelFor(brightness);
@@ -508,7 +517,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       }
     }
     updateLensSize();
-    controller.render(width(), height(), selectedPreset());
+    controller.render(width(), height(), selectedPreset(), ceilingLightsBox.isSelected());
   }
 
   private void widthChanged() {
@@ -739,6 +748,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return qualityButtons.get(preset);
   }
 
+  JCheckBox ceilingLightsBox() {
+    return ceilingLightsBox;
+  }
+
   JButton renderButton() {
     return renderButton;
   }
@@ -777,6 +790,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String QUALITY_LABEL = add("qualityLabel");
     /** Each of {@link ExportOptions#PRESETS} and its label, in that order. */
     static final Map<String, String> QUALITIES = qualities();
+    static final String CEILING_LIGHTS = add("ceilingLights");
     static final String PERCENT = add("percent");
     static final String ELAPSED = add("elapsed");
     static final String SAMPLES = add("samples");

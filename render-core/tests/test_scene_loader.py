@@ -304,7 +304,7 @@ def wall_package(half_width, half_height, width, height, texture=None, colour=(1
         "camera": {"position": [0, -DISTANCE_M, 0], "forward": [0, 1, 0], "up": [0, 0, 1],
                    "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
         "environment": {"sun": {"enabled": False}, "sky": {"mode": "none"}},
-        "lights": {"point": list(point_lights), "mesh": []},
+        "lights": {"point": list(point_lights), "mesh": [], "area": []},
     }
     return Package(render, Gltf(document, [wall], [texture] if texture else []), None)
 
@@ -468,7 +468,7 @@ def unlit_package(*, lamp_W=None, sun=False, panel="unlit", double_sided=False, 
                    "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
         "environment": {"sun": {"enabled": sun, "direction": SUN_DIRECTION, "turbidity": 6},
                         "sky": {"mode": "physical"} if sun else {"mode": "none"}},
-        "lights": {"point": lamps, "mesh": []},
+        "lights": {"point": lamps, "mesh": [], "area": []},
     }
     return Package(render, Gltf(document, [floor, front], []), None)
 
@@ -681,7 +681,7 @@ def emitter_package(*, light="mesh", shares=(1.0,), area_m2=A_REF_M2, visible=Tr
         "camera": {"position": [0, -3, 1], "forward": [0, 1, 0], "up": [0, 0, 1],
                    "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
         "environment": {"sun": {"enabled": False}, "sky": {"mode": "none"}},
-        "lights": {"point": point, "mesh": mesh},
+        "lights": {"point": point, "mesh": mesh, "area": []},
     }
     return Package(render, Gltf(document, primitives, []), None)
 
@@ -857,3 +857,166 @@ def test_an_unlit_material_that_emits_is_an_emitter_not_an_unlit_surface(tmp_pat
     assert props.Get("scene.materials.e0_1.id").GetInt() != UNLIT_ID
     assert props.Get("scene.materials.e0_1.emission.gain").GetFloats() == [1.0, 1.0, 1.0]
     assert colour_of(props, "scene.materials.e0_1.emission") == [1.0, 1.0, 1.0]  # the entry's colour, not the panel's
+
+
+# Ceiling lights (T3, AC-19-1): each `lights.area[]` entry is a soft light over a room's outline 1 cm under its ceiling,
+# emitting its watts downwards, seen by no camera ray and stopping no ray. Real renders (PATHCPU) of a grey floor (z = 0)
+# and, when asked, a white ceiling at 2.5 m, read through a narrow camera 1 m above the floor's centre, looking straight
+# down at it or straight up.
+CEILING_M = 2.5
+CEILING_LIGHT_M = CEILING_M - 0.01
+K_CEILING_W_PER_M = CONFIG.tunables["lightUnits"]["kCeilingFactor"] * CONFIG.tunables["lightUnits"]["kPoint_W"]
+CEILING_SAMPLES = 256
+
+
+def outline(side, z=CEILING_LIGHT_M):
+    """A square room's outline of `side` metres around the origin at height z, counter-clockwise seen from below."""
+    h = side / 2
+    return [[-h, -h, z], [-h, h, z], [h, h, z], [h, -h, z]]
+
+
+def area_entry(polygon, *, power_W, colour=(1, 1, 1), visible=False, one_sided=True, room="room-1"):
+    return {"kind": "ceilingLight", "roomId": room, "polygon": polygon, "normal": [0, 0, -1], "power_W": power_W,
+            "color": list(colour), "oneSided": one_sided, "visibleToCamera": visible}
+
+
+def ceiling_package(side, *, ceiling=True, look="down", entries=None, visible=False):
+    """A square room of `side` metres: its grey floor (8 m square, wider than any room here), its white ceiling facing
+    down when `ceiling`, and its ceiling light at K_CEILING x sqrt(side^2) watts (contract section 8), or `entries`
+    instead; no sun, no sky, no point light. The 32 x 32 camera, 10 degrees wide, is 1 m above the floor's centre and
+    looks `look`: "down" at the floor, "up" at the ceiling."""
+    primitives = [rectangle(-FLOOR_SIDE_M / 2, FLOOR_SIDE_M / 2, -FLOOR_SIDE_M / 2, FLOOR_SIDE_M / 2, 0, "up", 0, 0)]
+    if ceiling:
+        primitives.append(rectangle(-side / 2, side / 2, -side / 2, side / 2, CEILING_M, "down", 1, 1))
+    if entries is None:
+        entries = [area_entry(outline(side), power_W=K_CEILING_W_PER_M * side, visible=visible)]
+    floor = {"pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1], "roughnessFactor": 1}}
+    white = {"pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.8, 0.8, 1], "roughnessFactor": 1}}
+    render = {
+        "image": {"width": 32, "height": 32},
+        "camera": {"position": [0, 0, 1], "forward": [0, 0, -1 if look == "down" else 1], "up": [0, 1, 0],
+                   "horizontalFov_deg": 10.0},
+        "environment": {"sun": {"enabled": False}, "sky": {"mode": "none"}},
+        "lights": {"point": [], "mesh": [], "area": entries},
+    }
+    return Package(render, Gltf({"materials": [floor, white]}, primitives, []), None)
+
+
+def seen(package, work, samples=CEILING_SAMPLES):
+    """Mean linear radiance of what the narrow camera sees, no sky: the floor's centre (whose radiance follows the light
+    that reaches it) or the ceiling's."""
+    return float(render_rgb(package, work, white_sky=False, samples=samples).mean())
+
+
+def view_factor_to_a_square_above(side, height):
+    """The view factor from a small floor patch to a parallel square of `side` centred `height` above it: four times
+    that to a rectangle with a corner above the patch (Howell's catalogue, B-2)."""
+    x = y = side / 2 / height
+    corner = (x / math.sqrt(1 + x * x) * math.atan(y / math.sqrt(1 + x * x))
+              + y / math.sqrt(1 + y * y) * math.atan(x / math.sqrt(1 + y * y))) / (2 * math.pi)
+    return 4 * corner
+
+
+def test_AC_19_1_a_ceiling_light_lights_the_floor_and_is_not_seen(tmp_path):
+    """A 4 x 4 m room with its ceiling light on: its floor is lit; looking up, the camera sees the ceiling, lit by the
+    floor's light, and not the light 1 cm in front of it, which a camera that may see it shows as a glowing panel many
+    times brighter."""
+    floor = seen(ceiling_package(4), tmp_path / "floor")
+    ceiling = seen(ceiling_package(4, look="up"), tmp_path / "ceiling")
+    glowing = seen(ceiling_package(4, look="up", visible=True), tmp_path / "glowing")
+    print(f"AC-19-1 4 x 4 m room: floor {floor:.4f}, ceiling seen {ceiling:.4f}, the light seen {glowing:.4f}")
+    assert floor > 0.1
+    assert ceiling > 0.01 * floor  # the ceiling is there, lit by the room
+    assert ceiling < glowing / 5  # and it is not the light
+
+
+def test_the_ceiling_behind_a_ceiling_light_still_reflects_into_the_room(tmp_path):
+    """The light stops no ray: the room's light still reaches the ceiling and comes back off it, so a room with its
+    white ceiling has a brighter floor than one without, as under any lamp. (A light that stopped rays would hide the
+    ceiling from the room: the two floors would be equal, and the ceiling black.)"""
+    open_top = seen(ceiling_package(4, ceiling=False), tmp_path / "open")
+    closed = seen(ceiling_package(4), tmp_path / "closed")
+    print(f"floor under a 4 x 4 m ceiling light: {open_top:.4f} without the ceiling, {closed:.4f} with it")
+    assert closed > 1.02 * open_top
+
+
+def test_a_ceiling_light_hides_no_lamp_from_the_ceiling(tmp_path):
+    """A lamp hanging under the ceiling lights it through the ceiling light, shadow rays included: the ceiling seen from
+    below is as bright as without the ceiling light (here a dim one, 1 mW, so that the lamp's light is all there is)."""
+    lamp = {"position": [0.5, 0, 2.0], "radius_m": fixturegen.LAMP_RADIUS_M, "color": [1, 1, 1], "power_W": 60.0}
+    alone = ceiling_package(4, look="up", entries=[])
+    under = ceiling_package(4, look="up", entries=[area_entry(outline(4), power_W=1e-3)])
+    for package in (alone, under):
+        package.render["lights"]["point"] = [lamp]
+    without, with_light = seen(alone, tmp_path / "alone", samples=128), seen(under, tmp_path / "under", samples=128)
+    assert without > 1
+    assert with_light / without == pytest.approx(1.0, abs=0.01)
+
+
+def test_AC_19_1_power_follows_root_area(tmp_path):
+    """Rooms of 9 and 36 m2 at K_CEILING x sqrt(area) watts (contract section 8): the light at the floor's centre is in
+    the ratio the sqrt(area) law and the distance give. Each light spreads its watts over its area, and the centre sees
+    it under the view factor of a square 2.49 m above: (6 / 36 x F(6 m)) / (3 / 9 x F(3 m)) = 1.026. (Watts in
+    proportion to the area would give 2.05; the same watts for both, 0.51.)"""
+    small = seen(ceiling_package(3, ceiling=False), tmp_path / "9 m2")
+    large = seen(ceiling_package(6, ceiling=False), tmp_path / "36 m2")
+    expected = ((math.sqrt(36) / 36 * view_factor_to_a_square_above(6, CEILING_LIGHT_M))
+                / (math.sqrt(9) / 9 * view_factor_to_a_square_above(3, CEILING_LIGHT_M)))
+    print(f"AC-19-1 floor centre: 9 m2 {small:.4f}, 36 m2 {large:.4f}, ratio {large / small:.4f}, expected {expected:.4f}")
+    assert small > 0
+    assert large / small == pytest.approx(expected, rel=0.05)
+
+
+def test_a_ceiling_light_wound_the_other_way_still_faces_its_normal(tmp_path):
+    """The renderer turns the triangles to face the entry's `normal`, whatever the polygon's winding."""
+    reference = seen(ceiling_package(4, ceiling=False), tmp_path / "wound", samples=64)
+    turned = [area_entry(outline(4)[::-1], power_W=K_CEILING_W_PER_M * 4)]
+    other = seen(ceiling_package(4, ceiling=False, entries=turned), tmp_path / "turned", samples=64)
+    assert reference > 0
+    assert other / reference == pytest.approx(1.0, abs=0.03)
+
+
+def test_each_ceiling_light_is_one_emitting_object_that_stops_no_ray(tmp_path):
+    """One mesh, object and material per entry, of its watts and colour (contract section 8, as a mesh light's emission):
+    LuxCore spreads `emission.power` over the one object. The object is invisible to the camera and its material fully
+    transparent, so no ray stops at it: the ceiling behind is seen and lit (the tests above)."""
+    l_shape = [[0, 0, 2.49], [6, 0, 2.49], [6, -3, 2.49], [3, -3, 2.49], [3, -6, 2.49], [0, -6, 2.49]]
+    entries = [area_entry(outline(3), power_W=29.5, colour=(1.0, 0.8, 0.6)),
+               area_entry(l_shape, power_W=51.1, room="room-2")]
+    scene, stats = build_scene(ceiling_package(3, entries=entries), tmp_path, CONFIG)
+    props = scene.ToProperties()
+    efficacy = CONFIG.tunables["lightUnits"]["luminousEfficacy_lm_per_W"]
+    assert stats.area_lights == 2 and stats.notes == ()
+    assert stats.triangles == 4  # the package's, floor and ceiling: the lights are not in the .glb
+    for number, entry in enumerate(entries):
+        material, obj = f"scene.materials.c{number}", f"scene.objects.c{number}"
+        assert props.Get(f"{obj}.material").GetString() == f"c{number}"
+        assert props.Get(f"{obj}.camerainvisible").GetBool() is True
+        assert props.Get(f"{material}.emission.power").GetFloat() == pytest.approx(entry["power_W"], rel=1e-6)
+        assert colour_of(props, f"{material}.emission") == pytest.approx(entry["color"], abs=TOLERANCE)
+        assert props.Get(f"{material}.emission.efficiency").GetFloat() == pytest.approx(efficacy, abs=TOLERANCE)
+        assert props.Get(f"{material}.emission.normalizebycolor").GetBool() is False
+        for side in ("front", "back"):  # LuxCore: transparency 0 lets every ray through, from either side
+            assert props.Get(f"{material}.transparency.{side}").GetString() == "0"
+        assert props.Get(f"{material}.kd").GetString() == "0 0 0"
+    assert scene.GetLightCount() == 2 + 4  # a LuxCore triangle light per triangle: the square's 2, the L's 4
+
+
+def test_a_black_ceiling_light_adds_nothing(tmp_path):
+    entries = [area_entry(outline(3), power_W=29.5, colour=(0, 0, 0))]
+    scene, stats = build_scene(ceiling_package(3, entries=entries), tmp_path, CONFIG)
+    assert (stats.area_lights, stats.notes, scene.GetLightCount()) == (0, (), 0)
+
+
+def test_a_ceiling_light_without_area_adds_nothing_and_says_so(tmp_path):
+    entries = [area_entry([[0, 0, 2.49], [1, 0, 2.49], [3, 0, 2.49]], power_W=10.0)]
+    scene, stats = build_scene(ceiling_package(3, entries=entries), tmp_path, CONFIG)
+    assert (stats.area_lights, stats.notes, scene.GetLightCount()) == (0, ("ceiling light room-1 has no area",), 0)
+
+
+def test_a_two_sided_area_light_is_rendered_one_sided_and_says_so(tmp_path):
+    """The exporter writes `oneSided` true; LuxCore emits from the front face only."""
+    entries = [area_entry(outline(3), power_W=29.5, one_sided=False)]
+    _, stats = build_scene(ceiling_package(3, entries=entries), tmp_path, CONFIG)
+    assert stats.area_lights == 1
+    assert stats.notes == ("ceiling light room-1 is two-sided: rendered one-sided",)

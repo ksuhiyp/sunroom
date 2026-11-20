@@ -36,7 +36,8 @@ import sh3dgpu.sidecar.SunroomFolders;
  * inside a parent folder the user picks. The home is snapshotted on the Swing event thread when the command is chosen;
  * the export, folder creation included, runs on its own thread, so SH3D stays responsive and the user may go on
  * editing (CLAUDE.md rule 4). The image size is the home's stored photo size, with the {@code standard} preset,
- * device {@code auto} and denoising on.
+ * device {@code auto} and denoising on; the ceiling lights are on when the home's ceiling light colour is above 0, as
+ * SH3D's own photo renders it (T3).
  *
  * <p>The command is disabled from the moment its export is handed to the thread until it ends, success or failure,
  * so clicks do not queue exports that each hold a copy of the home. Every failure, before the thread (the snapshot,
@@ -84,8 +85,8 @@ final class ExportSceneAction extends PluginAction {
       HomeEnvironment environment = home.getEnvironment();
       HomeController controller = plugin.getHomeController();
       ExportOptions options = new ExportOptions(environment.getPhotoWidth(), environment.getPhotoHeight(), PRESET,
-          DEVICE, DENOISE, EXPOSURE_EV, controller != null ? controller.getVersion() : "", plugin.getVersion(),
-          Instant.now(), snapshot.homeName());
+          DEVICE, DENOISE, EXPOSURE_EV, environment.getCeillingLightColor() > 0,
+          controller != null ? controller.getVersion() : "", plugin.getVersion(), Instant.now(), snapshot.homeName());
       setEnabled(false);   // until the export ends: export() enables it again on the event thread
       executor.execute(() -> export(snapshot, options, parent, now, labels));
     } catch (Throwable failure) {   // the snapshot, the chooser, the options or the hand-over: the same message

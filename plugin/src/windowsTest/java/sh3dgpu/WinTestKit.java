@@ -202,10 +202,13 @@ public final class WinTestKit {
     return onEdt(() -> HomeSnapshot.take(home));
   }
 
-  /** Exports {@code home} into {@code folder} (snapshot on the event thread, export on this thread). */
+  /**
+   * Exports {@code home} into {@code folder} (snapshot on the event thread, export on this thread), without ceiling
+   * lights: the renderer tests time and measure the same scenes as before the ceiling-light option (T3).
+   */
   public static ScenePackage export(Home home, Path folder, int width, int height, String preset) throws Exception {
     HomeSnapshot snapshot = snapshot(home);
-    ExportOptions options = new ExportOptions(width, height, preset, "auto", true, 0, "7.6.1", "wintest",
+    ExportOptions options = new ExportOptions(width, height, preset, "auto", true, 0, false, "7.6.1", "wintest",
         Instant.now(), snapshot.homeName());
     return SceneExporter.export(snapshot, options, folder);
   }

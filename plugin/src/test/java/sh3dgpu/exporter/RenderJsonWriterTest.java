@@ -56,8 +56,8 @@ class RenderJsonWriterTest {
   // ---- fixed inputs ----
 
   private static ExportOptions options(int width, int height) {
-    return new ExportOptions(width, height, "standard", "auto", true, EXPOSURE_EV, "7.6.1", "0.1.0", EXPORTED_AT,
-        "Maison d'été");
+    return new ExportOptions(width, height, "standard", "auto", true, EXPOSURE_EV, true, "7.6.1", "0.1.0",
+        EXPORTED_AT, "Maison d'été");
   }
 
   /** The example JSON's camera (normal lens). */
@@ -153,6 +153,20 @@ class RenderJsonWriterTest {
         new MeshLight("lamp-2", 6, INVISIBLE_EMITTER, 0.03, LightUnits.meshPower_W(0.5f, 0.03), warm, false, 0.5f));
   }
 
+  /**
+   * Two ceiling lights: an L-shaped room of 27 m^2 in one polygon, and a bow tie whose two triangles of 4 m^2 share the
+   * power of 8 m^2, all 1 cm under a 2.5 m ceiling, counter-clockwise seen from below (T3).
+   */
+  private static List<AreaLight> areaLights() {
+    float[] white = LightUnits.ceilingColor(0xD0D0D0, HOME_LIGHT_COLOR);
+    double[][] l = {{0, 0, 2.49}, {6, 0, 2.49}, {6, -3, 2.49}, {3, -3, 2.49}, {3, -6, 2.49}, {0, -6, 2.49}};
+    double half = LightUnits.ceilingPower_W(8) / 2;
+    return Arrays.asList(
+        new AreaLight("room-1", l, LightUnits.ceilingPower_W(27), white),
+        new AreaLight("room-2", new double[][] {{0, 0, 2.49}, {4, 0, 2.49}, {2, -2, 2.49}}, half, white),
+        new AreaLight("room-2", new double[][] {{0, -4, 2.49}, {2, -2, 2.49}, {4, -4, 2.49}}, half, white));
+  }
+
   /** Writes the JSON of the fixed inputs into {@code folder}, next to {@link #writeGlb}'s file, and returns it parsed. */
   private JsonNode writePackage(Path folder) throws Exception {
     Files.createDirectories(folder);
@@ -160,8 +174,8 @@ class RenderJsonWriterTest {
     String hash = writeGlb(folder, camera);
     ExportReport report = new ExportReport();
     report.add("G6", "removedTriangles", 12);
-    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(), points(), meshLights(), objects(), 2, false,
-        GROUND_COLOR, hash, report, config, folder.resolve(PackageCheck.JSON_NAME));
+    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(), points(), meshLights(), areaLights(), objects(),
+        2, false, GROUND_COLOR, hash, report, config, folder.resolve(PackageCheck.JSON_NAME));
     return PackageCheck.readJson(folder);
   }
 
@@ -265,7 +279,8 @@ class RenderJsonWriterTest {
     CameraPose pose = CameraExporter.compute(fisheye, shape[0], shape[1]);
 
     RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
-        Collections.<MeshLight>emptyList(), Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        Collections.<MeshLight>emptyList(), Collections.<AreaLight>emptyList(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
         new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME));
 
     JsonNode render = PackageCheck.readJson(tempDir);
@@ -279,7 +294,8 @@ class RenderJsonWriterTest {
     CameraPose pose = normalLensCamera(640, 480);
 
     RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
-        Collections.<MeshLight>emptyList(), Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        Collections.<MeshLight>emptyList(), Collections.<AreaLight>emptyList(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
         new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME));
 
     assertEquals("{\"width\":640,\"height\":480}", PackageCheck.readJson(tempDir).get("image").toString(),
@@ -309,14 +325,13 @@ class RenderJsonWriterTest {
 
   @Test
   @Tag("AC-10-1")
-  void AC_10_1_lightsHoldTheCalibrationThePointSourcesAndNoAreaLights() throws Exception {
+  void AC_10_1_lightsHoldTheCalibrationAndThePointSources() throws Exception {
     JsonNode lights = writePackage(tempDir).get("lights");
     JsonNode units = tunables().get("lightUnits");
     JsonNode point = lights.get("point").get(0);
 
     assertEquals("sunflow-parity-v1", lights.get("calibration").get("model").asText());
     assertEquals(units.get("kPoint_W").asDouble(), lights.get("calibration").get("kPoint_W").asDouble(), 0);
-    assertEquals("[]", lights.get("area").toString(), "no ceiling lights yet");
     assertEquals(1, lights.get("point").size());
     assertEquals("lamp-1", point.get("objectId").asText());
     assertEquals(0, point.get("sourceIndex").asInt());
@@ -358,6 +373,68 @@ class RenderJsonWriterTest {
     assertFalse(invisible.get("visibleToCamera").asBoolean(), "the fully transparent emitter");
     assertEquals(2 * visible.get("power_W").asDouble(), invisible.get("power_W").asDouble(), 1e-9,
         "twice the area, twice the watts");
+  }
+
+  @Test
+  @Tag("AC-10-1")
+  @Tag("AC-19-1")
+  void AC_10_1_areaLightsAreWrittenPerTheSchema() throws Exception {
+    JsonNode area = writePackage(tempDir).get("lights").get("area");
+    JsonNode units = tunables().get("lightUnits");
+    File schemaFile = new File(System.getProperty("sunroom.repoRoot"), "schema/sh3d_render.schema.json");
+    JsonNode required = JSON.readTree(schemaFile).get("properties").get("lights").get("properties").get("area")
+        .get("items").get("required");
+
+    assertEquals(3, area.size(), "one entry per closed outline");
+    for (JsonNode entry : area) {
+      List<String> keys = new ArrayList<String>();
+      entry.fieldNames().forEachRemaining(keys::add);
+      assertEquals(required.toString(), JSON.valueToTree(keys).toString(),
+          "the schema's keys in the schema's order, nothing else (additionalProperties: false)");
+      assertEquals("ceilingLight", entry.get("kind").asText());
+      assertEquals("[0.0,0.0,-1.0]", entry.get("normal").toString(), "facing down");
+      assertTrue(entry.get("oneSided").asBoolean(), "SunFlow's sphere aside, a ceiling emits downwards only");
+      assertFalse(entry.get("visibleToCamera").asBoolean(), "a soft light, not a glowing panel (contract section 8)");
+      assertEquals("[1.0,1.0,1.0]", entry.get("color").toString(), "white at SH3D's default colours");
+    }
+    JsonNode l = area.get(0);
+    assertEquals("room-1", l.get("roomId").asText());
+    assertEquals("[[0.0,0.0,2.49],[6.0,0.0,2.49],[6.0,-3.0,2.49],[3.0,-3.0,2.49],[3.0,-6.0,2.49],[0.0,-6.0,2.49]]",
+        l.get("polygon").toString(), "the points as given, the first not repeated");
+    double kCeiling = units.get("kCeilingFactor").asDouble() * units.get("kPoint_W").asDouble();
+    assertEquals(kCeiling * Math.sqrt(27), l.get("power_W").asDouble(), 1e-9, "K_CEILING * sqrt(area)");
+    assertEquals("room-2", area.get(1).get("roomId").asText());
+    assertEquals("room-2", area.get(2).get("roomId").asText(), "a room of two outlines has two entries");
+    assertEquals(kCeiling * Math.sqrt(8), area.get(1).get("power_W").asDouble() + area.get(2).get("power_W")
+        .asDouble(), 1e-9, "whose watts add up to the room's");
+  }
+
+  @Test
+  void anAreaLightTheSchemaCannotHoldIsRefused() {
+    float[] white = {1, 1, 1};
+    double[][] triangle = {{0, 0, 2.49}, {1, -1, 2.49}, {2, 0, 2.49}};
+    assertThrows(IllegalArgumentException.class, () -> new AreaLight("room", new double[][] {{0, 0, 2}, {1, 0, 2}},
+        1, white), "3 points or more");
+    assertThrows(IllegalArgumentException.class, () -> new AreaLight("room", new double[][] {{0, 0, 2}, {1, 0, 2},
+        {1, 1}}, 1, white), "3 coordinates a point");
+    assertThrows(IllegalArgumentException.class, () -> new AreaLight("room", new double[][] {{0, 0, 2}, {1, 0, 2},
+        {1, Double.NaN, 2}}, 1, white), "finite coordinates");
+    assertThrows(IllegalArgumentException.class, () -> new AreaLight("room", triangle, 0, white),
+        "power_W must be above 0");
+    assertThrows(IllegalArgumentException.class, () -> new AreaLight("room", triangle, Double.POSITIVE_INFINITY,
+        white), "power_W finite");
+    assertThrows(IllegalArgumentException.class, () -> new AreaLight("room", triangle, 1, new float[] {1, 1}),
+        "three channels");
+    assertThrows(IllegalArgumentException.class, () -> new AreaLight("room", triangle, 1, new float[] {1, -0.1f, 1}),
+        "no negative channel");
+  }
+
+  @Test
+  void exportOptionsCarryTheCeilingLightOption() {
+    assertTrue(new ExportOptions(10, 10, "standard", "auto", true, 0, true, "7.6.1", "0.1.0", EXPORTED_AT, null)
+        .ceilingLights());
+    assertFalse(new ExportOptions(10, 10, "standard", "auto", true, 0, false, "7.6.1", "0.1.0", EXPORTED_AT, null)
+        .ceilingLights());
   }
 
   @Test
@@ -410,27 +487,29 @@ class RenderJsonWriterTest {
 
     assertThrows(IllegalArgumentException.class, () -> RenderJsonWriter.write(options(10, 10),
         normalLensCamera(10, 10), noonInJune(), Collections.singletonList(unplaced),
-        Collections.<MeshLight>emptyList(), Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        Collections.<MeshLight>emptyList(), Collections.<AreaLight>emptyList(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
         new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME)));
   }
 
   @Test
   void exportOptionsRefuseWhatTheContractCannotHold() {
-    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(0, 10, "standard", "auto", true, 0,
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(0, 10, "standard", "auto", true, 0, false,
         "7.6.1", "0.1.0", EXPORTED_AT, null), "width 0");
     assertThrows(IllegalArgumentException.class, () -> new ExportOptions(16385, 10, "standard", "auto", true, 0,
-        "7.6.1", "0.1.0", EXPORTED_AT, null), "wider than the schema allows");
-    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "custom", "auto", true, 0,
+        false, "7.6.1", "0.1.0", EXPORTED_AT, null), "wider than the schema allows");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "custom", "auto", true, 0, false,
         "7.6.1", "0.1.0", EXPORTED_AT, null), "custom stops are not in the options");
-    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "tpu", true, 0,
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "tpu", true, 0, false,
         "7.6.1", "0.1.0", EXPORTED_AT, null), "device");
     for (double exposure : new double[] {20.001, -20.001, Double.NaN, Double.NEGATIVE_INFINITY}) {
       assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "auto", true,
-          exposure, "7.6.1", "0.1.0", EXPORTED_AT, null), "the schema's exposure_EV range: " + exposure);
+          exposure, false, "7.6.1", "0.1.0", EXPORTED_AT, null), "the schema's exposure_EV range: " + exposure);
     }
-    assertEquals(20, new ExportOptions(10, 10, "standard", "auto", true, 20, "7.6.1", "0.1.0", EXPORTED_AT, null)
-        .exposureEv(), 0.0);
+    assertEquals(20, new ExportOptions(10, 10, "standard", "auto", true, 20, false, "7.6.1", "0.1.0", EXPORTED_AT,
+        null).exposureEv(), 0.0);
   }
+
 
   @Test
   void objectEntriesRefuseAnUnknownType() {

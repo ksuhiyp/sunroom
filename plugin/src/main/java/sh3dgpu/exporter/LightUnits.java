@@ -20,7 +20,10 @@ import java.util.Map;
  * A mesh light (T2) is a one-sided triangle mesh of radiance {@code 32 P^2 * diffuse * home light colour}
  * (PR:788-790, 1216-1222), which emits {@code 32 pi P^2 d h A}: in proportion to its area, so the contract gives it
  * {@code kPoint_W * P^2 * A / aRef_m2}, {@code aRef_m2} being the area at which a white mesh light equals a white point
- * source. The ceiling light (T3) has no conversion here yet.
+ * source. SH3D's ceiling light (T3) is a 20 cm sphere per room of radiance
+ * {@code sqrt(area) / 3 * ceiling light colour / 0xD0 * home light colour / 255} (PR:347-353), which emits in
+ * proportion to the square root of the room's area: the contract gives each room
+ * {@code kCeilingFactor * kPoint_W * sqrt(area)}, as one soft light over its outline.
  */
 public final class LightUnits {
   /**
@@ -58,6 +61,29 @@ public final class LightUnits {
    */
   public static double meshPower_W(float power, double area_m2) {
     return Constants.K_POINT_W * power * power * area_m2 / Constants.A_REF_M2;
+  }
+
+  /**
+   * The power in watts of the ceiling light of a room of {@code area_m2} square metres (T3):
+   * {@code K_CEILING * sqrt(area)}, {@code K_CEILING = kCeilingFactor * kPoint_W} (SunFlow's {@code sqrt(area) / 3},
+   * PR:347). A room of several outlines shares it among them by area.
+   */
+  public static double ceilingPower_W(double area_m2) {
+    return Constants.K_CEILING_W_PER_M * Math.sqrt(area_m2);
+  }
+
+  /**
+   * A ceiling light's linear colour, 1 = white at SH3D's default colours:
+   * {@code lin(ceiling light colour) / lin(0xD0) * lin(home light colour) / lin(0xD0)} per channel (T3; PR:349-351
+   * divides the ceiling light colour by 0xD0 too). May exceed 1.
+   *
+   * @param ceilingLightColor the home's ceiling light colour, 0xRRGGBB ({@code HomeEnvironment.getCeillingLightColor})
+   * @param homeLightColor the home's light colour, 0xRRGGBB
+   */
+  public static float[] ceilingColor(int ceilingLightColor, int homeLightColor) {
+    float[] ceiling = homeLightColor(ceilingLightColor);   // lin(c) / lin(0xD0), the same normalisation
+    float[] home = homeLightColor(homeLightColor);
+    return new float[] {ceiling[0] * home[0], ceiling[1] * home[1], ceiling[2] * home[2]};
   }
 
   /**

@@ -205,7 +205,7 @@ class GpuPhotoWinTest {
 
     int jobsBefore = renderer.jobs.size();
     onEdt(() -> {
-      controller.render(WIDTH, HEIGHT, "draft");
+      controller.render(WIDTH, HEIGHT, "draft", false);
       wall.setXStart(xStart + WALL_MOVE_CM);   // the same event: the export has not started yet
       wall.setXEnd(xEnd + WALL_MOVE_CM);
       return null;
@@ -247,7 +247,7 @@ class GpuPhotoWinTest {
     GpuPhotoController controller = open(home, view);
     boolean modified = onEdt(home::isModified);
     onEdt(() -> {
-      controller.render(WIDTH, HEIGHT, "standard");
+      controller.render(WIDTH, HEIGHT, "standard", false);
       return null;
     });
     waitUntil("the first preview", JOB_LIMIT_S, () -> view.last().image() != null && view.last().stopEnabled());
@@ -371,7 +371,7 @@ class GpuPhotoWinTest {
     String expected = text("GPU_PHOTO.rendererTooOld", "0.1.0", GpuPhotoController.MIN_RENDERER);
     waitUntil("the update message", JOB_LIMIT_S, () -> view.last() != null && expected.equals(view.last().message()));
     onEdt(() -> {
-      controller.render(WIDTH, HEIGHT, "draft");
+      controller.render(WIDTH, HEIGHT, "draft", false);
       return null;
     });
     Thread.sleep(500);
@@ -401,7 +401,7 @@ class GpuPhotoWinTest {
     GpuPhotoController a = open(WinTestKit.readGolden(EXAMPLE7), viewA);
     open(WinTestKit.smallHome("Home B"), viewB);
     onEdt(() -> {
-      a.render(WIDTH, HEIGHT, "draft");
+      a.render(WIDTH, HEIGHT, "draft", false);
       return null;
     });
     waitUntil("A's job holds the renderer", JOB_LIMIT_S, () -> !renderer.jobs.isEmpty());
@@ -438,7 +438,7 @@ class GpuPhotoWinTest {
     RecordingView view = new RecordingView();
     GpuPhotoController controller = open(WinTestKit.readGolden(EXAMPLE7), view);
     onEdt(() -> {
-      controller.render(WIDTH, HEIGHT, "standard");
+      controller.render(WIDTH, HEIGHT, "standard", false);
       return null;
     });
     waitUntil("the first preview", JOB_LIMIT_S, () -> view.last().image() != null && view.last().stopEnabled());
@@ -491,7 +491,7 @@ class GpuPhotoWinTest {
     int jobsBefore = renderer.jobs.size();
     long clicked = System.nanoTime();
     onEdt(() -> {
-      controller.render(width, height, preset);
+      controller.render(width, height, preset, false);
       return null;
     });
     try {

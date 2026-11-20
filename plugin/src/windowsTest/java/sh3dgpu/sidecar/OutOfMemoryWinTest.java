@@ -121,7 +121,7 @@ class OutOfMemoryWinTest {
       Integer vramPeak;
       try (VramSampler sampler = new VramSampler()) {
         onEdt(() -> {
-          controller.render(WIDTH, HEIGHT, "draft");
+          controller.render(WIDTH, HEIGHT, "draft", false);
           return null;
         });
         waitUntil("the hog's job starts", JOB_LIMIT_S, () -> !spy.jobs.isEmpty());
@@ -174,7 +174,7 @@ class OutOfMemoryWinTest {
       int jobsBefore = spy.jobs.size();
       long clicked = System.nanoTime();
       onEdt(() -> {
-        next.render(WIDTH, HEIGHT, "draft");
+        next.render(WIDTH, HEIGHT, "draft", false);
         return null;
       });
       waitUntil("the next render ends", JOB_LIMIT_S, () -> spy.jobs.size() > jobsBefore

@@ -23,6 +23,8 @@ import com.eteks.sweethome3d.plugin.PluginAction;
 import com.eteks.sweethome3d.plugin.PluginManager;
 import com.eteks.sweethome3d.swing.SwingViewFactory;
 import com.eteks.sweethome3d.viewcontroller.HomeController;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.AWTException;
 import java.awt.EventQueue;
 import java.awt.Graphics2D;
@@ -55,6 +57,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import sh3dgpu.exporter.ExportConfig;
+import sh3dgpu.exporter.RenderJsonWriter;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.RendererClient;
@@ -248,6 +251,65 @@ class GpuPhotoDialogWinTest {
         assertTrue(onEdt(() -> dialog.lensNotYetFits()), "the line is not cut off in the dialog: " + line);
       }
     }
+  }
+
+  /**
+   * The Ceiling lights box sits on the Quality row and starts from the home's setting, a ceiling light colour above 0
+   * as SH3D's photo panel reads it (PhotoPanel:440); it never changes the home. What it says goes into the job's
+   * package: no {@code lights.area} with the box off, one entry for the small room with it on (AC-19-1).
+   */
+  @Test
+  @Tag("AC-19-1")
+  void theCeilingBoxStartsFromTheHome() throws Exception {
+    Home dark = smallHome(null);
+    onEdt(() -> {
+      dark.getEnvironment().setCeillingLightColor(0);
+      return null;
+    });
+    dialog = build(dark);
+    open(dialog);
+    assertFalse(onEdt(() -> dialog.ceilingLightsBox().isSelected()), "a home whose ceiling light colour is 0");
+    assertEquals(LABELS.getString("GPU_PHOTO.ceilingLights"), onEdt(() -> dialog.ceilingLightsBox().getText()));
+    assertTrue(onEdt(() -> dialog.ceilingLightsBox().getParent() == dialog.qualityButton("draft").getParent()),
+        "on the Quality row");
+    onEdt(() -> {
+      dialog.close();
+      return null;
+    });
+
+    Home home = smallHome(null);   // a new home: SH3D's default ceiling light colour, 0xD0D0D0 (HomeEnvironment:139)
+    int colour = home.getEnvironment().getCeillingLightColor();
+    assertTrue(colour > 0);
+    dialog = build(home);
+    boolean modified = home.isModified();
+    open(dialog);
+    assertTrue(onEdt(() -> dialog.ceilingLightsBox().isSelected()), "the home's ceiling lights are on");
+    waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
+
+    Path jobsRoot = OUT.resolve("jobs");
+    JsonNode off = renderWithTheBox(false, jobsRoot);
+    JsonNode on = renderWithTheBox(true, jobsRoot);
+
+    assertEquals(0, off.get("lights").get("area").size(), "the box off: no ceiling light");
+    JsonNode area = on.get("lights").get("area");
+    assertEquals(1, area.size(), "the box on: one for the small home's one room");
+    assertEquals(home.getRooms().get(0).getId(), area.get(0).get("roomId").asText());
+    assertEquals(colour, home.getEnvironment().getCeillingLightColor(), "the home's setting is left alone");
+    assertEquals(modified, home.isModified(), "the home is not modified");
+  }
+
+  /** Sets the box, renders a small draft to its end and returns the job's package JSON. */
+  private JsonNode renderWithTheBox(boolean ceilingLights, Path jobsRoot) throws Exception {
+    Set<Path> before = jobFolders(jobsRoot);
+    onEdt(() -> {
+      dialog.ceilingLightsBox().setSelected(ceilingLights);
+      return null;
+    });
+    renderToTheEnd(dialog, "draft", 160, 120);
+    Set<Path> after = jobFolders(jobsRoot);
+    after.removeAll(before);
+    assertEquals(1, after.size(), "one new job folder: " + after);
+    return new ObjectMapper().readTree(after.iterator().next().resolve(RenderJsonWriter.JSON_NAME).toFile());
   }
 
   @Test

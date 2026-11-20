@@ -235,8 +235,11 @@ public final class GpuPhotoController {
    * nothing unless Render is enabled.
    *
    * @param preset one of {@link ExportOptions#PRESETS}
+   * @param ceilingLights the Ceiling lights box: whether the job has SH3D's ceiling-light option on (T3,
+   *     {@link ExportOptions#ceilingLights()}); it goes into the export only, never into the home. A change from the
+   *     last job changes the package's lights, so the renderer loads the scene again
    */
-  public void render(int width, int height, String preset) {
+  public void render(int width, int height, String preset, boolean ceilingLights) {
     if (!renderEnabled()) {
       return;
     }
@@ -245,8 +248,8 @@ public final class GpuPhotoController {
     ExportOptions options;
     try {
       snapshot = HomeSnapshot.take(home);
-      options = new ExportOptions(width, height, preset, DEVICE, DENOISE, exposureEv, applicationVersion,
-          pluginVersion, Instant.now(), snapshot.homeName());
+      options = new ExportOptions(width, height, preset, DEVICE, DENOISE, exposureEv, ceilingLights,
+          applicationVersion, pluginVersion, Instant.now(), snapshot.homeName());
     } catch (RuntimeException failure) {
       if (!(failure instanceof IllegalArgumentException)) {
         failure.printStackTrace();

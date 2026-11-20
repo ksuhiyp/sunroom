@@ -3,8 +3,9 @@
 
 Geometry comes from the `.glb`, handed to LuxCore in memory (`Scene.DefineMesh`, one mesh per primitive: no mesh files;
 LuxCore reading a PLY file per primitive took 45 s for a large hotel, `DefineMesh` 3 s). Materials come from
-`materials.material_props`, and camera, sun, sky, point lights and mesh lights from the `SH3D_render` JSON (a mesh light
-is the material of the primitives it covers made to emit). The `.glb`'s own lights and camera are ignored. Textures are
+`materials.material_props`, and camera, sun, sky, point lights, mesh lights and ceiling lights from the `SH3D_render`
+JSON (a mesh light is the material of the primitives it covers made to emit; a ceiling light is a mesh of its own, built
+from its polygon). The `.glb`'s own lights and camera are ignored. Textures are
 the only files written, under `<work>/lux/`, and LuxCore opens them by absolute path through OpenImageIO, which reads
 non-ASCII paths on Windows (ruling R13's working-directory switch, needed only for LuxCore's narrow `fopen` of PLY
 files, is gone). Building needs no GPU and no `pyluxcore.Init`.
@@ -19,6 +20,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
+from sunroom_render import polygons
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive
@@ -45,6 +47,7 @@ class SceneStats:
     notes: tuple[str, ...]  # things the renderer could not honour; the engine reports them in `done.notes`
     unlit: bool = False  # a drawn primitive has an unlit material: the job reads the unlit layers from the film
     mesh_lights: int = 0  # `lights.mesh[]` entries that emit: they match geometry and are not black
+    area_lights: int = 0  # `lights.area[]` entries that emit: the ceiling lights with an area that are not black
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -80,12 +83,13 @@ def build_scene(pkg: Package, work: Path, config: Config,
     triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop, emitters)
     sun = _add_sky(props, pkg.render["environment"], notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
+    area_lights = _add_area_lights(scene, props, pkg.render["lights"]["area"], config.tunables, notes)
 
     if should_stop():
         raise LoadStopped
     scene.Parse(props)
     apply_camera(scene, pkg.render)
-    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights)
+    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -331,5 +335,48 @@ def _add_point_lights(props: pyluxcore.Properties, lights: list[dict], tunables:
             f"scene.lights.p{count}.power": float(light["power_W"]),
             f"scene.lights.p{count}.efficency": efficacy,  # LuxCore's spelling
         })
+        count += 1
+    return count
+
+
+def _add_area_lights(scene: pyluxcore.Scene, props: pyluxcore.Properties, lights: list[dict], tunables: dict,
+                     notes: list[str]) -> int:
+    """Each `lights.area[]` entry (a ceiling light, contract section 8, T3) as mesh, object and material `c<i>`: its
+    polygon ear-clipped (`polygons.triangulate`) and turned to face the entry's `normal`, emitting `power_W` in its
+    `color` as a mesh light does (`emission_props`; LuxCore spreads the power over the one object). Returns the entries
+    that emit.
+
+    The material reflects nothing (black) and, for a light the camera does not see, is fully transparent
+    (`transparency` 0) and its object `camerainvisible`: no ray stops at it, so the ceiling 1 cm behind is seen and lit
+    as if the light were not there, and the light comes back off that ceiling into the room. Measured with PATHCPU on a
+    3 m square under a white ceiling: a light that stopped rays left the ceiling black and the floor 5 % darker; the
+    transparent one lights the floor as an opaque one does, to 0.02 %, and keeps the ceiling's reflection. A light the
+    camera sees (`visibleToCamera` true) is an opaque glowing panel. LuxCore emits from the front face only, which is
+    `oneSided`; an entry that says otherwise is rendered one-sided too, with a note. A black entry is skipped, as a black
+    point light is; one of no area adds a note.
+    """
+    efficacy = float(tunables["lightUnits"]["luminousEfficacy_lm_per_W"])
+    count = 0
+    for number, light in enumerate(lights):
+        if max(light["color"]) <= 0:
+            continue
+        points = np.asarray(light["polygon"], dtype=np.float64)
+        triangles = polygons.triangulate(points)
+        if len(triangles) == 0:
+            notes.append(f"ceiling light {light['roomId']} has no area")
+            continue
+        if polygons.normal(points) @ np.asarray(light["normal"], dtype=np.float64) < 0:
+            triangles = triangles[:, [0, 2, 1]]  # wound the other way round: turned to face its normal
+        name = f"c{number}"
+        scene.DefineMesh(name, _rows(points), _rows(triangles), None, None, None, None)
+        values: dict[str, object] = {f"scene.materials.{name}.type": "matte",
+                                     f"scene.materials.{name}.kd": [0.0, 0.0, 0.0]}
+        values |= emission_props(name, light["color"], float(light["power_W"]), efficacy)
+        values |= {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name}
+        if not light["visibleToCamera"]:
+            values |= {f"scene.materials.{name}.transparency": 0.0, f"scene.objects.{name}.camerainvisible": True}
+        _set(props, values)
+        if not light["oneSided"]:
+            notes.append(f"ceiling light {light['roomId']} is two-sided: rendered one-sided")
         count += 1
     return count

@@ -1694,3 +1694,89 @@ def test_AC_12_3_the_sun_seen_directly_is_not_sky(tmp_path):
     radius_px = (0.2664 + 3 * pixel_deg) / pixel_deg
     assert left_out.sum() <= math.pi * radius_px ** 2
     assert image.sky_mask[0:5].min() == pytest.approx(1.0)  # the sky away from the sun is marked
+
+
+# Shiny materials as SunFlow's `uber` layer (T8, design section 6.5): real renders (PATHCPU) of a grey panel seen head-on from
+# 2 m under a small light 40 cm to the camera's side, so that the mirror reflection of the light on the panel, the
+# highlight, is a short way from the middle of the picture (x = 20 cm on the panel, about 8 pixels right of the centre).
+SHINY_SIZE = (96, 64)  # width, height
+SHINY_SAMPLES = 128
+PANEL_GREY = (0.5, 0.5, 0.5)
+LAMP_BESIDE_CAMERA_M = (0.4, -DISTANCE_M, 0.0)
+
+
+def sunflow_roughness(shininess):
+    """The exporter's roughnessFactor for a Java 3D shininess (docs/scene-contract.md section 5, SunFlow's glossiness)."""
+    glossiness = 10 ** (-math.log(shininess) / math.log(5))
+    return math.sqrt(math.sqrt(2 / (1 / glossiness + 2)))
+
+
+def shiny_panel_package(*, specular, shininess=64):
+    """The grey panel of `wall_package` with `KHR_materials_specular` at `specular` (linear; None: no extension, as for a
+    black specular colour) and the roughness of `shininess`, under one lamp beside the camera."""
+    power_W = CONFIG.tunables["lightUnits"]["kPoint_W"] * fixturegen.SH3D_POWER ** 2
+    lamp = {"position": list(LAMP_BESIDE_CAMERA_M), "radius_m": fixturegen.LAMP_RADIUS_M, "power_W": power_W,
+            "color": [1.0, 1.0, 1.0]}
+    package = wall_package(3.0, 3.0, *SHINY_SIZE, colour=PANEL_GREY, point_lights=[lamp])
+    material = package.gltf.json["materials"][0]
+    material["pbrMetallicRoughness"]["roughnessFactor"] = sunflow_roughness(shininess)
+    if specular is not None:
+        material["extensions"] = {"KHR_materials_specular": {"specularColorFactor": list(specular)}}
+    return package
+
+
+def render_highlight(tmp_path, **shiny):
+    """(image, luminance, peak row and column, highlight colour, panel colour): the highlight colour is the mean of the 3 x 3
+    pixels round the brightest 3 x 3 box, the panel's the median of each channel over the whole picture (the panel is
+    most of it)."""
+    image = render_rgb(shiny_panel_package(**shiny), tmp_path, white_sky=False, samples=SHINY_SAMPLES)
+    luminance = image.mean(axis=2)
+    boxes = sum(np.roll(np.roll(luminance, dy, axis=0), dx, axis=1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
+    boxes[:1], boxes[-1:], boxes[:, :1], boxes[:, -1:] = 0, 0, 0, 0  # np.roll wraps round the edges
+    row, column = np.unravel_index(boxes.argmax(), boxes.shape)
+    highlight = image[row - 1:row + 2, column - 1:column + 2].mean(axis=(0, 1))
+    return image, luminance, (int(row), int(column)), highlight, np.median(image, axis=(0, 1))
+
+
+def highlight_pixels(luminance, panel):
+    """How many pixels read above halfway between the panel's own level and the brightest 3 x 3 box."""
+    base = float(np.median(luminance))
+    peak = float(luminance[1:-1, 1:-1].max())
+    return int((luminance > base + 0.5 * (peak - base)).sum())
+
+
+def test_T8_the_highlight_takes_the_specular_colour(tmp_path):
+    """A red specular colour (linear 1, 0.05, 0.05) on a grey panel: the highlight is red (ks = sqrt(colour) / 2 = 0.5,
+    0.11, 0.11), so its r/g is far above the panel's. The panel is not exactly grey: glossy2's coating takes its share of
+    the diffuse light by channel (red 0.64 of green here), which is why the bar is the highlight's r/g against the panel's
+    own, not against 1."""
+    _, _, (row, column), highlight, panel = render_highlight(tmp_path, specular=(1.0, 0.05, 0.05))
+    highlight_rg, panel_rg = highlight[0] / highlight[1], panel[0] / panel[1]
+    print(f"T8 highlight at row {row}, column {column}: {np.round(highlight, 3)}, panel {np.round(panel, 3)}; "
+          f"r/g {highlight_rg:.2f} against the panel's {panel_rg:.2f}")
+    assert panel_rg < 1.0  # no red-tinted panel: the red is the highlight's
+    assert highlight_rg > 3.0 and highlight_rg > panel_rg + 2.0  # r/g far above the panel's (about 4.1 against 0.64)
+    assert highlight[0] > 10.0 * panel[0]  # the highlight's red is far above the panel's red...
+    assert highlight[1] > 5.0 * panel[1]  # ...and its green above the panel's green (the lamp's glint at ks 0.11)
+    assert abs(column - SHINY_SIZE[0] / 2 - 8) <= 4 and abs(row - SHINY_SIZE[1] / 2) <= 3  # where the mirror image of the lamp is
+
+
+def test_T8_the_highlight_narrows_as_shininess_grows(tmp_path):
+    """The glossiness is SunFlow's 10^(-ln s / ln 5): at s 64 the highlight covers fewer pixels than at s 8, and is
+    brighter at its peak, for the same specular colour."""
+    white = (1.0, 1.0, 1.0)
+    _, soft, _, soft_highlight, soft_panel = render_highlight(tmp_path / "s8", specular=white, shininess=8)
+    _, sharp, _, sharp_highlight, sharp_panel = render_highlight(tmp_path / "s64", specular=white, shininess=64)
+    soft_area, sharp_area = highlight_pixels(soft, soft_panel), highlight_pixels(sharp, sharp_panel)
+    print(f"T8 highlight pixels: s 8 {soft_area}, s 64 {sharp_area}; peak {soft_highlight.mean():.3f}, {sharp_highlight.mean():.3f}")
+    assert sharp_area >= 1
+    assert sharp_area < 0.5 * soft_area
+    assert sharp_highlight.mean() > soft_highlight.mean()
+
+
+def test_T8_without_the_extension_the_highlight_stays_grey(tmp_path):
+    """Review Focus 5: a shiny material whose specular colour is black has no `KHR_materials_specular`; it renders as
+    Plan 2 did (glossy2 at 0.04), a grey highlight at most, never a coloured one."""
+    _, _, _, highlight, panel = render_highlight(tmp_path, specular=None)
+    assert highlight[0] / highlight[1] == pytest.approx(1.0, abs=0.05)
+    assert panel[0] / panel[1] == pytest.approx(1.0, abs=0.05)

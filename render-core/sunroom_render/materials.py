@@ -7,7 +7,7 @@ caller (the scene loader) sets them on a pyluxcore scene. Cases are checked in t
 1. mirror (`extras.sh3d.kind == "mirror"`)                      -> `mirror`
 2. textured (a readable image for `baseColorTexture`)           -> `matte` or `glossy2`, `kd` = image x base colour
 3. untextured with `KHR_materials_transmission`                 -> `archglass`; with `KHR_materials_volume`, `glass`
-4. lit (roughness)                                              -> `matte` (roughness 1) or `glossy2`
+4. lit (roughness, `KHR_materials_specular`)                    -> `matte` (roughness 1) or `glossy2`
 5. unlit (`KHR_materials_unlit`, T11)                           -> `matte`, `kd` 0, the colour as a faint `emission`
 
 An emissive material (a light-source shape, `emissiveFactor`) is mapped by the same cases: the factor is visual only and
@@ -16,6 +16,16 @@ loader adds it to the material of each primitive the entry covers).
 
 glTF defaults apply to absent fields. `metallicFactor` is not read: the contract writes metallic 1 only
 for mirrors, which are recognised by `extras.sh3d.kind`. Colours are linear already; images are sRGB.
+
+Shiny (T8, docs/scene-contract.md section 5): SunFlow's `uber` shader for observer views at best quality is the diffuse colour
+(or texture) plus a glossy layer of colour `sqrt(specular) / 2` per channel (PR:1323-1325, 1375-1377), and the exporter writes that
+specular colour, linearised like every contract colour, as `KHR_materials_specular`'s `specularColorFactor`. A lit or
+textured material with the extension is `glossy2` whatever its roughness, `kd` as without it and `ks` = `sqrt(factor) / 2`
+per channel (`SPECULAR_EXPONENT`, `SPECULAR_DIVISOR`) on that linear value, not on SunFlow's raw one: our diffuse is linear
+too, so the specular-to-diffuse ratio stays nearer SunFlow's (for a grey Ks and a grey diffuse of 0.5 as stored, ks / kd is
+1.08 here, 0.71 in SunFlow and 1.65 with the raw Ks over the linear diffuse). `specularFactor` is not read (the exporter
+never writes it). A material without the extension is mapped as Plan 2 did: `glossy2` at `DIELECTRIC_F0` below roughness
+1, else `matte`.
 
 Unlit (docs/scene-contract.md section 5): the surface must show its colour whatever the light, and light nothing. LuxCore
 2.10.1 cannot hide a surface's light from other surfaces (`visibility.indirect.*.enable = false` did not stop a matte panel
@@ -29,6 +39,8 @@ from pathlib import Path
 
 SRGB_GAMMA = 2.2  # imagemap gamma for colour images (glTF: textures are sRGB)
 DIELECTRIC_F0 = 0.04  # reflectance at normal incidence of a dielectric (IOR 1.5): glossy2's `ks`
+SPECULAR_EXPONENT = 0.5  # `ks` = specularColorFactor ** this / SPECULAR_DIVISOR: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377)
+SPECULAR_DIVISOR = 2.0
 DEFAULT_IOR = 1.5  # KHR_materials_ior default
 UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's unlit outputs are for it
 UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
@@ -80,9 +92,16 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
             props[f"{material}.kd"] = f"{name}_kd"
 
     roughness = 1.0  # unlit materials stay matte
-    if "KHR_materials_unlit" not in extensions:
+    unlit = "KHR_materials_unlit" in extensions
+    if not unlit:
         roughness = min(1.0, max(tunables["roughnessFloor"], float(pbr.get("roughnessFactor", 1))))
-    if roughness < 1:
+    layer = extensions.get("KHR_materials_specular")
+    if layer is not None and not unlit:  # SunFlow's uber: the diffuse colour plus a glossy layer of the specular colour
+        props[f"{material}.type"] = "glossy2"
+        factor = layer.get("specularColorFactor", [1.0, 1.0, 1.0])  # glTF's default
+        props[f"{material}.ks"] = [max(0.0, float(c)) ** SPECULAR_EXPONENT / SPECULAR_DIVISOR for c in factor]
+        props[f"{material}.uroughness"] = props[f"{material}.vroughness"] = roughness ** 2
+    elif roughness < 1:
         props[f"{material}.type"] = "glossy2"
         props[f"{material}.ks"] = [DIELECTRIC_F0] * 3
         props[f"{material}.uroughness"] = props[f"{material}.vroughness"] = roughness ** 2

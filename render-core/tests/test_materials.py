@@ -105,6 +105,67 @@ def test_shiny_is_glossy2_with_squared_roughness():
     assert own(props, "vroughness") == own(props, "uroughness")
 
 
+def specular(colour, **fields):
+    """The `KHR_materials_specular` extension as the exporter writes it: `specularColorFactor`, linear."""
+    return {"KHR_materials_specular": {"specularColorFactor": list(colour), **fields}}
+
+
+def test_T8_specular_colour_sets_glossy2_ks():
+    """T8, SunFlow's `uber` (PR:1323-1325): the glossy layer's colour is the square root of the specular colour, halved,
+    per channel (`ks`); `kd` is the base colour as before; the roughness is the package's, squared."""
+    colour = [0.25, 0.04, 1.0]
+    props = props_of(material(roughness=0.3, extensions=specular(colour)))
+    assert own(props, "type") == "glossy2"
+    assert own(props, "kd") == COLOUR[:3]
+    assert own(props, "ks") == pytest.approx([0.25, 0.1, 0.5], abs=TOLERANCE)  # sqrt(c) / 2
+    assert own(props, "ks") != [0.04] * 3
+    assert own(props, "uroughness") == pytest.approx(0.3 ** 2, abs=TOLERANCE)
+    assert own(props, "vroughness") == own(props, "uroughness")
+    json.dumps(props)
+    grey = props_of(material(roughness=0.3, extensions=specular([0.0508] * 3)))  # sRGB 0.25, linearised
+    assert own(grey, "ks") == pytest.approx([0.1127] * 3, abs=1e-4)  # R9: the linear colour's root, not SunFlow's raw 0.25
+
+
+def test_T8_a_textured_shiny_material_keeps_its_texture_under_the_specular_layer():
+    props = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=specular([0.25, 0.25, 0.25])), {3: IMAGE})
+    assert own(props, "type") == "glossy2"
+    assert own(props, "ks") == pytest.approx([0.25] * 3, abs=TOLERANCE)
+    assert texture(props, own(props, "kd"))["type"] == "imagemap"
+
+
+def test_T8_the_specular_layer_follows_the_roughness_floor_and_a_missing_colour_is_white():
+    floor = props_of(material(roughness=0.001, extensions=specular([1.0, 1.0, 1.0])))
+    assert own(floor, "uroughness") == pytest.approx(TUNABLES["roughnessFloor"] ** 2, abs=TOLERANCE)
+    default = props_of(material(roughness=0.3, extensions={"KHR_materials_specular": {}}))  # glTF: specularColorFactor 1
+    assert own(default, "ks") == pytest.approx([0.5] * 3, abs=TOLERANCE)
+    rough = props_of(material(roughness=1, extensions=specular([1.0, 1.0, 1.0])))
+    assert own(rough, "type") == "glossy2" and own(rough, "uroughness") == pytest.approx(1.0, abs=TOLERANCE)
+
+
+def test_T8_without_the_extension_plan2_mapping_stays():
+    """Review Focus 5: a lit material with no specular layer (black specular colour or shininess of 1 or less: the
+    exporter writes no extension) is glossy2 at the dielectric 0.04 when its roughness is below 1, and matte at 1,
+    as Plan 2 rendered it."""
+    shiny = props_of(material(roughness=0.29))
+    assert own(shiny, "type") == "glossy2"
+    assert own(shiny, "ks") == [0.04, 0.04, 0.04]
+    assert own(shiny, "uroughness") == pytest.approx(0.29 ** 2, abs=TOLERANCE)
+    assert own(props_of(material(roughness=1)), "type") == "matte"
+    other = props_of(material(roughness=0.29, extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 5}}))
+    assert own(other, "ks") == [0.04, 0.04, 0.04]
+
+
+def test_T8_the_specular_layer_never_reaches_glass_mirror_or_unlit():
+    """Section 5's order: a mirror, glass or an unlit material that also says specular stays what it is."""
+    layer = specular([1.0, 1.0, 1.0])
+    mirror = props_of(material(extensions=layer, extras={"sh3d": {"kind": "mirror"}}))
+    assert own(mirror, "type") == "mirror" and PREFIX + "ks" not in mirror
+    glass = props_of(material(extensions={**layer, **TRANSMISSIVE}))
+    assert own(glass, "type") == "archglass" and PREFIX + "ks" not in glass
+    unlit = props_of(material(roughness=0.3, extensions={**layer, **UNLIT}))
+    assert own(unlit, "type") == "matte" and PREFIX + "ks" not in unlit and own(unlit, "id") == UNLIT_ID
+
+
 def test_roughness_floor():
     props = props_of(material(roughness=0.01))
     assert own(props, "type") == "glossy2"

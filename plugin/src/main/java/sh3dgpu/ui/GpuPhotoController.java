@@ -98,8 +98,11 @@ public final class GpuPhotoController {
    * (ruling R-T4c). Unmodifiable.
    */
   public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
-  /** The oldest renderer GPU Photo works with: 0.2.0 tones its images and re-tones them ({@code tone}). */
-  public static final String MIN_RENDERER = "0.2.0";
+  /**
+   * The oldest renderer GPU Photo works with: 0.3.0 renders {@code lights.ceiling}, the ceiling light as SunFlow's
+   * sphere (0.2.0 tones its images and re-tones them, {@code tone}, but would draw no ceiling light of this package).
+   */
+  public static final String MIN_RENDERER = "0.3.0";
   /** The brightness goes from minus this to this, EV. */
   public static final int MAX_EXPOSURE_EV = 3;
   /** The brightness's steps per EV: thirds. */

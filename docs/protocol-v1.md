@@ -20,6 +20,10 @@ function for previews, `final.png` and re-tones: automatic exposure, filmic curv
 (§3.6), which re-tone a finished job without rendering or change the running job's exposure; `final.npz` in the job
 folder (§7). The image pipeline note of `done.notes` is gone: the package's `imagePipeline` is applied.
 
+The Phase 2 look fixes changed no message, only the version (renderer **0.3.0**): the renderer reads `lights.ceiling`
+of the package, the ceiling light as SunFlow's sphere (`docs/scene-contract.md` §8), which a renderer 0.2.0 does not
+draw. GPU Photo 0.3.0 therefore needs renderer 0.3.0 or later and says “Update the renderer…” with an older one.
+
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
 where they appear. TH-02, TH-04 and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a
@@ -79,7 +83,7 @@ PC, limit TH-02 5 s).
 | --- | --- | --- |
 | `type` | string | `"hello"` |
 | `protocol` | integer | `1` |
-| `renderer` | string | renderer version, `"0.2.0"` (`render-core/pyproject.toml`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
+| `renderer` | string | renderer version, `"0.3.0"` (`render-core/pyproject.toml`; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
@@ -95,7 +99,7 @@ PC, limit TH-02 5 s).
 | `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
 
 ```json
-{"type": "hello", "protocol": 1, "renderer": "0.2.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+{"type": "hello", "protocol": 1, "renderer": "0.3.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
 ```
 
 A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of

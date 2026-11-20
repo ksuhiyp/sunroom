@@ -144,7 +144,7 @@ class GpuPhotoControllerTest {
 
   @Test
   void aMissingDriverAndNoOptixAreLeftOutOfTheDeviceLine() throws Exception {
-    open(controller, new Hello(1, "0.2.0", "2.10.1",
+    open(controller, new Hello(1, "0.3.0", "2.10.1",
         Collections.singletonList(new Device("NVIDIA RTX A2000 12GB", 12282, null)), false,
         Collections.<String>emptyList()));
 
@@ -155,7 +155,7 @@ class GpuPhotoControllerTest {
   @Tag("AC-04-2")
   void AC_04_2_noGpuOffersCpuAndNamesTheCause() throws Exception {
     String note = "no CUDA GPU found: renders use the CPU";
-    open(controller, new Hello(1, "0.2.0", "2.10.1", Collections.<Device>emptyList(), false,
+    open(controller, new Hello(1, "0.3.0", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.singletonList(note)));
 
     ViewState state = state();
@@ -1274,21 +1274,31 @@ class GpuPhotoControllerTest {
   }
 
   @Test
-  void aRendererOlderThan020SaysUpdateAndDisablesRender() throws Exception {
-    assertEquals("0.2.0", GpuPhotoController.MIN_RENDERER);
-    open(controller, new Hello(1, "0.1.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+  @Tag("AC-19-1")
+  void aRendererOlderThan030SaysUpdateAndDisablesRender() throws Exception {
+    assertEquals("0.3.0", GpuPhotoController.MIN_RENDERER, "0.3.0 renders lights.ceiling (the ceiling light as a sphere)");
+    open(controller, new Hello(1, "0.2.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     ViewState state = state();
-    assertFalse(state.renderEnabled());
+    assertFalse(state.renderEnabled(), "a renderer 0.2.0 would draw no ceiling light from lights.ceiling");
     assertTrue(state.error());
-    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.1.0", "0.2.0"), state.message());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"), state.message());
     assertTrue(state.message().contains("Update the renderer"), state.message());
     assertFalse(state.exposureEnabled());
     onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
     assertEquals(0, export.calls, "nothing is rendered with it");
     assertTrue(renderer.renders.isEmpty());
+  }
+
+  @Test
+  void aRenderer030IsAccepted() throws Exception {
+    open(controller, new Hello(1, "0.3.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+        true, Collections.<String>emptyList()));
+
+    assertTrue(state().renderEnabled());
+    assertFalse(state().error());
   }
 
   @Test
@@ -1358,8 +1368,8 @@ class GpuPhotoControllerTest {
   void theBrightnessAndUpdateLabelsAreReadAndSayWhatThePlanSays() {
     assertTrue(GpuPhotoController.LABEL_KEYS.containsAll(Arrays.asList("GPU_PHOTO.rendererTooOld",
         "GPU_PHOTO.retoneFailed", "GPU_PHOTO.retoneRendererStopped")), "the controller lists the keys it reads");
-    assertEquals("This renderer is version 0.1.0; GPU Photo needs 0.2.0 or later. Update the renderer, then restart "
-        + "Sweet Home 3D.", format("GPU_PHOTO.rendererTooOld", "0.1.0", "0.2.0"));
+    assertEquals("This renderer is version 0.2.0; GPU Photo needs 0.3.0 or later. Update the renderer, then restart "
+        + "Sweet Home 3D.", format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"));
     // The renderer's reason says whether the image can no longer be adjusted; the dialog does not say it again.
     assertEquals("The brightness could not be applied: why", format("GPU_PHOTO.retoneFailed", "why"));
     assertEquals("Brightness:", label("GPU_PHOTO.brightnessLabel"));
@@ -1389,7 +1399,7 @@ class GpuPhotoControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.2.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.3.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 

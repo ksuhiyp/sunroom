@@ -536,8 +536,8 @@ within 0.3 %. `kCeilingFactor` is set to **0.04101**, the derived value, not fit
 The √area rows, which no constant could move under Plan 2's polygon (−35.8 % and −20.3 % on the floor), now hold within
 0.8 % (the 0.0281 run gave the same, they do not depend on the factor). Every other row is as in Plan 2 (P² law, colours,
 mesh vs point: within 10 %; none missed; the two mesh rows at P 1 on the floor are left out, SunFlow's patch clipped).
-The table's *Geometry* and *Equal-flux* columns (`plugin/tools/compare.py`) still describe Plan 2's polygon light against
-SunFlow's sphere and mean nothing for these runs: with the same shape the geometry factor is 1.
+With the same shape in both engines the light-shape factor is 1, so `plugin/tools/compare.py` no longer writes Plan 2's
+*Geometry* and *Equal-flux* columns (look fixes Task 6; they integrated Plan 2's polygon light against SunFlow's sphere).
 
 Pass criteria: AC-11-1 (power 0 or off = no contribution), AC-11-3 (ordering and hue follow the
 table), AC-19-1 (ceiling light on/off).

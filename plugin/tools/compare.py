@@ -267,9 +267,6 @@ def write_index(run: Path, reports: dict) -> None:
 PATCHES_FILE = "patches.json"  # beside a calibration package (ComparisonWinTest, CalibrationScenes.patchesJson)
 TOLERANCE = 0.10  # every ratio within 10 % of its expected value (Phase 2 Plan 2, Task 11, Step 2)
 CEILING_REFERENCE = 0xD0  # SH3D's default ceiling and home light channel: colour factor 1 (contract §7, §8)
-SUNFLOW_CEILING_DROP_CM = 25  # SunFlow's ceiling light: a 20 cm sphere 25 cm under the ceiling (PR:347-353)
-GPU_CEILING_DROP_CM = 1  # the GPU's: the room outline 0.01 m under the ceiling, facing down (contract §8)
-CEILING_CELLS = 200  # the ceiling light's outline is integrated over this many cells a side
 POWERS = (1, 0.5, 0.25)
 POINT_COLOURS = ("white", "red", "warm")
 CHANNELS = "rgb"
@@ -330,58 +327,12 @@ def measure_patches(sunflow_rgb8, radiance, patches: list[dict]) -> dict:
     return measured
 
 
-def irradiance_per_watt_point(centre, point, normal) -> float:
-    """Direct irradiance at `point` (surface `normal`) per watt of a point light at `centre`, unoccluded: cos / 4 pi d²
-    (a sphere light seen from many radii away)."""
-    to_light = np.asarray(centre, dtype=np.float64) - np.asarray(point, dtype=np.float64)
-    distance = float(np.linalg.norm(to_light))
-    return max(0.0, float(np.dot(normal, to_light)) / distance) / (4 * math.pi * distance ** 2)
-
-
-def irradiance_per_watt_ceiling(side, height, point, normal, cells=CEILING_CELLS) -> float:
-    """Direct irradiance at `point` (surface `normal`) per watt of a one-sided Lambertian square [0, side]² at
-    `height`, facing down, unoccluded (the GPU's ceiling light, contract §8): radiance 1 / (pi area), integrated over
-    `cells` x `cells` cells at their centres."""
-    step = side / cells
-    centres = (np.arange(cells) + 0.5) * step
-    qx, qy = np.meshgrid(centres, centres)
-    d = np.stack([qx - point[0], qy - point[1], np.full_like(qx, height - point[2])], axis=-1)
-    distance2 = (d ** 2).sum(axis=-1)
-    cos_emitter = np.clip(d[..., 2], 0, None) / np.sqrt(distance2)
-    cos_receiver = np.clip(d @ np.asarray(normal, dtype=np.float64), 0, None) / np.sqrt(distance2)
-    return float((cos_emitter * cos_receiver / distance2).sum() * step * step / (math.pi * side * side))
-
-
-def _normal(world, room) -> list[float]:
-    """The inward normal of the room surface a calibration patch lies on (CalibrationScenes: floor or a wall)."""
-    side = room["side_cm"]
-    x, y, z = world
-    for at, normal in ((z == 0, [0, 0, 1]), (y == side, [0, -1, 0]), (x == side, [-1, 0, 0]), (y == 0, [0, 1, 0]),
-                       (x == 0, [1, 0, 0])):
-        if at:
-            return normal
-    raise ValueError(f"patch at {world} cm is on no surface of a {side} cm room")
-
-
-def _geometry(case: dict, patch: str) -> float:
-    """The GPU's over SunFlow's direct irradiance per watt at the patch, for a case's light: 1 but for the ceiling
-    light, which is SunFlow's sphere and the GPU's soft light over the ceiling (T3)."""
-    light = case["lights"][0]
-    if light["type"] != "ceiling":
-        return 1.0
-    room = case["room"]
-    side, height = room["side_cm"], room["height_cm"]
-    world = case["patches"][patch]["world_cm"]
-    normal = _normal(world, room)
-    sphere = irradiance_per_watt_point([side / 2, side / 2, height - SUNFLOW_CEILING_DROP_CM], world, normal)
-    return irradiance_per_watt_ceiling(side, height - GPU_CEILING_DROP_CM, world, normal) / sphere
-
-
-def _row(check, light, pair, cases, a, b, patch_a, patch_b=None, factor=1.0, geometry=None) -> dict | None:
+def _row(check, light, pair, cases, a, b, patch_a, patch_b=None, factor=1.0) -> dict | None:
     """One ratio row: case a's patch over case b's, SunFlow's and the GPU's luminance, the expected GPU ratio
-    (SunFlow's x `factor`), the error, and, where the two engines' lights differ in shape, `geometry` and the expected
-    ratio at equal flux (expected x geometry). None when a case was not measured. A black patch (luminance 0 in either
-    engine) makes a failed row (`within` False, no error) whose note names it."""
+    (SunFlow's x `factor`) and the error. Every light has the same shape in both engines (the ceiling light is
+    SunFlow's sphere since the look fixes, contract §8), so no light-shape factor enters. None when a case was not
+    measured. A black patch (luminance 0 in either engine) makes a failed row (`within` False, no error) whose note
+    names it."""
     patch_b = patch_b or patch_a
     if a not in cases or b not in cases:
         return None
@@ -392,8 +343,7 @@ def _row(check, light, pair, cases, a, b, patch_a, patch_b=None, factor=1.0, geo
              for engine, label in (("gpu", "GPU"), ("sunflow", "SunFlow")) if not patch[engine]["Y"] > 0]
     row = {"check": check, "light": light, "pair": pair, "cases": a if a == b else f"{a} / {b}",
            "patch": patch_a if patch_a == patch_b else f"{patch_a} / {patch_b}", "sunflow": None, "expected": None,
-           "gpu": None, "error": None, "within": None, "geometry": geometry, "expectedEqualFlux": None,
-           "errorEqualFlux": None, "leftOut": "", "note": ""}
+           "gpu": None, "error": None, "within": None, "leftOut": "", "note": ""}
     if clipped:
         row["leftOut"] = "left out: SunFlow clipped in " + ", ".join(clipped)
         if pb["gpu"]["Y"] > 0:
@@ -408,9 +358,6 @@ def _row(check, light, pair, cases, a, b, patch_a, patch_b=None, factor=1.0, geo
     row["expected"] = row["sunflow"] * factor
     row["error"] = gpu / row["expected"] - 1
     row["within"] = abs(row["error"]) <= TOLERANCE
-    if geometry is not None:
-        row["expectedEqualFlux"] = row["expected"] * geometry
-        row["errorEqualFlux"] = gpu / row["expectedEqualFlux"] - 1
     return row
 
 
@@ -431,8 +378,7 @@ def _hue_rows(cases, case_id, light_name) -> list[dict]:
             expected = contract[channel] / contract[reference]
             row = {"check": "hue", "light": light_name, "pair": f"{CHANNELS[channel]}/{CHANNELS[reference]}",
                    "cases": case_id, "patch": patch_name, "sunflow": None, "expected": expected, "gpu": None,
-                   "error": None, "within": False, "geometry": None, "expectedEqualFlux": None,
-                   "errorEqualFlux": None, "leftOut": "", "note": ""}
+                   "error": None, "within": False, "leftOut": "", "note": ""}
             if not gpu_reference > 0:
                 row["note"] = f"black patch: GPU {case_id} {patch_name} ({CHANNELS[reference]} is 0)"
                 rows.append(row)
@@ -500,8 +446,7 @@ def calibration_rows(cases: dict) -> list[dict]:
         for patch in ("floor", "wall"):
             if a in cases and b in cases:
                 rows.append(_row(check, "ceiling" if check == "√area" else "ceiling / point white", pair, cases, a, b,
-                                 patch, factor=factor(a, b),
-                                 geometry=_geometry(cases[a], patch) / _geometry(cases[b], patch)))
+                                 patch, factor=factor(a, b)))
     for power in POWERS:
         for colour in POINT_COLOURS:
             rows += _hue_rows(cases, point(power, colour), f"point {colour}")
@@ -519,16 +464,14 @@ def _cell(value, spec="", percent=False) -> str:
 
 def calibration_table(rows: list[dict]) -> str:
     """The rows as a Markdown table (contract §8 step 5)."""
-    lines = ["| Check | Light | Pair | Patch | Cases | SunFlow | Expected GPU | GPU | Error | Within 10 % "
-             "| Geometry | Equal-flux expected | Equal-flux error | Note |",
-             "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |"]
+    lines = ["| Check | Light | Pair | Patch | Cases | SunFlow | Expected GPU | GPU | Error | Within 10 % | Note |",
+             "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |"]
     for row in rows:
         note = "; ".join(text for text in (row["leftOut"], row["note"]) if text)
         lines.append("| " + " | ".join([
             row["check"], row["light"], row["pair"], row["patch"], row["cases"], _cell(row["sunflow"], ".4g"),
             _cell(row["expected"], ".4g"), _cell(row["gpu"], ".4g"), _cell(row["error"], percent=True),
-            _cell(row["within"]), _cell(row["geometry"], ".4g"), _cell(row["expectedEqualFlux"], ".4g"),
-            _cell(row["errorEqualFlux"], percent=True), note]) + " |")
+            _cell(row["within"]), note]) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -577,7 +520,10 @@ LOOK_BOXES = {
 }
 DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel", "modern-flat-ceiling-off")  # rule (a)
 GOLDEN_DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel")  # tone.referenceLuminance's median
-NIGHT_PAIRS = {"example7-night": "example7", "modern-flat-night": "modern-flat"}  # rule (b): a night and its day
+# rule (b): a night and its day; Modern Flat at night with the ceiling light off beside its day with it off (the
+# ceiling light's night pair, look fixes design §6.4)
+NIGHT_PAIRS = {"example7-night": "example7", "modern-flat-night": "modern-flat",
+               "modern-flat-night-ceiling-off": "modern-flat-ceiling-off"}
 NIGHT_SKY_CASE = "example7-night"  # the night factor's rule
 
 

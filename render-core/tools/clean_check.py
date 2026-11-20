@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""How clean a render is (UC-20): speckles, grain, the grid pattern and the brightest highlights, per package and
-setting.
+"""How clean a render is (UC-20): speckles, grain, the grid pattern, the brightest highlights and the light a clamp
+takes out, per package and setting.
 
     render-core/.venv/bin/python render-core/tools/clean_check.py [NAME=]PACKAGE... [--preset NAME] [--clamp V ...]
         [--sampler SPEC ...] [--denoise | --no-denoise] [--wsl] [--region X0,Y0,X1,Y1] [--tag WORD]
@@ -35,7 +35,12 @@ Prints one JSON line per render: the package, the setting, the renderer's device
   shading (`grid_peak` below), relative to the mean, and the region (`--region`, or the flattest one found); null, with
   a note, when no region is flat and mid-grey (a dark night render can have none: give `--region` then);
 - `brightest1pct`: the mean Rec. 709 luminance of the brightest 1 % of final.npz's linear pixels, to see a clamp
-  darken the highlights.
+  darken the highlights;
+- `lightLoss`: the share of the image's light the setting's clamp takes out, against the unclamped render of the same
+  package and sampler spec in this run (`--clamp 0`, which then renders first): 1 - mean(Y) / mean(Y unclamped) of
+  final.npz's linear pixels, the pixels where the camera sees the sky picture (`sky_mask` 0.5 or more in either
+  render) left out (`light_loss` below; look fixes design §6.2, the bar `checks.dayClampLightLossMax`). Only on the
+  lines of a run with `--clamp 0`, and not on the unclamped render's own line.
 
 A number that cannot be measured (no flat region, an unreadable `final.png` or `final.npz`) is null or left out, and
 `measureNotes` says why: the run goes on. Progress goes to stderr. Exit code 1 when a render did not end `done`. The
@@ -183,6 +188,34 @@ def grid_peak(rgb8, region: tuple[int, int, int, int]) -> float:
     return float(spectrum.max() / (y.sum()))
 
 
+def sky_exclude(*images) -> np.ndarray | None:
+    """The pixels `light_loss` leaves out: where the camera sees the sky picture, `sky_mask` 0.5 or more (the half
+    coverage the automatic exposure leaves out too, `tone.left_out`) in any of `images` (`LinearImage`s of one view:
+    two renders' masks can differ by noise at a window's edge). None when none of them has a sky layer (a physical
+    sky, or a night)."""
+    masks = [np.asarray(image.sky_mask) >= 0.5 for image in images if image.sky_mask is not None]
+    return np.logical_or.reduce(masks) if masks else None
+
+
+def light_loss(clamped, unclamped, exclude: np.ndarray | None) -> float:
+    """The share of the light a clamp takes out of an image: 1 - mean(Y of `clamped`) / mean(Y of `unclamped`), Y the
+    Rec. 709 luminance of the `LinearImage`s' linear radiance, over the pixels that `exclude` (booleans, height x width,
+    True = left out; None leaves none out) does not leave out and that are finite in both. The sky seen directly is
+    left out (`sky_exclude`): those pixels show the sky picture's own colour, not the clamped light, and its radiance,
+    10^4 and more, would swamp the room's (look fixes design §6.2). NaN when no pixel is left or the unclamped mean is
+    not above 0."""
+    before = np.asarray(unclamped.radiance, dtype=np.float64) @ _REC709
+    after = np.asarray(clamped.radiance, dtype=np.float64) @ _REC709
+    if before.shape != after.shape:
+        raise ValueError(f"image shapes {after.shape} (clamped) and {before.shape} (unclamped) differ")
+    keep = np.isfinite(before) & np.isfinite(after)
+    if exclude is not None:
+        keep &= ~np.asarray(exclude, dtype=bool)
+    if not keep.any() or not before[keep].mean() > 0:
+        return math.nan
+    return float(1 - after[keep].mean() / before[keep].mean())
+
+
 def brightest_mean(radiance, share=BRIGHTEST_SHARE) -> float:
     """The mean Rec. 709 luminance of the brightest `share` of the pixels of a linear image (height, width, 3); the
     pixels that are not finite are left out."""
@@ -230,6 +263,19 @@ def parse_tag(text: str) -> str:
     if not text or not all(c.isascii() and (c.isalnum() or c in "-_") for c in text):
         raise argparse.ArgumentTypeError(f"{text!r} is not a word of letters, digits, - and _")
     return text
+
+
+def is_off(clamp: str) -> bool:
+    """Whether a clamp as given (`V` or `Nx`) is 0: no clamp."""
+    return float(clamp[:-1] if clamp.endswith("x") else clamp) == 0
+
+
+def clamps_in_order(clamps: list[str] | None) -> list[str | None]:
+    """The clamps to render, the unclamped ones first (in their order, then the others in theirs), so that every
+    clamped render's `lightLoss` can be measured against the unclamped one; [None] (the renderer's own) for none."""
+    if not clamps:
+        return [None]
+    return [clamp for clamp in clamps if is_off(clamp)] + [clamp for clamp in clamps if not is_off(clamp)]
 
 
 def label(clamp: str | None, spec: str) -> str:
@@ -329,10 +375,12 @@ def render(json_path: Path, out: Path, setting: dict, python: list[str], convert
     return done
 
 
-def measure(out: Path, region: tuple[int, int, int, int] | None) -> dict:
-    """speckles, grain, gridPeak (and its region) and brightest1pct of the render in `out`. Never raises: what cannot be
-    measured is null or left out, and `measureNotes` says why (a dark render with no flat mid-grey region has no
-    gridPeak; a missing or broken `final.png` or `final.npz` loses what it gives)."""
+def measure(out: Path, region: tuple[int, int, int, int] | None, unclamped: Path | None = None) -> dict:
+    """speckles, grain, gridPeak (and its region) and brightest1pct of the render in `out`, and with `unclamped` (the
+    folder of the same package's unclamped render) its lightLoss against that one (`light_loss`, the sky left out,
+    6 decimals). Never raises: what cannot be measured is null or left out, and `measureNotes` says why (a dark render
+    with no flat mid-grey region has no gridPeak; a missing or broken `final.png` or `final.npz` loses what it
+    gives)."""
     from sunroom_render.linear_image import LinearImage
 
     result, notes = {}, []
@@ -355,6 +403,12 @@ def measure(out: Path, region: tuple[int, int, int, int] | None) -> dict:
         result["brightest1pct"] = round(brightest_mean(LinearImage.load(out / "final.npz").radiance), 4)
     except Exception as error:
         notes.append(f"brightest1pct: final.npz: {type(error).__name__}: {error}")
+    if unclamped is not None:
+        try:
+            clamped, reference = LinearImage.load(out / "final.npz"), LinearImage.load(unclamped / "final.npz")
+            result["lightLoss"] = round(light_loss(clamped, reference, sky_exclude(clamped, reference)), 6)
+        except Exception as error:
+            notes.append(f"lightLoss: against {unclamped.name}: {type(error).__name__}: {error}")
     if notes:
         result["measureNotes"] = notes
     return result
@@ -401,7 +455,8 @@ def main(argv=None) -> int:
         path = Path(path).resolve()
         name = name or path.parent.name
         copy = copy_package(path, run / name / "package")
-        for clamp in args.clamp or [None]:
+        unclamped = {}  # sampler spec -> the folder of this package's unclamped render with it
+        for clamp in clamps_in_order(args.clamp):
             for spec in args.sampler:
                 setting = {"clamp": clamp, "luxcore": parse_spec(spec), "device": device, "preset": args.preset,
                            "denoise": args.denoise}
@@ -412,9 +467,13 @@ def main(argv=None) -> int:
                         "radianceClamp": done.get("radianceClamp"), "luxcore": setting["luxcore"],
                         "denoise": args.denoise, "preset": args.preset, "type": done["type"]}
                 if done["type"] == "done":
+                    off = clamp is not None and is_off(clamp)
                     line |= {"device": done["device"], "samples": done["samples"],
                              "render_s": done["times"]["render_s"], "denoise_s": done["times"]["denoise_s"],
-                             "notes": done["notes"], **measure(out, region), "folder": windows_path(out)}
+                             "notes": done["notes"], **measure(out, region, None if off else unclamped.get(spec)),
+                             "folder": windows_path(out)}
+                    if off:
+                        unclamped.setdefault(spec, out)
                 else:
                     line["message"] = done.get("message")
                     failed = True

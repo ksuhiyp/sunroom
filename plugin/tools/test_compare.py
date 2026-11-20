@@ -354,30 +354,19 @@ def test_AC_11_3_hue_rows_compare_the_gpu_chroma_with_the_contracts_linear_colou
     assert all(row["expected"] == 0 and row["error"] == pytest.approx(0) for row in red)
 
 
-def test_AC_19_1_ceiling_rows_carry_the_direct_light_geometry_of_the_two_lights():
-    """SunFlow's ceiling light is a 20 cm sphere 25 cm under the ceiling, the GPU's a soft light over the whole
-    ceiling (T3): equal flux lights a patch differently. `geometry` is the GPU's over SunFlow's direct irradiance per
-    watt at the patch (over the same for the row's other case), so expected x geometry is what equal flux gives."""
+def test_AC_19_1_the_ceiling_rows_compare_one_light_shape_in_both_engines():
+    """The GPU's ceiling light is SunFlow's sphere (look fixes, Task 4): a ceiling row's expected ratio is SunFlow's
+    times the colour factor alone, with no light-shape factor, and the table has no Geometry or Equal-flux columns (they
+    described Plan 2's polygon light against SunFlow's sphere)."""
     rows = compare.calibration_rows(calibration_run())
-    ceiling = next(row for row in rows if row["check"] == "ceiling vs point" and row["patch"] == "floor")
-    sphere = compare.irradiance_per_watt_point([200, 200, 225], [200, 200, 0], [0, 0, 1])
-    area = compare.irradiance_per_watt_ceiling(400, 249, [200, 200, 0], [0, 0, 1])
-    assert ceiling["geometry"] == pytest.approx(area / sphere, rel=1e-6)
-    assert ceiling["expectedEqualFlux"] == pytest.approx(ceiling["expected"] * ceiling["geometry"])
-    assert next(row for row in rows if row["check"] == "P² law")["geometry"] is None
-
-
-def test_AC_19_1_irradiance_per_watt_of_a_point_and_of_a_lambertian_ceiling():
-    assert compare.irradiance_per_watt_point([0, 0, 200], [0, 0, 0], [0, 0, 1]) == pytest.approx(
-        1 / (4 * math.pi * 200 ** 2))
-    assert compare.irradiance_per_watt_point([0, 0, 200], [0, 0, 0], [0, 0, -1]) == 0
-    # A Lambertian square of side a facing down at height h, over its centre: E per watt = form factor / area, the
-    # form factor of four a/2 x a/2 rectangles each with a corner over the point
-    a, h = 400.0, 249.0
-    x = (a / 2) / h
-    corner = 2 * (x / math.sqrt(1 + x * x)) * math.atan(x / math.sqrt(1 + x * x)) / (2 * math.pi)
-    assert compare.irradiance_per_watt_ceiling(a, h, [a / 2, a / 2, 0], [0, 0, 1]) == pytest.approx(
-        4 * corner / (a * a), rel=2e-3)
+    ceiling = [row for row in rows if row["light"].startswith("ceiling")]
+    assert {row["check"] for row in ceiling} == {"ceiling vs point", "√area"}
+    for row in ceiling:
+        assert row["expected"] == pytest.approx(row["sunflow"]) and row["within"], row
+        assert not {"geometry", "expectedEqualFlux", "errorEqualFlux"} & set(row), row
+    header = compare.calibration_table(rows).splitlines()[0]
+    assert "Geometry" not in header and "Equal-flux" not in header
+    assert not hasattr(compare, "irradiance_per_watt_ceiling") and not hasattr(compare, "GPU_CEILING_DROP_CM")
 
 
 def test_AC_11_3_write_calibration_writes_strict_json_and_the_table(tmp_path):
@@ -478,6 +467,8 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
     night[8:100, 200:310] = 0.1  # inside Example7's sky box (200, 8, 310, 100)
     write_look_case(run, "example7-night", night, grey, sun=False)
     write_look_case(run, "modern-flat-night", look_image(0.2 * 0.9 / 3), grey, sun=False)
+    # Modern Flat at night with its ceiling light off: a quarter of its day with the ceiling light off
+    write_look_case(run, "modern-flat-night-ceiling-off", look_image(0.2 * 1.4 / 4), grey, sun=False)
     write_look_case(run, "rent-A9", look_image(0.05), grey, sun=False)
     # The same night without its sky: the sky box black, the room outside the glazed area 2 % darker
     without = night.copy()
@@ -495,6 +486,8 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
     assert set(summary["a"]["dayRatios"]) == set(compare.DAY_CASES)
     assert summary["a"]["median"] == pytest.approx(0.9, rel=0.02)
     assert summary["b"]["modern-flat-night"] == pytest.approx(1 / 3, rel=0.02)
+    assert summary["b"]["modern-flat-night-ceiling-off"] == pytest.approx(1 / 4, rel=0.02)
+    assert set(summary["b"]) == {"example7-night", "modern-flat-night", "modern-flat-night-ceiling-off"}
     assert summary["c"]["tiny-flat-35m2"]["window"] == pytest.approx(1000 / (1024 * 768))
     assert summary["c"]["tiny-flat-35m2"]["image"] == pytest.approx(1500 / (1024 * 768))
     assert summary["c"]["example7"] == {"window": 0.0, "image": 0.0}
@@ -512,7 +505,8 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
     assert summary["notes"] == []
     assert compare.look_summary(run, TUNABLES_FOR_LOOK)["nightSky"].get("roomMeanIncrease") is None
     # Every image here is flat, so every case has grain 0 and there is no night over day figure (the day maximum is 0)
-    assert set(summary["grain"]) == set(compare.DAY_CASES) | {"example7-night", "modern-flat-night", "rent-A9"}
+    assert set(summary["grain"]) == set(compare.DAY_CASES) | {"example7-night", "modern-flat-night",
+                                                             "modern-flat-night-ceiling-off", "rent-A9"}
     assert set(summary["grain"].values()) == {0.0}
     assert summary["nightGrainOverDay"] is None
 

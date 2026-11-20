@@ -245,3 +245,69 @@ def test_sampler_specs_and_clamps_are_read_as_given():
     for bad in ("", "a/b", "..", "nuit ω", "two words"):
         with pytest.raises(Exception):
             clean_check.parse_tag(bad)
+
+
+# ---- light loss: what a clamp takes out of a day image (UC-20, look fixes design §6.2) ----
+
+def lit(height=8, width=10, value=2.0, sky_columns=0, sky=50000.0):
+    """A linear image of `value` everywhere, its left `sky_columns` columns the sky (radiance `sky`, sky_mask 1)."""
+    radiance = np.full((height, width, 3), value, dtype=np.float32)
+    mask = np.zeros((height, width), dtype=np.float32)
+    radiance[:, :sky_columns] = sky
+    mask[:, :sky_columns] = 1.0
+    colour = np.zeros((height, width, 3), dtype=np.float32)
+    return LinearImage(radiance, None, None, "auto", mask, colour, radiance * mask[..., None])
+
+
+def test_UC_20_the_light_loss_of_identical_images_is_zero():
+    image = lit(sky_columns=5)
+    assert clean_check.light_loss(image, lit(sky_columns=5), clean_check.sky_exclude(image)) == 0.0
+    assert clean_check.light_loss(image, image, None) == 0.0
+
+
+def test_UC_20_the_light_loss_of_an_image_whose_room_is_2_percent_darker_is_0_02():
+    """Half the image is sky, left out; the other half is 2 % darker clamped than unclamped: 2 % of the light lost."""
+    unclamped = lit(sky_columns=5)
+    clamped = lit(value=2.0 * 0.98, sky_columns=5)
+    loss = clean_check.light_loss(clamped, unclamped, clean_check.sky_exclude(unclamped))
+    assert loss == pytest.approx(0.02, abs=1e-6)
+
+
+def test_UC_20_excluded_pixels_do_not_count_in_the_light_loss():
+    """The clamp cuts the sky seen through the window to a tenth: with the sky left out the room alone counts (no loss);
+    without `exclude` the sky's light dominates the mean."""
+    unclamped = lit(sky_columns=5)
+    clamped = lit(sky_columns=5, sky=5000.0)
+    assert clean_check.light_loss(clamped, unclamped, clean_check.sky_exclude(unclamped, clamped)) == 0.0
+    assert clean_check.light_loss(clamped, unclamped, None) == pytest.approx(1 - 5002 / 50002, abs=1e-6)
+
+
+def test_UC_20_the_sky_left_out_is_where_either_image_has_half_coverage_or_more():
+    """sky_mask >= 0.5 in either image (the two renders' masks can differ by noise at a window's edge); None when
+    neither image has a sky layer (a physical sky, a night)."""
+    one, other = lit(sky_columns=3), lit(sky_columns=3)
+    one.sky_mask[0, 3], other.sky_mask[1, 3], one.sky_mask[2, 3] = 0.5, 0.7, 0.49
+    exclude = clean_check.sky_exclude(one, other)
+    assert exclude.dtype == bool and exclude[:, :3].all()
+    assert exclude[0, 3] and exclude[1, 3] and not exclude[2, 3] and not exclude[:, 4:].any()
+    plain = LinearImage(np.ones((8, 10, 3), np.float32), None, None, "auto")
+    assert clean_check.sky_exclude(plain, plain) is None
+    assert clean_check.sky_exclude(plain, one)[0, 3]
+
+
+def test_UC_20_measure_reports_the_light_loss_against_the_unclamped_render(tmp_path):
+    """With the unclamped render's folder, measure() gives `lightLoss` (6 decimals), sky pixels left out; without it,
+    none; an unreadable reference is a note."""
+    lit(sky_columns=5).save(write_render(tmp_path / "off", grey(8, 10)) / "final.npz")
+    lit(value=1.96, sky_columns=5, sky=100.0).save(write_render(tmp_path / "clamp", grey(8, 10)) / "final.npz")
+    assert clean_check.measure(tmp_path / "clamp", None, tmp_path / "off")["lightLoss"] == pytest.approx(0.02)
+    assert "lightLoss" not in clean_check.measure(tmp_path / "clamp", None)
+    broken = clean_check.measure(tmp_path / "clamp", None, tmp_path / "missing")
+    assert "lightLoss" not in broken and any(note.startswith("lightLoss") for note in broken["measureNotes"])
+
+
+def test_UC_20_the_unclamped_render_comes_first_so_the_others_measure_their_light_loss_against_it():
+    assert clean_check.clamps_in_order(["24158.1", "0", "50000"]) == ["0", "24158.1", "50000"]
+    assert clean_check.clamps_in_order(["0x", "100x"]) == ["0x", "100x"]
+    assert clean_check.clamps_in_order(None) == [None]
+    assert clean_check.is_off("0") and clean_check.is_off("0.0x") and not clean_check.is_off("1600")

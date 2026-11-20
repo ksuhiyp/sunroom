@@ -23,10 +23,12 @@ import sh3dgpu.exporter.PackageCheck;
 /**
  * The homes compared with SunFlow (ComparisonWinTest, tools/compare.py): the {@code required} entries of
  * {@code golden/scenes.json}, then every entry of the git-ignored {@code golden/local-scenes.json} (Suhayb's own
- * homes, same entry shape, {@code file} an absolute Windows path; golden/README.md, "Local homes"), then three
- * variants: Example7 and Modern Flat at night, and Modern Flat with its ceiling light off, which with Modern Flat as
- * saved (ceiling light on) makes the A/B pair of AC-19-1. A variant changes the snapshot clone only, never the home or
- * its file. {@link #calibration} gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
+ * homes, same entry shape, {@code file} an absolute Windows path; golden/README.md, "Local homes"), then four
+ * variants: Example7 and Modern Flat at night, Modern Flat with its ceiling light off, which with Modern Flat as saved
+ * (ceiling light on) makes the A/B pair of AC-19-1, and Modern Flat at night with its ceiling light off, the night pair
+ * the ceiling light is judged on (its on/off difference and its shadows: by day the sun and the sky outweigh it; look
+ * fixes design §6.4). A variant changes the snapshot clone only, never the home or its file. {@link #calibration}
+ * gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
  *
  * <p>Vendor citations are under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/.
  */
@@ -173,7 +175,7 @@ public final class ComparisonCases {
 
   /**
    * Every comparison case, in order: the required golden homes, the local homes, then {@code example7-night},
-   * {@code modern-flat-night} and {@code modern-flat-ceiling-off}.
+   * {@code modern-flat-night}, {@code modern-flat-ceiling-off} and {@code modern-flat-night-ceiling-off}.
    *
    * @param goldenDir sunroom.golden: the golden homes, {@code scenes.json} and, if there is one,
    *     {@code local-scenes.json}; a relative {@code file} is resolved against it, an absolute one kept
@@ -198,7 +200,9 @@ public final class ComparisonCases {
     cases.addAll(Arrays.asList(
         new Case(EXAMPLE7 + "-night", example7.homeFile(), example7.sha256(), NIGHT, null),
         new Case(MODERN_FLAT + "-night", modernFlat.homeFile(), modernFlat.sha256(), NIGHT, null),
-        new Case(MODERN_FLAT + "-ceiling-off", modernFlat.homeFile(), modernFlat.sha256(), DAY, Boolean.FALSE)));
+        new Case(MODERN_FLAT + "-ceiling-off", modernFlat.homeFile(), modernFlat.sha256(), DAY, Boolean.FALSE),
+        new Case(MODERN_FLAT + "-night-ceiling-off", modernFlat.homeFile(), modernFlat.sha256(), NIGHT,
+            Boolean.FALSE)));
 
     Set<String> ids = new HashSet<String>();
     for (Case comparison : cases) {

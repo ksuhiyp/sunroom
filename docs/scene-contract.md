@@ -682,11 +682,11 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   where Y is the Rec. 709 luminance (0.2126 R + 0.7152 G + 0.0722 B) of each linear pixel, the mean is taken over
   the image's pixels except the unlit materials' (those they cover by half or more; their own colour is put back after
   toning, section 5) and, by day with a sky picture, the sky's (those it covers by half or more, §7; so the day L̄ and
-  the reference luminance move, and the tone values are derived again by the procedure below, Phase 2 look fixes
+  the reference luminance moved, and the tone values were derived again by the procedure below, Phase 2 look fixes
   Task 6),
   `a` is the adaptation and L_ref the reference luminance. With `a` = 1 every image is brought to the key, so a night
   render would look as bright as a day one; with `a` = 0 every image gets one fixed exposure, key / L_ref. Between
-  them, an image 100 times darker than another gets 100^a times the exposure (a = 0.85: about 5.6 EV more for 6.6
+  them, an image 100 times darker than another gets 100^a times the exposure (a = 0.818: about 5.4 EV more for 6.6
   EV less light), so a lamp-lit night stays darker than the day but readable (AC-31-1). L_ref is the L̄ of a typical day
   home. An image with nothing to measure gets L̄ = L_ref.
 - **The sky at its own colour** (AC-12-3, §7; `tone.display`): by day with a sky picture the image carries the sky's
@@ -699,20 +699,52 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   it. `plugin/tools/compare.py`'s L̄ leaves out the same pixels as the automatic exposure (`tone.left_out`).
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
-  values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 61 times
-  `tone.key`, 0.105), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
+  values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
+  `tone.key`, 0.1275), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
 - **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
-  `config/tunables.json` and nowhere else. Set by Phase 2 Plan 2's calibration (Task 11, 20 Nov 2026, with the sky
-  gain kept physical (§7) and `kCeilingFactor` 0.0281 (§8)): `key` 0.105, `adaptation` 0.85, `referenceLuminance`
-  191.402, `luminanceFloor` 0.0001 (unchanged); before they were 0.18, 0.8 and 241.581. `referenceLuminance` is the
+  `config/tunables.json` and nowhere else. **Set by the Phase 2 look fixes (Task 6, 21 Nov 2026)** on the final
+  packages (the sky at its own colour, §7; the ceiling light as SunFlow's sphere at `kCeilingFactor` 0.04101, §8; shiny
+  materials' specular layer, §5; the day clamp 80000, next item): `key` **0.1275**, `adaptation` **0.818**,
+  `referenceLuminance` **196.151**, `luminanceFloor` 0.0001 (unchanged); Plan 2 had 0.105, 0.85 and 191.402.
+  `referenceLuminance` is the median L̄ (`tone.log_average_luminance` over the pixels the automatic exposure keeps,
+  the sky left out) of the four golden day homes rendered at the day clamp 80000: Example7 282.836, Modern Flat
+  37.648, Tiny Flat 109.467, Alps Hotel 5420.312 (`clean_check.py`, `...\compare\clean-dayclamp80k-20261121-020250`;
+  the final run `...\compare\20261121-021058` measured 282.842, 37.604, 109.459 and 5420.122: median 196.150).
+  On the nine comparison cases, final run, measured as the last item of this section says:
+  (a) the day homes' GPU over SunFlow mean display luminance has median **1.085** (rule 0.9–1.1; Example7 1.726,
+  Modern Flat 0.412, Tiny Flat 1.085, Alps Hotel 0.639, Modern Flat with the ceiling light off 1.488; rent-A9, a night
+  image, 0.186, left out);
+  (b) each night home's mean display luminance is **35.9 %** (Example7), **69.9 %** (Modern Flat) and **35.1 %**
+  (Modern Flat with the ceiling light off, over its day with the ceiling light off) of its day render's (rule
+  35–70 %);
+  (c) the pixels with a channel at 255 inside the window boxes: **0 %** for Tiny Flat and for Example7 (Plan 2 missed
+  with Tiny Flat's 1.026 %: its window now shows the sky picture's colour). The visible-sky check (recorded, not
+  enforced): 0.495 (Tiny Flat) and 0.864 (Example7), against Plan 2's 3.54 and 2.89. Behind these windows' glass the
+  sky mask is the glass's transmission, about 0.6 (0.60–0.65 in Tiny Flat's sky box, 0.59–0.79 in Example7's; the
+  same on the WSL CPU as on the Windows GPU), not 1, so the picture's colour is blended in at that weight (§7).
+  **(b) holds on a knife edge.** The third pair came with the look fixes (design §6.4): Modern Flat's night with its
+  ceiling light is about 2.0 times as bright on screen as without it at every tone setting near the bands, and 70 / 35
+  is 2.0, so the two nights can only sit at the band's two ends. The search re-toned each job's `final.npz` offline
+  (`tone.display`), as Plan 2's did. On the packages rendered with Plan 2's day clamp (`...\compare\20261121-013738`,
+  golden median L̄ 178.867) Plan 2's values give (a) 0.908 and (b) 42.5 %, **76.2 %** (the sphere at the full
+  `kCeilingFactor`) and 40.2 %, and no `key` (0.08–0.15) and `adaptation` (0.70–0.95, down to steps of 0.0025 and
+  0.001) meets (b) on all three pairs: the closest, 0.1275 and 0.814, misses by 0.1 points (35.0 % and 70.1 %). With
+  the day images at the new day clamp, which keeps more daylight (golden median L̄ 196.151), one point of the fine grid
+  (`key` in steps of 0.0025, `adaptation` in steps of 0.001) meets every band: 0.1275 and 0.818, set. Its margins are
+  0.07 to 0.9 points in (b) and 0.015 in (a); renders of the same packages repeat to about 0.03 points (the search's
+  day renders against the final run's), so the final run keeps them, but any change to the packages or the renderer
+  will move (b) out at one end or the other; rounder values (`key` 0.125, `adaptation` 0.815 or 0.82) miss by 0.2
+  points. Plan 2's values and how they were found (20 Nov 2026, with the sky gain kept physical (§7) and
+  `kCeilingFactor` 0.0281 (§8)): `key` 0.105, `adaptation` 0.85, `referenceLuminance` 191.402; before them 0.18, 0.8
+  and 241.581. Plan 2's `referenceLuminance` was the
   median L̄ (`tone.log_average_luminance`, in
   LuxCore's radiance units) of the four golden day homes rendered with the final lights and sky (`sky.textureGain`
   24281, `kCeilingFactor` 0.0281) by `plugin/tools/compare.py`, run `%LOCALAPPDATA%\Sunroom\compare\20261120-134921`:
   Example7 278.647, Modern Flat 30.121, Tiny Flat 104.156, Alps Hotel 4615.628 (the final run
   `...\compare\20261120-135605` measured 278.655, 30.103, 104.173 and 4615.628: median 191.414); the Phase 1
   baseline (`...\compare\20261120-021630`) gave 241.581.
-  On the comparison cases of `ComparisonCases`, final run, measured as the next item says:
+  On the comparison cases of `ComparisonCases`, Plan 2's final run, measured as the last item of this section says:
   (a) the day homes' GPU over SunFlow mean display luminance has median 0.916 (rule 0.9–1.1; Example7 1.522, Modern
   Flat 0.365, Tiny Flat 0.916, Alps Hotel 0.488, Modern Flat with the ceiling light off 1.365; rent-A9, whose own
   camera time is 23:00, is a night image and left out: 0.194);
@@ -724,7 +756,7 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   closest the tone values get without breaking (a) or (b). The plan's visible-sky check (the sky through the windows
   within 0.7–1.4 times SunFlow's display luminance there; recorded, not enforced, §7) gives 2.89 (Example7) and 3.54
   (Tiny Flat) with these values.
-  The search, re-toning each job's `final.npz` offline (`tone.display`) at the final lights and sky: `adaptation` 0.8
+  Plan 2's search, re-toning each job's `final.npz` offline (`tone.display`) at the final lights and sky: `adaptation` 0.8
   now fails (b) (Example7's night at 28–35 % of its day: its sky at night is dimmer than before and Modern Flat's
   ceiling light weaker), 0.75 too (19–24 %), 0.95 breaks (b) the other way (76–81 %); at 0.825–0.9 `key`
   0.105–0.12 keeps (a) and (b) and (c) stays at 1.024–1.033 %. The literal minimum of (c), 1.0239 % at 0.825 and
@@ -735,14 +767,48 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   job. The re-tone bar is TH-35 (proposed: 2 s at 1024 × 768), `checks.retoneMax_s`.
 - **Fireflies** (UC-20, design §6.5; LuxCore's side, before any toning): the renderer sets LuxCore's variance clamp,
   `path.clamping.variance.maxvalue`, in LuxCore's radiance units, from `render` in `config/tunables.json`:
-  `radianceClamp` (24158.1) when the package's `environment.sun.enabled` is true, `radianceClampNight` (1600) when it
-  is false; 0 is off (`engine.radiance_clamp`). It limits each sample, not a light: lamps keep their power. A clamp
+  `radianceClamp` (**80000**, look fixes Task 6; 24158.1 in Plan 2) when the package's `environment.sun.enabled` is
+  true, `radianceClampNight` (1600) when it is false; 0 is off (`engine.radiance_clamp`). It limits each sample, not a light: lamps keep their power. A clamp
   chosen on day scenes sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5
   to 41 in the night renders), which the night's automatic exposure then brightens; the sun flag tells the two light
-  scales apart, so a lamp-lit scene with the sun on keeps the day clamp. Both values come from
-  `render-core/tools/clean_check.py` and one rule (the largest value that leaves at most a tenth of the unclamped
-  speckles while the brightest 1 % of the linear image loses under 10 % of its mean): the day value from Modern Flat
-  and Example7 by day (Plan 2 Task 5); the night value from the golden night renders, `example7-night`,
+  scales apart, so a lamp-lit scene with the sun on keeps the day clamp.
+  **The day value is chosen by the light it takes** (look fixes Task 6, design §6.2): the smallest clamp that takes at
+  most `checks.dayClampLightLossMax` (0.02) of the light out of every day case (`example7`, `modern-flat`,
+  `modern-flat-ceiling-off`, `tiny-flat-35m2`, `alps-hotel`, the final packages) against an unclamped render:
+  `clean_check.py`'s `lightLoss`, 1 − mean Y / mean Y unclamped of `final.npz`, the pixels where the camera sees the
+  sky picture (`sky_mask` ≥ 0.5) left out (leaving out all sky-touched pixels, or the window boxes instead, moves
+  Example7's figure by 0.04 points). Plan 2's 24158.1, chosen before the sky picture lit rooms (its gain 24281 puts
+  the sky's light at that level), took **18.4 %** of Example7's light and **17.6 %** of Alps Hotel's (Tiny Flat 4.5 %,
+  Modern Flat 2.1 % and 2.2 %). Light taken (Standard, Windows GPU, one render each; speckles, Plan 2's metric, in
+  brackets; unclamped: Example7 17, Modern Flat 22, Modern Flat ceiling off 25, Tiny Flat 9, Alps Hotel 0):
+
+  | Clamp | Example7 | Modern Flat | MF ceiling off | Tiny Flat | Alps Hotel |
+  | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 24158.1 | 18.40 % (0) | 2.07 % (0) | 2.19 % (0) | 4.47 % (0) | 17.64 % (0) |
+  | 50000 | 4.16 % (0) | 0.67 % (1) | 0.71 % (1) | 0.96 % (0) | 3.47 % (0) |
+  | 60000 | 2.81 % (0) | | | | 2.34 % (0) |
+  | 70000 | 2.23 % (0) | | | | 1.59 % (0) |
+  | **80000** | **1.87 %** (0) | **0.23 %** (4) | **0.16 %** (4) | **0.26 %** (0) | **1.06 %** (0) |
+  | 90000 | 1.70 % (0) | | | | 0.69 % (0) |
+  | 100000 | 1.58 % (0) | 0.11 % (5) | 0.08 % (5) | 0.20 % (1) | 0.43 % (0) |
+  | 200000 | 1.11 % (0) | −0.02 % (15) | −0.06 % (19) | −0.02 % (3) | 0.02 % (0) |
+  | 400000 | 0.71 % (3) | −0.05 % (20) | −0.05 % (26) | −0.01 % (8) | 0.02 % (0) |
+  | 800000 | 0.50 % (5) | −0.01 % (21) | −0.02 % (25) | −0.04 % (11) | 0.01 % (0) |
+
+  (Folders `...\compare\clean-dayclamp-20261121-014823`, `clean-dayclamp2-20261121-015914` (60000–100000) and
+  `clean-dayclamp80k-20261121-020250` (80000 again, with its own unclamped render); 80000 and 100000 repeat to 0.01
+  points.) **No clamp keeps the light and every firefly:** at 50000 and above, where the light stays, speckles come back
+  on Modern Flat, and the grain (next item) is above Plan 2's clamp's on four of the five homes (at 80000: Modern Flat
+  1.96e-3 against 6.72e-4, with the ceiling light off 2.07e-3 against 1.62e-3, Tiny Flat 2.9e-4 against 6.3e-5,
+  Example7 1.9e-5 against 1.2e-5; Alps Hotel 0). By design §6.2 the light limit wins: **80000**, the smallest
+  candidate that keeps every day case within 2 % (70000 takes 2.23 % of Example7's). Speckles at 80000: 4 on both
+  Modern Flat cases, 0 on the other three, as rendered with Plan 2's tone values; 5, 4 and 1 (Tiny Flat) when the same
+  renders are toned with the values set; in the final run 5 (Modern Flat), 4 (with the ceiling light off) and 0 on the
+  other three (TH-36's proposed bar is 5).
+  **The night value** comes from `render-core/tools/clean_check.py` and Plan 2's rule (the largest value that leaves at
+  most a tenth of the unclamped speckles while the brightest 1 % of the linear image loses under 10 % of its mean; the
+  day value of Plan 2 Task 5, 24158.1, came from the same rule on Modern Flat and Example7 by day), on the golden night
+  renders, `example7-night`,
   `modern-flat-night` and `rent-A9` (Plan 2's final fix wave). No night value met the rule on all three: on
   `example7-night` and `rent-A9` the brightest 1 % (lamps seen directly) loses more than 10 % at every value that
   takes speckles away, so the night value is the one that meets it on the most homes (`modern-flat-night`, from about
@@ -750,9 +816,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
 - **Night grain** (UC-20, design §6.1; Phase 2 look fixes Task 2, as built): a lamp-lit wall shows fine white dots that
   the day homes do not. They are counted by `grain` (`render-core/tools/clean_check.py`, `ImageMetrics.grain` in the
   plugin: the share of the pixels in flat 16 × 16 tiles that are at least 32 levels above their 3 × 3 box mean); the
-  bar is `checks.nightGrainOverDayMax` (1.0): the largest grain of the night homes (`example7-night`,
-  `modern-flat-night`, `rent-A9`) at most 1.0 times the largest of the day homes (the five day cases), in one run with
-  one set of renderer settings. What the renderer does: a package whose `environment.sun.enabled` is false takes
+  bar is `checks.nightGrainOverDayMax` (1.0): the largest grain of the night homes (those whose package has the sun
+  off: `example7-night`, `modern-flat-night`, `modern-flat-night-ceiling-off` since Task 6, `rent-A9`) at most 1.0
+  times the largest of the day homes (the five day cases), in one run with one set of renderer settings. What the renderer does: a package whose `environment.sun.enabled` is false takes
   `render.nightSampleFactor` times the preset's samples and time halt (`engine.night_halts`; 1 is off, 2 the most the
   design allows; **2.0**, so Standard's 64 samples and 120 s are 128 samples and 240 s at night; the sun on: the
   preset's own). **LuxCore's light strategy stays its default, `LOG_POWER`**: `render.dlsCache.*` and any
@@ -778,20 +844,31 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   two runs). Render time at 2.0: 18.8 s, 24.9 s and 23.8 s (`example7-night`, `modern-flat-night`, `rent-A9`) against
   9.8 s, 12.7 s and 12.9 s with 64 samples in the same session (1.85 to 1.95 times: inside the design's 2 times, with
   little room) and 9.9 s, 13.1 s and 13.2 s in Plan 2's run.
+  **On the final packages** (look fixes Task 6, final run `...\compare\20261121-021058`: the day clamp 80000 and the
+  tone values above; grain is measured on the image as shown, so both move it): night over day **1.0085, missed by
+  under 1 %**: `modern-flat-night-ceiling-off` 2.197e-3, `example7-night` 1.877e-3, `modern-flat-night` 3.0e-5 (its
+  ceiling light lights the walls), `rent-A9` 0, over the day maximum 2.179e-3 (Modern Flat with the ceiling light
+  off; Modern Flat 1.858e-3, Tiny Flat 2.30e-4, Example7 3.2e-5, Alps Hotel 0). The same packages with Plan 2's day
+  clamp and tone values (`...\compare\20261121-013738`) gave 1.67 (night maximum 2.151e-3, the same night; day
+  maximum 1.285e-3): the figure came down because the day clamp 80000 leaves more grain in the day images, not because
+  the nights got cleaner; renders of other copies of the same packages gave 0.997. The new pair's night, lamps only, is
+  the grainiest. `render.nightSampleFactor` is at the design's 2.0 cap (ruling R17): recorded for Suhayb, nothing
+  changed. Render time at Standard in that run: by day 5.7 s (Alps Hotel) to 10.7 s; at night 18.9 s
+  (`example7-night`), 20.4 s (`modern-flat-night`), 20.3 s (`modern-flat-night-ceiling-off`) and 20.9 s (`rent-A9`).
 - **How the tone, sky and night figures are measured** (Task 11; `plugin/tools/compare.py --summary RUN [--no-sky
   FOLDER]` recomputes them, reading only; the regions are `LOOK_BOXES` in `compare.py`, the case lists `DAY_CASES`,
   `GOLDEN_DAY_CASES`, `NIGHT_PAIRS` and `NIGHT_SKY_CASE` beside it):
   - Images: 1024 × 768, the pinhole image of every comparison case; a box is (x0, y0, x1, y1) in pixels from the
     image's top left corner, x1 and y1 left out, chosen by looking at both engines' images.
   - The GPU image is the job's `final.npz` toned with `config/tunables.json` (`tone.display`, exposure offset 0): the
-    renderer's own `final.png` when it runs with those values (identical, pixel for pixel, in all eight cases of the
-    final run). SunFlow's is its PNG.
+    renderer's own `final.png` when it runs with those values (identical, pixel for pixel, in all eight cases of Plan
+    2's final run and all nine of the look fixes' final run). SunFlow's is its PNG.
   - Mean display luminance: the mean over the pixels (all, or a box's) of 0.2126 lin(R) + 0.7152 lin(G) +
     0.0722 lin(B), lin the IEC 61966-2-1 decode of the 8-bit value / 255; the same for both engines.
   - (a): GPU over SunFlow mean display luminance of the day cases example7, modern-flat, tiny-flat-35m2, alps-hotel
     and modern-flat-ceiling-off (rent-A9 is a night image: its own camera time is 23:00), and their median.
-  - (b): the GPU mean display luminance of example7-night over example7's, and of modern-flat-night over
-    modern-flat's.
+  - (b): the GPU mean display luminance of example7-night over example7's, of modern-flat-night over modern-flat's
+    and, since the look fixes, of modern-flat-night-ceiling-off over modern-flat-ceiling-off's.
   - (c): window boxes, round all of a home's windows as the camera sees them: Tiny Flat (0, 0, 152, 224), Example7
     (0, 0, 352, 336). The pixels inside them with any channel at 255 (flat 255), as a fraction of the whole image
     (786432 pixels).
@@ -802,7 +879,12 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
     sky over the wall. The room mean is the mean Rec. 709 luminance of the linear radiance (`final.npz`) over the
     pixels outside Example7's window box; what the sky adds is that mean over the same night's rendered with the sky
     texture's gain at 0 (its package edited), minus 1.
-  - Run folders (under `%LOCALAPPDATA%\Sunroom\compare\`): (a), (b), (c), the visible-sky check, the night sky and
+  - Run folders of the look fixes (Task 6, under `%LOCALAPPDATA%\Sunroom\compare\`): the final run, every figure
+    above at the values set, `20261121-021058`; the same packages at Plan 2's day clamp and tone values, where the tone
+    search began, `20261121-013738`; the day clamp's renders, `clean-dayclamp-20261121-014823`,
+    `clean-dayclamp2-20261121-015914` and `clean-dayclamp80k-20261121-020250` (the last also the day images of the
+    tone search at 80000).
+  - Run folders of Plan 2 (under `%LOCALAPPDATA%\Sunroom\compare\`): (a), (b), (c), the visible-sky check, the night sky and
     wall and the room mean come from the final run `20261120-135605`; the no-sky night (0.01, and the room mean the
     +0.15 % is against) is `20261120-134732-r29night\example7-night-f0`; the night-factor trials are that run (its
     f = 0.0001 render is pixel for pixel the final run's example7-night); `referenceLuminance` and the tone search

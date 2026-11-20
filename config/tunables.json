@@ -7,15 +7,15 @@
   },
   "ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},
   "roughnessFloor": 0.05,
-  "render": {"radianceClamp": 24158.1, "radianceClampNight": 1600, "nightSampleFactor": 2.0},
+  "render": {"radianceClamp": 80000, "radianceClampNight": 1600, "nightSampleFactor": 2.0},
   "presets": {
     "draft": {"haltSamples": 16, "haltTime_s": 30, "maxPathDepth": 8},
     "standard": {"haltSamples": 64, "haltTime_s": 120, "maxPathDepth": 12},
     "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
   },
   "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92},
-  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074, "nightGrainOverDayMax": 1.0},
+  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074, "nightGrainOverDayMax": 1.0, "dayClampLightLossMax": 0.02},
   "alignment": {"edgeFraction": 0.05},
-  "tone": {"key": 0.105, "adaptation": 0.85, "referenceLuminance": 191.402, "luminanceFloor": 0.0001},
+  "tone": {"key": 0.1275, "adaptation": 0.818, "referenceLuminance": 196.151, "luminanceFloor": 0.0001},
   "sky": {"textureGain": 24281, "textureNightFactor": 0.0001}
 }

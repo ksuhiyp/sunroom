@@ -19,7 +19,7 @@ from PIL import Image
 
 import fixturegen
 from sunroom_render import devices, engine, tone
-from sunroom_render.config import load_config
+from sunroom_render.config import Config, load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
@@ -648,7 +648,10 @@ def test_AC_12_3_a_reused_scene_still_writes_the_sky_layers(tmp_path, probe):
     assert_window_shows_the_sky(tmp_path / "second" / "final.png")
 
 
-# What renderer 0.2.0's tone.display made of `plan2_npz_layers()` (computed with it before Task 3 changed tone.py)
+# What renderer 0.2.0's tone.display made of `plan2_npz_layers()` (computed with it before Task 3 changed tone.py), with
+# the tone values it ran with, Phase 2 Plan 2's: the test is of the code, so it keeps them when config/tunables.json
+# moves on (the look fixes' Task 6 set 0.1275, 0.818 and 196.151; docs/scene-contract.md section 13)
+PLAN2_TONE = {"key": 0.105, "adaptation": 0.85, "referenceLuminance": 191.402}
 PLAN2_TONED = {0.7: "d6c8ad73310553ced8ff8a8957b00da2d5261a2c9ef38292d7e0d81768b24991",
                -1.3: "acc7d7062b75346f376d6654cdae6bbee05f5d6e3734305baba72466923094ac"}
 
@@ -667,13 +670,14 @@ def plan2_npz_layers():
 
 def test_a_plan2_npz_still_retones(tmp_path):
     """Review focus 4: a finished job of renderer 0.2.0 (final.npz without sky layers) re-tones after the upgrade to
-    exactly the image 0.2.0 made of it, byte for byte, at any exposure."""
+    exactly the image 0.2.0 made of it, byte for byte, at any exposure, at the tone values 0.2.0 ran with."""
     folder = tmp_path / "plan 2 jöb"
     folder.mkdir()
     with open(folder / "final.npz", "wb") as file:
         np.savez(file, **plan2_npz_layers())
+    plan2 = Config(CONFIG.thresholds, {**TUNABLES, "tone": {**TUNABLES["tone"], **PLAN2_TONE}})
     for exposure, digest in PLAN2_TONED.items():
-        toned = engine.retone(folder, exposure, CONFIG)
+        toned = engine.retone(folder, exposure, plan2)
         assert toned["image"] == str(folder / "final.png"), toned
         assert hashlib.sha256(png_rgb(folder / "final.png").tobytes()).hexdigest() == digest, exposure
 

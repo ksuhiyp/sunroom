@@ -16,10 +16,11 @@ and one sampler spec (every combination of the two lists):
 
 - `--clamp V`: the firefly clamp, LuxCore's `path.clamping.variance.maxvalue`, in its radiance units; 0 is off. It
   replaces both `render.radianceClamp` (packages with the sun on) and `render.radianceClampNight` (sun off), so the
-  job uses it whichever its package is. `Nx` is N times the renderer's own `tone.referenceLuminance` (191.402 since
-  Plan 2's final tone values, so `100x` is 19140.2, not the 24158.1 of `render.radianceClamp`, which was 100 times the
-  earlier 241.581): to compare with the configured clamps, give absolute values. Without `--clamp`, the renderer's own
-  value for the package (`engine.radiance_clamp`).
+  job uses it whichever its package is. `Nx` is N times the renderer's own `tone.referenceLuminance` (196.151 since the
+  look fixes' tone values, so `100x` is 19615.1; the configured day clamp, `render.radianceClamp`, is 80000, chosen by
+  its light loss and no multiple of it): to compare with the configured clamps, give absolute values. Without
+  `--clamp`, the renderer's own value for the package (`engine.radiance_clamp`). Put the packages before `--clamp`,
+  which takes every value after it.
 - `--sampler SPEC`: LuxCore properties set over the job's own, `NAME=VALUE[,NAME=VALUE...]` (the sampler's, such as
   `sampler.type=RANDOM` or `sampler.sobol.adaptive.strength=0`, or any other: `batch.haltspp=64`,
   `film.imagepipelines.1.0.prefilter.enable=1`), or `default` for none.

@@ -239,6 +239,51 @@ luminance 0.263 and 0.130); the 0.01 rad between the two is about 3.5 minutes of
 date, and the step itself is instantaneous at the threshold. An image the renderer cannot decode is a note
 (`sky texture unreadable`), and the physical sky is rendered by day instead.
 
+**The sky at its own colour (AC-12-3, design §6.3; Phase 2 look fixes Task 3, renderer as built 20 Nov 2026).** By day
+(`sun.enabled`) with a sky picture (`sky.mode` `"texture"`), the sky the camera sees through an open window or through
+architectural glass is drawn at the picture's own colour, as unlit materials are drawn (§5); the sky's light in the room
+is unchanged (`sky.textureGain` stays physical, R29), and at night the dim sky above stays as it is (design §3). Homes
+with the physical sky are not touched.
+
+- **The mark.** Beside `skytex` the renderer adds `skymark`, a LuxCore `constantinfinite` light of radiance 1e-4 in light
+  group 1 (every other light stays in group 0), `importance` 0 (direct-light sampling never picks it) and
+  `visibility.indirect.diffuse/glossy/specular.enable` false (bounced paths do not see it): only camera rays see it,
+  directly or through `archglass`, which LuxCore passes a camera ray through at random (three times in four, weighted by
+  4/3). The film's `RADIANCE_GROUP` output for group 1, over 1e-4, is then per pixel and channel the share of camera
+  paths that reach the environment that way, times the glass's transmission. Measured (Task 3, CPU and CUDA; open
+  window / archglass / wall / mirror): **1.000 / 1.000 / 0 / 0**; a pane of colour (0.5, 0.8, 0.5) gives
+  0.500 / 0.800 / 0.500; the sky in a mirror is not marked and keeps the physical render (Review focus 1). Refracting
+  `glass` (`KHR_materials_volume`, not written by the exporter, §2) and the sun's disc are not marked either. Tried and
+  dropped: `ALPHA` (0.750 through archglass), the sky picture's own light group (it carries the sky's light on walls:
+  0.39–0.65 of a wall's radiance), object and material id masks (they count hits only; an id on the glass gives its
+  reflected share, 0.250), `EMISSION` over the picture (lamps and the sun seen directly count too), the marker
+  pickable by direct-light sampling (it lit a wall to 0.71) or seen by bounced paths (wall 0.80, mirror 0.90). The
+  marker adds at most 1e-4 to a pixel; a floor's radiance with and without it is the same within 1 % (test; a wall's
+  mean within 0.04 %).
+- **The layers** (`engine.read_sky_layers`, for every preview and the final image). The sky's coverage s: the mark's
+  largest channel, from 0 to 1, and 0 within the sun's angular radius (0.2664°, LuxCore 2.10.1's `sun` at `relsize` 1)
+  plus 2 pixels of `sun.direction` (the sun is not sky). Through glass the mark is noisy from pixel to pixel (standard
+  deviation 2–6 % at 64–512 samples, about 26 % at 16, the random pass-through), so inside a window it is averaged: a
+  pixel marked at least 0.05 with no pixel below 0.05 within 2 pixels, or within 10 % of the window's mean, takes the
+  mean of the mark over the pixels with none below 0.05 within 4 pixels, in the 15 × 15 box round it; a window's edges
+  and a bar across it keep their own coverage, and the open sky stays 1. The colour: the picture's 8-bit value / 255
+  along each pixel's camera ray, bilinear between texel centres (`sky_colour.sky_colour_image`: the camera of §6 as
+  the renderer gives it to LuxCore, the picture facing as `skytex` does, its columns wrapping and its rows held at the
+  zenith), computed once per job; through tinted glass (channels passing more than 0.001 apart) it is scaled per
+  channel by the transmission over its largest channel, in linear light. The sky's radiance: the film's `EMISSION`
+  where s > 0 (what the camera sees directly or through archglass), and for a denoised final image shifted by the
+  denoiser's change there, so that the radiance minus it is what the raw film holds besides the sky.
+- **`final.npz`** carries the three as `sky_mask` (height × width), `sky_colour` and `sky_radiance` (height × width × 3),
+  float32, top row first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file
+  have none, and a 0.2.0 file re-tones byte for byte as before (Review focus 4). §13 says how they are toned.
+- **As measured.** Task 3's window wall (`render-core/tests/test_scene_loader.py`, the `AC_12_3` tests): an open
+  window shows the picture's colour within 2 levels at −1, 0 and +1 EV; a clear archglass window within 2 where it
+  passes 99 % or more and within 3 elsewhere (the pane passes 98.8–100 %, less where the view is oblique; the rest is
+  what the glass reflects), 1 on average; at a window frame's edge a pixel is (1 − s) × the frame + s × the picture's
+  colour within 3 levels, with no halo (Review focus 2). Cost at 1024 × 768 (CPU, WSL): the picture along the camera's
+  rays 0.2 s once per job; each preview 0.05 to 0.10 s more (the sky 7 to 25 % of the image; TH-04: 1 s). The visible-sky figures above (2.89 and 3.54 ×
+  SunFlow) are Plan 2's: the composite changes them, and Task 6's comparison run measures them again.
+
 ## 8. Lights and power conversion (T1, T2, T3)
 
 SH3D light power `P` is unit-less, 0–1 (UI 0–100 %, default 0.5, HomeLight:89). All conversion
@@ -554,12 +599,22 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
 
   where Y is the Rec. 709 luminance (0.2126 R + 0.7152 G + 0.0722 B) of each linear pixel, the mean is taken over
   the image's pixels except the unlit materials' (those they cover by half or more; their own colour is put back after
-  toning, section 5),
+  toning, section 5) and, by day with a sky picture, the sky's (those it covers by half or more, §7; so the day L̄ and
+  the reference luminance move, and the tone values are derived again by the procedure below, Phase 2 look fixes
+  Task 6),
   `a` is the adaptation and L_ref the reference luminance. With `a` = 1 every image is brought to the key, so a night
   render would look as bright as a day one; with `a` = 0 every image gets one fixed exposure, key / L_ref. Between
   them, an image 100 times darker than another gets 100^a times the exposure (a = 0.85: about 5.6 EV more for 6.6
   EV less light), so a lamp-lit night stays darker than the day but readable (AC-31-1). L_ref is the L̄ of a typical day
   home. An image with nothing to measure gets L̄ = L_ref.
+- **The sky at its own colour** (AC-12-3, §7; `tone.display`): by day with a sky picture the image carries the sky's
+  coverage s, the picture's colour D (sRGB, 0 to 1, through the glass's tint) and the radiance S the sky puts in the
+  pixel. After the unlit materials, as they are: where 0 < u + s < 1 (u the unlit coverage of the same pixel) the
+  background is toned from (radiance − S) / (1 − u − s), the sky taken out first (it adds 10^4 and more, so left in it
+  would tone a frame's edge pixels white: a halo); the pixel is then (1 − u − s) × the toned background + u × the unlit
+  colour + s × D × 255. D goes in as it is, with no curve: the picture is an sRGB image already. Where u + s would pass 1
+  the sky takes what the unlit surface leaves. An image without the sky layers is toned exactly as renderer 0.2.0 toned
+  it. `plugin/tools/compare.py`'s L̄ leaves out the same pixels as the automatic exposure (`tone.left_out`).
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 61 times

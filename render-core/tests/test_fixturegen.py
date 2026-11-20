@@ -26,6 +26,8 @@ def load(path):
     {"texture": b"png", "width": 48, "height": 64},
     {"texture": b"corrupt"},
     {"unlit_panel": True},
+    {"sky_texture": b"\x89PNG not decoded here"},
+    {"sky_texture": b"\x89PNG not decoded here", "sun": False},
 ])
 def test_package_is_contract_valid(tmp_path, options):
     render, _ = load(fixturegen.make_package(tmp_path, **options))

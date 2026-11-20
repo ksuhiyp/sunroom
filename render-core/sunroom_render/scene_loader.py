@@ -48,6 +48,9 @@ class SceneStats:
     unlit: bool = False  # a drawn primitive has an unlit material: the job reads the unlit layers from the film
     mesh_lights: int = 0  # `lights.mesh[]` entries that emit: they match geometry and are not black
     area_lights: int = 0  # `lights.area[]` entries that emit: the ceiling lights with an area that are not black
+    # The sky picture (its encoded bytes) when the scene draws it by day, with the sky marker: the job reads the sky
+    # layers from the film and paints the picture's own colour where the camera sees the sky (AC-12-3); else None
+    sky_picture: bytes | None = None
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -81,7 +84,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files,
                                              config.tunables, notes)
     triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop, emitters)
-    sun = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
+    sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
     area_lights = _add_area_lights(scene, props, pkg.render["lights"]["area"], config.tunables, notes)
 
@@ -89,7 +92,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
         raise LoadStopped
     scene.Parse(props)
     apply_camera(scene, pkg.render)
-    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights)
+    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -298,8 +301,9 @@ def _screen_window(width: int, height: int) -> list[float]:
 
 
 def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Path, tunables: dict,
-             notes: list[str]) -> bool:
-    """LuxCore `sun` and `sky2`, or the sky texture, from `environment`; returns whether the sun is on.
+             notes: list[str]) -> tuple[bool, bytes | None]:
+    """LuxCore `sun` and `sky2`, or the sky texture, from `environment`; returns whether the sun is on, and the sky
+    picture's bytes when the scene draws it by day (SceneStats.sky_picture), else None.
 
     The physical sky needs the sun's direction to orient it, so a scene without sun has no `sky2` (the contract has
     `sky.mode` "none" at night). The sky texture (G11) is an `infinite` light (`_add_sky_texture`) by day and at night,
@@ -308,13 +312,13 @@ def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Pa
     textured = sky["mode"] == "texture" and _add_sky_texture(props, sky["texture"], sun["enabled"], gltf, lux, tunables,
                                                              notes)
     if not sun["enabled"]:
-        return False
+        return False, None
     lights = {"sun": "sun"} if sky["mode"] == "none" or textured else {"sun": "sun", "sky": "sky2"}
     for name, kind in lights.items():
         _set(props, {f"scene.lights.{name}.type": kind,
                      f"scene.lights.{name}.dir": [float(x) for x in sun["direction"]],
                      f"scene.lights.{name}.turbidity": float(sun["turbidity"])})
-    return True
+    return True, (gltf.images[sky["texture"]["image"]] if textured else None)
 
 
 # LuxCore's `infinite` light reads the direction d of its own frame at u = atan2(d.y, d.x) / 2 pi (u 0 at +X, a quarter

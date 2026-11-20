@@ -4,7 +4,8 @@
 The room is 4 x 4 x 2.5 m with its floor corner at the origin, walls facing inward, a window
 opening in the south wall (y = 0) covered by a glass quad, one point light, and a ground plane
 1 mm under the floor. Vertex data is in contract frame C under one SH3D_world root. `make_package(unlit_panel=True)`
-adds an unlit panel (SH3D's "lighting disabled", contract section 5) between the camera and the window wall.
+adds an unlit panel (SH3D's "lighting disabled", contract section 5) between the camera and the window wall;
+`make_package(sky_texture=png)` puts a sky picture (contract section 7, G11) in place of the physical sky.
 """
 import hashlib
 import io
@@ -153,13 +154,15 @@ def _material(name: str, colour: list, **pbr) -> dict:
 
 
 def make_package(folder: Path, *, glass=True, point_light=True, sun=True, texture=None,
-                 width=WIDTH, height=HEIGHT, unlit_panel=False) -> Path:
+                 width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
     b"corrupt", embedded as they are. The glass quad is transmissive with the default IOR (TH-12).
     `unlit_panel` adds a quad of colour PANEL_COLOUR with `KHR_materials_unlit` (as the exporter writes it), 1 m in front
-    of the window wall and facing the camera; it is not part of TRIANGLES.
+    of the window wall and facing the camera; it is not part of TRIANGLES. `sky_texture` (PNG bytes, an equirectangular
+    map) becomes glTF image of its own, used by no texture, and `sky.mode` "texture" at `sky.textureGain`, by day and at
+    night, as the exporter writes it.
     """
     config = load_config()
     units, draft = config.tunables["lightUnits"], config.tunables["presets"]["draft"]
@@ -205,6 +208,12 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     camera = gltf.add("cameras", {"type": "perspective", "perspective": perspective})
     nodes["camera"] = gltf.node(name="camera", camera=camera, translation=list(CAMERA), rotation=CAMERA_ROTATION)
 
+    sky = None
+    if sky_texture is not None:
+        image = gltf.add("images", {"bufferView": gltf.view(sky_texture), "mimeType": "image/png"})
+        sky = {"mode": "texture", "texture": {"image": image, "xOffset": 0.0, "mirroredBelowHorizon": True,
+                                              "gain": config.tunables["sky"]["textureGain"]}}
+
     if used:
         gltf.doc["extensionsUsed"] = sorted(used)
     gltf.doc["buffers"] = [{"byteLength": len(gltf.data)}]
@@ -213,13 +222,14 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "room.glb").write_bytes(glb)
-    render = _render_json(units, draft, nodes, hashlib.sha256(glb).hexdigest(), power_W, width, height, sun, point_light)
+    render = _render_json(units, draft, nodes, hashlib.sha256(glb).hexdigest(), power_W, width, height, sun, point_light,
+                          sky)
     path = folder / "room.sh3d_render.json"
     path.write_text(json.dumps(render, indent=2), encoding="utf-8")
     return path
 
 
-def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light) -> dict:
+def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None) -> dict:
     elevation = 60.0 if sun else -30.0  # degrees; the sun shines in through the south window
     objects = [("sh3d:ground", "ground", ["ground"]), ("room-1", "room", ["floor", "ceiling"]), ("wall-1", "wall", ["walls"]),
                ("window-1", "furniture", ["glass"]), ("pieceOfFurniture-lamp-1", "light", ["lamp"]),
@@ -243,7 +253,7 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
                         "localDateTime": "2026-06-21T14:00:00" if sun else "2026-06-21T23:00:00"},
             "sun": {"enabled": sun, "direction": [0, -math.cos(math.radians(elevation)), math.sin(math.radians(elevation))],
                     "elevation_deg": elevation, "azimuth_deg": 180, "turbidity": 6, "gain": 1, "tint": [1, 1, 1]},
-            "sky": {"mode": "physical", "groundAlbedo": [0.2, 0.2, 0.2]} if sun else {"mode": "none"},
+            "sky": sky or ({"mode": "physical", "groundAlbedo": [0.2, 0.2, 0.2]} if sun else {"mode": "none"}),
             "ground": {"node": nodes["ground"], "color": GROUND_COLOR, "textured": False, "topElevation_m": GROUND_TOP_M},
             "homeLightColor": [1, 1, 1],
         },

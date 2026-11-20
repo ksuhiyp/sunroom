@@ -4,7 +4,11 @@
 `radiance` is scene-referred and linear, (height, width, 3) float32 with the top row first (LuxCore's own buffers are
 bottom-up). `unlit_mask` (height, width) and `unlit_colour` (height, width, 3) are the layers of the unlit materials,
 which do not take part in the tone; both are None for a job without any. `tonemap` is the package's
-`imagePipeline.tonemap` (`auto`, `linear` or `filmic`).
+`imagePipeline.tonemap` (`auto`, `linear` or `filmic`). The sky layers (AC-12-3) are those of a day job with a sky
+picture, and None for any other (and in a file of renderer 0.2.0): `sky_mask` (height, width), how much of each pixel the
+sky covers where the camera sees it directly or through architectural glass; `sky_colour` (height, width, 3), the
+picture's own colour along the pixel's ray (sRGB, 0 to 1, through the glass's tint); `sky_radiance` (height, width, 3),
+the radiance the sky puts in the pixel, so that `radiance - sky_radiance` is the rest of it (tone.py).
 
 The file is a plain NumPy archive, uncompressed (reading it back at 1024 x 768 takes 4 ms, compressing would cost far
 more than it saves) and without pickled objects. A layer that is None is left out of it, and loads as None.
@@ -15,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+_LAYERS = ("unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance")  # the optional ones
+
 
 @dataclass
 class LinearImage:
@@ -22,6 +28,9 @@ class LinearImage:
     unlit_mask: np.ndarray | None
     unlit_colour: np.ndarray | None
     tonemap: str
+    sky_mask: np.ndarray | None = None
+    sky_colour: np.ndarray | None = None
+    sky_radiance: np.ndarray | None = None
 
     def save(self, path: Path) -> None:
         """Writes the archive next to `path` and moves it over `path` in one step, so a reader sees the old file or the
@@ -30,7 +39,7 @@ class LinearImage:
         path = Path(path)
         temporary = path.with_name(path.name + ".tmp")
         layers = {"radiance": self.radiance, "tonemap": np.array(self.tonemap)}
-        for name in ("unlit_mask", "unlit_colour"):
+        for name in _LAYERS:
             if getattr(self, name) is not None:
                 layers[name] = getattr(self, name)
         try:
@@ -45,5 +54,5 @@ class LinearImage:
     def load(cls, path: Path) -> "LinearImage":
         with np.load(Path(path), allow_pickle=False) as archive:
             layers = {name: archive[name] for name in archive.files}
-        return cls(layers["radiance"], layers.get("unlit_mask"), layers.get("unlit_colour"),
-                   layers["tonemap"].item())
+        return cls(layers["radiance"], layers.get("unlit_mask"), layers.get("unlit_colour"), layers["tonemap"].item(),
+                   **{name: layers.get(name) for name in _LAYERS[2:]})

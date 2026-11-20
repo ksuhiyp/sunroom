@@ -18,8 +18,9 @@ from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
-from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_RADIANCE, LoadStopped, SceneStats, apply_camera,
-                                         build_scene, camera_fov_deg)
+from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_LIGHT, SKY_MARKER_RADIANCE, LoadStopped, SceneStats,
+                                         apply_camera, build_scene, camera_fov_deg)
+from sunroom_render.sky_colour import sky_colour_image
 
 CONFIG = load_config()
 TOLERANCE = 1e-6
@@ -1186,10 +1187,11 @@ def facing_the_camera(y0, y1, z0, z1, x=WALL_X):
     return [(x, y0, z0), (x, y1, z0), (x, y1, z1), (x, y0, z1)]
 
 
-def window_wall_package(image, *, sun=True, glass_colour=(1, 1, 1), mullion=True, fixed_exposure=False):
+def window_wall_package(image, *, sun=True, glass_colour=(1, 1, 1), mullion=True, fixed_exposure=False, room=False):
     """The window wall under the sky picture `image` (glTF image 0), seen from 1.5 m above the origin along -X, 63
     degrees wide, WINDOW_SIZE. The sun, when on, is high behind the camera, out of the view and of the mirror.
-    `fixed_exposure` makes the tonemap `filmic`, so that toned images compare at one exposure."""
+    `fixed_exposure` makes the tonemap `filmic`, so that toned images compare at one exposure. `room` puts a grey wall
+    1 m behind the camera, facing the windows, as the room a window is seen from: the glass reflects it, not the sky."""
     y0, y1, z0, z1 = OPEN_WINDOW
     g0, g1 = GLAZED_WINDOW[:2]
     wall = [facing_the_camera(-3, 3, 0, z0), facing_the_camera(-3, 3, z1, 3),  # below and above the windows
@@ -1202,6 +1204,8 @@ def window_wall_package(image, *, sun=True, glass_colour=(1, 1, 1), mullion=True
     middle = (bottom + top) / 2
     mirror = [(-2.5 - (z - middle), y, z) for y, z in ((-1.5, bottom), (1.5, bottom), (1.5, top), (-1.5, top))]
     primitives.append(quad(mirror, MIRROR, 3))
+    if room:
+        primitives.append(quad([(1, y, z) for y, z in ((4, 0), (-4, 0), (-4, 4), (4, 4))], WALL, 4))
 
     def matte(colour):
         return {"pbrMetallicRoughness": {"baseColorFactor": [*colour, 1], "roughnessFactor": 1}}
@@ -1283,8 +1287,9 @@ def test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only(tmp_path, device):
     the glass's transmission through architectural glass (a tinted pane gives its tint, per channel), and 0 on the wall
     and in the mirror, which shows the sky by reflection. Through glass each pixel's value is noisy (LuxCore passes a
     camera ray through archglass at random, three times in four, and weights it by 4/3: a standard deviation of 2 to 6 %
-    at 64 to 512 samples, varying from run to run with the render threads), so the glass is held by its mean and median. (Measured on 2.10.1, CPU and CUDA:
-    open 1.000, glass 1.000, tinted (0.5, 0.8, 0.5) 0.500/0.800/0.500, wall and mirror 0. ALPHA gives 0.750 through
+    at 64 to 512 samples, varying from run to run with the render threads), so the glass is held by its mean and
+    median. (Measured on 2.10.1, CPU and CUDA: open 1.000, glass 1.000, tinted (0.5, 0.8, 0.5) 0.500/0.800/0.500, wall
+    and mirror 0. ALPHA gives 0.750 through
     the glass; the sky picture's own light group carries its light on the wall too, 0.39 to 0.65 of the wall's; a
     marker that direct-light sampling can pick (importance 1) lights the wall to 0.71, one that bounced paths can see,
     the wall to 0.80 and the mirror to 0.90.)"""
@@ -1302,3 +1307,186 @@ def test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only(tmp_path, device):
     tinted = marker_coverage(window_wall_package(picture, glass_colour=tint), tmp_path / "tinted", samples,
                              device == "gpu")
     assert pixels_of(tinted, GLAZED_PIXELS).mean(axis=0) == pytest.approx(tint, abs=0.01)
+
+
+def picture_pixels(png):
+    """The 8-bit pixels of a PNG."""
+    with Image.open(io.BytesIO(png)) as image:
+        return np.asarray(image.convert("RGB"))
+
+
+def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
+    """The package rendered on the CPU and read as the engine reads an image that is not denoised: a LinearImage with the
+    sky layers (engine.sky_film_outputs, engine.sky_view, engine.read_sky_layers) and the package's tonemap. `layers`
+    False is Plan 2's render: the scene without the sky marker, the film without the sky outputs."""
+    scene, stats = build_scene(package, work, CONFIG)
+    if not layers:
+        scene.DeleteLight(SKY_MARKER_LIGHT)
+    width, height = package.render["image"]["width"], package.render["image"]["height"]
+    outputs = engine.sky_film_outputs(1, work) if layers else {}
+    film, session = run_session(lux_settings(width, height, work, samples, outputs), scene)
+    radiance = np.zeros((height, width, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
+    sky = (None, None, None)
+    if layers:
+        sky = engine.read_sky_layers(film, engine.sky_view(stats.sky_picture, package.render))
+    del film, session
+    tonemap = package.render.get("imagePipeline", {}).get("tonemap", "auto")
+    return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky)
+
+
+@pytest.mark.parametrize("width, height, forward, up", [
+    (96, 64, (-1, -0.5, 0.3), (0, 0, 1)),  # landscape, turned and looking up a little
+    (64, 96, (-1, -0.6, 0.1), (0, 0.4, 1)),  # portrait, rolled
+])
+def test_AC_12_3_sky_colour_image_matches_the_rendered_sky(tmp_path, width, height, forward, up):
+    """The controller's check of the camera model: with no geometry, LuxCore's sky (the picture through the `infinite`
+    light) and sky_colour_image name the same colour at every pixel inside a block of the test map, and the view holds
+    all four colours (red, green, blue, grey). Linear radiance / gain against the picture's sRGB value decoded with gamma
+    2.2, as the light decodes it: within 5 % of full scale (measured: under 1 %; a camera model that mirrors the picture
+    or the image, or puts the field of view on the wrong side, misses by 100 %). A pixel is inside a block when
+    sky_colour_image gives it and the 5 x 5 pixels round it one of the four colours exactly (LuxCore's pixel filter
+    reaches two pixels, and it blends texels in linear light where sky_colour_image blends their sRGB values)."""
+    png = sky_map()
+    texture = {"image": 0, "xOffset": 0.0, "mirroredBelowHorizon": True, "gain": SKY_GAIN}
+    render = {"image": {"width": width, "height": height},
+              "camera": {"position": [0, 0, 1.5], "forward": list(forward), "up": list(up), "horizontalFov_deg": 100.0},
+              "environment": {"sun": {"enabled": False}, "sky": {"mode": "texture", "texture": texture}},
+              "lights": {"point": [], "mesh": [], "area": []}}
+    package = Package(render, Gltf({"materials": []}, [], [png]), None)
+    rendered = render_rgb(package, tmp_path, white_sky=False, samples=32) / (SKY_GAIN * NIGHT_FACTOR)
+    expected = sky_colour_image(picture_pixels(png), render["camera"], width, height)
+    colours = np.array([RED, GREEN, BLUE, GREY]) / 255
+    classes = np.full((height, width), -1)
+    for index, colour in enumerate(colours):
+        classes[np.abs(expected - colour).max(axis=2) < 1e-3] = index
+    padded = np.pad(classes, 2, mode="edge")
+    neighbours = [padded[r:r + height, c:c + width] for r in range(5) for c in range(5)]
+    inside = np.all([n == classes for n in neighbours], axis=0) & (classes >= 0)
+    assert {int(c) for c in np.unique(classes[inside])} == {0, 1, 2, 3}, "the view holds red, green, blue and grey"
+    assert np.abs(rendered[inside] - expected[inside] ** 2.2).max() <= 0.05
+
+
+@pytest.mark.parametrize("glass", ["open", "glazed"])
+def test_AC_12_3_the_window_shows_the_pictures_colour(tmp_path, glass):
+    """By day, seen from a room, the toned image shows the sky picture's own colour (sky_colour_image x 255) through an
+    open window within 2 levels, at the automatic exposure and one stop either side, while the wall beside it follows the
+    exposure. Through architectural glass it shows the glass's transmission of that colour, the rest being what the glass
+    reflects: LuxCore's archglass passes 98.8 to 100 % across this pane (less where the view is oblique), so with this
+    map's pure red against the room the glazed window is within 3 levels of the picture's colour and within 1 on average
+    (the brief's 2 holds where the glass passes 99 % or more)."""
+    png = sky_map()
+    package = window_wall_package(png, room=True)
+    image = render_with_sky_layers(package, tmp_path)
+    boxes = OPEN_PIXELS if glass == "open" else GLAZED_PIXELS
+    width, height = WINDOW_SIZE
+    picture = pixels_of(sky_colour_image(picture_pixels(png), package.render["camera"], width, height) * 255, boxes)
+    clear = pixels_of(image.sky_mask, boxes) >= 0.99
+    walls = []
+    for offset in EXPOSURE_OFFSETS:
+        rgb, _ = tone.display(image, offset, CONFIG.tunables)
+        error = np.abs(pixels_of(rgb, boxes).astype(float) - picture)
+        assert error[clear].max() <= 2, offset
+        assert error.max() <= (2 if glass == "open" else 3) and error.mean() <= 1, offset
+        walls.append(pixels_of(rgb, WALL_PIXELS[:1]).mean())
+    assert clear.mean() > 0.5
+    assert walls[0] < walls[1] < walls[2]
+
+
+def test_AC_12_3_the_rooms_light_is_unchanged(tmp_path):
+    """R8: the sky marker and the sky layers' film outputs change no light. A white floor lit by the sky picture (and the
+    sun), seen from above: its linear radiance with the layers is within 1 % of Plan 2's render (the scene without the
+    marker, the film without the outputs), per channel."""
+    package = sky_package(sky_map(), floor=True, size=32, **LOOK_DOWN)
+    with_layers = render_with_sky_layers(package, tmp_path / "layers", samples=64)
+    plan2 = render_with_sky_layers(package, tmp_path / "plan2", samples=64, layers=False)
+    assert with_layers.sky_mask.max() == 0  # all floor: no sky seen
+    assert plan2.radiance.mean() > 0
+    assert with_layers.radiance.mean(axis=(0, 1)) / plan2.radiance.mean(axis=(0, 1)) == pytest.approx([1, 1, 1],
+                                                                                                    abs=0.01)
+
+
+def test_AC_12_3_window_frames_blend_without_a_halo(tmp_path):
+    """Review focus 2, as the unlit edges are checked: beside the mullion across the open window, a pixel the sky covers
+    in part (0.2 < s < 0.8) shows (1 - s) x the mullion's toned colour (its middle column, same row) + s x the picture's
+    colour, within 3 levels; no such pixel is brighter than both (a halo would be white)."""
+    png = sky_map()
+    image = render_with_sky_layers(window_wall_package(png), tmp_path, samples=128)
+    rgb, _ = tone.display(image, 0.0, CONFIG.tunables)
+    width, height = WINDOW_SIZE
+    picture = sky_colour_image(picture_pixels(png), window_wall_package(png).render["camera"], width, height) * 255
+    mask = image.sky_mask
+    middle = (19 + 25) // 2  # the mullion spans columns 19.3 to 24.5
+    assert mask[11:41, middle].max() == 0
+    checked = 0
+    for row in range(11, 41):
+        frame = rgb[row, middle].astype(float)
+        for column in (*range(16, 21), *range(23, 28)):
+            s = mask[row, column]
+            if 0.2 < s < 0.8:
+                expected = (1 - s) * frame + s * picture[row, column]
+                assert np.abs(rgb[row, column] - expected).max() <= 3, (row, column, s)
+                assert (rgb[row, column] <= np.maximum(frame, picture[row, column]) + 3).all()
+                checked += 1
+    assert checked > 20
+
+
+def test_AC_12_3_a_mirror_shows_the_physical_sky(tmp_path):
+    """Review focus 1: the sky the mirror reflects is not marked (its pixels have no sky coverage), so they keep the
+    physical render, toned as without the layers; the open window beside it takes the picture's colour."""
+    png = sky_map()
+    package = window_wall_package(png, fixed_exposure=True)
+    image = render_with_sky_layers(package, tmp_path)
+    assert pixels_of(image.sky_mask, MIRROR_PIXELS).max() == 0
+    assert pixels_of(image.sky_mask, OPEN_PIXELS).min() == pytest.approx(1.0, abs=1e-3)
+    physical = LinearImage(image.radiance, None, None, image.tonemap)
+    shown, _ = tone.display(image, 0.0, CONFIG.tunables)
+    plain, _ = tone.display(physical, 0.0, CONFIG.tunables)
+    assert np.array_equal(pixels_of(shown, MIRROR_PIXELS), pixels_of(plain, MIRROR_PIXELS))
+    mirror = pixels_of(image.radiance, MIRROR_PIXELS).mean(axis=0)
+    assert mirror[2] > 2 * mirror[0] and mirror[2] > 2 * mirror[1]  # it reflects the picture's blue zenith
+    assert not np.array_equal(pixels_of(shown, OPEN_PIXELS), pixels_of(plain, OPEN_PIXELS))
+
+
+def test_AC_12_3_no_sky_layer_at_night_or_without_a_picture(tmp_path):
+    """The sky marker (and with it the sky layers, which the engine reads when the stats carry the picture) only by day
+    with a sky picture: not at night (Plan 2's dim sky stays), not with the physical sky, not when the picture cannot be
+    read. By day with a picture the stats carry it and the marker is the scene's one `constantinfinite`, in its own light
+    group, blind to bounced paths, of radiance SKY_MARKER_RADIANCE. (LuxCore does not report a light's `importance`;
+    test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only shows that it lights nothing.)"""
+    png = sky_map()
+
+    def marker_and_picture(package, name):
+        scene, stats = build_scene(package, tmp_path / name, CONFIG)
+        return lights_of_type(scene, "constantinfinite"), stats.sky_picture
+
+    [(marker, props)], picture = marker_and_picture(sky_package(png), "day")
+    assert marker == f"scene.lights.{SKY_MARKER_LIGHT}" and picture == png
+    assert props.Get(f"{marker}.id").GetInt() == SKY_MARKER_GROUP
+    assert props.Get(f"{marker}.color").GetFloats() == pytest.approx([SKY_MARKER_RADIANCE] * 3)
+    for kind in ("diffuse", "glossy", "specular"):
+        assert props.Get(f"{marker}.visibility.indirect.{kind}.enable").GetBool() is False
+    physical = sky_package(png)
+    physical.render["environment"]["sky"] = {"mode": "physical"}
+    for name, package in (("night", sky_package(png, sun=False)), ("physical", physical),
+                          ("unreadable", sky_package(b"corrupt"))):
+        assert marker_and_picture(package, name) == ([], None), name
+
+
+def test_AC_12_3_the_sun_seen_directly_is_not_sky(tmp_path):
+    """Design section 6.3, "not the sun": looking at the sun through the sky picture, the sun's disc (radiance far above
+    the sky's) keeps LuxCore's render, sky coverage 0, and the sky around it is marked; only a ring of a few pixels round
+    the disc is left out with it (the pixel filter spreads the disc)."""
+    width = 64
+    fov_deg = 6.0
+    package = sky_package(sky_map(), forward=SUN_DIRECTION, up=(0, 0, 1), fov_deg=fov_deg, size=width)
+    image = render_with_sky_layers(package, tmp_path, samples=16)
+    luminance = tone.luminance(image.radiance)
+    disc = luminance > 10 * np.median(luminance)
+    assert 4 < disc.sum() < 200
+    assert image.sky_mask[disc].max() == 0
+    left_out = image.sky_mask < 0.5
+    pixel_deg = fov_deg / width
+    radius_px = (0.2664 + 3 * pixel_deg) / pixel_deg
+    assert left_out.sum() <= math.pi * radius_px ** 2
+    assert image.sky_mask[0:5].min() == pytest.approx(1.0)  # the sky away from the sun is marked

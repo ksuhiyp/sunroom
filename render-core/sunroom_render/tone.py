@@ -9,7 +9,7 @@
     k = key / (L̄^a · L_ref^(1 − a)),    auto_EV = log2(k)
 
 where L̄ is the log-average Rec. 709 luminance of the image, exp(mean(log(max(Y, luminanceFloor)))), over the pixels
-not excluded (those the unlit materials cover by half or more), `a` the adaptation (1: every image as bright as the key,
+not excluded (those the unlit materials or the sky cover by half or more), `a` the adaptation (1: every image as bright as the key,
 a night render as bright as a day one; 0: one fixed exposure for all) and L_ref the reference luminance (the L̄ of a
 typical day home). The four values are `tone` in config/tunables.json.
 
@@ -19,6 +19,15 @@ background (they add almost nothing of their own), so the background is toned un
 (R21: weighted twice, an m = 0.5 edge came out 8 to 10 levels too dark); after the exposure, the curve and the sRGB
 encoding, the pixel is (1 - m) x the toned background + m x sRGB(clip(c, 0, 1)): the colour as SH3D has it, at every
 exposure. At m = 0 and m = 1 that changes nothing: the pixel as it is, or the colour.
+
+The sky by day (AC-12-3, design section 6.3) is put back the same way, after the unlit materials: where the camera sees the
+sky picture, directly or through architectural glass, the image carries the sky's coverage s, the picture's own colour D
+(sRGB, 0 to 1, already through the glass's tint) and the radiance the sky puts in the pixel, S. Unlike an unlit surface
+the sky adds a great deal of its own (10^4 and more, far above a room), so S is taken out first: the background is
+(radiance - S) / (1 - u - s), u the unlit coverage of the same pixel, and the pixel is (1 - u - s) x the toned background
++ u x the unlit colour + s x D x 255. Left in, the sky would tone a window frame's edge pixels white (a halo). D is shown as
+it is, with no curve: the picture is an sRGB image already. Where u + s would pass 1 the sky gets what the unlit surface
+leaves (1 - u). The sky's light in the room is not touched: only how the sky itself looks where the camera sees it.
 """
 import math
 
@@ -76,26 +85,89 @@ def srgb_encode(x):
     return np.where(x <= _SRGB_KNEE, 12.92 * x, 1.055 * np.power(np.maximum(x, _SRGB_KNEE), 1 / 2.4) - 0.055)
 
 
+def srgb_decode(x):
+    """The inverse of srgb_encode: sRGB values in [0, 1] to linear ones."""
+    return np.where(x <= 12.92 * _SRGB_KNEE, x / 12.92, np.power((np.maximum(x, 12.92 * _SRGB_KNEE) + 0.055) / 1.055, 2.4))
+
+
 def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.ndarray, float]:
     """`image` toned for display: (8-bit sRGB, (height, width, 3), top row first; the automatic EV used, 0.0 unless
     the tonemap is `auto`). `exposure_ev` is the brightness offset on top of the automatic exposure for `auto`, and
     the whole exposure for `filmic` and `linear`. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit
-    values are always defined. Unlit pixels are put back as the module docstring says (their background un-weighted
-    first, then blended)."""
+    values are always defined. Unlit pixels, then the sky, are put back as the module docstring says (their background
+    un-weighted first, then blended); an image without those layers is toned exactly as renderer 0.2.0 toned it."""
     if image.tonemap not in TONEMAPS:
         raise ValueError(f"unknown tonemap {image.tonemap!r}")
-    auto = auto_ev(image.radiance, tunables, image.unlit_mask) if image.tonemap == "auto" else 0.0
-    scaled = image.radiance * np.float32(2.0 ** (auto + exposure_ev))
-    np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
     unlit = image.unlit_mask is not None and image.unlit_colour is not None
-    coverage = np.clip(image.unlit_mask, 0, 1) if unlit else None  # a NaN stays NaN: it covers nothing below
-    if unlit:
+    sky = image.sky_mask is not None and image.sky_colour is not None
+    auto = auto_ev(image.radiance, tunables, left_out(image)) if image.tonemap == "auto" else 0.0
+    scale = np.float32(2.0 ** (auto + exposure_ev))
+    scaled = image.radiance * scale
+    np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+    unlit_coverage = np.clip(image.unlit_mask, 0, 1) if unlit else None  # a NaN stays NaN: it covers nothing below
+    coverage = unlit_coverage
+    if sky:
+        sky_coverage, coverage = _sky_coverage(image.sky_mask, unlit_coverage)
+        _take_out_the_sky(scaled, sky_coverage, image.sky_radiance, scale)
+    if coverage is not None:
         _unweight_background(scaled, coverage)
     curved = np.clip(scaled, 0, 1) if image.tonemap == "linear" else filmic(scaled)
     encoded = srgb_encode(curved) * 255
+    if sky:
+        seen = sky_coverage > 0
+        background = encoded[seen]  # a copy: the toned background, before the unlit colour goes in
     if unlit:
-        _put_back_unlit(encoded, coverage, image.unlit_colour)
+        _put_back_unlit(encoded, unlit_coverage, image.unlit_colour)
+    if sky:
+        _put_back_sky(encoded, seen, sky_coverage, background, image.sky_colour)
     return (encoded + 0.5).astype(np.uint8), auto
+
+
+def left_out(image: LinearImage) -> np.ndarray | None:
+    """What the automatic exposure leaves out of an image (auto_ev's `exclude`: the pixels at 0.5 and more): the unlit
+    materials' coverage and the sky's, whichever the image has (a NaN in either leaves the pixel out); None when it has
+    neither. plugin/tools/compare.py takes L̄ over the same pixels."""
+    unlit, sky = image.unlit_mask, image.sky_mask
+    if sky is None or image.sky_colour is None:
+        return unlit
+    return sky if unlit is None or image.unlit_colour is None else np.maximum(unlit, sky)
+
+
+def _sky_coverage(sky_mask: np.ndarray, unlit_coverage: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+    """(the sky's coverage s, the pixel's whole coverage u + s), s in [0, 1] and at most what the unlit surface leaves,
+    1 - u (a NaN unlit coverage leaves it all). A NaN sky coverage stays NaN: it covers nothing below."""
+    sky_coverage = np.clip(sky_mask, 0, 1)
+    if unlit_coverage is None:
+        return sky_coverage, sky_coverage
+    sky_coverage = np.fmin(sky_coverage, 1 - unlit_coverage)
+    return sky_coverage, np.where(np.isnan(unlit_coverage), sky_coverage, unlit_coverage + sky_coverage)
+
+
+def _take_out_the_sky(scaled: np.ndarray, sky_coverage: np.ndarray, sky_radiance: np.ndarray | None,
+                      scale: np.float32) -> None:
+    """Takes the sky's own radiance (`sky_radiance` x `scale`, the exposure) out of `scaled` (changed in place) where the
+    sky covers the pixel in part (0 < s < 1): what is left is (1 - s) x the background, which _unweight_background then
+    un-weights. Not at s = 1 (the background has no weight). A sky radiance that is NaN or infinite takes nothing out; the
+    result is never below 0."""
+    if sky_radiance is None:
+        return
+    partly = (sky_coverage > 0) & (sky_coverage < 1)
+    if partly.any():
+        own = np.nan_to_num(sky_radiance[partly], nan=0.0, posinf=0.0, neginf=0.0) * scale
+        scaled[partly] = np.maximum(scaled[partly] - own, 0)
+
+
+def _put_back_sky(encoded: np.ndarray, seen: np.ndarray, sky_coverage: np.ndarray, background: np.ndarray,
+                  colour: np.ndarray) -> None:
+    """Blends the picture's own colour D into `encoded` (sRGB x 255, float, changed in place) at the pixels the sky covers
+    (`seen`), by its coverage s, in place of s of the toned `background` (those pixels' toned background, taken before the
+    unlit colour went in): pixel + s x (D x 255 - background). With no unlit surface in the pixel that is (1 - s) x the
+    background + s x D x 255. A colour that is NaN or infinite is black, D is clipped to [0, 1]."""
+    if not seen.any():
+        return
+    weight = sky_coverage[seen][:, None]
+    own = np.clip(np.nan_to_num(colour[seen], nan=0.0, posinf=0.0, neginf=0.0), 0, 1) * 255
+    encoded[seen] += weight * (own - background)
 
 
 def _unweight_background(scaled: np.ndarray, coverage: np.ndarray) -> None:

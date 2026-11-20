@@ -36,11 +36,19 @@ which exposure its preview has, and `done.exposure` which one final.png has: a v
 not in it, and the client re-tones. `retone` tones a finished job's final.npz again into its final.png, without
 LuxCore, for any job folder.
 
+The sky by day (AC-12-3): a job whose scene draws the sky picture by day (SceneStats.sky_picture) reads three sky layers
+for every preview and the final image (read_sky_layers): the sky marker's coverage, the picture's own colour along each
+pixel's ray (sky_view, computed once per job: the camera is fixed) and the sky's share of the radiance, which tone.display
+puts back as it puts back the unlit materials. The room's light is not touched.
+
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
 compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image. A package with the
 sun off takes `render.nightSampleFactor` times the preset's samples and time (night_halts; 1 is off).
 """
+import functools
+import io
+import math
 import os
 import threading
 import time
@@ -61,13 +69,24 @@ from sunroom_render.devices import Probe
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
-from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
+from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_RADIANCE, LoadStopped, SceneStats, apply_camera,
+                                         build_scene)
+from sunroom_render.sky_colour import camera_rays, picture_along
 
 DEVICES = ("auto", "gpu", "cpu")
 PREVIEW, LINEAR = 0, 1  # image pipeline indices (module docstring: why the preview is 0); LINEAR only when denoising
 STOPPED_NOTE = "stopped: not denoised"  # ruling R17
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
+# The sun's disc is not sky (design section 6.3): LuxCore 2.10.1's `sun` at relsize 1 has the angular radius asin(sun
+# radius / mean distance) = asin(695500 / 149600000) (its source's two constants, in km); the pixel filter spreads the disc
+# by up to SUN_MARGIN_PX pixels (test_AC_12_3_the_sun_seen_directly_is_not_sky measures it)
+SUN_HALF_ANGLE_DEG = math.degrees(math.asin(695500 / 149600000))
+SUN_MARGIN_PX = 2
+_TINT_EPSILON = 1e-3  # a glass whose channels pass within this of each other is clear: the picture's colour as it is
+SETTLE_RADIUS_PX = 7  # the sky's coverage inside a window is averaged over a 15 x 15 box (_settled)
+SETTLE_FLOOR = 0.05  # a mark below this is no sky: a wall, a frame, the pixel filter's tail beside them
+SETTLE_NEAR = 0.9  # near a window's edge, a mark this close to the window's mean is taken as the window's
 
 
 @dataclass
@@ -166,6 +185,8 @@ class RenderJob:
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
         self._unlit = False  # the scene has unlit materials: previews and the final image carry their layers
+        self._sky_picture: bytes | None = None  # the scene draws this sky picture by day: the images carry the sky layers
+        self._sky: SkyView | None = None  # the picture along the job's camera rays, once rendering starts
 
     def set_exposure(self, exposure_ev: float) -> None:
         """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
@@ -238,11 +259,13 @@ class RenderJob:
                     if stats is not None:  # None: a stop ended the build
                         notes = list(stats.notes) + notes
                         self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
+                        self._sky_picture = stats.sky_picture
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
                 if not self._stop.is_set():
-                    settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun)
+                    settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun,
+                                              self._sky_picture is not None)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
                         preparing = not lux.config.HasCachedKernels()
@@ -255,6 +278,8 @@ class RenderJob:
                 if stopped:
                     png, exr, exposure = self._write_blank(folder, width, height, tonemap)
                 else:
+                    if self._sky_picture is not None:  # once per job, for every preview and the final image
+                        self._sky = sky_view(self._sky_picture, render)
                     began = time.monotonic()
                     lux.session.Start()
                     rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)
@@ -356,9 +381,9 @@ class RenderJob:
         return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
 
     def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
-                  denoise: bool, unlit: bool, sun: bool) -> pyluxcore.Properties:
+                  denoise: bool, unlit: bool, sun: bool, sky: bool = False) -> pyluxcore.Properties:
         """The job's LuxCore settings; `sun` is the package's `environment.sun.enabled` (the firefly clamp's
-        choice, radiance_clamp)."""
+        choice, radiance_clamp); `sky` that the scene draws its sky picture by day (the sky layers' outputs)."""
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -401,6 +426,8 @@ class RenderJob:
                        "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
         if unlit:  # the unlit layers (read_unlit_layers), numbered after outputs 0 and 1 and, when denoising, 2 and 3
             values |= unlit_film_outputs(4 if denoise else 2, folder)
+        if sky:  # the sky layers (read_sky_layers), after those
+            values |= sky_film_outputs(2 + 2 * denoise + 2 * unlit, folder)
         # Linear images only: the renderer tones them (tone.display). PREVIEW is an identity, LINEAR guided OIDN alone
         values |= {f"film.imagepipelines.{PREVIEW}.0.type": "TONEMAP_LINEAR",
                    f"film.imagepipelines.{PREVIEW}.0.scale": 1.0}
@@ -466,7 +493,9 @@ class RenderJob:
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
         exposure_ev = self._exposure()
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        rgb, _ = tone.display(LinearImage(radiance[::-1], mask, colour, tonemap), exposure_ev, self._config.tunables)
+        sky = read_sky_layers(film, self._sky) if self._sky is not None else (None, None, None)
+        rgb, _ = tone.display(LinearImage(radiance[::-1], mask, colour, tonemap, *sky), exposure_ev,
+                              self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
 
     def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str],
@@ -486,7 +515,10 @@ class RenderJob:
         # skips it
         denoise = denoise and lit and not stopped
         began = time.monotonic()
+        raw = None
         if denoise:
+            if self._sky is not None:
+                raw = radiance[::-1].copy()  # the sky's share is that of the raw film: rebase_on_denoised
             linear = pyluxcore.Properties()
             linear.Set(pyluxcore.Property("index", LINEAR))
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, linear)
@@ -495,7 +527,10 @@ class RenderJob:
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        image = LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap)
+        sky = read_sky_layers(film, self._sky) if self._sky is not None else (None, None, None)
+        if raw is not None:
+            rebase_on_denoised(sky[0], sky[2], radiance[::-1], raw)
+        image = LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, *sky)
         png, exposure = self._write_toned(image, folder)
         denoise_s = time.monotonic() - began if denoise else 0.0
         return png, exr, denoise_s, exposure
@@ -609,6 +644,157 @@ def read_unlit_layers(film) -> tuple[np.ndarray, np.ndarray]:
     if covered.any():  # a scene with unlit materials the camera does not see leaves both layers empty
         colour[covered] = carried[covered] / (UNLIT_GAIN * mask[covered][:, None])
     return np.ascontiguousarray(mask), colour
+
+
+def sky_film_outputs(first: int, folder: Path) -> dict[str, object]:
+    """LuxCore film outputs `film.outputs.<first>` and `<first + 1>` for the sky by day (AC-12-3): RADIANCE_GROUP for the
+    sky marker's group (scene_loader.SKY_MARKER_GROUP), the marker's radiance x the share of each pixel's camera paths
+    that reach the environment directly or through architectural glass (x the glass's transmission), and EMISSION, the
+    radiance of the lights the camera sees there, the sky's share of the pixel; `read_sky_layers` reads them. `first` must
+    be above the numbers of the outputs the job already has. Neither is ever written (the engine saves its own images),
+    but LuxCore wants a file name in a format it can write: `.exr`."""
+    return {
+        f"film.outputs.{first}.type": "RADIANCE_GROUP",
+        f"film.outputs.{first}.id": SKY_MARKER_GROUP,
+        f"film.outputs.{first}.filename": str(Path(folder) / "sky-mark.exr"),
+        f"film.outputs.{first + 1}.type": "EMISSION",
+        f"film.outputs.{first + 1}.filename": str(Path(folder) / "sky-emission.exr"),
+    }
+
+
+@dataclass(frozen=True)
+class SkyView:
+    """The sky picture as a job's camera sees it, worked out once per job (the camera is fixed) and used for every preview
+    and the final image."""
+    colour: np.ndarray  # (height, width, 3) float32, top row first: the picture's sRGB colour along each pixel's ray
+    beside_sun: np.ndarray  # (height, width) float32: 0 where the ray meets the sun's disc (it is not sky), else 1
+
+
+def sky_view(picture: bytes, render: dict) -> SkyView:
+    """The SkyView of the sky picture `picture` (encoded image bytes, SceneStats.sky_picture) for the package's camera and
+    image size (sky_colour). By day, the pixels whose ray passes within the sun's angular radius plus SUN_MARGIN_PX pixels
+    of `environment.sun.direction` are the sun's, not the sky's."""
+    with Image.open(io.BytesIO(picture)) as image:
+        pixels = np.asarray(image.convert("RGB"))
+    camera, size = render["camera"], render["image"]
+    rays = camera_rays(camera, size["width"], size["height"])
+    beside_sun = np.ones(rays.shape[:2], dtype=np.float32)
+    sun = render["environment"]["sun"]
+    if sun["enabled"]:
+        towards = np.asarray(sun["direction"], dtype=np.float64)
+        pixel = math.radians(camera["horizontalFov_deg"]) / size["width"]  # a pixel's angle at the centre, the largest
+        limit = math.cos(math.radians(SUN_HALF_ANGLE_DEG) + SUN_MARGIN_PX * pixel)
+        beside_sun[rays @ (towards / np.linalg.norm(towards)) >= limit] = 0
+    return SkyView(picture_along(pixels, rays), beside_sun)
+
+
+def read_sky_layers(film, view: SkyView) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The sky layers of a film that has `sky_film_outputs`: (mask, colour, radiance), float32, top row first.
+
+    `mask` (height, width) is how much of each pixel the sky covers, 0 to 1: the marker's light group over its radiance,
+    its largest channel (the glass's clearest), averaged inside windows (_settled) and 0 at the sun. `colour` (height,
+    width, 3) is the picture's colour from `view`, through the glass's tint where the sky is seen through tinted glass
+    (_through_glass). `radiance` (height, width, 3) is the film's EMISSION where the mask is above 0 and 0 elsewhere: the
+    radiance the sky puts in the pixel, sample for sample the part of the raw film's radiance it accounts for (lamps the
+    camera sees are in EMISSION too, and are left out with the mask)."""
+    height, width = film.GetHeight(), film.GetWidth()
+    marked = np.empty((height, width, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, marked, SKY_MARKER_GROUP)
+    emitted = np.empty((height, width, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.EMISSION, emitted)
+    seen = marked[::-1] / np.float32(SKY_MARKER_RADIANCE)  # LuxCore's rows run bottom-up
+    mask = _settled(seen.max(axis=2)) * view.beside_sun
+    sky = mask > 0
+    radiance = np.zeros((height, width, 3), dtype=np.float32)
+    radiance[sky] = emitted[::-1][sky]
+    return np.ascontiguousarray(mask, dtype=np.float32), _through_glass(view.colour, seen, sky), radiance
+
+
+def _settled(seen: np.ndarray) -> np.ndarray:
+    """The sky's coverage, 0 to 1, from the mark `seen` (its largest channel, not clipped), with the noise of glass
+    taken out inside windows.
+
+    LuxCore passes a camera ray through architectural glass at random (three times in four, weighted by 4/3), so the mark
+    through glass is noisy: a standard deviation of 2 to 6 % at 64 to 512 samples and about 26 % at 16, from pixel to
+    pixel (Task 3), which the sky's colour would take as speckle over a denoised image. A pixel is unmarked below
+    SETTLE_FLOOR (a wall, a frame; the pixel filter's faint tails beside them); a window's settled pixels are the marked
+    ones with no unmarked pixel within 4 pixels (the filter spreads an edge over two or three, and leaves 1 % of it on the
+    third: a window's mean taken there came out 1 % low at its corners). A marked pixel with no unmarked one within 2
+    pixels, or whose mark is at least SETTLE_NEAR times the mean round it, takes that mean: the mean of the mark over the
+    settled pixels in the (2 SETTLE_RADIUS_PX + 1)^2 box round it. The slope of an edge and a bar
+    across a window keep their own coverage; the open sky, 1 all round, stays 1. Measured on Task 3's window wall: inside
+    the glazed window the colour stays within 2 to 3 levels of the picture's at 16, 64 and 256 samples (unsettled: up to
+    21 levels at 64); against a 1024-sample render the window's mean error falls from 3.1 to 1.0 levels at 64 samples, its
+    anti-aliased rim keeping some noise (99th percentile 13 levels, with a bright sky reflected in the glass); an open
+    window's coverage moves by at most 0.1, at pixels 90 % covered or more. Windows of different glass within the box's
+    reach are averaged together. Only the rectangle round the marked pixels is worked on (a window is a small part of
+    most images)."""
+    settled = np.clip(seen, 0, 1).astype(np.float32)
+    marked = seen >= SETTLE_FLOOR
+    if not marked.any():
+        return settled
+    rows, columns = np.flatnonzero(marked.any(axis=1)), np.flatnonzero(marked.any(axis=0))
+    margin = 4  # unmarked pixels round the rectangle, where the image has them, for the distance tests
+    part = (slice(max(rows[0] - margin, 0), rows[-1] + margin + 1),
+            slice(max(columns[0] - margin, 0), columns[-1] + margin + 1))
+    seen, marked = seen[part], marked[part]
+    near = [(~marked).astype(np.float32)]  # near[k]: an unmarked pixel within k pixels
+    for _ in range(4):
+        near.append(_spread(near[-1], np.maximum))
+    weight = (near[4] == 0).astype(np.float64)
+    count = _box_sum(weight, SETTLE_RADIUS_PX)
+    mean = _box_sum(seen * weight, SETTLE_RADIUS_PX) / np.maximum(count, 1)
+    take = marked & (count > 0) & ((near[2] == 0) | (seen >= SETTLE_NEAR * mean))
+    settled[part][take] = np.clip(mean[take], 0, 1)
+    return settled
+
+
+def _spread(values: np.ndarray, pick) -> np.ndarray:
+    """`pick` (np.maximum, say) of the 3 x 3 pixels round each pixel; the image's edge pixels stand for the ones beyond
+    it."""
+    height, width = values.shape
+    padded = np.pad(values, 1, mode="edge")
+    return functools.reduce(pick, [padded[row:row + height, column:column + width]
+                                   for row in range(3) for column in range(3)])
+
+
+def _box_sum(values: np.ndarray, radius: int) -> np.ndarray:
+    """The sum of `values` (float64) over the (2 radius + 1)^2 box round each pixel, cut at the image's edges (a
+    summed-area table: the cost does not grow with the box)."""
+    table = np.pad(np.cumsum(np.cumsum(values, axis=0), axis=1), ((1, 0), (1, 0)))
+    height, width = values.shape
+    rows, columns = np.arange(height), np.arange(width)
+    top, bottom = np.clip(rows - radius, 0, height), np.clip(rows + radius + 1, 0, height)
+    left, right = np.clip(columns - radius, 0, width), np.clip(columns + radius + 1, 0, width)
+    return (table[np.ix_(bottom, right)] - table[np.ix_(top, right)] - table[np.ix_(bottom, left)]
+            + table[np.ix_(top, left)])
+
+
+def _through_glass(colour: np.ndarray, seen: np.ndarray, sky: np.ndarray) -> np.ndarray:
+    """`colour` (sRGB) with the glass's tint at the `sky` pixels seen through tinted glass: per channel, the mark over its
+    largest channel, the glass's transmission next to its clearest channel, applied in linear light. Open windows and
+    clear glass (the channels within _TINT_EPSILON) keep the picture's colour as it is; then `colour` itself is returned,
+    shared by the job's images (nothing changes it)."""
+    marks = seen[sky]
+    tint = np.clip(marks / np.maximum(marks.max(axis=1, keepdims=True), np.float32(1e-30)), 0, 1)
+    tinted = tint.min(axis=1) < 1 - _TINT_EPSILON
+    if not tinted.any():
+        return colour
+    rows, columns = np.nonzero(sky)
+    rows, columns = rows[tinted], columns[tinted]
+    result = colour.copy()
+    result[rows, columns] = tone.srgb_encode(tint[tinted] * tone.srgb_decode(colour[rows, columns]))
+    return result
+
+
+def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.ndarray, raw: np.ndarray) -> None:
+    """For a denoised final image: changes `sky_radiance` (in place) where the sky covers the pixel so that the denoised
+    radiance minus it is what the raw film holds besides the sky (raw - EMISSION), as for an image that is not denoised.
+    Through glass the sky's share follows the raw film's random pass-throughs, which the denoiser smooths away: the
+    denoised radiance minus the raw share would leave bright and dark specks of sky in the background tone.display puts
+    back. `denoised` and `raw` are top row first."""
+    sky = mask > 0
+    sky_radiance[sky] += denoised[sky] - raw[sky]
 
 
 def retone(job: Path, exposure_ev: float, config: Config) -> dict:

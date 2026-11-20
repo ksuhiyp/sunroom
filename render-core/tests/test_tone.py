@@ -307,3 +307,136 @@ def test_non_finite_unlit_layers_tone_as_defined_pixels():
         warnings.simplefilter("error")
         rgb, auto = tone.display(damaged, 0.0, TUNABLES)
     assert rgb.dtype == np.uint8 and math.isfinite(auto)
+
+
+# The sky at its own colour (AC-12-3): where the camera sees the sky picture (directly or through glass) the image carries
+# its coverage s, the picture's own colour D (sRGB, 0 to 1) and the radiance the sky puts in the pixel, S. The sky is
+# toned out of the pixel and D put in, as the unlit materials' colour is, after them.
+WINDOW = (slice(0, 2), slice(1, 4))  # rows and columns of the sky in the 4 x 6 test image
+PICTURE = (0.3, 0.55, 0.9)  # the picture's colour there, sRGB
+SKY_RADIANCE = 2e4  # the sky's radiance through a window by day, linear: far above the room's
+
+
+def with_sky(radiance, coverage=1.0, sky=SKY_RADIANCE, colour=PICTURE, tonemap="auto", unlit=None):
+    """`radiance` as it is, with the sky layers over WINDOW: coverage s, colour D and radiance S = s x `sky` (the sky's
+    share of the pixel). `unlit` is (mask, colour) layers to add, or None."""
+    mask = np.zeros(SHAPE, dtype=np.float32)
+    mask[WINDOW] = coverage
+    picture = np.zeros((*SHAPE, 3), dtype=np.float32)
+    picture[WINDOW] = colour
+    seen = np.zeros((*SHAPE, 3), dtype=np.float32)
+    seen[WINDOW] = coverage * sky
+    unlit_mask, unlit_colour = (None, None) if unlit is None else unlit
+    return LinearImage(radiance, unlit_mask, unlit_colour, tonemap, mask, picture, seen)
+
+
+def picture_8_bit(colour=PICTURE):
+    """The brief's expected pixel: the picture's own sRGB colour x 255, rounded."""
+    return np.rint(np.clip(np.array(colour, dtype=np.float32), 0, 1) * 255).astype(int)
+
+
+@pytest.mark.parametrize("tonemap", tone.TONEMAPS)
+@pytest.mark.parametrize("offset", [-1.0, 0.0, 1.0])
+def test_AC_12_3_sky_pixels_are_the_pictures_colour_at_any_exposure(tonemap, offset):
+    """Where the sky covers the pixel the image shows the picture's colour as it is (no curve), within a level, whatever
+    the exposure and the tonemap; the pixels beside it are toned as without the sky, which takes no part in the automatic
+    exposure either."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    rgb, _ = tone.display(with_sky(radiance, tonemap=tonemap), offset, TUNABLES)
+    assert np.abs(rgb[WINDOW].astype(int) - picture_8_bit()).max() <= 1
+    expected, _ = tone.display(image(grey(0.5), tonemap), offset, TUNABLES)
+    outside = np.ones(SHAPE, dtype=bool)
+    outside[WINDOW] = False
+    assert np.array_equal(rgb[outside], expected[outside])
+
+
+@pytest.mark.parametrize("tonemap", ["filmic", "linear"])
+@pytest.mark.parametrize("coverage", [0.25, 0.5, 0.75])
+def test_AC_12_3_sky_coverage_blends_over_the_true_background(tonemap, coverage):
+    """Review focus 2: a pixel a window frame covers in part holds (1 - s) x the frame and s x the sky; the sky's share S
+    is taken out before the frame is un-weighted, so the pixel shows (1 - s) of the toned frame and s of the picture's
+    colour, within a level. Left in, the sky (10^5 times the frame) would tone the pixel white: a halo round every
+    frame."""
+    frame = 0.4  # linear, in the curve's middle for both tonemaps
+    radiance = grey(frame)
+    radiance[WINDOW] = (1 - coverage) * frame + coverage * SKY_RADIANCE
+    rgb, _ = tone.display(with_sky(radiance, coverage, tonemap=tonemap), 0.0, TUNABLES)
+    toned, _ = tone.display(image(grey(frame), tonemap), 0.0, TUNABLES)
+    expected = (1 - coverage) * toned[WINDOW].astype(float) + coverage * picture_8_bit()
+    assert np.abs(rgb[WINDOW] - expected).max() <= 1.0, (tonemap, coverage)
+    halo = with_sky(radiance, coverage, tonemap=tonemap)
+    halo.sky_radiance = None  # nothing taken out: what the test guards against
+    assert (tone.display(halo, 0.0, TUNABLES)[0][WINDOW] - expected).min() > 10  # brighter: toward white
+
+
+def test_AC_12_3_the_sky_comes_after_the_unlit_layer():
+    """A pixel shared by an unlit surface (u), the sky (s) and a frame: (1 - u - s) x the toned frame + u x the unlit
+    colour + s x the picture's colour; the un-weighting divides by 1 - u - s."""
+    frame, u, s = 0.4, 0.3, 0.5
+    radiance = grey(frame)
+    radiance[WINDOW] = (1 - u - s) * frame + s * SKY_RADIANCE  # the unlit surface adds nothing of its own
+    unlit_mask = np.zeros(SHAPE, dtype=np.float32)
+    unlit_mask[WINDOW] = u
+    unlit_colour = np.zeros((*SHAPE, 3), dtype=np.float32)
+    unlit_colour[WINDOW] = OWN
+    rgb, _ = tone.display(with_sky(radiance, s, tonemap="filmic", unlit=(unlit_mask, unlit_colour)), 0.0, TUNABLES)
+    toned, _ = tone.display(image(grey(frame), "filmic"), 0.0, TUNABLES)
+    expected = (1 - u - s) * toned[WINDOW].astype(float) + u * own_colour_8_bit(OWN) + s * picture_8_bit()
+    assert np.abs(rgb[WINDOW] - expected).max() <= 1.0
+
+
+def test_AC_12_3_sky_pixels_leave_the_automatic_exposure():
+    """auto_EV leaves out the pixels the sky covers by half or more, as it does unlit ones: the image's exposure is that
+    of the room alone. A pixel covered by less than half still counts."""
+    room = grey(TONE["referenceLuminance"] / 7)
+    radiance = room.copy()
+    radiance[WINDOW] = SKY_RADIANCE
+    _, auto = tone.display(with_sky(radiance), 0.0, TUNABLES)
+    assert auto == pytest.approx(tone.auto_ev(room, TUNABLES))
+    _, auto_partly = tone.display(with_sky(radiance, coverage=0.4), 0.0, TUNABLES)
+    assert auto_partly < auto - 1  # the bright pixels now count: a darker exposure
+
+
+def test_a_sky_mask_of_zero_tones_as_an_image_without_sky_layers():
+    """A day job whose camera sees no sky (an inside view) tones exactly as one without the layers."""
+    radiance = grey(TONE["referenceLuminance"])
+    radiance[0] *= 7
+    empty = with_sky(radiance, coverage=0.0)
+    assert np.array_equal(tone.display(empty, 0.3, TUNABLES)[0], tone.display(image(radiance), 0.3, TUNABLES)[0])
+    assert tone.display(empty, 0.3, TUNABLES)[1] == tone.display(image(radiance), 0.3, TUNABLES)[1]
+
+
+def test_non_finite_sky_layers_tone_as_defined_pixels():
+    """The 8-bit cast stays defined for a NaN or infinite sky colour, radiance or mask."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    damaged = with_sky(radiance, coverage=0.6)
+    damaged.sky_colour[0, 1] = np.nan
+    damaged.sky_colour[0, 2] = np.inf
+    damaged.sky_radiance[1, 1] = np.nan
+    damaged.sky_radiance[1, 2] = -np.inf
+    damaged.sky_mask[1, 3] = np.nan
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rgb, auto = tone.display(damaged, 0.0, TUNABLES)
+    assert rgb.dtype == np.uint8 and math.isfinite(auto)
+
+
+def test_srgb_decode_undoes_srgb_encode():
+    """The engine tints the picture's colour through glass in linear light: decode, scale, encode."""
+    values = np.linspace(0, 1, 101, dtype=np.float32)
+    assert tone.srgb_encode(tone.srgb_decode(values)) == pytest.approx(values, abs=1e-6)
+    assert tone.srgb_decode(np.float32(0.5)) == pytest.approx(0.214041, abs=1e-6)
+
+
+def test_left_out_names_the_pixels_the_automatic_exposure_leaves_out():
+    """tone.left_out (also compare.py's L-bar): the unlit coverage alone as before, the sky's alone, or the larger of
+    the two; None for an image with neither."""
+    unlit = with_panel(grey(0.5))
+    assert tone.left_out(unlit) is unlit.unlit_mask
+    sky = with_sky(grey(0.5), coverage=0.7)
+    assert tone.left_out(sky) is sky.sky_mask
+    both = with_sky(grey(0.5), coverage=0.7, unlit=(unlit.unlit_mask, unlit.unlit_colour))
+    assert np.array_equal(tone.left_out(both), np.maximum(unlit.unlit_mask, both.sky_mask))
+    assert tone.left_out(image(grey(0.5))) is None

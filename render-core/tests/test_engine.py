@@ -1,7 +1,9 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Render jobs: devices, frames, stop, final images, the CLI. CPU renders of tiny fixtures; one GPU test."""
 import hashlib
+import io
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -24,7 +26,7 @@ from sunroom_render.glb import split_chunks
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
-from sunroom_render.scene_loader import _screen_window, camera_fov_deg
+from sunroom_render.scene_loader import SKY_MARKER_GROUP, _screen_window, camera_fov_deg
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import clean_check  # noqa: E402  (gridPeak and speckles, as tools/clean_check.py measures them)
@@ -529,6 +531,153 @@ def test_unlit_layers_in_the_npz_keep_the_retone_within_th35(tmp_path):
     elapsed = time.monotonic() - started
     assert toned["image"] is not None, toned
     assert elapsed <= TUNABLES["checks"]["retoneMax_s"], elapsed
+
+
+# The sky at its own colour (AC-12-3): a day job with a sky picture carries the sky layers in final.npz and its previews.
+SKY_BLUE, SKY_GROUND = (90, 140, 220), (70, 100, 70)  # the test picture's halves, 8-bit sRGB
+WINDOW_SKY = (slice(18, 21), slice(20, 45))  # the fixture's open window (rows 16.5 to 24, columns 17 to 47) 3 px in
+
+
+def sky_picture(width=64, height=32):
+    """An equirectangular map, blue above the horizon and green below, as PNG bytes."""
+    pixels = np.empty((height, width, 3), dtype=np.uint8)
+    pixels[:height // 2], pixels[height // 2:] = SKY_BLUE, SKY_GROUND
+    out = io.BytesIO()
+    Image.fromarray(pixels).save(out, format="PNG")
+    return out.getvalue()
+
+
+def assert_window_shows_the_sky(path):
+    shown = png_rgb(path)[WINDOW_SKY].astype(float)
+    assert np.abs(shown - np.array(SKY_BLUE)).max() <= 2, path
+
+
+@pytest.mark.parametrize("denoise", [False, True])
+def test_AC_12_3_final_npz_carries_the_sky_layers_and_retone_keeps_them(tmp_path, probe, denoise):
+    """By day with a sky picture final.npz holds the sky's coverage, the picture's own colour and the sky's share of the
+    radiance next to the radiance (top row first), and final.png, the last preview and every re-tone, at any exposure,
+    show the sky through the open window as the picture's colour. The outputs LuxCore was told of are never written; a
+    job with the physical sky writes no sky layer."""
+    folder = tmp_path / "jöb Ω 1"
+    done, _, _ = render(package(folder, glass=False, sky_texture=sky_picture()), probe, device="cpu", denoise=denoise)
+    assert done["type"] == "done", done
+    image = LinearImage.load(folder / "final.npz")
+    shape = (fixturegen.HEIGHT, fixturegen.WIDTH)
+    assert image.sky_mask.shape == shape and image.sky_colour.shape == image.sky_radiance.shape == (*shape, 3)
+    assert image.sky_mask.dtype == image.sky_colour.dtype == image.sky_radiance.dtype == np.float32
+    assert image.sky_mask[WINDOW_SKY] == pytest.approx(1.0, abs=1e-3)
+    assert image.sky_mask[:5].max() == 0 and image.sky_mask[-5:].max() == 0  # the wall above, the floor below
+    assert np.abs(image.sky_colour[WINDOW_SKY] - np.array(SKY_BLUE) / 255).max() <= 1e-3
+    assert image.sky_radiance[WINDOW_SKY].min() > 1000  # the sky's light, linear
+    assert image.unlit_mask is None
+    assert_png_is_the_toned_npz(done, folder)
+    assert_window_shows_the_sky(folder / "final.png")
+    assert_window_shows_the_sky(folder / "preview.png")
+    assert not list(folder.glob("sky-*"))
+    before = png_rgb(folder / "final.png")
+    for exposure in (-1.0, 1.0):
+        assert engine.retone(folder, exposure, CONFIG)["image"] == str(folder / "final.png")
+        assert np.array_equal(png_rgb(folder / "final.png"),
+                              tone.display(LinearImage.load(folder / "final.npz"), exposure, TUNABLES)[0])
+        assert_window_shows_the_sky(folder / "final.png")
+        assert not np.array_equal(png_rgb(folder / "final.png"), before)  # the room follows the exposure
+    plain, _, _ = render(package(tmp_path / "plain", glass=False), probe, device="cpu", denoise=denoise)
+    assert plain["type"] == "done", plain
+    without = LinearImage.load(tmp_path / "plain" / "final.npz")
+    assert without.sky_mask is None and without.sky_colour is None and without.sky_radiance is None
+
+
+def test_AC_12_3_no_sky_layers_at_night(tmp_path, probe):
+    """At night the sky picture is dim (Plan 2) and not drawn at its own colour: no sky layer."""
+    done, _, _ = render(package(tmp_path / "job", glass=False, sun=False, sky_texture=sky_picture()), probe,
+                        device="cpu")
+    assert done["type"] == "done", done
+    assert LinearImage.load(tmp_path / "job" / "final.npz").sky_mask is None
+
+
+def test_AC_12_3_a_reused_scene_still_writes_the_sky_layers(tmp_path, probe):
+    """The kept scene carries the sky picture in its stats: a job that reuses it paints the sky as the one that built it
+    did, though the first job's folder (where the picture was written for LuxCore) is gone."""
+    cache = SceneCache()
+    first, _, _ = render(package(tmp_path / "first", glass=False, sky_texture=sky_picture()), probe, device="cpu",
+                         cache=cache)
+    shutil.rmtree(tmp_path / "first")
+    second, _, _ = render(package(tmp_path / "second", glass=False, sky_texture=sky_picture()), probe, device="cpu",
+                          cache=cache)
+    assert first["sceneReused"] is False and second["sceneReused"] is True, (first, second)
+    assert LinearImage.load(tmp_path / "second" / "final.npz").sky_mask[WINDOW_SKY] == pytest.approx(1.0, abs=1e-3)
+    assert_window_shows_the_sky(tmp_path / "second" / "final.png")
+
+
+# What renderer 0.2.0's tone.display made of `plan2_npz_layers()` (computed with it before Task 3 changed tone.py)
+PLAN2_TONED = {0.7: "d6c8ad73310553ced8ff8a8957b00da2d5261a2c9ef38292d7e0d81768b24991",
+               -1.3: "acc7d7062b75346f376d6654cdae6bbee05f5d6e3734305baba72466923094ac"}
+
+
+def plan2_npz_layers():
+    """The layers of a renderer 0.2.0 final.npz with an unlit panel, partly covered edges included."""
+    rng = np.random.default_rng(2002)
+    height, width = 48, 64
+    radiance = (rng.random((height, width, 3)) * 300).astype(np.float32)
+    mask = np.zeros((height, width), dtype=np.float32)
+    mask[10:30, 20:40], mask[9, 20:40], mask[30, 20:40] = 1.0, 0.5, 0.25
+    colour = np.zeros((height, width, 3), dtype=np.float32)
+    colour[9:31, 20:40] = (0.9, 0.3, 0.1)
+    return {"radiance": radiance, "tonemap": np.array("auto"), "unlit_mask": mask, "unlit_colour": colour}
+
+
+def test_a_plan2_npz_still_retones(tmp_path):
+    """Review focus 4: a finished job of renderer 0.2.0 (final.npz without sky layers) re-tones after the upgrade to
+    exactly the image 0.2.0 made of it, byte for byte, at any exposure."""
+    folder = tmp_path / "plan 2 jöb"
+    folder.mkdir()
+    with open(folder / "final.npz", "wb") as file:
+        np.savez(file, **plan2_npz_layers())
+    for exposure, digest in PLAN2_TONED.items():
+        toned = engine.retone(folder, exposure, CONFIG)
+        assert toned["image"] == str(folder / "final.png"), toned
+        assert hashlib.sha256(png_rgb(folder / "final.png").tobytes()).hexdigest() == digest, exposure
+
+
+def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe):
+    """TH-04 (preview gaps at most 1 s at 1024 x 768): the sky layers add to each preview the reading of two film
+    outputs, the coverage, the tint and the composite in tone.display; measured on a real 1024 x 768 CPU film of the
+    fixture with its window open, that is under a quarter of TH-04. The view of the picture is computed once per job and
+    is timed apart."""
+    path = package(tmp_path / "job", glass=False, sky_texture=sky_picture(), width=1024, height=768)
+    pkg = engine.parse_package(engine.read_package(path))
+    scene, stats = engine.build_scene(pkg, path.parent, CONFIG)
+    values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": 2, "film.width": 1024,
+              "film.height": 768, "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(tmp_path / "rgb.exr"),
+              **engine.sky_film_outputs(1, tmp_path)}
+    settings = pyluxcore.Properties()
+    for name, value in values.items():
+        settings.Set(pyluxcore.Property(name, value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    session.Start()
+    while not session.HasDone():
+        time.sleep(0.05)
+        session.UpdateStats()
+    session.Stop()
+    film = session.GetFilm()
+    started = time.perf_counter()
+    view = engine.sky_view(stats.sky_picture, pkg.render)
+    per_job = time.perf_counter() - started
+    radiance = np.empty((768, 1024, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
+    plain = LinearImage(radiance[::-1], None, None, "auto")
+    best_extra = math.inf
+    for _ in range(3):
+        started = time.perf_counter()
+        tone.display(plain, 0.0, TUNABLES)
+        without = time.perf_counter() - started
+        started = time.perf_counter()
+        layers = engine.read_sky_layers(film, view)
+        tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers), 0.0, TUNABLES)
+        best_extra = min(best_extra, time.perf_counter() - started - without)
+    assert layers[0].max() == pytest.approx(1.0)  # the window's sky is there
+    print(f"sky view once per job {per_job:.3f} s; extra per 1024 x 768 preview {best_extra:.3f} s")
+    assert best_extra <= TH04 / 4
 
 
 SET_EXPOSURE_AT = 2  # set_exposure() is called when this frame arrives
@@ -1235,7 +1384,7 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
 
 def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False, unlit: bool = False,
                      halts: _Halts = _Halts(samples=16, time_s=None, depth=8),
-                     tunables: dict | None = None, sun: bool = True) -> pyluxcore.Properties:
+                     tunables: dict | None = None, sun: bool = True, sky: bool = False) -> pyluxcore.Properties:
     """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU. `tunables`
     replaces config/tunables.json; `sun` is the package's environment.sun.enabled."""
     cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
@@ -1243,7 +1392,7 @@ def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False, un
     config = CONFIG if tunables is None else type(CONFIG)(CONFIG.thresholds, tunables)
     job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), config, probe)
     selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
-    return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit, sun)
+    return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit, sun, sky)
 
 
 @pytest.mark.parametrize("gpu", [True, False])
@@ -1454,6 +1603,27 @@ def test_unlit_layers_are_film_outputs_only_for_a_scene_with_unlit_materials(gpu
         assert settings.Get(f"{prefix}.filename").GetString().endswith(".exr")
     assert sorted(film_output_types(settings)) == sorted(film_output_types(plain) + ["BY_MATERIAL_ID", "MATERIAL_ID_MASK"])
     assert pipelines(settings) == pipelines(plain)  # the unlit layers add no image pipeline
+
+
+@pytest.mark.parametrize("unlit", [False, True])
+@pytest.mark.parametrize("denoise", [True, False])
+@pytest.mark.parametrize("gpu", [True, False])
+def test_AC_12_3_sky_layers_are_film_outputs_only_for_a_day_sky_picture(gpu, denoise, unlit):
+    """A job whose scene draws the sky picture by day adds the sky marker's light group (RADIANCE_GROUP for
+    SKY_MARKER_GROUP: the coverage) and EMISSION (the radiance of what the camera sees directly: the sky's share), under
+    output numbers no other output uses; a job without them has neither. They are never written, but LuxCore wants a
+    file name in a format it can write."""
+    plain = luxcore_settings(gpu=gpu, denoise=denoise, unlit=unlit)
+    assert not {"RADIANCE_GROUP", "EMISSION"} & set(film_output_types(plain))
+    settings = luxcore_settings(gpu=gpu, denoise=denoise, unlit=unlit, sky=True)
+    names = [name for name in settings.GetAllNames("film.outputs.") if name.endswith(".type")]
+    by_type = {settings.Get(name).GetString(): name.removesuffix(".type") for name in names}
+    assert len(names) == len(by_type) == len(film_output_types(plain)) + 2  # no existing output was overwritten
+    assert settings.Get(f"{by_type['RADIANCE_GROUP']}.id").GetInt() == SKY_MARKER_GROUP == 1
+    for output in ("RADIANCE_GROUP", "EMISSION"):
+        assert settings.Get(f"{by_type[output]}.filename").GetString().endswith(".exr")
+    assert sorted(film_output_types(settings)) == sorted(film_output_types(plain) + ["RADIANCE_GROUP", "EMISSION"])
+    assert pipelines(settings) == pipelines(plain)  # the sky layers add no image pipeline
 
 
 def test_probe(probe):

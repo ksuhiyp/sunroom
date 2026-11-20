@@ -627,13 +627,13 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     window boxes and anywhere, as fractions of the image; the sky boxes' GPU over SunFlow display luminance; for
     NIGHT_SKY_CASE its sky and lamp-lit wall display luminance and the mean linear luminance of its room (the pixels
     outside its home's window boxes), and with `no_sky` (a case folder of the same night rendered with no sky) the
-    same of that render and how much the sky adds to the room; (d) per case the grain (`clean_check.grain`, UC-20) of
-    the GPU image as shown (the toned `final.npz`, as for the other figures), and `nightGrainOverDay`: the largest
-    grain of the night cases (those whose package, `<case>/gpu/*.sh3d_render.json`, has `environment.sun.enabled`
-    false, whether or not they are in NIGHT_PAIRS) over the largest of the DAY_CASES present, None when either side
-    is empty or the day maximum is 0. Figures only, no pass marks; `notes` names an image that is not
-    LOOK_IMAGE_SIZE, the size the boxes refer to, and a package whose sun setting cannot be read (that case is then
-    not a night case)."""
+    same of that render and how much the sky adds to the room; (d) per case the grain (`clean_check.grain`, UC-20: the
+    share of the pixels in flat areas that are bright dots) of the GPU image as shown (the toned `final.npz`, as for
+    the other figures), and `nightGrainOverDay`: the largest grain of the night cases (those whose package,
+    `<case>/gpu/*.sh3d_render.json`, has `environment.sun.enabled` false, whether or not they are in NIGHT_PAIRS) over
+    the largest of the DAY_CASES present, None when either side is empty or the day maximum is 0. Figures only, no
+    pass marks; `notes` names an image that is not LOOK_IMAGE_SIZE, the size the boxes refer to, and a package whose
+    sun setting cannot be read (that case is then not a night case)."""
     gpu, sunflow, radiance, lbar = {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
                          and (path / "sunflow.png").is_file()):

@@ -61,8 +61,8 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * --golden reads them): for the first render the read, export, load, start, first-frame, render, denoise and total
  * times, whether the scene was reused, the samples, the VRAM peak, the renderer's notes and {@code speckles}
  * ({@link ImageMetrics#isolatedBrightPixels} of the image, UC-20: logged, no bar yet, design section 6.5), beside
- * {@code grain} ({@link ImageMetrics#grain} of the same image, the fine grain of its flat areas, in luma levels,
- * logged, no bar yet); and a
+ * {@code grain} ({@link ImageMetrics#grain} of the same image, the share of the pixels in its flat areas that are
+ * bright dots, between 0 and 1: logged, no bar yet); and a
  * {@code second} object for the second render (its status phases, {@code sceneReused}, the renderer's load and start
  * times, first frame and total from the click, and what is checked of it). The file and the first render's gate files
  * are written when the first render ends, and the file again with {@code second} when the second ends, so a second click that
@@ -188,7 +188,7 @@ class GoldenRenderWinTest {
       metrics.put("brightest", (int) first.brightness[0]);
       metrics.put("meanLuma", round3(first.brightness[1]));
       metrics.put("speckles", first.image == null ? null : ImageMetrics.isolatedBrightPixels(first.image));
-      metrics.put("grain", first.image == null ? null : round3(ImageMetrics.grain(first.image)));
+      metrics.put("grain", first.image == null ? null : ImageMetrics.grain(first.image));
       metrics.put("second", null);   // rewritten below once Render was clicked again
       metrics.put("homeModifiedBefore", modified);
       metrics.put("homeModifiedAfter", onEdt(home::isModified));

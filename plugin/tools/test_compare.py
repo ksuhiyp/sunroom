@@ -517,12 +517,19 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
     assert summary["nightGrainOverDay"] is None
 
 
-def noisy_case(run: Path, case: str, sigma: float, sun: bool, seed: int) -> np.ndarray:
-    """A case of grey 128 plus Gaussian noise of deviation `sigma` (the same in the three channels, whole levels, so
-    the GPU's display image is exactly these 8-bit values: the radiance is their sRGB decode); returns that image."""
+DOT_PLACES = ((2, 2), (6, 10), (10, 6), (13, 13))  # where a tile's bright dots go: its 14 x 14 interior, 4 x 4 blocks
+
+
+def dotty_case(run: Path, case: str, per_tile: int, sun: bool) -> np.ndarray:
+    """A case of grey 128 with `per_tile` (at most 4) bright dots, 60 levels up, in every 16 x 16 tile, in whole levels
+    so the GPU's display image is exactly these 8-bit values (the radiance is their sRGB decode); its grain is
+    per_tile / 196. Returns that image."""
     width, height = compare.LOOK_IMAGE_SIZE
-    levels = np.clip(np.rint(128 + np.random.default_rng(seed).normal(0, sigma, (height, width))), 0, 255)
-    rgb8 = np.repeat(levels.astype(np.uint8)[..., None], 3, axis=-1)
+    rgb8 = np.full((height, width, 3), 128, dtype=np.uint8)
+    for y in range(0, height - 15, 16):
+        for x in range(0, width - 15, 16):
+            for row, column in DOT_PLACES[:per_tile]:
+                rgb8[y + row, x + column] += 60
     write_look_case(run, case, compare.lin(rgb8), srgb8(look_image(0.2)), sun=sun)
     return rgb8
 
@@ -532,42 +539,41 @@ def test_UC_20_the_look_summary_reports_grain_per_case_and_the_night_over_day_fi
     cases whose package has the sun off (rent-A9, a night home outside NIGHT_PAIRS, among them) over the largest of
     the DAY_CASES; a case with the sun on that is not in DAY_CASES counts on neither side."""
     run = tmp_path / "run"
-    sigmas = {"example7": 1.0, "modern-flat": 2.0, "tiny-flat-35m2": 1.0, "alps-hotel": 1.5,
-              "modern-flat-ceiling-off": 1.0,  # the day cases; the grainiest is Modern Flat, sigma 2
-              "example7-night": 3.0, "modern-flat-night": 4.0, "rent-A9": 6.0,  # the nights; rent-A9 the grainiest
-              "other-day-home": 12.0}  # sun on but not a DAY_CASE: left out of the figure
-    images = {case: noisy_case(run, case, sigma, sun=not case.endswith("night") and case != "rent-A9", seed=index)
-              for index, (case, sigma) in enumerate(sigmas.items())}
+    per_tile = {"example7": 1, "modern-flat": 2, "tiny-flat-35m2": 1, "alps-hotel": 1,
+                "modern-flat-ceiling-off": 1,  # the day cases; the grainiest is Modern Flat, 2 dots in 196 pixels
+                "example7-night": 3, "modern-flat-night": 3, "rent-A9": 4,  # the nights; rent-A9 the grainiest
+                "other-day-home": 4}  # sun on but not a DAY_CASE: left out of the figure
+    images = {case: dotty_case(run, case, dots, sun=not case.endswith("night") and case != "rent-A9")
+              for case, dots in per_tile.items()}
 
     summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
 
-    assert set(summary["grain"]) == set(sigmas)
+    assert set(summary["grain"]) == set(per_tile)
     for case, image in images.items():
-        assert summary["grain"][case] == pytest.approx(clean_check.grain(image), abs=1e-9)
-    assert summary["grain"]["rent-A9"] > summary["grain"]["modern-flat-night"] > summary["grain"]["example7-night"]
-    assert summary["grain"]["modern-flat"] == max(summary["grain"][case] for case in compare.DAY_CASES)
-    assert summary["nightGrainOverDay"] == pytest.approx(summary["grain"]["rent-A9"] / summary["grain"]["modern-flat"])
-    assert summary["nightGrainOverDay"] == pytest.approx(3.0, rel=0.1)  # sigma 6 over sigma 2
+        assert summary["grain"][case] == pytest.approx(clean_check.grain(image), abs=1e-12)
+        assert summary["grain"][case] == pytest.approx(per_tile[case] / 196, abs=1e-12)
+    assert summary["nightGrainOverDay"] == pytest.approx(4 / 2)  # rent-A9's 4 over Modern Flat's 2
 
 
 def test_UC_20_the_night_over_day_grain_figure_is_null_without_night_cases_or_without_day_cases(tmp_path):
-    only_day, only_night = tmp_path / "day", tmp_path / "night"
-    noisy_case(only_day, "example7", 2.0, sun=True, seed=1)
-    noisy_case(only_night, "rent-A9", 2.0, sun=False, seed=2)
-    for run, grain_cases in ((only_day, {"example7"}), (only_night, {"rent-A9"})):
+    only_day, only_night, clean_day = tmp_path / "day", tmp_path / "night", tmp_path / "clean-day"
+    dotty_case(only_day, "example7", 2, sun=True)
+    dotty_case(only_night, "rent-A9", 2, sun=False)
+    dotty_case(clean_day, "example7", 0, sun=True)  # a day maximum of 0: no ratio
+    dotty_case(clean_day, "rent-A9", 2, sun=False)
+    for run, grain_cases in ((only_day, {"example7"}), (only_night, {"rent-A9"}), (clean_day, {"example7", "rent-A9"})):
         summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
         assert set(summary["grain"]) == grain_cases
         assert summary["nightGrainOverDay"] is None
 
 
 def test_UC_20_a_case_whose_package_cannot_be_read_is_a_note_and_not_a_night_case(tmp_path):
-    noisy_case(tmp_path, "example7", 2.0, sun=True, seed=1)
-    noisy_case(tmp_path, "rent-A9", 2.0, sun=False, seed=2)
+    dotty_case(tmp_path, "example7", 2, sun=True)
+    dotty_case(tmp_path, "rent-A9", 2, sun=False)
     (tmp_path / "rent-A9" / "gpu" / "scene.sh3d_render.json").write_text("{not json", encoding="utf-8")
     summary = compare.look_summary(tmp_path, TUNABLES_FOR_LOOK)
     assert len(summary["notes"]) == 1 and summary["notes"][0].startswith("rent-A9: cannot read the sun setting")
     assert summary["nightGrainOverDay"] is None and "rent-A9" in summary["grain"]
-
 
 
 def test_AC_31_1_the_look_summary_names_an_image_that_is_not_the_size_its_boxes_refer_to(tmp_path):

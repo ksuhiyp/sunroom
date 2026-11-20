@@ -3,7 +3,6 @@
 package sh3dgpu;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.util.Random;
@@ -92,32 +91,85 @@ class ImageMetricsTest {
     assertEquals(0, ImageMetrics.isolatedBrightPixels(image));
   }
 
-  @Test
-  @Tag("UC-20")
-  void UC_20_grainOfAFlatGreyIsZero() {
-    BufferedImage image = new BufferedImage(128, 96, BufferedImage.TYPE_INT_RGB);
+  /** A grey 128 image of the given size. */
+  private static BufferedImage greyImage(int width, int height) {
+    BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
     fill(image, GREY);
-    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+    return image;
   }
 
   /**
-   * Grey 128 plus seeded Gaussian noise of deviation sigma, the same in all three channels: the residual of a pixel
-   * from its 3 x 3 mean has deviation sigma x sqrt(8/9), so the grain is a little under sigma (rounding to 8 bits adds
-   * a little back).
+   * Where the dots of {@link #addDots} go in each 16 x 16 tile: (row, column) inside the tile's 14 x 14 interior, one
+   * per 4 x 4 block of the tile, none beside another.
    */
-  @ParameterizedTest(name = "UC-20: noise of sigma {0} has a grain between {1} and {2}")
-  @CsvSource({"4, 3.0, 4.5", "2, 1.5, 2.3"})
+  private static final int[][] DOT_PLACES = {{2, 2}, {6, 10}, {10, 6}, {13, 13}};
+
+  /**
+   * Adds {@code perTile} (at most 4) bright dots, each {@code step} levels above the pixel's grey, to every full tile
+   * of the grey image. A dot is step x 8/9 above the mean of its 3 x 3 box.
+   */
+  private static BufferedImage addDots(BufferedImage image, int perTile, int step) {
+    for (int y = 0; y + 16 <= image.getHeight(); y += 16) {
+      for (int x = 0; x + 16 <= image.getWidth(); x += 16) {
+        for (int i = 0; i < perTile; i++) {
+          int dotX = x + DOT_PLACES[i][1];
+          int dotY = y + DOT_PLACES[i][0];
+          image.setRGB(dotX, dotY, grey((image.getRGB(dotX, dotY) & 0xFF) + step));
+        }
+      }
+    }
+    return image;
+  }
+
+  @Test
   @Tag("UC-20")
-  void UC_20_grainOfGaussianNoiseFollowsSigma(double sigma, double low, double high) {
+  void UC_20_grainOfAFlatGreyIsZero() {
+    assertEquals(0.0, ImageMetrics.grain(greyImage(128, 96)), 0.0);
+  }
+
+  /**
+   * Isolated dots 60 levels above a grey (53.3 above their box mean, over the 32 of the definition) at a known density:
+   * {@code perTile} in each of the 48 tiles, each tile still flat, and each tile's 14 x 14 interior (196 pixels) the
+   * pixels counted, so the grain is perTile / 196.
+   */
+  @ParameterizedTest(name = "UC-20: {0} dot(s) per tile is a grain of {0} / 196")
+  @CsvSource({"1", "2", "4"})
+  @Tag("UC-20")
+  void UC_20_grainIsTheShareOfFlatPixelsThatAreBrightDots(int perTile) {
+    assertEquals(perTile / 196.0, ImageMetrics.grain(addDots(greyImage(128, 96), perTile, 60)), 1e-12);
+  }
+
+  /**
+   * The dot level of the definition, pinned as exact integers: a dot D above a flat grey is 8 D / 9 above its box mean,
+   * so 35 gives 31.1 (no dot) and 36 gives exactly 32 (a dot: at least 32, in both languages). One dot in a 32 x 32
+   * image of four flat tiles.
+   */
+  @ParameterizedTest(name = "UC-20: a dot {0} above its grey is {1} dot(s)")
+  @CsvSource({"35, 0", "36, 1"})
+  @Tag("UC-20")
+  void UC_20_aDotCountsFrom32LevelsAboveTheMeanOfItsBox(int step, int dots) {
+    BufferedImage image = greyImage(32, 32);
+    image.setRGB(5, 5, grey(128 + step));
+    assertEquals(dots / (4 * 196.0), ImageMetrics.grain(image), 1e-12);
+  }
+
+  /**
+   * Grey 128 plus seeded Gaussian noise of deviation 4 (the same in the three channels): its tiles are flat (the block
+   * means vary by about 1) and its residual deviation is 3.8, nowhere near 32, so the grain is 0. One dot of 60 in
+   * every tile of the same noise still stands out: 1 / 196.
+   */
+  @Test
+  @Tag("UC-20")
+  void UC_20_noiseIsNotGrainButDotsInNoiseAre() {
     BufferedImage image = new BufferedImage(128, 96, BufferedImage.TYPE_INT_RGB);
     Random random = new Random(20);
     for (int y = 0; y < 96; y++) {
       for (int x = 0; x < 128; x++) {
-        image.setRGB(x, y, grey((int) Math.max(0, Math.min(255, Math.round(128 + sigma * random.nextGaussian())))));
+        image.setRGB(x, y, grey((int) Math.max(0, Math.min(255, Math.round(128 + 4 * random.nextGaussian())))));
       }
     }
-    double grain = ImageMetrics.grain(image);
-    assertTrue(grain >= low && grain <= high, "grain " + grain + " not within " + low + " to " + high);
+    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+    assertEquals(1 / 196.0, ImageMetrics.grain(addDots(image, 1, 60)), 1e-12);
   }
 
   /**
@@ -138,54 +190,83 @@ class ImageMetricsTest {
   }
 
   /**
-   * A 40 x 40 grey whose only noise lies in the last 6 columns and rows, more than a pixel beyond the two full tiles
-   * each way (0 to 32): those partial tiles are dropped, so the grain is 0.
+   * A checker of 32 px squares on the tile grid: every tile is flat and beside an edge, and the pixels next to an edge
+   * are 85 levels off their box mean. They lie on the tile's outer ring, which is not counted (the box of every counted
+   * pixel stays inside the tile), so the grain is 0.
+   */
+  @Test
+  @Tag("UC-20")
+  void UC_20_anEdgeBesideAFlatTileIsNotGrainEither() {
+    BufferedImage image = new BufferedImage(128, 96, BufferedImage.TYPE_INT_RGB);
+    for (int y = 0; y < 96; y++) {
+      for (int x = 0; x < 128; x++) {
+        image.setRGB(x, y, (x / 32 + y / 32) % 2 == 0 ? 0x000000 : WHITE);
+      }
+    }
+    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+  }
+
+  /**
+   * A 40 x 40 grey with dots only in the last 8 columns and rows: those partial tiles are dropped, so the grain is 0,
+   * while the same dot inside a full tile counts.
    */
   @Test
   @Tag("UC-20")
   void UC_20_partialTilesAtTheRightAndBottomEdgesAreDropped() {
-    BufferedImage image = new BufferedImage(40, 40, BufferedImage.TYPE_INT_RGB);
-    fill(image, GREY);
-    Random random = new Random(3);
-    for (int y = 0; y < 40; y++) {
-      for (int x = 0; x < 40; x++) {
-        if (x >= 34 || y >= 34) {
-          image.setRGB(x, y, grey(100 + random.nextInt(56)));
-        }
-      }
-    }
+    BufferedImage image = greyImage(40, 40);
+    image.setRGB(37, 5, grey(188));
+    image.setRGB(5, 37, grey(188));
     assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+    image.setRGB(5, 5, grey(188));
+    assertEquals(1 / (4 * 196.0), ImageMetrics.grain(image), 1e-12);
   }
 
   @Test
   @Tag("UC-20")
   void UC_20_anImageSmallerThanATileHasNoGrain() {
-    BufferedImage image = new BufferedImage(40, 15, BufferedImage.TYPE_INT_RGB);
-    fill(image, GREY);
-    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
-    image = new BufferedImage(15, 40, BufferedImage.TYPE_INT_RGB);
-    fill(image, GREY);
-    assertEquals(0.0, ImageMetrics.grain(image), 0.0);
+    assertEquals(0.0, ImageMetrics.grain(greyImage(40, 15)), 0.0);
+    assertEquals(0.0, ImageMetrics.grain(greyImage(15, 40)), 0.0);
   }
 
   /**
-   * The one value both languages give for the 64 x 48 image of grey 128 with a 1-px checker of +-4 levels (132 where
-   * x + y is even, 124 where odd), worked out once by a plain-loop reference of the definition. test_clean_check.py's
-   * PINNED_CHECKER_GRAIN is the same number. (Away from the border the residual of every pixel is 32/9; the tiles on
-   * the border see replicated edge pixels, which is why the 90th percentile is higher.)
+   * The one value both languages give for {@link #pinnedImage()}: 18 dots in the interiors of its 8 flat tiles (the 4
+   * stripe tiles are not flat, and one more has too many dots), 18 / (8 x 196). Worked out once by a plain-loop
+   * reference of the definition in floats (no arrays, not the integer arithmetic used here); test_clean_check.py's
+   * PINNED_GRAIN is the same number.
    */
-  private static final double PINNED_CHECKER_GRAIN = 3.6708664395026194;
+  private static final double PINNED_GRAIN = 0.011479591836734694;
 
-  @Test
-  @Tag("UC-20")
-  void UC_20_javaAndNumpyAgree() {
+  /**
+   * The same 64 x 48 image test_clean_check.py's pinned_image builds: grey 132 where x + y is even and 124 where it is
+   * odd (a 1-px checker of +-4 levels); the last tile column (x from 48) in 8 px vertical stripes of black and white,
+   * which is not flat; and one coloured dot (255, 200, 100) wherever (31 x + 17 y) mod 83 is 0.
+   */
+  private static BufferedImage pinnedImage() {
     BufferedImage image = new BufferedImage(64, 48, BufferedImage.TYPE_INT_RGB);
     for (int y = 0; y < 48; y++) {
       for (int x = 0; x < 64; x++) {
-        image.setRGB(x, y, grey((x + y) % 2 == 0 ? 132 : 124));
+        int rgb;
+        if (x >= 48) {
+          rgb = (x / 8) % 2 == 0 ? 0x000000 : WHITE;
+        } else if ((31 * x + 17 * y) % 83 == 0) {
+          rgb = 0xFFC864;
+        } else {
+          rgb = grey((x + y) % 2 == 0 ? 132 : 124);
+        }
+        image.setRGB(x, y, rgb);
       }
     }
-    assertEquals(PINNED_CHECKER_GRAIN, ImageMetrics.grain(image), 1e-9);
+    return image;
+  }
+
+  /**
+   * Both languages pin the same value for the same image, so the two implementations of the one definition cannot drift
+   * apart. The definition is exact integer arithmetic (the luma times 10000), so the pin is exact.
+   */
+  @Test
+  @Tag("UC-20")
+  void UC_20_javaAndNumpyAgree() {
+    assertEquals(PINNED_GRAIN, ImageMetrics.grain(pinnedImage()), 1e-12);
   }
 
   private static void fill(BufferedImage image, int rgb) {

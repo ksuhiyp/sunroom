@@ -55,8 +55,8 @@ VENV_PYTHON = REPO / "render-core" / ".venv" / "bin" / "python"
 SPECKLE_STEP = 96  # of 255: the speckle metric's definition (ImageMetrics.isolatedBrightPixels), not a threshold
 GRAIN_TILE = 16  # grain: the side of the square tiles the image is cut into, from (0, 0); partial tiles are dropped
 GRAIN_BLOCK = 4  # grain: a tile is judged flat on the means of its GRAIN_BLOCK x GRAIN_BLOCK blocks
-GRAIN_FLAT = 2.0  # grain: a tile is flat when its block means have a standard deviation below this, in luma levels
-GRAIN_PERCENTILE = 90  # grain: the percentile of the flat tiles' residual deviations that is reported
+GRAIN_FLAT = 2  # grain: a tile is flat when its block means have a standard deviation below this, in luma levels
+GRAIN_DOT = 32  # grain: a pixel is a dot when its luma is at least this many levels above its 3 x 3 box mean
 BRIGHTEST_SHARE = 0.01  # brightest1pct: the brightest 1 % of the pixels
 REGION_SIDE = 64  # gridPeak: the side of the square region the flattest one is looked for at
 REGION_STEP = 16  # gridPeak: where the candidate regions start, every REGION_STEP pixels
@@ -94,41 +94,50 @@ def speckles(rgb8) -> int:
 
 
 def grain(rgb8) -> float:
-    """The fine grain of the flat areas of an 8-bit sRGB image (height, width, 3 or more), in luma levels: what a
-    viewer sees as noise on a wall or a ceiling, which `speckles` (isolated pixels far above their neighbours) does not
-    count. The same number as the plugin's `ImageMetrics.grain`, to floating-point noise. The definition:
+    """The fine grain of the flat areas of an 8-bit sRGB image (height, width, 3 or more): the share of the pixels in
+    flat areas that are bright dots. It counts what the eye sees as white dots on a wall or a ceiling, which `speckles`
+    (isolated pixels more than 96 levels above their neighbours) is too coarse for and the deviation of the luma
+    noise averages away. The same number as the plugin's `ImageMetrics.grain`, exactly: it is worked out in integers
+    (the luma times 10000), so no pixel can fall on either side of a limit by rounding. The definition:
 
-    1. luma Y = 0.2126 R + 0.7152 G + 0.0722 B of the encoded values (Rec. 709, 0..255, floats);
+    1. luma Y = 0.2126 R + 0.7152 G + 0.0722 B of the encoded values (Rec. 709, 0..255);
     2. the image is cut into GRAIN_TILE x GRAIN_TILE tiles from (0, 0); partial tiles at the right and bottom edges
        are dropped (an image smaller than a tile has none);
     3. a tile is flat when the population standard deviation (ddof 0) of the means of its 16 non-overlapping
-       GRAIN_BLOCK x GRAIN_BLOCK blocks is below GRAIN_FLAT; edges and gradients are not flat, so they are not grain;
-    4. the residual of a pixel is its Y minus the mean of the 3 x 3 box around it, over the whole image with the
-       border pixels replicated outward; a flat tile's value is the population standard deviation of the residual over
-       its 256 pixels;
-    5. grain is the GRAIN_PERCENTILE-th percentile of the flat tiles' values (linear interpolation between the two
-       nearest ranks, NumPy's default), 0.0 when no tile is flat.
+       GRAIN_BLOCK x GRAIN_BLOCK blocks is below GRAIN_FLAT levels; edges and gradients are not flat, so no edge is
+       counted;
+    4. in a flat tile, a pixel of the tile's 14 x 14 interior is a dot when its Y minus the mean of the 3 x 3 box around
+       it (the pixel included) is at least GRAIN_DOT levels; the box of an interior pixel lies inside the tile, so an
+       edge in the next tile never makes a dot;
+    5. grain = the dots over the interior pixels of all flat tiles, a share between 0 and 1, and 0.0 when no tile is
+       flat.
 
-    The constants are this measure's definition, not pass bars (the bar is `checks.nightGrainOverDayMax`). White noise
-    of deviation s in a flat area gives a grain of about s x sqrt(8/9)."""
-    y = luma(rgb8)
+    The constants are this measure's definition, not pass bars (the bar is `checks.nightGrainOverDayMax`, on the
+    figure `compare.look_summary` reports). A tile with more than a few very bright dots stops being flat (two white
+    dots on grey already make the block means vary by 2.6 levels), so a tile that is all dots is left out."""
+    y = np.asarray(rgb8, dtype=np.int64)[..., :3] @ _REC709_10K  # exact: the luma times 10000
     height, width = y.shape
     rows, columns = height // GRAIN_TILE, width // GRAIN_TILE
     if rows == 0 or columns == 0:
         return 0.0
-    padded = np.pad(y, 1, mode="edge")
-    box = sum(padded[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)) / 9
+    padded = np.pad(y, 1, mode="edge")  # the outer ring of a tile is not counted: only its interior pixels
+    around = sum(padded[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3))  # box sums, centre in
     cut = rows * GRAIN_TILE, columns * GRAIN_TILE
 
     def tiles(plane):  # (rows, GRAIN_TILE, columns, GRAIN_TILE)
         return plane[:cut[0], :cut[1]].reshape(rows, GRAIN_TILE, columns, GRAIN_TILE)
 
     per_block = GRAIN_TILE // GRAIN_BLOCK
-    blocks = tiles(y).reshape(rows, per_block, GRAIN_BLOCK, columns, per_block, GRAIN_BLOCK).mean(axis=(2, 5))
-    flat = blocks.std(axis=(1, 3)) < GRAIN_FLAT  # (rows, columns)
+    blocks = per_block * per_block
+    sums = tiles(y).reshape(rows, per_block, GRAIN_BLOCK, columns, per_block, GRAIN_BLOCK).sum(axis=(2, 5))
+    # blocks x sum(s^2) - sum(s)^2 is (blocks x one block's pixels x 10000)^2 times the variance of the block means
+    spread = blocks * (sums ** 2).sum(axis=(1, 3)) - sums.sum(axis=(1, 3)) ** 2
+    flat = spread < GRAIN_FLAT ** 2 * (blocks * GRAIN_BLOCK ** 2 * 10000) ** 2
     if not flat.any():
         return 0.0
-    return float(np.percentile(tiles(y - box).std(axis=(1, 3))[flat], GRAIN_PERCENTILE))
+    dots = tiles(9 * y - around >= 9 * GRAIN_DOT * 10000)[:, 1:-1, :, 1:-1]  # 9 (Y - box mean) >= 9 GRAIN_DOT
+    counted = int(flat.sum()) * (GRAIN_TILE - 2) ** 2
+    return int(dots.sum(axis=(1, 3))[flat].sum()) / counted
 
 
 def flattest_region(rgb8, side=REGION_SIDE) -> tuple[int, int, int, int]:

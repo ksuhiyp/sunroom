@@ -2,14 +2,16 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.sidecar;
 
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.Toned;
 
 /**
  * The renderer as the GPU Photo controller sees it: one renderer, shared by every open home, running one job at a
  * time. {@link RendererClient} implements it over protocol v1; tests may script it in memory. Every callback (the
- * {@link JobListener}, busy listeners, the {@code hello} future's dependents) runs on a thread of the renderer, never
- * on the caller's thread or the Swing event thread.
+ * {@link JobListener}, busy listeners, the dependents of the {@code hello} and {@code tone} futures) runs on a thread
+ * of the renderer, never on the caller's thread or the Swing event thread.
  */
 public interface Renderer {
   /**
@@ -36,6 +38,24 @@ public interface Renderer {
    */
   RenderHandle render(RenderRequest request, String owner, JobListener listener)
       throws RendererBusyException, RendererUnavailableException;
+
+  /**
+   * Re-tones a finished job's image without rendering (protocol section 5.4, renderer 0.2.0): its
+   * {@code final.npz} is toned with {@code exposureEv} into its {@code final.png}. Never blocks and never takes the
+   * job slot: a re-tone can go while any job runs, and the renderer is started when none runs (a re-tone works for a
+   * job of an earlier renderer process). The future completes with the next {@code toned} whose {@code job} equals
+   * {@code job}, so several re-tones of different jobs can wait at once; its {@code image} is null, with a
+   * {@code message}, when the job could not be re-toned (its folder is gone). It fails with
+   * {@link RendererUnavailableException} when there is no usable renderer or it exits before answering. A
+   * {@code toned} nobody waits for is logged and dropped. Not for the running job's folder: the renderer takes that
+   * as the running job's exposure and sends no answer; use {@link RenderHandle#tone}.
+   *
+   * @param job the finished job's folder, an absolute path
+   * @param exposureEv the exposure, EV (the offset on the automatic exposure for tonemap {@code auto})
+   * @throws IllegalArgumentException if {@code job} is null or relative, or {@code exposureEv} is not a number in the
+   *     schema's range (-20 to 20)
+   */
+  CompletableFuture<Toned> tone(Path job, double exposureEv);
 
   /** The owner of the job that holds the slot, or null when it is free. */
   String busyOwner();

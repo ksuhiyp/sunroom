@@ -24,10 +24,13 @@ public final class ViewState {
   private final boolean stopEnabled;
   private final boolean saveEnabled;
   private final String busyElsewhere;
+  private final double exposureEv;
+  private final boolean exposureEnabled;
 
   ViewState(String deviceLine, boolean gpu, String renderLabel, String statusLine, int progress, String elapsed,
             String samples, BufferedImage image, String message, boolean error, boolean renderEnabled,
-            boolean stopEnabled, boolean saveEnabled, String busyElsewhere) {
+            boolean stopEnabled, boolean saveEnabled, String busyElsewhere, double exposureEv,
+            boolean exposureEnabled) {
     this.deviceLine = deviceLine;
     this.gpu = gpu;
     this.renderLabel = renderLabel;
@@ -42,6 +45,8 @@ public final class ViewState {
     this.stopEnabled = stopEnabled;
     this.saveEnabled = saveEnabled;
     this.busyElsewhere = busyElsewhere;
+    this.exposureEv = exposureEv;
+    this.exposureEnabled = exposureEnabled;
   }
 
   /**
@@ -120,12 +125,26 @@ public final class ViewState {
     return busyElsewhere;
   }
 
+  /**
+   * The brightness: the offset on the automatic exposure, EV, in thirds from -3 to 3 (0 is Auto). The running job's
+   * previews and the shown finished image follow it; the next render of the home starts with it.
+   */
+  public double exposureEv() {
+    return exposureEv;
+  }
+
+  /** Whether the brightness can be changed: a job runs, or a finished job's image is shown and can be re-toned. */
+  public boolean exposureEnabled() {
+    return exposureEnabled;
+  }
+
   @Override
   public String toString() {
     return "ViewState[device=" + deviceLine + ", gpu=" + gpu + ", render=" + renderLabel + ", status=" + statusLine
         + ", progress=" + progress + ", elapsed=" + elapsed + ", samples=" + samples
         + ", image=" + (image != null ? image.getWidth() + "x" + image.getHeight() : "none")
         + ", message=" + message + ", error=" + error + ", renderEnabled=" + renderEnabled
-        + ", stopEnabled=" + stopEnabled + ", saveEnabled=" + saveEnabled + ", busyElsewhere=" + busyElsewhere + "]";
+        + ", stopEnabled=" + stopEnabled + ", saveEnabled=" + saveEnabled + ", busyElsewhere=" + busyElsewhere
+        + ", exposureEv=" + exposureEv + ", exposureEnabled=" + exposureEnabled + "]";
   }
 }

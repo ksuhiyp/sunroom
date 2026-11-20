@@ -50,6 +50,7 @@ import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.RendererMessages;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
@@ -69,6 +70,7 @@ class GpuPhotoControllerTest {
   private static final String HOME_NAME = "Maison d'été";
   private static final String DOT = " \u00b7 ";
   private static final int RED = 0xFF0000;
+  private static final int GREEN = 0x00FF00;
   private static final int BLUE = 0x0000FF;
   private static int keepJobs;
   private static ResourceBundle labels;
@@ -142,7 +144,7 @@ class GpuPhotoControllerTest {
 
   @Test
   void aMissingDriverAndNoOptixAreLeftOutOfTheDeviceLine() throws Exception {
-    open(controller, new Hello(1, "0.1.0", "2.10.1",
+    open(controller, new Hello(1, "0.2.0", "2.10.1",
         Collections.singletonList(new Device("NVIDIA RTX A2000 12GB", 12282, null)), false,
         Collections.<String>emptyList()));
 
@@ -153,7 +155,7 @@ class GpuPhotoControllerTest {
   @Tag("AC-04-2")
   void AC_04_2_noGpuOffersCpuAndNamesTheCause() throws Exception {
     String note = "no CUDA GPU found: renders use the CPU";
-    open(controller, new Hello(1, "0.1.0", "2.10.1", Collections.<Device>emptyList(), false,
+    open(controller, new Hello(1, "0.2.0", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.singletonList(note)));
 
     ViewState state = state();
@@ -895,6 +897,307 @@ class GpuPhotoControllerTest {
     assertTrue(state.saveEnabled(), "the last preview can be saved");
   }
 
+  // ---- brightness (AC-31-2; Review Focus 1, 2 and 3) ----
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_movingTheSliderDuringARenderTonesTheRunningJob() throws Exception {
+    open(controller, gpuHello());
+    assertFalse(state().exposureEnabled(), "nothing to brighten before the first render");
+    assertEquals(0.0, state().exposureEv(), 0.0, "the automatic exposure");
+    ScriptedRenderer.Sent sent = render();
+    assertTrue(state().exposureEnabled(), "a job runs");
+    renderer.status(Status.RENDERING);
+    frame(sent, 1, 8, 64, 12, RED);
+
+    onEdt(() -> controller.setExposure(1.0));
+    assertEquals(Collections.singletonList(1.0), sent.tones, "sent at once, with no answer to wait for");
+    assertEquals(1.0, state().exposureEv(), 0.0);
+
+    onEdt(() -> controller.setExposure(0.4));    // a third
+    onEdt(() -> controller.setExposure(0.3));    // the same third: nothing to send
+    onEdt(() -> controller.setExposure(7));      // clamped
+    onEdt(() -> controller.setExposure(-3.1));
+    assertEquals(Arrays.asList(1.0, 1 / 3.0, 3.0, -3.0), sent.tones);
+    assertEquals(-3.0, state().exposureEv(), 0.0);
+    assertTrue(renderer.retones.isEmpty(), "the running job is toned, nothing is re-toned");
+
+    Path preview = writePng(sent.request.job().resolve("preview.png"), BLUE);
+    renderer.frame(preview, 2, 16, 64, 25, -3.0);   // the renderer's next preview has it
+    settle();
+    assertEquals(BLUE, rgb(state().image()));
+    assertTrue(state().exposureEnabled());
+    assertEquals(0, export.options.exposureEv(), 0.0, "this job's package had the value of its Render");
+  }
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_movingTheSliderAfterwardsRetonesTheFinishedImage() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    Path png = finish(sent, BLUE, 0.0);
+    assertTrue(state().exposureEnabled(), "the finished image can be adjusted");
+
+    onEdt(() -> controller.setExposure(1.0));
+
+    assertEquals(1, renderer.retones.size());
+    ScriptedRenderer.Retone retone = renderer.retones.get(0);
+    assertEquals(sent.request.job(), retone.job, "the finished job's folder");
+    assertEquals(1.0, retone.exposureEv, 0.0);
+    assertTrue(sent.tones.isEmpty(), "the job is over: its handle is not used");
+    assertEquals(BLUE, rgb(state().image()), "the image stays until the re-toned one is in");
+    assertEquals(1.0, state().exposureEv(), 0.0);
+
+    writePng(png, RED);   // the renderer re-toned final.png, without rendering
+    retone.answer(png);
+    runUi();
+    assertEquals(BLUE, rgb(imageOnEdt()), "the re-toned PNG is read on the worker, not on the event thread");
+    settle();
+
+    ViewState state = state();
+    assertEquals(RED, rgb(state.image()), "the toned PNG replaces the shown image");
+    assertTrue(state.saveEnabled());
+    assertTrue(state.renderEnabled());
+    assertNull(state.message());
+    assertFalse(state.error());
+    assertEquals(format("GPU_PHOTO.done", "0:00"), state.statusLine(), "the job's status stands");
+    Path saved = temp.resolve("saved.png");
+    ImageSaver.save(imageOnEdt(), saved, ExportConfig.load());
+    assertEquals(RED, rgb(ImageIO.read(saved.toFile())), "Save writes the re-toned image");
+    assertEquals(1, renderer.retones.size(), "the image has the slider's value: nothing more to re-tone");
+  }
+
+  @Test
+  void aQuickDragSendsOneRetoneAtATimeAndEndsOnTheLastValue() throws Exception {   // Review Focus 1
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    Path png = finish(sent, BLUE, 0.0);
+
+    for (int step = 1; step <= 5; step++) {
+      double ev = step / 3.0;
+      onEdt(() -> controller.setExposure(ev));
+    }
+    settle();
+
+    assertEquals(1, renderer.retones.size(), "one re-tone at a time: the others wait");
+    assertEquals(1 / 3.0, renderer.retones.get(0).exposureEv, 0.0);
+    assertEquals(5 / 3.0, state().exposureEv(), 0.0, "the slider shows the last value at once");
+
+    writePng(png, GREEN);
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertEquals(GREEN, rgb(state().image()), "the first answer is shown");
+    assertEquals(2, renderer.retones.size(), "the newest value goes when the answer arrives");
+    assertEquals(5 / 3.0, renderer.retones.get(1).exposureEv, 0.0, "the values in between are skipped");
+
+    writePng(png, RED);
+    renderer.retones.get(1).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()));
+    assertEquals(2, renderer.retones.size(), "the image matches the slider: nothing more is sent");
+  }
+
+  @Test
+  void aSliderMovedAsTheJobFinishesIsAppliedToTheFinalImage() throws Exception {   // Review Focus 2
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    renderer.frame(writePng(sent.request.job().resolve("preview.png"), RED), 1, 8, 16, 50, 0.0);
+    settle();
+    onEdt(() -> controller.setExposure(1.0));   // reaches the renderer after it toned final.png
+    assertEquals(Collections.singletonList(1.0), sent.tones);
+    Path png = writePng(sent.request.job().resolve("final.png"), BLUE);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList(), 0.0)));
+    runUi();   // the done is in; final.png is being read on the worker
+    onEdt(() -> controller.setExposure(4 / 3.0));   // and moved again meanwhile
+    assertEquals(Collections.singletonList(1.0), sent.tones, "the finishing job is not toned again");
+    settle();
+
+    assertEquals(BLUE, rgb(state().image()), "final.png, toned with the old value, is shown first");
+    assertEquals(1, renderer.retones.size(), "then re-toned: done.exposure_EV is not the slider's value");
+    assertEquals(sent.request.job(), renderer.retones.get(0).job);
+    assertEquals(4 / 3.0, renderer.retones.get(0).exposureEv, 0.0);
+    writePng(png, RED);
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()), "the image matches the slider");
+
+    ScriptedRenderer.Sent next = render();
+    assertEquals(4 / 3.0, export.options.exposureEv(), 0.0, "the next job's package has the slider's value");
+    finish(next, BLUE, 4 / 3.0);
+    assertEquals(1, renderer.retones.size(), "a final image toned with the slider's value is not re-toned");
+  }
+
+  /**
+   * A tone sent to the running job can reach the renderer after its done: the renderer re-tones the folder and its
+   * {@code toned}, with that older value, answers the controller's re-tone (they are matched by job). The image is
+   * shown, and the slider's value goes again.
+   */
+  @Test
+  void anAnswerWithAnOlderValueIsFollowedByARetoneWithTheSlidersValue() throws Exception {   // Review Focus 1, 2
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    Path png = finish(sent, BLUE, 0.0);
+    onEdt(() -> controller.setExposure(2 / 3.0));
+    ScriptedRenderer.Retone first = renderer.retones.get(0);
+
+    writePng(png, GREEN);
+    first.answer.complete(new RendererMessages.Toned(first.job, png, 1 / 3.0, null));
+    settle();
+
+    assertEquals(GREEN, rgb(state().image()));
+    assertEquals(2, renderer.retones.size(), "the image has 1/3, the slider 2/3: re-toned again");
+    assertEquals(2 / 3.0, renderer.retones.get(1).exposureEv, 0.0);
+    writePng(png, RED);
+    renderer.retones.get(1).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()));
+    assertEquals(2, renderer.retones.size());
+  }
+
+  @Test
+  void aStoppedJobWhosePreviewHasAnOlderValueIsRetonedToo() throws Exception {   // Review Focus 2
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    renderer.frame(writePng(sent.request.job().resolve("preview.png"), RED), 1, 8, 64, 12, 0.0);
+    settle();
+    onEdt(() -> controller.setExposure(-1.0));
+    onEdt(controller::stop);
+    Path png = writePng(sent.request.job().resolve("final.png"), BLUE);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, true, 8,
+        Collections.singletonList("stopped: not denoised"), -1.0)));
+    settle();
+
+    assertEquals(RED, rgb(state().image()), "the last preview stays, as before");
+    assertEquals(1, renderer.retones.size(), "but it was toned with 0, the slider says -1");
+    assertEquals(-1.0, renderer.retones.get(0).exposureEv, 0.0);
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertEquals(BLUE, rgb(state().image()), "the stopped job's final image, toned with -1");
+    assertTrue(state().message().contains("stopped: not denoised"), "the job's notes stay: " + state().message());
+  }
+
+  @Test
+  void aRetoneOfAGoneFolderKeepsTheImageAndSaysSo() throws Exception {   // Review Focus 3
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    finish(sent, BLUE, 0.0);
+    String gone = sent.request.job() + " could not be re-toned: it holds no final.npz";
+
+    onEdt(() -> controller.setExposure(1.0));
+    renderer.retones.get(0).fail(gone);
+    settle();
+
+    ViewState state = state();
+    assertEquals(BLUE, rgb(state.image()), "the image stays");
+    assertEquals(BLUE, rgb(imageOnEdt()), "and is what Save writes");
+    assertEquals(format("GPU_PHOTO.retoneFailed", gone), state.message());
+    assertTrue(state.error());
+    assertTrue(state.saveEnabled(), "Save still works");
+    assertTrue(state.renderEnabled());
+    assertEquals(1.0, state.exposureEv(), 0.0, "the slider keeps its value, for the next render");
+    assertEquals(1, renderer.retones.size(), "no retry of the same value");
+
+    // The renderer exits while the next re-tone waits: said the same way.
+    String exited = "The renderer exited with code 1";
+    onEdt(() -> controller.setExposure(2.0));
+    renderer.retones.get(1).answer.completeExceptionally(new RendererUnavailableException(exited));
+    settle();
+    assertEquals(format("GPU_PHOTO.retoneFailed", exited), state().message());
+    assertEquals(BLUE, rgb(state().image()));
+    assertTrue(state().saveEnabled());
+
+    // A re-tone that works again clears the message. (Back at 0, the image's own value, nothing is re-toned.)
+    onEdt(() -> controller.setExposure(0.0));
+    assertEquals(2, renderer.retones.size(), "the image shown already has 0");
+    Path png = writePng(sent.request.job().resolve("final.png"), RED);
+    onEdt(() -> controller.setExposure(1.0));
+    renderer.retones.get(2).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()));
+    assertNull(state().message());
+    assertFalse(state().error());
+  }
+
+  @Test
+  void aRetoneAnsweredAfterTheNextRenderStartedIsIgnored() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent first = render();
+    Path png = finish(first, BLUE, 0.0);
+    onEdt(() -> controller.setExposure(1.0));
+    ScriptedRenderer.Sent second = render();
+
+    writePng(png, RED);
+    renderer.retones.get(0).answer(png);
+    settle();
+
+    assertNull(state().image(), "the first job's image is no longer shown");
+    assertTrue(state().stopEnabled(), "the second job runs");
+    assertTrue(second.tones.isEmpty(), "its package already has the slider's value");
+    assertEquals(1.0, export.options.exposureEv(), 0.0);
+  }
+
+  @Test
+  void aCrashedJobsPreviewCannotBeAdjusted() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    frame(sent, 1, 8, 64, 12, RED);
+    renderer.finish(JobOutcome.crashed(1));
+    settle();
+
+    assertNotNull(state().image(), "the last preview stays");
+    assertFalse(state().exposureEnabled(), "no final image to re-tone: the renderer wrote none");
+    onEdt(() -> controller.setExposure(1.0));
+    assertTrue(renderer.retones.isEmpty());
+  }
+
+  @Test
+  void aRendererOlderThan020SaysUpdateAndDisablesRender() throws Exception {
+    assertEquals("0.2.0", GpuPhotoController.MIN_RENDERER);
+    open(controller, new Hello(1, "0.1.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+        true, Collections.<String>emptyList()));
+
+    ViewState state = state();
+    assertFalse(state.renderEnabled());
+    assertTrue(state.error());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.1.0", "0.2.0"), state.message());
+    assertTrue(state.message().contains("Update the renderer"), state.message());
+    assertFalse(state.exposureEnabled());
+    onEdt(() -> controller.render(320, 240, "draft"));
+    settle();
+    assertEquals(0, export.calls, "nothing is rendered with it");
+    assertTrue(renderer.renders.isEmpty());
+  }
+
+  @Test
+  void theBrightnessIsKeptForTheNextRenderOfTheSameHomeInTheSession() throws Exception {
+    boolean modified = home.isModified();
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    assertEquals(0.0, export.options.exposureEv(), 0.0, "a home starts at the automatic exposure");
+    frame(sent, 1, 8, 64, 12, RED);
+    onEdt(() -> controller.setExposure(-2 / 3.0));
+    finish(sent, BLUE, -2 / 3.0);
+    onEdt(controller::close);
+
+    RecordingView again = newView();
+    GpuPhotoController reopened = newController(home, again);
+    onEdt(reopened::open);
+    settle();
+    assertEquals(-2 / 3.0, again.last().exposureEv(), 0.0, "GPU Photo opens with the home's brightness");
+    onEdt(() -> reopened.render(320, 240, "draft"));
+    settle();
+    assertEquals(-2 / 3.0, export.options.exposureEv(), 0.0, "and the next job's package carries it");
+    assertEquals(modified, home.isModified(), "the home itself is not changed");
+
+    Home other = new Home();
+    RecordingView otherView = newView();
+    onEdt(newController(other, otherView)::open);
+    settle();
+    assertEquals(0.0, otherView.last().exposureEv(), 0.0, "another home starts at 0");
+    assertEquals(0.0, ExposureMemory.get(other), 0.0);
+    assertEquals(-2 / 3.0, ExposureMemory.get(home), 0.0);
+  }
+
   // ---- job folders ----
 
   @Test
@@ -928,6 +1231,18 @@ class GpuPhotoControllerTest {
     }
   }
 
+  @Test
+  void theBrightnessAndUpdateLabelsAreReadAndSayWhatThePlanSays() {
+    assertTrue(GpuPhotoController.LABEL_KEYS.containsAll(Arrays.asList("GPU_PHOTO.rendererTooOld",
+        "GPU_PHOTO.retoneFailed")), "the controller lists the keys it reads");
+    assertEquals("This renderer is version 0.1.0; GPU Photo needs 0.2.0 or later. Update the renderer, then restart "
+        + "Sweet Home 3D.", format("GPU_PHOTO.rendererTooOld", "0.1.0", "0.2.0"));
+    assertEquals("The finished image can no longer be adjusted: why", format("GPU_PHOTO.retoneFailed", "why"));
+    assertEquals("Brightness:", label("GPU_PHOTO.brightnessLabel"));
+    assertEquals("+0.3 EV", format("GPU_PHOTO.brightnessValue", "+0.3"));
+    assertEquals("Auto", label("GPU_PHOTO.auto"));
+  }
+
   // ---- helpers ----
 
   private GpuPhotoController newController(Home home, RecordingView view) {
@@ -950,7 +1265,7 @@ class GpuPhotoControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.1.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.2.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 
@@ -967,6 +1282,19 @@ class GpuPhotoControllerTest {
     settle();
     assertEquals(before + 1, renderer.renders.size(), "a render was sent");
     return renderer.last();
+  }
+
+  /**
+   * Ends the job as run to its halt: {@code final.png} in {@code color}, toned (the renderer says) with
+   * {@code exposureEv}; it is read and shown. Returns {@code final.png}.
+   */
+  private Path finish(ScriptedRenderer.Sent sent, int color, double exposureEv) throws Exception {
+    Path png = writePng(sent.request.job().resolve("final.png"), color);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList(),
+        exposureEv)));
+    settle();
+    assertEquals(color, rgb(state().image()), "the final image is shown");
+    return png;
   }
 
   /** A preview in the job's preview.png, announced and shown. */

@@ -51,6 +51,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JRadioButton;
+import javax.swing.JSlider;
 import javax.swing.JSpinner;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
@@ -68,9 +69,10 @@ import sh3dgpu.exporter.ExportOptions;
  * what it shows ({@link #show(ViewState)}). Non-modal, one per home (GPU Photo… keeps it), titled
  * "GPU Photo — Sunroom". From top to bottom: the device line; the size, "keep 3D view proportions" and, when the
  * camera's lens changes it, the size the image gets; a line saying so when the lens is one that is not rendered yet
- * (the view is rendered with the Default lens); Draft, Standard, High; the preview, scaled to fit; the status
- * line; the progress bar with the percentage, the elapsed time and the samples; a message (in an error colour for a
- * failure); Render, Stop, Save…, Use SH3D photo… and Close.
+ * (the view is rendered with the Default lens); Draft, Standard, High; the preview, scaled to fit; Brightness: a
+ * slider from -3 to +3 EV in thirds, its value and Auto (back to 0), on while a job runs or a finished image is shown
+ * (AC-31-2); the status line; the progress bar with the percentage, the elapsed time and the samples; a message (in
+ * an error colour for a failure); Render, Stop, Save…, Use SH3D photo… and Close.
  *
  * <p>The size starts as the home's stored photo size, its height taken from the 3D view's proportions while "keep 3D
  * view proportions" is on and the 3D view has an area ({@link PhotoSize}); the height then follows the width and the
@@ -94,6 +96,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private static final Dimension PREVIEW_SIZE = new Dimension(480, 360);
   private static final int GAP = 6;
   private static final int BORDER = 10;
+  private static final int BRIGHTNESS_STEPS =
+      GpuPhotoController.MAX_EXPOSURE_EV * GpuPhotoController.EXPOSURE_STEPS_PER_EV;
   /** How far right of the home's window the dialog opens, in pixels (SH3D's photo dialog: PhotoPanel:732). */
   private static final int OWNER_GAP = 5;
   private static final String PNG = ".png";
@@ -124,6 +128,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final JLabel lensNotYet = new JLabel(" ");
   private final Map<String, JRadioButton> qualityButtons = new LinkedHashMap<String, JRadioButton>();
   private final PreviewPanel preview = new PreviewPanel(PREVIEW_SIZE);
+  /** The brightness in steps of a third of an EV: the value is EV x 3, -9 to 9. */
+  private final JSlider brightness = new JSlider(-BRIGHTNESS_STEPS, BRIGHTNESS_STEPS, 0);
+  private final JLabel brightnessValue = new JLabel(" ");
+  private final JButton autoButton;
   private final JLabel statusLine = new JLabel(" ");
   private final JProgressBar progressBar = new JProgressBar(0, 100);
   private final JLabel percent = new JLabel(" ");
@@ -143,6 +151,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private boolean saveOffered;
   /** A save runs on its thread: Save is off until it ends. */
   private boolean saving;
+  /** {@link #show} is moving the slider: its change is the controller's own value, not the user's. */
+  private boolean showingBrightness;
 
   /**
    * Builds the dialog without showing it. Then {@link #attach} its controller, {@link GpuPhotoController#open()} it
@@ -183,9 +193,17 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     saveButton = new JButton(text(Key.SAVE));
     useSh3dPhotoButton = new JButton(text(Key.USE_SH3D_PHOTO));
     closeButton = new JButton(text(Key.CLOSE));
-    for (JButton waiting : new JButton[] {renderButton, stopButton, saveButton}) {
+    autoButton = new JButton(text(Key.AUTO));
+    for (JButton waiting : new JButton[] {renderButton, stopButton, saveButton, autoButton}) {
       waiting.setEnabled(false);   // until the controller's first state
     }
+    brightness.setEnabled(false);
+    brightness.setMajorTickSpacing(GpuPhotoController.EXPOSURE_STEPS_PER_EV);   // a tick per EV, a minor one per third
+    brightness.setMinorTickSpacing(1);
+    brightness.setPaintTicks(true);
+    brightness.setSnapToTicks(true);
+    fixWidth(brightnessValue, text(Key.BRIGHTNESS_VALUE, signedEv(GpuPhotoController.MAX_EXPOSURE_EV)));
+    brightnessValue.setText(text(Key.BRIGHTNESS_VALUE, signedEv(0)));
     message.setEditable(false);
     message.setLineWrap(true);
     message.setWrapStyleWord(true);
@@ -249,6 +267,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     elapsed.setText(ran ? text(Key.ELAPSED, state.elapsed()) : " ");
     samples.setText(state.samples().isEmpty() ? " " : text(Key.SAMPLES, state.samples()));
     preview.setImage(state.image());
+    showingBrightness = true;
+    try {
+      brightness.setValue((int) Math.round(state.exposureEv() * GpuPhotoController.EXPOSURE_STEPS_PER_EV));
+    } finally {
+      showingBrightness = false;
+    }
+    brightness.setEnabled(state.exposureEnabled());
+    autoButton.setEnabled(state.exposureEnabled());
+    brightnessValue.setText(text(Key.BRIGHTNESS_VALUE, signedEv(state.exposureEv())));
     String said = state.message() != null ? state.message() : "";
     if (!said.equals(message.getText())) {   // unlike a label, a text area replaces its text even when it is the same
       message.setText(said);
@@ -288,7 +315,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
     addRow(content, 3, new JLabel(text(Key.QUALITY_LABEL)), row(qualityButtons.values().toArray(new Component[0])));
     addWide(content, 4, preview, GridBagConstraints.BOTH, 1);
-    addWide(content, 5, statusLine, GridBagConstraints.HORIZONTAL, 0);
+    JLabel brightnessLabel = new JLabel(text(Key.BRIGHTNESS_LABEL));
+    brightnessLabel.setLabelFor(brightness);
+    addRow(content, 5, brightnessLabel, row(brightness, brightnessValue, autoButton));
+    addWide(content, 6, statusLine, GridBagConstraints.HORIZONTAL, 0);
     JPanel progressRow = new JPanel(new GridBagLayout());
     GridBagConstraints bar = new GridBagConstraints();
     bar.weightx = 1;
@@ -299,8 +329,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       next.insets = new Insets(0, 2 * GAP, 0, 0);
       progressRow.add(figure, next);
     }
-    addWide(content, 6, progressRow, GridBagConstraints.HORIZONTAL, 0);
-    addWide(content, 7, message, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 7, progressRow, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 8, message, GridBagConstraints.HORIZONTAL, 0);
     JPanel buttons = new JPanel();
     buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
     buttons.add(renderButton);
@@ -313,7 +343,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     buttons.add(useSh3dPhotoButton);
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(closeButton);
-    addWide(content, 8, buttons, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 9, buttons, GridBagConstraints.HORIZONTAL, 0);
     return content;
   }
 
@@ -431,6 +461,17 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       }
     });
     saveButton.addActionListener(event -> chooseAndSave());
+    brightness.addChangeListener(event -> {
+      if (controller != null && !showingBrightness) {
+        // Each step of a drag goes: the controller sends it to the running job, or re-tones one at a time.
+        controller.setExposure(brightness.getValue() / (double) GpuPhotoController.EXPOSURE_STEPS_PER_EV);
+      }
+    });
+    autoButton.addActionListener(event -> {
+      if (controller != null) {
+        controller.setExposure(0);
+      }
+    });
     useSh3dPhotoButton.addActionListener(event -> homeController.createPhoto());
     closeButton.addActionListener(event -> close());
     getRootPane().setDefaultButton(renderButton);
@@ -627,6 +668,11 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return text.isEmpty() ? " " : text;   // an empty label would collapse its row
   }
 
+  /** An exposure as the brightness row shows it: signed, one decimal ({@code +0.3}, {@code -1.0}), 0 as {@code 0.0}. */
+  private static String signedEv(double ev) {
+    return ev == 0 ? String.format(Locale.ROOT, "%.1f", 0.0) : String.format(Locale.ROOT, "%+.1f", ev);
+  }
+
   private String text(String key, Object... arguments) {
     return MessageFormat.format(labels.getString(key), arguments);
   }
@@ -734,6 +780,9 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String PERCENT = add("percent");
     static final String ELAPSED = add("elapsed");
     static final String SAMPLES = add("samples");
+    static final String BRIGHTNESS_LABEL = add("brightnessLabel");
+    static final String BRIGHTNESS_VALUE = add("brightnessValue");
+    static final String AUTO = add("auto");
     /** The controller's two Render labels: the button is made as wide as the wider. */
     static final String RENDER = add("render");
     static final String RENDER_ON_CPU = add("renderOnCpu");

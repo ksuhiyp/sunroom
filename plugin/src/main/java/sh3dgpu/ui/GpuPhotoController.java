@@ -40,7 +40,9 @@ import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.Toned;
 import sh3dgpu.sidecar.RendererUnavailableException;
+import sh3dgpu.sidecar.RendererVersion;
 
 /**
  * Drives one home's GPU photo, from the snapshot to the final image (spec section 6.1), and tells a
@@ -59,13 +61,26 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * ruling R-T4a), a renderer {@code error}, or a crash; each ends with a plain message, never a stack trace, and
  * Render offered again. After each job, old job folders are pruned on the {@code worker}. While another home's job
  * holds the renderer, Render is disabled and the status line names that home (Review Focus 2). Without a usable
- * renderer, Render stays disabled and the message says why (Review Focus 3).
+ * renderer, Render stays disabled and the message says why (Review Focus 3); a renderer older than
+ * {@link #MIN_RENDERER} is not usable ("update the renderer").
  *
- * <p>Threads: {@link #open}, {@link #render}, {@link #stop}, {@link #tick}, {@link #close} and {@link #image} are
- * called on the {@code ui} executor's thread, the Swing event thread in SH3D, where all the controller's state lives
- * and every {@link GpuPhotoView#show} happens. Renderer callbacks come on a renderer thread and are posted to
- * {@code ui} (frames by way of the {@code worker}, which decodes them); nothing here waits for the renderer on the
- * event thread or on a renderer thread. The {@code worker} should run one task at a time (a single thread); frames
+ * <p><b>Brightness</b> ({@link #setExposure}, AC-31-2): an offset on the automatic exposure in thirds of an EV, from
+ * -3 to 3, kept per home for the SH3D session ({@link ExposureMemory}, never in the home) and carried into each job's
+ * package ({@link ExportOptions#exposureEv()}). While a job runs, a change is sent to it ({@link RenderHandle#tone}):
+ * its next previews and its final image take it. Once a job has ended with a {@code done} and its image is shown, the
+ * controller keeps the job's folder, and a change re-tones that job's {@code final.png} without rendering
+ * ({@link Renderer#tone}): one re-tone at a time, the latest value going when the answer comes, so a quick drag ends
+ * on its last value without a queue of re-tones (plan Review Focus 1). The re-toned PNG is read on the
+ * {@code worker} and replaces the shown image, which is what Save writes. A job whose {@code final.png} (or, when it
+ * was stopped, last preview) was toned with another value than the slider's, because the slider moved while it
+ * finished, is re-toned at once (Review Focus 2). A re-tone that gives no image (its folder pruned or deleted, the
+ * renderer gone) keeps the image shown and says it can no longer be adjusted (Review Focus 3).
+ *
+ * <p>Threads: {@link #open}, {@link #render}, {@link #stop}, {@link #setExposure}, {@link #tick}, {@link #close} and
+ * {@link #image} are called on the {@code ui} executor's thread, the Swing event thread in SH3D, where all the
+ * controller's state lives and every {@link GpuPhotoView#show} happens. Renderer callbacks come on a renderer thread
+ * and are posted to {@code ui} (frames and re-toned images by way of the {@code worker}, which decodes them); nothing
+ * here waits for the renderer on the event thread or on a renderer thread. The {@code worker} should run one task at a time (a single thread); frames
  * stay in order even if it does not. A task the {@code worker} refuses never raises on the event thread or a renderer
  * thread: a refused render ends with a message, a refused preview is dropped, a refused final image ends the job as
  * unreadable, a refused prune waits for the next job. After {@link #close} nothing is shown again (Review Focus 1).
@@ -76,12 +91,20 @@ public final class GpuPhotoController {
    * (ruling R-T4c). Unmodifiable.
    */
   public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
+  /** The oldest renderer GPU Photo works with: 0.2.0 tones its images and re-tones them ({@code tone}). */
+  public static final String MIN_RENDERER = "0.2.0";
+  /** The brightness goes from minus this to this, EV. */
+  public static final int MAX_EXPOSURE_EV = 3;
+  /** The brightness's steps per EV: thirds. */
+  public static final int EXPOSURE_STEPS_PER_EV = 3;
 
   /** Plan ruling "Dialog defaults": no device selector in Phase 1, and the denoiser on. */
   private static final String DEVICE = "auto";
   private static final boolean DENOISE = true;
   private static final String SEPARATOR = " \u00b7 ";
   private static final String NOTE_SEPARATOR = "; ";
+  /** Two exposures closer than this are the same: the steps are a third of an EV apart. */
+  private static final double SAME_EV = 1e-6;
 
   private final Home home;
   private final String applicationVersion;
@@ -116,6 +139,18 @@ public final class GpuPhotoController {
   private String endElapsed = "";
   private String message;
   private boolean error;
+  /** The brightness, EV, in thirds from -3 to 3: the next job's, and what the shown image is toned to follow. */
+  private double exposureEv;
+  /** The folder of the finished job whose image is shown and can be re-toned; null when there is none. */
+  private Path toneFolder;
+  /** The exposure the shown image of {@link #toneFolder} has, EV. */
+  private double toneShownEv;
+  /** A re-tone of {@link #toneFolder} is asked for and not in yet (its PNG included): the next one waits. */
+  private boolean retoning;
+  /** Counts the images that can be re-toned: an answer for an earlier one is ignored. */
+  private int toneGeneration;
+  /** {@link #message} says that a re-tone failed: a re-tone that works clears it. */
+  private boolean retoneFailureShown;
 
   /**
    * @param home the open home; read only on the event thread, by {@link HomeSnapshot#take}
@@ -154,12 +189,16 @@ public final class GpuPhotoController {
 
   // ---- what the dialog calls, on the event thread ----
 
-  /** Shows the first state, listens for other homes' jobs and asks the renderer for its {@code hello}. Once. */
+  /**
+   * Shows the first state, with the home's brightness of this session; listens for other homes' jobs and asks the
+   * renderer for its {@code hello}. Once.
+   */
   public void open() {
     if (opened || closed) {
       return;
     }
     opened = true;
+    exposureEv = ExposureMemory.get(home);
     renderer.addBusyListener(busyListener);
     busyElsewhere = renderer.busyOwner();
     show();
@@ -189,8 +228,8 @@ public final class GpuPhotoController {
     ExportOptions options;
     try {
       snapshot = HomeSnapshot.take(home);
-      options = new ExportOptions(width, height, preset, DEVICE, DENOISE, applicationVersion, pluginVersion,
-          Instant.now(), snapshot.homeName());
+      options = new ExportOptions(width, height, preset, DEVICE, DENOISE, exposureEv, applicationVersion,
+          pluginVersion, Instant.now(), snapshot.homeName());
     } catch (RuntimeException failure) {
       if (!(failure instanceof IllegalArgumentException)) {
         failure.printStackTrace();
@@ -200,8 +239,10 @@ public final class GpuPhotoController {
       show();
       return;
     }
-    Job started = new Job(start, snapshot.homeName() != null ? snapshot.homeName() : text(Key.UNSAVED_HOME));
+    Job started = new Job(start, snapshot.homeName() != null ? snapshot.homeName() : text(Key.UNSAVED_HOME),
+        exposureEv);
     job = started;
+    forgetToneFolder();   // the last job's image goes: a re-tone of it that is still out is ignored
     image = null;
     progress = -1;
     samples = "";
@@ -219,6 +260,32 @@ public final class GpuPhotoController {
       return;
     }
     requestStop(job);
+    show();
+  }
+
+  /**
+   * Sets the brightness: {@code ev} clamped to -{@link #MAX_EXPOSURE_EV}..{@link #MAX_EXPOSURE_EV} and rounded to
+   * the nearest third; a NaN is ignored. Remembered for the home ({@link ExposureMemory}). While a job runs, it is
+   * sent to the job (its next previews and its final image take it); once a job's image is shown, that image is
+   * re-toned, one re-tone at a time (the newest value goes when the answer comes). Does nothing when the value does
+   * not change, or after {@link #close}.
+   */
+  public void setExposure(double ev) {
+    if (closed || Double.isNaN(ev)) {
+      return;
+    }
+    double clamped = Math.max(-MAX_EXPOSURE_EV, Math.min(MAX_EXPOSURE_EV, ev));
+    double wanted = Math.round(clamped * EXPOSURE_STEPS_PER_EV) / (double) EXPOSURE_STEPS_PER_EV;
+    if (same(wanted, exposureEv)) {
+      return;
+    }
+    exposureEv = wanted;
+    ExposureMemory.put(home, wanted);
+    if (job != null) {
+      toneRunningJob(job);   // a job finishing (its done is in) is re-toned once its final image is shown
+    } else {
+      retoneIfNeeded();
+    }
     show();
   }
 
@@ -262,6 +329,7 @@ public final class GpuPhotoController {
       ScenePackage exported;
       try {
         folder = jobs.create(snapshot.homeName(), LocalDateTime.now()).toAbsolutePath();
+        started.folder = folder;   // before the render is sent: its end may reach the event thread before the handle
         exported = export.export(snapshot, options, folder);
       } catch (Throwable failure) { // out of memory included: it must reach the user
         if (!(failure instanceof IOException)) {
@@ -316,6 +384,12 @@ public final class GpuPhotoController {
     prune();
   }
 
+  /** Reads a re-toned {@code final.png}; it is opened, read and closed at once (protocol section 7). */
+  private void loadRetoned(int generation, double asked, Toned toned) {
+    BufferedImage loaded = read(toned.image());
+    post(() -> retoneLoaded(generation, asked, toned, loaded));
+  }
+
   private static BufferedImage read(Path png) {
     try {
       return ImageIO.read(png.toFile());
@@ -355,6 +429,11 @@ public final class GpuPhotoController {
       unavailable = reason(failure);
       message = text(Key.UNAVAILABLE, unavailable);
       error = true;
+    } else if (!RendererVersion.atLeast(received.renderer(), MIN_RENDERER)) {
+      hello = received;   // the device line still names the GPU
+      unavailable = text(Key.RENDERER_TOO_OLD, received.renderer(), MIN_RENDERER);
+      message = unavailable;
+      error = true;
     } else {
       hello = received;
       if (!received.gpuAvailable()) {
@@ -366,11 +445,16 @@ public final class GpuPhotoController {
     show();
   }
 
-  /** The render went out. A Stop (or close) that came while it was being sent is applied now. */
+  /**
+   * The render went out. A Stop (or close) that came while it was being sent is applied now, and so is a brightness
+   * changed since Render (the package has the value of Render).
+   */
   private void renderSent(Job sent, RenderHandle handle) {
     sent.handle = handle;
     if (sent.stopRequested) {
       handle.stop();
+    } else if (sent == job) {
+      toneRunningJob(sent);
     }
   }
 
@@ -409,6 +493,7 @@ public final class GpuPhotoController {
     samples = samplesText(frame.samples(), frame.target());
     if (decoded != null) {
       image = decoded;
+      running.previewEv = frame.exposureEv() != null ? frame.exposureEv() : running.exportEv;
     }
     show();
   }
@@ -431,7 +516,11 @@ public final class GpuPhotoController {
           }
           return;
         }
+        if (image != null) {   // the last preview stays (ruling R-T4a); the stopped job's final.npz can re-tone it
+          keepToneFolder(ended.folder, ended.previewEv);
+        }
         end(Key.STOPPED, notesText(done.notes()), false);
+        retoneIfNeeded();   // the preview has an older value than the slider's
         break;
       case STOP_TIMEOUT:
         end(Key.STOPPED, text(Key.STOP_TIMEOUT), false);
@@ -456,10 +545,67 @@ public final class GpuPhotoController {
     samples = samplesText(done.samples(), ended.target);
     if (loaded != null) {
       image = loaded;
+      keepToneFolder(ended.folder, done.exposureEv() != null ? done.exposureEv() : ended.exportEv);
       end(Key.DONE, notesText(done.notes()), false);
+      retoneIfNeeded();   // the slider moved while the job finished: final.png has an older value (Review Focus 2)
     } else {
       end(Key.DONE, text(Key.FINAL_UNREADABLE, done.png().toString()), true);
     }
+  }
+
+  /**
+   * A re-tone's answer: its PNG is read on the worker; without one, the image stays and the message says why. A
+   * value newer than the one asked goes now.
+   */
+  private void tonedArrived(int generation, double asked, Toned toned, Throwable failure) {
+    if (closed || generation != toneGeneration) {
+      return; // closed, or the image is no longer shown: a new render started
+    }
+    if (failure == null && toned != null && toned.image() != null) {
+      if (!submit(() -> loadRetoned(generation, asked, toned))) {
+        retoneLoaded(generation, asked, toned, null);
+      }
+      return;
+    }
+    retoning = false;
+    String why;
+    if (failure != null) {
+      why = reason(failure);   // the renderer could not be reached, or exited before it answered
+    } else if (toned != null && toned.message() != null) {
+      why = toned.message();   // the folder is gone, or holds no readable final.npz
+    } else {
+      why = String.valueOf(toned != null ? toned.job() : null);
+    }
+    retoneFailed(text(Key.RETONE_FAILED, why));
+    if (!same(asked, exposureEv)) {
+      retoneIfNeeded();
+    }
+  }
+
+  /** The re-toned PNG was read (or not): it replaces the shown image; then the newest value goes, if it differs. */
+  private void retoneLoaded(int generation, double asked, Toned toned, BufferedImage loaded) {
+    if (closed || generation != toneGeneration) {
+      return;
+    }
+    retoning = false;
+    if (loaded == null) {
+      retoneFailed(text(Key.FINAL_UNREADABLE, toned.image().toString()));
+      if (!same(asked, exposureEv)) {
+        retoneIfNeeded();
+      }
+      return;
+    }
+    image = loaded;
+    // The value the renderer says the image has: an answer to an earlier tone of this folder (one that reached the
+    // job as it ended) can come for this request, and is then followed by one with the slider's value.
+    toneShownEv = toned.exposureEv();
+    if (retoneFailureShown) {
+      message = null;
+      error = false;
+      retoneFailureShown = false;
+    }
+    show();
+    retoneIfNeeded();
   }
 
   private void busyChanged() {
@@ -498,8 +644,69 @@ public final class GpuPhotoController {
     }
   }
 
+  /** Sends the brightness to the running job, if it has not got it and can still take it. */
+  private void toneRunningJob(Job running) {
+    if (running.handle != null && !running.finishing && !running.over && !same(exposureEv, running.sentEv)) {
+      running.sentEv = exposureEv;
+      running.handle.tone(exposureEv);
+    }
+  }
+
+  /** The image shown is {@code folder}'s and has {@code shownEv}: it can be re-toned. */
+  private void keepToneFolder(Path folder, double shownEv) {
+    toneFolder = folder;
+    toneShownEv = shownEv;
+  }
+
+  /** The image shown is no longer one that can be re-toned; a re-tone still out is ignored when it comes. */
+  private void forgetToneFolder() {
+    toneFolder = null;
+    retoning = false;
+    toneGeneration++;
+    retoneFailureShown = false;
+  }
+
+  /**
+   * Re-tones the shown image of the finished job when it does not have the slider's value, unless a re-tone is out
+   * already: the newest value goes when its answer comes (Review Focus 1).
+   */
+  private void retoneIfNeeded() {
+    if (closed || job != null || toneFolder == null || retoning || same(toneShownEv, exposureEv)) {
+      return;
+    }
+    retoning = true;
+    int generation = toneGeneration;
+    double asked = exposureEv;
+    CompletableFuture<Toned> answer;
+    try {
+      answer = renderer.tone(toneFolder, asked);
+    } catch (RuntimeException failure) {
+      answer = new CompletableFuture<Toned>();
+      answer.completeExceptionally(failure);
+    }
+    // Runs on a renderer thread, or here if the answer is already known: either way, only posts.
+    answer.whenComplete((toned, failure) -> post(() -> tonedArrived(generation, asked, toned, failure)));
+  }
+
+  /** The shown image stays; the message says why it could not be adjusted. */
+  private void retoneFailed(String why) {
+    message = why;
+    error = true;
+    retoneFailureShown = true;
+    show();
+  }
+
+  private static boolean same(double a, double b) {
+    return Math.abs(a - b) < SAME_EV;
+  }
+
   private boolean renderEnabled() {
     return !closed && hello != null && unavailable == null && job == null && busyElsewhere == null;
+  }
+
+  /** A job runs, or the image shown is a finished job's that can be re-toned. */
+  private boolean exposureEnabled() {
+    return !closed && (job != null || image != null && toneFolder != null);
   }
 
   private void show() {
@@ -512,7 +719,7 @@ public final class GpuPhotoController {
     boolean saveEnabled = job == null && image != null;
     view.show(new ViewState(deviceLine(), gpu, renderLabel, statusLine(), progress,
         job != null ? elapsed(job) : endElapsed, samples, image, message, error, renderEnabled(), stopEnabled,
-        saveEnabled, job == null ? busyElsewhere : null));
+        saveEnabled, job == null ? busyElsewhere : null, exposureEv, exposureEnabled()));
   }
 
   private String deviceLine() {
@@ -641,6 +848,8 @@ public final class GpuPhotoController {
     static final String EXPORT_FAILED = add("exportFailed");
     static final String FINAL_UNREADABLE = add("finalUnreadable");
     static final String NOT_STARTED = add("notStarted");
+    static final String RENDERER_TOO_OLD = add("rendererTooOld");
+    static final String RETONE_FAILED = add("retoneFailed");
 
     private Key() {
     }
@@ -657,10 +866,14 @@ public final class GpuPhotoController {
     final long startNanos;
     /** The home's name, or the unsaved-home label (ruling R-T4b): shown to the other homes. */
     final String owner;
+    /** The brightness its package carries, EV. */
+    final double exportEv;
     /** Written on the event thread by Stop or close; read by the worker before it sends the render. */
     volatile boolean stopRequested;
     /** Written on the event thread when the job is over or the dialog closed: previews are no longer decoded. */
     volatile boolean over;
+    /** The job folder; written by the worker before the render is sent, null until then. */
+    volatile Path folder;
     // On the event thread only:
     /** Null until render() has returned it to the worker and the worker posted it here. */
     RenderHandle handle;
@@ -670,10 +883,17 @@ public final class GpuPhotoController {
     boolean finishing;
     int lastSeq;
     int target;
+    /** The brightness the job was last given, EV: its package's, then each one sent to it. */
+    double sentEv;
+    /** The exposure of the preview shown last, EV (the package's for a renderer that does not say). */
+    double previewEv;
 
-    Job(long startNanos, String owner) {
+    Job(long startNanos, String owner, double exportEv) {
       this.startNanos = startNanos;
       this.owner = owner;
+      this.exportEv = exportEv;
+      this.sentEv = exportEv;
+      this.previewEv = exportEv;
     }
 
     @Override

@@ -170,8 +170,8 @@ class SceneExporterWinTest {
   /** Snapshots {@code home} on the event thread and exports it from this (test) thread into packages/{@code name}. */
   private static ScenePackage export(Home home, String name) throws Exception {
     HomeSnapshot snapshot = snapshot(home);
-    ExportOptions options = new ExportOptions(800, 600, "standard", "auto", true, "7.6.1", "0.1.0", Instant.now(),
-        snapshot.homeName());
+    ExportOptions options = new ExportOptions(800, 600, "standard", "auto", true, 0, "7.6.1", "0.1.0",
+        Instant.now(), snapshot.homeName());
     Path folder = PACKAGES.resolve(name);
     ScenePackage exported = SceneExporter.export(snapshot, options, folder);
     assertEquals(Collections.emptyList(), PackageCheck.problems(folder), name);
@@ -447,7 +447,7 @@ class SceneExporterWinTest {
   @Test
   void exportingOnTheEventThreadFails() throws Exception {
     final HomeSnapshot snapshot = snapshot(new Home());
-    final ExportOptions options = new ExportOptions(10, 10, "standard", "auto", true, "7.6.1", "0.1.0",
+    final ExportOptions options = new ExportOptions(10, 10, "standard", "auto", true, 0, "7.6.1", "0.1.0",
         Instant.now(), null);
     final Throwable[] thrown = new Throwable[1];
     EventQueue.invokeAndWait(new Runnable() {

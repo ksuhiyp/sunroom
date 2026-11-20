@@ -42,6 +42,8 @@ class RenderJsonWriterTest {
   private static final int GROUND_COLOR = 0x808080;
   private static final int HOME_LIGHT_COLOR = 0xD0D0D0;
   private static final Instant EXPORTED_AT = Instant.parse("2026-11-17T10:00:00Z");
+  /** GPU Photo's brightness for the package: a third of an EV, as the slider gives it. */
+  private static final double EXPOSURE_EV = -2 / 3.0;
 
   @TempDir
   Path tempDir;
@@ -51,7 +53,8 @@ class RenderJsonWriterTest {
   // ---- fixed inputs ----
 
   private static ExportOptions options(int width, int height) {
-    return new ExportOptions(width, height, "standard", "auto", true, "7.6.1", "0.1.0", EXPORTED_AT, "Maison d'été");
+    return new ExportOptions(width, height, "standard", "auto", true, EXPOSURE_EV, "7.6.1", "0.1.0", EXPORTED_AT,
+        "Maison d'été");
   }
 
   /** The example JSON's camera (normal lens). */
@@ -197,8 +200,16 @@ class RenderJsonWriterTest {
     assertEquals(standard.get("maxPathDepth").asInt(), quality.get("maxPathDepth").asInt());
     assertEquals("auto", quality.get("device").asText());
     assertTrue(quality.get("denoise").asBoolean());
-    assertEquals("{\"tonemap\":\"auto\",\"exposure_EV\":0,\"output\":\"sRGB\"}",
-        render.get("imagePipeline").toString());
+  }
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_theImagePipelineCarriesTheBrightnessOfTheOptions() throws Exception {
+    JsonNode pipeline = writePackage(tempDir).get("imagePipeline");
+
+    assertEquals("{\"tonemap\":\"auto\",\"exposure_EV\":" + EXPOSURE_EV + ",\"output\":\"sRGB\"}",
+        pipeline.toString());
+    assertEquals(EXPOSURE_EV, pipeline.get("exposure_EV").doubleValue(), 0.0, "the value as it is, not rounded");
   }
 
   @Test
@@ -318,14 +329,20 @@ class RenderJsonWriterTest {
 
   @Test
   void exportOptionsRefuseWhatTheContractCannotHold() {
-    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(0, 10, "standard", "auto", true, "7.6.1",
-        "0.1.0", EXPORTED_AT, null), "width 0");
-    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(16385, 10, "standard", "auto", true, "7.6.1",
-        "0.1.0", EXPORTED_AT, null), "wider than the schema allows");
-    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "custom", "auto", true, "7.6.1",
-        "0.1.0", EXPORTED_AT, null), "custom stops are not in the options");
-    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "tpu", true, "7.6.1",
-        "0.1.0", EXPORTED_AT, null), "device");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(0, 10, "standard", "auto", true, 0,
+        "7.6.1", "0.1.0", EXPORTED_AT, null), "width 0");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(16385, 10, "standard", "auto", true, 0,
+        "7.6.1", "0.1.0", EXPORTED_AT, null), "wider than the schema allows");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "custom", "auto", true, 0,
+        "7.6.1", "0.1.0", EXPORTED_AT, null), "custom stops are not in the options");
+    assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "tpu", true, 0,
+        "7.6.1", "0.1.0", EXPORTED_AT, null), "device");
+    for (double exposure : new double[] {20.001, -20.001, Double.NaN, Double.NEGATIVE_INFINITY}) {
+      assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "auto", true,
+          exposure, "7.6.1", "0.1.0", EXPORTED_AT, null), "the schema's exposure_EV range: " + exposure);
+    }
+    assertEquals(20, new ExportOptions(10, 10, "standard", "auto", true, 20, "7.6.1", "0.1.0", EXPORTED_AT, null)
+        .exposureEv(), 0.0);
   }
 
   @Test

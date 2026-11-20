@@ -12,9 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.StringWriter;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -25,6 +27,7 @@ import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.Toned;
 import sh3dgpu.sidecar.RendererMessages.Unknown;
 
 class RendererMessagesTest {
@@ -45,12 +48,26 @@ class RendererMessagesTest {
       + "'samples': 24, 'target': 160, 'progress': 15, 'elapsed_s': 2.9}");
   private static final String ERROR = q("{'type': 'error', 'code': 'out-of-memory', "
       + "'message': 'CUDA_ERROR_OUT_OF_MEMORY while building the scene'}");
+  /** The example of docs/protocol-v1.md section 3.6, verbatim (renderer 0.2.0). */
+  private static final String TONED = "{\"type\": \"toned\", \"job\": \"C:\\\\jobs\\\\a\", "
+      + "\"image\": \"C:\\\\jobs\\\\a\\\\final.png\", \"exposure_EV\": 0.667, \"message\": null}";
+  /** {@code done.exposure} of the example of docs/protocol-v1.md section 3.4 (renderer 0.2.0). */
+  private static final Map<String, Object> EXPOSURE = exposure(0.667);
 
   private static final Object REMOVE = new Object();
 
   /** Single quotes stand for double quotes, so a JSON line stays readable in Java source. */
   private static String q(String json) {
     return json.replace('\'', '"');
+  }
+
+  /** A {@code done.exposure} object: tonemap auto, the example's automatic EV, and {@code exposureEv}. */
+  private static Map<String, Object> exposure(Object exposureEv) {
+    Map<String, Object> exposure = new LinkedHashMap<String, Object>();
+    exposure.put("tonemap", "auto");
+    exposure.put("auto_EV", -9.871);
+    exposure.put("exposure_EV", exposureEv);
+    return exposure;
   }
 
   /**
@@ -228,6 +245,122 @@ class RendererMessagesTest {
   }
 
   @Test
+  @Tag("AC-31-2")
+  void AC_31_2_aFrameSaysWhichExposureItsPreviewHas() {
+    Frame frame = (Frame) RendererMessages.parse(modified(FRAME, 0.667, "exposure_EV"));
+    assertEquals(Double.valueOf(0.667), frame.exposureEv());
+    assertEquals(Double.valueOf(-1.0), ((Frame) RendererMessages.parse(modified(FRAME, -1L, "exposure_EV")))
+        .exposureEv(), "a whole number of EV is still a number");
+    assertEquals(24, frame.samples(), "the other fields are read as before");
+  }
+
+  @Test
+  void aFrameOfAnOlderRendererHasNoExposure() {
+    assertNull(((Frame) RendererMessages.parse(FRAME)).exposureEv());
+    assertNull(((Frame) RendererMessages.parse(modified(FRAME, null, "exposure_EV"))).exposureEv());
+  }
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_aDoneSaysWhichExposureFinalPngHas() {
+    Done done = (Done) RendererMessages.parse(modified(DONE, EXPOSURE, "exposure"));
+    assertEquals(Double.valueOf(0.667), done.exposureEv());
+    Done whole = (Done) RendererMessages.parse(modified(DONE, exposure(0L), "exposure"));
+    assertEquals(Double.valueOf(0.0), whole.exposureEv());
+    assertEquals(160, done.samples(), "the other fields are read as before");
+  }
+
+  @Test
+  void aDoneOfAnOlderRendererHasNoExposure() {
+    assertNull(((Done) RendererMessages.parse(DONE)).exposureEv());
+    assertNull(((Done) RendererMessages.parse(modified(DONE, null, "exposure"))).exposureEv());
+  }
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_parsesTheTonedExampleFieldForField() {
+    Toned toned = assertInstanceOf(Toned.class, RendererMessages.parse(TONED));
+    assertEquals(Paths.get("C:\\jobs\\a"), toned.job());
+    assertEquals(Paths.get("C:\\jobs\\a\\final.png"), toned.image());
+    assertEquals(0.667, toned.exposureEv(), 0.0);
+    assertNull(toned.message());
+  }
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_aTonedWithoutAnImageSaysWhy() {
+    String gone = "C:\\jobs\\a could not be re-toned: FileNotFoundException: final.npz";
+    Toned toned = (Toned) RendererMessages.parse(modified(modified(TONED, null, "image"), gone, "message"));
+    assertNull(toned.image());
+    assertEquals(gone, toned.message());
+    assertEquals(Paths.get("C:\\jobs\\a"), toned.job());
+    assertEquals(0.667, toned.exposureEv(), 0.0);
+    // Left out counts as null, as for every field the protocol marks "or null".
+    Toned bare = (Toned) RendererMessages.parse(modified(modified(TONED, REMOVE, "image"), REMOVE, "message"));
+    assertNull(bare.image());
+    assertNull(bare.message());
+  }
+
+  @Test
+  void aTonedNeedsItsJobAndExposureOfTheRightTypes() {
+    assertRefusedWithout(TONED, "job");
+    assertRefusedWithout(TONED, "exposure_EV");
+    for (Object bad : new Object[] {1L, true, Collections.emptyList(), null}) {
+      assertRefusedWith(TONED, bad, "job");
+    }
+    for (Object bad : new Object[] {"0.667", true, Collections.emptyList(), null}) {
+      assertRefusedWith(TONED, bad, "exposure_EV");
+    }
+    for (Object bad : new Object[] {1L, false, Collections.emptyList()}) {
+      assertRefusedWith(TONED, bad, "image");
+      assertRefusedWith(TONED, bad, "message");
+    }
+    assertRefusedWith(TONED, "a\u0000b", "image");
+  }
+
+  @Test
+  void theNewFieldsOfFrameAndDoneMustBeNumbersWhenPresent() {
+    for (Object bad : new Object[] {"0.667", true, Collections.emptyList()}) {
+      assertRefusedWith(FRAME, bad, "exposure_EV");
+      assertRefusedWith(DONE, exposure(bad), "exposure");
+    }
+    assertRefusedWith(DONE, exposure(null), "exposure");
+    assertRefusedWith(DONE, "auto", "exposure");
+    assertRefusedWith(DONE, Collections.emptyMap(), "exposure");
+  }
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_aToneIsOneLineNamingTheJobAsTheRenderDoes() {
+    Path job = Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("Maison d'\u00e9t\u00e9")
+        .resolve("j\u00f6b \u03a9 1");
+    String line = RendererMessages.toneLine(job, 2 / 3.0);
+    String render = new RenderRequest(job, "scene.sh3d_render.json", null, null, null).toLine();
+
+    assertTrue(line.endsWith("\n"));
+    assertEquals(line.length() - 1, line.indexOf('\n'), "one line");
+    Map<?, ?> tone = (Map<?, ?>) JsonReader.parse(line);
+    assertEquals(Arrays.asList("type", "job", "exposure_EV"), Arrays.asList(tone.keySet().toArray()));
+    assertEquals("tone", tone.get("type"));
+    assertEquals(job.toString(), tone.get("job"), "non-ASCII characters as they are");
+    assertEquals(((Map<?, ?>) JsonReader.parse(render)).get("job"), tone.get("job"),
+        "the same job string as the render line: the renderer matches the running job by it");
+    assertEquals(2 / 3.0, ((Number) tone.get("exposure_EV")).doubleValue(), 0.0, "the value as it is, not rounded");
+  }
+
+  @Test
+  void aToneTheRendererWouldRefuseCannotBeWritten() {
+    Path job = Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("a");
+    assertThrows(IllegalArgumentException.class, () -> RendererMessages.toneLine(Paths.get("relative"), 0));
+    assertThrows(IllegalArgumentException.class, () -> RendererMessages.toneLine(null, 0));
+    for (double bad : new double[] {Double.NaN, Double.POSITIVE_INFINITY, 20.001, -20.001}) {
+      assertThrows(IllegalArgumentException.class, () -> RendererMessages.toneLine(job, bad), "EV " + bad);
+    }
+    RendererMessages.toneLine(job, 20);   // the schema's range, both ends included
+    RendererMessages.toneLine(job, -20);
+  }
+
+  @Test
   void parsesAnErrorAndNormalisesItsCode() {
     RendererError oom = assertInstanceOf(RendererError.class, RendererMessages.parse(ERROR));
     assertEquals("out-of-memory", oom.code());
@@ -267,7 +400,7 @@ class RendererMessagesTest {
     Unknown unknown = assertInstanceOf(Unknown.class,
         RendererMessages.parse(q("{'type':'telemetry','gpuTempC':61,'nested':{'a':[1,2]}}")));
     assertEquals("telemetry", unknown.type());
-    // Even a type that looks like a message but is not one of the six: nothing is required of it.
+    // Even a type that looks like a message but is not one of the seven: nothing is required of it.
     assertEquals("render", ((Unknown) RendererMessages.parse(q("{'type':'render'}"))).type());
   }
 
@@ -279,6 +412,9 @@ class RendererMessagesTest {
     assertInstanceOf(Done.class, RendererMessages.parse(modified(DONE, Collections.emptyList(), "futureField")));
     assertInstanceOf(Done.class, RendererMessages.parse(modified(DONE, 1L, "times", "futureField")));
     assertInstanceOf(RendererError.class, RendererMessages.parse(modified(ERROR, null, "futureField")));
+    assertInstanceOf(Toned.class, RendererMessages.parse(modified(TONED, 1L, "futureField")));
+    assertInstanceOf(Done.class, RendererMessages.parse(modified(modified(DONE, EXPOSURE, "exposure"), 1L,
+        "exposure", "futureField")));
   }
 
   @Test
@@ -314,7 +450,7 @@ class RendererMessagesTest {
 
   @Test
   void aTruncatedLineThrows() {
-    for (String full : new String[] {HELLO, DONE, STATUS, FRAME, ERROR}) {
+    for (String full : new String[] {HELLO, DONE, STATUS, FRAME, ERROR, TONED}) {
       for (int cut = 0; cut < full.length(); cut++) {
         String truncated = full.substring(0, cut);
         assertThrows(IllegalArgumentException.class, () -> RendererMessages.parse(truncated), "cut at " + cut);

@@ -2,14 +2,19 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.sidecar;
 
+import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import sh3dgpu.exporter.ExportOptions;
+import sh3dgpu.exporter.JsonWriter;
 
 /**
  * The renderer's side of protocol v1 ({@code docs/protocol-v1.md} sections 3 and 4) as the plugin reads it: one
@@ -26,18 +31,21 @@ public final class RendererMessages {
   }
 
   /**
-   * Reads one line the renderer wrote. Unknown fields are ignored; a {@code type} that is not one of the six
+   * Reads one line the renderer wrote. Unknown fields are ignored; a {@code type} that is not one of the seven
    * below gives {@link Unknown}, whose fields are not looked at (the protocol may grow, section 8.5).
    *
    * <p>Every line that cannot become a message throws {@link IllegalArgumentException}, never anything else:
    * text that is not JSON (the message names the offset, see {@link JsonReader}); JSON that is not an object;
    * an object without a string {@code type}; a known type with a field missing or of the wrong type, the
    * message naming it ({@code done.times.render_s must be a number, not a string}). Every field that section 3
-   * lists is required, except the three it marks "or null" ({@code devices[].driver},
-   * {@code times.firstSample_s}, {@code vramPeakMB}): those may also be left out, and are then null. So may the two
-   * fields a renderer before Phase 2 does not send, {@code done.sceneReused} (then false) and
-   * {@code done.times.start_s} (then null). Integers must be integers ({@code 1.5} or {@code 1e3} is not one) that
-   * fit an {@code int}; the times may be written with or without a fraction.
+   * lists is required, except the five it marks "or null" ({@code devices[].driver},
+   * {@code times.firstSample_s}, {@code vramPeakMB}, {@code toned.image}, {@code toned.message}): those may also be
+   * left out, and are then null. So may the fields an older renderer does not send: before Phase 2,
+   * {@code done.sceneReused} (then false) and {@code done.times.start_s} (then null); before 0.2.0,
+   * {@code frame.exposure_EV} and {@code done.exposure} (then null). Of {@code done.exposure} only
+   * {@code exposure_EV} is read, and required when the object is there. Integers must be integers ({@code 1.5} or
+   * {@code 1e3} is not one) that fit an {@code int}; the times and exposures may be written with or without a
+   * fraction.
    *
    * <p>A {@code hello} is read in full whatever its {@code protocol}, so a renderer of another version whose
    * hello has other fields throws here: the caller treats an unreadable first line like a renderer it cannot use.
@@ -66,9 +74,43 @@ public final class RendererMessages {
         return done(new Fields(object, "done"));
       case "error":
         return new RendererError(new Fields(object, "error"));
+      case "toned":
+        return new Toned(new Fields(object, "toned"));
       default:
         return new Unknown((String) type);
     }
+  }
+
+  /**
+   * The {@code tone} message as a line to write (protocol section 5.4), ending {@code \n}, to be written as UTF-8 like
+   * {@link RenderRequest#toLine()}: {@code job} is written as {@code toString()} writes it, as the {@code render} line
+   * does, so the renderer recognises its running job by it.
+   *
+   * @param job a job folder, an absolute path
+   * @param exposureEv the exposure, EV, within the schema's range for {@code imagePipeline.exposure_EV}
+   * @throws IllegalArgumentException for what the renderer would answer with {@code bad-message}: a null or relative
+   *     {@code job}, an exposure that is not a number or out of range
+   */
+  public static String toneLine(Path job, double exposureEv) {
+    if (job == null || !job.isAbsolute()) {
+      throw new IllegalArgumentException("The job folder must be an absolute path, not " + job);
+    }
+    if (!(exposureEv >= ExportOptions.MIN_EXPOSURE_EV && exposureEv <= ExportOptions.MAX_EXPOSURE_EV)) {
+      throw new IllegalArgumentException("The exposure must be a number from " + ExportOptions.MIN_EXPOSURE_EV
+          + " to " + ExportOptions.MAX_EXPOSURE_EV + " EV, not " + exposureEv);
+    }
+    Map<String, Object> message = new LinkedHashMap<String, Object>();
+    message.put("type", "tone");
+    message.put("job", job.toString());
+    message.put("exposure_EV", exposureEv);
+    StringWriter out = new StringWriter();
+    try {
+      JsonWriter.write(message, out);
+    } catch (IOException e) {
+      throw new AssertionError(e); // a StringWriter does not fail
+    }
+    out.write('\n');
+    return out.toString();
   }
 
   private static Hello hello(Fields f) {
@@ -84,10 +126,12 @@ public final class RendererMessages {
   private static Done done(Fields f) {
     Fields images = f.object("images");
     Fields times = f.object("times");
+    Fields exposure = f.optionalObject("exposure");
     return new Done(images.path("png"), images.path("exr"), f.bool("stopped"), f.string("device"),
         f.string("deviceName"), f.integer("samples"), times.optionalNumber("firstSample_s"), times.number("load_s"),
         times.number("render_s"), times.number("denoise_s"), f.optionalInteger("vramPeakMB"), f.strings("notes"),
-        f.optionalBool("sceneReused"), times.optionalNumber("start_s"));
+        f.optionalBool("sceneReused"), times.optionalNumber("start_s"),
+        exposure != null ? Double.valueOf(exposure.number("exposure_EV")) : null);
   }
 
   private static <T> List<T> copy(List<T> list) {
@@ -95,8 +139,8 @@ public final class RendererMessages {
   }
 
   /**
-   * What a renderer line can be: {@link Hello}, {@link Status}, {@link Frame}, {@link Done}, {@link RendererError}
-   * or {@link Unknown}.
+   * What a renderer line can be: {@link Hello}, {@link Status}, {@link Frame}, {@link Done}, {@link RendererError},
+   * {@link Toned} or {@link Unknown}.
    */
   public abstract static class Message {
     private Message() {
@@ -237,19 +281,27 @@ public final class RendererMessages {
     private final int target;
     private final int progress;
     private final double elapsedS;
+    private final Double exposureEv;
 
+    /** A {@code frame} of a renderer that does not say which exposure its preview has (before 0.2.0). */
     public Frame(Path image, int seq, int samples, int target, int progress, double elapsedS) {
+      this(image, seq, samples, target, progress, elapsedS, null);
+    }
+
+    /** @param exposureEv the exposure the preview was toned with, EV; null when the renderer does not say */
+    public Frame(Path image, int seq, int samples, int target, int progress, double elapsedS, Double exposureEv) {
       this.image = image;
       this.seq = seq;
       this.samples = samples;
       this.target = target;
       this.progress = progress;
       this.elapsedS = elapsedS;
+      this.exposureEv = exposureEv;
     }
 
     private Frame(Fields f) {
       this(f.path("image"), f.integer("seq"), f.integer("samples"), f.integer("target"), f.integer("progress"),
-          f.number("elapsed_s"));
+          f.number("elapsed_s"), f.optionalNumber("exposure_EV"));
     }
 
     /** {@code preview.png} in the job folder: the same file for every frame; read it briefly and close it. */
@@ -281,6 +333,14 @@ public final class RendererMessages {
     public double elapsedS() {
       return elapsedS;
     }
+
+    /**
+     * The exposure the preview was toned with, EV: the package's {@code imagePipeline.exposure_EV}, or the last
+     * {@code tone} for the job that came before it; null for a renderer before 0.2.0, which does not say.
+     */
+    public Double exposureEv() {
+      return exposureEv;
+    }
   }
 
   /** The job ended with images on disk: it ran to a halt or was stopped (protocol section 3.4). */
@@ -299,6 +359,7 @@ public final class RendererMessages {
     private final List<String> notes;
     private final boolean sceneReused;
     private final Double startS;
+    private final Double exposureEv;
 
     /** A {@code done} of a renderer that does not say whether it reused the scene: not reused, no start time. */
     public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
@@ -309,12 +370,27 @@ public final class RendererMessages {
     }
 
     /**
+     * A {@code done} of a renderer that does not say which exposure {@code final.png} has (before 0.2.0).
+     *
      * @param sceneReused whether the job took the scene kept from an earlier job
      * @param startS seconds inside LuxCore's {@code Start()}, or null when the renderer did not say
      */
     public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
                 Double firstSampleS, double loadS, double renderS, double denoiseS, Integer vramPeakMB,
                 List<String> notes, boolean sceneReused, Double startS) {
+      this(png, exr, stopped, device, deviceName, samples, firstSampleS, loadS, renderS, denoiseS, vramPeakMB, notes,
+          sceneReused, startS, null);
+    }
+
+    /**
+     * @param sceneReused whether the job took the scene kept from an earlier job
+     * @param startS seconds inside LuxCore's {@code Start()}, or null when the renderer did not say
+     * @param exposureEv the exposure {@code final.png} was toned with ({@code exposure.exposure_EV}), or null when the
+     *     renderer did not say
+     */
+    public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
+                Double firstSampleS, double loadS, double renderS, double denoiseS, Integer vramPeakMB,
+                List<String> notes, boolean sceneReused, Double startS, Double exposureEv) {
       this.png = png;
       this.exr = exr;
       this.stopped = stopped;
@@ -329,6 +405,7 @@ public final class RendererMessages {
       this.notes = copy(notes);
       this.sceneReused = sceneReused;
       this.startS = startS;
+      this.exposureEv = exposureEv;
     }
 
     /** {@code final.png}; read it briefly and close it. */
@@ -408,6 +485,67 @@ public final class RendererMessages {
      */
     public Double startS() {
       return startS;
+    }
+
+    /**
+     * The exposure {@code final.png} was toned with, EV ({@code exposure.exposure_EV}): the package's, or the last
+     * {@code tone} for the job that came before {@code final.png} was toned. A later one is not in it: when this is
+     * not the brightness wanted, re-tone the finished job ({@link Renderer#tone}). Null for a renderer before 0.2.0.
+     */
+    public Double exposureEv() {
+      return exposureEv;
+    }
+  }
+
+  /**
+   * The answer to a {@code tone} of a finished job (protocol section 3.6, renderer 0.2.0): its {@code final.png}
+   * re-toned, or why it could not be.
+   */
+  public static final class Toned extends Message {
+    private final Path job;
+    private final Path image;
+    private final double exposureEv;
+    private final String message;
+
+    /**
+     * @param job the request's job folder, as it was sent
+     * @param image {@code final.png} toned with {@code exposureEv}, or null when it could not be
+     * @param exposureEv the exposure asked for, EV
+     * @param message null with an image; else why there is none, one line of English
+     */
+    public Toned(Path job, Path image, double exposureEv, String message) {
+      this.job = job;
+      this.image = image;
+      this.exposureEv = exposureEv;
+      this.message = message;
+    }
+
+    private Toned(Fields f) {
+      this(f.path("job"), f.optionalPath("image"), f.number("exposure_EV"), f.optionalString("message"));
+    }
+
+    /** The job folder of the request: a {@code toned} is matched to its {@code tone} by it. */
+    public Path job() {
+      return job;
+    }
+
+    /**
+     * The job's {@code final.png}, now toned with {@link #exposureEv()}; read it briefly and close it. Null when it
+     * could not be re-toned: the folder is gone (pruned, deleted), holds no readable {@code final.npz}, or another
+     * program holds {@code final.png} open.
+     */
+    public Path image() {
+      return image;
+    }
+
+    /** The exposure asked for, EV. */
+    public double exposureEv() {
+      return exposureEv;
+    }
+
+    /** Why there is no image, naming the folder or the file, for a log or a dialog; null with an image. */
+    public String message() {
+      return message;
     }
   }
 
@@ -612,12 +750,22 @@ public final class RendererMessages {
       return strings;
     }
 
+    /** The path {@code key}, null when it is missing or null. */
+    Path optionalPath(String key) {
+      return map.get(key) == null ? null : path(key);
+    }
+
     Fields object(String key) {
       Object value = required(key);
       if (!(value instanceof Map)) {
         throw wrongType(key, "an object", value);
       }
       return new Fields((Map<?, ?>) value, where + "." + key);
+    }
+
+    /** The object {@code key}, null when it is missing or null. */
+    Fields optionalObject(String key) {
+      return map.get(key) == null ? null : object(key);
     }
 
     /** The {@code index}th entry of the array {@code key}, which must be an object. */

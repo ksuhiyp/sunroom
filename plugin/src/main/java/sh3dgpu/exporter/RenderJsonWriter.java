@@ -48,7 +48,7 @@ public final class RenderJsonWriter {
   /**
    * Writes the document.
    *
-   * @param options the quality and where the export comes from
+   * @param options the quality, the exposure ({@code imagePipeline.exposure_EV}) and where the export comes from
    * @param camera the camera's pose, computed for the image of {@link CameraExporter#imageShape}: its image size is
    *     the document's {@code image}
    * @param sunSky the compass, sun and sky
@@ -78,7 +78,7 @@ public final class RenderJsonWriter {
     document.put("lights", lights(points));
     document.put("objects", objects(objects));
     document.put("quality", quality(options, config));
-    document.put("imagePipeline", map("tonemap", "auto", "exposure_EV", 0, "output", "sRGB"));
+    document.put("imagePipeline", map("tonemap", "auto", "exposure_EV", options.exposureEv(), "output", "sRGB"));
     document.put("exportReport", report.toMap());
     try (Writer out = Files.newBufferedWriter(jsonFile, StandardCharsets.UTF_8)) {
       JsonWriter.write(document, out);

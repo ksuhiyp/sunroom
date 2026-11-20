@@ -135,8 +135,8 @@ class GoldenExportWinTest {
     start = System.nanoTime();
     HomeSnapshot snapshot = snapshot(home);
     double snapshotSeconds = seconds(start);
-    ExportOptions options = new ExportOptions(WIDTH, HEIGHT, PRESET, "auto", true, "7.6.1", "0.1.0", Instant.now(),
-        snapshot.homeName());
+    ExportOptions options = new ExportOptions(WIDTH, HEIGHT, PRESET, "auto", true, 0, "7.6.1", "0.1.0",
+        Instant.now(), snapshot.homeName());
     Path folder = OUT.resolve(id);
 
     List<MemoryPoolMXBean> heap = heapPools();

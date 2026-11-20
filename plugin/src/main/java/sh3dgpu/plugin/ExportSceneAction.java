@@ -49,6 +49,8 @@ final class ExportSceneAction extends PluginAction {
   private static final String PRESET = "standard";
   private static final String DEVICE = "auto";
   private static final boolean DENOISE = true;
+  /** The automatic exposure: GPU Photo's brightness is GPU Photo's own (ExposureMemory), not the export's. */
+  private static final double EXPOSURE_EV = 0;
   private static final long IDLE_THREAD_SECONDS = 60;
 
   private final Plugin plugin;
@@ -82,8 +84,8 @@ final class ExportSceneAction extends PluginAction {
       HomeEnvironment environment = home.getEnvironment();
       HomeController controller = plugin.getHomeController();
       ExportOptions options = new ExportOptions(environment.getPhotoWidth(), environment.getPhotoHeight(), PRESET,
-          DEVICE, DENOISE, controller != null ? controller.getVersion() : "", plugin.getVersion(), Instant.now(),
-          snapshot.homeName());
+          DEVICE, DENOISE, EXPOSURE_EV, controller != null ? controller.getVersion() : "", plugin.getVersion(),
+          Instant.now(), snapshot.homeName());
       setEnabled(false);   // until the export ends: export() enables it again on the event thread
       executor.execute(() -> export(snapshot, options, parent, now, labels));
     } catch (Throwable failure) {   // the snapshot, the chooser, the options or the hand-over: the same message

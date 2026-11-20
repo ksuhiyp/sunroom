@@ -69,6 +69,7 @@ import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.Toned;
 import sh3dgpu.sidecar.RendererUnavailableException;
 import sh3dgpu.ui.GpuPhotoController;
 import sh3dgpu.ui.GpuPhotoView;
@@ -204,8 +205,8 @@ public final class WinTestKit {
   /** Exports {@code home} into {@code folder} (snapshot on the event thread, export on this thread). */
   public static ScenePackage export(Home home, Path folder, int width, int height, String preset) throws Exception {
     HomeSnapshot snapshot = snapshot(home);
-    ExportOptions options = new ExportOptions(width, height, preset, "auto", true, "7.6.1", "wintest", Instant.now(),
-        snapshot.homeName());
+    ExportOptions options = new ExportOptions(width, height, preset, "auto", true, 0, "7.6.1", "wintest",
+        Instant.now(), snapshot.homeName());
     return SceneExporter.export(snapshot, options, folder);
   }
 
@@ -458,13 +459,30 @@ public final class WinTestKit {
     return recorder;
   }
 
+  /** A re-tone a controller asked for, with when it was asked and when its {@code toned} reached the client. */
+  public static final class RetoneRecord {
+    public final Path job;
+    public final double exposureEv;
+    public final long askedNanos = System.nanoTime();
+    public final CompletableFuture<Toned> answer = new CompletableFuture<Toned>();
+    public volatile long answeredNanos;
+
+    RetoneRecord(Path job, double exposureEv) {
+      this.job = job;
+      this.exposureEv = exposureEv;
+    }
+  }
+
   /**
-   * The renderer as a controller sees it, with every job it starts recorded: the real client underneath, the
-   * controller's listener called after the recorder's.
+   * The renderer as a controller sees it, with every job it starts and every re-tone it asks for recorded: the real
+   * client underneath, the controller's listener called after the recorder's. With {@link #scriptedHello} set, that
+   * hello is the answer, and no renderer is started for it.
    */
   public static final class SpyRenderer implements Renderer {
     public final RendererClient client;
     public final List<JobRecorder> jobs = new CopyOnWriteArrayList<JobRecorder>();
+    public final List<RetoneRecord> retones = new CopyOnWriteArrayList<RetoneRecord>();
+    public volatile Hello scriptedHello;
 
     public SpyRenderer(RendererClient client) {
       this.client = client;
@@ -472,7 +490,23 @@ public final class WinTestKit {
 
     @Override
     public CompletableFuture<Hello> hello() {
-      return client.hello();
+      Hello scripted = scriptedHello;
+      return scripted != null ? CompletableFuture.completedFuture(scripted) : client.hello();
+    }
+
+    @Override
+    public CompletableFuture<Toned> tone(Path job, double exposureEv) {
+      RetoneRecord record = new RetoneRecord(job, exposureEv);
+      retones.add(record);
+      client.tone(job, exposureEv).whenComplete((toned, failure) -> {
+        record.answeredNanos = System.nanoTime();   // on the client's events thread, as the controller gets it
+        if (failure != null) {
+          record.answer.completeExceptionally(failure);
+        } else {
+          record.answer.complete(toned);
+        }
+      });
+      return record.answer;
     }
 
     @Override

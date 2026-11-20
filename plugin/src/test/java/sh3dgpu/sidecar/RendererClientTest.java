@@ -46,6 +46,7 @@ import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.Toned;
 
 /**
  * The renderer client against {@link FakeRenderer}, a JVM of its own per renderer process: one process per
@@ -569,6 +570,128 @@ class RendererClientTest {
     assertEquals(CRASHED, outcome.kind());
     assertFalse(alive(pid), "the renderer that broke the protocol is killed");
     assertTrue(logText().contains("{\"type\": \"frame\", \"image\""), "the line is in the log");
+  }
+
+  // ---- brightness (AC-31-2) ----
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_toneOfAFinishedJobCompletesWithToned() throws Exception {
+    RendererClient client = client("tone");
+    Path job = jobFolder("Maison d'été/jöb Ω 1");
+    Recorder recorder = new Recorder();
+    client.render(request(job, "draft"), "Maison d'été", recorder);
+    JobOutcome outcome = recorder.await();
+    assertEquals(DONE, outcome.kind());
+    assertEquals(Double.valueOf(0.0), outcome.done().exposureEv(), "final.png has the package's exposure");
+    byte[] before = Files.readAllBytes(job.resolve("final.png"));
+
+    CompletableFuture<Toned> answer = client.tone(job, 2 / 3.0);
+    Toned toned = answer.get(WAIT_S, TimeUnit.SECONDS);
+
+    assertEquals(job, toned.job(), "matched by the job, non-ASCII folder included");
+    assertEquals(job.resolve("final.png"), toned.image());
+    assertEquals(2 / 3.0, toned.exposureEv(), 0.0);
+    assertNull(toned.message());
+    assertFalse(Arrays.equals(before, Files.readAllBytes(job.resolve("final.png"))), "final.png was re-toned");
+
+    // Two re-tones at once, as two dialogs would ask: each answer goes to its own request.
+    Path other = jobFolder("other");
+    FakeRenderer.writeGrey(10, other.resolve("final.png"));
+    Path gone = temp.resolve("Sunroom jobs").resolve("pruned");
+    CompletableFuture<Toned> forGone = client.tone(gone, -1.0);
+    CompletableFuture<Toned> forOther = client.tone(other, 1.0);
+    Toned otherToned = forOther.get(WAIT_S, TimeUnit.SECONDS);
+    Toned goneToned = forGone.get(WAIT_S, TimeUnit.SECONDS);
+    assertEquals(other.resolve("final.png"), otherToned.image());
+    assertEquals(1.0, otherToned.exposureEv(), 0.0);
+    assertEquals(gone, goneToned.job());
+    assertNull(goneToned.image(), "a folder that is gone cannot be re-toned");
+    assertTrue(goneToned.message().contains(gone.toString()), goneToned.message());
+    assertTrue(logText().contains(gone.toString()), "a re-tone that failed is logged");
+    assertNull(client.busyOwner(), "a re-tone never takes the job slot");
+  }
+
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_toneOfTheRunningJobIsSentWithoutWaiting() throws Exception {
+    RendererClient client = client("tone");
+    Path job = jobFolder("Maison d'été/running Ω");
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(job, "high"), "Maison d'été", recorder);
+    Frame first = recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    assertEquals(Double.valueOf(0.0), first.exposureEv());
+
+    long sending = System.nanoTime();
+    handle.tone(-2 / 3.0);
+    long sentMs = millisSince(System.nanoTime(), sending);
+    awaitTrue(() -> lastFrameExposure(recorder) == -2 / 3.0, "a frame toned with the new exposure");
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    assertTrue(sentMs < 100, "tone() waited " + sentMs + " ms for nothing");
+    assertEquals(DONE, outcome.kind());
+    assertEquals(Double.valueOf(-2 / 3.0), outcome.done().exposureEv(), "final.png has it too");
+    assertTrue(logText().contains(FakeRenderer.RUNNING_JOB_TONED + (-2 / 3.0)),
+        "the renderer took it for the running job: the job string is the render's");
+    handle.tone(1.0);   // the job is over: nothing is sent (the renderer would re-tone the folder and answer)
+    Thread.sleep(500);
+    assertFalse(logText().contains("nobody waits for"), "no toned came for a tone of the running job");
+  }
+
+  @Test
+  void aTonedNobodyWaitsForIsLoggedAndDropped() throws Exception {
+    RendererClient client = client("tone");
+    Path job = jobFolder("twice");
+    FakeRenderer.writeGrey(10, job.resolve("final.png"));
+    Files.write(job.resolve(FakeRenderer.ANSWER_TWICE), new byte[0]);
+
+    assertEquals(1.0, client.tone(job, 1.0).get(WAIT_S, TimeUnit.SECONDS).exposureEv(), 0.0);
+    awaitTrue(() -> logContains("nobody waits for"), "the second toned is logged");
+    Files.delete(job.resolve(FakeRenderer.ANSWER_TWICE));
+
+    assertEquals(2.0, client.tone(job, 2.0).get(WAIT_S, TimeUnit.SECONDS).exposureEv(), 0.0,
+        "the stray answer did not complete the next request");
+  }
+
+  @Test
+  void aReToneStillWaitingFailsWhenTheRendererExits() throws Exception {
+    RendererClient client = client("tone");
+    Path job = jobFolder("slow");
+    FakeRenderer.writeGrey(10, job.resolve("final.png"));
+    Files.write(job.resolve(FakeRenderer.SLOW_RETONE), new byte[0]);
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+
+    CompletableFuture<Toned> answer = client.tone(job, 1.0);
+    client.close();
+
+    ExecutionException failure = assertThrows(ExecutionException.class, () -> answer.get(WAIT_S, TimeUnit.SECONDS));
+    assertTrue(failure.getCause() instanceof RendererUnavailableException, String.valueOf(failure.getCause()));
+    ExecutionException closed = assertThrows(ExecutionException.class,
+        () -> client.tone(job, 1.0).get(WAIT_S, TimeUnit.SECONDS));
+    assertTrue(((RendererUnavailableException) closed.getCause()).reason().contains("closed"));
+  }
+
+  @Test
+  void aToneTheRendererWouldRefuseIsRefusedHere() {
+    RendererClient client = client("tone");
+    assertThrows(IllegalArgumentException.class, () -> client.tone(Paths.get("relative"), 1.0));
+    assertThrows(IllegalArgumentException.class, () -> client.tone(temp, Double.NaN));
+    assertFalse(client.pid().isPresent(), "nothing was started for it");
+  }
+
+  private static double lastFrameExposure(Recorder recorder) {
+    List<Frame> frames = recorder.frames();
+    Double exposure = frames.get(frames.size() - 1).exposureEv();
+    return exposure != null ? exposure : Double.NaN;
+  }
+
+  private boolean logContains(String text) {
+    try {
+      return logText().contains(text);
+    } catch (IOException notYet) {
+      return false;
+    }
   }
 
   @Test

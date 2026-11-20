@@ -31,8 +31,11 @@ import com.eteks.sweethome3d.model.Wall;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.image.BufferedImage;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,10 +52,12 @@ import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.Toned;
 
 /**
  * GPU Photo's controller with the real renderer client and the real exporter, in SH3D's own Java on Windows
- * (milestone M3: AC-04-1, AC-05-1, AC-05-3, AC-09-1; Review Focus 1 and 2). Wired as GPU Photo… wires it
+ * (milestone M3: AC-04-1, AC-05-1, AC-05-3, AC-09-1; Review Focus 1 and 2; Phase 2 Plan 2: AC-31-2, the re-tone, and
+ * the refusal of a renderer older than {@link GpuPhotoController#MIN_RENDERER}). Wired as GPU Photo… wires it
  * ({@code EventQueue::invokeLater}, one single-thread worker, {@code System::nanoTime}, {@code SceneExporter::export});
  * the renderer is a client of the test's own, seen through {@link SpyRenderer} so the test knows each job's request
  * and outcome, and the view records what the controller shows. Homes are Example7, read afresh by each test, and the
@@ -281,6 +286,111 @@ class GpuPhotoWinTest {
     assertFalse(alive(killedPid), "the killed renderer is gone");
   }
 
+  // ---- AC-31-2 ----
+
+  /**
+   * Example7 at 1024 x 768 Draft, then the brightness to +1 EV: the finished image is re-toned by the installed
+   * renderer, without rendering, within {@code checks.retoneMax_s} (TH-35) from the {@code tone} to its {@code toned}
+   * on the client; the new {@code final.png} differs from the one before, is brighter, and replaces the shown image.
+   */
+  @Test
+  @Tag("AC-31-2")
+  void AC_31_2_aRetoneAt1024x768EndsWithinTH35() throws Exception {
+    startRenderer();
+    Home home = WinTestKit.readGolden(EXAMPLE7);
+    RecordingView view = new RecordingView();
+    GpuPhotoController controller = open(home, view);
+    double renderSeconds = renderToTheEnd(controller, view, WIDTH, HEIGHT, "draft");
+    WinTestKit.JobRecorder job = renderer.lastJob();
+    Double doneEv = job.outcome.get().done().exposureEv();
+    Path png = job.request.job().resolve("final.png");
+    byte[] before = Files.readAllBytes(png);
+    BufferedImage shownBefore = view.last().image();
+    double meanBefore = meanGrey(shownBefore);
+    int jobsBefore = renderer.jobs.size();
+    double retoneMax = CONFIG.tunable("checks.retoneMax_s");
+
+    long moved = System.nanoTime();
+    onEdt(() -> {
+      controller.setExposure(1.0);
+      return null;
+    });
+    waitUntil("the re-toned image is shown", JOB_LIMIT_S, () -> view.last().image() != shownBefore);
+    double shownSeconds = seconds(moved);
+    assertEquals(1, renderer.retones.size(), "one re-tone");
+    WinTestKit.RetoneRecord retone = renderer.retones.get(0);
+    Toned toned = retone.answer.get();
+    double retoneSeconds = seconds(retone.askedNanos, retone.answeredNanos);
+    byte[] after = Files.readAllBytes(png);
+    ViewState shown = view.last();
+    double meanAfter = meanGrey(shown.image());
+
+    Map<String, Object> metrics = new LinkedHashMap<String, Object>();
+    metrics.put("size", WIDTH + "x" + HEIGHT);
+    metrics.put("preset", "draft");
+    metrics.put("render_s", round3(renderSeconds));
+    metrics.put("doneExposure_EV", doneEv);
+    metrics.put("toned_EV", toned.exposureEv());
+    metrics.put("retone_s", round3(retoneSeconds));
+    metrics.put("retoneMax_s", retoneMax);
+    metrics.put("shown_s", round3(shownSeconds));
+    metrics.put("pngBytesBefore", before.length);
+    metrics.put("pngBytesAfter", after.length);
+    metrics.put("meanGreyBefore", round3(meanBefore));
+    metrics.put("meanGreyAfter", round3(meanAfter));
+    metrics.put("message", toned.message());
+    writeMetrics("AC-31-2-retone", metrics);
+
+    assertEquals(Double.valueOf(0.0), doneEv, "the job's final.png has the automatic exposure");
+    assertEquals(job.request.job(), toned.job());
+    assertEquals(png, toned.image(), "toned with an image: " + toned.message());
+    assertEquals(1.0, toned.exposureEv(), 0.0);
+    assertTrue(retoneSeconds <= retoneMax, "re-toned in " + retoneSeconds + " s; checks.retoneMax_s is "
+        + retoneMax + " s");
+    assertFalse(Arrays.equals(before, after), "final.png was re-toned");
+    assertTrue(meanAfter > meanBefore, "+1 EV is brighter: mean grey " + meanBefore + " -> " + meanAfter);
+    assertEquals(jobsBefore, renderer.jobs.size(), "nothing was rendered again");
+    assertEquals(1.0, shown.exposureEv(), 0.0);
+    assertTrue(shown.exposureEnabled());
+    assertTrue(shown.saveEnabled(), "Save writes the image shown");
+    assertFalse(shown.error(), "no error: " + shown.message());
+    assertEquals(1.0, ExposureMemory.get(home), 0.0, "kept for the home's next render");
+  }
+
+  /** A renderer 0.1.0 (the hello scripted, nothing started) is refused: "update the renderer", Render off. */
+  @Test
+  void aRenderer010IsRefused() throws Exception {
+    startRenderer();
+    renderer.scriptedHello = new Hello(1, "0.1.0", "2.10.1",
+        Collections.singletonList(new Device("NVIDIA GeForce RTX 3070 Ti", 8191, "621.01")), true,
+        Collections.<String>emptyList());
+    RecordingView view = new RecordingView();
+    GpuPhotoController controller = WinTestKit.openController(WinTestKit.smallHome("old renderer"), renderer,
+        SceneExporter::export, JOBS, view);
+    controllers.add(controller);
+    String expected = text("GPU_PHOTO.rendererTooOld", "0.1.0", GpuPhotoController.MIN_RENDERER);
+    waitUntil("the update message", JOB_LIMIT_S, () -> view.last() != null && expected.equals(view.last().message()));
+    onEdt(() -> {
+      controller.render(WIDTH, HEIGHT, "draft");
+      return null;
+    });
+    Thread.sleep(500);
+    ViewState shown = view.last();
+
+    Map<String, Object> metrics = new LinkedHashMap<String, Object>();
+    metrics.put("message", shown.message());
+    metrics.put("renderEnabled", shown.renderEnabled());
+    metrics.put("deviceLine", shown.deviceLine());
+    writeMetrics("renderer-0.1.0-refused", metrics);
+
+    assertTrue(shown.message().contains("Update the renderer"), shown.message());
+    assertTrue(shown.error());
+    assertFalse(shown.renderEnabled(), "Render is off");
+    assertFalse(shown.exposureEnabled());
+    assertTrue(renderer.jobs.isEmpty(), "nothing was rendered");
+    assertFalse(client.pid().isPresent(), "no renderer was started");
+  }
+
   // ---- Review Focus 2 ----
 
   @Test
@@ -391,6 +501,18 @@ class GpuPhotoWinTest {
     }
     assertJobDone(view);
     return seconds(clicked);
+  }
+
+  /** The mean of an image's red, green and blue, 0 to 255. */
+  private static double meanGrey(BufferedImage image) {
+    long sum = 0;
+    for (int y = 0; y < image.getHeight(); y++) {
+      for (int x = 0; x < image.getWidth(); x++) {
+        int rgb = image.getRGB(x, y);
+        sum += (rgb >> 16 & 0xFF) + (rgb >> 8 & 0xFF) + (rgb & 0xFF);
+      }
+    }
+    return sum / (3.0 * image.getWidth() * image.getHeight());
   }
 
   /** A straight wall on the home's selected level (shown in 3D whatever the other levels show), or with no level. */

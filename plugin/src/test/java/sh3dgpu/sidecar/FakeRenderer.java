@@ -22,6 +22,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import javax.imageio.ImageIO;
 import sh3dgpu.exporter.JsonWriter;
 
@@ -57,7 +59,15 @@ import sh3dgpu.exporter.JsonWriter;
  *     refused) and then render normally;
  * <li>{@code preparing-gpu}: {@code status preparing-gpu} after {@code loading}, then a normal job;
  * <li>{@code garbled-hello}: the first line is not JSON;
- * <li>{@code garbled-line}: after {@code status loading} a truncated line, then the job goes on.
+ * <li>{@code garbled-line}: after {@code status loading} a truncated line, then the job goes on;
+ * <li>{@code tone}: a renderer 0.2.0, which tones: frames carry {@code exposure_EV} and {@code done} its
+ *     {@code exposure}; a {@code tone} for the running job's folder (compared as paths) sets the exposure of its next
+ *     frames and of its {@code done}, with no answer; any other {@code tone} is a re-tone, run one at a time in order
+ *     on a worker thread and answered by one {@code toned}: {@code final.png} rewritten in a grey that grows with the
+ *     exposure, or no image and a message when the folder holds no {@code final.png}. A folder holding
+ *     {@value #SLOW_RETONE} takes {@value #SLOW_RETONE_MS} ms to re-tone; one holding {@value #ANSWER_TWICE} gets
+ *     its {@code toned} twice. The other scenarios are a renderer 0.1.0: {@code tone} is an unknown type
+ *     ({@code bad-message}).
  * </ul>
  * The environment variable {@value #NOTE_VARIABLE}, when set, is added to the {@code hello} notes. Whatever
  * happens, the JVM halts after {@value #LIFETIME_MS} ms, so a test run never leaves one behind.
@@ -65,7 +75,13 @@ import sh3dgpu.exporter.JsonWriter;
 public final class FakeRenderer {
   static final List<String> SCENARIOS = Collections.unmodifiableList(Arrays.asList("normal", "no-gpu",
       "start-error", "protocol-2", "silent", "crash-mid-render", "ignore-stop", "out-of-memory", "bad-message",
-      "preparing-gpu", "garbled-hello", "garbled-line"));
+      "preparing-gpu", "garbled-hello", "garbled-line", "tone"));
+  /** What a tone for the running job writes to stderr (so to the client's log), followed by the exposure. */
+  static final String RUNNING_JOB_TONED = "FakeRenderer: the running job's exposure is now ";
+  static final String SLOW_RETONE = "fake-slow-retone";
+  static final long SLOW_RETONE_MS = 10_000;
+  static final String ANSWER_TWICE = "fake-answer-twice";
+  static final double AUTO_EV = -1.5;
   static final String GPU_NAME = "Fake GPU";
   static final String NO_GPU_NOTE = "no CUDA GPU found: renders use the CPU";
   static final String CPU_NOTE = "no CUDA GPU found: rendered on the CPU";
@@ -81,6 +97,12 @@ public final class FakeRenderer {
   private final String scenario;
   private final PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), false);
   private final Object state = new Object();
+  /** The re-tone worker of scenario {@code tone}: one daemon thread, so queued re-tones die with the process. */
+  private final ExecutorService retoner = Executors.newSingleThreadExecutor(runnable -> {
+    Thread thread = new Thread(runnable, "retone");
+    thread.setDaemon(true);
+    return thread;
+  });
   /** The running job, null when idle; guarded by {@link #state}. */
   private Job running;
   private Thread worker;
@@ -171,6 +193,8 @@ public final class FakeRenderer {
       }
     } else if ("render".equals(type)) {
       render(message);
+    } else if ("tone".equals(type) && scenario.equals("tone")) {
+      tone(message);
     } else {
       send(error(RendererMessages.RendererError.BAD_MESSAGE, "unknown message type " + type));
     }
@@ -213,6 +237,60 @@ public final class FakeRenderer {
     }
   }
 
+  /** A {@code tone} (scenario {@code tone}): the running job's exposure, or a re-tone queued for the worker. */
+  private void tone(Map<?, ?> message) {
+    Object job = message.get("job");
+    Object exposure = message.get("exposure_EV");
+    Path folder = null;
+    try {
+      folder = job instanceof String && !((String) job).isEmpty() ? Paths.get((String) job) : null;
+    } catch (InvalidPathException e) {
+      // refused below
+    }
+    if (folder == null || !folder.isAbsolute() || !(exposure instanceof Number)
+        || Math.abs(((Number) exposure).doubleValue()) > 20) {
+      send(error(RendererMessages.RendererError.BAD_MESSAGE, "tone: job and exposure_EV must be valid"));
+      return;
+    }
+    double ev = ((Number) exposure).doubleValue();
+    synchronized (state) {
+      if (running != null && running.folder.equals(folder)) {
+        running.exposure = ev;
+        System.err.println(RUNNING_JOB_TONED + ev);
+        System.err.flush();
+        return;
+      }
+    }
+    Path target = folder;
+    retoner.execute(() -> retone((String) job, target, ev));
+  }
+
+  /** One re-tone, on the worker: final.png rewritten, then {@code toned}. */
+  private void retone(String job, Path folder, double ev) {
+    Map<String, Object> toned = object("type", "toned", "job", job, "image", null, "exposure_EV", ev,
+        "message", null);
+    try {
+      if (Files.exists(folder.resolve(SLOW_RETONE))) {
+        Thread.sleep(SLOW_RETONE_MS);
+      }
+      Path png = folder.resolve("final.png");
+      if (!Files.isRegularFile(png)) {
+        toned.put("message", job + " could not be re-toned: it holds no final.npz");
+      } else {
+        writeGrey(Math.max(0, Math.min(255, (int) Math.round(128 + 40 * ev))), folder.resolve("final.tmp.png"));
+        Files.move(folder.resolve("final.tmp.png"), png, StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE);
+        toned.put("image", png.toString());
+      }
+    } catch (Throwable e) {
+      toned.put("message", job + " could not be re-toned: " + e);
+    }
+    send(toned);
+    if (Files.exists(folder.resolve(ANSWER_TWICE))) {
+      send(toned);
+    }
+  }
+
   /** One job, on its own thread, as the real renderer's worker. */
   private final class Job {
     private final Path folder;
@@ -221,6 +299,8 @@ public final class FakeRenderer {
     private final int number;
     private final long start = System.nanoTime();
     volatile boolean stopped;
+    /** Scenario {@code tone}: the exposure of the next frame and of the final image. */
+    volatile double exposure;
 
     Job(Path folder, String scene, String preset, int number) {
       this.folder = folder;
@@ -274,15 +354,20 @@ public final class FakeRenderer {
         writePng(seq, folder.resolve("preview.tmp.png"));
         Files.move(folder.resolve("preview.tmp.png"), folder.resolve("preview.png"),
             StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        send(object("type", "frame", "image", folder.resolve("preview.png").toString(), "seq", seq,
-            "samples", 4 * seq, "target", endless ? 0 : 4 * frames,
-            "progress", endless ? 0 : Math.min(100, 100 * seq / frames), "elapsed_s", seconds()));
+        Map<String, Object> frame = object("type", "frame", "image", folder.resolve("preview.png").toString(),
+            "seq", seq, "samples", 4 * seq, "target", endless ? 0 : 4 * frames,
+            "progress", endless ? 0 : Math.min(100, 100 * seq / frames), "elapsed_s", seconds());
+        if (scenario.equals("tone")) {
+          frame.put("exposure_EV", exposure);
+        }
+        send(frame);
         if (scenario.equals("crash-mid-render") && seq == 2 && !Files.exists(folder.resolve(CRASH_MARKER))) {
           Files.write(folder.resolve(CRASH_MARKER),   // when it crashed, for the test's TH-06 clock
               Long.toString(System.currentTimeMillis()).getBytes(StandardCharsets.US_ASCII));
           Runtime.getRuntime().halt(CRASH_EXIT);
         }
       }
+      double finalExposure = exposure;   // a tone that comes after this is not in final.png
       writePng(seq, folder.resolve("final.png"));
       Files.write(folder.resolve("final.exr"), "not an EXR: FakeRenderer\n".getBytes(StandardCharsets.US_ASCII));
       boolean gpu = !scenario.equals("no-gpu");
@@ -293,13 +378,17 @@ public final class FakeRenderer {
       if (stopped) {
         notes.add(STOPPED_NOTE);
       }
-      return object("type", "done",
+      Map<String, Object> done = object("type", "done",
           "images", object("png", folder.resolve("final.png").toString(),
               "exr", folder.resolve("final.exr").toString()),
           "stopped", stopped, "device", gpu ? "gpu" : "cpu", "deviceName", gpu ? GPU_NAME : "Fake CPU",
           "samples", 4 * seq,
           "times", object("load_s", 0.001, "firstSample_s", firstSample, "render_s", seconds(), "denoise_s", 0.0),
           "vramPeakMB", gpu ? 1234 : null, "notes", notes);
+      if (scenario.equals("tone")) {
+        done.put("exposure", object("tonemap", "auto", "auto_EV", AUTO_EV, "exposure_EV", finalExposure));
+      }
+      return done;
     }
 
     private Double seconds() {
@@ -323,8 +412,9 @@ public final class FakeRenderer {
     if (extra != null) {
       notes.add(extra);
     }
-    return object("type", "hello", "protocol", scenario.equals("protocol-2") ? 2 : 1, "renderer", "0.1.0",
-        "luxcore", "2.10.1", "devices", devices, "optix", false, "notes", notes);
+    return object("type", "hello", "protocol", scenario.equals("protocol-2") ? 2 : 1,
+        "renderer", scenario.equals("tone") ? "0.2.0" : "0.1.0", "luxcore", "2.10.1", "devices", devices,
+        "optix", false, "notes", notes);
   }
 
   private static Map<String, Object> error(String code, String message) {
@@ -340,10 +430,15 @@ public final class FakeRenderer {
   }
 
   private static void writePng(int shade, Path file) throws IOException {
+    writeGrey(shade * 40 % 256, file);
+  }
+
+  /** A tiny PNG in one grey, 0 to 255. */
+  static void writeGrey(int grey, Path file) throws IOException {
     BufferedImage image = new BufferedImage(8, 6, BufferedImage.TYPE_INT_RGB);
     for (int y = 0; y < image.getHeight(); y++) {
       for (int x = 0; x < image.getWidth(); x++) {
-        image.setRGB(x, y, (shade * 40 % 256) * 0x010101);
+        image.setRGB(x, y, grey * 0x010101);
       }
     }
     if (!ImageIO.write(image, "png", file.toFile())) {

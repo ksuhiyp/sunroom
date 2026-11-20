@@ -10,4 +10,15 @@ public interface RenderHandle {
    * nothing once the job is over or a stop was already sent.
    */
   void stop();
+
+  /**
+   * Sets the job's exposure (protocol section 5.4, renderer 0.2.0): its next previews and its {@code final.png} are
+   * toned with it, and nothing answers. Fire and forget: never blocks, does nothing once the job is over. A tone that
+   * reaches the renderer after it toned {@code final.png} is not in it ({@link RendererMessages.Done#exposureEv()}
+   * says which value is); re-tone the finished job then ({@link Renderer#tone}).
+   *
+   * @param exposureEv the exposure, EV, within the schema's range (-20 to 20)
+   * @throws IllegalArgumentException if {@code exposureEv} is not a number in that range
+   */
+  void tone(double exposureEv);
 }

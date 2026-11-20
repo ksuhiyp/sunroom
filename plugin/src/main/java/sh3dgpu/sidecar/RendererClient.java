@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -35,6 +36,7 @@ import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.Message;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.Toned;
 
 /**
  * The renderer over protocol v1 ({@code docs/protocol-v1.md}): one renderer process at a time, started on first use
@@ -50,12 +52,17 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * {@link #close()}), the process then killed. {@code python.exe} is started directly, so killing the process ends
  * the renderer (protocol section 8.3).
  *
+ * <p>Re-tones ({@link #tone}, protocol sections 3.6 and 5.4) are outside the job slot: each is remembered with the
+ * process it was sent to until a {@code toned} with its {@code job} comes (the first one waiting for that job takes
+ * it); a {@code toned} nobody waits for is logged and dropped; the re-tones still waiting fail when the process ends.
+ *
  * <p>Threads, all daemons: per process a <em>watchdog</em> (starts the process, then watches for its exit, the hello
  * timeout and the stop deadline), a <em>reader</em> (stdout) and a <em>writer</em> (stdin); per client one
  * <em>events</em> thread (it ends when idle) that runs every callback in order: the {@link JobListener}, the busy
- * listeners and the completion of the futures {@link #hello()} returns. Each thread catches {@code Throwable}: a
- * client bug kills the process and ends the job as crashed, a callback that throws is logged. All state is guarded
- * by one lock, never held while a callback runs, a process starts, or the client waits for or kills a process.
+ * listeners and the completion of the futures {@link #hello()} and {@link #tone} return. Each thread catches
+ * {@code Throwable}: a client bug kills the process and ends the job as crashed, a callback that throws is logged.
+ * All state is guarded by one lock, never held while a callback runs, a process starts, or the client waits for or
+ * kills a process.
  */
 public final class RendererClient implements Renderer {
   private static final String THREAD_PREFIX = "Sunroom renderer ";
@@ -145,7 +152,7 @@ public final class RendererClient implements Renderer {
     if (request == null || owner == null || listener == null) {
       throw new NullPointerException("request, owner and listener are required");
     }
-    Job reserved = new Job(owner, listener);
+    Job reserved = new Job(owner, listener, request.job());
     synchronized (lock) {
       if (closed) {
         throw closedException();
@@ -180,6 +187,33 @@ public final class RendererClient implements Renderer {
       }
       throw failure;
     }
+  }
+
+  /**
+   * {@inheritDoc} The {@code tone} line is queued at once, even before the {@code hello} of a renderer being started
+   * (it reads it after its hello, protocol section 1). The future completes on the client's events thread, in order
+   * with the jobs' callbacks.
+   */
+  @Override
+  public CompletableFuture<Toned> tone(Path job, double exposureEv) {
+    String line = RendererMessages.toneLine(job, exposureEv);
+    CompletableFuture<Toned> answer = new CompletableFuture<Toned>();
+    try {
+      Connection current = connect();
+      synchronized (lock) {
+        if (closed) {
+          throw closedException();
+        }
+        if (current.ended) {
+          throw new RendererUnavailableException(current.endReason);
+        }
+        current.retones.add(new Retone(job, answer));
+        current.send(line);
+      }
+    } catch (RendererUnavailableException unavailable) {
+      post(() -> answer.completeExceptionally(unavailable));
+    }
+    return answer;
   }
 
   @Override
@@ -378,10 +412,23 @@ public final class RendererClient implements Renderer {
     }
   }
 
+  /** A re-tone waiting for its {@code toned}. */
+  private static final class Retone {
+    final Path job;
+    final CompletableFuture<Toned> answer;
+
+    Retone(Path job, CompletableFuture<Toned> answer) {
+      this.job = job;
+      this.answer = answer;
+    }
+  }
+
   /** A job: its slot, its listener and its handle. */
   private final class Job implements RenderHandle {
     final String owner;
     final JobListener listener;
+    /** The job folder of its {@code render}: a {@code tone} for the running job names it the same way. */
+    final Path folder;
     /** Guarded by {@link #lock}: the process the job was sent to; null until {@code render} is queued. */
     Connection connection;
     /** Guarded by {@link #lock}: a {@code status} came, so {@code busy} and {@code bad-message} no longer end it. */
@@ -392,9 +439,10 @@ public final class RendererClient implements Renderer {
     boolean stopSent;
     long stopDeadline;
 
-    Job(String owner, JobListener listener) {
+    Job(String owner, JobListener listener, Path folder) {
       this.owner = owner;
       this.listener = listener;
+      this.folder = folder;
     }
 
     @Override
@@ -408,6 +456,17 @@ public final class RendererClient implements Renderer {
         connection.send(RendererMessages.STOP_LINE);
       }
     }
+
+    @Override
+    public void tone(double exposureEv) {
+      String line = RendererMessages.toneLine(folder, exposureEv);
+      synchronized (lock) {
+        if (over || connection == null) {
+          return;
+        }
+        connection.send(line);
+      }
+    }
   }
 
   /** One renderer process and its three threads. */
@@ -419,6 +478,8 @@ public final class RendererClient implements Renderer {
     final Thread watchdog = daemon(this::watch, "watchdog");
     final Thread reader = daemon(this::read, "reader");
     final Thread writer = daemon(this::write, "writer");
+    /** Guarded by {@link #lock}: the re-tones sent to this process and not answered yet, in the order sent. */
+    final List<Retone> retones = new ArrayList<Retone>();
     /** Set once, under {@link #lock}, when the process has started. */
     volatile Process process;
     /** Guarded by {@link #lock}: the process is gone (or going); nothing more is read from or sent to it. */
@@ -610,6 +671,18 @@ public final class RendererClient implements Renderer {
           } else {
             note = "Ignored error " + error.rawCode() + ": " + error.message();
           }
+        } else if (message instanceof Toned) {
+          Toned toned = (Toned) message;
+          Retone waiting = takeRetone(toned.job());
+          if (waiting == null) {
+            note = "Ignored a toned nobody waits for: " + toned.job() + " at " + toned.exposureEv() + " EV";
+          } else {
+            post(() -> waiting.answer.complete(toned));
+            if (toned.image() == null) {
+              note = "Re-tone of " + toned.job() + " at " + toned.exposureEv() + " EV gave no image: "
+                  + toned.message();
+            }
+          }
         } else if (message instanceof Hello) {
           note = "Ignored a second hello";
         } // an unknown type is ignored (protocol section 8.5)
@@ -617,6 +690,16 @@ public final class RendererClient implements Renderer {
       if (note != null) {
         log(note);
       }
+    }
+
+    /** The first re-tone of {@code job} still waiting, taken off the list; null if none. With {@link #lock} held. */
+    private Retone takeRetone(Path job) {
+      for (int i = 0; i < retones.size(); i++) {
+        if (retones.get(i).job.equals(job)) {
+          return retones.remove(i);
+        }
+      }
+      return null;
     }
 
     /** The writer thread: the queued lines, as UTF-8 (protocol section 8.1), then stdin closed. */
@@ -693,6 +776,14 @@ public final class RendererClient implements Renderer {
         }
         outbox.add(END_OF_INPUT);
         hello.completeExceptionally(new RendererUnavailableException(endReason));
+        if (!retones.isEmpty()) {
+          note += "; " + retones.size() + " re-tone(s) left unanswered";
+          RendererUnavailableException gone = new RendererUnavailableException(endReason);
+          for (Retone unanswered : retones) {
+            post(() -> unanswered.answer.completeExceptionally(gone));
+          }
+          retones.clear();
+        }
         if (job != null && job.connection == this) {
           JobOutcome outcome = stopTimedOut ? JobOutcome.stopTimeout(exitCode) : JobOutcome.crashed(exitCode);
           note += "; job for " + job.owner + " ended: " + outcome;

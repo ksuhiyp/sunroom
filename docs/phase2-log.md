@@ -1100,7 +1100,7 @@ above first: the checklist asks for a verdict on each item there.
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan2-look\plugin\build\libs\Sunroom-0.2.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.2.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -1108,13 +1108,13 @@ above first: the checklist asks for a verdict on each item there.
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-plan2-look\plugin\build\libs\Sunroom-0.2.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.2.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
    Pass: the listing shows `Sunroom-0.2.0.sh3p` (227,766 bytes) and no other `Sunroom-*.sh3p`. No-go: the copy fails,
-   or a second `Sunroom-*.sh3p` is still listed (delete it the same way and list again). The file is this branch's
-   build of 20 Nov 2026, 17:06, after the final fix wave (it merges into `main` only with your OK).
+   or a second `Sunroom-*.sh3p` is still listed (delete it the same way and list again). The file is the build of
+   `main` after Plan 2 was merged (20 Nov 2026, 17:38, the final fix wave included).
 4. **Judge the eight comparison cases.** Open the final side-by-side page in your browser:
 
    CMD:

@@ -4,6 +4,7 @@ import dataclasses
 import io
 import math
 import time
+from pathlib import Path
 
 import numpy as np
 import pyluxcore
@@ -123,15 +124,6 @@ def test_sky_mode_none_keeps_the_sun_only(tmp_path):
     assert len(lights_of_type(scene, "sun")) == 1
     assert lights_of_type(scene, "sky2") == []
     assert stats.sun is True
-
-
-def test_sky_texture_is_rendered_as_a_physical_sky_with_a_note(tmp_path):
-    def textured_sky(render):
-        render["environment"]["sky"]["mode"] = "texture"
-
-    _, scene, stats = build(tmp_path, textured_sky)
-    assert len(lights_of_type(scene, "sky2")) == 1
-    assert len(stats.notes) == 1 and "sky texture" in stats.notes[0]
 
 
 def test_camera(tmp_path):
@@ -1027,3 +1019,132 @@ def test_a_two_sided_area_light_is_rendered_one_sided_and_says_so(tmp_path):
     _, stats = build_scene(ceiling_package(3, entries=entries), tmp_path, CONFIG)
     assert stats.area_lights == 1
     assert stats.notes == ("ceiling light room-1 is two-sided: rendered one-sided",)
+
+
+# The sky texture (G11, AC-12-3): the equirectangular map the exporter builds (SH3D's sky in the top half, its mirror
+# below) is a LuxCore `infinite` light that faces as SunFlow's `ibl` does, the sun kept. Real renders (PATHCPU) of the
+# sky alone, or of a white floor under it.
+SKY_GAIN = CONFIG.tunables["sky"]["textureGain"]  # what the exporter writes as `sky.texture.gain`
+NIGHT_FACTOR = CONFIG.tunables["sky"]["textureNightFactor"]
+SKY_SAMPLES = 16
+RED, GREEN, BLUE, GREY = (255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128)
+GREY_LINEAR = (128 / 255) ** 2.2  # the map is decoded with gamma 2.2
+LOOK_DOWN = {"forward": (0, 0, -1), "up": (0, 1, 0)}
+
+
+def png_of(pixels):
+    """PNG bytes of an (height, width, 3) uint8 array."""
+    out = io.BytesIO()
+    Image.fromarray(pixels).save(out, format="PNG")
+    return out.getvalue()
+
+
+def sky_map(width=64, height=32):
+    """A mid-grey equirectangular map (PNG bytes) with a red block at its horizontal centre and a green one at a quarter
+    of its width, both on the horizon (the middle row, 22.5 degrees up and down), and its top quarter blue (from 45
+    degrees up to the zenith)."""
+    pixels = np.full((height, width, 3), GREY, dtype=np.uint8)
+    rows = slice(height // 2 - height // 8, height // 2 + height // 8)
+    for column, colour in ((width // 2, RED), (width // 4, GREEN)):
+        pixels[rows, column - width // 16:column + width // 16] = colour
+    pixels[:height // 4] = BLUE
+    return png_of(pixels)
+
+
+def sky_package(image, *, sun=True, floor=False, forward=(-1, 0, 0), up=(0, 0, 1), fov_deg=10.0, size=8):
+    """The sky texture `image` (glTF image 0) seen from 1.5 m above the origin along `forward`, with nothing else, or
+    with a white matte floor (100 m square, z = 0) when `floor` is on. The sun, when on, is high in the south-east, out
+    of every view here."""
+    primitives = [rectangle(-50, 50, -50, 50, 0, "up", 0, 0)] if floor else []
+    document = {"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "roughnessFactor": 1}}]}
+    texture = {"image": 0, "xOffset": 0.0, "mirroredBelowHorizon": True, "gain": SKY_GAIN}
+    render = {
+        "image": {"width": size, "height": size},
+        "camera": {"position": [0, 0, 1.5], "forward": list(forward), "up": list(up), "horizontalFov_deg": fov_deg},
+        "environment": {"sun": {"enabled": sun, "direction": SUN_DIRECTION, "turbidity": 6},
+                        "sky": {"mode": "texture", "texture": texture}},
+        "lights": {"point": [], "mesh": [], "area": []},
+    }
+    return Package(render, Gltf(document, primitives, [image]), None)
+
+
+def centre_of(image):
+    """Mean linear RGB of the 2 x 2 pixels at the centre of a rendered image."""
+    middle = image.shape[0] // 2
+    return image[middle - 1:middle + 1, middle - 1:middle + 1].mean(axis=(0, 1))
+
+
+def test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it(tmp_path):
+    """SunFlow's `ibl` (PR:294-295: center -X, up +Y of Java 3D, +Z of C) shows, in frame C, the image's horizontal
+    centre along -X, a quarter of its width along -Y, three quarters along +Y and its top rows towards +Z. Grey
+    elsewhere: +X and +Y see neither block (+Y green would be the image mirrored), and the grey is decoded with gamma
+    2.2. Up and down are looked at 63 degrees from the horizon, not at the poles, where LuxCore's lookup blends the top
+    row with the bottom one."""
+    image = sky_map()
+    level = (0, 0, 1)
+    views = {"-X": (-1, 0, 0), "-Y": (0, -1, 0), "+X": (1, 0, 0), "+Y": (0, 1, 0),
+             "up": (-1, 0, 2), "down": (-1, 0, -2)}
+    seen = {name: centre_of(render_rgb(sky_package(image, forward=forward, up=level), tmp_path / name, white_sky=False,
+                                       samples=SKY_SAMPLES)) / SKY_GAIN
+            for name, forward in views.items()}
+    assert seen["-X"] == pytest.approx([1, 0, 0], abs=0.05), "the centre: red"
+    assert seen["-Y"] == pytest.approx([0, 1, 0], abs=0.05), "a quarter of the width: green"
+    assert seen["+X"] == pytest.approx([GREY_LINEAR] * 3, abs=0.01), "the image's edge: neither, grey"
+    assert seen["+Y"] == pytest.approx([GREY_LINEAR] * 3, abs=0.01), "three quarters: neither, grey"
+    assert seen["up"] == pytest.approx([0, 0, 1], abs=0.05), "the top rows: blue"
+    assert seen["down"] == pytest.approx([GREY_LINEAR] * 3, abs=0.01), "the bottom rows: grey"
+
+
+def test_AC_12_3_no_seam_at_the_horizon(tmp_path):
+    """A sky brighter towards the horizon over its mirror (the map the exporter builds), seen level: the rows just above
+    and just below the horizon differ less than two rows 10 px apart above it."""
+    width, height = 64, 32
+    top = np.repeat(np.linspace(40, 230, height // 2).astype(np.uint8)[:, None], width, axis=1)
+    pixels = np.repeat(np.concatenate([top, top[::-1]])[:, :, None], 3, axis=2)
+    image = render_rgb(sky_package(png_of(pixels), fov_deg=60.0, size=32), tmp_path, white_sky=False,
+                       samples=SKY_SAMPLES)
+    rows = image.mean(axis=(1, 2))
+    above, below = rows[15], rows[16]
+    assert abs(above - below) < abs(rows[5] - above), rows
+
+
+def test_the_sun_stays_with_a_sky_texture(tmp_path):
+    """By day: the sun and the texture as an `infinite` light at `sky.texture.gain` (three components, R4); no physical
+    sky, no note. (LuxCore reports the gamma of a loaded map as 1, the map being linear by then: the render of
+    test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it checks the 2.2.)"""
+    package = sky_package(sky_map())
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    [(sun, props)] = lights_of_type(scene, "sun")
+    toward_the_sun = np.array(SUN_DIRECTION) / np.linalg.norm(SUN_DIRECTION)  # LuxCore keeps the direction normalised
+    assert props.Get(f"{sun}.dir").GetFloats() == pytest.approx(toward_the_sun, abs=FLOAT32_TOLERANCE)
+    assert lights_of_type(scene, "sky2") == []
+    [(sky, props)] = lights_of_type(scene, "infinite")
+    assert props.Get(f"{sky}.gain").GetFloats() == pytest.approx([SKY_GAIN] * 3, abs=TOLERANCE)
+    assert Path(props.Get(f"{sky}.file").GetString()).read_bytes() == package.gltf.images[0]
+    assert (stats.sun, stats.notes) == (True, ())
+
+
+def test_a_night_sky_texture_is_dim(tmp_path):
+    """Sun off: the texture lights a white floor at `sky.textureNightFactor` x what it gives by day (the day scene
+    rendered without its sun), within 5 %."""
+    day = sky_package(sky_map(), floor=True, **LOOK_DOWN)
+    day_scene, _ = build_scene(day, tmp_path / "day", CONFIG)
+    day_scene.DeleteLight("sun")
+    night = sky_package(sky_map(), sun=False, floor=True, **LOOK_DOWN)
+    night_scene, stats = build_scene(night, tmp_path / "night", CONFIG)
+    assert stats.sun is False and lights_of_type(night_scene, "sun") == []
+
+    by_day = centre_of(render_rgb(day, tmp_path / "day", white_sky=False, scene=day_scene, samples=SKY_SAMPLES))
+    at_night = centre_of(render_rgb(night, tmp_path / "night", white_sky=False, scene=night_scene,
+                                    samples=SKY_SAMPLES))
+    assert by_day.min() > 0
+    assert at_night / by_day == pytest.approx([NIGHT_FACTOR] * 3, rel=0.05)
+
+
+def test_an_unreadable_sky_texture_is_a_note_and_the_physical_sky_by_day(tmp_path):
+    """A map that does not decode lights nothing: a note says so, and the physical sky is rendered by day instead."""
+    for sun in (True, False):
+        scene, stats = build_scene(sky_package(b"corrupt", sun=sun), tmp_path / str(sun), CONFIG)
+        assert lights_of_type(scene, "infinite") == []
+        assert len(lights_of_type(scene, "sky2")) == (1 if sun else 0)
+        assert len(stats.notes) == 1 and "sky texture" in stats.notes[0]

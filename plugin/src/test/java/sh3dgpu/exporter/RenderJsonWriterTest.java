@@ -8,12 +8,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.eteks.sweethome3d.model.Camera;
+import com.eteks.sweethome3d.model.CatalogTexture;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeTexture;
 import com.eteks.sweethome3d.model.ObserverCamera;
+import com.eteks.sweethome3d.tools.URLContent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,6 +54,8 @@ class RenderJsonWriterTest {
   /** The glTF materials of lamp-2's two emitters in {@link #writeGlb}'s file. */
   private static final int VISIBLE_EMITTER = 1;
   private static final int INVISIBLE_EMITTER = 2;
+  /** The glTF image of the sky map in {@link #writeGlb}'s file, when it has one. */
+  private static final int SKY_IMAGE = 0;
 
   @TempDir
   Path tempDir;
@@ -68,6 +77,11 @@ class RenderJsonWriterTest {
   }
 
   private SunSkyInfo noonInJune() {
+    return noonInJune(null);
+  }
+
+  /** The example home's sun and sky at noon in June, seen by the visitor, under {@code skyTexture} (may be null). */
+  private SunSkyInfo noonInJune(HomeTexture skyTexture) {
     Compass compass = new Compass(0, 0, 100);
     compass.setLatitude((float) Math.toRadians(31.95));
     compass.setLongitude((float) Math.toRadians(35.93));
@@ -75,7 +89,22 @@ class RenderJsonWriterTest {
     Calendar calendar = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
     calendar.clear();
     calendar.set(2026, Calendar.JUNE, 21, 12, 0, 0);
-    return SunSky.compute(compass, calendar.getTimeInMillis(), HOME_LIGHT_COLOR, GROUND_COLOR, config);
+    ObserverCamera visitor = new ObserverCamera(500, 1500, 170, 0.523599f, 0.174533f, 1.099557f);
+    visitor.setTime(calendar.getTimeInMillis());
+    return SunSky.compute(compass, visitor, skyTexture, HOME_LIGHT_COLOR, GROUND_COLOR, config);
+  }
+
+  /** A sky texture with this X offset, as SH3D's 3D view dialog makes it; its image is never read here. */
+  private static HomeTexture skyTexture(float xOffset) throws Exception {
+    CatalogTexture cloudy = new CatalogTexture("Cloudy", new URLContent(new URL("file:/cloudy.jpg")), 100, 27.6f);
+    return new HomeTexture(cloudy, xOffset, 0, 0, 1, true);
+  }
+
+  /** A 4 x 2 PNG, the stand-in for a sky map in {@link #writeGlb}'s file. */
+  private static byte[] png() throws Exception {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageIO.write(new BufferedImage(4, 2, BufferedImage.TYPE_INT_RGB), "png", out);
+    return out.toByteArray();
   }
 
   private static Map<String, Object> map(Object... keyValues) {
@@ -93,11 +122,14 @@ class RenderJsonWriterTest {
   /**
    * A .glb with the node layout of an export: 0 root, 1 camera, 2 ground, 3 a wall, 4 a lamp, 5 the lamp's point light,
    * 6 a lamp with light-source shapes, whose mesh has a primitive of material {@link #VISIBLE_EMITTER} and one of
-   * {@link #INVISIBLE_EMITTER} (materials with {@code emissiveFactor}, as SceneExporter writes them). Returns its
-   * SHA-256.
+   * {@link #INVISIBLE_EMITTER} (materials with {@code emissiveFactor}, as SceneExporter writes them). With
+   * {@code skyImage}, image 0 is a PNG no texture uses, as SceneExporter embeds the sky map. Returns its SHA-256.
    */
-  private static String writeGlb(Path folder, CameraPose camera) throws Exception {
+  private static String writeGlb(Path folder, CameraPose camera, boolean skyImage) throws Exception {
     try (GlbWriter glb = new GlbWriter(folder)) {
+      if (skyImage) {
+        assertEquals(SKY_IMAGE, glb.addImage(png(), "image/png"));
+      }
       List<Object> children = new ArrayList<Object>();
       glb.addNode(map("name", "SH3D_world", "rotation", AxisConvention.ROOT_ROTATION, "children", children));
       int cameraIndex = glb.addCamera(map("type", "perspective",
@@ -169,13 +201,22 @@ class RenderJsonWriterTest {
 
   /** Writes the JSON of the fixed inputs into {@code folder}, next to {@link #writeGlb}'s file, and returns it parsed. */
   private JsonNode writePackage(Path folder) throws Exception {
+    return writePackage(folder, null);
+  }
+
+  /**
+   * {@link #writePackage(Path)} under {@code skyTexture}: when it is not null, the {@code .glb} holds a sky map, image
+   * {@link #SKY_IMAGE}, and the JSON names it.
+   */
+  private JsonNode writePackage(Path folder, HomeTexture skyTexture) throws Exception {
     Files.createDirectories(folder);
     CameraPose camera = normalLensCamera(1024, 768);
-    String hash = writeGlb(folder, camera);
+    String hash = writeGlb(folder, camera, skyTexture != null);
     ExportReport report = new ExportReport();
     report.add("G6", "removedTriangles", 12);
-    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(), points(), meshLights(), areaLights(), objects(),
-        2, false, GROUND_COLOR, hash, report, config, folder.resolve(PackageCheck.JSON_NAME));
+    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(skyTexture), points(), meshLights(), areaLights(),
+        objects(), 2, false, GROUND_COLOR, skyTexture != null ? SKY_IMAGE : RenderJsonWriter.NO_SKY_IMAGE, hash,
+        report, config, folder.resolve(PackageCheck.JSON_NAME));
     return PackageCheck.readJson(folder);
   }
 
@@ -280,7 +321,7 @@ class RenderJsonWriterTest {
 
     RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
         Collections.<MeshLight>emptyList(), Collections.<AreaLight>emptyList(),
-        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, RenderJsonWriter.NO_SKY_IMAGE, zeros(),
         new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME));
 
     JsonNode render = PackageCheck.readJson(tempDir);
@@ -295,7 +336,7 @@ class RenderJsonWriterTest {
 
     RenderJsonWriter.write(options(1024, 768), pose, noonInJune(), Collections.<PointSource>emptyList(),
         Collections.<MeshLight>emptyList(), Collections.<AreaLight>emptyList(),
-        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, RenderJsonWriter.NO_SKY_IMAGE, zeros(),
         new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME));
 
     assertEquals("{\"width\":640,\"height\":480}", PackageCheck.readJson(tempDir).get("image").toString(),
@@ -319,8 +360,41 @@ class RenderJsonWriterTest {
     assertEquals(-0.001, ground.get("topElevation_m").asDouble(), 0, "G3, the schema's const");
     assertTrue(environment.get("sun").get("enabled").asBoolean());
     assertEquals("physical", environment.get("sky").get("mode").asText());
+    assertFalse(environment.get("sky").has("texture"), "no sky texture");
     assertEquals("Asia/Amman", environment.get("compass").get("timeZone").asText());
     assertEquals("[1.0,1.0,1.0]", environment.get("homeLightColor").toString());
+  }
+
+  @Test
+  @Tag("AC-12-3")
+  @Tag("AC-10-1")
+  void AC_12_3_aTexturedSkyNamesItsMapItsOffsetAndTheTextureGain() throws Exception {
+    Path folder = new File(System.getProperty("sunroom.testPackages"), "json-sky-texture").toPath();
+
+    JsonNode render = writePackage(folder, skyTexture(0.25f));
+
+    assertEquals(Collections.emptyList(), PackageCheck.problems(folder));
+    JsonNode environment = render.get("environment");
+    JsonNode sky = environment.get("sky");
+    assertEquals("texture", sky.get("mode").asText());
+    assertFalse(sky.has("groundAlbedo"), "only the physical sky has a ground albedo");
+    JsonNode texture = sky.get("texture");
+    assertEquals(SKY_IMAGE, texture.get("image").asInt(), "the glTF image of the sky map");
+    assertEquals(0.25, texture.get("xOffset").asDouble(), 1e-7, "SH3D's X offset");
+    assertTrue(texture.get("mirroredBelowHorizon").asBoolean());
+    assertEquals(tunables().get("sky").get("textureGain").asDouble(), texture.get("gain").asDouble(), 0,
+        "sky.textureGain of the tunables");
+    assertTrue(environment.get("sun").get("enabled").asBoolean(), "the sun is kept");
+  }
+
+  @Test
+  void aTexturedSkyWithoutItsMapIsRefused() throws Exception {
+    CameraPose pose = normalLensCamera(10, 10);
+
+    assertThrows(IllegalArgumentException.class, () -> RenderJsonWriter.write(options(10, 10), pose,
+        noonInJune(skyTexture(0)), Collections.<PointSource>emptyList(), Collections.<MeshLight>emptyList(),
+        Collections.<AreaLight>emptyList(), Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR,
+        RenderJsonWriter.NO_SKY_IMAGE, zeros(), new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME)));
   }
 
   @Test
@@ -488,7 +562,7 @@ class RenderJsonWriterTest {
     assertThrows(IllegalArgumentException.class, () -> RenderJsonWriter.write(options(10, 10),
         normalLensCamera(10, 10), noonInJune(), Collections.singletonList(unplaced),
         Collections.<MeshLight>emptyList(), Collections.<AreaLight>emptyList(),
-        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, zeros(),
+        Collections.<ObjectEntry>emptyList(), 2, false, GROUND_COLOR, RenderJsonWriter.NO_SKY_IMAGE, zeros(),
         new ExportReport(), config, tempDir.resolve(PackageCheck.JSON_NAME)));
   }
 

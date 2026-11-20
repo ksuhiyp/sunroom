@@ -26,7 +26,8 @@ import java.util.Set;
  * strict UTF-8 and names {@code scene.glb}, and every glTF node index the JSON holds exists in the {@code .glb},
  * hangs under the root and carries the right {@code extras.sh3d.id}. A {@code lights.mesh} entry also names a
  * (node, material) pair once, and the node's mesh has a primitive of that material, an emissive one: the pair the
- * renderer matches its primitives by. Shared by the WSL tests and the Windows tests (source set {@code testSupport}).
+ * renderer matches its primitives by. A textured sky's {@code sky.texture.image} is a PNG image of the {@code .glb}
+ * (G11). Shared by the WSL tests and the Windows tests (source set {@code testSupport}).
  */
 public final class PackageCheck {
   public static final String JSON_NAME = "scene.sh3d_render.json";
@@ -114,6 +115,13 @@ public final class PackageCheck {
     int ground = render.path("environment").path("ground").path("node").asInt(-1);
     if (checkNode(problems, "environment.ground.node", ground, nodes, children)) {
       checkId(problems, "environment.ground.node", ground, nodes, "sh3d:ground");
+    }
+    JsonNode skyTexture = render.path("environment").path("sky").path("texture");
+    if (!skyTexture.isMissingNode()) {
+      int image = skyTexture.path("image").asInt(-1);
+      if (!"image/png".equals(gltf.path("images").path(image).path("mimeType").asText(null))) {
+        problems.add("environment.sky.texture.image " + image + " is not a PNG image of the .glb");
+      }
     }
 
     Map<String, Set<Integer>> nodesOfObject = new HashMap<String, Set<Integer>>();

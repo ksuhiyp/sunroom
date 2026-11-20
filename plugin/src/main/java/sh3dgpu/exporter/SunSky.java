@@ -5,15 +5,17 @@ package sh3dgpu.exporter;
 
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Compass;
+import com.eteks.sweethome3d.model.HomeTexture;
+import com.eteks.sweethome3d.model.ObserverCamera;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * The sun and the sky of an export (G12, T4, T5; docs/scene-contract.md section 7): where the sun stands for the
- * camera's date and time, whether it is up, and the sky mode. Phase 1 has the physical sky by day and none at night;
- * the sky texture of G11 is Phase 2.
+ * The sun and the sky of an export (G11, G12, T4, T5; docs/scene-contract.md section 7): where the sun stands for the
+ * camera's date and time, whether it is up, and the sky mode: the home's sky texture for the virtual visitor when the
+ * home has one, by day and at night; else the physical sky by day and none at night.
  *
  * <p>Sources ({@code PR:} is vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/PhotoRenderer.java,
  * {@code APR:} is vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/j3d/AbstractPhotoRenderer.java):
@@ -24,10 +26,16 @@ import java.util.TimeZone;
  *   <li>the sun is on when its direction's y, which is {@code sin(elevation)}, is above TH-11, -0.075 (PR:525), so
  *       the cut-off is a sine and the sun stays on a little below the horizon;</li>
  *   <li>turbidity 6 (PR:531). SunFlow's own sun power (10, 40) and ambient occlusion are dropped: the engine's sun and
- *       sky run at gain 1 (docs/scene-contract.md section 7).</li>
+ *       sky run at gain 1 (docs/scene-contract.md section 7);</li>
+ *   <li>the sky texture is the environment when the camera is the observer camera and the home has one (PR:218, 268),
+ *       whatever the time: SunFlow shows it at night too. The sun is kept with it (the renderer adds it when it is on).
+ *       The texture's light is {@code sky.textureGain} of config/tunables.json, measured against the physical sky;
+ *       {@link SkyTexture} builds its map.</li>
  * </ul>
  */
 public final class SunSky {
+  /** The sky mode of the sky texture (G11), {@link SunSkyInfo#skyMode}. */
+  public static final String TEXTURE_SKY = "texture";
   /** PR:531: SunFlow's sunsky turbidity, kept until the golden review (T5). */
   private static final double TURBIDITY = 6;
   private static final double GAIN = 1;
@@ -42,19 +50,21 @@ public final class SunSky {
    * The sun and sky for the camera's time.
    *
    * @param compass the home's compass
-   * @param cameraTime {@code Camera.getTime()}: milliseconds that read, in UTC, as the wall clock of the compass's
-   *     time zone ({@link Camera#convertTimeToTimeZone})
+   * @param camera the home's camera; its {@code getTime()} is milliseconds that read, in UTC, as the wall clock of the
+   *     compass's time zone ({@link Camera#convertTimeToTimeZone})
+   * @param skyTexture the home's sky texture, or null
    * @param lightColor the home's light colour, 0xRRGGBB (the sun's tint)
    * @param groundColor the ground colour, 0xRRGGBB (the sky's ground albedo)
-   * @param config for TH-11
+   * @param config for TH-11 and {@code sky.textureGain}
    */
-  public static SunSkyInfo compute(Compass compass, long cameraTime, int lightColor, int groundColor,
-                                   ExportConfig config) {
+  public static SunSkyInfo compute(Compass compass, Camera camera, HomeTexture skyTexture, int lightColor,
+                                   int groundColor, ExportConfig config) {
     String timeZone = compass.getTimeZone();
-    long time = Camera.convertTimeToTimeZone(cameraTime, timeZone);   // PR:523
+    long time = Camera.convertTimeToTimeZone(camera.getTime(), timeZone);   // PR:523
     float[] sunDirection = getSunDirection(compass, time);
     boolean enabled = sunDirection[1] > config.threshold("TH-11");   // PR:525
     double[] direction = AxisConvention.directionToContract(sunDirection[0], sunDirection[1], sunDirection[2]);
+    boolean textured = camera instanceof ObserverCamera && skyTexture != null;   // PR:218, 268
 
     return new SunSkyInfo(
         clamp(Math.toDegrees(compass.getLatitude()), MAX_LATITUDE_DEG),
@@ -69,8 +79,10 @@ public final class SunSky {
         TURBIDITY,
         GAIN,
         LightUnits.homeLightColor(lightColor),
-        enabled ? "physical" : "none",
-        AxisConvention.lin(groundColor));
+        textured ? TEXTURE_SKY : enabled ? "physical" : "none",
+        AxisConvention.lin(groundColor),
+        textured ? skyTexture.getXOffset() : 0,
+        config.tunable("sky.textureGain"));
   }
 
   /**

@@ -94,7 +94,7 @@ own copy of `PhotoObject3DFactory` (CLAUDE.md rule 2).
 | G8 | A primitive whose normals contain NaN is written **without** `NORMAL`; one whose UVs exceed 1E9 is written without `TEXCOORD_0` and untextured. Both logged in `exportReport`. The exporter also drops zero-length and infinite normals and NaN or infinite UVs (a glTF accessor cannot hold them) | AC-10-1, AC-10-2 |
 | G9 | Shapes named `sweethome3d_window_mirror…` get a mirror material: `metallic 1`, `roughness 0`, base colour = diffuse tint; `extras.sh3d.kind = "mirror"` | AC-14-1 |
 | G10 | Light-source shapes of a light with power > 0 get an emissive material and a `lights.mesh[]` entry; transparent ones are emitters with `visibleToCamera: false`; at power 0 they export as ordinary materials | AC-11-2 |
-| G11 | Observer camera + sky texture: `sky.mode = "texture"`; the `.glb` holds an equirectangular PNG built as PR:276–285 (sky in the top half shifted by X offset, mirrored copy below), referenced by `sky.texture.image` | AC-12-3 |
+| G11 | Observer camera + sky texture: `sky.mode = "texture"`, by day and at night; the `.glb` holds an equirectangular PNG built as PR:276–285 (sky in the top half shifted right by X offset × width with wrap-around, the top half's vertical mirror below), referenced by `sky.texture.image` | AC-12-3 |
 | G12 | `sun.enabled = sin(elevation) > TH-11`; at night no sun and no physical sky | AC-12-2 |
 | G13 | `camera.lens`; image is width × width for fisheye, width × width/2 for spherical (TH-25); spherical forces pitch 0; normal lens writes `dof` with focus 2.5 m and lens radius 0.01 m (PRP values ÷ 100) | AC-05-1, AC-16-1, AC-16-2 |
 | G14 *(proposed)* | UVs generated from `TexCoordGeneration` planes and texture transforms baked into `TEXCOORD_0` | AC-15-1 |
@@ -196,14 +196,30 @@ be confirmed against SunFlow output in Phase 2.
 | `sun.azimuth_deg` | SH3D `Compass.getSunAzimuth(time)` in degrees: clockwise from true north, before `northDirection` is applied. Informational; the renderer uses `sun.direction` (decided 17 Nov 2026, R12) | G12 | AC-12-1 |
 | `sun.tint` | `lin(lightColor) / lin(0xD0)` per channel (1 at SH3D's default 0xD0D0D0) | T4 | AC-12-1 |
 | `sun.turbidity` | 6 (SunFlow's value, PR:531) until golden review | T5 | AC-17-1 |
-| `sky.mode` | `"texture"` for observer camera with a sky texture; else `"physical"` by day, `"none"` at night | G11, T5 | AC-12-2, AC-12-3, AC-17-1 |
-| `sky.texture` | glTF image index of the built equirectangular map, SH3D X offset, gain | G11 | AC-12-3 |
+| `sky.mode` | `"texture"` for observer camera with a sky texture, by day and at night (PR:218, 268); else `"physical"` by day, `"none"` at night | G11, T5 | AC-12-2, AC-12-3, AC-17-1 |
+| `sky.texture` | `image`: glTF image index of the built equirectangular map (PNG, used by no texture); `xOffset`: SH3D's X offset, already applied to the map (for traceability); `mirroredBelowHorizon`: true; `gain`: `sky.textureGain` of `config/tunables.json` | G11 | AC-12-3 |
 | `ground` | Ground node index, `lin(groundColor)` or textured, top at −0.001 m | G3 | AC-10-2 |
 | `homeLightColor` | `lin(lightColor) / lin(0xD0)`: already folded into every light's colour; kept for traceability | T1–T4 | AC-11-3 |
 
 Sun and sky use the engine's physical model (LuxCore `sun` + `sky2`) at gain 1; SunFlow's sphere
 sun and its powers 10/40 (T4) and ambient occlusion (T6) are dropped. Exposure is handled by
 `imagePipeline` (auto exposure by default, §13), not by scaling lights.
+
+**Sky texture (G11, as built 20 Nov 2026).** The exporter (`SkyTexture`) builds the map as SH3D's photo renderer does
+(PR:276–285): as wide as the sky image and twice as high; the top half is the sky shifted **right** by
+`xOffset × width`, drawn at `W·xOffset` and `W·(xOffset − 1)` so it wraps around; the bottom half is the top half's
+vertical mirror (SunFlow mirrors the unwrapped image, which leaves a black strip when `xOffset > 0`; the contract
+mirrors the wrapped one). The renderer writes the image to `lux/sky.png` and adds a LuxCore `infinite` light
+`skytex`: `gamma` 2.2, `gain` = `(g, g, g)` with g = `sky.texture.gain` when `sun.enabled`, and
+g × `sky.textureNightFactor` (`config/tunables.json`) when it is not (dim but visible at night: SunFlow shows the
+texture at night too); no `sky2`, the `sun` kept when `sun.enabled`. Its `transformation` is `diag(1, −1, 1, 1)`, a
+mirror of Y: LuxCore reads its frame's direction d at u = atan2(d.y, d.x)/2π, v = acos(d.z)/π (measured); SunFlow's
+`ibl` (PR:294–295) shows, in C, the image's horizontal centre along −X, a quarter of its width along −Y, three
+quarters along +Y and its top row towards +Z; the mirror maps the one onto the other. `sky.textureGain`
+(24281) was measured on 20 Nov 2026: a white floor under the open sky, sun off, CPU, gets the same luminance from
+golden Tiny Flat's sky map at that gain as from `sky2` at sun elevation 45° (floor Y 7757.2 from `sky2`, 0.31947 from
+the map at gain 1). An image the renderer cannot decode is a note (`sky texture unreadable`), and the physical sky is
+rendered by day instead.
 
 ## 8. Lights and power conversion (T1, T2, T3)
 
@@ -387,8 +403,10 @@ plan's rulings and the decisions of `docs/decisions.md` (section “Phase 1 Plan
   does; one whose diameter × width gives a radius that is not a positive finite number (a diameter of 0) gets the same
   default and is counted (`T1.defaultedRadii`). Hidden pieces inside a visible group give neither geometry nor light
   (R13).
-- **Sky:** no sky texture (G11 is Phase 2): `sky.mode` is `physical` by day and `none` at night;
-  `sky.groundAlbedo` only with the physical sky.
+- **Sky:** `sky.mode` is `texture` for the observer camera of a home with a sky texture, by day and at night (G11,
+  Phase 2 Plan 2: the map is one more image of the `.glb`, §7), else `physical` by day and `none` at night;
+  `sky.groundAlbedo` only with the physical sky. A sky image Java cannot read fails the export, as it fails SH3D's
+  photo (PR:272–274).
 - **Items:** 3D labels and polylines are skipped (`D1.skippedItems`), line geometry too (`D1.lineGeometries`).
   An item with no geometry (all its shapes hidden, e.g. on a level above the selected one) is still listed in
   `objects[]`, with `nodes: []`.

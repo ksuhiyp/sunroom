@@ -24,6 +24,7 @@ import com.eteks.sweethome3d.model.HomeTexture;
 import com.eteks.sweethome3d.model.Label;
 import com.eteks.sweethome3d.model.Level;
 import com.eteks.sweethome3d.model.LightSource;
+import com.eteks.sweethome3d.model.ObserverCamera;
 import com.eteks.sweethome3d.model.PieceOfFurniture;
 import com.eteks.sweethome3d.model.Room;
 import com.eteks.sweethome3d.model.Sash;
@@ -31,6 +32,9 @@ import com.eteks.sweethome3d.model.Wall;
 import com.eteks.sweethome3d.tools.URLContent;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.awt.EventQueue;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.nio.file.Files;
@@ -49,14 +53,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import javax.imageio.ImageIO;
 import javax.media.j3d.Node;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import sh3dgpu.WinTestKit;
 
 /**
- * Whole exports (AC-10-1, AC-10-2, AC-11-1, AC-11-2; Review Focus 1, 3 and 5 of Phase 1 Plan 2, and 4 of Phase 2
- * Plan 2): a home built in the test, snapshotted on the Swing event thread and exported off it by
+ * Whole exports (AC-10-1, AC-10-2, AC-11-1, AC-11-2, AC-12-3; Review Focus 1, 3 and 5 of Phase 1 Plan 2, and 4 of
+ * Phase 2 Plan 2): a home built in the test, snapshotted on the Swing event thread and exported off it by
  * {@link SceneExporter}, as Export Render Scene… does. Builds Java 3D nodes,
  * so it runs on Windows in SH3D's own Java. Each package is written to {@code sunroom.out/packages/<name>};
  * tools/windows_test.sh copies those folders into build/test-packages, where {@code ./gradlew validateTestPackages}
@@ -860,5 +865,52 @@ class SceneExporterWinTest {
     assertEquals(0, home.getEnvironment().getCeillingLightColor(), "the home still reads 0");
     assertEquals(0, snapshot.home().getEnvironment().getCeillingLightColor(), "and so does its snapshot");
     assertEquals(modified, home.isModified(), "the home is not modified");
+  }
+
+  // ---- the sky texture (G11) ----
+
+  /**
+   * The golden Tiny Flat, seen by its virtual visitor under its sky texture (G11, AC-12-3): the sky mode is
+   * {@code texture}, and {@code sky.texture.image} is a PNG of the {@code .glb} as wide as the sky texture's image and
+   * twice as high, its bottom half the mirror of its top (the map of {@link SkyTexture}); the X offset is the home's,
+   * the gain {@code sky.textureGain}. The package goes to packages/tiny-flat-sky-texture, where validateTestPackages
+   * checks it (AC-10-1).
+   */
+  @Test
+  @Tag("AC-12-3")
+  void AC_12_3_tinyFlatExportsItsSkyTexture() throws Exception {
+    Home home = WinTestKit.readGolden("tiny-flat-35m2");
+    HomeTexture sky = home.getEnvironment().getSkyTexture();
+    assertNotNull(sky, "Tiny Flat has a sky texture");
+    assertTrue(home.getCamera() instanceof ObserverCamera, "Tiny Flat is seen by its virtual visitor");
+    BufferedImage skyImage;
+    try (InputStream in = sky.getImage().openStream()) {
+      skyImage = ImageIO.read(in);
+    }
+
+    ScenePackage exported = export(home, "tiny-flat-sky-texture");
+
+    JsonNode skyJson = PackageCheck.readJson(exported.json().getParent()).get("environment").get("sky");
+    assertEquals("texture", skyJson.get("mode").asText());
+    JsonNode texture = skyJson.get("texture");
+    assertEquals(sky.getXOffset(), texture.get("xOffset").asDouble(), 1e-7, "the home's X offset");
+    assertTrue(texture.get("mirroredBelowHorizon").asBoolean());
+    assertEquals(ExportConfig.load().tunable("sky.textureGain"), texture.get("gain").asDouble(), 0);
+    Glb glb = new Glb(exported.glb());
+    JsonNode image = glb.json.get("images").get(texture.get("image").asInt());
+    assertEquals("image/png", image.get("mimeType").asText());
+    JsonNode view = glb.json.get("bufferViews").get(image.get("bufferView").asInt());
+    BufferedImage map = ImageIO.read(new ByteArrayInputStream(glb.bytes,
+        glb.binStart + view.path("byteOffset").asInt(0), view.get("byteLength").asInt()));
+    assertEquals(skyImage.getWidth(), map.getWidth(), "as wide as the sky texture");
+    assertEquals(2 * skyImage.getHeight(), map.getHeight(), "twice the sky texture's height");
+    for (int y = 0; y < skyImage.getHeight(); y += 7) {
+      for (int x = 0; x < map.getWidth(); x += 13) {
+        assertEquals(map.getRGB(x, y), map.getRGB(x, map.getHeight() - 1 - y), "pixel " + x + ", " + y + " mirrored");
+      }
+    }
+    System.out.printf("AC-12-3 Tiny Flat: sky texture %s %d x %d, X offset %.3f -> map %d x %d (%d bytes)%n",
+        sky.getName(), skyImage.getWidth(), skyImage.getHeight(), sky.getXOffset(), map.getWidth(), map.getHeight(),
+        view.get("byteLength").asInt());
   }
 }

@@ -81,7 +81,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files,
                                              config.tunables, notes)
     triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop, emitters)
-    sun = _add_sky(props, pkg.render["environment"], notes)
+    sun = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
     area_lights = _add_area_lights(scene, props, pkg.render["lights"]["area"], config.tunables, notes)
 
@@ -297,20 +297,64 @@ def _screen_window(width: int, height: int) -> list[float]:
     return [x0, x1, y0 - pixel, y1 - pixel]
 
 
-def _add_sky(props: pyluxcore.Properties, environment: dict, notes: list[str]) -> bool:
-    """LuxCore `sun` and `sky2` from `environment`; returns whether the sun is on. The sky needs the sun's
-    direction to orient it, so a scene without sun has no sky (the contract has `sky.mode` "none" at night)."""
-    sun, mode = environment["sun"], environment["sky"]["mode"]
-    if mode == "texture":
-        notes.append("sky texture is not supported in Phase 1: " +
-                     ("a physical sky is rendered" if sun["enabled"] else "no sky is rendered, the sun is off"))
+def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Path, tunables: dict,
+             notes: list[str]) -> bool:
+    """LuxCore `sun` and `sky2`, or the sky texture, from `environment`; returns whether the sun is on.
+
+    The physical sky needs the sun's direction to orient it, so a scene without sun has no `sky2` (the contract has
+    `sky.mode` "none" at night). The sky texture (G11) is an `infinite` light (`_add_sky_texture`) by day and at night,
+    the sun kept with it when on; one that cannot be read is a note, and the physical sky is rendered instead."""
+    sun, sky = environment["sun"], environment["sky"]
+    textured = sky["mode"] == "texture" and _add_sky_texture(props, sky["texture"], sun["enabled"], gltf, lux, tunables,
+                                                             notes)
     if not sun["enabled"]:
         return False
-    lights = {"sun": "sun"} if mode == "none" else {"sun": "sun", "sky": "sky2"}
+    lights = {"sun": "sun"} if sky["mode"] == "none" or textured else {"sun": "sun", "sky": "sky2"}
     for name, kind in lights.items():
         _set(props, {f"scene.lights.{name}.type": kind,
                      f"scene.lights.{name}.dir": [float(x) for x in sun["direction"]],
                      f"scene.lights.{name}.turbidity": float(sun["turbidity"])})
+    return True
+
+
+# LuxCore's `infinite` light reads the direction d of its own frame at u = atan2(d.y, d.x) / 2 pi (u 0 at +X, a quarter
+# at +Y) and v = acos(d.z) / pi (the top row at +Z): measured on 2.10.1 with an image marked at its centre, its quarters
+# and its top. SunFlow's `ibl` (PR:294-295: center -X, up +Y of Java 3D, which is +Z of C) shows the centre along -X and
+# a quarter of the width along -Y, three quarters along +Y, the top row along +Z: the same image turned the other way
+# round. The light-to-world matrix that mirrors Y, (x, y, z) -> (x, -y, z), maps one onto the other: -X stays at the
+# centre, +Z at the top, and C's -Y becomes the light's +Y, a quarter of the width. It has to be a mirror: a rotation
+# about Z keeps LuxCore's turn, and the image would read back to front (a quarter of its width along +Y). The matrix is
+# symmetric, so the order LuxCore reads its 16 numbers in does not matter. test_AC_12_3_the_sky_image_faces_where_
+# sunflow_puts_it pins it (the identity fails it).
+SKY_TEXTURE_TRANSFORMATION = [1.0, 0.0, 0.0, 0.0,
+                              0.0, -1.0, 0.0, 0.0,
+                              0.0, 0.0, 1.0, 0.0,
+                              0.0, 0.0, 0.0, 1.0]
+SKY_TEXTURE_GAMMA = 2.2  # the map is an sRGB-encoded PNG
+SKY_TEXTURE_LIGHT = "skytex"
+
+
+def _add_sky_texture(props: pyluxcore.Properties, texture: dict, day: bool, gltf: Gltf, lux: Path, tunables: dict,
+                     notes: list[str]) -> bool:
+    """The sky map (glTF image `texture.image`, written to `<lux>/sky.<ext>`) as an `infinite` light facing as SunFlow's
+    does, at gain `texture.gain` by day and that times `sky.textureNightFactor` at night (`day` false: the sun is off),
+    as LuxCore's three-component gain (R4). The map already holds SH3D's X offset and its mirror below the horizon.
+    Returns False, with a note, when the image is missing or cannot be decoded."""
+    index = texture["image"]
+    data = gltf.images[index] if 0 <= index < len(gltf.images) else b""
+    suffix = _image_suffix(data)
+    if suffix is None:
+        notes.append("sky texture unreadable: " + ("a physical sky is rendered" if day else "no sky is rendered"))
+        return False
+    path = lux / f"sky{suffix}"
+    path.write_bytes(data)
+    gain = float(texture["gain"]) * (1.0 if day else float(tunables["sky"]["textureNightFactor"]))
+    light = f"scene.lights.{SKY_TEXTURE_LIGHT}"
+    _set(props, {f"{light}.type": "infinite",
+                 f"{light}.file": str(path),
+                 f"{light}.gamma": SKY_TEXTURE_GAMMA,
+                 f"{light}.gain": [gain] * 3,
+                 f"{light}.transformation": SKY_TEXTURE_TRANSFORMATION})
     return True
 
 

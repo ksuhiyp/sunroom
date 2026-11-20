@@ -20,7 +20,11 @@ import java.util.Map;
  *
  * <p>{@code lights.area} holds the ceiling lights it is given (T3): each a {@code ceilingLight} facing down
  * ({@code normal [0, 0, -1]}), one-sided and invisible to the camera, a soft light over the room's outline
- * (docs/scene-contract.md section 8). There is no sky texture (G11).
+ * (docs/scene-contract.md section 8).
+ *
+ * <p>With the {@code texture} sky (G11), {@code sky.texture} names the glTF image of the sky map ({@link SkyTexture}),
+ * SH3D's X offset (already applied to the map; kept for traceability), {@code mirroredBelowHorizon} and the texture's
+ * gain, {@code sky.textureGain} of config/tunables.json.
  */
 public final class RenderJsonWriter {
   /** The contract version this writer follows. */
@@ -31,6 +35,8 @@ public final class RenderJsonWriter {
   /** Node 0 is the root {@code SH3D_world}, node 1 the camera (plan, Global Constraints). */
   public static final int ROOT_NODE = 0;
   public static final int CAMERA_NODE = 1;
+  /** The {@code skyImage} of a package without a sky texture. */
+  public static final int NO_SKY_IMAGE = -1;
 
   private static final String APPLICATION = "Sweet Home 3D";
   private static final String PLUGIN_NAME = "Sunroom";
@@ -63,15 +69,16 @@ public final class RenderJsonWriter {
    * @param groundNode the ground's glTF node
    * @param groundTextured whether the ground has a texture
    * @param groundColor the ground colour, 0xRRGGBB
+   * @param skyImage the glTF image of the sky map with the {@code texture} sky mode, else {@link #NO_SKY_IMAGE}
    * @param glbSha256 the SHA-256 of {@link #GLB_NAME}, lowercase hex
    * @param report the export report
    * @param config for the preset's stops
    * @param jsonFile where to write
-   * @throws IllegalArgumentException if a point source has no glTF node
+   * @throws IllegalArgumentException if a point source has no glTF node, or the {@code texture} sky has no image
    */
   public static void write(ExportOptions options, CameraPose camera, SunSkyInfo sunSky, List<PointSource> points,
                            List<MeshLight> meshLights, List<AreaLight> areaLights, List<ObjectEntry> objects,
-                           int groundNode, boolean groundTextured, int groundColor, String glbSha256,
+                           int groundNode, boolean groundTextured, int groundColor, int skyImage, String glbSha256,
                            ExportReport report, ExportConfig config, Path jsonFile)
       throws IOException {
     Map<String, Object> document = new LinkedHashMap<String, Object>();
@@ -81,7 +88,7 @@ public final class RenderJsonWriter {
     document.put("source", source(options));
     document.put("image", map("width", camera.imageWidth(), "height", camera.imageHeight()));   // G13, TH-25
     document.put("camera", camera(camera));
-    document.put("environment", environment(sunSky, groundNode, groundTextured, groundColor));
+    document.put("environment", environment(sunSky, groundNode, groundTextured, groundColor, skyImage));
     document.put("lights", lights(points, meshLights, areaLights));
     document.put("objects", objects(objects));
     document.put("quality", quality(options, config));
@@ -119,10 +126,16 @@ public final class RenderJsonWriter {
 
   /** docs/scene-contract.md section 7. */
   private static Map<String, Object> environment(SunSkyInfo sunSky, int groundNode, boolean groundTextured,
-                                                 int groundColor) {
+                                                 int groundColor, int skyImage) {
     Map<String, Object> sky = map("mode", sunSky.skyMode());
     if (PHYSICAL_SKY.equals(sunSky.skyMode())) {
       sky.put("groundAlbedo", list(sunSky.groundAlbedo()));
+    } else if (SunSky.TEXTURE_SKY.equals(sunSky.skyMode())) {
+      if (skyImage == NO_SKY_IMAGE) {
+        throw new IllegalArgumentException("The texture sky has no glTF image");
+      }
+      sky.put("texture", map("image", skyImage, "xOffset", sunSky.skyTextureXOffset(), "mirroredBelowHorizon", true,
+          "gain", sunSky.skyTextureGain()));
     }
     return map(
         "compass", map("latitude_deg", sunSky.latitudeDeg(), "longitude_deg", sunSky.longitudeDeg(),

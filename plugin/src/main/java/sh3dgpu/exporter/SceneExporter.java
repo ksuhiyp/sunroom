@@ -72,6 +72,11 @@ import javax.media.j3d.Texture;
  * {@link CeilingLights#colorWithTheOptionOn}). It is passed to {@link CeilingLights}; no home is written, the clone
  * included. The ceiling lights add nothing to the {@code .glb}.
  *
+ * <p>Sky texture (G11): with the {@code texture} sky mode ({@link SunSky}: the observer camera and a home with a sky
+ * texture), the {@code .glb} holds the sky map of {@link SkyTexture} as a PNG image that no texture uses, and
+ * {@code sky.texture.image} names it. A sky image Java cannot read fails the export, as it fails SH3D's photo
+ * (PR:272-274).
+ *
  * <p>The {@code .glb} is written first, then the JSON with its hash. When the export fails, neither file is left.
  */
 public final class SceneExporter {
@@ -184,8 +189,8 @@ public final class SceneExporter {
     HomeEnvironment environment = home.getEnvironment();
     int[] image = CameraExporter.imageShape(camera.getLens(), options.width(), options.height(), config);
     CameraPose pose = CameraExporter.compute(camera, image[0], image[1]);
-    SunSkyInfo sunSky = SunSky.compute(home.getCompass(), camera.getTime(), environment.getLightColor(),
-        environment.getGroundColor(), config);
+    SunSkyInfo sunSky = SunSky.compute(home.getCompass(), camera, environment.getSkyTexture(),
+        environment.getLightColor(), environment.getGroundColor(), config);
     for (String[] counter : GEOMETRY_RULE_COUNTERS) {
       report.add(counter[0], counter[1], 0);
     }
@@ -217,9 +222,14 @@ public final class SceneExporter {
       objects.add(objectEntry(items.get(i), nodesOfItems.get(i)));
     }
 
+    int skyImage = SunSky.TEXTURE_SKY.equals(sunSky.skyMode())
+        ? glb.addImage(SkyTexture.equirectPng(environment.getSkyTexture()), "image/png")
+        : RenderJsonWriter.NO_SKY_IMAGE;
+
     String sha256 = glb.write(glbFile);
     RenderJsonWriter.write(options, pose, sunSky, points, meshLights, areaLights, objects, GROUND_NODE,
-        environment.getGroundTexture() != null, environment.getGroundColor(), sha256, report, config, jsonFile);
+        environment.getGroundTexture() != null, environment.getGroundColor(), skyImage, sha256, report, config,
+        jsonFile);
     return new ScenePackage(glbFile, jsonFile, sha256, new LinkedHashMap<String, Object>(report.toMap()));
   }
 

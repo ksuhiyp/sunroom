@@ -7,10 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.eteks.sweethome3d.model.Camera;
+import com.eteks.sweethome3d.model.CatalogTexture;
 import com.eteks.sweethome3d.model.Compass;
+import com.eteks.sweethome3d.model.HomeTexture;
+import com.eteks.sweethome3d.model.ObserverCamera;
+import com.eteks.sweethome3d.tools.URLContent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
 import java.io.IOException;
+import java.net.URL;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.TimeZone;
@@ -18,9 +24,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Sun and sky of docs/scene-contract.md section 7 (G12, T4, T5): the compass block, the sun direction in the
+ * Sun and sky of docs/scene-contract.md section 7 (G11, G12, T4, T5): the compass block, the sun direction in the
  * contract frame, the night threshold TH-11 and the sky mode. The compass is the example home's (latitude and time
- * zone of schema/examples/example-home.sh3d_render.json). Compass is a model class, so this runs headless in WSL.
+ * zone of schema/examples/example-home.sh3d_render.json). Compass, cameras and textures are model classes, so this runs
+ * headless in WSL.
  */
 class SunSkyTest {
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -38,6 +45,31 @@ class SunSkyTest {
   private static double threshold(String id) throws IOException {
     return JSON.readTree(new File(System.getProperty("sunroom.configDir"), "thresholds.json"))
         .get("thresholds").get(id).get("value").asDouble();
+  }
+
+  private static double tunable(String group, String name) throws IOException {
+    return JSON.readTree(new File(System.getProperty("sunroom.configDir"), "tunables.json"))
+        .get(group).get(name).asDouble();
+  }
+
+  /** The aerial (top) camera at this camera time. */
+  private static Camera topCamera(long time) {
+    Camera camera = new Camera(0, 0, 1000, 0, (float) Math.PI / 4, (float) Math.toRadians(63));
+    camera.setTime(time);
+    return camera;
+  }
+
+  /** The virtual visitor at this camera time. */
+  private static Camera observerCamera(long time) {
+    Camera camera = new ObserverCamera(0, 0, 170, 0, 0, (float) Math.toRadians(63));
+    camera.setTime(time);
+    return camera;
+  }
+
+  /** A sky texture as SH3D's 3D view dialog makes it, with this X offset; its image is never read here. */
+  private static HomeTexture skyTexture(float xOffset) throws IOException {
+    CatalogTexture cloudy = new CatalogTexture("Cloudy", new URLContent(new URL("file:/cloudy.jpg")), 100, 27.6f);
+    return new HomeTexture(cloudy, xOffset, 0, 0, 1, true);
   }
 
   private static Compass compass(double latitudeDeg, double longitudeDeg, float northDirection) {
@@ -73,8 +105,9 @@ class SunSkyTest {
     return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   }
 
+  /** The sun and sky of the top camera at {@code time}, the home without a sky texture. */
   private SunSkyInfo at(Compass compass, long time) {
-    return SunSky.compute(compass, time, DEFAULT_LIGHT_COLOR, GROUND_COLOR, config);
+    return SunSky.compute(compass, topCamera(time), null, DEFAULT_LIGHT_COLOR, GROUND_COLOR, config);
   }
 
   // ---- day and night ----
@@ -132,6 +165,47 @@ class SunSkyTest {
 
   private static long toCompassTime(long time, Compass compass) {
     return com.eteks.sweethome3d.model.Camera.convertTimeToTimeZone(time, compass.getTimeZone());
+  }
+
+  // ---- the sky texture (G11) ----
+
+  @Test
+  @Tag("AC-12-3")
+  void AC_12_3_theObserverCameraWithASkyTextureHasTheTextureSkyByDayAndAtNight() throws IOException {
+    Compass compass = exampleCompass();
+    HomeTexture texture = skyTexture(0.4f);
+
+    SunSkyInfo noon = SunSky.compute(compass, observerCamera(localTime(2026, 6, 21, 12, 0)), texture,
+        DEFAULT_LIGHT_COLOR, GROUND_COLOR, config);
+    SunSkyInfo midnight = SunSky.compute(compass, observerCamera(localTime(2026, 12, 21, 0, 0)), texture,
+        DEFAULT_LIGHT_COLOR, GROUND_COLOR, config);
+
+    assertEquals("texture", noon.skyMode(), "PR:218, 268: the observer camera with a sky texture");
+    assertTrue(noon.sunEnabled(), "the sun is kept with the texture");
+    assertEquals("texture", midnight.skyMode(), "SunFlow shows the sky texture at night too");
+    assertFalse(midnight.sunEnabled());
+    for (SunSkyInfo info : new SunSkyInfo[] {noon, midnight}) {
+      assertEquals(0.4, info.skyTextureXOffset(), 1e-7, "SH3D's X offset");
+      assertEquals(tunable("sky", "textureGain"), info.skyTextureGain(), 0, "sky.textureGain of the tunables");
+    }
+  }
+
+  @Test
+  @Tag("AC-12-3")
+  void AC_12_3_theTopCameraKeepsThePhysicalSkyWhateverTheTexture() throws IOException {
+    Compass compass = exampleCompass();
+    long noon = localTime(2026, 6, 21, 12, 0);
+
+    SunSkyInfo top = SunSky.compute(compass, topCamera(noon), skyTexture(0.4f), DEFAULT_LIGHT_COLOR, GROUND_COLOR,
+        config);
+    SunSkyInfo observerWithoutTexture = SunSky.compute(compass, observerCamera(noon), null, DEFAULT_LIGHT_COLOR,
+        GROUND_COLOR, config);
+    SunSkyInfo topAtNight = SunSky.compute(compass, topCamera(localTime(2026, 12, 21, 0, 0)), skyTexture(0.4f),
+        DEFAULT_LIGHT_COLOR, GROUND_COLOR, config);
+
+    assertEquals("physical", top.skyMode(), "PR:218, 268: the top camera uses the sun and sky");
+    assertEquals("physical", observerWithoutTexture.skyMode(), "no texture to use");
+    assertEquals("none", topAtNight.skyMode());
   }
 
   // ---- direction ----
@@ -226,9 +300,10 @@ class SunSkyTest {
   @Test
   @Tag("AC-12-1")
   void AC_12_1_tintIsOneAtShDefaultLightColorAndScalesWithTheHomeLightColor() {
-    SunSkyInfo normal = SunSky.compute(exampleCompass(), localTime(2026, 6, 21, 12, 0), 0xD0D0D0, GROUND_COLOR, config);
-    SunSkyInfo bright = SunSky.compute(exampleCompass(), localTime(2026, 6, 21, 12, 0), 0xFFFFFF, GROUND_COLOR, config);
-    SunSkyInfo red = SunSky.compute(exampleCompass(), localTime(2026, 6, 21, 12, 0), 0xD0A040, GROUND_COLOR, config);
+    Camera noon = topCamera(localTime(2026, 6, 21, 12, 0));
+    SunSkyInfo normal = SunSky.compute(exampleCompass(), noon, null, 0xD0D0D0, GROUND_COLOR, config);
+    SunSkyInfo bright = SunSky.compute(exampleCompass(), noon, null, 0xFFFFFF, GROUND_COLOR, config);
+    SunSkyInfo red = SunSky.compute(exampleCompass(), noon, null, 0xD0A040, GROUND_COLOR, config);
 
     assertArrayEquals(new double[] {1, 1, 1}, toDouble(normal.tint()), TIGHT, "lin(0xD0D0D0) / lin(0xD0)");
     double brightChannel = lin(1) / lin(0xD0 / 255.0);
@@ -241,8 +316,8 @@ class SunSkyTest {
   @Test
   @Tag("AC-12-1")
   void AC_12_1_groundAlbedoIsTheLinearGroundColor() {
-    SunSkyInfo info = SunSky.compute(exampleCompass(), localTime(2026, 6, 21, 12, 0), DEFAULT_LIGHT_COLOR, 0x804020,
-        config);
+    SunSkyInfo info = SunSky.compute(exampleCompass(), topCamera(localTime(2026, 6, 21, 12, 0)), null,
+        DEFAULT_LIGHT_COLOR, 0x804020, config);
 
     double[] expected = {lin(0x80 / 255.0), lin(0x40 / 255.0), lin(0x20 / 255.0)};
     assertArrayEquals(expected, toDouble(info.groundAlbedo()), TIGHT);

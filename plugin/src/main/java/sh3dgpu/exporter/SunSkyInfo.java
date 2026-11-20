@@ -24,11 +24,14 @@ public final class SunSkyInfo {
   private final float[] tint;
   private final String skyMode;
   private final float[] groundAlbedo;
+  private final double skyTextureXOffset;
+  private final double skyTextureGain;
 
   /** Built by {@link SunSky} only. */
   SunSkyInfo(double latitudeDeg, double longitudeDeg, double northDirectionDeg, String timeZone, String localDateTime,
              boolean sunEnabled, double[] direction, double elevationDeg, double azimuthDeg, double turbidity,
-             double gain, float[] tint, String skyMode, float[] groundAlbedo) {
+             double gain, float[] tint, String skyMode, float[] groundAlbedo, double skyTextureXOffset,
+             double skyTextureGain) {
     this.latitudeDeg = latitudeDeg;
     this.longitudeDeg = longitudeDeg;
     this.northDirectionDeg = northDirectionDeg;
@@ -43,6 +46,8 @@ public final class SunSkyInfo {
     this.tint = tint;
     this.skyMode = skyMode;
     this.groundAlbedo = groundAlbedo;
+    this.skyTextureXOffset = skyTextureXOffset;
+    this.skyTextureGain = skyTextureGain;
   }
 
   /** The compass's latitude in degrees, within -90 to 90. */
@@ -113,7 +118,10 @@ public final class SunSkyInfo {
     return tint;
   }
 
-  /** {@code physical} by day, {@code none} at night. */
+  /**
+   * {@code texture} for the observer camera when the home has a sky texture (G11), by day and at night; else
+   * {@code physical} by day, {@code none} at night.
+   */
   public String skyMode() {
     return skyMode;
   }
@@ -121,5 +129,15 @@ public final class SunSkyInfo {
   /** The ground's linear colour, which the physical sky uses as its ground albedo. Not a copy. */
   public float[] groundAlbedo() {
     return groundAlbedo;
+  }
+
+  /** The sky texture's X offset, a fraction of its width, with the {@code texture} sky mode; else 0. */
+  public double skyTextureXOffset() {
+    return skyTextureXOffset;
+  }
+
+  /** {@code sky.textureGain} of config/tunables.json: the sky texture's light, what the JSON's texture gain is. */
+  public double skyTextureGain() {
+    return skyTextureGain;
   }
 }

@@ -73,7 +73,8 @@ GATE_OUT = PLUGIN / "build" / "windows-out" / "gate"  # its final.png and render
 SCENES = REPO / "golden" / "scenes.json"
 GOLDEN_FIELDS = ("camera", "lens", "image", "outcome", "read_s", "export_s", "load_s", "start_s", "sceneReused",
                  "firstSample_s", "firstFrame_s", "render_s", "denoise_s", "total_s", "frames", "largestFrameGap_s",
-                 "samples", "target", "device", "vramPeakMB", "notes", "brightest", "meanLuma", "speckles", "second")
+                 "samples", "target", "device", "vramPeakMB", "notes", "brightest", "meanLuma", "speckles", "grain",
+                 "second")
 THRESHOLD_IDS = ("TH-02", "TH-03", "TH-04", "TH-05", "TH-06", "TH-24")
 OUT_OF_MEMORY_OUTCOMES = ("out-of-memory", "crashed", "out-of-core")  # AC-09-2 passes (ruling R-T7b)
 COLD_JOB = "m3-cold"

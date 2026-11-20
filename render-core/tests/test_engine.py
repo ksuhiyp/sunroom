@@ -26,6 +26,9 @@ from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render.scene_loader import _screen_window, camera_fov_deg
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import clean_check  # noqa: E402  (gridPeak and speckles, as tools/clean_check.py measures them)
+
 CONFIG = load_config()
 TUNABLES = CONFIG.tunables
 TH04 = CONFIG.thresholds["TH-04"]["value"]  # preview refresh interval, s
@@ -1186,11 +1189,14 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
 
 
 def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False, unlit: bool = False,
-                     halts: _Halts = _Halts(samples=16, time_s=None, depth=8)) -> pyluxcore.Properties:
-    """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU."""
+                     halts: _Halts = _Halts(samples=16, time_s=None, depth=8),
+                     tunables: dict | None = None) -> pyluxcore.Properties:
+    """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU. `tunables`
+    replaces config/tunables.json."""
     cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
     probe = Probe(luxcore=pyluxcore.Version(), devices=cuda, optix=optix, notes=[])
-    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), CONFIG, probe)
+    config = CONFIG if tunables is None else type(CONFIG)(CONFIG.thresholds, tunables)
+    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), config, probe)
     selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
     return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit)
 
@@ -1204,6 +1210,32 @@ def test_luxcore_gets_the_sample_halt_but_not_the_time_halt(gpu):
     assert settings.IsDefined("batch.haltspp") and settings.Get("batch.haltspp").GetInt() == 16
     time_only = luxcore_settings(gpu=gpu, halts=_Halts(samples=None, time_s=30, depth=8))
     assert not time_only.IsDefined("batch.halttime") and not time_only.IsDefined("batch.haltspp")
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_UC_20_clamp_comes_from_the_tunables(gpu):
+    """UC-20, design section 6.5: fireflies are clamped by LuxCore's variance clamp, path.clamping.variance.maxvalue,
+    at render.radianceClamp of config/tunables.json (chosen with tools/clean_check.py, Plan 2 Task 5); 0 leaves it
+    unset, which is no clamping."""
+    clamp = TUNABLES["render"]["radianceClamp"]
+    assert clamp > 0
+    settings = luxcore_settings(gpu=gpu)
+    assert settings.IsDefined("path.clamping.variance.maxvalue")
+    assert settings.Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(clamp)
+    off = luxcore_settings(gpu=gpu, tunables=TUNABLES | {"render": TUNABLES["render"] | {"radianceClamp": 0}})
+    assert not off.IsDefined("path.clamping.variance.maxvalue")
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_UC_20_every_sobol_bucket_is_one_pixel(gpu):
+    """UC-20, the grid pattern (Plan 2 Task 5, Step 1): LuxCore's Sobol sampler hands out pixels in buckets of 16 (a
+    4 x 4 Morton block), and each of the GPU's 262144 tasks walks its bucket one pixel per sample. At 320 x 240 that
+    is about 55 tasks per bucket, all in step, so a halt that comes part way through a bucket leaves its last pixels
+    with tens of samples fewer, or none: a 4 x 4 lattice that OIDN turns into a grid (measured per pixel with the
+    SAMPLECOUNT output: 0 to 65 samples where the mean was 49). With one pixel per bucket every pixel gets its share
+    (39 to 46, mean 42) and the grid is gone, at the same speed (Example7 at Standard: 6.3 and 6.4 samples per
+    second). The CPU sets it too: one sampler setup for both devices."""
+    assert luxcore_settings(gpu=gpu).Get("sampler.sobol.bucketsize").GetInt() == 1
 
 
 def pipelines(settings: pyluxcore.Properties) -> dict[int, list[str]]:
@@ -1307,6 +1339,43 @@ def test_cli_denoise_flags_override_the_json_only_when_given(tmp_path, flags, de
     done = json.loads(run.stdout.splitlines()[-1])
     assert done["type"] == "done" and done["device"] == "cpu", done
     assert (done["times"]["denoise_s"] > 0) is denoised
+
+
+def grid_peaks(path, probe, device, renders):
+    """gridPeak (tools/clean_check.py) of final.png after each of `renders` renders of the package at `path`, the
+    scene kept between them."""
+    cache, peaks = SceneCache(), []
+    for _ in range(renders):
+        done, _, _ = render(path, probe, cache=cache, device=device)
+        assert done["type"] == "done" and done["device"] == device, done
+        rgb = png_rgb(path.parent / "final.png")
+        peaks.append(clean_check.grid_peak(rgb, clean_check.flattest_region(rgb)))
+    return peaks
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=pytest.mark.gpu)])
+def test_UC_20_a_dim_draft_render_has_no_grid(tmp_path, probe, device):
+    """UC-20, design section 6.5: the fixture room at night (one lamp), 320 x 240, Draft with denoising, shows no grid
+    pattern: gridPeak, the largest peak of the FFT of the luma of a flat stretch of wall other than its mean and its
+    shading, relative to the mean, stays at most checks.gridPeakMax.
+
+    The cause (Task 5, Step 1): LuxCore's Sobol sampler hands each GPU task a bucket of 16 pixels (a 4 x 4 Morton
+    block) to walk one pixel per sample, and its 262144 tasks, about 55 per bucket here, move in step; a halt part way
+    through a round left the buckets' last pixels with tens of samples fewer, or none. Per pixel (LuxCore's
+    SAMPLECOUNT output) 0 to 65 samples at a mean of 49, 0 to 61 at a mean of 37 with 14065 pixels unsampled; OIDN
+    turns that lattice into the grid. Neither RANDOM, denoising off, OIDN's prefilter nor 64 samples removed it. With
+    one pixel per bucket (the fix, engine._settings): 39 to 46 at a mean of 42.
+
+    gridPeak before the fix: 13 of 34 renders on the Windows GPU had a grid, 0.0101 to 0.24 (the WSL GPU up to 0.70),
+    the others at most 0.0031, where the halt happened to leave every pixel its share. After: at most 0.0026 on the
+    Windows GPU, 0.0037 on the WSL GPU (its peak there is shading, 3 cycles across the region, not a lattice) and
+    0.0022 on the CPU; checks.gridPeakMax is twice 0.0037. The CPU never showed the pattern (each of its threads holds
+    one bucket at a time); the GPU renders three times, as a halt can leave every pixel its share by chance."""
+    if device == "gpu" and devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) is None:
+        pytest.skip("no CUDA GPU")
+    path = package(tmp_path / "job", sun=False, width=320, height=240)
+    peaks = grid_peaks(path, probe, device, renders=3 if device == "gpu" else 1)
+    assert max(peaks) <= TUNABLES["checks"]["gridPeakMax"], peaks
 
 
 @pytest.mark.gpu

@@ -359,6 +359,15 @@ class RenderJob:
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
             "sampler.type": "SOBOL",
+            # One pixel per Sobol bucket, not LuxCore's 16 (the grid pattern, Plan 2 Task 5). A bucket is a 4 x 4
+            # Morton block that a task walks one pixel per sample; the GPU runs 262144 tasks, about 55 per bucket at
+            # 320 x 240, all in step, so a halt part way through a round left the buckets' last pixels with tens of
+            # samples fewer or none: per pixel (SAMPLECOUNT) 0 to 65 at a mean of 49, a 4 x 4 lattice OIDN turned into
+            # a grid (gridPeak 0.0101 to 0.24 in 13 of 34 Draft renders of the night fixture on the Windows GPU). With
+            # one pixel per bucket: 39 to 46 at a mean of 42, gridPeak 0.0026, at the same speed (Example7 at
+            # Standard: 6.3 and 6.4 samples per second). The CPU, one bucket per thread, never showed it; one sampler
+            # setup for both
+            "sampler.sobol.bucketsize": 1,
             "path.pathdepth.total": halts.depth,
             "path.pathdepth.diffuse": halts.depth,
             "path.pathdepth.glossy": halts.depth,
@@ -371,6 +380,9 @@ class RenderJob:
             "film.outputs.1.type": "RGB",
             "film.outputs.1.filename": str(folder / "final.exr"),
         }
+        clamp = self._config.tunables["render"]["radianceClamp"]
+        if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
+            values["path.clamping.variance.maxvalue"] = float(clamp)
         if halts.samples is not None:
             values["batch.haltspp"] = halts.samples
         # No batch.halttime: the time halt is the engine's (_render), see the module docstring (R-T7d)

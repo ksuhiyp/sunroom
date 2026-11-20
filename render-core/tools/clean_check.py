@@ -1,0 +1,330 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""How clean a render is (UC-20): speckles, the grid pattern and the brightest highlights, per package and setting.
+
+    render-core/.venv/bin/python render-core/tools/clean_check.py [NAME=]PACKAGE... [--preset NAME] [--clamp V ...]
+        [--sampler SPEC ...] [--denoise | --no-denoise] [--wsl] [--region X0,Y0,X1,Y1]
+
+Renders each package (its `.sh3d_render.json`; the `.glb` it names sits beside it) with each setting, one render at a
+time, on the installed Windows renderer (`%LOCALAPPDATA%\\Sunroom\\renderer`, its `python.exe` and `sunroom_render`, on
+the GPU), or with `--wsl` in WSL with `render-core/.venv` (on the CPU). Each package is copied once into the run
+folder, `%LOCALAPPDATA%\\Sunroom\\compare\\clean-<yyyyMMdd-HHmmss>\\<package>\\package\\` (never into
+`...\\Sunroom\\jobs`, never rendered in place); each render runs there, and its images (`final.png`, `final.npz`,
+`final.exr`, `preview.png`, the OIDN guides) and `renderer.log` are then moved into `<package>\\<setting>\\`, beside
+`setting.json` and the worker's stderr. A setting is one clamp value and one sampler spec (every combination of the
+two lists):
+
+- `--clamp V`: `render.radianceClamp`, LuxCore's `path.clamping.variance.maxvalue`; 0 is off. `Nx` is N times
+  `tone.referenceLuminance` (both from the renderer's own config). Without `--clamp`, the renderer's own value.
+- `--sampler SPEC`: LuxCore properties set over the job's own, `NAME=VALUE[,NAME=VALUE...]` (the sampler's, such as
+  `sampler.type=RANDOM` or `sampler.sobol.adaptive.strength=0`, or any other: `batch.haltspp=64`,
+  `film.imagepipelines.1.0.prefilter.enable=1`), or `default` for none.
+
+Prints one JSON line per render: the package, the setting, the renderer's device, samples and render time, and
+
+- `speckles`: isolated bright pixels of final.png (more than 96 of 255 above the brightest of their 8 neighbours), as
+  `ImageMetrics.isolatedBrightPixels` counts them in the plugin (`speckles` below);
+- `gridPeak`: the largest peak of the 2-D FFT of the luma of a flat region of final.png, other than the mean and the
+  shading (`grid_peak` below), relative to the mean, and the region (`--region`, or the flattest one found);
+- `brightest1pct`: the mean Rec. 709 luminance of the brightest 1 % of final.npz's linear pixels, to see a clamp
+  darken the highlights.
+
+Progress goes to stderr. Exit code 1 when a render did not end `done`. The worker side (`--worker`) is what runs a
+render, in the renderer's own Python: it is not for people.
+"""
+import argparse
+import json
+import math
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+REPO = Path(__file__).resolve().parents[2]
+VENV_PYTHON = REPO / "render-core" / ".venv" / "bin" / "python"
+SPECKLE_STEP = 96  # of 255: the speckle metric's definition (ImageMetrics.isolatedBrightPixels), not a threshold
+BRIGHTEST_SHARE = 0.01  # brightest1pct: the brightest 1 % of the pixels
+REGION_SIDE = 64  # gridPeak: the side of the square region the flattest one is looked for at
+REGION_STEP = 16  # gridPeak: where the candidate regions start, every REGION_STEP pixels
+CELL = 8  # gridPeak: flatness is judged on the means of CELL x CELL cells, which average out any fine pattern
+REGION_LUMA = (32, 224)  # gridPeak: a candidate region's luma stays within these: noise neither crushed nor clipped
+SHADING_CUTOFF = 2  # gridPeak: frequencies of at most this many cycles per region (in x and y) are shading, not a grid
+MOVED = ("final.png", "final.npz", "final.exr", "preview.png", "renderer.log", "albedo.exr", "normal.exr")
+_REC709 = np.array([0.2126, 0.7152, 0.0722])
+_REC709_10K = np.array([2126, 7152, 722], dtype=np.int64)  # the same weights times 10000, for exact integer luma
+
+
+def log(message: str) -> None:
+    print("clean_check: " + message, file=sys.stderr, flush=True)
+
+
+# ---- the numbers ----
+
+def luma(rgb8) -> np.ndarray:
+    """Rec. 709 luma of 8-bit sRGB values (the encoded values, weighted as they are), float64, 0..255."""
+    return np.asarray(rgb8, dtype=np.float64)[..., :3] @ _REC709
+
+
+def speckles(rgb8) -> int:
+    """Isolated bright pixels: those whose luma exceeds the brightest of their 3 x 3 neighbours (the 8 around them) by
+    more than SPECKLE_STEP (of 255), so two adjacent fireflies are not counted. The border rows and columns, with no
+    full neighbourhood, are never counted. The same count as the plugin's ImageMetrics.isolatedBrightPixels, in the
+    same exact integers (the luma times 10000)."""
+    y = np.asarray(rgb8, dtype=np.int64)[..., :3] @ _REC709_10K
+    height, width = y.shape
+    if height < 3 or width < 3:
+        return 0
+    windows = np.lib.stride_tricks.sliding_window_view(y, (3, 3)).reshape(height - 2, width - 2, 9)
+    brightest = np.delete(windows, 4, axis=-1).max(axis=-1)  # of the 8 around the pixel
+    return int(np.count_nonzero(y[1:-1, 1:-1] - brightest > SPECKLE_STEP * 10000))
+
+
+def flattest_region(rgb8, side=REGION_SIDE) -> tuple[int, int, int, int]:
+    """(x0, y0, x1, y1) of the side x side square, starting every REGION_STEP pixels, whose CELL x CELL cell means vary
+    least relative to their mean, among those whose cell means all lie within REGION_LUMA. ValueError if none does."""
+    y = luma(rgb8)
+    height, width = y.shape
+    best, best_spread = None, math.inf
+    for y0 in range(0, height - side + 1, REGION_STEP):
+        for x0 in range(0, width - side + 1, REGION_STEP):
+            block = y[y0:y0 + side, x0:x0 + side]
+            cells = block.reshape(side // CELL, CELL, side // CELL, CELL).mean(axis=(1, 3))
+            if cells.min() < REGION_LUMA[0] or cells.max() > REGION_LUMA[1]:
+                continue
+            spread = cells.std() / cells.mean()
+            if spread < best_spread:
+                best, best_spread = (x0, y0, x0 + side, y0 + side), spread
+    if best is None:
+        raise ValueError(f"no {side} x {side} region of the image has its luma within {REGION_LUMA}")
+    return best
+
+
+def grid_peak(rgb8, region: tuple[int, int, int, int]) -> float:
+    """The grid pattern's strength in `region` (x0, y0, x1, y1) of the image: the largest magnitude of the 2-D FFT of
+    the region's luma at a frequency above SHADING_CUTOFF cycles per region in x or y, over the magnitude at 0 (the
+    sum, so the result is relative to the mean). A best-fit plane is taken off the luma first, so a light gradient
+    across the region does not leak into the spectrum; the lowest frequencies, which a curved gradient still fills,
+    are left out. A pattern of amplitude a on a mean m gives a / (2 m); white noise of deviation s gives about
+    s / (m sqrt(pixels))."""
+    x0, y0, x1, y1 = region
+    y = luma(rgb8)[y0:y1, x0:x1]
+    height, width = y.shape
+    rows, columns = np.mgrid[0:height, 0:width]
+    plane = np.column_stack([np.ones(y.size), columns.ravel(), rows.ravel()])
+    fit, *_ = np.linalg.lstsq(plane, y.ravel(), rcond=None)
+    spectrum = np.abs(np.fft.fft2(y - (plane @ fit).reshape(height, width)))
+    fy = np.abs(np.fft.fftfreq(height) * height)[:, None]
+    fx = np.abs(np.fft.fftfreq(width) * width)[None, :]
+    spectrum[(fy <= SHADING_CUTOFF) & (fx <= SHADING_CUTOFF)] = 0
+    return float(spectrum.max() / (y.sum()))
+
+
+def brightest_mean(radiance, share=BRIGHTEST_SHARE) -> float:
+    """The mean Rec. 709 luminance of the brightest `share` of the pixels of a linear image (height, width, 3); the
+    pixels that are not finite are left out."""
+    y = np.asarray(radiance, dtype=np.float64) @ _REC709
+    y = y[np.isfinite(y)]
+    count = max(1, int(math.ceil(share * y.size)))
+    return float(np.partition(y, y.size - count)[y.size - count:].mean())
+
+
+# ---- settings ----
+
+def parse_spec(spec: str) -> dict[str, object]:
+    """`default` -> {}; `NAME=VALUE,...` -> {NAME: VALUE}, a VALUE read as an int, a float, true/false or a string."""
+    if spec == "default":
+        return {}
+    properties = {}
+    for item in spec.split(","):
+        name, sep, text = item.partition("=")
+        if not sep or not name.strip():
+            raise argparse.ArgumentTypeError(f"{item!r} is not NAME=VALUE")
+        properties[name.strip()] = _value(text.strip())
+    return properties
+
+
+def _value(text: str):
+    for kind in (int, float):
+        try:
+            return kind(text)
+        except ValueError:
+            pass
+    return {"true": True, "false": False}.get(text.lower(), text)
+
+
+def parse_clamp(text: str) -> str:
+    """`V` (absolute) or `Nx` (N times tone.referenceLuminance), checked; the worker reads it (`work`)."""
+    try:
+        float(text[:-1] if text.endswith("x") else text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is neither a number nor N followed by x") from None
+    return text
+
+
+def label(clamp: str | None, spec: str) -> str:
+    parts = ([] if clamp is None else [f"clamp-{clamp}"]) + ([] if spec == "default" else [spec])
+    name = "_".join(parts) or "default"
+    return "".join(c if c.isalnum() or c in "-_.=" else "-" for c in name)
+
+
+# ---- the worker: one render in the renderer's own Python ----
+
+def work(json_path: Path, setting_path: Path) -> int:
+    """Runs one job with the setting in `setting_path` ({"clamp", "luxcore", "device", "preset", "denoise"}) and prints
+    its last event, plus the clamp the job had, as one JSON line. Imports the `sunroom_render` of the Python it runs
+    in: the installed renderer's on Windows."""
+    import pyluxcore
+    from sunroom_render import devices
+    from sunroom_render.config import Config, load_config
+    from sunroom_render.engine import RenderJob, RenderRequest
+
+    setting = json.loads(setting_path.read_text(encoding="utf-8"))
+    config = load_config()
+    tunables = json.loads(json.dumps(config.tunables))
+    clamp = setting["clamp"]
+    if clamp is not None:
+        value = float(clamp[:-1]) * tunables["tone"]["referenceLuminance"] if clamp.endswith("x") else float(clamp)
+        tunables.setdefault("render", {})["radianceClamp"] = value
+    config = Config(config.thresholds, tunables)
+    own_settings = RenderJob._settings
+
+    def settings(self, *args, **kwargs):
+        properties = own_settings(self, *args, **kwargs)
+        for name, value in setting["luxcore"].items():
+            properties.Set(pyluxcore.Property(name, value))
+        return properties
+
+    RenderJob._settings = settings
+
+    def emit(event: dict) -> None:
+        if event["type"] == "status":
+            print(f"clean_check worker: {event['phase']}", file=sys.stderr, flush=True)
+
+    request = RenderRequest(json_path, setting["device"], setting["preset"], setting["denoise"])
+    done = RenderJob(request, emit, config, devices.probe()).run()
+    done["radianceClamp"] = tunables.get("render", {}).get("radianceClamp")
+    print(json.dumps(done), flush=True)
+    return 0 if done["type"] == "done" else 1
+
+
+# ---- the WSL side ----
+
+def powershell(command: str) -> str:
+    run = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+         "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; " + command],
+        capture_output=True, check=True, stdin=subprocess.DEVNULL, cwd="/mnt/c")
+    return run.stdout.decode("utf-8").strip("\r\n")
+
+
+def wsl_path(windows_path: str) -> Path:
+    run = subprocess.run(["wslpath", "-u", windows_path], capture_output=True, check=True, text=True)
+    return Path(run.stdout.strip())
+
+
+def windows_path(path: Path) -> str:
+    return subprocess.run(["wslpath", "-w", str(path)], capture_output=True, check=True, text=True).stdout.strip()
+
+
+def copy_package(json_path: Path, folder: Path) -> Path:
+    """The package's JSON and the `.glb` it names, copied into `folder`; returns the copy's JSON path."""
+    render = json.loads(json_path.read_text(encoding="utf-8"))
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in (json_path.name, render["gltf"]["uri"]):
+        shutil.copyfile(json_path.parent / name, folder / name)
+    return folder / json_path.name
+
+
+def render(json_path: Path, out: Path, setting: dict, python: list[str], convert) -> dict:
+    """One render of the package at `json_path` with `setting`, by the worker in `python`; its images moved into
+    `out`. `convert` turns a WSL path into one `python` opens. Returns the worker's JSON line."""
+    out.mkdir(parents=True, exist_ok=True)
+    setting_path = out / "setting.json"
+    setting_path.write_text(json.dumps(setting), encoding="utf-8")
+    command = python + [convert(Path(__file__).resolve()), "--worker", convert(json_path), convert(setting_path)]
+    with (out / "worker-stderr.log").open("wb") as stderr:
+        run = subprocess.run(command, cwd="/mnt/c" if python[0].endswith(".exe") else None,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr)
+    lines = [line for line in run.stdout.decode("utf-8", "replace").splitlines() if line.startswith("{")]
+    done = json.loads(lines[-1]) if lines else {"type": "error", "message": f"no output (exit {run.returncode})"}
+    for name in MOVED:
+        if (json_path.parent / name).exists():
+            shutil.move(json_path.parent / name, out / name)
+    return done
+
+
+def measure(out: Path, region: tuple[int, int, int, int] | None) -> dict:
+    from sunroom_render.linear_image import LinearImage
+
+    with Image.open(out / "final.png") as image:
+        rgb8 = np.asarray(image.convert("RGB"))
+    region = region or flattest_region(rgb8)
+    return {"speckles": speckles(rgb8), "gridPeak": round(grid_peak(rgb8, region), 5), "gridRegion": list(region),
+            "brightest1pct": round(brightest_mean(LinearImage.load(out / "final.npz").radiance), 4)}
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--worker"]:
+        return work(Path(argv[1]), Path(argv[2]))
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("packages", nargs="+", metavar="[NAME=]PACKAGE", help="the .sh3d_render.json of each "
+                        "package; NAME names its folder in the run (default: the package's folder name)")
+    parser.add_argument("--preset", help="the renderer preset (default: each package's own halts)")
+    parser.add_argument("--clamp", nargs="+", type=parse_clamp, help="radiance clamp values: V, or N times "
+                        "tone.referenceLuminance as Nx; 0 is off (default: the renderer's own)")
+    parser.add_argument("--sampler", nargs="+", default=["default"], help="LuxCore property sets, NAME=VALUE[,...], "
+                        "or default")
+    parser.add_argument("--denoise", dest="denoise", action="store_true", default=None)
+    parser.add_argument("--no-denoise", dest="denoise", action="store_false", default=None)
+    parser.add_argument("--wsl", action="store_true", help="render in WSL on the CPU, not on the Windows GPU")
+    parser.add_argument("--region", help="gridPeak's region X0,Y0,X1,Y1 (default: the flattest one found)")
+    args = parser.parse_args(argv)
+    for spec in args.sampler:
+        parse_spec(spec)  # fails early on a bad spec
+    region = tuple(int(v) for v in args.region.split(",")) if args.region else None
+
+    local = powershell("[Console]::Out.Write($env:LOCALAPPDATA)")
+    if args.wsl:
+        python, convert, device = [str(VENV_PYTHON)], str, "cpu"
+    else:
+        exe = wsl_path(local + r"\Sunroom\renderer\python\python.exe")
+        if not exe.is_file():
+            sys.exit(f"clean_check: {exe} not found: run render-core/tools/install_windows.sh")
+        python, convert, device = [str(exe), "-X", "utf8"], windows_path, "gpu"
+    run = wsl_path(local) / "Sunroom" / "compare" / ("clean-" + time.strftime("%Y%m%d-%H%M%S"))
+    run.mkdir(parents=True)
+    log(f"run folder {windows_path(run)}")
+
+    failed = False
+    for package in args.packages:
+        name, _, path = package.rpartition("=")
+        path = Path(path).resolve()
+        name = name or path.parent.name
+        copy = copy_package(path, run / name / "package")
+        for clamp in args.clamp or [None]:
+            for spec in args.sampler:
+                setting = {"clamp": clamp, "luxcore": parse_spec(spec), "device": device, "preset": args.preset,
+                           "denoise": args.denoise}
+                out = run / name / label(clamp, spec)
+                log(f"{name}: {out.name}")
+                done = render(copy, out, setting, python, convert)
+                line = {"package": name, "setting": out.name, "clamp": clamp,
+                        "radianceClamp": done.get("radianceClamp"), "luxcore": setting["luxcore"],
+                        "denoise": args.denoise, "preset": args.preset, "type": done["type"]}
+                if done["type"] == "done":
+                    line |= {"device": done["device"], "samples": done["samples"],
+                             "render_s": done["times"]["render_s"], "denoise_s": done["times"]["denoise_s"],
+                             "notes": done["notes"], **measure(out, region), "folder": windows_path(out)}
+                else:
+                    line["message"] = done.get("message")
+                    failed = True
+                print(json.dumps(line), flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

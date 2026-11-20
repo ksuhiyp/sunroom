@@ -38,6 +38,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import sh3dgpu.ImageMetrics;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.WinTestKit.JobRecorder;
 import sh3dgpu.WinTestKit.RecordingView;
@@ -58,10 +59,11 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  *
  * <p>Per home, written to {@code sunroom.out/m3/M5-golden-<id>.json} before any assertion (tools/m3_check.py
  * --golden reads them): for the first render the read, export, load, start, first-frame, render, denoise and total
- * times, whether the scene was reused, the samples, the VRAM peak and the renderer's notes; and a {@code second}
- * object for the second render (its status phases, {@code sceneReused}, the renderer's load and start times, first
- * frame and total from the click, and what is checked of it). The file and the first render's gate files are written
- * when the first render ends, and the file again with {@code second} when the second ends, so a second click that
+ * times, whether the scene was reused, the samples, the VRAM peak, the renderer's notes and {@code speckles}
+ * ({@link ImageMetrics#isolatedBrightPixels} of the image, UC-20: logged, no bar yet, design section 6.5); and a
+ * {@code second} object for the second render (its status phases, {@code sceneReused}, the renderer's load and start
+ * times, first frame and total from the click, and what is checked of it). The file and the first render's gate files
+ * are written when the first render ends, and the file again with {@code second} when the second ends, so a second click that
  * fails loses nothing: its failure is recorded as {@code second: {"error": ...}} before it is rethrown. Export runs from Render to the render message (the
  * snapshot on the event thread, then the export on the worker); first frame (the first preview the dialog shows) and
  * total (until it shows "Done") count from Render, as the user waits; load, first sample, start, render and denoise are
@@ -180,6 +182,7 @@ class GoldenRenderWinTest {
       metrics.put("message", first.shown.message());
       metrics.put("brightest", (int) first.brightness[0]);
       metrics.put("meanLuma", round3(first.brightness[1]));
+      metrics.put("speckles", first.image == null ? null : ImageMetrics.isolatedBrightPixels(first.image));
       metrics.put("second", null);   // rewritten below once Render was clicked again
       metrics.put("homeModifiedBefore", modified);
       metrics.put("homeModifiedAfter", onEdt(home::isModified));

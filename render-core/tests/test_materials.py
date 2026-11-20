@@ -8,7 +8,7 @@ import pytest
 import fixturegen
 from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
-from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, material_props
+from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, emission_props, material_props
 
 TOLERANCE = 1e-6
 TUNABLES = load_config().tunables
@@ -213,10 +213,27 @@ def test_unlit_never_overrides_the_earlier_cases():
     assert own(glass, "type") == "archglass" and PREFIX + "id" not in glass
 
 
-def test_emissive_is_matte_in_phase_1():
-    props = props_of(material(roughness=0.29, emissiveFactor=[1, 1, 1],
+def test_AC_11_2_an_emissive_material_keeps_its_own_look():
+    """A light-source shape (`emissiveFactor`, visual only) is mapped like any other material: its roughness still
+    makes it glossy. The light itself comes from `emission_props` (`lights.mesh[]`), not from this factor."""
+    props = props_of(material(roughness=0.3, emissiveFactor=[1, 1, 1],
                               extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 5}}))
-    assert own(props, "type") == "matte"
+    assert own(props, "type") == "glossy2"
+    assert own(props, "uroughness") == pytest.approx(0.3 ** 2, abs=TOLERANCE)
+    assert PREFIX + "emission" not in props  # the factor adds no light: mesh lights do, at the lamp's watts
+
+
+def test_AC_11_2_emission_props_are_the_lamps_watts_with_its_colour():
+    """`emission_props`: colour as given (not divided by its luminance: `normalizebycolor` false), `power` in watts of the
+    primitive's share and the efficacy of the tunables, in LuxCore's spelling."""
+    props = emission_props(NAME, [0.5, 0.25, 0.125], 12.5, 13.3)
+    assert props == {
+        PREFIX + "emission": [0.5, 0.25, 0.125],
+        PREFIX + "emission.power": 12.5,
+        PREFIX + "emission.efficency": 13.3,
+        PREFIX + "emission.normalizebycolor": False,
+    }
+    json.dumps(props)
 
 
 def test_checks_run_in_contract_order():

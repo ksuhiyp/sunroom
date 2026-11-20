@@ -196,8 +196,12 @@ once per job, and none for a package that asks for nothing of it:
 - `<lens> lens rendered as pinhole (Phase 1)`, with `<lens>` `normal`, `fisheye` or `spherical` (`camera.lens`):
   the camera is always a pinhole, with no depth of field and no fisheye or spherical projection. No note for
   `pinhole`.
-- `mesh and area lights are not rendered in Phase 1`, when `lights.mesh` or `lights.area` is not empty: only
-  point lights are built.
+- `area lights are not rendered in Phase 1`, when `lights.area` is not empty: only point lights and mesh lights are
+  built. (Until Phase 2 Plan 2 the note read `mesh and area lights are not rendered in Phase 1` and also covered
+  `lights.mesh`; mesh lights are rendered now.)
+
+The scene loader's notes include `mesh light <objectId> has no geometry`, one for each `lights.mesh` entry whose glTF
+node and material no drawn primitive of any area carries: the entry lights nothing.
 
 (Renderer 0.1.0 also noted `image pipeline settings are not applied in Phase 1`; since 0.2.0 the package's
 `imagePipeline` is applied.)

@@ -3,10 +3,11 @@
 
 Geometry comes from the `.glb`, handed to LuxCore in memory (`Scene.DefineMesh`, one mesh per primitive: no mesh files;
 LuxCore reading a PLY file per primitive took 45 s for a large hotel, `DefineMesh` 3 s). Materials come from
-`materials.material_props`, and camera, sun, sky and point lights from the `SH3D_render` JSON. The `.glb`'s own lights and
-camera are ignored. Textures are the only files written, under `<work>/lux/`, and LuxCore opens them by absolute path
-through OpenImageIO, which reads non-ASCII paths on Windows (ruling R13's working-directory switch, needed only for
-LuxCore's narrow `fopen` of PLY files, is gone). Building needs no GPU and no `pyluxcore.Init`.
+`materials.material_props`, and camera, sun, sky, point lights and mesh lights from the `SH3D_render` JSON (a mesh light
+is the material of the primitives it covers made to emit). The `.glb`'s own lights and camera are ignored. Textures are
+the only files written, under `<work>/lux/`, and LuxCore opens them by absolute path through OpenImageIO, which reads
+non-ASCII paths on Windows (ruling R13's working-directory switch, needed only for LuxCore's narrow `fopen` of PLY
+files, is gone). Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
 import math
@@ -21,7 +22,7 @@ from PIL import Image
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive
-from sunroom_render.materials import UNLIT_ID, material_props
+from sunroom_render.materials import UNLIT_ID, emission_props, material_props
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
 # How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`). A tie-break, not
@@ -43,6 +44,7 @@ class SceneStats:
     sun: bool
     notes: tuple[str, ...]  # things the renderer could not honour; the engine reports them in `done.notes`
     unlit: bool = False  # a drawn primitive has an unlit material: the job reads the unlit layers from the film
+    mesh_lights: int = 0  # `lights.mesh[]` entries that emit: they match geometry and are not black
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -73,7 +75,9 @@ def build_scene(pkg: Package, work: Path, config: Config,
     scene = pyluxcore.Scene()
 
     texture_files = _write_textures(pkg.gltf, lux, notes, should_stop)
-    triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop)
+    mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files,
+                                             config.tunables, notes)
+    triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop, emitters)
     sun = _add_sky(props, pkg.render["environment"], notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
 
@@ -81,7 +85,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
         raise LoadStopped
     scene.Parse(props)
     apply_camera(scene, pkg.render)
-    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit)
+    return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -118,11 +122,12 @@ def _image_suffix(data: bytes) -> str | None:
 
 
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
-                  tunables: dict, should_stop: Callable[[], bool]) -> tuple[int, bool]:
+                  tunables: dict, should_stop: Callable[[], bool], emitters: dict[int, str]) -> tuple[int, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
     (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit). A
-    double-sided unlit primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`); the triangles
-    counted are the package's, copies left out.
+    primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
+    own, instead of `m<j>`. A double-sided unlit primitive also gets a reversed copy, `s<i>r` and `o<i>r`
+    (`_add_reversed_copy`), an emitter never does; the triangles counted are the package's, copies left out.
 
     UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as glTF's
     v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a `1 - v` turned
@@ -138,14 +143,16 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
             raise LoadStopped
         if len(prim.indices) == 0:
             continue
-        material = _DEFAULT_MATERIAL if prim.material is None else f"m{prim.material}"
-        if material not in defined:
-            mat = {} if prim.material is None else materials[prim.material]
-            values = material_props(material, mat, texture_files, tunables)
-            _set(props, values)
-            defined.add(material)
-            if values.get(f"scene.materials.{material}.id") == UNLIT_ID:
-                unlit_materials.add(material)
+        material = emitters.get(index)
+        if material is None:
+            material = _DEFAULT_MATERIAL if prim.material is None else f"m{prim.material}"
+            if material not in defined:
+                mat = {} if prim.material is None else materials[prim.material]
+                values = material_props(material, mat, texture_files, tunables)
+                _set(props, values)
+                defined.add(material)
+                if values.get(f"scene.materials.{material}.id") == UNLIT_ID:
+                    unlit_materials.add(material)
         scene.DefineMesh(f"s{index}", _rows(prim.positions), _rows(prim.indices),
                          None if prim.normals is None else _rows(prim.normals),
                          None if prim.uvs is None else _rows(prim.uvs), None, None)
@@ -156,6 +163,64 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
             if materials[prim.material].get("doubleSided", False):
                 _add_reversed_copy(scene, props, index, prim, material)
     return triangles, unlit
+
+
+def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict], texture_files: dict[int, Path],
+                     tunables: dict, notes: list[str]) -> tuple[int, dict[int, str]]:
+    """Makes the primitives of each `lights.mesh[]` entry emit (contract section 8); returns (the entries that emit,
+    primitive index -> the material name `e<entry>_<primitive>` that `_add_geometry` must give it).
+
+    An entry covers the primitives with its glTF `node` and `material` together. Each gets its own material: the entry's
+    glTF material mapped as usual, plus `emission_props` with the entry's colour and `power_W` x the primitive's area /
+    the area of all of them. One material per primitive because LuxCore spreads `emission.power` over the one mesh an
+    object is, so a lamp of several primitives would otherwise emit that power once for each. The areas are summed here,
+    from the geometry, so the watts of the primitives add up to the entry's whatever the float rounding of the export.
+    A primitive of no area is no emitter. An entry that matches no geometry adds a note, and a black one is skipped, as a
+    black point light is. `visibleToCamera` false makes the objects `camerainvisible`: seen by no camera ray, lit and
+    lighting as ever.
+
+    LuxCore emits from the front side of a surface only, as the exporter counted the area (one-sided, as SunFlow does), and
+    a reversed copy is made for unlit panels only: so a light-source material that is `doubleSided` emits from its front
+    face alone, and the watts are not doubled. An unlit material that is also a light is an emitter only: the unlit id and
+    gain would dim it to 1e-4 and hand its pixels to the film's unlit layers.
+    """
+    efficacy = float(tunables["lightUnits"]["luminousEfficacy_lm_per_W"])
+    materials = gltf.json.get("materials", [])
+    covered: dict[tuple[int, int | None], list[int]] = {}
+    for index, prim in enumerate(gltf.primitives):
+        if len(prim.indices):  # one without triangles is not drawn (`_add_geometry`)
+            covered.setdefault((prim.node, prim.material), []).append(index)
+    emitters: dict[int, str] = {}
+    count = 0
+    for number, light in enumerate(lights):
+        members = covered.get((light["node"], light["material"]), [])
+        areas = {index: _area(gltf.primitives[index]) for index in members}
+        total = sum(areas.values())
+        if total <= 0:
+            notes.append(f"mesh light {light['objectId']} has no geometry")
+            continue
+        if max(light["color"]) <= 0:
+            continue
+        for index, area in areas.items():
+            if area <= 0:
+                continue
+            name = emitters[index] = f"e{number}_{index}"
+            values = material_props(name, materials[light["material"]], texture_files, tunables)
+            for key in ("id", "emission.gain"):
+                values.pop(f"scene.materials.{name}.{key}", None)
+            values |= emission_props(name, light["color"], float(light["power_W"]) * area / total, efficacy)
+            _set(props, values)
+            if not light["visibleToCamera"]:
+                _set(props, {f"scene.objects.o{index}.camerainvisible": True})
+        count += 1
+    return count, emitters
+
+
+def _area(prim: Primitive) -> float:
+    """The total area, in m2, of the triangles of `prim` (frame C); each triangle counts once, as the exporter's does."""
+    corners = prim.positions[prim.indices].astype(np.float64)  # (faces, 3 corners, 3 coordinates)
+    faces = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return 0.5 * float(np.linalg.norm(faces, axis=1).sum())
 
 
 def _add_reversed_copy(scene: pyluxcore.Scene, props: pyluxcore.Properties, index: int, prim: Primitive,

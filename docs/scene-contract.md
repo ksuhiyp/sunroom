@@ -262,6 +262,18 @@ What gets written:
   is: glTF's colour and intensity semantics (unit colour, candela) are separate from this.
 - **Mesh lights** → emissive material in glTF (visual) and `lights.mesh[]` with `power_W`,
   colour, area and `visibleToCamera`.
+  *Renderer note (LuxCore, `render-core`):* the renderer reads `lights.mesh[]`, not `emissiveFactor`. The primitives
+  with an entry's `node` and `material` each get their own LuxCore material: the glTF material mapped as in §5, plus
+  `emission` = the entry's `color`, `emission.power` = `power_W` × the primitive's area / the area of all the entry's
+  primitives, `emission.efficency` = η and `normalizebycolor` false (LuxCore spreads `emission.power` over the one mesh
+  an object is, so a lamp of several primitives must be split by area). `visibleToCamera` false makes the objects
+  `camerainvisible`: lit and lighting as ever, seen by no camera ray. LuxCore emits from the front face of a
+  triangle only, which is how the area is counted (one-sided, as SunFlow's), so a light-source material that is
+  `doubleSided` emits from its front face alone: no reversed copy is made for emitters (that is for unlit panels), and
+  its watts are not doubled. The two emit equal flux, but a square of area `A_REF` facing down puts its watts into the
+  half space below and a point light spreads them over a sphere, so right below at 2 m the floor gets 4.0 times the
+  light (planning measurement; 3.97 on the CPU, `test_scene_loader.py`'s AC-11-3 test). An entry that matches no
+  primitive, or whose colour is black, adds no light (the first with a note).
 - **Ceiling light option** → no geometry in glTF. `lights.area[]` gets one polygon per room with
   a visible ceiling on a visible level: the room outline 0.01 m below the ceiling height
   (computed as PR:313–345), facing down, one-sided, invisible to camera. A soft area light, not

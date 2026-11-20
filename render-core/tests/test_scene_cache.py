@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Scene fingerprint (AC-40-2): what a kept scene depends on counts, camera, image, quality and pipeline do not."""
+import copy
 import hashlib
 import json
 import struct
@@ -10,10 +11,11 @@ import pyluxcore
 import pytest
 
 import fixturegen
-from sunroom_render.contract import ContractError, load_package, parse_package, read_package
+from sunroom_render.config import load_config
+from sunroom_render.contract import ContractError, RawPackage, load_package, parse_package, read_package
 from sunroom_render.glb import split_chunks
 from sunroom_render.scene_cache import SceneCache, fingerprint_parts, scene_fingerprint
-from sunroom_render.scene_loader import SceneStats
+from sunroom_render.scene_loader import SceneStats, build_scene
 
 PARTS = {"gltf", "bin", "render"}
 
@@ -67,6 +69,11 @@ def edit_the_sun_direction(render, document, binary):
     render["environment"]["sun"]["direction"] = [0, -1, 0]
 
 
+def edit_a_mesh_light(render, document, binary):
+    render["lights"]["mesh"].append({"objectId": "lamp-2", "node": 1, "material": 0, "area_m2": 0.05, "power_W": 60.0,
+                                     "color": [1, 1, 1], "visibleToCamera": True, "sh3dPower": 0.5})
+
+
 def test_fingerprint_ignores_camera_image_quality_and_pipeline(tmp_path):
     """AC-40-2: camera, size and quality may differ for a home that is not changed."""
     original = read_package(fixturegen.make_package(tmp_path / "original"))
@@ -81,7 +88,8 @@ def test_fingerprint_ignores_camera_image_quality_and_pipeline(tmp_path):
     (edit_a_base_colour, "gltf"),
     (edit_a_light_power, "render"),
     (edit_the_sun_direction, "render"),
-], ids=["a-position", "a-base-colour", "a-light-power", "the-sun-direction"])
+    (edit_a_mesh_light, "render"),
+], ids=["a-position", "a-base-colour", "a-light-power", "the-sun-direction", "a-mesh-light"])
 def test_fingerprint_changes_with_the_scene(tmp_path, edit, part):
     """AC-40-2: a change of the scene is seen, in the part that holds it and in no other."""
     original = read_package(fixturegen.make_package(tmp_path / "original"))
@@ -90,6 +98,54 @@ def test_fingerprint_changes_with_the_scene(tmp_path, edit, part):
     assert set(before) == set(after) == PARTS
     assert {name for name in PARTS if before[name] != after[name]} == {part}
     assert scene_fingerprint(other) != scene_fingerprint(original)
+
+
+class Recording(dict):
+    """A dict that notes every key read through it, and through the dicts inside it, as a path from the top, e.g.
+    `("lights", "mesh")`; a `get` of a key that is absent is a read too."""
+
+    def __init__(self, data, reads, path=()):
+        super().__init__(data)
+        self._reads, self._path = reads, path
+
+    def _read(self, key, value):
+        self._reads.add(self._path + (key,))
+        return Recording(value, self._reads, self._path + (key,)) if isinstance(value, dict) else value
+
+    def __getitem__(self, key):
+        return self._read(key, super().__getitem__(key))
+
+    def get(self, key, default=None):
+        return self[key] if key in self else self._read(key, default)
+
+
+APPLIED_TO_A_KEPT_SCENE = {"camera", "image"}  # read by `apply_camera`, which the engine runs on a reused scene too
+
+
+def test_every_render_key_build_scene_reads_is_fingerprinted(tmp_path):
+    """AC-40-2: a kept scene is reused for an equal fingerprint, so everything of the `SH3D_render` JSON that
+    `build_scene` bakes into the scene (the sun and sky of `environment`, the point and mesh lights of `lights`) must be
+    in the fingerprint's `render` part, or a home edited there would render with the old scene. Each key it reads is
+    changed in turn: the part must change. (`camera` and `image` are applied to a kept scene by `apply_camera`.)"""
+    raw = read_package(fixturegen.make_package(tmp_path / "package"))
+    reads: set[tuple[str, ...]] = set()
+    package = parse_package(raw)
+    package.render = Recording(package.render, reads)
+    build_scene(package, tmp_path / "work", load_config())
+
+    scene_reads = {path for path in reads if path[0] not in APPLIED_TO_A_KEPT_SCENE}
+    assert {path[0] for path in scene_reads} == {"environment", "lights"}
+    assert {("lights", "point"), ("lights", "mesh"), ("environment", "sun"), ("environment", "sky")} <= scene_reads
+    assert {path[0] for path in reads} - {path[0] for path in scene_reads} == APPLIED_TO_A_KEPT_SCENE
+    before = fingerprint_parts(raw)["render"]
+    for path in sorted(scene_reads):
+        changed = copy.deepcopy(raw.render)
+        holder = changed
+        for key in path[:-1]:
+            holder = holder[key]
+        holder[path[-1]] = "changed by the test"
+        after = fingerprint_parts(RawPackage(changed, raw.glb, raw.folder))["render"]
+        assert after != before, f"{'.'.join(path)} is read by build_scene but is not in the fingerprint"
 
 
 def test_scene_fingerprint_is_the_digest_of_the_parts(tmp_path):

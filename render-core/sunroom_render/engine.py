@@ -604,13 +604,14 @@ def retone(job: Path, exposure_ev: float, config: Config) -> dict:
 
 def _phase1_limits(render: dict) -> list[str]:
     """Notes for what the package asks and Phase 1 does not do: a lens other than pinhole (the camera is always a
-    pinhole, with no depth of field) and mesh and area lights (only point lights are built)."""
+    pinhole, with no depth of field) and area lights (point lights and mesh lights are built; the scene loader notes a
+    mesh light with no geometry)."""
     notes = []
     lens = render["camera"]["lens"]
     if lens != "pinhole":
         notes.append(f"{lens} lens rendered as pinhole (Phase 1)")
-    if render["lights"]["mesh"] or render["lights"]["area"]:
-        notes.append("mesh and area lights are not rendered in Phase 1")
+    if render["lights"]["area"]:
+        notes.append("area lights are not rendered in Phase 1")
     return notes
 
 

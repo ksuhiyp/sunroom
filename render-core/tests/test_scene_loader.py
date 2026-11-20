@@ -16,6 +16,7 @@ from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
 from sunroom_render.linear_image import LinearImage
+from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene, camera_fov_deg
 
 CONFIG = load_config()
@@ -303,7 +304,7 @@ def wall_package(half_width, half_height, width, height, texture=None, colour=(1
         "camera": {"position": [0, -DISTANCE_M, 0], "forward": [0, 1, 0], "up": [0, 0, 1],
                    "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
         "environment": {"sun": {"enabled": False}, "sky": {"mode": "none"}},
-        "lights": {"point": list(point_lights)},
+        "lights": {"point": list(point_lights), "mesh": []},
     }
     return Package(render, Gltf(document, [wall], [texture] if texture else []), None)
 
@@ -467,7 +468,7 @@ def unlit_package(*, lamp_W=None, sun=False, panel="unlit", double_sided=False, 
                    "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
         "environment": {"sun": {"enabled": sun, "direction": SUN_DIRECTION, "turbidity": 6},
                         "sky": {"mode": "physical"} if sun else {"mode": "none"}},
-        "lights": {"point": lamps},
+        "lights": {"point": lamps, "mesh": []},
     }
     return Package(render, Gltf(document, [floor, front], []), None)
 
@@ -619,3 +620,240 @@ def test_unlit_is_found_on_a_primitive_that_is_drawn(tmp_path):
     package.gltf.primitives[1].indices = package.gltf.primitives[1].indices[:0]
     _, stats = build_scene(package, tmp_path, CONFIG)
     assert stats.unlit is False
+
+
+# Mesh lights (G10, T2; AC-11-2, AC-11-3): a lamp's light-source shapes, as `lights.mesh[]` entries, are emitters at the
+# entry's watts. Real renders (PATHCPU) of a grey floor under one lamp 2 m above its centre, read at the floor right below.
+FLOOR_SIDE_M = 8.0
+LAMP_HEIGHT_M = 2.0
+A_REF_M2 = CONFIG.tunables["lightUnits"]["aRef_m2"]
+LAMP_SAMPLES = 128
+EMITTER_NODE, EMITTER_MATERIAL = 1, 1  # the floor is node 0, material 0
+
+
+def rectangle(x0, x1, y0, y1, z, facing, material, node):
+    """A horizontal rectangle (two triangles) at height z, its front side up or down."""
+    corners = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]  # counter-clockwise seen from above
+    if facing == "down":
+        corners.reverse()
+    normal = np.array([0, 0, 1 if facing == "up" else -1], dtype=np.float32)
+    return Primitive(np.array(corners, dtype=np.float32), np.tile(normal, (4, 1)), None,
+                     np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32), material, node)
+
+
+def lamp_watts(area_m2):
+    """`power_W` of a mesh light of this area at SH3D power 0.5: K_POINT x P^2 x area / A_REF (contract section 8)."""
+    return CONFIG.tunables["lightUnits"]["kPoint_W"] * fixturegen.SH3D_POWER ** 2 * area_m2 / A_REF_M2
+
+
+def mesh_entry(area_m2, *, power_W=None, visible=True, colour=(1, 1, 1), node=EMITTER_NODE, material=EMITTER_MATERIAL):
+    return {"objectId": "lamp-1", "node": node, "material": material, "area_m2": area_m2,
+            "power_W": lamp_watts(area_m2) if power_W is None else power_W, "color": list(colour),
+            "visibleToCamera": visible, "sh3dPower": fixturegen.SH3D_POWER}
+
+
+def emitter_package(*, light="mesh", shares=(1.0,), area_m2=A_REF_M2, visible=True, double_sided=False, facing="down",
+                    power_W=None, colour=(1, 1, 1), emitter_material=None):
+    """A grey floor (8 m square, z = 0) and one lamp over its centre at 2 m, seen from (0, -3, 1) looking along +y at both
+    the floor right below the lamp (lower middle of the 64 x 64 image) and the lamp (upper middle), with no sun and no sky.
+
+    `light` "mesh": a square of `area_m2` facing `facing`, black matte (so it reflects nothing back), made of
+    `len(shares)` strips of those fractions of its width, one primitive each, and one entry of `lights.mesh` for all of
+    them; "point": a sphere light of the same watts at the square's centre and no geometry. `emitter_material` is a glTF
+    material to use for the emitter instead of the black matte one (`double_sided` then has no effect)."""
+    side = math.sqrt(area_m2)
+    watts = lamp_watts(area_m2) if power_W is None else power_W
+    primitives = [rectangle(-FLOOR_SIDE_M / 2, FLOOR_SIDE_M / 2, -FLOOR_SIDE_M / 2, FLOOR_SIDE_M / 2, 0, "up", 0, 0)]
+    mesh, point = [], []
+    if light == "mesh":
+        edges = np.concatenate([[0.0], np.cumsum(shares)]) * side - side / 2
+        primitives += [rectangle(x0, x1, -side / 2, side / 2, LAMP_HEIGHT_M, facing, EMITTER_MATERIAL, EMITTER_NODE)
+                       for x0, x1 in zip(edges[:-1], edges[1:])]
+        mesh = [mesh_entry(area_m2, power_W=watts, visible=visible, colour=colour)]
+    else:
+        point = [{"position": [0, 0, LAMP_HEIGHT_M], "radius_m": fixturegen.LAMP_RADIUS_M, "color": list(colour),
+                  "power_W": watts}]
+    black = {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1], "roughnessFactor": 1}, "doubleSided": double_sided}
+    floor = {"pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1], "roughnessFactor": 1}}
+    document = {"materials": [floor, black if emitter_material is None else emitter_material]}
+    render = {
+        "image": {"width": 64, "height": 64},
+        "camera": {"position": [0, -3, 1], "forward": [0, 1, 0], "up": [0, 0, 1],
+                   "horizontalFov_deg": fixturegen.HORIZONTAL_FOV_DEG},
+        "environment": {"sun": {"enabled": False}, "sky": {"mode": "none"}},
+        "lights": {"point": point, "mesh": mesh},
+    }
+    return Package(render, Gltf(document, primitives, []), None)
+
+
+def floor_below_lamp(package, work):
+    """Mean linear radiance of the 2 x 2 pixels of floor right below the lamp (about 0.2 m across), no sky: a matte floor's
+    radiance follows its irradiance, so ratios of these are ratios of the light that reaches it. The patch is small because
+    a one-sided square lights the floor off its axis less than a sphere does (by the cosine at the emitter, 0.995 at
+    the 4 x 4 pixels around, which read 3.95 where these read 3.97)."""
+    image = render_rgb(package, work, white_sky=False, samples=LAMP_SAMPLES)
+    return float(image[48:50, 31:33].mean())
+
+
+def test_AC_11_3_a_mesh_light_and_a_point_light_of_equal_watts_give_equal_flux(tmp_path):
+    """Contract section 8: a mesh light of area A_REF at the watts of a point light lights the floor the way that point
+    light does, as SunFlow's do. LuxCore's emission is one-sided: a square facing the floor puts all its watts into the
+    half space below (irradiance P / (pi d^2) right below) where a sphere light spreads them over the whole sphere
+    (P / (4 pi d^2)): 4.0 right below at 2 m, the planning measurement."""
+    mesh = floor_below_lamp(emitter_package(), tmp_path / "mesh")
+    point = floor_below_lamp(emitter_package(light="point"), tmp_path / "point")
+    assert point > 0 and mesh > 0
+    assert mesh / point == pytest.approx(4.0, abs=0.2)
+
+
+@pytest.mark.parametrize("shares", [(0.5, 0.5), (0.25, 0.75), (0.1, 0.2, 0.7)])
+def test_a_lamp_split_into_two_primitives_emits_the_same_as_one(tmp_path, shares):
+    """AC-11-3: the entry's watts are the lamp's, whatever the number of primitives it is made of: each primitive gets
+    its share by area (LuxCore spreads `emission.power` over one mesh), so the floor is lit as by the lamp in one piece."""
+    whole = floor_below_lamp(emitter_package(), tmp_path / "whole")
+    split = floor_below_lamp(emitter_package(shares=shares), tmp_path / "split")
+    assert whole > 0
+    assert split / whole == pytest.approx(1.0, abs=0.03)
+
+
+def test_an_invisible_emitter_lights_the_floor_but_is_not_seen(tmp_path):
+    """`visibleToCamera` false (a light-source shape at transparency 1): the camera sees the sky where the lamp is, and
+    the floor is lit as with the visible lamp."""
+    seen, unseen = emitter_package(visible=True), emitter_package(visible=False)
+    sky_seen = render_rgb(seen, tmp_path / "seen sky", samples=LAMP_SAMPLES)  # a white sky of radiance 1
+    sky_unseen = render_rgb(unseen, tmp_path / "unseen sky", samples=LAMP_SAMPLES)
+    sky_seen, sky_unseen = sky_seen[:32], sky_unseen[:32]  # above the horizon: sky and lamp only (the floor lies below)
+    lamp = sky_seen.mean(axis=2) > 2.0  # the visible lamp is far brighter than the sky
+    assert lamp.sum() >= 20
+    assert sky_unseen[lamp] == pytest.approx(1.0, abs=0.02)  # where the invisible one is, there is only sky
+    lit_seen, lit_unseen = floor_below_lamp(seen, tmp_path / "seen"), floor_below_lamp(unseen, tmp_path / "unseen")
+    assert lit_seen > 0
+    assert lit_unseen / lit_seen == pytest.approx(1.0, abs=0.03)
+
+
+def test_AC_11_3_a_double_sided_emitter_emits_from_its_front_face_only(tmp_path):
+    """The exporter counts an emitter's area one-sided, as SunFlow does, so its watts are for one face. LuxCore emits
+    from the front face only, and `doubleSided` adds no emission and no copy of the geometry (the reversed copy is for
+    unlit panels): facing the floor, the lamp lights it exactly as the single-sided one; turned to face away, it
+    lights nothing, doubled up or not."""
+    single, double = emitter_package(), emitter_package(double_sided=True)
+    scene, _ = build_scene(double, tmp_path / "build", CONFIG)
+    assert scene.GetObjectCount() == len(double.gltf.primitives)
+    reference = floor_below_lamp(single, tmp_path / "single")
+    assert reference > 0
+    assert floor_below_lamp(double, tmp_path / "double") / reference == pytest.approx(1.0, abs=0.03)
+    away = floor_below_lamp(emitter_package(double_sided=True, facing="up"), tmp_path / "away")
+    assert away == 0.0
+
+
+def objects_materials(scene):
+    """The material name of every object, by object name (`o<i>` is primitive i)."""
+    props = scene.ToProperties()
+    return {name.rsplit(".", 1)[1]: props.Get(f"{name}.material").GetString()
+            for name in props.GetAllUniqueSubNames("scene.objects")}
+
+
+def colour_of(props, key):
+    """A colour property read back: LuxCore keeps it as the string "r g b"."""
+    return [float(x) for x in props.Get(key).GetString().split()]
+
+
+def test_scene_counts_know_the_mesh_lights(tmp_path):
+    _, _, plain = build(tmp_path / "plain")
+    assert plain.mesh_lights == 0
+    _, lamp = build_scene(emitter_package(), tmp_path / "lamp", CONFIG)
+    assert (lamp.mesh_lights, lamp.point_lights, lamp.notes, lamp.triangles) == (1, 0, (), 4)
+
+
+def test_AC_11_3_each_primitive_of_a_mesh_light_has_its_own_emitter_material_with_its_share_of_the_watts(tmp_path):
+    """The entry's primitives (`node` and `material`) each get a material `e<entry>_<primitive>` carrying
+    `power_W x primitive area / entry area`: LuxCore spreads `emission.power` over the one mesh an object is. The other
+    primitives keep their ordinary material."""
+    package = emitter_package(shares=(0.25, 0.75), colour=(0.5, 0.25, 0.125))
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    watts = package.render["lights"]["mesh"][0]["power_W"]
+    assert objects_materials(scene) == {"o0": "m0", "o1": "e0_1", "o2": "e0_2"}
+    props = scene.ToProperties()
+    shares = {name: props.Get(f"scene.materials.{name}.emission.power").GetFloat() for name in ("e0_1", "e0_2")}
+    assert shares == pytest.approx({"e0_1": 0.25 * watts, "e0_2": 0.75 * watts}, rel=1e-4)
+    assert sum(shares.values()) == pytest.approx(watts, rel=1e-4)
+    efficacy = CONFIG.tunables["lightUnits"]["luminousEfficacy_lm_per_W"]
+    for name in ("e0_1", "e0_2"):
+        assert colour_of(props, f"scene.materials.{name}.emission") == pytest.approx([0.5, 0.25, 0.125], abs=TOLERANCE)
+        assert props.Get(f"scene.materials.{name}.emission.efficiency").GetFloat() == pytest.approx(efficacy, abs=TOLERANCE)
+        assert props.Get(f"scene.materials.{name}.emission.normalizebycolor").GetBool() is False
+        assert props.Get(f"scene.materials.{name}.type").GetString() == "matte"  # the glTF material, mapped as usual
+    assert props.Get("scene.materials.m0.emission.power").GetFloat() == 0  # the floor emits nothing
+    assert (stats.mesh_lights, stats.notes, stats.triangles) == (1, (), 6)
+    assert scene.GetLightCount() == 4  # a LuxCore triangle light per triangle of the emitters
+
+
+def test_a_mesh_lights_material_is_mapped_as_usual_plus_emission(tmp_path):
+    """Roughness 0.3 makes the emitter's surface `glossy2`, as it would be without the light."""
+    shiny = {"pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.4, 0.6, 1], "roughnessFactor": 0.3},
+             "emissiveFactor": [1, 1, 1]}
+    scene, _ = build_scene(emitter_package(emitter_material=shiny), tmp_path, CONFIG)
+    props = scene.ToProperties()
+    assert props.Get("scene.materials.e0_1.type").GetString() == "glossy2"
+    assert props.Get("scene.materials.e0_1.kd").GetString() == "0.2 0.4 0.6"
+    assert props.Get("scene.materials.e0_1.emission.power").GetFloat() > 0
+
+
+@pytest.mark.parametrize("node, material", [(5, EMITTER_MATERIAL), (0, EMITTER_MATERIAL), (EMITTER_NODE, 0),
+                                            (EMITTER_NODE, 7)],
+                         ids=["other-node", "floor-node", "floor-material", "no-material"])
+def test_a_mesh_light_matches_primitives_by_node_and_material_together(tmp_path, node, material):
+    """An entry whose (node, material) is carried by no primitive lights nothing and says so; a primitive that has only
+    one of the two is not the lamp's."""
+    package = emitter_package()
+    package.render["lights"]["mesh"][0].update(node=node, material=material)
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    assert stats.notes == ("mesh light lamp-1 has no geometry",)
+    assert stats.mesh_lights == 0
+    assert objects_materials(scene) == {"o0": "m0", "o1": "m1"}
+    assert scene.GetLightCount() == 0
+
+
+def test_a_mesh_light_of_the_floor_makes_the_floor_the_emitter(tmp_path):
+    package = emitter_package()
+    package.render["lights"]["mesh"][0].update(node=0, material=0)
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    assert objects_materials(scene) == {"o0": "e0_0", "o1": "m1"}
+    assert stats.mesh_lights == 1
+
+
+def test_a_black_mesh_light_adds_nothing(tmp_path):
+    """As a black point light is skipped: no emitter material, no light, no note."""
+    scene, stats = build_scene(emitter_package(colour=(0, 0, 0)), tmp_path, CONFIG)
+    assert objects_materials(scene) == {"o0": "m0", "o1": "m1"}
+    assert (stats.mesh_lights, stats.notes) == (0, ()) and scene.GetLightCount() == 0
+
+
+def test_a_primitive_without_area_is_no_emitter_and_the_rest_carries_all_the_watts(tmp_path):
+    package = emitter_package(shares=(0.0, 1.0))  # the first strip is a line
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    assert objects_materials(scene) == {"o0": "m0", "o1": "m1", "o2": "e0_2"}
+    power = scene.ToProperties().Get("scene.materials.e0_2.emission.power").GetFloat()
+    assert power == pytest.approx(package.render["lights"]["mesh"][0]["power_W"], rel=1e-4)
+    assert (stats.mesh_lights, stats.notes) == (1, ())
+
+
+@pytest.mark.parametrize("visible", [True, False])
+def test_the_camera_cannot_see_an_invisible_emitters_primitives(tmp_path, visible):
+    scene, _ = build_scene(emitter_package(shares=(0.5, 0.5), visible=visible), tmp_path, CONFIG)
+    props = scene.ToProperties()
+    hidden = {name: props.Get(f"scene.objects.{name}.camerainvisible").GetBool() for name in ("o0", "o1", "o2")}
+    assert hidden == {"o0": False, "o1": not visible, "o2": not visible}
+
+
+def test_an_unlit_material_that_emits_is_an_emitter_not_an_unlit_surface(tmp_path):
+    """A light-source shape whose material is also unlit stays a light: the unlit id and gain (which would dim it to 1e-4
+    and hand its pixels to the film's unlit layers) are not set on it."""
+    unlit = {"pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.3, 0.1, 1], "roughnessFactor": 1},
+             "extensions": {"KHR_materials_unlit": {}}}
+    scene, stats = build_scene(emitter_package(emitter_material=unlit), tmp_path, CONFIG)
+    props = scene.ToProperties()
+    assert stats.unlit is False and stats.mesh_lights == 1
+    assert props.Get("scene.materials.e0_1.id").GetInt() != UNLIT_ID
+    assert props.Get("scene.materials.e0_1.emission.gain").GetFloats() == [1.0, 1.0, 1.0]
+    assert colour_of(props, "scene.materials.e0_1.emission") == [1.0, 1.0, 1.0]  # the entry's colour, not the panel's

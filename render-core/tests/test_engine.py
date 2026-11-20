@@ -1125,10 +1125,10 @@ def test_a_kept_scene_does_not_need_the_first_jobs_folder(tmp_path, probe):
 
 
 MESH_LIGHT = {"objectId": "pieceOfFurniture-lamp-1", "node": 1, "material": 0, "area_m2": 0.04, "power_W": 3.0,
-              "color": [1, 1, 1], "visibleToCamera": True, "sh3dPower": 0.5}
-AREA_LIGHT = {"kind": "ceilingLight", "roomId": "room-1", "polygon": [[0, 0, 2.5], [0, 4, 2.5], [4, 4, 2.5]],
+              "color": [1, 1, 1], "visibleToCamera": True, "sh3dPower": 0.5}  # the fixture's floor: node 1, material 0
+AREA_LIGHT ={"kind": "ceilingLight", "roomId": "room-1", "polygon": [[0, 0, 2.5], [0, 4, 2.5], [4, 4, 2.5]],
               "normal": [0, 0, -1], "power_W": 10.0, "color": [1, 1, 1], "oneSided": True, "visibleToCamera": False}
-NOTE_MESH_AREA = "mesh and area lights are not rendered in Phase 1"
+NOTE_AREA = "area lights are not rendered in Phase 1"
 
 
 def render_notes(path, probe):
@@ -1151,11 +1151,36 @@ def test_lens_other_than_pinhole_is_noted(tmp_path, probe, lens):
     assert render_notes(path, probe) == [f"{lens} lens rendered as pinhole (Phase 1)"]
 
 
-@pytest.mark.parametrize("lights", [{"mesh": [MESH_LIGHT]}, {"area": [AREA_LIGHT]},
-                                    {"mesh": [MESH_LIGHT], "area": [AREA_LIGHT]}])
-def test_mesh_and_area_lights_are_noted_once(tmp_path, probe, lights):
-    notes = render_notes(edited_package(tmp_path / "job", lights=lights), probe)
-    assert notes == [NOTE_MESH_AREA]
+@pytest.mark.parametrize("lights, notes", [
+    ({"mesh": [MESH_LIGHT]}, []),
+    ({"area": [AREA_LIGHT]}, [NOTE_AREA]),
+    ({"mesh": [MESH_LIGHT], "area": [AREA_LIGHT]}, [NOTE_AREA]),
+    ({"mesh": [{**MESH_LIGHT, "node": 99}]}, ["mesh light pieceOfFurniture-lamp-1 has no geometry"]),
+], ids=["mesh", "area", "mesh-and-area", "mesh-without-geometry"])
+def test_area_lights_are_noted_once_and_mesh_lights_are_rendered(tmp_path, probe, lights, notes):
+    """Mesh lights are rendered now (Phase 2): no note, unless an entry matches no geometry; area lights are not yet."""
+    assert render_notes(edited_package(tmp_path / "job", lights=lights), probe) == notes
+
+
+def test_AC_11_2_a_mesh_light_alone_lights_a_night_room(tmp_path, probe):
+    """A night room with no point light and no sun is black; the same room with its ceiling as a mesh light is not, and
+    a change of the lamp's power is a change of the scene (the kept scene is not reused)."""
+    def night(folder, power_W=None):
+        path = fixturegen.make_package(folder, sun=False, point_light=False)
+        if power_W is not None:  # node 2, material 1: the ceiling, which faces down into the room
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["lights"]["mesh"] = [{**MESH_LIGHT, "node": 2, "material": 1, "area_m2": 16.0, "power_W": power_W}]
+            path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    cache = SceneCache()
+    dark, _, _ = render(night(tmp_path / "dark"), probe, cache=cache, device="cpu", denoise=False)
+    assert dark["notes"] == ["the scene has no light source: the image is black"]
+    lit, _, _ = render(night(tmp_path / "lit", 100.0), probe, cache=cache, device="cpu", denoise=False)
+    assert lit["notes"] == [] and lit["sceneReused"] is False
+    assert pixels(lit["images"]["png"]).max() > 0.1
+    brighter, events, _ = render(night(tmp_path / "brighter", 400.0), probe, cache=cache, device="cpu", denoise=False)
+    assert brighter["sceneReused"] is False and "reusing" not in events.phases()
 
 
 @pytest.mark.parametrize("pipeline", [{"tonemap": "linear"}, {"tonemap": "filmic"}, {"exposure_EV": 1.5},
@@ -1178,7 +1203,7 @@ def test_pinhole_point_lights_and_default_pipeline_have_no_phase_1_note(tmp_path
 def test_the_phase_1_notes_together(tmp_path, probe):
     path = edited_package(tmp_path / "job", camera=camera_with("fisheye"),
                           lights={"area": [AREA_LIGHT]}, imagePipeline={"tonemap": "filmic"})
-    assert sorted(render_notes(path, probe)) == sorted(["fisheye lens rendered as pinhole (Phase 1)", NOTE_MESH_AREA])
+    assert sorted(render_notes(path, probe)) == sorted(["fisheye lens rendered as pinhole (Phase 1)", NOTE_AREA])
 
 
 def test_cuda_selection_uses_the_first_cuda_entry_only():

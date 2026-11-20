@@ -9,7 +9,10 @@ caller (the scene loader) sets them on a pyluxcore scene. Cases are checked in t
 3. untextured with `KHR_materials_transmission`                 -> `archglass`; with `KHR_materials_volume`, `glass`
 4. lit (roughness)                                              -> `matte` (roughness 1) or `glossy2`
 5. unlit (`KHR_materials_unlit`, T11)                           -> `matte`, `kd` 0, the colour as a faint `emission`
-   emissive (light-source shapes)                               -> `matte`, until Phase 2 mesh lights
+
+An emissive material (a light-source shape, `emissiveFactor`) is mapped by the same cases: the factor is visual only and
+changes nothing. The light of a light-source shape comes from its `lights.mesh[]` entry, as `emission_props` (the scene
+loader adds it to the material of each primitive the entry covers).
 
 glTF defaults apply to absent fields. `metallicFactor` is not read: the contract writes metallic 1 only
 for mirrors, which are recognised by `extras.sh3d.kind`. Colours are linear already; images are sRGB.
@@ -76,8 +79,8 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
             props.update(_scale(f"{name}_kd", f"{name}_tex", colour))
             props[f"{material}.kd"] = f"{name}_kd"
 
-    roughness = 1.0  # unlit and emissive materials stay matte (Phase 1)
-    if "KHR_materials_unlit" not in extensions and not any(mat.get("emissiveFactor", [0, 0, 0])):
+    roughness = 1.0  # unlit materials stay matte
+    if "KHR_materials_unlit" not in extensions:
         roughness = min(1.0, max(tunables["roughnessFloor"], float(pbr.get("roughnessFactor", 1))))
     if roughness < 1:
         props[f"{material}.type"] = "glossy2"
@@ -94,6 +97,22 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
         elif alpha < 1:
             props[f"{material}.transparency"] = float(alpha)
     return props
+
+
+def emission_props(name: str, colour: list[float], power_W: float, efficacy: float) -> dict[str, object]:
+    """LuxCore properties that make material `name` emit `power_W` watts in `colour` (contract section 8), for a
+    mesh light: LuxCore spreads the power over the mesh of the one object that carries the material, so `power_W` is the
+    share of the primitive that carries it. The colour is the entry's as given: `normalizebycolor` false stops LuxCore
+    dividing it by its luminance, which would brighten a dim or tinted lamp (as for point lights). `efficacy` is
+    lm/W (`lightUnits.luminousEfficacy_lm_per_W`), in LuxCore's spelling `efficency`. LuxCore emits from the front side of
+    a surface only, which is how the exporter counted the area."""
+    material = f"scene.materials.{name}"
+    return {
+        f"{material}.emission": [float(c) for c in colour],
+        f"{material}.emission.power": float(power_W),
+        f"{material}.emission.efficency": float(efficacy),
+        f"{material}.emission.normalizebycolor": False,
+    }
 
 
 def _scale(texture: str, source: str, factor: float | list[float]) -> dict[str, object]:

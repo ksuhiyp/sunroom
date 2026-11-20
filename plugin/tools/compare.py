@@ -35,7 +35,8 @@ patch (24 x 24 px boxes of ``patches.json``): the mean of SunFlow's ``lin()`` an
 
 ``--summary RUN [--no-sky FOLDER]`` prints the tone, sky and night figures of contract §13 for a run folder
 (``look_summary``; the regions are ``LOOK_BOXES``), reading only: the GPU images are its ``final.npz`` toned with
-``config/tunables.json``.
+``config/tunables.json``. It also prints each case's ``grain`` (``clean_check.grain`` of that image, UC-20) and
+``nightGrainOverDay``.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
@@ -63,6 +64,9 @@ from sunroom_render import tone
 from sunroom_render.linear_image import LinearImage
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "render-core" / "tools"))
+import clean_check  # noqa: E402  (grain: one definition with the plugin's ImageMetrics.grain)
+
 CASES = REPO / "plugin" / "build" / "windows-out" / "compare"
 TUNABLES = REPO / "config" / "tunables.json"
 DEFAULT_PRESET = "standard"
@@ -597,6 +601,24 @@ def _toned(folder: Path, tunables: dict) -> tuple[np.ndarray, LinearImage]:
     return tone.display(image, 0.0, tunables)[0], image
 
 
+def _night_cases(run: Path, cases, notes: list[str]) -> list[str]:
+    """The `cases` whose package in `run`, `<case>/gpu/*.sh3d_render.json`, has `environment.sun.enabled` false. A case
+    with no package is not one; one whose package cannot be read adds a note to `notes` and is not one either."""
+    night = []
+    for case in cases:
+        packages = sorted((run / case / "gpu").glob("*.sh3d_render.json"))
+        if not packages:
+            continue
+        try:
+            sun = json.loads(packages[0].read_text(encoding="utf-8"))["environment"]["sun"]["enabled"]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            notes.append(f"{case}: cannot read the sun setting of {packages[0].name}: {type(error).__name__}: {error}")
+            continue
+        if not sun:
+            night.append(case)
+    return night
+
+
 def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     """The tone, sky and night figures of contract §13 from a run folder, reading only: per case the mean display
     luminance of the GPU image (`final.npz` toned with `tunables`, which is the renderer's own final.png when it runs
@@ -605,8 +627,13 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     window boxes and anywhere, as fractions of the image; the sky boxes' GPU over SunFlow display luminance; for
     NIGHT_SKY_CASE its sky and lamp-lit wall display luminance and the mean linear luminance of its room (the pixels
     outside its home's window boxes), and with `no_sky` (a case folder of the same night rendered with no sky) the
-    same of that render and how much the sky adds to the room. Figures only, no pass marks; `notes` names an image
-    that is not LOOK_IMAGE_SIZE, the size the boxes refer to."""
+    same of that render and how much the sky adds to the room; (d) per case the grain (`clean_check.grain`, UC-20) of
+    the GPU image as shown (the toned `final.npz`, as for the other figures), and `nightGrainOverDay`: the largest
+    grain of the night cases (those whose package, `<case>/gpu/*.sh3d_render.json`, has `environment.sun.enabled`
+    false, whether or not they are in NIGHT_PAIRS) over the largest of the DAY_CASES present, None when either side
+    is empty or the day maximum is 0. Figures only, no pass marks; `notes` names an image that is not
+    LOOK_IMAGE_SIZE, the size the boxes refer to, and a package whose sun setting cannot be read (that case is then
+    not a night case)."""
     gpu, sunflow, radiance, lbar = {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
                          and (path / "sunflow.png").is_file()):
@@ -632,6 +659,11 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
         "notes": [f"{case}: {image.shape[1]} x {image.shape[0]}, not the {LOOK_IMAGE_SIZE[0]} x {LOOK_IMAGE_SIZE[1]} "
                   "the boxes refer to" for case, image in gpu.items()
                   if (image.shape[1], image.shape[0]) != LOOK_IMAGE_SIZE]}
+    summary["grain"] = {case: clean_check.grain(image) for case, image in gpu.items()}
+    night_cases = _night_cases(Path(run), gpu, summary["notes"])
+    day_grain = [summary["grain"][case] for case in DAY_CASES if case in gpu]
+    summary["nightGrainOverDay"] = (max(summary["grain"][case] for case in night_cases) / max(day_grain)
+                                    if night_cases and day_grain and max(day_grain) > 0 else None)
     for case, boxes in LOOK_BOXES["window"].items():
         if case in gpu:
             flat = (gpu[case] == 255).any(axis=-1)

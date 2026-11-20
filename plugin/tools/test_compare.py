@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""compare.py's numbers (UC-31): the EV that matches a GPU image to its SunFlow reference, and the patch ratios.
+"""compare.py's numbers (UC-31): the EV that matches a GPU image to its SunFlow reference, and the patch ratios; the
+grain it reports per case (UC-20).
 Run with render-core/.venv/bin/pytest (NumPy and Pillow come from that venv)."""
 import json
 import math
 import statistics
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +14,9 @@ from PIL import Image
 
 import compare
 from sunroom_render import tone
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "render-core" / "tools"))
+import clean_check  # noqa: E402
 
 HEIGHT, WIDTH = 48, 64
 EV_TOLERANCE = 0.01
@@ -430,11 +435,15 @@ def srgb8(linear):
     return compare.srgb(np.clip(np.asarray(linear, dtype=np.float64), 0, 1))
 
 
-def write_look_case(run: Path, case: str, gpu: np.ndarray, sunflow: np.ndarray):
+def write_look_case(run: Path, case: str, gpu: np.ndarray, sunflow: np.ndarray, sun=None):
     """A case folder as compare.py lays it out: sunflow.png and gpu/final.npz (tonemap linear, so the GPU's display
-    image is the sRGB of the clipped radiance)."""
+    image is the sRGB of the clipped radiance); with `sun` (True or False) also the package's JSON, which holds the
+    sun setting (`environment.sun.enabled`) the look summary reads."""
     from sunroom_render.linear_image import LinearImage
     (run / case / "gpu").mkdir(parents=True)
+    if sun is not None:
+        (run / case / "gpu" / "scene.sh3d_render.json").write_text(
+            json.dumps({"environment": {"sun": {"enabled": sun}}}), encoding="utf-8")
     Image.fromarray(sunflow).save(run / case / "sunflow.png")
     radiance = np.ascontiguousarray(gpu, dtype=np.float32)
     LinearImage(radiance, None, None, "linear").save(run / case / "gpu" / "final.npz")
@@ -463,13 +472,13 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
             x0, y0 = window[case][0][:2]
             gpu[y0 + 100:y0 + 110, x0 + 20:x0 + 120] = 3.0
             gpu[700:705, 900:1000] = 3.0
-        write_look_case(run, case, gpu, sunflow)
+        write_look_case(run, case, gpu, sunflow, sun=True)
     # Example7 at night: its sky a quarter of its lamp-lit wall; Modern Flat's night a third of its day
     night = look_image(0.15, compare.LOOK_BOXES["wall"]["example7-night"], 0.4)
     night[8:100, 200:310] = 0.1  # inside Example7's sky box (200, 8, 310, 100)
-    write_look_case(run, "example7-night", night, grey)
-    write_look_case(run, "modern-flat-night", look_image(0.2 * 0.9 / 3), grey)
-    write_look_case(run, "rent-A9", look_image(0.05), grey)
+    write_look_case(run, "example7-night", night, grey, sun=False)
+    write_look_case(run, "modern-flat-night", look_image(0.2 * 0.9 / 3), grey, sun=False)
+    write_look_case(run, "rent-A9", look_image(0.05), grey, sun=False)
     # The same night without its sky: the sky box black, the room outside the glazed area 2 % darker
     without = night.copy()
     without[8:100, 200:310] = 0.0
@@ -502,6 +511,62 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
         statistics.median(summary["logAverageLuminance"][case] for case in compare.GOLDEN_DAY_CASES))
     assert summary["notes"] == []
     assert compare.look_summary(run, TUNABLES_FOR_LOOK)["nightSky"].get("roomMeanIncrease") is None
+    # Every image here is flat, so every case has grain 0 and there is no night over day figure (the day maximum is 0)
+    assert set(summary["grain"]) == set(compare.DAY_CASES) | {"example7-night", "modern-flat-night", "rent-A9"}
+    assert set(summary["grain"].values()) == {0.0}
+    assert summary["nightGrainOverDay"] is None
+
+
+def noisy_case(run: Path, case: str, sigma: float, sun: bool, seed: int) -> np.ndarray:
+    """A case of grey 128 plus Gaussian noise of deviation `sigma` (the same in the three channels, whole levels, so
+    the GPU's display image is exactly these 8-bit values: the radiance is their sRGB decode); returns that image."""
+    width, height = compare.LOOK_IMAGE_SIZE
+    levels = np.clip(np.rint(128 + np.random.default_rng(seed).normal(0, sigma, (height, width))), 0, 255)
+    rgb8 = np.repeat(levels.astype(np.uint8)[..., None], 3, axis=-1)
+    write_look_case(run, case, compare.lin(rgb8), srgb8(look_image(0.2)), sun=sun)
+    return rgb8
+
+
+def test_UC_20_the_look_summary_reports_grain_per_case_and_the_night_over_day_figure(tmp_path):
+    """`grain` is clean_check.grain of each case's GPU display image; `nightGrainOverDay` is the largest grain of the
+    cases whose package has the sun off (rent-A9, a night home outside NIGHT_PAIRS, among them) over the largest of
+    the DAY_CASES; a case with the sun on that is not in DAY_CASES counts on neither side."""
+    run = tmp_path / "run"
+    sigmas = {"example7": 1.0, "modern-flat": 2.0, "tiny-flat-35m2": 1.0, "alps-hotel": 1.5,
+              "modern-flat-ceiling-off": 1.0,  # the day cases; the grainiest is Modern Flat, sigma 2
+              "example7-night": 3.0, "modern-flat-night": 4.0, "rent-A9": 6.0,  # the nights; rent-A9 the grainiest
+              "other-day-home": 12.0}  # sun on but not a DAY_CASE: left out of the figure
+    images = {case: noisy_case(run, case, sigma, sun=not case.endswith("night") and case != "rent-A9", seed=index)
+              for index, (case, sigma) in enumerate(sigmas.items())}
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+
+    assert set(summary["grain"]) == set(sigmas)
+    for case, image in images.items():
+        assert summary["grain"][case] == pytest.approx(clean_check.grain(image), abs=1e-9)
+    assert summary["grain"]["rent-A9"] > summary["grain"]["modern-flat-night"] > summary["grain"]["example7-night"]
+    assert summary["grain"]["modern-flat"] == max(summary["grain"][case] for case in compare.DAY_CASES)
+    assert summary["nightGrainOverDay"] == pytest.approx(summary["grain"]["rent-A9"] / summary["grain"]["modern-flat"])
+    assert summary["nightGrainOverDay"] == pytest.approx(3.0, rel=0.1)  # sigma 6 over sigma 2
+
+
+def test_UC_20_the_night_over_day_grain_figure_is_null_without_night_cases_or_without_day_cases(tmp_path):
+    only_day, only_night = tmp_path / "day", tmp_path / "night"
+    noisy_case(only_day, "example7", 2.0, sun=True, seed=1)
+    noisy_case(only_night, "rent-A9", 2.0, sun=False, seed=2)
+    for run, grain_cases in ((only_day, {"example7"}), (only_night, {"rent-A9"})):
+        summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+        assert set(summary["grain"]) == grain_cases
+        assert summary["nightGrainOverDay"] is None
+
+
+def test_UC_20_a_case_whose_package_cannot_be_read_is_a_note_and_not_a_night_case(tmp_path):
+    noisy_case(tmp_path, "example7", 2.0, sun=True, seed=1)
+    noisy_case(tmp_path, "rent-A9", 2.0, sun=False, seed=2)
+    (tmp_path / "rent-A9" / "gpu" / "scene.sh3d_render.json").write_text("{not json", encoding="utf-8")
+    summary = compare.look_summary(tmp_path, TUNABLES_FOR_LOOK)
+    assert len(summary["notes"]) == 1 and summary["notes"][0].startswith("rent-A9: cannot read the sun setting")
+    assert summary["nightGrainOverDay"] is None and "rent-A9" in summary["grain"]
 
 
 

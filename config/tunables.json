@@ -13,7 +13,7 @@
     "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
   },
   "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92},
-  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074},
+  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074, "nightGrainOverDayMax": 1.0},
   "alignment": {"edgeFraction": 0.05},
   "tone": {"key": 0.105, "adaptation": 0.85, "referenceLuminance": 191.402, "luminanceFloor": 0.0001},
   "sky": {"textureGain": 24281, "textureNightFactor": 0.0001}

@@ -144,8 +144,8 @@ def test_T8_the_specular_layer_follows_the_roughness_floor_and_a_missing_colour_
 
 def test_T8_without_the_extension_plan2_mapping_stays():
     """Review Focus 5: a lit material with no specular layer (black specular colour or shininess of 1 or less: the
-    exporter writes no extension) is glossy2 at the dielectric 0.04 when its roughness is below 1, and matte at 1,
-    as Plan 2 rendered it."""
+    exporter writes no extension) is glossy2 at the dielectric 0.04 when its roughness is below 1, and matte at 1: the
+    renderer's mapping as Plan 2 had it (the roughness itself comes from the package)."""
     shiny = props_of(material(roughness=0.29))
     assert own(shiny, "type") == "glossy2"
     assert own(shiny, "ks") == [0.04, 0.04, 0.04]

@@ -221,7 +221,9 @@ class MaterialMapperTest {
   void T8_noSpecularForBlackSpecularOrLowShininess() throws IOException {
     float[] white = {1f, 1f, 1f};
     float[] black = {0f, 0f, 0f};
-    // Review Focus 5: black specular, or shininess of 1 or less, stays as Plan 2 maps it.
+    // Review Focus 5: black specular, or shininess of 1 or less, gets no specular layer (no extension). A shiny material
+    // with a black specular colour still takes SunFlow's roughness, for one formula for every s > 1; the renderer then
+    // keeps Plan 2's mapping for it (glossy2, ks 0.04). A material with s <= 1 is matte (roughness 1) as before.
     JsonNode blackSpecular = map(shiny("furniture", 64f, black));
     assertFalse(hasExtension(blackSpecular, "KHR_materials_specular"), "black specular colour: no layer");
     assertFalse(blackSpecular.has("extensions"));

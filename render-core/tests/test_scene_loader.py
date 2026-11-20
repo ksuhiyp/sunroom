@@ -1775,8 +1775,9 @@ def test_T8_the_highlight_narrows_as_shininess_grows(tmp_path):
 
 
 def test_T8_without_the_extension_the_highlight_stays_grey(tmp_path):
-    """Review Focus 5: a shiny material whose specular colour is black has no `KHR_materials_specular`; it renders as
-    Plan 2 did (glossy2 at 0.04), a grey highlight at most, never a coloured one."""
+    """Review Focus 5: a shiny material whose specular colour is black has no `KHR_materials_specular`: no specular
+    layer, Plan 2's renderer mapping (glossy2 at the dielectric 0.04) with the roughness of its shininess, so a faint grey
+    highlight at most, never a coloured one."""
     _, _, _, highlight, panel = render_highlight(tmp_path, specular=None)
     assert highlight[0] / highlight[1] == pytest.approx(1.0, abs=0.05)
     assert panel[0] / panel[1] == pytest.approx(1.0, abs=0.05)

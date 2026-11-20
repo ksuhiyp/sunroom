@@ -24,7 +24,7 @@ textured material with the extension is `glossy2` whatever its roughness, `kd` a
 per channel (`SPECULAR_EXPONENT`, `SPECULAR_DIVISOR`) on that linear value, not on SunFlow's raw one: our diffuse is linear
 too, so the specular-to-diffuse ratio stays nearer SunFlow's (for a grey Ks and a grey diffuse of 0.5 as stored, ks / kd is
 1.08 here, 0.71 in SunFlow and 1.65 with the raw Ks over the linear diffuse). `specularFactor` is not read (the exporter
-never writes it). A material without the extension is mapped as Plan 2 did: `glossy2` at `DIELECTRIC_F0` below roughness
+never writes it). A material without the extension is mapped as Plan 2's renderer did: `glossy2` at `DIELECTRIC_F0` below roughness
 1, else `matte`.
 
 Unlit (docs/scene-contract.md section 5): the surface must show its colour whatever the light, and light nothing. LuxCore

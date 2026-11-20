@@ -137,11 +137,14 @@ texture) plus a glossy layer of colour `√(Ks) / 2` per channel (PR:1323–1325
 piece with its own shininess `s'`, HPF3D:993) — a mirror reflection of strength `s / 512` (`shiny_diffuse`) is only the
 top camera's and the lower qualities' shortcut, and GPU Photo has one mapping for every camera. The exporter writes the
 specular colour as `extensions.KHR_materials_specular.specularColorFactor` for a lit or textured material with `s > 1`
-and a specular colour that is not black; never for a mirror, glass or an unlit material; a black specular colour or
-`s ≤ 1` has no extension and renders as Plan 2 did. The colour is **linearised like every colour of this contract** (§3).
+and a specular colour that is not black; never for a mirror, glass or an unlit material. A material with `s > 1` and a
+black specular colour has no extension and so no specular layer: the renderer keeps Plan 2's dielectric `ks` 0.04 for it
+(a faint glint, the physically based look; SunFlow shows none) and it takes the roughness above like any `s > 1` (at
+`s` = 64, `α` 0.020 under Plan 2's formula, 0.072 now). A material with `s ≤ 1` is matte as before. The colour is
+**linearised like every colour of this contract** (§3).
 The renderer (0.3.0): `glossy2`, `kd` as without the extension, `ks = √(specularColorFactor) / 2` per channel on that linear
 value (not on SunFlow's raw `Ks`) and roughness `roughnessFactor²`; without the extension, `ks` is the dielectric 0.04
-below roughness 1, else `matte`, as Plan 2 had it. The reason for the square root and the half on the linear value: our
+below roughness 1, else `matte`, Plan 2's renderer mapping. The reason for the square root and the half on the linear value: our
 diffuse colour is linear too, so the specular-to-diffuse ratio stays nearer SunFlow's (for a grey `Ks` and a grey diffuse
 of 0.5 as SH3D stores them, `ks / kd` is 0.71 in SunFlow, 1.08 here, 1.65 with the raw `Ks` over the linear diffuse).
 LuxCore's `glossy2` takes its share of the diffuse light by channel, so a strongly tinted specular colour tints the

@@ -568,14 +568,16 @@ class RenderJob:
 def radiance_clamp(tunables: dict, sun: bool) -> float:
     """The firefly clamp (UC-20, design section 6.5) for a package whose sun is on (`sun`, its
     `environment.sun.enabled`) or off: LuxCore's `path.clamping.variance.maxvalue`, in its radiance units; 0 is off.
-    It limits each sample's radiance, not a light. Both values are in `render` of config/tunables.json, each chosen
-    with tools/clean_check.py by one rule (the largest value that leaves at most a tenth of the unclamped speckles
-    while the brightest 1 % loses under 10 % of its mean): `radianceClamp` on the golden day renders (Plan 2 Task 5),
-    `radianceClampNight` on the golden night renders (Plan 2's final fix wave; no value met the rule on all three
-    night homes, so it is the one meeting it on the most with the fewest speckles: docs/phase2-log.md). A day clamp
-    sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5 to 41 in the night
-    renders), which the night's automatic exposure then brightens; the sun flag tells the two light scales apart, so
-    a lamp-lit day scene (sun on) keeps the day clamp."""
+    It limits each sample's radiance, not a light. Both values are in `render` of config/tunables.json, chosen with
+    tools/clean_check.py: `radianceClamp` on the day packages of the look fixes' final run by the light it takes out
+    (the smallest value that removes at most `checks.dayClampLightLossMax`, 2 %, of every day case's light, the sky
+    seen directly left out; look fixes design section 6.2: the light limit wins over the fireflies, so it keeps a few
+    speckles by day), `radianceClampNight` on the golden night renders by Plan 2's rule (the largest value that leaves
+    at most a tenth of the unclamped speckles while the brightest 1 % loses under 10 % of its mean; no value met it on
+    all three night homes, so it is the one meeting it on the most with the fewest speckles: docs/phase2-log.md). A
+    day clamp sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5 to 41 in
+    the night renders), which the night's automatic exposure then brightens; the sun flag tells the two light scales
+    apart, so a lamp-lit day scene (sun on) keeps the day clamp."""
     render = tunables["render"]
     return float(render["radianceClamp"] if sun else render["radianceClampNight"])
 

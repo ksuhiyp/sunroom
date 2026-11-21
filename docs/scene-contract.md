@@ -771,8 +771,13 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   off 1.481; rent-A9 0.185, left out); (b) **35.15 %** (Example7), **69.91 %** (Modern Flat), **35.29 %** (the
   ceiling-off pair); (c) **0 %** and **0 %**; the visible-sky check **1.234** (Example7) and **1.292** (Tiny Flat); the
   night sky over the lamp-lit wall 0.616; the golden median L̄ 208.132; the pane noise (below) 0.19 and 0.07. (a) and
-  (b) are on a knife edge again (0.1 points of margin in (a), 0.09 in (b)). **Task 6's values (21 Nov 2026)**, set on
-  the final
+  (b) are on a knife edge again (0.1 points of margin in (a), 0.09 in (b)). **The second round** (R22, the day clamp
+  90000; final run `...\compare\20261121-122319`, the same tone values, the toned `final.npz` again equal to
+  `final.png` in all nine): (a) **1.096** (Example7 1.772, Modern Flat 0.410, Tiny Flat 1.096, Alps Hotel 0.631, Modern
+  Flat with the ceiling light off 1.481), (b) **35.20 %, 69.89 %, 35.27 %**, (c) 0 % and 0 %, the visible-sky check
+  1.235 and 1.292, the pane noise 0.19 and 0.07: in band, so the tone values stay; the golden median L̄ moved to 206.780
+  (Example7 293.062, Modern Flat 38.274, Tiny Flat 120.498, Alps Hotel 5432.204), 0.65 % under `referenceLuminance`, an
+  exposure difference of 0.002 EV. **Task 6's values (21 Nov 2026)**, set on the final
   packages (the sky at its own colour, §7; the ceiling light as SunFlow's sphere at `kCeilingFactor` 0.04101, §8; shiny
   materials' specular layer, §5; the day clamp 80000, next item): `key` 0.1275, `adaptation` 0.818,
   `referenceLuminance` 196.151, `luminanceFloor` 0.0001 (unchanged); Plan 2 had 0.105, 0.85 and 191.402.
@@ -837,7 +842,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   job. The re-tone bar is TH-35 (proposed: 2 s at 1024 × 768), `checks.retoneMax_s`.
 - **Fireflies** (UC-20, design §6.5; LuxCore's side, before any toning): the renderer sets LuxCore's variance clamp,
   `path.clamping.variance.maxvalue`, in LuxCore's radiance units, from `render` in `config/tunables.json`:
-  `radianceClamp` (**80000**, look fixes Task 6; 24158.1 in Plan 2) when the package's `environment.sun.enabled` is
+  `radianceClamp` (**90000** since the fix wave's second round; 80000 from look fixes Task 6; 24158.1 in Plan 2) when
+  the package's `environment.sun.enabled` is
   true, `radianceClampNight` (1600) when it is false; 0 is off (`engine.radiance_clamp`). It limits each sample, not a light: lamps keep their power. A clamp
   chosen on day scenes sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5
   to 41 in the night renders), which the night's automatic exposure then brightens; the sun flag tells the two light
@@ -879,10 +885,14 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   %** of Example7's light (two runs), over `checks.dayClampLightLossMax`: its shiny pieces now keep their colour (§5,
   R21) and the room holds 4.1 % more light unclamped (mean 944.6 → 983.3 over the same pixels), so the clamp takes more
   (the sky left out the old way, mark ≥ 0.5, gives 2.20 %: not the cause). Modern Flat 0.24 %, with the ceiling light
-  off 0.22 %, Tiny Flat 0.68 %, Alps Hotel 1.06 %. 90000 takes 1.94 % of Example7's and 100000 1.69 %; the value stays
-  80000 until Suhayb's verdict (raising it costs about one isolated bright pixel by day on Modern Flat, and moves (a)
-  and (b)). Speckles at 80000 in those runs: 0, 5, 5, 0, 0; `gridPeak` 0.00012 to 0.00171 (`checks.gridPeakMax`
-  0.0074).
+  off 0.22 %, Tiny Flat 0.68 %, Alps Hotel 1.06 %. 90000 takes 1.94 % of Example7's and 100000 1.69 %. Speckles at
+  80000 in those runs: 0, 5, 5, 0, 0; `gridPeak` 0.00012 to 0.00171 (`checks.gridPeakMax` 0.0074). **The fix wave's
+  second round** (R22: shiny pieces keep their hue, a light one dimmer) and Suhayb's rule for it (80000 if every day case
+  is within 2 %, else 90000): 80000 took **2.15 %** of Example7's light (`...\compare\clean-r2dayclamp-20261121-121003`),
+  so `radianceClamp` is **90000**: Example7 **1.90 % and 1.91 %** (two runs, the second
+  `clean-r2clamp90k-20261121-121547`), Modern Flat 0.23 % and 0.34 %, with the ceiling light off 0.22 % and 0.04 %,
+  Tiny Flat 0.39 % and 0.34 %, Alps Hotel 0.70 % and 0.68 %; speckles at 90000 0, 5, 6, 0, 0; `gridPeak` at most
+  0.00172.
   **The night value** comes from `render-core/tools/clean_check.py` and Plan 2's rule (the largest value that leaves at
   most a tenth of the unclamped speckles while the brightest 1 % of the linear image loses under 10 % of its mean; the
   day value of Plan 2 Task 5, 24158.1, came from the same rule on Modern Flat and Example7 by day), on the golden night
@@ -933,7 +943,10 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   the grainiest. `render.nightSampleFactor` is at the design's 2.0 cap (ruling R17): recorded for Suhayb, nothing
   changed. Render time at Standard in that run: by day 5.7 s (Alps Hotel) to 10.7 s; at night 18.9 s
   (`example7-night`), 20.4 s (`modern-flat-night`), 20.3 s (`modern-flat-night-ceiling-off`) and 20.9 s (`rent-A9`).
-  **After the fix wave** (final run `...\compare\20261121-043024`): night over day **1.087**,
+  **After the fix wave's second round** (final run `...\compare\20261121-122319`, day clamp 90000): night over day
+  **1.119**, `modern-flat-night-ceiling-off` 2.318e-3 over the day maximum 2.072e-3 (`example7-night` 1.866e-3,
+  196 speckles; `modern-flat-night` 2.9e-5, `rent-A9` 0); night render time 19.4, 21.7, 21.7 and 22.9 s (1.66 to 1.96
+  times Plan 2's). **After its first round** (final run `...\compare\20261121-043024`): night over day **1.087**,
   `modern-flat-night-ceiling-off` 2.284e-3, `example7-night` 2.045e-3, `modern-flat-night` 3.5e-5, `rent-A9` 0, over
   the day maximum 2.102e-3 (Modern Flat with the ceiling light off): the run-to-run spread (5 to 13 %); nothing in the
   fixes touches the nights' grain. Speckles: `example7-night` 190, the other nights 0. Render time: by day 5.8 to 12.1 s,
@@ -967,7 +980,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
     pixels outside Example7's window box; what the sky adds is that mean over the same night's rendered with the sky
     texture's gain at 0 (its package edited), minus 1.
   - Run folders of the look fixes' fix wave (under `%LOCALAPPDATA%\Sunroom\compare\`): the final run, every figure
-    above at the values set, `20261121-043024`; the fixes at Task 6's tone values, where the tone search began,
+    above at the values set, `20261121-122319` (second round); the first round's, `20261121-043024`; the day clamp of
+    the second round, `clean-r2dayclamp-20261121-121003` and `clean-r2clamp90k-20261121-121547`; the fixes at Task 6's tone values, where the tone search began,
     `20261121-041404`; the day clamp's light loss, `clean-fwdayclamp-20261121-043430` and
     `clean-fwe7clamp-20261121-043819`; Example7 at 4096 × 3072, `stop4k-20261121-041917`.
   - Run folders of the look fixes (Task 6, under `%LOCALAPPDATA%\Sunroom\compare\`): Task 6's final run, every figure

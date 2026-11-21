@@ -12,12 +12,13 @@ are gone from this file, and what the fix wave found is added.
 
 ## Waiting for Suhayb's verdicts (the checklist's questions)
 
-- **Night grain at the cap.** `nightGrainOverDay` 1.087 against the bar 1.0 in the fix wave's final run
-  `20261121-043024` (1.0085 in Task 6's `20261121-021058`), at `render.nightSampleFactor` 2.0 (the cap of design §2): the
-  largest night grain is `modern-flat-night-ceiling-off` (2.284e-3 against the day maximum 2.102e-3), `example7-night`
-  is at 2.045e-3 and keeps 190 speckles. The figure moves 5 to 13 % between runs, and its day reference rose with the
-  day clamp 80000 (against Task 2's day level it would be about 1.24; final review m2). Night renders take 1.6 to 1.95 times as long (18.9 to 20.9 s in the final run against Plan 2's 9.9 to 13.2 s; 1.85 to
-  1.95 times in Task 2's clean-check runs against 64 samples). More would
+- **Night grain at the cap.** `nightGrainOverDay` 1.119 against the bar 1.0 in the fix wave's final run
+  `20261121-122319` (1.087 in its first round, 1.0085 in Task 6's `20261121-021058`), at `render.nightSampleFactor` 2.0
+  (the cap of design §2): the largest night grain is `modern-flat-night-ceiling-off` (2.318e-3 against the day maximum
+  2.072e-3), `example7-night` is at 1.866e-3 and keeps 196 speckles. The figure moves 5 to 13 % between runs, and its
+  day reference rose with the day clamp (90000 now; against Task 2's day level it would be about 1.26; final review m2).
+  Night renders take 1.66 to 1.96 times as long as Plan 2's (19.4 to 22.9 s in the final run against 9.9 to 13.2 s;
+  1.85 to 1.95 times in Task 2's clean-check runs against 64 samples; re-review N5). More would
   need a longer render or a clean-up pass (design §6.1 forbids a despeckle pass). Source: T2 (R14), T6 (R17).
 - **The sky through glass: hue only (shipped) or physical.** Since the fix wave the sky through glass shows the picture's
   colour with the glass's hue only, undimmed (R20): 1.29 × (Tiny Flat) and 1.23 × (Example7) SunFlow's brightness in the
@@ -28,13 +29,13 @@ are gone from this file, and what the fix wave found is added.
   derived again (the log's fix-wave section). The ceiling light makes the night image about 2.0 × as bright, the band's
   whole width, so any change to packages or renderer pushes one end out. The band or the pair's definition may need his
   ruling. Source: T6 (R19), final review I2.
-- **Modern Flat by day shows 4 to 5 isolated bright pixels** at the day clamp 80000 (5 in the final run, the proposed
-  bar [TH-36] is 5; Plan 2's clamp gave 0 at the price of 18 % of Example7's light), and its day grain is above Plan 2's
+- **Modern Flat by day shows 4 to 6 isolated bright pixels** at the day clamps 80000 and 90000 (5 and 6 in the final
+  run, the proposed bar [TH-36] is 5; Plan 2's clamp gave 0 at the price of 18 % of Example7's light), and its day grain is above Plan 2's
   clamp's on four of the five homes. Source: T6 (R19), spec §6.2 (light wins).
-- **Since the fix wave 80000 takes 2.1 to 2.2 % of Example7's light**, over `checks.dayClampLightLossMax` 0.02: R21's
-  shiny pieces keep their colour and the room holds 4 % more light. By Task 6's rule the clamp would be 90000 (1.94 %)
-  or 100000 (1.69 %), about one more isolated bright pixel on Modern Flat by day, and the tone values would have to be
-  checked again ((a) and (b) on a knife edge). Kept at 80000 for Suhayb's verdict (page 5). Source: the fix wave.
+- **The day clamp is 90000 since the fix wave's second round**: with the shiny pieces keeping their colour (R21, R22)
+  80000 took 2.1 to 2.2 % of Example7's light, over `checks.dayClampLightLossMax`; by Suhayb's rule 90000 (1.90 and
+  1.91 %, the others at most 0.70 %). Example7 has 0.1 point of margin; a later change that adds light to its room may
+  push it over again. Source: the fix wave.
 - **Catalogue models without specular data look shinier, and since the fix wave keep their colour.** Pieces whose MTL has
   neither `Ks` nor `Ns` keep Java 3D's white specular and shininess 64, so they get `ks` 0.5 at roughness 0.268 where
   Plan 2 had `ks` 0.04, as SunFlow draws them; their base is now `kd` ÷ (1 − `ks`), capped at 1 (R21), so they look more
@@ -54,6 +55,9 @@ are gone from this file, and what the fix wave found is added.
 - **The 4096 × 3072 cost of the sky layers.** Example7 at 4096 × 3072: previews every 4.0–4.2 s (Plan 2 3.2–3.4 s; TH-04
   is set at 1024 × 768), Stop 5.83 s (Plan 2 5.42 s; TH-05 2 s), VRAM peak 4131 MB and back to idle after the stop
   (final review m4; `stop4k-20261121-041917`). Plan 2's backlog already holds the large-image Stop.
+- **Bars under about 1 px vanish through glass.** A bar so thin that no pixel of it drops below the unmarked floor (0.05,
+  or a quarter of the glass's transmission) leaves no edge pixel, so the pixels on it take full coverage and show the
+  sky: the bar is not drawn (the sky composite paints over it). Source: fix-wave re-review N2 (not fixed, by ruling).
 - **Bars between small panes take a patchy background.** A rim pixel of a pane under 9 px takes the mean of the denoised
   sky-free pixels within 3 px, or, with none (a bar's pixels all carry the pixel filter's faint share of the sky), the
   local mean of the raw remainder over the bar: in the fixture's 2 px bars at 128 × 96 that mean changes from one stretch

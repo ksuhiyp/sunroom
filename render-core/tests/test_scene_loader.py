@@ -1711,13 +1711,14 @@ def sunflow_roughness(shininess):
     return math.sqrt(math.sqrt(2 / (1 / glossiness + 2)))
 
 
-def shiny_panel_package(*, specular, shininess=64):
-    """The grey panel of `wall_package` with `KHR_materials_specular` at `specular` (linear; None: no extension, as for a
-    black specular colour) and the roughness of `shininess`, under one lamp beside the camera."""
+def shiny_panel_package(*, specular, shininess=64, colour=PANEL_GREY, lamp_at=LAMP_BESIDE_CAMERA_M):
+    """The panel of `wall_package` in `colour` (grey) with `KHR_materials_specular` at `specular` (linear; None: no
+    extension, as for a black specular colour) and the roughness of `shininess`, under one lamp beside the camera (or at
+    `lamp_at`)."""
     power_W = CONFIG.tunables["lightUnits"]["kPoint_W"] * fixturegen.SH3D_POWER ** 2
-    lamp = {"position": list(LAMP_BESIDE_CAMERA_M), "radius_m": fixturegen.LAMP_RADIUS_M, "power_W": power_W,
+    lamp = {"position": list(lamp_at), "radius_m": fixturegen.LAMP_RADIUS_M, "power_W": power_W,
             "color": [1.0, 1.0, 1.0]}
-    package = wall_package(3.0, 3.0, *SHINY_SIZE, colour=PANEL_GREY, point_lights=[lamp])
+    package = wall_package(3.0, 3.0, *SHINY_SIZE, colour=colour, point_lights=[lamp])
     material = package.gltf.json["materials"][0]
     material["pbrMetallicRoughness"]["roughnessFactor"] = sunflow_roughness(shininess)
     if specular is not None:
@@ -1747,18 +1748,39 @@ def highlight_pixels(luminance, panel):
 
 def test_T8_the_highlight_takes_the_specular_colour(tmp_path):
     """A red specular colour (linear 1, 0.05, 0.05) on a grey panel: the highlight is red (ks = sqrt(colour) / 2 = 0.5,
-    0.11, 0.11), so its r/g is far above the panel's. The panel is not exactly grey: glossy2's coating takes its share of
-    the diffuse light by channel (red 0.64 of green here), which is why the bar is the highlight's r/g against the panel's
-    own, not against 1."""
+    0.11, 0.11), so its r/g is far above the panel's. The panel stays about grey: glossy2's coating takes its share of the
+    diffuse light by channel (red 0.64 of green before ruling R21), which kd / (1 - ks) gives back; the coat's own faint
+    red sheen off the highlight is what is left."""
     _, _, (row, column), highlight, panel = render_highlight(tmp_path, specular=(1.0, 0.05, 0.05))
     highlight_rg, panel_rg = highlight[0] / highlight[1], panel[0] / panel[1]
     print(f"T8 highlight at row {row}, column {column}: {np.round(highlight, 3)}, panel {np.round(panel, 3)}; "
           f"r/g {highlight_rg:.2f} against the panel's {panel_rg:.2f}")
-    assert panel_rg < 1.0  # no red-tinted panel: the red is the highlight's
+    assert 0.9 < panel_rg < 1.2  # a grey panel: the red is the highlight's
     assert highlight_rg > 3.0 and highlight_rg > panel_rg + 2.0  # r/g far above the panel's (about 4.1 against 0.64)
     assert highlight[0] > 10.0 * panel[0]  # the highlight's red is far above the panel's red...
     assert highlight[1] > 5.0 * panel[1]  # ...and its green above the panel's green (the lamp's glint at ks 0.11)
     assert abs(column - SHINY_SIZE[0] / 2 - 8) <= 4 and abs(row - SHINY_SIZE[1] / 2) <= 3  # where the mirror image of the lamp is
+
+
+@pytest.mark.parametrize("colour, specular", [((0.5, 0.1, 0.1), (1.0, 1.0, 1.0)), ((0.2, 0.5, 0.3), (0.25, 0.04, 1.0))],
+                         ids=["red under a white coat", "green under a tinted coat"])
+def test_T8_a_shiny_panel_keeps_its_matte_colour_under_the_coat(tmp_path, colour, specular):
+    """Ruling R21 (final review I3): off the highlight, a shiny panel shows its matte colour, within 5 % per channel, as
+    SunFlow's uber leaves it (its glossy layer adds over an unchanged diffuse). The lamp is far to the side and low, so
+    the camera sees no highlight; what the coat adds there, its faint sheen, is in the 5 %. Without the compensation the
+    panel was about 1 - ks of its matte colour and a little sheen: 0.54 and 0.58 for the red panel under a white Ks (the
+    final review measured red 0.54 too), 0.76, 0.92 and 0.54 under the tinted one (ks 0.25, 0.1, 0.5). Measured with it:
+    1.04, 1.04, 1.04 and 1.01, 1.02, 1.04."""
+    side = dict(lamp_at=(-2.5, -0.8, 0.0))  # left, 0.8 m in front of the panel: its mirror image is out of the view
+
+    def panel(name, **fields):
+        image = render_rgb(shiny_panel_package(**side, **fields), tmp_path / name, white_sky=False, samples=SHINY_SAMPLES)
+        return np.median(image, axis=(0, 1))
+
+    matte = panel("matte", specular=None, shininess=1, colour=colour)
+    shiny = panel("shiny", specular=specular, colour=colour)
+    print(f"T8 R21 matte {np.round(matte, 4)}, shiny {np.round(shiny, 4)}, shiny / matte {np.round(shiny / matte, 3)}")
+    assert shiny / matte == pytest.approx([1.0, 1.0, 1.0], abs=0.05)
 
 
 def test_T8_the_highlight_narrows_as_shininess_grows(tmp_path):

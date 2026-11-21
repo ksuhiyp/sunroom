@@ -112,11 +112,11 @@ def specular(colour, **fields):
 
 def test_T8_specular_colour_sets_glossy2_ks():
     """T8, SunFlow's `uber` (PR:1323-1325): the glossy layer's colour is the square root of the specular colour, halved,
-    per channel (`ks`); `kd` is the base colour as before; the roughness is the package's, squared."""
+    per channel (`ks`); `kd` is the base colour compensated for the coat (ruling R21, next test); the roughness is the
+    package's, squared."""
     colour = [0.25, 0.04, 1.0]
     props = props_of(material(roughness=0.3, extensions=specular(colour)))
     assert own(props, "type") == "glossy2"
-    assert own(props, "kd") == COLOUR[:3]
     assert own(props, "ks") == pytest.approx([0.25, 0.1, 0.5], abs=TOLERANCE)  # sqrt(c) / 2
     assert own(props, "ks") != [0.04] * 3
     assert own(props, "uroughness") == pytest.approx(0.3 ** 2, abs=TOLERANCE)
@@ -126,11 +126,31 @@ def test_T8_specular_colour_sets_glossy2_ks():
     assert own(grey, "ks") == pytest.approx([0.1127] * 3, abs=1e-4)  # R9: the linear colour's root, not SunFlow's raw 0.25
 
 
+def test_T8_a_shiny_materials_base_colour_is_compensated_for_the_coat():
+    """Ruling R21 (final review I3): LuxCore 2.10.1's glossy2 multiplies its diffuse base by 1 - Schlick(ks), about
+    1 - ks off the highlight, where SunFlow's uber adds its glossy layer over an unchanged diffuse; so a shiny material's
+    kd is the base colour / (1 - ks) per channel, capped at 1 (glossy2 caps it there too): its colour off the highlight is
+    its matte colour again. White Ks (ks 0.5): kd x 2; a tinted Ks, per channel."""
+    white = props_of(material(colour=[0.2, 0.4, 0.6, 1.0], roughness=0.3, extensions=specular([1.0, 1.0, 1.0])))
+    assert own(white, "kd") == pytest.approx([0.4, 0.8, 1.0], abs=TOLERANCE)  # 0.6 / 0.5 capped at 1
+    tinted = props_of(material(colour=[0.2, 0.4, 0.6, 1.0], roughness=0.3, extensions=specular([0.25, 0.04, 1.0])))
+    assert own(tinted, "kd") == pytest.approx([0.2 / 0.75, 0.4 / 0.9, 1.0], abs=TOLERANCE)  # ks 0.25, 0.1, 0.5
+
+
 def test_T8_a_textured_shiny_material_keeps_its_texture_under_the_specular_layer():
+    """The texture stays the base colour, scaled by 1 / (1 - ks) per channel (ruling R21; glossy2 caps kd at 1)."""
     props = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=specular([0.25, 0.25, 0.25])), {3: IMAGE})
     assert own(props, "type") == "glossy2"
     assert own(props, "ks") == pytest.approx([0.25] * 3, abs=TOLERANCE)
-    assert texture(props, own(props, "kd"))["type"] == "imagemap"
+    scaled = texture(props, own(props, "kd"))
+    assert scaled["type"] == "scale"
+    assert scaled["texture2"] == pytest.approx([1 / 0.75] * 3, abs=TOLERANCE)
+    assert texture(props, scaled["texture1"])["type"] == "imagemap"
+    tinted = props_of(material(colour=[0.5, 1.0, 1.0, 1.0], roughness=0.3, texture=3, extensions=specular([1.0] * 3)),
+                      {3: IMAGE})
+    factor = texture(tinted, own(tinted, "kd"))
+    assert factor["type"] == "scale" and factor["texture2"] == pytest.approx([2.0, 2.0, 2.0], abs=TOLERANCE)
+    assert texture(tinted, factor["texture1"])["type"] == "scale"  # the base colour factor x the image, as before
 
 
 def test_T8_the_specular_layer_follows_the_roughness_floor_and_a_missing_colour_is_white():
@@ -149,6 +169,7 @@ def test_T8_without_the_extension_plan2_mapping_stays():
     shiny = props_of(material(roughness=0.29))
     assert own(shiny, "type") == "glossy2"
     assert own(shiny, "ks") == [0.04, 0.04, 0.04]
+    assert own(shiny, "kd") == COLOUR[:3]  # no compensation for the dielectric glint (ruling R21: the layer only)
     assert own(shiny, "uroughness") == pytest.approx(0.29 ** 2, abs=TOLERANCE)
     assert own(props_of(material(roughness=1)), "type") == "matte"
     other = props_of(material(roughness=0.29, extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 5}}))

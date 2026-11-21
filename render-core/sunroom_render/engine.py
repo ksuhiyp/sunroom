@@ -251,6 +251,10 @@ class RenderJob:
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
+                if self._sky_picture is not None and not self._stop.is_set():
+                    # Once per job, for every preview and the final image (0.2 s at 1024 x 768, about 3 s at 4096 x 3072):
+                    # before the session and the last stop check, so a stop meanwhile ends the job unrendered (T3 M2)
+                    self._sky = sky_view(self._sky_picture, render)
                 if not self._stop.is_set():
                     settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun,
                                               self._sky_picture is not None)
@@ -266,8 +270,6 @@ class RenderJob:
                 if stopped:
                     png, exr, exposure = self._write_blank(folder, width, height, tonemap)
                 else:
-                    if self._sky_picture is not None:  # once per job, for every preview and the final image
-                        self._sky = sky_view(self._sky_picture, render)
                     began = time.monotonic()
                     lux.session.Start()
                     rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)

@@ -342,6 +342,26 @@ def test_a_stop_while_the_package_is_parsed_ends_before_building(tmp_path, probe
     assert cache.fingerprint is None
 
 
+def test_AC_12_3_a_stop_while_the_sky_view_is_worked_out_ends_before_rendering(tmp_path, probe, monkeypatch):
+    """T3 M2: the sky picture along the camera rays (sky_view, about 3 s at 4096 x 3072) is worked out before the last
+    stop check, so a stop that comes meanwhile ends the job before any session is created: `done` (stopped), black
+    images; it was seen only once Start() had run."""
+    jobs = []
+    real = engine.sky_view
+
+    def view_then_stop(picture, render):
+        jobs[0].stop()
+        return real(picture, render)
+
+    monkeypatch.setattr(engine, "sky_view", view_then_stop)
+    folder = tmp_path / "job"
+    jobs.append(RenderJob(RenderRequest(package(folder, glass=False, sky_texture=sky_picture()), device="cpu"), Events(),
+                          CONFIG, probe))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert_stopped_before_rendering(done, folder, started)
+
+
 def test_png_and_exr_are_denoised_after_the_halt(tmp_path, probe):
     """Ruling R15: final.exr (linear, no tonemapping) comes from guided OIDN, run once after the halt, and final.png is
     toned from the same denoised pixels (final.npz). LuxCore's adaptive sampler runs image pipeline 0 every few dozen

@@ -1356,6 +1356,8 @@ to match SunFlow's brightness.
 | `0ae6b0c`, `2297e0d`, `832575d`, `c524dbf` | Task 4: the ceiling light as SunFlow's sphere (`lights.ceiling`), plugin and renderer **0.3.0**, `kCeilingFactor` 0.04101 (AC-19-1, AC-10-1) |
 | `571fdbd`, `139b65d`, `95f21b7`, `b1f345e` | Task 5: `KHR_materials_specular` and SunFlow's roughness (R9, R16) (T8) |
 | `767defa`, `6dc4181`, `df1ff9c` | Task 6: `light_loss`, the ninth case, the cache clear in `ComparisonWinTest`, tone values and the day clamp (UC-20, AC-19-1, AC-31-1, UC-31) |
+| `50cca15`, `4076d7d`, `431d5a9` | Task 7: the final runs, the pages, this log, the decisions and backlogs |
+| `f287e7b` … (22 commits) | The fix wave after the final review: the sky's coverage apart from the glass's transmission, the hue through glass, the shiny base, the pane noise, the tone values again, the review's minors (“Fix wave after the final review”, below) |
 
 ### Night grain (Tasks 1 and 2)
 
@@ -1433,10 +1435,12 @@ bars under 3 px keep some raw grain (backlog T3 M5, M16).
 all four kernel programs cached, the OptiX disk cache 1 hit and 0 misses. **The mask is about 0.6 inside real windows**,
 not 1: Tiny Flat's sky box (4, 4, 76, 70) mean 0.618 (min 0.603), Example7's (200, 8, 310, 100) 0.616, and 0.0 on walls
 (the CPU gives the same: Tiny Flat's box 0.619, so it is not an OptiX artefact). The cause is the glass's transmission, which the mask carries by definition (these windows
-are archglass with base colours of 0.5–0.92 per channel). So the sky through them shows the picture's hue at about half
-SunFlow's brightness: the visible-sky figure is **0.495** (Tiny Flat) and **0.864** (Example7) against Plan 2's 3.54
-and 2.89. **R18**: keep it (spec §6.3: “through glass, the glass's transmission tint applies”) and ask Suhayb directly
-(accept, or as bright as SunFlow's; a change is local to `tone.py`'s sky composite).
+are archglass with base colours of 0.5–0.92 per channel). So the sky through them showed the picture's hue dimmed: the
+visible-sky figure was **0.495** (Tiny Flat, about half SunFlow's brightness) and **0.864** (Example7) against Plan 2's
+3.54 and 2.89. **R18**: keep it (spec §6.3: “through glass, the glass's transmission tint applies”) and ask Suhayb
+directly (accept, or as bright as SunFlow's; a change is local to `tone.py`'s sky composite). The whole-branch review
+found that the dimming came mostly from the composite taking the mark as the coverage, which also made every pane
+grainy; **R20** superseded R18 in the fix wave (“Fix wave after the final review”, below).
 
 ### The ceiling light as SunFlow's sphere (Task 4)
 
@@ -1644,6 +1648,191 @@ are: (338, 251), (645, 284), (1, 332), (115, 359), (91, 384)).
   SunFlow's are; the ceiling-off crop carries white dots (grain 2.2e-3). The shininess change is modest on Example7's
   sofas and Tiny Flat's mattress (SunFlow's show a clear sheen).
 
+### Fix wave after the final review (21 Nov)
+
+The whole-branch review (`7a9b507..431d5a9`, verdict “with fixes”) found one critical defect, three important ones and
+a list of minors; the controller ruled R20 and R21 (“Rulings made during execution”, below), and one fix wave fixed them all, measured again on Windows
+and rebuilt the pages. The review's findings, the ledger and the wave's report are in the scratch workspace; what was
+not fixed is in the backlog file.
+
+**What was wrong and what changed**
+
+- **C1, the panes were speckled.** The sky marker's mark is the coverage × the glass's transmission (about 0.6 behind
+  SH3D's window glass); Task 3 took it as the coverage, so inside every pane the composite put the glass's undenoised
+  reflection of the room back at weight 0.4, raw noise and all (the denoiser leaves the glass's random pass-through as
+  it is: 8.3 % from pixel to pixel after it, 8.9 % before, measured in small panes). Now (`sky_layers.py`, the helpers
+  moved out of `engine.py`) the transmission T is the window's mean mark per channel and the coverage the mark over T,
+  1 inside glass; fully covered pixels take no background; rims take the denoised pixels beside them (a non-finite one
+  left out); panes under 9 px between mullions are settled too, the bars between them taking the local mean of the raw
+  remainder. `final.npz` gains `sky_transmission`. Fixture (denoised, 64 samples, 128 × 96, glass passing 0.6): pane
+  noise 4.28 → **0.17** levels, the pane at the picture's colour (89, 138, 213 against 90, 140, 220 with the horizon
+  blend) where it was at 62 %; a mullion grid of 6 × 7 px panes: every pixel with no bar beside it at coverage 1 and the
+  picture's colour within 2 levels, the rims within 3 of the bar and the picture.
+- **I1 and R20, the dull sky.** Through glass the composite now shows the picture's colour with the glass's hue only,
+  undimmed; the physical variant (dimmed by the glass in linear light) is `tone.GLASS_DIMS_THE_SKY`, one line, shown
+  on page 2 beside it.
+- **I3 and R21, shiny pieces lost half their colour.** `glossy2` dims its base by about 1 − `ks`; a material with the
+  specular layer now takes `kd` ÷ (1 − `ks`), capped at 1. A red panel off the highlight under a white `Ks`: 0.54 / 0.58
+  of its matte colour before, **1.04** after; a green one under a tinted `Ks`: 0.76 / 0.92 / 0.54 before, 1.01 / 1.02 /
+  1.04 after (within 5 %, the coat's own sheen included).
+- **I2, the tone values moved.** In the run with the fixes at Task 6's values (`20261121-041404`), (a) was **1.109**
+  (Tiny Flat, the median, 1.085 → 1.109: brighter panes) and Example7's night pair **34.8 %**, both out of their bands.
+  By Task 6's procedure (offline re-tones of that run's `final.npz`; L_ref the golden median L̄ with the sky left out,
+  208.130) a coarse grid (`key` 0.10–0.16 step 0.005, `adaptation` 0.78–0.92 step 0.005) found no point meeting every
+  band and a fine one (`key` step 0.0005, `adaptation` step 0.001) two: `key` 0.1275 (unchanged), `adaptation` 0.818 →
+  **0.82**, `referenceLuminance` 196.151 → **208.13**: (a) 1.099, (b) 35.1 / 69.9 / 35.3 %, a margin of 0.06 points
+  (0.0007 in (a)). The renderer was reinstalled with them and the run repeated: the final run below.
+- **Minors.** m1: a renderer 0.2.0 refuses every 0.3.0 package as `bad-scene` (its schema lets `lights` hold no
+  `ceiling`), not “draws no ceiling light”: protocol, `GpuPhotoController`'s Javadoc and the test's messages say so.
+  m5: the two flaky tests got measured bars (below). m6: protocol §5.4 says how an older job re-tones with newer tone
+  values. T2 M4: contract §9's `custom` row. T3 M1: a NaN sky coverage covers nothing beside an unlit layer. T3 M2:
+  `sky_view` before the last stop check (a test stops during it). T3 M10: the non-finite mask. T3 M15: the rebase's
+  docstring rewritten. T4 M2: PR:352 and PR:353 (not 354, 355). T4 M3: the visible-sphere note in the protocol's list.
+  T5 M3: a negative MTL specular channel is written as 0 (a Java test). T5 M4: other viewers in contract §5. T6 M2:
+  `radiance_clamp`'s docstring. T7 M1–M9: the decisions row, the log's pointers and headline, crop C, the night-time
+  range, the backlog's folder count, review.md's rows, gridPeak measured again, the Win+R string.
+
+**Commits** (on top of `431d5a9`):
+
+- `f287e7b` Write a negative specular channel as 0, glTF's minimum (T8, AC-10-1)
+- `dd24608` Measure the grain inside the panes: clean_check's paneNoise (AC-12-3)
+- `a970fb9` Let a NaN sky coverage cover nothing beside an unlit layer (AC-12-3)
+- `5ed1bec` Keep the sky's coverage apart from the glass's transmission; through glass the picture's hue, undimmed (AC-12-3)
+- `6c53827` Work out the sky view before the last stop check (AC-12-3)
+- `618e063` Say how the day clamp is chosen now, by the light it takes out (UC-20)
+- `f294b8c` Keep a shiny material's base colour under glossy2's coat (T8)
+- `dd1c30a` Give the two flaky sky tests bars that hold, measured (AC-12-3)
+- `0cd53bc` Say that a renderer 0.2.0 refuses a 0.3.0 package; list the visible-sphere note (AC-19-1)
+- `c95c475` Cite the ceiling sphere's centre and radius at PR:352 and PR:353 (AC-19-1)
+- `b63d4ea` Report the pane noise per case in the look summary, GPU and SunFlow (AC-12-3)
+- `c3cc116` Say that a custom preset's halts are doubled at night too (UC-20)
+- `b85a6a8` Propose a pane-noise bar, checks.paneNoiseMax 1.0 (AC-12-3)
+- `6645161` Derive the tone values again after the fix wave: adaptation 0.82, reference 208.13 (AC-31-1)
+- `05f1e14` Record the shiny base's compensation and the extension in other viewers in contract §5 (T8)
+- `7f0fb7d` Say how an older job re-tones with a newer renderer's tone values (AC-31-2)
+- `62d9621` Record the sky layers and tone values as rebuilt by the fix wave (AC-12-3, AC-31-1)
+- `3c9f33c` Name the pane noise and the fix wave's values in CLAUDE.md's commands (AC-12-3)
+- `05b47b0` Bring review.md's tone, speckle, grain and clamp rows up to 21 Nov (AC-31-1, UC-20)
+- `7bdf2a2` Record R20, R21, the re-derived tone values and the as-built row's corrections in the decisions log (AC-12-3, T8, AC-31-1)
+- `8b9ff7d` Keep in the backlog what the fix wave left or found; drop what it fixed (UC-20, AC-12-3, T8)
+- this log section and the checklist (the last commit)
+
+**Tests.** `render-core/.venv/bin/pytest -q render-core/tests`: **555 passed** in 142 s (551 after the first changes; Task 7
+had 528 + the clean-check tests); `plugin/tools/test_compare.py` **32 passed**. New tests: `test_sky_layers.py` (7:
+coverage apart from transmission, tint, open window exact, small panes, no mark, a non-finite denoised pixel, a fully
+covered pixel), `test_engine.py` (a pane of real and of tinted glass, denoised: coverage 1, transmission 0.6, the
+picture's hue within 2 levels at −1/0/+1 EV, pane noise ≤ `checks.paneNoiseMax`, the physical variant within 2; small
+panes between mullions; a stop while the sky view is worked out), `test_tone.py` (a NaN sky coverage beside an unlit
+layer; the hue-only default and the physical switch), `test_linear_image.py` (the transmission layer, a pre-fix-wave
+file), `test_clean_check.py` (pane region and noise, `measure()`'s `paneNoise`), `test_compare.py` (the summary's
+`paneNoise`), `test_materials.py` and `test_scene_loader.py` (R21: `kd` ÷ (1 − `ks`), textured scale, a shiny panel
+within 5 % of matte), `MaterialMapperTest` (a negative specular channel). Each failed first on the code before it (the
+report has the RED lines: e.g. the real-glass pane's coverage 0.586 instead of 1, the mullion grid's 0 fully covered
+pixels, the shiny panel at 0.507 / 0.455 of matte, the stop test's `start_s` 0.003). The two flaky tests (final review
+m5): `test_a_night_sky_texture_is_dim` now averages the whole floor at 64 samples (the 2 × 2 centre at 16 samples had a
+standard deviation of 1 % and outliers to 6 % against its 5 % bar; now 0.3 % and 1.5 % over 60 runs);
+`test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only`'s flake was not its mean bars, as the review supposed (they
+vary by 0.0014 on the CPU and 0.0002 on the GPU over 40 runs) but its exact per-pixel bar on the open window, where
+LuxCore now and then puts one pixel at 1.006 to 1.035 (5 of 150 CPU runs): the median stays exact, 99 % of the pixels
+too, all within 5 %. Each run alone 10 times: **10 of 10** passed, both; the marker test 100 times in one process on the
+CPU, 0 failures. Four other tests flaked in full runs and did so before the wave too (backlog). Plugin: `cd plugin &&
+JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9 ./gradlew build`, exit 0: unit tests **445**, `integrationTest` 9, 0
+failures; `Sunroom-0.3.0.sh3p` **226,977 bytes**. `windows_test.sh --select ComparisonWinTest` re-exported the nine
+packages with the fixed exporter (10 tests, 0 failures, the SunFlow references cached).
+
+**The panes** (`clean_check.pane_noise` over the final run's sky mask; levels; Task 7's own box measure in brackets,
+the deviation inside Example7's (200, 30)–(300, 110) and Tiny Flat's (10, 8)–(70, 60)):
+
+| Case | Before the fix (`20261121-021058`) | Now (`20261121-043024`) | Plan 2 (`20261120-165039`) | SunFlow |
+| --- | ---: | ---: | ---: | ---: |
+| `example7` | 13.65 (16.98) | **0.19** (0.19) | 0.27 (0.22) | 0.42 (0.23) |
+| `tiny-flat-35m2` | 7.03 (4.68) | **0.07** (0.10) | 0.10 (0.12) | 0.18 (0.23) |
+
+Task 7 reported 18.5 and 8.2 with its own formula; on the same images these two measures give the figures above. The
+proposed bar is `checks.paneNoiseMax` **1.0** ([AC-12-4], [TH-39] in review.md §7). Inside the panes the sky mask is now
+1.0 (it was about 0.6), the transmission layer 0.60.
+
+**The final run** (nine cases, Standard, 1024 × 768, renderer reinstalled with the final values):
+**`C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261121-043024`** (`index.html`). The run with the fixes at Task 6's
+tone values, where the tone search began, is `20261121-041404`. The toned `final.npz` equals the renderer's `final.png`
+pixel for pixel in all nine.
+
+| Case | GPU ÷ SunFlow, Plan 2 → Task 6 → now | Grain ×10⁻³, Task 6 → now | Speckles, Task 6 → now | Render s now |
+| --- | ---: | ---: | ---: | ---: |
+| `alps-hotel` | 0.488 → 0.639 → 0.631 | 0 → 0 | 0 → 0 | 5.8 |
+| `example7` | 1.522 → 1.726 → 1.774 | 0.032 → 0.012 | 0 → 0 | 11.3 |
+| `example7-night` | 1.032 → 1.020 → 1.025 | 1.877 → 2.045 | 191 → 190 | 19.0 |
+| `modern-flat` | 0.365 → 0.412 → 0.410 | 1.858 → 1.907 | 5 → 5 | 10.8 |
+| `modern-flat-ceiling-off` | 1.365 → 1.488 → 1.481 | 2.179 → 2.102 | 4 → 5 | 10.2 |
+| `modern-flat-night` | 0.185 → 0.294 → 0.292 | 0.030 → 0.035 | 0 → 0 | 20.4 |
+| `modern-flat-night-ceiling-off` | — → 0.590 → 0.590 | 2.197 → 2.284 | 0 → 0 | 20.5 |
+| `rent-A9` (23:00, ceiling on) | 0.182 → 0.186 → 0.185 | 0 → 0 | 0 → 0 | 20.9 |
+| `tiny-flat-35m2` | 0.916 → 1.085 → 1.099 | 0.230 → 0.115 | 0 → 0 | 12.1 |
+
+| Rule | Task 6 (`20261121-021058`) | Fixes at Task 6's values (`20261121-041404`) | Now (`20261121-043024`) | Bar |
+| --- | --- | --- | --- | --- |
+| (a) day GPU ÷ SunFlow, median | 1.085 | **1.109** (out) | **1.099** | 0.9–1.1 |
+| (b) night ÷ its day | 35.9 %, 69.9 %, 35.1 % | **34.8 %** (out), 69.6 %, 35.0 % | **35.15 %, 69.91 %, 35.29 %** | 35–70 % |
+| (c) flat 255 in the window boxes | 0 %, 0 % | 0 %, 0 % | **0 %, 0 %** | ≤ 1 % |
+| Visible sky ÷ SunFlow (recorded) | 0.864 (Example7), 0.495 (Tiny Flat) | 1.235, 1.292 | **1.234, 1.292** | 0.7–1.4, not enforced |
+| Pane noise (Example7, Tiny Flat) | 13.65, 7.03 | 0.19, 0.07 | **0.19, 0.07** | 1.0 (proposed) |
+| Night sky over the lamp-lit wall | 0.630 | 0.619 | **0.616** | below 1 |
+| Median day L̄ (config `referenceLuminance`) | 196.150 (196.151) | 208.130 (196.151) | **208.132 (208.13)** | |
+| Night grain over day grain | 1.0085 | 1.129 | **1.087** | 1.0 |
+
+The night renders take 1.55 to 1.9 times Plan 2's in this run (19.0 to 20.9 s against 9.9 to 13.2 s; T7 M5: the pages
+and this log now give the same range, with Task 2's 1.85 to 1.95 against 64 samples beside it). (a) and (b) are on a
+knife edge again: 0.1 points of margin in (a), 0.09 in (b).
+
+**The day clamp's light loss on the final packages** (`clean_check.py --clamp 0 80000`, the five day packages of the final run; `clean-fwdayclamp-20261121-043430`, and
+Example7 again with 90000 and 100000 in `clean-fwe7clamp-20261121-043819`):
+
+| Case | Light 80000 takes | Speckles unclamped → 80000 | `gridPeak` at 80000 | Grain ×10⁻³ at 80000 |
+| --- | ---: | ---: | ---: | ---: |
+| `example7` | **2.22 %**, **2.13 %** (Task 6: 1.87 %) | 12 → 0, 14 → 0 | 0.00038, 0.00033 | 0.012, 0 |
+| `modern-flat` | 0.24 % | 18 → 5 | 0.00133 | 1.882 |
+| `modern-flat-ceiling-off` | 0.22 % | 20 → 5 | 0.00171 | 2.061 |
+| `tiny-flat-35m2` | 0.68 % | 9 → 0 | 0.00079 | 0.130 |
+| `alps-hotel` | 1.06 % | 0 → 0 | 0.00012 | 0 |
+
+**Not confirmed on Example7**: 80000 now takes 2.1 to 2.2 % of its light, over `checks.dayClampLightLossMax` (0.02).
+Cause: R21. Its shiny pieces keep their colour and light the room more (the unclamped mean over the same pixels 944.6 →
+983.3, +4.1 %), so the clamp takes more; the sky left out the old way (mark ≥ 0.5) gives 2.20 %, so the new coverage is
+not the cause. 90000 takes 1.94 % and 100000 1.69 % of Example7's. The value stays 80000 for Suhayb's verdict (page 5,
+item 5): by the design's rule (§6.2, the light wins) it would be 90000, which also moves (a) and (b) (both on a knife
+edge) and needs the tone check again. `gridPeak` measured again on the day images (T7 M8): at most 0.00171 (bar 0.0074).
+
+**At 4096 × 3072** (final review m4; Example7's package of the run, halt lifted, over protocol v1 as the plugin drives
+it, stopped 12 s after the first preview; `stop4k-20261121-041917`): previews every **4.04–4.19 s** (Plan 2 3.2–3.4 s; TH-04's 1 s is set at 1024 × 768), the first after 39.1 s (load 6.5 s,
+first sample 24.9 s; Plan 2 34.7 s); Stop → `done` **5.83 s** (Plan 2 5.42 s; TH-05 2 s: missed by 3.83 s, by 3.42 s
+before), `done` stopped at 10 samples, not denoised, exit 0 after `bye`; VRAM idle 1535 MB, **peak 4131 MB**, 1535 MB 3 s
+after the stop (delta 0). The sky layers add about 0.8 s to each preview and 0.4 s to the stopped job's final writing at
+this size (the coverage and transmission's box sums on Example7's large windows, the composite, a fifth `final.npz`
+layer of 50 MB).
+
+**M3 check** (`.venv/bin/python plugin/tools/m3_check.py` on the reinstalled renderer): **exit 0**, `problems: []`
+(`RendererClientWinTest` 7, `GpuPhotoWinTest` 8, `OutOfMemoryWinTest` 1, no failures). Warm hello 0.81 s; device line
+0.791 s; first frame 9.235 s; **largest frame gap 0.808 s** at 1024 × 768 Standard (TH-04 1 s; Task 7 0.687 s); stop →
+finished **0.487 s** (0.549 s while loading; TH-05 2 s); VRAM after hello 1543 MB, peak 2835 MB, 3 s after the stop
+1543 MB (**AC-07-1: delta 0 MB**); crash detected 0.227 s, shown 0.229 s (TH-06 2 s); out of memory `out-of-core` as
+before, the next render `DONE`; re-tone 0.177 s, shown 0.218 s ([TH-35] 2 s); the 0.1.0 renderer refused.
+
+**Pages for Suhayb** (the one-off script stays out of the repo): **`C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixes-20261121-044006`**
+(35 MB; the first pages, `look-fixes-20261121-024141`, are left as they were). The index gives each page's literal Win+R
+string (T7 M9). Page 1 (night grain) gives the fix wave's figures and says that the day reference moved with the day
+clamp (m2); page 2 (sky) shows **Plan 2 | now, hue only (shipped) | the physical variant, dimmed by the glass (the same
+render, `final.npz` toned with `tone.GLASS_DIMS_THE_SKY`) | SunFlow** for both homes' windows, with each image's pane
+noise, asks A, B or C, and asks separately about Tiny Flat's yellow ground (fallback B or leave it; m3); page 3 the
+ceiling light as before with the new (b); page 4 adds Alps Hotel's red shutters and Example7's brass fireplace insert
+(saturated pieces with Java 3D's white shine, Plan 2 | now | SunFlow) and asks about colour as well as shine; page 5's
+crop C, (0, 208) to (688, 424), holds all five of Modern Flat's isolated bright pixels, ringed on a second row (Task 7's
+crop C held three of its five; T7 M3), and gives the clamp's 2.1–2.2 % with 90000 as an option.
+
+**Folders.** Created and kept, all cited here and in contract §13: `20261121-041404` (2.1 GB), `20261121-043024` (2.1 GB),
+`stop4k-20261121-041917` (0.9 GB), `clean-fwdayclamp-20261121-043430` (1.1 GB), `clean-fwe7clamp-20261121-043819`
+(0.36 GB), `look-fixes-20261121-044006` (35 MB): 6.6 GB. Nothing else was created under `compare\`; nothing was deleted;
+`m3_check` reused its own `jobs\ac-09-2` as before.
+
 ### Rulings made during execution
 
 The controller's rulings (R1–R19) of this work, one line each; the ledger with their reasons stayed in the scratch
@@ -1686,47 +1875,63 @@ numbering restarts at R1 for this work (Plan 2's R1–R36 are above).
   Flat's window sky at 0.495 × SunFlow's brightness; asked of Suhayb directly (accept, or as bright as SunFlow's).
 - **R19: band (b)'s knife edge (69.9 % and 35.1 %) and the day clamp's 4 to 5 speckles on Modern Flat accepted** per
   design §6.2 (the light limit wins) and Plan 2's bands; both put to Suhayb.
+- **R20 (fix wave, supersedes R18): the sky through glass shows the picture's colour with the glass's hue only,
+  undimmed**, by default (design §8, “through glass shows those colours”; §1, “at the sky picture's own colour”;
+  SunFlow); the physical variant srgb(T · lin(D)) is shown to Suhayb on page 2 as the alternative, one line away.
+- **R21 (fix wave): shiny materials keep their base colour**: glossy2's dimming of its base under the coat is
+  compensated, `kd` ÷ (1 − `ks`) capped at 1, verified by a render within 5 % of the matte colour (design §6.5, “the base
+  colour (or texture) as today, plus a glossy specular layer”); Plan 2 packages and black-specular materials unchanged.
 
 ### Where the look fixes leave the criteria
 
+As of the fix wave after the final review (final run `20261121-043024`, the figures before it in brackets where they
+moved).
+
 | Criterion | Status | Evidence | Measured vs bar |
 | --- | --- | --- | --- |
-| [AC-20-3] night grain ([TH-37] proposed) | **Missed by 0.85 %** at the 2.0 × cap; `modern-flat-night` and `rent-A9` clean; Suhayb's verdict | `clean_check.py`, `compare.py --summary`, final run `20261121-021058` | night over day 1.0085 (1.0); night 2.197e-3 (ceiling-off), 1.877e-3 (`example7-night`), 2.96e-5, 0; day maximum 2.179e-3; Plan 2's images 1.52 |
-| [AC-20-4] day clamp light ([TH-38] proposed) | **Met** | `clean_check.py` `lightLoss`, contract §13 | at most 1.87 % (Example7), 0.16 to 1.06 % elsewhere (2 %); Plan 2's clamp took 18.40 % and 17.64 % |
-| [AC-20-2] speckles ([TH-36] proposed 5) | Day **met** (Modern Flat at the bar); night **missed** by `example7-night` | final run, `GoldenRenderWinTest` | day 0, 5, 4, 0, 0 (golden: 0, 5, 1, 0); night 191 / 0 / 0 / 0 (385 / 0 / 0 in Plan 2) |
-| AC-12-3 sky at its own colour | **Met** by the tests (open window within 2 levels, glass within 2 of the composite, mirror physical, no halo, light within 1 %); the panes are grainy; look and brightness by Suhayb | `test_scene_loader.py`, `test_engine.py`, `test_tone.py`, final run | visible sky 0.864 (Example7), 0.495 (Tiny Flat) × SunFlow's (Plan 2: 2.89, 3.54); pane grain 18.5 and 8.2 levels (0.3 in SunFlow) |
-| AC-19-1 ceiling light | **Met** as built: SunFlow's sphere per room; shadows by Suhayb at night | `CeilingLightsTest`, `SceneExporterWinTest`, `test_scene_loader.py`, calibration `20261120-233946-calibration` | floor −0.3 %, wall −0.1 % (10 %); √area rows within 0.8 %; shadow, soft shadow, not seen, watts tests; night pair 0.1429 / 0.0697 mean display luminance |
-| T8 shiny materials | **Met** by the unit renders and the validator; look by Suhayb | `MaterialMapperTest`, `test_materials.py`, `test_scene_loader.py`, `validateTestPackages` | roughness 0.8079 / 0.4371 / 0.2096 at s 2 / 16 / 128; highlight colour r/g 4.14 for a red specular; 0 validator errors |
-| [AC-31-1] automatic exposure | (a), (b), (c) **met**; (b) on a knife edge (R19) | `compare.py --summary`, contract §13 | (a) 1.085 (0.9–1.1); (b) 35.9 %, 69.9 %, 35.1 % (35–70 %); (c) 0 % and 0 % (≤ 1 %) |
-| AC-10-1 export validates | **Met** | `validateTestPackages` | 20 packages, 0 validator errors, schema valid, hash ok |
-| [AC-31-2] brightness without rendering | **Still met** | `m3_check.py`, `Plan2ChecklistWinTest` | re-tone 0.170 to 0.432 s ([TH-35] 2 s) |
-| AC-40-1, AC-40-2 | **Still met** | `m3_check.py --golden` | first load 3.2–5.4 s; reuse, first preview 3.8–5.9 s (10 s each) |
-| AC-07-1, TH-04, TH-05 | **Still met** at 1024 × 768 | `m3_check.py` | largest gap 0.687 s (1 s) (golden 0.67–0.81 s); VRAM delta 0 MB; stop 0.527 s (2 s); TH-05 at 4096 × 3072 still missed (Plan 2's 5.42 s, not touched) |
+| [AC-20-3] night grain ([TH-37] proposed) | **Missed** at the 2.0 × cap; `modern-flat-night` and `rent-A9` clean; Suhayb's verdict | `clean_check.py`, `compare.py --summary`, final run | night over day **1.087** (1.0085) (1.0); night 2.284e-3 (ceiling-off), 2.045e-3 (`example7-night`), 3.5e-5, 0; day maximum 2.102e-3; Plan 2's images 1.52; the figure moves 5 to 13 % between runs |
+| [AC-20-4] day clamp light ([TH-38] proposed) | **Missed by 0.1 to 0.2 points on Example7** since R21 (its shiny pieces light the room 4 % more); the others met | `clean_check.py` `lightLoss`, `clean-fwdayclamp-20261121-043430`, `clean-fwe7clamp-20261121-043819` | Example7 **2.22 %** and **2.13 %** (1.87 %) (2 %); Modern Flat 0.24 %, ceiling off 0.22 %, Tiny Flat 0.68 %, Alps Hotel 1.06 %; 90000 would take 1.94 %, 100000 1.69 % of Example7's |
+| [AC-20-2] speckles ([TH-36] proposed 5) and the grid | Day **met** (Modern Flat at the bar), the grid **met**; night **missed** by `example7-night` | final run, `clean_check.py` | day 0, 5, 5, 0, 0 (golden: 0, 5, 1, 0, Task 7); night 190 / 0 / 0 / 0 (385 / 0 / 0 in Plan 2); `gridPeak` at 80000 0.00012–0.00171 (`checks.gridPeakMax` 0.0074), measured again in the fix wave (T7 M8) |
+| AC-12-3 sky at its own colour; [AC-12-4] pane noise ([TH-39] proposed) | **Met** by the tests (open window within 2 levels, glass within 2 of the picture's hue, fixture pane noise 0.17, small panes clean, mirror physical, no halo, light within 1 %); look by Suhayb (hue only or physical) | `test_scene_loader.py`, `test_engine.py`, `test_sky_layers.py`, `test_tone.py`, final run | pane noise **0.19** (Example7) and **0.07** (Tiny Flat) (13.6 and 7.0; SunFlow 0.42 and 0.18) (1.0); visible sky 1.23 and 1.29 × SunFlow's (0.864, 0.495; Plan 2 2.89, 3.54) |
+| AC-19-1 ceiling light | **Met** as built: SunFlow's sphere per room; shadows by Suhayb at night | `CeilingLightsTest`, `SceneExporterWinTest`, `test_scene_loader.py`, calibration `20261120-233946-calibration` | floor −0.3 %, wall −0.1 % (10 %); √area rows within 0.8 %; shadow, soft shadow, not seen, watts tests; night pair 0.1421 / 0.0696 mean display luminance |
+| T8 shiny materials | **Met** by the unit renders and the validator; look and colour by Suhayb | `MaterialMapperTest`, `test_materials.py`, `test_scene_loader.py`, `validateTestPackages` | roughness 0.8079 / 0.4371 / 0.2096 at s 2 / 16 / 128; highlight colour r/g 4.14 for a red specular; off the highlight 1.01–1.04 of the matte colour (0.54–0.92 before R21) (5 %); 0 validator errors |
+| [AC-31-1] automatic exposure | (a), (b), (c) **met** at the re-derived values; (a) and (b) on a knife edge (R19, I2) | `compare.py --summary`, contract §13 | (a) **1.099** (0.9–1.1); (b) **35.15 %, 69.91 %, 35.29 %** (35–70 %); (c) 0 % and 0 % (≤ 1 %) |
+| AC-10-1 export validates | **Met** | `validateTestPackages` | 20 packages, 0 validator errors, schema valid, hash ok; a negative MTL specular channel written as 0 (T5 M3) |
+| [AC-31-2] brightness without rendering | **Still met** | `m3_check.py`, `Plan2ChecklistWinTest` | re-tone 0.177 s (fix wave) and 0.170 to 0.432 s (Task 7) ([TH-35] 2 s) |
+| AC-40-1, AC-40-2 | **Still met** (Task 7; not re-run in the fix wave) | `m3_check.py --golden` | first load 3.2–5.4 s; reuse, first preview 3.8–5.9 s (10 s each) |
+| AC-07-1, TH-04, TH-05 | **Still met** at 1024 × 768; at 4096 × 3072 TH-05 missed by 3.83 s (3.42 s before) | `m3_check.py`, `stop4k-20261121-041917` | largest gap 0.808 s (1 s); VRAM delta 0 MB; stop 0.487 s (2 s) (fix wave; Task 7 0.687 s and 0.527 s); 4096 × 3072: previews every 4.0–4.2 s, stop 5.83 s, VRAM peak 4131 MB |
 
-[AC-20-3], [AC-20-4], [TH-37] and [TH-38] are proposals in `docs/requirements/review.md` §7 until Suhayb's workbook
+[AC-20-3], [AC-20-4], [AC-12-4], [TH-37], [TH-38] and [TH-39] are proposals in `docs/requirements/review.md` §7 until Suhayb's workbook
 carries them (with [AC-31-1], [AC-31-2], [AC-20-2], [TH-35], [TH-36] and [TH-13c] of Plan 2).
 
 ### For Suhayb's judgement
 
 Things the rules could not settle; each needs his eye or his call. Tell Claude a verdict on each (the checklist's last
-step). The pages are in `C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixes-20261121-024141`.
+step). The pages are in `C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixes-20261121-044006` (built after the
+fix wave from its final run `20261121-043024`; the first pages, `look-fixes-20261121-024141`, are left as they were).
 
 1. **Night grain at the cap (R14, R17).** The measure (`grain`: the share of flat-area pixels that are bright dots) fell
-   from 2.81e-3 and 2.72e-3 (`example7-night`, `modern-flat-night`, Plan 2) to 1.877e-3 and 0.03e-3 in the final run;
-   `rent-A9` is 0. Night over day is **1.0085** against the bar 1.0, at the 2.0 × night-sample cap: the largest night
-   grain is the new case `modern-flat-night-ceiling-off` (2.197e-3 against the day maximum 2.179e-3, Modern Flat's
-   ceiling-off pair by day); `example7-night` is at 1.877e-3 and keeps 191 isolated bright pixels (385 in Plan 2, 635
-   before Plan 2's night clamp). The figure moves 5 to 10 % between runs of one package. Night renders take **1.6 to
-   1.95 times as long** (Standard: 19 to 21 s, against 10 to 13 s in Plan 2). Page 1. Verdict: accept the night grain as it is; or
-   want it cleaner still (a longer render, or a clean-up pass: design §6.1 rules out a despeckle that removes real
-   glints, so this means a new decision); or no-go.
-2. **The sky through windows (R18) and what came with it.** The sky seen through Tiny Flat's and Example7's windows now
-   shows the picture's blue, but real window glass passes about 60 % of the light, so it shows at 0.495 × (Tiny Flat)
-   and 0.864 × (Example7) of SunFlow's brightness, where Plan 2's was 3.5 × and 2.9 ×. Two more things on page 2:
-   **the panes look grainy** (a deviation of 18.5 levels on Example7's pane, 8.2 on Tiny Flat's, against 0.3 in Plan 2
-   and SunFlow: the sky behind the glass is composed from the raw remainder), and the lower part of Tiny Flat's window is
-   still yellow (lit ground, not sky). Verdict on the brightness: accept, or as bright as SunFlow's (a local change in
-   `tone.py`); on the grain: acceptable, or fix it before the merge (the backlog's first item).
+   from 2.81e-3 and 2.72e-3 (`example7-night`, `modern-flat-night`, Plan 2) to 2.05e-3 and 0.035e-3 in the fix wave's
+   final run; `rent-A9` is 0. Night over day is **1.087** against the bar 1.0 (1.0085 in the run before the fix wave:
+   the figure moves 5 to 13 % between runs of the same packages), at the 2.0 × night-sample cap: the largest night grain
+   is `modern-flat-night-ceiling-off` (2.284e-3 against the day maximum 2.102e-3, Modern Flat's ceiling-off pair by
+   day); `example7-night` keeps 190 isolated bright pixels (385 in Plan 2, 635 before Plan 2's night clamp). **The day
+   reference moved** (final review m2): the day clamp 80000 (item 5) leaves more grain in the day images (day maximum
+   2.10e-3 now, 1.84e-3 in Task 2's measure at the old clamp), so part of the fall from Plan 2's 1.52 is noisier days,
+   not cleaner nights: against Task 2's day level the figure would be about 1.24. Night renders take **1.55 to 1.9
+   times** Plan 2's in the final run (19.0 to 20.9 s against 9.9 to 13.2 s) and 1.85 to 1.95 times in Task 2's measure
+   against 64 samples. Page 1. Verdict: accept the night grain as it is; or want it cleaner still (a longer render, or a
+   clean-up pass: design §6.1 rules out a despeckle that removes real glints, so this means a new decision); or no-go.
+2. **The sky through windows (R20).** Through glass the sky now shows the picture's colour with the glass's hue only,
+   undimmed (what Claude ships, **A**): 1.29 × (Tiny Flat) and 1.23 × (Example7) SunFlow's brightness in the sky boxes,
+   where the first pages had 0.495 and 0.864 and Plan 2 3.54 and 2.89. Page 2 shows beside it the **physical variant,
+   B**, the same render with the picture dimmed by what the glass passes (about 60 % of its light), which is one line in
+   `tone.py` (`GLASS_DIMS_THE_SKY`). **The panes are clean now** (the fix wave's C1): pane noise 0.19 (Example7) and 0.07
+   (Tiny Flat) levels against SunFlow's 0.42 and 0.18 and 13.6 and 7.0 on the first pages. Not part of this item: the
+   lower part of Tiny Flat's window is still yellow (the sunlit ground outside, not sky; final review m3). Verdict: A
+   (hue only, as shipped), B (physical, dimmed by the glass) or neither (say what is wrong); and, separately, whether you
+   want the design's fallback B for the ground (a tone curve that keeps the hue in bright areas, its own piece of work:
+   it changes every image's look) or leave it.
 3. **The ceiling light: shadows and strength (R19).** Page 3. One sphere per room as SunFlow's; the sphere casts shadows
    (tested), and the on/off pair at night now differs: mean display luminance 0.1429 with and 0.0697 without the ceiling
    light (SunFlow 0.4858 and 0.1181). Claude's reading of the crops: SunFlow's floor shows distinct shadows under the
@@ -1734,13 +1939,20 @@ step). The pages are in `C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixe
    carries white dots (grain 2.2e-3) that the ceiling-on crop does not. Night band (b) holds on a knife edge, 69.9 % and 35.1 % (band 35 to 70 %), because
    the ceiling light roughly doubles the night image, the band's whole width. Verdict: the shadows are back and the
    strength is right; or the shadows are not enough; or the light is too strong or too weak (it is `kCeilingFactor`).
-4. **Shininess.** Page 4. Pieces without their own specular data (many catalogue models) take Java 3D's white default
-   and now look shinier, as SunFlow draws them; Claude finds the change modest on Example7's sofas and Tiny Flat's
-   mattress. Verdict: good as it is; or still too matte; or too shiny anywhere.
+4. **Shininess and colour.** Page 4. Pieces without their own specular data (many catalogue models) take Java 3D's white
+   default and now shine, as SunFlow draws them. The fix wave (R21) gave them their colour back: under the shine they
+   had kept only about half of it off the highlight (a red panel 0.54 of its matte red); now 1.01 to 1.04 of the matte
+   colour, so a saturated piece looks as saturated as SunFlow's (page 4 adds Alps Hotel's red shutters and Example7's
+   brass fireplace insert to the sofas and the mattress). A light colour under a white shine (0.5 and above) still
+   shows a little less of its own colour than matte (capped at 1). Verdict on the shine: good as it is; or still too
+   matte; or too shiny anywhere. On the colour: right; or washed out; or too strong.
 5. **The day clamp 80000 and daylight.** Page 5. Daylight is no longer cut (Example7 lost 18.4 % of its light at
-   24158.1, now 1.87 %), at the price of isolated bright pixels by day (Modern Flat 5, its ceiling-off pair 4; Plan 2: 0;
-   proposed bar 5) and more grain by day than before. Verdict: keep 80000; or a harder clamp (it costs light, 50000
-   takes 4 % of Example7's and 3.5 % of Alps Hotel's); or no-go.
+   24158.1), at the price of isolated bright pixels by day (Modern Flat 5, its ceiling-off pair 5 in the final run; Plan
+   2: 0; proposed bar 5) and more grain by day than before. Since the fix wave 80000 takes **2.1 to 2.2 %** of Example7's
+   light (two measurements), over the bar of 2 % (`checks.dayClampLightLossMax`): the shiny pieces now keep their colour
+   and light the room 4 % more. 90000 would take 1.94 % (100000: 1.69 %), about one isolated bright pixel more on Modern
+   Flat. Verdict: keep 80000 (2.2 %); or 90000 (the 2 % met); or a harder clamp (it costs light: 50000 took 4 % of
+   Example7's and 3.5 % of Alps Hotel's); or no-go.
 6. **`rent-A9`'s night image** is brighter on screen than before (0.1257 against 0.1230) and clean (grain 0, no
    speckles); SunFlow's (0.6744) is far brighter, as in Plan 2. Pass or not.
 7. **Disk.** `%LOCALAPPDATA%\Sunroom\compare\` takes about 42 GB (92 entries; a comparison or clean-check run is 0.7 to 2.1
@@ -1749,7 +1961,10 @@ step). The pages are in `C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixe
    same packages at Plan 2's values), `clean-dayclamp-20261121-014823`, `clean-dayclamp2-20261121-015914` and
    `clean-dayclamp80k-20261121-020250` (the day-clamp sweeps), `clean-nightx2final-20261120-212213` and
    `clean-baseline64-20261120-213122` (night samples after and before), the calibration runs
-   `20261120-233511-calibration` and `20261120-233946-calibration`, and the pages `look-fixes-20261121-024141` (28 MB). Once you have
+   `20261120-233511-calibration` and `20261120-233946-calibration`, and the pages `look-fixes-20261121-024141` (28 MB);
+   the fix wave kept six more (6.6 GB): `20261121-043024` (its final run), `20261121-041404` (the fixes at Task 6's tone
+   values, where the tone search began), `clean-fwdayclamp-20261121-043430` and `clean-fwe7clamp-20261121-043819` (the
+   day clamp's light loss), `stop4k-20261121-041917` (4096 × 3072) and the pages `look-fixes-20261121-044006`. Once you have
    judged, Claude lists the ones you may delete (you delete them); keep `sunflow\` (the references: the new one took
    3772 s), `calib\`, and the folders Plan 2's list says to keep.
 
@@ -1757,7 +1972,7 @@ step). The pages are in `C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixe
 
 Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Command Prompt: Start → type `cmd` →
 Enter) and for **PowerShell** (Start → type `powershell` → Enter); use either. The renderer is already installed and
-current: Claude reinstalled this branch's renderer, 0.3.0, with the final values on 21 Nov 2026
+current: Claude reinstalled this branch's renderer, 0.3.0, with the final values after the fix wave on 21 Nov 2026
 (`render-core/tools/install_windows.sh`), so only the plugin needs installing (step 2). Nothing in this checklist needs a
 render: the pages show the images. Read “For Suhayb's judgement” above first: each page's question is one of its items.
 
@@ -1786,9 +2001,9 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
-   Pass: the listing shows `Sunroom-0.3.0.sh3p` (226,959 bytes) and no other `Sunroom-*.sh3p`. No-go: the copy fails,
+   Pass: the listing shows `Sunroom-0.3.0.sh3p` (226,977 bytes) and no other `Sunroom-*.sh3p`. No-go: the copy fails,
    or a second `Sunroom-*.sh3p` is still listed (delete it the same way and list again). The file is the build of the
-   branch `phase2-look-fixes` after its last code change (21 Nov 2026), not of `main`.
+   branch `phase2-look-fixes` after the fix wave's last code change (21 Nov 2026), not of `main`.
 3. **Start SH3D and look at GPU Photo.** Start Sweet Home 3D (Start menu → **Sweet Home 3D**), **File → Open…** →
    `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`, then **Tools → GPU Photo…**. Pass: the dialog opens and its device line
    names the GPU (`NVIDIA GeForce RTX 3070 Ti · 8 GB · driver 621.01 · LuxCore 2.10.1 · OptiX`), with **Render** ready.
@@ -1804,18 +2019,19 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
    **Close**, and close `rent-A9` (**File → Close**; if SH3D asks to save, answer **Do not save**). (GPU Photo keeps the
    five newest job folders in `%LOCALAPPDATA%\Sunroom\jobs` and deletes older ones: a render makes a new one.)
 4. **Open the five pages.** Each page has one question at the top, with the open point. Open the index in your browser
-   (or press **Win+R** and paste the path):
+   (or press **Win+R**, paste `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006\index.html` and press
+   **Enter**):
 
    CMD:
 
    ```
-   start "" "%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-024141\index.html"
+   start "" "%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006\index.html"
    ```
 
    PowerShell:
 
    ```
-   Start-Process "$env:LOCALAPPDATA\Sunroom\compare\look-fixes-20261121-024141\index.html"
+   Start-Process "$env:LOCALAPPDATA\Sunroom\compare\look-fixes-20261121-044006\index.html"
    ```
 
    Every page shows the images in this order: **Plan 2** (the final image you judged on 20 Nov) | **now** (this work's
@@ -1823,31 +2039,37 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
    Click an image to see it at full size. For each page write down **pass** or **no-go**, with a word on why, and the
    verdict named in “For Suhayb's judgement”.
 
-   a. **Night grain** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-024141\1-night-grain.html`). Look at the walls and
-      ceilings of `example7-night`, `modern-flat-night`, `rent-A9` and `modern-flat-night-ceiling-off` (crops A and B).
-      Pass: no white dots on `modern-flat-night` and `rent-A9` (your no-go and your pass of 20 Nov), and on
-      `example7-night` few enough that you would accept them for the time they cost. No-go: you still see white dots on
-      `modern-flat-night` or `rent-A9`, or `example7-night`'s dots stop you using GPU Photo. Verdict (item 1): accept, or
-      cleaner still, or no-go.
-   b. **Sky through windows** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-024141\2-sky.html`). Look at the window crops of Tiny Flat and Example7. Pass:
-      the sky is the picture's blue (not white or yellow as in Plan 2) and its brightness is acceptable; the grain in the
-      panes does not bother you. No-go: still white or yellow, too dark to look like day, or the grainy panes spoil the
-      image. Verdicts (item 2): brightness accept or as bright as SunFlow's; grain acceptable or fix first.
-   c. **Ceiling light shadows** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-024141\3-ceiling-light.html`). Look at the chairs and table of
+   a. **Night grain** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006\1-night-grain.html`). Look
+      at the walls and ceilings of `example7-night`, `modern-flat-night`, `rent-A9` and `modern-flat-night-ceiling-off`
+      (crops A and B). Pass: no white dots on `modern-flat-night` and `rent-A9` (your no-go and your pass of 20 Nov), and
+      on `example7-night` few enough that you would accept them for the time they cost. No-go: you still see white dots
+      on `modern-flat-night` or `rent-A9`, or `example7-night`'s dots stop you using GPU Photo. Judge by eye, not by the
+      figure: its day reference rose with the day clamp (item 1). Verdict (item 1): accept, or cleaner still, or no-go.
+   b. **Sky through windows** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006\2-sky.html`). Look at
+      the window crops of Tiny Flat and Example7: Plan 2 | now (hue only) | the physical variant | SunFlow. Pass: the sky
+      through the glass is the picture's blue (not white or yellow as in Plan 2) in the variant you choose, and the panes
+      are clean (no grain inside the glass). No-go: still white or yellow, or grainy, or neither variant looks right.
+      The yellow below Tiny Flat's sky (the ground outside) does not count for this pass. Verdicts (item 2): A (hue only,
+      as shipped), B (physical) or C (neither, with a word on why); and the ground: fallback B, or leave it.
+   c. **Ceiling light shadows** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006\3-ceiling-light.html`). Look at the chairs and table of
       `modern-flat-night` against `modern-flat-night-ceiling-off`, now and SunFlow, and at `rent-A9`'s coffee table. Pass:
       shadows under the furniture, softer than SunFlow's is fine, and the on/off pair differs (the light on the walls and
       the ceiling, the shadows). No-go: no shadows, or the pair looks the same, or the light looks too strong or too weak.
       Verdict (item 3): right as it is, or not enough shadows, or too strong or too weak.
-   d. **Shininess** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-024141\4-shininess.html`). Look at Example7's armchair and sofa and Tiny Flat's mattress and
-      pillows. Pass: the leather and the mattress show a sheen, as SunFlow's do (less is fine, matte is not), and nothing
-      looks like plastic. No-go: still matte, or a piece too shiny. Verdict (item 4): good, or too matte, or too shiny.
-   e. **Day clamp and daylight** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-024141\5-daylight.html`). Look at Example7 by day (the sunlit rug and the
+   d. **Shininess and colour** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006\4-shininess.html`).
+      Look at Example7's armchair, sofa and brass fireplace insert, Tiny Flat's mattress and pillows, and Alps Hotel's
+      red shutters. Pass: the leather and the mattress show a sheen, as SunFlow's do (less is fine, matte is not), nothing
+      looks like plastic, and the pieces keep their colour (the red and the brass about as saturated as SunFlow's). No-go:
+      still matte, a piece too shiny, or colours washed out or too strong. Verdicts (item 4): shine good, too matte or
+      too shiny; colour right, washed out or too strong.
+   e. **Day clamp and daylight** (`Win+R`: `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006\5-daylight.html`). Look at Example7 by day (the sunlit rug and the
       fireplace wall) and at Modern Flat's lamp shade (crop C, where its isolated bright pixels are). Pass: Example7 is
-      bright and natural, the sun patches not cut, and the few bright pixels on Modern Flat do not bother you. No-go: the
-      bright dots on Modern Flat are too visible, or by day the image looks flat or dim. Verdict (item 5): keep 80000, or
-      a harder clamp, or no-go.
+      bright and natural, the sun patches not cut, and the few bright pixels on Modern Flat (all five are inside crop C,
+      ringed on its second row) do not bother you. No-go: the bright dots on Modern Flat are too visible, or by day the
+      image looks flat or dim. Verdict (item 5): keep 80000, or 90000 (the 2 % bar met), or a harder clamp, or no-go.
 5. **Go / no-go.** Tell Claude, in one message:
-   - the five verdicts of step 4 (pass or no-go, with your notes), and the item 2 grain and brightness verdicts;
+   - the five verdicts of step 4 (pass or no-go, with your notes), the item 2 choice (A, B or C) and its ground answer,
+     and the item 4 shine and colour verdicts;
    - step 3: pass or no-go, with any message text you saw;
    - item 6 (`rent-A9`'s night image: pass or not) and item 7 (whether Claude may tell you which folders to delete: you
      delete them);
@@ -1858,5 +2080,6 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
 
 ### Suhayb's checklist (look fixes): results
 
-Results: to be recorded here after Suhayb's verdicts (they are collected in the chat after Task 7: the five page
-verdicts, the item 2 grain and brightness verdicts, step 3, item 6 and item 7, and go or no-go for the merge).
+Results: to be recorded here after Suhayb's verdicts (they are collected in the chat after the fix wave: the five page
+verdicts, the item 2 choice and its ground answer, the item 4 shine and colour verdicts, the item 5 clamp, step 3, item 6
+and item 7, and go or no-go for the merge).

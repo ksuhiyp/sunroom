@@ -135,7 +135,8 @@ public final class MaterialMapper {
 
   /**
    * The {@code extensions} of a lit or textured material for SunFlow's {@code uber} layer (T8), or null when it has
-   * none: needs a Material, a shininess above 1 and a specular colour that is not black. The colour is linearised.
+   * none: needs a Material, a shininess above 1 and a specular colour that is not black. The colour is linearised; a
+   * negative channel (an MTL file may give one) is written as 0, glTF's minimum for {@code specularColorFactor} (AC-10-1).
    */
   private static Map<String, Object> specularExtensions(MaterialInput input) {
     float[] specular = input.specularColor();
@@ -144,7 +145,8 @@ public final class MaterialMapper {
       return null;
     }
     Map<String, Object> layer = map("specularColorFactor", new ArrayList<Object>(Arrays.<Object>asList(
-        AxisConvention.lin(specular[0]), AxisConvention.lin(specular[1]), AxisConvention.lin(specular[2]))));
+        AxisConvention.lin(Math.max(0f, specular[0])), AxisConvention.lin(Math.max(0f, specular[1])),
+        AxisConvention.lin(Math.max(0f, specular[2])))));
     return map(SPECULAR_EXTENSION, layer);
   }
 

@@ -218,6 +218,18 @@ class MaterialMapperTest {
 
   @Test
   @Tag("T8")
+  @Tag("AC-10-1")
+  void T8_aNegativeSpecularChannelIsWrittenAsZero() throws IOException {
+    // An MTL file may give a negative Ks channel; glTF's specularColorFactor has a minimum of 0, so the package stays
+    // valid (AC-10-1) with that channel at 0 and the others as they are.
+    JsonNode factor = specularColorFactor(map(shiny("furniture", 64f, new float[] {-0.2f, 0.5f, 1f})));
+    assertEquals(0, factor.get(0).asDouble(), 0, "the negative channel");
+    assertEquals(lin(0.5), factor.get(1).asDouble(), EPSILON);
+    assertEquals(lin(1), factor.get(2).asDouble(), EPSILON);
+  }
+
+  @Test
+  @Tag("T8")
   void T8_noSpecularForBlackSpecularOrLowShininess() throws IOException {
     float[] white = {1f, 1f, 1f};
     float[] black = {0f, 0f, 0f};

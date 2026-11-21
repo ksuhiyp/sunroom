@@ -21,8 +21,10 @@ function for previews, `final.png` and re-tones: automatic exposure, filmic curv
 folder (§7). The image pipeline note of `done.notes` is gone: the package's `imagePipeline` is applied.
 
 The Phase 2 look fixes changed no message, only the version (renderer **0.3.0**): the renderer reads `lights.ceiling`
-of the package, the ceiling light as SunFlow's sphere (`docs/scene-contract.md` §8), which a renderer 0.2.0 does not
-draw. GPU Photo 0.3.0 therefore needs renderer 0.3.0 or later and says “Update the renderer…” with an older one.
+of the package, the ceiling light as SunFlow's sphere (`docs/scene-contract.md` §8). A renderer 0.2.0 does not know that
+field: its copy of the schema lets `lights` hold no other, and the exporter 0.3.0 always writes it (empty with the
+Ceiling lights box off), so 0.2.0 refuses every 0.3.0 package as `bad-scene`. GPU Photo 0.3.0 therefore needs renderer
+0.3.0 or later and says “Update the renderer…” with an older one.
 
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
@@ -207,8 +209,11 @@ rendered in Phase 1`; mesh lights and ceiling lights are rendered now.)
 
 The scene loader's notes include `mesh light <objectId> has no geometry`, one for each `lights.mesh` entry whose glTF
 node and material no drawn primitive of any area carries: the entry lights nothing; `ceiling light <roomId> has no
-area`, for a `lights.area` entry whose polygon encloses none: it lights nothing; and `ceiling light <roomId> is
-two-sided: rendered one-sided`, for an entry with `oneSided` false (LuxCore emits from the front face only).
+area`, for a `lights.area` entry whose polygon encloses none: it lights nothing; `ceiling light <roomId> is
+two-sided: rendered one-sided`, for an entry with `oneSided` false (LuxCore emits from the front face only); and
+`ceiling light <roomId> is visible to the camera: rendered invisible`, for a `lights.ceiling` sphere with
+`visibleToCamera` true and a colour that is not black (the exporter writes false: SunFlow's sphere has no body, so the
+renderer never draws one; `docs/scene-contract.md` §8).
 
 (Renderer 0.1.0 also noted `image pipeline settings are not applied in Phase 1`; since 0.2.0 the package's
 `imagePipeline` is applied.)

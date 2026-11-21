@@ -1276,12 +1276,13 @@ class GpuPhotoControllerTest {
   @Test
   @Tag("AC-19-1")
   void aRendererOlderThan030SaysUpdateAndDisablesRender() throws Exception {
-    assertEquals("0.3.0", GpuPhotoController.MIN_RENDERER, "0.3.0 renders lights.ceiling (the ceiling light as a sphere)");
+    assertEquals("0.3.0", GpuPhotoController.MIN_RENDERER,
+        "0.3.0 reads lights.ceiling (the ceiling light as a sphere), which 0.2.0's schema refuses");
     open(controller, new Hello(1, "0.2.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     ViewState state = state();
-    assertFalse(state.renderEnabled(), "a renderer 0.2.0 would draw no ceiling light from lights.ceiling");
+    assertFalse(state.renderEnabled(), "a renderer 0.2.0 would refuse the package's lights.ceiling as bad-scene");
     assertTrue(state.error());
     assertEquals(format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"), state.message());
     assertTrue(state.message().contains("Update the renderer"), state.message());

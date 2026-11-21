@@ -100,7 +100,9 @@ public final class GpuPhotoController {
   public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
   /**
    * The oldest renderer GPU Photo works with: 0.3.0 renders {@code lights.ceiling}, the ceiling light as SunFlow's
-   * sphere (0.2.0 tones its images and re-tones them, {@code tone}, but would draw no ceiling light of this package).
+   * sphere. 0.2.0 tones its images and re-tones them ({@code tone}), but its schema lets {@code lights} hold no other
+   * field, and the exporter always writes {@code lights.ceiling} (empty with the box off): it would refuse every package
+   * of this plugin as {@code bad-scene}.
    */
   public static final String MIN_RENDERER = "0.3.0";
   /** The brightness goes from minus this to this, EV. */

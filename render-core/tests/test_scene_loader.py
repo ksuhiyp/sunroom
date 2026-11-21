@@ -1314,9 +1314,14 @@ def test_the_sun_stays_with_a_sky_texture(tmp_path):
     assert (stats.sun, stats.notes) == (True, ())
 
 
+NIGHT_DIM_SAMPLES = 64  # final review m5: at SKY_SAMPLES (16) the 2 x 2 centre's ratio varied by 1 % (sd), up to 6 %
+
+
 def test_a_night_sky_texture_is_dim(tmp_path):
     """Sun off: the texture lights a white floor at `sky.textureNightFactor` x what it gives by day (the day scene
-    rendered without its sun), within 5 %."""
+    rendered without its sun), within 5 %, on the mean of the whole floor at NIGHT_DIM_SAMPLES (two renders of different
+    scenes, so their noise is independent: over 60 runs the ratio varied by a standard deviation of 0.3 % per channel, the
+    worst by 1.5 %; with the 2 x 2 centre at 16 samples, 1 % and 6 %: the flake)."""
     day = sky_package(sky_map(), floor=True, **LOOK_DOWN)
     day_scene, _ = build_scene(day, tmp_path / "day", CONFIG)
     day_scene.DeleteLight("sun")
@@ -1324,9 +1329,10 @@ def test_a_night_sky_texture_is_dim(tmp_path):
     night_scene, stats = build_scene(night, tmp_path / "night", CONFIG)
     assert stats.sun is False and lights_of_type(night_scene, "sun") == []
 
-    by_day = centre_of(render_rgb(day, tmp_path / "day", white_sky=False, scene=day_scene, samples=SKY_SAMPLES))
-    at_night = centre_of(render_rgb(night, tmp_path / "night", white_sky=False, scene=night_scene,
-                                    samples=SKY_SAMPLES))
+    by_day = render_rgb(day, tmp_path / "day", white_sky=False, scene=day_scene,
+                        samples=NIGHT_DIM_SAMPLES).mean(axis=(0, 1))
+    at_night = render_rgb(night, tmp_path / "night", white_sky=False, scene=night_scene,
+                          samples=NIGHT_DIM_SAMPLES).mean(axis=(0, 1))
     assert by_day.min() > 0
     assert at_night / by_day == pytest.approx([NIGHT_FACTOR] * 3, rel=0.05)
 
@@ -1486,7 +1492,14 @@ def test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only(tmp_path, device):
     picture = sky_map()
     samples = 256 if device == "gpu" else WINDOW_SAMPLES  # the GPU samples a small film unevenly at first
     clear = marker_coverage(window_wall_package(picture), tmp_path / "clear", samples, device == "gpu")
-    assert pixels_of(clear, OPEN_PIXELS) == pytest.approx(1.0, abs=1e-4)
+    # Every open pixel reads 1 (the ray reaches the sky or not), but LuxCore now and then puts one of them a little above
+    # 1 on the CPU (1.006 to 1.035 in 5 of 150 runs, one pixel each, never below; final review m5: this bar, exact for
+    # every pixel, was the flake, while the means below vary by a standard deviation of 0.0014 on the CPU and 0.0002 on
+    # the GPU over 40 runs, ten to a hundred times inside their bars)
+    opened = pixels_of(clear, OPEN_PIXELS)
+    assert np.median(opened) == pytest.approx(1.0, abs=1e-4)
+    assert (np.abs(opened - 1) <= 1e-4).mean() >= 0.99
+    assert opened.min() >= 1 - 1e-4 and opened.max() <= 1.05
     glazed = pixels_of(clear, GLAZED_PIXELS)
     assert glazed.mean() == pytest.approx(1.0, abs=0.02) and np.median(glazed) >= 0.9
     assert pixels_of(clear, WALL_PIXELS).max() == 0

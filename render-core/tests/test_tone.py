@@ -454,3 +454,31 @@ def test_AC_12_3_a_nan_sky_coverage_covers_nothing_beside_an_unlit_layer():
     rgb, _ = tone.display(damaged, 0.0, TUNABLES)
     plain, _ = tone.display(image(grey(0.4), "filmic"), 0.0, TUNABLES)
     assert np.array_equal(rgb[0, 1], plain[0, 1])
+
+
+def with_glass(radiance, transmission, colour=PICTURE):
+    """`radiance` with the sky layers over WINDOW seen through glass that passes `transmission` (its clearest channel):
+    coverage 1, the picture's colour through the glass's hue (here grey glass: the picture's own) and the transmission
+    layer."""
+    seen = with_sky(radiance, colour=colour)
+    glass = np.zeros(SHAPE, dtype=np.float32)
+    glass[WINDOW] = transmission
+    seen.sky_transmission = glass
+    return seen
+
+
+def test_AC_12_3_glass_shows_the_pictures_colour_undimmed_unless_switched_to_the_physical_variant(monkeypatch):
+    """Ruling R20: through glass the composite shows the picture's colour with the glass's hue only (the transmission
+    layer is not applied); tone.GLASS_DIMS_THE_SKY, the one-line switch for the physical variant Suhayb was shown, dims
+    it by the glass in linear light, srgb(T x lin(D)), within a level. An image without the transmission layer (Task 3's
+    final.npz) shows the colour as it is either way."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    rgb, _ = tone.display(with_glass(radiance, 0.6), 0.0, TUNABLES)
+    assert np.abs(rgb[WINDOW].astype(int) - picture_8_bit()).max() <= 1
+    monkeypatch.setattr(tone, "GLASS_DIMS_THE_SKY", True)
+    dimmed, _ = tone.display(with_glass(radiance, 0.6), 0.0, TUNABLES)
+    physical = tone.srgb_encode(0.6 * tone.srgb_decode(np.array(PICTURE))) * 255
+    assert np.abs(dimmed[WINDOW] - physical).max() <= 1
+    older, _ = tone.display(with_sky(radiance), 0.0, TUNABLES)
+    assert np.abs(older[WINDOW].astype(int) - picture_8_bit()).max() <= 1

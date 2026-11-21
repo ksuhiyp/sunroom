@@ -18,7 +18,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import devices, engine, tone
+from sunroom_render import devices, engine, sky_layers, tone
 from sunroom_render.config import Config, load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
@@ -27,6 +27,7 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render.scene_loader import SKY_MARKER_GROUP, _screen_window, camera_fov_deg
+from sunroom_render.sky_colour import sky_colour_image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import clean_check  # noqa: E402  (gridPeak and speckles, as tools/clean_check.py measures them)
@@ -610,7 +611,7 @@ def test_AC_12_3_window_rims_blend_without_a_halo_on_the_denoised_image(tmp_path
     """Review focus 2 on the default path, final.png denoised: a rim pixel of the window (the sky covering it in part)
     lies between the pixels beside it and the picture's colour, within 3 levels, at -1, 0 and +1 EV (measured: 0). The
     denoiser moves light across the window's edges (and smooths the glass's random pass-through), so the denoised
-    radiance minus the raw film's sky share leaves dark specks and halos there: with engine.rebase_on_denoised's call
+    radiance minus the raw film's sky share leaves dark specks and halos there: with sky_layers.rebase_on_denoised's call
     removed, up to 63 to 115 levels below and 16 to 24 above; with its correction subtracted, up to 99 to 105 below and
     21 to 40 above (Task 3 fix round 1); the raw remainder as background left the raw film's grain (up to 89 levels at
     64 x 48). At 128 x 96, 64 samples, the fixture's window seen from the room."""
@@ -624,6 +625,81 @@ def test_AC_12_3_window_rims_blend_without_a_halo_on_the_denoised_image(tmp_path
         excess = rim_excess(image, exposure)
         assert len(excess) > 40, exposure  # the window's four edges are there to be checked
         assert excess.max() <= 3, (exposure, excess.max(), int((excess > 3).sum()))
+
+
+def through_glass(glass, colour, dimmed=False):
+    """The colour (8-bit levels) the composite shows for the picture's `colour` (8-bit levels, (..., 3)) seen through
+    glass passing `glass` per channel (ruling R20): the glass's hue only, its transmission normalised so that its
+    clearest channel is 1, applied in linear light; `dimmed` gives the physical variant, the whole transmission applied:
+    srgb(T x lin(D))."""
+    transmission = np.asarray(glass, dtype=np.float64)
+    if not dimmed:
+        transmission = transmission / transmission.max(axis=-1, keepdims=True)
+    return tone.srgb_encode(transmission * tone.srgb_decode(np.asarray(colour) / 255)) * 255
+
+
+def picture_seen(path):
+    """The sky picture's colour along each pixel's ray of the package at `path` (8-bit levels, (height, width, 3)),
+    worked out here apart from the engine's sky view: blue above the horizon, green below, blended near it."""
+    render = json.loads(path.read_text(encoding="utf-8"))
+    with Image.open(io.BytesIO(sky_picture())) as picture:
+        pixels = np.asarray(picture.convert("RGB"))
+    return sky_colour_image(pixels, render["camera"], render["image"]["width"], render["image"]["height"]) * 255
+
+
+@pytest.mark.parametrize("glass", [(0.6, 0.6, 0.6), (0.5, 0.8, 0.5)], ids=["real glass", "tinted glass"])
+def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_path, probe, glass, monkeypatch):
+    """Final review C1 and ruling R20 on the default path (denoised, 64 samples, 128 x 96): through glass that passes 0.6,
+    as SH3D's window glass does, the pane shows the picture's colour with the glass's hue only, undimmed, within 2 levels
+    (design section 8: "through glass shows those colours"), at -1, 0 and +1 EV, and without grain: its pane-noise figure
+    (clean_check.pane_noise, the mean difference of a pixel's luma from its 8 neighbours', inside the pane) at most 1
+    level. Before the fix the coverage was the glass's 0.6, and the composite put the glass's undenoised reflection back at
+    weight 0.4: 4.3 levels of grain, the pane at 62 % of the picture's levels. The coverage inside the pane is 1 and the
+    transmission layer holds the glass's; the physical variant (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D))."""
+    folder = tmp_path / "job"
+    path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
+                   glass_colour=glass)
+    done, _, _ = render(path, probe, device="cpu", denoise=True)
+    assert done["type"] == "done" and oidn_runs(folder) == 1, done
+    assert_png_is_the_toned_npz(done, folder)
+    image = LinearImage.load(folder / "final.npz")
+    pane = clean_check.pane_region(image.sky_mask)
+    assert pane.sum() >= 300
+    assert image.sky_mask[pane].min() == 1.0  # the coverage, not the glass's transmission
+    assert image.sky_transmission[pane] == pytest.approx(max(glass), abs=0.05)
+    picture = picture_seen(path)[pane]
+    for exposure in (-1.0, 0.0, 1.0):
+        rgb = tone.display(image, exposure, TUNABLES)[0]
+        assert np.abs(rgb[pane] - through_glass(glass, picture)).max() <= 2, exposure
+        assert clean_check.pane_noise(rgb, image.sky_mask) <= 1, exposure
+    monkeypatch.setattr(tone, "GLASS_DIMS_THE_SKY", True)
+    rgb = tone.display(image, 0.0, TUNABLES)[0]
+    passes = image.sky_transmission[pane][:, None] * np.asarray(glass) / max(glass)
+    assert np.abs(rgb[pane] - through_glass(passes, picture, dimmed=True)).max() <= 2
+    assert np.abs(rgb[pane] - through_glass(glass, picture, dimmed=True)).max() <= 4  # the glass passes what it is told to
+
+
+def test_AC_12_3_small_panes_between_mullions_show_the_picture_without_grain(tmp_path, probe):
+    """Panes under 9 px (Task 3 M5, M16): the fixture's window cut by a grid of dark bars 2 px wide into panes about 6 x 7
+    px of glass that passes 0.6, denoised, 64 samples. No pixel there is 4 px from a bar, so before the fix none settled
+    and every pane pixel kept the raw, noisy mark as its coverage (0.4 to 0.7 for a coverage of 1). Now the pixels with
+    no bar beside them are fully covered and show the picture's colour within 2 levels at -1, 0 and +1 EV; the rim
+    pixels the sky covers in part lie between the bar beside them and the picture's colour (no halo, no dark speck),
+    within 3 levels."""
+    folder = tmp_path / "job"
+    path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
+                   glass_colour=(0.6, 0.6, 0.6), mullions=(8, 4))
+    done, _, _ = render(path, probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    image = LinearImage.load(folder / "final.npz")
+    full = image.sky_mask == 1
+    assert full.sum() >= 100, int(full.sum())
+    picture = picture_seen(path)[full]
+    for exposure in (-1.0, 0.0, 1.0):
+        rgb = tone.display(image, exposure, TUNABLES)[0]
+        assert np.abs(rgb[full] - picture).max() <= 2, exposure
+        excess = rim_excess(image, exposure)
+        assert len(excess) > 40 and excess.max() <= 3, (exposure, excess.max())
 
 
 def test_AC_12_3_no_sky_layers_at_night(tmp_path, probe):
@@ -692,7 +768,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
     scene, stats = engine.build_scene(pkg, path.parent, CONFIG)
     values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": 2, "film.width": 1024,
               "film.height": 768, "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(tmp_path / "rgb.exr"),
-              **engine.sky_film_outputs(1, tmp_path)}
+              **sky_layers.sky_film_outputs(1, tmp_path)}
     settings = pyluxcore.Properties()
     for name, value in values.items():
         settings.Set(pyluxcore.Property(name, value))
@@ -704,7 +780,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
     session.Stop()
     film = session.GetFilm()
     started = time.perf_counter()
-    view = engine.sky_view(stats.sky_picture, pkg.render)
+    view = sky_layers.sky_view(stats.sky_picture, pkg.render)
     per_job = time.perf_counter() - started
     radiance = np.empty((768, 1024, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
@@ -715,7 +791,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
         tone.display(plain, 0.0, TUNABLES)
         without = time.perf_counter() - started
         started = time.perf_counter()
-        layers = engine.read_sky_layers(film, view)
+        layers = sky_layers.read_sky_layers(film, view)
         tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers), 0.0, TUNABLES)
         best_extra = min(best_extra, time.perf_counter() - started - without)
     assert layers[0].max() == pytest.approx(1.0)  # the window's sky is there

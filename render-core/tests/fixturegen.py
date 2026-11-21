@@ -5,7 +5,9 @@ The room is 4 x 4 x 2.5 m with its floor corner at the origin, walls facing inwa
 opening in the south wall (y = 0) covered by a glass quad, one point light, and a ground plane
 1 mm under the floor. Vertex data is in contract frame C under one SH3D_world root. `make_package(unlit_panel=True)`
 adds an unlit panel (SH3D's "lighting disabled", contract section 5) between the camera and the window wall;
-`make_package(sky_texture=png)` puts a sky picture (contract section 7, G11) in place of the physical sky.
+`make_package(sky_texture=png)` puts a sky picture (contract section 7, G11) in place of the physical sky;
+`glass_colour` gives the glass a colour (SH3D's real window glass passes about 0.6), `mullions` a grid of bars in front of
+it.
 """
 import hashlib
 import io
@@ -32,6 +34,9 @@ GROUND_SIDE_M, GROUND_TOP_M = 1e5, -0.001  # G3
 PANEL = (1.2, 2.8, 0.8, 1.6)  # the unlit panel, facing the camera at y = PANEL_Y: x0, x1, z0, z1
 PANEL_Y = 1.0
 PANEL_COLOUR = [0.9, 0.3, 0.1]  # linear
+MULLION_M = 0.07  # the width of a mullion bar (`make_package(mullions=...)`)
+MULLION_Y = 0.01  # the bars stand this far in front of the glass, in the room
+MULLION_COLOUR = [0.15, 0.08, 0.04]  # linear, a dark frame
 GROUND_COLOR = [0.3916, 0.0908, 0.0497]
 ROOT_ROTATION = [-0.70710678, 0, 0, 0.70710678]  # -90 deg about X: maps C to glTF's Y-up
 CAMERA_ROTATION = [0, 0.70710678, 0.70710678, 0]  # 180 deg about (0,1,1): looks along -Y, +Z up
@@ -153,8 +158,21 @@ def _material(name: str, colour: list, **pbr) -> dict:
     return {"name": name, "pbrMetallicRoughness": {"baseColorFactor": colour, "metallicFactor": 0, "roughnessFactor": 1, **pbr}}
 
 
+def _mullion_quads(columns: int, rows: int) -> list:
+    """Bars MULLION_M wide on the lines that cut the window into `columns` x `rows` equal panes, facing the room."""
+    quads = []
+    for k in range(1, columns):
+        x = _X0 + k * (_X1 - _X0) / columns
+        quads.append(_wall((x + MULLION_M / 2, MULLION_Y), (x - MULLION_M / 2, MULLION_Y), _Z0, _Z1))
+    for k in range(1, rows):
+        z = _Z0 + k * (_Z1 - _Z0) / rows
+        quads.append(_wall((_X1, MULLION_Y), (_X0, MULLION_Y), z - MULLION_M / 2, z + MULLION_M / 2))
+    return quads
+
+
 def make_package(folder: Path, *, glass=True, point_light=True, sun=True, texture=None,
-                 width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None) -> Path:
+                 width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
+                 mullions=None) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -162,7 +180,10 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     `unlit_panel` adds a quad of colour PANEL_COLOUR with `KHR_materials_unlit` (as the exporter writes it), 1 m in front
     of the window wall and facing the camera; it is not part of TRIANGLES. `sky_texture` (PNG bytes, an equirectangular
     map) becomes glTF image of its own, used by no texture, and `sky.mode` "texture" at `sky.textureGain`, by day and at
-    night, as the exporter writes it.
+    night, as the exporter writes it. `glass_colour` is the glass's base colour (linear: what it passes per channel).
+    `mullions` (columns, rows) puts a grid of dark bars MULLION_M wide just in front of the glass, cutting the window
+    into that many equal panes (the window is 2 m x 1.1 m; at 128 x 96 a metre is about 30 px there); not part of
+    TRIANGLES.
     """
     config = load_config()
     units, draft = config.tunables["lightUnits"], config.tunables["presets"]["draft"]
@@ -180,7 +201,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     if glass:
         used += ["KHR_materials_transmission", "KHR_materials_ior"]
         materials["glass"] = gltf.add("materials", {
-            **_material("glass", [1, 1, 1, 1], roughnessFactor=0),
+            **_material("glass", [*map(float, glass_colour), 1], roughnessFactor=0),
             "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1},
                            "KHR_materials_ior": {"ior": config.thresholds["TH-12"]["value"]}},
         })
@@ -188,6 +209,9 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     which = {"floor": "floor", "ceiling": "paint", "walls": "paint", "glass": "glass", "ground": "ground"}
     nodes = {name: gltf.part(name, quads, materials[which[name]], uvs=name == "floor")
              for name, quads in _PARTS.items() if name != "glass" or glass}
+    if mullions:
+        frame = gltf.add("materials", _material("frame", MULLION_COLOUR + [1]))
+        nodes["mullions"] = gltf.part("mullions", _mullion_quads(*mullions), frame)
     if unlit_panel:
         used.append("KHR_materials_unlit")
         screen = {**_material("screen", PANEL_COLOUR + [1]), "extensions": {"KHR_materials_unlit": {}},
@@ -232,7 +256,8 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
 def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None) -> dict:
     elevation = 60.0 if sun else -30.0  # degrees; the sun shines in through the south window
     objects = [("sh3d:ground", "ground", ["ground"]), ("room-1", "room", ["floor", "ceiling"]), ("wall-1", "wall", ["walls"]),
-               ("window-1", "furniture", ["glass"]), ("pieceOfFurniture-lamp-1", "light", ["lamp"]),
+               ("window-1", "furniture", ["glass"]), ("window-2", "furniture", ["mullions"]),
+               ("pieceOfFurniture-lamp-1", "light", ["lamp"]),
                ("pieceOfFurniture-panel-1", "furniture", ["panel"])]
     return {
         "contractVersion": "0.1.0",

@@ -21,13 +21,16 @@ encoding, the pixel is (1 - m) x the toned background + m x sRGB(clip(c, 0, 1)):
 exposure. At m = 0 and m = 1 that changes nothing: the pixel as it is, or the colour.
 
 The sky by day (AC-12-3, design section 6.3) is put back the same way, after the unlit materials: where the camera sees the
-sky picture, directly or through architectural glass, the image carries the sky's coverage s, the picture's own colour D
-(sRGB, 0 to 1, already through the glass's tint) and the radiance the sky puts in the pixel, S. Unlike an unlit surface
+sky picture, directly or through architectural glass, the image carries the sky's coverage s (whatever the glass passes:
+1 inside a window), the picture's own colour D (sRGB, 0 to 1, through glass with the glass's hue only, undimmed: ruling
+R20) and the radiance the sky puts in the pixel, S, and the glass's transmission T. Unlike an unlit surface
 the sky adds a great deal of its own (10^4 and more, far above a room), so S is taken out first: the background is
 (radiance - S) / (1 - u - s), u the unlit coverage of the same pixel, and the pixel is (1 - u - s) x the toned background
 + u x the unlit colour + s x D x 255. Left in, the sky would tone a window frame's edge pixels white (a halo). D is shown as
 it is, with no curve: the picture is an sRGB image already. Where u + s would pass 1 the sky gets what the unlit surface
 leaves (1 - u). The sky's light in the room is not touched: only how the sky itself looks where the camera sees it.
+GLASS_DIMS_THE_SKY switches to the physical variant shown to Suhayb beside it: D dimmed by the glass in linear light,
+srgb(T x lin(D)).
 """
 import math
 
@@ -38,6 +41,10 @@ from sunroom_render.linear_image import LinearImage
 TONEMAPS = ("auto", "filmic", "linear")  # imagePipeline.tonemap (schema)
 _REC709 = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)  # luminance of linear Rec. 709 (sRGB) primaries
 _SRGB_KNEE = 0.0031308  # IEC 61966-2-1: the curve is linear below this
+# Ruling R20: the sky seen through glass shows the picture's colour with the glass's hue only, undimmed (design section 8,
+# "through glass shows those colours"). True shows the physical variant instead, the colour dimmed by what the glass passes
+# in linear light, srgb(T x lin(D)) (the image's sky_transmission layer; an image without it is not dimmed). The one switch.
+GLASS_DIMS_THE_SKY = False
 
 
 def luminance(radiance: np.ndarray) -> np.ndarray:
@@ -119,7 +126,7 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.
     if unlit:
         _put_back_unlit(encoded, unlit_coverage, image.unlit_colour)
     if sky:
-        _put_back_sky(encoded, seen, sky_coverage, background, image.sky_colour)
+        _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image))
     return (encoded + 0.5).astype(np.uint8), auto
 
 
@@ -131,6 +138,15 @@ def left_out(image: LinearImage) -> np.ndarray | None:
     if sky is None or image.sky_colour is None:
         return unlit
     return sky if unlit is None or image.unlit_colour is None else np.maximum(unlit, sky)
+
+
+def _sky_colour(image: LinearImage) -> np.ndarray:
+    """The colour the composite shows where the sky covers the pixel: the image's sky_colour (the picture's, with the
+    glass's hue), or with GLASS_DIMS_THE_SKY that colour dimmed by the glass's transmission in linear light."""
+    if not GLASS_DIMS_THE_SKY or image.sky_transmission is None:
+        return image.sky_colour
+    passes = np.clip(np.nan_to_num(image.sky_transmission, nan=1.0), 0, 1)[..., None]
+    return srgb_encode(passes * srgb_decode(np.clip(np.nan_to_num(image.sky_colour, nan=0.0), 0, 1)))
 
 
 def _sky_coverage(sky_mask: np.ndarray, unlit_coverage: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:

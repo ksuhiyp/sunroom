@@ -21,10 +21,11 @@ def full_image(tonemap="auto"):
         tonemap=tonemap,
         sky_mask=rng.random((HEIGHT, WIDTH)).astype(np.float32),
         sky_colour=rng.random((HEIGHT, WIDTH, 3)).astype(np.float32),
-        sky_radiance=(rng.random((HEIGHT, WIDTH, 3)) * 4e4).astype(np.float32))
+        sky_radiance=(rng.random((HEIGHT, WIDTH, 3)) * 4e4).astype(np.float32),
+        sky_transmission=rng.random((HEIGHT, WIDTH)).astype(np.float32))
 
 
-LAYERS = ("radiance", "unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance")
+LAYERS = ("radiance", "unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance", "sky_transmission")
 
 
 def assert_same(loaded, saved):
@@ -53,7 +54,7 @@ def test_layers_that_are_none_stay_none(tmp_path):
 
 
 def test_the_sky_layers_alone_round_trip(tmp_path):
-    """AC-12-3: a day job with a sky picture and no unlit materials carries the three sky layers only."""
+    """AC-12-3: a day job with a sky picture and no unlit materials carries the four sky layers only."""
     image = full_image()
     image.unlit_mask = image.unlit_colour = None
     image.save(tmp_path / "final.npz")
@@ -71,7 +72,19 @@ def test_a_plan2_file_loads_without_sky_layers(tmp_path):
         np.savez(file, **layers)
     loaded = LinearImage.load(tmp_path / "final.npz")
     assert loaded.sky_mask is None and loaded.sky_colour is None and loaded.sky_radiance is None
+    assert loaded.sky_transmission is None
     assert loaded.unlit_mask.tobytes() == layers["unlit_mask"].tobytes() and loaded.tonemap == "auto"
+
+
+def test_a_task3_file_loads_without_the_transmission_layer(tmp_path):
+    """A final.npz of the look fixes before the fix wave (three sky layers, no transmission) loads with it None: it
+    re-tones as it did, the picture's colour shown as it is."""
+    image = full_image()
+    image.sky_transmission = None
+    image.save(tmp_path / "final.npz")
+    loaded = LinearImage.load(tmp_path / "final.npz")
+    assert loaded.sky_transmission is None
+    assert_same(loaded, image)
 
 
 def test_one_unlit_layer_alone_stays_alone(tmp_path):
@@ -88,7 +101,7 @@ def test_save_is_uncompressed_and_leaves_no_temporary_file(tmp_path):
     with zipfile.ZipFile(tmp_path / "final.npz") as archive:  # np.savez: a zip with one member per layer
         assert {info.filename for info in archive.infolist()} == {
             "radiance.npy", "tonemap.npy", "unlit_mask.npy", "unlit_colour.npy", "sky_mask.npy", "sky_colour.npy",
-            "sky_radiance.npy"}
+            "sky_radiance.npy", "sky_transmission.npy"}
         assert all(info.compress_type == zipfile.ZIP_STORED for info in archive.infolist())  # np.savez_compressed: DEFLATED
     with np.load(tmp_path / "final.npz", allow_pickle=False) as archive:  # no pickled objects
         assert "radiance" in archive.files

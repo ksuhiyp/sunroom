@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import engine, tone
+from sunroom_render import engine, sky_layers, tone
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
@@ -1505,19 +1505,19 @@ def picture_pixels(png):
 
 def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
     """The package rendered on the CPU and read as the engine reads an image that is not denoised: a LinearImage with the
-    sky layers (engine.sky_film_outputs, engine.sky_view, engine.read_sky_layers) and the package's tonemap. `layers`
+    sky layers (sky_layers.sky_film_outputs, sky_layers.sky_view, sky_layers.read_sky_layers) and the package's tonemap. `layers`
     False is Plan 2's render: the scene without the sky marker, the film without the sky outputs."""
     scene, stats = build_scene(package, work, CONFIG)
     if not layers:
         scene.DeleteLight(SKY_MARKER_LIGHT)
     width, height = package.render["image"]["width"], package.render["image"]["height"]
-    outputs = engine.sky_film_outputs(1, work) if layers else {}
+    outputs = sky_layers.sky_film_outputs(1, work) if layers else {}
     film, session = run_session(lux_settings(width, height, work, samples, outputs), scene)
     radiance = np.zeros((height, width, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
     sky = (None, None, None)
     if layers:
-        sky = engine.read_sky_layers(film, engine.sky_view(stats.sky_picture, package.render))
+        sky = sky_layers.read_sky_layers(film, sky_layers.sky_view(stats.sky_picture, package.render))
     del film, session
     tonemap = package.render.get("imagePipeline", {}).get("tonemap", "auto")
     return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky)

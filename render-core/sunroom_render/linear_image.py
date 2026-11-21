@@ -6,9 +6,13 @@ bottom-up). `unlit_mask` (height, width) and `unlit_colour` (height, width, 3) a
 which do not take part in the tone; both are None for a job without any. `tonemap` is the package's
 `imagePipeline.tonemap` (`auto`, `linear` or `filmic`). The sky layers (AC-12-3) are those of a day job with a sky
 picture, and None for any other (and in a file of renderer 0.2.0): `sky_mask` (height, width), how much of each pixel the
-sky covers where the camera sees it directly or through architectural glass; `sky_colour` (height, width, 3), the
-picture's own colour along the pixel's ray (sRGB, 0 to 1, through the glass's tint); `sky_radiance` (height, width, 3),
-the radiance the sky puts in the pixel, so that `radiance - sky_radiance` is the rest of it (tone.py).
+sky covers where the camera sees it directly or through architectural glass, whatever the glass passes; `sky_colour`
+(height, width, 3), the picture's own colour along the pixel's ray (sRGB, 0 to 1, through glass with the glass's hue,
+undimmed); `sky_radiance` (height, width, 3), the radiance the sky puts in the pixel, so that `radiance - sky_radiance`
+is the rest of it (tone.py); `sky_transmission` (height, width), what the glass the sky is seen through passes in its
+clearest channel (1 for an open window, 0 where there is no sky), which only the physical variant of the composite
+reads (tone.GLASS_DIMS_THE_SKY). A file of the look fixes before their final review's fix wave has the first three sky
+layers and not `sky_transmission`, which then loads as None.
 
 The file is a plain NumPy archive, uncompressed (reading it back at 1024 x 768 takes 4 ms, compressing would cost far
 more than it saves) and without pickled objects. A layer that is None is left out of it, and loads as None.
@@ -19,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-_LAYERS = ("unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance")  # the optional ones
+_LAYERS = ("unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance", "sky_transmission")  # optional
 
 
 @dataclass
@@ -31,6 +35,7 @@ class LinearImage:
     sky_mask: np.ndarray | None = None
     sky_colour: np.ndarray | None = None
     sky_radiance: np.ndarray | None = None
+    sky_transmission: np.ndarray | None = None
 
     def save(self, path: Path) -> None:
         """Writes the archive next to `path` and moves it over `path` in one step, so a reader sees the old file or the

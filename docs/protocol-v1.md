@@ -356,6 +356,13 @@ running job.
 - A malformed `tone` (no `job`, a relative one, an `exposure_EV` that is missing, not a number or out of range) gets
   `error bad-message`, like a malformed `render`; nothing else is a reason for an `error`.
 - The client must not hold `final.png` open while it waits (§7); it reads the new image when `toned` arrives.
+- **An older job re-toned by a newer renderer** takes the newer renderer's tone values (`tone` of its
+  `config/tunables.json`), not the ones it was rendered with: the automatic exposure of a renderer 0.2.0 job (Plan 2's
+  key 0.105, adaptation 0.85, reference luminance 191.402) re-toned by 0.3.0 (0.1275, 0.82, 208.13 since the look fixes'
+  fix wave) moves by 0.031 + 0.03 × log2(L̄) EV, L̄ being the image's log-average luminance: about +0.26 EV for a
+  typical day home (L̄ about 200), +0.12 EV for `rent-A9` at night (8.5), −0.04 EV for `example7-night` (0.21). The
+  layers it has are toned as the newer renderer tones them; a look-fixes job from before the fix wave (sky layers
+  without `sky_transmission`, its `sky_mask` the glass's mark) keeps that mask as its coverage, as it was shown then.
 
 ## 6. Stop, bye and exit
 

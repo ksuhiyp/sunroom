@@ -553,10 +553,11 @@ sets them:
 | `draft` | 16 | 30 s | 8 | on |
 | `standard` | 64 | 120 s | 12 | on |
 | `high` | 128 | 600 s | 16 | on (AC-20-1) |
-| `custom` | as given | as given | as given | as given |
+| `custom` | the package's, × the night factor at night | the package's, × the night factor at night | the package's | as given |
 
 Rendering stops at whichever halt comes first. A package whose sun is off takes `render.nightSampleFactor` times the
-halt samples and the halt time (§13, "Night grain"; 2.0 at present). `quality.device` is `auto` (GPU, then CPU
+halt samples and the halt time, whatever its preset, `custom` included (§13, "Night grain"; 2.0 at present); the path
+depth stays the preset's. `quality.device` is `auto` (GPU, then CPU
 fallback), `gpu` or `cpu`. The renderer uses `quality.device` and `quality.denoise` unless the render
 request overrides them (`docs/protocol-v1.md`).
 

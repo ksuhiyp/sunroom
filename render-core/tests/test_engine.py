@@ -673,9 +673,10 @@ def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_p
     as SH3D's window glass does, the pane shows the picture's colour with the glass's hue only, undimmed, within 2 levels
     (design section 8: "through glass shows those colours"), at -1, 0 and +1 EV, and without grain: its pane-noise figure
     (clean_check.pane_noise, the mean difference of a pixel's luma from its 8 neighbours', inside the pane) at most 1
-    level. Before the fix the coverage was the glass's 0.6, and the composite put the glass's undenoised reflection back at
-    weight 0.4: 4.3 levels of grain, the pane at 62 % of the picture's levels. The coverage inside the pane is 1 and the
-    transmission layer holds the glass's; the physical variant (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D))."""
+    level (`checks.paneNoiseMax`; measured 0.17). Before the fix the coverage was the glass's 0.6, and the composite put
+    the glass's undenoised reflection back at weight 0.4: 4.3 levels of grain, the pane at 62 % of the picture's levels.
+    The coverage inside the pane is 1 and the transmission layer holds the glass's; the physical variant
+    (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D))."""
     folder = tmp_path / "job"
     path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
                    glass_colour=glass)
@@ -691,7 +692,7 @@ def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_p
     for exposure in (-1.0, 0.0, 1.0):
         rgb = tone.display(image, exposure, TUNABLES)[0]
         assert np.abs(rgb[pane] - through_glass(glass, picture)).max() <= 2, exposure
-        assert clean_check.pane_noise(rgb, image.sky_mask) <= 1, exposure
+        assert clean_check.pane_noise(rgb, image.sky_mask) <= TUNABLES["checks"]["paneNoiseMax"], exposure
     monkeypatch.setattr(tone, "GLASS_DIMS_THE_SKY", True)
     rgb = tone.display(image, 0.0, TUNABLES)[0]
     passes = image.sky_transmission[pane][:, None] * np.asarray(glass) / max(glass)

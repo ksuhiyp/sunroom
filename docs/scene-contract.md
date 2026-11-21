@@ -143,19 +143,29 @@ black specular colour has no extension and so no specular layer: the renderer ke
 `s` = 64, `α` 0.020 under Plan 2's formula, 0.072 now). A material with `s ≤ 1` is matte as before. The colour is
 **linearised like every colour of this contract** (§3).
 The renderer (0.3.0): `glossy2`, `ks = √(specularColorFactor) / 2` per channel on that linear value (not on SunFlow's raw
-`Ks`), roughness `roughnessFactor²`, and `kd` the base colour (or texture) ÷ (1 − `ks`) per channel, capped at 1
-(ruling R21, the look fixes' fix wave): LuxCore 2.10.1's `glossy2` dims its diffuse base by 1 − Schlick(`ks`), about
+`Ks`), roughness `roughnessFactor²`, and `kd` the base colour (or texture) × g, g = 1 ÷ (1 − `ks`) per channel (ruling
+R21, the look fixes' fix wave), then × one factor s = min(1, 1 ÷ max over the channels of g × the base's brightest
+value) for all three channels (ruling R22, the fix wave's second round), so no channel passes 1 and the hue the coat
+leaves is the base colour's exactly: LuxCore 2.10.1's `glossy2` dims its diffuse base by 1 − Schlick(`ks`), about
 1 − `ks` off the highlight, where SunFlow's `uber` adds its glossy layer over an unchanged diffuse. Without the
 compensation a default white-`Ks` piece (`ks` 0.5) showed about half its colour off the highlight (final review I3: a red
 panel at 0.54 of its matte red under a side lamp; pink-grey under a white sky); with it a shiny panel off the highlight
-is 1.01 to 1.04 of its matte colour, the coat's own faint sheen included (`test_scene_loader.py`, within 5 %). The cap
-(`glossy2` caps `kd` at 1 itself, so a texture is only scaled) leaves a light colour under a white coat (0.5 and above)
-dimmer than its matte self off the highlight: a white of 0.8 shows 0.5 of base, plus the coat. Without the extension,
+is 1.01 to 1.04 of its matte colour, the coat's own faint sheen included (`test_scene_loader.py`, within 5 %). For a
+light colour under a white coat (a channel of 0.5 and above) s is below 1: the material keeps its hue and is dimmer than
+its matte self off the highlight (beige (0.8, 0.7, 0.55): `kd` (1, 0.875, 0.6875), 0.66 of its matte brightness, its hue
+within 0.003 of matte's, measured). R21 had capped each channel at 1 on its own (`glossy2` does so too), which changed
+the hue of every such colour: beige became a neutral grey, light wood (0.7, 0.45, 0.25) hue (1, 0.9, 0.52) against
+(1, 0.64, 0.36), a gold (1.0, 0.729, 0) `kd` (1, 1, 0) (re-review N1: 27 untextured materials in the four golden homes'
+final packages). For a texture the base's brightest value is its brightest texel per channel (Pillow's extrema of the
+8-bit values, decoded with the imagemap's gamma 2.2, taken where the scene loader decodes the image anyway: 0.007 to
+0.032 s per golden home) times the colour factor, and the same g × s scales every texel (a `scale` texture), so each
+texel keeps its hue (a two-colour light texture: within 0.008); an image Pillow cannot read counts as white at its
+brightest. Without the extension,
 `ks` is the dielectric 0.04 below roughness 1, else `matte`, Plan 2's renderer mapping, `kd` as given. The reason for the
 square root and the half on the linear value: our diffuse colour is linear too, so the specular-to-diffuse ratio stays
 nearer SunFlow's (for a grey `Ks` and a grey diffuse of 0.5 as SH3D stores them, `ks / kd` is 0.71 in SunFlow, 1.08 here,
 1.65 with the raw `Ks` over the linear diffuse). That ratio compares layers that add up, as SunFlow's do and ours do again
-with the compensation (up to the cap); before it, our diffuse was halved under a white `Ks` and the ratio about twice
+with the compensation (for a light colour, s dims the base a little); before it, our diffuse was halved under a white `Ks` and the ratio about twice
 1.08 (final review I3). With the compensation per channel a tinted specular colour no longer tints the surface off the
 highlight (a red specular colour (1, 0.05, 0.05) on a grey panel: its red 0.64 of its green before, about 1 now); the
 highlight's red is 4.1 times its green.

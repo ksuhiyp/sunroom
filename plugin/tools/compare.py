@@ -35,8 +35,9 @@ patch (24 x 24 px boxes of ``patches.json``): the mean of SunFlow's ``lin()`` an
 
 ``--summary RUN [--no-sky FOLDER]`` prints the tone, sky and night figures of contract §13 for a run folder
 (``look_summary``; the regions are ``LOOK_BOXES``), reading only: the GPU images are its ``final.npz`` toned with
-``config/tunables.json``. It also prints each case's ``grain`` (``clean_check.grain`` of that image, UC-20) and
-``nightGrainOverDay``.
+``config/tunables.json``. It also prints each case's ``grain`` (``clean_check.grain`` of that image, UC-20),
+``nightGrainOverDay``, and for each case with a sky layer its ``paneNoise`` (``clean_check.pane_noise``, AC-12-3) of the
+GPU image and of SunFlow's.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
@@ -578,14 +579,18 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     share of the pixels in flat areas that are bright dots) of the GPU image as shown (the toned `final.npz`, as for
     the other figures), and `nightGrainOverDay`: the largest grain of the night cases (those whose package,
     `<case>/gpu/*.sh3d_render.json`, has `environment.sun.enabled` false, whether or not they are in NIGHT_PAIRS) over
-    the largest of the DAY_CASES present, None when either side is empty or the day maximum is 0. Figures only, no
+    the largest of the DAY_CASES present, None when either side is empty or the day maximum is 0; (e) per case whose
+    GPU image has a sky layer, `paneNoise`: clean_check.pane_noise (AC-12-3, the grain inside the windows) of the GPU's
+    display image and of SunFlow's PNG, both over the GPU job's `sky_mask` (the bar `checks.paneNoiseMax` is for the
+    GPU's). Figures only, no
     pass marks; `notes` names an image that is not LOOK_IMAGE_SIZE, the size the boxes refer to, and a package whose
     sun setting cannot be read (that case is then not a night case)."""
-    gpu, sunflow, radiance, lbar = {}, {}, {}, {}
+    gpu, sunflow, radiance, lbar, sky_mask = {}, {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
                          and (path / "sunflow.png").is_file()):
         gpu[folder.name], image = _toned(folder, tunables)
         radiance[folder.name] = image.radiance
+        sky_mask[folder.name] = image.sky_mask
         lbar[folder.name] = tone.log_average_luminance(image.radiance, tunables, tone.left_out(image))
         with Image.open(folder / "sunflow.png") as png:
             sunflow[folder.name] = np.asarray(png.convert("RGB"))
@@ -607,6 +612,9 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
                   "the boxes refer to" for case, image in gpu.items()
                   if (image.shape[1], image.shape[0]) != LOOK_IMAGE_SIZE]}
     summary["grain"] = {case: clean_check.grain(image) for case, image in gpu.items()}
+    summary["paneNoise"] = {case: {"gpu": clean_check.pane_noise(gpu[case], sky_mask[case]),
+                                   "sunflow": clean_check.pane_noise(sunflow[case], sky_mask[case])}
+                            for case in gpu if sky_mask[case] is not None}
     night_cases = _night_cases(Path(run), gpu, summary["notes"])
     day_grain = [summary["grain"][case] for case in DAY_CASES if case in gpu]
     summary["nightGrainOverDay"] = (max(summary["grain"][case] for case in night_cases) / max(day_grain)

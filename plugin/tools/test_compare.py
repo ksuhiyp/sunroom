@@ -570,6 +570,38 @@ def test_UC_20_a_case_whose_package_cannot_be_read_is_a_note_and_not_a_night_cas
     assert summary["nightGrainOverDay"] is None and "rent-A9" in summary["grain"]
 
 
+def test_AC_12_3_the_look_summary_reports_the_pane_noise_of_the_gpu_image_and_of_sunflows(tmp_path):
+    """`paneNoise` per case with a sky layer: clean_check.pane_noise of the GPU's display image and of SunFlow's PNG,
+    both over the GPU job's sky_mask (the same camera and size), so the two are measured on the same pixels; a case
+    without a sky layer (a physical sky, a night, a Plan 2 job) has none."""
+    from sunroom_render.linear_image import LinearImage
+    width, height = compare.LOOK_IMAGE_SIZE
+    run = tmp_path / "run"
+    pane = (slice(100, 300), slice(200, 500))
+    mask = np.zeros((height, width), dtype=np.float32)
+    mask[pane] = 1.0
+    colour = np.zeros((height, width, 3), dtype=np.float32)
+    colour[pane] = 100 / 255
+    colour[150, 300] = 172 / 255  # one pixel 72 levels up in the GPU's pane
+    radiance = np.full((height, width, 3), 0.2, dtype=np.float32)
+    sunflow = srgb8(look_image(0.2))
+    sunflow[pane] = 100
+    sunflow[200, 400] = 172  # and one in SunFlow's
+    sunflow[210, 400] = 172
+    (run / "example7" / "gpu").mkdir(parents=True)
+    LinearImage(radiance, None, None, "linear", mask, colour, radiance * mask[..., None]).save(
+        run / "example7" / "gpu" / "final.npz")
+    Image.fromarray(sunflow).save(run / "example7" / "sunflow.png")
+    write_look_case(run, "modern-flat", look_image(0.2), srgb8(look_image(0.2)), sun=True)
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+
+    one = (72 + 8 * 9) / clean_check.pane_region(mask).sum()
+    assert set(summary["paneNoise"]) == {"example7"}
+    assert summary["paneNoise"]["example7"]["gpu"] == pytest.approx(one, abs=1e-9)
+    assert summary["paneNoise"]["example7"]["sunflow"] == pytest.approx(2 * one, abs=1e-9)
+
+
 def test_AC_31_1_the_look_summary_names_an_image_that_is_not_the_size_its_boxes_refer_to(tmp_path):
     small = np.full((HEIGHT, WIDTH, 3), 0.2)
     write_look_case(tmp_path, "modern-flat", small, srgb8(small))

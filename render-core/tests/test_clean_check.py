@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """tools/clean_check.py's numbers (UC-20): the speckle count and the grain, the same as the plugin's ImageMetrics, and
 gridPeak, on drawn images; measuring a render folder, dark or incomplete; and its settings."""
+import math
 import sys
 from pathlib import Path
 
@@ -311,3 +312,63 @@ def test_UC_20_the_unclamped_render_comes_first_so_the_others_measure_their_ligh
     assert clean_check.clamps_in_order(["0x", "100x"]) == ["0x", "100x"]
     assert clean_check.clamps_in_order(None) == [None]
     assert clean_check.is_off("0") and clean_check.is_off("0.0x") and not clean_check.is_off("1600")
+
+
+# ---- pane noise: grain inside the windows where the camera sees the sky picture (AC-12-3, final review C1) ----
+
+def window(height=40, width=60, pane=(slice(8, 32), slice(10, 50)), level=150, frame=30):
+    """An 8-bit image of a dark frame round a pane of `level`, and its sky_mask: 1 in the pane, 0.5 on a one-pixel rim
+    round it, 0 elsewhere."""
+    rgb = np.full((height, width, 3), frame, dtype=np.uint8)
+    rgb[pane] = level
+    mask = np.zeros((height, width), dtype=np.float32)
+    rows, columns = pane
+    mask[rows.start - 1:rows.stop + 1, columns.start - 1:columns.stop + 1] = 0.5
+    mask[pane] = 1.0
+    return rgb, mask
+
+
+def test_AC_12_3_a_flat_pane_has_no_pane_noise_and_its_edges_do_not_count():
+    """The pane's own edges (the frame beside it) are left out: the region is the pixels whose 5 x 5 neighbourhood lies
+    wholly at sky_mask 0.5 or more, so a flat pane in a dark frame measures 0."""
+    rgb, mask = window()
+    assert clean_check.pane_noise(rgb, mask) == 0.0
+    region = clean_check.pane_region(mask)
+    assert region.dtype == bool and region.sum() == (24 - 2) * (40 - 2)  # the 0.5 rim is in; 2 px from the frame
+
+
+def test_AC_12_3_pane_noise_is_the_mean_luma_difference_from_the_8_neighbours():
+    """Seeded Gaussian noise of sigma 4 levels in the pane: the mean |luma - mean of the 8 neighbours| is
+    sigma x sqrt(9 / 8) x sqrt(2 / pi), about 3.38; a single pixel 72 levels up in a flat pane adds 72 + 8 x 9 over the
+    region's pixels."""
+    rgb, mask = window()
+    noisy = rgb.astype(np.float64)
+    rng = np.random.default_rng(4)
+    noisy[8:32, 10:50] += rng.normal(0, 4, (24, 40))[..., None]
+    value = clean_check.pane_noise(np.clip(noisy + 0.5, 0, 255).astype(np.uint8), mask)
+    assert value == pytest.approx(4 * math.sqrt(9 / 8) * math.sqrt(2 / math.pi), rel=0.08)
+    dotted = rgb.copy()
+    dotted[20, 30] += 72
+    assert clean_check.pane_noise(dotted, mask) == pytest.approx((72 + 8 * 9) / clean_check.pane_region(mask).sum())
+
+
+def test_AC_12_3_no_sky_is_no_pane_noise():
+    rgb, mask = window()
+    assert clean_check.pane_noise(rgb, np.zeros_like(mask)) is None
+    assert clean_check.pane_noise(rgb, None) is None
+
+
+def test_AC_12_3_measure_reports_the_pane_noise_of_a_sky_picture_render(tmp_path):
+    """measure() puts `paneNoise` (3 decimals) in the per-render JSON from final.png and final.npz's sky_mask; null, with
+    no note, for a render without a sky layer (a physical sky, a night: nothing to measure)."""
+    rgb, mask = window(96, 128, (slice(20, 70), slice(20, 100)))
+    noisy = rgb.copy()
+    noisy[40, 60] += 72
+    folder = write_render(tmp_path / "day", noisy)
+    radiance = np.ones((96, 128, 3), dtype=np.float32)
+    colour = np.zeros((96, 128, 3), dtype=np.float32)
+    LinearImage(radiance, None, None, "auto", mask, colour, radiance * mask[..., None]).save(folder / "final.npz")
+    result = clean_check.measure(folder, None)
+    assert result["paneNoise"] == pytest.approx((72 + 8 * 9) / clean_check.pane_region(mask).sum(), abs=1e-3)
+    plain = clean_check.measure(write_render(tmp_path / "night", grey(96, 128), np.ones((96, 128, 3))), None)
+    assert plain["paneNoise"] is None and "measureNotes" not in plain

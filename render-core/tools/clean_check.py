@@ -37,6 +37,11 @@ Prints one JSON line per render: the package, the setting, the renderer's device
   a note, when no region is flat and mid-grey (a dark night render can have none: give `--region` then);
 - `brightest1pct`: the mean Rec. 709 luminance of the brightest 1 % of final.npz's linear pixels, to see a clamp
   darken the highlights;
+- `paneNoise`: the grain inside the windows where the camera sees the sky picture (AC-12-3; the look fixes' final
+  review C1): the mean difference, in levels, of a pixel's luma from the mean of its 8 neighbours' in final.png, over
+  the pixels whose 5 x 5 neighbourhood lies wholly at final.npz's `sky_mask` 0.5 or more (`pane_noise` below; the
+  window's own edges left out); null for a render without a sky layer (a physical sky, a night). The proposed bar is
+  `checks.paneNoiseMax`;
 - `lightLoss`: the share of the image's light the setting's clamp takes out, against the unclamped render of the same
   package and sampler spec in this run (`--clamp 0`, which then renders first): 1 - mean(Y) / mean(Y unclamped) of
   final.npz's linear pixels, the pixels where the camera sees the sky picture (`sky_mask` 0.5 or more in either
@@ -72,6 +77,7 @@ REGION_STEP = 16  # gridPeak: where the candidate regions start, every REGION_ST
 CELL = 8  # gridPeak: flatness is judged on the means of CELL x CELL cells, which average out any fine pattern
 REGION_LUMA = (32, 224)  # gridPeak: a candidate region's luma stays within these: noise neither crushed nor clipped
 SHADING_CUTOFF = 2  # gridPeak: frequencies of at most this many cycles per region (in x and y) are shading, not a grid
+PANE_REACH = 2  # paneNoise: a pixel counts when every pixel within this many of it is at sky_mask 0.5 or more
 MOVED = ("final.png", "final.npz", "final.exr", "preview.png", "renderer.log", "albedo.exr", "normal.exr")
 _REC709 = np.array([0.2126, 0.7152, 0.0722])
 _REC709_10K = np.array([2126, 7152, 722], dtype=np.int64)  # the same weights times 10000, for exact integer luma
@@ -187,6 +193,38 @@ def grid_peak(rgb8, region: tuple[int, int, int, int]) -> float:
     fx = np.abs(np.fft.fftfreq(width) * width)[None, :]
     spectrum[(fy <= SHADING_CUTOFF) & (fx <= SHADING_CUTOFF)] = 0
     return float(spectrum.max() / (y.sum()))
+
+
+def pane_region(sky_mask) -> np.ndarray:
+    """The pixels `pane_noise` measures: those whose PANE_REACH-pixel neighbourhood ((2 PANE_REACH + 1)^2 pixels, the
+    image's edge pixels standing for those beyond it) lies wholly at `sky_mask` 0.5 or more: inside the windows where
+    the camera sees the sky picture, the window's own edges (the frame beside a pane, which the pixel filter spreads over
+    two pixels) left out. Booleans, (height, width)."""
+    inside = np.asarray(sky_mask) >= 0.5  # a NaN is not inside
+    height, width = inside.shape
+    padded = np.pad(inside, PANE_REACH, mode="edge")
+    side = 2 * PANE_REACH + 1
+    return np.logical_and.reduce([padded[row:row + height, column:column + width]
+                                  for row in range(side) for column in range(side)])
+
+
+def pane_noise(rgb8, sky_mask) -> float | None:
+    """The grain of the panes of an 8-bit sRGB image (height, width, 3 or more) whose `sky_mask` (its final.npz's,
+    height x width) says where the camera sees the sky picture: the mean over `pane_region` of |Y - the mean of the 8
+    pixels around it|, Y the luma (Rec. 709, 0..255; the image's edge pixels stand for those beyond it), in levels. A
+    flat pane measures 0; seeded Gaussian noise of sigma levels, about 0.85 sigma. None when `sky_mask` is None or no
+    pixel is in the region. (The final review's measure of the speckled panes: Example7 18.5, Tiny Flat 8.2 before its
+    fix, against about 0.3 in Plan 2's and SunFlow's images.)"""
+    if sky_mask is None:
+        return None
+    region = pane_region(sky_mask)
+    if not region.any():
+        return None
+    y = luma(rgb8)
+    height, width = y.shape
+    padded = np.pad(y, 1, mode="edge")
+    around = sum(padded[row:row + height, column:column + width] for row in range(3) for column in range(3)) - y
+    return float(np.abs(y - around / 8)[region].mean())
 
 
 def sky_exclude(*images) -> np.ndarray | None:
@@ -377,11 +415,11 @@ def render(json_path: Path, out: Path, setting: dict, python: list[str], convert
 
 
 def measure(out: Path, region: tuple[int, int, int, int] | None, unclamped: Path | None = None) -> dict:
-    """speckles, grain, gridPeak (and its region) and brightest1pct of the render in `out`, and with `unclamped` (the
-    folder of the same package's unclamped render) its lightLoss against that one (`light_loss`, the sky left out,
-    6 decimals). Never raises: what cannot be measured is null or left out, and `measureNotes` says why (a dark render
-    with no flat mid-grey region has no gridPeak; a missing or broken `final.png` or `final.npz` loses what it
-    gives)."""
+    """speckles, grain, gridPeak (and its region), brightest1pct and paneNoise (3 decimals; null for a render without a
+    sky layer) of the render in `out`, and with `unclamped` (the folder of the same package's unclamped render) its
+    lightLoss against that one (`light_loss`, the sky left out, 6 decimals). Never raises: what cannot be measured is
+    null or left out, and `measureNotes` says why (a dark render with no flat mid-grey region has no gridPeak; a missing
+    or broken `final.png` or `final.npz` loses what it gives)."""
     from sunroom_render.linear_image import LinearImage
 
     result, notes = {}, []
@@ -400,10 +438,18 @@ def measure(out: Path, region: tuple[int, int, int, int] | None, unclamped: Path
             result |= {"gridPeak": round(grid_peak(rgb8, found), 5), "gridRegion": list(found)}
         except Exception as error:  # ValueError: no flat mid-grey region (a dark render); give --region
             notes.append(f"gridPeak: {type(error).__name__}: {error}")
+    linear = None
     try:
-        result["brightest1pct"] = round(brightest_mean(LinearImage.load(out / "final.npz").radiance), 4)
+        linear = LinearImage.load(out / "final.npz")
+        result["brightest1pct"] = round(brightest_mean(linear.radiance), 4)
     except Exception as error:
         notes.append(f"brightest1pct: final.npz: {type(error).__name__}: {error}")
+    if rgb8 is not None and linear is not None:
+        try:
+            noise = pane_noise(rgb8, linear.sky_mask)
+            result["paneNoise"] = None if noise is None else round(noise, 3)
+        except Exception as error:  # a final.npz whose size is not final.png's
+            notes.append(f"paneNoise: {type(error).__name__}: {error}")
     if unclamped is not None:
         try:
             clamped, reference = LinearImage.load(out / "final.npz"), LinearImage.load(unclamped / "final.npz")

@@ -135,11 +135,12 @@ def left_out(image: LinearImage) -> np.ndarray | None:
 
 def _sky_coverage(sky_mask: np.ndarray, unlit_coverage: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
     """(the sky's coverage s, the pixel's whole coverage u + s), s in [0, 1] and at most what the unlit surface leaves,
-    1 - u (a NaN unlit coverage leaves it all). A NaN sky coverage stays NaN: it covers nothing below."""
+    1 - u (a NaN unlit coverage leaves it all). A NaN sky coverage stays NaN, unlit layer or not: it covers nothing below
+    (np.fmin had taken 1 - u for it, the picture's colour in full: T3 M1)."""
     sky_coverage = np.clip(sky_mask, 0, 1)
     if unlit_coverage is None:
         return sky_coverage, sky_coverage
-    sky_coverage = np.fmin(sky_coverage, 1 - unlit_coverage)
+    sky_coverage = np.where(np.isnan(unlit_coverage), sky_coverage, np.minimum(sky_coverage, 1 - unlit_coverage))
     return sky_coverage, np.where(np.isnan(unlit_coverage), sky_coverage, unlit_coverage + sky_coverage)
 
 

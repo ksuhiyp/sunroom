@@ -440,3 +440,17 @@ def test_left_out_names_the_pixels_the_automatic_exposure_leaves_out():
     both = with_sky(grey(0.5), coverage=0.7, unlit=(unlit.unlit_mask, unlit.unlit_colour))
     assert np.array_equal(tone.left_out(both), np.maximum(unlit.unlit_mask, both.sky_mask))
     assert tone.left_out(image(grey(0.5))) is None
+
+
+def test_AC_12_3_a_nan_sky_coverage_covers_nothing_beside_an_unlit_layer():
+    """T3 M1: with an unlit layer in the image, a sky coverage that is NaN covers nothing (the pixel keeps its toned
+    background), as without one; np.fmin had taken the unlit surface's leftover, 1 - u, for it: the picture's colour
+    in full."""
+    radiance = grey(0.4)
+    unlit_mask = np.zeros(SHAPE, dtype=np.float32)
+    unlit_colour = np.zeros((*SHAPE, 3), dtype=np.float32)
+    damaged = with_sky(radiance, coverage=0.0, tonemap="filmic", unlit=(unlit_mask, unlit_colour))
+    damaged.sky_mask[0, 1] = np.nan
+    rgb, _ = tone.display(damaged, 0.0, TUNABLES)
+    plain, _ = tone.display(image(grey(0.4), "filmic"), 0.0, TUNABLES)
+    assert np.array_equal(rgb[0, 1], plain[0, 1])

@@ -300,37 +300,62 @@ with the physical sky are not touched.
   pickable by direct-light sampling (it lit a wall to 0.71) or seen by bounced paths (wall 0.80, mirror 0.90). The
   marker adds at most 1e-4 to a pixel; a floor's radiance with and without it is the same within 1 % (test; a wall's
   mean within 0.04 %).
-- **The layers** (`engine.read_sky_layers`, for every preview and the final image). The sky's coverage s: the mark's
-  largest channel, from 0 to 1, and 0 within the sun's angular radius (0.2664°, LuxCore 2.10.1's `sun` at `relsize` 1)
-  plus 2 pixels of `sun.direction` (the sun is not sky). Through glass the mark is noisy from pixel to pixel (standard
-  deviation 2–6 % at 64–512 samples, about 26 % at 16, the random pass-through), so inside a window it is averaged: a
-  pixel marked at least 0.05 with no pixel below 0.05 within 2 pixels, or within 10 % of the window's mean, takes the
-  mean of the mark over the pixels with none below 0.05 within 4 pixels, in the 15 × 15 box round it; a window's edges
-  and a bar across it keep their own coverage, and the open sky stays 1. The colour: the picture's 8-bit value / 255
-  along each pixel's camera ray, bilinear between texel centres (`sky_colour.sky_colour_image`: the camera of §6 as
-  the renderer gives it to LuxCore, the picture facing as `skytex` does, its columns wrapping and its rows held at the
-  zenith), computed once per job; through tinted glass (channels passing more than 0.001 apart) it is scaled per
-  channel by the transmission over its largest channel, in linear light. The sky's radiance: the film's `EMISSION`
-  where s > 0 (what the camera sees directly or through archglass), so that the radiance minus it is what the raw film
-  holds besides the sky. For a denoised final image it is corrected so that the denoised radiance minus it is a
-  denoised background (`engine.rebase_on_denoised`): a pixel the sky covers in part (s at most 0.9 times the largest s
-  within 3 pixels) takes as background the mean denoised radiance of the pixels within 3 pixels that the sky does not
-  touch (the frame, wall or ground beside it), any other the raw remainder. Without it the denoiser's moves across a
-  window's edges left dark specks and halos in its rim (at 128 × 96, 64 samples: up to 63–115 levels below and 16–24
-  above the pixels round them), and the raw remainder the raw film's grain (up to 89 levels at 64 × 48).
-- **`final.npz`** carries the three as `sky_mask` (height × width), `sky_colour` and `sky_radiance` (height × width × 3),
-  float32, top row first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file
-  have none, and a 0.2.0 file re-tones byte for byte as before (Review focus 4). §13 says how they are toned.
+- **The layers** (`sky_layers.read_sky_layers`, for every preview and the final image; as rebuilt by the look fixes'
+  fix wave, final review C1 and ruling R20). The mark is the coverage times the glass's transmission T (SH3D's window
+  glass, `t + (1 − t)·lin(d)` of §5, passes about 0.6), and through glass it is noisy from pixel to pixel (LuxCore's
+  random pass-through: a standard deviation of 2–6 % at 64–512 samples for clear glass, about 26 % at 16, about 14 % at
+  64 for glass passing 0.6, which the denoiser leaves as it is), so the two are split (`coverage_and_transmission`):
+  - **T**, per channel: the window's mean mark over its settled pixels (marked at least 0.05, none below 0.05 within 4
+    pixels) in the 15 × 15 box round a pixel; for a pane too small to hold one (under 9 px, between mullions), over its
+    pixels with no pixel below 0.05, then none below half that first estimate, next to them. A marked pixel with
+    neither in reach (a slit) keeps its own mark as its coverage and the mark's hue (the behaviour before the split).
+  - **The coverage s**: the mark's largest channel over T's, clipped to [0, 1] (also at the faint marks the pixel
+    filter leaves a pixel or two beside a window, whose share of the sky has to come out of them too). Through glass
+    (the marks T is the mean of vary by more than 0.5 % of it; an open window's do not), a pixel with no edge pixel
+    next to it (below 0.05, or below 0.25 T: a frame, a bar, a wall) or whose mark is at least 0.9 T is fully covered,
+    s = 1: no noise is left inside a pane, whatever the glass passes. Edge pixels keep their part coverage, with the
+    mark's noise (a rim a pixel or two wide). An open window's coverage is its mark, exactly. s is 0 within the sun's
+    angular radius (0.2664°, LuxCore 2.10.1's `sun` at `relsize` 1) plus 2 pixels of `sun.direction` (the sun is not
+    sky).
+  - **The colour**: the picture's 8-bit value / 255 along each pixel's camera ray, bilinear between texel centres
+    (`sky_colour.sky_colour_image`: the camera of §6 as the renderer gives it to LuxCore, the picture facing as `skytex`
+    does, its columns wrapping and its rows held at the zenith), computed once per job; through tinted glass (channels
+    passing more than 0.001 apart) **with the glass's hue only** (ruling R20): T normalised so that its clearest channel
+    is 1, applied in linear light, undimmed. The transmission layer keeps T's clearest channel (1 for an open window) for
+    the physical variant Suhayb was shown beside it, the colour dimmed by the glass, srgb(T × lin(D)): a one-line switch,
+    `tone.GLASS_DIMS_THE_SKY` (§13).
+  - **The sky's radiance**: the film's `EMISSION` where s > 0 (what the camera sees directly or through archglass), so
+    that the radiance minus it is what the raw film holds besides the sky. For a denoised final image it is corrected so
+    that the denoised radiance minus it is the background the composite puts back (`sky_layers.rebase_on_denoised`): a
+    pixel the sky covers fully has none (through glass the raw remainder there is the glass's undenoised reflection of
+    the room, which the composite had put back at weight 1 − 0.6 in every pane: final review C1); a pixel the sky covers
+    in part takes the mean denoised radiance of the pixels within 3 pixels that the sky does not touch (the frame, wall
+    or ground beside it; a non-finite one left out); one with none within reach (a bar between small panes) the mean of
+    the raw remainder over the pixels within 3 pixels the sky covers by less than half, un-weighted. Without the
+    correction the denoiser's moves across a window's edges left dark specks and halos in its rim (at 128 × 96, 64
+    samples: up to 63–115 levels below and 16–24 above the pixels round them), and the raw remainder the raw film's
+    grain (up to 89 levels at 64 × 48).
+- **`final.npz`** carries the four as `sky_mask` (height × width: the coverage), `sky_colour` and `sky_radiance` (height
+  × width × 3) and `sky_transmission` (height × width: T's clearest channel where s > 0, else 0), float32, top row
+  first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file have none, and a
+  0.2.0 file re-tones byte for byte as before (Review focus 4). A file of the look fixes before the fix wave has the
+  first three, its `sky_mask` being the mark (coverage × transmission), and re-tones as it did then. §13 says how they
+  are toned.
 - **As measured.** Task 3's window wall (`render-core/tests/test_scene_loader.py`, the `AC_12_3` tests): an open
   window shows the picture's colour within 2 levels at −1, 0 and +1 EV; through clear archglass every pixel is the
   composite's blend, (1 − s) × the toned background + s × the picture's colour, within 2 levels, and the picture's
-  colour itself within 2 where the glass passes 99 % or more (the pane passes 98.8–100 %, less where the view is
-  oblique; the rest shows what the glass reflects); at a window frame's edge a pixel is (1 − s) × the frame + s × the
-  picture's colour within 3 levels, with no halo (Review focus 2), and on the denoised final image of the fixture a
-  rim pixel lies between the pixels beside it and the picture's colour (`test_engine.py`, 0 levels outside, 3 allowed).
-  Cost at 1024 × 768 (CPU, WSL): the picture along the camera's
-  rays 0.2 s once per job; each preview 0.05 to 0.10 s more (the sky 7 to 25 % of the image; TH-04: 1 s). The visible-sky figures above (2.89 and 3.54 ×
-  SunFlow) are Plan 2's: the composite changes them, and Task 6's comparison run measures them again.
+  colour itself within 2 where s ≥ 0.99; at a window frame's edge a pixel is (1 − s) × the frame + s × the picture's
+  colour within 3 levels, with no halo (Review focus 2), and on the denoised final image of the fixture a rim pixel lies
+  between the pixels beside it and the picture's colour (`test_engine.py`, 0 levels outside, 3 allowed). The fix wave's
+  fixture (`test_engine.py`, denoised, 64 samples, 128 × 96): through glass passing 0.6 (and a tinted (0.5, 0.8, 0.5)
+  pane) the pane is fully covered, its transmission 0.60, and it shows the picture's colour with the glass's hue within
+  2 levels at −1, 0 and +1 EV, its pane noise (§13) at most 1 level (measured 0.17; 4.3 before the split, the pane at
+  62 % of the picture's levels); the physical variant shows srgb(T × lin(D)) within 2; panes of about 6 × 7 px between
+  bars 2 px wide (a mullion grid) are fully covered inside and show the picture's colour within 2, their rims within 3
+  of the bar beside them and the picture. The synthetic checks are in `test_sky_layers.py`. Cost at 1024 × 768 (CPU,
+  WSL): the picture along the camera's rays 0.2 s once per job, before the session and the last stop check; each
+  preview 0.04 s more (the fixture's window, 7 % of the image; TH-04: 1 s). The visible-sky figures above (2.89 and 3.54
+  × SunFlow) are Plan 2's: §13 gives them as built.
 
 ## 8. Lights and power conversion (T1, T2, T3)
 
@@ -701,32 +726,51 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   Task 6),
   `a` is the adaptation and L_ref the reference luminance. With `a` = 1 every image is brought to the key, so a night
   render would look as bright as a day one; with `a` = 0 every image gets one fixed exposure, key / L_ref. Between
-  them, an image 100 times darker than another gets 100^a times the exposure (a = 0.818: about 5.4 EV more for 6.6
+  them, an image 100 times darker than another gets 100^a times the exposure (a = 0.82: about 5.4 EV more for 6.6
   EV less light), so a lamp-lit night stays darker than the day but readable (AC-31-1). L_ref is the L̄ of a typical day
   home. An image with nothing to measure gets L̄ = L_ref.
 - **The sky at its own colour** (AC-12-3, §7; `tone.display`): by day with a sky picture the image carries the sky's
-  coverage s, the picture's colour D (sRGB, 0 to 1, through the glass's tint) and the radiance S the sky puts in the
-  pixel. After the unlit materials, as they are: where 0 < u + s < 1 (u the unlit coverage of the same pixel) the
+  coverage s (1 inside a window, whatever the glass passes, since the look fixes' fix wave), the picture's colour D
+  (sRGB, 0 to 1, through glass with the glass's hue only, undimmed: ruling R20), the radiance S the sky puts in the
+  pixel and the glass's transmission T. After the unlit materials, as they are: where 0 < u + s < 1 (u the unlit coverage of the same pixel) the
   background is toned from (radiance − S) / (1 − u − s), the sky taken out first (it adds 10^4 and more, so left in it
   would tone a frame's edge pixels white: a halo); the pixel is then (1 − u − s) × the toned background + u × the unlit
   colour + s × D × 255. D goes in as it is, with no curve: the picture is an sRGB image already. Where u + s would pass 1
-  the sky takes what the unlit surface leaves. An image without the sky layers is toned exactly as renderer 0.2.0 toned
-  it. `plugin/tools/compare.py`'s L̄ leaves out the same pixels as the automatic exposure (`tone.left_out`).
+  the sky takes what the unlit surface leaves; a sky coverage that is NaN covers nothing. An image without the sky layers
+  is toned exactly as renderer 0.2.0 toned it. `plugin/tools/compare.py`'s L̄ leaves out the same pixels as the
+  automatic exposure (`tone.left_out`). **The physical variant**, shown to Suhayb beside the shipped one (page 2 of the
+  fix wave's pages): D dimmed by the glass in linear light, srgb(T × lin(D)); `tone.GLASS_DIMS_THE_SKY = True` is the
+  one line that ships it instead (an image without T is not dimmed).
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
   `tone.key`, 0.1275), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
 - **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
-  `config/tunables.json` and nowhere else. **Set by the Phase 2 look fixes (Task 6, 21 Nov 2026)** on the final
+  `config/tunables.json` and nowhere else. **Set again by the look fixes' fix wave (21 Nov 2026)**, after the sky
+  composite kept the coverage apart from the glass's transmission (§7: clean, undimmed panes) and shiny pieces kept
+  their colour (§5): `key` **0.1275** (unchanged), `adaptation` **0.82**, `referenceLuminance` **208.13**,
+  `luminanceFloor` 0.0001. With Task 6's values the fixes' run (`...\compare\20261121-041404`) gave (a) **1.109** (Tiny
+  Flat, the median, 1.085 → 1.109) and Example7's night pair **34.8 %**, both out. The same procedure (offline re-tones
+  of that run's `final.npz`; L_ref the golden median L̄ with the sky left out: Example7 294.295, Modern Flat 38.282, Tiny
+  Flat 121.964, Alps Hotel 5422.044, median 208.130): no point of a coarse grid (`key` 0.10–0.16 step 0.005,
+  `adaptation` 0.78–0.92 step 0.005) meets every band; a fine grid (steps 0.0005 and 0.001) has two, `key` 0.1275 or
+  0.127 with `adaptation` 0.82, margins 0.06 and 0.02 points. The final run with the renderer reinstalled at these
+  values (`...\compare\20261121-043024`; the toned `final.npz` equals `final.png` pixel for pixel in all nine cases):
+  (a) **1.099** (Example7 1.774, Modern Flat 0.410, Tiny Flat 1.099, Alps Hotel 0.631, Modern Flat with the ceiling light
+  off 1.481; rent-A9 0.185, left out); (b) **35.15 %** (Example7), **69.91 %** (Modern Flat), **35.29 %** (the
+  ceiling-off pair); (c) **0 %** and **0 %**; the visible-sky check **1.234** (Example7) and **1.292** (Tiny Flat); the
+  night sky over the lamp-lit wall 0.616; the golden median L̄ 208.132; the pane noise (below) 0.19 and 0.07. (a) and
+  (b) are on a knife edge again (0.1 points of margin in (a), 0.09 in (b)). **Task 6's values (21 Nov 2026)**, set on
+  the final
   packages (the sky at its own colour, §7; the ceiling light as SunFlow's sphere at `kCeilingFactor` 0.04101, §8; shiny
-  materials' specular layer, §5; the day clamp 80000, next item): `key` **0.1275**, `adaptation` **0.818**,
-  `referenceLuminance` **196.151**, `luminanceFloor` 0.0001 (unchanged); Plan 2 had 0.105, 0.85 and 191.402.
+  materials' specular layer, §5; the day clamp 80000, next item): `key` 0.1275, `adaptation` 0.818,
+  `referenceLuminance` 196.151, `luminanceFloor` 0.0001 (unchanged); Plan 2 had 0.105, 0.85 and 191.402.
   `referenceLuminance` is the median L̄ (`tone.log_average_luminance` over the pixels the automatic exposure keeps,
   the sky left out) of the four golden day homes rendered at the day clamp 80000: Example7 282.836, Modern Flat
   37.648, Tiny Flat 109.467, Alps Hotel 5420.312 (`clean_check.py`, `...\compare\clean-dayclamp80k-20261121-020250`;
   the final run `...\compare\20261121-021058` measured 282.842, 37.604, 109.459 and 5420.122: median 196.150).
-  On the nine comparison cases, final run, measured as the last item of this section says:
+  On the nine comparison cases, Task 6's final run, measured as the last item of this section says:
   (a) the day homes' GPU over SunFlow mean display luminance has median **1.085** (rule 0.9–1.1; Example7 1.726,
   Modern Flat 0.412, Tiny Flat 1.085, Alps Hotel 0.639, Modern Flat with the ceiling light off 1.488; rent-A9, a night
   image, 0.186, left out);
@@ -736,8 +780,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   (c) the pixels with a channel at 255 inside the window boxes: **0 %** for Tiny Flat and for Example7 (Plan 2 missed
   with Tiny Flat's 1.026 %: its window now shows the sky picture's colour). The visible-sky check (recorded, not
   enforced): 0.495 (Tiny Flat) and 0.864 (Example7), against Plan 2's 3.54 and 2.89. Behind these windows' glass the
-  sky mask is the glass's transmission, about 0.6 (0.60–0.65 in Tiny Flat's sky box, 0.59–0.79 in Example7's; the
-  same on the WSL CPU as on the Windows GPU), not 1, so the picture's colour is blended in at that weight (§7).
+  sky mask was then the glass's mark, about 0.6 (0.60–0.65 in Tiny Flat's sky box, 0.59–0.79 in Example7's; the
+  same on the WSL CPU as on the Windows GPU), not 1, so the picture's colour was blended in at that weight, over the
+  glass's undenoised reflection: the dull, grainy panes the fix wave mended (§7).
   **(b) holds on a knife edge.** The third pair came with the look fixes (design §6.4): Modern Flat's night with its
   ceiling light is about 2.0 times as bright on screen as without it at every tone setting near the bands, and 70 / 35
   is 2.0, so the two nights can only sit at the band's two ends. The search re-toned each job's `final.npz` offline
@@ -819,7 +864,15 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   candidate that keeps every day case within 2 % (70000 takes 2.23 % of Example7's). Speckles at 80000: 4 on both
   Modern Flat cases, 0 on the other three, as rendered with Plan 2's tone values; 5, 4 and 1 (Tiny Flat) when the same
   renders are toned with the values set; in the final run 5 (Modern Flat), 4 (with the ceiling light off) and 0 on the
-  other three (TH-36's proposed bar is 5).
+  other three (TH-36's proposed bar is 5). **After the fix wave** (its final packages; `clean_check.py`,
+  `...\compare\clean-fwdayclamp-20261121-043430` and `clean-fwe7clamp-20261121-043819`) 80000 takes **2.22 % and 2.13
+  %** of Example7's light (two runs), over `checks.dayClampLightLossMax`: its shiny pieces now keep their colour (§5,
+  R21) and the room holds 4.1 % more light unclamped (mean 944.6 → 983.3 over the same pixels), so the clamp takes more
+  (the sky left out the old way, mark ≥ 0.5, gives 2.20 %: not the cause). Modern Flat 0.24 %, with the ceiling light
+  off 0.22 %, Tiny Flat 0.68 %, Alps Hotel 1.06 %. 90000 takes 1.94 % of Example7's and 100000 1.69 %; the value stays
+  80000 until Suhayb's verdict (raising it costs about one isolated bright pixel by day on Modern Flat, and moves (a)
+  and (b)). Speckles at 80000 in those runs: 0, 5, 5, 0, 0; `gridPeak` 0.00012 to 0.00171 (`checks.gridPeakMax`
+  0.0074).
   **The night value** comes from `render-core/tools/clean_check.py` and Plan 2's rule (the largest value that leaves at
   most a tenth of the unclamped speckles while the brightest 1 % of the linear image loses under 10 % of its mean; the
   day value of Plan 2 Task 5, 24158.1, came from the same rule on Modern Flat and Example7 by day), on the golden night
@@ -870,6 +923,11 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   the grainiest. `render.nightSampleFactor` is at the design's 2.0 cap (ruling R17): recorded for Suhayb, nothing
   changed. Render time at Standard in that run: by day 5.7 s (Alps Hotel) to 10.7 s; at night 18.9 s
   (`example7-night`), 20.4 s (`modern-flat-night`), 20.3 s (`modern-flat-night-ceiling-off`) and 20.9 s (`rent-A9`).
+  **After the fix wave** (final run `...\compare\20261121-043024`): night over day **1.087**,
+  `modern-flat-night-ceiling-off` 2.284e-3, `example7-night` 2.045e-3, `modern-flat-night` 3.5e-5, `rent-A9` 0, over
+  the day maximum 2.102e-3 (Modern Flat with the ceiling light off): the run-to-run spread (5 to 13 %); nothing in the
+  fixes touches the nights' grain. Speckles: `example7-night` 190, the other nights 0. Render time: by day 5.8 to 12.1 s,
+  at night 19.0, 20.4, 20.5 and 20.9 s.
 - **How the tone, sky and night figures are measured** (Task 11; `plugin/tools/compare.py --summary RUN [--no-sky
   FOLDER]` recomputes them, reading only; the regions are `LOOK_BOXES` in `compare.py`, the case lists `DAY_CASES`,
   `GOLDEN_DAY_CASES`, `NIGHT_PAIRS` and `NIGHT_SKY_CASE` beside it):
@@ -889,13 +947,21 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
     (786432 pixels).
   - Visible-sky check (§7, recorded, not enforced): sky boxes, inside the sky seen through the windows in both
     engines: Tiny Flat (4, 4, 76, 70), Example7 (200, 8, 310, 100); GPU over SunFlow mean display luminance there.
+  - Pane noise (AC-12-3, the look fixes' fix wave; `clean_check.pane_noise`): per case with a sky layer, the mean
+    |luma − the mean of its 8 neighbours'| of the 8-bit image over the pixels whose 5 × 5 neighbourhood lies wholly at
+    the GPU job's `sky_mask` ≥ 0.5, for the GPU's image and SunFlow's alike (the same pixels); the proposed bar
+    `checks.paneNoiseMax` 1.0 is for the GPU's.
   - Night sky (`sky.textureNightFactor`'s rule, §7), on example7-night: its sky's display luminance in Example7's sky
     box (200, 8, 310, 100); the lamp-lit wall's in the wall box (560, 30, 700, 110), the wall above the picture; the
     sky over the wall. The room mean is the mean Rec. 709 luminance of the linear radiance (`final.npz`) over the
     pixels outside Example7's window box; what the sky adds is that mean over the same night's rendered with the sky
     texture's gain at 0 (its package edited), minus 1.
-  - Run folders of the look fixes (Task 6, under `%LOCALAPPDATA%\Sunroom\compare\`): the final run, every figure
-    above at the values set, `20261121-021058`; the same packages at Plan 2's day clamp and tone values, where the tone
+  - Run folders of the look fixes' fix wave (under `%LOCALAPPDATA%\Sunroom\compare\`): the final run, every figure
+    above at the values set, `20261121-043024`; the fixes at Task 6's tone values, where the tone search began,
+    `20261121-041404`; the day clamp's light loss, `clean-fwdayclamp-20261121-043430` and
+    `clean-fwe7clamp-20261121-043819`; Example7 at 4096 × 3072, `stop4k-20261121-041917`.
+  - Run folders of the look fixes (Task 6, under `%LOCALAPPDATA%\Sunroom\compare\`): Task 6's final run, every figure
+    at its values, `20261121-021058`; the same packages at Plan 2's day clamp and tone values, where the tone
     search began, `20261121-013738`; the day clamp's renders, `clean-dayclamp-20261121-014823`,
     `clean-dayclamp2-20261121-015914` and `clean-dayclamp80k-20261121-020250` (the last also the day images of the
     tone search at 80000).

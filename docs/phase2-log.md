@@ -1359,6 +1359,17 @@ to match SunFlow's brightness.
 | `50cca15`, `4076d7d`, `431d5a9` | Task 7: the final runs, the pages, this log, the decisions and backlogs |
 | `f287e7b` … (22 commits) | The fix wave after the final review: the sky's coverage apart from the glass's transmission, the hue through glass, the shiny base, the pane noise, the tone values again, the review's minors (“Fix wave after the final review”, below) |
 
+**Diagnosis** (21 Nov, after Suhayb's verdicts; no code changed; report `docs/audit/2026-11-21-look-diagnosis.md`). Two
+old issues he raised, the near-black glass-fronted cabinet in Modern Flat and a colour cast against SunFlow, and “too
+shiny somewhere”, all predate this branch (Plan 2's images show them too). **The cabinet** is the linearised colours:
+the exporter linearises SH3D's colours (decision of 16 Nov, `docs/decisions.md:39`) while SunFlow uses them raw
+(`PR:1370`), so the cabinet's base is 2.66 × darker; with that one colour raw it matches SunFlow. **The colour cast** has
+four causes: LuxCore's warm physical sun against SunFlow's whitened one (by day), the sunlit grass bounced into Tiny
+Flat, linearised lamp colours plus our bounce light (at night), and the tone curve fading bright colours (the pale
+bricks). **The gloss** is LuxCore's glossy Fresnel rising at grazing angles (a floor's 0.11 head-on becomes 0.31 at 80°,
+SunFlow's layer is a flat 0.25); the piece he means was not identified. All three go to Plan 3 (results below; the
+backlog's “For Plan 3”).
+
 ### Night grain (Tasks 1 and 2)
 
 **The measure** (`docs/decisions.md`, 21 Nov, has the definition and its limit): grain is the share of the pixels in an
@@ -2138,8 +2149,39 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
    Claude records them here and in `docs/decisions.md`. A go lets the branch be merged (with your OK) and Plan 3 (camera
    and gate) start.
 
-### Suhayb's checklist (look fixes): results
+### Suhayb's checklist (look fixes): results (21 Nov 2026)
 
-Results: to be recorded here after Suhayb's verdicts (they are collected in the chat after the fix wave: the five page
-verdicts, the item 2 choice and its ground answer, the item 4 shine and colour verdicts, the item 5 clamp (90000 or harder), step 3, item 6
-and item 7, and go or no-go for the merge).
+**Go: `phase2-look-fixes` merges into `main` locally.** The verdicts were collected in the chat on 21 Nov as
+multiple-choice questions (after the fix wave's second round); step 3 was run by Claude. The colour, sun, tone and gloss
+items he leaves to Plan 3, decided there per item with A/B renders (below).
+
+| Step or item | Verdict | Suhayb's words and notes |
+| --- | --- | --- |
+| Step 3: GPU Photo opens, device line, renders `rent-A9`, home unchanged | pass (automated by Claude) | `Plan2ChecklistWinTest` passed on the final head `2a6385b` with the branch's renderer 0.3.0 installed. Installing `Sunroom-0.3.0.sh3p` stays his step after the merge |
+| 1 Night grain | accept now, grain to Phase 3 | “Accept now; grain to Phase 3”. He first asked whether later phases plan grain work: none is planned; Phase 3's presets work is the natural home |
+| 2 Sky through windows | A (hue only, as shipped) | The ground outside Tiny Flat: leave it (the hue-keeping tone curve for it is not wanted now) |
+| 3 Ceiling light | right as it is | |
+| 4 Shine | too shiny somewhere | “Too shiny somewhere” (confirmed when asked again; no piece named). After the diagnosis's candidates (his own crops would not open: a path pasted into CMD): “Leave it for Plan 3's A/B” |
+| 4 Colour | not right | “dimmer than sunflow. grey colors are now brownish” (see the diagnosis below) |
+| 5 Daylight | day clamp 90000 stays | “sunflow renders items behind glass layer image 25. but gpu looks dimmed. I am not sure if our modifactions to luxcore broke the gpu renderer”, with two crops of Modern Flat's glass-fronted kitchen cabinet. Claude checked: Plan 2's image is identical, so not this branch; the diagnosis found the cause (linearised colours, below). No harder clamp asked |
+| 6 `rent-A9`'s night image | pass | |
+| 7 Folders to delete | not asked | Claude lists them on request |
+
+**The cabinet and the colours: the diagnosis** (the report is `docs/audit/2026-11-21-look-diagnosis.md`; “Diagnosis” in
+the Look fixes section above). He chose “Diagnose now, then decide” before merging, and after it: colours (raw or
+linear SH3D colours) “Decide on A/B renders”, and the schedule “Fold into Plan 3”. His question, whether our exporter or
+the “exactly like SunFlow” decision limited what LuxCore can do, Claude answered:
+
+- The exporter caps nothing: it carries the full geometry, textures, glossy, glass and mirror materials, emitters, the
+  physical sun and sky, bounced light and OIDN.
+- The differences are target choices. LuxCore's warm physical sun and its colour bleeding are more physical than
+  SunFlow's whitened sun and white ambient light.
+- Our own choices narrow LuxCore towards SunFlow's look in places and away from it in others: the linear colours, the
+  tone curve, the firefly clamps, and the SunFlow-tied ceiling light, shine formulas and brightness bands.
+- So Plan 3 decides per item, physical or SunFlow-like, with A/B renders of every golden home.
+
+**Left for Plan 3** (`docs/superpowers/plans/2026-11-20-phase2-look-fixes-backlog.md`, “For Plan 3”): the raw or linear
+colours A/B (it changes `CLAUDE.md` hard rule 5 and the 16 Nov decision if raw wins), a neutral sun that keeps its
+brightness, a hue-keeping tone curve (also Tiny Flat's ground, which he chose to leave for now), the grazing-angle gloss
+and his “too shiny somewhere”, and the per-item choice. **Left for Phase 3's presets:** the night grain
+(`example7-night`, measure High).

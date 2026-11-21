@@ -10,7 +10,77 @@ wave after the whole-branch review (21 Nov, “Fix wave after the final review�
 the window sky's brightness (R20), the shiny pieces' lost colour (R21) and the review's “fix before merge” minors; they
 are gone from this file, and what the fix wave found is added.
 
+## For Plan 3 (Suhayb, 21 Nov 2026)
+
+Suhayb gave his checklist verdicts on 21 Nov (`docs/phase2-log.md`, “Suhayb's checklist (look fixes): results (21
+Nov 2026)”; `docs/decisions.md`, the 21 Nov row on the checklist) and chose “Fold into Plan 3” for what the diagnosis
+found (`docs/audit/2026-11-21-look-diagnosis.md`, which holds the measurements, the options and the evidence folder
+`diag-20261121-142733`). All of it predates `phase2-look-fixes`, which he gave a go to merge. Plan 3 decides each item below,
+physical or SunFlow-like, with A/B renders of every golden home (his words for the colours: “Decide on A/B renders”).
+The efforts are the diagnosis's own estimates. Nothing here is built; `CLAUDE.md`'s hard rules are not touched until
+Plan 3 decides.
+
+- **A/B decision: raw or linear SH3D colours** (diagnosis option 1B). Source: the glass-fronted cabinet in Modern Flat,
+  “gpu looks dimmed”, and his “dimmer than sunflow. grey colors are now brownish”; the cause is the exporter
+  linearising SH3D colours (decision of 16 Nov, `docs/decisions.md`, “Linearise SH3D colours”, which left an “A/B switch
+  decided at golden review”) while SunFlow uses them raw (`PR:1370`): the cabinet's base is 2.66 × darker, and the
+  “Black Dining table” is black for the same reason. **If raw is chosen, it changes `CLAUDE.md` hard rule 5 (“SH3D
+  colours are linearised”) and the 16 Nov decision**, and re-derives the tone values (`key`, `adaptation`,
+  `referenceLuminance`, contract §13 rules a–c), the day clamp (chosen by light loss), the grain bars and the light
+  calibration (the grey `0x1F1F1F` calibration walls go from 0.014 to 0.12); the shiny-colour compensation (R21, R22)
+  scales down more often for light colours. Effort: 1 to 1.5 days with tests, plus half a day to re-run the comparison
+  and the calibration. A middle transfer (1C, linear^0.6) is arbitrary: it matches neither SunFlow nor physics.
+- **A neutral sun that keeps its brightness** (2A). Source: the colour cast by day. LuxCore's sun at turbidity 6 is far
+  warmer than SunFlow's, which SH3D whitens with a square root: Example7's white walls are r/g 1.296 against SunFlow's
+  1.034, and a white sun reproduces SunFlow's walls and bricks within 1 to 3 %. The fix is the sun's per-channel `gain`
+  (the inverse of its own colour at the package's elevation and turbidity, normalised to keep its luminance) in
+  `scene_loader._add_sky`. Luminance is kept, so L̄, the tone values, the day clamp and the sky gain stay as calibrated.
+  Choose full or partial neutrality (a square root, as SunFlow, leaves half the cast); sunsets lose some warmth. Effort:
+  0.5 to 1 day with tests.
+- **A hue-keeping tone curve** (2D). Source: “pale bricks” and “brownish greys”: the per-channel filmic curve compresses
+  the red channel first, so red-brown bricks go pale yellow (Example7's bricks 236, 207, 152 shipped against SunFlow's
+  147, 110, 78) and dark browns gain saturation (the night sofa 0.59 to 0.76). **This is also Tiny Flat's yellow ground
+  outside the window, which he chose to leave for now** (final review m3; the design's fallback B). The curve runs on
+  luminance (or the largest channel) with the colour ratios kept, `tone.filmic` / `display` only, so `final.npz` stays
+  and re-tone works for old jobs. Effort: 0.5 to 1 day, plus half a day to re-derive `tone.key` and
+  `referenceLuminance`; the clamps' `Nx` units are multiples of `referenceLuminance`, so re-measure them; changes every
+  shipped image's look.
+- **The gloss at grazing angles** (3A), and his “too shiny somewhere”. Source: LuxCore's `glossy2` Fresnel makes the
+  specular layer rise with the angle (a shininess-0.25 floor reflects 0.11 head-on and 0.31 at 80°), where SunFlow's
+  `uber` layer is flat (0.25); a camera at eye height sees floors at 60 to 80°. He named no piece; the candidates, in the
+  diagnosis's order: Rent-A9's marble floor and white walls, Tiny Flat's light-wood bed base and dressing table, Modern Flat's
+  window frames, Example7's brass insert (mostly the tone curve, 2D). The crops are `3-*.png` in the evidence folder;
+  the A/B shows the candidates again and asks which. Options: weaken the grazing rise for the SunFlow-mapped layer
+  (`materials.py`, rooms perhaps their own rougher lobe) or, with 1B, take √ of SunFlow's raw `Ks` (3B). Effort: 0.5 day
+  plus a look check (3B 0.25 day).
+- **The per-item choice, physical or SunFlow-like, with A/B renders of every golden home.** Source: his question
+  whether the exporter, or the “exactly like SunFlow” decision, limited LuxCore. The exporter caps nothing; the
+  differences are target choices. LuxCore's warm physical sun and its colour bleeding (the grass bounce into Tiny Flat,
+  warm bounce light at night: 2E, physically right) are more physical than SunFlow's whitened sun and white ambient
+  light; our own choices (the linear colours, the tone curve, the firefly clamps, and the ceiling light, shine formulas
+  and brightness bands tied to SunFlow) narrow LuxCore towards SunFlow's look or away from it. Plan 3 takes them one at
+  a time and puts physical and SunFlow-like side by side with SunFlow's picture. The diagnosis proved each cause alone
+  (experiments `mf-raw26`, `e7-sunwhite`, `tf-greyground`, `e7n-raw-directonly`); no combined render was made, so it
+  does not yet say whether a neutral sun plus a hue-keeping curve satisfy him without raw colours. Effort: not
+  estimated in the diagnosis (its experiments each rendered in about 20 s on the GPU); the A/B pages come before the
+  items above are built.
+- **Smaller, from the diagnosis, not chosen:** the grey grainy veil of furniture glass (1D: thin `archglass` reflects
+  the room noisily; 0.5 to 1 day, low priority, touches the AC-12-3 code paths); the night cast's bounce share
+  (SunFlow has no indirect light at night, ours does; removing it is not an option for a physically based renderer, it only proved the attribution).
+
+## For Phase 3 presets
+
+- **Night grain.** Suhayb accepted it on 21 Nov (“Accept now; grain to Phase 3”). No phase plans grain work; Phase 3's
+  presets is the natural home. Measure `example7-night` (the worst night image: grain 1.866e-3 and 196 isolated bright
+  pixels in the fix wave's final run, `nightGrainOverDay` 1.119 against the bar 1.0, at the cap of 2.0 × the night
+  samples) at the **High** preset first; what the preset costs in time decides whether High is the answer or a clean-up
+  pass (design §6.1 rules out a despeckle that removes real glints, so that needs a new decision). Source: T2 (R14), T6
+  (R17), the checklist's item 1.
+
 ## Waiting for Suhayb's verdicts (the checklist's questions)
+
+Suhayb gave his verdicts on these on 21 Nov: see “For Plan 3” and “For Phase 3 presets” above and the log's results;
+the entries below keep the figures and sources.
 
 - **Night grain at the cap.** `nightGrainOverDay` 1.119 against the bar 1.0 in the fix wave's final run
   `20261121-122319` (1.087 in its first round, 1.0085 in Task 6's `20261121-021058`), at `render.nightSampleFactor` 2.0

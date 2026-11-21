@@ -362,8 +362,8 @@ which set `kCeilingFactor`):
 | `K_POINT` | 240 W | SH3D default P = 0.5 → 60 W, a familiar bulb |
 | `A_REF` | 0.05007 m² | Derived from PR, not tuned |
 | `K_CEILING` | 9.8424 W/m (= 0.04101 · K_POINT, SunFlow's flux; 6.744 W/m = 0.0281 · K_POINT for Plan 2's polygon light) | 9 m² → 29.5 W, 16 m² → 39.4 W, 36 m² → 59.1 W; calibrated with the sphere (ceiling vs point within 0.3 % of SunFlow's ratio on floor and wall, below) |
-| `ceilingLight.radius_m` | 0.20 m | SunFlow's sphere radius (PR:355) |
-| `ceilingLight.belowCeiling_m` | 0.25 m | How far under the ceiling SunFlow puts the sphere (PR:354) |
+| `ceilingLight.radius_m` | 0.20 m | SunFlow's sphere radius (PR:353) |
+| `ceilingLight.belowCeiling_m` | 0.25 m | How far under the ceiling SunFlow puts the sphere (PR:352) |
 | η | 13.3 lm/W | Incandescent-equivalent watts |
 
 What gets written:
@@ -398,8 +398,8 @@ What gets written:
   ceiling on a visible level, as SunFlow's (PR:313–356; renderer and exporter 0.3.0, Phase 2 look fixes): its centre is
   the room's centre in the plan (`room.getXCenter()`, `room.getYCenter()`, the middle of the bounds of the room's
   points: for an L-shaped room it can fall outside the floor, and the sphere goes there all the same), at the ceiling
-  height computed there as PR:309–345 minus 0.25 m (`ceilingLight.belowCeiling_m`, PR:354), in frame C; its radius is
-  `radius_m` = 0.20 m (`ceilingLight.radius_m`, PR:355); `power_W` is the room's `K_CEILING · √area`, area being the area
+  height computed there as PR:309–345 minus 0.25 m (`ceilingLight.belowCeiling_m`, PR:352), in frame C; its radius is
+  `radius_m` = 0.20 m (`ceilingLight.radius_m`, PR:353); `power_W` is the room's `K_CEILING · √area`, area being the area
   the room's points enclose (`new Area(room shape)`, as `Room.getArea()` and the 3D view take it: a region the outline
   goes round twice counts once, a hole is out); `color` as above; `visibleToCamera` false. Each entry is `{kind:
   "ceilingLight", roomId, position, radius_m, power_W, color, visibleToCamera}`. One per room, whatever its outline.

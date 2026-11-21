@@ -237,14 +237,14 @@ class CeilingLightsTest {
     assertEquals(radius(), sphere.radius_m(), TIGHT, "ceilingLight.radius_m");
     assertEquals(2.0, sphere.position()[0], 1e-6);
     assertEquals(-2.0, sphere.position()[1], 1e-6);
-    assertEquals(2.25, sphere.position()[2], 1e-6, "2.50 m - 0.25 m, as PR:354 (roomHeight - 25 cm)");
+    assertEquals(2.25, sphere.position()[2], 1e-6, "2.50 m - 0.25 m, as PR:352 (roomHeight - 25 cm)");
   }
 
   @Test
   @Tag("AC-19-1")
   void theConfigHoldsSunflowsRadiusAndDistance() throws IOException {
-    assertEquals(0.20, radius(), 0, "PR:355: radius 20 cm");
-    assertEquals(0.25, below(), 0, "PR:354: 25 cm under the ceiling height");
+    assertEquals(0.20, radius(), 0, "PR:353: radius 20 cm");
+    assertEquals(0.25, below(), 0, "PR:352: 25 cm under the ceiling height");
   }
 
   @Test

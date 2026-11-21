@@ -761,7 +761,7 @@ class SceneExporterWinTest {
    * The golden Modern Flat with GPU Photo's Ceiling lights box on (AC-19-1, T3): one {@code lights.ceiling} entry per
    * room with a visible ceiling on a viewable and visible level (PR:305-308), each naming one of the home's rooms,
    * which is a room of {@code objects[]}: SunFlow's sphere, at the room's centre ({@code getXCenter}, {@code
-   * getYCenter}, PR:354), 25 cm under the ceiling height of PR:309-345, of radius 20 cm, of power {@code K_CEILING *
+   * getYCenter}, PR:352), 25 cm under the ceiling height of PR:309-345, of radius 20 cm, of power {@code K_CEILING *
    * sqrt(floor area)}, invisible to the camera, in the home's ceiling light colour (SH3D's default 0xD0D0D0 when the
    * home's is 0, as SH3D's photo panel sets it, PhotoPanel:449) under its light colour; {@code lights.area} is empty.
    * The package goes to packages/modern-flat-ceiling, where validateTestPackages checks it against the schema

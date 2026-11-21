@@ -24,12 +24,12 @@ import java.util.List;
  *   <li>none when the ceiling light colour is not above 0 (the home's {@code getCeillingLightColor}, PR:302-303, or
  *       the colour the caller passes: {@link #colorWithTheOptionOn} for GPU Photo's ticked box);</li>
  *   <li>a room is lit when its ceiling is visible and its level is null or viewable and visible (PR:305-308);</li>
- *   <li>the sphere's centre is {@code room.getXCenter()}, {@code room.getYCenter()} (PR:309-310, 354): the middle of the
+ *   <li>the sphere's centre is {@code room.getXCenter()}, {@code room.getYCenter()} (PR:309-310, 352): the middle of the
  *       bounds of the room's points, which for an L-shaped room can fall outside its floor, where the sphere goes all
  *       the same, at the height of the ceiling there;</li>
  *   <li>the ceiling's height is PR's, the top of the room's level, or on the last level the height of the wall point
  *       closest to the room's centre ({@link #ceilingHeight}, PR:309-345, copied), less {@code ceilingLight.
- *       belowCeiling_m} (25 cm, PR:354), and the radius is {@code ceilingLight.radius_m} (20 cm, PR:355), both from
+ *       belowCeiling_m} (25 cm, PR:352), and the radius is {@code ceilingLight.radius_m} (20 cm, PR:353), both from
  *       config/tunables.json;</li>
  *   <li>the power is {@link LightUnits#ceilingPower_W} of the room's area. That area is {@code Room.getArea()} (PR:347)
  *       for every room but one whose outline goes round a region twice, which {@code getArea} counts twice
@@ -93,7 +93,7 @@ public final class CeilingLights {
         if (!(area_m2 > 0)) {
           continue;   // points on a line: no floor, no light
         }
-        double heightCm = ceilingHeight(home, room) - Constants.BELOW_CEILING_CM;   // PR:354
+        double heightCm = ceilingHeight(home, room) - Constants.BELOW_CEILING_CM;   // PR:352
         spheres.add(new CeilingSphere(room.getId(),
             AxisConvention.toContract(room.getXCenter(), heightCm, room.getYCenter()),   // Java 3D: (x, elevation, y)
             Constants.RADIUS_M, LightUnits.ceilingPower_W(area_m2), color));

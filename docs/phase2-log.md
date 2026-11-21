@@ -1793,8 +1793,14 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
    `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`, then **Tools → GPU Photo…**. Pass: the dialog opens and its device line
    names the GPU (`NVIDIA GeForce RTX 3070 Ti · 8 GB · driver 621.01 · LuxCore 2.10.1 · OptiX`), with **Render** ready.
    No-go: “This renderer is version …; GPU Photo needs 0.3.0 or later” (the installed renderer is older than the plugin:
-   tell Claude), or the menu item is missing (an old plugin loaded: back to step 1). Optional: click **Render** at
-   **Standard**; the first time it takes about 40 s (the home loads for about 15 s, then about 20 s of rendering at night), and the finished image should be the clean `rent-A9` of page 1. Then
+   tell Claude), or the menu item is missing (an old plugin loaded: back to step 1). Optional (skip it if you do not want
+   to wait): a render of `rent-A9` as the automated run did it. In the dialog untick **keep 3D view proportions**, type
+   **1920** and **1440** in the two **Size** boxes, click **Standard** on the **Quality** row (the dialog opens at
+   **Draft**), then click **Render**. Expect about **1.5 minutes** the first time: “Done in 1:27” to “Done in 1:39” in
+   Claude's automated runs of this size on this PC (about 15 s loading the home, 67 s rendering at night with twice the
+   samples, 4 s denoising, the rest exporting and starting), and “Done in 1:13” for a second render of the unchanged
+   home. (The comparison images of page 1 are 1024 × 768, which renders in about 20 s once the home is loaded; use that
+   size if you prefer, the look is the same.) The finished image should be a clean `rent-A9` without white dots. Then
    **Close**, and close `rent-A9` (**File → Close**; if SH3D asks to save, answer **Do not save**). (GPU Photo keeps the
    five newest job folders in `%LOCALAPPDATA%\Sunroom\jobs` and deletes older ones: a render makes a new one.)
 4. **Open the five pages.** Each page has one question at the top, with the open point. Open the index in your browser

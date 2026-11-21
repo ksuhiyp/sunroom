@@ -142,14 +142,28 @@ black specular colour has no extension and so no specular layer: the renderer ke
 (a faint glint, the physically based look; SunFlow shows none) and it takes the roughness above like any `s > 1` (at
 `s` = 64, `α` 0.020 under Plan 2's formula, 0.072 now). A material with `s ≤ 1` is matte as before. The colour is
 **linearised like every colour of this contract** (§3).
-The renderer (0.3.0): `glossy2`, `kd` as without the extension, `ks = √(specularColorFactor) / 2` per channel on that linear
-value (not on SunFlow's raw `Ks`) and roughness `roughnessFactor²`; without the extension, `ks` is the dielectric 0.04
-below roughness 1, else `matte`, Plan 2's renderer mapping. The reason for the square root and the half on the linear value: our
-diffuse colour is linear too, so the specular-to-diffuse ratio stays nearer SunFlow's (for a grey `Ks` and a grey diffuse
-of 0.5 as SH3D stores them, `ks / kd` is 0.71 in SunFlow, 1.08 here, 1.65 with the raw `Ks` over the linear diffuse).
-LuxCore's `glossy2` takes its share of the diffuse light by channel, so a strongly tinted specular colour tints the
-surface a little (a red specular colour (1, 0.05, 0.05) on a grey panel: its red 0.64 of its green; the highlight's red 4.1
-times its green).
+The renderer (0.3.0): `glossy2`, `ks = √(specularColorFactor) / 2` per channel on that linear value (not on SunFlow's raw
+`Ks`), roughness `roughnessFactor²`, and `kd` the base colour (or texture) ÷ (1 − `ks`) per channel, capped at 1
+(ruling R21, the look fixes' fix wave): LuxCore 2.10.1's `glossy2` dims its diffuse base by 1 − Schlick(`ks`), about
+1 − `ks` off the highlight, where SunFlow's `uber` adds its glossy layer over an unchanged diffuse. Without the
+compensation a default white-`Ks` piece (`ks` 0.5) showed about half its colour off the highlight (final review I3: a red
+panel at 0.54 of its matte red under a side lamp; pink-grey under a white sky); with it a shiny panel off the highlight
+is 1.01 to 1.04 of its matte colour, the coat's own faint sheen included (`test_scene_loader.py`, within 5 %). The cap
+(`glossy2` caps `kd` at 1 itself, so a texture is only scaled) leaves a light colour under a white coat (0.5 and above)
+dimmer than its matte self off the highlight: a white of 0.8 shows 0.5 of base, plus the coat. Without the extension,
+`ks` is the dielectric 0.04 below roughness 1, else `matte`, Plan 2's renderer mapping, `kd` as given. The reason for the
+square root and the half on the linear value: our diffuse colour is linear too, so the specular-to-diffuse ratio stays
+nearer SunFlow's (for a grey `Ks` and a grey diffuse of 0.5 as SH3D stores them, `ks / kd` is 0.71 in SunFlow, 1.08 here,
+1.65 with the raw `Ks` over the linear diffuse). That ratio compares layers that add up, as SunFlow's do and ours do again
+with the compensation (up to the cap); before it, our diffuse was halved under a white `Ks` and the ratio about twice
+1.08 (final review I3). With the compensation per channel a tinted specular colour no longer tints the surface off the
+highlight (a red specular colour (1, 0.05, 0.05) on a grey panel: its red 0.64 of its green before, about 1 now); the
+highlight's red is 4.1 times its green.
+
+Other viewers: `KHR_materials_specular`'s `specularColorFactor` scales the dielectric F0 (0.04 at IOR 1.5) of glTF's
+metallic-roughness model, so a viewer that implements it shows these materials with an ordinary dielectric glint (white
+`Ks`: F0 × 1) of their roughness, not SunFlow's `uber` layer; only this renderer reads it as the layer's colour. A viewer
+without it ignores the extension (§2).
 
 Renderer requirement for unlit: the surface shows its colour unchanged by lights and does not
 light other surfaces (AC-15-3). As built (Phase 2 Plan 2, renderer 0.2.0), because LuxCore 2.10.1 cannot hide a

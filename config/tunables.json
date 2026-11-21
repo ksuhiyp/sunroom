@@ -7,7 +7,7 @@
   },
   "ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},
   "roughnessFloor": 0.05,
-  "render": {"radianceClamp": 80000, "radianceClampNight": 1600, "nightSampleFactor": 2.0},
+  "render": {"radianceClamp": 90000, "radianceClampNight": 1600, "nightSampleFactor": 2.0},
   "presets": {
     "draft": {"haltSamples": 16, "haltTime_s": 30, "maxPathDepth": 8},
     "standard": {"haltSamples": 64, "haltTime_s": 120, "maxPathDepth": 12},

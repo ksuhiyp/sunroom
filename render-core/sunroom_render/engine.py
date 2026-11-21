@@ -569,10 +569,14 @@ def radiance_clamp(tunables: dict, sun: bool) -> float:
     """The firefly clamp (UC-20, design section 6.5) for a package whose sun is on (`sun`, its
     `environment.sun.enabled`) or off: LuxCore's `path.clamping.variance.maxvalue`, in its radiance units; 0 is off.
     It limits each sample's radiance, not a light. Both values are in `render` of config/tunables.json, chosen with
-    tools/clean_check.py: `radianceClamp` on the day packages of the look fixes' final run by the light it takes out
-    (the smallest value that removes at most `checks.dayClampLightLossMax`, 2 %, of every day case's light, the sky
-    seen directly left out; look fixes design section 6.2: the light limit wins over the fireflies, so it keeps a few
-    speckles by day), `radianceClampNight` on the golden night renders by Plan 2's rule (the largest value that leaves
+    tools/clean_check.py. `radianceClamp` (90000) on the five day packages of the look fixes' final run by the light it
+    takes out, against an unclamped render, the sky seen directly left out: the smallest value of the ones tried
+    (50000 to 100000 in steps of 10000) that removes at most `checks.dayClampLightLossMax`, 2 %, of every day case's
+    light (look fixes design section 6.2: the light limit wins over the fireflies, so a few isolated bright pixels stay
+    by day). 80000 met it until the shiny pieces kept their colour (rulings R21, R22), which lit Example7's room more:
+    then it took 2.15 % of Example7's light, and 90000 takes 1.90 and 1.91 % (two runs) and at most 0.70 % of the
+    other four's (docs/phase2-log.md, "Fix wave after the final review", round 2).
+    `radianceClampNight` on the golden night renders by Plan 2's rule (the largest value that leaves
     at most a tenth of the unclamped speckles while the brightest 1 % loses under 10 % of its mean; no value met it on
     all three night homes, so it is the one meeting it on the most with the fewest speckles: docs/phase2-log.md). A
     day clamp sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5 to 41 in

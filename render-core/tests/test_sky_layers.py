@@ -126,3 +126,21 @@ def test_AC_12_3_a_fully_covered_pixel_takes_no_background():
     sky_radiance = np.repeat(1e4 * mask[..., None], 3, axis=2).astype(np.float32)
     sky_layers.rebase_on_denoised(mask, sky_radiance, denoised, raw)
     assert (denoised - sky_radiance)[PANE] == pytest.approx(0.0, abs=1e-2)
+
+
+def test_AC_12_3_a_non_finite_mark_leaves_the_split_as_it_is():
+    """Fix-wave re-review N3: one NaN (or infinite) mark inside a pane is no sky at that pixel and changes nothing else:
+    the box sums the transmission is taken from used to carry it to every pixel within reach (NaN x weight 0 is NaN),
+    and the pane fell back to its raw marks as coverage and a transmission of 1 (960 fully covered pixels down to 72)."""
+    rng = np.random.default_rng(25)
+    seen, covered = marks_through((0.6, 0.6, 0.6), rng)
+    clean, _ = sky_layers.coverage_and_transmission(seen)
+    rows, columns = PANE
+    damaged = seen.copy()
+    damaged[rows.start + 10, columns.start + 20] = np.nan
+    damaged[rows.start + 5, columns.start + 5, 1] = np.inf
+    coverage, transmission = sky_layers.coverage_and_transmission(damaged)
+    assert np.isfinite(coverage).all() and np.isfinite(transmission).all()
+    assert (coverage == 1).sum() >= (clean == 1).sum() - 9  # at most the NaN pixel and the 8 round it (now an edge)
+    inside = (slice(rows.start + 1, rows.stop - 1), slice(columns.start + 1, columns.stop - 1))
+    assert np.median(transmission[inside]) == pytest.approx(0.6, abs=0.02)

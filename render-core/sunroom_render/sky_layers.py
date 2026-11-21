@@ -140,8 +140,10 @@ def coverage_and_transmission(seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]
       pixels at an edge keep their part coverage, with the noise of the mark: a rim a pixel or two wide. An open window's
       coverage is its mark, exactly.
 
-    Windows of different glass within the box's reach are averaged together. Only the rectangle round the marked pixels is
-    worked on (a window is a small part of most images)."""
+    Windows of different glass within the box's reach are averaged together. A mark that is not finite counts as no
+    sky. Only the rectangle round the marked pixels is worked on (a window is a small part of most images)."""
+    if not np.isfinite(seen).all():  # a NaN or infinite mark is no sky; left in, the box sums carry it to every pixel
+        seen = np.where(np.isfinite(seen), seen, 0).astype(np.float32)  # within reach (re-review N3)
     largest = _largest(seen)
     marked = largest >= SETTLE_FLOOR
     coverage = np.clip(largest, 0, 1).astype(np.float32)

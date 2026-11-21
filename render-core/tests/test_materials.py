@@ -129,28 +129,70 @@ def test_T8_specular_colour_sets_glossy2_ks():
 def test_T8_a_shiny_materials_base_colour_is_compensated_for_the_coat():
     """Ruling R21 (final review I3): LuxCore 2.10.1's glossy2 multiplies its diffuse base by 1 - Schlick(ks), about
     1 - ks off the highlight, where SunFlow's uber adds its glossy layer over an unchanged diffuse; so a shiny material's
-    kd is the base colour / (1 - ks) per channel, capped at 1 (glossy2 caps it there too): its colour off the highlight is
-    its matte colour again. White Ks (ks 0.5): kd x 2; a tinted Ks, per channel."""
+    kd is the base colour / (1 - ks) per channel: its colour off the highlight is its matte colour again. Ruling R22 (the
+    fix wave's re-review N1): where that would pass 1 in some channel, all three channels are scaled down by the same
+    factor, so nothing clips and the hue the coat leaves, kd x (1 - ks), is the base colour's exactly (a per-channel cap
+    turned beige grey). White Ks (ks 0.5): kd x 2, then x 1 / 1.2 here; a tinted Ks, per channel, then the same."""
     white = props_of(material(colour=[0.2, 0.4, 0.6, 1.0], roughness=0.3, extensions=specular([1.0, 1.0, 1.0])))
-    assert own(white, "kd") == pytest.approx([0.4, 0.8, 1.0], abs=TOLERANCE)  # 0.6 / 0.5 capped at 1
+    assert own(white, "kd") == pytest.approx([0.4 / 1.2, 0.8 / 1.2, 1.0], abs=TOLERANCE)
     tinted = props_of(material(colour=[0.2, 0.4, 0.6, 1.0], roughness=0.3, extensions=specular([0.25, 0.04, 1.0])))
-    assert own(tinted, "kd") == pytest.approx([0.2 / 0.75, 0.4 / 0.9, 1.0], abs=TOLERANCE)  # ks 0.25, 0.1, 0.5
+    gained = [0.2 / 0.75, 0.4 / 0.9, 0.6 / 0.5]  # ks 0.25, 0.1, 0.5
+    assert own(tinted, "kd") == pytest.approx([c / 1.2 for c in gained], abs=TOLERANCE)
+    seen = [k * (1 - ks) for k, ks in zip(own(tinted, "kd"), own(tinted, "ks"))]
+    assert [c / max(seen) for c in seen] == pytest.approx([0.2 / 0.6, 0.4 / 0.6, 1.0], abs=TOLERANCE)  # the hue kept
+    red = props_of(material(colour=[0.5, 0.1, 0.1, 1.0], roughness=0.3, extensions=specular([1.0, 1.0, 1.0])))
+    assert own(red, "kd") == pytest.approx([1.0, 0.2, 0.2], abs=TOLERANCE)  # exactly at the cap: as R21 had it
 
 
-def test_T8_a_textured_shiny_material_keeps_its_texture_under_the_specular_layer():
-    """The texture stays the base colour, scaled by 1 / (1 - ks) per channel (ruling R21; glossy2 caps kd at 1)."""
-    props = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=specular([0.25, 0.25, 0.25])), {3: IMAGE})
+@pytest.mark.parametrize("colour, kd", [([0.8, 0.7, 0.55], [1.0, 0.875, 0.6875]),
+                                        ([0.7, 0.45, 0.25], [1.0, 0.45 / 0.7, 0.25 / 0.7])],
+                         ids=["beige", "light wood"])
+def test_T8_R22_a_light_shiny_colour_keeps_its_hue(colour, kd):
+    """The re-review's N1 cases under a white Ks (ks 0.5): beige (0.8, 0.7, 0.55) was (1, 1, 1), a neutral grey, under
+    R21's per-channel cap, and light wood (0.7, 0.45, 0.25) (1, 0.9, 0.5); now they keep their hue, the brightest channel
+    at 1 and the others in proportion (dimmer than matte off the highlight, by 1 / (2 x 0.8) for beige)."""
+    props = props_of(material(colour=[*colour, 1.0], roughness=0.3, extensions=specular([1.0, 1.0, 1.0])))
+    assert own(props, "kd") == pytest.approx(kd, abs=TOLERANCE)
+
+
+def png_file(folder: Path, texels) -> Path:
+    """A PNG of these 8-bit texels, one row, written in `folder`."""
+    from PIL import Image
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "texels.png"
+    Image.frombytes("RGB", (len(texels), 1), bytes(value for texel in texels for value in texel)).save(path)
+    return path
+
+
+def test_T8_a_textured_shiny_material_keeps_its_texture_under_the_specular_layer(tmp_path):
+    """The texture stays the base colour, scaled by 1 / (1 - ks) per channel (ruling R21); and by ruling R22 the whole
+    texture by one more factor, so that its brightest texel per channel (Pillow's extrema, decoded with the imagemap's
+    gamma 2.2) times the base colour factor reaches at most 1: every texel keeps its hue. A dark texture is not scaled
+    down (its brightest texel stays under 1)."""
+    dark = png_file(tmp_path / "dark", [(200, 150, 100), (100, 200, 50)])
+    props = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=specular([0.25, 0.25, 0.25])), {3: dark})
     assert own(props, "type") == "glossy2"
     assert own(props, "ks") == pytest.approx([0.25] * 3, abs=TOLERANCE)
     scaled = texture(props, own(props, "kd"))
     assert scaled["type"] == "scale"
-    assert scaled["texture2"] == pytest.approx([1 / 0.75] * 3, abs=TOLERANCE)
+    assert scaled["texture2"] == pytest.approx([1 / 0.75] * 3, abs=TOLERANCE)  # 200 / 255 decoded, x 4 / 3: under 1
     assert texture(props, scaled["texture1"])["type"] == "imagemap"
+    light = png_file(tmp_path / "light", [(250, 230, 200), (240, 250, 180)])
+    brightest = (250 / 255) ** 2.2  # red and green; blue's 200 is darker
     tinted = props_of(material(colour=[0.5, 1.0, 1.0, 1.0], roughness=0.3, texture=3, extensions=specular([1.0] * 3)),
-                      {3: IMAGE})
+                      {3: light})
     factor = texture(tinted, own(tinted, "kd"))
-    assert factor["type"] == "scale" and factor["texture2"] == pytest.approx([2.0, 2.0, 2.0], abs=TOLERANCE)
+    uniform = 1 / brightest  # 2 x brightest (green's, the factor 1) would pass 1: 2 x 1 / (2 x brightest)
+    assert factor["type"] == "scale" and factor["texture2"] == pytest.approx([uniform] * 3, abs=TOLERANCE)
     assert texture(tinted, factor["texture1"])["type"] == "scale"  # the base colour factor x the image, as before
+
+
+def test_T8_R22_an_image_pillow_cannot_read_counts_as_white_at_its_brightest(tmp_path):
+    """Without the image's extrema (a file that is gone or that Pillow cannot read; the scene loader only passes images
+    it decoded) the brightest texel is taken as 1 in every channel: nothing can clip, at the price of a dimmer base."""
+    props = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=specular([1.0] * 3)),
+                     {3: tmp_path / "missing.png"})
+    assert texture(props, own(props, "kd"))["texture2"] == pytest.approx([1.0] * 3, abs=TOLERANCE)
 
 
 def test_T8_the_specular_layer_follows_the_roughness_floor_and_a_missing_colour_is_white():

@@ -25,7 +25,7 @@ from sunroom_render import polygons
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive
-from sunroom_render.materials import UNLIT_ID, emission_props, material_props
+from sunroom_render.materials import UNLIT_ID, emission_props, material_props, texel_peak
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
 # How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`). A tie-break, not
@@ -82,10 +82,11 @@ def build_scene(pkg: Package, work: Path, config: Config,
     props = pyluxcore.Properties()
     scene = pyluxcore.Scene()
 
-    texture_files = _write_textures(pkg.gltf, lux, notes, should_stop)
-    mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files,
+    texture_files, texture_peaks = _write_textures(pkg.gltf, lux, notes, should_stop)
+    mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files, texture_peaks,
                                              config.tunables, notes)
-    triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, config.tunables, should_stop, emitters)
+    triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables, should_stop,
+                                     emitters)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
     ceiling_lights = _add_ceiling_lights(props, pkg.render["lights"].get("ceiling", []), config.tunables, notes)
@@ -104,22 +105,37 @@ def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
         props.Set(pyluxcore.Property(name, value))
 
 
-def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callable[[], bool]) -> dict[int, Path]:
-    """Image files by glTF *texture* index (R9). A texture whose image cannot be decoded is left out. `should_stop()`
-    is asked before each texture (`LoadStopped`)."""
+def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callable[[], bool]
+                    ) -> tuple[dict[int, Path], dict[int, tuple[float, float, float]]]:
+    """Image files by glTF *texture* index (R9), and each one's brightest texel per channel (`materials.texel_peak`,
+    for a shiny material's compensation, R22: taken while the image is decoded here anyway). A texture whose image
+    cannot be decoded is left out. `should_stop()` is asked before each texture (`LoadStopped`)."""
     files: dict[int, Path] = {}
+    peaks: dict[int, tuple[float, float, float]] = {}
     for index, texture in enumerate(gltf.json.get("textures", [])):
         if should_stop():
             raise LoadStopped
         source = texture.get("source")
         data = gltf.images[source] if isinstance(source, int) and 0 <= source < len(gltf.images) else b""
-        suffix = _image_suffix(data)
-        if suffix is None:
+        decoded = _decode_image(data)
+        if decoded is None:
             notes.append(f"texture {index} unreadable")
             continue
-        files[index] = lux / f"texture_{index}{suffix}"
+        files[index] = lux / f"texture_{index}{decoded[0]}"
         files[index].write_bytes(data)
-    return files
+        peaks[index] = decoded[1]
+    return files, peaks
+
+
+def _decode_image(data: bytes) -> tuple[str, tuple[float, float, float]] | None:
+    """(file suffix, brightest texel per channel) for an image Pillow decodes in full, else None."""
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()  # opening reads the header only; a truncated image fails here
+            suffix = ".jpg" if image.format == "JPEG" else f".{image.format.lower()}"
+            return suffix, texel_peak(image)
+    except Exception:  # whatever the decoder raises (OSError, SyntaxError, ValueError, ...) means unreadable
+        return None
 
 
 def _image_suffix(data: bytes) -> str | None:
@@ -133,7 +149,8 @@ def _image_suffix(data: bytes) -> str | None:
 
 
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
-                  tunables: dict, should_stop: Callable[[], bool], emitters: dict[int, str]) -> tuple[int, bool]:
+                  texture_peaks: dict[int, tuple[float, float, float]], tunables: dict, should_stop: Callable[[], bool],
+                  emitters: dict[int, str]) -> tuple[int, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
     (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit). A
     primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
@@ -159,7 +176,7 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
             material = _DEFAULT_MATERIAL if prim.material is None else f"m{prim.material}"
             if material not in defined:
                 mat = {} if prim.material is None else materials[prim.material]
-                values = material_props(material, mat, texture_files, tunables)
+                values = material_props(material, mat, texture_files, tunables, texture_peaks)
                 _set(props, values)
                 defined.add(material)
                 if values.get(f"scene.materials.{material}.id") == UNLIT_ID:
@@ -177,7 +194,8 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
 
 
 def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict], texture_files: dict[int, Path],
-                     tunables: dict, notes: list[str]) -> tuple[int, dict[int, str]]:
+                     texture_peaks: dict[int, tuple[float, float, float]], tunables: dict,
+                     notes: list[str]) -> tuple[int, dict[int, str]]:
     """Makes the primitives of each `lights.mesh[]` entry emit (contract section 8); returns (the entries that emit,
     primitive index -> the material name `e<entry>_<primitive>` that `_add_geometry` must give it).
 
@@ -216,7 +234,7 @@ def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict]
             if area <= 0:
                 continue
             name = emitters[index] = f"e{number}_{index}"
-            values = material_props(name, materials[light["material"]], texture_files, tunables)
+            values = material_props(name, materials[light["material"]], texture_files, tunables, texture_peaks)
             for key in ("id", "emission.gain"):
                 values.pop(f"scene.materials.{name}.{key}", None)
             values |= emission_props(name, light["color"], float(light["power_W"]) * area / total, efficacy)

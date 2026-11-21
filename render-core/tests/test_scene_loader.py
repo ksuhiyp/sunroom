@@ -1724,14 +1724,15 @@ def sunflow_roughness(shininess):
     return math.sqrt(math.sqrt(2 / (1 / glossiness + 2)))
 
 
-def shiny_panel_package(*, specular, shininess=64, colour=PANEL_GREY, lamp_at=LAMP_BESIDE_CAMERA_M):
-    """The panel of `wall_package` in `colour` (grey) with `KHR_materials_specular` at `specular` (linear; None: no
-    extension, as for a black specular colour) and the roughness of `shininess`, under one lamp beside the camera (or at
-    `lamp_at`)."""
+def shiny_panel_package(*, specular, shininess=64, colour=PANEL_GREY, lamp_at=LAMP_BESIDE_CAMERA_M, texture=None,
+                        half=3.0):
+    """The panel of `wall_package` in `colour` (grey; or the encoded image `texture`), `half` metres either side of its
+    middle, with `KHR_materials_specular` at `specular` (linear; None: no extension, as for a black specular colour) and
+    the roughness of `shininess`, under one lamp beside the camera (or at `lamp_at`)."""
     power_W = CONFIG.tunables["lightUnits"]["kPoint_W"] * fixturegen.SH3D_POWER ** 2
     lamp = {"position": list(lamp_at), "radius_m": fixturegen.LAMP_RADIUS_M, "power_W": power_W,
             "color": [1.0, 1.0, 1.0]}
-    package = wall_package(3.0, 3.0, *SHINY_SIZE, colour=colour, point_lights=[lamp])
+    package = wall_package(half, half, *SHINY_SIZE, texture=texture, colour=colour, point_lights=[lamp])
     material = package.gltf.json["materials"][0]
     material["pbrMetallicRoughness"]["roughnessFactor"] = sunflow_roughness(shininess)
     if specular is not None:
@@ -1794,6 +1795,54 @@ def test_T8_a_shiny_panel_keeps_its_matte_colour_under_the_coat(tmp_path, colour
     shiny = panel("shiny", specular=specular, colour=colour)
     print(f"T8 R21 matte {np.round(matte, 4)}, shiny {np.round(shiny, 4)}, shiny / matte {np.round(shiny / matte, 3)}")
     assert shiny / matte == pytest.approx([1.0, 1.0, 1.0], abs=0.05)
+
+
+def hue(rgb):
+    """A colour's hue as rgb / its largest channel."""
+    rgb = np.asarray(rgb, dtype=np.float64)
+    return rgb / rgb.max()
+
+
+def texels_png(texels):
+    out = io.BytesIO()
+    Image.frombytes("RGB", (len(texels), 1), bytes(v for texel in texels for v in texel)).save(out, format="PNG")
+    return out.getvalue()
+
+
+LIGHT_TEXELS = [(245, 225, 190), (235, 200, 120)]  # beige and pale wood, 8-bit sRGB
+
+
+@pytest.mark.parametrize("case", ["beige", "light wood", "two-texel texture"])
+def test_T8_R22_a_light_shiny_panel_keeps_its_hue_under_the_coat(tmp_path, case):
+    """Ruling R22 (the fix wave's re-review N1): a light colour under a white Ks, whose compensated kd would pass 1 in
+    some channel, is scaled down as a whole, so off the highlight the panel keeps its matte hue: rgb / max within 0.02 of
+    the matte panel's in every channel (R21's per-channel cap made beige (0.8, 0.7, 0.55) a neutral grey, hue (1, 1, 1),
+    and light wood (0.7, 0.45, 0.25) (1, 0.9, 0.52) against (1, 0.64, 0.36)). A texture is scaled by one factor for all
+    its texels, from its brightest, so each texel keeps its hue: here a two-texel light texture across the view, its
+    left and right quarters checked. The panel is dimmer than matte there (the price of not clipping: 0.66 for beige),
+    and that is not checked. The lamp is above, 0.8 m in front of the panel: its mirror image is above the view and the
+    two quarters see it alike (with the R21 test's lamp to the side, the quarter nearer it takes the coat's white sheen
+    off the edge of the highlight: light wood 0.022 off there, 0.0002 in the far quarter). Measured: at most 0.003
+    (beige, light wood) and 0.008 (the texture's quarters); 0.12 to 0.42 without R22."""
+    side = dict(lamp_at=(0.0, -0.8, 2.5))
+    fields = ({"colour": (0.8, 0.7, 0.55)} if case == "beige" else {"colour": (0.7, 0.45, 0.25)} if case == "light wood"
+              else {"texture": texels_png(LIGHT_TEXELS), "half": 1.2})
+
+    def panel(name, **more):
+        image = render_rgb(shiny_panel_package(**side, **fields, **more), tmp_path / name, white_sky=False,
+                           samples=SHINY_SAMPLES)
+        width = image.shape[1]
+        return [np.median(image[:, width // 8:3 * width // 8], axis=(0, 1)),
+                np.median(image[:, 5 * width // 8:7 * width // 8], axis=(0, 1))]
+
+    matte = panel("matte", specular=None, shininess=1)
+    shiny = panel("shiny", specular=(1.0, 1.0, 1.0))
+    for region, (m, g) in enumerate(zip(matte, shiny)):
+        print(f"T8 R22 {case} region {region}: matte hue {np.round(hue(m), 3)}, shiny hue {np.round(hue(g), 3)}, "
+              f"shiny / matte {np.round(g / m, 3)}")
+        assert hue(g) == pytest.approx(hue(m), abs=0.02), region
+    if case == "two-texel texture":
+        assert abs(hue(matte[0])[2] - hue(matte[1])[2]) > 0.1  # the two quarters do show different texels
 
 
 def test_T8_the_highlight_narrows_as_shininess_grows(tmp_path):

@@ -22,9 +22,10 @@ Shiny (T8, docs/scene-contract.md section 5): SunFlow's `uber` shader for observ
 specular colour, linearised like every contract colour, as `KHR_materials_specular`'s `specularColorFactor`. A lit or
 textured material with the extension is `glossy2` whatever its roughness, `ks` = `sqrt(factor) / 2` per channel
 (`SPECULAR_EXPONENT`, `SPECULAR_DIVISOR`) on that linear value, not on SunFlow's raw one, and `kd` the base colour (or
-texture) / (1 - ks) per channel, capped at 1 (`_under_the_coat`, ruling R21): glossy2 dims its base by about 1 - ks under
-the coat, where SunFlow's uber adds its layer over an unchanged diffuse, so off the highlight the material shows its matte
-colour again (within 5 %). Our diffuse is linear too, so with the layers adding up as SunFlow's the specular-to-diffuse
+texture) / (1 - ks) per channel (`_under_the_coat`, ruling R21): glossy2 dims its base by about 1 - ks under the coat,
+where SunFlow's uber adds its layer over an unchanged diffuse, so off the highlight the material shows its matte colour
+again (within 5 %); where that would pass 1 in a channel, all three channels are scaled down together (ruling R22), so the
+hue is kept and nothing clips (for a texture, from its brightest texel). Our diffuse is linear too, so with the layers adding up as SunFlow's the specular-to-diffuse
 ratio stays nearer SunFlow's (for a grey Ks and a grey diffuse of 0.5 as stored, ks / kd is 1.08 here, 0.71 in SunFlow
 and 1.65 with the raw Ks over the linear diffuse; without the compensation the diffuse was halved and the ratio about
 twice that). `specularFactor` is not read (the exporter never writes it). A material without the extension is mapped as
@@ -40,6 +41,8 @@ pair of film outputs finds them all. A textured material that also says unlit st
 """
 from pathlib import Path
 
+from PIL import Image
+
 SRGB_GAMMA = 2.2  # imagemap gamma for colour images (glTF: textures are sRGB)
 DIELECTRIC_F0 = 0.04  # reflectance at normal incidence of a dielectric (IOR 1.5): glossy2's `ks`
 SPECULAR_EXPONENT = 0.5  # `ks` = specularColorFactor ** this / SPECULAR_DIVISOR: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377)
@@ -51,13 +54,16 @@ UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel:
 _OPACITY_MODES = ("BLEND", "MASK")  # contract section 2: alpha is cut-out opacity, never transmission
 
 
-def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunables: dict) -> dict[str, object]:
+def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunables: dict,
+                   texture_peaks: dict[int, tuple[float, float, float]] | None = None) -> dict[str, object]:
     """LuxCore properties for glTF material `mat`, as material `name`.
 
     `name` becomes the LuxCore material name, so it must be LuxCore-safe (letters, digits, underscore: no dots
     or spaces) and unique per material; textures derive their names from it (`<name>_tex`, `_alpha`, `_opacity`,
     `_kd`). `texture_files` maps glTF texture indices to image files on disk. A material whose texture index is
-    missing from it (an unreadable image) is mapped by the untextured rules.
+    missing from it (an unreadable image) is mapped by the untextured rules. `texture_peaks` maps the same indices to
+    each image's brightest texel per channel (`texel_peak`, worked out where the image was decoded); for an index
+    without one the file is read here.
     """
     pbr = mat.get("pbrMetallicRoughness", {})
     extensions = mat.get("extensions", {})
@@ -68,7 +74,8 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
     if mat.get("extras", {}).get("sh3d", {}).get("kind") == "mirror":
         return {f"{material}.type": "mirror", f"{material}.kr": colour}
 
-    image = texture_files.get(pbr.get("baseColorTexture", {}).get("index"))
+    index = pbr.get("baseColorTexture", {}).get("index")
+    image = texture_files.get(index)
     transmission = extensions.get("KHR_materials_transmission", {}).get("transmissionFactor", 0)
     if image is None and transmission > 0:
         return {
@@ -106,7 +113,12 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
         ks = [max(0.0, float(c)) ** SPECULAR_EXPONENT / SPECULAR_DIVISOR for c in factor]
         props[f"{material}.ks"] = ks
         props[f"{material}.uroughness"] = props[f"{material}.vroughness"] = roughness ** 2
-        props.update(_under_the_coat(name, props[f"{material}.kd"], ks))
+        if image is None:
+            peak = colour
+        else:  # the texture's brightest texel per channel times the base colour factor
+            texels = (texture_peaks or {}).get(index) or _peak_of_file(image)
+            peak = [t * c for t, c in zip(texels, colour)]
+        props.update(_under_the_coat(name, props[f"{material}.kd"], ks, peak))
     elif roughness < 1:
         props[f"{material}.type"] = "glossy2"
         props[f"{material}.ks"] = [DIELECTRIC_F0] * 3
@@ -124,17 +136,48 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
     return props
 
 
-def _under_the_coat(name: str, kd, ks: list[float]) -> dict[str, object]:
-    """The `kd` of a material with the specular layer, compensated for glossy2's coat (ruling R21): LuxCore 2.10.1's
-    glossy2 multiplies its diffuse base by 1 - Schlick(ks), about 1 - ks off the highlight (red 0.5 under a white Ks:
-    0.54 of the matte colour, measured), where SunFlow's uber adds its glossy layer over an unchanged diffuse. So the base
-    is `kd` / (1 - ks) per channel, capped at 1 (glossy2 caps kd at 1 itself, so a texture is only scaled): off the
-    highlight the material shows its matte colour again (within 5 %, test_scene_loader), up to that cap, which a light
-    colour under a white coat reaches (0.5 and above). `kd` is a colour or the name of the texture that gives it."""
+def _under_the_coat(name: str, kd, ks: list[float], peak: list[float]) -> dict[str, object]:
+    """The `kd` of a material with the specular layer, compensated for glossy2's coat (rulings R21 and R22): LuxCore
+    2.10.1's glossy2 multiplies its diffuse base by 1 - Schlick(ks), about 1 - ks off the highlight (red 0.5 under a white
+    Ks: 0.54 of the matte colour, measured), where SunFlow's uber adds its glossy layer over an unchanged diffuse. So the
+    base is `kd` x g, g = 1 / (1 - ks) per channel; and where `peak` x g (`peak` the base's brightest value per channel:
+    the colour, or a texture's brightest texel times its colour factor) would pass 1 in some channel, all three channels
+    are scaled by one factor s = 1 / max(peak x g), so nothing clips (glossy2 caps kd at 1 per channel, which turned a
+    beige grey) and what the coat leaves, kd x g x s x (1 - ks), is the base colour x s: its hue exactly, and off the
+    highlight its matte colour when s is 1 (within 5 %, test_scene_loader), a little dimmer when not (a light colour
+    under a white coat: beige (0.8, 0.7, 0.55) at 0.625 of its matte brightness). `kd` is a colour or the name of the
+    texture that gives it; the texture is scaled by g x s, one factor per channel for every texel."""
     gain = [1.0 / (1.0 - min(c, MAX_KS)) for c in ks]
+    brightest = max(float(p) * g for p, g in zip(peak, gain))
+    factor = [g * (min(1.0, 1.0 / brightest) if brightest > 0 else 1.0) for g in gain]
     if isinstance(kd, str):
-        return {**_scale(f"{name}_coat", kd, gain), f"scene.materials.{name}.kd": f"{name}_coat"}
-    return {f"scene.materials.{name}.kd": [min(1.0, float(c) * g) for c, g in zip(kd, gain)]}
+        return {**_scale(f"{name}_coat", kd, factor), f"scene.materials.{name}.kd": f"{name}_coat"}
+    return {f"scene.materials.{name}.kd": [min(1.0, float(c) * f) for c, f in zip(kd, factor)]}
+
+
+def texel_peak(image: Image.Image) -> tuple[float, float, float]:
+    """The brightest texel per channel of a decoded image, as the renderer's imagemap reads it: Pillow's extrema of the 8-bit
+    values / 255, decoded with SRGB_GAMMA (a grey image's for all three channels; another mode is converted to RGB first;
+    alpha is not colour)."""
+    if image.mode not in ("RGB", "RGBA", "L", "LA"):
+        image = image.convert("RGB")
+    extrema = image.getextrema()
+    if image.mode == "L":
+        tops = [extrema[1]] * 3
+    elif image.mode == "LA":
+        tops = [extrema[0][1]] * 3
+    else:
+        tops = [extrema[channel][1] for channel in range(3)]
+    return tuple((top / 255) ** SRGB_GAMMA for top in tops)
+
+
+def _peak_of_file(image: Path) -> tuple[float, float, float]:
+    """`texel_peak` of the image file `image`; (1, 1, 1) when it cannot be read (nothing can clip then)."""
+    try:
+        with Image.open(image) as decoded:
+            return texel_peak(decoded)
+    except Exception:  # a file that is gone or that Pillow cannot decode
+        return (1.0, 1.0, 1.0)
 
 
 def emission_props(name: str, colour: list[float], power_W: float, efficacy: float) -> dict[str, object]:

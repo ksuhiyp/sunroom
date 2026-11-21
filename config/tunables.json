@@ -16,6 +16,6 @@
   "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92},
   "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074, "nightGrainOverDayMax": 1.0, "dayClampLightLossMax": 0.02, "paneNoiseMax": 1.0},
   "alignment": {"edgeFraction": 0.05},
-  "tone": {"key": 0.1275, "adaptation": 0.818, "referenceLuminance": 196.151, "luminanceFloor": 0.0001},
+  "tone": {"key": 0.1275, "adaptation": 0.82, "referenceLuminance": 208.13, "luminanceFloor": 0.0001},
   "sky": {"textureGain": 24281, "textureNightFactor": 0.0001}
 }

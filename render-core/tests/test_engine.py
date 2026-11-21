@@ -747,7 +747,8 @@ def test_AC_12_3_a_reused_scene_still_writes_the_sky_layers(tmp_path, probe):
 
 # What renderer 0.2.0's tone.display made of `plan2_npz_layers()` (computed with it before Task 3 changed tone.py), with
 # the tone values it ran with, Phase 2 Plan 2's: the test is of the code, so it keeps them when config/tunables.json
-# moves on (the look fixes' Task 6 set 0.1275, 0.818 and 196.151; docs/scene-contract.md section 13)
+# moves on (the look fixes' Task 6 set 0.1275, 0.818 and 196.151, their fix wave 0.1275, 0.82 and 208.13;
+# docs/scene-contract.md section 13)
 PLAN2_TONE = {"key": 0.105, "adaptation": 0.85, "referenceLuminance": 191.402}
 PLAN2_TONED = {0.7: "d6c8ad73310553ced8ff8a8957b00da2d5261a2c9ef38292d7e0d81768b24991",
                -1.3: "acc7d7062b75346f376d6654cdae6bbee05f5d6e3734305baba72466923094ac"}

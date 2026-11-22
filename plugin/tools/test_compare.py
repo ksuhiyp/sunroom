@@ -126,6 +126,11 @@ def test_UC_31_log_average_luminance_is_the_l_bar_of_the_automatic_exposure():
 
 # ---- the report, from fake renders ----
 
+def gpu_notes(notes):
+    """A report's notes but the YafaRay one (a case without a YafaRay reference says so since Plan 3)."""
+    return [note for note in notes if not note.startswith("YafaRay")]
+
+
 def write_package(folder: Path, name: str = "scene") -> Path:
     folder.mkdir(parents=True)
     (folder / f"{name}.glb").write_bytes(b"glTF")
@@ -172,7 +177,7 @@ def test_UC_31_compare_case_writes_the_three_images_and_the_numbers(tmp_path):
                                   render=render)
     folder = tmp_path / "run" / "c1"
     assert report["matchedEV"] == pytest.approx(-2.0, abs=EV_TOLERANCE)
-    assert report["render_s"] == 12.5 and report["notes"] == ["a note"]
+    assert report["render_s"] == 12.5 and gpu_notes(report["notes"]) == ["a note"]
     assert report["logAverageLuminance"] == pytest.approx(compare.log_average_luminance(radiance))
     assert len(report["patchRatios"]) == 3 and report["patchRatios"][0][0] == pytest.approx(1.0, abs=0.01)
     assert np.array_equal(np.asarray(Image.open(folder / "sunflow.png")), sunflow)
@@ -192,9 +197,10 @@ def test_UC_31_a_job_without_final_npz_says_the_renderer_is_too_old(tmp_path):
     report = compare.compare_case(compare.Case("c1", package, tmp_path / "sf.png", {}), tmp_path / "run",
                                   render=old_renderer)
     assert report["matchedEV"] is None
-    assert len(report["notes"]) == 1
-    assert "too old" in report["notes"][0] and "install_windows.sh" in report["notes"][0]
-    assert "FileNotFoundError" not in report["notes"][0]
+    notes = gpu_notes(report["notes"])
+    assert len(notes) == 1
+    assert "too old" in notes[0] and "install_windows.sh" in notes[0]
+    assert "FileNotFoundError" not in notes[0]
     assert (tmp_path / "run" / "c1" / "gpu-auto.png").is_file()  # what the job did write is still laid out
 
 
@@ -873,3 +879,43 @@ def test_UC_41_the_renderer_is_asked_for_the_measure_layers(tmp_path, monkeypatc
         compare.render_on_windows(source, tmp_path / "out", "C:\\renderer\\sunroom-render.cmd", "standard")
     assert asked == [compare.renderer_command("C:\\renderer\\sunroom-render.cmd", "C:\\run\\scene.sh3d_render.json",
                                               "standard")]
+
+
+# ---- Plan 3 Task 9: YafaRay as a comparison column ----
+
+def test_UC_41_compare_case_copies_the_yafaray_reference_or_notes_why_not(tmp_path):
+    sunflow = sunflow_image()
+    Image.fromarray(sunflow).save(tmp_path / "sf.png")
+    yafaray = np.full(sunflow.shape, 90, dtype=np.uint8)
+    Image.fromarray(yafaray).save(tmp_path / "yf.png")
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+
+    def render(source: Path, folder: Path) -> dict:
+        LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
+        return {"times": {"render_s": 1.0}, "notes": []}
+
+    case_json = tmp_path / "cases" / "c1" / "case.json"
+    write_package(case_json.parent, "c1")
+    case_json.write_text(json.dumps({"id": "c1", "sunflowPng": "C:\\sf.png", "yafarayPng": "C:\\yf.png",
+                                     "yafarayNote": None}), encoding="utf-8")
+    paths = {"C:\\sf.png": tmp_path / "sf.png", "C:\\yf.png": tmp_path / "yf.png"}
+    (case,) = compare.read_cases(tmp_path / "cases", convert=paths.__getitem__)
+    assert case.yafaray_png == tmp_path / "yf.png"
+    report = compare.compare_case(case, tmp_path / "run", render=render)
+    assert np.array_equal(np.asarray(Image.open(tmp_path / "run" / "c1" / "yafaray.png")), yafaray)
+    assert not [note for note in report["notes"] if note.startswith("YafaRay")]
+
+    case_json.write_text(json.dumps({"id": "c1", "sunflowPng": "C:\\sf.png", "yafarayPng": None,
+                                     "yafarayNote": "UnsatisfiedLinkError: no yafarayjni"}), encoding="utf-8")
+    (case,) = compare.read_cases(tmp_path / "cases", convert=paths.__getitem__)
+    report = compare.compare_case(case, tmp_path / "run2", render=render)
+    assert not (tmp_path / "run2" / "c1" / "yafaray.png").exists()
+    assert "YafaRay: not available (UnsatisfiedLinkError: no yafarayjni)" in report["notes"]
+    assert report["matchedEV"] is not None  # a YafaRay failure never fails the case
+
+    case_json.write_text(json.dumps({"id": "c1", "sunflowPng": "C:\\sf.png"}), encoding="utf-8")  # before Plan 3
+    (case,) = compare.read_cases(tmp_path / "cases", convert=paths.__getitem__)
+    assert case.yafaray_png is None
+    report = compare.compare_case(case, tmp_path / "run3", render=render)
+    assert [note for note in report["notes"] if note.startswith("YafaRay: not available")]

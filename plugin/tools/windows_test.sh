@@ -22,7 +22,8 @@
 # What it does: lists what to stage with Gradle (compiles the plugin and the windowsTest classes), copies the
 # classes, the jars they need and the golden scenes into %TEMP%\sunroom-wintest (a plain Windows folder, not a
 # \\wsl.localhost path), and runs ConsoleLauncher with the install's runtime\bin\javaw.exe, SH3D's own launcher
-# options (-Xmx2048m, java3d on java.library.path, ...) and never -Djava.awt.headless=true. System properties for
+# options (java3d on java.library.path, ...; -Xmx6144m and lib\yafaray for YafaRay since Plan 3) and never
+# -Djava.awt.headless=true. System properties for
 # the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json and, when there is one, the
 # git-ignored golden/local-scenes.json), sunroom.out (output folder, copied back), sunroom.jobs
 # (sunroom.out/plugin-jobs: where GPU Photo... puts its job folders when a test drives it through SH3D's plugin
@@ -158,7 +159,9 @@ kill_run() {
 }
 
 # SH3D's launcher options (install/windows/installerLaunch4j-x64.xml:53 and the java3d native libraries); no
-# -Djava.awt.headless. -Dsunroom.wintest.run marks the command line, so a run that overstays --timeout can be found.
+# -Djava.awt.headless. YafaRay's native library and plugins come from lib\yafaray on java.library.path
+# (j3d/YafarayRenderer.java:160-171); -Xmx6144m, not SH3D's 2048m, so the comparison test renders YafaRay's references
+# in the same JVM as SunFlow's and the exports (Plan 3 Task 9; bench ran YafaRay at 8 GB, 1.6 GB peak at 1024 px). -Dsunroom.wintest.run marks the command line, so a run that overstays --timeout can be found.
 # Started from a terminal, plain `timeout` puts the interop relay in a background process group, where touching the
 # terminal stops it until the limit (seen with cmd.exe, Task 8 review): so --foreground, and stdin from /dev/null
 # (javaw reads none). -k 30 sends KILL if TERM has not ended the relay; `timeout` then exits 137 instead of 124.
@@ -167,7 +170,8 @@ rm -rf "$results"; mkdir -p "$results"
 run_id="sunroom-wintest-$$-$(date +%s%N)"
 log "running ${selected:-every windowsTest class}$([ -n "$selected$include_slow" ] || echo ' (slow tests left out)') in $javaw (at most $limit s)"
 rc=0
-(cd "$stage" && timeout --foreground -k 30 "$limit" "$javaw" -Xmx2048m "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6" \
+(cd "$stage" && timeout --foreground -k 30 "$limit" "$javaw" -Xmx6144m \
+    "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6;$sh3d_w\\lib\\yafaray" \
     -Djogamp.gluegen.UseTempJarCache=false -Djava.locale.providers=COMPAT,SPI \
     "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" "-Dsunroom.jobs=$stage_w\\out\\plugin-jobs" \
     "-Dsunroom.wintest.run=$run_id" \

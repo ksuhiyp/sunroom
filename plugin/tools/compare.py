@@ -159,11 +159,13 @@ class Case:
     package: Path  # the `.sh3d_render.json` of the GPU package, in WSL
     sunflow_png: Path  # the reference, in WSL
     info: dict  # case.json
+    yafaray_png: Path | None = None  # YafaRay's image, in WSL (Plan 3; None when it could not render or before Plan 3)
 
 
 def read_cases(root: Path, ids: list[str] | None = None, convert: Callable[[str], Path] | None = None) -> list[Case]:
     """The cases under `root` (`<id>/case.json` beside the package), in the order of `ids` or by id. `convert` turns the
-    Windows path of `sunflowPng` into one that WSL opens (default `wslpath -u`)."""
+    Windows paths of `sunflowPng` and `yafarayPng` (optional: null, or absent from an older case.json) into ones that
+    WSL opens (default `wslpath -u`)."""
     convert = convert or wsl_path
     cases = {}
     for case_json in sorted(Path(root).glob("*/case.json")):
@@ -171,14 +173,17 @@ def read_cases(root: Path, ids: list[str] | None = None, convert: Callable[[str]
         packages = sorted(case_json.parent.glob("*.sh3d_render.json"))
         if len(packages) != 1:
             raise RuntimeError(f"{case_json.parent} holds {len(packages)} packages, not one")
-        cases[info["id"]] = Case(info["id"], packages[0], convert(info["sunflowPng"]), info)
+        yafaray = info.get("yafarayPng")
+        cases[info["id"]] = Case(info["id"], packages[0], convert(info["sunflowPng"]), info,
+                                 None if yafaray is None else convert(yafaray))
     return [cases[i] for i in ids if i in cases] if ids is not None else list(cases.values())
 
 
 def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) -> dict:
     """Renders the case into `run/<id>/gpu/` with `render(package, folder)` (which returns the renderer's `done` event
-    and leaves final.png and final.npz in `folder`) and writes its three images. Returns its report entry; a case
-    that cannot be rendered or compared gets None numbers and says why in `notes`."""
+    and leaves final.png and final.npz in `folder`) and writes its three images, and YafaRay's as `yafaray.png` when the
+    case has one (else a note says why not; it never fails the case). Returns its report entry; a case that cannot be
+    rendered or compared gets None numbers and says why in `notes`."""
     folder = run / case.id
     report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": []}
     notes = report["notes"]
@@ -187,6 +192,12 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
         return report
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(case.sunflow_png, folder / "sunflow.png")
+    if case.yafaray_png is not None and case.yafaray_png.is_file():
+        shutil.copyfile(case.yafaray_png, folder / "yafaray.png")
+    else:
+        why = case.info.get("yafarayNote") or (f"no image at {case.yafaray_png}" if case.yafaray_png is not None
+                                               else "no YafaRay reference in case.json")
+        notes.append(f"YafaRay: not available ({why})")
     gpu = folder / "gpu"
     gpu.mkdir(exist_ok=True)
     try:

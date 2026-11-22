@@ -110,3 +110,178 @@ def test_AC_41_2_every_crop_box_lies_inside_its_case_image():
         assert set(crop["rules"]) & set(look_pages.CURVE_ROUND_RULES), crop["id"]
     teach = {(lesson["rule"], lesson["column"], lesson["verdict"]) for crop in crops for lesson in crop["teach"]}
     assert ("TM4", "today", "fail") in teach and ("MT1", "sunflow", "fail") in teach
+
+
+# ---- Plan 3 Task 12: rule pages, teaching page, curve round page ----
+
+import re  # noqa: E402
+
+from PIL import Image  # noqa: E402
+
+RULEBOOK = """# Look rules
+
+## A. Colour and white balance
+### CW5 Sun colour depends on elevation
+- **You should see:** a warmer sun when it is low.
+- **You should not see:** a white noon sun at dusk.
+- **Why:** the atmosphere filters blue more at low sun.
+- **Owner:** MATERIAL
+- **Check:** EYE
+- **Source:** [CT]
+### CW7 The colour of an object must look like the object
+- **You should see:** red bricks look red.
+- **You should not see:** bricks turned orange-yellow.
+- **Why:** the eye knows the colour of known objects.
+- **Numbers:** ColorChecker dE2000 reported.
+- **Owner:** MATERIAL+TONE
+- **Check:** AUTO `colourChart` / EYE
+- **Source:** [KH-README]
+
+## D. Materials
+### MT3 Fresnel on dielectrics
+- **You should see:** reflections rise at grazing angles.
+- **You should not see:** a floor as shiny head-on as at grazing.
+- **Why:** Fresnel.
+- **Owner:** MATERIAL
+- **Check:** EYE
+- **Source:** [PBR]
+### MT8 Mirrors
+- **You should see:** a sharp mirror.
+- **You should not see:** a blurred mirror.
+- **Why:** mirrors are smooth.
+- **Owner:** MATERIAL
+- **Check:** EYE
+- **Source:** [PBR]
+"""
+FIXTURE_CROPS = {"crops": [
+    {"id": "c1-wall", "case": "c1", "box": [2, 2, 30, 20], "title": "Case 1: wall", "rules": ["CW7", "CW5", "MT3"],
+     "curveRound": True, "teach": [{"rule": "MT3", "column": "sunflow", "verdict": "fail", "caption": "flat shine"},
+                                   {"rule": "MT3", "column": "new", "verdict": "pass", "caption": "grazing shine"}]},
+    {"id": "c2-floor", "case": "c2", "box": [10, 10, 40, 30], "title": "Case 2: floor", "rules": ["CW7"],
+     "curveRound": True, "teach": []}]}
+WINDOWS = "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\compare\\fixture"
+
+
+def fixture_run(tmp_path):
+    """A run folder as compare.py leaves it: two cases, each with sunflow.png, gpu/final.npz (a white point and a
+    reading) and gpu/measure.npz; c1 has yafaray.png, c2 has none and report.json says why."""
+    run = tmp_path / "run"
+    rng = np.random.default_rng(5)
+    for case in ("c1", "c2"):
+        (run / case / "gpu").mkdir(parents=True)
+        albedo = (0.2 + 0.6 * rng.random((48, 64, 3))).astype(np.float32)
+        light = np.float32([1.0, 0.8, 0.6]) * 40
+        direct = albedo * light
+        w = light / (colorimetry.REC709_Y @ light)
+        LinearImage(direct * 1.4, None, None, "auto", white_point=w.astype(np.float32),
+                    metered_luminance=7.0).save(run / case / "gpu" / "final.npz")
+        with open(run / case / "gpu" / "measure.npz", "wb") as file:
+            np.savez(file, direct=direct, albedo=albedo, emission=np.zeros_like(albedo))
+        Image.fromarray(np.full((48, 64, 3), 110, dtype=np.uint8)).save(run / case / "sunflow.png")
+    Image.fromarray(np.full((48, 64, 3), 90, dtype=np.uint8)).save(run / "c1" / "yafaray.png")
+    (run / "report.json").write_text(json.dumps({"cases": {"c1": {"notes": []}, "c2": {"notes": [
+        "YafaRay: not available (UnsatisfiedLinkError: no yafarayjni in java.library.path)"]}}}), encoding="utf-8")
+    return run
+
+
+def windows_of(path):
+    return WINDOWS + "\\" + str(path).replace("/", "\\")
+
+
+def build(tmp_path, seed=3):
+    run = fixture_run(tmp_path)
+    out = run / "look"
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), FIXTURE_CROPS, TUNABLES, out, seed,
+                                    windows=windows_of)
+    return run, out, result
+
+
+def test_AC_41_2_parse_rules_reads_every_field_and_names_a_broken_rule():
+    rules = look_pages.parse_rules(RULEBOOK)
+    assert [rule.id for rule in rules] == ["CW5", "CW7", "MT3", "MT8"]
+    cw7 = rules[1]
+    assert cw7.title == "The colour of an object must look like the object"
+    assert cw7.section == "A. Colour and white balance"
+    assert cw7.see == "red bricks look red." and cw7.not_see == "bricks turned orange-yellow."
+    assert cw7.why == "the eye knows the colour of known objects."
+    assert cw7.numbers == "ColorChecker dE2000 reported." and rules[0].numbers is None
+    assert cw7.owner == "MATERIAL+TONE" and cw7.check == "AUTO `colourChart` / EYE"
+    assert cw7.eye and rules[0].eye
+    broken = RULEBOOK.replace("- **Why:** Fresnel.\n", "")
+    with pytest.raises(ValueError, match="MT3"):
+        look_pages.parse_rules(broken)
+
+
+def test_AC_41_2_pages_open_offline(tmp_path):
+    _, out, _ = build(tmp_path)
+    pages = sorted(out.glob("*.html"))
+    assert {page.name for page in pages} >= {"index.html", "1-colour.html", "4-materials.html", "look-rules.html",
+                                             "curve-round.html"}
+    for page in pages:
+        for link in re.findall(r'(?:src|href)="([^"]+)"', page.read_text(encoding="utf-8")):
+            if link.startswith("#"):
+                continue
+            target = (out / link.split("#")[0]).resolve()
+            assert target.is_file() and out.resolve() in target.parents, (page.name, link)
+
+
+def captions(html_text):
+    return re.findall(r"<figcaption>(.*?)</figcaption>", html_text, flags=re.S)
+
+
+def rule_block(html_text, rule_id):
+    start = html_text.index(f'id="{rule_id}"')
+    end = html_text.find('<section class="rule"', start)
+    return html_text[start:end if end > 0 else len(html_text)]
+
+
+def test_AC_41_2_columns_are_new_today_sunflow_yafaray_with_neutral_on_colour_rules(tmp_path):
+    _, out, _ = build(tmp_path)
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    cw7 = " ".join(captions(rule_block(colour, "CW7")))
+    for label in ("GPU new", "GPU today", "SunFlow", "YafaRay", "PBR Neutral"):
+        assert label in cw7, label
+    cw5 = rule_block(colour, "CW5")
+    assert "GPU new at D = 0" in " ".join(captions(cw5)) and "K" in cw5  # W's colour temperature beside it
+    materials = (out / "4-materials.html").read_text(encoding="utf-8")
+    mt3 = " ".join(captions(rule_block(materials, "MT3")))
+    assert "GPU new" in mt3 and "PBR Neutral" not in mt3 and "D = 0" not in mt3
+    assert "automatic (as GPU Photo shows it)" in colour
+    assert "matched to SunFlow's brightness (comparison only)" in colour
+
+
+def test_AC_41_2_a_missing_yafaray_image_says_not_available_with_the_reason(tmp_path):
+    _, out, _ = build(tmp_path)
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert "not available: UnsatisfiedLinkError: no yafarayjni in java.library.path" in colour
+
+
+def test_AC_41_1_the_teaching_page_shows_every_eye_rule_with_a_labelled_crop(tmp_path):
+    _, out, _ = build(tmp_path)
+    teach = (out / "look-rules.html").read_text(encoding="utf-8")
+    for rule_id in ("CW5", "CW7", "MT3", "MT8"):
+        assert f'id="{rule_id}"' in teach, rule_id
+    mt3 = rule_block(teach, "MT3")
+    assert "MT3 fail" in mt3 and "MT3 pass" in mt3 and "flat shine" in mt3
+    assert "no crop yet" in rule_block(teach, "MT8")
+
+
+def test_AC_41_2_the_curve_round_page_names_no_curve_and_the_key_sits_outside_look(tmp_path):
+    run, out, result = build(tmp_path)
+    page = (out / "curve-round.html").read_text(encoding="utf-8")
+    assert not re.search(r"agx|neutral", page, flags=re.I)
+    assert captions(page).count("Left") == 2 and captions(page).count("Right") == 2
+    assert "1." in page and "2." in page
+    key = json.loads((run / "curve-round-key.json").read_text(encoding="utf-8"))
+    assert not (out / "curve-round-key.json").exists() and result["key"] == windows_of(run / "curve-round-key.json")
+    _, expected = look_pages.curve_pairs(["c1-wall", "c2-floor"], 3)
+    assert key["agx"] == expected
+    linked = re.findall(r'(?:src|href)="([^"]+)"', page)  # the round's images name no curve either
+    assert linked and not [link for link in linked if re.search(r"agx|neutral", link, flags=re.I)]
+
+
+def test_AC_41_2_every_page_carries_its_full_windows_path(tmp_path):
+    _, out, result = build(tmp_path)
+    for page in out.glob("*.html"):
+        assert windows_of(page) in page.read_text(encoding="utf-8"), page.name
+    assert sorted(result["pages"]) == sorted(windows_of(page) for page in out.glob("*.html"))

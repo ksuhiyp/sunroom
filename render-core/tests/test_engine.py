@@ -2057,3 +2057,104 @@ def test_AC_31_3_white_balance_and_the_meter_cost_a_1024_x_768_preview_little(tm
     assert metering.white is not None
     print(f"white balance and meter, extra per 1024 x 768 preview {best_extra:.3f} s")
     assert best_extra <= TH04 / 4
+
+
+# ---- Plan 3 Task 7: re-tone, --measure, sRGB-tagged PNGs ----
+
+import zipfile  # noqa: E402
+
+MEASURE_LAYERS = ("direct", "albedo", "emission")
+
+
+def plan3_v030_npz(folder):
+    """A renderer 0.3.0 final.npz: sky layers, no white point, no reading, no record."""
+    rng = np.random.default_rng(303)
+    height, width = 24, 32
+    sky = np.zeros((height, width), dtype=np.float32)
+    sky[4:12, 6:20], sky[3, 6:20] = 1.0, 0.4
+    layers = {"radiance": (rng.random((height, width, 3)) * 300).astype(np.float32), "tonemap": np.array("auto"),
+              "sky_mask": sky, "sky_colour": np.broadcast_to(np.float32([0.4, 0.6, 0.9]), (height, width, 3)).copy(),
+              "sky_radiance": (sky[..., None] * np.float32([9000, 12000, 16000])).astype(np.float32),
+              "sky_transmission": (sky > 0).astype(np.float32)}
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / "final.npz", "wb") as file:
+        np.savez(file, **layers)
+
+
+def test_AC_31_2_a_retone_at_the_same_exposure_reproduces_final_png(tmp_path, probe):
+    """Review Focus 4: a re-tone at the job's own exposure gives final.png back byte for byte, for a 0.4.0 job and for
+    a 0.3.0 file with sky layers and no white point (toned at D = 0 by the reflected meter, the same both times)."""
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder), probe, device="cpu")
+    assert done["type"] == "done", done
+    before = png_rgb(folder / "final.png")
+    assert engine.retone(folder, done["exposure"]["exposure_EV"], CONFIG)["image"] == str(folder / "final.png")
+    assert np.array_equal(png_rgb(folder / "final.png"), before)
+
+    old = tmp_path / "v030"
+    plan3_v030_npz(old)
+    image = LinearImage.load(old / "final.npz")
+    assert image.white_point is None and image.metered_luminance is None
+    record = tone.record(image, 0.0, 0.5, TUNABLES)
+    assert record["meter"] == "reflected" and record["whiteBalanceDegree"] == 0.0
+    toned = []
+    for _ in range(2):
+        assert engine.retone(old, 0.5, CONFIG)["image"] == str(old / "final.png")
+        toned.append(png_rgb(old / "final.png"))
+    assert np.array_equal(toned[0], toned[1])
+    assert np.array_equal(toned[0], tone.display(image, 0.5, TUNABLES)[0])
+
+
+def test_AC_31_3_a_retone_uses_the_stored_white_point_with_the_installed_degree(tmp_path, probe):
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder), probe, device="cpu")
+    assert done["type"] == "done", done
+    final, ev = png_rgb(folder / "final.png"), done["exposure"]["exposure_EV"]
+    image = LinearImage.load(folder / "final.npz")
+    assert image.white_point is not None
+    off = Config(CONFIG.thresholds, {**TUNABLES, "tone": {**TUNABLES["tone"], "whiteBalanceDegree": 0.0}})
+    engine.retone(folder, ev, off)
+    unbalanced = png_rgb(folder / "final.png")
+    assert np.array_equal(unbalanced, tone.display(image, ev, off.tunables)[0])
+    assert not np.array_equal(unbalanced, final)
+    engine.retone(folder, ev, CONFIG)
+    assert np.array_equal(png_rgb(folder / "final.png"), final)
+
+
+def run_cli(json_path, *extra):
+    return subprocess.run([sys.executable, "-m", "sunroom_render", "render", str(json_path), "--device", "cpu", *extra],
+                          capture_output=True, text=True, timeout=600)
+
+
+def test_UC_41_measure_writes_the_three_layers_only_when_asked(tmp_path):
+    """Tools (compare.py --summary) re-estimate the white point from the raw light layers: `render ... --measure` writes
+    measure.npz beside final.npz, uncompressed and without pickle; without the flag there is none."""
+    plain = package(tmp_path / "plain")
+    assert run_cli(plain).returncode == 0
+    assert not (tmp_path / "plain" / "measure.npz").exists()
+    measured = package(tmp_path / "measured")
+    run = run_cli(measured, "--measure")
+    assert run.returncode == 0, run.stdout[-500:]
+    file = tmp_path / "measured" / "measure.npz"
+    with zipfile.ZipFile(file) as archive:
+        assert all(entry.compress_type == zipfile.ZIP_STORED for entry in archive.infolist())
+    with np.load(file, allow_pickle=False) as layers:
+        assert set(layers.files) == set(MEASURE_LAYERS)
+        for name in MEASURE_LAYERS:
+            assert layers[name].shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
+            assert layers[name].dtype == np.float32
+        direct, albedo = layers["direct"], layers["albedo"]
+    assert direct.max() > 0 and 0 < albedo.max() <= 1.0001
+    w = LinearImage.load(tmp_path / "measured" / "final.npz").white_point
+    mask = white_point.light_mask(direct, albedo, None, None, None, TUNABLES)
+    np.testing.assert_allclose(white_point.estimate_white(direct, albedo, mask, TUNABLES), w, atol=0.02)
+
+
+def test_AC_31_4_pngs_carry_the_srgb_chunk(tmp_path, probe):
+    """final.png and preview.png say they are sRGB (rendering intent 0, perceptual), so a viewer that does not manage
+    colour on a wide-gamut panel does not oversaturate them (spec §5.4)."""
+    done, _, _ = render(package(tmp_path / "job"), probe, device="cpu")
+    assert done["type"] == "done", done
+    for name in ("final.png", "preview.png"):
+        with Image.open(tmp_path / "job" / name) as png:
+            assert png.info.get("srgb") == 0, name

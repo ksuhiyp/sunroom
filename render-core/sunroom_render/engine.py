@@ -58,7 +58,7 @@ from typing import TextIO
 
 import numpy as np
 import pyluxcore
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from sunroom_render import devices, tone, white_point
 from sunroom_render.config import Config
@@ -84,6 +84,7 @@ class RenderRequest:
     device: str | None = None  # one of DEVICES; None: the JSON's quality.device (ruling R19)
     preset: str | None = None  # a tunables preset; overrides the JSON's halts and path depth
     denoise: bool | None = None  # None: the JSON's quality.denoise (ruling R19)
+    measure: bool = False  # also write measure.npz, the raw light layers, beside final.npz (tools only; CLI --measure)
 
 
 class JobError(Exception):
@@ -515,7 +516,11 @@ class RenderJob:
             film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
-        light = read_light_layers(film) if tonemap == "auto" else None  # the raw outputs: never denoised
+        light = read_light_layers(film) if tonemap == "auto" or self.req.measure else None  # raw: never denoised
+        if self.req.measure:
+            _save_measure(folder / "measure.npz", light)
+        if tonemap != "auto":
+            light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = (read_sky_layers(film, self._sky, None if light is None else light[2]) if self._sky is not None
                else (None, None, None, None))
@@ -731,11 +736,30 @@ def _poll(session) -> tuple[int, bool]:
     return session.GetStats().Get("stats.renderengine.pass").GetInt(), session.HasDone()
 
 
-def _save_png(rgb: np.ndarray, path: Path) -> bool:
-    """`rgb` (8-bit, top row first) as a PNG at `path`, written to a temporary file and moved over `path` in one
-    step, so a reader never sees half an image. False when a reader holds `path` open (Windows refuses the move)."""
+def _save_measure(path: Path, light: tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
+    """measure.npz: the raw film's light layers `direct`, `albedo` and `emission` ((height, width, 3) float32, top row
+    first), uncompressed and without pickle, written to a temporary file and moved over `path` in one step; for tools
+    that re-estimate the white point (plugin/tools/compare.py), never on the protocol path."""
     temporary = path.with_name(path.name + ".tmp")
-    Image.fromarray(rgb).save(temporary, format="PNG")
+    try:
+        with open(temporary, "wb") as file:  # a file object: np.savez would append ".npz" to a name
+            np.savez(file, direct=light[0], albedo=light[1], emission=light[2])
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+_SRGB_CHUNK = PngImagePlugin.PngInfo()
+_SRGB_CHUNK.add(b"sRGB", bytes([0]))  # rendering intent 0 (perceptual): the pixels are sRGB (spec §5.4)
+
+
+def _save_png(rgb: np.ndarray, path: Path) -> bool:
+    """`rgb` (8-bit, top row first) as a PNG at `path`, tagged sRGB (so a viewer that does not manage colour does not
+    stretch it over a wide-gamut panel), written to a temporary file and moved over `path` in one step, so a reader
+    never sees half an image. False when a reader holds `path` open (Windows refuses the move)."""
+    temporary = path.with_name(path.name + ".tmp")
+    Image.fromarray(rgb).save(temporary, format="PNG", pnginfo=_SRGB_CHUNK)
     try:
         os.replace(temporary, path)
     except PermissionError:

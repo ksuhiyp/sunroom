@@ -14,9 +14,16 @@ clearest channel (1 for an open window, 0 where there is no sky), which only the
 reads (tone.GLASS_DIMS_THE_SKY). A file of the look fixes before their final review's fix wave has the first three sky
 layers and not `sky_transmission`, which then loads as None.
 
+Since renderer 0.4.0 (Plan 3) the file also records how the job was toned, as optional entries: `white_point`, the
+measured, unadapted white point W ((3,) float32, luminance 1; white_point.py); `metered_luminance`, the incident meter
+reading (a 0-d float64, grey-card units); `tone_record`, tone.record's dict as JSON in a 0-d unicode array. Files of
+0.2.0 and 0.3.0 have none of them: they load as None, and such an image is toned without white balance, by the
+reflected meter.
+
 The file is a plain NumPy archive, uncompressed (reading it back at 1024 x 768 takes 4 ms, compressing would cost far
 more than it saves) and without pickled objects. A layer that is None is left out of it, and loads as None.
 """
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +43,9 @@ class LinearImage:
     sky_colour: np.ndarray | None = None
     sky_radiance: np.ndarray | None = None
     sky_transmission: np.ndarray | None = None
+    white_point: np.ndarray | None = None
+    metered_luminance: float | None = None
+    tone_record: dict | None = None
 
     def save(self, path: Path) -> None:
         """Writes the archive next to `path` and moves it over `path` in one step, so a reader sees the old file or the
@@ -47,6 +57,12 @@ class LinearImage:
         for name in _LAYERS:
             if getattr(self, name) is not None:
                 layers[name] = getattr(self, name)
+        if self.white_point is not None:
+            layers["white_point"] = np.asarray(self.white_point, dtype=np.float32)
+        if self.metered_luminance is not None:
+            layers["metered_luminance"] = np.array(float(self.metered_luminance), dtype=np.float64)
+        if self.tone_record is not None:
+            layers["tone_record"] = np.array(json.dumps(self.tone_record))
         try:
             with open(temporary, "wb") as file:  # a file object: np.savez would append ".npz" to a name
                 np.savez(file, **layers)
@@ -59,5 +75,9 @@ class LinearImage:
     def load(cls, path: Path) -> "LinearImage":
         with np.load(Path(path), allow_pickle=False) as archive:
             layers = {name: archive[name] for name in archive.files}
+        metered = layers.get("metered_luminance")
+        record = layers.get("tone_record")
         return cls(layers["radiance"], layers.get("unlit_mask"), layers.get("unlit_colour"), layers["tonemap"].item(),
-                   **{name: layers.get(name) for name in _LAYERS[2:]})
+                   **{name: layers.get(name) for name in _LAYERS[2:]}, white_point=layers.get("white_point"),
+                   metered_luminance=None if metered is None else float(metered),
+                   tone_record=None if record is None else json.loads(record.item()))

@@ -18,6 +18,7 @@ RAMP = (0.1, 30)  # the brief: from a tenth of the key to 30 times it, after exp
 RAMP_STEPS = 16  # about half a stop apart: the curve keeps them apart in 8 bits up to 30 times the key
 NIGHT_RATIO = 100  # the brief: a night image 100 times darker than the day one
 EV_TOLERANCE = 0.01  # the brief
+PATCH = 8  # pixels a side of one ramp step: the dither moves single pixels by a code
 
 
 def grey(luminance, shape=SHAPE):
@@ -32,27 +33,33 @@ def image(radiance, tonemap="auto"):
 def test_AC_31_1_highlights_are_not_clipped_flat():
     """A bright window is not a flat 255: a grey ramp from a tenth of the key to 30 times it, after exposure, keeps
     distinct and increasing 8-bit values, and none reaches 255. The automatic exposure is cancelled by the exposure
-    offset, so the ramp is the image after exposure. LuxCore's linear tone with a clip made the top of it flat."""
+    offset, so the ramp is the image after exposure. LuxCore's linear tone with a clip made the top of it flat.
+    Changed on purpose in Plan 3: `auto` is AgX, dithered, so each step is a patch of pixels and its mean must rise
+    strictly (a single dithered pixel may not); none may reach 255."""
     ramp = TONE["key"] * np.geomspace(*RAMP, RAMP_STEPS)
-    radiance = np.repeat(ramp[None, :, None], 3, axis=2).astype(np.float32)  # one row of grey pixels
+    radiance = np.repeat(np.repeat(ramp[None, :, None], 3, axis=2), PATCH, axis=1).astype(np.float32)
+    radiance = np.repeat(radiance, PATCH, axis=0)  # PATCH x PATCH grey pixels per step
     offset = -tone.auto_ev(radiance, TUNABLES)
     rgb, auto = tone.display(image(radiance), offset, TUNABLES)
     assert auto + offset == 0.0
-    assert (rgb == rgb[..., :1]).all()  # grey stays grey
-    values = rgb[0, :, 0].astype(int)
+    assert np.abs(rgb.astype(int) - rgb[..., :1]).max() <= 1  # grey stays grey (AgX's matrices: within a code, TM2)
+    values = rgb[..., 0].reshape(PATCH, RAMP_STEPS, PATCH).mean(axis=(0, 2))
     assert np.all(np.diff(values) > 0), values
-    assert values.max() < 255, values
+    assert rgb.max() < 255, values
     clipped, _ = tone.display(image(radiance, "linear"), 0.0, TUNABLES)
     assert (clipped[0, :, 0] == 255).sum() > 1  # without the curve the highlights are flat
 
 
 def test_AC_31_1_night_is_darker_but_adapts_partly():
     """The automatic exposure follows a darker image only partly: for an image 100 times darker it rises by
-    log2(100^adaptation), so the night is brighter than at a fixed exposure and still darker than the day."""
+    log2(100^adaptation), so the night is brighter than at a fixed exposure and still darker than the day. Changed on
+    purpose in Plan 3: the rule is `exposure_for`, of a metered or reflected average; a uniform grey's average is its
+    luminance."""
     day_luminance = 10 * TONE["referenceLuminance"]
     night_luminance = day_luminance / NIGHT_RATIO
     assert night_luminance > 10 * TONE["luminanceFloor"]  # the floor plays no part here
-    day_ev, night_ev = tone.auto_ev(grey(day_luminance), TUNABLES), tone.auto_ev(grey(night_luminance), TUNABLES)
+    day_ev, night_ev = tone.exposure_for(day_luminance, TUNABLES), tone.exposure_for(night_luminance, TUNABLES)
+    assert day_ev == pytest.approx(tone.auto_ev(grey(day_luminance), TUNABLES), abs=1e-5)
     assert night_ev - day_ev == pytest.approx(math.log2(NIGHT_RATIO ** TONE["adaptation"]), abs=EV_TOLERANCE)
     day, _ = tone.display(image(grey(day_luminance)), 0.0, TUNABLES)
     night, _ = tone.display(image(grey(night_luminance)), 0.0, TUNABLES)
@@ -70,25 +77,27 @@ def test_auto_ev_is_log2_of_the_scale_k():
 @pytest.mark.parametrize("tonemap, curve", [("linear", lambda x: np.clip(x, 0, 1)), ("filmic", tone.filmic)])
 def test_exposure_ev_plus_one_doubles_the_scale_before_the_curve(tonemap, curve):
     """`linear` and `filmic` scale by 2^exposure_EV, then apply their curve (a clip, or the filmic curve), then sRGB:
-    +1 EV doubles the mid grey before the curve."""
+    +1 EV doubles the mid grey before the curve. Changed on purpose in Plan 3: every tonemap is dithered once to 8 bits,
+    so the expected codes go through the same dither."""
     mid_grey = TONE["key"]
     for exposure_ev, factor in ((0.0, 1), (1.0, 2)):
         rgb, auto = tone.display(image(grey(mid_grey), tonemap), exposure_ev, TUNABLES)
-        expected = np.floor(255 * tone.srgb_encode(curve(np.float32(factor * mid_grey))) + 0.5)
+        expected = tone.dither_quantise(255 * tone.srgb_encode(curve(grey(factor * mid_grey))))
         assert (rgb == expected).all(), (exposure_ev, rgb[0, 0], expected)
         assert auto == 0.0
 
 
 def test_display_returns_the_auto_ev_only_for_auto():
-    """`display` returns the automatic EV it used for `auto`, and 0.0 for `linear` and `filmic`; `auto` is `filmic`
-    with the exposure auto_EV + exposure_EV."""
+    """`display` returns the automatic EV it used for `auto`, and 0.0 for `linear` and `filmic`. Changed on purpose in
+    Plan 3: `auto` is no longer `filmic` at auto_EV + exposure_EV but AgX at that exposure (no white point here, so no
+    white balance; no meter reading, so the reflected average)."""
     radiance = grey(TONE["referenceLuminance"])
     radiance[:, :2] *= 20  # some light and some shade
     for tonemap in ("linear", "filmic"):
         assert tone.display(image(radiance, tonemap), 0.5, TUNABLES)[1] == 0.0
     rgb, auto = tone.display(image(radiance), 0.5, TUNABLES)
     assert auto == tone.auto_ev(radiance, TUNABLES) != 0.0
-    assert np.array_equal(rgb, tone.display(image(radiance, "filmic"), auto + 0.5, TUNABLES)[0])
+    assert np.array_equal(rgb, tone.dither_quantise(tone.agx(radiance * np.float32(2.0 ** (auto + 0.5))) * 255))
 
 
 def test_unlit_excluded_pixels_do_not_move_auto_ev():
@@ -584,3 +593,186 @@ def test_AC_31_4_iq7_the_dither_is_present_unbiased_and_deterministic(monkeypatc
     np.testing.assert_array_equal(tone.dither_quantise(codes, np.ones((70, 90))), (codes + 0.5).astype(np.uint8))
     monkeypatch.setattr(tone, "DITHER", False)
     np.testing.assert_array_equal(tone.dither_quantise(codes), (codes + 0.5).astype(np.uint8))
+
+
+def test_AC_31_4_iq7_the_dither_keeps_black_black_and_clipped_white_white():
+    """A pixel that is black in every channel (a job stopped before it rendered, a night without light) stays exactly 0,
+    and one at 255 in every channel stays 255: the dither has nothing to smooth there, and noise would only lift black
+    or dim a clipped white."""
+    codes = np.full((70, 90, 3), 0.0)
+    codes[:, 45:] = 255.0
+    np.testing.assert_array_equal(tone.dither_quantise(codes), codes.astype(np.uint8))
+
+
+# ---- Plan 3 Task 5: display() for auto is white balance, the incident meter, AgX, put-back, dither ----
+
+from dataclasses import replace  # noqa: E402
+
+from sunroom_render import white_point  # noqa: E402
+
+D = TONE["whiteBalanceDegree"]
+COOL_WHITE = np.array([1.2, 1.0, 0.7])  # not neutral; scaled to Y = 1 where used
+
+
+def unit_y(rgb):
+    rgb = np.asarray(rgb, dtype=float)
+    return (rgb / (colorimetry.REC709_Y @ rgb)).astype(np.float32)
+
+
+def tunables_with(**tone_values):
+    return {**TUNABLES, "tone": {**TONE, **tone_values}}
+
+
+def random_radiance(shape=(16, 16), scale=300.0, seed=5):
+    return (np.random.default_rng(seed).random((*shape, 3)) * scale).astype(np.float32)
+
+
+def test_AC_31_4_auto_is_white_balance_exposure_agx_then_dither():
+    radiance = random_radiance()
+    w, metered, ev = unit_y(COOL_WHITE), 42.0, 0.4
+    img = replace(image(radiance), white_point=w, metered_luminance=metered)
+    rgb, auto = tone.display(img, ev, TUNABLES)
+    assert auto == tone.exposure_for(metered, TUNABLES)
+    scaled = colorimetry.adapt(radiance, w, D) * np.float32(2.0 ** (tone.exposure_for(metered, TUNABLES) + ev))
+    np.testing.assert_array_equal(rgb, tone.dither_quantise(tone.agx(scaled) * 255, None))
+
+
+def test_AC_31_3_without_a_white_point_auto_tones_unbalanced():
+    radiance = random_radiance()
+    without, auto_without = tone.display(image(radiance), 0.0, TUNABLES)
+    neutral, auto_neutral = tone.display(replace(image(radiance), white_point=np.ones(3, dtype=np.float32)), 0.0,
+                                         TUNABLES)
+    np.testing.assert_array_equal(without, neutral)
+    assert auto_without == pytest.approx(auto_neutral, abs=1e-6)
+
+
+def test_AC_31_3_exposure_for_is_the_partial_adaptation_formula_and_nan_counts_as_l_ref():
+    a, reference, key = TONE["adaptation"], TONE["referenceLuminance"], TONE["key"]
+    assert tone.exposure_for(50.0, TUNABLES) == pytest.approx(
+        math.log2(key) - a * math.log2(50.0) - (1 - a) * math.log2(reference))
+    assert tone.exposure_for(math.nan, TUNABLES) == pytest.approx(math.log2(key / reference))
+    assert tone.auto_ev(grey(50.0), TUNABLES) == pytest.approx(tone.exposure_for(50.0, TUNABLES), abs=1e-5)
+
+
+def frame_pixel_image(coverage, background, sky_light, sky_colour, w, metered):
+    shape = (4, 6)
+    sky = np.full(shape, coverage, dtype=np.float32)
+    radiance = ((1 - coverage) * np.broadcast_to(background, (*shape, 3)) + sky_light).astype(np.float32)
+    return LinearImage(radiance, None, None, "auto", sky, np.broadcast_to(sky_colour, (*shape, 3)).astype(np.float32),
+                       np.broadcast_to(sky_light, (*shape, 3)).astype(np.float32), np.ones(shape, dtype=np.float32),
+                       white_point=w, metered_luminance=metered)
+
+
+def test_AC_12_3_a_partly_covered_frame_pixel_tones_like_its_balanced_background():
+    """Spec §5.2: white balance adapts the radiance and the sky's radiance alike, so the sky take-out stays M(R - S).
+    Taking the unadapted S out would leave (M - I)S, a coloured fringe round the frames."""
+    coverage, metered = 0.4, 30.0
+    background = np.array([40.0, 30.0, 20.0], dtype=np.float32)
+    sky_light = np.array([9000.0, 12000.0, 16000.0], dtype=np.float32)
+    sky_colour = np.array([0.4, 0.6, 0.9], dtype=np.float32)
+    w = unit_y(COOL_WHITE)
+    img = frame_pixel_image(coverage, background, sky_light, sky_colour, w, metered)
+    rgb, auto = tone.display(img, 0.0, TUNABLES)
+    scale = np.float32(2.0 ** auto)
+    expected = (1 - coverage) * tone.agx(colorimetry.adapt(background, w, D) * scale) * 255 + coverage * sky_colour * 255
+    assert np.abs(rgb.astype(float) - expected).max() <= 1, (rgb[0, 0], expected)
+    m = colorimetry.adaptation_matrix(w, D)
+    wrong_rest = np.maximum(m @ ((1 - coverage) * background + sky_light) - sky_light, 0) * scale / (1 - coverage)
+    wrong = (1 - coverage) * tone.agx(wrong_rest) * 255 + coverage * sky_colour * 255
+    assert np.abs(wrong - expected).max() >= 3, (wrong, expected)  # the values chosen tell the two apart
+
+
+def test_AC_31_3_sky_and_unlit_pictures_are_not_white_balanced():
+    shape = (4, 6)
+    w = unit_y(COOL_WHITE)
+    radiance = random_radiance(shape)
+    unlit_mask = np.zeros(shape, dtype=np.float32)
+    unlit_mask[:2] = 1.0
+    unlit_colour = np.broadcast_to(np.float32([0.7, 0.2, 0.05]), (*shape, 3)).copy()
+    sky_mask = np.zeros(shape, dtype=np.float32)
+    sky_mask[2:] = 1.0
+    sky_colour = np.broadcast_to(np.float32([0.3, 0.55, 0.85]), (*shape, 3)).copy()
+    img = LinearImage(radiance, unlit_mask, unlit_colour, "auto", sky_mask, sky_colour, radiance * 0.9,
+                      np.ones(shape, dtype=np.float32), white_point=w, metered_luminance=20.0)
+    rgb, _ = tone.display(img, 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb[:2], np.floor(tone.srgb_encode(unlit_colour[:2]) * 255 + 0.5))
+    np.testing.assert_array_equal(rgb[2:], np.floor(sky_colour[2:] * 255 + 0.5))
+
+
+@pytest.mark.parametrize("adaptation", [0.0, 0.5, 1.0])
+def test_AC_31_1_an_18_percent_card_at_the_reference_light_reads_mid_grey(adaptation):
+    light = 60.0
+    reading = white_point.GREY_CARD * light
+    card = grey(0.18 * light, (16, 16))
+    tunables = tunables_with(adaptation=adaptation, referenceLuminance=reading)
+    rgb, _ = tone.display(replace(image(card), metered_luminance=reading), 0.0, tunables)
+    assert abs(rgb.astype(int) - 127).max() <= 1, np.unique(rgb)
+
+
+def test_AC_31_1_white_paint_reads_lighter_than_dark_wood_under_the_same_light():
+    light, shape = np.float32(50.0), (32, 32)
+    means = []
+    for colour in ((0.8, 0.8, 0.8), (0.25, 0.15, 0.08)):
+        albedo = np.broadcast_to(np.float32(colour), (*shape, 3)).copy()
+        radiance = albedo * light
+        metering = white_point.meter(radiance * 0.5, albedo, np.zeros_like(albedo), radiance, None, None, TUNABLES)
+        img = replace(image(radiance), white_point=metering.white, metered_luminance=metering.luminance)
+        rgb, _ = tone.display(img, 0.0, TUNABLES)
+        means.append(float(tone.luminance(tone.srgb_decode(rgb / 255.0)).mean()))
+    assert means[0] >= 2 * means[1], means
+
+
+def test_AC_31_4_the_curve_keyword_tones_auto_with_pbr_neutral():
+    radiance = random_radiance()
+    img = replace(image(radiance), metered_luminance=25.0)
+    rgb, auto = tone.display(img, -0.3, TUNABLES, curve="neutral")
+    scaled = radiance * np.float32(2.0 ** (auto - 0.3))
+    np.testing.assert_array_equal(rgb, tone.dither_quantise(tone.srgb_encode(tone.pbr_neutral(scaled)) * 255))
+    np.testing.assert_array_equal(tone.display(img, -0.3, TUNABLES, curve="agx")[0], tone.display(img, -0.3, TUNABLES)[0])
+    with pytest.raises(ValueError):
+        tone.display(img, 0.0, TUNABLES, curve="aces")
+
+
+def test_AC_31_4_cw7_colour_chart_is_reported():
+    """Spec §5.6: the 24 ColorChecker patches through `display` at scale 1. Reported, no pass mark: AgX desaturates
+    mid-tone colours by design, PBR Neutral keeps them (the eye verdict decides, CW7)."""
+    block = 8
+    chart = tone.srgb_decode(colorimetry.COLORCHECKER_SRGB8 / 255.0).astype(np.float32)
+    radiance = np.repeat(np.repeat(chart[None, :, :], block, axis=0), block, axis=1)  # (8, 24 x 8, 3)
+    key = TONE["key"]
+    img = replace(image(radiance), metered_luminance=key)
+    tunables = tunables_with(referenceLuminance=key)
+    truth = colorimetry.lab_from_rgb(chart)
+    means = {}
+    for curve in ("agx", "neutral"):
+        rgb, auto = tone.display(img, 0.0, tunables, curve=curve)
+        assert auto == pytest.approx(0.0, abs=1e-12)
+        patches = rgb.reshape(block, 24, block, 3).mean(axis=(0, 2)) / 255.0
+        delta = colorimetry.delta_e2000(colorimetry.lab_from_rgb(tone.srgb_decode(patches)), truth)
+        assert np.all(np.isfinite(delta))
+        means[curve] = (float(delta.mean()), float(delta.max()))
+    print("CW7 colour chart, mean / max dE2000:", means)
+    assert means["neutral"][0] < means["agx"][0]
+
+
+def test_filmic_and_linear_ignore_the_white_point_and_the_meter():
+    radiance = random_radiance()
+    for tonemap in ("filmic", "linear"):
+        plain = tone.display(image(radiance, tonemap), -6.0, TUNABLES)
+        recorded = tone.display(replace(image(radiance, tonemap), white_point=unit_y(COOL_WHITE),
+                                        metered_luminance=5.0), -6.0, TUNABLES)
+        np.testing.assert_array_equal(plain[0], recorded[0])
+        assert plain[1] == recorded[1] == 0.0
+
+
+def test_AC_31_3_record_says_how_the_image_was_toned():
+    w = unit_y(COOL_WHITE)
+    incident = tone.record(replace(image(random_radiance()), white_point=w, metered_luminance=12.5), -5.0, 0.3,
+                           TUNABLES)
+    assert incident == {"curve": "agx", "key": TONE["key"], "adaptation": TONE["adaptation"],
+                        "referenceLuminance": TONE["referenceLuminance"], "whiteBalanceDegree": D,
+                        "meteredLuminance": 12.5, "meter": "incident", "whitePoint": w.tolist(), "autoEV": -5.0,
+                        "exposureEV": 0.3}
+    reflected = tone.record(image(random_radiance()), -4.0, 0.0, TUNABLES, curve="neutral")
+    assert reflected["meter"] == "reflected" and reflected["whitePoint"] is None
+    assert reflected["whiteBalanceDegree"] == 0.0 and reflected["curve"] == "neutral"

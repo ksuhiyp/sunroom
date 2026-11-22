@@ -141,3 +141,41 @@ def test_a_failed_save_keeps_the_old_file_and_leaves_no_temporary_one(tmp_path, 
         full_image("filmic").save(path)
     assert_same(LinearImage.load(path), old)
     assert [entry.name for entry in tmp_path.iterdir()] == ["final.npz"]
+
+
+def test_AC_31_3_white_point_metered_luminance_and_tone_record_round_trip(tmp_path):
+    """Plan 3: final.npz records the measured, unadapted W, the meter reading and how the job was toned, so a re-tone
+    and the page tool can reproduce its look. Stored without pickle: W float32 (3,), the reading a 0-d float64, the
+    record a 0-d unicode array of JSON."""
+    saved = full_image()
+    saved.white_point = np.array([1.2, 0.95, 0.7], dtype=np.float32)
+    saved.metered_luminance = 37.25
+    saved.tone_record = {"curve": "agx", "key": 0.18, "whitePoint": [1.2, 0.95, 0.7], "meter": "incident"}
+    saved.save(tmp_path / "final.npz")
+    with np.load(tmp_path / "final.npz", allow_pickle=False) as archive:
+        assert archive["white_point"].dtype == np.float32 and archive["white_point"].shape == (3,)
+        assert archive["metered_luminance"].dtype == np.float64 and archive["metered_luminance"].shape == ()
+        assert archive["tone_record"].dtype.kind == "U" and archive["tone_record"].shape == ()
+    loaded = LinearImage.load(tmp_path / "final.npz")
+    assert_same(loaded, saved)
+    np.testing.assert_array_equal(loaded.white_point, saved.white_point)
+    assert loaded.metered_luminance == 37.25 and isinstance(loaded.metered_luminance, float)
+    assert loaded.tone_record == saved.tone_record
+
+
+def test_files_of_0_2_0_and_0_3_0_load_without_them(tmp_path):
+    """Files of renderer 0.2.0 (no sky layers) and 0.3.0 (sky layers) have no W, reading or record: they load as None,
+    and an image saved without them writes none."""
+    rng = np.random.default_rng(3)
+    radiance = (rng.random((HEIGHT, WIDTH, 3)) * 40).astype(np.float32)
+    with open(tmp_path / "v020.npz", "wb") as file:
+        np.savez(file, radiance=radiance, tonemap=np.array("auto"))
+    old = full_image()
+    with open(tmp_path / "v030.npz", "wb") as file:
+        np.savez(file, **{name: getattr(old, name) for name in LAYERS}, tonemap=np.array("auto"))
+    for name in ("v020.npz", "v030.npz"):
+        loaded = LinearImage.load(tmp_path / name)
+        assert loaded.white_point is None and loaded.metered_luminance is None and loaded.tone_record is None
+    full_image().save(tmp_path / "plain.npz")
+    with np.load(tmp_path / "plain.npz") as archive:
+        assert not {"white_point", "metered_luminance", "tone_record"} & set(archive.files)

@@ -25,7 +25,7 @@ from sunroom_render.config import load_config
 from sunroom_render.linear_image import LinearImage
 
 CONFIG = load_config()
-RENDERER_VERSION = "0.3.0"  # Phase 2 look fixes: lights.ceiling, the ceiling light as a sphere (the plugin needs 0.3.0)
+RENDERER_VERSION = "0.4.0"  # Phase 2 Plan 3: white balance, incident exposure, AgX (the plugin still needs 0.3.0)
 TH02 = CONFIG.thresholds["TH-02"]["value"]  # hello time limit, s
 TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
 READ_TIMEOUT_S = 60  # test slack: longest wait for any one line (the longest quiet period is a CPU render's start)

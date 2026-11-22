@@ -45,6 +45,28 @@ _SRGB_KNEE = 0.0031308  # IEC 61966-2-1: the curve is linear below this
 # "through glass shows those colours"). True shows the physical variant instead, the colour dimmed by what the glass passes
 # in linear light, srgb(T x lin(D)) (the image's sky_transmission layer; an image without it is not dimmed). The one switch.
 GLASS_DIMS_THE_SKY = False
+# The 8-bit quantisation is dithered (IQ7: smooth gradients do not band). Tools may turn it off to measure what it adds;
+# the product never does.
+DITHER = True
+
+# AgX (T. Sobotka's analytic recipe as B. Wrensch fitted it; evidence file "AgX engineer's recipe"), linear Rec. 709 in,
+# display-encoded out (about gamma 2.2): the inset matrix, a log2 range of 16.5 stops about 0.18, a 6th-order sigmoid
+AGX_INSET = np.array([[0.842479062253094, 0.0784336, 0.0792237451477643],
+                      [0.0423282422610123, 0.878468636469772, 0.0791661274605434],
+                      [0.0423756549057051, 0.0784336, 0.879142973793104]])
+AGX_OUTSET = np.linalg.inv(AGX_INSET)
+AGX_LOG2_RANGE = (-12.47393, 4.026069)
+_AGX_SPAN = 16.5  # stops: (hi - lo) of AGX_LOG2_RANGE, as the recipe writes it
+_AGX_FLOOR = 1e-10  # below this a channel is black to the log
+# Khronos PBR Neutral (evidence file "Khronos PBR Neutral"): compression starts at 0.8 - 0.04, desaturation 0.15
+_NEUTRAL_START = 0.76
+_NEUTRAL_DESATURATION = 0.15
+_NEUTRAL_MATCH_RANGE = (-2.0, 2.0)  # EV, where neutral_matching_ev looks
+_DITHER_TILE_SIZE = 64
+_DITHER_SEED = 2026
+_u = np.random.default_rng(_DITHER_SEED).random((2, _DITHER_TILE_SIZE, _DITHER_TILE_SIZE))
+_DITHER_TILE = (_u[0] + _u[1] - 1).astype(np.float32)  # triangular noise in (-1, +1) code: unbiased rounding
+del _u
 
 
 def luminance(radiance: np.ndarray) -> np.ndarray:
@@ -95,6 +117,67 @@ def srgb_encode(x):
 def srgb_decode(x):
     """The inverse of srgb_encode: sRGB values in [0, 1] to linear ones."""
     return np.where(x <= 12.92 * _SRGB_KNEE, x / 12.92, np.power((np.maximum(x, 12.92 * _SRGB_KNEE) + 0.055) / 1.055, 2.4))
+
+
+def agx(x: np.ndarray) -> np.ndarray:
+    """AgX of linear Rec. 709 colours (..., 3): display-encoded values in [0, 1], about gamma 2.2 rather than the
+    piecewise sRGB curve, so never sRGB-encode the result again (TM7). 18 % grey reads 127; bright colours fade toward
+    white. Clipped to [0, 1] after the outset, which saturated inputs leave."""
+    x = np.asarray(x)
+    dtype = np.float32 if x.dtype == np.float32 else np.float64
+    lo, hi = AGX_LOG2_RANGE
+    v = x @ AGX_INSET.T.astype(dtype)
+    v = (np.clip(np.log2(np.maximum(v, dtype(_AGX_FLOOR))), lo, hi) - dtype(lo)) / dtype(_AGX_SPAN)
+    v2 = v * v
+    v4 = v2 * v2
+    v = (15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232).astype(dtype)
+    return np.clip(v @ AGX_OUTSET.T.astype(dtype), 0, 1)
+
+
+def pbr_neutral(x: np.ndarray) -> np.ndarray:
+    """Khronos PBR Neutral of linear Rec. 709 colours (..., 3): linear values in [0, 1], to be sRGB-encoded by the
+    caller. A colour whose channels lie in 0.08-0.76 comes out as itself less the 4 % specular offset; brighter ones are
+    compressed toward white without a hue shift. A negative value is black."""
+    x = np.maximum(np.asarray(x, dtype=np.float64), 0)
+    low = x.min(axis=-1, keepdims=True)
+    c = x - np.where(low < 0.08, low - 6.25 * low * low, 0.04)
+    peak = c.max(axis=-1, keepdims=True)
+    d = 1 - _NEUTRAL_START
+    compressing = np.maximum(peak, _NEUTRAL_START)  # the compressed branch only, where peak >= the start
+    new_peak = 1 - d * d / (compressing + d - _NEUTRAL_START)
+    g = 1 - 1 / (_NEUTRAL_DESATURATION * (compressing - new_peak) + 1)
+    compressed = c * (new_peak / compressing) * (1 - g) + new_peak * g
+    return np.clip(np.where(peak < _NEUTRAL_START, c, compressed), 0, 1)
+
+
+def neutral_matching_ev() -> float:
+    """The EV that puts scene 0.18 grey, through PBR Neutral and sRGB, on AgX's code for 0.18 (about +0.5): the curve
+    round shows the two at the same mid-grey (spec §5.7), since the brighter image tends to win an A/B."""
+    target = float(agx(np.full(3, 0.18)).mean())
+    lo, hi = _NEUTRAL_MATCH_RANGE
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if srgb_encode(pbr_neutral(np.full(3, 0.18 * 2.0 ** mid))).mean() < target:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def dither_quantise(codes: np.ndarray, pictures: np.ndarray | None = None) -> np.ndarray:
+    """8-bit values of `codes` ((height, width, 3) floats, 0-255): a fixed tile of triangular noise in (-1, +1) code is
+    added before rounding, one value per pixel shared by its three channels (greys stay grey), tiled by the pixel's
+    position, so the output is byte-reproducible (IQ7). `pictures` (height, width), the unlit plus sky coverage in
+    [0, 1], scales the noise by 1 - coverage: a pixel that is wholly a picture keeps its exact colour (AC-15-3). With
+    DITHER off, plain rounding."""
+    if not DITHER:
+        return (codes + 0.5).astype(np.uint8)
+    height, width = codes.shape[:2]
+    reps = (-(-height // _DITHER_TILE_SIZE), -(-width // _DITHER_TILE_SIZE))
+    noise = np.tile(_DITHER_TILE, reps)[:height, :width]
+    if pictures is not None:
+        noise = noise * (1 - np.clip(np.nan_to_num(pictures, nan=0.0), 0, 1)).astype(np.float32)
+    return np.clip(np.floor(codes + noise[..., None] + 0.5), 0, 255).astype(np.uint8)
 
 
 def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.ndarray, float]:

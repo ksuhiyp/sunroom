@@ -482,3 +482,105 @@ def test_AC_12_3_glass_shows_the_pictures_colour_undimmed_unless_switched_to_the
     assert np.abs(dimmed[WINDOW] - physical).max() <= 1
     older, _ = tone.display(with_sky(radiance), 0.0, TUNABLES)
     assert np.abs(older[WINDOW].astype(int) - picture_8_bit()).max() <= 1
+
+
+# ---- Plan 3 Task 3: AgX, PBR Neutral, the dither (AC-31-4) ----
+
+from sunroom_render import colorimetry  # noqa: E402
+
+AGX_OUTSET_EVIDENCE = [[1.19687900512017, -0.0980208811401368, -0.0990297440797205],
+                       [-0.0528968517574562, 1.15190312990417, -0.0989611768448433],
+                       [-0.0529716355144438, -0.0980434501171241, 1.15107367264116]]  # evidence "AgX engineer's recipe"
+TM5_ANCHORS = {-8: 3, -6: 9, -4: 27, -2: 68, 0: 127, 2: 188, 4: 232, 6: 251}  # stops from 0.18 -> code (evidence TM5)
+ANCHOR_TOLERANCE = 2  # codes
+TOP_OF_RANGE = 16.3  # 0.18 x 2^6.5, the top of AgX's log range: it must reach (nearly) 255
+HUE_SWEEP_STOPS = np.arange(-3, 5.01, 0.5)  # stops from 0.18, in half stops (spec §5.6)
+HUE_SWEEP_COLOURS = {"R": (1, 0, 0), "G": (0, 1, 0), "B": (0, 0, 1), "C": (0, 1, 1), "M": (1, 0, 1), "Y": (1, 1, 0),
+                     "orange": (1, 0.35, 0.05)}
+# the hue measure: only steps whose Oklab chroma is at least this count, because the correct fade to white is not drift
+HUE_CHROMA_FLOOR = 0.02
+
+
+def sweep(colour):
+    """`colour` scaled to luminance 0.18 x 2^s for each s of HUE_SWEEP_STOPS, (steps, 3)."""
+    c = np.asarray(colour, dtype=float)
+    c = c / (colorimetry.REC709_Y @ c)
+    return np.array([0.18 * 2.0 ** s * c for s in HUE_SWEEP_STOPS])
+
+
+def hue_drift(colour) -> float:
+    """The largest Oklab hue change of `colour`'s sweep through AgX, against its hue at the first step, in degrees,
+    over the steps whose chroma is at least HUE_CHROMA_FLOOR."""
+    lab = colorimetry.oklab(tone.srgb_decode(tone.agx(sweep(colour))))
+    chroma = np.hypot(lab[:, 1], lab[:, 2])
+    hue = np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
+    drift = (hue - hue[0] + 180) % 360 - 180
+    return float(np.abs(drift[chroma >= HUE_CHROMA_FLOOR]).max())
+
+
+def test_AC_31_4_agx_outset_matches_the_evidence():
+    np.testing.assert_allclose(tone.AGX_OUTSET, AGX_OUTSET_EVIDENCE, rtol=0, atol=1e-9)
+
+
+def test_AC_31_4_tm7_mid_grey_reads_127_once_encoded():
+    """AgX's output is already display-encoded, about gamma 2.2 (not the piecewise sRGB curve): 18 % grey reads 127.
+    Encoding it again with sRGB would read at least 180, so a double encode cannot hide (TM7)."""
+    once = tone.agx(np.full(3, 0.18))
+    assert abs(once * 255 - 127).max() <= 1, once * 255
+    assert (tone.srgb_encode(once) * 255).min() >= 180
+
+
+def test_AC_31_4_tm5_tm6_grey_ramp_follows_the_agx_anchors():
+    for stops, code in TM5_ANCHORS.items():
+        got = tone.agx(np.full(3, 0.18 * 2.0 ** stops)) * 255
+        assert abs(got - code).max() <= ANCHOR_TOLERANCE, (stops, got, code)
+    assert (tone.agx(np.full(3, TOP_OF_RANGE)) * 255).min() >= 254.5
+
+
+def test_AC_31_4_tm2_greys_stay_grey():
+    greys = np.repeat(np.geomspace(1e-4, 100, 256)[None, :, None], 3, axis=2)  # one row of 256 grey pixels
+    codes = tone.dither_quantise(tone.agx(greys) * 255).astype(int)
+    assert max(np.abs(codes[..., 0] - codes[..., 1]).max(), np.abs(codes[..., 1] - codes[..., 2]).max()) <= 2
+
+
+def test_AC_31_4_tm4_cw8_hue_drift_stays_within_the_limit():
+    limit = TUNABLES["checks"]["hueDriftMax_deg"]
+    drifts = {name: hue_drift(colour) for name, colour in HUE_SWEEP_COLOURS.items()}
+    print("AgX hue drift, degrees:", {name: round(d, 2) for name, d in drifts.items()})
+    assert max(drifts.values()) <= limit, drifts
+
+
+def test_AC_31_4_cw8_orange_goes_pale_not_yellow():
+    """Across the sweep orange brightens in every channel and keeps R >= G >= B: it fades toward white. Plain clipping
+    gives (255, 255, 106) at +4 stops, a yellow."""
+    codes = tone.agx(sweep(HUE_SWEEP_COLOURS["orange"]))
+    assert np.all(np.diff(codes, axis=0) >= 0), codes
+    assert np.all(codes[:, 0] >= codes[:, 1]) and np.all(codes[:, 1] >= codes[:, 2]), codes
+
+
+def test_AC_31_4_pbr_neutral_anchors():
+    assert abs(tone.srgb_encode(tone.pbr_neutral(np.full(3, 0.18))) * 255 - 105).max() <= 1
+    base = np.array([0.5, 0.2, 0.1])  # every channel in 0.08-0.76: reproduced, less the 4 % specular offset
+    np.testing.assert_allclose(tone.pbr_neutral(base), base - 0.04, atol=1e-12)
+    assert abs(np.round(tone.srgb_encode(tone.pbr_neutral(np.full(3, 1.44))) * 255) - 248).max() <= 1
+
+
+def test_AC_31_4_neutral_matching_ev_matches_agx_mid_grey():
+    ev = tone.neutral_matching_ev()
+    assert 0.4 <= ev <= 0.8, ev
+    neutral = tone.srgb_encode(tone.pbr_neutral(np.full(3, 0.18 * 2.0 ** ev))) * 255
+    assert abs(neutral - tone.agx(np.full(3, 0.18)) * 255).max() <= 0.5
+
+
+def test_AC_31_4_iq7_the_dither_is_present_unbiased_and_deterministic(monkeypatch):
+    flat = np.full((128, 128, 3), 100.3)
+    once = tone.dither_quantise(flat)
+    assert once.dtype == np.uint8
+    assert abs(once.mean() - 100.3) <= 0.05, once.mean()
+    assert set(np.unique(once)) <= {99, 100, 101} and len(np.unique(once)) > 1
+    assert np.all(once[..., 0] == once[..., 1]) and np.all(once[..., 1] == once[..., 2])  # one value per pixel
+    np.testing.assert_array_equal(tone.dither_quantise(flat), once)
+    codes = np.random.default_rng(3).uniform(0, 255, (70, 90, 3))
+    np.testing.assert_array_equal(tone.dither_quantise(codes, np.ones((70, 90))), (codes + 0.5).astype(np.uint8))
+    monkeypatch.setattr(tone, "DITHER", False)
+    np.testing.assert_array_equal(tone.dither_quantise(codes), (codes + 0.5).astype(np.uint8))

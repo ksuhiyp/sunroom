@@ -1,0 +1,218 @@
+{
+ "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html)",
+ "crops": [
+  {
+   "id": "e7-bricks",
+   "case": "example7",
+   "box": [
+    500,
+    283,
+    724,
+    505
+   ],
+   "title": "Example7: bricks and brass fireplace insert",
+   "rules": [
+    "TM4",
+    "CW8",
+    "CW7",
+    "TM3"
+   ],
+   "curveRound": true,
+   "teach": [
+    {
+     "rule": "TM4",
+     "column": "today",
+     "verdict": "fail",
+     "caption": "Today's filmic curve, per channel, turns the red bricks and the brass yellow: a hue skew"
+    },
+    {
+     "rule": "TM4",
+     "column": "new",
+     "verdict": "pass",
+     "caption": "The bricks keep their red as they brighten toward white"
+    }
+   ]
+  },
+  {
+   "id": "e7-sofa",
+   "case": "example7",
+   "box": [
+    0,
+    440,
+    260,
+    660
+   ],
+   "title": "Example7: sofa",
+   "rules": [
+    "CW7",
+    "MT1",
+    "MT9"
+   ],
+   "curveRound": true,
+   "teach": []
+  },
+  {
+   "id": "mf-table",
+   "case": "modern-flat",
+   "box": [
+    320,
+    400,
+    600,
+    520
+   ],
+   "title": "Modern Flat: \"Black Dining table\"",
+   "rules": [
+    "MT1",
+    "CW7",
+    "TM5"
+   ],
+   "curveRound": true,
+   "teach": [
+    {
+     "rule": "MT1",
+     "column": "sunflow",
+     "verdict": "fail",
+     "caption": "SunFlow takes SH3D's colours as reflectance without linearising them: the black dining table reads as pale grey"
+    },
+    {
+     "rule": "MT1",
+     "column": "new",
+     "verdict": "pass",
+     "caption": "The black table reads black; the chairs' grey reads mid-grey"
+    }
+   ]
+  },
+  {
+   "id": "tf-bed",
+   "case": "tiny-flat-35m2",
+   "box": [
+    540,
+    420,
+    800,
+    640
+   ],
+   "title": "Tiny Flat: bed",
+   "rules": [
+    "CW7",
+    "CW1",
+    "CW5",
+    "MT1"
+   ],
+   "curveRound": true,
+   "teach": []
+  },
+  {
+   "id": "tf-ground",
+   "case": "tiny-flat-35m2",
+   "box": [
+    0,
+    65,
+    157,
+    228
+   ],
+   "title": "Tiny Flat: the ground through the window",
+   "rules": [
+    "EX2",
+    "CW6",
+    "MT7"
+   ],
+   "curveRound": true,
+   "teach": []
+  },
+  {
+   "id": "e7-window",
+   "case": "example7",
+   "box": [
+    0,
+    0,
+    352,
+    336
+   ],
+   "title": "Example7: the windows and the garden view",
+   "rules": [
+    "EX2",
+    "TM6",
+    "MT7",
+    "MT6"
+   ],
+   "curveRound": true,
+   "teach": []
+  },
+  {
+   "id": "a9-walls",
+   "case": "rent-A9",
+   "box": [
+    304,
+    128,
+    564,
+    328
+   ],
+   "title": "Rent-A9: white walls",
+   "rules": [
+    "TM3",
+    "TM6",
+    "CW1",
+    "CW4",
+    "MT1"
+   ],
+   "curveRound": true,
+   "teach": []
+  },
+  {
+   "id": "e7n-sofa",
+   "case": "example7-night",
+   "box": [
+    0,
+    440,
+    260,
+    660
+   ],
+   "title": "Example7 at night: sofa",
+   "rules": [
+    "CW4",
+    "CW1",
+    "EX5",
+    "LT7",
+    "IQ1"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "mf-cabinet",
+   "case": "modern-flat",
+   "box": [
+    560,
+    230,
+    720,
+    480
+   ],
+   "title": "Modern Flat: glass-fronted kitchen cabinet",
+   "rules": [
+    "MT6",
+    "MT3",
+    "MT7"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "a9-floor",
+   "case": "rent-A9",
+   "box": [
+    480,
+    450,
+    740,
+    650
+   ],
+   "title": "Rent-A9: marble floor",
+   "rules": [
+    "MT3",
+    "MT5",
+    "LT1"
+   ],
+   "curveRound": false,
+   "teach": []
+  }
+ ]
+}

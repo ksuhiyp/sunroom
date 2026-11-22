@@ -3,6 +3,7 @@
 package sh3dgpu.compare;
 
 import com.eteks.sweethome3d.model.Camera;
+import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,7 +28,9 @@ import sh3dgpu.exporter.PackageCheck;
  * variants: Example7 and Modern Flat at night, Modern Flat with its ceiling light off, which with Modern Flat as saved
  * (ceiling light on) makes the A/B pair of AC-19-1, and Modern Flat at night with its ceiling light off, the night pair
  * the ceiling light is judged on (its on/off difference and its shadows: by day the sun and the sky outweigh it; look
- * fixes design §6.4). A variant changes the snapshot clone only, never the home or its file. {@link #calibration}
+ * fixes design §6.4); and since Plan 3 two Example7 variants that test white balance where it is riskiest (spec §5.6):
+ * a low sun ({@link #LOW_SUN}, golden-hour warmth) and dusk with the lamps on ({@link #DUSK}, mixed light). A variant
+ * changes the snapshot clone only, never the home or its file. {@link #calibration}
  * gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
  *
  * <p>Vendor citations are under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/.
@@ -45,6 +48,16 @@ public final class ComparisonCases {
   public static final String NIGHT = "night";
   /** 23:00 on the compass's wall clock: well after sunset at mid latitudes (ComparisonWinTest checks the sun). */
   static final int NIGHT_HOUR = 23;
+  /** The camera's own date, in the afternoon, when the sun first drops to {@link #LOW_SUN_ELEVATION_DEG}. */
+  public static final String LOW_SUN = "lowsun";
+  /** The camera's own date when the sun first drops to {@link #DUSK_ELEVATION_DEG}, with the ceiling light on. */
+  public static final String DUSK = "dusk";
+  /** LuxCore's sun is r/g 1.86 at about 15 degrees (look diagnosis): golden-hour warmth to be judged. */
+  static final double LOW_SUN_ELEVATION_DEG = 15;
+  /** Still above TH-11, so the sun stays on, with the lamps lit: the mixed light D4 was chosen for. */
+  static final double DUSK_ELEVATION_DEG = 4;
+  private static final long MINUTE_MS = 60_000L;
+  private static final int MINUTES_A_DAY = 24 * 60;
   /** The colour SH3D's photo panel gives the ceiling light when its checkbox is ticked (swing/PhotoPanel.java:449). */
   static final int CEILING_LIGHT_ON = 0xD0D0D0;
   /** golden/scenes.json and golden/local-scenes.json, which tools/windows_test.sh stages into sunroom.golden. */
@@ -73,7 +86,7 @@ public final class ComparisonCases {
      * @param id the case's id, unique among the cases: a home's id, or the home's id and the variant
      * @param homeFile the {@code .sh3d} file
      * @param sha256 its SHA-256, lowercase hex
-     * @param variant {@link #DAY} or {@link #NIGHT}
+     * @param variant {@link #DAY}, {@link #NIGHT}, {@link #LOW_SUN} or {@link #DUSK}
      * @param ceilingLights the ceiling light on or off, or null for the home's own setting
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
@@ -86,8 +99,9 @@ public final class ComparisonCases {
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                 CalibrationCase calibration) {
-      if (!DAY.equals(variant) && !NIGHT.equals(variant)) {
-        throw new IllegalArgumentException("Variant '" + variant + "' of " + id + " is not day or night");
+      if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK).contains(variant)) {
+        throw new IllegalArgumentException("Variant '" + variant + "' of " + id
+            + " is not day, night, lowsun or dusk");
       }
       if (sha256 == null || !sha256.matches("[0-9a-f]{64}")) {
         throw new IllegalArgumentException("SHA-256 '" + sha256 + "' of " + id + " is not 64 lowercase hex digits");
@@ -149,9 +163,14 @@ public final class ComparisonCases {
      * the clone's camera, the one SunFlow and the exporter render, is set to {@link #NIGHT_HOUR}:00 on its own date.
      * SH3D stores a camera time as the compass zone's wall clock read in a UTC calendar ({@code Camera.getTime},
      * converted with {@code Camera.convertTimeToTimeZone}, model/Camera.java:291-303), so the hour is set in UTC.
-     * Ceiling: the clone's ceiling light colour as the photo panel's checkbox sets it (swing/PhotoPanel.java:449).
+     * Low sun and dusk: the time {@link #timeForElevation} gives for their elevation. Ceiling: the clone's ceiling light
+     * colour as the photo panel's checkbox sets it (swing/PhotoPanel.java:449).
      */
     public void applyTo(Home clone) {
+      if (LOW_SUN.equals(variant) || DUSK.equals(variant)) {
+        clone.getCamera().setTime(timeForElevation(clone,
+            LOW_SUN.equals(variant) ? LOW_SUN_ELEVATION_DEG : DUSK_ELEVATION_DEG));
+      }
       if (isNight()) {
         Camera camera = clone.getCamera();
         Calendar wallClock = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
@@ -174,8 +193,44 @@ public final class ComparisonCases {
   }
 
   /**
+   * The camera time, as SH3D stores it (the compass zone's wall clock read in a UTC calendar, model/Camera.java:291-303),
+   * on the camera's own date after solar noon, at which the sun first drops to {@code elevationDeg}: one minute at a
+   * time, each read as SunFlow reads it, {@code Compass.getSunElevation} of {@code Camera.convertTimeToTimeZone}
+   * (j3d/PhotoRenderer.java:523).
+   *
+   * @throws IllegalStateException if the sun never drops to it after noon on that date (a polar day)
+   */
+  static long timeForElevation(Home clone, double elevationDeg) {
+    Compass compass = clone.getCompass();
+    Calendar midnight = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+    midnight.setTimeInMillis(clone.getCamera().getTime());
+    midnight.set(Calendar.HOUR_OF_DAY, 0);
+    midnight.set(Calendar.MINUTE, 0);
+    midnight.set(Calendar.SECOND, 0);
+    midnight.set(Calendar.MILLISECOND, 0);
+    double[] elevation = new double[MINUTES_A_DAY];
+    int noon = 0;
+    for (int minute = 0; minute < MINUTES_A_DAY; minute++) {
+      long time = midnight.getTimeInMillis() + minute * MINUTE_MS;
+      elevation[minute] = Math.toDegrees(compass.getSunElevation(
+          Camera.convertTimeToTimeZone(time, compass.getTimeZone())));
+      if (elevation[minute] > elevation[noon]) {
+        noon = minute;
+      }
+    }
+    for (int minute = noon; minute < MINUTES_A_DAY; minute++) {
+      if (elevation[minute] <= elevationDeg) {
+        return midnight.getTimeInMillis() + minute * MINUTE_MS;
+      }
+    }
+    throw new IllegalStateException("The sun does not drop to " + elevationDeg + " degrees after noon on the camera's "
+        + "date (" + compass.getTimeZone() + ")");
+  }
+
+  /**
    * Every comparison case, in order: the required golden homes, the local homes, then {@code example7-night},
-   * {@code modern-flat-night}, {@code modern-flat-ceiling-off} and {@code modern-flat-night-ceiling-off}.
+   * {@code modern-flat-night}, {@code modern-flat-ceiling-off}, {@code modern-flat-night-ceiling-off},
+   * {@code example7-low-sun} and {@code example7-dusk}.
    *
    * @param goldenDir sunroom.golden: the golden homes, {@code scenes.json} and, if there is one,
    *     {@code local-scenes.json}; a relative {@code file} is resolved against it, an absolute one kept
@@ -202,7 +257,9 @@ public final class ComparisonCases {
         new Case(MODERN_FLAT + "-night", modernFlat.homeFile(), modernFlat.sha256(), NIGHT, null),
         new Case(MODERN_FLAT + "-ceiling-off", modernFlat.homeFile(), modernFlat.sha256(), DAY, Boolean.FALSE),
         new Case(MODERN_FLAT + "-night-ceiling-off", modernFlat.homeFile(), modernFlat.sha256(), NIGHT,
-            Boolean.FALSE)));
+            Boolean.FALSE),
+        new Case(EXAMPLE7 + "-low-sun", example7.homeFile(), example7.sha256(), LOW_SUN, null),
+        new Case(EXAMPLE7 + "-dusk", example7.homeFile(), example7.sha256(), DUSK, Boolean.TRUE)));
 
     Set<String> ids = new HashSet<String>();
     for (Case comparison : cases) {

@@ -100,6 +100,8 @@ class ComparisonWinTest {
   private static final String PRESET = "standard";
   private static final String TONEMAP = "auto";
   private static final String CASE_FILE = "case.json";
+  /** The low-sun and dusk packages export the sun within this of its target elevation (Plan 3 Task 10). */
+  private static final double SUN_ELEVATION_TOLERANCE_DEG = 1;
   /**
    * The bound on a second run of one case (ruling R6): a cache hit renders nothing, so the run is reading the home,
    * the export and the checks, a few seconds for {@link #CACHE_CASE}, while a SunFlow render takes minutes. A property
@@ -297,6 +299,13 @@ class ComparisonWinTest {
     if (comparison.isNight()) {
       assertFalse(PackageCheck.readJson(folder).path("environment").path("sun").path("enabled").asBoolean(true),
           comparison.id() + ": the night package exports sun.enabled false");
+    }
+    boolean lowSun = ComparisonCases.LOW_SUN.equals(comparison.variant());
+    if (lowSun || ComparisonCases.DUSK.equals(comparison.variant())) {
+      JsonNode sun = PackageCheck.readJson(folder).path("environment").path("sun");
+      assertTrue(sun.path("enabled").asBoolean(false), comparison.id() + ": the sun is on");
+      assertEquals(lowSun ? ComparisonCases.LOW_SUN_ELEVATION_DEG : ComparisonCases.DUSK_ELEVATION_DEG,
+          sun.path("elevation_deg").asDouble(), SUN_ELEVATION_TOLERANCE_DEG, comparison.id() + ": the sun's elevation");
     }
     Map<String, Object> written = new LinkedHashMap<String, Object>();
     written.put("id", comparison.id());

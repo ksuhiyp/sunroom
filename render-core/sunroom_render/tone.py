@@ -74,6 +74,7 @@ _NEUTRAL_DESATURATION = 0.15
 _NEUTRAL_MATCH_RANGE = (-2.0, 2.0)  # EV, where neutral_matching_ev looks
 _DITHER_TILE_SIZE = 64
 _DITHER_SEED = 2026
+_WHITE_CODE = 255 - 1e-3  # a clipped white: float32 sRGB of 1.0 x 255 is 254.99998, not 255
 _u = np.random.default_rng(_DITHER_SEED).random((2, _DITHER_TILE_SIZE, _DITHER_TILE_SIZE))
 _DITHER_TILE = (_u[0] + _u[1] - 1).astype(np.float32)  # triangular noise in (-1, +1) code: unbiased rounding
 del _u
@@ -191,7 +192,7 @@ def dither_quantise(codes: np.ndarray, pictures: np.ndarray | None = None) -> np
     height, width = codes.shape[:2]
     reps = (-(-height // _DITHER_TILE_SIZE), -(-width // _DITHER_TILE_SIZE))
     noise = np.tile(_DITHER_TILE, reps)[:height, :width]
-    noise = np.where((codes.max(axis=-1) <= 0) | (codes.min(axis=-1) >= 255), np.float32(0), noise)
+    noise = np.where((codes.max(axis=-1) <= 0) | (codes.min(axis=-1) >= _WHITE_CODE), np.float32(0), noise)
     if pictures is not None:
         noise = noise * (1 - np.clip(np.nan_to_num(pictures, nan=0.0), 0, 1)).astype(np.float32)
     return np.clip(np.floor(codes + noise[..., None] + 0.5), 0, 255).astype(np.uint8)

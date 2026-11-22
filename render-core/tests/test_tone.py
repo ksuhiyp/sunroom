@@ -602,6 +602,8 @@ def test_AC_31_4_iq7_the_dither_keeps_black_black_and_clipped_white_white():
     codes = np.full((70, 90, 3), 0.0)
     codes[:, 45:] = 255.0
     np.testing.assert_array_equal(tone.dither_quantise(codes), codes.astype(np.uint8))
+    clipped = tone.srgb_encode(np.ones((70, 90, 3), dtype=np.float32)) * 255  # float32 rounding: 254.99998, not 255
+    assert np.all(tone.dither_quantise(clipped) == 255)
 
 
 # ---- Plan 3 Task 5: display() for auto is white balance, the incident meter, AgX, put-back, dither ----

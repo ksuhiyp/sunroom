@@ -1524,7 +1524,9 @@ def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
     if not layers:
         scene.DeleteLight(SKY_MARKER_LIGHT)
     width, height = package.render["image"]["width"], package.render["image"]["height"]
-    outputs = sky_layers.sky_film_outputs(1, work) if layers else {}
+    # the sky's RADIANCE_GROUP and, since Plan 3 (where every job's film has it, engine.film_outputs), EMISSION
+    outputs = ({**sky_layers.sky_film_outputs(1, work), "film.outputs.2.type": "EMISSION",
+                "film.outputs.2.filename": str(work / "emission.exr")} if layers else {})
     film, session = run_session(lux_settings(width, height, work, samples, outputs), scene)
     radiance = np.zeros((height, width, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)

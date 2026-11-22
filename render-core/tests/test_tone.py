@@ -776,3 +776,21 @@ def test_AC_31_3_record_says_how_the_image_was_toned():
     reflected = tone.record(image(random_radiance()), -4.0, 0.0, TUNABLES, curve="neutral")
     assert reflected["meter"] == "reflected" and reflected["whitePoint"] is None
     assert reflected["whiteBalanceDegree"] == 0.0 and reflected["curve"] == "neutral"
+
+
+def test_AC_12_3_a_frame_pixel_before_a_saturated_sky_tones_like_its_balanced_background():
+    """The take-out is M(R - S) exactly, even where M S leaves the gamut: a saturated blue sky under a warm white point
+    gets a negative red after adaptation, and clipping M R and M S apart before subtracting puts the sky's clipped part
+    into the background (the window rims' halo, Plan 3 Task 6). Negatives are clipped after the take-out."""
+    coverage, metered = 0.4, 30.0
+    background = np.array([40.0, 30.0, 20.0], dtype=np.float32)
+    sky_light = np.array([100.0, 2500.0, 20000.0], dtype=np.float32)
+    sky_colour = np.array([0.2, 0.4, 0.95], dtype=np.float32)
+    w = unit_y(COOL_WHITE)
+    m = colorimetry.adaptation_matrix(w, D)
+    assert (m @ sky_light).min() < 0  # the case this test is about
+    img = frame_pixel_image(coverage, background, sky_light, sky_colour, w, metered)
+    rgb, auto = tone.display(img, 0.0, TUNABLES)
+    scale = np.float32(2.0 ** auto)
+    expected = (1 - coverage) * tone.agx(colorimetry.adapt(background, w, D) * scale) * 255 + coverage * sky_colour * 255
+    assert np.abs(rgb.astype(float) - expected).max() <= 1, (rgb[0, 0], expected)

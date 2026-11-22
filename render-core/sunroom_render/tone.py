@@ -43,7 +43,7 @@ import math
 
 import numpy as np
 
-from sunroom_render.colorimetry import adapt
+from sunroom_render.colorimetry import adaptation_matrix
 from sunroom_render.linear_image import LinearImage
 
 TONEMAPS = ("auto", "filmic", "linear")  # imagePipeline.tonemap (schema)
@@ -213,12 +213,16 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     radiance, sky_radiance, auto = image.radiance, image.sky_radiance, 0.0
     if image.tonemap == "auto":
         degree = _degree(image, tunables)
-        radiance = adapt(radiance, image.white_point, degree)
-        if sky and sky_radiance is not None:  # adapted alike, so the take-out stays M(R - S): no fringe (spec §5.2)
-            sky_radiance = adapt(sky_radiance, image.white_point, degree)
+        if degree:
+            # the radiance and the sky's radiance adapted alike and not clipped yet, so the take-out is M(R - S)
+            # exactly (spec §5.2): clipping M S apart puts the sky's out-of-gamut part into the window rims
+            m = adaptation_matrix(image.white_point, degree).T.astype(np.float32)
+            radiance = radiance @ m
+            if sky and sky_radiance is not None:
+                sky_radiance = sky_radiance @ m
         average = image.metered_luminance
         if average is None:
-            average = log_average_luminance(radiance, tunables, left_out(image))
+            average = log_average_luminance(np.maximum(radiance, 0), tunables, left_out(image))
         auto = exposure_for(average, tunables)
     scale = np.float32(2.0 ** (auto + exposure_ev))
     scaled = radiance * scale
@@ -230,6 +234,7 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
         _take_out_the_sky(scaled, sky_coverage, sky_radiance, scale)
     if coverage is not None:
         _unweight_background(scaled, coverage)
+    np.maximum(scaled, 0, out=scaled)  # what white balance took out of the gamut is black (colorimetry.adapt)
     encoded = _curve(scaled, image.tonemap, curve) * 255
     if sky:
         seen = sky_coverage > 0

@@ -60,7 +60,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import devices, tone
+from sunroom_render import devices, tone, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -71,6 +71,7 @@ from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, b
 from sunroom_render.sky_layers import SkyView, read_sky_layers, rebase_on_denoised, sky_film_outputs, sky_view
 
 DEVICES = ("auto", "gpu", "cpu")
+WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
 PREVIEW, LINEAR = 0, 1  # image pipeline indices (module docstring: why the preview is 0); LINEAR only when denoising
 STOPPED_NOTE = "stopped: not denoised"  # ruling R17
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
@@ -393,11 +394,7 @@ class RenderJob:
             "path.pathdepth.specular": halts.depth,
             "film.width": width,
             "film.height": height,
-            "film.outputs.0.type": "RGB_IMAGEPIPELINE",
-            "film.outputs.0.index": PREVIEW,
-            "film.outputs.0.filename": str(folder / "preview.png"),
-            "film.outputs.1.type": "RGB",
-            "film.outputs.1.filename": str(folder / "final.exr"),
+            **film_outputs(folder, denoise, unlit, sky),
         }
         clamp = radiance_clamp(self._config.tunables, sun)
         if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
@@ -409,15 +406,6 @@ class RenderJob:
         if halts.samples is not None:
             values["batch.haltspp"] = halts.samples
         # No batch.halttime: the time halt is the engine's (_render), see the module docstring (R-T7d)
-        if denoise:
-            # OIDN uses albedo and normal guides only when the film has these channels; without them it smears
-            # textures (Phase 0)
-            values |= {"film.outputs.2.type": "ALBEDO", "film.outputs.2.filename": str(folder / "albedo.exr"),
-                       "film.outputs.3.type": "AVG_SHADING_NORMAL", "film.outputs.3.filename": str(folder / "normal.exr")}
-        if unlit:  # the unlit layers (read_unlit_layers), numbered after outputs 0 and 1 and, when denoising, 2 and 3
-            values |= unlit_film_outputs(4 if denoise else 2, folder)
-        if sky:  # the sky layers (read_sky_layers), after those
-            values |= sky_film_outputs(2 + 2 * denoise + 2 * unlit, folder)
         # Linear images only: the renderer tones them (tone.display). PREVIEW is an identity, LINEAR guided OIDN alone
         values |= {f"film.imagepipelines.{PREVIEW}.0.type": "TONEMAP_LINEAR",
                    f"film.imagepipelines.{PREVIEW}.0.scale": 1.0}
@@ -482,11 +470,22 @@ class RenderJob:
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
         exposure_ev = self._exposure()
+        light = read_light_layers(film) if tonemap == "auto" else None
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = read_sky_layers(film, self._sky) if self._sky is not None else (None, None, None, None)
-        rgb, _ = tone.display(LinearImage(radiance[::-1], mask, colour, tonemap, *sky), exposure_ev,
-                              self._config.tunables)
+        sky = (read_sky_layers(film, self._sky, None if light is None else light[2]) if self._sky is not None
+               else (None, None, None, None))
+        image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, *sky), light)
+        rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
+
+    def _metered(self, image: LinearImage, light: tuple[np.ndarray, np.ndarray, np.ndarray] | None) -> LinearImage:
+        """`image` with the white point and the incident reading of its raw light layers (white_point.meter; `light`
+        is read_light_layers' (direct, albedo, emission), None for a job whose tonemap is not `auto`)."""
+        if light is None:
+            return image
+        metering = white_point.meter(*light, image.radiance, image.sky_mask, image.unlit_mask, self._config.tunables)
+        image.white_point, image.metered_luminance = metering.white, metering.luminance
+        return image
 
     def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str],
                      tonemap: str) -> tuple[Path, Path, float, dict]:
@@ -516,11 +515,15 @@ class RenderJob:
             film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
+        light = read_light_layers(film) if tonemap == "auto" else None  # the raw outputs: never denoised
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = read_sky_layers(film, self._sky) if self._sky is not None else (None, None, None, None)
+        sky = (read_sky_layers(film, self._sky, None if light is None else light[2]) if self._sky is not None
+               else (None, None, None, None))
         if raw is not None:
             rebase_on_denoised(sky[0], sky[2], radiance[::-1], raw)
-        image = LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, *sky)
+        image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, *sky), light)
+        if light is not None and image.white_point is None and lit:  # a film without light has its own note
+            notes.append(WHITE_POINT_NOTE)
         png, exposure = self._write_toned(image, folder)
         denoise_s = time.monotonic() - began if denoise else 0.0
         return png, exr, denoise_s, exposure
@@ -546,11 +549,13 @@ class RenderJob:
         final.png that was held open."""
         exposure_ev = self._exposure()
         rgb, auto_ev = tone.display(image, exposure_ev, self._config.tunables)
+        image.tone_record = tone.record(image, auto_ev, exposure_ev, self._config.tunables)
         image.save(folder / "final.npz")
         png = folder / "final.png"
         if not _save_png(rgb, png):
             raise JobError("internal", f"{png} is locked by another program")
-        return png, {"tonemap": image.tonemap, "auto_EV": auto_ev, "exposure_EV": exposure_ev}
+        return png, {"tonemap": image.tonemap, "auto_EV": auto_ev, "exposure_EV": exposure_ev,
+                     "whitePoint": image.tone_record["whitePoint"], "meter": image.tone_record["meter"]}
 
     def _log(self, file: TextIO, message: str) -> None:
         """Log sink of the job, called on LuxCore's threads: renderer.log, and out-of-memory reports."""
@@ -600,6 +605,43 @@ def night_halts(halts: _Halts, tunables: dict, sun: bool) -> _Halts:
         return halts
     return _Halts(samples=None if halts.samples is None else round(halts.samples * factor),
                   time_s=None if halts.time_s is None else halts.time_s * factor, depth=halts.depth)
+
+
+def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool) -> dict[str, object]:
+    """The job's LuxCore film outputs, the one place that numbers them, 0 to n - 1 in this order: RGB_IMAGEPIPELINE (the
+    PREVIEW pipeline), RGB, ALBEDO, DIRECT_DIFFUSE and EMISSION (always: the white point and the incident meter read
+    them, read_light_layers; OIDN's albedo guide is the same ALBEDO), AVG_SHADING_NORMAL when denoising (OIDN's normal
+    guide; without both guides it smears textures, Phase 0), the unlit pair (unlit_film_outputs) and the sky's
+    RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too). LuxCore writes none of these files (the engine
+    saves its own images), but each output needs a name in a format it could write."""
+    folder = Path(folder)
+    kinds = [("RGB_IMAGEPIPELINE", "preview.png"), ("RGB", "final.exr"), ("ALBEDO", "albedo.exr"),
+             ("DIRECT_DIFFUSE", "direct-diffuse.exr"), ("EMISSION", "emission.exr")]
+    if denoise:
+        kinds.append(("AVG_SHADING_NORMAL", "normal.exr"))
+    values: dict[str, object] = {}
+    for number, (kind, name) in enumerate(kinds):
+        values |= {f"film.outputs.{number}.type": kind, f"film.outputs.{number}.filename": str(folder / name)}
+    values["film.outputs.0.index"] = PREVIEW
+    if unlit:
+        values |= unlit_film_outputs(len(kinds), folder)
+    if sky:
+        values |= sky_film_outputs(len(kinds) + 2 * unlit, folder)
+    return values
+
+
+def read_light_layers(film) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The raw light layers of a film that has film_outputs: (direct, albedo, emission), (height, width, 3) float32,
+    top row first. DIRECT_DIFFUSE is the light that reached each pixel's surface straight from a source, times the
+    surface's colour; ALBEDO that colour; EMISSION the radiance of the lights the camera sees (lamp faces, the sky)."""
+    height, width = film.GetHeight(), film.GetWidth()
+    layers = []
+    for kind in (pyluxcore.FilmOutputType.DIRECT_DIFFUSE, pyluxcore.FilmOutputType.ALBEDO,
+                 pyluxcore.FilmOutputType.EMISSION):
+        layer = np.empty((height, width, 3), dtype=np.float32)
+        film.GetOutputFloat(kind, layer)
+        layers.append(np.ascontiguousarray(layer[::-1]))  # LuxCore's rows run bottom-up
+    return layers[0], layers[1], layers[2]
 
 
 def unlit_film_outputs(first: int, folder: Path) -> dict[str, object]:

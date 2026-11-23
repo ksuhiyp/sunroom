@@ -521,10 +521,15 @@ def sweep(colour):
     return np.array([0.18 * 2.0 ** s * c for s in HUE_SWEEP_STOPS])
 
 
-def hue_drift(colour) -> float:
-    """The largest Oklab hue change of `colour`'s sweep through AgX, against its hue at the first step, in degrees,
+# each curve of `auto` as display values: AgX is display-encoded; PBR Neutral is linear and gets sRGB (the final review:
+# the automatic TM2, TM4 and CW8 checks must guard the curve that ships, PBR Neutral, as well as AgX)
+CURVE_DISPLAY = {"agx": tone.agx, "neutral": lambda x: tone.srgb_encode(tone.pbr_neutral(x))}
+
+
+def hue_drift(colour, curve="agx") -> float:
+    """The largest Oklab hue change of `colour`'s sweep through `curve`, against its hue at the first step, in degrees,
     over the steps whose chroma is at least HUE_CHROMA_FLOOR."""
-    lab = colorimetry.oklab(tone.srgb_decode(tone.agx(sweep(colour))))
+    lab = colorimetry.oklab(tone.srgb_decode(CURVE_DISPLAY[curve](sweep(colour))))
     chroma = np.hypot(lab[:, 1], lab[:, 2])
     hue = np.degrees(np.arctan2(lab[:, 2], lab[:, 1]))
     drift = (hue - hue[0] + 180) % 360 - 180
@@ -550,23 +555,26 @@ def test_AC_31_4_tm5_tm6_grey_ramp_follows_the_agx_anchors():
     assert (tone.agx(np.full(3, TOP_OF_RANGE)) * 255).min() >= 254.5
 
 
-def test_AC_31_4_tm2_greys_stay_grey():
+@pytest.mark.parametrize("curve", tone.CURVES)
+def test_AC_31_4_tm2_greys_stay_grey(curve):
     greys = np.repeat(np.geomspace(1e-4, 100, 256)[None, :, None], 3, axis=2)  # one row of 256 grey pixels
-    codes = tone.dither_quantise(tone.agx(greys) * 255).astype(int)
+    codes = tone.dither_quantise(CURVE_DISPLAY[curve](greys) * 255).astype(int)
     assert max(np.abs(codes[..., 0] - codes[..., 1]).max(), np.abs(codes[..., 1] - codes[..., 2]).max()) <= 2
 
 
-def test_AC_31_4_tm4_cw8_hue_drift_stays_within_the_limit():
+@pytest.mark.parametrize("curve", tone.CURVES)
+def test_AC_31_4_tm4_cw8_hue_drift_stays_within_the_limit(curve):
     limit = TUNABLES["checks"]["hueDriftMax_deg"]
-    drifts = {name: hue_drift(colour) for name, colour in HUE_SWEEP_COLOURS.items()}
-    print("AgX hue drift, degrees:", {name: round(d, 2) for name, d in drifts.items()})
+    drifts = {name: hue_drift(colour, curve) for name, colour in HUE_SWEEP_COLOURS.items()}
+    print(f"{curve} hue drift, degrees:", {name: round(d, 2) for name, d in drifts.items()})
     assert max(drifts.values()) <= limit, drifts
 
 
-def test_AC_31_4_cw8_orange_goes_pale_not_yellow():
+@pytest.mark.parametrize("curve", tone.CURVES)
+def test_AC_31_4_cw8_orange_goes_pale_not_yellow(curve):
     """Across the sweep orange brightens in every channel and keeps R >= G >= B: it fades toward white. Plain clipping
     gives (255, 255, 106) at +4 stops, a yellow."""
-    codes = tone.agx(sweep(HUE_SWEEP_COLOURS["orange"]))
+    codes = CURVE_DISPLAY[curve](sweep(HUE_SWEEP_COLOURS["orange"]))
     assert np.all(np.diff(codes, axis=0) >= 0), codes
     assert np.all(codes[:, 0] >= codes[:, 1]) and np.all(codes[:, 1] >= codes[:, 2]), codes
 

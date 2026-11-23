@@ -2185,3 +2185,272 @@ colours A/B (it changes `CLAUDE.md` hard rule 5 and the 16 Nov decision if raw w
 brightness, a hue-keeping tone curve (also Tiny Flat's ground, which he chose to leave for now), the grazing-angle gloss
 and his “too shiny somewhere”, and the per-item choice. **Left for Phase 3's presets:** the night grain
 (`example7-night`, measure High).
+
+## Plan 3: the eye as the look reference
+
+Dates: 22–23 Nov 2026. Design: `docs/superpowers/specs/2026-11-22-phase2-plan3-eye-look-design.md` (approved by Suhayb on 22 Nov);
+plan: `docs/superpowers/plans/2026-11-22-phase2-plan3-eye-look.md`. Code: branch `phase2-plan3-eye-look` (a worktree, from
+`main` at `790415e`; it merges into `main` only with Suhayb's OK). Machine: Suhayb's Windows PC (RTX 3070 Ti 8 GB), driven
+from WSL2; renderer **0.4.0** with LuxCore 2.10.1 and OptiX, installed in `%LOCALAPPDATA%\Sunroom\renderer` from this
+branch; the plugin stays **0.3.0** and `MIN_RENDERER` stays “0.3.0”. Executed inline in one session (the coordinator,
+with `superpowers:executing-plans`), not task by task through subagents as the plan's header says (the rulebook, Task 15,
+was written by a fresh opus subagent while the Windows runs went on; this documents task by a sonnet one); the whole-branch
+review is a fresh opus subagent. Deferred findings: `docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`. The
+execution ledger (`.superpowers/sdd/2026-11-22-phase2-plan3-eye-look/progress.md`) is git-ignored; its rulings are listed
+below. Every folder named lies under `%LOCALAPPDATA%\Sunroom\compare\` (never in `jobs\`); the images are not in git.
+The as-built text is in `docs/scene-contract.md` §13 and §7, `docs/protocol-v1.md` and `docs/decisions.md` (the 22 and 23
+Nov rows); this section gives the numbers, the folders and the rulings.
+
+**The reference change (22 Nov).** Judging the Plan 3 A/B pages, Suhayb said: “I don't think we are implementing this the
+right way if we keep sunflow as a reference”, then: “the reference is human eye. sunflow and yafaray for comparison. use
+state of the art rendering judgment rules in the industry and educate me on it to judge”. Every gate since the 5 Nov
+decision had been a side by side with SunFlow, so SunFlow had become the target by default. Plan 3 changes what the look
+is judged against (`docs/look-rules.md`, 46 rules) and the tone stage that decides it most. His answers D1 to D6 and what
+became of his A/B picks (page 1 Linear, page 2 half-neutral sun, page 3 hue-keeping curve, page 4 shine, page 5
+combined) are in `docs/decisions.md` (22 Nov): linear colours stay, the sun tint and the hue-keeping curve are replaced
+by white balance from the scene's light and by a standard curve, shine is judged by the rules (MT3 to MT6 passed).
+
+**What the plan built** (22 commits on top of `790415e`, each with its AC id, then the documents)
+
+| Commits | What |
+| --- | --- |
+| `0f77cc7` | Task 1: pins that LuxCore's direct-diffuse over albedo is the light's colour (`test_light_layers.py`) (AC-31-3) |
+| `3fee68b` | Task 2: `colorimetry.py`: CAT16, CIELAB, Oklab, CIEDE2000, colour temperature (AC-31-3, AC-41-3) |
+| `402635a` | Task 3: AgX, PBR Neutral and a deterministic dither in `tone.py` (AC-31-4) |
+| `32f1b7f` | Task 4: `white_point.py`: the white point W and the incident meter in grey-card units (AC-31-3, AC-31-1) |
+| `1d6318b` | Task 5: `display()`: white balance, incident exposure, curve, put-back, one dither; `final.npz` records the job's look (AC-31-3, AC-31-4, AC-31-1, AC-12-3) |
+| `dd99a2b` | Task 6: `ALBEDO`, `DIRECT_DIFFUSE` and `EMISSION` read on every job; each preview and the final are metered; `done.exposure` gains `whitePoint` and `meter` (AC-31-3, AC-31-1) |
+| `3b67edf`, `875c34f`, `5d5e176` | Task 7: `--measure` and `measure.npz`, sRGB-tagged PNGs, renderer **0.4.0**; the clipped-white dither rule (AC-31-4, UC-41) |
+| `5b3a6a6` | Task 8: `compare.py --summary` marks every check against config; EX1, TM5, TM6, CW1, the white point (AC-41-3, AC-31-1) |
+| `2921859` | Task 9: a YafaRay reference beside SunFlow's, never failing a case; `-Xmx6144m` (UC-41, AC-41-2) |
+| `a8cc1f2` | Task 10: `example7-low-sun` (15°) and `example7-dusk` as comparison cases (UC-41, AC-31-3) |
+| `048a392`, `6a61bcc`, `5f7c32e`, `ecc4726` | Tasks 11, 12, 16, 17: `look_pages.py` (tone columns, crops, the curve round, rule pages, the teaching page), `look_crops.json`, the whole-frame views (AC-41-1, AC-41-2) |
+| `9cdbcc8` | Task 15: `docs/look-rules.md`, 46 rules (UC-41, AC-41-1) |
+| `75d8580` | Task 13: the crash test waits up to TH-06 for a killed renderer (AC-09-1) |
+| `c0ae12c`, `e90061a` | Tasks 14 and 16: the tone values (AgX first, then Neutral), the bars (AC-31-1, AC-31-4) |
+| `c899af5`, `19aa327` | Tasks 17 and 18: the backlog; CW1 moved to it (UC-41, AC-31-3) |
+| the documents group | Task 19: `CLAUDE.md`, `docs/decisions.md`, `docs/requirements/review.md` §8, the contract and protocol, this log, the backlogs (UC-31, UC-41, AC-31-1, AC-31-3, AC-31-4) |
+
+### The film outputs on the GPU (Task 1, 22 Nov)
+
+Run `plan3-film-20261122-225147` (`film_check.py`, `report.json`; one-off, not in git), the installed renderer (0.3.0, from `main`), Standard,
+the packages `example7`, `example7-night` and `tiny-flat-35m2` of the run `20261121-215525`. Decision (a): `ALBEDO`,
+`DIRECT_DIFFUSE` and `EMISSION` are all read on PATHOCL in 47 previews and 3 finals with no LuxCore error, all finite; 0.009 to
+0.016 s more per preview (TH-04/4 is 0.25 s); VRAM +12 to +36 MB; mean Y(S) ≤ mean Y(RGB). So the light-group fallback was
+not needed. Example7's sun patch has S/A r/g 1.334; inside the window box the lit pixels read green (r/g 0.61), because
+S/A does not divide out the outdoor colour through archglass, but W moves only from r/g 1.330 to 1.311. Glass: all 105
+transmissive materials are `archglass`, none `glass` (`docs/decisions.md`). A note for the documents: Example7's lamps
+export warm package colours (for example 0.57, 0.36, 0.10), so its night W is warm, 1.18, 0.98, 0.65: “lamps export as
+white” is not true of every home. Ruling: “Example7's sunlit floor” is measured as the pixels above the 98th percentile of
+Y(S) outside the window box (the plan names no region and its 8 × median rule found no pixel); informational only.
+
+### The curves (Tasks 3 and 5)
+
+AgX is the analytic recipe (not Blender's LUT; Blender is not on this PC, so the comparison with it was skipped).
+**Hue drift** (Oklab, steps with chroma of at least 0.02, −3 to +5 stops from 0.18): R 9.76°, G 1.78°, B 13.70°, C 1.42°,
+M 2.14°, Y 1.68° and an orange **35.08°**, so `checks.hueDriftMax_deg` is 40. Risk noted at the time (CW8, TM4): the orange's
+hue walks 54° (−3 stops) to 67° (0), 77° (+2) and 89° (+5), deep orange to tan, a real lean toward yellow that bricks and
+wood would show; R ≥ G ≥ B holds. PBR Neutral has no such shift by design; the same sweep through it, run while writing
+this log: R 11.6°, G 2.15°, B 21.9°, C 1.29°, M 2.37°, Y 1.69°, orange 14.69°. **TM5 ramp** of AgX at −8, −6, −4, −2, 0, +2, +4
+and +6 stops: 3.08, 8.64, 27.29, 67.75, 126.65, 188.03, 231.75, 251.05; 16.3 reads 254.59. Exposing Neutral to AgX's
+mid-grey (for the curve round) takes **+0.48 EV** (the spec said about 0.6). **CW7 colour chart** (24 patches through
+`display`, CIEDE2000 mean and largest): AgX 5.04 and 10.58, Neutral 4.56 and 9.82; reported, no mark. The dither raised no
+noise test beyond re-baselining (Task 14, below).
+
+### The comparison run (Task 13, 23 Nov)
+
+Run **`20261123-005036`**: eleven cases (the nine of the look fixes, `example7-low-sun`, `example7-dusk`), each with
+`gpu\measure.npz`, SunFlow's and YafaRay's images; the GPU renders took 6 to 21 s each. Steps and figures:
+
+- The renderer installed from the branch (0.4.0, OptiX, the RTX 3070 Ti); `win_e2e.py` exit 0, `done.exposure` carries
+  `whitePoint` and `meter` “incident”.
+- `m3_check.py`: first frame 9.69 s, largest frame gap **0.768 s** (TH-04: 1 s), stop → finished **0.742 s** (TH-05: 2 s), VRAM
+  return delta **3 MB**, the out-of-memory test ran; one failure, `RendererClientWinTest.AC_09_1` (“killed renderer is gone”):
+  Windows keeps a process ended by `taskkill /F` listed for about 0.4 s while it tears down; the test looked at 0.14 s. The
+  product's crash detection (0.12 to 0.16 s) and restart were never at fault. The test now waits up to TH-06 and the re-run
+  passed 7 of 7 (gone at 0.19 s). `m3_check.py` is not re-run here; Task 20 runs it in full.
+- `ComparisonWinTest` exit 0 (12 tests): SunFlow rendered `example7-low-sun` in 308.7 s and `example7-dusk` in 280.3 s (the
+  other nine cached); **YafaRay rendered all eleven cases in 45 to 218 s each with `-Xmx6144m`**, no `yafarayNote`.
+- The white point per case, with its colour temperature: `docs/scene-contract.md` §13. It ranges from 4,113 K (Alps Hotel)
+  to 6,789 K (Example7 at dusk).
+- **The first summary** (`summary-first.json`, before the values were set; exit 1): reference light (median incident reading of
+  the four day homes) **159.711**; band (b) failed on `modern-flat-night` (0.779); TM5 over 25 on Alps Hotel (43.7),
+  Modern Flat (26.8), its ceiling-off pair (26.2) and `rent-A9` (26.4); `cw1` failed on Alps Hotel (2.15), the ceiling-off
+  pair (5.26), dusk (0.81), the low sun (0.94) and Tiny Flat (0.71) and passed on Example7 (0.10); white walls 138 to 210
+  (the evidence's TM6 says 215 to 240).
+
+### The tone values (Task 14, 23 Nov; AgX)
+
+`referenceLuminance` is the median of the four day homes' incident readings: Example7 276.421, Modern Flat 16.286, Tiny Flat
+43.001, Alps Hotel 1877.810, so **159.711**; `key` 0.18. **No `adaptation` meets band (b) for all three night pairs** under the
+incident meter and AgX (a grid of 0.05, then 0.001 over 0.745 to 0.775; band (c), at most 1 % clipped in the window boxes,
+holds everywhere at 0): Example7's night needs 0.767 or more, Modern Flat's 0.758 or less. The stop table
+(`.superpowers/sdd/.../task-14-stop-table.md`) shows the three ratios at each 0.05 step; for example at 0.75 they are
+0.319, 0.690 and 0.462, at 0.80 0.418, 0.755 and 0.559. The best compromise is **0.763** (Example7 night 34.3 %, Modern Flat
+night 70.7 %, its ceiling-off pair 48.7 %); `key` cancels in the ratios, so moving it would not help. Per the plan's stop,
+Suhayb was asked and chose “0.763, record misses”. Bars from the day cases: `dayCardStopsMax` 1.0 (largest EX1 0.843 stops,
+Alps Hotel), `whiteWallMin`/`Max` 165/220 (day walls 169.5 to 216.1); `neutralChromaSlack` 0.10 and `flatWhiteMax` 0.001 kept.
+**Dither re-baseline** (off, then on; AgX): pane noise unchanged (Example7 0.194, Tiny Flat 0.071: panes are pictures),
+grain within 2 %, grid peak at most 0.0015 (bar 0.0074), `nightGrainOverDay` 0.728 to **0.715** (bar 1.0). Summary
+`summary-task14.json` failed on: band (b) twice (accepted), TM5 on Alps Hotel (49.3), and `cw1` on Alps Hotel (2.14), dusk
+(0.81), the low sun (0.94), the ceiling-off pair (5.26) and Tiny Flat (0.71). The CW1 diagnosis: the measure's assumption
+fails, not the balance. In Alps Hotel the region's light equals W (Δuv 0.0001) but its D = 0 chroma is 2.5, because slightly
+bluish albedos cancel the warm light, so a correct balance reveals blue (ratio above 1); the ceiling-off pair's D = 0 chroma
+is 1.05 (at the 1.0 guard, so the ratio means nothing) and its region's light differs from W (Δuv 0.010); Tiny Flat's region
+is 1,270 pixels of odd light (0.86, 1.14, 0.07); at the low sun and dusk W is neutral, so there is nothing to balance and the
+region keeps its own sky tint. Only Example7, the clean case, passes (0.103).
+
+### The curve round (Task 16, 23 Nov)
+
+Seven crops of CW7, CW8, TM3 and EX2 (spec §5.7), the two curves unlabelled in a random order per crop (seed 1122), PBR
+Neutral exposed to AgX's mid-grey for this round only. Suhayb first confirmed the viewing conditions (“Ready”: Night light
+off, HDR off, sRGB mode, Edge or Chrome). Answers (`curve-round-answers.json`; the key is `curve-round-key.json`):
+
+| # | Crop (case) | Left | Right | His answer | Picked |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `e7-bricks` (Example7) | Neutral | AgX | Left | Neutral |
+| 2 | `e7-sofa` (Example7) | Neutral | AgX | Left | Neutral |
+| 3 | `mf-table` (Modern Flat) | AgX | Neutral | Right | Neutral |
+| 4 | `tf-bed` (Tiny Flat) | AgX | Neutral | Can't tell | none |
+| 5 | `tf-ground` (Tiny Flat) | AgX | Neutral | Can't tell | none |
+| 6 | `e7-window` (Example7) | Neutral | AgX | Left | Neutral |
+| 7 | `a9-walls` (`rent-A9`) | Neutral | AgX | Left | Neutral |
+
+**Neutral 5, AgX 0, can't tell 2: PBR Neutral ships** (`tone.PRODUCT_CURVE = "neutral"`; 18 % grey reads 105). He was told
+which side was which afterwards. Under Neutral: `referenceLuminance` stays 159.71 (the meter does not depend on the curve);
+the grid again has no `adaptation` meeting band (b) (Example7's night needs 0.821 or more, Modern Flat's 0.808 or less);
+the best compromise is **0.816** (Example7 night **33.7 %**, Modern Flat night **71.3 %**, its ceiling-off pair 43.7 %;
+band (c) at most 0.12 %); the stop rule asked Suhayb again, since the 0.763 acceptance was for AgX's 0.7-point misses, and
+he chose “0.816, record misses”. Bars re-proposed: `dayCardStopsMax` 0.75 (largest EX1 0.654, Alps Hotel), `whiteWallMin`/`Max`
+180/225 (day walls 182.2 to 222.3). `summary-neutral.json` failed on: band (b) twice (accepted), TM5 on Example7 (1.3) and
+Example7's night (0.9), under the floor of 2 (Neutral's toe crushes the darkest 1 %; Alps Hotel passes at 15), and `cw1` on
+six day cases (Alps Hotel 2.14, dusk 0.85, the low sun 0.97, Modern Flat 1.73, its ceiling-off pair 5.17, Tiny Flat 0.73).
+**Noise under Neutral:** `nightGrainOverDay` **1.92** (bar 1.0; 0.72 under AgX; the dither adds 1 %): Example7's night grain
+0.0011 to 0.0037, because Neutral's contrast pushes more night dots over the grain threshold; pane noise unchanged; grid
+peak at most 0.0029. `pbr_neutral` was rewritten in float32 (the compression on bright pixels only) after the cost test
+failed at 0.387 s (bar 0.25): 0.188 s.
+
+### The verdict round (Task 17, 23 Nov)
+
+Suhayb answered pass, fail or can't tell for each of the **44 EYE rules** (46 less TM2 and TM7, which are automatic only), up
+to four per call, each with the page's full Windows path (`...\look\1-colour.html#CW1` and the like). CW1, CW2, CW4 and CW7
+first came back “can't tell” (the crops showed no lamp pool or no whole frame), so six whole-frame views were added, the pages
+rebuilt and the four asked once more. Result: **41 pass, 3 fail** (`verdicts.json` in the run folder, with each rule's crops
+and the automatic failures' reasons).
+
+| Group | Rules | Verdict |
+| --- | --- | --- |
+| TONE and TONE-shared | CW2, CW4 (tone part), CW7, CW8, TM1, TM3, TM4, TM5, TM6, EX1, EX2, MT7, IQ7 | Pass (TM5 despite the automatic TM5: deep blacks with detail, the accepted reason) |
+| TONE and MATERIAL | **CW1** | **Fail**, tone part: the white walls look bluish at dusk and at the low sun |
+| MATERIAL and SCENE | CW3, CW5, CW6, EX3, EX4, EX5, MT1, MT2, MT3, MT4, MT5, MT6, MT8, MT9, MT10, MT11, LT1, LT2, LT3, LT4, LT5, LT6, LT7, IQ4, IQ5, IQ6 | Pass (MT10: as answered; the lamp finding below stands) |
+| SAMPLING | IQ1, IQ8 | Pass (IQ1 with the measured night grain over day, 1.92 against 1.0, stated in the question) |
+| SAMPLING | **IQ2** fireflies, **IQ3** denoiser blotches | **Fail**: seen most on the glossy black dining tables, in the night images and in fabrics; to the backlog |
+
+Findings: the lamps are not drawn lit (the exporter writes each light source as an invisible point light, so the bulb and
+shade never glow, where SunFlow shows them lit): MT10 (lamp translation), reported with CW4, to the backlog. The automatic
+failures: band (b) twice (accepted by Suhayb), TM5 twice (accepted by the TM5 eye verdict), `cw1` six times (the measure's
+assumption; same backlog item as the CW1 fail).
+
+### The fix round (Task 18, 23 Nov): none applied
+
+A TONE rule failed (CW1), so the one fix round of spec §8 opened. Diagnosis (the wall box x 380 to 560, y 10 to 150 of
+Example7's low sun, dusk and day): the walls get no direct light at the low sun or at dusk (0 %) and 37 % by day; they are
+lit by skylight bounced round the room at **8,100 to 9,900 K**, while W, measured from direct light only (on purpose, so a
+coloured room's bounce cannot tint the image), reads **4,600 to 6,800 K**. The changes spec §8 allows were tried offline: the
+weight's exponent 0, 0.25, 0.5 and 1, and the grey-card preference at R 1.1 to 1.15, all left the walls at b* −4 to −21.
+Measuring W from the total light on near-neutral surfaces would move them to b* −4 (low sun), −7 (dusk) and −5 (day) from
+−10, −13 and −7, but reverses §5.2's design rule and is outside the allowed list. The question to Suhayb replaced the plan's
+re-ask (re-asking the same images would repeat the fail): the one helping change, or the backlog. **He chose “Backlog CW1”**
+(spec §8 item 2: a TONE fail moves to the backlog with his OK). Nothing in `config/tunables.json` or the code changed.
+
+### Rulings made during execution
+
+One line each, from the ledger. “T” is the task.
+
+- Setup: the plan ran inline with `superpowers:executing-plans` (Suhayb invoked it), so the per-task model lines are
+  superseded; the whole-branch review stays a fresh opus subagent.
+- Setup and T15: the rulebook was written by a fresh opus subagent as a file-only job alongside Task 13's Windows runs (after
+  Task 12, so the 46-rule parse ran for real); the coordinator verified the parse and read it. Edits before commit: LT5 lost an
+  unverified “Tiny Flat's green is bleeding” example (it could steer a CW1 or CW5 verdict); MT9's see-through wording was
+  corrected to `materials.py` (alpha cut-out, not glass). TM1, TM2, MT7 and LT7 stay “no source key in the research”. 17
+  research-scripted checks became EYE rules; the CW8 orange sweep was recomputed with this AgX.
+- T2: `XYZ_TO_REC709` is the exact inverse of IEC 61966-2-1's matrix (not its 4-digit published inverse), and CIELAB's white
+  is Rec. 709's D65 (0.9505, 1, 1.089): the identity test needs 1e-6 and linear white must be Lab-neutral.
+- T4: the meter leaves out pixels whose radiance is NaN or infinite (the plan's formula is over the mask only); `ye = e @ REC709`
+  is `colorimetry.REC709_Y`, the same luminance weights as `tone.luminance` (no behaviour change).
+- T5: `dither_quantise` gives no noise to a pixel at 0 or below in every channel or at 255 or above in every channel (the plan's
+  dither lifted true black to stray 1-codes and broke “a stopped job tones black”); the exposure oracle test changed on purpose
+  (every tonemap is dithered); the highlights test's grey check is within 1 code (AgX's matrix rows do not sum to exactly 1:
+  about 0.05 of a code off grey; TM2 allows 2); `tone.record` for `filmic` and `linear` says curve = the tonemap name,
+  degree 0 and meter “reflected”.
+- T6: `display()` adapts `radiance` and `sky_radiance` with the raw matrix and clips once after the take-out (the
+  per-array clip broke M(R − S) for saturated skies: rims up to 50 levels off; the test went RED to GREEN); the “white
+  balance off” note is not added when the film has no light at all (its own note says so; existing night-room tests pin the
+  list); `white_point.py` reworked for speed (0.205 to 0.047 s per preview); the day fixture's W is warm (r/g above 1), the
+  night fixture's white lamp measures white (Δuv at most 0.005), and the last preview and the final agree within 0.003.
+- T7: a job stopped before it rendered writes no `measure.npz` even with `--measure`; the completion runs deselect
+  `test_scene_loader.py::test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only[gpu]` (it failed both full runs, wall marker
+  0.00056 against 0, but uses its own film settings; main's checkout fails it 1 run in 8 alone; the plan expected the GPU test
+  skipped, here WSL has a CUDA GPU): a real sky-marker regression on the GPU would be hidden, the CPU variant still runs.
+- T8: the dither's clipped-white rule counts codes at 255 − 0.001 or above (float32 sRGB of 1.0 × 255 is 254.99998; the window
+  clip band counted dithered 254s as unclipped), its own commit, RED to GREEN; EX1 uses the summary's own re-toned automatic EV,
+  not `tone_record.autoEV`; CW1 is null when the D = 0 chroma is under 1.0 and when the case has no W; a case without
+  `measure.npz` gets TM6, white wall, CW1 and the sensitivity null and a note; the white-wall check applies to every case in the
+  code's first form and, since T14, to day cases only (night walls are darker by design); EX1 and CW1 are day-only.
+- T9: `-Xmx` stays 6144m unless T13 shows a case failing (T13 did not); the YafaRay Windows test writes into
+  `sunroom.out/yafaray/`, not the reference cache (a cache entry needs its `.json`, which `ComparisonWinTest` owns).
+- T11: `curve_pairs` balances the sides (half the crops AgX-left, shuffled by the seed) instead of a coin per crop, because a coin
+  could give all-left and the test needs both orders; the MT1 fail teaching crop is Modern Flat's “Black Dining table” (SunFlow
+  shows it pale grey) and the TM4 fail is Example7's bricks in the today column, picked from a montage of run `20261121-215525`.
+- T12: `Rule` has a `source` field and Source is a required line; `build_pages` takes a `windows` keyword and reads YafaRay's reason
+  from the run's `report.json`; the curve round's image files are `round-N-left/right.png`, and the rule pages keep their
+  labelled “-neutral-” crops.
+- T13: the crash test waits up to TH-06 for the killed renderer to leave the process list (own commit; the product was never at fault).
+- T14: the white-wall mark applies to day cases only (RED to GREEN).
+- T16: look_pages' colour-rule column becomes “other”, the curve that does not ship (AgX now), not a second copy of Neutral;
+  `pbr_neutral` in float32 after the cost test failed; the highlights test requires the patch means below 255 rather than every
+  pixel (Neutral's top step sits at 253.6 and the dither lifts single pixels a code).
+- T17: CW1, CW2, CW4 and CW7 first answered “can't tell”: six whole-frame views at scale 1 were added (per-crop scale, RED to
+  GREEN) and the questions asked once more; a free-text finding (the lamps not lit) was answered and recorded as a backlog
+  item, never as an option not picked.
+- T18: the fix round's question to Suhayb replaced the plan's “re-ask, then move to the backlog?”: no allowed fix existed, so
+  asking again on the same images would repeat the fail.
+- T19: this documents task was handed to a fresh sonnet subagent with the ledger as its source of figures, while the
+  coordinator ran Task 20's checks.
+
+**Flaky tests, not made by this plan** (all in `render-core/tests/test_scene_loader.py`, low-rate sampling noise): the GPU variant
+of the sky-layer marks test (wall marker 0.00056 against 0: failed 1 in 6 on this branch and 1 in 8 on main), the sky-colour
+image test (a sky picture 0.085 against 0.05 at a few pixels, once in a full run, 4 of 4 alone) and the sphere-not-seen test (a
+ratio outside 1.0 ± 0.02, once, 4 of 4 alone). The task-by-task completion runs: 594 at the baseline, 613 (T5), 628 (T6), 632
+(T7, one GPU test deselected) and 678 passed with 1 deselected (T14, `render-core/tests` and `plugin/tools/test_compare.py`).
+
+### Where Plan 3 leaves the criteria
+
+As of the final values (PBR Neutral, 0.816; run `20261123-005036`). Final checks (Task 20: the full suites, `m3_check.py`,
+the golden renders, `GpuPhotoWinTest`, `win_e2e.py`, the whole-branch review) are recorded by the coordinator when run; they
+were not run when this section was written.
+
+| Criterion | Status | Evidence | Measured vs bar |
+| --- | --- | --- | --- |
+| [AC-31-1] automatic exposure (band (a) removed) | **Met** except two band (b) misses, **accepted by Suhayb** | `compare.py --summary`, `summary-neutral.json` | (b) **33.7 %**, **71.3 %**, 43.7 % (35–70 %); (c) 0.008 % and 0.12 % (1 %); EX1 largest 0.654 stops (0.75); white wall 182.2–222.3 (180–225) |
+| TM5, TM6 ([TH-42], [TH-43]) | TM6 **met**; TM5 **missed** on Example7 (1.3) and its night (0.9), accepted by the TM5 eye verdict | `summary-neutral.json`, `verdicts.json` | TM5 15.0 (Alps Hotel), 3.1 to 7.7 in eight cases, 1.3 and 0.9 on the two misses (floor 2); TM6 0 in every case (0.001) |
+| [AC-31-3] white balance ([TH-44], [TH-48], [TH-49]) | **Met** by the tests; the eye verdict **CW1 failed** (tone part), moved to the backlog with Suhayb's OK; `cw1` marks fail on six day cases | `test_white_point.py`, `test_tone.py`, `test_engine.py`, `verdicts.json` | last preview vs final Δuv 0.00006 (0.003); white-lamp night Δuv 0.00023 (fixture), 0.00082 and 0.00025 (Modern Flat, `rent-A9`) (0.005); CW1 ratios 0.13 (Example7) to 5.17 against 0.25 |
+| [AC-31-4] curve, encode, dither ([TH-45]) | **Met**; PBR Neutral ships by Suhayb's curve round (5, 0, 2); TM4, CW8, TM3, IQ7 passed by eye | `test_tone.py`, the curve round | hue drift largest 35.08° through AgX (40°), 21.9° through Neutral; 18 % grey 105 |
+| [UC-41] [AC-41-1] rulebook and teaching page | **Met** | `docs/look-rules.md`, `look-rules.html`, `test_look_pages.py` | 46 rules, 44 by eye |
+| [AC-41-2] rule pages with SunFlow and YafaRay | **Met** | `look_pages.py`, the run's `look\` folder, `ComparisonWinTest` | eleven cases; YafaRay rendered all eleven in 45–218 s |
+| [AC-41-3] automatic checks | **Met**; ten marks fail, all explained above | `compare.py --summary`, `test_compare.py` | band (b) ×2, TM5 ×2, `cw1` ×6 |
+| [AC-20-3] night grain ([TH-37]) | **Missed**: 1.92 under Neutral (0.715 under AgX, 1.119 before Plan 3); IQ1 passed by eye with the figure shown | `compare.py --summary` | night over day 1.92 (1.0) |
+| AC-12-3, [AC-12-4] pane noise ([TH-39]) | **Still met** | `compare.py --summary` | Example7 0.194, Tiny Flat 0.071 (1.0) |
+| AC-07-1, TH-04, TH-05, AC-09-1 | **Met** after the crash test's wait | `m3_check.py`, `RendererClientWinTest` | largest gap 0.768 s (1 s); stop 0.742 s (2 s); VRAM delta 3 MB; killed renderer gone in 0.19 s (TH-06 2 s) |
+| [AC-31-2] brightness without rendering | Unit-tested (re-tone within TH-35, a 0.3.0 file re-tones the same image twice); the Windows timing is Task 20's | `test_engine.py` | to confirm at Task 20 |
+
+[UC-41], [AC-31-3], [AC-31-4], [AC-41-1] to [AC-41-3] and [TH-40] to [TH-49] are proposals in `docs/requirements/review.md` §8
+until Suhayb's workbook carries them.
+
+### For Suhayb's judgement
+
+**Left for the next plans** (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`): CW1's tone part (the white point may
+need to include bounced light on near-neutral surfaces, with a coloured-room guard; the `cw1` check redefined with it), the
+lamps not drawn lit (MT10) and lamp colour temperature, the fireflies (IQ2) and denoiser blotches (IQ3), night grain (1.92
+over day), the material and lamp translation of the spec's non-goals, and lenses and the Phase 2 gate. **For the look-fixes
+backlog's “For Plan 3”:** each item is marked decided, moved or dropped there.

@@ -26,6 +26,16 @@ field: its copy of the schema lets `lights` hold no other, and the exporter 0.3.
 Ceiling lights box off), so 0.2.0 refuses every 0.3.0 package as `bad-scene`. GPU Photo 0.3.0 therefore needs renderer
 0.3.0 or later and says “Update the renderer…” with an older one.
 
+Phase 2 Plan 3 (the eye as the look reference) changed no message, only the version (renderer **0.4.0**) and one
+additive part of `done`: `done.exposure` gains `whitePoint` and `meter` (§3.4). The renderer tones `auto` as a good
+photograph: it measures the scene's light and balances the white (`whitePoint`), meters the exposure on the light
+falling on the surfaces (`meter` “incident”), applies PBR Neutral and quantises once with a dither
+(`docs/scene-contract.md` §13), and `final.npz` records the white point, the meter's reading and how the job was toned
+(§7). The client's messages and the schema are unchanged, so the plugin stays 0.3.0 and GPU Photo still accepts a
+renderer 0.3.0 (`MIN_RENDERER` “0.3.0”); a client that does not know the two fields ignores them
+(`RendererMessages.java:34`). The CLI's `render --measure` (tools only) writes `measure.npz`; it is not part of the
+protocol.
+
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
 where they appear. TH-02, TH-04 and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a
@@ -85,7 +95,7 @@ PC, limit TH-02 5 s).
 | --- | --- | --- |
 | `type` | string | `"hello"` |
 | `protocol` | integer | `1` |
-| `renderer` | string | renderer version, `"0.3.0"` (`render-core/pyproject.toml`; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
+| `renderer` | string | renderer version, `"0.4.0"` (`render-core/pyproject.toml`; `0.3.0` before Phase 2 Plan 3, without white balance, the incident meter and PBR Neutral; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
@@ -101,7 +111,7 @@ PC, limit TH-02 5 s).
 | `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
 
 ```json
-{"type": "hello", "protocol": 1, "renderer": "0.3.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+{"type": "hello", "protocol": 1, "renderer": "0.4.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
 ```
 
 A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of
@@ -178,6 +188,8 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `tonemap` | string | the package's `imagePipeline.tonemap`: `"auto"`, `"filmic"` or `"linear"` (`docs/scene-contract.md` §13) |
 | `auto_EV` | number | the automatic exposure `final.png` got, in EV (log2 of the scale); `0.0` unless `tonemap` is `auto` |
 | `exposure_EV` | number | the exposure `final.png` was toned with: the package's `imagePipeline.exposure_EV`, or the last `tone` for the job's folder (§5.4) that came before `final.png` was toned. A `tone` that came later is not in `final.png`: when this differs from the brightness the client wants, it sends `tone` again, which re-tones the finished job |
+| `whitePoint` | array or null | the white point W the image was balanced from (renderer 0.4.0): the colour of the light the scene's sources send straight to the visible surfaces, linear Rec. 709, luminance 1, unadapted, `[r, g, b]`; null when nothing in view could be measured, for another `tonemap` than `auto`, or for a job stopped before it rendered. The adaptation itself is partial (`tone.whiteBalanceDegree`, `docs/scene-contract.md` §13) |
+| `meter` | string | the exposure meter of the automatic exposure (renderer 0.4.0): `"incident"`, the light falling on the surfaces (grey-card units), or `"reflected"`, the log-average of what the surfaces send back (nothing could be metered, another `tonemap`, a stopped job) |
 
 `final.png` is `final.npz` toned with `exposure_EV` (§7), byte for byte, so a `tone` with the same value gives the
 same image.
@@ -219,7 +231,7 @@ renderer never draws one; `docs/scene-contract.md` §8).
 `imagePipeline` is applied.)
 
 ```json
-{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true, "exposure": {"tonemap": "auto", "auto_EV": -9.871, "exposure_EV": 0.667}}
+{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true, "exposure": {"tonemap": "auto", "auto_EV": -10.439, "exposure_EV": 0.667, "whitePoint": [1.255, 0.957, 0.670], "meter": "incident"}}
 ```
 
 ### 3.5 `error`
@@ -356,6 +368,7 @@ running job.
 - A malformed `tone` (no `job`, a relative one, an `exposure_EV` that is missing, not a number or out of range) gets
   `error bad-message`, like a malformed `render`; nothing else is a reason for an `error`.
 - The client must not hold `final.png` open while it waits (§7); it reads the new image when `toned` arrives.
+- **A job from before 0.4.0 re-toned by a renderer 0.4.0** has no white point and no incident reading in its `final.npz`: it is re-toned with PBR Neutral, `key` 0.18 and the reflected meter, **without white balance** (D = 0), so a stored `final.npz` of 0.2.0 or 0.3.0 changes look with the curve and the tone values (its exposure is the formula with the reflected L̄ and the installed values, not the brightness a new render of the home would get), and always re-tones to the same image. A 0.4.0 job re-tones with its stored W at the installed `tone.whiteBalanceDegree`.
 - **An older job re-toned by a newer renderer** takes the newer renderer's tone values (`tone` of its
   `config/tunables.json`), not the ones it was rendered with: the automatic exposure of a renderer 0.2.0 job (Plan 2's
   key 0.105, adaptation 0.85, reference luminance 191.402) re-toned by 0.3.0 (0.1275, 0.82, 208.13 since the look fixes'
@@ -423,7 +436,8 @@ The renderer writes only inside `job` (a job's, or a `tone`'s, §5.4) and never 
 | --- | --- |
 | `preview.png` | the latest preview (§3.3), present from the first `frame` |
 | `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised (one OIDN run), the EXR linear and without tonemapping (R15). `final.png` is `final.npz` toned (`done.exposure`); a `tone` for the folder writes it again |
-| `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr`, top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. What a `tone` re-tones; the client never reads it |
+| `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr`, top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. Since renderer 0.4.0 also `white_point` (W, (3,) float32), `metered_luminance` (the incident reading, a 0-d float64) and `tone_record` (how the job was toned, JSON in a 0-d unicode array: curve, tone values, white-balance degree, meter, W and the EVs): optional entries, a file without them re-tones without white balance. What a `tone` re-tones; the client never reads it |
+| `measure.npz` | only for a CLI `render --measure` of a finished job (renderer 0.4.0; tools, never the protocol path): the raw film's `direct` (`DIRECT_DIFFUSE`), `albedo` and `emission`, (height, width, 3) float32, top row first, uncompressed; a job stopped before it rendered writes none |
 | `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
 | `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |
 

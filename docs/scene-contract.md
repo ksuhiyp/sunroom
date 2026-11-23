@@ -334,7 +334,7 @@ with the physical sky are not touched.
     is 1, applied in linear light, undimmed. The transmission layer keeps T's clearest channel (1 for an open window) for
     the physical variant Suhayb was shown beside it, the colour dimmed by the glass, srgb(T × lin(D)): a one-line switch,
     `tone.GLASS_DIMS_THE_SKY` (§13).
-  - **The sky's radiance**: the film's `EMISSION` where s > 0 (what the camera sees directly or through archglass), so
+  - **The sky's radiance**: the film's `EMISSION` (an output of every job since renderer 0.4.0, with `ALBEDO` and `DIRECT_DIFFUSE`, which the white point reads: §13; `sky_film_outputs` no longer adds it) where s > 0 (what the camera sees directly or through archglass), so
     that the radiance minus it is what the raw film holds besides the sky. For a denoised final image it is corrected so
     that the denoised radiance minus it is the background the composite puts back (`sky_layers.rebase_on_denoised`): a
     pixel the sky covers fully has none (through glass the raw remainder there is the glass's undenoised reflection of
@@ -350,7 +350,8 @@ with the physical sky are not touched.
   first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file have none, and a
   0.2.0 file re-tones byte for byte as before (Review focus 4). A file of the look fixes before the fix wave has the
   first three, its `sky_mask` being the mark (coverage × transmission), and re-tones as it did then. §13 says how they
-  are toned.
+  are toned. Since renderer 0.4.0 the file also records the white point, the meter's reading and how the job was toned
+  (`white_point`, `metered_luminance`, `tone_record`: §13); a file without them re-tones as before, with no white balance.
 - **As measured.** Task 3's window wall (`render-core/tests/test_scene_loader.py`, the `AC_12_3` tests): an open
   window shows the picture's colour within 2 levels at −1, 0 and +1 EV; through clear archglass every pixel is the
   composite's blend, (1 − s) × the toned background + s × the picture's colour, within 2 levels, and the picture's
@@ -713,19 +714,66 @@ fixes' ceiling spheres, plugin 0.3.0) writes this contract with these limits and
 `imagePipeline` says how the renderer turns its linear image into the 8-bit sRGB image people see (UC-31; Phase 2
 Plan 2, renderer 0.2.0). LuxCore only renders linear images (with guided OIDN when denoising); the renderer tones
 them itself, in one NumPy function (`render-core/sunroom_render/tone.py`, `display`), for every preview, `final.png`
-and every re-tone, so the previews and the final image look the same. Each job saves its linear image as `final.npz`
+and every re-tone, so the previews and the final image look the same. Since renderer 0.4.0 (Phase 2 Plan 3, 23 Nov 2026) `auto` is the tone stage of a good photograph (design `docs/superpowers/specs/2026-11-22-phase2-plan3-eye-look-design.md` §5): white balance from the scene's own lights, an incident (grey-card) exposure meter, PBR Neutral and one dithered encode to 8 bits; `filmic` and `linear` stay for tools and tests (the schema's `tonemap` enum is unchanged and the plugin writes `auto`). Each job saves its linear image as `final.npz`
 next to `final.exr` (the same pixels), so a finished job can be toned again without rendering
 (`docs/protocol-v1.md` §5.4).
 
 | `tonemap` | Scale before the curve | Curve | Use |
 | --- | --- | --- | --- |
-| `auto` (default) | 2^(auto_EV + `exposure_EV`) | filmic | everything; `exposure_EV` is the brightness offset on the automatic exposure (0 = automatic) |
+| `auto` (default) | white balance, then 2^(auto_EV + `exposure_EV`) | PBR Neutral (filmic before 0.4.0) | everything; `exposure_EV` is the brightness offset on the automatic exposure (0 = automatic) |
 | `filmic` | 2^`exposure_EV` | filmic | a fixed exposure with the same curve |
 | `linear` | 2^`exposure_EV` | clip to [0, 1] | comparisons (no curve) |
 
-Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, rounded. `output` is always `"sRGB"`.
+Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, and one deterministic dither before rounding to 8 bits (below). `output` is always `"sRGB"`. The PNGs carry an sRGB chunk (rendering intent 0).
 
-- **Automatic exposure** (`auto`): auto_EV = log2 k, with
+- **White balance and the incident meter** (AC-31-3, AC-31-1; Plan 3, renderer 0.4.0; `white_point.py`, `colorimetry.py`,
+  `tone.display`; `docs/decisions.md`, 22 Nov rows). Every job reads LuxCore's raw (never denoised) `ALBEDO` A,
+  `DIRECT_DIFFUSE` S and `EMISSION` (film outputs of every job, numbered once by `engine.film_outputs`: reading them costs
+  0.009–0.016 s per preview and 12–36 MB of VRAM, and the white point and meter 0.047 s per 1024 × 768 preview, inside
+  TH-04/4; each preview reads its own film, the final the final's). The **light mask**
+  keeps the pixels whose A and S are finite, whose sky and unlit coverage are below 0.5, that are no lamp face
+  (`EMISSION` 0) and whose albedo's lowest channel is above `tone.albedoFloor` (0.05).
+  - **W**, the white point, is the colour of the light the scene's sources send straight to the visible surfaces: per
+    pixel e = S / A (the surface's colour divided out), and W the mean of the chromaticities e / Y(e) weighted by
+    Y(A) × √Y(e) over the mask's pixels with Y(e) above `tone.directLightFloor` (0.001) × the 99th percentile of Y(e),
+    scaled to luminance 1. Never Σ S / Σ A: a shaded wall's colour would enter the denominator only. Light that has
+    bounced is left out on purpose, so a coloured room does not tint the image (and so CW1's tone part fails where bounced
+    skylight lights the walls: backlog). With fewer than `tone.meterMinShare` (1 %) of the image in the mask there is no W
+    and no reading: the image is toned unbalanced with the reflected meter and the note “white balance off: nothing in view
+    to measure the light on” (once; not when the film has no light at all).
+  - **Adaptation:** `display` adapts `radiance` and `sky_radiance` in CAT16 cone space (Rec. 709 → XYZ → cone space →
+    per-cone gains → back) from W part way toward D65, Rec. 709's white, at degree D = `tone.whiteBalanceDegree` (0.85): the
+    light W keeps (1 − D) of its tint (15 %). D = 0 or W = D65 leaves a pixel unchanged, and luminance 1 keeps the exposure. The matrix is applied with no clip, and the result clipped once after the sky take-out
+    (below), so the take-out stays M(R − S). `sky_colour` and `unlit_colour` (pictures, in display space) are never
+    adapted. A re-tone adapts with the stored W at the installed D; a file without W is toned with D = 0.
+  - **The meter** reads the light falling on the surfaces: 0.18 (`GREY_CARD`) × exp(mean(log(max(Y(adapted radiance) /
+    Y(A), `tone.luminanceFloor`)))) over the mask: in grey-card units, so an 18 % card under the scene's light reads that
+    light and the exposure puts it on `tone.key`. `exposure_for` turns the reading into the exposure with the formula below.
+    Without a reading (empty mask, files before 0.4.0) the reflected L̄ below is used.
+  - **As measured** (run `20261123-005036`, eleven cases, Plan 3 values): the white point, its colour temperature and
+    the grey card's value after exposure per case (0.18 is the key: the card lands on mid-grey).
+
+    | Case | W | CCT | Card after exposure |
+    | --- | --- | --- | --- |
+    | `alps-hotel` | 1.377, 0.934, 0.546 | 4,113 K | 0.283 |
+    | `example7` | 1.255, 0.957, 0.670 | 4,663 K | 0.199 |
+    | `example7-low-sun` | 0.977, 1.007, 0.998 | 6,578 K | 0.161 |
+    | `example7-dusk` | 0.966, 1.007, 1.035 | 6,789 K | 0.160 |
+    | `example7-night` | 1.184, 0.980, 0.655 | 4,815 K | 0.052 |
+    | `modern-flat` | 1.039, 0.993, 0.950 | 6,158 K | 0.118 |
+    | `modern-flat-ceiling-off` | 1.182, 0.969, 0.770 | 5,113 K | 0.116 |
+    | `modern-flat-night` | 1.008, 0.999, 0.986 | 6,414 K | 0.074 |
+    | `modern-flat-night-ceiling-off` | 1.070, 0.993, 0.866 | 5,749 K | 0.054 |
+    | `rent-A9` | 1.003, 1.000, 0.996 | 6,476 K | 0.084 |
+    | `tiny-flat-35m2` | 0.991, 1.012, 0.903 | 6,141 K | 0.141 |
+
+    The white-lamp nights are near neutral; Example7's lamps export warm package colours (for example 0.57, 0.36, 0.10),
+    so its night W is warm and is balanced part way. W moves with the framing by Δuv 0.0002 (Alps Hotel) to 0.029
+    (Modern Flat, ceiling off); the summary reports it.
+  - **Assumption:** `DIRECT_DIFFUSE` sees the sun through a window only for LuxCore `archglass`; all 105 transmissive
+    materials of the golden comparison packages are `archglass` and the exporter writes no `KHR_materials_volume`
+    (`materials.py:82` would make that `glass`, whose sunlight is a caustic outside the measurement).
+- **Automatic exposure** (`auto`; renderer 0.4.0 puts the incident reading above in L̄, and the reflected L̄ defined here is that of older files and the fallback): auto_EV = log2 k, with
 
   k = key / (L̄^a · L_ref^(1 − a)),  L̄ = exp(mean(log(max(Y, luminanceFloor))))
 
@@ -756,11 +804,42 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
   `tone.key`, 0.1275), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
-- **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
+- **The product curve, the encode and the dither** (AC-31-4; Plan 3; `tone.py`). The order of `display` for `auto` is:
+  white balance → exposure scale → sky take-out and background un-weighting → curve → unlit and sky pictures put back in
+  display space → dither and quantise. The curve is **PBR Neutral** (`tone.PRODUCT_CURVE`, Khronos' formula, a 4 %
+  specular offset and a highlight compression, in float32 on the bright pixels only), then the sRGB encoding: 18 % grey
+  reads 105 and +3 stops reads 248. Suhayb picked it over **AgX** on 23 Nov (7 pairs of crops, unlabelled, in random order,
+  Neutral exposed to AgX's mid-grey: Neutral 5, AgX 0, can't tell 2). AgX stays in `tone.py` as the pages' comparison
+  column (`curve="agx"`): the analytic recipe (inset matrix, log2 over −12.47393 to +4.026069, the 6th-order sigmoid,
+  outset), whose output is already display-encoded (about γ 2.2) and is not encoded again; 18 % grey reads 127. The
+  quantisation is **dithered once for every tonemap**: a fixed tile of triangular noise in (−1, +1) code, one value per
+  pixel shared by its channels, tiled by position (byte-reproducible), scaled by 1 − the pictures' coverage (a pixel wholly a
+  picture keeps its exact colour), none at exact black or clipped white (a pixel with every channel at or above 255 − 0.001
+  codes is clipped white: float32 sRGB of 1.0 × 255 is 254.99998); `tone.DITHER` False gives plain rounding.
+- **`final.npz` since 0.4.0** adds three optional entries: `white_point` (W, (3,) float32, luminance 1, unadapted),
+  `metered_luminance` (the meter's reading, a 0-d float64) and `tone_record` (a JSON dict in a 0-d unicode array: the
+  curve, `key`, `adaptation`, `referenceLuminance`, `whiteBalanceDegree`, `meteredLuminance`, `meter` “incident” or
+  “reflected”, `whitePoint`, `autoEV` and `exposureEV` the job was toned with), so a re-tone, the look pages and a later
+  curve change can reproduce a job's look. `done.exposure` carries `whitePoint` and `meter` (`docs/protocol-v1.md` §3.4). A
+  renderer 0.4.0 run with `--measure` (tools only: `compare.py` passes it) also writes `measure.npz` beside it: the raw
+  film's `direct`, `albedo` and `emission`, (height, width, 3) float32, uncompressed, never on the protocol path.
+- **The comparison cases** (`ComparisonCases`): the cases of the look fixes plus, since Plan 3, **`example7-low-sun`** (a
+  clone of Example7 at the time its sun first drops to 15° after noon on the camera's date: LuxCore's sun is r/g 1.86
+  there) and **`example7-dusk`** (4°, with the ceiling light on: mixed light), eleven with `rent-A9`. They test the white
+  balance where it is riskiest, cancelling golden-hour warmth and mixed light. Each case also has a YafaRay reference
+  (`yafaray.png`, `case.json` `yafarayPng`; `yafarayNote` when it cannot render).
+- **The look checks** (UC-41, AC-41-3; `compare.py --summary`, bars in `checks` of `config/tunables.json`): the bands
+  (b) `nightOverDayMin`/`Max` 0.35/0.70 and (c) `windowClipMax` 0.01 (band (a) is removed: the summary prints the ratio to
+  SunFlow for information only), `blackPercentileMin`/`Max` 2/25 (TM5), `flatWhiteMax` 0.001 (TM6), `dayCardStopsMax`
+  0.75 (EX1), `whiteWallMin`/`Max` 180/225, `neutralChromaSlack` 0.10 with (1 − D) (CW1), `hueDriftMax_deg` 40 (a unit
+  test), `whitePointPreviewFinalDeltaUvMax` 0.003 and `neutralWhiteDeltaUvMax` 0.005 (unit tests); `docs/decisions.md`
+  (22 Nov, the look checks' conventions) says how each is measured, `docs/requirements/review.md` §8 proposes them as
+  TH-40 to TH-49 with their measured values.
+- **Where the values live:** `key`, `adaptation`, `referenceLuminance`, `luminanceFloor`, `whiteBalanceDegree`, `albedoFloor`, `directLightFloor` and `meterMinShare` are `tone` in
   `config/tunables.json` and nowhere else. **Plan 3 (23 Nov 2026): the incident meter, white balance and AgX.**
   L̄ is now the incident reading in grey-card units (`white_point.meter`: 0.18 × the log-average of Y(white-balanced
   radiance) / Y(albedo) over the light mask; the reflected L̄ of the white-balanced image only when nothing could be
-  metered, and for files before 0.4.0), `key` **0.18** (photographic middle grey, AgX's code 127),
+  metered, and for files before 0.4.0), `key` **0.18** (photographic middle grey: AgX reads it at code 127, PBR Neutral, the product curve, at 105),
   `referenceLuminance` **159.71**, the median incident reading of the four golden day homes in the run
   `...\compare\20261123-005036` (Example7 276.421, Modern Flat 16.286, Tiny Flat 43.001, Alps Hotel 1877.810; none
   metered reflected), and `adaptation` **0.816** under PBR Neutral, the product curve since Suhayb's curve round
@@ -976,7 +1055,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   - Mean display luminance: the mean over the pixels (all, or a box's) of 0.2126 lin(R) + 0.7152 lin(G) +
     0.0722 lin(B), lin the IEC 61966-2-1 decode of the 8-bit value / 255; the same for both engines.
   - (a): GPU over SunFlow mean display luminance of the day cases example7, modern-flat, tiny-flat-35m2, alps-hotel
-    and modern-flat-ceiling-off (rent-A9 is a night image: its own camera time is 23:00), and their median.
+    and modern-flat-ceiling-off (rent-A9 is a night image: its own camera time is 23:00), and their median. **Since Plan 3
+    it is no bar**: the summary prints the ratio for information (0.71 to 2.47 on the day cases at the Plan 3 values).
   - (b): the GPU mean display luminance of example7-night over example7's, of modern-flat-night over modern-flat's
     and, since the look fixes, of modern-flat-night-ceiling-off over modern-flat-ceiling-off's.
   - (c): window boxes, round all of a home's windows as the camera sees them: Tiny Flat (0, 0, 152, 224), Example7
@@ -993,6 +1073,10 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
     sky over the wall. The room mean is the mean Rec. 709 luminance of the linear radiance (`final.npz`) over the
     pixels outside Example7's window box; what the sky adds is that mean over the same night's rendered with the sky
     texture's gain at 0 (its package edited), minus 1.
+  - Run folder of Plan 3 (under `%LOCALAPPDATA%\Sunroom\compare\`): `20261123-005036`, eleven cases, each with `gpu\measure.npz`
+    and a YafaRay image, at the Plan 3 values; `summary-first.json` (before the values were set), `summary-task14.json` (AgX,
+    `adaptation` 0.763), `summary-neutral.json` (Neutral, 0.816), `curve-round-key.json`, `curve-round-answers.json`,
+    `verdicts.json` and the pages in `look\`; the film-output check `plan3-film-20261122-225147`.
   - Run folders of the look fixes' fix wave (under `%LOCALAPPDATA%\Sunroom\compare\`): the final run, every figure
     above at the values set, `20261121-122319` (second round); the first round's, `20261121-043024`; the day clamp of
     the second round, `clean-r2dayclamp-20261121-121003` and `clean-r2clamp90k-20261121-121547`; the fixes at Task 6's tone values, where the tone search began,

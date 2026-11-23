@@ -757,7 +757,19 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   `tone.key`, 0.1275), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
 - **Where the values live:** `key`, `adaptation`, `referenceLuminance` and `luminanceFloor` are `tone` in
-  `config/tunables.json` and nowhere else. **Set again by the look fixes' fix wave (21 Nov 2026)**, after the sky
+  `config/tunables.json` and nowhere else. **Plan 3 (23 Nov 2026): the incident meter, white balance and AgX.**
+  L̄ is now the incident reading in grey-card units (`white_point.meter`: 0.18 × the log-average of Y(white-balanced
+  radiance) / Y(albedo) over the light mask; the reflected L̄ of the white-balanced image only when nothing could be
+  metered, and for files before 0.4.0), `key` **0.18** (photographic middle grey, AgX's code 127),
+  `referenceLuminance` **159.71**, the median incident reading of the four golden day homes in the run
+  `...\compare\20261123-005036` (Example7 276.421, Modern Flat 16.286, Tiny Flat 43.001, Alps Hotel 1877.810; none
+  metered reflected), and `adaptation` **0.763**. Band (a) is gone (spec §5.3); bands (b) 35–70 % and (c) ≤ 1 % are
+  `checks.nightOverDayMin`/`Max` and `checks.windowClipMax`. Re-toning the run's `final.npz` offline for `adaptation`
+  0 to 1 in steps of 0.001 found **no value meeting (b) for all three night pairs** (Example7's night needs ≥ 0.767,
+  Modern Flat's ≤ 0.758; (c) is 0 % everywhere); 0.763 is the largest smallest margin: Example7 at night **34.3 %**,
+  Modern Flat at night **70.7 %**, with its ceiling light off **48.7 %**. Suhayb kept the band and accepted both
+  0.7-point misses (23 Nov 2026, `docs/decisions.md`). `key` cancels in these ratios, so it could not help. **Set again
+  by the look fixes' fix wave (21 Nov 2026)**, after the sky
   composite kept the coverage apart from the glass's transmission (§7: clean, undimmed panes) and shiny pieces kept
   their colour (§5): `key` **0.1275** (unchanged), `adaptation` **0.82**, `referenceLuminance` **208.13**,
   `luminanceFloor` 0.0001. With Task 6's values the fixes' run (`...\compare\20261121-041404`) gave (a) **1.109** (Tiny

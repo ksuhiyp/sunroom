@@ -919,3 +919,15 @@ def test_UC_41_compare_case_copies_the_yafaray_reference_or_notes_why_not(tmp_pa
     assert case.yafaray_png is None
     report = compare.compare_case(case, tmp_path / "run3", render=render)
     assert [note for note in report["notes"] if note.startswith("YafaRay: not available")]
+
+
+def test_AC_41_3_the_white_wall_is_marked_on_day_cases_only(tmp_path):
+    """The white wall's bars come from the day cases (Plan 3 Task 14): a night case's wall is darker by design, so it
+    gets the figure but no mark."""
+    run = tmp_path / "run"
+    radiance, layers = lit_room(albedo=(0.8, 0.8, 0.8))
+    write_case(run, "room", radiance, warm(), metered=40.0, layers=layers)
+    write_case(run, "room-night", radiance * 0.05, warm(), metered=2.0, sun=False, layers=layers)
+    summary = compare.look_summary(run, tunables_with(checks__whiteWallMin=0, checks__whiteWallMax=255))
+    assert summary["whiteWall"]["room-night"] is not None
+    assert "whiteWall:room" in summary["checks"] and "whiteWall:room-night" not in summary["checks"]

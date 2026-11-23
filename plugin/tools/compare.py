@@ -688,8 +688,8 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     display image and of SunFlow's PNG, both over the GPU job's `sky_mask` (the bar `checks.paneNoiseMax` is for the
     GPU's). Plan 3's look checks (spec §5.6) per case: `whitePoint` (W, its colour temperature and its sensitivity to
     the framing, from measure.npz), `ex1` (the grey card after exposure), `whiteWall`, `tm5`, `tm6` and, by day,
-    `cw1` (see the module's measure constants); once per run `colourChart`. `checks` marks b, c, tm5, tm6, cw1, ex1 and
-    whiteWall against `checks` of `tunables` ({value, bar, pass}; a bar not in config yet is None), and `failed` lists
+    `cw1` (see the module's measure constants); once per run `colourChart`. `checks` marks b, c, tm5, tm6, and for day
+    cases cw1, ex1 and whiteWall, against `checks` of `tunables` ({value, bar, pass}; a bar not in config yet is None), and `failed` lists
     the checks that fail. `notes` names an image that is not LOOK_IMAGE_SIZE, the size the boxes refer to, a package
     whose sun setting cannot be read (that case is then neither a night nor a day case) and a case without
     measure.npz."""
@@ -819,10 +819,10 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
     for case in gpu:
         marks[f"tm5:{case}"] = _mark(summary["tm5"][case], [checks["blackPercentileMin"], checks["blackPercentileMax"]])
         marks[f"tm6:{case}"] = _mark(summary["tm6"][case], checks["flatWhiteMax"])
-        wall_bar = ([checks["whiteWallMin"], checks["whiteWallMax"]] if "whiteWallMin" in checks
-                    and "whiteWallMax" in checks else None)
-        marks[f"whiteWall:{case}"] = _mark(summary["whiteWall"][case], wall_bar)
-        if sun.get(case):
+        if sun.get(case):  # day cases: the white wall's and the grey card's bars come from them (Task 14)
+            wall_bar = ([checks["whiteWallMin"], checks["whiteWallMax"]] if "whiteWallMin" in checks
+                        and "whiteWallMax" in checks else None)
+            marks[f"whiteWall:{case}"] = _mark(summary["whiteWall"][case], wall_bar)
             marks[f"cw1:{case}"] = _mark(summary["cw1"][case], (1 - degree) + checks["neutralChromaSlack"])
             ex1 = summary["ex1"][case]
             marks[f"ex1:{case}"] = _mark(None if ex1 is None else ex1["stops"], checks.get("dayCardStopsMax"),

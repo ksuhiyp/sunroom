@@ -124,7 +124,8 @@ def curve_pairs(crop_ids: list[str], seed: int) -> tuple[list[tuple[str, str, st
 
 def load_crops(path: Path) -> dict:
     """look_crops.json: {"crops": [{"id", "case", "box": [x0, y0, x1, y1], "rules", "curveRound", "teach": [{"rule",
-    "column", "verdict", "caption"}]}]} (boxes in the 1024 x 768 comparison images)."""
+    "column", "verdict", "caption"}], "scale" (optional, CROP_SCALE when absent: 1 for a whole-frame view)}]} (boxes in
+    the 1024 x 768 comparison images)."""
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
@@ -331,12 +332,12 @@ def _figure(writer: _Writer, case: _Case, crop_entry: dict, column: str) -> str:
     box, label = crop_entry["box"], LABELS[column]
     if column == "yafaray" and case.yafaray is None:
         return f'<figure><div class="na">not available: {E(case.yafaray_reason)}</div><figcaption>{E(label)}</figcaption></figure>'
-    stem = f"{crop_entry['id']}-{column}"
-    auto = writer.image(crop(case.column(column, "auto"), box), f"{stem}-a.png")
+    stem, scale = f"{crop_entry['id']}-{column}", crop_entry.get("scale", CROP_SCALE)
+    auto = writer.image(crop(case.column(column, "auto"), box, scale), f"{stem}-a.png")
     if column in ("sunflow", "yafaray"):
         return (f'<figure><a href="{auto}"><img src="{auto}" alt="{E(label)}"></a>'
                 f'<figcaption>{E(label)}</figcaption></figure>')
-    fixed = writer.image(crop(case.column(column, "fixed"), box), f"{stem}-f.png")
+    fixed = writer.image(crop(case.column(column, "fixed"), box, scale), f"{stem}-f.png")
     extra = f" · {E(case.white_text())}" if column == "unbalanced" else ""
     return (f'<figure><a href="{auto}" data-auto="{auto}" data-fixed="{fixed}"><img src="{auto}" data-auto="{auto}" '
             f'data-fixed="{fixed}" alt="{E(label)}"></a><figcaption>{E(label)}{extra} '

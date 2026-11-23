@@ -304,6 +304,123 @@
    ],
    "curveRound": false,
    "teach": []
+  },
+  {
+   "id": "e7-full",
+   "case": "example7",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Example7 by day: the whole frame",
+   "rules": [
+    "CW1",
+    "CW2",
+    "CW7",
+    "EX1"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "e7n-full",
+   "case": "example7-night",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Example7 at night (its lamps are warm): the whole frame",
+   "rules": [
+    "CW1",
+    "CW2",
+    "CW4",
+    "EX5"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "ls-full",
+   "case": "example7-low-sun",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Example7, sun at 15°: the whole frame",
+   "rules": [
+    "CW1",
+    "CW2",
+    "CW5"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "dk-full",
+   "case": "example7-dusk",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Example7 at dusk, lamps on: the whole frame",
+   "rules": [
+    "CW1",
+    "CW2",
+    "CW4",
+    "CW5"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "mf-full",
+   "case": "modern-flat",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Modern Flat by day: the whole frame",
+   "rules": [
+    "CW1",
+    "CW7",
+    "EX1"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "a9-full",
+   "case": "rent-A9",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Rent-A9 at night: the whole frame",
+   "rules": [
+    "CW1",
+    "CW4",
+    "EX5"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
   }
  ]
 }

@@ -288,3 +288,13 @@ def test_AC_41_2_every_page_carries_its_full_windows_path(tmp_path):
     for page in out.glob("*.html"):
         assert windows_of(page) in page.read_text(encoding="utf-8"), page.name
     assert sorted(result["pages"]) == sorted(windows_of(page) for page in out.glob("*.html"))
+
+
+def test_AC_41_2_a_crop_may_set_its_own_scale(tmp_path):
+    """A whole-frame view (Plan 3 Task 17: CW1, CW2, CW4 judge the whole frame) is shown at 1x, not the crops' 2x."""
+    run = fixture_run(tmp_path)
+    crops = {"crops": [{"id": "c1-full", "case": "c1", "box": [0, 0, 64, 48], "title": "Case 1: whole frame",
+                        "rules": ["CW7"], "curveRound": False, "teach": [], "scale": 1}]}
+    out = run / "look"
+    look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3, windows=windows_of)
+    assert Image.open(out / "img" / "c1-full-new-a.png").size == (64, 48)

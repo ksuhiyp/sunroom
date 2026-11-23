@@ -44,12 +44,14 @@ def test_AC_41_2_the_matched_neutral_puts_mid_grey_on_agxs_code():
     level = 40.0  # a grey of this luminance metered at it, with L_ref at it: 0.18 after exposure
     tunables = tunables_with(referenceLuminance=level)
     image = LinearImage(np.full((16, 16, 3), level, dtype=np.float32), None, None, "auto", metered_luminance=level)
-    new = look_pages.new_image(image, tunables).astype(int)
+    agx = tone.display(image, 0.0, tunables, curve="agx")[0].astype(int)
     matched = look_pages.neutral_image(image, tunables, matched=True).astype(int)
     plain = look_pages.neutral_image(image, tunables, matched=False).astype(int)
-    assert abs(np.median(new) - np.median(matched)) <= 1, (np.median(new), np.median(matched))
-    assert abs(np.median(new) - 127) <= 1
+    assert abs(np.median(agx) - np.median(matched)) <= 1, (np.median(agx), np.median(matched))
+    assert abs(np.median(agx) - 127) <= 1
     assert abs(np.median(plain) - 105) <= 1.5
+    # since Suhayb's pick (Task 16) the shipped image is PBR Neutral, unmatched: mid-grey at 105
+    assert abs(np.median(look_pages.new_image(image, tunables)) - 105) <= 1.5
 
 
 def test_AC_41_2_unbalanced_is_auto_at_degree_0():
@@ -64,13 +66,13 @@ def test_AC_41_2_matched_columns_take_the_given_exposure():
     the scale is 2^ev whatever the column's own exposure would have been."""
     image, ev = day_image(), -7.25
     scaled = colorimetry.adapt(image.radiance, image.white_point, TUNABLES["tone"]["whiteBalanceDegree"])
-    expected_new = tone.dither_quantise(tone.agx(scaled * np.float32(2.0 ** ev)) * 255)
+    expected_new = tone.dither_quantise(tone.srgb_encode(tone.pbr_neutral(scaled * np.float32(2.0 ** ev))) * 255)
     np.testing.assert_array_equal(look_pages.matched_image(image, TUNABLES, "new", ev), expected_new)
     np.testing.assert_array_equal(look_pages.matched_image(image, TUNABLES, "today", ev),
                                   tone.display(replace(image, tonemap="filmic"), ev, TUNABLES)[0])
-    expected_neutral = tone.dither_quantise(tone.srgb_encode(tone.pbr_neutral(scaled * np.float32(2.0 ** ev))) * 255)
-    np.testing.assert_array_equal(look_pages.matched_image(image, TUNABLES, "neutral", ev), expected_neutral)
-    unbalanced = tone.dither_quantise(tone.agx(image.radiance * np.float32(2.0 ** ev)) * 255)
+    expected_other = tone.dither_quantise(tone.agx(scaled * np.float32(2.0 ** ev)) * 255)  # the other curve: AgX
+    np.testing.assert_array_equal(look_pages.matched_image(image, TUNABLES, "other", ev), expected_other)
+    unbalanced = tone.dither_quantise(tone.srgb_encode(tone.pbr_neutral(image.radiance * np.float32(2.0 ** ev))) * 255)
     np.testing.assert_array_equal(look_pages.matched_image(image, TUNABLES, "unbalanced", ev), unbalanced)
     with pytest.raises(ValueError):
         look_pages.matched_image(image, TUNABLES, "sunflow", ev)
@@ -239,13 +241,14 @@ def test_AC_41_2_columns_are_new_today_sunflow_yafaray_with_neutral_on_colour_ru
     _, out, _ = build(tmp_path)
     colour = (out / "1-colour.html").read_text(encoding="utf-8")
     cw7 = " ".join(captions(rule_block(colour, "CW7")))
-    for label in ("GPU new", "GPU today", "SunFlow", "YafaRay", "PBR Neutral"):
+    assert look_pages.LABELS["other"] == "AgX"  # the curve that does not ship, beside the one that does
+    for label in ("GPU new", "GPU today", "SunFlow", "YafaRay", "AgX"):
         assert label in cw7, label
     cw5 = rule_block(colour, "CW5")
     assert "GPU new at D = 0" in " ".join(captions(cw5)) and "K" in cw5  # W's colour temperature beside it
     materials = (out / "4-materials.html").read_text(encoding="utf-8")
     mt3 = " ".join(captions(rule_block(materials, "MT3")))
-    assert "GPU new" in mt3 and "PBR Neutral" not in mt3 and "D = 0" not in mt3
+    assert "GPU new" in mt3 and "AgX" not in mt3 and "D = 0" not in mt3
     assert "automatic (as GPU Photo shows it)" in colour
     assert "matched to SunFlow's brightness (comparison only)" in colour
 

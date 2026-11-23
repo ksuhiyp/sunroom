@@ -750,10 +750,11 @@ def test_AC_12_3_a_reused_scene_still_writes_the_sky_layers(tmp_path, probe):
 # moves on (the look fixes' Task 6 set 0.1275, 0.818 and 196.151, their fix wave 0.1275, 0.82 and 208.13;
 # docs/scene-contract.md section 13)
 PLAN2_TONE = {"key": 0.105, "adaptation": 0.85, "referenceLuminance": 191.402}
-# Changed on purpose in Plan 3 (renderer 0.4.0): `auto` is AgX, dithered, and a file without a white point is toned at
-# D = 0 by the reflected meter, so these are the 0.4.0 images of the 0.2.0 file, not the ones 0.2.0 made
-PLAN2_TONED = {0.7: "d10caacd4b9f19fe7fa69e7c11ff3dbddb834aaf633f612909dd4447f1ed5d6b",
-               -1.3: "651562310cfe54cd97f1f8e79887364f2589b9ef43ba40ffbf3b81de48e61587"}
+# Changed on purpose in Plan 3 (renderer 0.4.0): `auto` is PBR Neutral (Suhayb's pick of 23 Nov), dithered, and a
+# file without a white point is toned at D = 0 by the reflected meter, so these are the 0.4.0 images of the 0.2.0 file,
+# not the ones 0.2.0 made
+PLAN2_TONED = {0.7: "e2b16d97e10d1e376358a613f5d2c30f923078b1893313d02dca5a0e1be4aebe",
+               -1.3: "9ed79c3e1a745e24bf73da6b319461c32a7681ab16310ceb799c15cb27e80dbe"}
 
 
 def plan2_npz_layers():
@@ -771,7 +772,7 @@ def plan2_npz_layers():
 def test_a_plan2_npz_still_retones(tmp_path):
     """Review focus 4: a finished job of renderer 0.2.0 (final.npz without sky layers) still re-tones after the
     upgrade, reproducibly, byte for byte, at any exposure, at the tone values 0.2.0 ran with. Since 0.4.0 `auto` is
-    AgX and a file without a white point is toned at D = 0 by the reflected meter, so the image is 0.4.0's, not
+    PBR Neutral and a file without a white point is toned at D = 0 by the reflected meter, so the image is 0.4.0's, not
     0.2.0's."""
     folder = tmp_path / "plan 2 jöb"
     folder.mkdir()

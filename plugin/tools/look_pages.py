@@ -5,12 +5,14 @@ docs/look-rules.md, with SunFlow and YafaRay beside it for comparison only.
 
 Every GPU column is re-toned from the same render, `<run>/<case>/gpu/final.npz` (no re-render):
 
-- **GPU new**: `auto` as the renderer ships it (white balance, the incident meter, AgX);
+- **GPU new**: `auto` as the renderer ships it (white balance, the incident meter, PBR Neutral since Suhayb's curve
+  round of 23 Nov 2026);
 - **GPU today**: GPU Photo 0.3.0's look, the `filmic` curve at today's reflected automatic exposure, unbalanced. The
   `filmic` tonemap applies no automatic exposure, so the tool computes it with TODAY_TONE, the tone block frozen here
   because it leaves config/tunables.json with Plan 3; without it the column is a white frame;
-- **PBR Neutral**: `auto` with the Khronos curve, shown on the colour rules; for the curve round, exposed so that scene
-  mid-grey lands on AgX's code (tone.neutral_matching_ev), since the brighter image tends to win an A/B;
+- **the other curve** (`other`: AgX while PBR Neutral ships, and the other way round): `auto` with the curve that does
+  not ship, shown on the colour rules. The curve round (curve-round.html) showed AgX and PBR Neutral exposed so that
+  scene mid-grey landed on AgX's code (tone.neutral_matching_ev), since the brighter image tends to win an A/B;
 - **GPU new at D = 0**: `auto` without white balance, for CW5 and LuxCore's warm turbidity-6 sun, which white balance
   would hide.
 
@@ -33,7 +35,8 @@ import compare  # noqa: E402
 
 # Today's tone block (config/tunables.json before Plan 3: the look fixes' fix wave), frozen for the GPU today column
 TODAY_TONE = {"key": 0.1275, "adaptation": 0.82, "referenceLuminance": 208.13, "luminanceFloor": 0.0001}
-COLUMNS = ("new", "today", "neutral", "unbalanced")  # the re-toned GPU columns
+COLUMNS = ("new", "today", "other", "unbalanced")  # the re-toned GPU columns
+OTHER_CURVE = "agx" if tone.PRODUCT_CURVE == "neutral" else "neutral"  # the curve that does not ship
 CURVE_ROUND_RULES = ("CW7", "CW8", "TM3", "EX2")  # the colour rules the curve round's crops come from (spec §5.4)
 CURVE_ROUND_MAX = 8  # crops in the curve round
 CROP_SCALE = 2  # crops are shown at twice their size, nearest neighbour (pixels stay pixels)
@@ -64,6 +67,11 @@ def neutral_image(image: LinearImage, tunables: dict, matched: bool) -> np.ndarr
     return tone.display(_auto(image), tone.neutral_matching_ev() if matched else 0.0, tunables, curve="neutral")[0]
 
 
+def other_image(image: LinearImage, tunables: dict) -> np.ndarray:
+    """`auto` with OTHER_CURVE, the curve that does not ship, at its own automatic exposure."""
+    return tone.display(_auto(image), 0.0, tunables, curve=OTHER_CURVE)[0]
+
+
 def unbalanced_image(image: LinearImage, tunables: dict) -> np.ndarray:
     """`auto` at white balance degree 0: the light's own colour, for CW5 and LuxCore's sun colour."""
     return tone.display(_auto(image), 0.0, _unbalanced(tunables))[0]
@@ -77,19 +85,19 @@ def matched_image(image: LinearImage, tunables: dict, column: str, ev: float) ->
     if column not in COLUMNS:
         raise ValueError(f"unknown column {column!r}")
     own = _unbalanced(tunables) if column == "unbalanced" else tunables
-    curve = "neutral" if column == "neutral" else None
+    curve = OTHER_CURVE if column == "other" else None
     auto = tone.display(_auto(image), 0.0, own, curve=curve)[1]
     return tone.display(_auto(image), ev - auto, own, curve=curve)[0]
 
 
 def column_image(image: LinearImage, tunables: dict, column: str) -> np.ndarray:
-    """`column` of `image` at its own automatic exposure (the curve round's Neutral is matched to AgX's mid-grey)."""
+    """`column` of `image` at its own automatic exposure."""
     if column == "new":
         return new_image(image, tunables)
     if column == "today":
         return today_image(image, tunables)
-    if column == "neutral":
-        return neutral_image(image, tunables, matched=False)
+    if column == "other":
+        return other_image(image, tunables)
     if column == "unbalanced":
         return unbalanced_image(image, tunables)
     raise ValueError(f"unknown column {column!r}")
@@ -197,10 +205,10 @@ def parse_rules(markdown: str) -> list[Rule]:
 SECTION_PAGES = {"A": ("1-colour", "Colour and white balance"), "B": ("2-tone", "Tone mapping"),
                  "C": ("3-exposure", "Exposure"), "D": ("4-materials", "Materials"), "E": ("5-light", "Light"),
                  "F": ("6-quality", "Image quality")}
-NEUTRAL_RULES = ("CW7", "CW8", "TM3", "EX2")  # also shown with PBR Neutral (spec §5.6)
+OTHER_CURVE_RULES = ("CW7", "CW8", "TM3", "EX2")  # also shown with the other curve (spec §5.6)
 UNBALANCED_RULES = ("CW5",)  # also shown at D = 0, with W and its colour temperature (spec §5.6)
 LABELS = {"new": "GPU new", "today": "GPU today", "sunflow": "SunFlow", "yafaray": "YafaRay",
-          "neutral": "PBR Neutral", "unbalanced": "GPU new at D = 0"}
+          "other": {"agx": "AgX", "neutral": "PBR Neutral"}[OTHER_CURVE], "unbalanced": "GPU new at D = 0"}
 AUTO_LABEL = "automatic (as GPU Photo shows it)"
 FIXED_LABEL = "matched to SunFlow's brightness (comparison only)"
 KEY_FILE = "curve-round-key.json"
@@ -347,7 +355,7 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
                 windows: Callable[[Path], str] | None = None) -> dict:
     """The look pages of a comparison run, written into `out` (`<run>/look/`): index.html, one page per rule section
     (1-colour.html to 6-quality.html: each rule's text and its crops across the cases where it applies, columns GPU new
-    | GPU today | SunFlow | YafaRay, plus PBR Neutral on CW7, CW8, TM3 and EX2 and GPU new at D = 0 on CW5, the
+    | GPU today | SunFlow | YafaRay, plus the other curve on CW7, CW8, TM3 and EX2 and GPU new at D = 0 on CW5, the
     automatic/matched toggle and click-to-enlarge), look-rules.html (the teaching page: every EYE rule with its
     labelled pass and fail crops, or "no crop yet"), curve-round.html (the curve round's crops as unlabelled Left/Right
     pairs) and, outside `out`, `<run>/curve-round-key.json`. Images go under `out/img`, so every page opens offline;
@@ -374,7 +382,7 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     for letter, (page, label) in SECTION_PAGES.items():
         body = []
         for rule in sections.get(letter, []):
-            columns = ["new", "today", "sunflow", "yafaray"] + (["neutral"] if rule.id in NEUTRAL_RULES else []) \
+            columns = ["new", "today", "sunflow", "yafaray"] + (["other"] if rule.id in OTHER_CURVE_RULES else []) \
                 + (["unbalanced"] if rule.id in UNBALANCED_RULES else [])
             rows = [f'<h3>{E(entry["title"])} <span class="mode">({E(entry["case"])})</span></h3><div class="row">'
                     + "".join(_figure(writer, cases[entry["case"]], entry, column) for column in columns) + "</div>"

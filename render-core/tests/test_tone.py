@@ -45,7 +45,9 @@ def test_AC_31_1_highlights_are_not_clipped_flat():
     assert np.abs(rgb.astype(int) - rgb[..., :1]).max() <= 1  # grey stays grey (AgX's matrices: within a code, TM2)
     values = rgb[..., 0].reshape(PATCH, RAMP_STEPS, PATCH).mean(axis=(0, 2))
     assert np.all(np.diff(values) > 0), values
-    assert rgb.max() < 255, values
+    # PBR Neutral (Suhayb's pick, Task 16) rolls off shorter than AgX: the top step sits at 253.6, where the dither
+    # lifts single pixels by a code; the patches stay apart and below 255
+    assert values.max() < 255, values
     clipped, _ = tone.display(image(radiance, "linear"), 0.0, TUNABLES)
     assert (clipped[0, :, 0] == 255).sum() > 1  # without the curve the highlights are flat
 
@@ -97,7 +99,9 @@ def test_display_returns_the_auto_ev_only_for_auto():
         assert tone.display(image(radiance, tonemap), 0.5, TUNABLES)[1] == 0.0
     rgb, auto = tone.display(image(radiance), 0.5, TUNABLES)
     assert auto == tone.auto_ev(radiance, TUNABLES) != 0.0
-    assert np.array_equal(rgb, tone.dither_quantise(tone.agx(radiance * np.float32(2.0 ** (auto + 0.5))) * 255))
+    # the product curve: PBR Neutral since Suhayb's curve round (Plan 3 Task 16)
+    assert np.array_equal(rgb, tone.dither_quantise(tone.srgb_encode(tone.pbr_neutral(
+        radiance * np.float32(2.0 ** (auto + 0.5)))) * 255))
 
 
 def test_unlit_excluded_pixels_do_not_move_auto_ev():
@@ -613,6 +617,32 @@ from dataclasses import replace  # noqa: E402
 from sunroom_render import white_point  # noqa: E402
 
 D = TONE["whiteBalanceDegree"]
+NEUTRAL_MID_GREY = 105  # PBR Neutral's code for 18 % grey (evidence TM7): 0.18 - 0.04 = 0.14, sRGB-encoded
+# PBR Neutral's grey ramp (its formula, then sRGB): stops from 0.18 -> code, the product curve's TM5/TM6 anchors
+NEUTRAL_ANCHORS = {-4: 3, -2: 30, 0: 105, 2: 215, 3: 248, 4: 252, 6: 254}
+
+
+def product(x):
+    """The product curve's display values (PBR Neutral, sRGB-encoded), for the oracles of `auto`."""
+    return tone.srgb_encode(tone.pbr_neutral(x))
+
+
+def test_AC_31_4_pbr_neutral_ships_as_the_product_curve():
+    """Suhayb's curve round (Plan 3 Task 16, 23 Nov 2026): PBR Neutral won 5 pairs to AgX's 0 (2 can't tell)."""
+    assert tone.PRODUCT_CURVE == "neutral"
+
+
+def test_AC_31_4_tm5_tm6_tm7_the_product_grey_ramp_follows_the_neutral_anchors():
+    """A grey card at each stop from 0.18, metered at the reference light, through `display` (dithered): within 1 code
+    of PBR Neutral's anchors; +3 stops (1.44) reads 248."""
+    reference = 50.0
+    tunables = tunables_with(referenceLuminance=reference)
+    for stops, code in NEUTRAL_ANCHORS.items():
+        card = grey(reference * 2.0 ** stops, (16, 16))  # after exposure: 0.18 x 2^stops
+        rgb, _ = tone.display(replace(image(card), metered_luminance=reference), 0.0, tunables)
+        assert abs(rgb.astype(float).mean() - code) <= 1, (stops, rgb.mean(), code)
+
+
 COOL_WHITE = np.array([1.2, 1.0, 0.7])  # not neutral; scaled to Y = 1 where used
 
 
@@ -636,7 +666,7 @@ def test_AC_31_4_auto_is_white_balance_exposure_agx_then_dither():
     rgb, auto = tone.display(img, ev, TUNABLES)
     assert auto == tone.exposure_for(metered, TUNABLES)
     scaled = colorimetry.adapt(radiance, w, D) * np.float32(2.0 ** (tone.exposure_for(metered, TUNABLES) + ev))
-    np.testing.assert_array_equal(rgb, tone.dither_quantise(tone.agx(scaled) * 255, None))
+    np.testing.assert_array_equal(rgb, tone.dither_quantise(tone.srgb_encode(tone.pbr_neutral(scaled)) * 255, None))
 
 
 def test_AC_31_3_without_a_white_point_auto_tones_unbalanced():
@@ -676,11 +706,11 @@ def test_AC_12_3_a_partly_covered_frame_pixel_tones_like_its_balanced_background
     img = frame_pixel_image(coverage, background, sky_light, sky_colour, w, metered)
     rgb, auto = tone.display(img, 0.0, TUNABLES)
     scale = np.float32(2.0 ** auto)
-    expected = (1 - coverage) * tone.agx(colorimetry.adapt(background, w, D) * scale) * 255 + coverage * sky_colour * 255
+    expected = (1 - coverage) * product(colorimetry.adapt(background, w, D) * scale) * 255 + coverage * sky_colour * 255
     assert np.abs(rgb.astype(float) - expected).max() <= 1, (rgb[0, 0], expected)
     m = colorimetry.adaptation_matrix(w, D)
     wrong_rest = np.maximum(m @ ((1 - coverage) * background + sky_light) - sky_light, 0) * scale / (1 - coverage)
-    wrong = (1 - coverage) * tone.agx(wrong_rest) * 255 + coverage * sky_colour * 255
+    wrong = (1 - coverage) * product(wrong_rest) * 255 + coverage * sky_colour * 255
     assert np.abs(wrong - expected).max() >= 3, (wrong, expected)  # the values chosen tell the two apart
 
 
@@ -703,12 +733,14 @@ def test_AC_31_3_sky_and_unlit_pictures_are_not_white_balanced():
 
 @pytest.mark.parametrize("adaptation", [0.0, 0.5, 1.0])
 def test_AC_31_1_an_18_percent_card_at_the_reference_light_reads_mid_grey(adaptation):
+    """Under the product curve, PBR Neutral since Suhayb's pick (key 0.18 stays: the mid-grey rule is on scene-linear
+    values), an 18 % card under the reference light reads 105 (TM7 for Neutral; AgX read it 127)."""
     light = 60.0
     reading = white_point.GREY_CARD * light
     card = grey(0.18 * light, (16, 16))
     tunables = tunables_with(adaptation=adaptation, referenceLuminance=reading)
     rgb, _ = tone.display(replace(image(card), metered_luminance=reading), 0.0, tunables)
-    assert abs(rgb.astype(int) - 127).max() <= 1, np.unique(rgb)
+    assert abs(rgb.astype(int) - NEUTRAL_MID_GREY).max() <= 1, np.unique(rgb)
 
 
 def test_AC_31_1_white_paint_reads_lighter_than_dark_wood_under_the_same_light():
@@ -730,7 +762,8 @@ def test_AC_31_4_the_curve_keyword_tones_auto_with_pbr_neutral():
     rgb, auto = tone.display(img, -0.3, TUNABLES, curve="neutral")
     scaled = radiance * np.float32(2.0 ** (auto - 0.3))
     np.testing.assert_array_equal(rgb, tone.dither_quantise(tone.srgb_encode(tone.pbr_neutral(scaled)) * 255))
-    np.testing.assert_array_equal(tone.display(img, -0.3, TUNABLES, curve="agx")[0], tone.display(img, -0.3, TUNABLES)[0])
+    np.testing.assert_array_equal(tone.display(img, -0.3, TUNABLES, curve="neutral")[0],
+                                  tone.display(img, -0.3, TUNABLES)[0])  # the product curve since Task 16
     with pytest.raises(ValueError):
         tone.display(img, 0.0, TUNABLES, curve="aces")
 
@@ -771,7 +804,7 @@ def test_AC_31_3_record_says_how_the_image_was_toned():
     w = unit_y(COOL_WHITE)
     incident = tone.record(replace(image(random_radiance()), white_point=w, metered_luminance=12.5), -5.0, 0.3,
                            TUNABLES)
-    assert incident == {"curve": "agx", "key": TONE["key"], "adaptation": TONE["adaptation"],
+    assert incident == {"curve": tone.PRODUCT_CURVE, "key": TONE["key"], "adaptation": TONE["adaptation"],
                         "referenceLuminance": TONE["referenceLuminance"], "whiteBalanceDegree": D,
                         "meteredLuminance": 12.5, "meter": "incident", "whitePoint": w.tolist(), "autoEV": -5.0,
                         "exposureEV": 0.3}
@@ -794,5 +827,5 @@ def test_AC_12_3_a_frame_pixel_before_a_saturated_sky_tones_like_its_balanced_ba
     img = frame_pixel_image(coverage, background, sky_light, sky_colour, w, metered)
     rgb, auto = tone.display(img, 0.0, TUNABLES)
     scale = np.float32(2.0 ** auto)
-    expected = (1 - coverage) * tone.agx(colorimetry.adapt(background, w, D) * scale) * 255 + coverage * sky_colour * 255
+    expected = (1 - coverage) * product(colorimetry.adapt(background, w, D) * scale) * 255 + coverage * sky_colour * 255
     assert np.abs(rgb.astype(float) - expected).max() <= 1, (rgb[0, 0], expected)

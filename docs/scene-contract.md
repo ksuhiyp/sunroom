@@ -763,12 +763,14 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, r
   metered, and for files before 0.4.0), `key` **0.18** (photographic middle grey, AgX's code 127),
   `referenceLuminance` **159.71**, the median incident reading of the four golden day homes in the run
   `...\compare\20261123-005036` (Example7 276.421, Modern Flat 16.286, Tiny Flat 43.001, Alps Hotel 1877.810; none
-  metered reflected), and `adaptation` **0.763**. Band (a) is gone (spec §5.3); bands (b) 35–70 % and (c) ≤ 1 % are
+  metered reflected), and `adaptation` **0.816** under PBR Neutral, the product curve since Suhayb's curve round
+  (23 Nov 2026: PBR Neutral 5 pairs, AgX 0, can't tell 2; 0.763 was derived first under AgX). Band (a) is gone (spec §5.3); bands (b) 35–70 % and (c) ≤ 1 % are
   `checks.nightOverDayMin`/`Max` and `checks.windowClipMax`. Re-toning the run's `final.npz` offline for `adaptation`
-  0 to 1 in steps of 0.001 found **no value meeting (b) for all three night pairs** (Example7's night needs ≥ 0.767,
-  Modern Flat's ≤ 0.758; (c) is 0 % everywhere); 0.763 is the largest smallest margin: Example7 at night **34.3 %**,
-  Modern Flat at night **70.7 %**, with its ceiling light off **48.7 %**. Suhayb kept the band and accepted both
-  0.7-point misses (23 Nov 2026, `docs/decisions.md`). `key` cancels in these ratios, so it could not help. **Set again
+  0 to 1 in steps of 0.001 found **no value meeting (b) for all three night pairs**, under either curve: under AgX
+  Example7's night needs ≥ 0.767 and Modern Flat's ≤ 0.758 (best 0.763: 34.3 % and 70.7 %); under PBR Neutral ≥ 0.821
+  and ≤ 0.808, and 0.816 has the largest smallest margin: Example7 at night **33.7 %**, Modern Flat at night
+  **71.3 %**, with its ceiling light off **43.7 %**; (c) at most 0.12 %. Suhayb kept the band and accepted both misses
+  each time (23 Nov 2026, `docs/decisions.md`). `key` cancels in these ratios, so it could not help. **Set again
   by the look fixes' fix wave (21 Nov 2026)**, after the sky
   composite kept the coverage apart from the glass's transmission (§7: clean, undimmed panes) and shiny pieces kept
   their colour (§5): `key` **0.1275** (unchanged), `adaptation` **0.82**, `referenceLuminance` **208.13**,

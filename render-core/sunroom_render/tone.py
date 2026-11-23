@@ -5,8 +5,9 @@
 For the package's `imagePipeline.tonemap` `auto` (what GPU Photo writes; renderer 0.4.0, spec §5.4), `display` does, in
 this order: white balance (the radiance and the sky's radiance adapted to the image's measured white point W in CAT16
 cone space at `tone.whiteBalanceDegree`, colorimetry.adapt; none when the image has no W, as files before 0.4.0), the
-exposure scale 2^(auto_EV + exposure_EV), the sky take-out and the background un-weighting, the curve (AgX, display-
-encoded, no second encode; or PBR Neutral then sRGB for the pages' `curve="neutral"`), the unlit and sky pictures put
+exposure scale 2^(auto_EV + exposure_EV), the sky take-out and the background un-weighting, the curve (PRODUCT_CURVE:
+PBR Neutral then sRGB, Suhayb's pick; or AgX, display-encoded with no second encode, for `curve="agx"`), the unlit
+and sky pictures put
 back in display space (never white-balanced), and one dithered quantisation to 8 bits (dither_quantise). `filmic` and
 `linear` scale by 2^exposure_EV only, apply the filmic curve or a clip to [0, 1] and the sRGB encoding, with no white
 balance and no meter, then the same dither. The automatic exposure follows the image only partly:
@@ -47,8 +48,10 @@ from sunroom_render.colorimetry import adaptation_matrix
 from sunroom_render.linear_image import LinearImage
 
 TONEMAPS = ("auto", "filmic", "linear")  # imagePipeline.tonemap (schema)
-CURVES = ("agx", "neutral")  # the curves of `auto`: AgX ships; PBR Neutral is for the pages' curve round
-PRODUCT_CURVE = "agx"
+CURVES = ("agx", "neutral")  # the curves of `auto`
+# PBR Neutral ships: Suhayb's curve round of 23 Nov 2026 (Plan 3 Task 16) picked it over AgX on 5 pairs of 7 (2 can't
+# tell); AgX stays for the pages' comparison column
+PRODUCT_CURVE = "neutral"
 _REC709 = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)  # luminance of linear Rec. 709 (sRGB) primaries
 _SRGB_KNEE = 0.0031308  # IEC 61966-2-1: the curve is linear below this
 # Ruling R20: the sky seen through glass shows the picture's colour with the glass's hue only, undimmed (design section 8,
@@ -153,17 +156,22 @@ def agx(x: np.ndarray) -> np.ndarray:
 def pbr_neutral(x: np.ndarray) -> np.ndarray:
     """Khronos PBR Neutral of linear Rec. 709 colours (..., 3): linear values in [0, 1], to be sRGB-encoded by the
     caller. A colour whose channels lie in 0.08-0.76 comes out as itself less the 4 % specular offset; brighter ones are
-    compressed toward white without a hue shift. A negative value is black."""
-    x = np.maximum(np.asarray(x, dtype=np.float64), 0)
-    low = x.min(axis=-1, keepdims=True)
-    c = x - np.where(low < 0.08, low - 6.25 * low * low, 0.04)
-    peak = c.max(axis=-1, keepdims=True)
-    d = 1 - _NEUTRAL_START
-    compressing = np.maximum(peak, _NEUTRAL_START)  # the compressed branch only, where peak >= the start
-    new_peak = 1 - d * d / (compressing + d - _NEUTRAL_START)
-    g = 1 - 1 / (_NEUTRAL_DESATURATION * (compressing - new_peak) + 1)
-    compressed = c * (new_peak / compressing) * (1 - g) + new_peak * g
-    return np.clip(np.where(peak < _NEUTRAL_START, c, compressed), 0, 1)
+    compressed toward white without a hue shift. A negative value is black. Float32 in, float32 out (a 1024 x 768
+    preview tones within TH-04/4); the compression runs on the pixels that need it only."""
+    x = np.asarray(x)
+    dtype = np.float32 if x.dtype == np.float32 else np.float64
+    c = np.maximum(x.astype(dtype, copy=True), 0)
+    low = np.minimum(np.minimum(c[..., 0], c[..., 1]), c[..., 2])
+    c -= np.where(low < 0.08, low - dtype(6.25) * low * low, dtype(0.04))[..., None]
+    peak = np.maximum(np.maximum(c[..., 0], c[..., 1]), c[..., 2])
+    compress = peak >= _NEUTRAL_START
+    if compress.any():
+        top = peak[compress]
+        d = dtype(1 - _NEUTRAL_START)
+        new_peak = 1 - d * d / (top + d - dtype(_NEUTRAL_START))
+        g = 1 - 1 / (dtype(_NEUTRAL_DESATURATION) * (top - new_peak) + 1)
+        c[compress] = c[compress] * (new_peak / top * (1 - g))[:, None] + (new_peak * g)[:, None]
+    return np.clip(c, 0, 1)
 
 
 def neutral_matching_ev() -> float:

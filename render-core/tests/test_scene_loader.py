@@ -1574,14 +1574,14 @@ def composite_expected(image, exposure_ev):
     """What the sky composite should show at each pixel, worked out here from the layers (design section 6.3, contract
     section 13), for an image without unlit layers: (1 - s) x the toned background + s x D x 255, the background being
     (radiance - the sky's radiance) / (1 - s) at the image's exposure, D the picture's colour the composite paints
-    (through the glass's tint). Changed on purpose in Plan 3: `auto` is AgX, already display-encoded (no second sRGB
-    encode), and the 8-bit result is dithered with the window's coverage, as display() does."""
+    (through the glass's tint). Changed on purpose in Plan 3: `auto`'s curve is PBR Neutral then sRGB (Suhayb's pick of
+    23 Nov over AgX), and the 8-bit result is dithered with the window's coverage, as display() does."""
     _, auto = tone.display(image, exposure_ev, CONFIG.tunables)  # the automatic EV only
     scale = np.float32(2.0 ** (auto + exposure_ev))
     s = np.clip(image.sky_mask, 0, 1)[..., None]
     rest = np.maximum(image.radiance - image.sky_radiance, 0) * scale
     background = np.where(s < 1, rest / np.maximum(1 - s, np.float32(1e-6)), 0)
-    codes = (1 - s) * tone.agx(background) * 255 + s * image.sky_colour * 255
+    codes = (1 - s) * tone.srgb_encode(tone.pbr_neutral(background)) * 255 + s * image.sky_colour * 255
     return tone.dither_quantise(codes, s[..., 0]).astype(float)
 
 

@@ -313,6 +313,21 @@ public final class WinTestKit {
     return run("taskkill", "/PID", String.valueOf(pid), "/F");
   }
 
+  /**
+   * Whether a process with this id has left the process list within {@code limitSeconds}: a process ended by
+   * {@code taskkill /F} stays listed while Windows tears it down (about 0.4 s for a GPU renderer, Plan 3 Task 13).
+   */
+  public static boolean awaitGone(long pid, double limitSeconds) throws Exception {
+    long limit = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.round(limitSeconds * 1000));
+    while (alive(pid)) {
+      if (System.nanoTime() >= limit) {
+        return false;
+      }
+      Thread.sleep(100);
+    }
+    return true;
+  }
+
   /** Fails if a process with this id still runs once {@code limitSeconds} have passed. */
   public static void assertGone(long pid, double limitSeconds) throws Exception {
     long limit = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.round(limitSeconds * 1000));

@@ -44,7 +44,7 @@ NO_GPU = Probe(luxcore=pyluxcore.Version(), devices=[], optix=False, notes=[])
 DONE_KEYS = {"type", "images", "stopped", "device", "deviceName", "samples", "times", "vramPeakMB", "notes",
              "sceneReused", "exposure"}
 TIMES_KEYS = {"load_s", "start_s", "firstSample_s", "render_s", "denoise_s"}
-EXPOSURE_KEYS = {"tonemap", "auto_EV", "exposure_EV"}
+EXPOSURE_KEYS = {"tonemap", "auto_EV", "exposure_EV", "whitePoint", "meter"}  # Plan 3 adds the last two
 FRAME_KEYS = {"type", "image", "seq", "samples", "target", "progress", "elapsed_s", "exposure_EV"}
 
 # What pyluxcore.GetOpenCLDeviceList() returns on the Windows PC (Task 1): the GPU three times, a useless CPU device
@@ -750,8 +750,11 @@ def test_AC_12_3_a_reused_scene_still_writes_the_sky_layers(tmp_path, probe):
 # moves on (the look fixes' Task 6 set 0.1275, 0.818 and 196.151, their fix wave 0.1275, 0.82 and 208.13;
 # docs/scene-contract.md section 13)
 PLAN2_TONE = {"key": 0.105, "adaptation": 0.85, "referenceLuminance": 191.402}
-PLAN2_TONED = {0.7: "d6c8ad73310553ced8ff8a8957b00da2d5261a2c9ef38292d7e0d81768b24991",
-               -1.3: "acc7d7062b75346f376d6654cdae6bbee05f5d6e3734305baba72466923094ac"}
+# Changed on purpose in Plan 3 (renderer 0.4.0): `auto` is PBR Neutral (Suhayb's pick of 23 Nov), dithered, and a
+# file without a white point is toned at D = 0 by the reflected meter, so these are the 0.4.0 images of the 0.2.0 file,
+# not the ones 0.2.0 made
+PLAN2_TONED = {0.7: "e2b16d97e10d1e376358a613f5d2c30f923078b1893313d02dca5a0e1be4aebe",
+               -1.3: "9ed79c3e1a745e24bf73da6b319461c32a7681ab16310ceb799c15cb27e80dbe"}
 
 
 def plan2_npz_layers():
@@ -767,8 +770,10 @@ def plan2_npz_layers():
 
 
 def test_a_plan2_npz_still_retones(tmp_path):
-    """Review focus 4: a finished job of renderer 0.2.0 (final.npz without sky layers) re-tones after the upgrade to
-    exactly the image 0.2.0 made of it, byte for byte, at any exposure, at the tone values 0.2.0 ran with."""
+    """Review focus 4: a finished job of renderer 0.2.0 (final.npz without sky layers) still re-tones after the
+    upgrade, reproducibly, byte for byte, at any exposure, at the tone values 0.2.0 ran with. Since 0.4.0 `auto` is
+    PBR Neutral and a file without a white point is toned at D = 0 by the reflected meter, so the image is 0.4.0's, not
+    0.2.0's."""
     folder = tmp_path / "plan 2 jöb"
     folder.mkdir()
     with open(folder / "final.npz", "wb") as file:
@@ -789,8 +794,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
     pkg = engine.parse_package(engine.read_package(path))
     scene, stats = engine.build_scene(pkg, path.parent, CONFIG)
     values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": 2, "film.width": 1024,
-              "film.height": 768, "film.outputs.0.type": "RGB", "film.outputs.0.filename": str(tmp_path / "rgb.exr"),
-              **sky_layers.sky_film_outputs(1, tmp_path)}
+              "film.height": 768, **engine.film_outputs(tmp_path, False, False, True)}  # EMISSION: since Plan 3
     settings = pyluxcore.Properties()
     for name, value in values.items():
         settings.Set(pyluxcore.Property(name, value))
@@ -1742,11 +1746,12 @@ def test_a_cpu_job_never_asks_for_optix():
 @pytest.mark.parametrize("gpu", [True, False])
 def test_denoising_jobs_have_albedo_and_normal_film_outputs(gpu):
     """Global constraint: OIDN always gets ALBEDO and AVG_SHADING_NORMAL film outputs (guides; without them it smears
-    textures), on the GPU and on the CPU; a job that does not denoise has neither."""
+    textures), on the GPU and on the CPU. Changed on purpose in Plan 3: every job has ALBEDO (and DIRECT_DIFFUSE and
+    EMISSION), which the white point and the meter read; a job that does not denoise has no AVG_SHADING_NORMAL."""
     outputs = film_output_types(luxcore_settings(gpu=gpu, denoise=True))
     assert "ALBEDO" in outputs and "AVG_SHADING_NORMAL" in outputs
     outputs = film_output_types(luxcore_settings(gpu=gpu, denoise=False))
-    assert "ALBEDO" not in outputs and "AVG_SHADING_NORMAL" not in outputs
+    assert "ALBEDO" in outputs and "AVG_SHADING_NORMAL" not in outputs
 
 
 @pytest.mark.parametrize("denoise", [True, False])
@@ -1755,9 +1760,10 @@ def test_unlit_layers_are_film_outputs_only_for_a_scene_with_unlit_materials(gpu
     """T11: a scene with unlit materials adds the radiance their first hits carry (BY_MATERIAL_ID) and their coverage
     (MATERIAL_ID_MASK), both for UNLIT_ID, under output numbers the pipeline, the albedo and the normal outputs of OIDN
     do not use; a scene without them has neither (they cost film memory and a splat per sample). The outputs are never
-    written by LuxCore, but it wants a file name in a format it can write."""
+    written by LuxCore, but it wants a file name in a format it can write. (EMISSION, once checked absent here too, is on
+    every job's film since Plan 3.)"""
     plain = luxcore_settings(gpu=gpu, denoise=denoise)
-    assert not {"BY_MATERIAL_ID", "MATERIAL_ID_MASK", "EMISSION"} & set(film_output_types(plain))
+    assert not {"BY_MATERIAL_ID", "MATERIAL_ID_MASK"} & set(film_output_types(plain))
     settings = luxcore_settings(gpu=gpu, denoise=denoise, unlit=True)
     names = [name for name in settings.GetAllNames("film.outputs.") if name.endswith(".type")]
     by_type = {settings.Get(name).GetString(): name.removesuffix(".type") for name in names}
@@ -1775,19 +1781,20 @@ def test_unlit_layers_are_film_outputs_only_for_a_scene_with_unlit_materials(gpu
 @pytest.mark.parametrize("gpu", [True, False])
 def test_AC_12_3_sky_layers_are_film_outputs_only_for_a_day_sky_picture(gpu, denoise, unlit):
     """A job whose scene draws the sky picture by day adds the sky marker's light group (RADIANCE_GROUP for
-    SKY_MARKER_GROUP: the coverage) and EMISSION (the radiance of what the camera sees directly: the sky's share), under
-    output numbers no other output uses; a job without them has neither. They are never written, but LuxCore wants a
-    file name in a format it can write."""
+    SKY_MARKER_GROUP: the coverage) under an output number no other output uses; a job without it has none. It is never
+    written, but LuxCore wants a file name in a format it can write. Changed on purpose in Plan 3: EMISSION (the radiance
+    of what the camera sees directly: the sky's share) is on every job's film now (engine.film_outputs), so the sky adds
+    one output, not two."""
     plain = luxcore_settings(gpu=gpu, denoise=denoise, unlit=unlit)
-    assert not {"RADIANCE_GROUP", "EMISSION"} & set(film_output_types(plain))
+    assert "RADIANCE_GROUP" not in film_output_types(plain) and "EMISSION" in film_output_types(plain)
     settings = luxcore_settings(gpu=gpu, denoise=denoise, unlit=unlit, sky=True)
     names = [name for name in settings.GetAllNames("film.outputs.") if name.endswith(".type")]
     by_type = {settings.Get(name).GetString(): name.removesuffix(".type") for name in names}
-    assert len(names) == len(by_type) == len(film_output_types(plain)) + 2  # no existing output was overwritten
+    assert len(names) == len(by_type) == len(film_output_types(plain)) + 1  # no existing output was overwritten
     assert settings.Get(f"{by_type['RADIANCE_GROUP']}.id").GetInt() == SKY_MARKER_GROUP == 1
     for output in ("RADIANCE_GROUP", "EMISSION"):
         assert settings.Get(f"{by_type[output]}.filename").GetString().endswith(".exr")
-    assert sorted(film_output_types(settings)) == sorted(film_output_types(plain) + ["RADIANCE_GROUP", "EMISSION"])
+    assert sorted(film_output_types(settings)) == sorted(film_output_types(plain) + ["RADIANCE_GROUP"])
     assert pipelines(settings) == pipelines(plain)  # the sky layers add no image pipeline
 
 
@@ -1919,3 +1926,236 @@ def test_preparing_gpu_only_while_kernels_compile(tmp_path, probe, monkeypatch, 
     done, events, _ = render(package(tmp_path / "job"), probe, device="gpu")
     assert done["type"] == "done", done
     assert events.phases() == phases
+
+
+# ---- Plan 3 Task 6: ALBEDO, DIRECT_DIFFUSE and EMISSION on every job; the meter per preview and final ----
+
+from itertools import product  # noqa: E402
+
+from sunroom_render import colorimetry, white_point  # noqa: E402
+
+WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"
+PREVIEWS_BEFORE_STOP = 3  # frames of a long CPU render before the white-point agreement test stops it
+
+
+@pytest.mark.parametrize("denoise, unlit, sky", list(product([False, True], repeat=3)))
+def test_AC_31_3_film_outputs_are_numbered_once_each_whatever_the_flags(tmp_path, denoise, unlit, sky):
+    outputs = engine.film_outputs(tmp_path, denoise, unlit, sky)
+    numbers = sorted({int(name.split(".")[2]) for name in outputs})
+    assert numbers == list(range(len(numbers)))
+    types = [outputs[f"film.outputs.{n}.type"] for n in numbers]
+    assert len(types) == len(set(types)), types
+    assert {"RGB_IMAGEPIPELINE", "RGB", "ALBEDO", "DIRECT_DIFFUSE", "EMISSION"} <= set(types)
+    assert ("AVG_SHADING_NORMAL" in types) == denoise
+    assert ("MATERIAL_ID_MASK" in types) == unlit and ("BY_MATERIAL_ID" in types) == unlit
+    assert ("RADIANCE_GROUP" in types) == sky
+    assert all(f"film.outputs.{n}.filename" in outputs for n in numbers)
+
+
+def test_AC_31_3_a_day_job_records_a_warm_measured_white_point(tmp_path, probe):
+    """LuxCore's turbidity-6 sun is warm (look diagnosis: a white plane r/g 1.335 at 42.9 degrees): by day the measured
+    W has luminance 1 and more red than green, and `done` carries it as final.npz records it."""
+    done, _, _ = render(package(tmp_path / "job"), probe, device="cpu")
+    assert done["type"] == "done", done
+    image = LinearImage.load(tmp_path / "job" / "final.npz")
+    w = image.white_point
+    assert w is not None and colorimetry.REC709_Y @ w == pytest.approx(1, abs=1e-5)
+    assert w[0] / w[1] > 1, w
+    assert image.tone_record["meter"] == "incident"
+    assert image.metered_luminance is not None
+    assert done["exposure"]["whitePoint"] == pytest.approx(w.tolist())
+    assert done["exposure"]["meter"] == "incident"
+    assert_png_is_the_toned_npz(done, tmp_path / "job")
+
+
+def test_AC_31_3_a_night_job_under_a_white_lamp_measures_white(tmp_path, probe):
+    done, _, _ = render(package(tmp_path / "job", sun=False), probe, device="cpu")
+    assert done["type"] == "done", done
+    w = LinearImage.load(tmp_path / "job" / "final.npz").white_point
+    assert colorimetry.delta_uv(w, np.ones(3)) <= TUNABLES["checks"]["neutralWhiteDeltaUvMax"], w
+
+
+def test_AC_31_3_the_last_preview_and_the_final_agree_on_the_white_point(tmp_path, probe, monkeypatch):
+    """Review Focus 5: previews and the final read the raw (never denoised) outputs, so the last preview does not
+    turn a different colour at the end."""
+    seen, own_display = [], tone.display
+
+    def display(image, *args, **kwargs):
+        seen.append(image.white_point)
+        return own_display(image, *args, **kwargs)
+
+    monkeypatch.setattr(tone, "display", display)
+    jobs = []
+
+    def emit(event):
+        if event["type"] == "frame" and event["seq"] == PREVIEWS_BEFORE_STOP:
+            jobs[0].stop()
+
+    jobs.append(RenderJob(RenderRequest(edited_package(tmp_path / "job", quality=LONG_RENDER), device="cpu"), emit,
+                          CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done", done
+    assert len(seen) >= 2 and all(w is not None for w in seen)
+    assert colorimetry.delta_uv(seen[-2], seen[-1]) <= TUNABLES["checks"]["whitePointPreviewFinalDeltaUvMax"]
+
+
+def test_AC_31_3_a_job_stopped_before_it_rendered_tones_black_without_a_white_point(tmp_path, probe):
+    """Review Focus 2: the blank path writes no white point, says the meter was the reflected one, and stays black."""
+    job = RenderJob(RenderRequest(package(tmp_path / "stopped"), device="cpu"), Events(), CONFIG, probe)
+    job.stop()
+    done = job.run()
+    assert done["type"] == "done", done
+    image = LinearImage.load(tmp_path / "stopped" / "final.npz")
+    assert image.white_point is None and image.tone_record["meter"] == "reflected"
+    assert done["exposure"]["whitePoint"] is None and done["exposure"]["meter"] == "reflected"
+    assert png_rgb(tmp_path / "stopped" / "final.png").max() == 0
+
+
+def test_AC_31_3_nothing_to_meter_says_so_and_tones_unbalanced(tmp_path, probe, monkeypatch):
+    """Review Focus 1: when nothing in view can be measured the job says so once, records no white point and tones by
+    the reflected meter; the image is not black."""
+    monkeypatch.setattr(white_point, "meter", lambda *args, **kwargs: white_point.Metering(None, None, 0))
+    done, _, _ = render(package(tmp_path / "job"), probe, device="cpu")
+    assert done["type"] == "done", done
+    assert done["notes"].count(WHITE_POINT_NOTE) == 1, done["notes"]
+    image = LinearImage.load(tmp_path / "job" / "final.npz")
+    assert image.white_point is None and image.tone_record["meter"] == "reflected"
+    assert png_rgb(tmp_path / "job" / "final.png").mean() > 10
+
+
+def test_AC_31_3_white_balance_and_the_meter_cost_a_1024_x_768_preview_little(tmp_path, probe):
+    """TH-04 (preview gaps at most 1 s at 1024 x 768): reading the three light layers, metering and toning `auto`
+    costs at most a quarter of TH-04 more than toning `filmic` on the same radiance, on a real 1024 x 768 CPU film."""
+    path = package(tmp_path / "job", width=1024, height=768)
+    pkg = engine.parse_package(engine.read_package(path))
+    scene, _ = engine.build_scene(pkg, path.parent, CONFIG)
+    values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": 2, "film.width": 1024,
+              "film.height": 768, **engine.film_outputs(tmp_path, False, False, False)}
+    settings = pyluxcore.Properties()
+    for name, value in values.items():
+        settings.Set(pyluxcore.Property(name, value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    session.Start()
+    while not session.HasDone():
+        time.sleep(0.05)
+        session.UpdateStats()
+    session.Stop()
+    film = session.GetFilm()
+    radiance = np.empty((768, 1024, 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
+    radiance = np.ascontiguousarray(radiance[::-1])
+    best_extra = math.inf
+    for _ in range(3):
+        started = time.perf_counter()
+        tone.display(LinearImage(radiance, None, None, "filmic"), 0.0, TUNABLES)
+        without = time.perf_counter() - started
+        started = time.perf_counter()
+        direct, albedo, emission = engine.read_light_layers(film)
+        metering = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES)
+        tone.display(LinearImage(radiance, None, None, "auto", white_point=metering.white,
+                                 metered_luminance=metering.luminance), 0.0, TUNABLES)
+        best_extra = min(best_extra, time.perf_counter() - started - without)
+    assert metering.white is not None
+    print(f"white balance and meter, extra per 1024 x 768 preview {best_extra:.3f} s")
+    assert best_extra <= TH04 / 4
+
+
+# ---- Plan 3 Task 7: re-tone, --measure, sRGB-tagged PNGs ----
+
+import zipfile  # noqa: E402
+
+MEASURE_LAYERS = ("direct", "albedo", "emission")
+
+
+def plan3_v030_npz(folder):
+    """A renderer 0.3.0 final.npz: sky layers, no white point, no reading, no record."""
+    rng = np.random.default_rng(303)
+    height, width = 24, 32
+    sky = np.zeros((height, width), dtype=np.float32)
+    sky[4:12, 6:20], sky[3, 6:20] = 1.0, 0.4
+    layers = {"radiance": (rng.random((height, width, 3)) * 300).astype(np.float32), "tonemap": np.array("auto"),
+              "sky_mask": sky, "sky_colour": np.broadcast_to(np.float32([0.4, 0.6, 0.9]), (height, width, 3)).copy(),
+              "sky_radiance": (sky[..., None] * np.float32([9000, 12000, 16000])).astype(np.float32),
+              "sky_transmission": (sky > 0).astype(np.float32)}
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / "final.npz", "wb") as file:
+        np.savez(file, **layers)
+
+
+def test_AC_31_2_a_retone_at_the_same_exposure_reproduces_final_png(tmp_path, probe):
+    """Review Focus 4: a re-tone at the job's own exposure gives final.png back byte for byte, for a 0.4.0 job and for
+    a 0.3.0 file with sky layers and no white point (toned at D = 0 by the reflected meter, the same both times)."""
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder), probe, device="cpu")
+    assert done["type"] == "done", done
+    before = png_rgb(folder / "final.png")
+    assert engine.retone(folder, done["exposure"]["exposure_EV"], CONFIG)["image"] == str(folder / "final.png")
+    assert np.array_equal(png_rgb(folder / "final.png"), before)
+
+    old = tmp_path / "v030"
+    plan3_v030_npz(old)
+    image = LinearImage.load(old / "final.npz")
+    assert image.white_point is None and image.metered_luminance is None
+    record = tone.record(image, 0.0, 0.5, TUNABLES)
+    assert record["meter"] == "reflected" and record["whiteBalanceDegree"] == 0.0
+    toned = []
+    for _ in range(2):
+        assert engine.retone(old, 0.5, CONFIG)["image"] == str(old / "final.png")
+        toned.append(png_rgb(old / "final.png"))
+    assert np.array_equal(toned[0], toned[1])
+    assert np.array_equal(toned[0], tone.display(image, 0.5, TUNABLES)[0])
+
+
+def test_AC_31_3_a_retone_uses_the_stored_white_point_with_the_installed_degree(tmp_path, probe):
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder), probe, device="cpu")
+    assert done["type"] == "done", done
+    final, ev = png_rgb(folder / "final.png"), done["exposure"]["exposure_EV"]
+    image = LinearImage.load(folder / "final.npz")
+    assert image.white_point is not None
+    off = Config(CONFIG.thresholds, {**TUNABLES, "tone": {**TUNABLES["tone"], "whiteBalanceDegree": 0.0}})
+    engine.retone(folder, ev, off)
+    unbalanced = png_rgb(folder / "final.png")
+    assert np.array_equal(unbalanced, tone.display(image, ev, off.tunables)[0])
+    assert not np.array_equal(unbalanced, final)
+    engine.retone(folder, ev, CONFIG)
+    assert np.array_equal(png_rgb(folder / "final.png"), final)
+
+
+def run_cli(json_path, *extra):
+    return subprocess.run([sys.executable, "-m", "sunroom_render", "render", str(json_path), "--device", "cpu", *extra],
+                          capture_output=True, text=True, timeout=600)
+
+
+def test_UC_41_measure_writes_the_three_layers_only_when_asked(tmp_path):
+    """Tools (compare.py --summary) re-estimate the white point from the raw light layers: `render ... --measure` writes
+    measure.npz beside final.npz, uncompressed and without pickle; without the flag there is none."""
+    plain = package(tmp_path / "plain")
+    assert run_cli(plain).returncode == 0
+    assert not (tmp_path / "plain" / "measure.npz").exists()
+    measured = package(tmp_path / "measured")
+    run = run_cli(measured, "--measure")
+    assert run.returncode == 0, run.stdout[-500:]
+    file = tmp_path / "measured" / "measure.npz"
+    with zipfile.ZipFile(file) as archive:
+        assert all(entry.compress_type == zipfile.ZIP_STORED for entry in archive.infolist())
+    with np.load(file, allow_pickle=False) as layers:
+        assert set(layers.files) == set(MEASURE_LAYERS)
+        for name in MEASURE_LAYERS:
+            assert layers[name].shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
+            assert layers[name].dtype == np.float32
+        direct, albedo = layers["direct"], layers["albedo"]
+    assert direct.max() > 0 and 0 < albedo.max() <= 1.0001
+    w = LinearImage.load(tmp_path / "measured" / "final.npz").white_point
+    mask = white_point.light_mask(direct, albedo, None, None, None, TUNABLES)
+    np.testing.assert_allclose(white_point.estimate_white(direct, albedo, mask, TUNABLES), w, atol=0.02)
+
+
+def test_AC_31_4_pngs_carry_the_srgb_chunk(tmp_path, probe):
+    """final.png and preview.png say they are sRGB (rendering intent 0, perceptual), so a viewer that does not manage
+    colour on a wide-gamut panel does not oversaturate them (spec §5.4)."""
+    done, _, _ = render(package(tmp_path / "job"), probe, device="cpu")
+    assert done["type"] == "done", done
+    for name in ("final.png", "preview.png"):
+        with Image.open(tmp_path / "job" / name) as png:
+            assert png.info.get("srgb") == 0, name

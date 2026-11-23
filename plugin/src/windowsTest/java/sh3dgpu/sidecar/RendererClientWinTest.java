@@ -341,7 +341,9 @@ class RendererClientWinTest {
     double taskkill = seconds(killing);
     JobOutcome outcome = job.awaitFinished(JOB_LIMIT_S);
     double detected = seconds(killing, job.finishedNanos);
-    boolean gone = !alive(killedPid);
+    // Windows lists a killed process until it has torn it down (GPU context): gone within TH-06 of the kill
+    boolean gone = WinTestKit.awaitGone(killedPid, threshold("TH-06") - seconds(killing));
+    double goneAfter = seconds(killing);
 
     JobRecorder next = render(client, request(example7, "draft"), OWNER);   // the client starts a new renderer
     JobOutcome nextOutcome = next.awaitFinished(JOB_LIMIT_S);
@@ -354,6 +356,7 @@ class RendererClientWinTest {
     metrics.put("taskkill_s", round3(taskkill));
     metrics.put("TH-06", threshold("TH-06"));
     metrics.put("killedProcessGone", gone);
+    metrics.put("killedProcessGone_s", round3(goneAfter));
     metrics.put("nextRender", nextOutcome.toString());
     metrics.put("nextRender_s", round3(seconds(next.sentNanos, next.finishedNanos)));
     metrics.put("newProcess", nextPid != killedPid);

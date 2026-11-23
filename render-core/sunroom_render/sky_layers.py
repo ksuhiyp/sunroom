@@ -44,18 +44,16 @@ REBASE_RADIUS_PX = 3  # a rim pixel of a denoised image takes its background fro
 
 
 def sky_film_outputs(first: int, folder: Path) -> dict[str, object]:
-    """LuxCore film outputs `film.outputs.<first>` and `<first + 1>` for the sky by day (AC-12-3): RADIANCE_GROUP for the
-    sky marker's group (scene_loader.SKY_MARKER_GROUP), the marker's radiance x the share of each pixel's camera paths
-    that reach the environment directly or through architectural glass (x the glass's transmission), and EMISSION, the
-    radiance of the lights the camera sees there, the sky's share of the pixel; `read_sky_layers` reads them. `first` must
-    be above the numbers of the outputs the job already has. Neither is ever written (the engine saves its own images),
-    but LuxCore wants a file name in a format it can write: `.exr`."""
+    """LuxCore film output `film.outputs.<first>` for the sky by day (AC-12-3): RADIANCE_GROUP for the sky marker's group
+    (scene_loader.SKY_MARKER_GROUP), the marker's radiance x the share of each pixel's camera paths that reach the
+    environment directly or through architectural glass (x the glass's transmission); `read_sky_layers` reads it with
+    EMISSION, the radiance of the lights the camera sees there, which every job's film has since Plan 3
+    (engine.film_outputs numbers both). `first` must be above the numbers of the outputs the job already has. It is never
+    written (the engine saves its own images), but LuxCore wants a file name in a format it can write: `.exr`."""
     return {
         f"film.outputs.{first}.type": "RADIANCE_GROUP",
         f"film.outputs.{first}.id": SKY_MARKER_GROUP,
         f"film.outputs.{first}.filename": str(Path(folder) / "sky-mark.exr"),
-        f"film.outputs.{first + 1}.type": "EMISSION",
-        f"film.outputs.{first + 1}.filename": str(Path(folder) / "sky-emission.exr"),
     }
 
 
@@ -85,9 +83,11 @@ def sky_view(picture: bytes, render: dict) -> SkyView:
     return SkyView(picture_along(pixels, rays), beside_sun)
 
 
-def read_sky_layers(film, view: SkyView) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """The sky layers of a film that has `sky_film_outputs`: (mask, colour, radiance, transmission), float32, top row
-    first.
+def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                                                                  np.ndarray]:
+    """The sky layers of a film that has `sky_film_outputs` and an EMISSION output: (mask, colour, radiance,
+    transmission), float32, top row first. `emission` is that EMISSION already read, top row first
+    (engine.read_light_layers), or None to read it here.
 
     `mask` (height, width) is how much of each pixel the sky covers, 0 to 1, whatever the glass passes
     (`coverage_and_transmission`), and 0 at the sun. `colour` (height, width, 3) is the picture's colour from `view`, through
@@ -100,14 +100,16 @@ def read_sky_layers(film, view: SkyView) -> tuple[np.ndarray, np.ndarray, np.nda
     height, width = film.GetHeight(), film.GetWidth()
     marked = np.empty((height, width, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, marked, SKY_MARKER_GROUP)
-    emitted = np.empty((height, width, 3), dtype=np.float32)
-    film.GetOutputFloat(pyluxcore.FilmOutputType.EMISSION, emitted)
-    seen = marked[::-1] / np.float32(SKY_MARKER_RADIANCE)  # LuxCore's rows run bottom-up
+    if emission is None:
+        emitted = np.empty((height, width, 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.EMISSION, emitted)
+        emission = emitted[::-1]  # LuxCore's rows run bottom-up
+    seen = marked[::-1] / np.float32(SKY_MARKER_RADIANCE)
     coverage, transmission = coverage_and_transmission(seen)
     mask = coverage * view.beside_sun
     sky = mask > 0
     radiance = np.zeros((height, width, 3), dtype=np.float32)
-    radiance[sky] = emitted[::-1][sky]
+    radiance[sky] = emission[sky]
     clearest = _largest(transmission)
     glass = np.where(sky, clearest, 0).astype(np.float32)
     tint = transmission / np.maximum(clearest, np.float32(1e-30))[..., None]

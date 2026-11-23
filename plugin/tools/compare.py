@@ -61,7 +61,7 @@ from urllib.parse import quote
 import numpy as np
 from PIL import Image
 
-from sunroom_render import tone
+from sunroom_render import colorimetry, tone, white_point
 from sunroom_render.linear_image import LinearImage
 
 REPO = Path(__file__).resolve().parents[2]
@@ -159,11 +159,13 @@ class Case:
     package: Path  # the `.sh3d_render.json` of the GPU package, in WSL
     sunflow_png: Path  # the reference, in WSL
     info: dict  # case.json
+    yafaray_png: Path | None = None  # YafaRay's image, in WSL (Plan 3; None when it could not render or before Plan 3)
 
 
 def read_cases(root: Path, ids: list[str] | None = None, convert: Callable[[str], Path] | None = None) -> list[Case]:
     """The cases under `root` (`<id>/case.json` beside the package), in the order of `ids` or by id. `convert` turns the
-    Windows path of `sunflowPng` into one that WSL opens (default `wslpath -u`)."""
+    Windows paths of `sunflowPng` and `yafarayPng` (optional: null, or absent from an older case.json) into ones that
+    WSL opens (default `wslpath -u`)."""
     convert = convert or wsl_path
     cases = {}
     for case_json in sorted(Path(root).glob("*/case.json")):
@@ -171,14 +173,17 @@ def read_cases(root: Path, ids: list[str] | None = None, convert: Callable[[str]
         packages = sorted(case_json.parent.glob("*.sh3d_render.json"))
         if len(packages) != 1:
             raise RuntimeError(f"{case_json.parent} holds {len(packages)} packages, not one")
-        cases[info["id"]] = Case(info["id"], packages[0], convert(info["sunflowPng"]), info)
+        yafaray = info.get("yafarayPng")
+        cases[info["id"]] = Case(info["id"], packages[0], convert(info["sunflowPng"]), info,
+                                 None if yafaray is None else convert(yafaray))
     return [cases[i] for i in ids if i in cases] if ids is not None else list(cases.values())
 
 
 def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) -> dict:
     """Renders the case into `run/<id>/gpu/` with `render(package, folder)` (which returns the renderer's `done` event
-    and leaves final.png and final.npz in `folder`) and writes its three images. Returns its report entry; a case
-    that cannot be rendered or compared gets None numbers and says why in `notes`."""
+    and leaves final.png and final.npz in `folder`) and writes its three images, and YafaRay's as `yafaray.png` when the
+    case has one (else a note says why not; it never fails the case). Returns its report entry; a case that cannot be
+    rendered or compared gets None numbers and says why in `notes`."""
     folder = run / case.id
     report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": []}
     notes = report["notes"]
@@ -187,6 +192,12 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
         return report
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(case.sunflow_png, folder / "sunflow.png")
+    if case.yafaray_png is not None and case.yafaray_png.is_file():
+        shutil.copyfile(case.yafaray_png, folder / "yafaray.png")
+    else:
+        why = case.info.get("yafarayNote") or (f"no image at {case.yafaray_png}" if case.yafaray_png is not None
+                                               else "no YafaRay reference in case.json")
+        notes.append(f"YafaRay: not available ({why})")
     gpu = folder / "gpu"
     gpu.mkdir(exist_ok=True)
     try:
@@ -519,13 +530,98 @@ LOOK_BOXES = {
     "sky": {"tiny-flat-35m2": ((4, 4, 76, 70),), "example7": ((200, 8, 310, 100),)},
     "wall": {"example7-night": ((560, 30, 700, 110),)},
 }
-DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel", "modern-flat-ceiling-off")  # rule (a)
+DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel", "modern-flat-ceiling-off")  # grain's days
 GOLDEN_DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel")  # tone.referenceLuminance's median
 # rule (b): a night and its day; Modern Flat at night with the ceiling light off beside its day with it off (the
 # ceiling light's night pair, look fixes design §6.4)
 NIGHT_PAIRS = {"example7-night": "example7", "modern-flat-night": "modern-flat",
                "modern-flat-night-ceiling-off": "modern-flat-ceiling-off"}
 NIGHT_SKY_CASE = "example7-night"  # the night factor's rule
+
+
+# The look checks' measures (Plan 3, spec §5.6); the bars are `checks` in config/tunables.json
+LUMA = np.array([0.2126, 0.7152, 0.0722])  # display luma: Rec. 709 weights on the 8-bit codes
+TM5_PERCENTILE = 1  # TM5: the darkest shadows are this percentile of the display luma
+FLAT_WHITE_CODE = 254  # TM6: a pixel with every channel at or above this is flat white
+SUN_PATCH_FACTOR = 8  # TM6: a sun patch has Y(direct) above this many times its median over the light mask
+WHITE_WALL_ALBEDO_MIN = 0.6  # the white wall: albedo's lowest channel at least this...
+WHITE_WALL_NEUTRAL_MAX = 1.1  # ... and its highest over its lowest at most this (neutral)
+WHITE_WALL_PIXELS_MIN = 500  # fewer such pixels: the case has no white wall to measure
+CW1_ALBEDO_Y_MIN = 0.3  # CW1: neutral albedos (as the white wall's) of at least this luminance
+CW1_CHROMA_MIN = 1.0  # CW1: below this C*ab at D = 0 the light has no tint to keep, and the ratio says nothing
+MEASURE = "measure.npz"  # the raw light layers the renderer writes with --measure (renderer_command)
+COLOUR_CHART_BLOCK = 8  # pixels a side of a ColorChecker patch in the colour chart's image
+
+
+def renderer_command(renderer: str, scene: str, preset: str) -> list[str]:
+    """The Windows command that renders the package `scene` with the installed renderer's CLI, asking for the measure
+    layers (measure.npz) the look checks read."""
+    return ["cmd.exe", "/c", "call", renderer, "render", scene, "--preset", preset, "--measure"]
+
+
+def white_point_sensitivity(direct, albedo, mask, tunables) -> dict:
+    """How much the white point moves with the framing: W estimated again (white_point.estimate_white) on the left,
+    right, top and bottom halves of the frame; the largest CIE 1960 uv distance between any two of them and the range
+    of their colour temperatures. Both None when fewer than two halves have a white point."""
+    height, width = mask.shape
+    halves = []
+    for part in (np.s_[:, : width // 2], np.s_[:, width // 2:], np.s_[: height // 2, :], np.s_[height // 2:, :]):
+        half = np.zeros_like(mask)
+        half[part] = mask[part]
+        estimate = white_point.estimate_white(direct, albedo, half, tunables)
+        if estimate is not None:
+            halves.append(estimate)
+    if len(halves) < 2:
+        return {"maxDeltaUv": None, "cctRange_K": None}
+    deltas = [colorimetry.delta_uv(a, b) for i, a in enumerate(halves) for b in halves[i + 1:]]
+    temperatures = [colorimetry.cct(estimate) for estimate in halves]
+    return {"maxDeltaUv": float(max(deltas)), "cctRange_K": float(max(temperatures) - min(temperatures))}
+
+
+def colour_chart(tunables: dict) -> dict:
+    """The 24 ColorChecker patches (colorimetry.COLORCHECKER_SRGB8, linearised) through tone.display at scale 1 (the
+    reading and L_ref both at the key), once per curve: the mean and largest CIEDE2000 from the chart's own colours.
+    Reported with no pass mark: AgX desaturates mid-tones by design (CW7; the eye decides)."""
+    block = COLOUR_CHART_BLOCK
+    chart = tone.srgb_decode(colorimetry.COLORCHECKER_SRGB8 / 255.0).astype(np.float32)
+    radiance = np.repeat(np.repeat(chart[None], block, axis=0), block, axis=1)
+    key = tunables["tone"]["key"]
+    at_key = {**tunables, "tone": {**tunables["tone"], "referenceLuminance": key}}
+    image = LinearImage(radiance, None, None, "auto", metered_luminance=key)
+    truth = colorimetry.lab_from_rgb(chart)
+    figures = {}
+    for curve in tone.CURVES:
+        rgb = tone.display(image, 0.0, at_key, curve=curve)[0]
+        patches = rgb.reshape(block, len(chart), block, 3).mean(axis=(0, 2)) / 255.0
+        delta = colorimetry.delta_e2000(colorimetry.lab_from_rgb(tone.srgb_decode(patches)), truth)
+        figures[curve] = {"meanDeltaE": float(delta.mean()), "maxDeltaE": float(delta.max())}
+    return figures
+
+
+def _mark(value, bar, absolute=False) -> dict:
+    """A check: its value, its bar (a number: at most it; [low, high]: within it; None: no bar yet) and whether it
+    passes (None without a value or a bar). `absolute` compares |value| with the bar."""
+    if value is None or bar is None:
+        passed = None
+    elif isinstance(bar, list):
+        passed = bool(bar[0] <= value <= bar[1])
+    else:
+        passed = bool((abs(value) if absolute else value) <= bar)
+    return {"value": value, "bar": bar, "pass": passed}
+
+
+def _measure_layers(folder: Path):
+    """(direct, albedo, emission) of a case's gpu/measure.npz, or None when it has none."""
+    path = folder / "gpu" / MEASURE
+    if not path.is_file():
+        return None
+    with np.load(path, allow_pickle=False) as layers:
+        return layers["direct"], layers["albedo"], layers["emission"]
+
+
+def _chroma_of_mean(rgb8, region) -> float:
+    mean = lin(rgb8[region]).mean(axis=0)
+    return float(colorimetry.chroma_hue(colorimetry.lab_from_rgb(mean))[0])
 
 
 def mean_display_luminance(rgb8, mask=None) -> float:
@@ -542,16 +638,23 @@ def box_mask(shape, boxes) -> np.ndarray:
     return mask
 
 
-def _toned(folder: Path, tunables: dict) -> tuple[np.ndarray, LinearImage]:
-    """A case's GPU image as the renderer shows it with `tunables`: tone.display of gpu/final.npz, offset 0."""
+def _toned(folder: Path, tunables: dict) -> tuple[np.ndarray, LinearImage, float]:
+    """A case's GPU image as the renderer shows it with `tunables`: tone.display of gpu/final.npz, offset 0; with the
+    image and the automatic EV."""
     image = LinearImage.load(folder / "gpu" / "final.npz")
-    return tone.display(image, 0.0, tunables)[0], image
+    rgb, auto = tone.display(image, 0.0, tunables)
+    return rgb, image, auto
 
 
 def _night_cases(run: Path, cases, notes: list[str]) -> list[str]:
     """The `cases` whose package in `run`, `<case>/gpu/*.sh3d_render.json`, has `environment.sun.enabled` false. A case
     with no package is not one; one whose package cannot be read adds a note to `notes` and is not one either."""
-    night = []
+    return [case for case, sun in _sun_settings(run, cases, notes).items() if not sun]
+
+
+def _sun_settings(run: Path, cases, notes: list[str]) -> dict:
+    """{case: its package's `environment.sun.enabled`} for the `cases` with a readable package (see _night_cases)."""
+    settings = {}
     for case in cases:
         packages = sorted((run / case / "gpu").glob("*.sh3d_render.json"))
         if not packages:
@@ -561,16 +664,17 @@ def _night_cases(run: Path, cases, notes: list[str]) -> list[str]:
         except (OSError, ValueError, KeyError, TypeError) as error:
             notes.append(f"{case}: cannot read the sun setting of {packages[0].name}: {type(error).__name__}: {error}")
             continue
-        if not sun:
-            night.append(case)
-    return night
+        settings[case] = bool(sun)
+    return settings
 
 
 def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     """The tone, sky and night figures of contract §13 from a run folder, reading only: per case the mean display
     luminance of the GPU image (`final.npz` toned with `tunables`, which is the renderer's own final.png when it runs
-    with them) and of SunFlow's PNG, and L-bar (over the pixels the automatic exposure keeps: unlit and sky pixels
-    left out, `tone.left_out`); (a) the day cases' GPU over SunFlow ratios and their median; (b) each
+    with them) and of SunFlow's PNG (a comparison figure: band (a), GPU over SunFlow, is gone since Plan 3), and the
+    reflected L-bar (over the pixels the automatic exposure keeps: unlit and sky pixels left out, `tone.left_out`);
+    `referenceLuminance`, the median incident reading (`metered_luminance`) of GOLDEN_DAY_CASES, a case metered
+    reflected named in `notes` and left out; (b) each
     night's GPU mean display luminance over its day's; (c) per window case, the pixels with a channel at 255 inside its
     window boxes and anywhere, as fractions of the image; the sky boxes' GPU over SunFlow display luminance; for
     NIGHT_SKY_CASE its sky and lamp-lit wall display luminance and the mean linear luminance of its room (the pixels
@@ -582,13 +686,19 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     the largest of the DAY_CASES present, None when either side is empty or the day maximum is 0; (e) per case whose
     GPU image has a sky layer, `paneNoise`: clean_check.pane_noise (AC-12-3, the grain inside the windows) of the GPU's
     display image and of SunFlow's PNG, both over the GPU job's `sky_mask` (the bar `checks.paneNoiseMax` is for the
-    GPU's). Figures only, no
-    pass marks; `notes` names an image that is not LOOK_IMAGE_SIZE, the size the boxes refer to, and a package whose
-    sun setting cannot be read (that case is then not a night case)."""
-    gpu, sunflow, radiance, lbar, sky_mask = {}, {}, {}, {}, {}
+    GPU's). Plan 3's look checks (spec §5.6) per case: `whitePoint` (W, its colour temperature and its sensitivity to
+    the framing, from measure.npz), `ex1` (the grey card after exposure), `whiteWall`, `tm5`, `tm6` and, by day,
+    `cw1` (see the module's measure constants); once per run `colourChart`. `checks` marks b, c, tm5, tm6, and for day
+    cases cw1, ex1 and whiteWall, against `checks` of `tunables` ({value, bar, pass}; a bar not in config yet is None), and `failed` lists
+    the checks that fail. `notes` names an image that is not LOOK_IMAGE_SIZE, the size the boxes refer to, a package
+    whose sun setting cannot be read (that case is then neither a night nor a day case) and a case without
+    measure.npz."""
+    gpu, sunflow, radiance, lbar, sky_mask, images, autos, measured = {}, {}, {}, {}, {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
                          and (path / "sunflow.png").is_file()):
-        gpu[folder.name], image = _toned(folder, tunables)
+        gpu[folder.name], image, autos[folder.name] = _toned(folder, tunables)
+        images[folder.name] = image
+        measured[folder.name] = _measure_layers(folder)
         radiance[folder.name] = image.radiance
         sky_mask[folder.name] = image.sky_mask
         lbar[folder.name] = tone.log_average_luminance(image.radiance, tunables, tone.left_out(image))
@@ -598,13 +708,12 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
             for case in gpu}
     for figures in mean.values():
         figures["ratio"] = figures["gpu"] / figures["sunflow"]
-    day = {case: mean[case]["ratio"] for case in DAY_CASES if case in mean}
-    golden = [lbar[case] for case in GOLDEN_DAY_CASES if case in lbar]
+    readings = {case: images[case].metered_luminance for case in GOLDEN_DAY_CASES if case in images}
+    golden = [reading for reading in readings.values() if reading is not None]
     summary = {
         "run": str(run), "tone": tunables["tone"], "meanDisplayLuminance": mean, "logAverageLuminance": lbar,
         "referenceLuminance": {"median": statistics.median(golden) if golden else None,
-                               "of": [case for case in GOLDEN_DAY_CASES if case in lbar]},
-        "a": {"dayRatios": day, "median": statistics.median(day.values()) if day else None},
+                               "of": [case for case, reading in readings.items() if reading is not None]},
         "b": {night: mean[night]["gpu"] / mean[home]["gpu"] for night, home in NIGHT_PAIRS.items()
               if night in mean and home in mean},
         "c": {}, "sky": {}, "nightSky": {},
@@ -641,11 +750,85 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
             "roomMean": float(luminance(radiance[NIGHT_SKY_CASE])[room].mean())}
         night["skyOverWall"] = night["sky"] / night["wall"]
         if no_sky is not None:
-            shown, image = _toned(Path(no_sky), tunables)
+            shown, image, _ = _toned(Path(no_sky), tunables)
             night["noSky"] = {"folder": str(no_sky), "sky": mean_display_luminance(shown, sky_mask),
                               "roomMean": float(luminance(image.radiance)[room].mean())}
             night["roomMeanIncrease"] = night["roomMean"] / night["noSky"]["roomMean"] - 1
+    summary["notes"] += [f"{case}: metered reflected (no incident reading): left out of the reference luminance's "
+                         "median" for case, reading in readings.items() if reading is None]
+    _look_checks(summary, Path(run), tunables, gpu, images, autos, measured)
     return summary
+
+
+def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: dict, autos: dict, measured: dict):
+    """Plan 3's per-case look figures, the colour chart, and the marked checks (look_summary's docstring)."""
+    checks, tone_values = tunables["checks"], tunables["tone"]
+    degree = tone_values["whiteBalanceDegree"]
+    unbalanced = {**tunables, "tone": {**tone_values, "whiteBalanceDegree": 0.0}}
+    sun = _sun_settings(run, gpu, [])  # the unreadable ones are noted already
+    for key in ("whitePoint", "ex1", "whiteWall", "tm5", "tm6", "cw1"):
+        summary[key] = {}
+    for case, rgb in gpu.items():
+        image = images[case]
+        summary["tm5"][case] = float(np.percentile(rgb.astype(np.float64) @ LUMA, TM5_PERCENTILE))
+        reading = image.metered_luminance
+        if reading is None:
+            summary["ex1"][case] = None
+        else:
+            card = reading * 2.0 ** autos[case]
+            summary["ex1"][case] = {"cardAfterExposure": card, "stops": math.log2(card / white_point.GREY_CARD)}
+        w = image.white_point
+        summary["whitePoint"][case] = None if w is None else {"rgb": [float(c) for c in w],
+                                                              "cct_K": colorimetry.cct(w), "sensitivity": None}
+        layers = measured[case]
+        if layers is None:
+            summary["notes"].append(f"{case}: no {MEASURE}: no TM6, white wall, CW1 or white point sensitivity")
+            summary["tm6"][case] = summary["whiteWall"][case] = None
+            if sun.get(case):
+                summary["cw1"][case] = None
+            continue
+        direct, albedo, emission = layers
+        mask = white_point.light_mask(direct, albedo, emission, image.sky_mask, image.unlit_mask, tunables)
+        y_direct = direct @ colorimetry.REC709_Y
+        median = float(np.median(y_direct[mask])) if mask.any() else math.inf
+        excluded = (emission > 0).any(axis=-1) | (y_direct > SUN_PATCH_FACTOR * median)
+        if image.sky_mask is not None:
+            excluded |= np.nan_to_num(image.sky_mask, nan=0.0) > 0
+        flat = (rgb >= FLAT_WHITE_CODE).all(axis=-1) & ~excluded
+        summary["tm6"][case] = float(flat.sum() / flat.size)
+        low, high = albedo.min(axis=-1), albedo.max(axis=-1)
+        neutral = (low > 0) & (high <= WHITE_WALL_NEUTRAL_MAX * low)
+        wall = neutral & (low >= WHITE_WALL_ALBEDO_MIN) & ~excluded
+        summary["whiteWall"][case] = float(rgb[wall].mean()) if wall.sum() >= WHITE_WALL_PIXELS_MIN else None
+        if w is not None:
+            summary["whitePoint"][case]["sensitivity"] = white_point_sensitivity(direct, albedo, mask, tunables)
+        if sun.get(case):
+            region = mask & (y_direct >= median) & neutral & (albedo @ colorimetry.REC709_Y >= CW1_ALBEDO_Y_MIN)
+            value = None
+            if w is not None and region.any():
+                without = _chroma_of_mean(tone.display(image, 0.0, unbalanced)[0], region)
+                if without >= CW1_CHROMA_MIN:
+                    value = _chroma_of_mean(rgb, region) / without
+            summary["cw1"][case] = value
+    summary["colourChart"] = colour_chart(tunables)
+    marks = {}
+    for night, ratio in summary["b"].items():
+        marks[f"b:{night}"] = _mark(ratio, [checks["nightOverDayMin"], checks["nightOverDayMax"]])
+    for case, clip in summary["c"].items():
+        marks[f"c:{case}"] = _mark(clip["window"], checks["windowClipMax"])
+    for case in gpu:
+        marks[f"tm5:{case}"] = _mark(summary["tm5"][case], [checks["blackPercentileMin"], checks["blackPercentileMax"]])
+        marks[f"tm6:{case}"] = _mark(summary["tm6"][case], checks["flatWhiteMax"])
+        if sun.get(case):  # day cases: the white wall's and the grey card's bars come from them (Task 14)
+            wall_bar = ([checks["whiteWallMin"], checks["whiteWallMax"]] if "whiteWallMin" in checks
+                        and "whiteWallMax" in checks else None)
+            marks[f"whiteWall:{case}"] = _mark(summary["whiteWall"][case], wall_bar)
+            marks[f"cw1:{case}"] = _mark(summary["cw1"][case], (1 - degree) + checks["neutralChromaSlack"])
+            ex1 = summary["ex1"][case]
+            marks[f"ex1:{case}"] = _mark(None if ex1 is None else ex1["stops"], checks.get("dayCardStopsMax"),
+                                         absolute=True)
+    summary["checks"] = marks
+    summary["failed"] = [name for name, mark in marks.items() if mark["pass"] is False]
 
 
 # ---- Windows ----
@@ -687,8 +870,8 @@ def render_on_windows(source: Path, folder: Path, renderer: str, preset: str) ->
     scene = windows_path(folder / source.name)
     last, started = None, time.monotonic()
     with (folder / "renderer-stderr.log").open("wb") as stderr:
-        process = subprocess.Popen(["cmd.exe", "/c", "call", renderer, "render", scene, "--preset", preset],
-                                   cwd="/mnt/c", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr)
+        process = subprocess.Popen(renderer_command(renderer, scene, preset), cwd="/mnt/c", stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=stderr)
         try:
             for raw in process.stdout:  # one JSON line per event; the CLI ends with done or error
                 try:
@@ -731,7 +914,7 @@ def main(argv=None) -> int:
         tunables = json.loads(TUNABLES.read_text(encoding="utf-8"))
         summary = look_summary(local(args.summary), tunables, local(args.no_sky) if args.no_sky else None)
         print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
-        return 0
+        return 1 if summary["failed"] else 0
     if args.no_sky:
         parser.error("--no-sky needs --summary")
     if args.from_run:

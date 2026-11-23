@@ -45,6 +45,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.compare.ComparisonCases.Case;
+import sh3dgpu.compare.ReferenceRenderer.Engine;
 import sh3dgpu.exporter.PackageCheck;
 
 /**
@@ -57,6 +58,9 @@ import sh3dgpu.exporter.PackageCheck;
  *       beside it (home, SHA-256, camera, lens, time, ceiling, seconds), {@code <name>} being
  *       {@link Case#referenceName}. Both files present is a cache hit, and nothing is rendered: delete them (or the
  *       whole {@code sunflow} folder) to render again;</li>
+ *   <li>YafaRay's reference the same way under {@code <sunroom.compare>/yafaray/} (Plan 3, spec §5.5; comparison only):
+ *       {@code case.json} names it as {@code yafarayPng}, or says in {@code yafarayNote} why YafaRay could not render
+ *       the case, which never fails it;</li>
  *   <li>the GPU package in {@code sunroom.out/compare/<id>/} ({@code scene.glb}, {@code scene.sh3d_render.json}:
  *       preset {@code standard}, {@code imagePipeline.tonemap} {@code "auto"}), with {@code case.json} beside it, which
  *       names the case's SunFlow reference by absolute path for tools/compare.py (ruling R1).</li>
@@ -96,6 +100,8 @@ class ComparisonWinTest {
   private static final String PRESET = "standard";
   private static final String TONEMAP = "auto";
   private static final String CASE_FILE = "case.json";
+  /** The low-sun and dusk packages export the sun within this of its target elevation (Plan 3 Task 10). */
+  private static final double SUN_ELEVATION_TOLERANCE_DEG = 1;
   /**
    * The bound on a second run of one case (ruling R6): a cache hit renders nothing, so the run is reading the home,
    * the export and the checks, a few seconds for {@link #CACHE_CASE}, while a SunFlow render takes minutes. A property
@@ -147,6 +153,9 @@ class ComparisonWinTest {
     assertEquals(comparison.ceiling(), written.path("ceiling").asText());
     assertEquals(run.png.toAbsolutePath().toString(), written.path("sunflowPng").asText());
     assertTrue(Files.isRegularFile(Paths.get(written.path("sunflowJson").asText())), "case.json names the .json");
+    assertTrue(written.has("yafarayPng") && written.has("yafarayNote"), "case.json says YafaRay's image or why not");
+    assertTrue(written.path("yafarayPng").isNull() != written.path("yafarayNote").isNull(),
+        comparison.id() + ": either YafaRay's image or why not, " + written);
     assertEquals(run.ceilingOn, render.path("lights").path("ceiling").size() > 0,
         comparison.id() + ": ceiling lights in the package as the clone's ceiling setting says");
     if (comparison.calibration() != null) {
@@ -272,36 +281,31 @@ class ComparisonWinTest {
     }
 
     int[] shape = ComparisonCases.imageShape(shot.lens);
-    String name = comparison.referenceName(shape[0], shape[1]);
-    Path sunflow = compareRoot().resolve("sunflow");
-    Path png = sunflow.resolve(name + ".png");
-    Path json = sunflow.resolve(name + ".json");
-    boolean cached = Files.isRegularFile(png) && Files.isRegularFile(json);
-    double sunflowSeconds;
-    if (cached) {
-      sunflowSeconds = JSON.readTree(json.toFile()).path("seconds").asDouble();
-    } else {
-      Files.createDirectories(sunflow);
-      long start = System.nanoTime();
-      SunflowReference.render(clone, shape[0], shape[1], png);
-      sunflowSeconds = Math.round(seconds(start) * 10) / 10.0;
-      Map<String, Object> facts = new LinkedHashMap<String, Object>();
-      facts.put("home", file.toAbsolutePath().toString());
-      facts.put("sha256", sha256);
-      facts.put("camera", shot.camera);
-      facts.put("lens", shot.lensName());
-      facts.put("time", shot.wallClock());
-      facts.put("timeZone", shot.timeZone);
-      facts.put("ceiling", comparison.ceiling());
-      facts.put("seconds", sunflowSeconds);
-      writeThroughTemporary(json, JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(facts));
+    Reference sunflow = reference(Engine.SUNFLOW, comparison, clone, shape, shot, file, sha256);
+    // YafaRay never fails a case (spec §5.5): what stops it becomes case.json's yafarayNote
+    Reference yafaray;
+    try {
+      yafaray = reference(Engine.YAFARAY, comparison, clone, shape, shot, file, sha256);
+    } catch (Exception | LinkageError | OutOfMemoryError error) {
+      yafaray = new Reference(null, null, false, 0, ReferenceRenderer.note(error));
     }
+    Path png = sunflow.png;
+    Path json = sunflow.json;
+    boolean cached = sunflow.cached;
+    double sunflowSeconds = sunflow.seconds;
 
     Path folder = PACKAGES.resolve(comparison.id());
     WinTestKit.export(clone, folder, shape[0], shape[1], PRESET, shot.ceilingOn);
     if (comparison.isNight()) {
       assertFalse(PackageCheck.readJson(folder).path("environment").path("sun").path("enabled").asBoolean(true),
           comparison.id() + ": the night package exports sun.enabled false");
+    }
+    boolean lowSun = ComparisonCases.LOW_SUN.equals(comparison.variant());
+    if (lowSun || ComparisonCases.DUSK.equals(comparison.variant())) {
+      JsonNode sun = PackageCheck.readJson(folder).path("environment").path("sun");
+      assertTrue(sun.path("enabled").asBoolean(false), comparison.id() + ": the sun is on");
+      assertEquals(lowSun ? ComparisonCases.LOW_SUN_ELEVATION_DEG : ComparisonCases.DUSK_ELEVATION_DEG,
+          sun.path("elevation_deg").asDouble(), SUN_ELEVATION_TOLERANCE_DEG, comparison.id() + ": the sun's elevation");
     }
     Map<String, Object> written = new LinkedHashMap<String, Object>();
     written.put("id", comparison.id());
@@ -313,6 +317,8 @@ class ComparisonWinTest {
     written.put("homeSha256", sha256);
     written.put("sunflowPng", png.toAbsolutePath().toString());
     written.put("sunflowJson", json.toAbsolutePath().toString());
+    written.put("yafarayPng", yafaray.png == null ? null : yafaray.png.toAbsolutePath().toString());
+    written.put("yafarayNote", yafaray.note);
     Files.write(folder.resolve(CASE_FILE), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(written));
     if (comparison.calibration() != null) {
       Files.write(folder.resolve(PATCHES_FILE), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(
@@ -321,8 +327,60 @@ class ComparisonWinTest {
 
     assertEquals(sha256, PackageCheck.sha256(file), comparison.id() + ": the home file's bytes are unchanged");
     System.out.println("compare " + comparison.id() + ": SunFlow " + sunflowSeconds + " s"
-        + (cached ? " (cached)" : "") + ", " + png + "; package " + folder);
+        + (cached ? " (cached)" : "") + ", " + png + "; YafaRay "
+        + (yafaray.png == null ? "not available (" + yafaray.note + ")"
+           : yafaray.seconds + " s" + (yafaray.cached ? " (cached)" : "") + ", " + yafaray.png)
+        + "; package " + folder);
     return new CaseRun(png, json, cached, folder, shape, shot.lensName(), shot.ceilingOn);
+  }
+
+  /** A reference image of one engine: its PNG and facts (.json) in the cache, or why there is none. */
+  private static final class Reference {
+    final Path png;
+    final Path json;
+    final boolean cached;
+    final double seconds;
+    final String note;
+
+    Reference(Path png, Path json, boolean cached, double seconds, String note) {
+      this.png = png;
+      this.json = json;
+      this.cached = cached;
+      this.seconds = seconds;
+      this.note = note;
+    }
+  }
+
+  /**
+   * {@code engine}'s reference of the case: {@code <sunroom.compare>/<engine folder>/<referenceName>.png} and its
+   * {@code .json} of facts; both present is a cache hit and nothing renders. SunFlow's names are those of Plan 2, so
+   * its cache stays valid.
+   */
+  private static Reference reference(Engine engine, Case comparison, Home clone, int[] shape, Shot shot, Path file,
+      String sha256) throws IOException {
+    String name = comparison.referenceName(shape[0], shape[1]);
+    Path cache = compareRoot().resolve(engine.folder);
+    Path png = cache.resolve(name + ".png");
+    Path json = cache.resolve(name + ".json");
+    if (Files.isRegularFile(png) && Files.isRegularFile(json)) {
+      return new Reference(png, json, true, JSON.readTree(json.toFile()).path("seconds").asDouble(), null);
+    }
+    Files.createDirectories(cache);
+    long start = System.nanoTime();
+    ReferenceRenderer.render(engine, clone, shape[0], shape[1], png);
+    double renderSeconds = Math.round(seconds(start) * 10) / 10.0;
+    Map<String, Object> facts = new LinkedHashMap<String, Object>();
+    facts.put("engine", engine.displayName);
+    facts.put("home", file.toAbsolutePath().toString());
+    facts.put("sha256", sha256);
+    facts.put("camera", shot.camera);
+    facts.put("lens", shot.lensName());
+    facts.put("time", shot.wallClock());
+    facts.put("timeZone", shot.timeZone);
+    facts.put("ceiling", comparison.ceiling());
+    facts.put("seconds", renderSeconds);
+    writeThroughTemporary(json, JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(facts));
+    return new Reference(png, json, false, renderSeconds, null);
   }
 
   /**

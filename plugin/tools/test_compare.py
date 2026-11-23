@@ -126,6 +126,11 @@ def test_UC_31_log_average_luminance_is_the_l_bar_of_the_automatic_exposure():
 
 # ---- the report, from fake renders ----
 
+def gpu_notes(notes):
+    """A report's notes but the YafaRay one (a case without a YafaRay reference says so since Plan 3)."""
+    return [note for note in notes if not note.startswith("YafaRay")]
+
+
 def write_package(folder: Path, name: str = "scene") -> Path:
     folder.mkdir(parents=True)
     (folder / f"{name}.glb").write_bytes(b"glTF")
@@ -172,7 +177,7 @@ def test_UC_31_compare_case_writes_the_three_images_and_the_numbers(tmp_path):
                                   render=render)
     folder = tmp_path / "run" / "c1"
     assert report["matchedEV"] == pytest.approx(-2.0, abs=EV_TOLERANCE)
-    assert report["render_s"] == 12.5 and report["notes"] == ["a note"]
+    assert report["render_s"] == 12.5 and gpu_notes(report["notes"]) == ["a note"]
     assert report["logAverageLuminance"] == pytest.approx(compare.log_average_luminance(radiance))
     assert len(report["patchRatios"]) == 3 and report["patchRatios"][0][0] == pytest.approx(1.0, abs=0.01)
     assert np.array_equal(np.asarray(Image.open(folder / "sunflow.png")), sunflow)
@@ -192,9 +197,10 @@ def test_UC_31_a_job_without_final_npz_says_the_renderer_is_too_old(tmp_path):
     report = compare.compare_case(compare.Case("c1", package, tmp_path / "sf.png", {}), tmp_path / "run",
                                   render=old_renderer)
     assert report["matchedEV"] is None
-    assert len(report["notes"]) == 1
-    assert "too old" in report["notes"][0] and "install_windows.sh" in report["notes"][0]
-    assert "FileNotFoundError" not in report["notes"][0]
+    notes = gpu_notes(report["notes"])
+    assert len(notes) == 1
+    assert "too old" in notes[0] and "install_windows.sh" in notes[0]
+    assert "FileNotFoundError" not in notes[0]
     assert (tmp_path / "run" / "c1" / "gpu-auto.png").is_file()  # what the job did write is still laid out
 
 
@@ -424,10 +430,15 @@ def srgb8(linear):
     return compare.srgb(np.clip(np.asarray(linear, dtype=np.float64), 0, 1))
 
 
-def write_look_case(run: Path, case: str, gpu: np.ndarray, sunflow: np.ndarray, sun=None):
+def older_notes(notes):
+    """The notes other than Plan 3's (a case without measure.npz; a golden day case metered reflected)."""
+    return [note for note in notes if "measure.npz" not in note and "metered reflected" not in note]
+
+
+def write_look_case(run: Path, case: str, gpu: np.ndarray, sunflow: np.ndarray, sun=None, metered=None):
     """A case folder as compare.py lays it out: sunflow.png and gpu/final.npz (tonemap linear, so the GPU's display
-    image is the sRGB of the clipped radiance); with `sun` (True or False) also the package's JSON, which holds the
-    sun setting (`environment.sun.enabled`) the look summary reads."""
+    image is the sRGB of the clipped radiance, dithered); with `sun` (True or False) also the package's JSON, which
+    holds the sun setting (`environment.sun.enabled`) the look summary reads; `metered` is the npz's incident reading."""
     from sunroom_render.linear_image import LinearImage
     (run / case / "gpu").mkdir(parents=True)
     if sun is not None:
@@ -435,7 +446,7 @@ def write_look_case(run: Path, case: str, gpu: np.ndarray, sunflow: np.ndarray, 
             json.dumps({"environment": {"sun": {"enabled": sun}}}), encoding="utf-8")
     Image.fromarray(sunflow).save(run / case / "sunflow.png")
     radiance = np.ascontiguousarray(gpu, dtype=np.float32)
-    LinearImage(radiance, None, None, "linear").save(run / case / "gpu" / "final.npz")
+    LinearImage(radiance, None, None, "linear", metered_luminance=metered).save(run / case / "gpu" / "final.npz")
 
 
 def look_image(value, boxes=(), inside=None):
@@ -444,6 +455,12 @@ def look_image(value, boxes=(), inside=None):
     for x0, y0, x1, y1 in boxes:
         image[y0:y1, x0:x1] = inside
     return image
+
+
+METERED = {"example7": 31.0, "modern-flat": 12.0, "tiny-flat-35m2": 55.0, "alps-hotel": 20.0}  # incident readings
+# a mean of dithered codes keeps the true value; the oracle's srgb8 rounds to a code, up to half a code off (about
+# 0.6 % of the value at these levels)
+DITHER_REL = 1e-2
 
 
 def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figures(tmp_path):
@@ -461,7 +478,7 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
             x0, y0 = window[case][0][:2]
             gpu[y0 + 100:y0 + 110, x0 + 20:x0 + 120] = 3.0
             gpu[700:705, 900:1000] = 3.0
-        write_look_case(run, case, gpu, sunflow, sun=True)
+        write_look_case(run, case, gpu, sunflow, sun=True, metered=METERED.get(case))
     # Example7 at night: its sky a quarter of its lamp-lit wall; Modern Flat's night a third of its day
     night = look_image(0.15, compare.LOOK_BOXES["wall"]["example7-night"], 0.4)
     night[8:100, 200:310] = 0.1  # inside Example7's sky box (200, 8, 310, 100)
@@ -483,8 +500,7 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
     summary = compare.look_summary(run, TUNABLES_FOR_LOOK, no_sky=tmp_path / "no-sky")
 
     assert sorted(str(path) for path in run.rglob("*")) == before  # it writes nothing in the run folder
-    assert set(summary["a"]["dayRatios"]) == set(compare.DAY_CASES)
-    assert summary["a"]["median"] == pytest.approx(0.9, rel=0.02)
+    assert "a" not in summary  # band (a), GPU over SunFlow, is gone (spec §5.3, Plan 3)
     assert summary["b"]["modern-flat-night"] == pytest.approx(1 / 3, rel=0.02)
     assert summary["b"]["modern-flat-night-ceiling-off"] == pytest.approx(1 / 4, rel=0.02)
     assert set(summary["b"]) == {"example7-night", "modern-flat-night", "modern-flat-night-ceiling-off"}
@@ -495,14 +511,15 @@ def test_AC_31_1_AC_12_3_the_look_summary_computes_the_tone_sky_and_night_figure
     assert summary["sky"]["example7"] == pytest.approx(2.0, rel=0.02)
     night_sky = summary["nightSky"]
     shown = [float(compare.luminance(compare.lin(srgb8(np.full(3, value))))) for value in (0.1, 0.4)]
-    assert night_sky["sky"] == pytest.approx(shown[0]) and night_sky["wall"] == pytest.approx(shown[1])
-    assert night_sky["skyOverWall"] == pytest.approx(shown[0] / shown[1])
+    assert night_sky["sky"] == pytest.approx(shown[0], rel=DITHER_REL)
+    assert night_sky["wall"] == pytest.approx(shown[1], rel=DITHER_REL)
+    assert night_sky["skyOverWall"] == pytest.approx(shown[0] / shown[1], rel=2 * DITHER_REL)
     assert night_sky["noSky"]["sky"] == 0.0
     assert night_sky["roomMeanIncrease"] == pytest.approx(0.02, rel=1e-3)
     assert summary["meanDisplayLuminance"]["rent-A9"]["ratio"] == pytest.approx(0.25, rel=0.02)
-    assert summary["referenceLuminance"]["median"] == pytest.approx(
-        statistics.median(summary["logAverageLuminance"][case] for case in compare.GOLDEN_DAY_CASES))
-    assert summary["notes"] == []
+    # L_ref's figure is the median of the day homes' incident readings now (Plan 3), not of their reflected L-bar
+    assert summary["referenceLuminance"]["median"] == pytest.approx(statistics.median(METERED.values()))
+    assert older_notes(summary["notes"]) == []
     assert compare.look_summary(run, TUNABLES_FOR_LOOK)["nightSky"].get("roomMeanIncrease") is None
     # Every image here is flat, so every case has grain 0 and there is no night over day figure (the day maximum is 0)
     assert set(summary["grain"]) == set(compare.DAY_CASES) | {"example7-night", "modern-flat-night",
@@ -566,7 +583,8 @@ def test_UC_20_a_case_whose_package_cannot_be_read_is_a_note_and_not_a_night_cas
     dotty_case(tmp_path, "rent-A9", 2, sun=False)
     (tmp_path / "rent-A9" / "gpu" / "scene.sh3d_render.json").write_text("{not json", encoding="utf-8")
     summary = compare.look_summary(tmp_path, TUNABLES_FOR_LOOK)
-    assert len(summary["notes"]) == 1 and summary["notes"][0].startswith("rent-A9: cannot read the sun setting")
+    notes = older_notes(summary["notes"])
+    assert len(notes) == 1 and notes[0].startswith("rent-A9: cannot read the sun setting")
     assert summary["nightGrainOverDay"] is None and "rent-A9" in summary["grain"]
 
 
@@ -606,7 +624,310 @@ def test_AC_31_1_the_look_summary_names_an_image_that_is_not_the_size_its_boxes_
     small = np.full((HEIGHT, WIDTH, 3), 0.2)
     write_look_case(tmp_path, "modern-flat", small, srgb8(small))
     summary = compare.look_summary(tmp_path, TUNABLES_FOR_LOOK)
-    assert summary["notes"] == [f"modern-flat: {WIDTH} x {HEIGHT}, not the 1024 x 768 the boxes refer to"]
-    assert summary["a"]["dayRatios"]["modern-flat"] == pytest.approx(1.0, rel=0.01)
+    assert older_notes(summary["notes"]) == [f"modern-flat: {WIDTH} x {HEIGHT}, not the 1024 x 768 the boxes refer to"]
+    # band (a) is gone (Plan 3); the GPU over SunFlow ratio stays a comparison figure
+    assert summary["meanDisplayLuminance"]["modern-flat"]["ratio"] == pytest.approx(1.0, rel=0.01)
 
 TUNABLES_FOR_LOOK = json.loads(compare.TUNABLES.read_text(encoding="utf-8"))
+
+
+# ---- Plan 3 Task 8: pass marks from config, EX1, TM5, TM6, CW1, the white point ----
+
+from sunroom_render import colorimetry, white_point  # noqa: E402
+from sunroom_render.linear_image import LinearImage  # noqa: E402
+
+SMALL = (48, 64)  # height, width of the synthetic cases that need no look box
+CHECKS = TUNABLES_FOR_LOOK["checks"]
+
+
+def warm(y=1.0):
+    rgb = np.array([1.0, 0.7, 0.45])
+    return (rgb / (colorimetry.REC709_Y @ rgb) * y).astype(np.float32)
+
+
+def write_case(run: Path, case: str, radiance, white_point=None, metered=None, auto_ev=0.0, sun=True, layers=None,
+               sky_mask=None, tonemap="auto"):
+    """A Plan 3 case folder: sunflow.png, gpu/final.npz (with the white point, the reading and a tone record), the
+    package's JSON (its sun setting) and, with `layers` (direct, albedo, emission), gpu/measure.npz."""
+    folder = run / case / "gpu"
+    folder.mkdir(parents=True)
+    (folder / "scene.sh3d_render.json").write_text(json.dumps({"environment": {"sun": {"enabled": sun}}}),
+                                                   encoding="utf-8")
+    radiance = np.ascontiguousarray(radiance, dtype=np.float32)
+    Image.fromarray(np.full(radiance.shape, 120, dtype=np.uint8)).save(run / case / "sunflow.png")
+    sky_colour = None if sky_mask is None else np.ones(radiance.shape, dtype=np.float32)
+    record = {"meter": "incident" if metered is not None else "reflected", "autoEV": auto_ev,
+              "meteredLuminance": metered}
+    LinearImage(radiance, None, None, tonemap, sky_mask, sky_colour, None if sky_mask is None else radiance * 0,
+                white_point=white_point, metered_luminance=metered, tone_record=record).save(folder / "final.npz")
+    if layers is not None:
+        direct, albedo, emission = (np.ascontiguousarray(layer, dtype=np.float32) for layer in layers)
+        with open(folder / "measure.npz", "wb") as file:
+            np.savez(file, direct=direct, albedo=albedo, emission=emission)
+
+
+def lit_room(shape=SMALL, albedo=(0.5, 0.5, 0.5), light=None, scale=50.0):
+    """(radiance, (direct, albedo, emission)) of a room whose every surface is `albedo` under `light`."""
+    light = warm() if light is None else light
+    a = np.broadcast_to(np.float32(albedo), (*shape, 3)).copy()
+    direct = a * light * np.float32(scale)
+    return direct * 1.5, (direct, a, np.zeros_like(a))
+
+
+def tunables_with(**changes):
+    out = json.loads(json.dumps(TUNABLES_FOR_LOOK))
+    for path, value in changes.items():
+        section, key = path.split("__")
+        if value is None:
+            out[section].pop(key, None)
+        else:
+            out[section][key] = value
+    return out
+
+
+def test_AC_31_1_band_b_is_marked_against_config(tmp_path):
+    for ratio, passes in ((0.30, False), (0.50, True)):
+        run = tmp_path / f"run-{ratio}"
+        write_look_case(run, "modern-flat", np.full((*SMALL, 3), 0.4), srgb8(np.full((*SMALL, 3), 0.4)), sun=True)
+        write_look_case(run, "modern-flat-night", np.full((*SMALL, 3), 0.4 * ratio), srgb8(np.full((*SMALL, 3), 0.4)),
+                        sun=False)
+        check = compare.look_summary(run, TUNABLES_FOR_LOOK)["checks"]["b:modern-flat-night"]
+        assert check["bar"] == [CHECKS["nightOverDayMin"], CHECKS["nightOverDayMax"]]
+        assert check["value"] == pytest.approx(ratio, rel=0.03) and check["pass"] is passes
+
+
+def test_AC_31_1_band_c_is_marked_against_config(tmp_path):
+    x0, y0 = compare.LOOK_BOXES["window"]["tiny-flat-35m2"][0][:2]
+    for pixels, passes in ((100 * 100, False), (10 * 10, True)):
+        run = tmp_path / f"run-{pixels}"
+        gpu = look_image(0.2)
+        side = int(math.sqrt(pixels))
+        gpu[y0:y0 + side, x0:x0 + side] = 3.0
+        write_look_case(run, "tiny-flat-35m2", gpu, srgb8(look_image(0.2)), sun=True)
+        check = compare.look_summary(run, TUNABLES_FOR_LOOK)["checks"]["c:tiny-flat-35m2"]
+        assert check["bar"] == CHECKS["windowClipMax"]
+        assert check["value"] == pytest.approx(pixels / (1024 * 768)) and check["pass"] is passes
+
+
+def test_AC_31_1_band_a_is_gone(tmp_path):
+    run = tmp_path / "run"
+    write_look_case(run, "room", np.full((*SMALL, 3), 0.4), srgb8(np.full((*SMALL, 3), 0.2)), sun=True)
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    assert "a" not in summary
+    assert not [name for name in summary["checks"] if name.startswith("a:") or "sunflow" in name.lower()]
+    assert "sunflow" in summary["meanDisplayLuminance"]["room"]  # still shown, as a comparison figure
+
+
+def test_AC_41_3_ex1_is_the_grey_card_reading_after_exposure(tmp_path):
+    run = tmp_path / "run"
+    radiance, layers = lit_room()
+    write_case(run, "room", radiance, warm(), metered=50.0, auto_ev=-8.0, layers=layers)
+    tunables = tunables_with(tone__adaptation=1.0, tone__key=50.0 / 256)  # so the automatic EV is -8
+    ex1 = compare.look_summary(run, tunables)["ex1"]["room"]
+    assert ex1["cardAfterExposure"] == pytest.approx(50.0 * 2 ** -8)
+    assert ex1["stops"] == pytest.approx(math.log2(50.0 * 2 ** -8 / 0.18))
+
+
+def test_AC_41_3_tm5_is_the_first_percentile_of_display_luma(tmp_path):
+    run = tmp_path / "run"
+    radiance, layers = lit_room()
+    radiance[: SMALL[0] // 4] *= 0.001  # a dark quarter
+    write_case(run, "room", radiance, warm(), metered=40.0, layers=layers)
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    rgb = tone.display(LinearImage.load(run / "room" / "gpu" / "final.npz"), 0.0, TUNABLES_FOR_LOOK)[0]
+    expected = float(np.percentile(rgb.astype(float) @ compare.LUMA, compare.TM5_PERCENTILE))
+    assert summary["tm5"]["room"] == pytest.approx(expected)
+    check = summary["checks"]["tm5:room"]
+    assert check["bar"] == [CHECKS["blackPercentileMin"], CHECKS["blackPercentileMax"]]
+    assert check["pass"] is bool(CHECKS["blackPercentileMin"] <= expected <= CHECKS["blackPercentileMax"])
+
+
+def test_AC_41_3_tm6_counts_flat_white_outside_lamps_sun_patches_and_windows(tmp_path):
+    run = tmp_path / "run"
+    height, width = SMALL
+    albedo = np.full((height, width, 3), 0.5, dtype=np.float32)
+    direct = albedo * 2.0
+    emission = np.zeros_like(albedo)
+    radiance = np.full((height, width, 3), 0.3, dtype=np.float32)  # linear tonemap: 0.3 is not white
+    sky = np.zeros((height, width), dtype=np.float32)
+    radiance[0:4] = 5.0
+    emission[0:4] = 3.0  # a lamp face: white, not counted
+    radiance[4:8] = 5.0
+    direct[4:8] = albedo[4:8] * 500  # a sun patch: white, not counted
+    radiance[8:12] = 5.0
+    sky[8:12] = 1.0  # a window: white, not counted
+    radiance[20, :30] = 5.0  # 30 flat-white pixels that count
+    write_case(run, "room", radiance, sun=True, layers=(direct, albedo, emission), sky_mask=sky, tonemap="linear")
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    assert summary["tm6"]["room"] == pytest.approx(30 / (height * width))
+    check = summary["checks"]["tm6:room"]
+    assert check["bar"] == CHECKS["flatWhiteMax"] and check["pass"] is (30 / (height * width) <= CHECKS["flatWhiteMax"])
+
+
+def test_AC_41_3_cw1_bar_is_one_minus_d_plus_the_slack(tmp_path):
+    run = tmp_path / "run"
+    radiance, layers = lit_room(albedo=(0.7, 0.7, 0.7), light=warm())
+    write_case(run, "room", radiance, warm(), metered=40.0, layers=layers)
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    degree = TUNABLES_FOR_LOOK["tone"]["whiteBalanceDegree"]
+    image = LinearImage.load(run / "room" / "gpu" / "final.npz")
+
+    def chroma(tunables):
+        rgb = tone.display(image, 0.0, tunables)[0]
+        mean = compare.lin(rgb).reshape(-1, 3).mean(axis=0)
+        return colorimetry.chroma_hue(colorimetry.lab_from_rgb(mean))[0]
+
+    expected = chroma(TUNABLES_FOR_LOOK) / chroma(tunables_with(tone__whiteBalanceDegree=0.0))
+    assert summary["cw1"]["room"] == pytest.approx(expected, rel=1e-6)
+    check = summary["checks"]["cw1:room"]
+    assert check["bar"] == pytest.approx(1 - degree + CHECKS["neutralChromaSlack"])
+    assert check["pass"] is bool(expected <= 1 - degree + CHECKS["neutralChromaSlack"])
+    write_case(run, "room-night", radiance, warm(), metered=40.0, sun=False, layers=layers)
+    assert "room-night" not in compare.look_summary(run, TUNABLES_FOR_LOOK)["cw1"]  # day cases only
+
+
+def test_AC_41_3_the_white_point_its_temperature_and_its_sensitivity(tmp_path):
+    height, width = SMALL
+    albedo = np.full((height, width, 3), 0.6, dtype=np.float32)
+    split = np.concatenate([np.broadcast_to(warm(), (height, width // 2, 3)),
+                            np.broadcast_to(np.float32([0.8, 0.9, 1.0]), (height, width // 2, 3))], axis=1)
+    mask = np.ones((height, width), dtype=bool)
+    two = compare.white_point_sensitivity(albedo * split * 30, albedo, mask, TUNABLES_FOR_LOOK)
+    assert two["maxDeltaUv"] > 0.01 and two["cctRange_K"] > 0
+    one = compare.white_point_sensitivity(albedo * warm() * 30, albedo, mask, TUNABLES_FOR_LOOK)
+    assert one["maxDeltaUv"] < 1e-6
+    run = tmp_path / "run"
+    radiance, layers = lit_room()
+    w = white_point.estimate_white(layers[0], layers[1], np.ones(SMALL, bool), TUNABLES_FOR_LOOK)
+    write_case(run, "room", radiance, w, metered=40.0, layers=layers)
+    figure = compare.look_summary(run, TUNABLES_FOR_LOOK)["whitePoint"]["room"]
+    assert figure["rgb"] == pytest.approx(w.tolist())
+    assert figure["cct_K"] == pytest.approx(colorimetry.cct(w))
+    assert figure["sensitivity"]["maxDeltaUv"] < 1e-6
+
+
+def test_AC_41_3_the_white_wall_value_is_the_mean_code_of_neutral_bright_albedo(tmp_path):
+    run = tmp_path / "run"
+    radiance, (direct, albedo, emission) = lit_room(albedo=(0.3, 0.2, 0.1))
+    albedo[: SMALL[0] // 2] = 0.8  # the top half: a white wall, 1536 pixels
+    radiance = direct * 1.5
+    write_case(run, "room", radiance, warm(), metered=40.0, layers=(direct, albedo, emission))
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    rgb = tone.display(LinearImage.load(run / "room" / "gpu" / "final.npz"), 0.0, TUNABLES_FOR_LOOK)[0]
+    assert summary["whiteWall"]["room"] == pytest.approx(rgb[: SMALL[0] // 2].astype(float).mean())
+    small = tmp_path / "small"
+    radiance, (direct, albedo, emission) = lit_room(albedo=(0.3, 0.2, 0.1))
+    albedo[:2, :100] = 0.8  # 128 pixels: too few
+    write_case(small, "room", direct * 1.5, warm(), metered=40.0, layers=(direct, albedo, emission))
+    assert compare.look_summary(small, TUNABLES_FOR_LOOK)["whiteWall"]["room"] is None
+
+
+def test_AC_41_3_the_colour_chart_is_reported_without_a_pass_mark(tmp_path):
+    run = tmp_path / "run"
+    radiance, layers = lit_room()
+    write_case(run, "room", radiance, warm(), metered=40.0, layers=layers)
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    for curve in ("agx", "neutral"):
+        figures = summary["colourChart"][curve]
+        assert math.isfinite(figures["meanDeltaE"]) and figures["maxDeltaE"] >= figures["meanDeltaE"] > 0
+    assert not [name for name in summary["checks"] if "chart" in name.lower() or "cw7" in name.lower()]
+
+
+def test_AC_41_3_ex1_and_white_wall_get_bars_once_config_has_them(tmp_path):
+    run = tmp_path / "run"
+    radiance, (direct, albedo, emission) = lit_room(albedo=(0.8, 0.8, 0.8))
+    write_case(run, "room", direct * 1.5, warm(), metered=40.0, layers=(direct, albedo, emission))
+    without = compare.look_summary(run, tunables_with(checks__dayCardStopsMax=None, checks__whiteWallMin=None,
+                                                      checks__whiteWallMax=None))["checks"]
+    assert without["ex1:room"]["bar"] is None and without["ex1:room"]["pass"] is None
+    assert without["whiteWall:room"]["bar"] is None and without["whiteWall:room"]["pass"] is None
+    with_bars = compare.look_summary(run, tunables_with(checks__dayCardStopsMax=0.01, checks__whiteWallMin=0,
+                                                        checks__whiteWallMax=255))
+    assert with_bars["checks"]["ex1:room"]["bar"] == 0.01
+    assert with_bars["checks"]["ex1:room"]["pass"] is (abs(with_bars["ex1"]["room"]["stops"]) <= 0.01)
+    assert with_bars["checks"]["whiteWall:room"] == {"value": with_bars["whiteWall"]["room"], "bar": [0, 255],
+                                                         "pass": True}
+
+
+def test_AC_41_3_a_failed_mark_makes_summary_exit_1(tmp_path, capsys):
+    run = tmp_path / "run"
+    write_look_case(run, "modern-flat", np.full((*SMALL, 3), 0.4), srgb8(np.full((*SMALL, 3), 0.4)), sun=True)
+    write_look_case(run, "modern-flat-night", np.full((*SMALL, 3), 0.04), srgb8(np.full((*SMALL, 3), 0.4)), sun=False)
+    assert compare.main(["--summary", str(run)]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert "b:modern-flat-night" in printed["failed"]
+
+
+def test_UC_41_the_renderer_is_asked_for_the_measure_layers(tmp_path, monkeypatch):
+    command = compare.renderer_command("C:\\renderer\\sunroom-render.cmd", "C:\\run\\scene.sh3d_render.json", "standard")
+    assert command[-1] == "--measure" and command[:5] == ["cmd.exe", "/c", "call", "C:\\renderer\\sunroom-render.cmd",
+                                                         "render"]
+    asked = []
+
+    class Stop(Exception):
+        pass
+
+    def popen(args, **kwargs):
+        asked.append(args)
+        raise Stop
+
+    monkeypatch.setattr(compare.subprocess, "Popen", popen)
+    monkeypatch.setattr(compare, "windows_path", lambda path: "C:\\run\\scene.sh3d_render.json")
+    source = write_package(tmp_path / "source")
+    (tmp_path / "out").mkdir()
+    with pytest.raises(Stop):
+        compare.render_on_windows(source, tmp_path / "out", "C:\\renderer\\sunroom-render.cmd", "standard")
+    assert asked == [compare.renderer_command("C:\\renderer\\sunroom-render.cmd", "C:\\run\\scene.sh3d_render.json",
+                                              "standard")]
+
+
+# ---- Plan 3 Task 9: YafaRay as a comparison column ----
+
+def test_UC_41_compare_case_copies_the_yafaray_reference_or_notes_why_not(tmp_path):
+    sunflow = sunflow_image()
+    Image.fromarray(sunflow).save(tmp_path / "sf.png")
+    yafaray = np.full(sunflow.shape, 90, dtype=np.uint8)
+    Image.fromarray(yafaray).save(tmp_path / "yf.png")
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+
+    def render(source: Path, folder: Path) -> dict:
+        LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
+        return {"times": {"render_s": 1.0}, "notes": []}
+
+    case_json = tmp_path / "cases" / "c1" / "case.json"
+    write_package(case_json.parent, "c1")
+    case_json.write_text(json.dumps({"id": "c1", "sunflowPng": "C:\\sf.png", "yafarayPng": "C:\\yf.png",
+                                     "yafarayNote": None}), encoding="utf-8")
+    paths = {"C:\\sf.png": tmp_path / "sf.png", "C:\\yf.png": tmp_path / "yf.png"}
+    (case,) = compare.read_cases(tmp_path / "cases", convert=paths.__getitem__)
+    assert case.yafaray_png == tmp_path / "yf.png"
+    report = compare.compare_case(case, tmp_path / "run", render=render)
+    assert np.array_equal(np.asarray(Image.open(tmp_path / "run" / "c1" / "yafaray.png")), yafaray)
+    assert not [note for note in report["notes"] if note.startswith("YafaRay")]
+
+    case_json.write_text(json.dumps({"id": "c1", "sunflowPng": "C:\\sf.png", "yafarayPng": None,
+                                     "yafarayNote": "UnsatisfiedLinkError: no yafarayjni"}), encoding="utf-8")
+    (case,) = compare.read_cases(tmp_path / "cases", convert=paths.__getitem__)
+    report = compare.compare_case(case, tmp_path / "run2", render=render)
+    assert not (tmp_path / "run2" / "c1" / "yafaray.png").exists()
+    assert "YafaRay: not available (UnsatisfiedLinkError: no yafarayjni)" in report["notes"]
+    assert report["matchedEV"] is not None  # a YafaRay failure never fails the case
+
+    case_json.write_text(json.dumps({"id": "c1", "sunflowPng": "C:\\sf.png"}), encoding="utf-8")  # before Plan 3
+    (case,) = compare.read_cases(tmp_path / "cases", convert=paths.__getitem__)
+    assert case.yafaray_png is None
+    report = compare.compare_case(case, tmp_path / "run3", render=render)
+    assert [note for note in report["notes"] if note.startswith("YafaRay: not available")]
+
+
+def test_AC_41_3_the_white_wall_is_marked_on_day_cases_only(tmp_path):
+    """The white wall's bars come from the day cases (Plan 3 Task 14): a night case's wall is darker by design, so it
+    gets the figure but no mark."""
+    run = tmp_path / "run"
+    radiance, layers = lit_room(albedo=(0.8, 0.8, 0.8))
+    write_case(run, "room", radiance, warm(), metered=40.0, layers=layers)
+    write_case(run, "room-night", radiance * 0.05, warm(), metered=2.0, sun=False, layers=layers)
+    summary = compare.look_summary(run, tunables_with(checks__whiteWallMin=0, checks__whiteWallMax=255))
+    assert summary["whiteWall"]["room-night"] is not None
+    assert "whiteWall:room" in summary["checks"] and "whiteWall:room-night" not in summary["checks"]

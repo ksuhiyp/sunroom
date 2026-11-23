@@ -1524,7 +1524,9 @@ def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
     if not layers:
         scene.DeleteLight(SKY_MARKER_LIGHT)
     width, height = package.render["image"]["width"], package.render["image"]["height"]
-    outputs = sky_layers.sky_film_outputs(1, work) if layers else {}
+    # the sky's RADIANCE_GROUP and, since Plan 3 (where every job's film has it, engine.film_outputs), EMISSION
+    outputs = ({**sky_layers.sky_film_outputs(1, work), "film.outputs.2.type": "EMISSION",
+                "film.outputs.2.filename": str(work / "emission.exr")} if layers else {})
     film, session = run_session(lux_settings(width, height, work, samples, outputs), scene)
     radiance = np.zeros((height, width, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
@@ -1570,15 +1572,17 @@ def test_AC_12_3_sky_colour_image_matches_the_rendered_sky(tmp_path, width, heig
 
 def composite_expected(image, exposure_ev):
     """What the sky composite should show at each pixel, worked out here from the layers (design section 6.3, contract
-    section 13), for an image without unlit layers and a filmic curve: (1 - s) x the toned background + s x D x 255,
-    the background being (radiance - the sky's radiance) / (1 - s) at the image's exposure, D the picture's colour the
-    composite paints (through the glass's tint)."""
+    section 13), for an image without unlit layers: (1 - s) x the toned background + s x D x 255, the background being
+    (radiance - the sky's radiance) / (1 - s) at the image's exposure, D the picture's colour the composite paints
+    (through the glass's tint). Changed on purpose in Plan 3: `auto`'s curve is PBR Neutral then sRGB (Suhayb's pick of
+    23 Nov over AgX), and the 8-bit result is dithered with the window's coverage, as display() does."""
     _, auto = tone.display(image, exposure_ev, CONFIG.tunables)  # the automatic EV only
     scale = np.float32(2.0 ** (auto + exposure_ev))
     s = np.clip(image.sky_mask, 0, 1)[..., None]
     rest = np.maximum(image.radiance - image.sky_radiance, 0) * scale
     background = np.where(s < 1, rest / np.maximum(1 - s, np.float32(1e-6)), 0)
-    return (1 - s) * tone.srgb_encode(tone.filmic(background)) * 255 + s * image.sky_colour * 255
+    codes = (1 - s) * tone.srgb_encode(tone.pbr_neutral(background)) * 255 + s * image.sky_colour * 255
+    return tone.dither_quantise(codes, s[..., 0]).astype(float)
 
 
 @pytest.mark.parametrize("glass", ["open", "glazed"])

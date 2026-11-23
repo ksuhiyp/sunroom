@@ -4,10 +4,12 @@
 `python -m sunroom_render` without arguments serves protocol v1 on stdin and stdout (sunroom_render.protocol): the
 mode the SH3D plugin starts.
 
-`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise]` renders one
-scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's shapes,
-ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and denoising
-come from the JSON's quality block unless an option overrides them (ruling R19).
+`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise] [--measure]`
+renders one scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's
+shapes, ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and
+denoising come from the JSON's quality block unless an option overrides them (ruling R19). `--measure` also writes measure.npz,
+the raw light layers (DIRECT_DIFFUSE, ALBEDO, EMISSION) the white point is measured on, for tools; the protocol never
+writes it.
 
 `python -m sunroom_render fingerprint JSON` prints one JSON line, `{"fingerprint": ..., "parts": {...}}`: the scene
 fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
@@ -56,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--no-denoise", dest="denoise", action="store_false", default=None,
                         help="override it the other way")
     fingerprint = commands.add_parser("fingerprint", help="print the scene fingerprint of a package, as a JSON line")
+    render.add_argument("--measure", action="store_true",
+                        help="also write measure.npz, the raw light layers, beside final.npz (for tools)")
     fingerprint.add_argument("json", type=Path, help="the SH3D_render JSON")
     args = parser.parse_args(argv)
     if args.command == "fingerprint":
@@ -67,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         out.write(json.dumps(event) + "\n")
         out.flush()
 
-    job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise), emit, config, devices.probe())
+    job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure), emit, config, devices.probe())
     signal.signal(signal.SIGINT, lambda signum, frame: job.stop())
     result = job.run()
     emit(result)

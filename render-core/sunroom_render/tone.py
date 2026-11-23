@@ -2,16 +2,24 @@
 """Toning: a job's linear image to the 8-bit sRGB image people see, in one place for previews, final.png and re-tones
 (docs/scene-contract.md section 13). LuxCore only renders linear images; nothing here touches it.
 
-`display` scales the radiance by 2^(auto_EV + exposure_EV) for the package's `imagePipeline.tonemap` `auto`, and by
-2^exposure_EV for `filmic` and `linear`; then applies the filmic curve (`auto`, `filmic`) or a clip to [0, 1]
-(`linear`), then the sRGB encoding, and rounds to 8 bits. The automatic exposure follows the image only partly:
+For the package's `imagePipeline.tonemap` `auto` (what GPU Photo writes; renderer 0.4.0, spec §5.4), `display` does, in
+this order: white balance (the radiance and the sky's radiance adapted to the image's measured white point W in CAT16
+cone space at `tone.whiteBalanceDegree`, colorimetry.adapt; none when the image has no W, as files before 0.4.0), the
+exposure scale 2^(auto_EV + exposure_EV), the sky take-out and the background un-weighting, the curve (PRODUCT_CURVE:
+PBR Neutral then sRGB, Suhayb's pick; or AgX, display-encoded with no second encode, for `curve="agx"`), the unlit
+and sky pictures put
+back in display space (never white-balanced), and one dithered quantisation to 8 bits (dither_quantise). `filmic` and
+`linear` scale by 2^exposure_EV only, apply the filmic curve or a clip to [0, 1] and the sRGB encoding, with no white
+balance and no meter, then the same dither. The automatic exposure follows the image only partly:
 
-    k = key / (L̄^a · L_ref^(1 − a)),    auto_EV = log2(k)
+    k = key / (L̄^a · L_ref^(1 − a)),    auto_EV = log2(k)    (exposure_for)
 
-where L̄ is the log-average Rec. 709 luminance of the image, exp(mean(log(max(Y, luminanceFloor)))), over the pixels
-not excluded (those the unlit materials or the sky cover by half or more), `a` the adaptation (1: every image as bright as the key,
-a night render as bright as a day one; 0: one fixed exposure for all) and L_ref the reference luminance (the L̄ of a
-typical day home). The four values are `tone` in config/tunables.json.
+where L̄ is the image's incident meter reading (white_point.meter: the light falling on the surfaces, in grey-card units)
+when it has one, else the log-average Rec. 709 luminance of the white-balanced image, exp(mean(log(max(Y,
+luminanceFloor)))), over the pixels not excluded (those the unlit materials or the sky cover by half or more) — the
+reflected meter of files before 0.4.0. `a` is the adaptation (1: every image as bright as the key, a night render as
+bright as a day one; 0: one fixed exposure for all) and L_ref the reference luminance (the median reading of the day
+homes). The values are `tone` in config/tunables.json.
 
 Unlit materials (T11, AC-15-3) take no part in any of it. The image carries two more layers for them, their coverage m
 of each pixel and their own colour c. At a pixel they cover in part the film's radiance is already (1 - m) x the
@@ -36,15 +44,43 @@ import math
 
 import numpy as np
 
+from sunroom_render.colorimetry import adaptation_matrix
 from sunroom_render.linear_image import LinearImage
 
 TONEMAPS = ("auto", "filmic", "linear")  # imagePipeline.tonemap (schema)
+CURVES = ("agx", "neutral")  # the curves of `auto`
+# PBR Neutral ships: Suhayb's curve round of 23 Nov 2026 (Plan 3 Task 16) picked it over AgX on 5 pairs of 7 (2 can't
+# tell); AgX stays for the pages' comparison column
+PRODUCT_CURVE = "neutral"
 _REC709 = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)  # luminance of linear Rec. 709 (sRGB) primaries
 _SRGB_KNEE = 0.0031308  # IEC 61966-2-1: the curve is linear below this
 # Ruling R20: the sky seen through glass shows the picture's colour with the glass's hue only, undimmed (design section 8,
 # "through glass shows those colours"). True shows the physical variant instead, the colour dimmed by what the glass passes
 # in linear light, srgb(T x lin(D)) (the image's sky_transmission layer; an image without it is not dimmed). The one switch.
 GLASS_DIMS_THE_SKY = False
+# The 8-bit quantisation is dithered (IQ7: smooth gradients do not band). Tools may turn it off to measure what it adds;
+# the product never does.
+DITHER = True
+
+# AgX (T. Sobotka's analytic recipe as B. Wrensch fitted it; evidence file "AgX engineer's recipe"), linear Rec. 709 in,
+# display-encoded out (about gamma 2.2): the inset matrix, a log2 range of 16.5 stops about 0.18, a 6th-order sigmoid
+AGX_INSET = np.array([[0.842479062253094, 0.0784336, 0.0792237451477643],
+                      [0.0423282422610123, 0.878468636469772, 0.0791661274605434],
+                      [0.0423756549057051, 0.0784336, 0.879142973793104]])
+AGX_OUTSET = np.linalg.inv(AGX_INSET)
+AGX_LOG2_RANGE = (-12.47393, 4.026069)
+_AGX_SPAN = 16.5  # stops: (hi - lo) of AGX_LOG2_RANGE, as the recipe writes it
+_AGX_FLOOR = 1e-10  # below this a channel is black to the log
+# Khronos PBR Neutral (evidence file "Khronos PBR Neutral"): compression starts at 0.8 - 0.04, desaturation 0.15
+_NEUTRAL_START = 0.76
+_NEUTRAL_DESATURATION = 0.15
+_NEUTRAL_MATCH_RANGE = (-2.0, 2.0)  # EV, where neutral_matching_ev looks
+_DITHER_TILE_SIZE = 64
+_DITHER_SEED = 2026
+_WHITE_CODE = 255 - 1e-3  # a clipped white: float32 sRGB of 1.0 x 255 is 254.99998, not 255
+_u = np.random.default_rng(_DITHER_SEED).random((2, _DITHER_TILE_SIZE, _DITHER_TILE_SIZE))
+_DITHER_TILE = (_u[0] + _u[1] - 1).astype(np.float32)  # triangular noise in (-1, +1) code: unbiased rounding
+del _u
 
 
 def luminance(radiance: np.ndarray) -> np.ndarray:
@@ -68,16 +104,21 @@ def log_average_luminance(radiance: np.ndarray, tunables: dict, exclude: np.ndar
     return float(np.exp(np.mean(logs, dtype=np.float64)))
 
 
-def auto_ev(radiance: np.ndarray, tunables: dict, exclude: np.ndarray | None = None) -> float:
-    """log2 of the automatic exposure's scale k (module docstring). An image with nothing to measure (every pixel
-    excluded or not finite) gets L̄ = L_ref, so the result is always a finite number."""
+def exposure_for(average: float, tunables: dict) -> float:
+    """log2 of the automatic exposure's scale k for an image whose L̄ is `average` (module docstring). A NaN or
+    infinite average (nothing to measure) counts as L_ref, so the result is always a finite number."""
     tone = tunables["tone"]
     reference = tone["referenceLuminance"]
-    average = log_average_luminance(radiance, tunables, exclude)
-    if not math.isfinite(average):
+    if average is None or not math.isfinite(average):
         average = reference
     a = tone["adaptation"]
     return math.log2(tone["key"]) - a * math.log2(average) - (1 - a) * math.log2(reference)
+
+
+def auto_ev(radiance: np.ndarray, tunables: dict, exclude: np.ndarray | None = None) -> float:
+    """exposure_for of the reflected log-average of `radiance` (what files before renderer 0.4.0, and the pages'
+    frozen "GPU today" column, are exposed by). An image with nothing to measure gets L̄ = L_ref."""
+    return exposure_for(log_average_luminance(radiance, tunables, exclude), tunables)
 
 
 def filmic(x):
@@ -97,29 +138,113 @@ def srgb_decode(x):
     return np.where(x <= 12.92 * _SRGB_KNEE, x / 12.92, np.power((np.maximum(x, 12.92 * _SRGB_KNEE) + 0.055) / 1.055, 2.4))
 
 
-def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.ndarray, float]:
+def agx(x: np.ndarray) -> np.ndarray:
+    """AgX of linear Rec. 709 colours (..., 3): display-encoded values in [0, 1], about gamma 2.2 rather than the
+    piecewise sRGB curve, so never sRGB-encode the result again (TM7). 18 % grey reads 127; bright colours fade toward
+    white. Clipped to [0, 1] after the outset, which saturated inputs leave."""
+    x = np.asarray(x)
+    dtype = np.float32 if x.dtype == np.float32 else np.float64
+    lo, hi = AGX_LOG2_RANGE
+    v = x @ AGX_INSET.T.astype(dtype)
+    v = (np.clip(np.log2(np.maximum(v, dtype(_AGX_FLOOR))), lo, hi) - dtype(lo)) / dtype(_AGX_SPAN)
+    v2 = v * v
+    v4 = v2 * v2
+    v = (15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232).astype(dtype)
+    return np.clip(v @ AGX_OUTSET.T.astype(dtype), 0, 1)
+
+
+def pbr_neutral(x: np.ndarray) -> np.ndarray:
+    """Khronos PBR Neutral of linear Rec. 709 colours (..., 3): linear values in [0, 1], to be sRGB-encoded by the
+    caller. A colour whose channels lie in 0.08-0.76 comes out as itself less the 4 % specular offset; brighter ones are
+    compressed toward white without a hue shift. A negative value is black. Float32 in, float32 out (a 1024 x 768
+    preview tones within TH-04/4); the compression runs on the pixels that need it only."""
+    x = np.asarray(x)
+    dtype = np.float32 if x.dtype == np.float32 else np.float64
+    c = np.maximum(x.astype(dtype, copy=True), 0)
+    low = np.minimum(np.minimum(c[..., 0], c[..., 1]), c[..., 2])
+    c -= np.where(low < 0.08, low - dtype(6.25) * low * low, dtype(0.04))[..., None]
+    peak = np.maximum(np.maximum(c[..., 0], c[..., 1]), c[..., 2])
+    compress = peak >= _NEUTRAL_START
+    if compress.any():
+        top = peak[compress]
+        d = dtype(1 - _NEUTRAL_START)
+        new_peak = 1 - d * d / (top + d - dtype(_NEUTRAL_START))
+        g = 1 - 1 / (dtype(_NEUTRAL_DESATURATION) * (top - new_peak) + 1)
+        c[compress] = c[compress] * (new_peak / top * (1 - g))[:, None] + (new_peak * g)[:, None]
+    return np.clip(c, 0, 1)
+
+
+def neutral_matching_ev() -> float:
+    """The EV that puts scene 0.18 grey, through PBR Neutral and sRGB, on AgX's code for 0.18 (about +0.5): the curve
+    round shows the two at the same mid-grey (spec §5.7), since the brighter image tends to win an A/B."""
+    target = float(agx(np.full(3, 0.18)).mean())
+    lo, hi = _NEUTRAL_MATCH_RANGE
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if srgb_encode(pbr_neutral(np.full(3, 0.18 * 2.0 ** mid))).mean() < target:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def dither_quantise(codes: np.ndarray, pictures: np.ndarray | None = None) -> np.ndarray:
+    """8-bit values of `codes` ((height, width, 3) floats, 0-255): a fixed tile of triangular noise in (-1, +1) code is
+    added before rounding, one value per pixel shared by its three channels (greys stay grey), tiled by the pixel's
+    position, so the output is byte-reproducible (IQ7). `pictures` (height, width), the unlit plus sky coverage in
+    [0, 1], scales the noise by 1 - coverage: a pixel that is wholly a picture keeps its exact colour (AC-15-3). A pixel
+    at 0 or below in every channel, or at 255 or above in every channel, gets no noise: black stays black and a clipped
+    white stays white (there is no gradient to smooth, only black to lift). With DITHER off, plain rounding."""
+    if not DITHER:
+        return (codes + 0.5).astype(np.uint8)
+    height, width = codes.shape[:2]
+    reps = (-(-height // _DITHER_TILE_SIZE), -(-width // _DITHER_TILE_SIZE))
+    noise = np.tile(_DITHER_TILE, reps)[:height, :width]
+    noise = np.where((codes.max(axis=-1) <= 0) | (codes.min(axis=-1) >= _WHITE_CODE), np.float32(0), noise)
+    if pictures is not None:
+        noise = noise * (1 - np.clip(np.nan_to_num(pictures, nan=0.0), 0, 1)).astype(np.float32)
+    return np.clip(np.floor(codes + noise[..., None] + 0.5), 0, 255).astype(np.uint8)
+
+
+def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
+            curve: str | None = None) -> tuple[np.ndarray, float]:
     """`image` toned for display: (8-bit sRGB, (height, width, 3), top row first; the automatic EV used, 0.0 unless
     the tonemap is `auto`). `exposure_ev` is the brightness offset on top of the automatic exposure for `auto`, and
-    the whole exposure for `filmic` and `linear`. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit
-    values are always defined. Unlit pixels, then the sky, are put back as the module docstring says (their background
-    un-weighted first, then blended); an image without those layers is toned exactly as renderer 0.2.0 toned it."""
+    the whole exposure for `filmic` and `linear`. `curve` picks `auto`'s curve (CURVES; PRODUCT_CURVE when None); an
+    unknown one raises ValueError. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit values are always
+    defined. The order of the steps, and how unlit pixels and the sky are put back, is the module docstring's."""
     if image.tonemap not in TONEMAPS:
         raise ValueError(f"unknown tonemap {image.tonemap!r}")
+    if curve is not None and curve not in CURVES:
+        raise ValueError(f"unknown curve {curve!r}")
     unlit = image.unlit_mask is not None and image.unlit_colour is not None
     sky = image.sky_mask is not None and image.sky_colour is not None
-    auto = auto_ev(image.radiance, tunables, left_out(image)) if image.tonemap == "auto" else 0.0
+    radiance, sky_radiance, auto = image.radiance, image.sky_radiance, 0.0
+    if image.tonemap == "auto":
+        degree = _degree(image, tunables)
+        if degree:
+            # the radiance and the sky's radiance adapted alike and not clipped yet, so the take-out is M(R - S)
+            # exactly (spec §5.2): clipping M S apart puts the sky's out-of-gamut part into the window rims
+            m = adaptation_matrix(image.white_point, degree).T.astype(np.float32)
+            radiance = radiance @ m
+            if sky and sky_radiance is not None:
+                sky_radiance = sky_radiance @ m
+        average = image.metered_luminance
+        if average is None:
+            average = log_average_luminance(np.maximum(radiance, 0), tunables, left_out(image))
+        auto = exposure_for(average, tunables)
     scale = np.float32(2.0 ** (auto + exposure_ev))
-    scaled = image.radiance * scale
+    scaled = radiance * scale
     np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
     unlit_coverage = np.clip(image.unlit_mask, 0, 1) if unlit else None  # a NaN stays NaN: it covers nothing below
     coverage = unlit_coverage
     if sky:
         sky_coverage, coverage = _sky_coverage(image.sky_mask, unlit_coverage)
-        _take_out_the_sky(scaled, sky_coverage, image.sky_radiance, scale)
+        _take_out_the_sky(scaled, sky_coverage, sky_radiance, scale)
     if coverage is not None:
         _unweight_background(scaled, coverage)
-    curved = np.clip(scaled, 0, 1) if image.tonemap == "linear" else filmic(scaled)
-    encoded = srgb_encode(curved) * 255
+    np.maximum(scaled, 0, out=scaled)  # what white balance took out of the gamut is black (colorimetry.adapt)
+    encoded = _curve(scaled, image.tonemap, curve) * 255
     if sky:
         seen = sky_coverage > 0
         background = encoded[seen]  # a copy: the toned background, before the unlit colour goes in
@@ -127,7 +252,40 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict) -> tuple[np.
         _put_back_unlit(encoded, unlit_coverage, image.unlit_colour)
     if sky:
         _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image))
-    return (encoded + 0.5).astype(np.uint8), auto
+    return dither_quantise(encoded, coverage), auto
+
+
+def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dict, curve: str | None = None) -> dict:
+    """How `image` was toned (final.npz's `tone_record`), so a re-tone or the page tool can reproduce a job's look:
+    the curve, the tone values, the white balance's degree, the meter and its reading, the white point (unadapted) and
+    the two EVs."""
+    tone = tunables["tone"]
+    auto = image.tonemap == "auto"
+    metered = None if image.metered_luminance is None else float(image.metered_luminance)
+    return {"curve": (curve or PRODUCT_CURVE) if auto else image.tonemap, "key": tone["key"],
+            "adaptation": tone["adaptation"], "referenceLuminance": tone["referenceLuminance"],
+            "whiteBalanceDegree": _degree(image, tunables) if auto else 0.0, "meteredLuminance": metered,
+            "meter": "incident" if auto and metered is not None else "reflected",
+            "whitePoint": None if image.white_point is None else [float(c) for c in image.white_point],
+            "autoEV": auto_ev, "exposureEV": exposure_ev}
+
+
+def _degree(image: LinearImage, tunables: dict) -> float:
+    """The degree of white balance an `auto` image gets: `tone.whiteBalanceDegree` with a measured white point, else 0
+    (files before renderer 0.4.0, or nothing in view to measure the light on)."""
+    return float(tunables["tone"]["whiteBalanceDegree"]) if image.white_point is not None else 0.0
+
+
+def _curve(scaled: np.ndarray, tonemap: str, curve: str | None) -> np.ndarray:
+    """Display values in [0, 1] of the exposed radiance: AgX (already display-encoded) or PBR Neutral then sRGB for
+    `auto`; the filmic curve then sRGB; a clip then sRGB for `linear`."""
+    if tonemap == "linear":
+        return srgb_encode(np.clip(scaled, 0, 1))
+    if tonemap == "filmic":
+        return srgb_encode(filmic(scaled))
+    if (curve or PRODUCT_CURVE) == "agx":
+        return agx(scaled)
+    return srgb_encode(pbr_neutral(scaled))
 
 
 def left_out(image: LinearImage) -> np.ndarray | None:

@@ -2426,9 +2426,16 @@ ratio outside 1.0 ± 0.02, once, 4 of 4 alone). The task-by-task completion runs
 
 ### Where Plan 3 leaves the criteria
 
-As of the final values (PBR Neutral, 0.816; run `20261123-005036`). Final checks (Task 20: the full suites, `m3_check.py`,
-the golden renders, `GpuPhotoWinTest`, `win_e2e.py`, the whole-branch review) are recorded by the coordinator when run; they
-were not run when this section was written.
+As of the final values (PBR Neutral, 0.816; run `20261123-005036`). **Final checks (Task 20, 23 Nov 2026)**, with the
+renderer reinstalled at the final values (`PRODUCT_CURVE = "neutral"`, `adaptation` 0.816): `pytest` of `render-core/tests`,
+`test_compare.py` and `test_look_pages.py` 695 passed (the known flaky `[gpu]` sky-marks test left out, see the
+decisions log); `./gradlew build windowsTest validateTestPackages` BUILD SUCCESSFUL; `m3_check.py` exit 0 (first frame
+8.16 s, largest frame gap 0.814 s against TH-04's 1 s, stop to finished 0.721 s, VRAM back within 0 MB); `m3_check.py
+--golden` exit 0 (speckles 0, 9, 1, 0 and grain 1.2e-5, 0.0019, 1.3e-4, 0 for Example7, Modern Flat, Tiny Flat, Alps
+Hotel); `GpuPhotoWinTest` 8 of 8 (the re-tone 0.253 and 0.286 s, `checks.retoneMax_s` 2 s); `win_e2e.py` exit 0, every
+check. `compare.py --summary` of the run lists as failed only what is recorded as accepted: band (b)'s two misses
+(Suhayb), `tm5` on Example7 and Example7 at night (his TM5 eye verdict: deep blacks with detail) and `cw1` on six day
+cases (the measure's assumption; CW1 moved to the backlog with his OK).
 
 | Criterion | Status | Evidence | Measured vs bar |
 | --- | --- | --- | --- |
@@ -2442,7 +2449,7 @@ were not run when this section was written.
 | [AC-20-3] night grain ([TH-37]) | **Missed**: 1.92 under Neutral (0.715 under AgX, 1.119 before Plan 3); IQ1 passed by eye with the figure shown | `compare.py --summary` | night over day 1.92 (1.0) |
 | AC-12-3, [AC-12-4] pane noise ([TH-39]) | **Still met** | `compare.py --summary` | Example7 0.194, Tiny Flat 0.071 (1.0) |
 | AC-07-1, TH-04, TH-05, AC-09-1 | **Met** after the crash test's wait | `m3_check.py`, `RendererClientWinTest` | largest gap 0.768 s (1 s); stop 0.742 s (2 s); VRAM delta 3 MB; killed renderer gone in 0.19 s (TH-06 2 s) |
-| [AC-31-2] brightness without rendering | Unit-tested (re-tone within TH-35, a 0.3.0 file re-tones the same image twice); the Windows timing is Task 20's | `test_engine.py` | to confirm at Task 20 |
+| [AC-31-2] brightness without rendering | Unit-tested (re-tone within TH-35, a 0.3.0 file re-tones the same image twice); on Windows `GpuPhotoWinTest` re-tones in 0.253 and 0.286 s (TH-35 2 s) | `test_engine.py`, `GpuPhotoWinTest` | met |
 
 [UC-41], [AC-31-3], [AC-31-4], [AC-41-1] to [AC-41-3] and [TH-40] to [TH-49] are proposals in `docs/requirements/review.md` §8
 until Suhayb's workbook carries them.

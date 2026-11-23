@@ -213,6 +213,97 @@
    ],
    "curveRound": false,
    "teach": []
+  },
+  {
+   "id": "ls-window",
+   "case": "example7-low-sun",
+   "box": [
+    0,
+    0,
+    380,
+    380
+   ],
+   "title": "Example7, sun at 15°: the windows and the garden",
+   "rules": [
+    "CW5",
+    "EX2",
+    "CW6",
+    "MT7"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "ls-wall",
+   "case": "example7-low-sun",
+   "box": [
+    380,
+    10,
+    560,
+    150
+   ],
+   "title": "Example7, sun at 15°: white wall",
+   "rules": [
+    "TM6",
+    "CW1",
+    "CW5"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "dk-window",
+   "case": "example7-dusk",
+   "box": [
+    0,
+    0,
+    380,
+    380
+   ],
+   "title": "Example7 at dusk: the windows and the garden",
+   "rules": [
+    "CW5",
+    "EX2",
+    "CW6"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "dk-wall",
+   "case": "example7-dusk",
+   "box": [
+    380,
+    10,
+    560,
+    150
+   ],
+   "title": "Example7 at dusk: white wall",
+   "rules": [
+    "TM6",
+    "CW1"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "dk-lampwall",
+   "case": "example7-dusk",
+   "box": [
+    760,
+    100,
+    1020,
+    400
+   ],
+   "title": "Example7 at dusk: the lamp-lit right wall and doorway",
+   "rules": [
+    "CW1",
+    "CW4",
+    "EX5",
+    "LT6"
+   ],
+   "curveRound": false,
+   "teach": []
   }
  ]
 }

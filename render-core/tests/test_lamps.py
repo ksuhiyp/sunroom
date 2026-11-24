@@ -245,25 +245,46 @@ def test_AC_11_4_a_source_sitting_on_a_mesh_skips_it_for_the_class_and_makes_it_
     assert (np.einsum("ij,ij->i", normals, centroids - centre) > 0).all()  # faces out from the ball's own centre
 
 
-def test_AC_11_4_with_sits_on_glows_off_the_mesh_stays_as_drawn_and_the_radius_ignores_it(tmp_path):
+def test_AC_11_4_with_sits_on_glows_off_the_mesh_stays_as_drawn_and_the_sphere_bulb_is_only_the_floor(tmp_path):
     pkg = load(tmp_path, "sits-on")
     (ball,) = lamp_primitives(pkg)
     (p,), _ = plan(pkg, tunables_with(sitsOnGlows=0))
-    (light,) = pkg.render["lights"]["point"]
-    assert p.sits_on == (ball,) and p.bulb_mesh == () and p.bulb_rewound == ()
+    assert p.kind == lamps.BULB and p.sits_on == (ball,) and p.bulb_mesh == () and p.bulb_rewound == ()
     assert p.nearest_m is None
-    assert p.bulb_radius_m == pytest.approx(max(SETTINGS["bulbMinRadius_m"], light["radius_m"]))  # not f x 0 m
+    assert p.bulb_radius_m == SETTINGS["bulbMinRadius_m"]  # not radius_m: that would poke out of the ball it sits on
 
 
-def test_AC_11_4_a_glass_mesh_a_bulb_source_sits_on_stays_glass_and_the_sphere_bulb_is_used(tmp_path):
+@pytest.mark.parametrize("glows", [1, 0])
+def test_AC_11_4_a_glass_mesh_a_bulb_source_sits_on_is_its_bulb_like_an_opaque_one(tmp_path, glows):
     pkg = load(tmp_path, "sits-on")
     (ball,) = lamp_primitives(pkg)
     pkg.gltf.primitives[ball].material = material_named(pkg, "lampglass")  # the same ball, now glass
-    (p,), covers = plan(pkg)
+    (p,), covers = plan(pkg, tunables_with(sitsOnGlows=glows))
+    assert p.kind == lamps.BULB and not covers and p.cover == () and p.sits_on == (ball,)
+    if glows:  # it emits the source's watts, wound away from its own centre, and no sphere is added
+        assert p.bulb_mesh == (ball,) and p.bulb_radius_m is None
+        (rewound,) = p.bulb_rewound
+        normals, centroids = winding_normals(pkg, ball, rewound.indices)
+        centre = np.array(fixturegen.LAMP) - (0, 0, 0.024)
+        assert (np.einsum("ij,ij->i", normals, centroids - centre) > 0).all()
+    else:  # it stays plain glass, with the floor's sphere on it
+        assert p.bulb_mesh == () and p.bulb_radius_m == SETTINGS["bulbMinRadius_m"]
+
+
+@pytest.mark.parametrize("glass", [False, True])
+@pytest.mark.parametrize("glows", [1, 0])
+def test_AC_11_4_no_sphere_bulb_reaches_outside_a_mesh_the_source_sits_on(tmp_path, glass, glows):
+    """The anti-goal "a bulb poking through glass or a shade": the source stands on the ball's surface, so a sphere bulb of
+    radius r reaches out of the ball by about r. It must be none (the ball is the bulb), or the floor's."""
+    pkg = load(tmp_path, "sits-on")
+    (ball,) = lamp_primitives(pkg)
+    if glass:
+        pkg.gltf.primitives[ball].material = material_named(pkg, "lampglass")
+    (p,), _ = plan(pkg, tunables_with(sitsOnGlows=glows))
+    assert p.sits_on == (ball,)
     (light,) = pkg.render["lights"]["point"]
-    assert p.kind == lamps.BULB and not covers and p.cover == ()
-    assert p.sits_on == (ball,) and p.bulb_mesh == ()  # skipped for the class, but not the bulb: it is glass
-    assert p.bulb_radius_m == pytest.approx(max(SETTINGS["bulbMinRadius_m"], light["radius_m"]))
+    assert p.bulb_radius_m is None or p.bulb_radius_m <= SETTINGS["bulbMinRadius_m"] < light["radius_m"]
+    assert (p.bulb_radius_m is None) == bool(glows)
 
 
 def test_AC_11_4_a_glass_mesh_a_covered_source_sits_on_joins_its_cover(tmp_path):

@@ -18,10 +18,11 @@ object (`objects[].nodes`), and the first hit of each ray says what surrounds th
   a cover; else a body is a bulb; no body at all (no object, no triangles) is none, an invisible sphere light as before. A
   source at 0 W or black is `off`: nothing at all.
 - **Cover**: the glass primitives that at least `lamps.coverPrimitiveShareMin` of the rays hit first, and any glass primitive the
-  source sits on (a glass mesh a source sits on that is planned as a bulb stays plain glass, and the sphere bulb is used).
-  A lamp object has one cover, of all its covered sources, and a glass primitive belongs to one cover. Its emission is the
-  sources' watts in their colours times what gets out today: `passed` plus the rays that miss.
-- **Bulb**: an opaque primitive the source sits on is the bulb when `lamps.sitsOnGlows`; otherwise a sphere of radius
+  source sits on. A lamp object has one cover, of all its covered sources, and a glass primitive belongs to one cover. Its
+  emission is the sources' watts in their colours times what gets out today: `passed` plus the rays that miss.
+- **Bulb**: a mesh the source sits on, glass or opaque, is the bulb when `lamps.sitsOnGlows` (it emits the source's watts, and
+  no sphere is added); with `sitsOnGlows` 0 it stays as drawn and the sphere bulb has the radius `lamps.bulbMinRadius_m`
+  only, so it reaches out of that mesh by no more than the floor. Without such a mesh the bulb is a sphere of radius
   max(`lamps.bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` x d)), so it stays inside its body.
 
 The plan never changes the package. What the scene loader needs to make covers glow: each cover primitive's indices
@@ -81,7 +82,7 @@ class SourcePlan:
     passed: tuple[float, float, float]  # per channel, the mean over all rays of the product of kt for glass-first rays
     cover: tuple[int, ...]  # primitive indices of the glass this source covers (kind COVER)
     sits_on: tuple[int, ...]  # primitives the source sits on
-    bulb_mesh: tuple[int, ...]  # the opaque sits-on primitives that emit as the bulb (kind BULB, `sitsOnGlows`)
+    bulb_mesh: tuple[int, ...]  # the sits-on primitives, glass or opaque, that emit as the bulb (kind BULB, `sitsOnGlows`)
     bulb_radius_m: float | None  # the sphere bulb's radius (kind BULB without `bulb_mesh`)
     keeps_sphere: bool  # the cover's source also keeps its sphere light (`lamps.keepSphereBelowGlass`)
     nearest_m: float | None  # d: the distance to the nearest triangle of the body, sits-on primitives left out
@@ -258,26 +259,29 @@ def _plan_source(index: int, light: dict, world: _World, settings: dict) -> Sour
     miss, glass, opaque, passed, first_hits = _cast(source, fib_sphere(rays), body, others)
     cover = {body.primitives[k] for k, count in first_hits.items() if count / rays >= settings["coverPrimitiveShareMin"]}
     sits_on_glass = {body.primitives[k] for k in np.flatnonzero(sits_on) if body.kt[k] is not None}
-    sits_on_opaque = [body.primitives[k] for k in np.flatnonzero(sits_on) if body.kt[k] is None]
+    sits_on_meshes = tuple(body.primitives[k] for k in np.flatnonzero(sits_on))
 
     kind = BULB
     if miss < settings["bareMissMin"] and glass >= settings["coverGlassMin"] and cover:
         kind = COVER
         cover |= sits_on_glass  # a glass mesh the source sits on joins its cover
     else:
-        cover = set()  # a bulb's glass, a sits-on glass mesh included, stays plain glass
-    bulb_mesh = tuple(sits_on_opaque) if kind == BULB and settings["sitsOnGlows"] else ()
+        cover = set()  # a bulb has no cover: the glass of its body stays plain glass
+    bulb_mesh = sits_on_meshes if kind == BULB and settings["sitsOnGlows"] else ()  # an opaque cover's socket stays as drawn
     radius = None
     if kind == BULB and not bulb_mesh:
-        radius = float(light["radius_m"])
-        if nearest is not None:
-            radius = min(radius, settings["bulbFraction"] * nearest)
-        radius = max(settings["bulbMinRadius_m"], radius)
+        if sits_on_meshes:  # it stays as drawn: a sphere on its surface may reach out of it by the floor only
+            radius = float(settings["bulbMinRadius_m"])
+        else:
+            radius = float(light["radius_m"])
+            if nearest is not None:
+                radius = min(radius, settings["bulbFraction"] * nearest)
+            radius = max(settings["bulbMinRadius_m"], radius)
     primitives = world.gltf.primitives
     rewound = tuple(Rewound(i, wound_away(primitives[i].positions, primitives[i].indices,
                                           _bounding_box_centre(primitives[i].positions)[None])) for i in bulb_mesh)
     return SourcePlan(index, kind, False, miss, glass, opaque, passed, tuple(sorted(cover)),
-                      tuple(body.primitives[k] for k in np.flatnonzero(sits_on)), bulb_mesh, radius,
+                      sits_on_meshes, bulb_mesh, radius,
                       kind == COVER and glass < settings["keepSphereBelowGlass"], nearest, rewound)
 
 

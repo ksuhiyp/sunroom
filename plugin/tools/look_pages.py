@@ -7,9 +7,14 @@ Every GPU column is re-toned from the same render, `<run>/<case>/gpu/final.npz` 
 
 - **GPU new**: `auto` as the renderer ships it (white balance, the incident meter, PBR Neutral since Suhayb's curve
   round of 23 Nov 2026);
+- **GPU before** (Plan 4): the last image Suhayb judged, toned as `new` is. It is `<previous>/<case>/gpu/final.npz`, the
+  23 Nov run's file of renderer 0.4.0, with the white point and meter reading it stored (they are not measured again);
+  for a case the previous run lacks, its own `<case>/gpu-noglow/final.npz`, the render with the lamps not glowing
+  (compare.NO_GLOW); for neither, "not available". The rule pages show it beside GPU new;
 - **GPU today**: GPU Photo 0.3.0's look, the `filmic` curve at today's reflected automatic exposure, unbalanced. The
   `filmic` tonemap applies no automatic exposure, so the tool computes it with TODAY_TONE, the tone block frozen here
-  because it leaves config/tunables.json with Plan 3; without it the column is a white frame;
+  because it leaves config/tunables.json with Plan 3; without it the column is a white frame. Since Plan 4 only the
+  teaching page shows it;
 - **the other curve** (`other`: AgX while PBR Neutral ships, and the other way round): `auto` with the curve that does
   not ship, shown on the colour rules. The curve round (curve-round.html) showed AgX and PBR Neutral exposed so that
   scene mid-grey landed on AgX's code (tone.neutral_matching_ev), since the brighter image tends to win an A/B;
@@ -35,7 +40,7 @@ import compare  # noqa: E402
 
 # Today's tone block (config/tunables.json before Plan 3: the look fixes' fix wave), frozen for the GPU today column
 TODAY_TONE = {"key": 0.1275, "adaptation": 0.82, "referenceLuminance": 208.13, "luminanceFloor": 0.0001}
-COLUMNS = ("new", "today", "other", "unbalanced")  # the re-toned GPU columns
+COLUMNS = ("new", "before", "today", "other", "unbalanced")  # the re-toned GPU columns
 OTHER_CURVE = "agx" if tone.PRODUCT_CURVE == "neutral" else "neutral"  # the curve that does not ship
 CURVE_ROUND_RULES = ("CW7", "CW8", "TM3", "EX2")  # the colour rules the curve round's crops come from (spec §5.4)
 CURVE_ROUND_MAX = 8  # crops in the curve round
@@ -91,8 +96,11 @@ def matched_image(image: LinearImage, tunables: dict, column: str, ev: float) ->
 
 
 def column_image(image: LinearImage, tunables: dict, column: str) -> np.ndarray:
-    """`column` of `image` at its own automatic exposure."""
-    if column == "new":
+    """`column` of `image` at its own automatic exposure. For `before`, `image` is the previous run's (or the glow-off
+    render's), toned as `new` is: its stored white point and meter reading, with today's curve and tone block, not the
+    curve and reference luminance in its own tone_record (AgX and 208.13 on 23 Nov; PBR Neutral and 159.71 shipped
+    after the curve round). So a difference from GPU new is the render's, not the curve's."""
+    if column in ("new", "before"):
         return new_image(image, tunables)
     if column == "today":
         return today_image(image, tunables)
@@ -208,10 +216,12 @@ SECTION_PAGES = {"A": ("1-colour", "Colour and white balance"), "B": ("2-tone", 
                  "F": ("6-quality", "Image quality")}
 OTHER_CURVE_RULES = ("CW7", "CW8", "TM3", "EX2")  # also shown with the other curve (spec §5.6)
 UNBALANCED_RULES = ("CW5",)  # also shown at D = 0, with W and its colour temperature (spec §5.6)
-LABELS = {"new": "GPU new", "today": "GPU today", "sunflow": "SunFlow", "yafaray": "YafaRay",
+LABELS = {"new": "GPU new", "before": "GPU before", "today": "GPU today", "sunflow": "SunFlow", "yafaray": "YafaRay",
           "other": {"agx": "AgX", "neutral": "PBR Neutral"}[OTHER_CURVE], "unbalanced": "GPU new at D = 0"}
 AUTO_LABEL = "automatic (as GPU Photo shows it)"
 FIXED_LABEL = "matched to SunFlow's brightness (comparison only)"
+BEFORE_PREVIOUS = "23 Nov (renderer 0.4.0)"  # GPU before's caption when it is the previous run's image
+BEFORE_NO_GLOW = "lamps not glowing"  # and when it is a new lamp case's own glow-off render
 KEY_FILE = "curve-round-key.json"
 DEFAULT_SEED = 1122
 E = html.escape
@@ -253,7 +263,7 @@ JS = """<script>
 class _Case:
     """One case of the run: its image, its SunFlow and YafaRay pictures, its matched EV and toned columns (cached)."""
 
-    def __init__(self, run: Path, case: str, tunables: dict, notes: dict):
+    def __init__(self, run: Path, case: str, tunables: dict, notes: dict, previous: Path | None = None):
         self.id = case
         folder = run / case
         self.image = LinearImage.load(folder / "gpu" / "final.npz")
@@ -264,6 +274,8 @@ class _Case:
                        if note.startswith("YafaRay: not available (")), None)
         self.yafaray_reason = reason or "no yafaray.png in the run folder"
         self.ev = compare.matched_ev(self.image.radiance, self.sunflow)
+        self.before, self.before_note, self.before_reason = self._before(folder, previous)
+        self.before_ev = None if self.before is None else compare.matched_ev(self.before.radiance, self.sunflow)
         self.tunables = tunables
         self._columns = {}
         measure = folder / "gpu" / compare.MEASURE
@@ -276,17 +288,44 @@ class _Case:
                                           tunables)
             self.sensitivity = compare.white_point_sensitivity(direct, albedo, mask, tunables)
 
+    def _before(self, folder: Path, previous: Path | None) -> tuple[LinearImage | None, str | None, str | None]:
+        """GPU before's source: (its image, its caption, None), or (None, None, why there is none). The previous run's
+        image when it has this case, else the case's own glow-off render, else nothing."""
+        if previous is not None and (Path(previous) / self.id / "gpu" / "final.npz").is_file():
+            image, note = LinearImage.load(Path(previous) / self.id / "gpu" / "final.npz"), BEFORE_PREVIOUS
+        elif (folder / compare.NO_GLOW / "final.npz").is_file():
+            image, note = LinearImage.load(folder / compare.NO_GLOW / "final.npz"), BEFORE_NO_GLOW
+        else:
+            return None, None, "new case" if previous is not None else "no previous run was given"
+        if image.radiance.shape != self.image.radiance.shape:
+            return None, None, "the previous run's image is another size"
+        return image, note, None
+
     def column(self, name: str, mode: str) -> np.ndarray:
         """The full image of column `name` in `mode` (`auto`, or `fixed` at the matched EV; SunFlow and YafaRay have
-        one picture)."""
+        one picture). `before` needs `self.before` (check it first); it is matched with its own radiance."""
         if name == "sunflow":
             return self.sunflow
         if name == "yafaray":
             return self.yafaray
+        image, ev = (self.before, self.before_ev) if name == "before" else (self.image, self.ev)
         if (name, mode) not in self._columns:
-            self._columns[(name, mode)] = (column_image(self.image, self.tunables, name) if mode == "auto"
-                                           else matched_image(self.image, self.tunables, name, self.ev))
+            self._columns[(name, mode)] = (column_image(image, self.tunables, name) if mode == "auto"
+                                           else matched_image(image, self.tunables, name, ev))
         return self._columns[(name, mode)]
+
+    def unavailable(self, column: str) -> str | None:
+        """Why `column` has no picture for this case, or None. Only YafaRay and GPU before can lack one."""
+        if column == "yafaray" and self.yafaray is None:
+            return self.yafaray_reason
+        if column == "before" and self.before is None:
+            return self.before_reason
+        return None
+
+    def label(self, column: str) -> str:
+        """`column`'s name for a caption: GPU before says which image it is."""
+        return f"{LABELS[column]} · {self.before_note}" if column == "before" and self.before is not None \
+            else LABELS[column]
 
     def white_text(self) -> str:
         w = self.image.white_point
@@ -330,8 +369,9 @@ class _Writer:
 
 def _figure(writer: _Writer, case: _Case, crop_entry: dict, column: str) -> str:
     box, label = crop_entry["box"], LABELS[column]
-    if column == "yafaray" and case.yafaray is None:
-        return f'<figure><div class="na">not available: {E(case.yafaray_reason)}</div><figcaption>{E(label)}</figcaption></figure>'
+    if case.unavailable(column):
+        return (f'<figure><div class="na">not available: {E(case.unavailable(column))}</div>'
+                f'<figcaption>{E(label)}</figcaption></figure>')
     stem, scale = f"{crop_entry['id']}-{column}", crop_entry.get("scale", CROP_SCALE)
     auto = writer.image(crop(case.column(column, "auto"), box, scale), f"{stem}-a.png")
     if column in ("sunflow", "yafaray"):
@@ -340,8 +380,24 @@ def _figure(writer: _Writer, case: _Case, crop_entry: dict, column: str) -> str:
     fixed = writer.image(crop(case.column(column, "fixed"), box, scale), f"{stem}-f.png")
     extra = f" · {E(case.white_text())}" if column == "unbalanced" else ""
     return (f'<figure><a href="{auto}" data-auto="{auto}" data-fixed="{fixed}"><img src="{auto}" data-auto="{auto}" '
-            f'data-fixed="{fixed}" alt="{E(label)}"></a><figcaption>{E(label)}{extra} '
+            f'data-fixed="{fixed}" alt="{E(label)}"></a><figcaption>{E(case.label(column))}{extra} '
             f'<span class="mode">· {E(AUTO_LABEL)}</span></figcaption></figure>')
+
+
+def _teach_figure(writer: _Writer, case: _Case, entry: dict, rule: Rule, lesson: dict) -> str:
+    """A teaching crop: the lesson's column of the crop, labelled with the rule and its verdict; a GPU before lesson on
+    a case with no before image says why there is none."""
+    column = lesson["column"]
+    verdict = E(lesson["verdict"])
+    caption = (f'<span class="{verdict}">{E(rule.id)} {verdict}</span>: {E(lesson["caption"])} '
+               f'<span class="mode">({E(case.label(column))}, {E(entry["case"])})</span>')
+    if case.unavailable(column):
+        return (f'<figure><div class="na">not available: {E(case.unavailable(column))}</div>'
+                f"<figcaption>{caption}</figcaption></figure>")
+    src = writer.image(crop(case.column(column, "auto"), entry["box"]),
+                       f"teach-{entry['id']}-{rule.id}-{column}.png")
+    return (f'<figure><a href="{src}"><img src="{src}" alt="{E(rule.id)}"></a><figcaption>{caption}</figcaption>'
+            "</figure>")
 
 
 def _rule_text(rule: Rule) -> str:
@@ -353,15 +409,17 @@ def _rule_text(rule: Rule) -> str:
 
 
 def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: Path, seed: int, *,
-                windows: Callable[[Path], str] | None = None) -> dict:
+                windows: Callable[[Path], str] | None = None, previous: Path | None = None) -> dict:
     """The look pages of a comparison run, written into `out` (`<run>/look/`): index.html, one page per rule section
     (1-colour.html to 6-quality.html: each rule's text and its crops across the cases where it applies, columns GPU new
-    | GPU today | SunFlow | YafaRay, plus the other curve on CW7, CW8, TM3 and EX2 and GPU new at D = 0 on CW5, the
+    | GPU before | SunFlow | YafaRay, plus the other curve on CW7, CW8, TM3 and EX2 and GPU new at D = 0 on CW5, the
     automatic/matched toggle and click-to-enlarge), look-rules.html (the teaching page: every EYE rule with its
-    labelled pass and fail crops, or "no crop yet"), curve-round.html (the curve round's crops as unlabelled Left/Right
-    pairs) and, outside `out`, `<run>/curve-round-key.json`. Images go under `out/img`, so every page opens offline;
-    every page shows its complete Windows path (`windows`, default compare.windows_path). Returns {"pages": [their
-    Windows paths], "key": the key's}."""
+    labelled pass and fail crops, from any column including GPU today, or "no crop yet"), curve-round.html (the curve
+    round's crops as unlabelled Left/Right pairs) and, outside `out`, `<run>/curve-round-key.json`. Images go under
+    `out/img`, so every page opens offline;
+    every page shows its complete Windows path (`windows`, default compare.windows_path). `previous` is the run folder
+    GPU before comes from (the 23 Nov run), for the cases it has; a case it lacks shows its own glow-off render when
+    `<run>/<case>/gpu-noglow/` has one. Returns {"pages": [their Windows paths], "key": the key's}."""
     run, out = Path(run), Path(out)
     windows = windows or compare.windows_path
     writer = _Writer(out, windows)
@@ -369,7 +427,8 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     notes = ({case: entry.get("notes", []) for case, entry in json.loads(report.read_text(encoding="utf-8"))
               .get("cases", {}).items()} if report.is_file() else {})
     needed = {entry["case"] for entry in crops["crops"]}
-    cases = {case: _Case(run, case, tunables, notes) for case in sorted(needed)
+    previous = None if previous is None else Path(previous)
+    cases = {case: _Case(run, case, tunables, notes, previous) for case in sorted(needed)
              if (run / case / "gpu" / "final.npz").is_file() and (run / case / "sunflow.png").is_file()}
     by_rule: dict[str, list[dict]] = {}
     for entry in crops["crops"]:
@@ -383,7 +442,7 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     for letter, (page, label) in SECTION_PAGES.items():
         body = []
         for rule in sections.get(letter, []):
-            columns = ["new", "today", "sunflow", "yafaray"] + (["other"] if rule.id in OTHER_CURVE_RULES else []) \
+            columns = ["new", "before", "sunflow", "yafaray"] + (["other"] if rule.id in OTHER_CURVE_RULES else []) \
                 + (["unbalanced"] if rule.id in UNBALANCED_RULES else [])
             rows = [f'<h3>{E(entry["title"])} <span class="mode">({E(entry["case"])})</span></h3><div class="row">'
                     + "".join(_figure(writer, cases[entry["case"]], entry, column) for column in columns) + "</div>"
@@ -399,13 +458,7 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
             continue
         lessons = [(entry, lesson) for entry in crops["crops"] if entry["case"] in cases
                    for lesson in entry.get("teach", []) if lesson["rule"] == rule.id]
-        figures = "".join(
-            f'<figure><a href="{src}"><img src="{src}" alt="{E(rule.id)}"></a><figcaption><span class="'
-            f'{E(lesson["verdict"])}">{E(rule.id)} {E(lesson["verdict"])}</span>: {E(lesson["caption"])} '
-            f'<span class="mode">({E(LABELS[lesson["column"]])}, {E(entry["case"])})</span></figcaption></figure>'
-            for entry, lesson in lessons
-            for src in [writer.image(crop(cases[entry["case"]].column(lesson["column"], "auto"), entry["box"]),
-                                     f"teach-{entry['id']}-{rule.id}-{lesson['column']}.png")])
+        figures = "".join(_teach_figure(writer, cases[entry["case"]], entry, rule, lesson) for entry, lesson in lessons)
         teach.append(f'<section class="rule" id="{E(rule.id)}"><h2>{E(rule.id)} {E(rule.title)}</h2>'
                      f"{_rule_text(rule)}" + (f'<div class="row">{figures}</div>' if figures else "<p>no crop yet</p>")
                      + "</section>")
@@ -438,8 +491,13 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
 
     index_rows = "".join(f"<tr><td>{E(case.id)}</td><td>{E(case.white_text())}</td></tr>" for case in cases.values())
     links = "".join(f'<li><a href="{path.name}">{E(path.name)}</a></li>' for path in writer.pages)
+    before_line = (f"GPU before is the image of the previous run ({E(windows(previous))}) where it has the case, else "
+                   "the case's own render with the lamps not glowing." if previous is not None else
+                   "No previous run was given, so GPU before is only a lamp case's own render with the lamps not "
+                   "glowing.")
     writer.page("index.html", "Plan 3 look pages", ["SunFlow and YafaRay are shown for comparison only; a difference "
-                                                    "from them is not a fault by itself (docs/look-rules.md)."],
+                                                    "from them is not a fault by itself (docs/look-rules.md).",
+                                                    before_line],
                 f"<ul>{links}</ul><h2>White point per case</h2><table><tr><th>Case</th><th>White point</th></tr>"
                 f"{index_rows}</table>", toggle=False)
     return {"pages": [windows(path) for path in writer.pages], "key": windows(key_path)}
@@ -451,11 +509,16 @@ def main(argv=None) -> int:
     parser.add_argument("--rules", default=str(compare.REPO / "docs" / "look-rules.md"))
     parser.add_argument("--crops", default=str(Path(__file__).with_name("look_crops.json")))
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="the curve round's order")
+    parser.add_argument("--previous", help="the run folder GPU before comes from (WSL or Windows path): the 23 Nov "
+                                           "run, whose final.npz files are renderer 0.4.0's")
     args = parser.parse_args(argv)
     run = compare.wsl_path(args.run) if ":" in args.run else Path(args.run)
+    previous = None if args.previous is None else (compare.wsl_path(args.previous) if ":" in args.previous
+                                                   else Path(args.previous))
     tunables = json.loads(compare.TUNABLES.read_text(encoding="utf-8"))
     rules = parse_rules(Path(args.rules).read_text(encoding="utf-8"))
-    result = build_pages(run, rules, load_crops(Path(args.crops)), tunables, run / "look", args.seed)
+    result = build_pages(run, rules, load_crops(Path(args.crops)), tunables, run / "look", args.seed,
+                         previous=previous)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0
 

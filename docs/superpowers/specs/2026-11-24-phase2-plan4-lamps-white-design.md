@@ -330,3 +330,24 @@ A fresh reader, as the builder, asked five questions. How each was taken:
    stays the direct-only one, so night images do not change (§5.5).
 5. **MT10's text asks for glowing shades and a halo**, which §2 item 5 and D2 rule out. **Claude's call:** amend MT10 to
    match them before the verdict round (§7), so the rule judges what was chosen.
+
+## 12. Changes after approval (Suhayb, 24 Nov 2026, during Plan 4)
+
+Taken on the evidence of Task 1's glow spikes (runs `plan4-glow-20261124-122837` and `plan4-glow2-20261124-160734`) and
+the high-resolution page `plan4-glow-hires-20261124-133209`. Where they differ, these replace §5.2 and §5.3.
+
+1. **Glowing glass is for the camera only ("keep-glow").** The source's invisible sphere light stays, at its full watts,
+   so the room's light and shadows are exactly today's. The cover's glass is hidden from the camera and a glow on the
+   glass the light leaves through is shown instead; the glow lights nothing. Its brightness and colour per glass
+   primitive are the light that leaves through that primitive today (the source's `color` times that glass's
+   transmission), shared by where the rays leave, not by area. Every way of making the glass carry the light left the
+   uplight's room 16–19 % darker and up to 4.6 × grainier. keep-glow's small misses (uplight evenness 0.224 against clear
+   glass's 0.211; the hanging view's grain 1.18 × against the 1.10 × bar) go to the verdict round, and the grain bar is
+   checked again on every home (Task 15). Edge colour is judged against each glass's own colour.
+2. **Bulbs are for the camera only too.** Where the light is seen directly, a small bulb glows for the camera (the §5.3
+   sphere, or the mesh the source sits on), and today's sphere light keeps lighting the room. Shadows do not sharpen
+   (LT1 as today). Reason: the night firefly clamp (`render.radianceClampNight`) cuts a tiny bright bulb's light, leaving
+   the room around it at 0.35–0.67 of today with many speckles (0.92–0.96 with the clamp off).
+3. **The sky's bounce moves W at most Δuv 0.010** (`tone.skyBounceMoveMax`, Task 4): a blue room's bounce looks like sky
+   light. Example7's walls keep [TH-51] (wall box b* −4.7 day, −2.6 low sun, −6.5 dusk); a blue room by day may still
+   lose a little blue (0.010, over [TH-49]'s 0.005). Suhayb kept the cap.

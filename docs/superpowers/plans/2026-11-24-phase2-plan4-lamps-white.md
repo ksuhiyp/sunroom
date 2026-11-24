@@ -1013,3 +1013,17 @@ Anything else needs Suhayb first; the coordinator asks him.
   - Reinstall the renderer from main with `render-core/tools/install_windows.sh` (ask Suhayb to close SH3D if it refuses).
   - Tell Suhayb: nothing to install on his side, the plugin is unchanged, and the next SH3D start uses renderer 0.5.0.
   - Then do the teardown in "Before you start".
+
+---
+
+## Amendments during execution (coordinator, 24 Nov 2026)
+
+Binding on every later task; the reasons are in spec §12 and `docs/decisions.md`.
+- **Lamps (Suhayb's picks, spec §12 items 1–2):** every `lights.point[]` sphere light stays as 0.4.0 renders it. Covers and
+  bulbs are drawn for the camera only and light nothing: Task 7 implements Task 1c's `keep-glow` exactly (run
+  `plan4-glow2-20261124-160734`, `report.json` `best`: sharing, nested, reflector, missPool, flat, orientation) and a
+  camera-only bulb with the sphere light kept. `lamps.keepSphereBelowGlass` loses its role. [TH-50] is still measured.
+- **White point (Suhayb kept it):** `tone.skyBounceMoveMax` 0.010 caps W's move (Task 4).
+- **Pre-flight rulings F1–F29** amend Tasks 1–20 as the findings table records (F1: the Duv band `tone.skyBounceDuvMax`;
+  F5: `edgeColour` on `final.npz` radiance; F6: noise marks additive, no division; F7: after any change in Tasks 15/18,
+  ExportConfigTest, reinstall, re-render the affected cases; F24 replaced: a mesh a bulb source sits on is its bulb).

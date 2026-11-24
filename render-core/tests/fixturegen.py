@@ -7,7 +7,8 @@ opening in the south wall (y = 0) covered by a glass quad, one point light, and 
 adds an unlit panel (SH3D's "lighting disabled", contract section 5) between the camera and the window wall;
 `make_package(sky_texture=png)` puts a sky picture (contract section 7, G11) in place of the physical sky;
 `glass_colour` gives the glass a colour (SH3D's real window glass passes about 0.6), `mullions` a grid of bars in front of
-it.
+it. `lamp_body` (one of LAMP_BODIES) gives the lamp a body of its own, `lamp_sources` more light sources inside it, and
+`camera` another point of view (Plan 4: the lamp tests need a camera that sees the lamp and the floor under it).
 """
 import hashlib
 import io
@@ -15,6 +16,7 @@ import json
 import math
 import struct
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 from PIL import Image
@@ -29,6 +31,9 @@ LAMP_RADIUS_M = 0.0325  # SH3D's default light radius (docs/scene-contract.md se
 SH3D_POWER = 0.5  # SH3D's default light power
 CAMERA = (2.0, 3.5, 1.5)  # looks south, along -Y, at the window wall
 HORIZONTAL_FOV_DEG = 63.0
+# A point of view for `make_package(camera=...)` that sees the lamp (2.0, 2.0, 2.3) and the floor under it, from the room's
+# north side: the default camera's 63 degrees cannot hold both at 64 x 48.
+LAMP_CAMERA = {"position": (2.0, 3.8, 1.3), "forward": (0.0, -1.8, -0.15), "fov_deg": 90.0}
 WIDTH, HEIGHT = 64, 48
 GROUND_SIDE_M, GROUND_TOP_M = 1e5, -0.001  # G3
 PANEL = (1.2, 2.8, 0.8, 1.6)  # the unlit panel, facing the camera at y = PANEL_Y: x0, x1, z0, z1
@@ -147,6 +152,235 @@ class _Gltf:
         mesh = self.add("meshes", {"primitives": [{"attributes": attributes, "indices": accessor, "material": material}]})
         return self.node(name=name, mesh=mesh)
 
+    def triangles(self, name: str, parts: list) -> int:
+        """A node with one mesh of several triangle primitives, `parts` being (positions (N, 3), indices (M, 3), normals
+        (N, 3), material) tuples. Positions and normals are interleaved (byteStride 24)."""
+        primitives = []
+        for positions, indices, normals, material in parts:
+            positions = np.asarray(positions, dtype=np.float32)
+            vertices = self.view(np.hstack([positions, np.asarray(normals, dtype=np.float32)]).tobytes(), byteStride=24,
+                                 target=_ARRAY_BUFFER)
+            attributes = {
+                "POSITION": self.accessor(vertices, _FLOAT, "VEC3", len(positions),
+                                          min=positions.min(axis=0).tolist(), max=positions.max(axis=0).tolist()),
+                "NORMAL": self.accessor(vertices, _FLOAT, "VEC3", len(positions), byteOffset=12),
+            }
+            flat = np.asarray(indices, dtype="<u4").ravel()
+            accessor = self.accessor(self.view(flat.tobytes(), target=_ELEMENT_BUFFER), _UINT, "SCALAR", len(flat))
+            primitives.append({"attributes": attributes, "indices": accessor, "material": material})
+        return self.node(name=name, mesh=self.add("meshes", {"primitives": primitives}))
+
+
+# --- the lamp bodies of `make_package(lamp_body=...)`: each is built round LAMP, in frame C -------------------------------
+LAMP_SUBDIVISIONS = 2  # an icosphere of 320 triangles
+BEAD_RADIUS_M = 0.005  # the glass bead of the "...-bead" bodies: 1 cm across
+BEAD_DISTANCE_M = 0.06  # how far from the source it hangs, on one of the lamp planner's rays
+SOURCE_SPACING_M = 0.02  # `lamp_sources` sources stand this far apart, along X, centred on the lamp
+TWO_GLOBES_HALF_GAP_M = 0.2  # the globes of "two-globes" are centred this far either side of LAMP along X
+
+
+def _icosphere(centre, radius: float, subdivisions: int = LAMP_SUBDIVISIONS, inward: bool = False):
+    """(positions, indices, normals) of a closed icosphere, wound to face outward (inward: reversed) while its normals
+    always point outward."""
+    t = (1 + 5 ** 0.5) / 2
+    vertices = [(-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t), (0, -1, -t), (0, 1, -t),
+                (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1)]
+    faces = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6),
+             (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10),
+             (8, 6, 7), (9, 8, 1)]
+    vertices = [np.array(v, dtype=np.float64) / np.linalg.norm(v) for v in vertices]
+    for _ in range(subdivisions):
+        middles, finer = {}, []
+
+        def middle(a, b):
+            key = (min(a, b), max(a, b))
+            if key not in middles:
+                point = vertices[a] + vertices[b]
+                vertices.append(point / np.linalg.norm(point))
+                middles[key] = len(vertices) - 1
+            return middles[key]
+
+        for a, b, c in faces:
+            ab, bc, ca = middle(a, b), middle(b, c), middle(c, a)
+            finer += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+        faces = finer
+    unit = np.array(vertices)
+    indices = np.array(faces, dtype=np.uint32)
+    return np.asarray(centre) + radius * unit, (indices[:, [0, 2, 1]] if inward else indices), unit
+
+
+def _soup(triangles):
+    """(positions, indices, normals) of loose triangles (M, 3, 3), each with its own three vertices and its flat normal."""
+    triangles = np.asarray(triangles, dtype=np.float64)
+    edges = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    normals = np.repeat(edges / np.linalg.norm(edges, axis=1, keepdims=True), 3, axis=0)
+    return triangles.reshape(-1, 3), np.arange(3 * len(triangles), dtype=np.uint32).reshape(-1, 3), normals
+
+
+def _ring(centre, radius: float, z: float, segments: int):
+    angles = np.linspace(0, 2 * math.pi, segments, endpoint=False)
+    return np.stack([centre[0] + radius * np.cos(angles), centre[1] + radius * np.sin(angles), np.full(segments, z)], axis=1)
+
+
+def _cylinder(centre, radius: float, z0: float, z1: float, segments: int = 48):
+    """The side of an upright cylinder from z0 to z1, facing outward (triangles, (M, 3, 3))."""
+    below, above = _ring(centre, radius, z0, segments), _ring(centre, radius, z1, segments)
+    nxt = np.roll(np.arange(segments), -1)
+    return np.concatenate([np.stack([below, below[nxt], above[nxt]], axis=1), np.stack([below, above[nxt], above], axis=1)])
+
+
+def _disc(centre, radius: float, z: float, up: bool, segments: int = 48):
+    """A flat disc at height z, facing up or down (triangles, (M, 3, 3))."""
+    rim = _ring(centre, radius, z, segments)
+    hub = np.tile([centre[0], centre[1], z], (segments, 1))
+    fan = np.stack([hub, rim, rim[np.roll(np.arange(segments), -1)]], axis=1)
+    return fan if up else fan[:, [0, 2, 1]]
+
+
+def _box(lo, hi):
+    """The six faces of an axis-aligned box, facing outward (triangles, (12, 3, 3))."""
+    lo, hi = np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64)
+    centre = (lo + hi) / 2
+    triangles = []
+    for axis in range(3):
+        a, b = (axis + 1) % 3, (axis + 2) % 3
+        for side in (lo, hi):
+            corners = []
+            for u, v in ((lo, lo), (hi, lo), (hi, hi), (lo, hi)):
+                corner = side.copy()
+                corner[a], corner[b] = u[a], v[b]
+                corners.append(corner)
+            for tri in ((0, 1, 2), (0, 2, 3)):
+                triangle = np.array([corners[i] for i in tri])
+                outward = np.cross(triangle[1] - triangle[0], triangle[2] - triangle[0]) @ (triangle.mean(axis=0) - centre)
+                triangles.append(triangle if outward > 0 else triangle[[0, 2, 1]])
+    return np.array(triangles)
+
+
+def _bead():
+    """A 1 cm glass bead on the direction of the lamp planner's ray closest to the horizontal, so exactly one ray hits it."""
+    from sunroom_render.lamps import fib_sphere  # the one place the fixture needs the planner: where its rays go
+
+    rays = fib_sphere(int(load_config().tunables["lamps"]["rays"]))
+    direction = rays[np.argmin(np.abs(rays[:, 2]))]
+    return ("glass", *_icosphere(np.array(LAMP) + BEAD_DISTANCE_M * direction, BEAD_RADIUS_M, 1))
+
+
+def _body_glass():
+    return [("glass", *_icosphere(LAMP, 0.08))], None
+
+
+def _body_double_glass():
+    return [("glass", *_icosphere(LAMP, 0.07)), ("glass", *_icosphere(LAMP, 0.08))], None
+
+
+def _glass_opaque_parts():
+    z = LAMP[2]
+    return [("glass", *_soup(_cylinder(LAMP[:2], 0.08, z - 0.04, z + 0.04))),  # the side band: open at the top
+            ("opaque", *_soup(_disc(LAMP[:2], 0.08, z - 0.04, up=True)))]  # the cap under it
+
+
+def _shade_parts():
+    z = LAMP[2]
+    return [("opaque", *_soup(np.concatenate([_cylinder(LAMP[:2], 0.12, z - 0.03, z + 0.04),  # open 3 cm under the source
+                                              _disc(LAMP[:2], 0.12, z + 0.04, up=False)])))]  # closed 4 cm over it
+
+
+def _body_bare():
+    x, y, z = LAMP
+    return [("opaque", *_soup(_box((x - 0.01, y - 0.01, z - 0.165), (x + 0.01, y + 0.01, z - 0.015))))], None
+
+
+def _body_sits_on():
+    return [("opaque", *_icosphere(np.array(LAMP) - (0, 0, 0.024), 0.024))], None
+
+
+def _body_two_globes():
+    """Two separate glass globes, a source in the middle of each; the first is wound outward, the second inward."""
+    a, b = np.array(LAMP) - (TWO_GLOBES_HALF_GAP_M, 0, 0), np.array(LAMP) + (TWO_GLOBES_HALF_GAP_M, 0, 0)
+    return [("glass", *_icosphere(a, 0.08)), ("glass", *_icosphere(b, 0.08, inward=True))], [tuple(a), tuple(b)]
+
+
+# name -> a function giving (the body's parts, where its sources stand or None for `lamp_sources` along X). A part is
+# (material, positions, indices, normals), the material "glass" (as the window's, in `lamp_glass_colour`) or "opaque";
+# the parts of a body become the primitives of one mesh, in this order.
+LAMP_BODIES: dict[str, Callable[[], tuple[list, list | None]]] = {
+    "glass": _body_glass,  # a closed glass icosphere, r 0.08 m, round LAMP
+    "double-glass": _body_double_glass,  # two concentric shells, r 0.07 and 0.08
+    "glass-opaque": lambda: (_glass_opaque_parts(), None),  # a glass side band plus an opaque bottom cap, open at the top
+    "shade": lambda: (_shade_parts(), None),  # an opaque cylinder, r 0.12, open at the bottom, closed at the top
+    "bare": _body_bare,  # an opaque 2 x 2 x 15 cm stick whose top is 1.5 cm under the source
+    "sits-on": _body_sits_on,  # an opaque sphere, r 0.024, whose surface passes through the source
+    "two-globes": _body_two_globes,  # two separate glass globes with a source in each (`lamp_sources` must be 2)
+    "shade-bead": lambda: ([*_shade_parts(), _bead()], None),  # the shade with a glass bead hit by one ray in 200
+    "glass-opaque-bead": lambda: ([*_glass_opaque_parts(), _bead()], None),  # likewise inside the glass-opaque lamp
+}
+
+
+def lamp_sources_at(body: str | None, count: int = 1) -> list:
+    """Where the sources of a lamp stand: `count` in a row along X, SOURCE_SPACING_M apart and centred on LAMP, or the
+    places the body names for itself."""
+    named = None if body is None else LAMP_BODIES[body]()[1]
+    if named is not None:
+        if count != len(named):
+            raise ValueError(f"lamp body {body!r} has {len(named)} sources, not lamp_sources={count}")
+        return [tuple(p) for p in named]
+    return [(LAMP[0] + (k - (count - 1) / 2) * SOURCE_SPACING_M, LAMP[1], LAMP[2]) for k in range(count)]
+
+
+def _add_lamp_body(gltf: "_Gltf", nodes: dict, body: str, glass_colour, config) -> list:
+    """Adds the body's materials and its mesh, node "lampbody", to `gltf`; returns the glTF extensions it uses."""
+    parts, _ = LAMP_BODIES[body]()
+    materials = {
+        "glass": gltf.add("materials", {
+            **_material("lampglass", [*map(float, glass_colour), 1], roughnessFactor=0),
+            "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1},
+                           "KHR_materials_ior": {"ior": config.thresholds["TH-12"]["value"]}}}),
+        "opaque": gltf.add("materials", _material("lampshade", [0.8, 0.8, 0.8, 1])),
+    }
+    nodes["lampbody"] = gltf.triangles("lampbody", [(pos, idx, nor, materials[kind]) for kind, pos, idx, nor in parts])
+    return ["KHR_materials_transmission", "KHR_materials_ior"]
+
+
+def _look_rotation(forward) -> list:
+    """The quaternion (x, y, z, w) of a glTF camera node that looks along `forward` with +Z up (frame C)."""
+    forward = np.asarray(forward, dtype=np.float64) / np.linalg.norm(forward)
+    right = np.cross(forward, (0, 0, 1))
+    if np.linalg.norm(right) < 1e-9:
+        raise ValueError("a camera cannot look straight up or down")
+    right /= np.linalg.norm(right)
+    m = np.column_stack([right, np.cross(right, forward), -forward])  # the camera's x, y, z axes: right, up, back
+    trace = m[0, 0] + m[1, 1] + m[2, 2]
+    if trace > 0:  # Shepperd's method: the largest of w, x, y, z first, for accuracy
+        s = 2 * math.sqrt(1 + trace)
+        x, y, z, w = (m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, s / 4
+    elif m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
+        s = 2 * math.sqrt(1 + m[0, 0] - m[1, 1] - m[2, 2])
+        x, y, z, w = s / 4, (m[0, 1] + m[1, 0]) / s, (m[0, 2] + m[2, 0]) / s, (m[2, 1] - m[1, 2]) / s
+    elif m[1, 1] > m[2, 2]:
+        s = 2 * math.sqrt(1 + m[1, 1] - m[0, 0] - m[2, 2])
+        x, y, z, w = (m[0, 1] + m[1, 0]) / s, s / 4, (m[1, 2] + m[2, 1]) / s, (m[0, 2] - m[2, 0]) / s
+    else:
+        s = 2 * math.sqrt(1 + m[2, 2] - m[0, 0] - m[1, 1])
+        x, y, z, w = (m[0, 2] + m[2, 0]) / s, (m[1, 2] + m[2, 1]) / s, s / 4, (m[1, 0] - m[0, 1]) / s
+    return [float(x), float(y), float(z), float(w)]
+
+
+def _view(camera: dict | None) -> dict:
+    """The camera's pose as the package carries it: `camera` is None (CAMERA looking south, as always) or a dict with
+    `position` (x, y, z), `forward` (a direction; +Z is up) and optionally `fov_deg` (horizontal)."""
+    if camera is None:
+        return {"position": list(CAMERA), "forward": [0, -1, 0], "up": [0, 0, 1], "yaw": 0, "pitch": 0,
+                "fov": HORIZONTAL_FOV_DEG, "rotation": CAMERA_ROTATION}
+    forward = np.asarray(camera["forward"], dtype=np.float64)
+    forward /= np.linalg.norm(forward)
+    rotation = _look_rotation(forward)
+    right = np.cross(forward, (0, 0, 1))
+    up = np.cross(right / np.linalg.norm(right), forward)
+    return {"position": [float(c) for c in camera["position"]], "forward": forward.tolist(), "up": up.tolist(),
+            "yaw": math.atan2(-forward[0], -forward[1]), "pitch": -math.asin(forward[2]),
+            "fov": float(camera.get("fov_deg", HORIZONTAL_FOV_DEG)), "rotation": rotation}
+
 
 def _png() -> bytes:
     out = io.BytesIO()
@@ -172,7 +406,8 @@ def _mullion_quads(columns: int, rows: int) -> list:
 
 def make_package(folder: Path, *, glass=True, point_light=True, sun=True, texture=None,
                  width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
-                 mullions=None) -> Path:
+                 mullions=None, lamp_body=None, lamp_glass_colour=(1, 1, 1), lamp_power_W=None, lamp_sources=1,
+                 camera=None) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -184,7 +419,17 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     `mullions` (columns, rows) puts a grid of dark bars MULLION_M wide just in front of the glass, cutting the window
     into that many equal panes (the window is 2 m x 1.1 m; at 128 x 96 a metre is about 30 px there); not part of
     TRIANGLES.
+
+    `lamp_body` (a key of LAMP_BODIES, None: the light has none) builds a body round the light, a glTF mesh of its own
+    (node "lampbody"), and the lamp object's `nodes` become ["lamp", "lampbody"]. Its glass is the window's kind in
+    `lamp_glass_colour` (what it passes per channel); its opaque parts are matte grey. `lamp_sources` light sources stand
+    in it (`lamp_sources_at()` says where), each of `lamp_power_W` watts (None: the default light's), in white. `camera`
+    (None: CAMERA looking south) is a dict `{"position": (x, y, z), "forward": (x, y, z), "fov_deg": horizontal}`, `fov_deg`
+    optional: the lamp tests use it to see the lamp and the floor under it. Lamp fixtures are night fixtures (`sun=False`);
+    the default package is the same with or without these options.
     """
+    if lamp_body is not None and lamp_body not in LAMP_BODIES:
+        raise ValueError(f"unknown lamp body {lamp_body!r}, not one of {sorted(LAMP_BODIES)}")
     config = load_config()
     units, draft = config.tunables["lightUnits"], config.tunables["presets"]["draft"]
     gltf, used = _Gltf(), []
@@ -219,18 +464,25 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
         x0, x1, z0, z1 = PANEL
         nodes["panel"] = gltf.part("panel", [_wall((x1, PANEL_Y), (x0, PANEL_Y), z0, z1)], gltf.add("materials", screen))
 
-    power_W = units["kPoint_W"] * SH3D_POWER ** 2
+    power_W = units["kPoint_W"] * SH3D_POWER ** 2 if lamp_power_W is None else float(lamp_power_W)
+    sources = []  # (node name, position) of each light source of the lamp
     if point_light:
         used.append("KHR_lights_punctual")
         candela = power_W * units["luminousEfficacy_lm_per_W"] / (4 * math.pi)
         light = {"type": "point", "color": [1, 1, 1], "intensity": candela}
         gltf.doc["extensions"] = {"KHR_lights_punctual": {"lights": [light]}}
-        nodes["lamp"] = gltf.node(name="lamp", translation=list(LAMP), extensions={"KHR_lights_punctual": {"light": 0}})
+        if lamp_body is not None:
+            used += _add_lamp_body(gltf, nodes, lamp_body, lamp_glass_colour, config)
+        for k, position in enumerate(lamp_sources_at(lamp_body, lamp_sources)):
+            name = "lamp" if k == 0 else f"lamp{k}"
+            nodes[name] = gltf.node(name=name, translation=list(position), extensions={"KHR_lights_punctual": {"light": 0}})
+            sources.append((name, position))
 
-    yfov = 2 * math.atan(math.tan(math.radians(HORIZONTAL_FOV_DEG) / 2) * height / width)
+    view = _view(camera)
+    yfov = 2 * math.atan(math.tan(math.radians(view["fov"]) / 2) * height / width)
     perspective = {"yfov": yfov, "aspectRatio": width / height, "znear": 0.01}
-    camera = gltf.add("cameras", {"type": "perspective", "perspective": perspective})
-    nodes["camera"] = gltf.node(name="camera", camera=camera, translation=list(CAMERA), rotation=CAMERA_ROTATION)
+    camera_index = gltf.add("cameras", {"type": "perspective", "perspective": perspective})
+    nodes["camera"] = gltf.node(name="camera", camera=camera_index, translation=view["position"], rotation=view["rotation"])
 
     sky = None
     if sky_texture is not None:
@@ -246,18 +498,26 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "room.glb").write_bytes(glb)
+    sh3d_power = SH3D_POWER if lamp_power_W is None else min(1.0, math.sqrt(power_W / units["kPoint_W"]))
     render = _render_json(units, draft, nodes, hashlib.sha256(glb).hexdigest(), power_W, width, height, sun, point_light,
-                          sky)
+                          sky, sources, sh3d_power, view)
     path = folder / "room.sh3d_render.json"
     path.write_text(json.dumps(render, indent=2), encoding="utf-8")
     return path
 
 
-def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None) -> dict:
+def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None, sources=None,
+                 sh3d_power=SH3D_POWER, view=None) -> dict:
+    """The `SH3D_render` document. `sources` is a list of (node name, position) of the point lights (None: the one at LAMP
+    when `point_light`), `view` what `_view` returns (None: the default camera). `render-core/tools/make_vram_hog.py` calls
+    this with the first nine arguments."""
+    if sources is None:
+        sources = [("lamp", LAMP)] if point_light else []
+    view = _view(None) if view is None else view
     elevation = 60.0 if sun else -30.0  # degrees; the sun shines in through the south window
     objects = [("sh3d:ground", "ground", ["ground"]), ("room-1", "room", ["floor", "ceiling"]), ("wall-1", "wall", ["walls"]),
                ("window-1", "furniture", ["glass"]), ("window-2", "furniture", ["mullions"]),
-               ("pieceOfFurniture-lamp-1", "light", ["lamp"]),
+               ("pieceOfFurniture-lamp-1", "light", ["lamp", "lampbody"] if "lampbody" in nodes else ["lamp"]),
                ("pieceOfFurniture-panel-1", "furniture", ["panel"])]
     return {
         "contractVersion": "0.1.0",
@@ -269,9 +529,9 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
         "image": {"width": width, "height": height},
         "camera": {
             "kind": "observer", "lens": "pinhole", "node": nodes["camera"],
-            "position": list(CAMERA), "forward": [0, -1, 0], "up": [0, 0, 1], "horizontalFov_deg": HORIZONTAL_FOV_DEG,
-            "sh3d": {"x_cm": CAMERA[0] * 100, "y_cm": -CAMERA[1] * 100, "z_cm": CAMERA[2] * 100, "yaw_rad": 0, "pitch_rad": 0,
-                     "fieldOfView_rad": math.radians(HORIZONTAL_FOV_DEG)},
+            "position": view["position"], "forward": view["forward"], "up": view["up"], "horizontalFov_deg": view["fov"],
+            "sh3d": {"x_cm": view["position"][0] * 100, "y_cm": -view["position"][1] * 100, "z_cm": view["position"][2] * 100,
+                     "yaw_rad": view["yaw"], "pitch_rad": view["pitch"], "fieldOfView_rad": math.radians(view["fov"])},
         },
         "environment": {
             "compass": {"latitude_deg": 31.95, "longitude_deg": 35.93, "northDirection_deg": 0, "timeZone": "Asia/Amman",
@@ -286,9 +546,9 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
             "calibration": {"model": "sunflow-parity-v1", "kPoint_W": units["kPoint_W"], "aRef_m2": units["aRef_m2"],
                             "kCeiling_W_per_m": units["kPoint_W"] * units["kCeilingFactor"],
                             "luminousEfficacy_lm_per_W": units["luminousEfficacy_lm_per_W"]},
-            "point": [{"objectId": "pieceOfFurniture-lamp-1", "sourceIndex": 0, "node": nodes["lamp"], "position": list(LAMP),
-                       "radius_m": LAMP_RADIUS_M, "power_W": power_W, "color": [1, 1, 1], "sh3dPower": SH3D_POWER}]
-            if point_light else [],
+            "point": [{"objectId": "pieceOfFurniture-lamp-1", "sourceIndex": k, "node": nodes[name], "position": list(position),
+                       "radius_m": LAMP_RADIUS_M, "power_W": power_W, "color": [1, 1, 1], "sh3dPower": sh3d_power}
+                      for k, (name, position) in enumerate(sources)],
             "mesh": [],
             "area": [],
         },

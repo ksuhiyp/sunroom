@@ -1,0 +1,466 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""Plans what each point light becomes, from the lamp's own body (AC-11-4; docs/superpowers/specs/2026-11-24-phase2-plan4-
+lamps-white-design.md section 5.1).
+
+Pure geometry, no LuxCore: for each `lights.point[]` entry that emits, `lamps.rays` fixed directions (a Fibonacci sphere:
+the lamp recon's, docs/audit/lamp-recon/recon.py) are cast from the source against the primitives of the light's own
+object (`objects[].nodes`), and the first hit of each ray says what surrounds the light:
+
+- `miss`, `glass`, `opaque`: the shares of rays that leave the body, hit glass first, or hit anything else first. A
+  primitive the source sits on (its nearest triangle closer than `lamps.sitsOnMax_m`: a bulb or socket) is left out of the
+  casting and of the distance `d` to the body, as the recon did.
+- **Glass** is what the renderer draws as glass (materials.material_props): `KHR_materials_transmission` above 0, no readable
+  base-colour texture, not a mirror. A ray that hits glass first goes on through every further surface of the body (hits
+  closer than `STEP_M` are one surface); it passes what the glass lets through, the product of the glass's base colour `kt`
+  per channel, until it leaves the body, and passes nothing when it meets an opaque part. `passed` is the mean of that over
+  all rays.
+- **Kind** (the Choices table of the Plan 4 plan): `miss` >= `lamps.bareMissMin` is a bulb; else `glass` >= `lamps.coverGlassMin`
+  a cover; else a body is a bulb; no body at all (no object, no triangles) is none, an invisible sphere light as before. A
+  source at 0 W or black is `off`: nothing at all.
+- **Cover**: the glass primitives that at least `lamps.coverPrimitiveShareMin` of the rays hit first, and any glass primitive the
+  source sits on (a glass mesh a source sits on that is planned as a bulb stays plain glass, and the sphere bulb is used).
+  A lamp object has one cover, of all its covered sources, and a glass primitive belongs to one cover. Its emission is the
+  sources' watts in their colours times what gets out today: `passed` plus the rays that miss.
+- **Bulb**: an opaque primitive the source sits on is the bulb when `lamps.sitsOnGlows`; otherwise a sphere of radius
+  max(`lamps.bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` x d)), so it stays inside its body.
+
+The plan never changes the package. What the scene loader needs to make covers glow: each cover primitive's indices
+re-wound to face away from the nearest source of the cover, and the flat flag that says to leave its normals out (`Rewound`);
+a sits-on bulb mesh gets the same, facing away from its own bounding-box centre.
+"""
+import io
+from dataclasses import dataclass
+
+import numpy as np
+from PIL import Image
+
+from sunroom_render.config import load_config
+from sunroom_render.contract import Package
+from sunroom_render.glb import Gltf
+
+NONE, COVER, BULB = "none", "cover", "bulb"  # what a source becomes: an invisible sphere light, glowing glass, a bulb
+
+# `detail_class`, for tools only: the recon's classes, with its boundaries
+INSIDE_GLASS, GLASS_PLUS_OPAQUE, BARE, OPEN_SHADE, NEARLY_CLOSED = (
+    "inside glass", "glass plus opaque", "bare", "open shade or hood", "nearly closed")
+INSIDE_GLASS_MIN = 0.50  # a cover whose glass share is at least this is inside glass, else glass plus opaque
+OPEN_SHADE_MISS_MIN = 0.10  # a bulb whose miss share is at least this is an open shade or hood, else nearly closed
+
+STEP_M = 1e-6  # a ray goes on 1 micron past a glass hit: hits closer together than this are one surface (a shared edge)
+_T_MIN = 1e-6  # a surface this close to the source along a ray is not hit (the recon's `tmin`)
+_BARYCENTRIC_SLACK = 1e-7  # the recon's tolerance on a hit's barycentric coordinates
+_PARALLEL_DET = 1e-14  # a ray this parallel to a triangle's plane misses it
+_CONE_SLACK = 1e-5  # the cone a triangle spans round its axis is widened by this much of cosine: never miss a ray (float32)
+_CONE_WIDE = 0.05  # a triangle whose cone is wider than acos of this (about 87 degrees) is tested against every ray
+_CHUNK = 4000  # triangles per block of the ray-triangle test
+
+
+@dataclass(frozen=True, eq=False)
+class Rewound:
+    """What the scene loader defines primitive `primitive` with: `indices` (M, 3) uint32 re-wound so its front faces look away
+    from the source, and `flat`: leave the vertex normals out, so a flipped winding cannot fight a smooth normal. The
+    package's own indices are never touched. `flat` is the Plan 4 default (Choices table); Task 1's frosted material may say
+    otherwise, which the scene loader then applies."""
+    primitive: int
+    indices: np.ndarray
+    flat: bool = True
+
+    def __eq__(self, other):
+        return (isinstance(other, Rewound) and self.primitive == other.primitive and self.flat == other.flat
+                and np.array_equal(self.indices, other.indices))
+
+
+@dataclass(frozen=True)
+class SourcePlan:
+    index: int  # into lights.point
+    kind: str  # NONE, COVER or BULB
+    off: bool  # 0 W or black: nothing at all, as today
+    miss: float  # first-hit shares of the rays, sits-on primitives skipped: they leave the body ...
+    glass: float  # ... hit glass first ...
+    opaque: float  # ... or anything else
+    passed: tuple[float, float, float]  # per channel, the mean over all rays of the product of kt for glass-first rays
+    cover: tuple[int, ...]  # primitive indices of the glass this source covers (kind COVER)
+    sits_on: tuple[int, ...]  # primitives the source sits on
+    bulb_mesh: tuple[int, ...]  # the opaque sits-on primitives that emit as the bulb (kind BULB, `sitsOnGlows`)
+    bulb_radius_m: float | None  # the sphere bulb's radius (kind BULB without `bulb_mesh`)
+    keeps_sphere: bool  # the cover's source also keeps its sphere light (`lamps.keepSphereBelowGlass`)
+    nearest_m: float | None  # d: the distance to the nearest triangle of the body, sits-on primitives left out
+    bulb_rewound: tuple[Rewound, ...] = ()  # `bulb_mesh` wound to face away from its own bounding-box centre
+
+
+@dataclass(frozen=True)
+class Cover:
+    object_id: str
+    primitives: tuple[int, ...]  # the glass that glows, ascending
+    sources: tuple[int, ...]  # indices into lights.point, ascending
+    power_W: float  # the sum of its sources'
+    colour: tuple[float, float, float]  # sum(power_W x color x (passed + (0 if keeps_sphere else miss))) / power_W
+    absorbs: bool  # its sources keep their spheres: the glass lets nothing through and emits only `passed`
+    centre: tuple[float, float, float]  # the power-weighted source position
+    rewound: tuple[Rewound, ...] = ()  # per primitive, wound away from the nearest source of the cover (not from `centre`)
+
+
+def fib_sphere(n: int) -> np.ndarray:
+    """`n` unit directions spread evenly over the sphere (a Fibonacci spiral, from the top pole down): the recon's."""
+    i = np.arange(n) + 0.5
+    z = 1 - 2 * i / n
+    phi = np.pi * (1 + 5 ** 0.5) * i
+    r = np.sqrt(1 - z * z)
+    return np.stack([r * np.cos(phi), r * np.sin(phi), z], 1)
+
+
+def plan_lamps(pkg: Package, tunables: dict) -> tuple[list[SourcePlan], list[Cover]]:
+    """One `SourcePlan` per `lights.point[]` entry, in order, and one `Cover` per lamp object that has covered sources, in the
+    order of their first source. `tunables` is the config's tunables (its `lamps` block); `pkg` is read only."""
+    settings = tunables["lamps"]
+    lights = pkg.render["lights"].get("point", [])
+    world = _World(pkg)
+    plans = [_plan_source(i, light, world, settings) for i, light in enumerate(lights)]
+    return _covers(plans, lights, world)
+
+
+def detail_class(plan: SourcePlan, tunables: dict | None = None) -> str:
+    """The finer class of a source, for tools (reports and the lamp cases; the scene is built from `kind` alone): `INSIDE_GLASS`
+    (a cover with glass >= `INSIDE_GLASS_MIN`), `GLASS_PLUS_OPAQUE` (a cover with less), `BARE` (a bulb with miss >=
+    `lamps.bareMissMin`), `OPEN_SHADE` (a bulb with miss >= `OPEN_SHADE_MISS_MIN`), `NEARLY_CLOSED` (a bulb with less) or `NONE`.
+    `tunables` defaults to the config's."""
+    if plan.kind == COVER:
+        return INSIDE_GLASS if plan.glass >= INSIDE_GLASS_MIN else GLASS_PLUS_OPAQUE
+    if plan.kind != BULB:
+        return NONE
+    bare_miss_min = (tunables or load_config().tunables)["lamps"]["bareMissMin"]
+    if plan.miss >= bare_miss_min:
+        return BARE
+    return OPEN_SHADE if plan.miss >= OPEN_SHADE_MISS_MIN else NEARLY_CLOSED
+
+
+def wound_away(positions: np.ndarray, indices: np.ndarray, centres: np.ndarray) -> np.ndarray:
+    """A copy of `indices` (M, 3) with each triangle's last two corners swapped where its normal looks towards the nearest of
+    `centres` (S, 3), so that every front face looks away from its nearest centre. A triangle whose normal is square on to
+    the line from the centre, or has no area, keeps its winding."""
+    triangle = positions[indices].astype(np.float64)
+    normal = np.cross(triangle[:, 1] - triangle[:, 0], triangle[:, 2] - triangle[:, 0])
+    middle = triangle.mean(axis=1)
+    nearest = ((middle[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+    towards = np.einsum("ij,ij->i", normal, middle - centres[nearest]) < 0
+    wound = np.array(indices, dtype=np.uint32, copy=True)
+    wound[towards] = wound[towards][:, [0, 2, 1]]
+    return wound
+
+
+# -- the world: primitives, materials, objects ---------------------------------------------------------------------------
+
+class _World:
+    """The package read once for all its lamps: primitives by node, which materials are glass, each lamp object's body."""
+
+    def __init__(self, pkg: Package):
+        self.gltf: Gltf = pkg.gltf
+        self.materials = self.gltf.json.get("materials", [])
+        self.objects: dict[str, dict] = {}
+        for obj in pkg.render.get("objects", []):
+            self.objects.setdefault(obj["id"], obj)
+        self.by_node: dict[int, list[int]] = {}
+        for i, prim in enumerate(self.gltf.primitives):
+            self.by_node.setdefault(prim.node, []).append(i)
+        self._glass: dict[int | None, tuple[float, float, float] | None] = {}
+        self._readable: dict[int | None, bool] = {}
+        self._bodies: dict[str, "_Body | None"] = {}
+
+    def kt(self, material: int | None) -> tuple[float, float, float] | None:
+        """What the renderer draws a material as glass lets through per channel (`kt`, the base colour), or None when the
+        renderer draws it as anything else (materials.material_props: a mirror first, then a readable base-colour texture,
+        which makes even a transmissive material opaque, then transmission above 0)."""
+        if material not in self._glass:
+            kt = None
+            if material is not None and 0 <= material < len(self.materials):
+                mat = self.materials[material]
+                pbr = mat.get("pbrMetallicRoughness", {})
+                transmission = mat.get("extensions", {}).get("KHR_materials_transmission", {}).get("transmissionFactor", 0)
+                if (mat.get("extras", {}).get("sh3d", {}).get("kind") != "mirror" and transmission > 0
+                        and not self._texture_readable(pbr.get("baseColorTexture", {}).get("index"))):
+                    colour = pbr.get("baseColorFactor", [1, 1, 1, 1])
+                    kt = (float(colour[0]), float(colour[1]), float(colour[2]))
+            self._glass[material] = kt
+        return self._glass[material]
+
+    def _texture_readable(self, index) -> bool:
+        """The scene loader's test for a texture it can use: its image decodes in full."""
+        if index not in self._readable:
+            readable = False
+            textures = self.gltf.json.get("textures", [])
+            if isinstance(index, int) and 0 <= index < len(textures):
+                source = textures[index].get("source")
+                if isinstance(source, int) and 0 <= source < len(self.gltf.images):
+                    try:
+                        with Image.open(io.BytesIO(self.gltf.images[source])) as image:
+                            image.load()
+                        readable = True
+                    except Exception:  # whatever the decoder raises means unreadable
+                        pass
+            self._readable[index] = readable
+        return self._readable[index]
+
+    def body(self, object_id: str) -> "_Body | None":
+        """The triangles of the primitives of the lamp object's own nodes, or None when it has none (no such object, no
+        mesh nodes, or only empty primitives)."""
+        if object_id not in self._bodies:
+            self._bodies[object_id] = self._build_body(object_id)
+        return self._bodies[object_id]
+
+    def _build_body(self, object_id: str) -> "_Body | None":
+        obj = self.objects.get(object_id)
+        if obj is None:
+            return None
+        primitives = sorted({i for node in obj["nodes"] for i in self.by_node.get(node, [])
+                             if len(self.gltf.primitives[i].indices) > 0})
+        if not primitives:
+            return None
+        parts = [self.gltf.primitives[i].positions[self.gltf.primitives[i].indices].astype(np.float64) for i in primitives]
+        counts = np.array([len(part) for part in parts])
+        return _Body(primitives=tuple(primitives), tris=np.concatenate(parts),
+                     start=np.concatenate([[0], np.cumsum(counts)[:-1]]), owner=np.repeat(np.arange(len(parts)), counts),
+                     kt=[self.kt(self.gltf.primitives[i].material) for i in primitives])
+
+
+@dataclass
+class _Body:
+    primitives: tuple[int, ...]  # global primitive indices, ascending, each with at least one triangle
+    tris: np.ndarray  # (T, 3, 3) the triangles of all of them, one primitive after the other
+    start: np.ndarray  # (len(primitives),) where each primitive's triangles begin in `tris`
+    owner: np.ndarray  # (T,) the position in `primitives` of each triangle's primitive
+    kt: list  # per primitive: what its glass lets through per channel, or None when it is not glass
+
+
+# -- planning one source -------------------------------------------------------------------------------------------------
+
+def _unplanned(index: int, off: bool) -> SourcePlan:
+    """A source that stays an invisible sphere light, or is off: nothing of a body is in its way."""
+    return SourcePlan(index, NONE, off, 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), (), (), (), None, False, None)
+
+
+def _plan_source(index: int, light: dict, world: _World, settings: dict) -> SourcePlan:
+    if not float(light["power_W"]) > 0 or not max(light["color"]) > 0:
+        return _unplanned(index, off=True)
+    body = world.body(light["objectId"])
+    if body is None:
+        return _unplanned(index, off=False)
+
+    source = np.asarray(light["position"], dtype=np.float64)
+    nearest_per_triangle = _point_tri_dist(source, body.tris)
+    nearest_per_primitive = np.minimum.reduceat(nearest_per_triangle, body.start)
+    sits_on = nearest_per_primitive < settings["sitsOnMax_m"]
+    others = ~sits_on[body.owner]  # the triangles that count: those of primitives the source does not sit on
+    nearest = float(nearest_per_triangle[others].min()) if others.any() else None
+    if nearest is not None and not np.isfinite(nearest):
+        nearest = None
+
+    rays = int(settings["rays"])
+    miss, glass, opaque, passed, first_hits = _cast(source, fib_sphere(rays), body, others)
+    cover = {body.primitives[k] for k, count in first_hits.items() if count / rays >= settings["coverPrimitiveShareMin"]}
+    sits_on_glass = {body.primitives[k] for k in np.flatnonzero(sits_on) if body.kt[k] is not None}
+    sits_on_opaque = [body.primitives[k] for k in np.flatnonzero(sits_on) if body.kt[k] is None]
+
+    kind = BULB
+    if miss < settings["bareMissMin"] and glass >= settings["coverGlassMin"] and cover:
+        kind = COVER
+        cover |= sits_on_glass  # a glass mesh the source sits on joins its cover
+    else:
+        cover = set()  # a bulb's glass, a sits-on glass mesh included, stays plain glass
+    bulb_mesh = tuple(sits_on_opaque) if kind == BULB and settings["sitsOnGlows"] else ()
+    radius = None
+    if kind == BULB and not bulb_mesh:
+        radius = float(light["radius_m"])
+        if nearest is not None:
+            radius = min(radius, settings["bulbFraction"] * nearest)
+        radius = max(settings["bulbMinRadius_m"], radius)
+    primitives = world.gltf.primitives
+    rewound = tuple(Rewound(i, wound_away(primitives[i].positions, primitives[i].indices,
+                                          _bounding_box_centre(primitives[i].positions)[None])) for i in bulb_mesh)
+    return SourcePlan(index, kind, False, miss, glass, opaque, passed, tuple(sorted(cover)),
+                      tuple(body.primitives[k] for k in np.flatnonzero(sits_on)), bulb_mesh, radius,
+                      kind == COVER and glass < settings["keepSphereBelowGlass"], nearest, rewound)
+
+
+def _bounding_box_centre(positions: np.ndarray) -> np.ndarray:
+    return (positions.min(axis=0).astype(np.float64) + positions.max(axis=0)) / 2
+
+
+def _cast(source: np.ndarray, dirs: np.ndarray, body: _Body, others: np.ndarray):
+    """Casts `dirs` from `source` against the triangles of `body` selected by `others`: (miss, glass, opaque, passed,
+    first_hits), the shares of rays by what they hit first, the per-channel mean pass of glass-first rays, and for each
+    glass primitive (as a position in `body.primitives`) how many rays hit it first."""
+    n = len(dirs)
+    tris, owner = body.tris[others], body.owner[others]
+    ray, t, tri = _hits(source, dirs, tris) if len(tris) else (np.zeros(0, int), np.zeros(0), np.zeros(0, int))
+    bounds = np.searchsorted(ray, np.arange(n + 1))
+    misses = glass = opaque = 0
+    passed = np.zeros(3)
+    first_hits: dict[int, int] = {}
+    for r in range(n):
+        surfaces, last = [], -np.inf
+        for k in range(bounds[r], bounds[r + 1]):
+            if t[k] > last + STEP_M:  # hits within a micron of the last one are the same surface
+                surfaces.append(owner[tri[k]])
+                last = t[k]
+        if not surfaces:
+            misses += 1
+        elif body.kt[surfaces[0]] is None:
+            opaque += 1
+        else:
+            glass += 1
+            first_hits[int(surfaces[0])] = first_hits.get(int(surfaces[0]), 0) + 1
+            through = np.ones(3)
+            for surface in surfaces:
+                if body.kt[surface] is None:  # an opaque part in the way: nothing gets out
+                    through = np.zeros(3)
+                    break
+                through = through * body.kt[surface]
+            passed += through
+    return misses / n, glass / n, opaque / n, tuple(float(c) for c in passed / n), first_hits
+
+
+def _hits(origin: np.ndarray, dirs: np.ndarray, tris: np.ndarray):
+    """Every hit of the rays from `origin` along `dirs` (R, 3) with `tris` (T, 3, 3), two-sided, nearer than `_T_MIN`
+    dropped: arrays (ray, t, triangle) sorted by ray, then t, then triangle. The recon's Moeller-Trumbore test (`tri_hits`),
+    run only on the pairs that can touch: a ray hits a triangle only if it lies in the cone the triangle spans from `origin`,
+    which a cap round the cone's axis contains, so a ray is tested against the few triangles whose cap holds it (and against
+    those that span too wide a cone for that), not against all, and rays that miss the body's bounding box are not cast."""
+    lo, hi = tris.reshape(-1, 3).min(axis=0), tris.reshape(-1, 3).max(axis=0)
+    candidates = np.flatnonzero(_in_box(origin, dirs, lo, hi))
+    empty = np.zeros(0, dtype=np.int64)
+    if not len(candidates):
+        return empty, np.zeros(0), empty
+    dirs = dirs[candidates]
+    axis, cosine = _cones(origin, tris)
+    axis, cosine = axis.astype(np.float32), cosine.astype(np.float32)
+    x, y, z = (dirs[:, k:k + 1].astype(np.float32) for k in range(3))  # no matrix product: BLAS threads stall on a busy machine
+    found_ray, found_t, found_tri = [], [], []
+    for s in range(0, len(tris), _CHUNK):
+        block = slice(s, s + _CHUNK)
+        ray, tri = np.nonzero(x * axis[block, 0] + y * axis[block, 1] + z * axis[block, 2] >= cosine[block])
+        if not len(ray):
+            continue
+        tri = tri + s
+        d = dirs[ray]
+        v0 = tris[tri, 0]
+        e1, e2 = tris[tri, 1] - v0, tris[tri, 2] - v0
+        p = np.cross(d, e2)
+        det = np.einsum("pk,pk->p", e1, p)
+        ok = np.abs(det) > _PARALLEL_DET
+        inverse = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = origin - v0
+        u = np.einsum("pk,pk->p", tv, p) * inverse
+        q = np.cross(tv, e1)
+        v = np.einsum("pk,pk->p", d, q) * inverse
+        along = np.einsum("pk,pk->p", e2, q) * inverse
+        good = (ok & (u >= -_BARYCENTRIC_SLACK) & (v >= -_BARYCENTRIC_SLACK) & (u + v <= 1 + _BARYCENTRIC_SLACK)
+                & (along > _T_MIN))
+        found_ray.append(candidates[ray[good]])
+        found_t.append(along[good])
+        found_tri.append(tri[good])
+    if not found_ray:
+        return empty, np.zeros(0), empty
+    ray, t, tri = np.concatenate(found_ray), np.concatenate(found_t), np.concatenate(found_tri)
+    order = np.lexsort((tri, t, ray))
+    return ray[order], t[order], tri[order]
+
+
+def _in_box(origin: np.ndarray, dirs: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """Which rays from `origin` along `dirs` cross the box (slab test, a little padded)."""
+    pad = 1e-9
+    lo, hi = lo - pad, hi + pad
+    parallel = np.abs(dirs) <= 1e-12
+    inverse = 1.0 / np.where(parallel, 1.0, dirs)
+    t1, t2 = (lo - origin) * inverse, (hi - origin) * inverse
+    inside = (origin >= lo) & (origin <= hi)
+    near = np.where(parallel, np.where(inside, -np.inf, np.inf), np.minimum(t1, t2))
+    far = np.where(parallel, np.where(inside, np.inf, -np.inf), np.maximum(t1, t2))
+    return np.maximum(near.max(axis=1), 0) <= far.min(axis=1)
+
+
+def _cones(origin: np.ndarray, tris: np.ndarray):
+    """For each triangle the axis (unit, towards its middle as seen from `origin`) and the cosine of the cone it spans, less a
+    slack: a ray whose direction has at least that cosine with the axis may hit the triangle. A triangle that spans a very wide
+    cone, or touches the origin, gets the cosine -2: every ray may hit it."""
+    relative = tris - origin
+    length = np.linalg.norm(relative, axis=2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        unit = relative / length[..., None]
+        axis = unit.sum(axis=1)
+        reach = np.linalg.norm(axis, axis=1)
+        axis = axis / reach[:, None]
+        cosine = np.einsum("tvk,tk->tv", unit, axis).min(axis=1)
+        wide = ~np.isfinite(cosine) | (length.min(axis=1) < 1e-9) | (reach < 1e-9) | (cosine < _CONE_WIDE)
+    return np.where(wide[:, None], 0.0, axis), np.where(wide, -2.0, cosine - _CONE_SLACK)
+
+
+def _point_tri_dist(p: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """Distance from point `p` to each triangle (T, 3, 3): Ericson's closest point on a triangle, the recon's; a triangle
+    with no area gives inf."""
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    ab, ac, ap = b - a, c - a, p - a
+    d1 = (ab * ap).sum(1)
+    d2 = (ac * ap).sum(1)
+    bp = p - b
+    d3 = (ab * bp).sum(1)
+    d4 = (ac * bp).sum(1)
+    cp = p - c
+    d5 = (ab * cp).sum(1)
+    d6 = (ac * cp).sum(1)
+    vc = d1 * d4 - d3 * d2
+    vb = d5 * d2 - d1 * d6
+    va = d3 * d6 - d5 * d4
+    count = len(tris)
+    out = np.zeros((count, 3))
+    done = np.zeros(count, bool)
+
+    def settle(mask, value):
+        m = mask & ~done
+        out[m] = value[m]
+        done[m] = True
+
+    settle((d1 <= 0) & (d2 <= 0), a)
+    settle((d3 >= 0) & (d4 <= d3), b)
+    settle((d6 >= 0) & (d5 <= d6), c)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = d1 / (d1 - d3)
+        settle((vc <= 0) & (d1 >= 0) & (d3 <= 0), a + v[:, None] * ab)
+        w = d2 / (d2 - d6)
+        settle((vb <= 0) & (d2 >= 0) & (d6 <= 0), a + w[:, None] * ac)
+        w2 = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        settle((va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0), b + w2[:, None] * (c - b))
+        denominator = 1.0 / (va + vb + vc)
+        settle(np.ones(count, bool), a + ab * (vb * denominator)[:, None] + ac * (vc * denominator)[:, None])
+    distance = np.linalg.norm(out - p, axis=1)
+    return np.where(np.isnan(distance), np.inf, distance)
+
+
+# -- covers --------------------------------------------------------------------------------------------------------------
+
+def _covers(plans: list[SourcePlan], lights: list[dict], world: _World) -> tuple[list[SourcePlan], list[Cover]]:
+    """One cover per lamp object with covered sources; a glass primitive goes to the first cover that claims it, and a source
+    whose cover is left with nothing stays an invisible sphere light."""
+    groups: dict[str, list[int]] = {}
+    for i, plan in enumerate(plans):
+        if plan.kind == COVER:
+            groups.setdefault(lights[i]["objectId"], []).append(i)
+    claimed: set[int] = set()
+    covers = []
+    for object_id, members in groups.items():
+        primitives = sorted({p for i in members for p in plans[i].cover} - claimed)
+        if not primitives:
+            for i in members:
+                plans[i] = _unplanned(i, off=False)
+            continue
+        claimed.update(primitives)
+        power = np.array([float(lights[i]["power_W"]) for i in members])
+        position = np.array([lights[i]["position"] for i in members], dtype=np.float64)
+        colour = sum(w * np.asarray(lights[i]["color"], dtype=np.float64)
+                     * (np.asarray(plans[i].passed) + (0.0 if plans[i].keeps_sphere else plans[i].miss))
+                     for w, i in zip(power, members)) / power.sum()
+        rewound = tuple(Rewound(p, wound_away(world.gltf.primitives[p].positions, world.gltf.primitives[p].indices, position))
+                        for p in primitives)
+        covers.append(Cover(object_id, tuple(primitives), tuple(members), float(power.sum()),
+                            tuple(float(c) for c in colour), any(plans[i].keeps_sphere for i in members),
+                            tuple(float(c) for c in (power[:, None] * position).sum(axis=0) / power.sum()), rewound))
+    return plans, covers

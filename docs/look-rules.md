@@ -41,10 +41,10 @@ Also: a moderately lit room with no sun on the screen, and a few seconds on each
 - **You should see / You should not see:** what a pass and a fail look like.
 - **Why:** the physics or the practice behind it.
 - **Numbers:** figures from the research or from this project. Plain language comes first: you can judge without them.
-- **Owner:** the part of the renderer responsible. TONE: white balance, exposure and the tone curve (what Plan 3
-  changes; its fails are fixed in this plan). MATERIAL: how surfaces and lamps are described. SAMPLING: noise and the
-  denoiser. SCENE: geometry, placement, leaks. A rule with two owners names which part is whose. Fails of MATERIAL,
-  SAMPLING and SCENE rules are recorded with their crop for later plans, not fixed now.
+- **Owner:** the part of the renderer responsible. TONE: white balance, exposure and the tone curve. MATERIAL: how
+  surfaces and lamps are described. SAMPLING: noise and the denoiser. SCENE: geometry, placement, leaks. A rule with
+  two owners names which part is whose. A fail is fixed in a plan's fix round only when that plan's settings reach it
+  (Plan 4: the lamps' glow and the white balance); other fails are recorded with their crop for later plans.
 - **Check:** AUTO and the name of the script check that measures it (a figure of `compare.py --summary`, or a unit
   test), EYE where your verdict decides it. Many rules have both.
 - **Source:** the research's source keys; their links are in `docs/audit/2026-11-22-industry-look-rules.md`
@@ -80,8 +80,8 @@ Also: a moderately lit room with no sun on the screen, and a few seconds on each
    grey card, with key 0.18. So white paint reads light and dark wood reads dark. Glowing lamps are left out of this
    reading and the white balance's, so a lamp that glows moves neither.
 3. **The PBR Neutral curve** (Suhayb's pick in the curve round, 23 Nov): colours between dark and bright come out as
-   they are; only bright ones fade toward white, so a lamp's glowing core clips to white (TM3). 18 % grey becomes
-   code 105. The picture is encoded for the screen once, after the curve (TM7).
+   they are; only bright ones fade toward white (TM3). 18 % grey becomes code 105. The picture is encoded for the
+   screen once, after the curve (TM7).
 4. **The sky picture through windows** is put back at its own colours, as a backdrop (D5, EX2).
 5. **A dither**, a faint fixed noise added before rounding to 8 bits, against banding.
 
@@ -99,14 +99,17 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
   lack it.
 - SunFlow uses SH3D's plain colours raw, not converted to linear light, so its mid-greys and pastels look paler than
   such paint really is (MT1).
-- The other columns: **GPU new** is what this plan ships; **GPU today** is GPU Photo 0.3.0's look (filmic curve, the
-  old averaging meter, no white balance), re-toned from the same render; **AgX** (on CW7, CW8, TM3, EX2) is
-  the other candidate curve, the one that does not ship; **GPU new at D = 0** (on CW5) is GPU new without white balance, showing the light's own
-  colour. The page toggle "matched to SunFlow's brightness" is for comparison only too.
+- The other columns: **GPU new** is what this plan ships. **GPU before** is the last image you judged: the 23 Nov
+  render, toned with today's curve (PBR Neutral) so that only the render differs; for a lamp case, which has no 23 Nov
+  image, the same render with the lamps not glowing. **AgX** (on CW7, CW8, TM3, EX2) is the other candidate curve, the
+  one that does not ship. **GPU new at D = 0** (on CW5) is GPU new without white balance, showing the light's own
+  colour. **GPU today**, GPU Photo 0.3.0's look (filmic curve, the old averaging meter, no white balance) re-toned from
+  the same render, is on the teaching page only. The page toggle "matched to SunFlow's brightness" is for comparison
+  only too.
 
 ## A. Colour and white balance
 
-### CW1 One white balance for the whole frame; lamps stay warm
+### CW1 One white balance for the whole frame; warm lamps stay warm
 - **You should see:** by day, white walls look white or nearly so (a faint trace of the daylight's tint is kept on purpose), also where the sun does not reach them and only skylight bounced round the room lights them, at a low sun and at dusk too; patches lit by a warm lamp look visibly warmer, cream to amber; the window shows the sky picture at its own colours, usually bluer than the room.
 - **You should not see:** one orange or blue cast over the whole picture; white walls in bounced light turned bluish (Example7 at a low sun and at dusk failed this on 23 Nov); lamp-lit walls turned grey-white while the daylit parts go blue; a green or magenta tint that follows the colour of the walls or floor.
 - **Why:** a photograph has one white balance, and the eye keeps lamps warm because it adapts only part of the way (CW2). TONE's part: one white balance, adapting 85 % of the way. It is taken from the light the scene's sources send straight onto the surfaces and, by day, from the light on white and grey surfaces after it has bounced round the room. Skylight bounced round a room is bluer than the sun, and the eye sees a wall lit by it as white, so the bounce may move the white balance only toward the sky's colour (cooler). A wood floor's warm bounce and a coloured room's tint are not counted, and at night (no sky) only the direct light counts (decided with Suhayb, 24 Nov). MATERIAL's part: the lamps' own colour. SH3D has no colour-temperature (Kelvin) field, and a lamp keeps the colour the home's author picked, white unless one was chosen, with no warm default (decided with Suhayb, 24 Nov); so most lamps render white. Some homes do have coloured lamps: Example7's are warm.
@@ -125,9 +128,9 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 - **Source:** [CAM02] [CAM16-SRC] [CAT-DS]
 
 ### CW3 Lamp colours: what each Kelvin value should look like
-- **You should see:** each lamp's light has the colour its kind of bulb gives: a candle deep orange, an ordinary bulb orange-yellow, a warm LED a soft warm white, a "cool white" lamp near neutral; different lamps can differ.
-- **You should not see:** every lamp the same plain white; a warm lamp rendered yellow-green or pink.
-- **Why:** lamp light is close to the glow of a hot body, so its colour follows its temperature in Kelvin. SH3D has no colour-temperature field: a lamp exports with the colour the home's author picked for it, white unless one was chosen, so most lamps render white today; lamp colour temperature is a MATERIAL item for the next plan, and until then this rule is expected to be recorded as a fail or pending.
+- **You should see:** each lamp's light has the colour its author picked; a lamp picked warm looks like its kind of bulb: a candle deep orange, an ordinary bulb orange-yellow, a warm LED a soft warm white, a "cool white" lamp near neutral; different lamps can differ.
+- **You should not see:** a lamp picked warm rendered plain white; a warm lamp rendered yellow-green or pink.
+- **Why:** lamp light is close to the glow of a hot body, so its colour follows its temperature in Kelvin. SH3D has no colour-temperature field: a lamp keeps the colour the home's author picked for it, white unless one was chosen, and GPU Photo adds no Kelvin value and no warm default (decided with Suhayb, 24 Nov). So most lamps render white by their author's choice, which is not a fail; the rule is judged on lamps with a picked colour, such as Example7's warm ones.
 - **Numbers:** candle or sunset ~1850 K; incandescent 2400–2700 K; warm LED or CFL 2700–3000 K; studio 3200 K; cool white 5000 K; daylight 5500–6500 K [CT]. In linear sRGB with the largest channel at 1, before white balance (calc): 2700 K (1, 0.42, 0.10); 3000 K (1, 0.48, 0.15); 3500 K (1, 0.57, 0.26); 4000 K (1, 0.65, 0.38); 5000 K (1, 0.79, 0.63); 6500 K (1, 0.94, 0.99).
 - **Owner:** MATERIAL
 - **Check:** EYE
@@ -136,8 +139,8 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 ### CW4 Night interior with lamps only
 - **You should see:** near warm lamps, white walls look warm cream or butter, wood a rich warm brown, shadows a deeper and slightly less colourful warm; the room is clearly warm but not saturated.
 - **You should not see:** neon-orange walls, or neutral-white walls that make the lamps' colour irrelevant.
-- **Why:** partial adaptation (CW2) keeps lamp light warm. TONE's part: the white balance adapts 85 % toward the lamps' light, and the exposure keeps night darker than day. MATERIAL's part: the lamps' colour; SH3D has no Kelvin field and a lamp exports with the colour its author picked, white unless one was chosen, so in most homes a white wall at night looks neutral until the next plan brings lamp colour temperature; Example7's lamps are warm and show the rule now.
-- **Numbers:** a white wall under a 2700 K lamp (calc): no adaptation (255, 173, 88); D 0.8 (255, 232, 219); D 0.9 (255, 243, 236); full adaptation (255, 255, 255); the target lies between D 0.8 and 0.9. The research's check: the wall's red over blue between 1.2 and 2.0 in linear display values (suggested). For the next plan: once lamps are warm, one fixed D may not suit night; CAM16 lowers D in dim light (about 0.84 at 10 cd/m², 0.89 at 40), so a dim night would keep more warmth.
+- **Why:** partial adaptation (CW2) keeps lamp light warm. TONE's part: the white balance adapts 85 % toward the lamps' light, and the exposure keeps night darker than day. MATERIAL's part: the lamps' colour; SH3D has no Kelvin field and a lamp keeps the colour its author picked, white unless one was chosen, with no warm default (decided with Suhayb, 24 Nov), so in most homes a white wall at night looks neutral by the author's choice; Example7's lamps are warm and show the rule.
+- **Numbers:** a white wall under a 2700 K lamp (calc): no adaptation (255, 173, 88); D 0.8 (255, 232, 219); D 0.9 (255, 243, 236); full adaptation (255, 255, 255); the target lies between D 0.8 and 0.9. The research's check: the wall's red over blue between 1.2 and 2.0 in linear display values (suggested). For later: under warm lamps, one fixed D may not suit night; CAM16 lowers D in dim light (about 0.84 at 10 cd/m², 0.89 at 40), so a dim night would keep more warmth.
 - **Owner:** TONE+MATERIAL
 - **Check:** EYE
 - **Source:** [CAM02] [CAM16-SRC]
@@ -373,13 +376,13 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 - **Source:** [BL-TRANSL] [FIL]
 
 ### MT10 Lamps and lampshades
-- **You should see:** the lamp's own glass glows evenly in the lamp's colour and its brightest part clips to white; where the light is seen with no glass in the way (a candle, an open shade from below), a small bulb glows. A shade glows only where it is translucent. SH3D cannot tell a fabric or paper shade from a metal one, so an opaque shade stays dark outside and lit inside: not a fail. No halo: one global curve (Plan 3's D2).
-- **You should not see:** a lamp that is on drawn dark, a glowing ball where no lamp is, a bulb poking through glass or a shade, the room brighter or darker than with the glow off.
-- **Why:** a lamp's visible face is far brighter than the room it lights, so its brightest part goes to white through the curve (TM3) while its edges keep the lamp's colour. Decided with Suhayb (24 Nov): a lamp that is on shows its light as a real lamp does, by day and at night: its own glass glows frosted, or a small bulb glows where the light is seen directly; shades stay as drawn. The light leaves from what glows, and only as much as left the lamp before it glowed, so the room is lit as before. A light placed with no lamp body stays invisible, as its author placed it. A lamp's colour is white unless the home's author picked one (CW3).
-- **Numbers:** with the glow on, the light on each patch of a lamp calibration home stays within 5 % of the light with the glow off ([TH-50] proposed, `checks.lampLightChangeMax`, `compare.py --calibration`); an 800 lm LED is about a 60 W incandescent (unverified); efficacy 28–100 lm/W for LED, 14–35 for incandescent [FIL]; a diffuse shade about 100–1000 cd/m² (suggested, unverified).
+- **You should see:** each lamp that is on reads as lit, in its own colour, by day and at night: its glass glows but stays clear, so the bulb and fitting show through it, and its rim may glow brighter than its middle; where the light is seen with no glass in the way (a candle, an open shade from below), a small bulb glows. The glow need not clip to white. An opaque shade (fabric, paper or metal alike) stays dark outside and lit inside, and a mirror shows the lamp unlit: neither is a fail.
+- **You should not see:** a lamp that is on drawn dark; a glow on a lamp that is off, or where no lamp is; a bulb poking through glass or a shade; a halo or bloom round a lamp; the room, its shadows or its reflections brighter or darker than with the lamps not glowing (GPU before, on the lamp cases).
+- **Why:** a lit lamp's visible face is brighter than the room it lights. Decided with Suhayb (24 Nov, after the glow tests): the glow is for the camera only. Every way of letting the glowing glass carry the lamp's light made a room darker or grainier, so the light, the shadows and the reflections stay exactly as before; the glow lights nothing, mirrors show the lamp unlit, and the glass stays clear (a frosted look needs a separate camera pass, a later plan). A light placed with no lamp body stays invisible, as its author placed it. A lamp's colour is the one the home's author picked, white unless one was chosen (CW3).
+- **Numbers:** the glass's glow shows at about 25–75 % of its planned brightness: the camera sees it on about a quarter of its samples face-on, more at grazing angles; with the glow on, the light on each patch of a lamp calibration home stays within 5 % of the light with the glow off ([TH-50] proposed, `checks.lampLightChangeMax`, `compare.py --calibration`); an 800 lm LED is about a 60 W incandescent (unverified); efficacy 28–100 lm/W for LED, 14–35 for incandescent [FIL]; a diffuse shade about 100–1000 cd/m² (suggested, unverified).
 - **Owner:** MATERIAL
 - **Check:** EYE
-- **Source:** [FIL]; this project: Suhayb's decision of 24 Nov (a bulb plus the lamp's own glass glowing)
+- **Source:** [FIL]; this project: Suhayb's decisions of 24 Nov (the lamp's glass and a bulb glow for the camera only)
 
 ### MT11 Textures: no painted-in light, believable scale
 - **You should see:** wood grain, tiles and wallpaper at a believable size, no visible repeat, no shadows painted into the texture.
@@ -431,7 +434,7 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 ### LT5 Colour bleeding
 - **You should see:** a faint tint on white surfaces next to strongly coloured ones (a red sofa gives the nearby white wall a pink glow, a green carpet tints the ceiling above it faintly green), stronger close up.
 - **You should not see:** no bleeding at all (a "clay render" feel), or strong rainbow bleeding.
-- **Why:** light that bounces off a coloured surface carries its colour on. White balance ignores bounced light on purpose, so bleeding stays; SunFlow and YafaRay show none (see Comparison only).
+- **Why:** light that bounces off a coloured surface carries its colour on. The white balance counts bounced light only on white and grey surfaces, by day, and only toward the sky's colour, so a coloured surface's bounce is never balanced away and bleeding stays; SunFlow and YafaRay show none (see Comparison only).
 - **Numbers:** a few per cent of the wall colour near saturated objects (unverified).
 - **Owner:** SCENE/MATERIAL
 - **Check:** EYE
@@ -538,8 +541,9 @@ Every adaptation of the seed (`docs/audit/2026-11-22-industry-look-rules.md`), o
 - **CW1, CW3, CW4:** SH3D has no colour-temperature field; a lamp exports with the colour its author picked, white unless one was chosen, so most lamps render white and warm lamps wait for the next plan (lamp colour temperature); Example7's warm lamps noted.
 - **CW1, CW4, CW7, MT7:** each says in plain words which part is TONE's and which the other owner's.
 - **CW1:** the fixed Kelvin targets (day 5500–6500 K, night 3000–3500 K) give way to the scene's measured light adapted 85 % (D4), kept as context; the chroma ≤ 10 check is replaced by `cw1` (at most (1 − D) + 0.10 of the light's tint); the window view is the sky picture at its own colours.
-- **CW1 (Plan 4, 24 Nov):** the white balance also counts the sky's light bounced onto white and grey surfaces, by day and only toward the sky's colour (Suhayb's decision); walls lit by bounced skylight added to what you should see, and their bluish look of 23 Nov to what you should not see; Example7's wall b* ([TH-51], `wallB`) added; lamps keep the colour their author picked, with no warm default, in place of "warm lamps wait for the next plan".
+- **CW1 (Plan 4, 24 Nov):** titled "warm lamps stay warm"; the white balance also counts the sky's light bounced onto white and grey surfaces, by day and only toward the sky's colour (Suhayb's decision); walls lit by bounced skylight added to what you should see, and their bluish look of 23 Nov to what you should not see; Example7's wall b* ([TH-51], `wallB`) added; lamps keep the colour their author picked, with no warm default, in place of "warm lamps wait for the next plan".
 - **CW2:** this project's D = 0.85 added; the CAT16 and Bradford matrices dropped (implementation detail, kept in the research and the code); a low sun keeping more warmth added to what you should see.
+- **CW3, CW4 (Plan 4, 24 Nov):** lamps keep the colour their author picked, with no Kelvin value and no warm default (Suhayb's decision), in place of "warm lamps wait for the next plan"; CW3 is judged on lamps with a picked colour.
 - **CW5:** judged on the "GPU new at D = 0" column; LuxCore's turbidity-6 sun figures added from the 21 Nov look diagnosis; the sun-patch colour-temperature check dropped (not built); sun illuminance moved out (it is in EX3); owner's "(sky/sun setup)" moved into the text.
 - **CW6:** the daytime window view is the sky picture at its own colours (D5).
 - **CW7:** the colour chart is reported without a pass mark (AgX desaturates by design); the research's ≤ 5 ΔE kept as its suggestion; the incident meter's effect on light and dark rooms added; the AgX-or-Neutral pick noted.
@@ -559,10 +563,11 @@ Every adaptation of the seed (`docs/audit/2026-11-22-industry-look-rules.md`), o
 - **MT4:** SH3D has no metal setting; only mirrors are metal today.
 - **MT6:** see-through materials are thin clear glass tinted by their colour; the sky picture takes the glass's hue only; the research's check (window = outside × 0.9) dropped.
 - **MT9:** how see-through materials render today (thin glass or cut-out, not translucent cloth) added.
-- **MT10 (Plan 4, 24 Nov):** the glowing shade and the halo dropped. The lamp's own glass glows and a small bulb glows where the light is seen directly (Suhayb's decision); an opaque shade stays dark outside, since SH3D cannot tell fabric or paper from metal; no halo, one global curve (D2); the room's light held to [TH-50].
+- **MT10 (Plan 4, 24 Nov):** the glowing shade, the halo and the core clipping to white dropped. The lamp's own glass glows for the camera only and stays clear, so its inside shows; a small bulb glows where the light is seen directly; the room's light, shadows and reflections stay as before, held to [TH-50] (Suhayb's decisions); an opaque shade stays dark outside, since SH3D cannot tell fabric or paper from metal; no halo, one global curve (D2).
 - **LT1:** GPU Photo's ceiling light (a 20 cm ball, as SunFlow's) noted.
 - **LT3:** SH3D has no weather setting, so only the clear-day half can be judged; a clear-day fail (shade with no sky fill) added.
 - **LT4, LT5, LT7:** notes that SunFlow's and YafaRay's ambient occlusion and missing bounce light are not a reference; LT5 notes that white balance ignores bounced light, with Tiny Flat's green from sunlit grass as an example.
+- **LT5 (Plan 4, 24 Nov):** the white balance now counts bounced light on white and grey surfaces, by day and only toward the sky's colour, so bleeding still stays.
 - **IQ1:** the dither's fine colourless grain named as expected; `paneNoise` as the check, for window panes only.
 - **IQ2:** `grain` as the check; the research's ~1 % light-loss limit for a clamp replaced by the project's 2 % (`checks.dayClampLightLossMax`).
 - **IQ5, IQ6:** shadow acne and peter-panning are shadow-map faults that a path tracer does not have; reframed as faces in the same plane (IQ5) and objects that really float (IQ6); "shadow bias tuned per scene" dropped.

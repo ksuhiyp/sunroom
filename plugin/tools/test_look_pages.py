@@ -354,6 +354,12 @@ def test_AC_41_2_before_is_the_previous_runs_image_as_it_was_toned(tmp_path):
     assert not np.array_equal(shown, np.asarray(Image.open(out / "img" / "c1-wall-new-a.png")))
     unbalanced = look_pages.crop(look_pages.new_image(replace(image, white_point=None), TUNABLES), box)
     assert not np.array_equal(shown, unbalanced)  # its own W, not a neutral one
+    # coordinator's ruling: today's curve (PBR Neutral, 159.71), not the tone_record's (AgX, 208.13: the 23 Nov look)
+    record = image.tone_record
+    own = {**TUNABLES, "tone": {**TUNABLES["tone"], "key": record["key"], "adaptation": record["adaptation"],
+                                "referenceLuminance": record["referenceLuminance"]}}
+    assert not np.array_equal(shown, look_pages.crop(tone.display(look_pages._auto(image), 0.0, own,
+                                                                  curve=record["curve"])[0], box))
     # the toggle's other mode: the same render at the exposure that matches SunFlow's mean, as the other GPU columns
     sunflow = np.asarray(Image.open(run / "c1" / "sunflow.png").convert("RGB"))
     ev = compare.matched_ev(image.radiance, sunflow)
@@ -362,7 +368,12 @@ def test_AC_41_2_before_is_the_previous_runs_image_as_it_was_toned(tmp_path):
     colour = (out / "1-colour.html").read_text(encoding="utf-8")
     before = figure_of(colour, "CW7", "c1", "GPU before")
     assert "23 Nov (renderer 0.4.0)" in before and 'src="img/c1-wall-before-a.png"' in before
-    assert "not available" not in before
+    assert html.escape("today's curve") in before and "not available" not in before
+    # the index tells Suhayb what GPU before is, so a curve difference is not taken for a regression
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert "GPU before: the 23 Nov render" in index and windows_of(previous) in index  # (index lines are not escaped)
+    assert "toned with today's curve (PBR Neutral)" in index and "not the AgX picture of that day" in index
+    assert "lamps not glowing" in index
 
 
 def test_AC_41_2_before_of_a_new_lamp_case_is_its_glow_off_render(tmp_path):
@@ -394,6 +405,8 @@ def test_AC_41_2_without_a_previous_run_before_is_only_the_glow_off_render(tmp_p
     colour = (out / "1-colour.html").read_text(encoding="utf-8")
     for case in ("c1", "c2"):
         assert "not available: no previous run was given" in figure_of(colour, "CW7", case, "GPU before")
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert "No previous run was given" in index and "today's curve (PBR Neutral)" in index
 
 
 def test_AC_41_2_a_previous_image_of_another_size_is_not_shown(tmp_path):

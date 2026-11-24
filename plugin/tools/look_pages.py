@@ -63,7 +63,8 @@ def today_image(image: LinearImage, tunables: dict) -> np.ndarray:
 
 
 def new_image(image: LinearImage, tunables: dict) -> np.ndarray:
-    """`image` as the renderer ships it: `auto` with white balance, the incident meter and AgX."""
+    """`image` as the renderer ships it: `auto` with white balance, the incident meter and PBR Neutral
+    (tone.PRODUCT_CURVE)."""
     return tone.display(_auto(image), 0.0, tunables)[0]
 
 
@@ -220,7 +221,7 @@ LABELS = {"new": "GPU new", "before": "GPU before", "today": "GPU today", "sunfl
           "other": {"agx": "AgX", "neutral": "PBR Neutral"}[OTHER_CURVE], "unbalanced": "GPU new at D = 0"}
 AUTO_LABEL = "automatic (as GPU Photo shows it)"
 FIXED_LABEL = "matched to SunFlow's brightness (comparison only)"
-BEFORE_PREVIOUS = "23 Nov (renderer 0.4.0)"  # GPU before's caption when it is the previous run's image
+BEFORE_PREVIOUS = "23 Nov (renderer 0.4.0), today's curve"  # GPU before's caption when it is the previous run's
 BEFORE_NO_GLOW = "lamps not glowing"  # and when it is a new lamp case's own glow-off render
 KEY_FILE = "curve-round-key.json"
 DEFAULT_SEED = 1122
@@ -491,10 +492,11 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
 
     index_rows = "".join(f"<tr><td>{E(case.id)}</td><td>{E(case.white_text())}</td></tr>" for case in cases.values())
     links = "".join(f'<li><a href="{path.name}">{E(path.name)}</a></li>' for path in writer.pages)
-    before_line = (f"GPU before is the image of the previous run ({E(windows(previous))}) where it has the case, else "
-                   "the case's own render with the lamps not glowing." if previous is not None else
+    before_line = (f"GPU before: the 23 Nov render ({E(windows(previous))}), toned with today's curve (PBR Neutral) so "
+                   "that only the render differs from GPU new, not the AgX picture of that day; for a lamp case, which "
+                   "has no 23 Nov image, the same render with the lamps not glowing." if previous is not None else
                    "No previous run was given, so GPU before is only a lamp case's own render with the lamps not "
-                   "glowing.")
+                   "glowing, toned with today's curve (PBR Neutral) like GPU new.")
     writer.page("index.html", "Plan 3 look pages", ["SunFlow and YafaRay are shown for comparison only; a difference "
                                                     "from them is not a fault by itself (docs/look-rules.md).",
                                                     before_line],

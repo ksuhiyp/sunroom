@@ -73,9 +73,11 @@ Also: a moderately lit room with no sun on the screen, and a few seconds on each
    straight onto the visible surfaces, never the surfaces' colours. By day it also measures the light on white and grey
    surfaces after that light has bounced round the room. The bounce may move the white balance only toward the sky's
    colour (cooler), so walls lit by bounced skylight look white; a wood floor's warm bounce or a green room's tint
-   changes nothing (decided with Suhayb, 24 Nov). At night only the direct light counts. It adapts 85 % of the way
-   (D = 0.85, the eye's figure); the other 15 % of the light's tint is kept on purpose. Lamps keep the colour their
-   author picked: no Kelvin value, no warm default.
+   changes nothing (decided with Suhayb, 24 Nov). A blue, cyan or teal room's bounce looks like the sky's, so it may
+   move the balance a little (at most Δuv 0.010, `tone.skyBounceMoveMax`): a blue room by day may lose a little blue,
+   which Suhayb kept. At night only the direct light counts. It adapts 85 % of the way (D = 0.85, the eye's figure);
+   the other 15 % of the light's tint is kept on purpose. Lamps keep the colour their author picked: no Kelvin value,
+   no warm default.
 2. **Exposure by an incident meter** (D6): it measures the light falling on the surfaces, like a hand-held meter or a
    grey card, with key 0.18. So white paint reads light and dark wood reads dark. Glowing lamps are left out of this
    reading and the white balance's, so a lamp that glows moves neither.
@@ -112,8 +114,8 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 ### CW1 One white balance for the whole frame; warm lamps stay warm
 - **You should see:** by day, white walls look white or nearly so (a faint trace of the daylight's tint is kept on purpose), also where the sun does not reach them and only skylight bounced round the room lights them, at a low sun and at dusk too; patches lit by a warm lamp look visibly warmer, cream to amber; the window shows the sky picture at its own colours, usually bluer than the room.
 - **You should not see:** one orange or blue cast over the whole picture; white walls in bounced light turned bluish (Example7 at a low sun and at dusk failed this on 23 Nov); lamp-lit walls turned grey-white while the daylit parts go blue; a green or magenta tint that follows the colour of the walls or floor.
-- **Why:** a photograph has one white balance, and the eye keeps lamps warm because it adapts only part of the way (CW2). TONE's part: one white balance, adapting 85 % of the way. It is taken from the light the scene's sources send straight onto the surfaces and, by day, from the light on white and grey surfaces after it has bounced round the room. Skylight bounced round a room is bluer than the sun, and the eye sees a wall lit by it as white, so the bounce may move the white balance only toward the sky's colour (cooler). A wood floor's warm bounce and a coloured room's tint are not counted, and at night (no sky) only the direct light counts (decided with Suhayb, 24 Nov). MATERIAL's part: the lamps' own colour. SH3D has no colour-temperature (Kelvin) field, and a lamp keeps the colour the home's author picked, white unless one was chosen, with no warm default (decided with Suhayb, 24 Nov); so most lamps render white. Some homes do have coloured lamps: Example7's are warm.
-- **Numbers:** D = 0.85, so a daylit neutral surface keeps 15 % of the light's tint by design; `cw1` passes when it keeps at most 25 % of the tint it has without white balance (15 % plus a slack of 10 %, `checks.neutralChromaSlack`), measured on white and grey surfaces under all their light, direct and bounced; `wallB`: Example7's white wall (the box x 380–560, y 10–150) by day, at a low sun and at dusk has CIELAB b* of at least −8 (below 0 is bluish; [TH-51] proposed, `checks.wallBoxBStarMin`; −7, −10 and −13 on 23 Nov). The research suggested a daylit neutral patch at CIELAB chroma ≤ ~10 (suggested) and a night balance of about 3000–3500 K (unverified); sRGB white is D65, 6500 K.
+- **Why:** a photograph has one white balance, and the eye keeps lamps warm because it adapts only part of the way (CW2). TONE's part: one white balance, adapting 85 % of the way. It is taken from the light the scene's sources send straight onto the surfaces and, by day, from the light on white and grey surfaces after it has bounced round the room. Skylight bounced round a room is bluer than the sun, and the eye sees a wall lit by it as white, so the bounce may move the white balance only toward the sky's colour (cooler). A wood floor's warm bounce and a green, red or pink room's tint are not counted. A blue, cyan or teal room's bounce looks like the sky's, so it may move the balance a little: a blue room by day may lose a little blue; Suhayb kept this (24 Nov), so it is not a fail. At night (no sky) only the direct light counts (decided with Suhayb, 24 Nov). MATERIAL's part: the lamps' own colour. SH3D has no colour-temperature (Kelvin) field, and a lamp keeps the colour the home's author picked, white unless one was chosen, with no warm default (decided with Suhayb, 24 Nov); so most lamps render white. Some homes do have coloured lamps: Example7's are warm.
+- **Numbers:** D = 0.85, so a daylit neutral surface keeps 15 % of the light's tint by design; `cw1` passes when it keeps at most 25 % of the tint it has without white balance (15 % plus a slack of 10 %, `checks.neutralChromaSlack`), measured on white and grey surfaces under all their light, direct and bounced; the bounce moves the white balance at most Δuv 0.010 (a small step in colour, `tone.skyBounceMoveMax`); `wallB`: Example7's white wall (the box x 380–560, y 10–150) by day, at a low sun and at dusk has CIELAB b* of at least −8 (below 0 is bluish; [TH-51] proposed, `checks.wallBoxBStarMin`; −7, −10 and −13 on 23 Nov; −4.7, −2.6 and −6.5 replayed with the bounce on 24 Nov). The research suggested a daylit neutral patch at CIELAB chroma ≤ ~10 (suggested) and a night balance of about 3000–3500 K (unverified); sRGB white is D65, 6500 K.
 - **Owner:** TONE+MATERIAL
 - **Check:** AUTO `cw1`, `wallB` / EYE
 - **Source:** [HDRSOFT] [DPS-MIX] [CT]; this project: decision D4 and Suhayb's decisions of 24 Nov
@@ -137,8 +139,8 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 - **Source:** [CT] [FIL]
 
 ### CW4 Night interior with lamps only
-- **You should see:** near warm lamps, white walls look warm cream or butter, wood a rich warm brown, shadows a deeper and slightly less colourful warm; the room is clearly warm but not saturated.
-- **You should not see:** neon-orange walls, or neutral-white walls that make the lamps' colour irrelevant.
+- **You should see:** under warm lamps, white walls look warm cream or butter, wood a rich warm brown, shadows a deeper and slightly less colourful warm; the room is clearly warm but not saturated. Under white lamps (the author's choice, CW3), white walls look near-white: not a fail.
+- **You should not see:** neon-orange walls; under warm lamps, neutral-white walls that make the lamps' colour irrelevant.
 - **Why:** partial adaptation (CW2) keeps lamp light warm. TONE's part: the white balance adapts 85 % toward the lamps' light, and the exposure keeps night darker than day. MATERIAL's part: the lamps' colour; SH3D has no Kelvin field and a lamp keeps the colour its author picked, white unless one was chosen, with no warm default (decided with Suhayb, 24 Nov), so in most homes a white wall at night looks neutral by the author's choice; Example7's lamps are warm and show the rule.
 - **Numbers:** a white wall under a 2700 K lamp (calc): no adaptation (255, 173, 88); D 0.8 (255, 232, 219); D 0.9 (255, 243, 236); full adaptation (255, 255, 255); the target lies between D 0.8 and 0.9. The research's check: the wall's red over blue between 1.2 and 2.0 in linear display values (suggested). For later: under warm lamps, one fixed D may not suit night; CAM16 lowers D in dim light (about 0.84 at 10 cd/m², 0.89 at 40), so a dim night would keep more warmth.
 - **Owner:** TONE+MATERIAL
@@ -284,7 +286,7 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 - **Source:** [DF]
 
 ### EX5 Night interior: pools of light and dark falloff
-- **You should see:** bright pools round the lamps (warm where the lamps are warm, CW4); walls near a lamp brighter; far corners and the ceiling darker; the core of each light source clipped to white.
+- **You should see:** bright pools round the lamps (warm where the lamps are warm, CW4); walls near a lamp brighter; far corners and the ceiling darker; a bare bulb clipped to white, and a lamp's glass glowing (white at its brightest or not, MT10).
 - **You should not see:** a uniform wash like daytime, or complete darkness away from the lamps.
 - **Why:** light falls off with the square of distance (LT6), and a few small sources dominate a room at night.
 - **Numbers:** from 1 m to 3 m from a lamp the light drops 9 times, 3.2 stops (calc).
@@ -377,7 +379,7 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 
 ### MT10 Lamps and lampshades
 - **You should see:** each lamp that is on reads as lit, in its own colour, by day and at night: its glass glows but stays clear, so the bulb and fitting show through it, and its rim may glow brighter than its middle; where the light is seen with no glass in the way (a candle, an open shade from below), a small bulb glows. The glow need not clip to white. An opaque shade (fabric, paper or metal alike) stays dark outside and lit inside, and a mirror shows the lamp unlit: neither is a fail.
-- **You should not see:** a lamp that is on drawn dark; a glow on a lamp that is off, or where no lamp is; a bulb poking through glass or a shade; a halo or bloom round a lamp; the room, its shadows or its reflections brighter or darker than with the lamps not glowing (GPU before, on the lamp cases).
+- **You should not see:** a lamp that is on drawn dark; a glow on a lamp that is off, or where no lamp is; a glowing ball sticking out of a lamp's glass or shade (cut by its surface); a halo or bloom round a lamp; the room, its shadows or its reflections brighter or darker than with the lamps not glowing (GPU before, on the lamp cases).
 - **Why:** a lit lamp's visible face is brighter than the room it lights. Decided with Suhayb (24 Nov, after the glow tests): the glow is for the camera only. Every way of letting the glowing glass carry the lamp's light made a room darker or grainier, so the light, the shadows and the reflections stay exactly as before; the glow lights nothing, mirrors show the lamp unlit, and the glass stays clear (a frosted look needs a separate camera pass, a later plan). A light placed with no lamp body stays invisible, as its author placed it. A lamp's colour is the one the home's author picked, white unless one was chosen (CW3).
 - **Numbers:** the glass's glow shows at about 25–75 % of its planned brightness: the camera sees it on about a quarter of its samples face-on, more at grazing angles; with the glow on, the light on each patch of a lamp calibration home stays within 5 % of the light with the glow off ([TH-50] proposed, `checks.lampLightChangeMax`, `compare.py --calibration`); an 800 lm LED is about a 60 W incandescent (unverified); efficacy 28–100 lm/W for LED, 14–35 for incandescent [FIL]; a diffuse shade about 100–1000 cd/m² (suggested, unverified).
 - **Owner:** MATERIAL
@@ -434,7 +436,7 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 ### LT5 Colour bleeding
 - **You should see:** a faint tint on white surfaces next to strongly coloured ones (a red sofa gives the nearby white wall a pink glow, a green carpet tints the ceiling above it faintly green), stronger close up.
 - **You should not see:** no bleeding at all (a "clay render" feel), or strong rainbow bleeding.
-- **Why:** light that bounces off a coloured surface carries its colour on. The white balance counts bounced light only on white and grey surfaces, by day, and only toward the sky's colour, so a coloured surface's bounce is never balanced away and bleeding stays; SunFlow and YafaRay show none (see Comparison only).
+- **Why:** light that bounces off a coloured surface carries its colour on. The white balance counts bounced light only on white and grey surfaces, by day, and only toward the sky's colour, so a coloured surface's bounce is not balanced away (only a blue one's, a little, CW1) and bleeding stays; SunFlow and YafaRay show none (see Comparison only).
 - **Numbers:** a few per cent of the wall colour near saturated objects (unverified).
 - **Owner:** SCENE/MATERIAL
 - **Check:** EYE
@@ -541,9 +543,9 @@ Every adaptation of the seed (`docs/audit/2026-11-22-industry-look-rules.md`), o
 - **CW1, CW3, CW4:** SH3D has no colour-temperature field; a lamp exports with the colour its author picked, white unless one was chosen, so most lamps render white and warm lamps wait for the next plan (lamp colour temperature); Example7's warm lamps noted.
 - **CW1, CW4, CW7, MT7:** each says in plain words which part is TONE's and which the other owner's.
 - **CW1:** the fixed Kelvin targets (day 5500–6500 K, night 3000–3500 K) give way to the scene's measured light adapted 85 % (D4), kept as context; the chroma ≤ 10 check is replaced by `cw1` (at most (1 − D) + 0.10 of the light's tint); the window view is the sky picture at its own colours.
-- **CW1 (Plan 4, 24 Nov):** titled "warm lamps stay warm"; the white balance also counts the sky's light bounced onto white and grey surfaces, by day and only toward the sky's colour (Suhayb's decision); walls lit by bounced skylight added to what you should see, and their bluish look of 23 Nov to what you should not see; Example7's wall b* ([TH-51], `wallB`) added; lamps keep the colour their author picked, with no warm default, in place of "warm lamps wait for the next plan".
+- **CW1 (Plan 4, 24 Nov):** titled "warm lamps stay warm"; the white balance also counts the sky's light bounced onto white and grey surfaces, by day and only toward the sky's colour (Suhayb's decision); walls lit by bounced skylight added to what you should see, and their bluish look of 23 Nov to what you should not see; Example7's wall b* ([TH-51], `wallB`) added; lamps keep the colour their author picked, with no warm default, in place of "warm lamps wait for the next plan"; a blue room's bounce, capped at Δuv 0.010 (`tone.skyBounceMoveMax`), named as kept.
 - **CW2:** this project's D = 0.85 added; the CAT16 and Bradford matrices dropped (implementation detail, kept in the research and the code); a low sun keeping more warmth added to what you should see.
-- **CW3, CW4 (Plan 4, 24 Nov):** lamps keep the colour their author picked, with no Kelvin value and no warm default (Suhayb's decision), in place of "warm lamps wait for the next plan"; CW3 is judged on lamps with a picked colour.
+- **CW3, CW4 (Plan 4, 24 Nov):** lamps keep the colour their author picked, with no Kelvin value and no warm default (Suhayb's decision), in place of "warm lamps wait for the next plan"; CW3 is judged on lamps with a picked colour; CW4's walls under white lamps look near-white, not a fail.
 - **CW5:** judged on the "GPU new at D = 0" column; LuxCore's turbidity-6 sun figures added from the 21 Nov look diagnosis; the sun-patch colour-temperature check dropped (not built); sun illuminance moved out (it is in EX3); owner's "(sky/sun setup)" moved into the text.
 - **CW6:** the daytime window view is the sky picture at its own colours (D5).
 - **CW7:** the colour chart is reported without a pass mark (AgX desaturates by design); the research's ≤ 5 ΔE kept as its suggestion; the incident meter's effect on light and dark rooms added; the AgX-or-Neutral pick noted.
@@ -558,6 +560,7 @@ Every adaptation of the seed (`docs/audit/2026-11-22-industry-look-rules.md`), o
 - **Automatic checks the research proposed but no script runs here** became EYE, their figures kept under Numbers as "the research's possible check": CW3, CW4, CW5, TM1, TM3, EX3, MT1, MT2, MT3, MT4, MT10, LT2, LT6, LT7, IQ3, IQ4, IQ8.
 - **EX3:** SH3D's unit-less lamp power and SunFlow's conversion formula noted; the Sunny-16 rule dropped (a camera rule of thumb, no use here); owner's "(lights)" moved into the text.
 - **EX5:** "warm pools" qualified (warm only where the lamps are warm).
+- **EX5 (Plan 4, 24 Nov):** "the core of each light source clipped to white" gives way to a bare bulb clipped to white and a lamp's glass glowing, white at its brightest or not (MT10).
 - **MT1:** this project's linear colours (22 Nov pick) and SunFlow's raw colours as the fail added; the research's audit check not built.
 - **MT3, MT5:** today's shine and roughness come from SunFlow's formula and are judged here, changed in the next plan.
 - **MT4:** SH3D has no metal setting; only mirrors are metal today.
@@ -567,7 +570,7 @@ Every adaptation of the seed (`docs/audit/2026-11-22-industry-look-rules.md`), o
 - **LT1:** GPU Photo's ceiling light (a 20 cm ball, as SunFlow's) noted.
 - **LT3:** SH3D has no weather setting, so only the clear-day half can be judged; a clear-day fail (shade with no sky fill) added.
 - **LT4, LT5, LT7:** notes that SunFlow's and YafaRay's ambient occlusion and missing bounce light are not a reference; LT5 notes that white balance ignores bounced light, with Tiny Flat's green from sunlit grass as an example.
-- **LT5 (Plan 4, 24 Nov):** the white balance now counts bounced light on white and grey surfaces, by day and only toward the sky's colour, so bleeding still stays.
+- **LT5 (Plan 4, 24 Nov):** the white balance now counts bounced light on white and grey surfaces, by day and only toward the sky's colour, so bleeding still stays (a blue surface's is balanced a little, CW1).
 - **IQ1:** the dither's fine colourless grain named as expected; `paneNoise` as the check, for window panes only.
 - **IQ2:** `grain` as the check; the research's ~1 % light-loss limit for a clamp replaced by the project's 2 % (`checks.dayClampLightLossMax`).
 - **IQ5, IQ6:** shadow acne and peter-panning are shadow-map faults that a path tracer does not have; reframed as faces in the same plane (IQ5) and objects that really float (IQ6); "shadow bias tuned per scene" dropped.

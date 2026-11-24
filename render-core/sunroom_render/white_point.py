@@ -11,9 +11,10 @@ above `tone.albedoFloor` count (`light_mask`).
 
 By day W also counts the sky's bounced light (`sky_bounce_white`): W_t is the same weighted mean of
 t = (DIRECT_DIFFUSE + INDIRECT_DIFFUSE) / A over the near-neutral pixels (`neutral_mask`; `total_light_region`), and W
-moves from W_d only toward a higher correlated colour temperature, keeping W_d's Duv, and only while W_t's Duv is near
-W_d's: a warm bounce (wood, lamps) or a tinted one (a green or magenta room) leaves W = W_d. At night there is no sky
-to bounce, so W = W_d exactly.
+moves from W_d only toward a higher correlated colour temperature, keeping W_d's Duv, only while W_t's Duv is near
+W_d's, and at most `tone.skyBounceMoveMax` in CIE 1960 uv: a warm bounce (wood, lamps) or a tinted one (a green or
+magenta room) leaves W = W_d, and a blue room's bounce, which has the sky's chromaticity, moves W no further than the
+cap. At night there is no sky to bounce, so W = W_d exactly.
 
 The meter reads the light falling on those surfaces: the log-average of Y(white-balanced radiance) / Y(albedo) over the
 same mask, white-balanced to the final W, times GREY_CARD, so it is in grey-card units: an 18 % card under the measured
@@ -23,12 +24,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sunroom_render.colorimetry import REC709_Y, adapt, cct_duv, white_at
+from sunroom_render.colorimetry import REC709_Y, adapt, cct_duv, delta_uv, white_at
 
 GREY_CARD = 0.18  # the reflectance the meter is calibrated to: a card of it reads the light's luminance x 0.18
 _COVERED = 0.5  # a pixel whose sky or unlit coverage reaches this is a picture, not a lit surface
 _TOP_PERCENTILE = 99  # tone.directLightFloor is a share of this percentile of Y(e)
 _FADE = 2  # the sky bounce's CCT gain fades from full at tone.skyBounceDuvMax off W_d's Duv to none at _FADE times it
+_CAP_MIRED_TOLERANCE = 1e-3  # the cap's search along W's path stops when its bracket is this narrow, in mired
 # per-pixel work runs in float32 (a 1024 x 768 preview meters within TH-04/4); only the sums are float64
 _Y32 = REC709_Y.astype(np.float32)
 _ONES = np.ones(3, dtype=np.float32)
@@ -137,23 +139,40 @@ def total_light_region(direct: np.ndarray, indirect: np.ndarray, albedo: np.ndar
 def sky_bounce_white(white_direct: np.ndarray | None, white_total: np.ndarray | None,
                      tunables: dict) -> np.ndarray | None:
     """W from W_d and W_t (spec §5.5: only the sky's bounce moves W, toward a higher colour temperature). W_d itself
-    when either is None or CCT(W_t) is not above CCT(W_d) (`colorimetry.cct_duv`, Krystek's locus in CIE 1960 uv).
-    Else the point at W_d's Duv whose CCT moves from W_d's toward W_t's in mired by a weight: 1 while
-    |Duv(W_t) - Duv(W_d)| is at most `tone.skyBounceDuvMax`, falling linearly to 0 at twice it, so a W_t tinted off
-    the curves (a green or magenta room) leaves W_d, and W does not jump as a preview's noise crosses the band.
-    float32 (3,), luminance 1."""
+    when either is None, W_t is black or not finite, or CCT(W_t) is not above CCT(W_d) (`colorimetry.cct_duv`,
+    Krystek's locus in CIE 1960 uv). Else the point at W_d's Duv whose CCT moves from W_d's toward W_t's in mired by
+    a weight: 1 while |Duv(W_t) - Duv(W_d)| is at most `tone.skyBounceDuvMax`, falling linearly to 0 at twice it, so
+    a W_t tinted off the curves (a green or magenta room) leaves W_d, and W does not jump as a preview's noise crosses
+    the band. Along that path W moves at most `tone.skyBounceMoveMax` from W_d in CIE 1960 uv (delta_uv), which bounds
+    a blue room's bounce, cooler and on W_d's Duv like the sky's. float32 (3,), luminance 1."""
     if white_direct is None or white_total is None:
         return white_direct
+    if not (np.all(np.isfinite(white_total)) and REC709_Y @ white_total > 0):
+        return white_direct  # no chromaticity to read (cct_duv would give Duv nan)
     cct_d, duv_d = cct_duv(white_direct)
     cct_t, duv_t = cct_duv(white_total)
     if not cct_t > cct_d:
         return white_direct
-    band = tunables["tone"]["skyBounceDuvMax"]
+    tone = tunables["tone"]
+    band = tone["skyBounceDuvMax"]
     weight = min(1.0, max(0.0, (_FADE * band - abs(duv_t - duv_d)) / ((_FADE - 1) * band)))
     if weight == 0:
         return white_direct
-    mired = 1e6 / cct_d + weight * (1e6 / cct_t - 1e6 / cct_d)
-    return white_at(1e6 / mired, duv_d).astype(np.float32)
+    start = 1e6 / cct_d
+    mired = start + weight * (1e6 / cct_t - start)
+    white = white_at(1e6 / mired, duv_d)
+    cap = tone["skyBounceMoveMax"]
+    if delta_uv(white, white_direct) > cap:
+        # back along the same path to the point `cap` from W_d: the distance grows as the mired falls from `start`
+        near, far = start, mired
+        while near - far > _CAP_MIRED_TOLERANCE:
+            middle = (near + far) / 2
+            if delta_uv(white_at(1e6 / middle, duv_d), white_direct) > cap:
+                far = middle
+            else:
+                near = middle
+        white = white_at(1e6 / near, duv_d)
+    return white.astype(np.float32)
 
 
 def meter(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, radiance: np.ndarray,
@@ -161,7 +180,8 @@ def meter(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, r
           indirect: np.ndarray | None = None, daylight: bool = False) -> Metering:
     """The white point and the incident reading of one image. W_d is estimate_white of `direct` over light_mask. When
     `daylight` (the scene's sun is on) and `indirect` (INDIRECT_DIFFUSE) is given, W_t is estimate_white of the total
-    light over total_light_region's pixels and W = sky_bounce_white(W_d, W_t); otherwise W = W_d. The reading is
+    light over the near-neutral pixels with a finite indirect light, so it is weighted over exactly
+    total_light_region's pixels, and W = sky_bounce_white(W_d, W_t); otherwise W = W_d. The reading is
     GREY_CARD x exp(mean(log(max(Y(adapt(radiance, W, D)) / Y(albedo), tone.luminanceFloor)))) over the light mask,
     D = `tone.whiteBalanceDegree` (no white point: unadapted), where the radiance is finite; None when the mask holds
     less than `tone.meterMinShare` of the image."""

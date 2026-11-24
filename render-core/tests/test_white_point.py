@@ -1,6 +1,8 @@
 """The white point from the direct light over the albedo, and the incident meter (spec §5.2, §5.3; Plan 3 Task 4):
 W is the colour of the light the sources send straight to the visible surfaces, never the surfaces' own colour; the
 meter reads the light falling on the surfaces in grey-card units, never how much they reflect."""
+import warnings
+
 import numpy as np
 import pytest
 
@@ -190,11 +192,15 @@ def test_AC_31_1_the_meter_reads_the_white_balanced_light():
 
 BAR = TUNABLES["checks"]["neutralWhiteDeltaUvMax"]  # [TH-49]'s value: the guard tests' bar
 BAND = TUNABLES["tone"]["skyBounceDuvMax"]
+MOVE = TUNABLES["tone"]["skyBounceMoveMax"]
+FADE = white_point._FADE  # the gain is gone at FADE x BAND off W_d's Duv
 SUN = colorimetry.white_at(4600, 0.003)
 SKY = colorimetry.white_at(9000, 0.003)
 WHITE_ALBEDO = 0.8
 MAGENTA = (0.5, 0.1, 0.5)
 SHARES = (0.1, 0.3, 0.6)  # the bounce's share of a white surface's light, by luminance; F1: at least 30 % covered
+BLUE = (0.1, 0.2, 0.6)
+WITHIN_CAP_K = 5100  # a W_t this cool moves W from SUN by less than MOVE (each test that uses it checks so)
 
 
 def bounce_onto(albedo, light, colour, share, where):
@@ -255,30 +261,62 @@ def test_AC_31_5_white_walls_over_a_large_wood_floor_keep_the_direct_white(light
     assert_keeps_the_direct_white(metered(direct, albedo, indirect, daylight=True), light)
 
 
-def sky_lit_room():
-    """The sun lights a white floor patch (10 % of the pixels); the white walls get only the sky's bounce."""
+def sky_lit_room(sky=20):
+    """The sun lights a white floor patch (10 % of the pixels); the white walls get only the sky's bounce, `sky` x
+    ramp() (20: W_t about 5,900 K, past the cap; 3.5: about 5,200 K, within it)."""
     albedo = field(WHITE_ALBEDO)
     patch = np.zeros((N, N), dtype=bool)
     patch[-N // 10:] = True
     direct = np.zeros((N, N, 3), dtype=np.float32)
     direct[patch] = WHITE_ALBEDO * SUN.astype(np.float32) * 1000
-    indirect = albedo * SKY.astype(np.float32) * 20 * ramp()
+    indirect = albedo * SKY.astype(np.float32) * np.float32(sky) * ramp()
     indirect[patch] = 0
     return direct, albedo, indirect
 
 
-def test_AC_31_5_white_walls_lit_by_skylight_bounce_move_w_toward_the_sky():
-    direct, albedo, indirect = sky_lit_room()
-    metering = metered(direct, albedo, indirect, daylight=True)
+def sky_whites(sky):
+    """(metering, W_t) of sky_lit_room(sky) by day."""
+    direct, albedo, indirect = sky_lit_room(sky)
     region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, TUNABLES)
-    white_total = white_point.estimate_white(direct + indirect, albedo, region, TUNABLES)
+    return (metered(direct, albedo, indirect, daylight=True),
+            white_point.estimate_white(direct + indirect, albedo, region, TUNABLES))
+
+
+def test_AC_31_5_white_walls_lit_by_skylight_bounce_move_w_toward_the_sky():
+    metering, white_total = sky_whites(3.5)
     cct_d, duv_d = colorimetry.cct_duv(metering.white_direct)
     cct_t, _ = colorimetry.cct_duv(white_total)
     cct, duv = colorimetry.cct_duv(metering.white)
     assert colorimetry.delta_uv(metering.white_direct, SUN) <= 1e-4
+    assert colorimetry.delta_uv(colorimetry.white_at(cct_t, duv_d), metering.white_direct) < MOVE  # within the cap
     assert cct == pytest.approx(cct_t, rel=0.01)
     assert cct >= cct_d + 500
     assert duv == pytest.approx(duv_d, abs=1e-4)
+
+
+def test_AC_31_5_a_strong_sky_bounce_moves_w_only_as_far_as_the_cap():
+    """Review fix round 1: W moves from W_d along the rule's own path (W_d's Duv, toward W_t's CCT) by at most
+    `tone.skyBounceMoveMax` in CIE 1960 uv."""
+    metering, white_total = sky_whites(20)
+    cct_d, duv_d = colorimetry.cct_duv(metering.white_direct)
+    cct, duv = colorimetry.cct_duv(metering.white)
+    assert colorimetry.delta_uv(colorimetry.white_at(colorimetry.cct_duv(white_total)[0], duv_d),
+                                metering.white_direct) > MOVE  # uncapped, W would move further
+    assert colorimetry.delta_uv(metering.white, metering.white_direct) == pytest.approx(MOVE, abs=1e-5)
+    assert cct_d < cct < colorimetry.cct_duv(white_total)[0]
+    assert duv == pytest.approx(duv_d, abs=1e-4)
+
+
+@pytest.mark.parametrize("share", (0.3, 0.6, 0.9))
+@pytest.mark.parametrize("light", [NEUTRAL, SUN], ids=["white light", "sun"])
+def test_AC_31_5_a_blue_room_by_day_moves_w_at_most_the_cap(light, share):
+    """Review fix round 1: a blue room's bounce has the sky's chromaticity (cooler, on W_d's Duv), so the band cannot
+    stop it; the cap bounds it. Uncapped, a saturated blue room under the sun moved W to the 15,000 K clamp."""
+    metering = metered(*coloured_room(BLUE, light, share), daylight=True)
+    _, duv_d = colorimetry.cct_duv(metering.white_direct)
+    assert colorimetry.delta_uv(metering.white_direct, light) <= 1e-4
+    assert colorimetry.delta_uv(metering.white, metering.white_direct) <= MOVE + 1e-6
+    assert colorimetry.cct_duv(metering.white)[1] == pytest.approx(duv_d, abs=1e-4)
 
 
 def test_AC_31_5_a_night_room_of_warm_lamps_over_wood_keeps_the_direct_white():
@@ -309,35 +347,46 @@ def test_AC_31_5_a_night_room_whose_bounce_reads_cooler_keeps_the_direct_white()
 def test_AC_31_5_a_cooler_but_tinted_bounce_within_the_band_counts_only_its_cooler_part(offset):
     """W_t cooler and a little off W_d's Duv (within `tone.skyBounceDuvMax`): W takes W_t's CCT and keeps W_d's Duv."""
     _, duv_d = colorimetry.cct_duv(SUN)
-    white_total = colorimetry.white_at(7000, duv_d + offset * BAND)
+    assert colorimetry.delta_uv(colorimetry.white_at(WITHIN_CAP_K, duv_d), SUN) < MOVE
+    white_total = colorimetry.white_at(WITHIN_CAP_K, duv_d + offset * BAND)
     w = white_point.sky_bounce_white(SUN.astype(np.float32), white_total.astype(np.float32), TUNABLES)
     cct, duv = colorimetry.cct_duv(w)
-    assert cct == pytest.approx(7000, rel=0.01)
+    assert cct == pytest.approx(WITHIN_CAP_K, rel=0.01)
     assert duv == pytest.approx(duv_d, abs=1e-4)
     assert colorimetry.REC709_Y @ w == pytest.approx(1, abs=1e-5) and w.dtype == np.float32
 
 
 def test_AC_31_5_a_cooler_but_magenta_bounce_counts_only_its_cooler_part():
-    """The brief's case: W_t cooler with Duv −0.01. W keeps W_d's Duv; beyond the band it gains no CCT either."""
-    cct_d, duv_d = colorimetry.cct_duv(SUN)
+    """The brief's case: W_t cooler with Duv −0.01. W keeps W_d's Duv and gains at most W_t's CCT (past FADE x
+    BAND none: the fade test)."""
+    _, duv_d = colorimetry.cct_duv(SUN)
     w = white_point.sky_bounce_white(SUN.astype(np.float32), colorimetry.white_at(7000, -0.01), TUNABLES)
     cct, duv = colorimetry.cct_duv(w)
     assert duv == pytest.approx(duv_d, abs=1e-4)
     assert cct <= 7000
-    if abs(-0.01 - duv_d) >= 2 * BAND:
-        np.testing.assert_array_equal(w, SUN.astype(np.float32))
 
 
-def test_AC_31_5_a_bounce_tinted_past_the_band_counts_less_and_past_twice_it_nothing():
-    """F1: the CCT gain fades from full at `tone.skyBounceDuvMax` off W_d's Duv to none at twice it, linearly in
-    mired, so W never jumps as a preview's noise crosses the band's edge."""
+def test_AC_31_5_a_bounce_tinted_past_the_band_counts_less_and_past_the_fade_nothing():
+    """F1: the CCT gain fades from full at `tone.skyBounceDuvMax` off W_d's Duv to none at FADE times it, linearly
+    in mired, so W never jumps as a preview's noise crosses the band's edge."""
     cct_d, duv_d = colorimetry.cct_duv(SUN)
     sun = SUN.astype(np.float32)
-    half = white_point.sky_bounce_white(sun, colorimetry.white_at(7000, duv_d + 1.5 * BAND), TUNABLES)
-    expected_mired = (1e6 / cct_d + 1e6 / 7000) / 2
+    middle = (FADE + 1) / 2  # half way through the fade: half the gain
+    half = white_point.sky_bounce_white(sun, colorimetry.white_at(WITHIN_CAP_K, duv_d + middle * BAND), TUNABLES)
+    expected_mired = (1e6 / cct_d + 1e6 / WITHIN_CAP_K) / 2
     assert 1e6 / colorimetry.cct_duv(half)[0] == pytest.approx(expected_mired, abs=0.5)
-    past = white_point.sky_bounce_white(sun, colorimetry.white_at(7000, duv_d + 2.01 * BAND), TUNABLES)
-    np.testing.assert_array_equal(past, sun)
+    for tint in (-1, 1):
+        past = white_point.sky_bounce_white(sun, colorimetry.white_at(7000, duv_d + tint * 1.01 * FADE * BAND),
+                                            TUNABLES)
+        np.testing.assert_array_equal(past, sun)
+
+
+def test_AC_31_5_a_black_total_white_leaves_the_direct_white():
+    """Review minor 2: a black W_t has no chromaticity (cct_duv gives Duv nan), so it is ignored, with no warning."""
+    sun = SUN.astype(np.float32)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        np.testing.assert_array_equal(white_point.sky_bounce_white(sun, np.zeros(3, np.float32), TUNABLES), sun)
 
 
 def test_AC_31_5_a_warmer_bounce_by_day_leaves_w_alone():
@@ -368,7 +417,7 @@ def test_AC_31_5_too_few_neutral_pixels_leave_the_direct_white():
 def test_AC_31_5_a_non_finite_indirect_pixel_is_left_out():
     direct, albedo, indirect = sky_lit_room()
     bad = np.zeros((N, N), dtype=bool)
-    bad[1::10] = True  # every tenth row: 10 % of the pixels, all on the walls
+    bad[1::10] = True  # every tenth row: 10 % of the pixels, on the walls but row 61, in the sun patch
     corrupt = indirect.copy()
     corrupt[bad & (np.arange(N)[None, :] % 2 == 0)] = np.nan
     corrupt[bad & (np.arange(N)[None, :] % 2 == 1)] = (np.inf, 0, 0)

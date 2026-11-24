@@ -334,16 +334,18 @@ A fresh reader, as the builder, asked five questions. How each was taken:
 ## 12. Changes after approval (Suhayb, 24 Nov 2026, during Plan 4)
 
 Taken on the evidence of Task 1's glow spikes (runs `plan4-glow-20261124-122837` and `plan4-glow2-20261124-160734`) and
-the high-resolution page `plan4-glow-hires-20261124-133209`. Where they differ, these replace §5.2 and §5.3.
+the high-resolution page `plan4-glow-hires-20261124-133209`. Where they differ, these replace §5.2 and §5.3. Item 1 was first "keep-glow" and became "keep-archglow" after Task 7.
 
-1. **Glowing glass is for the camera only ("keep-glow").** The source's invisible sphere light stays, at its full watts,
-   so the room's light and shadows are exactly today's. The cover's glass is hidden from the camera and a glow on the
-   glass the light leaves through is shown instead; the glow lights nothing. Its brightness and colour per glass
-   primitive are the light that leaves through that primitive today (the source's `color` times that glass's
-   transmission), shared by where the rays leave, not by area. Every way of making the glass carry the light left the
-   uplight's room 16–19 % darker and up to 4.6 × grainier. keep-glow's small misses (uplight evenness 0.224 against clear
-   glass's 0.211; the hanging view's grain 1.18 × against the 1.10 × bar) go to the verdict round, and the grain bar is
-   checked again on every home (Task 15). Edge colour is judged against each glass's own colour.
+1. **Glowing glass is for the camera only ("keep-archglow").** The source's invisible sphere light stays, at its full
+   watts, so the room's light, shadows and reflections are exactly today's. The cover's glass is drawn as today (clear)
+   and the glass the light leaves through also glows, for the camera only: its emission is hidden from every bounced
+   ray, so it lights nothing and mirrors show the lamp as today. Its brightness and colour per glass primitive are the
+   light that leaves through that primitive today (the source's `color` times that glass's transmission), shared by
+   where the rays leave, not by area. The lamp's inside (bulb, fitting) shows through the glowing glass: it is not
+   frosted. Why: every way of making the glass carry the light left the uplight's room 16–19 % darker and up to 4.6 ×
+   grainier; and LuxCore 2.10.1 has no surface the camera sees that bounced rays pass through, so a frosted camera-only
+   shell ("keep-glow", picked first) blocked bounced light (a glass-plus-shade test lamp lost 12 % under it) and showed
+   black in mirrors (Task 7). A frosted look would need the glow composited from a separate camera pass (a later plan).
 2. **Bulbs are for the camera only too.** Where the light is seen directly, a small bulb glows for the camera (the §5.3
    sphere, or the mesh the source sits on), and today's sphere light keeps lighting the room. Shadows do not sharpen
    (LT1 as today). Reason: the night firefly clamp (`render.radianceClampNight`) cuts a tiny bright bulb's light, leaving

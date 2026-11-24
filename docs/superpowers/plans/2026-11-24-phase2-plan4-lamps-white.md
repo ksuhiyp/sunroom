@@ -1020,9 +1020,9 @@ Anything else needs Suhayb first; the coordinator asks him.
 
 Binding on every later task; the reasons are in spec §12 and `docs/decisions.md`.
 - **Lamps (Suhayb's picks, spec §12 items 1–2):** every `lights.point[]` sphere light stays as 0.4.0 renders it. Covers and
-  bulbs are drawn for the camera only and light nothing: Task 7 implements Task 1c's `keep-glow` exactly (run
-  `plan4-glow2-20261124-160734`, `report.json` `best`: sharing, nested, reflector, missPool, flat, orientation) and a
-  camera-only bulb with the sphere light kept. `lamps.keepSphereBelowGlass` loses its role. [TH-50] is still measured.
+  bulbs glow for the camera only and light nothing: Task 7 implements `keep-archglow` (Suhayb's final pick; the glass
+  drawn as today, the exit glass emitting for the camera only, shared by where rays leave, as in run
+  `plan4-glow2-20261124-160734`), and a camera-only bulb that bounced rays pass through, with the sphere light kept. `lamps.keepSphereBelowGlass` loses its role. [TH-50] is still measured.
 - **White point (Suhayb kept it):** `tone.skyBounceMoveMax` 0.010 caps W's move (Task 4).
 - **Pre-flight rulings F1–F29** amend Tasks 1–20 as the findings table records (F1: the Duv band `tone.skyBounceDuvMax`;
   F5: `edgeColour` on `final.npz` radiance; F6: noise marks additive, no division; F7: after any change in Tasks 15/18,

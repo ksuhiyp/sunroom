@@ -5,17 +5,23 @@ package sh3dgpu.compare;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.ObserverCamera;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
 import sh3dgpu.compare.CalibrationScenes.CalibrationCase;
@@ -29,7 +35,9 @@ import sh3dgpu.exporter.PackageCheck;
  * (ceiling light on) makes the A/B pair of AC-19-1, and Modern Flat at night with its ceiling light off, the night pair
  * the ceiling light is judged on (its on/off difference and its shadows: by day the sun and the sky outweigh it; look
  * fixes design §6.4); and since Plan 3 two Example7 variants that test white balance where it is riskiest (spec §5.6):
- * a low sun ({@link #LOW_SUN}, golden-hour warmth) and dusk with the lamps on ({@link #DUSK}, mixed light). A variant
+ * a low sun ({@link #LOW_SUN}, golden-hour warmth) and dusk with the lamps on ({@link #DUSK}, mixed light); and since
+ * Plan 4 four lamp cases, each with a {@link View} that aims the camera at lamps (spec §5.7; chosen with
+ * tools/lamp_views.py): Example7 by night and by day, Modern Flat by night and Alps Hotel by night. A variant or a view
  * changes the snapshot clone only, never the home or its file. {@link #calibration}
  * gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
  *
@@ -66,9 +74,27 @@ public final class ComparisonCases {
   /** The golden homes the variants are made of. */
   private static final String EXAMPLE7 = "example7";
   private static final String MODERN_FLAT = "modern-flat";
+  private static final String ALPS_HOTEL = "alps-hotel";
   private static final int SHA_PREFIX = 12;
+  /** The hex digits of a {@link View#digest()}: 32 bits, enough to tell the few views of a home apart. */
+  private static final int VIEW_DIGEST_DIGITS = 8;
 
   private static final ObjectMapper JSON = new ObjectMapper();
+
+  // The lamp cases' views, chosen with tools/lamp_views.py on the packages of the 23 Nov 2026 run at 1024 x 768: a lamp
+  // counts when its body is at least 40 px tall and at least half of it is seen (spec §5.7), and each view was looked at
+  // in a draft render. Together they show three lamps of the class inside glass, two of glass plus opaque and three open
+  // shades: at least two of each class that glows.
+
+  /**
+   * Example7's dining room, from its west end along the dining table: a hanging light (inside glass, 83 px) and two
+   * wall uplights (glass plus opaque, 68 and 43 px).
+   */
+  static final View EXAMPLE7_LAMPS = new View(68, 602, 144, -1.9303f, -0.0772f, 1.0996f);
+  /** Modern Flat's bedroom, from the foot of the bed: the two bedside lamps (inside glass, 132 and 137 px). */
+  static final View MODERN_FLAT_LAMPS = new View(472, 953, 133, 3.0989f, 0.0597f, 1.2217f);
+  /** Alps Hotel's dining hall, from its east end: three pendants (open shade, 168, 380 and 172 px, the nearest tall). */
+  static final View ALPS_HOTEL_LAMPS = new View(1524, 396, 145, 2.3499f, -0.05f, 1.2217f);
 
   private ComparisonCases() {
   }
@@ -81,6 +107,7 @@ public final class ComparisonCases {
     private final String variant;
     private final Boolean ceilingLights;
     private final CalibrationCase calibration;
+    private final View view;
 
     /**
      * @param id the case's id, unique among the cases: a home's id, or the home's id and the variant
@@ -90,7 +117,15 @@ public final class ComparisonCases {
      * @param ceilingLights the ceiling light on or off, or null for the home's own setting
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
-      this(id, homeFile, sha256, variant, ceilingLights, null);
+      this(id, homeFile, sha256, variant, ceilingLights, null, null);
+    }
+
+    /**
+     * A lamp case: as {@link #Case(String, Path, String, String, Boolean)}, with {@code view}, where the clone's observer
+     * camera is put and made the home's camera ({@link #applyTo}).
+     */
+    public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights, View view) {
+      this(id, homeFile, sha256, variant, ceilingLights, null, Objects.requireNonNull(view, "view"));
     }
 
     /**
@@ -99,6 +134,11 @@ public final class ComparisonCases {
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                 CalibrationCase calibration) {
+      this(id, homeFile, sha256, variant, ceilingLights, calibration, null);
+    }
+
+    private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
+                 CalibrationCase calibration, View view) {
       if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK).contains(variant)) {
         throw new IllegalArgumentException("Variant '" + variant + "' of " + id
             + " is not day, night, lowsun or dusk");
@@ -112,6 +152,7 @@ public final class ComparisonCases {
       this.variant = variant;
       this.ceilingLights = ceilingLights;
       this.calibration = calibration;
+      this.view = view;
     }
 
     public String id() {
@@ -144,6 +185,11 @@ public final class ComparisonCases {
       return calibration;
     }
 
+    /** The view that aims the camera at lamps, or null for the home's own camera. */
+    public View view() {
+      return view;
+    }
+
     /** The ceiling setting as a word: {@code on}, {@code off}, or {@code home} for the home's own. */
     public String ceiling() {
       return ceilingLights == null ? "home" : ceilingLights ? "on" : "off";
@@ -151,15 +197,22 @@ public final class ComparisonCases {
 
     /**
      * The SunFlow reference's file name without extension, its cache key:
-     * {@code <id>-<sha12>-<w>x<h>-<variant>-<ceiling>}.
+     * {@code <id>-<sha12>-<w>x<h>-<variant>-<ceiling>}, and for a case with a {@link View}, {@code -v<digest>} after it
+     * ({@link View#digest}): the id, the home, the size, the variant and the ceiling say nothing of where the camera
+     * stands, so a view that moved must not find the reference of the old one. The names of the cases without a view are
+     * those of Plan 2, so their cache stays valid.
      */
     public String referenceName(int width, int height) {
       return id + "-" + sha256.substring(0, SHA_PREFIX) + "-" + width + "x" + height + "-" + variant + "-"
-          + ceiling();
+          + ceiling() + (view == null ? "" : "-v" + view.digest());
     }
 
     /**
-     * Applies the variant and the ceiling setting to {@code clone}, the snapshot clone (never the open home). Night:
+     * Applies the view, the variant and the ceiling setting to {@code clone}, the snapshot clone (never the open home).
+     * View: first, so that the variant's time lands on the camera the home will use: the observer camera, which takes
+     * the view's position and angles and a pinhole lens (lamp_views.py measures a pinhole) and the date and time of the
+     * camera the home was saved with (Alps Hotel is saved from its top camera, whose time the observer camera does not
+     * share), and becomes the home's camera. Night:
      * the clone's camera, the one SunFlow and the exporter render, is set to {@link #NIGHT_HOUR}:00 on its own date.
      * SH3D stores a camera time as the compass zone's wall clock read in a UTC calendar ({@code Camera.getTime},
      * converted with {@code Camera.convertTimeToTimeZone}, model/Camera.java:291-303), so the hour is set in UTC.
@@ -167,6 +220,18 @@ public final class ComparisonCases {
      * colour as the photo panel's checkbox sets it (swing/PhotoPanel.java:449).
      */
     public void applyTo(Home clone) {
+      if (view != null) {
+        ObserverCamera observer = clone.getObserverCamera();
+        observer.setTime(clone.getCamera().getTime());
+        observer.setLens(Camera.Lens.PINHOLE);
+        observer.setX((float) view.xCm());
+        observer.setY((float) view.yCm());
+        observer.setZ((float) view.zCm());
+        observer.setYaw(view.yaw());
+        observer.setPitch(view.pitch());
+        observer.setFieldOfView(view.fieldOfView());
+        clone.setCamera(observer);
+      }
       if (LOW_SUN.equals(variant) || DUSK.equals(variant)) {
         clone.getCamera().setTime(timeForElevation(clone,
             LOW_SUN.equals(variant) ? LOW_SUN_ELEVATION_DEG : DUSK_ELEVATION_DEG));
@@ -189,6 +254,101 @@ public final class ComparisonCases {
     @Override
     public String toString() {
       return id;
+    }
+  }
+
+  /**
+   * Where a lamp case puts the observer camera: SH3D's own numbers, as {@code camera.sh3d} of a package has them
+   * ({@code x_cm}, {@code y_cm}, {@code z_cm}, {@code yaw_rad}, {@code pitch_rad}, {@code fieldOfView_rad}). Units:
+   * {@code xCm}, {@code yCm} and {@code zCm} in centimetres (y positive to the south, as SH3D has it); {@code yaw},
+   * {@code pitch} and {@code fieldOfView} (the horizontal one) in <b>radians</b>, as {@code Camera.setYaw},
+   * {@code setPitch} and {@code setFieldOfView} take them (a negative pitch looks up). {@code tools/lamp_views.py --view
+   * X_CM,Y_CM,Z_CM,YAW,PITCH,FOV} takes the same six numbers in the same units, so a view measured there is typed here
+   * unchanged.
+   */
+  public static final class View {
+    private final double xCm;
+    private final double yCm;
+    private final double zCm;
+    private final float yaw;
+    private final float pitch;
+    private final float fieldOfView;
+
+    public View(double xCm, double yCm, double zCm, float yaw, float pitch, float fieldOfView) {
+      if (!(fieldOfView > 0 && fieldOfView < Math.PI)) {
+        throw new IllegalArgumentException("Field of view " + fieldOfView + " rad is outside (0, pi)");
+      }
+      this.xCm = xCm;
+      this.yCm = yCm;
+      this.zCm = zCm;
+      this.yaw = yaw;
+      this.pitch = pitch;
+      this.fieldOfView = fieldOfView;
+    }
+
+    public double xCm() {
+      return xCm;
+    }
+
+    public double yCm() {
+      return yCm;
+    }
+
+    public double zCm() {
+      return zCm;
+    }
+
+    public float yaw() {
+      return yaw;
+    }
+
+    public float pitch() {
+      return pitch;
+    }
+
+    public float fieldOfView() {
+      return fieldOfView;
+    }
+
+    /** The camera's position in the package's frame, metres, as the exporter writes {@code camera.position}. */
+    public double[] position() {
+      return new double[] {xCm / 100, -yCm / 100, zCm / 100};
+    }
+
+    /** The camera's forward direction in the package's frame, as the exporter writes {@code camera.forward}. */
+    public double[] forward() {
+      return new double[] {-Math.sin(yaw) * Math.cos(pitch), -Math.cos(yaw) * Math.cos(pitch), -Math.sin(pitch)};
+    }
+
+    /** Eight hex digits of the SHA-256 of the six numbers: part of a lamp case's SunFlow reference name. */
+    public String digest() {
+      String numbers = String.format(Locale.ROOT, "%.4f,%.4f,%.4f,%.6f,%.6f,%.6f", xCm, yCm, zCm, yaw, pitch,
+          fieldOfView);
+      try {
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(numbers.getBytes(StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : hash) {
+          hex.append(String.format("%02x", b));
+        }
+        return hex.substring(0, VIEW_DIGEST_DIGITS);
+      } catch (NoSuchAlgorithmException impossible) {
+        throw new IllegalStateException(impossible);
+      }
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof View && digest().equals(((View) other).digest());
+    }
+
+    @Override
+    public int hashCode() {
+      return digest().hashCode();
+    }
+
+    @Override
+    public String toString() {
+      return String.format(Locale.ROOT, "view %.1f,%.1f,%.1f,%.4f,%.4f,%.4f", xCm, yCm, zCm, yaw, pitch, fieldOfView);
     }
   }
 
@@ -230,7 +390,9 @@ public final class ComparisonCases {
   /**
    * Every comparison case, in order: the required golden homes, the local homes, then {@code example7-night},
    * {@code modern-flat-night}, {@code modern-flat-ceiling-off}, {@code modern-flat-night-ceiling-off},
-   * {@code example7-low-sun} and {@code example7-dusk}.
+   * {@code example7-low-sun}, {@code example7-dusk} and the four lamp cases, each with its {@link View}:
+   * {@code example7-lamps-night}, {@code example7-lamps-day} (the same view by day), {@code modern-flat-lamps-night} and
+   * {@code alps-hotel-lamps-night}.
    *
    * @param goldenDir sunroom.golden: the golden homes, {@code scenes.json} and, if there is one,
    *     {@code local-scenes.json}; a relative {@code file} is resolved against it, an absolute one kept
@@ -252,6 +414,7 @@ public final class ComparisonCases {
     }
     Case example7 = day(goldenDir, entry(golden, EXAMPLE7));
     Case modernFlat = day(goldenDir, entry(golden, MODERN_FLAT));
+    Case alpsHotel = day(goldenDir, entry(golden, ALPS_HOTEL));
     cases.addAll(Arrays.asList(
         new Case(EXAMPLE7 + "-night", example7.homeFile(), example7.sha256(), NIGHT, null),
         new Case(MODERN_FLAT + "-night", modernFlat.homeFile(), modernFlat.sha256(), NIGHT, null),
@@ -259,7 +422,13 @@ public final class ComparisonCases {
         new Case(MODERN_FLAT + "-night-ceiling-off", modernFlat.homeFile(), modernFlat.sha256(), NIGHT,
             Boolean.FALSE),
         new Case(EXAMPLE7 + "-low-sun", example7.homeFile(), example7.sha256(), LOW_SUN, null),
-        new Case(EXAMPLE7 + "-dusk", example7.homeFile(), example7.sha256(), DUSK, Boolean.TRUE)));
+        new Case(EXAMPLE7 + "-dusk", example7.homeFile(), example7.sha256(), DUSK, Boolean.TRUE),
+        new Case(EXAMPLE7 + "-lamps-night", example7.homeFile(), example7.sha256(), NIGHT, null, EXAMPLE7_LAMPS),
+        new Case(EXAMPLE7 + "-lamps-day", example7.homeFile(), example7.sha256(), DAY, null, EXAMPLE7_LAMPS),
+        new Case(MODERN_FLAT + "-lamps-night", modernFlat.homeFile(), modernFlat.sha256(), NIGHT, null,
+            MODERN_FLAT_LAMPS),
+        new Case(ALPS_HOTEL + "-lamps-night", alpsHotel.homeFile(), alpsHotel.sha256(), NIGHT, null,
+            ALPS_HOTEL_LAMPS)));
 
     Set<String> ids = new HashSet<String>();
     for (Case comparison : cases) {

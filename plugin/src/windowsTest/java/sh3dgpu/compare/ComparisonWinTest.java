@@ -52,7 +52,8 @@ import sh3dgpu.exporter.PackageCheck;
  * SunFlow references and GPU comparison packages, made by script (UC-31, AC-11-3; Phase 2 Plan 2, Task 1). For every
  * case of {@link ComparisonCases#all} the home is read as SH3D reads it ({@link HomeFileRecorder}, its SHA-256 checked
  * against the case's), its snapshot clone is taken on the Swing event thread, the case's variant (night) and ceiling
- * setting are applied to that clone only, and then, from the clone:
+ * setting are applied to that clone only (a lamp case's {@link ComparisonCases.View} first, the variant after it), and
+ * then, from the clone:
  * <ul>
  *   <li>the SunFlow reference, unless it is cached: {@code <sunroom.compare>/sunflow/<name>.png} and a {@code .json}
  *       beside it (home, SHA-256, camera, lens, time, ceiling, seconds), {@code <name>} being
@@ -102,6 +103,10 @@ class ComparisonWinTest {
   private static final String CASE_FILE = "case.json";
   /** The low-sun and dusk packages export the sun within this of its target elevation (Plan 3 Task 10). */
   private static final double SUN_ELEVATION_TOLERANCE_DEG = 1;
+  /** A lamp case's exported camera is at its view within a millimetre ... */
+  private static final double VIEW_POSITION_TOLERANCE_M = 0.001;
+  /** ... and looks along its view's direction within a tenth of a degree. */
+  private static final double VIEW_FORWARD_TOLERANCE_DEG = 0.1;
   /**
    * The bound on a second run of one case (ruling R6): a cache hit renders nothing, so the run is reading the home,
    * the export and the checks, a few seconds for {@link #CACHE_CASE}, while a SunFlow render takes minutes. A property
@@ -280,6 +285,9 @@ class ComparisonWinTest {
           + shot.sunElevation + " rad high at " + shot.wallClock() + " " + shot.timeZone + ", not below TH-11");
     }
 
+    if (comparison.view() != null) {
+      assertEquals("observer", shot.camera, comparison.id() + ": a lamp case renders from the observer camera");
+    }
     int[] shape = ComparisonCases.imageShape(shot.lens);
     Reference sunflow = reference(Engine.SUNFLOW, comparison, clone, shape, shot, file, sha256);
     // YafaRay never fails a case (spec §5.5): what stops it becomes case.json's yafarayNote
@@ -307,6 +315,9 @@ class ComparisonWinTest {
       assertEquals(lowSun ? ComparisonCases.LOW_SUN_ELEVATION_DEG : ComparisonCases.DUSK_ELEVATION_DEG,
           sun.path("elevation_deg").asDouble(), SUN_ELEVATION_TOLERANCE_DEG, comparison.id() + ": the sun's elevation");
     }
+    if (comparison.view() != null) {
+      assertExportedCameraIsTheView(comparison, PackageCheck.readJson(folder).path("camera"));
+    }
     Map<String, Object> written = new LinkedHashMap<String, Object>();
     written.put("id", comparison.id());
     written.put("variant", comparison.variant());
@@ -332,6 +343,28 @@ class ComparisonWinTest {
            : yafaray.seconds + " s" + (yafaray.cached ? " (cached)" : "") + ", " + yafaray.png)
         + "; package " + folder);
     return new CaseRun(png, json, cached, folder, shape, shot.lensName(), shot.ceilingOn);
+  }
+
+  /**
+   * The package's camera is the case's view: its position within {@link #VIEW_POSITION_TOLERANCE_M} and its forward
+   * direction within {@link #VIEW_FORWARD_TOLERANCE_DEG} (the exporter writes both from the clone's camera, so this
+   * also proves that the view reached it, and in the right order with the night hour: a night case exports its sun off,
+   * checked after the export).
+   */
+  private static void assertExportedCameraIsTheView(Case comparison, JsonNode camera) {
+    double[] position = comparison.view().position();
+    double[] forward = comparison.view().forward();
+    double dot = 0;
+    for (int axis = 0; axis < 3; axis++) {
+      assertEquals(position[axis], camera.path("position").get(axis).asDouble(), VIEW_POSITION_TOLERANCE_M,
+          comparison.id() + ": camera position, axis " + axis);
+      dot += forward[axis] * camera.path("forward").get(axis).asDouble();
+    }
+    double degrees = Math.toDegrees(Math.acos(Math.min(1, dot)));
+    assertTrue(degrees <= VIEW_FORWARD_TOLERANCE_DEG,
+        comparison.id() + ": camera forward is " + degrees + " degrees from the view's");
+    assertEquals(Math.toDegrees(comparison.view().fieldOfView()), camera.path("horizontalFov_deg").asDouble(), 1e-3,
+        comparison.id() + ": camera field of view");
   }
 
   /** A reference image of one engine: its PNG and facts (.json) in the cache, or why there is none. */

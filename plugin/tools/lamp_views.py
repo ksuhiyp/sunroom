@@ -293,8 +293,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Which lamps a camera shows, and how large.")
     parser.add_argument("package", help="a scene-contract package: its .sh3d_render.json, or the folder that holds one")
     parser.add_argument("--view", action="append", type=parse_view, metavar="X_CM,Y_CM,Z_CM,YAW,PITCH,FOV",
-                        help="an SH3D camera (cm, cm, cm, radians, radians, radians); repeat for several; "
-                             "default: the package's own camera")
+                        help="an SH3D camera: X_CM,Y_CM,Z_CM in centimetres (y positive to the south), YAW,PITCH,FOV in "
+                             "RADIANS (FOV is the horizontal one; a negative pitch looks up), as ComparisonCases.View "
+                             "takes them; repeat for several; default: the package's own camera")
     args = parser.parse_args(argv)
     tunables = load_config().tunables
     scene = _scene(str(Path(args.package)))

@@ -2,9 +2,13 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.compare;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.eteks.sweethome3d.io.HomeFileRecorder;
@@ -14,14 +18,19 @@ import com.eteks.sweethome3d.model.Home;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.TimeZone;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.compare.ComparisonCases.Case;
+import sh3dgpu.compare.ComparisonCases.View;
 import sh3dgpu.exporter.PackageCheck;
 
 /**
@@ -67,12 +76,15 @@ class ComparisonCasesWinTest {
     assertEquals(ComparisonCases.NIGHT_HOUR, wallClock.get(Calendar.HOUR_OF_DAY), "23:00 on the camera's own date");
   }
 
-  /** Plan 3's two cases, the riskiest for white balance (spec §5.6): golden-hour warmth, and mixed light at dusk. */
+  /**
+   * Plan 3's two cases, the riskiest for white balance (spec §5.6): golden-hour warmth, and mixed light at dusk. They
+   * were the last cases until Plan 4 put its four lamp cases after them, so they are found by id, not at the end.
+   */
   @Test
   @Tag("UC-41")
   void UC_41_lowSunAndDuskAreExample7VariantsAfterTheOthers() throws IOException {
     List<Case> cases = ComparisonCases.all(GOLDEN);
-    int last = cases.size() - 1;
+    int last = indexOf(cases, "example7-dusk");
     assertEquals("modern-flat-night-ceiling-off", cases.get(last - 2).id());
     assertEquals("example7-low-sun", cases.get(last - 1).id());
     assertEquals("example7-dusk", cases.get(last).id());
@@ -120,6 +132,140 @@ class ComparisonCasesWinTest {
     assertTrue(Math.sin(Math.toRadians(elevation)) > WinTestKit.threshold("TH-11"),
         "the sun is still on (TH-11): " + elevation + " degrees");
     assertEquals(ComparisonCases.CEILING_LIGHT_ON, clone.getEnvironment().getCeillingLightColor(), "ceiling light on");
+  }
+
+
+  private static final List<String> LAMP_CASES = Arrays.asList("example7-lamps-night", "example7-lamps-day",
+      "modern-flat-lamps-night", "alps-hotel-lamps-night");
+
+  /**
+   * Plan 4's four lamp cases (spec §5.7) come right after Plan 3's dusk, in this order, each with its view; Example7's
+   * two share one view and differ in the time of day, and a view that moves moves the SunFlow reference's name with it
+   * (the name has no other trace of where the camera stands), while the name of a case with no view is Plan 2's.
+   */
+  @Test
+  @Tag("UC-41")
+  @Tag("AC-11-4")
+  void UC_41_theLampCasesComeAfterDuskWithTheirViews() throws IOException {
+    List<Case> cases = ComparisonCases.all(GOLDEN);
+    int dusk = indexOf(cases, "example7-dusk");
+    List<String> after = new ArrayList<String>();
+    for (Case comparison : cases.subList(dusk + 1, cases.size())) {
+      after.add(comparison.id());
+    }
+    assertEquals(LAMP_CASES, after, "the lamp cases, and nothing else, follow dusk");
+
+    Case example7 = find(cases, "example7");
+    Case modernFlat = find(cases, "modern-flat");
+    Case alpsHotel = find(cases, "alps-hotel");
+    Case night = find(cases, "example7-lamps-night");
+    Case day = find(cases, "example7-lamps-day");
+    assertEquals(ComparisonCases.NIGHT, night.variant());
+    assertEquals(ComparisonCases.DAY, day.variant());
+    assertEquals(night.view(), day.view(), "the same view by night and by day");
+    assertEquals(ComparisonCases.NIGHT, find(cases, "modern-flat-lamps-night").variant());
+    assertEquals(ComparisonCases.NIGHT, find(cases, "alps-hotel-lamps-night").variant());
+    for (String id : LAMP_CASES) {
+      Case lamps = find(cases, id);
+      assertNotNull(lamps.view(), id + ": has a view");
+      assertNull(lamps.ceilingLights(), id + ": keeps the home's ceiling setting");
+      Case home = id.startsWith("example7") ? example7 : id.startsWith("modern-flat") ? modernFlat : alpsHotel;
+      assertEquals(home.homeFile(), lamps.homeFile(), id + ": the home's own file");
+      assertEquals(home.sha256(), lamps.sha256());
+      assertTrue(lamps.view().fieldOfView() > 0 && lamps.view().fieldOfView() < Math.PI, id + ": a field of view");
+    }
+
+    Set<String> names = new HashSet<String>();
+    for (Case comparison : cases) {
+      assertTrue(names.add(comparison.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)),
+          comparison.id() + ": its own reference name");
+      if (comparison.view() == null) {
+        assertFalse(comparison.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT).contains("-v"
+            + night.view().digest()), comparison.id() + ": no view, so Plan 2's name");
+      }
+    }
+    assertTrue(night.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT).endsWith("-night-home-v"
+        + night.view().digest()));
+    View moved = new View(night.view().xCm() + 10, night.view().yCm(), night.view().zCm(), night.view().yaw(),
+        night.view().pitch(), night.view().fieldOfView());
+    Case movedCase = new Case(night.id(), night.homeFile(), night.sha256(), night.variant(), night.ceilingLights(), moved);
+    assertNotEquals(night.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT),
+        movedCase.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT), "a moved view finds no old reference");
+  }
+
+  /**
+   * A lamp case puts the clone's observer camera at its view and makes it the home's camera, before the variant sets the
+   * time: Alps Hotel is saved from its top camera, whose time the observer camera does not share, so the night hour must
+   * land on the date of the camera the home was saved with. The open home, its cameras and its file are never touched.
+   */
+  @Test
+  @Tag("UC-41")
+  @Tag("AC-11-4")
+  void UC_41_aLampCaseSetsTheObserverCameraOnTheCloneOnly() throws Exception {
+    List<Case> cases = ComparisonCases.all(GOLDEN);
+    for (String id : LAMP_CASES) {
+      Case lamps = find(cases, id);
+      View view = lamps.view();
+      String sha256 = PackageCheck.sha256(lamps.homeFile());
+      Home home = new HomeFileRecorder(0, false, null, false, true).readHome(lamps.homeFile().toString());
+      Camera savedWith = home.getCamera();
+      long savedTime = savedWith.getTime();
+      float[] observerBefore = pose(home.getObserverCamera());
+      float[] savedWithBefore = pose(savedWith);
+      Home clone = WinTestKit.snapshot(home).home();
+      long cloneTime = clone.getCamera().getTime();
+      assertEquals(savedTime, cloneTime, id + ": the clone's saved camera has the home's time");
+
+      WinTestKit.onEdt(() -> {
+        lamps.applyTo(clone);
+        return null;
+      });
+
+      Camera applied = clone.getCamera();
+      assertSame(clone.getObserverCamera(), applied, id + ": the observer camera is the clone's camera");
+      assertEquals(view.xCm(), applied.getX(), 1e-3, id + ": x");
+      assertEquals(view.yCm(), applied.getY(), 1e-3, id + ": y");
+      assertEquals(view.zCm(), applied.getZ(), 1e-3, id + ": z");
+      assertEquals(view.yaw(), applied.getYaw(), 0f, id + ": yaw");
+      assertEquals(view.pitch(), applied.getPitch(), 0f, id + ": pitch");
+      assertEquals(view.fieldOfView(), applied.getFieldOfView(), 0f, id + ": field of view");
+      assertEquals(Camera.Lens.PINHOLE, applied.getLens(), id + ": a pinhole, as lamp_views.py measures");
+      Calendar wallClock = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+      wallClock.setTimeInMillis(applied.getTime());
+      if (lamps.isNight()) {
+        assertEquals(ComparisonCases.NIGHT_HOUR, wallClock.get(Calendar.HOUR_OF_DAY), id + ": 23:00");
+        Calendar savedClock = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
+        savedClock.setTimeInMillis(savedTime);
+        assertEquals(savedClock.get(Calendar.YEAR) * 1000 + savedClock.get(Calendar.DAY_OF_YEAR),
+            wallClock.get(Calendar.YEAR) * 1000 + wallClock.get(Calendar.DAY_OF_YEAR),
+            id + ": on the date of the camera the home was saved with");
+        assertTrue(Math.toRadians(sunElevationDeg(clone)) < WinTestKit.threshold("TH-11"),
+            id + ": the sun is below TH-11 at night: " + sunElevationDeg(clone) + " degrees");
+      } else {
+        assertEquals(savedTime, applied.getTime(), id + ": by day the saved time is kept");
+      }
+
+      assertSame(savedWith, home.getCamera(), id + ": the open home keeps its camera");
+      assertArrayEquals(savedWithBefore, pose(savedWith), 0f, id + ": and that camera's pose");
+      assertArrayEquals(observerBefore, pose(home.getObserverCamera()), 0f, id + ": the open home's observer camera");
+      assertEquals(savedTime, savedWith.getTime(), id + ": and its time");
+      assertEquals(sha256, PackageCheck.sha256(lamps.homeFile()), id + ": the home file is untouched");
+    }
+  }
+
+  /** x, y, z, yaw, pitch and field of view of a camera. */
+  private static float[] pose(Camera camera) {
+    return new float[] {camera.getX(), camera.getY(), camera.getZ(), camera.getYaw(), camera.getPitch(),
+        camera.getFieldOfView()};
+  }
+
+  private static int indexOf(List<Case> cases, String id) {
+    for (int i = 0; i < cases.size(); i++) {
+      if (cases.get(i).id().equals(id)) {
+        return i;
+      }
+    }
+    throw new AssertionError("no comparison case " + id + " among " + cases);
   }
 
   private static final double ELEVATION_TOLERANCE_DEG = 1;

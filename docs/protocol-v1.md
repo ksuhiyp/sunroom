@@ -454,8 +454,9 @@ again.
 
 - **What is kept.** One LuxCore `Scene` per renderer process (not per home or per job folder), with the notes its build
   produced, under the *scene fingerprint* of the package it was built from: a SHA-256 over three digests, the `.glb`'s
-  glTF JSON without its cameras (a camera node becomes an empty node), its BIN chunk, and the `environment`, `lights`
-  and root node of the `SH3D_render` JSON. The camera, image size, quality, image pipeline, objects and source do not
+  glTF JSON without its cameras (a camera node becomes an empty node), its BIN chunk, and the `environment`, `lights`,
+  `objects` (since renderer 0.5.0: they say which nodes are a lamp's body, which its glow is built from) and root node
+  of the `SH3D_render` JSON. The camera, image size, quality, image pipeline and source do not
   count: a different view, size or preset of an unchanged home has the same fingerprint, and a changed wall, material,
   lamp or sun has another. `python -m sunroom_render fingerprint JSON` prints the fingerprint and its three parts for
   a package, to check whether two exports of one home match.

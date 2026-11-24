@@ -34,6 +34,12 @@ HORIZONTAL_FOV_DEG = 63.0
 # A point of view for `make_package(camera=...)` that sees the lamp (2.0, 2.0, 2.3) and the floor under it, from the room's
 # north side: the default camera's 63 degrees cannot hold both at 64 x 48.
 LAMP_CAMERA = {"position": (2.0, 3.8, 1.3), "forward": (0.0, -1.8, -0.15), "fov_deg": 90.0}
+# `make_package(mirror=True)`: a mirror on the south wall, just in front of the window and above it, facing the room. Seen
+# from MIRROR_CAMERA, which stands between it and the lamp and looks at it, the lamp is behind the camera and in the mirror
+MIRROR = (1.4, 2.6, 1.4, 2.4)  # x0, x1, z0, z1
+MIRROR_Y = 0.05
+MIRROR_COLOUR = [0.9, 0.9, 0.9]  # linear: what the mirror reflects per channel
+MIRROR_CAMERA = {"position": (2.0, 1.9, 1.4), "forward": (0.0, -1.0, 0.1), "fov_deg": 63.0}
 WIDTH, HEIGHT = 64, 48
 GROUND_SIDE_M, GROUND_TOP_M = 1e5, -0.001  # G3
 PANEL = (1.2, 2.8, 0.8, 1.6)  # the unlit panel, facing the camera at y = PANEL_Y: x0, x1, z0, z1
@@ -407,7 +413,7 @@ def _mullion_quads(columns: int, rows: int) -> list:
 def make_package(folder: Path, *, glass=True, point_light=True, sun=True, texture=None,
                  width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
                  mullions=None, lamp_body=None, lamp_glass_colour=(1, 1, 1), lamp_power_W=None, lamp_sources=1,
-                 camera=None) -> Path:
+                 camera=None, mirror=False) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -426,7 +432,9 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     in it (`lamp_sources_at()` says where), each of `lamp_power_W` watts (None: the default light's), in white. `camera`
     (None: CAMERA looking south) is a dict `{"position": (x, y, z), "forward": (x, y, z), "fov_deg": horizontal}`, `fov_deg`
     optional: the lamp tests use it to see the lamp and the floor under it. Lamp fixtures are night fixtures (`sun=False`);
-    the default package is the same with or without these options.
+    the default package is the same with or without these options. `mirror` puts a mirror (`extras.sh3d.kind` "mirror",
+    MIRROR_COLOUR) MIRROR_Y in front of the south wall over MIRROR, facing the room: from MIRROR_CAMERA it shows the lamp
+    behind the camera; it is not part of TRIANGLES.
     """
     if lamp_body is not None and lamp_body not in LAMP_BODIES:
         raise ValueError(f"unknown lamp body {lamp_body!r}, not one of {sorted(LAMP_BODIES)}")
@@ -457,6 +465,11 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     if mullions:
         frame = gltf.add("materials", _material("frame", MULLION_COLOUR + [1]))
         nodes["mullions"] = gltf.part("mullions", _mullion_quads(*mullions), frame)
+    if mirror:
+        glazing = gltf.add("materials", {**_material("mirror", MIRROR_COLOUR + [1], metallicFactor=1, roughnessFactor=0),
+                                         "extras": {"sh3d": {"kind": "mirror"}}})
+        x0, x1, z0, z1 = MIRROR
+        nodes["mirror"] = gltf.part("mirror", [_wall((x1, MIRROR_Y), (x0, MIRROR_Y), z0, z1)], glazing)
     if unlit_panel:
         used.append("KHR_materials_unlit")
         screen = {**_material("screen", PANEL_COLOUR + [1]), "extensions": {"KHR_materials_unlit": {}},
@@ -518,7 +531,7 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
     objects = [("sh3d:ground", "ground", ["ground"]), ("room-1", "room", ["floor", "ceiling"]), ("wall-1", "wall", ["walls"]),
                ("window-1", "furniture", ["glass"]), ("window-2", "furniture", ["mullions"]),
                ("pieceOfFurniture-lamp-1", "light", ["lamp", "lampbody"] if "lampbody" in nodes else ["lamp"]),
-               ("pieceOfFurniture-panel-1", "furniture", ["panel"])]
+               ("pieceOfFurniture-panel-1", "furniture", ["panel"]), ("pieceOfFurniture-mirror-1", "furniture", ["mirror"])]
     return {
         "contractVersion": "0.1.0",
         "units": {"length": "m", "up": "+Z", "handedness": "right"},

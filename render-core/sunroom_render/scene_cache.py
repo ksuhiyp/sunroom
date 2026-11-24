@@ -2,9 +2,10 @@
 """Fingerprint of a package's scene, and the cache that keeps the last scene built.
 
 Two packages with the same fingerprint build the same scene, so the second can reuse the first's. What counts is the
-geometry and materials (the `.glb` without its cameras, and its BIN chunk), and the environment, lights and root node
-of the `SH3D_render` JSON. The camera, image size, quality, image pipeline, objects, source and export report do
-not: they are applied to a kept scene, or only describe the export.
+geometry and materials (the `.glb` without its cameras, and its BIN chunk), and the environment, lights, objects and
+root node of the `SH3D_render` JSON (the objects say which nodes are a lamp's body, which the lamps' glow is built from,
+Plan 4). The camera, image size, quality, image pipeline, source and export report do not: they are applied to a kept
+scene, or only describe the export.
 
 `SceneCache` holds one built `pyluxcore.Scene` (host memory only: a Scene kept without its RenderSession and
 RenderConfig holds no VRAM) under the fingerprint it was built for. Jobs run one at a time, each on its own thread but
@@ -19,7 +20,7 @@ from sunroom_render.contract import RawPackage
 from sunroom_render.glb import split_chunks
 from sunroom_render.scene_loader import SceneStats
 
-_RENDER_KEYS = ("environment", "lights")  # of the SH3D_render JSON; the root node comes from its `gltf` block
+_RENDER_KEYS = ("environment", "lights", "objects")  # of the SH3D_render JSON; the root node from its `gltf` block
 
 
 class SceneCache:
@@ -72,7 +73,7 @@ def _without_cameras(document: dict) -> dict:
 
 
 def _render_part(render: dict) -> dict:
-    scene = {key: render[key] for key in _RENDER_KEYS}
+    scene = {key: render.get(key) for key in _RENDER_KEYS}  # a hand-made package may have no `objects`
     scene["rootNode"] = render["gltf"]["rootNode"]
     return scene
 

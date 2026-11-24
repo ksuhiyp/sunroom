@@ -12,7 +12,8 @@ caller (the scene loader) sets them on a pyluxcore scene. Cases are checked in t
 
 An emissive material (a light-source shape, `emissiveFactor`) is mapped by the same cases: the factor is visual only and
 changes nothing. The light of a light-source shape comes from its `lights.mesh[]` entry, as `emission_props` (the scene
-loader adds it to the material of each primitive the entry covers).
+loader adds it to the material of each primitive the entry covers). A lamp's glow, which only the camera sees and which
+lights nothing, is `glow_props` (Plan 4, AC-11-4).
 
 glTF defaults apply to absent fields. `metallicFactor` is not read: the contract writes metallic 1 only
 for mirrors, which are recognised by `extras.sh3d.kind`. Colours are linear already; images are sRGB.
@@ -39,6 +40,7 @@ lights the floor as a black panel does (22.972 against 22.971, measured). The pi
 colour exactly (engine.py `read_unlit_layers`, tone.py `display`). Every unlit material has the one id `UNLIT_ID`, so one
 pair of film outputs finds them all. A textured material that also says unlit stays textured (the contract's order).
 """
+import io
 from pathlib import Path
 
 from PIL import Image
@@ -71,13 +73,12 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
     colour = [float(red), float(green), float(blue)]
     material = f"scene.materials.{name}"
 
-    if mat.get("extras", {}).get("sh3d", {}).get("kind") == "mirror":
+    if _is_mirror(mat):
         return {f"{material}.type": "mirror", f"{material}.kr": colour}
 
     index = pbr.get("baseColorTexture", {}).get("index")
     image = texture_files.get(index)
-    transmission = extensions.get("KHR_materials_transmission", {}).get("transmissionFactor", 0)
-    if image is None and transmission > 0:
+    if drawn_as_glass(mat, textured=image is not None):
         return {
             f"{material}.type": "glass" if "KHR_materials_volume" in extensions else "archglass",
             f"{material}.kt": colour,
@@ -134,6 +135,32 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
         elif alpha < 1:
             props[f"{material}.transparency"] = float(alpha)
     return props
+
+
+def drawn_as_glass(mat: dict, textured: bool) -> bool:
+    """Whether `material_props` draws glTF material `mat` as glass (`archglass`, or `glass` with a volume): it is not a
+    mirror, its base colour has no texture the renderer can use (`textured`: the texture's image decodes in full,
+    `decode_image`) and its `KHR_materials_transmission` factor is above 0. Then it lets its base colour through per
+    channel (`kt`). The lamp planner asks the same (lamps.py), so the glass that glows is the glass that is drawn."""
+    transmission = mat.get("extensions", {}).get("KHR_materials_transmission", {}).get("transmissionFactor", 0)
+    return not _is_mirror(mat) and not textured and transmission > 0
+
+
+def _is_mirror(mat: dict) -> bool:
+    return mat.get("extras", {}).get("sh3d", {}).get("kind") == "mirror"
+
+
+def decode_image(data: bytes) -> tuple[str, tuple[float, float, float]] | None:
+    """(file suffix, brightest texel per channel, `texel_peak`) for an image Pillow decodes in full, else None: the one
+    test of whether the renderer can use a texture (the scene loader writes only these; the lamp planner reads glass by
+    it)."""
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()  # opening reads the header only; a truncated image fails here
+            suffix = ".jpg" if image.format == "JPEG" else f".{image.format.lower()}"
+            return suffix, texel_peak(image)
+    except Exception:  # whatever the decoder raises (OSError, SyntaxError, ValueError, ...) means unreadable
+        return None
 
 
 def _under_the_coat(name: str, kd, ks: list[float], peak: list[float]) -> dict[str, object]:
@@ -193,6 +220,23 @@ def emission_props(name: str, colour: list[float], power_W: float, efficacy: flo
         f"{material}.emission.power": float(power_W),
         f"{material}.emission.efficency": float(efficacy),
         f"{material}.emission.normalizebycolor": False,
+    }
+
+
+def glow_props(name: str, colour: list[float], power_W: float, efficacy: float) -> dict[str, object]:
+    """Material `name` as a glow that only the camera sees (Plan 4 spec section 12, "keep-glow"): black (`matte`, `kd`
+    0), emitting `power_W` watts in `colour` as `emission_props` does, never picked by direct-light sampling, invisible to
+    every bounced ray (diffuse, glossy, specular: so it shows in no mirror) and passing every shadow ray
+    (`transparency.shadow` 1). So it lights nothing and shades nothing: the lamp's sphere light lights the room as before.
+    A camera ray that meets it stops there, so whatever is behind it (the hidden glass, the light inside) is not seen."""
+    material = f"scene.materials.{name}"
+    return {
+        f"{material}.type": "matte",
+        f"{material}.kd": [0.0, 0.0, 0.0],
+        f"{material}.transparency.shadow": [1.0, 1.0, 1.0],
+        **{f"{material}.visibility.indirect.{kind}.enable": False for kind in ("diffuse", "glossy", "specular")},
+        **emission_props(name, colour, power_W, efficacy),
+        f"{material}.emission.directlightsampling.type": "DISABLED",
     }
 
 

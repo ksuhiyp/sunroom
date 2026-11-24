@@ -5,7 +5,8 @@ Geometry comes from the `.glb`, handed to LuxCore in memory (`Scene.DefineMesh`,
 LuxCore reading a PLY file per primitive took 45 s for a large hotel, `DefineMesh` 3 s). Materials come from
 `materials.material_props`, and camera, sun, sky, point lights, mesh lights and ceiling lights from the `SH3D_render`
 JSON (a mesh light is the material of the primitives it covers made to emit; a ceiling light is a sphere light as SunFlow's
-is, `lights.ceiling`, or, in a package of renderer 0.2.0, a mesh of its own built from its polygon, `lights.area`). The
+is, `lights.ceiling`, or, in a package of renderer 0.2.0, a mesh of its own built from its polygon, `lights.area`). A lamp
+that is on also glows for the camera only (`_add_lamps`, `lamps.glow`), its point light lighting the room as before. The
 `.glb`'s own lights and camera are ignored. Textures and the sky texture's map (`sky.<ext>`) are
 the only files written, under `<work>/lux/`, and LuxCore opens them by absolute path through OpenImageIO, which reads
 non-ASCII paths on Windows (ruling R13's working-directory switch, needed only for LuxCore's narrow `fopen` of PLY
@@ -21,11 +22,11 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import polygons
+from sunroom_render import lamps, polygons
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
-from sunroom_render.glb import Gltf, Primitive
-from sunroom_render.materials import UNLIT_ID, emission_props, material_props, texel_peak
+from sunroom_render.glb import Gltf, Primitive, area
+from sunroom_render.materials import UNLIT_ID, decode_image, emission_props, glow_props, material_props
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
 # How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`). A tie-break, not
@@ -33,6 +34,9 @@ _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), fo
 # 2 to 3 m: at 1 micron every pixel came out right; a coplanar copy was wrong for half the pixels in one scene and for the
 # whole back face in another (the first object in the scene wins every tie).
 REVERSED_COPY_OFFSET_M = 1e-4
+# How far a lamp's glow sits off the glass it shows (`_glow_shells`): outside it for the front shell, inside it for the back
+# one. The same tie-break as the reversed copy's: no ray meets the glow and the glass at one point (Task 1c's spike)
+GLOW_OFFSET_M = REVERSED_COPY_OFFSET_M
 
 
 class LoadStopped(Exception):
@@ -53,6 +57,8 @@ class SceneStats:
     # layers from the film and paints the picture's own colour where the camera sees the sky (AC-12-3); else None
     sky_picture: bytes | None = None
     ceiling_lights: int = 0  # `lights.ceiling[]` entries that emit: SunFlow's ceiling spheres that are not black
+    lamp_covers: int = 0  # lamp covers that glow for the camera (`_add_lamps`): their glass shows a glow
+    lamp_bulbs: int = 0  # bulb-kind sources the camera sees as a bulb: a small glowing sphere or the mesh they sit on
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -85,6 +91,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     texture_files, texture_peaks = _write_textures(pkg.gltf, lux, notes, should_stop)
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files, texture_peaks,
                                              config.tunables, notes)
+    lamp_covers, lamp_bulbs = _add_lamps(scene, props, pkg, config.tunables, emitters, notes)
     triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables, should_stop,
                                      emitters)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
@@ -97,7 +104,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     scene.Parse(props)
     apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
-                             ceiling_lights)
+                             ceiling_lights, lamp_covers, lamp_bulbs)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -109,7 +116,8 @@ def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callab
                     ) -> tuple[dict[int, Path], dict[int, tuple[float, float, float]]]:
     """Image files by glTF *texture* index (R9), and each one's brightest texel per channel (`materials.texel_peak`,
     for a shiny material's compensation, R22: taken while the image is decoded here anyway). A texture whose image
-    cannot be decoded is left out. `should_stop()` is asked before each texture (`LoadStopped`)."""
+    cannot be decoded in full (`materials.decode_image`) is left out. `should_stop()` is asked before each texture
+    (`LoadStopped`)."""
     files: dict[int, Path] = {}
     peaks: dict[int, tuple[float, float, float]] = {}
     for index, texture in enumerate(gltf.json.get("textures", [])):
@@ -117,7 +125,7 @@ def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callab
             raise LoadStopped
         source = texture.get("source")
         data = gltf.images[source] if isinstance(source, int) and 0 <= source < len(gltf.images) else b""
-        decoded = _decode_image(data)
+        decoded = decode_image(data)
         if decoded is None:
             notes.append(f"texture {index} unreadable")
             continue
@@ -125,17 +133,6 @@ def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callab
         files[index].write_bytes(data)
         peaks[index] = decoded[1]
     return files, peaks
-
-
-def _decode_image(data: bytes) -> tuple[str, tuple[float, float, float]] | None:
-    """(file suffix, brightest texel per channel) for an image Pillow decodes in full, else None."""
-    try:
-        with Image.open(io.BytesIO(data)) as image:
-            image.load()  # opening reads the header only; a truncated image fails here
-            suffix = ".jpg" if image.format == "JPEG" else f".{image.format.lower()}"
-            return suffix, texel_peak(image)
-    except Exception:  # whatever the decoder raises (OSError, SyntaxError, ValueError, ...) means unreadable
-        return None
 
 
 def _image_suffix(data: bytes) -> str | None:
@@ -223,21 +220,21 @@ def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict]
     count = 0
     for number, light in enumerate(lights):
         members = covered.get((light["node"], light["material"]), [])
-        areas = {index: _area(gltf.primitives[index]) for index in members}
+        areas = {index: area(gltf.primitives[index]) for index in members}
         total = sum(areas.values())
         if total <= 0:
             notes.append(f"mesh light {light['objectId']} has no geometry")
             continue
         if max(light["color"]) <= 0:
             continue
-        for index, area in areas.items():
-            if area <= 0:
+        for index, size in areas.items():
+            if size <= 0:
                 continue
             name = emitters[index] = f"e{number}_{index}"
             values = material_props(name, materials[light["material"]], texture_files, tunables, texture_peaks)
             for key in ("id", "emission.gain"):
                 values.pop(f"scene.materials.{name}.{key}", None)
-            values |= emission_props(name, light["color"], float(light["power_W"]) * area / total, efficacy)
+            values |= emission_props(name, light["color"], float(light["power_W"]) * size / total, efficacy)
             _set(props, values)
             if not light["visibleToCamera"]:
                 _set(props, {f"scene.objects.o{index}.camerainvisible": True})
@@ -245,11 +242,77 @@ def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict]
     return count, emitters
 
 
-def _area(prim: Primitive) -> float:
-    """The total area, in m2, of the triangles of `prim` (frame C); each triangle counts once, as the exporter's does."""
-    corners = prim.positions[prim.indices].astype(np.float64)  # (faces, 3 corners, 3 coordinates)
-    faces = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    return 0.5 * float(np.linalg.norm(faces, axis=1).sum())
+def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package, tunables: dict,
+               mesh_lights: dict[int, str], notes: list[str]) -> tuple[int, int]:
+    """Lamps that are on glow for the camera (AC-11-4; Plan 4 spec section 12, "keep-glow"); returns (the covers that
+    glow, the bulb-kind sources shown as a bulb). Every `lights.point[]` entry stays the sphere light it was
+    (`_add_point_lights`), so the room's light and shadows are renderer 0.4.0's; what is added here lights nothing.
+
+    From `lamps.plan_lamps` and `lamps.plan_glows`: each glowing primitive (a cover's glass the light leaves through, or
+    the mesh a bulb-kind source sits on) is hidden from the camera (`camerainvisible`) and left as it is for every other
+    ray; the camera sees in its place two shells of its glowing triangles (`_glow_shells`), `g<primitive>f` just outside
+    it and facing out and `g<primitive>b` just inside it and facing in, each with the glow's watts and colour
+    (`materials.glow_props`), so the glass glows from outside and, through an opening, from inside. A bulb-kind source
+    with a sphere bulb (`bulb_radius_m`) gets mesh, object and material `b<k>` (k its index in `lights.point`): a
+    `lamps.icosphere` of that radius at its position, glowing its `power_W` in its `color` for the camera only. A
+    primitive that is a mesh light (`mesh_lights`) is left to it, with a note. `lamps.glow` 0 adds nothing and plans
+    nothing: renderer 0.4.0's lamps."""
+    settings = tunables["lamps"]
+    if not settings["glow"]:
+        return 0, 0
+    lights = pkg.render["lights"].get("point", [])
+    plans, covers = lamps.plan_lamps(pkg, tunables)
+    efficacy = float(tunables["lightUnits"]["luminousEfficacy_lm_per_W"])
+    covers_shown: set[tuple[int, ...]] = set()
+    bulbs_shown: set[int] = set()
+    for glow in lamps.plan_glows(pkg, plans, covers, tunables):
+        if glow.primitive in mesh_lights:
+            notes.append(f"lamp primitive {glow.primitive} is a mesh light: it glows as the mesh light only")
+            continue
+        _set(props, {f"scene.objects.o{glow.primitive}.camerainvisible": True})
+        for side, (positions, indices) in zip("fb", _glow_shells(pkg.gltf.primitives[glow.primitive].positions,
+                                                                  glow.indices)):
+            name = f"g{glow.primitive}{side}"
+            scene.DefineMesh(name, _rows(positions), _rows(indices), None, None, None, None)  # flat: no normals
+            _set(props, glow_props(name, list(glow.colour), glow.power_W, efficacy)
+                 | {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name})
+        if glow.bulb:
+            bulbs_shown.update(glow.sources)
+        else:
+            covers_shown.add(glow.sources)
+    for plan in plans:
+        if plan.kind != lamps.BULB or plan.off or plan.bulb_radius_m is None:
+            continue
+        light = lights[plan.index]
+        positions, indices = lamps.icosphere(light["position"], plan.bulb_radius_m, settings["bulbSubdivisions"])
+        name = f"b{plan.index}"
+        scene.DefineMesh(name, _rows(positions), _rows(indices), None, None, None, None)
+        _set(props, glow_props(name, light["color"], float(light["power_W"]), efficacy)
+             | {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name})
+        bulbs_shown.add(plan.index)
+    return len(covers_shown), len(bulbs_shown)
+
+
+def _glow_shells(positions: np.ndarray, indices: np.ndarray) -> tuple[tuple[np.ndarray, np.ndarray], ...]:
+    """The two shells of a glow (the spike's): `indices` (M, 3), wound to face out, with only the vertices they use,
+    moved `GLOW_OFFSET_M` out along the area-weighted vertex normals (the front shell, facing out) and as far in (the
+    back shell, wound the other way: facing in). The normals are summed over every vertex at one position, so where the
+    glass's triangles meet, the shells meet too, even when the mesh repeats a vertex per triangle. ((positions, indices)
+    front, (positions, indices) back)."""
+    used, local = np.unique(indices, return_inverse=True)
+    faces = local.reshape(-1, 3).astype(np.uint32)
+    points = positions[used].astype(np.float64)
+    _, place = np.unique(points, axis=0, return_inverse=True)
+    place = place.reshape(-1)
+    corners = points[faces]
+    face_normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])  # area-weighted
+    sums = np.zeros((place.max() + 1, 3))
+    for corner in range(3):
+        np.add.at(sums, place[faces[:, corner]], face_normals)
+    length = np.linalg.norm(sums, axis=1, keepdims=True)
+    normals = np.divide(sums, length, out=np.zeros_like(sums), where=length > 0)[place]
+    return ((points + GLOW_OFFSET_M * normals).astype(np.float32), faces), \
+        ((points - GLOW_OFFSET_M * normals).astype(np.float32), faces[:, [0, 2, 1]])
 
 
 def _add_reversed_copy(scene: pyluxcore.Scene, props: pyluxcore.Properties, index: int, prim: Primitive,

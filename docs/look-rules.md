@@ -100,8 +100,8 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
 - SunFlow uses SH3D's plain colours raw, not converted to linear light, so its mid-greys and pastels look paler than
   such paint really is (MT1).
 - The other columns: **GPU new** is what this plan ships; **GPU today** is GPU Photo 0.3.0's look (filmic curve, the
-  old averaging meter, no white balance), re-toned from the same render; **PBR Neutral** (on CW7, CW8, TM3, EX2) is
-  the other candidate curve; **GPU new at D = 0** (on CW5) is GPU new without white balance, showing the light's own
+  old averaging meter, no white balance), re-toned from the same render; **AgX** (on CW7, CW8, TM3, EX2) is
+  the other candidate curve, the one that does not ship; **GPU new at D = 0** (on CW5) is GPU new without white balance, showing the light's own
   colour. The page toggle "matched to SunFlow's brightness" is for comparison only too.
 
 ## A. Colour and white balance

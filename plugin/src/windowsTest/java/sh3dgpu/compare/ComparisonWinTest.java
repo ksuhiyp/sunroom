@@ -120,7 +120,7 @@ class ComparisonWinTest {
   /** The cases of this run: every case, or those {@code sunroom.compare.cases} names, in its order. */
   static List<Case> cases() throws IOException {
     List<Case> all = Boolean.getBoolean(CALIBRATION_PROPERTY)
-        ? ComparisonCases.calibration(compareRoot().resolve("calib")) : ComparisonCases.all(GOLDEN);
+        ? ComparisonCases.calibration(compareRoot().resolve("calib"), GOLDEN) : ComparisonCases.all(GOLDEN);
     String wanted = System.getProperty(CASES_PROPERTY, "").trim();
     if (wanted.isEmpty()) {
       return all;
@@ -165,7 +165,7 @@ class ComparisonWinTest {
         comparison.id() + ": ceiling lights in the package as the clone's ceiling setting says");
     if (comparison.calibration() != null) {
       assertTrue(Files.isRegularFile(run.folder.resolve(PATCHES_FILE)), comparison.id() + ": " + PATCHES_FILE);
-      assertCalibrationLights(comparison.calibration(), render.path("lights"));
+      assertCalibrationLights(comparison.calibration(), run.folder, render);
     }
   }
 
@@ -420,9 +420,16 @@ class ComparisonWinTest {
    * The package's lights are the calibration home's: a point source of {@code kPoint_W · P²} in {@code lin(colour)}
    * per point lamp, mesh lights in {@code lin(diffuse)} at {@code P} for the mesh lamp (which checks
    * {@link CalibrationScenes#MESH_DIFFUSE} against the model), area lights only with the ceiling light (AC-11-3,
-   * AC-19-1; contract §8).
+   * AC-19-1; contract §8). A lamp home's lamp ({@code kind} {@code "lamp"}, Plan 4 Task 11) has one point source per
+   * source it was made with, each {@code kPoint_W · P²} in {@code lin(its colour)}, and its object carries triangles
+   * (AC-11-4: a lamp with no body has nothing to glow).
+   *
+   * @param folder the package's folder, whose {@code .glb} the lamp's triangles are counted in
+   * @param render the package's JSON
    */
-  private static void assertCalibrationLights(CalibrationScenes.CalibrationCase calibration, JsonNode lights) {
+  static void assertCalibrationLights(CalibrationScenes.CalibrationCase calibration, Path folder, JsonNode render)
+      throws IOException {
+    JsonNode lights = render.path("lights");
     List<JsonNode> points = new ArrayList<JsonNode>();
     lights.path("point").forEach(points::add);
     int pointLamps = 0;
@@ -430,7 +437,25 @@ class ComparisonWinTest {
     boolean ceiling = false;
     for (Map<String, Object> light : calibration.lights()) {
       String type = (String) light.get("type");
-      if ("point".equals(type)) {
+      if ("lamp".equals(light.get("kind"))) {
+        double power = ((Number) light.get("power")).doubleValue();
+        List<?> colours = (List<?>) light.get("colours");
+        assertTrue(colours.size() > 0 && pointLamps + colours.size() <= points.size(), calibration.id()
+            + ": a point source for each source of the lamp (" + colours.size() + ")");
+        for (Object colour : colours) {
+          JsonNode point = points.get(pointLamps++);
+          assertEquals(WinTestKit.CONFIG.tunable("lightUnits.kPoint_W") * power * power,
+              point.path("power_W").asDouble(), LIGHT_TOLERANCE * point.path("power_W").asDouble(),
+              calibration.id() + ": lamp source watts");
+          int rgb = Integer.parseInt(((String) colour).substring(1), 16);
+          for (int channel = 0; channel < 3; channel++) {
+            assertEquals(lin(((rgb >> (16 - 8 * channel)) & 0xFF) / 255.0), point.path("color").get(channel).asDouble(),
+                LIGHT_TOLERANCE, calibration.id() + ": lamp source colour, channel " + channel);
+          }
+          assertTrue(CalibrationScenes.lampTriangles(folder, render, point.path("objectId").asText()) > 0,
+              calibration.id() + ": the lamp's object carries triangles");
+        }
+      } else if ("point".equals(type)) {
         double power = ((Number) light.get("power")).doubleValue();
         int colour = Integer.parseInt(((String) light.get("colour")).substring(1), 16);
         assertTrue(pointLamps < points.size(), calibration.id() + ": a point source for each point lamp");

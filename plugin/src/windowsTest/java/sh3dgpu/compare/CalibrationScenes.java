@@ -7,12 +7,15 @@ import static sh3dgpu.exporter.CatalogLamps.catalogLamp;
 import com.eteks.sweethome3d.io.HomeFileRecorder;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeFurnitureGroup;
 import com.eteks.sweethome3d.model.HomeLight;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.LightSource;
 import com.eteks.sweethome3d.model.ObserverCamera;
 import com.eteks.sweethome3d.model.RecorderException;
 import com.eteks.sweethome3d.model.Room;
 import com.eteks.sweethome3d.model.Wall;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -28,6 +31,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import sh3dgpu.WinTestKit;
+import sh3dgpu.exporter.PackageCheck;
 
 /**
  * The calibration homes of contract §8 (calibration plan, steps 1 to 3; Phase 2 Plan 2, Task 11), built in code from
@@ -44,7 +49,11 @@ import java.util.TimeZone;
  *   <li>{@code calib-mesh-<P>}: the same room, {@link #MESH_LAMP} at its centre;</li>
  *   <li>{@code calib-ceiling-<9|16|36>}: rooms of 9, 16 and 36 m², no lamp, SH3D's ceiling light on;</li>
  *   <li>{@code calib-mixed}: the 4 x 4 m room, one of each lamp at P 0.5, the point source in the mesh lamp's
- *       diffuse colour {@link #MIXED_POINT_COLOUR}, so both lights have the same colour factor.</li>
+ *       diffuse colour {@link #MIXED_POINT_COLOUR}, so both lights have the same colour factor;</li>
+ *   <li>{@code calib-lamp-glass}, {@code calib-lamp-glass-opaque}, {@code calib-lamp-shade} and {@code calib-lamp-bare}
+ *       (Phase 2 Plan 4, Task 11): the 4 x 4 m room, one lamp at its centre at the elevation it was made with, one
+ *       home per class of lamp that glows ({@link #LAMP_HOME_PREFIX}). tools/compare.py renders these with the glow on and off
+ *       and measures that the room is lit the same ([TH-50]).</li>
  * </ul>
  * Patches, 24 x 24 px around the projection of a world point: {@code floor} under the lamp, or at the room centre
  * ({@code floor-point} and {@code floor-mesh} under each lamp of {@code calib-mixed}), and {@code wall}, on the far
@@ -88,6 +97,51 @@ public final class CalibrationScenes {
   static final int MIXED_POINT_COLOUR = 0xFFE0B8;
   /** The power of both lamps of {@code calib-mixed}. */
   static final float MIXED_POWER = 0.5f;
+  /**
+   * The lamp homes' lamps (Phase 2 Plan 4, Task 11), found by probing SH3D 7.6.1's default catalog (its 22 lights) with
+   * {@code CalibrationScenesWinTest#AC_11_4_exportsEachCatalogLightForClassification} and classing each light's sources
+   * with {@code sunroom_render.lamps.plan_lamps}: the first catalog light of each class. Glass plus opaque: "Wall uplight",
+   * entry 65 (glass 0.445, opaque 0.40, miss 0.155 of 200 rays), 24 x 12 x 26 cm, made to hang at 165 cm.
+   */
+  static final String LAMP_GLASS_OPAQUE = "eTeks#wallUplight";
+  /**
+   * Open shade or hood: "Floor uplight", entry 61 (miss 0.66, glass 0.14, opaque 0.20), 33 x 33 x 181 cm, standing on the
+   * floor.
+   */
+  static final String LAMP_SHADE = "eTeks#floorUplight";
+  /**
+   * The catalog has no light inside glass (none of its 22 lights is a cover with half of its rays through glass) and no
+   * candle, so these two homes copy a lamp out of Alps Hotel, found in {@code AlpsHotel.sh3d} by its object id, which is
+   * also its {@code lights.point[].objectId} in the package of the 23 Nov 2026 run (renderer 0.4.0). Inside glass: the
+   * first source of that package of this class, a "Wall spotlight" (glass 0.985, one source, made to hang at 124 cm).
+   * Bare: its first bare source, the "Candlestick" (three sources, miss 0.83, 0.88 and 0.825 of 200 rays, made to stand at
+   * 121 cm).
+   */
+  static final String ALPS_GLASS_LAMP = "light-890bd31c-d238-40bb-823b-612fddf5f155";
+  static final String ALPS_BARE_LAMP = "light-75a72d23-82e1-40d3-90d7-a4888818466e";
+  /** Each such lamp's {@code lights()} {@code catalogId} reads {@code alps-hotel:<objectId>}. */
+  static final String ALPS_PREFIX = "alps-hotel:";
+  /**
+   * The patches of each lamp home besides the far wall's: {@code "floor"} under the lamp or {@code "ceiling"} above it,
+   * whichever it lights directly. The floor and ceiling patches cannot both be in the image (39 degrees below the eye and
+   * 21 above it, in a field 49 degrees tall), so each home has one of them and the wall's. Chosen from the
+   * share of each source's rays that reach each patch along an unblocked line (glass lets light through), and checked
+   * against a 0.4.0 Standard render of each home (glow off; linear Y of the two patches): glass, floor 0.0092 and wall
+   * 0.0027; glass plus opaque, ceiling 0.2707 and wall 0.0168 (the floor 0.0014, bounce only); shade, ceiling 0.3191 and
+   * wall 0.0201 (floor 0.0029); bare, ceiling 0.0296 and wall 0.0047 (floor 0.0001). The Wall spotlight lights the floor and
+   * the wall but not the ceiling (0.0); the uplights', the shade's and the candle's openings face up.
+   */
+  private static final String[] LAMP_GLASS_SURFACES = {"floor"};
+  private static final String[] LAMP_GLASS_OPAQUE_SURFACES = {"ceiling"};
+  private static final String[] LAMP_SHADE_SURFACES = {"ceiling"};
+  private static final String[] LAMP_BARE_SURFACES = {"ceiling"};
+  /** The lamp classes, worded as {@code sunroom_render.lamps.detail_class} words them. */
+  static final String CLASS_INSIDE_GLASS = "inside glass";
+  static final String CLASS_GLASS_PLUS_OPAQUE = "glass plus opaque";
+  static final String CLASS_OPEN_SHADE = "open shade or hood";
+  static final String CLASS_BARE = "bare";
+  /** The lamp homes' ids start with this: tools/compare.py renders them with the glow on and off (TH-50). */
+  static final String LAMP_HOME_PREFIX = "calib-lamp-";
   /** Every surface: walls (both sides), floor and ceiling. */
   static final int SURFACE = 0x1F1F1F;
   /** The lamp rooms' side, cm. */
@@ -176,14 +230,30 @@ public final class CalibrationScenes {
       return recipe;
     }
 
+    /**
+     * True for the four lamp homes ({@link #LAMP_HOME_PREFIX}): their patches get {@code "lamp": true} in patches.json,
+     * which tools/compare.py reads to keep their glow-on against glow-off rows apart from the SunFlow ones (TH-50).
+     */
+    public boolean isLampHome() {
+      return id.startsWith(LAMP_HOME_PREFIX);
+    }
+
     @Override
     public String toString() {
       return id;
     }
   }
 
-  /** Every calibration home, in order: point (power, then colour), mesh, ceiling, mixed. */
-  public static List<CalibrationCase> build() {
+  /**
+   * Every calibration home, in order: point (power, then colour), mesh, ceiling, mixed, then the four lamp homes
+   * ({@link #LAMP_HOME_PREFIX}).
+   *
+   * @param goldenDir sunroom.golden: the lamp homes of Alps Hotel's lamps read {@code AlpsHotel.sh3d} from it, as {@code
+   *     golden/scenes.json} names the file, its SHA-256 checked
+   * @throws IllegalStateException if the golden list or Alps Hotel's home is missing or not the one the list names, or a
+   *     lamp is not in it
+   */
+  public static List<CalibrationCase> build(Path goldenDir) throws IOException {
     List<CalibrationCase> cases = new ArrayList<CalibrationCase>();
     double centre = ROOM_SIDE_CM / 2.0;
     for (float power : POWERS) {
@@ -212,12 +282,103 @@ public final class CalibrationScenes {
     mixed.patch("floor-point", MIXED_POINT_AT[0], MIXED_POINT_AT[1], 0);
     mixed.patch("floor-mesh", MIXED_MESH_AT[0], MIXED_MESH_AT[1], 0);
     cases.add(mixed.build("calib-mixed"));
+    Home alps = alpsHotel(goldenDir);
+    cases.add(lampHome("calib-lamp-glass", alpsLamp(alps, ALPS_GLASS_LAMP), ALPS_PREFIX + ALPS_GLASS_LAMP,
+        CLASS_INSIDE_GLASS, LAMP_GLASS_SURFACES));
+    cases.add(lampHome("calib-lamp-glass-opaque", catalogLamp(LAMP_GLASS_OPAQUE), LAMP_GLASS_OPAQUE,
+        CLASS_GLASS_PLUS_OPAQUE, LAMP_GLASS_OPAQUE_SURFACES));
+    cases.add(lampHome("calib-lamp-shade", catalogLamp(LAMP_SHADE), LAMP_SHADE, CLASS_OPEN_SHADE, LAMP_SHADE_SURFACES));
+    cases.add(lampHome("calib-lamp-bare", alpsLamp(alps, ALPS_BARE_LAMP), ALPS_PREFIX + ALPS_BARE_LAMP, CLASS_BARE,
+        LAMP_BARE_SURFACES));
     return cases;
+  }
+
+  /** Alps Hotel's home, read from the golden folder, checked against the list's SHA-256. */
+  private static Home alpsHotel(Path goldenDir) throws IOException {
+    ComparisonCases.Case golden = ComparisonCases.golden(goldenDir, ComparisonCases.ALPS_HOTEL);
+    Path file = golden.homeFile();
+    if (!Files.isRegularFile(file)) {
+      throw new IllegalStateException(file + " is missing: the lamp homes copy lamps out of Alps Hotel "
+          + "(python3 golden/fetch.py)");
+    }
+    String sha256 = PackageCheck.sha256(file);
+    if (!golden.sha256().equals(sha256)) {
+      throw new IllegalStateException(file + " is not the home golden/scenes.json names (SHA-256 " + sha256 + ")");
+    }
+    try {
+      return new HomeFileRecorder(0, false, null, false, true).readHome(file.toString());
+    } catch (RecorderException error) {
+      throw new IOException("Cannot read " + file, error);
+    }
+  }
+
+  /** A copy of the light of {@code home} with this object id, looked for in furniture groups too. */
+  private static HomeLight alpsLamp(Home home, String objectId) {
+    HomeLight lamp = find(home.getFurniture(), objectId);
+    if (lamp == null) {
+      throw new IllegalStateException("Alps Hotel's home has no light with id " + objectId);
+    }
+    return (HomeLight) lamp.clone();
+  }
+
+  private static HomeLight find(List<HomePieceOfFurniture> furniture, String objectId) {
+    for (HomePieceOfFurniture piece : furniture) {
+      if (piece instanceof HomeFurnitureGroup) {
+        HomeLight inGroup = find(((HomeFurnitureGroup) piece).getFurniture(), objectId);
+        if (inGroup != null) {
+          return inGroup;
+        }
+      } else if (piece instanceof HomeLight && objectId.equals(piece.getId())) {
+        return (HomeLight) piece;
+      }
+    }
+    return null;
   }
 
   /** {@code 0.25}, {@code 0.5}, {@code 1}: a power as the case ids write it. */
   static String powerName(float power) {
     return power == Math.rint(power) ? Integer.toString((int) power) : Float.toString(power);
+  }
+
+  /**
+   * One lamp alone in the calibration room, at its centre, at its own elevation: a patch on each of {@code surfaces}
+   * ({@code "floor"} under the lamp, {@code "ceiling"} above it) and the far wall's, which every home has. The probe of
+   * the catalog's lights (CalibrationScenesWinTest) and the lamp homes are built the same way.
+   */
+  static CalibrationCase lampHome(String id, HomeLight lamp, String lampId, String lampClass, String... surfaces) {
+    Builder home = new Builder(ROOM_SIDE_CM);
+    home.lamp(lamp, lampId, lampClass);
+    double centre = ROOM_SIDE_CM / 2.0;
+    for (String surface : surfaces) {
+      home.patch(surface, centre, centre, "ceiling".equals(surface) ? HEIGHT_CM : 0);
+    }
+    return home.build(id);
+  }
+
+  /**
+   * The triangles of object {@code objectId} in a package: the index counts of the primitives of its {@code .glb} nodes
+   * and their children, divided by 3. A lamp whose model is lines only (SH3D's light sources) has none.
+   *
+   * @param folder the package's folder
+   * @param render its {@code .sh3d_render.json}
+   */
+  static int lampTriangles(Path folder, JsonNode render, String objectId) throws IOException {
+    JsonNode gltf = WinTestKit.glbJson(folder.resolve(PackageCheck.GLB_NAME));
+    int triangles = 0;
+    for (JsonNode object : render.path("objects")) {
+      if (objectId.equals(object.path("id").asText())) {
+        List<Integer> nodes = new ArrayList<Integer>();
+        object.path("nodes").forEach(node -> nodes.add(node.asInt()));
+        for (int i = 0; i < nodes.size(); i++) {  // the list grows as children are met
+          JsonNode node = gltf.path("nodes").get(nodes.get(i));
+          node.path("children").forEach(child -> nodes.add(child.asInt()));
+          for (JsonNode primitive : gltf.path("meshes").path(node.path("mesh").asInt(-1)).path("primitives")) {
+            triangles += gltf.path("accessors").path(primitive.path("indices").asInt()).path("count").asInt() / 3;
+          }
+        }
+      }
+    }
+    return triangles;
   }
 
   /**
@@ -282,7 +443,9 @@ public final class CalibrationScenes {
   /**
    * patches.json for {@code calibration} as {@code camera} sees it in a {@code width} x {@code height} image: the
    * case, its room and lights, and per patch its world point, its projection and its box
-   * ({@code [x, y, width, height]}, pixels, {@link #PATCH_PX} square, centred on the projection).
+   * ({@code [x, y, width, height]}, pixels, {@link #PATCH_PX} square, centred on the projection); the patches of a lamp
+   * home ({@link CalibrationCase#isLampHome}) also carry {@code "lamp": true}, which tools/compare.py reads to keep them
+   * apart from the SunFlow ratio rows.
    *
    * @throws IllegalStateException if a box is not wholly inside the image
    */
@@ -302,6 +465,9 @@ public final class CalibrationScenes {
       entry.put("world_cm", patch.getValue());
       entry.put("centre_px", centre);
       entry.put("box", new int[] {x, y, PATCH_PX, PATCH_PX});
+      if (calibration.isLampHome()) {
+        entry.put("lamp", true);
+      }
       patches.add(entry);
     }
     Map<String, Object> json = new LinkedHashMap<String, Object>();
@@ -397,6 +563,33 @@ public final class CalibrationScenes {
       lights.add(light);
       recipe.append(String.format(Locale.ROOT, "mesh %s x %.2f at %.2f, %.2f cm, angle %.6f, P %s%n", MESH_LAMP,
           MESH_SCALE, x, y, angle, powerName(power)));
+    }
+
+    /**
+     * One lamp at the room's centre, at the elevation it was made with (a catalog light's own, the candle's in its
+     * home). {@code lampId} names it for tools: a catalog id, or {@code alps-hotel:<objectId>}; {@code lampClass} is the
+     * class the probe found, as {@code lamps.detail_class} words it.
+     */
+    void lamp(HomeLight lamp, String lampId, String lampClass) {
+      double centre = side / 2.0;
+      lamp.setX((float) centre);
+      lamp.setY((float) centre);
+      home.addPieceOfFurniture(lamp);
+      List<String> colours = new ArrayList<String>();
+      for (LightSource source : lamp.getLightSources()) {
+        colours.add(String.format(Locale.ROOT, "#%06X", source.getColor() & 0xFFFFFF));
+      }
+      Map<String, Object> light = new LinkedHashMap<String, Object>();
+      light.put("kind", "lamp");
+      light.put("catalogId", lampId);
+      light.put("class", lampClass);
+      light.put("power", lamp.getPower());
+      light.put("colours", colours);
+      light.put("centre_cm", new double[] {centre, centre, lamp.getElevation()});
+      lights.add(light);
+      recipe.append(String.format(Locale.ROOT, "lamp %s class %s at %.2f, %.2f cm, elevation %.2f, angle %.6f, size "
+          + "%.2f x %.2f x %.2f cm, P %s, source colours %s%n", lampId, lampClass, centre, centre, lamp.getElevation(),
+          lamp.getAngle(), lamp.getWidth(), lamp.getDepth(), lamp.getHeight(), powerName(lamp.getPower()), colours));
     }
 
     void ceilingLight() {

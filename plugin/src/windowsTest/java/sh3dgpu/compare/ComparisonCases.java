@@ -74,7 +74,7 @@ public final class ComparisonCases {
   /** The golden homes the variants are made of. */
   private static final String EXAMPLE7 = "example7";
   private static final String MODERN_FLAT = "modern-flat";
-  private static final String ALPS_HOTEL = "alps-hotel";
+  static final String ALPS_HOTEL = "alps-hotel";
   private static final int SHA_PREFIX = 12;
   /** The hex digits of a {@link View#digest()}: 32 bits, enough to tell the few views of a home apart. */
   private static final int VIEW_DIGEST_DIGITS = 8;
@@ -445,10 +445,11 @@ public final class ComparisonCases {
    * home's own ceiling setting (on in the {@code calib-ceiling-*} homes only).
    *
    * @param calibDir {@code <sunroom.compare>/calib}: outside git, never the jobs folder
+   * @param goldenDir sunroom.golden: the lamp homes copy two lamps out of Alps Hotel's home
    */
-  public static List<Case> calibration(Path calibDir) throws IOException {
+  public static List<Case> calibration(Path calibDir, Path goldenDir) throws IOException {
     List<Case> cases = new ArrayList<Case>();
-    for (CalibrationCase calibration : CalibrationScenes.build()) {
+    for (CalibrationCase calibration : CalibrationScenes.build(goldenDir)) {
       Path file = CalibrationScenes.save(calibration, calibDir);
       cases.add(new Case(calibration.id(), file, PackageCheck.sha256(file), NIGHT, null, calibration));
     }
@@ -470,6 +471,11 @@ public final class ComparisonCases {
       return new int[] {WIDTH, WIDTH / 2};
     }
     return new int[] {WIDTH, HEIGHT};
+  }
+
+  /** The case of golden home {@code id} as {@code scenes.json} lists it, at {@link #DAY} with the home as saved. */
+  static Case golden(Path goldenDir, String id) throws IOException {
+    return day(goldenDir, entry(entries(goldenDir.resolve(SCENE_LIST)), id));
   }
 
   /** The case of a list entry with the home as saved. */

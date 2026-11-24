@@ -8,7 +8,7 @@ mode the SH3D plugin starts.
 renders one scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's
 shapes, ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and
 denoising come from the JSON's quality block unless an option overrides them (ruling R19). `--measure` also writes measure.npz,
-the raw light layers (DIRECT_DIFFUSE, ALBEDO, EMISSION) the white point is measured on, for tools; the protocol never
+the raw light layers (DIRECT_DIFFUSE, ALBEDO, EMISSION, INDIRECT_DIFFUSE) the white point is measured on, for tools; the protocol never
 writes it.
 
 `python -m sunroom_render fingerprint JSON` prints one JSON line, `{"fingerprint": ..., "parts": {...}}`: the scene

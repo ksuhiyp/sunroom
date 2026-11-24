@@ -54,7 +54,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import TextIO
+from typing import NamedTuple, TextIO
 
 import numpy as np
 import pyluxcore
@@ -175,6 +175,7 @@ class RenderJob:
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
         self._unlit = False  # the scene has unlit materials: previews and the final image carry their layers
+        self._daylight = False  # the scene's sun is on (SceneStats.sun): the meter counts the sky's bounce (AC-31-5)
         self._sky_picture: bytes | None = None  # the scene draws this sky picture by day: the images carry the sky layers
         self._sky: SkyView | None = None  # the picture along the job's camera rays, once rendering starts
 
@@ -249,6 +250,7 @@ class RenderJob:
                     if stats is not None:  # None: a stop ended the build
                         notes = list(stats.notes) + notes
                         self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
+                        self._daylight = stats.sun
                         self._sky_picture = stats.sky_picture
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
@@ -473,18 +475,22 @@ class RenderJob:
         exposure_ev = self._exposure()
         light = read_light_layers(film) if tonemap == "auto" else None
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = (read_sky_layers(film, self._sky, None if light is None else light[2]) if self._sky is not None
+        sky = (read_sky_layers(film, self._sky, None if light is None else light.emission) if self._sky is not None
                else (None, None, None, None))
         image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, *sky), light)
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
 
-    def _metered(self, image: LinearImage, light: tuple[np.ndarray, np.ndarray, np.ndarray] | None) -> LinearImage:
+    def _metered(self, image: LinearImage, light: "LightLayers | None") -> LinearImage:
         """`image` with the white point and the incident reading of its raw light layers (white_point.meter; `light`
-        is read_light_layers' (direct, albedo, emission), None for a job whose tonemap is not `auto`)."""
+        is read_light_layers', None for a job whose tonemap is not `auto`). By day, when the scene's sun is on, the
+        sky's bounce counts toward W (AC-31-5): the meter gets INDIRECT_DIFFUSE and the day flag, the scene's, so a
+        kept scene is metered as it was the first time. At night W is the direct-light one."""
         if light is None:
             return image
-        metering = white_point.meter(*light, image.radiance, image.sky_mask, image.unlit_mask, self._config.tunables)
+        metering = white_point.meter(light.direct, light.albedo, light.emission, image.radiance, image.sky_mask,
+                                     image.unlit_mask, self._config.tunables, indirect=light.indirect,
+                                     daylight=self._daylight)
         image.white_point, image.metered_luminance = metering.white, metering.luminance
         return image
 
@@ -522,7 +528,7 @@ class RenderJob:
         if tonemap != "auto":
             light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = (read_sky_layers(film, self._sky, None if light is None else light[2]) if self._sky is not None
+        sky = (read_sky_layers(film, self._sky, None if light is None else light.emission) if self._sky is not None
                else (None, None, None, None))
         if raw is not None:
             rebase_on_denoised(sky[0], sky[2], radiance[::-1], raw)
@@ -614,14 +620,16 @@ def night_halts(halts: _Halts, tunables: dict, sun: bool) -> _Halts:
 
 def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool) -> dict[str, object]:
     """The job's LuxCore film outputs, the one place that numbers them, 0 to n - 1 in this order: RGB_IMAGEPIPELINE (the
-    PREVIEW pipeline), RGB, ALBEDO, DIRECT_DIFFUSE and EMISSION (always: the white point and the incident meter read
-    them, read_light_layers; OIDN's albedo guide is the same ALBEDO), AVG_SHADING_NORMAL when denoising (OIDN's normal
-    guide; without both guides it smears textures, Phase 0), the unlit pair (unlit_film_outputs) and the sky's
-    RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too). LuxCore writes none of these files (the engine
-    saves its own images), but each output needs a name in a format it could write."""
+    PREVIEW pipeline), RGB, ALBEDO, DIRECT_DIFFUSE, EMISSION and INDIRECT_DIFFUSE (always: the white point and the
+    incident meter read them, read_light_layers; OIDN's albedo guide is the same ALBEDO), AVG_SHADING_NORMAL when
+    denoising (OIDN's normal guide; without both guides it smears textures, Phase 0), the unlit pair
+    (unlit_film_outputs) and the sky's RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too). LuxCore
+    writes none of these files (the engine saves its own images), but each output needs a name in a format it could
+    write."""
     folder = Path(folder)
     kinds = [("RGB_IMAGEPIPELINE", "preview.png"), ("RGB", "final.exr"), ("ALBEDO", "albedo.exr"),
-             ("DIRECT_DIFFUSE", "direct-diffuse.exr"), ("EMISSION", "emission.exr")]
+             ("DIRECT_DIFFUSE", "direct-diffuse.exr"), ("EMISSION", "emission.exr"),
+             ("INDIRECT_DIFFUSE", "indirect-diffuse.exr")]
     if denoise:
         kinds.append(("AVG_SHADING_NORMAL", "normal.exr"))
     values: dict[str, object] = {}
@@ -635,18 +643,28 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool) -> dict[st
     return values
 
 
-def read_light_layers(film) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The raw light layers of a film that has film_outputs: (direct, albedo, emission), (height, width, 3) float32,
-    top row first. DIRECT_DIFFUSE is the light that reached each pixel's surface straight from a source, times the
-    surface's colour; ALBEDO that colour; EMISSION the radiance of the lights the camera sees (lamp faces, the sky)."""
+class LightLayers(NamedTuple):
+    """The raw light layers of a film, each (height, width, 3) float32, top row first (read_light_layers)."""
+    direct: np.ndarray
+    albedo: np.ndarray
+    emission: np.ndarray
+    indirect: np.ndarray
+
+
+def read_light_layers(film) -> LightLayers:
+    """The raw light layers of a film that has film_outputs, read by type (never by output number: the number of
+    INDIRECT_DIFFUSE follows the job's flags). DIRECT_DIFFUSE is the light that reached each pixel's surface straight
+    from a source, times the surface's colour; ALBEDO that colour; EMISSION the radiance of the lights the camera sees
+    (lamp faces, the sky); INDIRECT_DIFFUSE the light that reached it after at least one bounce, times the surface's
+    colour (the sky's bounce, by day, in a room: AC-31-5)."""
     height, width = film.GetHeight(), film.GetWidth()
     layers = []
     for kind in (pyluxcore.FilmOutputType.DIRECT_DIFFUSE, pyluxcore.FilmOutputType.ALBEDO,
-                 pyluxcore.FilmOutputType.EMISSION):
+                 pyluxcore.FilmOutputType.EMISSION, pyluxcore.FilmOutputType.INDIRECT_DIFFUSE):
         layer = np.empty((height, width, 3), dtype=np.float32)
         film.GetOutputFloat(kind, layer)
         layers.append(np.ascontiguousarray(layer[::-1]))  # LuxCore's rows run bottom-up
-    return layers[0], layers[1], layers[2]
+    return LightLayers(*layers)
 
 
 def unlit_film_outputs(first: int, folder: Path) -> dict[str, object]:
@@ -736,14 +754,15 @@ def _poll(session) -> tuple[int, bool]:
     return session.GetStats().Get("stats.renderengine.pass").GetInt(), session.HasDone()
 
 
-def _save_measure(path: Path, light: tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
-    """measure.npz: the raw film's light layers `direct`, `albedo` and `emission` ((height, width, 3) float32, top row
-    first), uncompressed and without pickle, written to a temporary file and moved over `path` in one step; for tools
-    that re-estimate the white point (plugin/tools/compare.py), never on the protocol path."""
+def _save_measure(path: Path, light: LightLayers) -> None:
+    """measure.npz: the raw film's light layers `direct`, `albedo`, `emission` and `indirect` (INDIRECT_DIFFUSE, since
+    renderer 0.5.0; (height, width, 3) float32, top row first), uncompressed and without pickle, written to a
+    temporary file and moved over `path` in one step; for tools that re-estimate the white point
+    (plugin/tools/compare.py), never on the protocol path."""
     temporary = path.with_name(path.name + ".tmp")
     try:
         with open(temporary, "wb") as file:  # a file object: np.savez would append ".npz" to a name
-            np.savez(file, direct=light[0], albedo=light[1], emission=light[2])
+            np.savez(file, **light._asdict())
         os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)

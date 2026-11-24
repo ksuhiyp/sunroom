@@ -33,9 +33,9 @@ sphere light, so the room is lit as before; the lamp's own glass is drawn as bef
 A cover glows on the glass its light *leaves* through, not the glass it meets first: its sources cast the same rays
 through the body, a ray that crosses only glass gives the primitive it leaves by its watts times what the glass passes, a
 ray that meets an opaque part first bounces off it (`lamps.coverBounceRays` rays), and a glass primitive that at least
-`lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles, wound away from their nearest source
-(`Glow`). A mesh a bulb-kind source sits on glows with the source's watts, wound away from its own centre; a primitive
-glows once. The scene loader takes the `Glow`s, and the sphere bulb's radius (`bulb_radius_m`, drawn with `icosphere`).
+`lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles (`Glow`). A mesh a bulb-kind source
+sits on glows, all of it, with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader draws the
+glowing triangles as the package does, and takes the sphere bulb's radius (`bulb_radius_m`, drawn with `icosphere`).
 """
 from dataclasses import dataclass
 
@@ -68,18 +68,6 @@ _PAIRS = 1_000_000  # ray-box pairs per block of `_hits_from`
 _BIN_SLACK = 1e-6  # radians added to each cone's angle when it is binned (`_hits_binned`)
 
 
-@dataclass(frozen=True, eq=False)
-class Rewound:
-    """Primitive `primitive`'s triangles, `indices` (M, 3) uint32, re-wound so their front faces look away from the light
-    (LuxCore emits from the front only). The package's own indices are never touched."""
-    primitive: int
-    indices: np.ndarray
-
-    def __eq__(self, other):
-        return (isinstance(other, Rewound) and self.primitive == other.primitive
-                and np.array_equal(self.indices, other.indices))
-
-
 @dataclass(frozen=True)
 class SourcePlan:
     index: int  # into lights.point
@@ -94,7 +82,6 @@ class SourcePlan:
     bulb_mesh: tuple[int, ...]  # the sits-on primitives, glass or opaque, that emit as the bulb (kind BULB, `sitsOnGlows`)
     bulb_radius_m: float | None  # the sphere bulb's radius (kind BULB without `bulb_mesh`)
     nearest_m: float | None  # d: the distance to the nearest triangle of the body, sits-on primitives left out
-    bulb_rewound: tuple[Rewound, ...] = ()  # `bulb_mesh` wound to face away from its own bounding-box centre
 
 
 @dataclass(frozen=True)
@@ -110,14 +97,12 @@ class Cover:
 @dataclass(frozen=True, eq=False)
 class Glow:
     """What of one primitive of a lamp that is on glows (Plan 4 spec section 12, "keep-archglow"): its triangles
-    `triangles` (local indices, ascending), as `indices` (M, 3) uint32 wound so their front faces look away from the light
-    inside (a cover's glass: from the nearest source of the cover; a bulb mesh: from its own bounding-box centre), glowing
-    `power_W` watts in `colour` (not normalised), the light that leaves through them today. The scene loader draws them as
-    the package does, with that emission added for the camera only: the glow lights nothing, and the sources' sphere
-    lights still light the room."""
+    `triangles` (local indices into its `indices`, ascending), glowing `power_W` watts in `colour` (not normalised), the
+    light that leaves through them today. The scene loader draws them exactly as the package does (its winding and
+    normals: LuxCore takes archglass's side from them) with that emission added, for the camera only and from both sides:
+    the glow lights nothing, and the sources' sphere lights still light the room."""
     primitive: int
     triangles: np.ndarray
-    indices: np.ndarray
     power_W: float
     colour: tuple[float, float, float]
     sources: tuple[int, ...]  # indices into lights.point of the sources whose light it shows, ascending
@@ -126,7 +111,7 @@ class Glow:
     def __eq__(self, other):
         return (isinstance(other, Glow) and (self.primitive, self.power_W, self.colour, self.sources, self.bulb)
                 == (other.primitive, other.power_W, other.colour, other.sources, other.bulb)
-                and np.array_equal(self.triangles, other.triangles) and np.array_equal(self.indices, other.indices))
+                and np.array_equal(self.triangles, other.triangles))
 
 
 def fib_sphere(n: int) -> np.ndarray:
@@ -161,20 +146,6 @@ def detail_class(plan: SourcePlan, tunables: dict | None = None) -> str:
     if plan.miss >= bare_miss_min:
         return BARE
     return OPEN_SHADE if plan.miss >= OPEN_SHADE_MISS_MIN else NEARLY_CLOSED
-
-
-def wound_away(positions: np.ndarray, indices: np.ndarray, centres: np.ndarray) -> np.ndarray:
-    """A copy of `indices` (M, 3) with each triangle's last two corners swapped where its normal looks towards the nearest of
-    `centres` (S, 3), so that every front face looks away from its nearest centre. A triangle whose normal is square on to
-    the line from the centre, or has no area, keeps its winding."""
-    triangle = positions[indices].astype(np.float64)
-    normal = np.cross(triangle[:, 1] - triangle[:, 0], triangle[:, 2] - triangle[:, 0])
-    middle = triangle.mean(axis=1)
-    nearest = ((middle[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
-    towards = np.einsum("ij,ij->i", normal, middle - centres[nearest]) < 0
-    wound = np.array(indices, dtype=np.uint32, copy=True)
-    wound[towards] = wound[towards][:, [0, 2, 1]]
-    return wound
 
 
 def plan_glows(pkg: Package, plans: list[SourcePlan], covers: list[Cover], tunables: dict) -> list[Glow]:
@@ -352,15 +323,8 @@ def _plan_source(index: int, light: dict, world: _World, settings: dict) -> Sour
             if nearest is not None:
                 radius = min(radius, settings["bulbFraction"] * nearest)
             radius = max(settings["bulbMinRadius_m"], radius)
-    primitives = world.gltf.primitives
-    rewound = tuple(Rewound(i, wound_away(primitives[i].positions, primitives[i].indices,
-                                          _bounding_box_centre(primitives[i].positions)[None])) for i in bulb_mesh)
     return SourcePlan(index, kind, False, miss, glass, opaque, passed, tuple(sorted(cover)),
-                      sits_on_meshes, bulb_mesh, radius, nearest, rewound)
-
-
-def _bounding_box_centre(positions: np.ndarray) -> np.ndarray:
-    return (positions.min(axis=0).astype(np.float64) + positions.max(axis=0)) / 2
+                      sits_on_meshes, bulb_mesh, radius, nearest)
 
 
 def _cast(source: np.ndarray, dirs: np.ndarray, body: _Body, others: np.ndarray):
@@ -658,29 +622,26 @@ def _covers(plans: list[SourcePlan], lights: list[dict]) -> tuple[list[SourcePla
 # -- glows ---------------------------------------------------------------------------------------------------------------
 
 def _bulb_glows(plans: list[SourcePlan], lights: list[dict], world: _World) -> list[Glow]:
-    """One glow per mesh that bulb-kind sources sit on (`bulb_mesh`): each source's watts in its colour, split over its
-    meshes by area; two sources on one mesh make one glow of their summed watts, wound away from the mesh's own centre."""
+    """One glow per mesh that bulb-kind sources sit on (`bulb_mesh`), all its triangles: each source's watts in its colour,
+    split over its meshes by area; two sources on one mesh make one glow of their summed watts."""
     watts: dict[int, float] = {}
     light_rgb: dict[int, np.ndarray] = {}
     sources: dict[int, list[int]] = {}
-    wound: dict[int, np.ndarray] = {}
     for plan in plans:
-        if plan.kind != BULB or plan.off or not plan.bulb_rewound:
+        if plan.kind != BULB or plan.off or not plan.bulb_mesh:
             continue
         light = lights[plan.index]
-        areas = {r.primitive: area(world.gltf.primitives[r.primitive]) for r in plan.bulb_rewound}
+        areas = {p: area(world.gltf.primitives[p]) for p in plan.bulb_mesh}
         total = sum(areas.values())
-        for rewound in plan.bulb_rewound:
-            power = float(light["power_W"]) * areas[rewound.primitive] / total if total > 0 else 0.0
+        for p in plan.bulb_mesh:
+            power = float(light["power_W"]) * areas[p] / total if total > 0 else 0.0
             if not power > 0:
                 continue
-            p = rewound.primitive
             watts[p] = watts.get(p, 0.0) + power
             light_rgb[p] = light_rgb.get(p, np.zeros(3)) + power * np.asarray(light["color"], dtype=np.float64)
             sources.setdefault(p, []).append(plan.index)
-            wound[p] = rewound.indices  # every source's is the same: away from the mesh's own bounding-box centre
-    return [Glow(p, np.arange(len(wound[p])), wound[p], watts[p], tuple(float(c) for c in light_rgb[p] / watts[p]),
-                 tuple(sources[p]), True) for p in sorted(watts)]
+    return [Glow(p, np.arange(len(world.gltf.primitives[p].indices)), watts[p],
+                 tuple(float(c) for c in light_rgb[p] / watts[p]), tuple(sources[p]), True) for p in sorted(watts)]
 
 
 def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], world: _World,
@@ -736,9 +697,7 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
         triangles = _exit_triangles(body, k, cover, plans, sources, left_through)
         if not len(triangles) or not colour.max() > 0:
             continue
-        prim = world.gltf.primitives[primitive]
-        glows.append(Glow(primitive, triangles, wound_away(prim.positions, prim.indices[triangles], sources),
-                          float(watts[k]), tuple(float(c) for c in colour), cover.sources, False))
+        glows.append(Glow(primitive, triangles, float(watts[k]), tuple(float(c) for c in colour), cover.sources, False))
     return glows
 
 

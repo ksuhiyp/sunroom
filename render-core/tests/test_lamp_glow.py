@@ -48,6 +48,7 @@ GLOW_CAMERA = {"position": (2.0, 2.7, 2.1), "forward": (0.0, -0.7, 0.2), "fov_de
 UP_CAMERA = {"position": (2.0, 2.6, 1.6), "forward": (0.0, -0.6, 0.7), "fov_deg": 40.0}
 RED_GLASS = (0.9, 0.2, 0.1)  # Review Focus 5: a glass that passes this per channel
 GLASS_KEYS = ("type", "kt", "kr", "interiorior")  # what makes archglass what it is
+SAME_RADIANCE_REL = 0.03  # a ball's radiance seen two ways (measured within 1.6 %: its flat triangles)
 
 
 def with_glow(glow: int, **lamps_changes):
@@ -125,6 +126,20 @@ def floats(text):
     return [float(x) for x in text.split()]
 
 
+def turned(pkg, primitive, every=1):
+    """`pkg` with every `every`-th triangle of `primitive` turned inside out (winding reversed, and, for every=1, its
+    vertex normals too): a lamp modelled inside out, or one with a few triangles wound the wrong way. In memory only."""
+    prim = pkg.gltf.primitives[primitive]
+    indices = np.array(prim.indices, copy=True)
+    indices[::every] = indices[::every][:, [0, 2, 1]]
+    normals = None if prim.normals is None else (-prim.normals if every == 1 else prim.normals)
+    pkg.gltf.primitives[primitive] = Primitive(prim.positions, normals, prim.uvs, indices, prim.material, prim.node)
+    return pkg
+
+
+MODELLED = {"as made": None, "inside out": 1, "mixed": 40}  # how the glass is wound: None, or every n-th triangle turned
+
+
 def glow_objects(props):
     """The objects `_add_lamps` added (glowing triangles `g...`, sphere bulbs `b...`), by name, sorted."""
     return sorted(name.split(".")[2] for name in props
@@ -155,24 +170,47 @@ def test_AC_11_4_a_lamp_inside_glass_glows_for_the_camera_and_keeps_its_sphere_l
     assert emission[22:26, 30:34].min() > 0  # the middle of the globe glows
 
 
-def test_AC_11_4_cover_triangles_face_away_from_the_source(tmp_path):
-    """The glowing triangles are the primitive's own, wound away from their nearest source (F25: two separate globes
-    each from its own; the second is modelled inside out), and keep the package's vertex normals where those agree."""
-    pkg = lamp_package(tmp_path, "two-globes", lamp_sources=2)
-    sources = np.array([light["position"] for light in pkg.render["lights"]["point"]])
-    _, _, glows = glows_of(pkg)
-    assert [g.primitive for g in glows] == lamp_primitives(pkg) and all(not g.bulb for g in glows)
-    for glow in glows:
-        prim = pkg.gltf.primitives[glow.primitive]
-        assert np.array_equal(np.sort(glow.indices, axis=1), np.sort(prim.indices[glow.triangles], axis=1))
-        corners = prim.positions[glow.indices].astype(np.float64)
-        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        centres = corners.mean(axis=1)
-        nearest = sources[((centres[:, None] - sources[None]) ** 2).sum(axis=2).argmin(axis=1)]
-        assert np.all(np.einsum("ij,ij->i", normals, centres - nearest) > 0)
-        assert scene_loader._normals_agree(prim, glow.indices)  # fixturegen's normals point out: smooth shading kept
-        assert not scene_loader._normals_agree(Primitive(prim.positions, -prim.normals, None, prim.indices, None, 0),
-                                               glow.indices)  # normals that disagree with the winding: drawn flat
+@pytest.mark.parametrize("modelled", MODELLED, ids=list(MODELLED))
+def test_AC_11_4_glass_glows_keep_the_glass_side_of_renderer_0_4_0(tmp_path, modelled):
+    """Ruling of Task 7's fix round: LuxCore takes archglass's side (what it reflects and lets through) from the shading
+    normal, so every glowing triangle goes to LuxCore exactly as the package has it, winding, vertex normals and UVs, in
+    any lamp: as made, inside out, or with a few triangles wound the wrong way. The glow is emitted from both sides, so it
+    needs no turning (`materials.GLOW_MAP_GAIN`)."""
+    pkg = lamp_package(tmp_path, "glass", camera=GLOW_CAMERA)
+    (globe,) = lamp_primitives(pkg)
+    if MODELLED[modelled]:
+        turned(pkg, globe, MODELLED[modelled])
+    prim = pkg.gltf.primitives[globe]
+    _, _, (glow,) = glows_of(pkg)
+    positions, indices, normals, uvs = scene_loader._glow_mesh(prim, glow.triangles)
+    assert positions is prim.positions and normals is prim.normals and uvs is prim.uvs
+    assert np.array_equal(indices, prim.indices[glow.triangles])  # the package's corners in the package's order
+    props, _ = properties(pkg, tmp_path, GLOW_ON)
+    assert props[f"scene.materials.g{globe}.emission.mapfile"].endswith(scene_loader.GLOW_MAP_FILE)  # both sides
+    assert luminance(render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)["EMISSION"])[22:26, 30:34].min() > 0
+
+
+def test_AC_11_4_a_glow_shows_its_planned_radiance_from_either_side(tmp_path, monkeypatch):
+    """The two-sided glow (a white emission map, `materials.GLOW_MAP_GAIN`) shows the radiance LuxCore gives the same
+    watts one-sided, seen from its front, and the same from its back: an opaque ball glowing, without the firefly clamp
+    (which caps radiance a sample at a time), modelled as made and inside out."""
+    tunables = copy.deepcopy(TUNABLES)
+    tunables["render"]["radianceClampNight"] = 0
+    unclamped = dataclasses.replace(GLOW_ON, tunables=tunables)
+    seen = {}
+    for modelled in ("as made", "inside out"):
+        pkg = lamp_package(tmp_path / modelled, "sits-on", camera=GLOW_CAMERA)
+        if MODELLED[modelled]:
+            turned(pkg, lamp_primitives(pkg)[0], MODELLED[modelled])
+        seen[modelled] = luminance(render_layers(pkg, tmp_path / modelled, unclamped, 16)["EMISSION"])[22:26, 30:34].mean()
+    one_sided = lambda name, colour, power_W, efficacy, both_sides: {  # noqa: E731 - the plain front-only emission
+        **materials.emission_props(name, colour, power_W, efficacy), f"scene.materials.{name}.emission.directlightsampling.type": "DISABLED"}
+    monkeypatch.setattr(scene_loader, "camera_glow_props", one_sided)
+    pkg = lamp_package(tmp_path / "one-sided", "sits-on", camera=GLOW_CAMERA)
+    front = luminance(render_layers(pkg, tmp_path / "one-sided", unclamped, 16)["EMISSION"])[22:26, 30:34].mean()
+    print(f"glow radiance: front only {front:.0f}, both sides as made {seen['as made']:.0f}, inside out {seen['inside out']:.0f}")
+    assert seen["as made"] == pytest.approx(front, rel=SAME_RADIANCE_REL)
+    assert seen["inside out"] == pytest.approx(front, rel=SAME_RADIANCE_REL)
 
 
 def test_AC_11_4_nested_glass_glows_on_the_glass_the_light_leaves(tmp_path):
@@ -222,7 +260,7 @@ def test_AC_11_4_a_source_sitting_on_its_bulb_mesh_makes_that_mesh_glow(tmp_path
     (plan,), _, (glow,) = glows_of(pkg)
     assert plan.bulb_mesh == (ball,) and plan.bulb_radius_m is None
     assert (glow.primitive, glow.bulb, glow.sources) == (ball, True, (0,))
-    assert len(glow.indices) == len(pkg.gltf.primitives[ball].indices)  # the whole mesh glows
+    assert np.array_equal(glow.triangles, np.arange(len(pkg.gltf.primitives[ball].indices)))  # the whole mesh glows
     props, stats = properties(pkg, tmp_path, GLOW_ON)
     off, _ = properties(pkg, tmp_path, GLOW_OFF)
     shade = f"scene.materials.{off[f'scene.objects.o{ball}.material']}"
@@ -230,6 +268,16 @@ def test_AC_11_4_a_source_sitting_on_its_bulb_mesh_makes_that_mesh_glow(tmp_path
     assert props[f"scene.materials.g{ball}.type"] == off[f"{shade}.type"] and props[f"scene.materials.g{ball}.kd"] == off[f"{shade}.kd"]
     assert float(props[f"scene.materials.g{ball}.emission.power"]) == pytest.approx(light["power_W"])
     assert (stats.lamp_covers, stats.lamp_bulbs) == (0, 1)
+    emission = luminance(render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)["EMISSION"])
+    assert np.count_nonzero(emission > 0) >= 9
+
+
+def test_AC_11_4_a_bulb_mesh_modelled_inside_out_glows_from_outside(tmp_path):
+    """An opaque mesh stops a camera ray on either side and the glow is emitted from both, so a bulb mesh glows seen from
+    outside however it is wound (17 of Alps Hotel's sits-on meshes face in, mostly)."""
+    pkg = lamp_package(tmp_path, "sits-on", camera=GLOW_CAMERA)
+    (ball,) = lamp_primitives(pkg)
+    turned(pkg, ball)
     emission = luminance(render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)["EMISSION"])
     assert np.count_nonzero(emission > 0) >= 9
 
@@ -261,7 +309,7 @@ def test_AC_11_4_glass_that_is_one_sources_bulb_and_anothers_cover_glows_once_as
     assert plans[1].kind == lamps.COVER and [c.primitives for c in covers] == [(ball,)]
     (glow,) = glows
     assert (glow.primitive, glow.bulb, glow.sources) == (ball, True, (0,))
-    assert np.array_equal(glow.indices, plans[0].bulb_rewound[0].indices)
+    assert np.array_equal(glow.triangles, np.arange(len(pkg.gltf.primitives[ball].indices)))
     _, stats = properties(pkg, tmp_path, GLOW_ON)
     assert (stats.lamp_covers, stats.lamp_bulbs) == (0, 1)
 
@@ -340,10 +388,14 @@ def test_AC_11_4_glow_off_builds_the_scene_of_renderer_0_4_0(tmp_path, body, mon
 
 # -- the room's light ------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("body", ["glass", "glass-opaque", "shade", "bare"])
-def test_AC_11_4_TH_50_each_lamp_lights_the_room_as_with_the_glow_off(tmp_path, body):
-    ratios = room_ratios(tmp_path, lamp_package(tmp_path, body))
-    print(f"TH-50 {body}: glow on / off {ratios}")
+@pytest.mark.parametrize("body, modelled", [("glass", "as made"), ("glass", "inside out"), ("glass", "mixed"),
+                                             ("glass-opaque", "as made"), ("shade", "as made"), ("bare", "as made")])
+def test_AC_11_4_TH_50_each_lamp_lights_the_room_as_with_the_glow_off(tmp_path, body, modelled):
+    pkg = lamp_package(tmp_path, body)
+    if MODELLED[modelled]:  # a glass globe modelled inside out, or with a few triangles turned (the fix round's finding)
+        turned(pkg, lamp_primitives(pkg)[0], MODELLED[modelled])
+    ratios = room_ratios(tmp_path, pkg)
+    print(f"TH-50 {body}, {modelled}: glow on / off {ratios}")
     assert all(abs(ratio - 1) <= CHANGE_MAX for ratio in ratios.values()), ratios
 
 
@@ -536,5 +588,5 @@ def test_AC_11_4_planning_the_glow_of_a_large_lamp_takes_a_small_share_of_the_lo
         start = time.process_time()
         _, _, glows = glows_of(pkg)
         best = min(best, time.process_time() - start)
-    assert [g.primitive for g in glows] == [globe] and len(glows[0].indices) == len(faces)
+    assert [g.primitive for g in glows] == [globe] and len(glows[0].triangles) == len(faces)
     assert best <= TUNABLES["checks"]["sceneLoadMax_s"] / 10

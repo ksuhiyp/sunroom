@@ -545,7 +545,8 @@ TM5_PERCENTILE = 1  # TM5: the darkest shadows are this percentile of the displa
 FLAT_WHITE_CODE = 254  # TM6: a pixel with every channel at or above this is flat white
 SUN_PATCH_FACTOR = 8  # TM6: a sun patch has Y(direct) above this many times its median over the light mask
 WHITE_WALL_ALBEDO_MIN = 0.6  # the white wall: albedo's lowest channel at least this...
-WHITE_WALL_NEUTRAL_MAX = 1.1  # ... and its highest over its lowest at most this (neutral)
+WHITE_WALL_NEUTRAL_MAX = 1.1  # ... and its highest over its lowest at most this (neutral): the same ratio as the
+# white point's near-neutral albedo, `tone.neutralAlbedoRatioMax` (white_point.neutral_mask)
 WHITE_WALL_PIXELS_MIN = 500  # fewer such pixels: the case has no white wall to measure
 CW1_ALBEDO_Y_MIN = 0.3  # CW1: neutral albedos (as the white wall's) of at least this luminance
 CW1_CHROMA_MIN = 1.0  # CW1: below this C*ab at D = 0 the light has no tint to keep, and the ratio says nothing

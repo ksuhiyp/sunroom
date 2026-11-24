@@ -2023,6 +2023,26 @@ def test_AC_31_5_a_night_job_measures_the_direct_white_point(tmp_path):
     assert np.array_equal(white_point.estimate_white(direct, albedo, mask, TUNABLES), w)
 
 
+def test_AC_11_4_no_glow_renders_lamps_as_0_4_0_did(tmp_path):
+    """`--no-glow` runs the job with `lamps.glow` 0 (renderer 0.4.0's lamps, the tools' baseline): no glow reaches the
+    camera, so EMISSION is 0, and renderer.log says 0 covers. Without the flag the lamp's glass glows: one cover."""
+    def lamp_job(name, *extra):
+        path = package(tmp_path / name, sun=False, lamp_body="glass", camera=fixturegen.LAMP_CAMERA)
+        run = run_cli(path, "--measure", *extra)
+        assert run.returncode == 0, run.stdout[-500:]
+        log = (tmp_path / name / "renderer.log").read_text(encoding="utf-8").splitlines()
+        with np.load(tmp_path / name / "measure.npz", allow_pickle=False) as layers:
+            emission = layers["emission"]
+        return emission, [line for line in log if line.startswith("lamps:")]
+
+    glowing, glowing_log = lamp_job("glow")
+    plain, plain_log = lamp_job("no-glow", "--no-glow")
+    assert glowing_log == ["lamps: 1 glowing covers, 0 bulbs, 1 sphere lights"]
+    assert plain_log == ["lamps: 0 glowing covers, 0 bulbs, 1 sphere lights"]
+    assert glowing.max() > 0  # the fixture's camera sees the glow, so the zero below is the switch's doing
+    assert plain.max() == 0
+
+
 def test_AC_31_3_a_day_job_records_a_warm_measured_white_point(tmp_path, probe):
     """LuxCore's turbidity-6 sun is warm (look diagnosis: a white plane r/g 1.335 at 42.9 degrees): by day the measured
     W has luminance 1 and more red than green, and `done` carries it as final.npz records it."""

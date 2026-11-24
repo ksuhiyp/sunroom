@@ -252,6 +252,8 @@ class RenderJob:
                         self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
                         self._daylight = stats.sun
                         self._sky_picture = stats.sky_picture
+                        self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
+                                       f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass

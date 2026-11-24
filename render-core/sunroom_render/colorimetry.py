@@ -1,5 +1,6 @@
 """Colour maths for white balance (spec §5.2) and the look checks (spec §5.6): CAT16 chromatic adaptation, CIELAB,
-Oklab, CIEDE2000, colour temperature and the CIE 1960 uv distance.
+Oklab, CIEDE2000, colour temperature and the CIE 1960 uv distance, and the Planckian locus with correlated colour
+temperature and Duv (Plan 4: `cct_duv` is the one CCT definition for the white-point rule and Plan 4's reports).
 
 All colours are linear Rec. 709 (the renderer's working space, D65 white) unless a name says otherwise. Every function
 takes (..., 3) arrays; the ones documented as returning a float return a NumPy array for more than one colour.
@@ -143,3 +144,82 @@ def delta_uv(rgb_a: np.ndarray, rgb_b: np.ndarray) -> float:
     ub, vb = _uv(rgb_b)
     result = np.hypot(ua - ub, va - vb)
     return float(result) if np.ndim(result) == 0 else result
+
+
+# Range of Krystek's (1985) fit of the Planckian locus, kelvin; the CCT of `cct_duv` is clamped to it
+CCT_RANGE_K = (1000.0, 15000.0)
+_KRYSTEK_U = ((0.860117757, 1.54118254e-4, 1.28641212e-7), (1, 8.42420235e-4, 7.08145163e-7))
+_KRYSTEK_V = ((0.317398726, 4.22806245e-5, 4.20481691e-8), (1, -2.89741816e-5, 1.61456053e-7))
+_MIRED_TOLERANCE = 1e-3  # the golden section stops when its bracket is this narrow, in micro reciprocal kelvin
+_MIRED_GRID = 64  # coarse samples that bracket the nearest point, so a point far off the locus cannot mislead the search
+_GOLDEN = (np.sqrt(5) - 1) / 2
+
+
+def _krystek(coefficients, t):
+    """Value and derivative in T of one Krystek rational polynomial."""
+    (n0, n1, n2), (d0, d1, d2) = coefficients
+    numerator, denominator = n0 + n1 * t + n2 * t * t, d0 + d1 * t + d2 * t * t
+    slope = ((n1 + 2 * n2 * t) * denominator - numerator * (d1 + 2 * d2 * t)) / denominator ** 2
+    return numerator / denominator, slope
+
+
+def planck_uv(cct_K: float | np.ndarray) -> np.ndarray:
+    """CIE 1960 (u, v) of the Planckian radiator at `cct_K` kelvin, shape (..., 2), by Krystek, "An algorithm to
+    calculate correlated colour temperature", Color Res. Appl. 10 (1985); valid for CCT_RANGE_K."""
+    t = np.asarray(cct_K, dtype=np.float64)
+    return np.stack([_krystek(_KRYSTEK_U, t)[0], _krystek(_KRYSTEK_V, t)[0]], axis=-1)
+
+
+def _locus_normal(cct_K: float) -> np.ndarray:
+    """Unit normal to the locus at `cct_K` in uv, on the side of increasing v (above the locus, the greenish side).
+    u falls as T rises all along CCT_RANGE_K, so (dv, -du) always points up."""
+    du, dv = _krystek(_KRYSTEK_U, cct_K)[1], _krystek(_KRYSTEK_V, cct_K)[1]
+    normal = np.array([dv, -du])
+    return normal / np.hypot(*normal)
+
+
+def _nearest_mired(uv: np.ndarray) -> float:
+    """Mired (1e6 / T) of the locus point nearest `uv` within CCT_RANGE_K: the best of a coarse grid refined by golden
+    section to _MIRED_TOLERANCE, and of the two ends, which a golden section never evaluates (so a clamp is exact)."""
+    low, high = 1e6 / CCT_RANGE_K[1], 1e6 / CCT_RANGE_K[0]
+
+    def squared_distance(mired):
+        return float(np.sum((planck_uv(1e6 / mired) - uv) ** 2))
+
+    grid = np.linspace(low, high, _MIRED_GRID)
+    best = int(np.argmin([squared_distance(m) for m in grid]))
+    a, b = grid[max(best - 1, 0)], grid[min(best + 1, _MIRED_GRID - 1)]
+    c, d = b - _GOLDEN * (b - a), a + _GOLDEN * (b - a)
+    fc, fd = squared_distance(c), squared_distance(d)
+    while b - a > _MIRED_TOLERANCE:
+        if fc < fd:
+            b, d, fd = d, c, fc
+            c = b - _GOLDEN * (b - a)
+            fc = squared_distance(c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + _GOLDEN * (b - a)
+            fd = squared_distance(d)
+    return min((low, (a + b) / 2, high), key=squared_distance)
+
+
+def cct_duv(rgb_linear: np.ndarray) -> tuple[float, float]:
+    """Correlated colour temperature (kelvin) and Duv of one linear Rec. 709 colour. The CCT is that of the Planckian
+    locus point nearest the colour in CIE 1960 uv (Krystek's fit, searched in mireds to 1e-3 mired), clamped to
+    CCT_RANGE_K. Duv is the signed distance to that point, positive above the locus (greenish), negative below it
+    (pinkish). This is Plan 4's one CCT definition; `cct` (McCamy) is older and differs by tens of kelvin."""
+    uv = np.array(_uv(rgb_linear))
+    temperature = 1e6 / _nearest_mired(uv)
+    offset = uv - planck_uv(temperature)
+    side = 1.0 if offset @ _locus_normal(temperature) >= 0 else -1.0
+    return float(temperature), float(side * np.hypot(*offset))
+
+
+def white_at(cct_K: float, duv: float) -> np.ndarray:
+    """The linear Rec. 709 colour with luminance 1 at `duv` from the Planckian locus point of `cct_K`, along the
+    locus's normal in uv (positive above, greenish), the inverse of `cct_duv` within CCT_RANGE_K. Goes through CIE xy
+    and XYZ."""
+    u, v = planck_uv(cct_K) + duv * _locus_normal(cct_K)
+    scale = 2 * u - 8 * v + 4
+    x, y = 3 * u / scale, 2 * v / scale
+    return XYZ_TO_REC709 @ np.array([x / y, 1.0, (1 - x - y) / y])

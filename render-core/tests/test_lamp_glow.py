@@ -48,6 +48,7 @@ GLOW_CAMERA = {"position": (2.0, 2.7, 2.1), "forward": (0.0, -0.7, 0.2), "fov_de
 UP_CAMERA = {"position": (2.0, 2.6, 1.6), "forward": (0.0, -0.6, 0.7), "fov_deg": 40.0}
 RED_GLASS = (0.9, 0.2, 0.1)  # Review Focus 5: a glass that passes this per channel
 GLOBE_RADIUS_M = 0.08  # fixturegen's glass globes
+SAME_GLOW_REL = 0.01  # two renders of one glow agree to this in EMISSION (measured within 0.16 %)
 
 
 def with_glow(glow: int, **lamps_changes):
@@ -195,7 +196,9 @@ def test_AC_11_4_nested_glass_glows_once_on_the_glass_the_light_leaves(tmp_path)
     single = lamp_package(tmp_path / "single", "glass", camera=GLOW_CAMERA)
     seen = [luminance(render_layers(pkg, tmp_path / name, GLOW_ON, GLOW_SAMPLES)["EMISSION"])[22:26, 30:34]
             for name, pkg in (("double", double), ("single", single))]
-    assert seen[0].min() > 0 and seen[0] == pytest.approx(seen[1], rel=1e-3)
+    # one glow as bright as one globe's: a doubled glow would be twice it, a hidden one 0 (the night clamp moves a pixel's
+    # EMISSION by a few tenths of a percent from render to render)
+    assert seen[0].min() > 0 and seen[0] == pytest.approx(seen[1], rel=SAME_GLOW_REL)
 
 
 # -- bulbs ---------------------------------------------------------------------------------------------------------------

@@ -157,19 +157,7 @@ def test_AC_11_4_a_cover_emits_what_its_sources_let_out_in_their_colours(tmp_pat
     (p,), (cover,) = plan(pkg)
     # no sphere kept: the source's colour times what the glass band passes plus what misses everything, per channel
     assert cover.colour == pytest.approx([c * (k * p.glass + p.miss) for c, k in zip(tint, KT)], abs=1e-9)
-    assert cover.power_W == pytest.approx(POWER_W) and not cover.absorbs
-
-
-def test_AC_11_4_a_source_that_keeps_its_sphere_makes_its_cover_absorb_and_emit_only_what_passes(tmp_path):
-    pkg = load(tmp_path, "glass-opaque", lamp_glass_colour=KT, lamp_power_W=POWER_W)
-    above = tunables_with(keepSphereBelowGlass=0.6)  # this lamp's glass share is about 0.45
-    (p,), (cover,) = plan(pkg, above)
-    assert p.keeps_sphere and cover.absorbs
-    assert cover.colour == pytest.approx([k * p.glass for k in KT], abs=1e-9)
-    (p,), (cover,) = plan(pkg, tunables_with(keepSphereBelowGlass=0.2))
-    assert not p.keeps_sphere and not cover.absorbs
-    (p,), (cover,) = plan(load(tmp_path / "default", "glass-opaque"), TUNABLES)  # the shipped value keeps none
-    assert not p.keeps_sphere and not cover.absorbs
+    assert cover.power_W == pytest.approx(POWER_W)
 
 
 def test_AC_11_4_two_sources_in_one_lamp_share_one_cover_and_sum_their_watts(tmp_path):
@@ -390,7 +378,7 @@ def test_AC_11_4_odd_sources_are_planned_as_today_without_an_error(tmp_path, bod
     plans, covers = plan(pkg)
     (p,) = plans
     assert p.kind == lamps.NONE and p.off == off and not covers
-    assert p.cover == () and p.bulb_mesh == () and p.bulb_radius_m is None and not p.keeps_sphere
+    assert p.cover == () and p.bulb_mesh == () and p.bulb_radius_m is None
 
 
 def test_AC_11_4_a_default_light_has_no_body_and_stays_an_invisible_sphere(tmp_path):
@@ -404,19 +392,24 @@ def test_AC_11_4_a_package_without_point_lights_plans_nothing(tmp_path):
     assert plan(pkg) == ([], [])
 
 
-# -- winding (what Task 7 hands to LuxCore) -------------------------------------------------------------------------------
+# -- winding (what Task 7 hands to LuxCore: the glow's triangles) ---------------------------------------------------------
+
+def glows(pkg):
+    plans, covers = plan(pkg)
+    return plans, covers, lamps.plan_glows(pkg, plans, covers, TUNABLES)
+
 
 @pytest.mark.parametrize("body", ["glass", "glass-opaque", "two-globes"])
 def test_AC_11_4_cover_triangles_are_wound_away_from_their_nearest_source(tmp_path, body):
     pkg = load(tmp_path, body, lamp_sources=2 if body == "two-globes" else 1)
-    plans, (cover,) = plan(pkg)
+    _, (cover,), found = glows(pkg)
     sources = np.array([pkg.render["lights"]["point"][i]["position"] for i in cover.sources], dtype=np.float64)
-    assert {r.primitive for r in cover.rewound} == set(cover.primitives)
-    for rewound in cover.rewound:
-        original = pkg.gltf.primitives[rewound.primitive].indices
-        assert rewound.flat and rewound.indices.shape == original.shape and rewound.indices.dtype == np.uint32
-        assert (np.sort(rewound.indices, axis=1) == np.sort(original, axis=1)).all()  # the same triangles, two corners swapped
-        normals, centroids = winding_normals(pkg, rewound.primitive, rewound.indices)
+    assert found and all(not g.bulb and g.sources == cover.sources for g in found)
+    for glow in found:
+        original = pkg.gltf.primitives[glow.primitive].indices[glow.triangles]
+        assert glow.indices.shape == original.shape and glow.indices.dtype == np.uint32
+        assert (np.sort(glow.indices, axis=1) == np.sort(original, axis=1)).all()  # the same triangles, two corners swapped
+        normals, centroids = winding_normals(pkg, glow.primitive, glow.indices)
         nearest = sources[np.linalg.norm(centroids[:, None] - sources[None], axis=2).argmin(axis=1)]
         assert (np.einsum("ij,ij->i", normals, centroids - nearest) > 0).all()
 
@@ -425,12 +418,12 @@ def test_AC_11_4_two_separate_globes_face_away_from_their_own_source_not_from_th
     """Winding by the power-weighted centre (the middle of the two globes) would turn the inner half of each globe
     inward; the nearest source gets both whole globes right. The second globe is also modelled inside out."""
     pkg = load(tmp_path, "two-globes", lamp_sources=2)
-    plans, (cover,) = plan(pkg)
-    assert cover.sources == (0, 1) and len(cover.primitives) == 2
+    _, (cover,), found = glows(pkg)
+    assert cover.sources == (0, 1) and len(cover.primitives) == 2 and [g.primitive for g in found] == list(cover.primitives)
     assert cover.centre == pytest.approx(fixturegen.LAMP, abs=1e-9)  # between the globes
     towards_the_middle = 0
-    for rewound in cover.rewound:
-        normals, centroids = winding_normals(pkg, rewound.primitive, rewound.indices)
+    for glow in found:
+        normals, centroids = winding_normals(pkg, glow.primitive, glow.indices)
         towards_the_middle += int((np.einsum("ij,ij->i", normals, centroids - np.array(cover.centre)) < 0).sum())
     assert towards_the_middle > 0  # the inner halves face the middle, as they should: they face away from their own globe
     second = cover.primitives[1]  # modelled inside out: its own winding faces in
@@ -444,13 +437,13 @@ def test_AC_11_4_planning_never_changes_the_package(tmp_path):
     before = [(p.positions.copy(), None if p.normals is None else p.normals.copy(), p.indices.copy())
               for p in pkg.gltf.primitives]
     render_before = copy.deepcopy(pkg.render)
-    _, (cover,) = plan(pkg)
+    _, _, found = glows(pkg)
     for (positions, normals, indices), p in zip(before, pkg.gltf.primitives):
         assert (p.positions == positions).all() and (p.indices == indices).all()
         assert (p.normals is None) == (normals is None) and (normals is None or (p.normals == normals).all())
     assert pkg.render == render_before
-    for rewound in cover.rewound:
-        assert not np.shares_memory(rewound.indices, pkg.gltf.primitives[rewound.primitive].indices)
+    for glow in found:
+        assert not np.shares_memory(glow.indices, pkg.gltf.primitives[glow.primitive].indices)
 
 
 # -- determinism and cost -----------------------------------------------------------------------------------------------

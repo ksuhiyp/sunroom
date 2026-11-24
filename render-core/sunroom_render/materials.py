@@ -13,7 +13,7 @@ caller (the scene loader) sets them on a pyluxcore scene. Cases are checked in t
 An emissive material (a light-source shape, `emissiveFactor`) is mapped by the same cases: the factor is visual only and
 changes nothing. The light of a light-source shape comes from its `lights.mesh[]` entry, as `emission_props` (the scene
 loader adds it to the material of each primitive the entry covers). A lamp's glow, which only the camera sees and which
-lights nothing, is `glow_props` (Plan 4, AC-11-4).
+lights nothing, is `camera_glow_props` added to its glass, and its bulb `bulb_props` (Plan 4, AC-11-4).
 
 glTF defaults apply to absent fields. `metallicFactor` is not read: the contract writes metallic 1 only
 for mirrors, which are recognised by `extras.sh3d.kind`. Colours are linear already; images are sRGB.
@@ -53,6 +53,9 @@ MAX_KS = 0.999  # the base's compensation, 1 / (1 - ks), is taken at most at thi
 DEFAULT_IOR = 1.5  # KHR_materials_ior default
 UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's unlit outputs are for it
 UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
+# A camera-only bulb's archglass (`bulb_props`): an interior IOR just above 1 gives a Fresnel reflection of about 2.5e-7, so
+# LuxCore stops a ray at it now and then (where the camera sees the emission) while what it passes stays all but whole
+BULB_IOR = 1.001
 _OPACITY_MODES = ("BLEND", "MASK")  # contract section 2: alpha is cut-out opacity, never transmission
 
 
@@ -223,21 +226,31 @@ def emission_props(name: str, colour: list[float], power_W: float, efficacy: flo
     }
 
 
-def glow_props(name: str, colour: list[float], power_W: float, efficacy: float) -> dict[str, object]:
-    """Material `name` as a glow that only the camera sees (Plan 4 spec section 12, "keep-glow"): black (`matte`, `kd`
-    0), emitting `power_W` watts in `colour` as `emission_props` does, never picked by direct-light sampling, invisible to
-    every bounced ray (diffuse, glossy, specular: so it shows in no mirror) and passing every shadow ray
-    (`transparency.shadow` 1). So it lights nothing and shades nothing: the lamp's sphere light lights the room as before.
-    A camera ray that meets it stops there, so whatever is behind it (the hidden glass, the light inside) is not seen."""
+def camera_glow_props(name: str, colour: list[float], power_W: float, efficacy: float) -> dict[str, object]:
+    """Emission of `power_W` watts in `colour` (`emission_props`) that only the camera sees, to add to material `name`: never
+    picked by direct-light sampling and hidden from every bounced ray (`visibility.indirect.*`, which in LuxCore 2.10.1
+    hides an emission only, never the surface), so it lights nothing and shows in no mirror; the material is otherwise
+    unchanged for every ray (Plan 4 spec section 12, "keep-archglow"). LuxCore adds a surface's emission only where a ray
+    stops at it: on `archglass` that is where it reflects, at least a quarter of the camera's samples (it passes the
+    others through, `ArchGlassMaterial_GetPassThroughTransparency`), so lamp glass shows its glow at that share."""
     material = f"scene.materials.{name}"
     return {
-        f"{material}.type": "matte",
-        f"{material}.kd": [0.0, 0.0, 0.0],
-        f"{material}.transparency.shadow": [1.0, 1.0, 1.0],
-        **{f"{material}.visibility.indirect.{kind}.enable": False for kind in ("diffuse", "glossy", "specular")},
         **emission_props(name, colour, power_W, efficacy),
+        **{f"{material}.visibility.indirect.{kind}.enable": False for kind in ("diffuse", "glossy", "specular")},
         f"{material}.emission.directlightsampling.type": "DISABLED",
     }
+
+
+def bulb_props(name: str, colour: list[float], power_W: float, efficacy: float) -> dict[str, object]:
+    """Material `name` as a bulb only the camera sees and every other ray goes through (Plan 4): `archglass` passing all
+    (`kt` 1), reflecting `kr` 1 x the Fresnel term of an interior IOR of BULB_IOR, about 2.5e-7, plus `camera_glow_props`.
+    Entering it, LuxCore's archglass passes a ray through three times in four at 4/3 its weight and stops it the fourth
+    time, reflecting nearly nothing: on average a bounced or shadow ray goes on as if the bulb were not there (unbiased;
+    leaving it costs the same 2.5e-7), and a mirror shows what is behind it. A camera ray stopped there sees the bulb's
+    emission, so the bulb glows at a quarter of its emission over what is behind it."""
+    material = f"scene.materials.{name}"
+    return {f"{material}.type": "archglass", f"{material}.kt": [1.0, 1.0, 1.0], f"{material}.kr": [1.0, 1.0, 1.0],
+            f"{material}.interiorior": BULB_IOR, **camera_glow_props(name, colour, power_W, efficacy)}
 
 
 def _scale(texture: str, source: str, factor: float | list[float]) -> dict[str, object]:

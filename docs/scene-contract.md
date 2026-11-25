@@ -488,7 +488,9 @@ What gets written:
     for that run; the scene cache does not key on it, so that run is its own process. The baseline of the light check
     (`compare.py --calibration` and the lamp cases, `gpu-noglow\`) is this switch.
   - **Exposure and white balance:** a glow's pixels carry `EMISSION` above 0, so the light mask (§13) leaves them out: the
-    glow moves neither the incident meter nor W.
+    glow's own pixels do not enter the meter or W. On the lamp cases the incident reading with the glow on over off is 0.9915
+    to 1.0006 and W moves by Δuv 0.00002 at most (`docs/phase2-log.md`, “Plan 4”): the glow changes the path sampling, so
+    that is probably render noise, not light the glow adds.
   - **Checked** (TH-50, AC-11-4): the room's light with the glow on over the glow off, per patch of a lamp calibration home
     (below) within `checks.lampLightChangeMax` (0.05); on the WSL fixtures (`test_lamp_glow.py`, CPU, a small lamp body of
     each class in a closed box) within `checks.lampLightChangeFixtureMax` (0.08). Figures: `docs/phase2-log.md`, “Plan 4”.
@@ -828,14 +830,15 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
     lamp's) never moves W. **Day only**: it runs when the scene's sun is on; with the sun off W = W_d exactly (stricter
     than spec §5.5's “the same code”, with the same outcome: the only bounce is the lamps'). The meter is read with the
     final W, the previews measure W as the final does ([TH-48]: last preview against final, Δuv 0.003), and a glow's pixels
-    (`EMISSION` above 0) are outside the mask, so the lamps' glow moves neither W nor the reading. `INDIRECT_DIFFUSE` is a
+    (`EMISSION` above 0) are outside the mask, so the glow's own pixels do not enter W or the reading (the lamp cases' incident readings, glow on over off, are 0.9915 to
+    1.0006, probably render noise; their W moves by Δuv 0.00002 at most). `INDIRECT_DIFFUSE` is a
     film output of every job (`engine.film_outputs`, read by type, never by output number). It is the diffuse light that
     reached a surface after at least one bounce, times its albedo; glossy and glass surfaces book their light elsewhere
     (`INDIRECT_GLOSSY`, `INDIRECT_SPECULAR`), so over a whole frame direct plus indirect is only 0.73 to 0.85 of RGB, and W_t
     is measured only on the near-neutral, mostly matte pixels. Measured (run `20261125-024031`, `docs/phase2-log.md`):
     Example7's wall box b* −4.50 by day, −3.05 at the low sun and −6.57 at dusk (23 Nov −7.12, −9.99, −12.95; [TH-51]
-    at least −8); six day cases moved toward a higher CCT, four of them at the cap; every night case, and Tiny Flat
-    (near-neutral pixels 0.3 % of the image), kept W_d.
+    at least −8); six of the eight day cases moved toward a higher CCT, four of them at the cap; every night case, Tiny Flat
+    (near-neutral pixels 0.3 % of the image) and `example7-lamps-day` (W_t is W_d there, 4,673 K) kept W_d.
   - **Adaptation:** `display` adapts `radiance` and `sky_radiance` in CAT16 cone space (Rec. 709 → XYZ → cone space →
     per-cone gains → back) from W part way toward D65, Rec. 709's white, at degree D = `tone.whiteBalanceDegree` (0.85): the
     light W keeps (1 − D) of its tint (15 %). D = 0 or W = D65 leaves a pixel unchanged, and luminance 1 keeps the exposure. The matrix is applied with no clip, and the result clipped once after the sky take-out
@@ -922,8 +925,11 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
 - **The comparison cases** (`ComparisonCases`): the cases of the look fixes plus, since Plan 3, **`example7-low-sun`** (a
   clone of Example7 at the time its sun first drops to 15° after noon on the camera's date: LuxCore's sun is r/g 1.86
   there) and **`example7-dusk`** (4°, with the ceiling light on: mixed light), eleven with `rent-A9`. They test the white
-  balance where it is riskiest, cancelling golden-hour warmth and mixed light. Each case also has a YafaRay reference
-  (`yafaray.png`, `case.json` `yafarayPng`; `yafarayNote` when it cannot render).
+  balance where it is riskiest, cancelling golden-hour warmth and mixed light. Since Plan 4 three **lamp cases** follow, each
+  a camera aimed at lamps (`lamp_views.py`): `example7-lamps-night`, `example7-lamps-day` and `alps-hotel-lamps-night`, so
+  14 cases with `rent-A9`. `modern-flat-lamps-night` is defined in `ComparisonCases` and left out of Plan 4's runs: SunFlow
+  stopped at the 10 h cap twice without finishing its reference (a 64 × 64 tail tile on one core). Each case also has a
+  YafaRay reference (`yafaray.png`, `case.json` `yafarayPng`; `yafarayNote` when it cannot render).
 - **The look checks** (UC-41, AC-41-3; `compare.py --summary`, bars in `checks` of `config/tunables.json`): the bands
   (b) `nightOverDayMin`/`Max` 0.35/0.70 and (c) `windowClipMax` 0.01 (band (a) is removed: the summary prints the ratio to
   SunFlow for information only), `blackPercentileMin`/`Max` 2/25 (TM5), `flatWhiteMax` 0.001 (TM6), `dayCardStopsMax`

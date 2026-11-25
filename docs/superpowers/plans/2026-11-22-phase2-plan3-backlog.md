@@ -9,7 +9,8 @@ forward notes and the smaller items Plan 3 left (Task 19, `docs/phase2-log.md`, 
 **Plan 4 update (25 Nov 2026, `docs/phase2-log.md`, “Plan 4”).** Plan 4 took two of these: the lamp finding (MT10) and CW1's
 tone part. Each is marked below as *Done in Plan 4* with what is left, and the new items are at the end under “From Plan 4”.
 Plan 4's verdicts (run `20261125-024031`): CW1, CW2, CW4, CW5, CW6, EX3, EX5, TM3, MT10, MT6, MT7, LT1 and LT6 pass; IQ2
-passes as “same or fewer”. IQ3, the material and lamp translation's other items, lenses and the Phase 2 gate stay open.
+passes as “same or fewer”. All 13 marks that failed in the final summary (`cw1` seven times included) are accepted by him.
+IQ3, the material and lamp translation's other items, lenses and the Phase 2 gate stay open.
 
 ## TONE fail moved here with Suhayb's OK (spec §8 item 2)
 
@@ -103,7 +104,8 @@ Written down in `docs/superpowers/specs/2026-11-22-phase2-plan3-eye-look-design.
   whole width), needs Suhayb. **Plan 4 (25 Nov): kept accepted** at 33.5 % and 70.8 %.
 - **The `cw1` mark fails on six day cases** because its assumption (neutral surfaces under the one light W measures) fails in
   mixed light and with slightly tinted albedos; until it is redefined, read it with the CW1 eye verdict. **Plan 4 (25 Nov):
-  it fails on 7 of the 8 day cases** (0.252 to 2.60, bar 0.25) although CW1 passes by eye; see “From Plan 4”.
+  it fails on 7 of the 8 day cases** (0.252 to 2.60, bar 0.25) although CW1 passes by eye; Suhayb accepted the seven marks;
+  see “From Plan 4”.
 - **YafaRay is one data point with SunFlow, not two** (it shares SunFlow's sun model and has no indirect light); the rulebook says
   so.
 - **Flaky tests** (`render-core/tests/test_scene_loader.py`, not made by Plan 3): the GPU variant of the sky-layer marks test
@@ -137,13 +139,19 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
   from a separate camera pass.
 - **Lamp coverage for inside-glass and bare lamps.** The design asked for at least two lamps of each class that glows between the
   comparison cases; with `modern-flat-lamps-night` left out, inside-glass lamps have one judgeable lamp and bare lamps none in a
-  case (only `calib-lamp-bare` shows one). Either a SunFlow reference for that case (it stopped at its 10 h cap twice on its last
-  64 × 64 tile; about an hour of work for a GPU-only path that lets a lamp case skip SunFlow, YafaRay still trying) or another
-  view or home for the two classes.
-- **`cw1` redefined while the cap stays.** The mark fails on 7 of 8 day cases (0.252 to 2.60, bar 0.25) although CW1 passes by
-  eye. Causes, measured by changing one rule at a time: the 0.010 cap (Alps Hotel 1.46 shipped, 0.12 with the cap lifted), W
-  keeping W_d's Duv (dusk 0.40 against 0.15 and low sun 0.30 against 0.11 with W = W_t), and two regions nearly neutral before
-  balance (Modern Flat and its ceiling-off pair, C*ab 1.5 and 1.8, under which the ratio swings). The mark needs a definition
+  case (only `calib-lamp-bare` shows one). Three ways:
+  - **A SunFlow reference for that case.** SunFlow was stopped three times by its time caps (7,200 s, 10,800 s and 36,000 s),
+    each time on its last 64 × 64 tile; a run of up to 24 h may still not finish, and no other Windows run could go meanwhile.
+  - **A GPU-only path**: a change to the Windows test lets this case skip SunFlow (YafaRay still tries), so its page shows GPU
+    before and GPU new. About an hour of work and renders, plus a review.
+  - **Another view or home** for the two classes.
+- **`cw1` redefined while the cap stays.** The mark fails on 7 of 8 day cases (0.252 to 2.60; bar 0.25, which is (1 − D) +
+  `checks.neutralChromaSlack` 0.10) although CW1 passes by eye, and Suhayb accepted the seven marks on 25 Nov (“Accept the 7
+  misses”), so this is a measure to fix, not a look fault. Causes, measured by changing one rule at a time: the 0.010 cap
+  explains Alps Hotel only (1.46 shipped, 0.12 with the cap lifted); W keeping W_d's Duv explains dusk and low sun (0.40 against
+  0.15 and 0.30 against 0.11 with W = W_t); two regions are nearly neutral before balance (Modern Flat and its ceiling-off pair,
+  C*ab 1.5 and 1.8, under which the ratio swings); Tiny Flat's W_t region is under 1 % of its image (W = W_d) and
+  `example7-lamps-day` is 0.002 over the bar. The mark needs a definition
   that holds with the cap and the Duv rule; lifting the cap is the other way and would move Alps Hotel's white wall to 240.0.
 - **The `cw1` diagnosis script is not in git.** The table of the log (W changed one rule at a time: cap lifted, W = W_t) came from
   a script that was never committed; put one under `plugin/tools` if the redefinition is taken up.

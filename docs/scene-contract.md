@@ -430,6 +430,68 @@ What gets written:
   and brighten tinted lamps (measured 1.7× for (1, 0.5, 0.25)); with `false` the light's
   radiance is power × colour per channel, as SunFlow's L ∝ c · h. The glTF line above stays as it
   is: glTF's colour and intensity semantics (unit colour, candela) are separate from this.
+  *Lamps that are on glow, for the camera only* (Plan 4, renderer 0.5.0; AC-11-4, TH-50; `lamps.py`,
+  `scene_loader._add_lamps`, `materials.camera_glow_props` and `bulb_props`; Suhayb's pick of 24 Nov 2026, spec §12,
+  “keep-archglow”). Every entry stays the sphere light above, at its full `power_W`, so the room's light, shadows and
+  reflections are renderer 0.4.0's. What is added lights nothing and only the camera sees it.
+  - **The lamp plan** (`lamps.plan_lamps`; geometry only, no LuxCore; the package is never changed). For each entry with
+    power above 0 and a colour that is not black, `lamps.rays` (200) directions, a Fibonacci sphere (the lamp recon's,
+    `docs/audit/lamp-recon/`), are cast from the source against the primitives of the light's own `objects[].nodes` only,
+    and the first hit says what surrounds the light: a miss, glass, or anything else. **Glass** is what the renderer draws
+    as glass (§5): `KHR_materials_transmission` above 0, no readable base-colour texture, not a mirror. A primitive the
+    source sits on (its nearest triangle closer than `lamps.sitsOnMax_m`, 5 mm: a bulb or a socket) is left out of the
+    casting. The **kind**: rays that miss are at least `lamps.bareMissMin` (0.80) → a *bulb*; else glass first hits at
+    least `lamps.coverGlassMin` (0.20) → a *cover*; else a source with a body → a *bulb*; a source with no body (no object
+    or no triangles) → *none*, the sphere light only, as before; a source at 0 W or black → nothing at all. A cover's
+    glass is every primitive that at least `lamps.coverPrimitiveShareMin` (0.01) of the rays hit first, and any glass the
+    source sits on; a lamp object has one cover. For the tools only, `lamps.detail_class` splits the kinds as the recon
+    did: inside glass (glass first hits at least 0.50), glass plus opaque, bare, open shade or hood (misses at least
+    0.10), nearly closed. The kinds per golden home are in `docs/phase2-log.md`, “Plan 4”.
+  - **Glowing covers.** The glass is drawn exactly as the package has it: the same `archglass`, with its winding, vertex
+    normals and UVs, because LuxCore takes archglass's side, and so what it lets through, from the shading normal. The
+    glass the light *leaves* through also glows (`lamps.plan_glows`): the same rays go on through the body; a ray that
+    crosses only glass gives the primitive it leaves by the source's watts times what the glass passes (the product of
+    its `kt`); a ray that meets an opaque part first bounces off it (`lamps.coverBounceRays`, 16 rays); a glass primitive
+    that at least `coverPrimitiveShareMin` of the watts leave through glows on its exit triangles. A glow's watts and
+    colour are the light that leaves through that primitive today (the source's `color` times that glass's
+    transmission), shared by where the rays leave, not by area. Its triangles become mesh, object and material
+    `g<primitive>`, the primitive's own material plus emission (as a mesh light's: efficacy η, `normalizebycolor` false),
+    and the rest of the primitive is drawn as before. The emission is **for the camera only**: hidden from every
+    bounced ray (`visibility.indirect.diffuse`, `glossy` and `specular` `.enable` false) and never sampled as a light
+    (`emission.directlightsampling.type` DISABLED), so it lights nothing and a mirror shows the lamp as it did without
+    the glow. The lamp's inside (bulb, fitting) shows through the glowing glass: it is not frosted (LuxCore 2.10.1 has no
+    surface the camera sees that bounced rays pass through; a frosted look would need the glow composited from a camera
+    pass, a later plan). A mesh light's primitive that a glow would cover is left to the mesh light, with a note.
+  - **Emission direction:** both sides. LuxCore takes a triangle light's side from the same shading normal as archglass's
+    side, so a one-sided glow could face away only by turning the glass. The glow goes through a uniform white
+    `emission.mapfile` (`GLOW_MAP_FILE`) at `emission.gain` 4π (`materials.GLOW_MAP_GAIN`): a mapped emitter skips the
+    side test and spreads its watts over the whole sphere (measured 1/12.6 of the one-sided radiance without the gain).
+  - **How bright it shows:** LuxCore adds an emission only where a ray stops. An opaque surface stops camera rays on
+    both sides; archglass stops them on its front side only, on a quarter of the samples at normal incidence (it passes the
+    rest). So glass shows its glow at about a quarter of the planned radiance (measured 0.25 to 0.26; it can be up to
+    three quarters at grazing angles), on its front side, and speckled before the denoiser.
+  - **Bulbs.** A bulb-kind source: the mesh it sits on, glass or opaque, glows, all of it, with the source's watts
+    (`lamps.sitsOnGlows` 1; no sphere is added); with `sitsOnGlows` 0 it stays as drawn and the sphere bulb has the
+    radius `lamps.bulbMinRadius_m` (1.2 mm) only. Without such a mesh the bulb is a sphere `b<k>` (k the index in
+    `lights.point`) at the source, an icosphere of `lamps.bulbSubdivisions` (2: 320 triangles), of radius
+    max(`bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` (0.5) × d)), d the distance to the nearest triangle of the
+    body: the fraction keeps it inside the body, the floor keeps it about a pixel at 1024 × 768 from 2 m. Its material
+    (`bulb_props`) is `archglass` with `kt` 1, `kr` 1 and interior IOR 1.001, plus the camera-only emission at the
+    source's full `power_W` and colour. Every ray but the camera's goes through it (LuxCore's archglass stops a quarter of
+    the rays, reflects about 2.5e-7, and passes the rest at 4/3 weight), so it neither blocks light nor shows black in a
+    mirror, and the camera sees it on a quarter of its samples. It does not carry the source's light: the sphere light still
+    does, so shadows do not sharpen.
+  - **What stays a sphere light:** every source, at its full watts, whatever it became (cover, bulb or none). Nothing
+    replaces a sphere light.
+  - **`lamps.glow`** (`config/tunables.json`: 1 or 0, a number because the exporter's config test reads numbers): 0 plans
+    and adds nothing, renderer 0.4.0's lamps. The CLI's `render --no-glow` (tools only; not on the protocol) sets it to 0
+    for that run; the scene cache does not key on it, so that run is its own process. The baseline of the light check
+    (`compare.py --calibration` and the lamp cases, `gpu-noglow\`) is this switch.
+  - **Exposure and white balance:** a glow's pixels carry `EMISSION` above 0, so the light mask (§13) leaves them out: the
+    glow moves neither the incident meter nor W.
+  - **Checked** (TH-50, AC-11-4): the room's light with the glow on over the glow off, per patch of a lamp calibration home
+    (below) within `checks.lampLightChangeMax` (0.05); on the WSL fixtures (`test_lamp_glow.py`, CPU, a small lamp body of
+    each class in a closed box) within `checks.lampLightChangeFixtureMax` (0.08). Figures: `docs/phase2-log.md`, “Plan 4”.
 - **Mesh lights** → emissive material in glTF (visual) and `lights.mesh[]` with `power_W`,
   colour, area and `visibleToCamera`.
   *Renderer note (LuxCore, `render-core`):* the renderer reads `lights.mesh[]`, not `emissiveFactor`. The primitives
@@ -592,6 +654,15 @@ With the same shape in both engines the light-shape factor is 1, so `plugin/tool
 Pass criteria: AC-11-1 (power 0 or off = no contribution), AC-11-3 (ordering and hue follow the
 table), AC-19-1 (ceiling light on/off).
 
+**Lamp homes (Plan 4, AC-11-4, TH-50).** One calibration home per class of lamp that glows, in the same room and with
+patches in the same way (`CalibrationScenes`, `-Dsunroom.calibration=true`): `calib-lamp-glass` (a lamp inside glass),
+`calib-lamp-glass-opaque` (glass plus opaque), `calib-lamp-shade` (an open shade or hood) and `calib-lamp-bare` (a bare
+bulb). Each has the far wall's patch and the one of the floor or the ceiling that its lamp lights directly (`"lamp": true`
+in `patches.json`). They are the catalog's first lamp of the class where it has one (Wall uplight, Floor uplight); the
+catalog has none inside glass and its only bare light is the Minimal floor lamp, so those two take Alps Hotel's own lamps
+(a wall spotlight, the candlestick): the bare home's lamp is not a catalog lamp of SH3D 7.6.1. `compare.py --calibration`
+renders each lamp home twice, with the glow and with `--no-glow`, and writes the ratio per patch against TH-50.
+
 ## 9. Quality presets
 
 `quality.preset` maps to fixed engine stops (AC-21-1). The values live in `config/tunables.json`
@@ -736,11 +807,35 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   - **W**, the white point, is the colour of the light the scene's sources send straight to the visible surfaces: per
     pixel e = S / A (the surface's colour divided out), and W the mean of the chromaticities e / Y(e) weighted by
     Y(A) × √Y(e) over the mask's pixels with Y(e) above `tone.directLightFloor` (0.001) × the 99th percentile of Y(e),
-    scaled to luminance 1. Never Σ S / Σ A: a shaded wall's colour would enter the denominator only. Light that has
-    bounced is left out on purpose, so a coloured room does not tint the image (and so CW1's tone part fails where bounced
-    skylight lights the walls: backlog). With fewer than `tone.meterMinShare` (1 %) of the image in the mask there is no W
+    scaled to luminance 1. Never Σ S / Σ A: a shaded wall's colour would enter the denominator only. W_d leaves bounced
+    light out on purpose, so a coloured room does not tint the image; by day the sky's bounce may move it (next item,
+    renderer 0.5.0). With fewer than `tone.meterMinShare` (1 %) of the image in the mask there is no W
     and no reading: the image is toned unbalanced with the reflected meter and the note “white balance off: nothing in view
     to measure the light on” (once; not when the film has no light at all).
+  - **By day W also counts the sky's bounced light** (Plan 4, renderer 0.5.0; AC-31-5; `white_point.meter`,
+    `sky_bounce_white`, `total_light_region`; `docs/decisions.md`, 24 Nov). The W above is W_d, the direct light's. W_t is
+    the same weighted mean over the **near-neutral** surfaces of the *total* light, t = (`DIRECT_DIFFUSE` +
+    `INDIRECT_DIFFUSE`) / A: pixels of the light mask whose albedo has its highest channel at most
+    `tone.neutralAlbedoRatioMax` (1.1) times its lowest, with a finite `INDIRECT_DIFFUSE` and Y(t / A) above
+    `tone.directLightFloor` × its 99th percentile; with fewer than `tone.meterMinShare` of the image there, W = W_d. W moves
+    from W_d **toward a higher correlated colour temperature only** (the sky's side): W = W_d when CCT(W_t) is not above
+    CCT(W_d), CCT and Duv being Krystek's locus in CIE 1960 uv (`colorimetry.cct_duv`, Plan 4's one definition). Otherwise
+    W is the point at W_d's Duv whose CCT, in mired, goes from W_d's toward W_t's by a weight: 1 while |Duv(W_t) −
+    Duv(W_d)| is at most `tone.skyBounceDuvMax` (0.005), falling linearly to 0 at twice it, so a green or magenta room's
+    bounce, which is tinted off the curves, leaves W_d and W does not jump as a preview's noise crosses the edge. W
+    stops at Δuv `tone.skyBounceMoveMax` (0.010, kept by Suhayb on 24 Nov) from W_d along that path: a blue room's bounce
+    has the sky's chromaticity, so no band stops it, and the cap bounds what it can do. A warm bounce (a wood floor, a
+    lamp's) never moves W. **Day only**: it runs when the scene's sun is on; with the sun off W = W_d exactly (stricter
+    than spec §5.5's “the same code”, with the same outcome: the only bounce is the lamps'). The meter is read with the
+    final W, the previews measure W as the final does ([TH-48]: last preview against final, Δuv 0.003), and a glow's pixels
+    (`EMISSION` above 0) are outside the mask, so the lamps' glow moves neither W nor the reading. `INDIRECT_DIFFUSE` is a
+    film output of every job (`engine.film_outputs`, read by type, never by output number). It is the diffuse light that
+    reached a surface after at least one bounce, times its albedo; glossy and glass surfaces book their light elsewhere
+    (`INDIRECT_GLOSSY`, `INDIRECT_SPECULAR`), so over a whole frame direct plus indirect is only 0.73 to 0.85 of RGB, and W_t
+    is measured only on the near-neutral, mostly matte pixels. Measured (run `20261125-024031`, `docs/phase2-log.md`):
+    Example7's wall box b* −4.50 by day, −3.05 at the low sun and −6.57 at dusk (23 Nov −7.12, −9.99, −12.95; [TH-51]
+    at least −8); six day cases moved toward a higher CCT, four of them at the cap; every night case, and Tiny Flat
+    (near-neutral pixels 0.3 % of the image), kept W_d.
   - **Adaptation:** `display` adapts `radiance` and `sky_radiance` in CAT16 cone space (Rec. 709 → XYZ → cone space →
     per-cone gains → back) from W part way toward D65, Rec. 709's white, at degree D = `tone.whiteBalanceDegree` (0.85): the
     light W keeps (1 − D) of its tint (15 %). D = 0 or W = D65 leaves a pixel unchanged, and luminance 1 keeps the exposure. The matrix is applied with no clip, and the result clipped once after the sky take-out
@@ -822,7 +917,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   “reflected”, `whitePoint`, `autoEV` and `exposureEV` the job was toned with), so a re-tone, the look pages and a later
   curve change can reproduce a job's look. `done.exposure` carries `whitePoint` and `meter` (`docs/protocol-v1.md` §3.4). A
   renderer 0.4.0 run with `--measure` (tools only: `compare.py` passes it) also writes `measure.npz` beside it: the raw
-  film's `direct`, `albedo` and `emission`, (height, width, 3) float32, uncompressed, never on the protocol path.
+  film's `direct`, `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`), (height, width, 3)
+  float32, uncompressed, never on the protocol path: what a tool needs to measure W_d and W_t again.
 - **The comparison cases** (`ComparisonCases`): the cases of the look fixes plus, since Plan 3, **`example7-low-sun`** (a
   clone of Example7 at the time its sun first drops to 15° after noon on the camera's date: LuxCore's sun is r/g 1.86
   there) and **`example7-dusk`** (4°, with the ceiling light on: mixed light), eleven with `rent-A9`. They test the white

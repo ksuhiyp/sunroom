@@ -928,7 +928,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   balance where it is riskiest, cancelling golden-hour warmth and mixed light. Since Plan 4 three **lamp cases** follow, each
   a camera aimed at lamps (`lamp_views.py`): `example7-lamps-night`, `example7-lamps-day` and `alps-hotel-lamps-night`, so
   14 cases with `rent-A9`. `modern-flat-lamps-night` is defined in `ComparisonCases` and left out of Plan 4's runs: SunFlow
-  stopped at the 10 h cap twice without finishing its reference (a 64 × 64 tail tile on one core). Each case also has a
+  was stopped three times by its time caps (7,200 s, 10,800 s and 36,000 s, 24 to 25 Nov) without finishing its reference,
+  each time on its last 64 × 64 tile (one core). Each case also has a
   YafaRay reference (`yafaray.png`, `case.json` `yafarayPng`; `yafarayNote` when it cannot render).
 - **The look checks** (UC-41, AC-41-3; `compare.py --summary`, bars in `checks` of `config/tunables.json`): the bands
   (b) `nightOverDayMin`/`Max` 0.35/0.70 and (c) `windowClipMax` 0.01 (band (a) is removed: the summary prints the ratio to

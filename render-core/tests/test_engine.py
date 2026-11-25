@@ -884,6 +884,62 @@ def test_one_oidn_run_per_job(tmp_path, probe):
     assert oidn_runs(tmp_path / "job") == 1
 
 
+def test_UC_20_the_oidn_step_takes_the_configured_sharpness():
+    """LuxCore's INTEL_OIDN blends `sharpness` x (raw - denoised) back; the renderer sets it from config (0: none)."""
+    assert CONFIG.tunables["render"]["denoiseSharpness"] == 0.0
+    for gpu in (True, False):
+        assert luxcore_settings(gpu=gpu, denoise=True).Get("film.imagepipelines.1.0.sharpness").GetFloat() == 0.0
+        other = {**CONFIG.tunables, "render": {**CONFIG.tunables["render"], "denoiseSharpness": 0.1}}
+        assert luxcore_settings(gpu=gpu, denoise=True, tunables=other).Get(
+            "film.imagepipelines.1.0.sharpness").GetFloat() == pytest.approx(0.1)
+        assert not any(name.endswith(".sharpness")
+                       for name in luxcore_settings(gpu=gpu, denoise=False).GetAllNames("film.imagepipelines."))
+
+
+def denoised_and_raw_pipelines(tmp_path, tunables):
+    """Renders the fixture room (no sun) on the CPU to 16 samples per pixel with the job's own denoising settings plus
+    two extra pipelines on the same film, pure OIDN (sharpness 0.0, index 2) and the raw film (index 3), each read
+    through a film output of its own; returns the job's linear pipeline (1) and those two, as float64 arrays."""
+    pkg = engine.parse_package(engine.read_package(fixturegen.make_package(tmp_path / "pkg", sun=False)))
+    scene, _ = engine.build_scene(pkg, tmp_path / "work", CONFIG)
+    settings = luxcore_settings(gpu=False, denoise=True, tunables=tunables)
+    extra = {"batch.haltspp": 16,
+             "film.imagepipelines.2.0.type": "INTEL_OIDN", "film.imagepipelines.2.0.sharpness": 0.0,
+             "film.imagepipelines.3.0.type": "TONEMAP_LINEAR", "film.imagepipelines.3.0.scale": 1.0}
+    for number, index in ((20, 1), (21, 2), (22, 3)):  # output numbers the job (film_outputs) does not use
+        extra |= {f"film.outputs.{number}.type": "RGB_IMAGEPIPELINE", f"film.outputs.{number}.index": index,
+                  f"film.outputs.{number}.filename": str(tmp_path / f"pipeline-{index}.exr")}
+    for name, value in extra.items():
+        settings.Set(pyluxcore.Property(name, value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    session.Start()
+    while not session.HasDone():
+        time.sleep(0.05)
+        session.UpdateStats()
+    session.Stop()
+    film = session.GetFilm()
+    images = []
+    for index in (1, 2, 3):
+        image = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, image, index)
+        images.append(image.astype(np.float64))
+    return images
+
+
+def test_UC_20_AC_20_1_the_denoised_image_holds_none_of_the_raw_film(tmp_path, probe):
+    """LuxCore's default sharpness 0.1 put a tenth of the raw pixel back (each firefly at a tenth of its strength). With
+    the configured 0 the job's denoised image (pipeline 1) is pure OIDN (an extra pipeline at sharpness 0, on the same
+    film); with sharpness 0.1 it is that plus 0.1 x (raw - denoised), so LuxCore honours the property and the 0 case is
+    not vacuous (the Plan 5 trial's sharpness_check fitted 0.1000)."""
+    job, pure, raw = denoised_and_raw_pipelines(tmp_path / "zero", CONFIG.tunables)
+    assert np.abs(job - pure).max() <= 1e-5 * raw.max()
+    assert np.abs(raw - pure).mean() > 0  # the raw film differs from the denoised one, so the check can fail
+    tenth = {**CONFIG.tunables, "render": {**CONFIG.tunables["render"], "denoiseSharpness": 0.1}}
+    job, pure, raw = denoised_and_raw_pipelines(tmp_path / "tenth", tenth)
+    assert np.abs(raw - pure).mean() > 0
+    assert np.abs(job - (pure + 0.1 * (raw - pure))).max() <= 1e-4 * raw.max()
+
+
 def no_rendering(*args, **kwargs):
     raise AssertionError("a re-tone must not render")
 

@@ -416,6 +416,10 @@ class RenderJob:
                    f"film.imagepipelines.{PREVIEW}.0.scale": 1.0}
         if denoise:
             values[f"film.imagepipelines.{LINEAR}.0.type"] = "INTEL_OIDN"
+            # LuxCore's OIDN step adds `sharpness` (default 0.1) x (raw pixel - denoised pixel) back, so every firefly
+            # returned at a tenth of its strength (Plan 5 trial, fitted 0.1000); render.denoiseSharpness sets it, 0: none
+            values[f"film.imagepipelines.{LINEAR}.0.sharpness"] = float(
+                self._config.tunables["render"]["denoiseSharpness"])
         if gpu:
             values |= {"opencl.cpu.use": False, "opencl.gpu.use": True, "opencl.devices.select": gpu[0],
                        "opencl.native.threads.count": 0}  # GPU only: no CPU helper threads

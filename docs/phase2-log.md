@@ -2619,8 +2619,8 @@ Every source keeps its sphere light at full watts (keep-archglow), so "sphere li
 
 Every patch is within the bar; the largest deviation is +2.3 % (the candle's ceiling). The GPU ratios (0.998 to 1.023) are
 probably render noise: every sphere light is as it was, so the glow can only add what the camera sees. No GPU glow-off
-repeat render was made to measure that noise; the CPU fixtures' worst glow-on against glow-off pair at 1,024 samples was
-2.4 % (Task 7), the same size as +2.3 %. `lampMissed` and `lampLeftOut`
+repeat render was made to measure that noise; on the CPU, glow-off renders of one fixture at different seeds differed by up
+to 2.4 % at 1,024 samples (Task 7), the same size as +2.3 %. `lampMissed` and `lampLeftOut`
 are empty. Both uplights' wall patch is 6.0 % (glass plus opaque) and 6.2 % (shade) of its ceiling patch, above
 `LAMP_PATCH_MIN_SHARE` 0.05, so both wall rows count and [TH-50] does not rest on the ceiling patch alone. But the wall
 patch is close to that cut: a draft render (4.8 %) drops it.

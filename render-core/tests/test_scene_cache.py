@@ -142,8 +142,9 @@ APPLIED_TO_A_KEPT_SCENE = {"camera", "image"}  # read by `apply_camera`, which t
 
 def test_every_render_key_build_scene_reads_is_fingerprinted(tmp_path):
     """AC-40-2: a kept scene is reused for an equal fingerprint, so everything of the `SH3D_render` JSON that
-    `build_scene` bakes into the scene (the sun and sky of `environment`, the point and mesh lights of `lights`) must be
-    in the fingerprint's `render` part, or a home edited there would render with the old scene. Each key it reads with
+    `build_scene` bakes into the scene (the sun and sky of `environment`, the point and mesh lights of `lights`, the lamp
+    bodies of `objects`) must be in the fingerprint's `render` part, or a home edited there would render with the old
+    scene. Each key it reads with
     `[]` or `get` is changed in turn: the part must change. (`camera` and `image` are applied to a kept scene by
     `apply_camera`.) A guard, not a proof: keys `build_scene` only tests with `in` or walks with `items()` are not
     recorded (Recording); they are covered as far as they sit under a key that is."""
@@ -154,7 +155,7 @@ def test_every_render_key_build_scene_reads_is_fingerprinted(tmp_path):
     build_scene(package, tmp_path / "work", load_config())
 
     scene_reads = {path for path in reads if path[0] not in APPLIED_TO_A_KEPT_SCENE}
-    assert {path[0] for path in scene_reads} == {"environment", "lights"}
+    assert {path[0] for path in scene_reads} == {"environment", "lights", "objects"}  # objects: a lamp's body (Plan 4)
     assert {("lights", "point"), ("lights", "mesh"), ("lights", "area"), ("lights", "ceiling"), ("environment", "sun"),
             ("environment", "sky")} <= scene_reads
     assert {path[0] for path in reads} - {path[0] for path in scene_reads} == APPLIED_TO_A_KEPT_SCENE

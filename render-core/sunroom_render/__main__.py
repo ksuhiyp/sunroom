@@ -4,12 +4,13 @@
 `python -m sunroom_render` without arguments serves protocol v1 on stdin and stdout (sunroom_render.protocol): the
 mode the SH3D plugin starts.
 
-`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise] [--measure]`
+`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise] [--measure] [--no-glow]`
 renders one scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's
 shapes, ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and
 denoising come from the JSON's quality block unless an option overrides them (ruling R19). `--measure` also writes measure.npz,
-the raw light layers (DIRECT_DIFFUSE, ALBEDO, EMISSION) the white point is measured on, for tools; the protocol never
-writes it.
+the raw light layers (DIRECT_DIFFUSE, ALBEDO, EMISSION, INDIRECT_DIFFUSE) the white point is measured on, for tools; the protocol never
+writes it. `--no-glow` renders this run's lamps as renderer 0.4.0 did (`lamps.glow` 0, AC-11-4), for the tools' baseline;
+the protocol has no such option.
 
 `python -m sunroom_render fingerprint JSON` prints one JSON line, `{"fingerprint": ..., "parts": {...}}`: the scene
 fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
@@ -21,6 +22,7 @@ import json
 import os
 import signal
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
@@ -57,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="override the JSON's quality.denoise")
     render.add_argument("--no-denoise", dest="denoise", action="store_false", default=None,
                         help="override it the other way")
+    render.add_argument("--no-glow", action="store_true",
+                        help="render the lamps as renderer 0.4.0 did (lamps.glow 0), for this run only")
     fingerprint = commands.add_parser("fingerprint", help="print the scene fingerprint of a package, as a JSON line")
     render.add_argument("--measure", action="store_true",
                         help="also write measure.npz, the raw light layers, beside final.npz (for tools)")
@@ -64,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "fingerprint":
         return _fingerprint(args.json)
+    if args.no_glow:  # this process only: the scene cache does not key on lamps.glow, so it must not share a process
+        config = replace(config, tunables={**config.tunables, "lamps": {**config.tunables["lamps"], "glow": 0}})
 
     out = protocol_stdout()
 

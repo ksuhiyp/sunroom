@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """The look page tool (UC-41, AC-41-1, AC-41-2; Plan 3 Tasks 11-12): tone columns re-toned from one render, crops,
 the AgX-vs-PBR-Neutral round's pairs, and the rule pages."""
+import html
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -158,7 +159,9 @@ RULEBOOK = """# Look rules
 FIXTURE_CROPS = {"crops": [
     {"id": "c1-wall", "case": "c1", "box": [2, 2, 30, 20], "title": "Case 1: wall", "rules": ["CW7", "CW5", "MT3"],
      "curveRound": True, "teach": [{"rule": "MT3", "column": "sunflow", "verdict": "fail", "caption": "flat shine"},
-                                   {"rule": "MT3", "column": "new", "verdict": "pass", "caption": "grazing shine"}]},
+                                   {"rule": "MT3", "column": "new", "verdict": "pass", "caption": "grazing shine"},
+                                   {"rule": "MT3", "column": "before", "verdict": "fail", "caption": "dull shine"},
+                                   {"rule": "MT3", "column": "today", "verdict": "fail", "caption": "0.3.0 shine"}]},
     {"id": "c2-floor", "case": "c2", "box": [10, 10, 40, 30], "title": "Case 2: floor", "rules": ["CW7"],
      "curveRound": True, "teach": []}]}
 WINDOWS = "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\compare\\fixture"
@@ -190,11 +193,32 @@ def windows_of(path):
     return WINDOWS + "\\" + str(path).replace("/", "\\")
 
 
-def build(tmp_path, seed=3):
+def stored_image(folder, seed, shape=(48, 64)):
+    """A linear image in `folder`/final.npz with a white point of its own, as a renderer 0.4.0 job stores one: tone
+    record included, written the way the 23 Nov run's files are (AgX, the look fixes' reference luminance)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    light = np.float32([0.7, 0.9, 1.2]) * (30 + seed)
+    image = LinearImage((light * (0.2 + 0.6 * rng.random((*shape, 3)))).astype(np.float32), None, None, "auto",
+                        white_point=(light / (colorimetry.REC709_Y @ light)).astype(np.float32),
+                        metered_luminance=5.0 + seed,
+                        tone_record={"curve": "agx", "key": 0.18, "adaptation": 0.82, "referenceLuminance": 208.13,
+                                     "whiteBalanceDegree": 0.85})
+    image.save(folder / "final.npz")
+    return image
+
+
+def previous_run(tmp_path):
+    """The 23 Nov run as far as the fixture goes: c1 has an image, c2 is a case that did not exist then."""
+    previous = tmp_path / "previous"
+    return previous, stored_image(previous / "c1" / "gpu", seed=21)
+
+
+def build(tmp_path, seed=3, previous=None, crops=FIXTURE_CROPS):
     run = fixture_run(tmp_path)
     out = run / "look"
-    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), FIXTURE_CROPS, TUNABLES, out, seed,
-                                    windows=windows_of)
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, seed,
+                                    windows=windows_of, previous=previous)
     return run, out, result
 
 
@@ -237,18 +261,25 @@ def rule_block(html_text, rule_id):
     return html_text[start:end if end > 0 else len(html_text)]
 
 
-def test_AC_41_2_columns_are_new_today_sunflow_yafaray_with_neutral_on_colour_rules(tmp_path):
-    _, out, _ = build(tmp_path)
+def test_AC_41_2_columns_are_new_before_sunflow_yafaray_with_neutral_on_colour_rules(tmp_path):
+    # Plan 4 Task 13, on purpose: "GPU before" (the 23 Nov image, or the lamps not glowing) replaces 0.3.0's "GPU today"
+    # on the rule pages, because Plan 4's question is whether the new image is a regression against the last one Suhayb
+    # judged; the 0.3.0 look is kept for the teaching page only (test below).
+    previous, _ = previous_run(tmp_path)
+    _, out, _ = build(tmp_path, previous=previous)
     colour = (out / "1-colour.html").read_text(encoding="utf-8")
     cw7 = " ".join(captions(rule_block(colour, "CW7")))
     assert look_pages.LABELS["other"] == "AgX"  # the curve that does not ship, beside the one that does
-    for label in ("GPU new", "GPU today", "SunFlow", "YafaRay", "AgX"):
+    for label in ("GPU new", "GPU before", "SunFlow", "YafaRay", "AgX"):
         assert label in cw7, label
+    assert cw7.index("GPU new") < cw7.index("GPU before") < cw7.index("SunFlow") < cw7.index("YafaRay")
+    assert "GPU today" not in colour
     cw5 = rule_block(colour, "CW5")
     assert "GPU new at D = 0" in " ".join(captions(cw5)) and "K" in cw5  # W's colour temperature beside it
     materials = (out / "4-materials.html").read_text(encoding="utf-8")
     mt3 = " ".join(captions(rule_block(materials, "MT3")))
-    assert "GPU new" in mt3 and "AgX" not in mt3 and "D = 0" not in mt3
+    assert "GPU new" in mt3 and "GPU before" in mt3 and "AgX" not in mt3 and "D = 0" not in mt3
+    assert "GPU today" not in materials
     assert "automatic (as GPU Photo shows it)" in colour
     assert "matched to SunFlow's brightness (comparison only)" in colour
 
@@ -298,3 +329,268 @@ def test_AC_41_2_a_crop_may_set_its_own_scale(tmp_path):
     out = run / "look"
     look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3, windows=windows_of)
     assert Image.open(out / "img" / "c1-full-new-a.png").size == (64, 48)
+
+
+# ---- Plan 4 Task 13: the "GPU before" column ----
+
+
+def figure_of(html_text, rule_id, case_id, label):
+    """The <figure> of the column captioned `label` in the row of `case_id` under `rule_id`."""
+    block = rule_block(html_text, rule_id)
+    row = block[block.index(f"({case_id})"):]
+    row = row[:row.find("<h3>") if "<h3>" in row else len(row)]
+    return next(figure for figure in re.findall(r"<figure>.*?</figure>", row, flags=re.S) if label in figure)
+
+
+def test_AC_41_2_before_is_the_previous_runs_image_as_it_was_toned(tmp_path):
+    previous, image = previous_run(tmp_path)
+    run, out, _ = build(tmp_path, previous=previous)
+    box = FIXTURE_CROPS["crops"][0]["box"]
+    # the stored white point and meter reading are used as they are (a 0.4.0 file), toned as the new column is
+    expected = look_pages.crop(look_pages.new_image(LinearImage.load(previous / "c1" / "gpu" / "final.npz"), TUNABLES),
+                               box)
+    shown = np.asarray(Image.open(out / "img" / "c1-wall-before-a.png"))
+    np.testing.assert_array_equal(shown, expected)
+    assert not np.array_equal(shown, np.asarray(Image.open(out / "img" / "c1-wall-new-a.png")))
+    unbalanced = look_pages.crop(look_pages.new_image(replace(image, white_point=None), TUNABLES), box)
+    assert not np.array_equal(shown, unbalanced)  # its own W, not a neutral one
+    # coordinator's ruling: today's curve (PBR Neutral, 159.71), not the tone_record's (AgX, 208.13: the 23 Nov look)
+    record = image.tone_record
+    own = {**TUNABLES, "tone": {**TUNABLES["tone"], "key": record["key"], "adaptation": record["adaptation"],
+                                "referenceLuminance": record["referenceLuminance"]}}
+    assert not np.array_equal(shown, look_pages.crop(tone.display(look_pages._auto(image), 0.0, own,
+                                                                  curve=record["curve"])[0], box))
+    # the toggle's other mode: the same render at the exposure that matches SunFlow's mean, as the other GPU columns
+    sunflow = np.asarray(Image.open(run / "c1" / "sunflow.png").convert("RGB"))
+    ev = compare.matched_ev(image.radiance, sunflow)
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "c1-wall-before-f.png")),
+                                  look_pages.crop(look_pages.matched_image(image, TUNABLES, "before", ev), box))
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    before = figure_of(colour, "CW7", "c1", "GPU before")
+    assert "23 Nov (renderer 0.4.0)" in before and 'src="img/c1-wall-before-a.png"' in before
+    assert html.escape("today's curve") in before and "not available" not in before
+    # the index tells Suhayb what GPU before is, so a curve difference is not taken for a regression
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert "GPU before: the 23 Nov render" in index and windows_of(previous) in index  # (index lines are not escaped)
+    assert "toned with today's curve (PBR Neutral)" in index and "not the AgX picture of that day" in index
+    assert "lamps not glowing" in index
+
+
+def test_AC_41_2_before_of_a_new_lamp_case_is_its_glow_off_render(tmp_path):
+    previous, _ = previous_run(tmp_path)
+    run = fixture_run(tmp_path)  # c2 is not in the previous run; Task 9 renders its glow-off image beside its `gpu`
+    glow_off = stored_image(run / "c2" / compare.NO_GLOW, seed=33)
+    out = run / "look"
+    look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), FIXTURE_CROPS, TUNABLES, out, 3,
+                           windows=windows_of, previous=previous)
+    box = FIXTURE_CROPS["crops"][1]["box"]
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "c2-floor-before-a.png")),
+                                  look_pages.crop(look_pages.new_image(glow_off, TUNABLES), box))
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    c2 = figure_of(colour, "CW7", "c2", "GPU before")
+    assert "lamps not glowing" in c2 and "23 Nov" not in c2 and "not available" not in c2
+    assert "lamps not glowing" not in figure_of(colour, "CW7", "c1", "GPU before")  # c1 keeps the previous run's image
+
+
+def test_AC_41_2_before_of_a_case_with_neither_says_not_available_new_case(tmp_path):
+    previous, _ = previous_run(tmp_path)
+    _, out, _ = build(tmp_path, previous=previous)  # c2: not in the previous run, no glow-off render
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert "not available: new case" in figure_of(colour, "CW7", "c2", "GPU before")
+    assert not (out / "img" / "c2-floor-before-a.png").exists()
+
+
+def test_AC_41_2_without_a_previous_run_before_is_only_the_glow_off_render(tmp_path):
+    _, out, _ = build(tmp_path)  # no previous, no glow-off render: not "new case", which would be untrue
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    for case in ("c1", "c2"):
+        assert "not available: no previous run was given" in figure_of(colour, "CW7", case, "GPU before")
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert "No previous run was given" in index and "today's curve (PBR Neutral)" in index
+
+
+def test_AC_41_2_a_previous_image_of_another_size_is_not_shown(tmp_path):
+    previous = tmp_path / "previous"
+    stored_image(previous / "c1" / "gpu", seed=21, shape=(24, 32))
+    _, out, _ = build(tmp_path, previous=previous)
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert html.escape("not available: the previous run's image is another size") in figure_of(colour, "CW7", "c1",
+                                                                                                "GPU before")
+
+
+def test_AC_41_1_the_teaching_page_keeps_today_and_shows_a_before_lesson(tmp_path):
+    previous, image = previous_run(tmp_path)
+    _, out, _ = build(tmp_path, previous=previous)
+    teach = (out / "look-rules.html").read_text(encoding="utf-8")
+    mt3 = rule_block(teach, "MT3")
+    box = FIXTURE_CROPS["crops"][0]["box"]
+    before = look_pages.crop(look_pages.new_image(image, TUNABLES), box, 2)  # the teaching page's crops are at 2x
+    own = LinearImage.load(out.parent / "c1" / "gpu" / "final.npz")  # 0.3.0's look is of this run's own render
+    today = look_pages.crop(look_pages.today_image(own, TUNABLES), box, 2)
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "teach-c1-wall-MT3-before.png")), before)
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "teach-c1-wall-MT3-today.png")), today)
+    assert "dull shine" in mt3 and "GPU before" in mt3 and "23 Nov (renderer 0.4.0)" in mt3
+    assert "0.3.0 shine" in mt3 and "GPU today" in mt3  # kept here, and only here
+    # with no previous run the lesson says so instead of failing
+    _, bare, _ = build(tmp_path / "bare")
+    assert "not available" in rule_block((bare / "look-rules.html").read_text(encoding="utf-8"), "MT3")
+
+
+def test_AC_41_2_the_command_line_takes_a_previous_run(tmp_path, monkeypatch):
+    previous, _ = previous_run(tmp_path)
+    run = fixture_run(tmp_path)
+    (tmp_path / "rules.md").write_text(RULEBOOK, encoding="utf-8")
+    (tmp_path / "crops.json").write_text(json.dumps(FIXTURE_CROPS), encoding="utf-8")
+    monkeypatch.setattr(compare, "windows_path", windows_of)
+    assert look_pages.main([str(run), "--rules", str(tmp_path / "rules.md"), "--crops", str(tmp_path / "crops.json"),
+                            "--previous", str(previous)]) == 0
+    assert (run / "look" / "img" / "c1-wall-before-a.png").is_file()
+
+
+# ---- Plan 4 Task 13: the lamp cases' whole frames ----
+
+LAMP_NIGHT_RULES = {"MT10", "CW1", "CW2", "CW4", "EX5", "TM3", "LT1", "MT7", "IQ2"}
+LAMP_DAY_RULES = {"MT10", "CW1", "CW6", "EX3", "TM3"}
+# Suhayb, 25 Nov 2026: modern-flat-lamps-night is left out of Plan 4 (its SunFlow reference cannot finish in 10 h), so
+# it has no crop and the comparison run has no folder for it.
+LAMP_CASES_LEFT_OUT = {"modern-flat-lamps-night"}
+
+
+def test_AC_41_2_each_lamp_case_has_a_whole_frame_crop_for_its_rules():
+    """Detail crops come after the real renders (Task 16); until then each lamp case is judged on its whole frame, at
+    1x, which MT10 and the white-balance rules need. A case left out of the plan has no crop at all."""
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    width, height = compare.LOOK_IMAGE_SIZE
+    assert set(compare.LAMP_CASES) == {"example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night",
+                                       "alps-hotel-lamps-night"}
+    assert not [crop["id"] for crop in crops if crop["case"] in LAMP_CASES_LEFT_OUT]
+    for case in (case for case in compare.LAMP_CASES if case not in LAMP_CASES_LEFT_OUT):
+        frames = [crop for crop in crops if crop["case"] == case and crop["box"] == [0, 0, width, height]]
+        assert len(frames) == 1, case
+        assert frames[0]["scale"] == 1 and not frames[0]["curveRound"] and frames[0]["teach"] == []
+        assert set(frames[0]["rules"]) == (LAMP_DAY_RULES if case.endswith("-day") else LAMP_NIGHT_RULES), case
+
+
+def test_AC_41_2_example7_at_night_has_whole_frames_for_iq2_so_its_verdict_shows_the_23_nov_image():
+    """Pre-flight F26: IQ2 had no crops; example7-night has 128 speckles on 23 Nov and is in the previous run."""
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    frames = [crop for crop in crops if crop["case"] == "example7-night" and "IQ2" in crop["rules"]
+              and crop["box"] == [0, 0, *compare.LOOK_IMAGE_SIZE]]  # (Task 16 added detail crops beside the frames)
+    assert frames and all(crop["scale"] == 1 for crop in frames)
+
+
+def test_AC_41_2_every_rule_a_crop_names_is_in_the_rulebook():
+    rulebook = {rule.id for rule in look_pages.parse_rules((compare.REPO / "docs" / "look-rules.md")
+                                                           .read_text(encoding="utf-8"))}
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    for crop in crops:
+        assert set(crop["rules"]) <= rulebook, (crop["id"], set(crop["rules"]) - rulebook)
+        for lesson in crop["teach"]:
+            assert lesson["rule"] in rulebook and lesson["column"] in ("new", "before", "today", "sunflow", "yafaray")
+
+
+# ---- Plan 4 Task 16: the detail crops and the verdict round's rules ----
+
+VERDICT_ROUND_RULES = ("CW1", "CW2", "CW4", "CW5", "CW6", "EX3", "EX5", "TM3", "MT10", "MT6", "MT7", "LT1", "LT6",
+                       "IQ2")
+WHOLE_FRAME_RULES = ("CW1", "CW2", "CW4", "CW5", "CW6", "EX3", "EX5", "MT10")  # judged on the whole frame
+WHOLE_FRAME_ONLY_RULES = ("CW2", "EX3")  # judged on nothing smaller: no detail crop of them is meant
+BULB_CROP_CASES = {"calib-lamp-bare", "calib-lamp-shade"}  # the bulbs glow only in the calibration homes' views
+
+
+def test_AC_41_2_every_rule_of_the_verdict_round_has_detail_crops_and_the_whole_frame_rules_have_whole_frames():
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    full = [crop["box"] == [0, 0, *compare.LOOK_IMAGE_SIZE] for crop in crops]
+    for rule in VERDICT_ROUND_RULES:
+        mine = [(crop, whole) for crop, whole in zip(crops, full) if rule in crop["rules"]]
+        assert rule in WHOLE_FRAME_ONLY_RULES or any(not whole for _, whole in mine), f"{rule} has no detail crop"
+        if rule in WHOLE_FRAME_RULES:
+            assert any(whole for _, whole in mine), f"{rule} has no whole frame"
+
+
+def test_AC_41_2_lamp_detail_crops_cover_two_glowing_bulbs_and_two_glowing_covers_and_both_lamp_times():
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    mt10 = [crop for crop in crops if "MT10" in crop["rules"] and crop["box"] != [0, 0, *compare.LOOK_IMAGE_SIZE]]
+    assert {crop["case"] for crop in mt10} >= BULB_CROP_CASES | {"example7-lamps-night", "example7-lamps-day"}
+    assert sum(crop["case"] == "example7-lamps-night" for crop in mt10) >= 2  # glowing covers
+    assert {crop["case"] for crop in crops if "TM3" in crop["rules"]} >= BULB_CROP_CASES  # a bulb's core clipping
+    assert {crop["case"] for crop in crops if "CW1" in crop["rules"] and crop["box"] == [380, 10, 560, 150]} \
+        == {"example7", "example7-low-sun", "example7-dusk"}  # the bounce-lit wall box, day, low sun and dusk
+
+
+def test_AC_41_1_mt10_teaches_a_pass_from_the_lamp_night_new_column_and_a_fail_from_its_before_column():
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    lessons = [(crop["case"], lesson["column"], lesson["verdict"]) for crop in crops for lesson in crop["teach"]
+               if lesson["rule"] == "MT10"]
+    assert ("example7-lamps-night", "new", "pass") in lessons and ("example7-lamps-night", "before", "fail") in lessons
+
+
+def test_AC_41_2_iq2_has_crops_on_a_day_case_and_on_example7_night_that_both_have_a_23_nov_image():
+    """Pre-flight F26: its question is 'compared with GPU before', so GPU before must be the 23 Nov image, not only a
+    lamp case's glow-off render: the day case and the night case are in the 23 Nov run."""
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    iq2 = {crop["case"] for crop in crops if "IQ2" in crop["rules"]}
+    assert {"example7-night", "modern-flat"} <= iq2
+    whole = [0, 0, *compare.LOOK_IMAGE_SIZE]
+    detail = {crop["case"] for crop in crops if "IQ2" in crop["rules"] and crop["box"] != whole}
+    assert detail >= {"example7-night", "modern-flat"}
+
+
+# ---- Plan 4 Task 16 fix round 1: case folders from other runs (--also), and the crops a build skips ----
+
+import shutil  # noqa: E402
+
+LAMP_CROP = {"id": "c3-lamp", "case": "c3", "box": [4, 4, 30, 20], "title": "Case 3: lamp", "rules": ["CW7"],
+             "curveRound": False, "teach": []}
+FAR_CROP = {**LAMP_CROP, "id": "c4-lamp", "case": "c4", "title": "Case 4: lamp"}
+
+
+def other_run(tmp_path, name, case, run):
+    """A second run folder (as the calibration run is, beside the comparison run) holding one case the first lacks: a
+    copy of c2's folder named `case`."""
+    other = tmp_path / name
+    shutil.copytree(run / "c2", other / case)
+    return other
+
+
+def test_AC_41_2_also_takes_a_case_folder_from_a_second_run(tmp_path):
+    run = fixture_run(tmp_path)
+    other = other_run(tmp_path, "other", "c3", run)
+    crops = {"crops": [*FIXTURE_CROPS["crops"], LAMP_CROP]}
+    out = run / "look"
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3,
+                                    windows=windows_of, also=[other])
+    assert result["skipped"] == []
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert "GPU new" in figure_of(colour, "CW7", "c3", "GPU new")
+    assert (out / "img" / "c3-lamp-new-a.png").is_file()
+    assert "c3" in (out / "index.html").read_text(encoding="utf-8")
+
+
+def test_AC_41_2_a_crop_whose_case_is_in_no_run_is_reported_by_name_and_the_other_pages_are_built(tmp_path):
+    run = fixture_run(tmp_path)
+    crops = {"crops": [*FIXTURE_CROPS["crops"], LAMP_CROP]}
+    out = run / "look"
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3,
+                                    windows=windows_of)
+    assert len(result["skipped"]) == 1
+    assert "c3-lamp" in result["skipped"][0] and "c3" in result["skipped"][0]  # the crop and the case
+    assert not (out / "img" / "c3-lamp-new-a.png").exists()
+    assert (out / "img" / "c1-wall-new-a.png").is_file()  # the rest is built
+
+
+def test_AC_41_2_the_command_line_takes_each_also_and_exits_1_naming_a_skipped_crop(tmp_path, monkeypatch, capsys):
+    run = fixture_run(tmp_path)
+    first, second = other_run(tmp_path, "first", "c3", run), other_run(tmp_path, "second", "c4", run)
+    (tmp_path / "rules.md").write_text(RULEBOOK, encoding="utf-8")
+    (tmp_path / "crops.json").write_text(json.dumps({"crops": [*FIXTURE_CROPS["crops"], LAMP_CROP, FAR_CROP]}),
+                                         encoding="utf-8")
+    monkeypatch.setattr(compare, "windows_path", windows_of)
+    command = [str(run), "--rules", str(tmp_path / "rules.md"), "--crops", str(tmp_path / "crops.json")]
+    assert look_pages.main([*command, "--also", str(first), "--also", str(second)]) == 0  # repeatable
+    assert all((run / "look" / "img" / f"{crop}-new-a.png").is_file() for crop in ("c3-lamp", "c4-lamp"))
+    capsys.readouterr()
+    assert look_pages.main([*command, "--also", str(first)]) == 1  # c4 is in no run
+    message = capsys.readouterr().err
+    assert "c4-lamp" in message and "c4" in message and "c3-lamp" not in message
+    assert (run / "look" / "index.html").is_file()  # the pages are still written

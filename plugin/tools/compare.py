@@ -3,7 +3,7 @@
 
     render-core/.venv/bin/python plugin/tools/compare.py [--cases ID,...] [--preset standard]
     render-core/.venv/bin/python plugin/tools/compare.py --calibration [--cases ID,...] [--from RUN]
-    render-core/.venv/bin/python plugin/tools/compare.py --summary RUN [--no-sky FOLDER]
+    render-core/.venv/bin/python plugin/tools/compare.py --summary RUN [--no-sky FOLDER] [--previous RUN]
 
 ``ComparisonWinTest`` (``windows_test.sh --select ComparisonWinTest``) leaves, per case, a folder
 ``plugin/build/windows-out/compare/<id>/`` with the GPU package (``<name>.sh3d_render.json`` and its ``.glb``) and a
@@ -31,17 +31,28 @@ leaves a ``patches.json`` beside each of their packages) into ``<yyyyMMdd-HHmmss
 patch (24 x 24 px boxes of ``patches.json``): the mean of SunFlow's ``lin()`` and of the GPU's linear radiance
 (``final.npz``), SunFlow clipped when any channel of any of its pixels there is at ``CLIP_LEVEL`` or more. It writes
 ``calibration.json`` (the patches and the rows) and ``calibration.md``, the ratio table of contract §8 step 5
-(``calibration_rows``). ``--calibration --from RUN`` measures a run folder already rendered, rendering nothing.
+(``calibration_rows``). ``--calibration --from RUN`` measures a run folder already rendered, rendering nothing. The
+lamp homes (``LAMP_HOME_PREFIX``, Plan 4) are rendered twice, with the lamps' glow (``<id>\\gpu\\``) and without it
+(``--no-glow``, ``<id>\\gpu-noglow\\``), and their patches' luminance with the glow on over the glow off goes beside the
+SunFlow rows as ``lampRows`` (``lamp_rows``, [TH-50]); the lamp cases (``LAMP_CASES``) of a normal run are rendered
+twice the same way. A patch whose glow-off light is under ``LAMP_PATCH_MIN_SHARE`` of its home's brightest is left out
+of the rows, with a note.
 
 ``--summary RUN [--no-sky FOLDER]`` prints the tone, sky and night figures of contract §13 for a run folder
 (``look_summary``; the regions are ``LOOK_BOXES``), reading only: the GPU images are its ``final.npz`` toned with
 ``config/tunables.json``. It also prints each case's ``grain`` (``clean_check.grain`` of that image, UC-20),
 ``nightGrainOverDay``, and for each case with a sky layer its ``paneNoise`` (``clean_check.pane_noise``, AC-12-3) of the
-GPU image and of SunFlow's.
+GPU image and of SunFlow's. Plan 4 adds, for the day cases, ``cw1`` measured on the pixels the white point is measured
+on (``white_point.total_light_region``), Example7's wall box ``wallBox`` and its mark ``wallB:<case>`` ([TH-51]) and,
+with ``--previous RUN`` (a run folder of an older renderer, read only), ``noise:<case>`` (grain and speckles against
+that run's, [TH-52]) and ``nightW:<case>`` (the night white point against that run's); the lamp cases' ``noise``
+marks compare with their own ``gpu-noglow`` render instead, with or without ``--previous``. A ``--previous`` that is not a
+folder is an error; a case missing from it gets a note; a lamp case with no ``gpu-noglow`` render fails its ``noise`` mark.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
-report as one JSON object on stdout (progress on stderr); exit 1 when a case could not be compared.
+report as one JSON object on stdout (progress on stderr); exit 1 when a case could not be compared or a lamp case's
+glow-off render is missing.
 """
 import argparse
 import html
@@ -73,6 +84,15 @@ TUNABLES = REPO / "config" / "tunables.json"
 DEFAULT_PRESET = "standard"
 CLIP_LEVEL = 250  # a SunFlow pixel with a channel at 250 or more is clipped: its colour says little about its light
 GRID = (4, 3)  # patch ratios: columns, rows (a 4:3 image gives square cells)
+# Plan 4: the cases and homes whose lamps glow, rendered a second time with the glow off for the comparison.
+# `modern-flat-lamps-night` is named but is not in ComparisonCases.all() (left out 25 Nov 2026: SunFlow could not finish
+# its reference), so no run folder has it; this tool reads only the packages that exist, and `--cases` for it says
+# "no such case". Putting the case back needs no change here.
+LAMP_CASES = ("example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night", "alps-hotel-lamps-night")
+LAMP_HOME_PREFIX = "calib-lamp-"  # the lamp calibration homes' ids (CalibrationScenes): calib-lamp-glass, ...
+NO_GLOW = "gpu-noglow"  # the folder of a case's glow-off render, beside its `gpu` folder
+LAMP_PATCH_MIN_SHARE = 0.05  # a lamp home's patch counts for [TH-50] when its glow-off light is at least this share of
+# the home's brightest patch's: a dimmer patch's ratio is noise (the uplights' wall patch is about 6 % of their ceiling's)
 _REC709 = np.array([0.2126, 0.7152, 0.0722])
 
 
@@ -185,7 +205,8 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
     case has one (else a note says why not; it never fails the case). Returns its report entry; a case that cannot be
     rendered or compared gets None numbers and says why in `notes`."""
     folder = run / case.id
-    report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": []}
+    report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": [],
+              "noGlow": None}
     notes = report["notes"]
     if not case.sunflow_png.is_file():
         notes.append(f"no SunFlow reference at {case.sunflow_png}: run ComparisonWinTest first")
@@ -218,7 +239,44 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
         Image.fromarray(gpu_fixed(radiance, ev)).save(folder / "gpu-fixed.png")
     except (RuntimeError, ValueError, OSError) as error:
         notes.append(f"{type(error).__name__}: {error}")
+    if report["render_s"] is not None and renders_without_glow(case.id):
+        _render_without_glow(case, run, render, report)
     return report
+
+
+def is_lamp_home(case_id: str) -> bool:
+    """A lamp calibration home (Plan 4, Task 11): its id starts with `LAMP_HOME_PREFIX`. Its patches carry
+    `"lamp": true` and its `lights()` entries `kind` "lamp" (no `type`), but `measure_patches` keeps neither on a patch,
+    and the id is the one marker every step here has: it is the key of `measured` and the name of the run folder."""
+    return case_id.startswith(LAMP_HOME_PREFIX)
+
+
+def renders_without_glow(case_id: str) -> bool:
+    """Whether a case is rendered a second time with `--no-glow`: a lamp case or a lamp home."""
+    return case_id in LAMP_CASES or is_lamp_home(case_id)
+
+
+def case_failed(case_id: str, report: dict) -> bool:
+    """Whether a case's report entry makes the run exit 1: it could not be compared (`matchedEV` None), or it is a lamp
+    case or home (`renders_without_glow`) whose glow-off render is missing, which is the baseline of [TH-50] and of the
+    noise mark."""
+    return report["matchedEV"] is None or (renders_without_glow(case_id) and report["noGlow"] is None)
+
+
+def _render_without_glow(case: Case, run: Path, render: Callable, report: dict) -> None:
+    """Renders the case again, glow off, into `run/<id>/gpu-noglow/` (the baseline of [TH-50] and of the lamp cases'
+    noise marks). `report["noGlow"]` gets its `render_s`; its notes join the case's with "glow off: " in front; a
+    failure is a note, and the glow-on comparison stands, but the case counts as failed (`case_failed`: without the
+    glow-off render the lamp checks have no baseline)."""
+    folder = run / case.id / NO_GLOW
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        done = render(case.package, folder, glow=False)
+        report["noGlow"] = {"render_s": done["times"]["render_s"]}
+        report["notes"] += [f"glow off: {note}" for note in done["notes"]]
+    except (RuntimeError, ValueError, OSError) as error:
+        report["notes"].append(f"glow off: {type(error).__name__}: {error}: the lamp checks have no baseline, so the "
+                               "case counts as failed")
 
 
 # ---- the run folder ----
@@ -415,7 +473,10 @@ def calibration_rows(cases: dict) -> list[dict]:
     CalibrationScenes names them): the P² law (P 1 vs 0.5 and 0.5 vs 0.25), colour vs white, mesh vs point (separate
     homes and calib-mixed), ceiling vs point and √area across 9, 16 and 36 m², and hue per colour. Each row: SunFlow's
     ratio, the expected GPU ratio (SunFlow's x lin(c)/c of the colours involved, `luminance_factor`), the GPU's, the
-    error and whether it is within TOLERANCE; a SunFlow patch at CLIP_LEVEL leaves its row out and says so."""
+    error and whether it is within TOLERANCE; a SunFlow patch at CLIP_LEVEL leaves its row out and says so. The lamp
+    homes (`is_lamp_home`) are not among these: their lights have no `type`, and `lamp_rows` measures them."""
+    cases = {case_id: case for case_id, case in cases.items() if not is_lamp_home(case_id)}
+
     def factor(a, b):
         return luminance_factor(cases[a]["lights"]) / luminance_factor(cases[b]["lights"])
 
@@ -487,33 +548,110 @@ def calibration_table(rows: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def measure_case(folder: Path) -> dict:
-    """A calibration case from its run folder: `patches.json`, `sunflow.png` and `gpu/final.npz`."""
+def measure_case(folder: Path, gpu: str = "gpu") -> dict:
+    """A calibration case from its run folder: `patches.json`, `sunflow.png` and `<gpu>/final.npz` (`gpu`, or `NO_GLOW`
+    for a lamp home's glow-off render)."""
     patches = json.loads((folder / PATCHES_FILE).read_text(encoding="utf-8"))
     with Image.open(folder / "sunflow.png") as image:
         sunflow = np.asarray(image.convert("RGB"))
-    radiance = LinearImage.load(folder / "gpu" / "final.npz").radiance
+    radiance = LinearImage.load(folder / gpu / "final.npz").radiance
     return {"lights": patches["lights"], "room": patches["room"],
             "patches": measure_patches(sunflow, radiance, patches["patches"])}
 
 
-def measure_case_safely(folder: Path, report: dict) -> dict | None:
+def measure_case_safely(folder: Path, report: dict, gpu: str = "gpu") -> dict | None:
     """`measure_case`, or None with a note in `report["notes"]` when the case cannot be measured (a file missing or
     unreadable, a patches.json that is not what CalibrationScenes writes), so that a batch goes on."""
     try:
-        return measure_case(folder)
+        return measure_case(folder, gpu)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
-        report["notes"].append(f"{folder.name}: cannot measure the patches: {type(error).__name__}: {error}")
+        where = folder.name if gpu == "gpu" else f"{folder.name} ({gpu})"
+        report["notes"].append(f"{where}: cannot measure the patches: {type(error).__name__}: {error}")
         return None
 
 
-def write_calibration(run: Path, measured: dict) -> list[dict]:
-    """calibration.json (the measured patches and the rows) and calibration.md (the table) in the run folder."""
+def measure_into(folder: Path, report: dict, measured: dict, measured_off: dict) -> None:
+    """Measures the calibration case of `folder` into `measured[folder.name]` and, for a lamp home, its glow-off render
+    into `measured_off[folder.name]`; what cannot be measured is a note in `report["notes"]`."""
+    case = measure_case_safely(folder, report)
+    if case is None:
+        return
+    measured[folder.name] = case
+    if is_lamp_home(folder.name):
+        off = measure_case_safely(folder, report, NO_GLOW)
+        if off is not None:
+            measured_off[folder.name] = off
+
+
+def lamp_homes(measured: dict) -> dict:
+    """The lamp homes among `measured` ({id: case})."""
+    return {case_id: case for case_id, case in measured.items() if is_lamp_home(case_id)}
+
+
+def lamp_rows(measured_on: dict, measured_off: dict, tunables: dict | None = None) -> list[dict]:
+    """[TH-50], the lamp homes' rows: per home and patch both renders measured, the patch's GPU luminance with the glow
+    on over the same with the glow off, from `measured_on` and `measured_off` ({home: measure_case's result} of the two
+    renders). Each row: {home, patch, on, off, ratio, within, leftOut}. `within` is |ratio - 1| at most
+    `checks.lampLightChangeMax` (of `tunables`, default config/tunables.json). A patch whose glow-off light is under
+    LAMP_PATCH_MIN_SHARE of the home's brightest glow-off patch (all of them when none has any light) is left out:
+    `within` None, `leftOut` says why, and its ratio, when the glow-off light is not 0, is still reported. A home with
+    one render only, and a patch only one render measured, give no row."""
+    bar = (tunables or json.loads(TUNABLES.read_text(encoding="utf-8")))["checks"]["lampLightChangeMax"]
+    rows = []
+    for home, on in measured_on.items():
+        off = measured_off.get(home)
+        if off is None:
+            continue
+        names = [name for name in on["patches"] if name in off["patches"]]
+        brightest = max((off["patches"][name]["gpu"]["Y"] for name in names), default=0.0)
+        for name in names:
+            y_on, y_off = on["patches"][name]["gpu"]["Y"], off["patches"][name]["gpu"]["Y"]
+            row = {"home": home, "patch": name, "on": y_on, "off": y_off, "ratio": y_on / y_off if y_off > 0 else None,
+                   "within": None, "leftOut": ""}
+            if not brightest > 0:
+                row["leftOut"] = "left out: no light on any patch with the glow off"
+            elif y_off < LAMP_PATCH_MIN_SHARE * brightest:
+                row["leftOut"] = (f"left out: the glow-off light is {y_off / brightest * 100:.1f} % of the brightest "
+                                  f"patch's, under {LAMP_PATCH_MIN_SHARE * 100:.0f} %")
+            else:
+                row["within"] = bool(abs(row["ratio"] - 1) <= bar)
+            rows.append(row)
+    return rows
+
+
+def lamp_patches(rows: list[dict]) -> dict:
+    """Which patches of each lamp home the rows measured and which they left out: {home: {measured, leftOut}}."""
+    homes: dict = {}
+    for row in rows:
+        homes.setdefault(row["home"], {"measured": [], "leftOut": []})["leftOut" if row["leftOut"] else "measured"] \
+            .append(row["patch"])
+    return homes
+
+
+def lamp_table(rows: list[dict]) -> str:
+    """The lamp rows as a Markdown table."""
+    lines = ["| Home | Patch | Glow on | Glow off | On / off | Within the bar | Note |",
+             "| --- | --- | ---: | ---: | ---: | --- | --- |"]
+    for row in rows:
+        lines.append("| " + " | ".join([
+            row["home"], row["patch"], _cell(row["on"], ".4g"), _cell(row["off"], ".4g"),
+            "" if row["ratio"] is None else f"{row['ratio']:.3f}", _cell(row["within"]), row["leftOut"]]) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def write_calibration(run: Path, measured: dict, measured_off: dict | None = None) -> list[dict]:
+    """calibration.json (the measured patches, the rows and, from the lamp homes, `lampRows`) and calibration.md (the
+    SunFlow table and, when there are lamp rows, the lamp table after it) in the run folder. `measured_off` holds the
+    lamp homes' glow-off measures. Returns the SunFlow rows."""
     rows = calibration_rows(measured)
+    lamp = lamp_rows(lamp_homes(measured), measured_off or {})
     (run / "calibration.json").write_text(
-        json.dumps(_json_safe({"run": run.name, "cases": measured, "rows": rows}), indent=2, ensure_ascii=False)
-        + "\n", encoding="utf-8")
-    (run / "calibration.md").write_text(calibration_table(rows), encoding="utf-8")
+        json.dumps(_json_safe({"run": run.name, "cases": measured, "rows": rows, "lampRows": lamp}), indent=2,
+                   ensure_ascii=False) + "\n", encoding="utf-8")
+    table = calibration_table(rows)
+    if lamp:
+        table += "\n## Lamps: the light with the glow on over the light with it off\n\n" + lamp_table(lamp)
+    (run / "calibration.md").write_text(table, encoding="utf-8")
     return rows
 
 
@@ -524,11 +662,13 @@ LOOK_IMAGE_SIZE = (1024, 768)  # width, height of the comparison images the boxe
 # top left corner, (x0, y0, x1, y1) with x1 and y1 left out, chosen by looking at both engines' images (Task 11).
 # "window": a box round all of a home's windows as the camera sees them (rule (c)); "sky": inside the sky seen
 # through the windows in both engines (the visible-sky check, by day; Example7's also at night); "wall": a lamp-lit
-# wall at night.
+# wall at night; "wallBox": the white wall's b* (`wall_box_b_star`).
 LOOK_BOXES = {
     "window": {"tiny-flat-35m2": ((0, 0, 152, 224),), "example7": ((0, 0, 352, 336),)},
     "sky": {"tiny-flat-35m2": ((4, 4, 76, 70),), "example7": ((200, 8, 310, 100),)},
     "wall": {"example7-night": ((560, 30, 700, 110),)},
+    # Example7's white wall by day, at a low sun and at dusk (Plan 4, [TH-51]): the box the backlog measured b* in
+    "wallBox": {case: ((380, 10, 560, 150),) for case in ("example7", "example7-low-sun", "example7-dusk")},
 }
 DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel", "modern-flat-ceiling-off")  # grain's days
 GOLDEN_DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel")  # tone.referenceLuminance's median
@@ -545,18 +685,21 @@ TM5_PERCENTILE = 1  # TM5: the darkest shadows are this percentile of the displa
 FLAT_WHITE_CODE = 254  # TM6: a pixel with every channel at or above this is flat white
 SUN_PATCH_FACTOR = 8  # TM6: a sun patch has Y(direct) above this many times its median over the light mask
 WHITE_WALL_ALBEDO_MIN = 0.6  # the white wall: albedo's lowest channel at least this...
-WHITE_WALL_NEUTRAL_MAX = 1.1  # ... and its highest over its lowest at most this (neutral)
+WHITE_WALL_NEUTRAL_MAX = 1.1  # ... and its highest over its lowest at most this (neutral): the same ratio as the
+# white point's near-neutral albedo, `tone.neutralAlbedoRatioMax` (white_point.neutral_mask)
 WHITE_WALL_PIXELS_MIN = 500  # fewer such pixels: the case has no white wall to measure
-CW1_ALBEDO_Y_MIN = 0.3  # CW1: neutral albedos (as the white wall's) of at least this luminance
 CW1_CHROMA_MIN = 1.0  # CW1: below this C*ab at D = 0 the light has no tint to keep, and the ratio says nothing
 MEASURE = "measure.npz"  # the raw light layers the renderer writes with --measure (renderer_command)
 COLOUR_CHART_BLOCK = 8  # pixels a side of a ColorChecker patch in the colour chart's image
 
 
-def renderer_command(renderer: str, scene: str, preset: str) -> list[str]:
+def renderer_command(renderer: str, scene: str, preset: str, glow: bool = True) -> list[str]:
     """The Windows command that renders the package `scene` with the installed renderer's CLI, asking for the measure
-    layers (measure.npz) the look checks read."""
-    return ["cmd.exe", "/c", "call", renderer, "render", scene, "--preset", preset, "--measure"]
+    layers (measure.npz) the look checks read. With `glow` false it adds `--no-glow`, which renders the lamps as
+    renderer 0.4.0 did (the baseline of [TH-50]); the scene cache does not key on the glow, so that is a run of its
+    own."""
+    command = ["cmd.exe", "/c", "call", renderer, "render", scene, "--preset", preset, "--measure"]
+    return command if glow else command + ["--no-glow"]
 
 
 def white_point_sensitivity(direct, albedo, mask, tunables) -> dict:
@@ -598,11 +741,24 @@ def colour_chart(tunables: dict) -> dict:
     return figures
 
 
+def wall_box_b_star(rgb8, boxes) -> float:
+    """CIELAB b* of the mean of lin() over the pixels of `rgb8` (a toned image, 8-bit) inside `boxes` (LOOK_BOXES'
+    form): below 0 is bluish. [TH-51]'s measure; the backlog's, Plan 4 Task 4's. NaN when no pixel is inside the boxes
+    (an image smaller than the one they refer to)."""
+    pixels = np.asarray(rgb8)[box_mask(np.shape(rgb8), boxes)]
+    if len(pixels) == 0:
+        return math.nan
+    return float(colorimetry.lab_from_rgb(lin(pixels).mean(axis=0))[2])
+
+
 def _mark(value, bar, absolute=False) -> dict:
-    """A check: its value, its bar (a number: at most it; [low, high]: within it; None: no bar yet) and whether it
+    """A check: its value, its bar (a number: at most it; [low, high]: within it; {"min": low} or {"max": high} or both:
+    at least it, at most it, or within them, the form for a bar with only one side; None: no bar yet) and whether it
     passes (None without a value or a bar). `absolute` compares |value| with the bar."""
     if value is None or bar is None:
         passed = None
+    elif isinstance(bar, dict):
+        passed = bool(value >= bar.get("min", -math.inf) and value <= bar.get("max", math.inf))
     elif isinstance(bar, list):
         passed = bool(bar[0] <= value <= bar[1])
     else:
@@ -611,12 +767,14 @@ def _mark(value, bar, absolute=False) -> dict:
 
 
 def _measure_layers(folder: Path):
-    """(direct, albedo, emission) of a case's gpu/measure.npz, or None when it has none."""
+    """(direct, albedo, emission, indirect) of a case's gpu/measure.npz, or None when it has none. `indirect` is None
+    in a measure.npz of renderer 0.4.0, which has no such layer."""
     path = folder / "gpu" / MEASURE
     if not path.is_file():
         return None
     with np.load(path, allow_pickle=False) as layers:
-        return layers["direct"], layers["albedo"], layers["emission"]
+        return (layers["direct"], layers["albedo"], layers["emission"],
+                layers["indirect"] if "indirect" in layers.files else None)
 
 
 def _chroma_of_mean(rgb8, region) -> float:
@@ -638,10 +796,10 @@ def box_mask(shape, boxes) -> np.ndarray:
     return mask
 
 
-def _toned(folder: Path, tunables: dict) -> tuple[np.ndarray, LinearImage, float]:
-    """A case's GPU image as the renderer shows it with `tunables`: tone.display of gpu/final.npz, offset 0; with the
-    image and the automatic EV."""
-    image = LinearImage.load(folder / "gpu" / "final.npz")
+def _toned(folder: Path, tunables: dict, gpu: str = "gpu") -> tuple[np.ndarray, LinearImage, float]:
+    """A case's GPU image as the renderer shows it with `tunables`: tone.display of <gpu>/final.npz (`gpu`, or NO_GLOW
+    for the glow-off render), offset 0; with the image and the automatic EV."""
+    image = LinearImage.load(folder / gpu / "final.npz")
     rgb, auto = tone.display(image, 0.0, tunables)
     return rgb, image, auto
 
@@ -668,7 +826,7 @@ def _sun_settings(run: Path, cases, notes: list[str]) -> dict:
     return settings
 
 
-def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
+def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous: Path | None = None) -> dict:
     """The tone, sky and night figures of contract §13 from a run folder, reading only: per case the mean display
     luminance of the GPU image (`final.npz` toned with `tunables`, which is the renderer's own final.png when it runs
     with them) and of SunFlow's PNG (a comparison figure: band (a), GPU over SunFlow, is gone since Plan 3), and the
@@ -683,7 +841,8 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     share of the pixels in flat areas that are bright dots) of the GPU image as shown (the toned `final.npz`, as for
     the other figures), and `nightGrainOverDay`: the largest grain of the night cases (those whose package,
     `<case>/gpu/*.sh3d_render.json`, has `environment.sun.enabled` false, whether or not they are in NIGHT_PAIRS) over
-    the largest of the DAY_CASES present, None when either side is empty or the day maximum is 0; (e) per case whose
+    the largest of the DAY_CASES present, None when either side is empty or the day maximum is 0 (the LAMP_CASES are
+    left out of the night side: they are views chosen to show lamps); (e) per case whose
     GPU image has a sky layer, `paneNoise`: clean_check.pane_noise (AC-12-3, the grain inside the windows) of the GPU's
     display image and of SunFlow's PNG, both over the GPU job's `sky_mask` (the bar `checks.paneNoiseMax` is for the
     GPU's). Plan 3's look checks (spec §5.6) per case: `whitePoint` (W, its colour temperature and its sensitivity to
@@ -692,7 +851,21 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
     cases cw1, ex1 and whiteWall, against `checks` of `tunables` ({value, bar, pass}; a bar not in config yet is None), and `failed` lists
     the checks that fail. `notes` names an image that is not LOOK_IMAGE_SIZE, the size the boxes refer to, a package
     whose sun setting cannot be read (that case is then neither a night nor a day case) and a case without
-    measure.npz."""
+    measure.npz, or with one of renderer 0.4.0 (no `indirect` layer: the day case's `cw1` and `whitePoint.measured` then
+    use the direct light only).
+
+    Plan 4: `cw1` (day cases) is measured on `white_point.total_light_region`, the pixels the white point is measured
+    on. `whitePoint[case].measured` is W measured again from measure.npz with `white_point.meter` (its CCT and Duv are
+    Krystek's, `colorimetry.cct_duv`, beside the McCamy `cct_K` of the stored W). `wallBox` is Example7's wall box b*
+    (LOOK_BOXES["wallBox"]), marked `wallB:<case>` at `checks.wallBoxBStarMin` ([TH-51]). `speckles` is
+    `clean_check.speckles` of each image. With `previous` (a run folder, read only), each case in both runs gets
+    `noise:<case>`, its grain and speckles against the previous run's image (re-toned with `tunables`), and each night
+    case in both `nightW:<case>`, Δuv of its white point from the previous run's, against
+    `checks.neutralWhiteDeltaUvMax`. A lamp case with a `gpu-noglow` render compares its noise with that render instead,
+    previous or not; one without it has a failed `noise:<case>` (value and bar None, no figures) and a note. A case that
+    is not in `previous` gets a note naming the marks it lacks. `noise` holds the figures: {case: {against, grain, speckles}}, each {new, before, limit}; the mark's
+    value and bar are {grain, speckles} (new, and the limit: before x (1 + `checks.noiseIncreaseMax`) plus
+    `checks.noiseGrainAllowance` or `checks.noiseSpeckleAllowance`; no division, so a clean case has a bar too)."""
     gpu, sunflow, radiance, lbar, sky_mask, images, autos, measured = {}, {}, {}, {}, {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
                          and (path / "sunflow.png").is_file()):
@@ -721,10 +894,11 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
                   "the boxes refer to" for case, image in gpu.items()
                   if (image.shape[1], image.shape[0]) != LOOK_IMAGE_SIZE]}
     summary["grain"] = {case: clean_check.grain(image) for case, image in gpu.items()}
+    summary["speckles"] = {case: clean_check.speckles(image) for case, image in gpu.items()}
     summary["paneNoise"] = {case: {"gpu": clean_check.pane_noise(gpu[case], sky_mask[case]),
                                    "sunflow": clean_check.pane_noise(sunflow[case], sky_mask[case])}
                             for case in gpu if sky_mask[case] is not None}
-    night_cases = _night_cases(Path(run), gpu, summary["notes"])
+    night_cases = [case for case in _night_cases(Path(run), gpu, summary["notes"]) if case not in LAMP_CASES]
     day_grain = [summary["grain"][case] for case in DAY_CASES if case in gpu]
     summary["nightGrainOverDay"] = (max(summary["grain"][case] for case in night_cases) / max(day_grain)
                                     if night_cases and day_grain and max(day_grain) > 0 else None)
@@ -756,17 +930,18 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None) -> dict:
             night["roomMeanIncrease"] = night["roomMean"] / night["noSky"]["roomMean"] - 1
     summary["notes"] += [f"{case}: metered reflected (no incident reading): left out of the reference luminance's "
                          "median" for case, reading in readings.items() if reading is None]
-    _look_checks(summary, Path(run), tunables, gpu, images, autos, measured)
+    _look_checks(summary, Path(run), tunables, gpu, images, autos, measured, None if previous is None else Path(previous))
     return summary
 
 
-def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: dict, autos: dict, measured: dict):
+def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: dict, autos: dict, measured: dict,
+                 previous: Path | None = None):
     """Plan 3's per-case look figures, the colour chart, and the marked checks (look_summary's docstring)."""
     checks, tone_values = tunables["checks"], tunables["tone"]
     degree = tone_values["whiteBalanceDegree"]
     unbalanced = {**tunables, "tone": {**tone_values, "whiteBalanceDegree": 0.0}}
     sun = _sun_settings(run, gpu, [])  # the unreadable ones are noted already
-    for key in ("whitePoint", "ex1", "whiteWall", "tm5", "tm6", "cw1"):
+    for key in ("whitePoint", "ex1", "whiteWall", "tm5", "tm6", "cw1", "wallBox", "noise"):
         summary[key] = {}
     for case, rgb in gpu.items():
         image = images[case]
@@ -787,7 +962,11 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
             if sun.get(case):
                 summary["cw1"][case] = None
             continue
-        direct, albedo, emission = layers
+        direct, albedo, emission, indirect = layers
+        daylight = bool(sun.get(case))
+        if daylight and indirect is None:
+            summary["notes"].append(f"{case}: {MEASURE} has no indirect layer (renderer before 0.5.0): CW1 and the "
+                                    "measured white point use the direct light only")
         mask = white_point.light_mask(direct, albedo, emission, image.sky_mask, image.unlit_mask, tunables)
         y_direct = direct @ colorimetry.REC709_Y
         median = float(np.median(y_direct[mask])) if mask.any() else math.inf
@@ -802,8 +981,15 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
         summary["whiteWall"][case] = float(rgb[wall].mean()) if wall.sum() >= WHITE_WALL_PIXELS_MIN else None
         if w is not None:
             summary["whitePoint"][case]["sensitivity"] = white_point_sensitivity(direct, albedo, mask, tunables)
-        if sun.get(case):
-            region = mask & (y_direct >= median) & neutral & (albedo @ colorimetry.REC709_Y >= CW1_ALBEDO_Y_MIN)
+            summary["whitePoint"][case]["measured"] = _measured_white(
+                white_point.meter(direct, albedo, emission, image.radiance, image.sky_mask, image.unlit_mask, tunables,
+                                  indirect=indirect, daylight=daylight), indirect is not None)
+        if daylight:
+            # CW1 is read where the white point is: the near-neutral pixels W is measured on under the total light
+            # (white_point.total_light_region); with no indirect layer, under the direct light alone
+            region = white_point.total_light_region(
+                direct, np.zeros_like(direct) if indirect is None else indirect, albedo, emission, image.sky_mask,
+                image.unlit_mask, tunables)
             value = None
             if w is not None and region.any():
                 without = _chroma_of_mean(tone.display(image, 0.0, unbalanced)[0], region)
@@ -811,6 +997,10 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
                     value = _chroma_of_mean(rgb, region) / without
             summary["cw1"][case] = value
     summary["colourChart"] = colour_chart(tunables)
+    for case, boxes in LOOK_BOXES["wallBox"].items():
+        if case in gpu:
+            b_star = wall_box_b_star(gpu[case], boxes)
+            summary["wallBox"][case] = b_star if math.isfinite(b_star) else None  # its size is in the notes
     marks = {}
     for night, ratio in summary["b"].items():
         marks[f"b:{night}"] = _mark(ratio, [checks["nightOverDayMin"], checks["nightOverDayMax"]])
@@ -827,8 +1017,89 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
             ex1 = summary["ex1"][case]
             marks[f"ex1:{case}"] = _mark(None if ex1 is None else ex1["stops"], checks.get("dayCardStopsMax"),
                                          absolute=True)
+    for case, b_star in summary["wallBox"].items():
+        marks[f"wallB:{case}"] = _mark(b_star, {"min": checks["wallBoxBStarMin"]})
+    marks.update(_noise_marks(summary, run, tunables, gpu, previous))
+    if previous is not None:
+        marks.update(_night_white_marks(run, previous, tunables, gpu, images, sun))
+        summary["notes"] += _missing_baseline_notes(previous, gpu, sun)
     summary["checks"] = marks
     summary["failed"] = [name for name, mark in marks.items() if mark["pass"] is False]
+
+
+def _measured_white(metering: white_point.Metering, with_indirect: bool) -> dict | None:
+    """W as `white_point.meter` measured it from measure.npz, for the summary: its linear RGB, Krystek's CCT and Duv
+    (`colorimetry.cct_duv`, the rule's own, F17), the direct-light W_d the same way, and whether the indirect layer
+    was there (without it W is W_d). None when nothing in view could be measured."""
+    if metering.white is None:
+        return None
+
+    def figure(w):
+        cct, duv = colorimetry.cct_duv(w)
+        return {"rgb": [float(c) for c in w], "cct_K": float(cct), "duv": float(duv)}
+
+    return {**figure(metering.white), "direct": figure(metering.white_direct), "indirect": with_indirect}
+
+
+def _noise_marks(summary: dict, run: Path, tunables: dict, gpu: dict, previous: Path | None) -> dict:
+    """`noise:<case>` ([TH-52], the anti-goal): per case with a baseline, the grain and the speckles of its toned image
+    against the baseline's, which is the case in the `previous` run (toned with `tunables` the same way), or, for a
+    lamp case with a `gpu-noglow` render, that render. A lamp case without one has no baseline at all (the previous
+    run is never its baseline): its mark fails, with a note, so a missing render cannot pass as a quiet one. A metric passes when it is at most before x (1 +
+    `checks.noiseIncreaseMax`) plus its allowance (`noiseGrainAllowance`, `noiseSpeckleAllowance`): a run of fireflies
+    is a regression, but a case with none before cannot be held to a share of nothing. Fills `summary["noise"]`."""
+    checks = tunables["checks"]
+    rate = checks["noiseIncreaseMax"]
+    allowance = {"grain": checks["noiseGrainAllowance"], "speckles": checks["noiseSpeckleAllowance"]}
+    marks = {}
+    for case, rgb in gpu.items():
+        baseline = None
+        if case in LAMP_CASES:
+            if (run / case / NO_GLOW / "final.npz").is_file():
+                baseline, against = _toned(run / case, tunables, NO_GLOW)[0], "glow-off"
+            else:
+                marks[f"noise:{case}"] = {"value": None, "bar": None, "pass": False}
+                summary["notes"].append(f"{case}: no {NO_GLOW} render: its noise mark cannot be made and counts as failed")
+        elif previous is not None and (previous / case / "gpu" / "final.npz").is_file():
+            baseline, against = _toned(previous / case, tunables)[0], "previous"
+        if baseline is None:
+            continue
+        new = {"grain": summary["grain"][case], "speckles": summary["speckles"][case]}
+        before = {"grain": clean_check.grain(baseline), "speckles": clean_check.speckles(baseline)}
+        limit = {metric: before[metric] * (1 + rate) + allowance[metric] for metric in new}
+        summary["noise"][case] = {"against": against, **{metric: {"new": new[metric], "before": before[metric],
+                                                                   "limit": limit[metric]} for metric in new}}
+        marks[f"noise:{case}"] = {"value": new, "bar": limit, "pass": bool(all(new[m] <= limit[m] for m in new))}
+    return marks
+
+
+def _missing_baseline_notes(previous: Path, gpu: dict, sun: dict) -> list[str]:
+    """A note per case that is not in the `previous` run and so lacks a mark that run would have given it: its noise
+    mark (a lamp case has its glow-off render for that) and, for a night case, its `nightW` mark. Without a note a
+    mistyped case id or a case added since the run would pass for want of a comparison."""
+    notes = []
+    for case in gpu:
+        if (previous / case / "gpu" / "final.npz").is_file():
+            continue
+        lacks = ([] if case in LAMP_CASES else ["noise mark"]) + ([] if sun.get(case, True) else ["night white point mark"])
+        if lacks:
+            notes.append(f"{case}: not in the previous run ({previous.name}): no " + " and no ".join(lacks))
+    return notes
+
+
+def _night_white_marks(run: Path, previous: Path, tunables: dict, gpu: dict, images: dict, sun: dict) -> dict:
+    """`nightW:<case>`: per night case (sun off) that is also in the `previous` run, the CIE 1960 distance of its stored
+    white point from the previous run's, at most `checks.neutralWhiteDeltaUvMax`: at night W is the direct light's, so
+    the lamps' glow and the sky's bounce must not have moved it (None when either run has no white point)."""
+    marks = {}
+    for case in gpu:
+        if sun.get(case, True) or not (previous / case / "gpu" / "final.npz").is_file():
+            continue
+        before = LinearImage.load(previous / case / "gpu" / "final.npz").white_point
+        now = images[case].white_point
+        delta = None if before is None or now is None else float(colorimetry.delta_uv(now, before))
+        marks[f"nightW:{case}"] = _mark(delta, tunables["checks"]["neutralWhiteDeltaUvMax"])
+    return marks
 
 
 # ---- Windows ----
@@ -860,18 +1131,18 @@ def kill_windows_processes(marker: str) -> None:
         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", pid], capture_output=True, cwd="/mnt/c")
 
 
-def render_on_windows(source: Path, folder: Path, renderer: str, preset: str) -> dict:
+def render_on_windows(source: Path, folder: Path, renderer: str, preset: str, glow: bool = True) -> dict:
     """Copies the package of `source` (every file of its folder but case.json) into `folder`, renders it there with the
-    renderer's CLI and returns the `done` event; RuntimeError when the render ends in anything else. The renderer's
-    stderr goes to `folder/renderer-stderr.log`."""
+    renderer's CLI (`--no-glow` when `glow` is false) and returns the `done` event; RuntimeError when the render ends
+    in anything else. The renderer's stderr goes to `folder/renderer-stderr.log`."""
     for item in source.parent.iterdir():
         if item.is_file() and item.name != "case.json":
             shutil.copy2(item, folder / item.name)
     scene = windows_path(folder / source.name)
     last, started = None, time.monotonic()
     with (folder / "renderer-stderr.log").open("wb") as stderr:
-        process = subprocess.Popen(renderer_command(renderer, scene, preset), cwd="/mnt/c", stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=stderr)
+        process = subprocess.Popen(renderer_command(renderer, scene, preset, glow), cwd="/mnt/c",
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr)
         try:
             for raw in process.stdout:  # one JSON line per event; the CLI ends with done or error
                 try:
@@ -907,29 +1178,38 @@ def main(argv=None) -> int:
                              "§13), with the tone values of config/tunables.json; reads only, renders nothing")
     parser.add_argument("--no-sky", metavar="FOLDER",
                         help="with --summary: a case folder of the night-sky case rendered without its sky")
+    parser.add_argument("--previous", metavar="RUN",
+                        help="with --summary: an older run folder (WSL or Windows path; read only; an error when it is "
+                             "not a folder): each case in both gets noise marks against it ([TH-52]) and each night "
+                             "case a white point mark (the lamp cases' noise marks use their own glow-off render); a "
+                             "case not in it gets a note")
     args = parser.parse_args(argv)
     if args.summary:
         def local(path):
             return wsl_path(path) if ":" in path else Path(path)
+        previous = local(args.previous) if args.previous else None
+        if previous is not None and not previous.is_dir():
+            parser.error(f"--previous {args.previous} is not a folder: a mistyped run gives no noise or night white "
+                         "point mark, and the summary would pass without them")
         tunables = json.loads(TUNABLES.read_text(encoding="utf-8"))
-        summary = look_summary(local(args.summary), tunables, local(args.no_sky) if args.no_sky else None)
+        summary = look_summary(local(args.summary), tunables, local(args.no_sky) if args.no_sky else None, previous)
         print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
         return 1 if summary["failed"] else 0
     if args.no_sky:
         parser.error("--no-sky needs --summary")
+    if args.previous:
+        parser.error("--previous needs --summary")
     if args.from_run:
         if not args.calibration:
             parser.error("--from needs --calibration")
         run = wsl_path(args.from_run) if ":" in args.from_run else Path(args.from_run)
         notes = {"notes": []}
-        measured = {}
+        measured, measured_off = {}, {}
         for folder in sorted(run.iterdir()):
             if (folder / PATCHES_FILE).is_file():
-                case = measure_case_safely(folder, notes)
-                if case is not None:
-                    measured[folder.name] = case
-        rows = write_calibration(run, measured)
-        summary = _calibration_summary(run, rows)
+                measure_into(folder, notes, measured, measured_off)
+        rows = write_calibration(run, measured, measured_off)
+        summary = _calibration_summary(run, rows, lamp_rows(lamp_homes(measured), measured_off))
         summary["notes"] = notes["notes"]
         print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
         return 0 if not notes["notes"] else 1
@@ -952,7 +1232,7 @@ def main(argv=None) -> int:
     log(f"run folder {windows_path(run)}")
 
     render = partial(render_on_windows, renderer=renderer, preset=args.preset)
-    reports, measured, rows = {}, {}, []
+    reports, measured, measured_off, rows = {}, {}, {}, []
     for case in cases:
         log(f"{case.id} ({len(reports) + 1} of {len(cases)})")
         reports[case.id] = compare_case(case, run, render)
@@ -961,29 +1241,36 @@ def main(argv=None) -> int:
         log(f"  matched EV {_number(reports[case.id]['matchedEV'], '+.2f')}, notes: {reports[case.id]['notes']}")
         if args.calibration and (run / case.id / "gpu" / "final.npz").is_file():
             shutil.copyfile(case.package.parent / PATCHES_FILE, run / case.id / PATCHES_FILE)
-            measurement = measure_case_safely(run / case.id, reports[case.id])
-            if measurement is not None:
-                measured[case.id] = measurement
+            measure_into(run / case.id, reports[case.id], measured, measured_off)
             try:
-                rows = write_calibration(run, measured)
+                rows = write_calibration(run, measured, measured_off)
             except OSError as error:
                 reports[case.id]["notes"].append(f"calibration table not written: {type(error).__name__}: {error}")
             write_report(run, reports, args.preset)
     summary = {"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset, "cases": reports}
     if args.calibration:
-        summary["calibration"] = _calibration_summary(run, rows)
+        summary["calibration"] = _calibration_summary(run, rows, lamp_rows(lamp_homes(measured), measured_off))
     print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
-    return 0 if all(report["matchedEV"] is not None for report in reports.values()) else 1
+    return 1 if any(case_failed(case_id, report) for case_id, report in reports.items()) else 0
 
 
-def _calibration_summary(run: Path, rows: list[dict]) -> dict:
-    """The rows out of tolerance and those left out, and where the table is."""
-    return {"table": str(run / "calibration.md"), "rows": len(rows),
-            "missed": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: "
-                       + (f"{row['error'] * 100:+.1f} %" if row["error"] is not None else row["note"])
-                       for row in rows if row["within"] is False],
-            "leftOut": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: {row['leftOut']}"
-                        for row in rows if row["leftOut"]]}
+def _calibration_summary(run: Path, rows: list[dict], lamp: list[dict] = ()) -> dict:
+    """The rows out of tolerance and those left out, and where the table is. With `lamp` rows ([TH-50], `lamp_rows`)
+    also `lampRows` (their number), `lampMissed` (those over `checks.lampLightChangeMax`), `lampLeftOut` and
+    `lampPatches`: which patches of each lamp home were measured and which left out."""
+    summary = {"table": str(run / "calibration.md"), "rows": len(rows),
+               "missed": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: "
+                          + (f"{row['error'] * 100:+.1f} %" if row["error"] is not None else row["note"])
+                          for row in rows if row["within"] is False],
+               "leftOut": [f"{row['check']} {row['light']} {row['pair']} {row['patch']}: {row['leftOut']}"
+                           for row in rows if row["leftOut"]]}
+    if lamp:
+        summary["lampRows"] = len(lamp)
+        summary["lampMissed"] = [f"{row['home']} {row['patch']}: {(row['ratio'] - 1) * 100:+.1f} %"
+                                 for row in lamp if row["within"] is False]
+        summary["lampLeftOut"] = [f"{row['home']} {row['patch']}: {row['leftOut']}" for row in lamp if row["leftOut"]]
+        summary["lampPatches"] = lamp_patches(lamp)
+    return summary
 
 
 if __name__ == "__main__":

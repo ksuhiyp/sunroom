@@ -1,5 +1,5 @@
 {
- "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html)",
+ "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1)",
  "crops": [
   {
    "id": "e7-bricks",
@@ -173,7 +173,8 @@
     "CW1",
     "EX5",
     "LT7",
-    "IQ1"
+    "IQ1",
+    "IQ2"
    ],
    "curveRound": false,
    "teach": []
@@ -306,6 +307,245 @@
    "teach": []
   },
   {
+   "id": "e7-wall",
+   "case": "example7",
+   "box": [
+    380,
+    10,
+    560,
+    150
+   ],
+   "title": "Example7 by day: white wall, the sun on part of it, skylight bounced on the rest",
+   "rules": [
+    "TM6",
+    "CW1"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "l7n-sconce-left",
+   "case": "example7-lamps-night",
+   "box": [
+    0,
+    130,
+    200,
+    280
+   ],
+   "title": "Example7 lamps at night: left wall uplight (glass plus opaque), its glass glows",
+   "rules": [
+    "MT10",
+    "LT1",
+    "LT6",
+    "EX5",
+    "IQ2"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "l7n-pendant",
+   "case": "example7-lamps-night",
+   "box": [
+    700,
+    330,
+    840,
+    440
+   ],
+   "title": "Example7 lamps at night: hanging light (inside glass), the glass glows and the bulb shows through",
+   "rules": [
+    "MT10",
+    "LT6",
+    "EX5"
+   ],
+   "curveRound": false,
+   "teach": [
+    {
+     "rule": "MT10",
+     "column": "new",
+     "verdict": "pass",
+     "caption": "The lamp is on and reads as lit: its glass glows, stays clear, and the bulb shows through it"
+    },
+    {
+     "rule": "MT10",
+     "column": "before",
+     "verdict": "fail",
+     "caption": "The lamp is on, drawn dark: the same hanging light with its glass not glowing"
+    }
+   ]
+  },
+  {
+   "id": "l7n-sconce-right",
+   "case": "example7-lamps-night",
+   "box": [
+    860,
+    290,
+    1000,
+    420
+   ],
+   "title": "Example7 lamps at night: right wall uplight (glass plus opaque), its glass glows to near white",
+   "rules": [
+    "MT10",
+    "TM3",
+    "EX5"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "l7d-wall",
+   "case": "example7-lamps-day",
+   "box": [
+    0,
+    130,
+    200,
+    280
+   ],
+   "title": "Example7 lamps by day: the wall the sun does not reach, lit by bounced skylight, with its uplight",
+   "rules": [
+    "CW1",
+    "MT10"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "l7d-pendant",
+   "case": "example7-lamps-day",
+   "box": [
+    700,
+    330,
+    840,
+    440
+   ],
+   "title": "Example7 lamps by day: hanging light (inside glass)",
+   "rules": [
+    "MT10"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "l7d-sconce-right",
+   "case": "example7-lamps-day",
+   "box": [
+    860,
+    290,
+    1000,
+    420
+   ],
+   "title": "Example7 lamps by day: right wall uplight (glass plus opaque)",
+   "rules": [
+    "MT10"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "cb-candle",
+   "case": "calib-lamp-bare",
+   "box": [
+    430,
+    470,
+    610,
+    700
+   ],
+   "title": "Calibration home at night: a candle holder, bare bulbs (flames) glowing to white",
+   "rules": [
+    "MT10",
+    "TM3",
+    "EX5"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "cs-shade",
+   "case": "calib-lamp-shade",
+   "box": [
+    412,
+    360,
+    612,
+    600
+   ],
+   "title": "Calibration home at night: floor lamp with an open shade, its bulb glowing to white",
+   "rules": [
+    "MT10",
+    "TM3",
+    "EX5"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "ahl-pendants",
+   "case": "alps-hotel-lamps-night",
+   "box": [
+    680,
+    220,
+    980,
+    380
+   ],
+   "title": "Alps Hotel lamps at night: a pendant with an opaque shade, dark outside, lit inside (unchanged by the glow)",
+   "rules": [
+    "MT10"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "e7n-window",
+   "case": "example7-night",
+   "box": [
+    0,
+    0,
+    380,
+    420
+   ],
+   "title": "Example7 at night: the window, a garden lamp, and the wall lamp reflected in the pane",
+   "rules": [
+    "MT7",
+    "MT6",
+    "CW6",
+    "IQ2"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "ahl-floor",
+   "case": "alps-hotel-lamps-night",
+   "box": [
+    240,
+    590,
+    560,
+    768
+   ],
+   "title": "Alps Hotel lamps at night: soft shadows under the table, and the dots in the lamp light",
+   "rules": [
+    "LT1",
+    "IQ2"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
+   "id": "mf-sconce",
+   "case": "modern-flat",
+   "box": [
+    720,
+    230,
+    880,
+    370
+   ],
+   "title": "Modern Flat by day: wall lamp and the wall around it (dots beside a lamp)",
+   "rules": [
+    "IQ2"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
    "id": "e7-full",
    "case": "example7",
    "box": [
@@ -319,7 +559,10 @@
     "CW1",
     "CW2",
     "CW7",
-    "EX1"
+    "EX1",
+    "CW5",
+    "CW6",
+    "EX3"
    ],
    "curveRound": false,
    "teach": [],
@@ -339,7 +582,10 @@
     "CW1",
     "CW2",
     "CW4",
-    "EX5"
+    "EX5",
+    "IQ2",
+    "CW6",
+    "EX3"
    ],
    "curveRound": false,
    "teach": [],
@@ -358,7 +604,8 @@
    "rules": [
     "CW1",
     "CW2",
-    "CW5"
+    "CW5",
+    "CW6"
    ],
    "curveRound": false,
    "teach": [],
@@ -378,7 +625,8 @@
     "CW1",
     "CW2",
     "CW4",
-    "CW5"
+    "CW5",
+    "CW6"
    ],
    "curveRound": false,
    "teach": [],
@@ -397,7 +645,8 @@
    "rules": [
     "CW1",
     "CW7",
-    "EX1"
+    "EX1",
+    "IQ2"
    ],
    "curveRound": false,
    "teach": [],
@@ -417,6 +666,77 @@
     "CW1",
     "CW4",
     "EX5"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "l7n-full",
+   "case": "example7-lamps-night",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Example7 lamps at night: the whole frame",
+   "rules": [
+    "MT10",
+    "CW1",
+    "CW2",
+    "CW4",
+    "EX5",
+    "TM3",
+    "LT1",
+    "MT7",
+    "IQ2"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "l7d-full",
+   "case": "example7-lamps-day",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Example7 lamps by day: the whole frame",
+   "rules": [
+    "MT10",
+    "CW1",
+    "CW6",
+    "EX3",
+    "TM3"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "ahl-full",
+   "case": "alps-hotel-lamps-night",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Alps Hotel lamps at night: the whole frame",
+   "rules": [
+    "MT10",
+    "CW1",
+    "CW2",
+    "CW4",
+    "EX5",
+    "TM3",
+    "LT1",
+    "MT7",
+    "IQ2"
    ],
    "curveRound": false,
    "teach": [],

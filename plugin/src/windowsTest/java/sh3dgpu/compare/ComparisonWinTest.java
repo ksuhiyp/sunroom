@@ -52,7 +52,8 @@ import sh3dgpu.exporter.PackageCheck;
  * SunFlow references and GPU comparison packages, made by script (UC-31, AC-11-3; Phase 2 Plan 2, Task 1). For every
  * case of {@link ComparisonCases#all} the home is read as SH3D reads it ({@link HomeFileRecorder}, its SHA-256 checked
  * against the case's), its snapshot clone is taken on the Swing event thread, the case's variant (night) and ceiling
- * setting are applied to that clone only, and then, from the clone:
+ * setting are applied to that clone only (a lamp case's {@link ComparisonCases.View} first, the variant after it), and
+ * then, from the clone:
  * <ul>
  *   <li>the SunFlow reference, unless it is cached: {@code <sunroom.compare>/sunflow/<name>.png} and a {@code .json}
  *       beside it (home, SHA-256, camera, lens, time, ceiling, seconds), {@code <name>} being
@@ -102,6 +103,10 @@ class ComparisonWinTest {
   private static final String CASE_FILE = "case.json";
   /** The low-sun and dusk packages export the sun within this of its target elevation (Plan 3 Task 10). */
   private static final double SUN_ELEVATION_TOLERANCE_DEG = 1;
+  /** A lamp case's exported camera is at its view within a millimetre ... */
+  private static final double VIEW_POSITION_TOLERANCE_M = 0.001;
+  /** ... and looks along its view's direction within a tenth of a degree. */
+  private static final double VIEW_FORWARD_TOLERANCE_DEG = 0.1;
   /**
    * The bound on a second run of one case (ruling R6): a cache hit renders nothing, so the run is reading the home,
    * the export and the checks, a few seconds for {@link #CACHE_CASE}, while a SunFlow render takes minutes. A property
@@ -115,7 +120,7 @@ class ComparisonWinTest {
   /** The cases of this run: every case, or those {@code sunroom.compare.cases} names, in its order. */
   static List<Case> cases() throws IOException {
     List<Case> all = Boolean.getBoolean(CALIBRATION_PROPERTY)
-        ? ComparisonCases.calibration(compareRoot().resolve("calib")) : ComparisonCases.all(GOLDEN);
+        ? ComparisonCases.calibration(compareRoot().resolve("calib"), GOLDEN) : ComparisonCases.all(GOLDEN);
     String wanted = System.getProperty(CASES_PROPERTY, "").trim();
     if (wanted.isEmpty()) {
       return all;
@@ -160,7 +165,7 @@ class ComparisonWinTest {
         comparison.id() + ": ceiling lights in the package as the clone's ceiling setting says");
     if (comparison.calibration() != null) {
       assertTrue(Files.isRegularFile(run.folder.resolve(PATCHES_FILE)), comparison.id() + ": " + PATCHES_FILE);
-      assertCalibrationLights(comparison.calibration(), render.path("lights"));
+      assertCalibrationLights(comparison.calibration(), run.folder, render);
     }
   }
 
@@ -280,6 +285,9 @@ class ComparisonWinTest {
           + shot.sunElevation + " rad high at " + shot.wallClock() + " " + shot.timeZone + ", not below TH-11");
     }
 
+    if (comparison.view() != null) {
+      assertEquals("observer", shot.camera, comparison.id() + ": a lamp case renders from the observer camera");
+    }
     int[] shape = ComparisonCases.imageShape(shot.lens);
     Reference sunflow = reference(Engine.SUNFLOW, comparison, clone, shape, shot, file, sha256);
     // YafaRay never fails a case (spec §5.5): what stops it becomes case.json's yafarayNote
@@ -307,6 +315,9 @@ class ComparisonWinTest {
       assertEquals(lowSun ? ComparisonCases.LOW_SUN_ELEVATION_DEG : ComparisonCases.DUSK_ELEVATION_DEG,
           sun.path("elevation_deg").asDouble(), SUN_ELEVATION_TOLERANCE_DEG, comparison.id() + ": the sun's elevation");
     }
+    if (comparison.view() != null) {
+      assertExportedCameraIsTheView(comparison, PackageCheck.readJson(folder).path("camera"));
+    }
     Map<String, Object> written = new LinkedHashMap<String, Object>();
     written.put("id", comparison.id());
     written.put("variant", comparison.variant());
@@ -332,6 +343,28 @@ class ComparisonWinTest {
            : yafaray.seconds + " s" + (yafaray.cached ? " (cached)" : "") + ", " + yafaray.png)
         + "; package " + folder);
     return new CaseRun(png, json, cached, folder, shape, shot.lensName(), shot.ceilingOn);
+  }
+
+  /**
+   * The package's camera is the case's view: its position within {@link #VIEW_POSITION_TOLERANCE_M} and its forward
+   * direction within {@link #VIEW_FORWARD_TOLERANCE_DEG} (the exporter writes both from the clone's camera, so this
+   * also proves that the view reached it, and in the right order with the night hour: a night case exports its sun off,
+   * checked after the export).
+   */
+  private static void assertExportedCameraIsTheView(Case comparison, JsonNode camera) {
+    double[] position = comparison.view().position();
+    double[] forward = comparison.view().forward();
+    double dot = 0;
+    for (int axis = 0; axis < 3; axis++) {
+      assertEquals(position[axis], camera.path("position").get(axis).asDouble(), VIEW_POSITION_TOLERANCE_M,
+          comparison.id() + ": camera position, axis " + axis);
+      dot += forward[axis] * camera.path("forward").get(axis).asDouble();
+    }
+    double degrees = Math.toDegrees(Math.acos(Math.min(1, dot)));
+    assertTrue(degrees <= VIEW_FORWARD_TOLERANCE_DEG,
+        comparison.id() + ": camera forward is " + degrees + " degrees from the view's");
+    assertEquals(Math.toDegrees(comparison.view().fieldOfView()), camera.path("horizontalFov_deg").asDouble(), 1e-3,
+        comparison.id() + ": camera field of view");
   }
 
   /** A reference image of one engine: its PNG and facts (.json) in the cache, or why there is none. */
@@ -387,9 +420,16 @@ class ComparisonWinTest {
    * The package's lights are the calibration home's: a point source of {@code kPoint_W · P²} in {@code lin(colour)}
    * per point lamp, mesh lights in {@code lin(diffuse)} at {@code P} for the mesh lamp (which checks
    * {@link CalibrationScenes#MESH_DIFFUSE} against the model), area lights only with the ceiling light (AC-11-3,
-   * AC-19-1; contract §8).
+   * AC-19-1; contract §8). A lamp home's lamp ({@code kind} {@code "lamp"}, Plan 4 Task 11) has one point source per
+   * source it was made with, each {@code kPoint_W · P²} in {@code lin(its colour)}, and its object carries triangles
+   * (AC-11-4: a lamp with no body has nothing to glow).
+   *
+   * @param folder the package's folder, whose {@code .glb} the lamp's triangles are counted in
+   * @param render the package's JSON
    */
-  private static void assertCalibrationLights(CalibrationScenes.CalibrationCase calibration, JsonNode lights) {
+  static void assertCalibrationLights(CalibrationScenes.CalibrationCase calibration, Path folder, JsonNode render)
+      throws IOException {
+    JsonNode lights = render.path("lights");
     List<JsonNode> points = new ArrayList<JsonNode>();
     lights.path("point").forEach(points::add);
     int pointLamps = 0;
@@ -397,7 +437,25 @@ class ComparisonWinTest {
     boolean ceiling = false;
     for (Map<String, Object> light : calibration.lights()) {
       String type = (String) light.get("type");
-      if ("point".equals(type)) {
+      if ("lamp".equals(light.get("kind"))) {
+        double power = ((Number) light.get("power")).doubleValue();
+        List<?> colours = (List<?>) light.get("colours");
+        assertTrue(colours.size() > 0 && pointLamps + colours.size() <= points.size(), calibration.id()
+            + ": a point source for each source of the lamp (" + colours.size() + ")");
+        for (Object colour : colours) {
+          JsonNode point = points.get(pointLamps++);
+          assertEquals(WinTestKit.CONFIG.tunable("lightUnits.kPoint_W") * power * power,
+              point.path("power_W").asDouble(), LIGHT_TOLERANCE * point.path("power_W").asDouble(),
+              calibration.id() + ": lamp source watts");
+          int rgb = Integer.parseInt(((String) colour).substring(1), 16);
+          for (int channel = 0; channel < 3; channel++) {
+            assertEquals(lin(((rgb >> (16 - 8 * channel)) & 0xFF) / 255.0), point.path("color").get(channel).asDouble(),
+                LIGHT_TOLERANCE, calibration.id() + ": lamp source colour, channel " + channel);
+          }
+          assertTrue(CalibrationScenes.lampTriangles(folder, render, point.path("objectId").asText()) > 0,
+              calibration.id() + ": the lamp's object carries triangles");
+        }
+      } else if ("point".equals(type)) {
         double power = ((Number) light.get("power")).doubleValue();
         int colour = Integer.parseInt(((String) light.get("colour")).substring(1), 16);
         assertTrue(pointLamps < points.size(), calibration.id() + ": a point source for each point lamp");

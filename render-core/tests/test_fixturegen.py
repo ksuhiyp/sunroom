@@ -2,6 +2,7 @@
 """Every later test stands on the fixture writer: check it writes valid, well-formed packages."""
 import hashlib
 import json
+import math
 from pathlib import Path
 
 import jsonschema
@@ -97,3 +98,151 @@ def test_unlit_panel_is_unlit_and_faces_the_camera(tmp_path):
     normal = np.cross(panel.positions[panel.indices[:, 1]] - corner, panel.positions[panel.indices[:, 2]] - corner)
     assert (normal @ (np.array(render["camera"]["position"]) - corner[0]) > 0).all()  # the camera sees its front
     assert sum(len(p.indices) for p in gltf.primitives) == fixturegen.TRIANGLES + 2
+
+
+# -- the lamp bodies, sources and cameras of Plan 4 (AC-11-4) ---------------------------------------------------------------
+
+LAMP_OBJECT = "pieceOfFurniture-lamp-1"
+
+
+def lamp_parts(gltf, render):
+    """The primitives of the lamp object's own mesh node ("lampbody"), in order."""
+    (obj,) = [o for o in render["objects"] if o["id"] == LAMP_OBJECT]
+    return [p for p in gltf.primitives if p.node in obj["nodes"]]
+
+
+@pytest.mark.parametrize("body", sorted(fixturegen.LAMP_BODIES))
+def test_AC_11_4_every_lamp_body_makes_a_contract_valid_package_with_its_nodes(tmp_path, body):
+    sources = 2 if body == "two-globes" else 1
+    render, gltf = load(fixturegen.make_package(tmp_path, sun=False, lamp_body=body, lamp_sources=sources))
+    jsonschema.Draft202012Validator(SCHEMA).validate(render)
+    (obj,) = [o for o in render["objects"] if o["id"] == LAMP_OBJECT]
+    assert [gltf.json["nodes"][n]["name"] for n in obj["nodes"]] == ["lamp", "lampbody"]
+    parts = lamp_parts(gltf, render)
+    assert parts and all(len(p.indices) > 0 and p.normals is not None for p in parts)
+    assert len(render["lights"]["point"]) == sources
+
+
+def test_AC_11_4_without_a_lamp_body_the_lamp_object_has_its_light_node_only(tmp_path):
+    render, gltf = load(fixturegen.make_package(tmp_path, sun=False))
+    (obj,) = [o for o in render["objects"] if o["id"] == LAMP_OBJECT]
+    assert [gltf.json["nodes"][n]["name"] for n in obj["nodes"]] == ["lamp"] and not lamp_parts(gltf, render)
+    with pytest.raises(ValueError, match="unknown lamp body"):
+        fixturegen.make_package(tmp_path / "x", lamp_body="chandelier")
+
+
+def _edges_are_shared_by_two_triangles(indices) -> bool:
+    edges = {}
+    for tri in indices:
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            key = tuple(sorted((int(tri[a]), int(tri[b]))))
+            edges[key] = edges.get(key, 0) + 1
+    return set(edges.values()) == {2}
+
+
+@pytest.mark.parametrize("body, radius", [("glass", 0.08), ("sits-on", 0.024)])
+def test_AC_11_4_a_sphere_body_is_closed_wound_outward_and_the_size_the_brief_says(tmp_path, body, radius):
+    render, gltf = load(fixturegen.make_package(tmp_path, sun=False, lamp_body=body))
+    (ball,) = lamp_parts(gltf, render)
+    assert len(ball.indices) == 320 and _edges_are_shared_by_two_triangles(ball.indices)
+    positions = ball.positions.astype(np.float64)
+    centre = (positions.min(axis=0) + positions.max(axis=0)) / 2
+    assert np.linalg.norm(positions - centre, axis=1) == pytest.approx(radius, abs=1e-6)
+    corner = positions[ball.indices[:, 0]]
+    normal = np.cross(positions[ball.indices[:, 1]] - corner, positions[ball.indices[:, 2]] - corner)
+    assert (np.einsum("ij,ij->i", normal, corner - centre) > 0).all()
+    if body == "sits-on":  # the source stands on the sphere's surface
+        assert np.linalg.norm(np.array(render["lights"]["point"][0]["position"]) - centre) == pytest.approx(radius, abs=1e-6)
+
+
+def test_AC_11_4_the_lamp_materials_are_the_windows_glass_in_the_asked_colour_and_matte_grey(tmp_path):
+    colour = (0.9, 0.2, 0.1)
+    _, gltf = load(fixturegen.make_package(tmp_path, sun=False, lamp_body="glass-opaque", lamp_glass_colour=colour))
+    glass = [m for m in gltf.json["materials"] if m["name"] == "lampglass"]
+    (glass,), (shade,) = glass, [m for m in gltf.json["materials"] if m["name"] == "lampshade"]
+    assert glass["pbrMetallicRoughness"]["baseColorFactor"] == [*colour, 1]
+    assert glass["extensions"]["KHR_materials_transmission"]["transmissionFactor"] == 1
+    assert "KHR_materials_transmission" not in shade.get("extensions", {})
+    assert {"KHR_materials_transmission", "KHR_materials_ior"} <= set(gltf.json["extensionsUsed"])
+
+
+def test_AC_11_4_sources_stand_in_a_row_two_centimetres_apart_each_with_its_own_node_and_power(tmp_path):
+    render, gltf = load(fixturegen.make_package(tmp_path, sun=False, lamp_body="glass", lamp_sources=3, lamp_power_W=12.5))
+    points = render["lights"]["point"]
+    assert [p["sourceIndex"] for p in points] == [0, 1, 2] and len({p["node"] for p in points}) == 3
+    assert [p["power_W"] for p in points] == [12.5] * 3
+    x = [p["position"][0] for p in points]
+    assert np.diff(x) == pytest.approx(fixturegen.SOURCE_SPACING_M) and x[1] == pytest.approx(fixturegen.LAMP[0])
+    for p in points:
+        assert gltf.json["nodes"][p["node"]]["translation"] == p["position"]
+        assert "KHR_lights_punctual" in gltf.json["nodes"][p["node"]]["extensions"]
+    jsonschema.Draft202012Validator(SCHEMA).validate(render)
+    single, _ = load(fixturegen.make_package(tmp_path / "one", sun=False, lamp_body="glass"))
+    assert single["lights"]["point"][0]["position"] == list(fixturegen.LAMP)  # one source stays exactly where it was
+
+
+def test_AC_11_4_the_two_globes_have_a_source_in_the_middle_of_each(tmp_path):
+    render, gltf = load(fixturegen.make_package(tmp_path, sun=False, lamp_body="two-globes", lamp_sources=2))
+    globes = lamp_parts(gltf, render)
+    assert len(globes) == 2
+    for globe, point in zip(globes, render["lights"]["point"]):
+        positions = globe.positions.astype(np.float64)
+        assert (positions.min(axis=0) + positions.max(axis=0)) / 2 == pytest.approx(point["position"], abs=1e-6)
+    with pytest.raises(ValueError, match="2 sources"):
+        fixturegen.make_package(tmp_path / "x", lamp_body="two-globes")
+
+
+def _project(render, point):
+    """(horizontal, vertical) tangents of `point` seen from the package's camera; None when behind it."""
+    camera = render["camera"]
+    forward, up = np.array(camera["forward"]), np.array(camera["up"])
+    right = np.cross(forward, up)
+    d = np.array(point, dtype=np.float64) - camera["position"]
+    depth = d @ forward
+    return None if depth <= 0 else (d @ right / depth, d @ up / depth)
+
+
+def _half_fov(render):
+    """Tangents of the camera's half horizontal and half vertical field of view."""
+    half_h = math.tan(math.radians(render["camera"]["horizontalFov_deg"]) / 2)
+    return half_h, half_h * render["image"]["height"] / render["image"]["width"]
+
+
+def test_AC_11_4_the_lamp_camera_sees_the_lamp_and_the_floor_under_it(tmp_path):
+    render, gltf = load(fixturegen.make_package(tmp_path, sun=False, camera=fixturegen.LAMP_CAMERA))
+    jsonschema.Draft202012Validator(SCHEMA).validate(render)
+    half_h, half_v = _half_fov(render)
+    for point in (fixturegen.LAMP, (fixturegen.LAMP[0], fixturegen.LAMP[1], 0.0)):
+        h, v = _project(render, point)
+        assert abs(h) < half_h and abs(v) < half_v
+    default, _ = load(fixturegen.make_package(tmp_path / "default", sun=False))  # the default camera sees neither (F8)
+    half_h, half_v = _half_fov(default)
+    assert abs(_project(default, fixturegen.LAMP)[1]) > half_v
+    assert abs(_project(default, (fixturegen.LAMP[0], fixturegen.LAMP[1], 0.0))[1]) > half_v
+
+
+@pytest.mark.parametrize("camera", [fixturegen.LAMP_CAMERA, {"position": (1.0, 0.5, 1.8), "forward": (0.3, 1.0, -0.2)},
+                                    {"position": (2.0, 2.5, 1.2), "forward": (0.0, -0.5, 1.1)}])
+def test_AC_11_4_the_camera_node_looks_where_the_json_says(tmp_path, camera):
+    """The glTF camera node looks along its -Z with +Y up; its quaternion must turn that to the package's `forward` and `up`."""
+    render, gltf = load(fixturegen.make_package(tmp_path, camera=camera))
+    node = gltf.json["nodes"][render["camera"]["node"]]
+    x, y, z, w = node["rotation"]
+    rotation = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    assert rotation @ (0, 0, -1) == pytest.approx(render["camera"]["forward"], abs=1e-9)
+    assert rotation @ (0, 1, 0) == pytest.approx(render["camera"]["up"], abs=1e-9)
+    assert node["translation"] == render["camera"]["position"] == list(camera["position"])
+    assert np.linalg.norm(render["camera"]["forward"]) == pytest.approx(1) and np.linalg.norm(render["camera"]["up"]) == pytest.approx(1)
+    sh3d = render["camera"]["sh3d"]  # the raw SH3D values recompute the pose (AC-05-2): forward = (-sin yaw cos pitch, -cos yaw cos pitch, -sin pitch)
+    forward = (-math.sin(sh3d["yaw_rad"]) * math.cos(sh3d["pitch_rad"]), -math.cos(sh3d["yaw_rad"]) * math.cos(sh3d["pitch_rad"]),
+               -math.sin(sh3d["pitch_rad"]))
+    assert forward == pytest.approx(render["camera"]["forward"], abs=1e-9)
+    assert (sh3d["x_cm"], sh3d["y_cm"], sh3d["z_cm"]) == pytest.approx(
+        (camera["position"][0] * 100, -camera["position"][1] * 100, camera["position"][2] * 100))
+
+
+def test_AC_11_4_a_camera_cannot_look_straight_up(tmp_path):
+    with pytest.raises(ValueError, match="straight up or down"):
+        fixturegen.make_package(tmp_path, camera={"position": (2, 2, 1), "forward": (0, 0, 1)})

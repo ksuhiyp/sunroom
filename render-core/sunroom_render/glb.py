@@ -35,6 +35,13 @@ class Primitive:
     node: int  # index of the glTF node that carries the mesh
 
 
+def area(prim: Primitive) -> float:
+    """The total area, in m2, of the triangles of `prim` (frame C); each triangle counts once, as the exporter's does."""
+    corners = prim.positions[prim.indices].astype(np.float64)  # (faces, 3 corners, 3 coordinates)
+    faces = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return 0.5 * float(np.linalg.norm(faces, axis=1).sum())
+
+
 @dataclass
 class Gltf:
     json: dict

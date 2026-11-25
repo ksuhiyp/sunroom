@@ -2,10 +2,13 @@
 """compare.py's numbers (UC-31): the EV that matches a GPU image to its SunFlow reference, and the patch ratios; the
 grain it reports per case (UC-20).
 Run with render-core/.venv/bin/pytest (NumPy and Pillow come from that venv)."""
+import itertools
 import json
 import math
+import shutil
 import statistics
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -648,7 +651,8 @@ def warm(y=1.0):
 def write_case(run: Path, case: str, radiance, white_point=None, metered=None, auto_ev=0.0, sun=True, layers=None,
                sky_mask=None, tonemap="auto"):
     """A Plan 3 case folder: sunflow.png, gpu/final.npz (with the white point, the reading and a tone record), the
-    package's JSON (its sun setting) and, with `layers` (direct, albedo, emission), gpu/measure.npz."""
+    package's JSON (its sun setting) and, with `layers` (direct, albedo, emission and, from renderer 0.5.0, indirect),
+    gpu/measure.npz."""
     folder = run / case / "gpu"
     folder.mkdir(parents=True)
     (folder / "scene.sh3d_render.json").write_text(json.dumps({"environment": {"sun": {"enabled": sun}}}),
@@ -661,9 +665,10 @@ def write_case(run: Path, case: str, radiance, white_point=None, metered=None, a
     LinearImage(radiance, None, None, tonemap, sky_mask, sky_colour, None if sky_mask is None else radiance * 0,
                 white_point=white_point, metered_luminance=metered, tone_record=record).save(folder / "final.npz")
     if layers is not None:
-        direct, albedo, emission = (np.ascontiguousarray(layer, dtype=np.float32) for layer in layers)
+        named = dict(zip(("direct", "albedo", "emission", "indirect"),
+                         (np.ascontiguousarray(layer, dtype=np.float32) for layer in layers)))
         with open(folder / "measure.npz", "wb") as file:
-            np.savez(file, direct=direct, albedo=albedo, emission=emission)
+            np.savez(file, **named)
 
 
 def lit_room(shape=SMALL, albedo=(0.5, 0.5, 0.5), light=None, scale=50.0):
@@ -931,3 +936,680 @@ def test_AC_41_3_the_white_wall_is_marked_on_day_cases_only(tmp_path):
     summary = compare.look_summary(run, tunables_with(checks__whiteWallMin=0, checks__whiteWallMax=255))
     assert summary["whiteWall"]["room-night"] is not None
     assert "whiteWall:room" in summary["checks"] and "whiteWall:room-night" not in summary["checks"]
+
+
+# ---- Plan 4 Task 9: glow-off renders, the TH-50 rows, CW1 where W is measured, the wall box, noise marks ----
+
+def test_UC_41_the_renderer_is_asked_for_no_glow_only_when_told(tmp_path, monkeypatch):
+    renderer, scene = "C:\\renderer\\sunroom-render.cmd", "C:\\run\\scene.sh3d_render.json"
+    assert "--no-glow" not in compare.renderer_command(renderer, scene, "standard")
+    assert "--no-glow" not in compare.renderer_command(renderer, scene, "standard", glow=True)
+    off = compare.renderer_command(renderer, scene, "standard", glow=False)
+    assert off.count("--no-glow") == 1 and "--measure" in off  # the layers are still asked for
+    assert off[:len(compare.renderer_command(renderer, scene, "standard"))] == compare.renderer_command(
+        renderer, scene, "standard")  # nothing else changes
+    asked = []
+
+    class Stop(Exception):
+        pass
+
+    def popen(args, **kwargs):
+        asked.append(args)
+        raise Stop
+
+    monkeypatch.setattr(compare.subprocess, "Popen", popen)
+    monkeypatch.setattr(compare, "windows_path", lambda path: scene)
+    source = write_package(tmp_path / "source")
+    (tmp_path / "out").mkdir()
+    for glow in (True, False):
+        with pytest.raises(Stop):
+            compare.render_on_windows(source, tmp_path / "out", renderer, "standard", glow=glow)
+    assert asked == [compare.renderer_command(renderer, scene, "standard", glow=True),
+                     compare.renderer_command(renderer, scene, "standard", glow=False)]
+
+
+def fake_renderer(calls, radiance, fail_without_glow=False):
+    """A `render` that records (case, folder name, glow) and leaves what the renderer leaves."""
+    def render(source: Path, folder: Path, glow: bool = True) -> dict:
+        calls.append((folder.parent.name, folder.name, glow))
+        if fail_without_glow and not glow:
+            raise RuntimeError("the renderer ended with error")
+        LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
+        return {"times": {"render_s": 3.0 if glow else 2.0}, "notes": [] if glow else ["glow off"]}
+    return render
+
+
+def test_AC_11_4_lamp_cases_and_lamp_homes_are_rendered_a_second_time_without_the_glow(tmp_path):
+    sunflow = sunflow_image()
+    Image.fromarray(sunflow).save(tmp_path / "sf.png")
+    package = write_package(tmp_path / "in" / "pkg", "pkg")
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+    assert compare.LAMP_CASES == ("example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night",
+                                  "alps-hotel-lamps-night")
+    assert compare.LAMP_HOME_PREFIX == "calib-lamp-" and compare.NO_GLOW == "gpu-noglow"
+    run = tmp_path / "run"
+    calls = []
+    ids = [*compare.LAMP_CASES, "calib-lamp-glass", "calib-lamp-bare", "example7", "calib-point-1-white",
+           "example7-night"]
+    reports = {case_id: compare.compare_case(compare.Case(case_id, package, tmp_path / "sf.png", {}), run,
+                                             fake_renderer(calls, radiance)) for case_id in ids}
+
+    lamp = [*compare.LAMP_CASES, "calib-lamp-glass", "calib-lamp-bare"]
+    expected = []
+    for case_id in ids:
+        expected.append((case_id, "gpu", True))
+        if case_id in lamp:
+            expected.append((case_id, "gpu-noglow", False))
+    assert calls == expected  # in this order: glow on first, glow off after, only for lamps
+    for case_id in lamp:
+        assert (run / case_id / "gpu-noglow" / "final.npz").is_file()
+        assert reports[case_id]["render_s"] == 3.0  # the report's figures are the glow-on render's
+        assert reports[case_id]["noGlow"] == {"render_s": 2.0}
+    for case_id in set(ids) - set(lamp):
+        assert not (run / case_id / "gpu-noglow").exists() and reports[case_id].get("noGlow") is None
+    # a glow-off render that fails is a note: the glow-on comparison stands
+    failing = compare.compare_case(compare.Case("example7-lamps-day", package, tmp_path / "sf.png", {}),
+                                   tmp_path / "run2", fake_renderer([], radiance, fail_without_glow=True))
+    assert failing["matchedEV"] is not None and failing["noGlow"] is None
+    assert any("glow" in note and "RuntimeError" in note and "counts as failed" in note for note in failing["notes"])
+    assert compare.case_failed("example7-lamps-day", failing)  # no baseline for the lamp checks: the exit code is 1
+    assert not compare.case_failed("example7-lamps-day", reports["example7-lamps-day"])
+    assert not compare.case_failed("example7", reports["example7"])  # a plain case never has a glow-off render
+    assert compare.case_failed("example7", {**reports["example7"], "matchedEV": None})
+
+
+def fake_lamp_home(**ys):
+    """A measured lamp home: patch name -> the GPU's luminance (the SunFlow side is not used by the lamp rows)."""
+    return {"lights": [{"kind": "lamp", "catalogId": "x", "class": "inside glass", "power": 1, "colours": ["#FFFFFF"],
+                        "centre_cm": [200, 200, 100]}], "room": ROOM,
+            "patches": {name: {"world_cm": [0, 0, 0], "sunflow": {"rgb": [y] * 3, "Y": y, "clipped": False},
+                               "gpu": {"rgb": [y] * 3, "Y": y}} for name, y in ys.items()}}
+
+
+LAMP_BAR = CHECKS["lampLightChangeMax"]
+LAMP_ROW_KEYS = {"home", "patch", "on", "off", "ratio", "within", "leftOut"}
+
+
+def lamp_measurements():
+    """Glow-off luminances as the Task 11 probe measured them (ceiling, wall); the glow-on side changes the light by
+    +60 % of the bar, -160 % of it, and a dim patch by far more (it is left out)."""
+    off = {"calib-lamp-glass-opaque": fake_lamp_home(ceiling=0.2707, wall=0.0168),
+           "calib-lamp-shade": fake_lamp_home(ceiling=0.3191, wall=0.0201),
+           "calib-lamp-bare": fake_lamp_home(ceiling=0.0296, wall=0.0004)}  # the wall: 1.4 % of the ceiling
+    on = {"calib-lamp-glass-opaque": fake_lamp_home(ceiling=0.2707 * (1 + 0.6 * LAMP_BAR),
+                                                    wall=0.0168 * (1 - 1.6 * LAMP_BAR)),
+          "calib-lamp-shade": fake_lamp_home(ceiling=0.3191 * (1 - 0.6 * LAMP_BAR), wall=0.0201 * (1 + 1.6 * LAMP_BAR)),
+          "calib-lamp-bare": fake_lamp_home(ceiling=0.0296, wall=0.0004 * 3)}
+    return on, off
+
+
+def test_AC_11_4_TH_50_lamp_rows_compare_glow_on_with_glow_off_per_patch():
+    assert compare.LAMP_PATCH_MIN_SHARE == 0.05
+    on, off = lamp_measurements()
+    rows = compare.lamp_rows(on, off)
+    by = {(row["home"], row["patch"]): row for row in rows}
+    assert set(by) == {(home, patch) for home in off for patch in ("ceiling", "wall")}
+    assert all(set(row) == LAMP_ROW_KEYS for row in rows)
+    row = by["calib-lamp-glass-opaque", "ceiling"]
+    assert (row["on"], row["off"]) == (on["calib-lamp-glass-opaque"]["patches"]["ceiling"]["gpu"]["Y"], 0.2707)
+    assert row["ratio"] == pytest.approx(1 + 0.6 * LAMP_BAR) and row["within"] is True and row["leftOut"] == ""
+    assert by["calib-lamp-glass-opaque", "wall"]["ratio"] == pytest.approx(1 - 1.6 * LAMP_BAR)
+    assert by["calib-lamp-glass-opaque", "wall"]["within"] is False  # the wall is 6.2 % of the ceiling: counted
+    assert by["calib-lamp-shade", "ceiling"]["within"] is True and by["calib-lamp-shade", "wall"]["within"] is False
+    dim = by["calib-lamp-bare", "wall"]  # 1.4 % of the brightest patch with the glow off: below the 5 % share
+    assert dim["within"] is None and "left out" in dim["leftOut"] and "5 %" in dim["leftOut"]
+    assert dim["ratio"] == pytest.approx(3.0)  # still reported, never marked
+    assert by["calib-lamp-bare", "ceiling"]["within"] is True
+    # the bar is the config's: a tighter one fails the +60 % row
+    tight = compare.lamp_rows(on, off, tunables_with(checks__lampLightChangeMax=0.5 * LAMP_BAR))
+    assert {(row["home"], row["patch"]): row["within"] for row in tight}["calib-lamp-glass-opaque", "ceiling"] is False
+    # a patch only one render measured gives no row; a home with a glow-on render only gives none
+    on["calib-lamp-extra"] = fake_lamp_home(ceiling=1.0)
+    del off["calib-lamp-shade"]["patches"]["wall"]
+    assert {(row["home"], row["patch"]) for row in compare.lamp_rows(on, off)} == {
+        (home, patch) for home in off for patch in ("ceiling", "wall") if (home, patch) != ("calib-lamp-shade", "wall")}
+
+
+def test_AC_11_4_TH_50_a_home_with_no_light_on_any_patch_is_left_out_and_a_dark_glow_on_fails():
+    rows = compare.lamp_rows({"calib-lamp-glass": fake_lamp_home(floor=0.0, wall=0.0)},
+                             {"calib-lamp-glass": fake_lamp_home(floor=0.0, wall=0.0)})
+    assert [row["within"] for row in rows] == [None, None] and all(row["leftOut"] for row in rows)
+    assert all(row["ratio"] is None for row in rows)
+    rows = compare.lamp_rows({"calib-lamp-glass": fake_lamp_home(floor=0.0, wall=0.001)},
+                             {"calib-lamp-glass": fake_lamp_home(floor=0.1, wall=0.002)})
+    assert {row["patch"]: row["within"] for row in rows} == {"floor": False, "wall": None}  # on is black: a miss
+
+
+def write_lamp_home_folder(run: Path, home: str, off: dict, on: dict):
+    """A lamp home as `--calibration` leaves it: patches.json, sunflow.png, gpu/ and gpu-noglow/ (final.npz)."""
+    folder = run / home
+    boxes = {name: [8 + 12 * index, 8, 4, 4] for index, name in enumerate(off)}
+    (folder / "gpu").mkdir(parents=True)
+    (folder / compare.NO_GLOW).mkdir()
+    (folder / compare.PATCHES_FILE).write_text(json.dumps({
+        "lights": fake_lamp_home()["lights"], "room": ROOM,
+        "patches": [{"name": name, "box": box, "world_cm": [0, 0, 0], "lamp": True} for name, box in boxes.items()]}),
+        encoding="utf-8")
+    Image.fromarray(np.full((HEIGHT, WIDTH, 3), 90, dtype=np.uint8)).save(folder / "sunflow.png")
+    for subfolder, values in (("gpu", on), (compare.NO_GLOW, off)):
+        radiance = np.full((HEIGHT, WIDTH, 3), 0.001, dtype=np.float32)
+        for name, (x, y, width, height) in boxes.items():
+            radiance[y:y + height, x:x + width] = values[name]
+        LinearImage(radiance, None, None, "auto").save(folder / subfolder / "final.npz")
+
+
+def test_AC_11_4_the_calibration_keeps_lamp_rows_apart_from_the_sunflow_rows(tmp_path, capsys):
+    cases = calibration_run()
+    plain = compare.calibration_rows(cases)
+    on, off = lamp_measurements()
+    both = compare.calibration_rows({**cases, **on})  # lamp homes among the others: skipped, no KeyError
+    assert both == plain and not any(row.get("home") for row in both)
+    lamp = compare.lamp_rows(on, off)
+    rows = compare.write_calibration(tmp_path, {**cases, **on}, off)
+    assert rows == plain
+    loaded = json.loads((tmp_path / "calibration.json").read_text(encoding="utf-8"), parse_constant=pytest.fail)
+    assert len(loaded["rows"]) == len(plain) and len(loaded["lampRows"]) == len(lamp)
+    assert all(set(row) == LAMP_ROW_KEYS for row in loaded["lampRows"])
+    table = (tmp_path / "calibration.md").read_text(encoding="utf-8")
+    assert table.startswith(compare.calibration_table(rows))  # the SunFlow table is unchanged...
+    lamp_section = table[len(compare.calibration_table(rows)):]
+    assert "calib-lamp-shade" in lamp_section and "left out" in lamp_section  # ...the lamp table follows it
+    summary = compare._calibration_summary(tmp_path, rows, lamp)
+    assert summary["lampMissed"] == [f"{row['home']} {row['patch']}: {(row['ratio'] - 1) * 100:+.1f} %"
+                                     for row in lamp if row["within"] is False]
+    assert len(summary["lampMissed"]) == 2 and len(summary["lampLeftOut"]) == 1
+    assert summary["lampPatches"] == {
+        "calib-lamp-glass-opaque": {"measured": ["ceiling", "wall"], "leftOut": []},
+        "calib-lamp-shade": {"measured": ["ceiling", "wall"], "leftOut": []},
+        "calib-lamp-bare": {"measured": ["ceiling"], "leftOut": ["wall"]}}
+    assert summary["rows"] == len(plain) and "lampMissed" in json.loads(json.dumps(summary))
+    # without lamp homes the summary and the tables are as before
+    assert "lampMissed" not in compare._calibration_summary(tmp_path, rows)
+    (tmp_path / "x").mkdir()
+    compare.write_calibration(tmp_path / "x", cases)
+    assert (tmp_path / "x" / "calibration.md").read_text(encoding="utf-8") == compare.calibration_table(plain)
+
+    # --calibration --from RUN measures the lamp homes from both folders and does not crash
+    run = tmp_path / "run"
+    write_lamp_home_folder(run, "calib-lamp-glass", {"floor": 0.2, "wall": 0.1}, {"floor": 0.2 * 1.02, "wall": 0.1 * 1.2})
+    write_lamp_home_folder(run, "calib-lamp-shade", {"ceiling": 0.3, "wall": 0.0}, {"ceiling": 0.3, "wall": 0.0})
+    assert compare.main(["--calibration", "--from", str(run)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["rows"] == 0 and printed["notes"] == []
+    assert printed["lampMissed"] == [f"calib-lamp-glass wall: +20.0 %"]
+    assert printed["lampPatches"]["calib-lamp-glass"] == {"measured": ["floor", "wall"], "leftOut": []}
+    assert printed["lampPatches"]["calib-lamp-shade"] == {"measured": ["ceiling"], "leftOut": ["wall"]}
+    saved = json.loads((run / "calibration.json").read_text(encoding="utf-8"))
+    assert {row["home"] for row in saved["lampRows"]} == {"calib-lamp-glass", "calib-lamp-shade"}
+    # a lamp home with no glow-off render is a note (and exit 1), never an exception
+    write_lamp_home_folder(tmp_path / "run3", "calib-lamp-bare", {"ceiling": 0.3}, {"ceiling": 0.3})
+    shutil.rmtree(tmp_path / "run3" / "calib-lamp-bare" / compare.NO_GLOW)
+    assert compare.main(["--calibration", "--from", str(tmp_path / "run3")]) == 1
+    assert "calib-lamp-bare" in json.loads(capsys.readouterr().out)["notes"][0]
+
+
+def test_AC_31_5_cw1_is_measured_on_the_pixels_w_is_measured_on(tmp_path):
+    """Grey walls (albedo 0.25, neutral) lit only by the sky's bounce, and a sunlit coloured floor that gives the direct
+    light: the old region, neutral pixels of albedo 0.3 or more among the brightest direct, is empty (null). W counts
+    the walls now (total light, `white_point.meter`), so CW1 reads them, and passes the bar at that W."""
+    height, width = SMALL
+    sun = colorimetry.white_at(4658, 0.0015).astype(np.float32)
+    sky = colorimetry.white_at(4865, 0.0001).astype(np.float32)
+    albedo = np.full((height, width, 3), 0.25, dtype=np.float32)
+    direct = np.zeros_like(albedo)
+    indirect = albedo * sky * np.float32(10.0)
+    albedo[:10, :20] = (0.6, 0.4, 0.2)  # the floor, in the sun: not neutral
+    direct[:10, :20] = albedo[:10, :20] * sun * np.float32(60.0)
+    indirect[:10, :20] = 0.0
+    emission = np.zeros_like(albedo)
+    radiance = direct + indirect
+    metering = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES_FOR_LOOK, indirect=indirect,
+                                 daylight=True)
+    assert colorimetry.cct_duv(metering.white)[0] > colorimetry.cct_duv(metering.white_direct)[0]  # the bounce moved W
+    run = tmp_path / "run"
+    write_case(run, "room", radiance, metering.white, metered=metering.luminance,
+               layers=(direct, albedo, emission, indirect))
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+
+    region = white_point.total_light_region(direct, indirect, albedo, emission, None, None, TUNABLES_FOR_LOOK)
+    assert region.sum() > 0.8 * region.size and not region[:10, :20].any()  # the walls, not the floor
+    image = LinearImage.load(run / "room" / "gpu" / "final.npz")
+    plain = tunables_with(tone__whiteBalanceDegree=0.0)
+
+    def chroma(tunables):
+        mean = compare.lin(tone.display(image, 0.0, tunables)[0])[region].mean(axis=0)
+        return colorimetry.chroma_hue(colorimetry.lab_from_rgb(mean))[0]
+
+    assert chroma(plain) >= compare.CW1_CHROMA_MIN
+    assert summary["cw1"]["room"] == pytest.approx(chroma(TUNABLES_FOR_LOOK) / chroma(plain), rel=1e-6)
+    mark = summary["checks"]["cw1:room"]
+    degree = TUNABLES_FOR_LOOK["tone"]["whiteBalanceDegree"]
+    assert mark["bar"] == pytest.approx(1 - degree + CHECKS["neutralChromaSlack"]) and mark["pass"] is True
+    assert not [note for note in summary["notes"] if "indirect" in note]  # the layer is there: no note
+    assert "CW1_ALBEDO_Y_MIN" not in dir(compare)  # the albedo cut went with the old region
+
+
+def test_AC_31_5_a_measure_npz_without_indirect_gives_the_direct_white_and_a_note(tmp_path):
+    """Review Focus 3: an older measure.npz (renderer 0.4.0, no `indirect`) gives the tools the direct-light W, as
+    white_point.meter measures it without the layer, a CW1 over the direct-light region and a note that says so."""
+    sun = colorimetry.white_at(4658, 0.0015).astype(np.float32)
+    radiance, (direct, albedo, emission) = lit_room(albedo=(0.7, 0.7, 0.7), light=sun)
+    old, new = tmp_path / "old", tmp_path / "new"
+    write_case(old, "room", radiance, warm(), metered=40.0, layers=(direct, albedo, emission))
+    indirect = albedo * colorimetry.white_at(6500, 0.0015).astype(np.float32) * np.float32(80.0)  # a sky, cooler
+    write_case(new, "room", radiance, warm(), metered=40.0, layers=(direct, albedo, emission, indirect))
+
+    summary = compare.look_summary(old, TUNABLES_FOR_LOOK)
+    newer = compare.look_summary(new, TUNABLES_FOR_LOOK)
+
+    measured = summary["whitePoint"]["room"]["measured"]
+    mask = white_point.light_mask(direct, albedo, emission, None, None, TUNABLES_FOR_LOOK)
+    w_d = white_point.estimate_white(direct, albedo, mask, TUNABLES_FOR_LOOK)
+    assert measured["indirect"] is False
+    assert measured["rgb"] == pytest.approx(w_d.tolist()) and measured["direct"]["rgb"] == pytest.approx(w_d.tolist())
+    assert measured["cct_K"] == pytest.approx(colorimetry.cct_duv(w_d)[0])  # Krystek's, as the renderer's rule
+    assert measured["duv"] == pytest.approx(colorimetry.cct_duv(w_d)[1])
+    notes = [note for note in summary["notes"] if "indirect" in note]
+    assert len(notes) == 1 and notes[0].startswith("room:") and "direct" in notes[0]
+    # the CW1 region is then the direct-light one: the lit near-neutral pixels
+    region = white_point.total_light_region(direct, np.zeros_like(direct), albedo, emission, None, None,
+                                            TUNABLES_FOR_LOOK)
+    assert region.all()
+    image = LinearImage.load(old / "room" / "gpu" / "final.npz")
+
+    def chroma(tunables):
+        mean = compare.lin(tone.display(image, 0.0, tunables)[0])[region].mean(axis=0)
+        return colorimetry.chroma_hue(colorimetry.lab_from_rgb(mean))[0]
+
+    assert summary["cw1"]["room"] == pytest.approx(chroma(TUNABLES_FOR_LOOK) / chroma(tunables_with(
+        tone__whiteBalanceDegree=0.0)), rel=1e-6)
+    # with the layer: W is the total light's (never cooler than the sun's cap), no note
+    assert newer["whitePoint"]["room"]["measured"]["indirect"] is True
+    assert newer["whitePoint"]["room"]["measured"]["cct_K"] > measured["cct_K"]
+    assert newer["whitePoint"]["room"]["measured"]["direct"]["rgb"] == pytest.approx(w_d.tolist())
+    assert not [note for note in newer["notes"] if "indirect" in note]
+    # a night case never uses the layer, so its old file is no cause for a note
+    write_case(old, "room-night", radiance, warm(), metered=2.0, sun=False, layers=(direct, albedo, emission))
+    again = compare.look_summary(old, TUNABLES_FOR_LOOK)
+    assert [note for note in again["notes"] if "indirect" in note] == notes
+    night = again["whitePoint"]["room-night"]["measured"]
+    assert night["rgb"] == pytest.approx(w_d.tolist()) and night["indirect"] is False
+
+
+def wall_box_image(b_star_sign, size=compare.LOOK_IMAGE_SIZE):
+    """A linear image of a grey room whose wall box (x 380-560, y 10-150) is neutral or bluish."""
+    width, height = size
+    image = np.full((height, width, 3), 0.3)
+    x0, y0, x1, y1 = compare.LOOK_BOXES["wallBox"]["example7"][0]
+    image[y0:y1, x0:x1] = (0.45, 0.5, 0.5) if b_star_sign == 0 else (0.4, 0.5, 0.75)
+    return image
+
+
+def test_AC_31_5_TH_51_the_wall_box_b_star_is_marked(tmp_path):
+    assert compare.LOOK_BOXES["wallBox"] == {case: ((380, 10, 560, 150),) for case in
+                                             ("example7", "example7-low-sun", "example7-dusk")}
+    run = tmp_path / "run"
+    grey = srgb8(look_image(0.2))
+    write_look_case(run, "example7", wall_box_image(0), grey, sun=True)  # a neutral wall
+    write_look_case(run, "example7-dusk", wall_box_image(1), grey, sun=True)  # a bluish wall
+    write_look_case(run, "example7-low-sun", wall_box_image(0), grey, sun=True)
+    write_look_case(run, "modern-flat", wall_box_image(1), grey, sun=True)  # no wall box for this home
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+
+    def b_star(case):
+        rgb = tone.display(LinearImage.load(run / case / "gpu" / "final.npz"), 0.0, TUNABLES_FOR_LOOK)[0]
+        mean = compare.lin(rgb[10:150, 380:560]).reshape(-1, 3).mean(axis=0)
+        return float(colorimetry.lab_from_rgb(mean)[2])
+
+    minimum = CHECKS["wallBoxBStarMin"]
+    assert set(summary["wallBox"]) == {"example7", "example7-dusk", "example7-low-sun"}
+    assert b_star("example7-dusk") < minimum <= b_star("example7")  # the images tell the two apart
+    for case in summary["wallBox"]:
+        assert summary["wallBox"][case] == pytest.approx(b_star(case), abs=1e-6)
+        mark = summary["checks"][f"wallB:{case}"]
+        assert mark["value"] == pytest.approx(b_star(case), abs=1e-6)
+        assert mark["bar"] == {"min": minimum}  # one-sided: no infinity to print as null
+        assert mark["pass"] is bool(b_star(case) >= minimum)
+    assert "wallB:modern-flat" not in summary["checks"]
+    assert {"wallB:example7-dusk"} <= set(summary["failed"]) and "wallB:example7" not in summary["failed"]
+    printed = json.dumps(compare._json_safe(summary["checks"]["wallB:example7"]))
+    assert "null" not in printed and "Infinity" not in printed
+    rgb8 = srgb8(wall_box_image(1))
+    boxes = compare.LOOK_BOXES["wallBox"]["example7"]
+    assert compare.wall_box_b_star(rgb8, boxes) == pytest.approx(
+        colorimetry.lab_from_rgb(compare.lin(rgb8[10:150, 380:560]).reshape(-1, 3).mean(axis=0))[2])
+    # an image too small for the box has no b*, and no mark either way (the notes say its size)
+    small = tmp_path / "small"
+    write_look_case(small, "example7", np.full((*SMALL, 3), 0.3), srgb8(np.full((*SMALL, 3), 0.3)), sun=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # the home's other boxes are empty at this size too
+        tiny = compare.look_summary(small, TUNABLES_FOR_LOOK)
+    assert tiny["wallBox"]["example7"] is None and tiny["checks"]["wallB:example7"]["pass"] is None
+    assert "wallB:example7" not in tiny["failed"]
+    # the bar is a one-sided form of _mark, a minimum, a maximum or both
+    assert compare._mark(-7.0, {"min": -8})["pass"] is True and compare._mark(-9.0, {"min": -8})["pass"] is False
+    assert compare._mark(3.0, {"max": 2})["pass"] is False and compare._mark(1.0, {"max": 2})["pass"] is True
+    assert compare._mark(None, {"min": -8})["pass"] is None
+
+
+def noisy_image(speckles=0, dot_tiles=0, per_tile=1):
+    """An 8-bit image of flat grey 128 (width x height of LOOK_IMAGE_SIZE) with `speckles` isolated white pixels (more
+    than 96 levels up: `clean_check.speckles` counts each) and `per_tile` grain dots (60 levels up: grain counts them,
+    speckles do not) in each of the first `dot_tiles` 16 x 16 tiles."""
+    width, height = compare.LOOK_IMAGE_SIZE
+    rgb8 = np.full((height, width, 3), 128, dtype=np.uint8)
+    for k in range(speckles):
+        rgb8[3 + 12 * (k // 120), 3 + 8 * (k % 120)] = 255
+    for tile in range(dot_tiles):
+        y, x = 16 * (tile // (width // 16)), 16 * (tile % (width // 16))
+        for row, column in DOT_PLACES[:per_tile]:
+            rgb8[y + row, x + column] += 60
+    return rgb8
+
+
+def noise_figures(rgb8):
+    return clean_check.speckles(rgb8), clean_check.grain(rgb8)
+
+
+def write_rgb8_case(run: Path, case: str, rgb8, sun=True, folder="gpu"):
+    """`rgb8` as a case's GPU image (whole levels, so the toned image is exactly it); `folder` is gpu (the case itself)
+    or gpu-noglow (a second render of a case that exists)."""
+    if folder == "gpu":
+        write_look_case(run, case, compare.lin(rgb8), srgb8(look_image(0.2)), sun=sun)
+        return
+    (run / case / folder).mkdir(parents=True, exist_ok=True)
+    LinearImage(np.ascontiguousarray(compare.lin(rgb8), dtype=np.float32), None, None, "linear").save(
+        run / case / folder / "final.npz")
+
+
+def noise_mark(tmp_path, before, after, name="room", sun=True, tag=""):
+    previous, run = tmp_path / f"previous{tag}", tmp_path / f"run{tag}"
+    write_rgb8_case(previous, name, before, sun)
+    write_rgb8_case(run, name, after, sun)
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+    return summary["checks"][f"noise:{name}"], summary
+
+
+def test_UC_20_noise_marks_compare_with_the_previous_run_or_the_glow_off_render(tmp_path):
+    rate, speckle_allowance = CHECKS["noiseIncreaseMax"], CHECKS["noiseSpeckleAllowance"]
+    grain_allowance = CHECKS["noiseGrainAllowance"]
+    flat_pixels = (compare.LOOK_IMAGE_SIZE[0] // 16) * (compare.LOOK_IMAGE_SIZE[1] // 16) * 14 * 14
+
+    # speckles: a clean case may gain `allowance` of them, never a division by its 0
+    clean = noisy_image()
+    assert noise_figures(clean) == (0, 0.0)
+    for count, passes in ((0, True), (speckle_allowance, True), (speckle_allowance + 1, False)):
+        mark, _ = noise_mark(tmp_path, clean, noisy_image(speckles=count), tag=f"-s{count}")
+        assert mark["pass"] is passes, count
+        assert mark["value"]["speckles"] == count
+        assert mark["bar"]["speckles"] == pytest.approx(speckle_allowance)
+    # ... a case with 100 may gain 10 % and the allowance
+    limit = math.floor(100 * (1 + rate) + speckle_allowance)
+    for count, passes in ((limit, True), (limit + 1, False)):
+        mark, summary = noise_mark(tmp_path, noisy_image(speckles=100), noisy_image(speckles=count), tag=f"-t{count}")
+        assert mark["pass"] is passes
+        assert mark["bar"]["speckles"] == pytest.approx(100 * (1 + rate) + speckle_allowance)
+        assert summary["noise"]["room"]["against"] == "previous"
+        assert summary["noise"]["room"]["speckles"]["before"] == noise_figures(noisy_image(speckles=100))[0]
+
+    # grain, the same way: a share, from a flat 0.0 case
+    dots = math.floor(grain_allowance * flat_pixels)
+    assert 1 <= dots < flat_pixels * rate  # the allowance is a few dots, not a regression
+    for count, passes in ((dots, True), (dots + 1, False)):
+        after = noisy_image(dot_tiles=count)
+        mark, _ = noise_mark(tmp_path, clean, after, tag=f"-g{count}")
+        assert mark["value"]["grain"] == pytest.approx(clean_check.grain(after)) and mark["pass"] is passes, count
+    every_tile = noisy_image(dot_tiles=3072)  # one dot in each tile: grain 1/196
+    assert clean_check.grain(every_tile) == pytest.approx(1 / 196)
+    same, _ = noise_mark(tmp_path, every_tile, every_tile, tag="-same")
+    assert same["pass"] is True
+    twice, _ = noise_mark(tmp_path, every_tile, noisy_image(dot_tiles=3072, per_tile=2), tag="-twice")
+    assert twice["pass"] is False
+    assert twice["bar"]["grain"] == pytest.approx(clean_check.grain(every_tile) * (1 + rate) + grain_allowance)
+    # either metric failing fails the mark; the toned image is what is measured
+    both, _ = noise_mark(tmp_path, clean, noisy_image(speckles=speckle_allowance + 5), tag="-both")
+    assert both["pass"] is False
+
+    # a case in only one run has no mark; lamp cases compare with their own glow-off render, never the previous run
+    previous, run = tmp_path / "prev-lamps", tmp_path / "run-lamps"
+    write_rgb8_case(previous, "only-before", clean)
+    write_rgb8_case(previous, "example7-lamps-night", noisy_image(speckles=500), sun=False)  # a noisy 23 Nov: unused
+    write_rgb8_case(run, "only-after", clean)
+    quiet, grainy = noisy_image(speckles=100), noisy_image(speckles=200)
+    write_rgb8_case(run, "example7-lamps-night", quiet, sun=False)
+    write_rgb8_case(run, "example7-lamps-night", quiet, folder=compare.NO_GLOW)
+    write_rgb8_case(run, "modern-flat-lamps-night", grainy, sun=False)  # twice its glow-off render's speckles
+    write_rgb8_case(run, "modern-flat-lamps-night", quiet, folder=compare.NO_GLOW)
+    write_rgb8_case(run, "alps-hotel-lamps-night", quiet, sun=False)  # no glow-off render: a failed mark, not none
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+    assert {name for name in summary["checks"] if name.startswith("noise:")} == {
+        "noise:example7-lamps-night", "noise:modern-flat-lamps-night", "noise:alps-hotel-lamps-night"}
+    assert summary["checks"]["noise:example7-lamps-night"]["pass"] is True
+    assert summary["noise"]["example7-lamps-night"]["against"] == "glow-off"
+    assert summary["checks"]["noise:modern-flat-lamps-night"]["pass"] is False
+    assert "noise:modern-flat-lamps-night" in summary["failed"]
+    assert summary["checks"]["noise:modern-flat-lamps-night"]["value"]["speckles"] == noise_figures(grainy)[0]
+    # without --previous the lamp cases still have their glow-off marks, and no other case has one
+    alone = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    assert {name for name in alone["checks"] if name.startswith("noise:")} == {
+        "noise:example7-lamps-night", "noise:modern-flat-lamps-night", "noise:alps-hotel-lamps-night"}
+    # the previous run is read, never written
+    before = sorted(str(path) for path in previous.rglob("*"))
+    compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+    assert sorted(str(path) for path in previous.rglob("*")) == before
+
+
+def test_UC_41_a_lamp_case_without_a_glow_off_render_fails_its_noise_mark_and_says_so(tmp_path, capsys):
+    """Task 9's minor: with no gpu-noglow render the anti-goal mark could not be made and the case passed by default."""
+    clean = noisy_image()
+    run = tmp_path / "run"
+    write_rgb8_case(run, "example7-lamps-night", clean, sun=False)
+    write_rgb8_case(run, "example7-lamps-night", clean, folder=compare.NO_GLOW)
+    write_rgb8_case(run, "alps-hotel-lamps-night", clean, sun=False)  # its glow-off render is missing
+
+    for previous in (None, tmp_path / "previous"):  # with a previous run, which is never the lamp case's baseline
+        if previous is not None:
+            write_rgb8_case(previous, "alps-hotel-lamps-night", clean, sun=False)
+        summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+        mark = summary["checks"]["noise:alps-hotel-lamps-night"]
+        assert mark == {"value": None, "bar": None, "pass": False}
+        assert "noise:alps-hotel-lamps-night" in summary["failed"]
+        assert summary["checks"]["noise:example7-lamps-night"]["pass"] is True
+        assert "noise:example7-lamps-night" not in summary["failed"]
+        assert "alps-hotel-lamps-night" not in summary["noise"]  # there are no figures
+        (note,) = [note for note in summary["notes"] if note.startswith("alps-hotel-lamps-night: no gpu-noglow")]
+        assert "counts as failed" in note and "noise" in note
+    assert compare.main(["--summary", str(run)]) == 1  # the exit code carries it
+    assert "noise:alps-hotel-lamps-night" in json.loads(capsys.readouterr().out)["failed"]
+
+
+def test_UC_41_a_case_missing_from_the_previous_run_gets_a_note_naming_the_marks_it_lacks(tmp_path):
+    """Task 9's minor: a case with no baseline in the previous run used to drop its noise and nightW marks silently."""
+    clean = noisy_image()
+    previous, run = tmp_path / "previous", tmp_path / "run"
+    write_rgb8_case(previous, "in-both", clean)
+    write_rgb8_case(previous, "in-both-night", clean, sun=False)
+    for case, sun in (("in-both", True), ("in-both-night", False), ("only-after", True), ("only-after-night", False),
+                      ("example7-lamps-day", True), ("alps-hotel-lamps-night", False)):
+        write_rgb8_case(run, case, clean, sun=sun)
+    for case in ("example7-lamps-day", "alps-hotel-lamps-night"):  # their baseline is their own glow-off render
+        write_rgb8_case(run, case, clean, folder=compare.NO_GLOW)
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+
+    notes = {case: [note for note in summary["notes"] if note.startswith(f"{case}: not in the previous run")]
+             for case in summary["grain"]}
+    assert notes["in-both"] == notes["in-both-night"] == []
+    assert notes["example7-lamps-day"] == []  # a day lamp case: glow-off noise baseline, no night white point
+    (day,) = notes["only-after"]
+    assert "no noise mark" in day and "night white point" not in day
+    (night,) = notes["only-after-night"]
+    assert "no noise mark" in night and "no night white point mark" in night
+    (lamp,) = notes["alps-hotel-lamps-night"]
+    assert "no night white point mark" in lamp and "noise" not in lamp
+    for case in ("only-after", "only-after-night"):  # a note, not an invented mark
+        assert f"noise:{case}" not in summary["checks"]
+    assert "nightW:only-after-night" not in summary["checks"]
+    # without --previous nothing is compared with it, so nothing is said about it
+    assert not [note for note in compare.look_summary(run, TUNABLES_FOR_LOOK)["notes"] if "previous run" in note]
+
+
+def test_UC_41_summary_refuses_a_previous_run_that_is_not_a_folder(tmp_path, capsys):
+    """Task 9's minor: a mistyped --previous gave a summary with no noise or nightW mark and `failed` empty."""
+    run = tmp_path / "run"
+    run.mkdir()
+    (tmp_path / "a-file").write_text("not a run", encoding="utf-8")
+    for previous in (tmp_path / "mistyped", tmp_path / "a-file"):
+        with pytest.raises(SystemExit) as stop:
+            compare.main(["--summary", str(run), "--previous", str(previous)])
+        assert stop.value.code == 2  # argparse's own error exit
+        error = capsys.readouterr().err
+        assert "--previous" in error and "not a folder" in error and str(previous) in error
+
+
+def test_AC_31_5_night_white_points_are_marked_against_the_previous_run(tmp_path):
+    height, width = SMALL
+    radiance = np.full((height, width, 3), 0.3)
+    bar = CHECKS["neutralWhiteDeltaUvMax"]
+    w_before = colorimetry.white_at(4814, 0.0054)
+    near = colorimetry.white_at(4814 + 40, 0.0054)  # a few mired: well inside the bar
+    far = colorimetry.white_at(4814 + 900, 0.0054)
+    assert colorimetry.delta_uv(w_before, near) < bar < colorimetry.delta_uv(w_before, far)
+    previous = tmp_path / "previous"
+    for case, sun in (("room-night", False), ("other-night", False), ("room-day", True),
+                      ("only-before-night", False)):
+        write_case(previous, case, radiance, w_before, sun=sun)
+    run = tmp_path / "run"
+    write_case(run, "room-night", radiance, near, sun=False)
+    write_case(run, "other-night", radiance, far, sun=False)
+    write_case(run, "room-day", radiance, far, sun=True)  # a day case: its W moves on purpose
+    write_case(run, "only-after-night", radiance, far, sun=False)  # not in the previous run
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+
+    marks = {name: mark for name, mark in summary["checks"].items() if name.startswith("nightW:")}
+    assert set(marks) == {"nightW:room-night", "nightW:other-night"}
+    ok, bad = marks["nightW:room-night"], marks["nightW:other-night"]
+    assert ok["value"] == pytest.approx(colorimetry.delta_uv(near, w_before), abs=1e-6) and ok["bar"] == bar
+    assert ok["pass"] is True
+    assert bad["value"] == pytest.approx(colorimetry.delta_uv(far, w_before), abs=1e-6) and bad["pass"] is False
+    assert "nightW:other-night" in summary["failed"]
+    assert "nightW:room-night" not in summary["failed"]
+    assert not [name for name in compare.look_summary(run, TUNABLES_FOR_LOOK)["checks"] if name.startswith("nightW")]
+
+
+def test_UC_20_lamp_cases_stay_out_of_the_night_over_day_grain_figure(tmp_path):
+    """The lamp cases are night views chosen to show lamps, with a glow that can add dots: the figure that pins the
+    night's grain against the day's keeps its 23 Nov case set."""
+    run = tmp_path / "run"
+    per_tile = {"example7": 1, "modern-flat": 2, "example7-night": 3, "modern-flat-night": 3}
+    for case, dots in per_tile.items():
+        dotty_case(run, case, dots, sun=not case.endswith("night"))
+    for case in compare.LAMP_CASES:  # the grainiest of all, by day and by night
+        dotty_case(run, case, 4, sun=case == "example7-lamps-day")
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    assert set(compare.LAMP_CASES) <= set(summary["grain"])
+    assert summary["nightGrainOverDay"] == pytest.approx(3 / 2)  # the night 3 over Modern Flat's 2, lamp cases out
+    only_lamps = tmp_path / "only-lamps"
+    dotty_case(only_lamps, "example7", 1, sun=True)
+    for case in compare.LAMP_CASES[2:]:
+        dotty_case(only_lamps, case, 4, sun=False)
+    assert compare.look_summary(only_lamps, TUNABLES_FOR_LOOK)["nightGrainOverDay"] is None
+
+
+def test_AC_11_4_a_calibration_run_renders_each_lamp_home_twice_and_writes_the_lamp_rows(tmp_path, monkeypatch, capsys):
+    """main --calibration end to end with a fake renderer: the lamp home is rendered glow on then glow off, the plain
+    home once, and calibration.json / .md / the printed summary carry the lamp rows beside the SunFlow ones."""
+    cases = tmp_path / "cases"
+    boxes = {"floor": [8, 8, 4, 4], "wall": [20, 8, 4, 4]}
+    for case_id in ("calib-lamp-glass", "calib-point-1-white"):
+        write_package(cases / case_id, case_id)
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 90, dtype=np.uint8)).save(tmp_path / f"{case_id}.png")
+        lights = fake_lamp_home()["lights"] if case_id.startswith("calib-lamp") else [point_light(1, "#FFFFFF")]
+        (cases / case_id / compare.PATCHES_FILE).write_text(json.dumps({
+            "lights": lights, "room": ROOM,
+            "patches": [{"name": name, "box": box, "world_cm": [0, 0, 0]} for name, box in boxes.items()]}),
+            encoding="utf-8")
+        (cases / case_id / "case.json").write_text(json.dumps({"id": case_id, "sunflowPng": f"{tmp_path / case_id}.png"}),
+                                                   encoding="utf-8")
+    local = tmp_path / "local"
+    renderer = local / "Sunroom" / "renderer" / "sunroom-render.cmd"
+    renderer.parent.mkdir(parents=True)
+    renderer.write_text("", encoding="utf-8")
+    calls = []
+
+    def render(source, folder, renderer, preset, glow=True):
+        calls.append((folder.parent.name, folder.name, glow, preset))
+        radiance = np.full((HEIGHT, WIDTH, 3), 0.001, dtype=np.float32)
+        for name, (x, y, width, height) in boxes.items():  # the glow raises the wall's light by 20 %, not the floor's
+            radiance[y:y + height, x:x + width] = 0.2 * (1.2 if name == "wall" and glow else 1.0)
+        LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
+        Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
+        return {"times": {"render_s": 1.0}, "notes": []}
+
+    monkeypatch.setattr(compare, "CASES", cases)
+    monkeypatch.setattr(compare, "render_on_windows", render)
+    monkeypatch.setattr(compare, "powershell", lambda command: str(local))
+    monkeypatch.setattr(compare, "wsl_path", lambda windows: Path(windows.replace("\\", "/")))
+    monkeypatch.setattr(compare, "windows_path", str)
+
+    assert compare.main(["--calibration"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+
+    assert calls == [("calib-lamp-glass", "gpu", True, "standard"), ("calib-lamp-glass", "gpu-noglow", False, "standard"),
+                     ("calib-point-1-white", "gpu", True, "standard")]
+    summary = printed["calibration"]
+    assert summary["lampMissed"] == ["calib-lamp-glass wall: +20.0 %"]
+    assert summary["lampPatches"] == {"calib-lamp-glass": {"measured": ["floor", "wall"], "leftOut": []}}
+    run = Path(printed["runFolderWsl"])
+    assert (run / "calib-lamp-glass" / "gpu-noglow" / "final.npz").is_file()
+    assert not (run / "calib-point-1-white" / "gpu-noglow").exists()
+    saved = json.loads((run / "calibration.json").read_text(encoding="utf-8"))
+    assert {row["patch"]: row["within"] for row in saved["lampRows"]} == {"floor": True, "wall": False}
+    assert set(saved["cases"]) == {"calib-lamp-glass", "calib-point-1-white"}
+    assert saved["rows"] and {row["cases"] for row in saved["rows"]} == {"calib-point-1-white"}  # SunFlow rows: the point
+    assert "calib-lamp-glass" in (run / "calibration.md").read_text(encoding="utf-8")
+    report = json.loads((run / "report.json").read_text(encoding="utf-8"))["cases"]
+    assert report["calib-lamp-glass"]["noGlow"] == {"render_s": 1.0} and report["calib-point-1-white"]["noGlow"] is None
+
+
+def test_UC_41_main_exits_1_when_a_lamp_case_has_no_glow_off_render(tmp_path, monkeypatch, capsys):
+    """main end to end with a fake renderer: the glow-on comparison stands, the note says what is missing, and the exit
+    code is 1 for a lamp case whose glow-off render failed (it was 0)."""
+    cases = tmp_path / "cases"
+    sunflow = sunflow_image()
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+    for case_id in ("example7-lamps-night", "example7"):
+        write_package(cases / case_id, case_id)
+        Image.fromarray(sunflow).save(tmp_path / f"{case_id}.png")
+        (cases / case_id / "case.json").write_text(json.dumps({"id": case_id, "sunflowPng": f"{tmp_path / case_id}.png"}),
+                                                   encoding="utf-8")
+    local = tmp_path / "local"
+    renderer = local / "Sunroom" / "renderer" / "sunroom-render.cmd"
+    renderer.parent.mkdir(parents=True)
+    renderer.write_text("", encoding="utf-8")
+    failing = {"glow-off": False}
+
+    def render(source, folder, renderer, preset, glow=True):
+        return fake_renderer([], radiance, fail_without_glow=failing["glow-off"])(source, folder, glow=glow)
+
+    monkeypatch.setattr(compare, "CASES", cases)
+    monkeypatch.setattr(compare, "render_on_windows", render)
+    monkeypatch.setattr(compare, "powershell", lambda command: str(local))
+    monkeypatch.setattr(compare, "wsl_path", lambda windows: Path(windows.replace("\\", "/")))
+    monkeypatch.setattr(compare, "windows_path", str)
+    stamps = itertools.count()  # the run folder is named by the second: three runs in one test need three names
+    monkeypatch.setattr(compare.time, "strftime", lambda form: f"run-{next(stamps)}")
+
+    assert compare.main(["--cases", "example7-lamps-night,example7"]) == 0
+    capsys.readouterr()
+    failing["glow-off"] = True
+    assert compare.main(["--cases", "example7-lamps-night,example7"]) == 1
+    printed = json.loads(capsys.readouterr().out)["cases"]
+    assert printed["example7-lamps-night"]["matchedEV"] is not None and printed["example7-lamps-night"]["noGlow"] is None
+    assert any("counts as failed" in note for note in printed["example7-lamps-night"]["notes"])
+    assert printed["example7"]["matchedEV"] is not None
+    assert compare.main(["--cases", "example7"]) == 0  # the plain case alone is unaffected

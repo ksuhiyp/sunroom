@@ -1952,6 +1952,97 @@ def test_AC_31_3_film_outputs_are_numbered_once_each_whatever_the_flags(tmp_path
     assert all(f"film.outputs.{n}.filename" in outputs for n in numbers)
 
 
+@pytest.mark.parametrize("denoise, unlit, sky", list(product([False, True], repeat=3)))
+def test_AC_31_5_film_outputs_always_number_indirect_diffuse(tmp_path, denoise, unlit, sky):
+    """INDIRECT_DIFFUSE is on every job's film (the sky's bounce moves the white point by day), right after EMISSION,
+    and the numbers still run 0 to n - 1 without a gap in all eight flag combinations."""
+    outputs = engine.film_outputs(tmp_path, denoise, unlit, sky)
+    numbers = sorted({int(name.split(".")[2]) for name in outputs})
+    assert numbers == list(range(len(numbers)))
+    types = [outputs[f"film.outputs.{n}.type"] for n in numbers]
+    assert types.count("INDIRECT_DIFFUSE") == 1, types
+    assert types.index("INDIRECT_DIFFUSE") == types.index("EMISSION") + 1, types
+    assert all(f"film.outputs.{n}.filename" in outputs for n in numbers)
+
+
+def metered_calls(folder, probe, monkeypatch, **fixture):
+    """Runs a CPU job of the fixture package and returns the (args, kwargs) of every white_point.meter call (the
+    previews' and the final image's), each with the real meter's answer."""
+    calls, own_meter = [], white_point.meter
+
+    def meter(*args, **kwargs):
+        calls.append((args, kwargs))
+        return own_meter(*args, **kwargs)
+
+    monkeypatch.setattr(white_point, "meter", meter)
+    done, _, _ = render(package(folder, **fixture), probe, device="cpu")
+    assert done["type"] == "done", done
+    assert calls
+    return calls
+
+
+@pytest.mark.parametrize("sun", [True, False], ids=["day", "night"])
+def test_AC_31_5_the_meter_gets_the_indirect_layer_and_the_day_flag(tmp_path, probe, monkeypatch, sun):
+    """The engine hands the meter the INDIRECT_DIFFUSE layer ((height, width, 3), every job) and whether the scene's
+    sun is on (SceneStats.sun), for previews and the final image alike."""
+    for args, kwargs in metered_calls(tmp_path / "job", probe, monkeypatch, sun=sun):
+        assert kwargs["daylight"] is sun
+        indirect = kwargs["indirect"]
+        assert indirect.shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3) and indirect.dtype == np.float32
+        assert np.isfinite(indirect).all() and indirect.max() > 0
+
+
+def test_AC_31_5_a_scene_reused_from_the_cache_is_metered_by_its_own_day_flag(tmp_path, probe, monkeypatch):
+    """The day flag is the scene's, kept with it: the second job of a cached scene is metered as the first was."""
+    cache = SceneCache()
+    for name in ("first", "second"):
+        calls = []
+        own_meter = white_point.meter
+
+        def meter(*args, calls=calls, own_meter=own_meter, **kwargs):
+            calls.append(kwargs["daylight"])
+            return own_meter(*args, **kwargs)
+
+        monkeypatch.setattr(white_point, "meter", meter)
+        done, _, _ = render(package(tmp_path / name), probe, cache=cache, device="cpu")
+        assert done["type"] == "done" and done["sceneReused"] is (name == "second"), done
+        assert calls and all(calls)
+
+
+def test_AC_31_5_a_night_job_measures_the_direct_white_point(tmp_path):
+    """No sky, no bounce to count: a night job's W is the estimate over its direct layer, exactly (the measure.npz
+    layers are the ones the meter read)."""
+    path = package(tmp_path / "job", sun=False)
+    run = run_cli(path, "--measure")
+    assert run.returncode == 0, run.stdout[-500:]
+    with np.load(tmp_path / "job" / "measure.npz", allow_pickle=False) as layers:
+        direct, albedo, emission = layers["direct"], layers["albedo"], layers["emission"]
+    w = LinearImage.load(tmp_path / "job" / "final.npz").white_point
+    assert w is not None
+    mask = white_point.light_mask(direct, albedo, emission, None, None, TUNABLES)
+    assert np.array_equal(white_point.estimate_white(direct, albedo, mask, TUNABLES), w)
+
+
+def test_AC_11_4_no_glow_renders_lamps_as_0_4_0_did(tmp_path):
+    """`--no-glow` runs the job with `lamps.glow` 0 (renderer 0.4.0's lamps, the tools' baseline): no glow reaches the
+    camera, so EMISSION is 0, and renderer.log says 0 covers. Without the flag the lamp's glass glows: one cover."""
+    def lamp_job(name, *extra):
+        path = package(tmp_path / name, sun=False, lamp_body="glass", camera=fixturegen.LAMP_CAMERA)
+        run = run_cli(path, "--measure", *extra)
+        assert run.returncode == 0, run.stdout[-500:]
+        log = (tmp_path / name / "renderer.log").read_text(encoding="utf-8").splitlines()
+        with np.load(tmp_path / name / "measure.npz", allow_pickle=False) as layers:
+            emission = layers["emission"]
+        return emission, [line for line in log if line.startswith("lamps:")]
+
+    glowing, glowing_log = lamp_job("glow")
+    plain, plain_log = lamp_job("no-glow", "--no-glow")
+    assert glowing_log == ["lamps: 1 glowing covers, 0 bulbs, 1 sphere lights"]
+    assert plain_log == ["lamps: 0 glowing covers, 0 bulbs, 1 sphere lights"]
+    assert glowing.max() > 0  # the fixture's camera sees the glow, so the zero below is the switch's doing
+    assert plain.max() == 0
+
+
 def test_AC_31_3_a_day_job_records_a_warm_measured_white_point(tmp_path, probe):
     """LuxCore's turbidity-6 sun is warm (look diagnosis: a white plane r/g 1.335 at 42.9 degrees): by day the measured
     W has luminance 1 and more red than green, and `done` carries it as final.npz records it."""
@@ -2024,8 +2115,9 @@ def test_AC_31_3_nothing_to_meter_says_so_and_tones_unbalanced(tmp_path, probe, 
 
 
 def test_AC_31_3_white_balance_and_the_meter_cost_a_1024_x_768_preview_little(tmp_path, probe):
-    """TH-04 (preview gaps at most 1 s at 1024 x 768): reading the three light layers, metering and toning `auto`
-    costs at most a quarter of TH-04 more than toning `filmic` on the same radiance, on a real 1024 x 768 CPU film."""
+    """TH-04 (preview gaps at most 1 s at 1024 x 768): reading the four light layers (INDIRECT_DIFFUSE too), metering
+    by day (W_d and the total-light W_t) and toning `auto` costs at most a quarter of TH-04 more than toning `filmic`
+    on the same radiance, on a real 1024 x 768 CPU film."""
     path = package(tmp_path / "job", width=1024, height=768)
     pkg = engine.parse_package(engine.read_package(path))
     scene, _ = engine.build_scene(pkg, path.parent, CONFIG)
@@ -2050,8 +2142,9 @@ def test_AC_31_3_white_balance_and_the_meter_cost_a_1024_x_768_preview_little(tm
         tone.display(LinearImage(radiance, None, None, "filmic"), 0.0, TUNABLES)
         without = time.perf_counter() - started
         started = time.perf_counter()
-        direct, albedo, emission = engine.read_light_layers(film)
-        metering = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES)
+        light = engine.read_light_layers(film)
+        metering = white_point.meter(light.direct, light.albedo, light.emission, radiance, None, None, TUNABLES,
+                                     indirect=light.indirect, daylight=True)
         tone.display(LinearImage(radiance, None, None, "auto", white_point=metering.white,
                                  metered_luminance=metering.luminance), 0.0, TUNABLES)
         best_extra = min(best_extra, time.perf_counter() - started - without)
@@ -2064,7 +2157,7 @@ def test_AC_31_3_white_balance_and_the_meter_cost_a_1024_x_768_preview_little(tm
 
 import zipfile  # noqa: E402
 
-MEASURE_LAYERS = ("direct", "albedo", "emission")
+MEASURE_LAYERS = ("direct", "albedo", "emission", "indirect")
 
 
 def plan3_v030_npz(folder):
@@ -2082,9 +2175,30 @@ def plan3_v030_npz(folder):
         np.savez(file, **layers)
 
 
+def plan4_v040_job(folder):
+    """A renderer 0.4.0 job: final.npz with the white point it measured (warm, luminance 1), the meter's reading and the
+    tone record, and the final.png 0.4.0 toned from them at 0.5 EV. No indirect layer anywhere (0.4.0 had none; since
+    0.5.0 it is only in measure.npz, which a re-tone never reads)."""
+    rng = np.random.default_rng(404)
+    radiance = (rng.random((24, 32, 3)) * np.float32([300, 250, 180])).astype(np.float32)
+    w = np.float32([1.2, 1.0, 0.7])
+    w /= colorimetry.REC709_Y @ w
+    image = LinearImage(radiance, None, None, "auto", white_point=w, metered_luminance=140.0)
+    rgb, auto_ev = tone.display(image, 0.5, TUNABLES)
+    image.tone_record = tone.record(image, auto_ev, 0.5, TUNABLES)
+    folder.mkdir(parents=True, exist_ok=True)
+    image.save(folder / "final.npz")
+    assert engine._save_png(rgb, folder / "final.png")
+    with np.load(folder / "final.npz", allow_pickle=False) as archive:
+        assert not any("indirect" in name for name in archive.files), archive.files
+    return rgb
+
+
 def test_AC_31_2_a_retone_at_the_same_exposure_reproduces_final_png(tmp_path, probe):
-    """Review Focus 4: a re-tone at the job's own exposure gives final.png back byte for byte, for a 0.4.0 job and for
-    a 0.3.0 file with sky layers and no white point (toned at D = 0 by the reflected meter, the same both times)."""
+    """Review Focus 3 and 4: a re-tone at the job's own exposure gives final.png back byte for byte, for a job of this
+    renderer, for a 0.4.0 file (W stored, tone record present, no indirect layer: its stored W is used, nothing is
+    measured again) and for a 0.3.0 file with sky layers and no white point (toned at D = 0 by the reflected meter, the
+    same both times)."""
     folder = tmp_path / "job"
     done, _, _ = render(package(folder), probe, device="cpu")
     assert done["type"] == "done", done
@@ -2104,6 +2218,15 @@ def test_AC_31_2_a_retone_at_the_same_exposure_reproduces_final_png(tmp_path, pr
         toned.append(png_rgb(old / "final.png"))
     assert np.array_equal(toned[0], toned[1])
     assert np.array_equal(toned[0], tone.display(image, 0.5, TUNABLES)[0])
+
+    v040 = tmp_path / "v040"
+    toned_by_040 = plan4_v040_job(v040)
+    stored = LinearImage.load(v040 / "final.npz")
+    assert stored.white_point is not None and stored.tone_record["meter"] == "incident"
+    assert engine.retone(v040, 0.5, CONFIG)["image"] == str(v040 / "final.png")
+    assert np.array_equal(png_rgb(v040 / "final.png"), toned_by_040)
+    unbalanced = tone.display(LinearImage(stored.radiance, None, None, "auto", metered_luminance=140.0), 0.5, TUNABLES)[0]
+    assert not np.array_equal(toned_by_040, unbalanced)  # the stored W is what balanced it
 
 
 def test_AC_31_3_a_retone_uses_the_stored_white_point_with_the_installed_degree(tmp_path, probe):
@@ -2127,9 +2250,10 @@ def run_cli(json_path, *extra):
                           capture_output=True, text=True, timeout=600)
 
 
-def test_UC_41_measure_writes_the_three_layers_only_when_asked(tmp_path):
+def test_UC_41_and_AC_31_5_measure_writes_the_four_light_layers_only_when_asked(tmp_path):
     """Tools (compare.py --summary) re-estimate the white point from the raw light layers: `render ... --measure` writes
-    measure.npz beside final.npz, uncompressed and without pickle; without the flag there is none."""
+    measure.npz beside final.npz, uncompressed and without pickle, with `indirect` (INDIRECT_DIFFUSE, AC-31-5) beside
+    `direct`, `albedo` and `emission`; without the flag there is none."""
     plain = package(tmp_path / "plain")
     assert run_cli(plain).returncode == 0
     assert not (tmp_path / "plain" / "measure.npz").exists()
@@ -2144,11 +2268,13 @@ def test_UC_41_measure_writes_the_three_layers_only_when_asked(tmp_path):
         for name in MEASURE_LAYERS:
             assert layers[name].shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
             assert layers[name].dtype == np.float32
-        direct, albedo = layers["direct"], layers["albedo"]
+        direct, albedo, emission, indirect = (layers[name] for name in MEASURE_LAYERS)
     assert direct.max() > 0 and 0 < albedo.max() <= 1.0001
-    w = LinearImage.load(tmp_path / "measured" / "final.npz").white_point
-    mask = white_point.light_mask(direct, albedo, None, None, None, TUNABLES)
-    np.testing.assert_allclose(white_point.estimate_white(direct, albedo, mask, TUNABLES), w, atol=0.02)
+    assert np.isfinite(indirect).all() and indirect.max() > 0  # the room's bounce: the fixture's floor lights its walls
+    final = LinearImage.load(tmp_path / "measured" / "final.npz")  # a day job: the white point counts the sky's bounce
+    metering = white_point.meter(direct, albedo, emission, final.radiance, None, None, TUNABLES, indirect=indirect,
+                                 daylight=True)
+    assert np.array_equal(metering.white, final.white_point)
 
 
 def test_AC_31_4_pngs_carry_the_srgb_chunk(tmp_path, probe):

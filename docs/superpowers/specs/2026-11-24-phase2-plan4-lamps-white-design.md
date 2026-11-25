@@ -330,3 +330,26 @@ A fresh reader, as the builder, asked five questions. How each was taken:
    stays the direct-only one, so night images do not change (§5.5).
 5. **MT10's text asks for glowing shades and a halo**, which §2 item 5 and D2 rule out. **Claude's call:** amend MT10 to
    match them before the verdict round (§7), so the rule judges what was chosen.
+
+## 12. Changes after approval (Suhayb, 24 Nov 2026, during Plan 4)
+
+Taken on the evidence of Task 1's glow spikes (runs `plan4-glow-20261124-122837` and `plan4-glow2-20261124-160734`) and
+the high-resolution page `plan4-glow-hires-20261124-133209`. Where they differ, these replace §5.2 and §5.3. Item 1 was first "keep-glow" and became "keep-archglow" after Task 7.
+
+1. **Glowing glass is for the camera only ("keep-archglow").** The source's invisible sphere light stays, at its full
+   watts, so the room's light, shadows and reflections are exactly today's. The cover's glass is drawn as today (clear)
+   and the glass the light leaves through also glows, for the camera only: its emission is hidden from every bounced
+   ray, so it lights nothing and mirrors show the lamp as today. Its brightness and colour per glass primitive are the
+   light that leaves through that primitive today (the source's `color` times that glass's transmission), shared by
+   where the rays leave, not by area. The lamp's inside (bulb, fitting) shows through the glowing glass: it is not
+   frosted. Why: every way of making the glass carry the light left the uplight's room 16–19 % darker and up to 4.6 ×
+   grainier; and LuxCore 2.10.1 has no surface the camera sees that bounced rays pass through, so a frosted camera-only
+   shell ("keep-glow", picked first) blocked bounced light (a glass-plus-shade test lamp lost 12 % under it) and showed
+   black in mirrors (Task 7). A frosted look would need the glow composited from a separate camera pass (a later plan).
+2. **Bulbs are for the camera only too.** Where the light is seen directly, a small bulb glows for the camera (the §5.3
+   sphere, or the mesh the source sits on), and today's sphere light keeps lighting the room. Shadows do not sharpen
+   (LT1 as today). Reason: the night firefly clamp (`render.radianceClampNight`) cuts a tiny bright bulb's light, leaving
+   the room around it at 0.35–0.67 of today with many speckles (0.92–0.96 with the clamp off).
+3. **The sky's bounce moves W at most Δuv 0.010** (`tone.skyBounceMoveMax`, Task 4): a blue room's bounce looks like sky
+   light. Example7's walls keep [TH-51] (wall box b* −4.7 day, −2.6 low sun, −6.5 dusk); a blue room by day may still
+   lose a little blue (0.010, over [TH-49]'s 0.005). Suhayb kept the cap.

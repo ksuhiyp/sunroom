@@ -2461,3 +2461,203 @@ need to include bounced light on near-neutral surfaces, with a coloured-room gua
 lamps not drawn lit (MT10) and lamp colour temperature, the fireflies (IQ2) and denoiser blotches (IQ3), night grain (1.92
 over day), the material and lamp translation of the spec's non-goals, and lenses and the Phase 2 gate. **For the look-fixes
 backlog's “For Plan 3”:** each item is marked decided, moved or dropped there.
+
+## Plan 4: lamps that glow, white walls in bounced light
+
+Dates: 24–25 Nov 2026. Design: `docs/superpowers/specs/2026-11-24-phase2-plan4-lamps-white-design.md` (approved by Suhayb
+on 24 Nov; §12 holds his later picks: keep-archglow, camera-only bulbs, the sky-bounce cap); plan:
+`docs/superpowers/plans/2026-11-24-phase2-plan4-lamps-white.md`. Code: branch `phase2-plan4-lamps-white` (a worktree; it
+merges into `main` only with Suhayb's OK). Renderer **0.5.0** (LuxCore 2.10.1, OptiX, the RTX 3070 Ti), installed from the
+branch on 25 Nov; the plugin stays 0.3.0. Every folder named lies under `%LOCALAPPDATA%\Sunroom\compare\`; the images are
+not in git. This section holds the comparison's figures (Tasks 14 and 15); the spikes, the replay, the verdict round and
+the rulings follow with the plan's documents (Task 19).
+
+### The comparison run (Tasks 14 and 15, 25 Nov)
+
+Runs: comparison **`20261125-024031`** (14 cases, Standard, 1024 × 768; each lamp case also rendered with the glow off in
+`gpu-noglow\`), calibration **`20261125-023213-calibration`** (20 homes, the four lamp homes twice), the glow checks
+**`plan4-glowcheck-20261125-030225`** and the Alps Hotel wall images `plan4-t15-20261125-030439`. The previous run (PREV) is
+`20261123-005036` (renderer 0.4.0, eleven cases). **`modern-flat-lamps-night`: pending (SunFlow reference still
+rendering)**: one 64 × 64 bucket of its SunFlow reference ran for over 3 h on one thread, so it renders alone and its
+figures are added when it lands. `rent-A9` was compared from its 23 Nov package (the home file changed on 24 Nov; a
+question for Suhayb is pending).
+
+**Lamp kinds per golden home** (the planner, `lamps.plan_lamps`, on the comparison run's packages; the last column is the
+renderer's log line: glowing covers, bulbs, sphere lights)
+
+| Home | Sources | Inside glass | Glass plus opaque | Open shade or hood | Nearly closed | Bare | None (invisible) | Log line |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Example7 | 26 | 9 | 8 | 6 | 0 | 0 | 3 | 15 covers, 6 bulbs, 26 spheres |
+| Modern Flat | 11 | 2 | 4 | 1 | 0 | 0 | 4 | 6 covers, 1 bulb, 11 spheres |
+| Tiny Flat | 3 | 0 | 0 | 3 | 0 | 0 | 0 | 0 covers, 3 bulbs (the meshes they sit on), 3 spheres |
+| Alps Hotel | 64 | 12 | 16 | 10 | 17 | 3 | 6 | 28 covers, 30 bulbs (17 meshes they sit on, 13 spheres), 64 spheres |
+
+Every source keeps its sphere light at full watts (keep-archglow), so "sphere lights" equals "sources".
+
+**Goal 2, [TH-50]: the room's light with the glow on over the glow off** (bar ±5 %, `checks.lampLightChangeMax` 0.05)
+
+| Where | Lamp | Patch or reading | On | Off | On / off |
+| --- | --- | --- | --- | --- | --- |
+| `calib-lamp-bare` (GPU) | Candlestick (Alps Hotel's), bare | ceiling | 0.03374 | 0.03297 | 1.023 |
+| | | wall | 0.004733 | 0.004741 | 0.998 |
+| `calib-lamp-glass` (GPU) | Wall spotlight (Alps Hotel's), inside glass | floor | 0.009597 | 0.009483 | 1.012 |
+| | | wall | 0.002861 | 0.002860 | 1.000 |
+| `calib-lamp-glass-opaque` (GPU) | Wall uplight, glass plus opaque | ceiling | 0.3131 | 0.3104 | 1.009 |
+| | | wall | 0.01885 | 0.01864 | 1.011 |
+| `calib-lamp-shade` (GPU) | Floor uplight, open shade | ceiling | 0.3224 | 0.3206 | 1.006 |
+| | | wall | 0.01990 | 0.01990 | 1.000 |
+| `example7-lamps-night` | 24 lamps in its view | incident reading | 0.2081 | 0.2099 | 0.9915 |
+| `example7-lamps-day` | the same view by day | incident reading | 185.68 | 185.56 | 1.0006 |
+| `alps-hotel-lamps-night` | 62 lamps in its view | incident reading | 0.2716 | 0.2716 | 0.9999 |
+| `modern-flat-lamps-night` | | | pending (SunFlow reference still rendering) | | |
+| WSL fixtures (CPU, 1024 samples, night clamp; bar `checks.lampLightChangeFixtureMax` 0.08) | glass globe as made | floor, wall | | | 1.002, 0.997 |
+| | glass globe inside out | floor, wall | | | 1.000, 0.996 |
+| | glass globe, 1 triangle in 40 turned | floor, wall | | | 1.001, 0.997 |
+| | glass plus opaque | floor, wall | | | 1.003, 0.992 |
+| | open shade | floor, wall | | | 0.991, 0.993 |
+| | bare | floor, wall | | | 1.000, 0.994 |
+| | two sources in one globe | floor, wall | | | 1.001, 0.997 |
+
+Every patch is within the bar; the largest deviation is +2.3 % (the candle's ceiling). `lampMissed` and `lampLeftOut`
+are empty. Both uplights' wall patch is 6.0 % (glass plus opaque) and 6.2 % (shade) of its ceiling patch, above
+`LAMP_PATCH_MIN_SHARE` 0.05, so both wall rows count and [TH-50] does not rest on the ceiling patch alone. But the wall
+patch is close to that cut: a draft render (4.8 %) drops it.
+
+**Goal 3, [TH-51]: Example7's wall box** (x 380–560, y 10–150), b* of the toned image, bar at least −8
+(`checks.wallBoxBStarMin`): day **−4.50** (23 Nov −7.12), low sun **−3.05** (−9.99), dusk **−6.57** (−12.95). All three pass;
+Task 4's replay on Task 2's layers had predicted −4.7, −2.6 and −6.5.
+
+**Goal 4 and the night: W per case** (the white point stored in `gpu\final.npz`; Krystek CCT and Duv; Δuv in CIE 1960 from
+the 23 Nov run's stored W, or for a new lamp case from its own glow-off render)
+
+| Case | W (r, g, b) | CCT 23 Nov → now (K) | Duv | Δuv | Meter (incident) |
+| --- | --- | --- | --- | --- | --- |
+| alps-hotel | 1.264, 0.955, 0.672 | 4,113 → **4,639** | 0.0011 | 0.0100 (the cap) | 1,879 |
+| example7 | 1.218, 0.964, 0.719 | 4,663 → **4,875** | 0.0015 | 0.0035 | 275.9 |
+| example7-dusk | 0.876, 1.014, 1.225 | 6,789 → **8,255** | 0.0040 | 0.0100 (the cap) | 84.9 |
+| example7-low-sun | 0.883, 1.016, 1.188 | 6,578 → **7,977** | 0.0045 | 0.0102 (the cap) | 87.9 |
+| modern-flat | 0.988, 0.999, 1.044 | 6,158 → **6,748** | 0.0027 | 0.0054 | 16.3 |
+| modern-flat-ceiling-off | 1.080, 0.984, 0.925 | 5,113 → **5,924** | 0.0013 | 0.0099 (the cap) | 14.4 |
+| tiny-flat-35m2 | 0.991, 1.013, 0.903 | 6,141 → 6,143 | 0.0066 | 0.00001 | 43.07 |
+| example7-lamps-day | 1.262, 0.954, 0.684 | 4,673 (glow off) → 4,673 | 0.0007 | 0.00002 | 185.7 |
+| example7-night | 1.184, 0.980, 0.655 | 4,815 → 4,814 | 0.0054 | 0.000002 | 0.187 |
+| modern-flat-night | 1.008, 0.999, 0.986 | 6,414 → 6,416 | 0.0032 | 0.000004 | 1.235 |
+| modern-flat-night-ceiling-off | 1.070, 0.993, 0.866 | 5,749 → 5,749 | 0.0037 | 0.000005 | 0.234 |
+| rent-A9 | 1.003, 1.000, 0.996 | 6,476 → 6,478 | 0.0032 | 0.000003 | 2.614 |
+| example7-lamps-night | 1.206, 0.978, 0.616 | 4,669 (glow off) → 4,669 | 0.0059 | 0.00002 | 0.208 |
+| alps-hotel-lamps-night | 1.267, 0.970, 0.507 | 4,298 (glow off) → 4,298 | 0.0074 | 0.0000 | 0.272 |
+| modern-flat-lamps-night | pending (SunFlow reference still rendering) | | | | |
+
+Every `nightW` mark passes (Δuv 0.000002 to 0.000005, bar 0.005): at night W is exactly the direct light's. Six day cases
+moved, each toward a higher CCT with W_d's Duv kept, four of them at the 0.010 cap Suhayb kept. Tiny Flat did not
+move: the near-neutral surfaces W_t is measured on cover 0.3 % of its image, under `tone.meterMinShare` (1 %), so W = W_d.
+The incident meter moved by at most 0.06 % (Alps Hotel 1,877.8 → 1,878.9), and EX1 by at most 0.0005 stops.
+
+**Noise ([TH-52], `noise:<case>`, limit before × 1.10 + 10 speckles or 0.00003 of grain)**: all 14 pass. Day and
+night cases are compared with the 23 Nov run, and lamp cases with their own glow-off render.
+
+| Case | Grain now (limit) | Speckles now (limit) |
+| --- | --- | --- |
+| alps-hotel | 0 (3.0e-5) | 0 (10) |
+| example7 | 2.9e-5 (4.3e-5) | 0 (10) |
+| example7-dusk | 2.3e-5 (3.6e-5) | 0 (10) |
+| example7-low-sun | 3.4e-5 (6.2e-5) | 0 (10) |
+| modern-flat | 1.92e-3 (2.16e-3) | 9 (19.9) |
+| modern-flat-ceiling-off | 1.77e-3 (1.95e-3) | 12 (27.6) |
+| tiny-flat-35m2 | 1.23e-4 (1.86e-4) | 1 (11.1) |
+| example7-night | 2.98e-3 (4.12e-3) | 152 (184.9) |
+| modern-flat-night | 1.17e-4 (1.73e-4) | 0 (10) |
+| modern-flat-night-ceiling-off | 3.12e-3 (3.58e-3) | 7 (16.6) |
+| rent-A9 | 3.2e-5 (9.3e-5) | 0 (10) |
+| example7-lamps-day (vs glow off) | 1.7e-5 (4.1e-5) | 0 (10) |
+| example7-lamps-night (vs glow off) | 6.08e-3 (6.23e-3) | 59 (71.6) |
+| alps-hotel-lamps-night (vs glow off) | 6.96e-3 (7.73e-3) | 5 (12.2) |
+| modern-flat-lamps-night | pending (SunFlow reference still rendering) | |
+
+Night grain over day grain (`nightGrainOverDay`, the 23 Nov case set): **1.63** (23 Nov 1.92; bar 1.0, AC-20-3 still missed).
+`example7-lamps-night` is the closest to its limit: its grain is 7.9 % above its glow-off render's (5.64e-3), 2.4 % under
+the limit, and it has 59 speckles against 56. Alps Hotel's lamp case is level with its glow-off render (6.96e-3 against
+7.0e-3).
+
+**m3 (renderer 0.5.0)**: `win_e2e.py` exit 0 (largest frame gap 0.72 s, stop 0.69 s, VRAM back to 13 MB under idle);
+`m3_check.py` exit 0 (largest frame gap **0.805 s**, TH-04 1 s; stop to finished 0.909 s; VRAM after stop +5 MB; re-tone
+0.247 s, TH-35 2 s); `m3_check.py --golden` exit 0: scene loads (lamp planning included) 6.65 s Example7, 5.77 s Modern
+Flat, 3.55 s Tiny Flat, 6.65 s Alps Hotel (`checks.sceneLoadMax_s` 10); speckles 0, 9, 1, 0 and grain 2.3e-5, 2.0e-3,
+1.2e-4, 0 (23 Nov: 0, 9, 1, 0 and 1.2e-5, 1.9e-3, 1.3e-4, 0). Render time against 23 Nov on the same cases: −5 % to +10 %.
+
+**The summary** (`compare.py --summary 20261125-024031 --previous 20261123-005036`, exit 1; 23 Nov figures are the same
+summary code run on PREV). Cleared since 23 Nov: `wallB` on the low sun and dusk, and `cw1` on Example7 (0.215). Failed
+(13), each with its reason:
+
+| Mark | Now | 23 Nov | Reason |
+| --- | --- | --- | --- |
+| `b:example7-night`, `b:modern-flat-night` | 33.5 %, 70.8 % | 33.7 %, 71.3 % | Plan 3's two accepted band (b) misses. Night W did not move, but the day image they are divided by did; Suhayb is asked whether the acceptance still holds (pending ask 3) |
+| `tm5:example7`, `tm5:example7-night` | 1.21, 0.93 | 1.29, 0.93 | Plan 3's two accepted TM5 misses (his TM5 verdict: deep blacks with detail); Example7's day figure moved with its W (pending ask 3) |
+| `tm5:example7-lamps-night` | 1.35 | new case | Example7's dark end at night from the lamp camera; its glow-off render gives 1.35 too (pending ask 3) |
+| `whiteWall:alps-hotel` | 231.6 | 222.3 | **New.** The W move alone: the light on those pixels is the same (0.9997 of 23 Nov), and so are the meter and EX1. Toned with the 23 Nov W, today's image gives 222.3. In Alps Hotel's outside view the pixels are sunlit snow, the snowy trees and the snowman. Red, green, blue went from 199, 218, 250 (bluish) to 218, 229, 248 (pending ask 2) |
+| `cw1` ×7 | Alps Hotel 1.46, dusk 0.40, low sun 0.30, Modern Flat 1.66, its ceiling-off pair 2.60, Tiny Flat 0.71, `example7-lamps-day` 0.252 | 2.39, 0.86, 0.97, 1.79, 5.49, 0.70, new | The rules W follows, measured below; no bug. The marks go to Suhayb with the CW1 verdict (Task 17) |
+
+`cw1` (bar 0.25) on the same pixels with W changed one rule at a time (diagnosis only; nothing changed):
+
+| Case | Shipped W | Cap lifted | W = W_t itself | Why it misses |
+| --- | --- | --- | --- | --- |
+| alps-hotel | 1.46 (4,639 K) | **0.12** (5,614 K) | 0.13 | The 0.010 cap (spec §12 item 3) |
+| example7-dusk | 0.40 (8,255 K) | 0.37 (8,644 K) | **0.15** (Duv 0.0085) | W keeps W_d's Duv (0.0040), and the cap |
+| example7-low-sun | 0.30 (7,977 K) | 0.29 (8,150 K) | **0.11** (Duv 0.0075) | W keeps W_d's Duv (0.0045) |
+| modern-flat | 1.66 | 1.66 | 0.60 | W keeps W_d's Duv; the region is nearly neutral before balance (C\*ab 1.5, `CW1_CHROMA_MIN` 1.0), so the ratio swings |
+| modern-flat-ceiling-off | 2.60 | 2.07 | 0.49 | The cap, the Duv rule, and C\*ab 1.8 before balance |
+| tiny-flat-35m2 | 0.71 | 0.71 | none | The W_t region is 0.3 % of the image (under 1 %): W = W_d |
+| example7-lamps-day | 0.252 | 0.252 | 0.27 | W_t is W_d here (4,673 K); 0.002 over the bar |
+
+**The glow, measured for the verdict round** (run `plan4-glowcheck-20261125-030225`: the installed renderer's own Python and
+`scene_loader.build_scene`, PATHOCL with OptiX, EMISSION only, nothing changed in the product)
+
+- *Two-sided on the GPU.* The fixtures of `test_lamp_glow.py` (64 × 48, 256 samples) were rendered on the GPU. An
+  opaque bulb mesh glowing (the sits-on fixture) shows EMISSION **15,987 as made and 15,993 inside out**. The plain
+  one-sided emission, seen from its front, shows 15,903. All three are within 0.6 %, as on the CPU (15,064, 15,120 and
+  15,046). A glass globe shows 825 as made and 729 inside out (0.88). Archglass stops a camera ray only on its front,
+  so a globe modelled inside out shows its far side's glow through its near side. Under the night clamp (1,600) the bulb
+  mesh shows 3,734 and 3,097 and the globe 539 and 510: the clamp cuts a bright glow sample by sample, and not by the
+  same amount for the two windings.
+- *Brightness against plan.* Each lamp case and lamp home was rendered three ways at 256 samples: as shipped (with
+  its clamp), without the clamp, and with every glow drawn matte black. Drawn matte black, every camera ray stops on
+  the glow and sees its planned radiance. The glow-off render's EMISSION (sky, mesh lights) was taken off each. Over the
+  pixels where the glow is most of the planned EMISSION:
+  | Case or home | Glow pixels | Planned radiance (median) | Shown as shipped: all pixels (10th / 50th / 90th percentile) | Without the clamp | Glow pixels white in `final.png` |
+  | --- | --- | --- | --- | --- | --- |
+  | `example7-lamps-night` | 2,214 | 411 | 0.26 (0.13 / 0.25 / 0.38) | 0.26 | 43 % |
+  | `example7-lamps-day` | 2,211 | 411 | 0.26 (0.17 / 0.25 / 0.34) | 0.26 | 0 % |
+  | `alps-hotel-lamps-night` | 0 | | no glow in view: the three pendants' bulbs sit above their shades' rims, out of the camera's sight | | |
+  | `calib-lamp-bare` (candle) | 192 | 4,302 | **0.06** (0.04 / 0.06 / 0.08) | 0.25 | 92 % |
+  | `calib-lamp-glass` | 72 | 303 | 0.25 (0.18 / 0.26 / 0.42) | 0.25 | 99 % |
+  | `calib-lamp-glass-opaque` | 798 | 700 | 0.26 (0.00 / 0.24 / 0.37) | 0.26 | 75 % |
+  | `calib-lamp-shade` | 901 | 5,487 | **0.09** (0.06 / 0.08 / 0.12) | 0.25 | 94 % |
+
+  Every glow shows **a quarter of its planned radiance** (0.25–0.26 without the clamp). That is the low end of the
+  25–75 % that Task 7 expected from archglass, which stops a camera ray on a quarter of its samples at normal incidence.
+  The night clamp (1,600) leaves the dimmer glows alone. It cuts the bright small bulbs (the candle, the open shade's)
+  to 6–9 % of plan, yet 92–94 % of their pixels still show white. By day, none of Example7's glow pixels reaches white.
+  On the glass-plus-opaque uplight a tenth or more of the glow's pixels show nothing: glass whose front faces the light
+  shows its glow only from the light's side (`docs/decisions.md`, keep-archglow).
+- *The uplights' wall patch.* See [TH-50] above: 6.0 % and 6.2 % of the ceiling patch, so both patches count.
+
+**Bars proposed** (for `docs/requirements/review.md` §9; `docs/decisions.md`, 25 Nov)
+
+- **[TH-50]**: what the lamps send into the room changes by at most **±5 %** with the glow on against the glow off. This
+  is measured per patch of a lamp calibration home, one home per class that glows (`checks.lampLightChangeMax` 0.05),
+  and at ±8 % on the WSL fixtures (`checks.lampLightChangeFixtureMax` 0.08, which stays because the renders' noise sets
+  it). Measured: 0.998 to 1.023 on the GPU (eight patches, four classes), 0.991 to 1.003 on the CPU fixtures, and the
+  comparison lamp cases' incident readings 0.9915 to 1.0006.
+- **[TH-51]**: Example7's wall box (x 380–560, y 10–150) reaches b* of at least **−8** by day, at the low sun and at dusk
+  (`checks.wallBoxBStarMin`). Measured −4.50, −3.05 and −6.57 (23 Nov: −7.12, −9.99, −12.95).
+
+**Where the goals stand after Task 15**
+
+| Goal | Status | Figures |
+| --- | --- | --- |
+| 2, the room lit as before ([TH-50]) | **Met** on every class (by construction: keep-archglow); `modern-flat-lamps-night` pending | 0.998–1.023 (bar ±5 %) |
+| 3, white walls in bounced light ([TH-51], AC-31-5) | **Met** | −4.50, −3.05, −6.57 (bar −8) |
+| 4, only the sky's bounce moves W | **Met** at night (every `nightW` 0.000005 or less); six day cases moved toward a higher CCT, four at the cap. One new white-wall miss and four moved accepted misses wait for Suhayb (pending asks 2 and 3) | white wall 231.6 on Alps Hotel (bar 225); band (b) 33.5 %, 70.8 %; TM5 1.21, 0.93, 1.35 |
+| Anti-goal: more grain or speckles ([TH-52]) | **Met**, 14 of 14 | `example7-lamps-night` closest (grain 2.4 % under its limit) |
+| Anti-goal: previews slower than TH-04 | **Met** | largest frame gap 0.805 s (1 s); loads 3.6–6.7 s (10 s) |
+| CW1's mark (`cw1`) | Fails on 7 of 8 day cases, explained by the cap, the Duv rule and two nearly neutral regions; to the CW1 verdict | 0.252–2.60 (bar 0.25) |

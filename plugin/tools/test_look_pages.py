@@ -451,16 +451,20 @@ def test_AC_41_2_the_command_line_takes_a_previous_run(tmp_path, monkeypatch):
 
 LAMP_NIGHT_RULES = {"MT10", "CW1", "CW2", "CW4", "EX5", "TM3", "LT1", "MT7", "IQ2"}
 LAMP_DAY_RULES = {"MT10", "CW1", "CW6", "EX3", "TM3"}
+# Suhayb, 25 Nov 2026: modern-flat-lamps-night is left out of Plan 4 (its SunFlow reference cannot finish in 10 h), so
+# it has no crop and the comparison run has no folder for it.
+LAMP_CASES_LEFT_OUT = {"modern-flat-lamps-night"}
 
 
 def test_AC_41_2_each_lamp_case_has_a_whole_frame_crop_for_its_rules():
     """Detail crops come after the real renders (Task 16); until then each lamp case is judged on its whole frame, at
-    1x, which MT10 and the white-balance rules need."""
+    1x, which MT10 and the white-balance rules need. A case left out of the plan has no crop at all."""
     crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
     width, height = compare.LOOK_IMAGE_SIZE
     assert set(compare.LAMP_CASES) == {"example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night",
                                        "alps-hotel-lamps-night"}
-    for case in compare.LAMP_CASES:
+    assert not [crop["id"] for crop in crops if crop["case"] in LAMP_CASES_LEFT_OUT]
+    for case in (case for case in compare.LAMP_CASES if case not in LAMP_CASES_LEFT_OUT):
         frames = [crop for crop in crops if crop["case"] == case and crop["box"] == [0, 0, width, height]]
         assert len(frames) == 1, case
         assert frames[0]["scale"] == 1 and not frames[0]["curveRound"] and frames[0]["teach"] == []

@@ -1,5 +1,5 @@
 {
- "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the four lamp cases' whole frames (Plan 4 Task 13) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1)",
+ "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1)",
  "crops": [
   {
    "id": "e7-bricks",
@@ -712,31 +712,6 @@
     "CW6",
     "EX3",
     "TM3"
-   ],
-   "curveRound": false,
-   "teach": [],
-   "scale": 1
-  },
-  {
-   "id": "mfl-full",
-   "case": "modern-flat-lamps-night",
-   "box": [
-    0,
-    0,
-    1024,
-    768
-   ],
-   "title": "Modern Flat lamps at night: the whole frame",
-   "rules": [
-    "MT10",
-    "CW1",
-    "CW2",
-    "CW4",
-    "EX5",
-    "TM3",
-    "LT1",
-    "MT7",
-    "IQ2"
    ],
    "curveRound": false,
    "teach": [],

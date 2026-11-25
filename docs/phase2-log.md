@@ -2578,8 +2578,9 @@ Runs: comparison **`20261125-024031`** (14 cases, Standard, 1024 × 768; each la
 `gpu-noglow\`), calibration **`20261125-023213-calibration`** (20 homes, the four lamp homes twice), the glow checks
 **`plan4-glowcheck-20261125-030225`** and the Alps Hotel wall images `plan4-t15-20261125-030439`. The previous run (PREV) is
 `20261123-005036` (renderer 0.4.0, eleven cases). **`modern-flat-lamps-night` is not in the run.** SunFlow could not
-finish its reference: it stopped at its 10 h cap twice (one run 02:53 to 12:53 on 25 Nov), on one 64 × 64 tile that one
-thread works through very slowly (the home's lamps are meshes SunFlow samples as lights, and the tile size is fixed inside
+finish its reference: it was stopped three times by its time caps (7,200 s in the first reference run on 24 Nov, 10,800 s in
+the re-run of 25 Nov that ended at 02:14, 36,000 s rendering alone from 02:53 to 12:53 on 25 Nov), each time on its last
+64 × 64 tile, which one thread works through very slowly (the home's lamps are meshes SunFlow samples as lights, and the tile size is fixed inside
 Sweet Home 3D). No reference means no package, so Plan 4 compares 14 cases, three of them lamp cases (Suhayb, 25 Nov,
 “Leave it out of Plan 4”); the case stays defined in `ComparisonCases`, and the earlier “15 cases” and “four lamp cases” of
 the plan and the first drafts of these documents became 14 and three. `rent-A9` was compared from its 23 Nov package (the
@@ -2706,10 +2707,10 @@ summary code run on PREV). Cleared since 23 Nov: `wallB` on the low sun and dusk
 | `b:example7-night`, `b:modern-flat-night` | 33.5 %, 70.8 % | 33.7 %, 71.3 % | Plan 3's two accepted band (b) misses. Night W did not move, but the day image they are divided by did; Suhayb kept them accepted (25 Nov) |
 | `tm5:example7`, `tm5:example7-night` | 1.21, 0.93 | 1.29, 0.93 | Plan 3's two accepted TM5 misses (his TM5 verdict: deep blacks with detail); Example7's day figure moved with its W; kept accepted (25 Nov) |
 | `tm5:example7-lamps-night` | 1.35 | new case | Example7's dark end at night from the lamp camera; its glow-off render gives 1.35 too; accepted with the others (25 Nov) |
-| `whiteWall:alps-hotel` | 231.6 | 222.3 | **New.** The W move alone: the light on those pixels is the same (0.9997 of 23 Nov), and the meter (+0.058 %) and EX1 (+0.00015 stops) hardly moved. Toned with the 23 Nov W, today's image gives 222.3. In Alps Hotel's outside view the pixels are sunlit snow, the snowy trees and the snowman. Red, green, blue went from 199, 218, 250 (bluish) to 218, 229, 248. Accepted by Suhayb (25 Nov); TH-47's bar stays 180 to 225 |
-| `cw1` ×7 | Alps Hotel 1.46, dusk 0.40, low sun 0.30, Modern Flat 1.66, its ceiling-off pair 2.60, Tiny Flat 0.71, `example7-lamps-day` 0.252 | 2.39, 0.86, 0.97, 1.79, 5.49, 0.70, new | The rules W follows, measured below; no bug. CW1 passed by eye (Task 17); the marks stay failed until `cw1` is redefined (backlog) |
+| `whiteWall:alps-hotel` | 231.6 | 222.3 | **New.** The W move alone: the light on those pixels is the same (0.9997 of 23 Nov), and the meter (+0.058 %) and EX1 (+0.00015 stops) hardly moved. Toned with the 23 Nov W, today's image gives 222.3. In Alps Hotel's outside view the pixels are sunlit snow, the snowy trees and the snowman. Red, green, blue went from 199, 218, 250 (bluish) to 218, 229, 248. Accepted by Suhayb (25 Nov); TH-47's bar stays 180 to 225 (`checks.whiteWallMin`, `checks.whiteWallMax`) |
+| `cw1` ×7 | Alps Hotel 1.46, dusk 0.40, low sun 0.30, Modern Flat 1.66, its ceiling-off pair 2.60, Tiny Flat 0.71, `example7-lamps-day` 0.252 | 2.39, 0.86, 0.97, 1.79, 5.49, 0.70, new | The rules W follows, measured below; no bug. CW1 passed by eye (Task 17), and **Suhayb accepted the seven marks** (25 Nov, “Accept the 7 misses”); the marks stay failed and the redefinition stays in the backlog |
 
-`cw1` (bar 0.25) on the same pixels with W changed one rule at a time (diagnosis only; nothing changed):
+`cw1` (bar 0.25, which is (1 − D) + `checks.neutralChromaSlack` 0.10) on the same pixels with W changed one rule at a time (diagnosis only; nothing changed):
 
 | Case | Shipped W | Cap lifted | W = W_t itself | Why it misses |
 | --- | --- | --- | --- | --- |
@@ -2773,7 +2774,7 @@ summary code run on PREV). Cleared since 23 Nov: `wallB` on the low sun and dusk
 | 4, only the sky's bounce moves W | **Met** at night (every `nightW` 0.000005 or less); six of eight day cases moved toward a higher CCT, four at the cap. One new white-wall miss, three moved accepted misses (band (b) twice, TM5 on Example7; TM5 on `example7-night` did not move) and one new TM5 miss (`example7-lamps-night`): all accepted by Suhayb on 25 Nov | white wall 231.6 on Alps Hotel (bar 225); band (b) 33.5 %, 70.8 %; TM5 1.21, 0.93, 1.35 |
 | Anti-goal: more grain or speckles ([TH-52]) | **Met**, 14 of 14 | `example7-lamps-night` closest (grain 2.4 % under its limit) |
 | Anti-goal: previews slower than TH-04 | **Met** | largest frame gap 0.805 s (1 s); loads 3.6–6.7 s (10 s) |
-| CW1's mark (`cw1`) | Fails on 7 of 8 day cases, explained by the cap, the Duv rule and two nearly neutral regions; CW1 passed by eye, the mark is to be redefined (backlog) | 0.252–2.60 (bar 0.25) |
+| CW1's mark (`cw1`) | Fails on 7 of 8 day cases (the cap explains Alps Hotel only; the Duv rule, dusk and low sun; two nearly neutral regions, Modern Flat and its ceiling-off pair; Tiny Flat's region is under 1 % of its image and `example7-lamps-day` is 0.002 over the bar); CW1 passed by eye and Suhayb accepted the seven marks (25 Nov); the redefinition is in the backlog | 0.252–2.60 (bar 0.25) |
 
 ### The lamp cases and the look pages (Tasks 10, 14 and 16, 25 Nov)
 
@@ -2874,17 +2875,18 @@ verdict), so each verdict is of the picture as that monitor shows it.
 | IQ2 | Fireflies (bright dots): “compared with GPU before, are there more bright dots?” | `6-quality` | First **More** (seen in Modern Flat by day and in Example7 at night); after the fix round, asked once more with its figures: **Same or fewer** |
 
 The two rules the plan most wanted settled passed: **CW1**, which failed on 23 Nov (white walls bluish at dusk and at the low
-sun), and **MT10**, whose lamps were not drawn lit then. The automatic `cw1` mark still fails on 7 of 8 day cases (see “For
-Suhayb's judgement”).
+sun), and **MT10**, which he passed on 23 Nov although the lamps were not drawn lit (the backlog's finding). The automatic `cw1`
+mark still fails on 7 of 8 day cases and he accepted the seven marks (his answer 5 below; “For Suhayb's judgement”).
 
-**His answers to the questions held for his return** (the figures are in the sections above):
+**His answers to the questions held for his return, and one asked after the verdicts** (the figures are in the sections above):
 
 | Ask | Answer | Recorded |
 | --- | --- | --- |
 | 1. `rent-A9`'s home file changed on 24 Nov | “Keep comparing the 23 Nov version”: no new registration, no new SunFlow reference | decisions row of 25 Nov |
-| 2. Alps Hotel's white wall 231.6 against TH-47's 180 to 225 (222.3 on 23 Nov) | “Accept this miss”: TH-47's bar stays 180 to 225; the mark stays failed and is listed as accepted | decisions row; `docs/requirements/review.md` §8 TH-47 |
+| 2. Alps Hotel's white wall 231.6 against TH-47's 180 to 225 (222.3 on 23 Nov) | “Accept this miss”: TH-47's bar stays 180 to 225 (`checks.whiteWallMin`, `checks.whiteWallMax`); the mark stays failed and is listed as accepted | decisions row; `docs/requirements/review.md` §8 TH-47 |
 | 3. Plan 3's accepted misses moved a little, and one case is new | “Keep accepted”: band (b) on `example7-night` 33.5 % (33.7) and `modern-flat-night` 70.8 % (71.3); TM5 on `example7` 1.21 (1.29), `example7-night` 0.93, and the new `example7-lamps-night` 1.35 (1.35 with the glow off) | decisions row; review.md §9 |
 | 4. `modern-flat-lamps-night` has no SunFlow reference | “Leave it out of Plan 4”: 14 cases, three lamp cases; the case stays defined | decisions row; the comparison section above |
+| 5. The seven `cw1` marks that fail (Alps Hotel 1.46, dusk 0.40, low sun 0.30, Modern Flat 1.66, its ceiling-off pair 2.60, Tiny Flat 0.71, `example7-lamps-day` 0.252; bar 0.25), asked after the verdicts | “Accept the 7 misses”, because CW1 passed by eye: the marks stay failed and accepted, and the redefinition of `cw1` stays in the backlog. With it all 13 marks that failed in the final summary are accepted by him | decisions row of 25 Nov; review.md §9, [AC-41-3] note |
 
 ### Fix round (Task 18, 25 Nov): none needed
 
@@ -2911,8 +2913,8 @@ Step A, the diagnosis (a “dot” here is a pixel more than 16 codes above the 
   unchanged. No `lamps.*` value, `tone.neutralAlbedoRatioMax` or sky-bounce detail reduces them, and moving Modern Flat's W
   back would only undo the white-balance passes.
 
-Step B stopped, on the amendment's own rule (“run-to-run noise that 0.4.0 shows as much”): no allowed tunable changes them, so
-no fix was made. Suhayb was shown the evidence and IQ2 was asked once more; he answered **Same or fewer**, and the
+Step B stopped, on Task 18's stop rule (the dots are run-to-run noise that 0.4.0 shows as much): no tunable that spec §5.9 lets
+the fix round change moves them, so no fix was made. Suhayb was shown the evidence and IQ2 was asked once more; he answered **Same or fewer**, and the
 dots that both 0.4.0 and 0.5.0 show go to the backlog (his pick, “Backlog item”) with what each way of reducing them costs
 (the decisions row of 25 Nov and the Plan 3 backlog's “Reduce bright dots”). GPU time was about 12 min, one job at a time, the installed 0.5.0 run
 through its own `python.exe` with `renderengine.seed`; the spot images (`mf-sconce-8x.png`, `e7n-sofa-seeds-3x.png` and others),
@@ -2940,12 +2942,16 @@ What stays for him to watch, each with its figures in the sections above, and wh
   sample, and not by the same amount for the two windings of a glow mesh: the bulb mesh shows 3,734 as made and 3,097 inside
   out, the globe 539 and 510 (without the clamp the bulb mesh shows 15,987 and 15,993). The clamp is the night firefly
   guard, so changing it belongs with the dots below.
-- **The automatic `cw1` mark fails on 7 of the 8 day cases** (0.252 to 2.60; bar 0.25) while CW1 passed by eye. The kept
-  cap explains Alps Hotel (0.12 with it lifted), W keeping W_d's Duv explains the dusk and low-sun cases (0.15 and 0.11 with W
-  = W_t), and two regions are nearly neutral before balance. Lifting the cap would also move Alps Hotel's white wall to
-  240.0, over any bar of 235. A redefinition of `cw1` is in the backlog; the cap is his call.
-- **The accepted misses**: Alps Hotel's white wall 231.6 (TH-47's bar stays 180 to 225), band (b) 33.5 % and 70.8 %, TM5 on
-  `example7` 1.21, `example7-night` 0.93 and `example7-lamps-night` 1.35. A blue room by day may lose a little blue, up to
+- **The automatic `cw1` mark fails on 7 of the 8 day cases** (0.252 to 2.60; bar 0.25, which is (1 − D) +
+  `checks.neutralChromaSlack` 0.10) while CW1 passed by eye, and **he accepted the seven marks** (25 Nov, “Accept the 7
+  misses”). The kept cap explains Alps Hotel only (0.12 with it lifted); W keeping W_d's Duv explains the dusk and low-sun
+  cases (0.15 and 0.11 with W = W_t); two regions are nearly neutral before balance (Modern Flat and its ceiling-off pair);
+  Tiny Flat's region is under 1 % of its image (W = W_d) and `example7-lamps-day` is 0.002 over the bar. Lifting the cap
+  would also move Alps Hotel's white wall to 240.0, over any bar of 235. A redefinition of `cw1` stays in the backlog; the cap
+  is his call.
+- **The accepted misses** (all 13 marks that failed in the final summary): Alps Hotel's white wall 231.6 (TH-47's bar stays 180
+  to 225: `checks.whiteWallMin`, `checks.whiteWallMax`), band (b) 33.5 % and 70.8 %, TM5 on `example7` 1.21, `example7-night`
+  0.93 and `example7-lamps-night` 1.35, and the seven `cw1` marks. A blue room by day may lose a little blue, up to
   the cap's Δuv 0.010 (over TH-49's 0.005): known, and kept on 24 Nov.
 - **TH-50's GPU deviations (0.998 to 1.023) are probably render noise**: every sphere light is as it was, and no glow-off
   repeat render was made on the GPU to measure the noise (on the CPU, glow-off renders at different seeds differed by up to

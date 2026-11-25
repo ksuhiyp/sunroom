@@ -137,9 +137,14 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
   at about a quarter of its planned radiance (0.25 to 0.26), faint by day, speckled before the denoiser. LuxCore 2.10.1 has no
   surface the camera sees while bounced rays pass through, so a frosted look or the full brightness needs the glow composited
   from a separate camera pass.
+  - **Volume glass glows about four times brighter than archglass** (`render-core/sunroom_render/materials.py`,
+    `camera_glow_props` :235; final review, Minor 6). Glass with `KHR_materials_volume` is drawn as `glass`, which stops every
+    camera ray, so its glow shows at 100 %; archglass shows 25 to 75 %. Settle it with the frosted or full-brightness glow.
 - **Lamp coverage for inside-glass and bare lamps.** The design asked for at least two lamps of each class that glows between the
   comparison cases; with `modern-flat-lamps-night` left out, inside-glass lamps have one judgeable lamp and bare lamps none in a
-  case (only `calib-lamp-bare` shows one). Three ways:
+  case (only `calib-lamp-bare` shows one). The case is out of `ComparisonCases.all()` since the final review (25 Nov); its view
+  `MODERN_FLAT_LAMPS` stays, so any of the three ways puts it back with one line in `all()` and its name in
+  `ComparisonCasesWinTest`'s `LAMP_CASES` (`compare.py`'s `LAMP_CASES` still names it). Three ways:
   - **A SunFlow reference for that case.** SunFlow was stopped three times by its time caps (7,200 s, 10,800 s and 36,000 s),
     each time on its last 64 × 64 tile; a run of up to 24 h may still not finish, and no other Windows run could go meanwhile.
   - **A GPU-only path**: a change to the Windows test lets this case skip SunFlow (YafaRay still tries), so its page shows GPU
@@ -158,3 +163,22 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
 - **A GPU repeat render for [TH-50]'s noise.** The GPU's glow-on over glow-off ratios (0.998 to 1.023) are probably render noise,
   but no glow-off repeat render was made on the GPU to measure it (on the CPU, glow-off renders of one fixture at different seeds
   differed by up to 2.4 % at 1,024 samples).
+- **A Stop during a load waits through the lamp planning** (`render-core/sunroom_render/scene_loader.py:261-326`,
+  `_add_lamps`; final review, Minor 2). It never asks `should_stop()`: planning plus the glows take up to about 0.9 s of CPU on
+  Example7 and Alps Hotel, more on a home with many large lamps, while TH-05 is 2 s and the rest of the load checks Stop per
+  texture and per primitive. Check between `plan_lamps`, `plan_glows` and the glow loop, raising `LoadStopped`.
+- **A lamp edge case can cost the whole render** (`render-core/sunroom_render/scene_loader.py:261-326`, `_add_lamps`; final review,
+  recommendation). `plan_lamps` and `plan_glows` are new geometry code on every protocol render, and the tests cover the known odd
+  bodies only. If either raises, add a note and build the scene without the glow (as `lamps.glow` 0 does).
+- **A mesh a source sits on glows whole, with no size check** (`render-core/sunroom_render/lamps.py:298, 316`, `_bulb_glows`
+  :624-644; final review, Minor 3). A primitive with one triangle within `lamps.sitsOnMax_m` of a bulb-kind source becomes its
+  bulb and glows on all its triangles; in a lamp whose bulb and shade share one material (one glTF primitive) the whole shade would
+  glow for the camera, against §2 item 5 (opaque shades stay opaque). The golden homes do not show it (MT10 passed); users' homes may.
+  Use the mesh as the bulb only when it is bulb-sized (for example its bounding radius at most a few times `radius_m`), else the
+  sphere bulb.
+- **`_FADE = 2` is a guard parameter typed in code** (`render-core/sunroom_render/white_point.py:32`; final review, Minor 4). Spec §5.9
+  counts the guard's parameters among the fix round's tunables, and values live in config. Make it a `tone.*` leaf, or record in
+  `docs/decisions.md` that it is a fixed shape constant.
+- **No red-room guard test** (`render-core/tests/test_white_point.py:239-260`; final review, Minor 5). Spec §3's anti-goal names
+  green, red and wood rooms; the tests cover green, magenta, wood and blue. A red bounce lowers CCT(W_t), so the rule rejects it by
+  construction; one parametrised case (red walls under the sun, shares 0.3 and 0.6) would pin it.

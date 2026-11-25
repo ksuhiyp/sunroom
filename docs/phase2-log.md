@@ -2506,9 +2506,9 @@ Every source keeps its sphere light at full watts (keep-archglow), so "sphere li
 | | | wall | 0.01885 | 0.01864 | 1.011 |
 | `calib-lamp-shade` (GPU) | Floor uplight, open shade | ceiling | 0.3224 | 0.3206 | 1.006 |
 | | | wall | 0.01990 | 0.01990 | 1.000 |
-| `example7-lamps-night` | 24 lamps in its view | incident reading | 0.2081 | 0.2099 | 0.9915 |
+| `example7-lamps-night` | 24 lamp objects in the home, 20 overlapping the image, 3 judgeable | incident reading | 0.2081 | 0.2099 | 0.9915 |
 | `example7-lamps-day` | the same view by day | incident reading | 185.68 | 185.56 | 1.0006 |
-| `alps-hotel-lamps-night` | 62 lamps in its view | incident reading | 0.2716 | 0.2716 | 0.9999 |
+| `alps-hotel-lamps-night` | 62 lamp objects in the home, 16 overlapping the image, 3 judgeable; no glowing pixel in view, so this reading does not exercise a glow | incident reading | 0.2716 | 0.2716 | 0.9999 |
 | `modern-flat-lamps-night` | | | pending (SunFlow reference still rendering) | | |
 | WSL fixtures (CPU, 1024 samples, night clamp; bar `checks.lampLightChangeFixtureMax` 0.08) | glass globe as made | floor, wall | | | 1.002, 0.997 |
 | | glass globe inside out | floor, wall | | | 1.000, 0.996 |
@@ -2551,7 +2551,10 @@ the 23 Nov run's stored W, or for a new lamp case from its own glow-off render)
 Every `nightW` mark passes (Δuv 0.000002 to 0.000005, bar 0.005): at night W is exactly the direct light's. Six day cases
 moved, each toward a higher CCT with W_d's Duv kept, four of them at the 0.010 cap Suhayb kept. Tiny Flat did not
 move: the near-neutral surfaces W_t is measured on cover 0.3 % of its image, under `tone.meterMinShare` (1 %), so W = W_d.
-The incident meter moved by at most 0.06 % (Alps Hotel 1,877.8 → 1,878.9), and EX1 by at most 0.0005 stops.
+Against 23 Nov, the incident meter moved −0.20 % to +0.16 % by day (Example7 −0.196 %, Tiny Flat +0.155 %; Alps Hotel
++0.058 %, 1,877.8 → 1,878.9) and −0.45 % to +0.09 % at night (`example7-night` −0.451 %, `rent-A9` +0.089 %), where W did
+not move, so these are the renders' own noise. EX1 moved by at most 0.0005 stops by day (Example7 −0.00052) and
+0.0012 stops at night (`example7-night` −0.0012).
 
 **Noise ([TH-52], `noise:<case>`, limit before × 1.10 + 10 speckles or 0.00003 of grain)**: all 14 pass. Day and
 night cases are compared with the 23 Nov run, and lamp cases with their own glow-off render.

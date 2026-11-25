@@ -2969,3 +2969,210 @@ bulbs hidden above Alps Hotel's shades, a frosted glow from a camera pass, lamp 
 SunFlow reference for `modern-flat-lamps-night`, or a GPU-only path for lamp cases SunFlow cannot finish), `cw1` redefined
 while the cap stays, and the `cw1` diagnosis script that is not in git. **The branch** `phase2-plan4-lamps-white` is not
 merged; it merges into `main` only with his OK. The installed Windows renderer is 0.5.0.
+
+## Plan 5: the denoiser stops putting noise back
+
+Dates: 25–26 Nov 2026. Design: `docs/superpowers/specs/2026-11-25-phase2-plan5-sampling-noise-design.md` (approved by Suhayb on
+25 Nov); plan: `docs/superpowers/plans/2026-11-25-phase2-plan5-sampling-noise.md`. Code: branch `phase2-plan5-sampling-noise` (a
+worktree; it merges into `main` only with Suhayb's OK). Renderer **0.6.0** (LuxCore 2.10.1, OptiX, the RTX 3070 Ti, driver 621.01),
+installed from the branch on 26 Nov (`render-core/tools/install_windows.sh`); the plugin stays 0.3.0, `MIN_RENDERER` stays “0.3.0”,
+the protocol (v1) and the exporter are untouched. Every folder named lies under `%LOCALAPPDATA%\Sunroom\compare\`; the images are
+not in git. This section holds the trial in brief, what Plan 5 changes, the comparison run, the figures read against the design's
+anti-goals (§4; Task 6), and, for Task 8, a place for Suhayb's verdicts.
+
+### The trial in brief (25 Nov, brainstorm)
+
+Folder **`plan5-trial-20261125-212843\`** (`results.md`, `results.json`, `scripts\`, `crops\`; `notes\` holds the LuxCore research,
+`luxcore-research.md`, and the dot diagnosis of Plan 4's run `20261125-024031`). Suhayb sees white dots when he zooms on sofas,
+walls and window frames. On walls, at night and in Modern Flat by day they are single-pixel fireflies in the raw indirect diffuse
+light; the denoiser cuts each about tenfold but LuxCore 2.10.1's `INTEL_OIDN` plugin blends `sharpness` (default **0.1**) of the
+raw, un-denoised pixel back (`out = denoised + sharpness × (raw − denoised)`), which leaves it more than 16 codes over its
+neighbours. The trial rendered Example7 and Modern Flat, day and night, with renderer 0.5.0 run through its own Python with
+patched settings (Standard; two seeds, 11 and 12; 26 renders, 10.6 min of GPU): A today (`sharpness` 0.1), B `sharpness` 0, C
+`sharpness` 0 plus early adaptive sampling, R the reference (B at 8 × the samples, seed 21). Dots more than 16 codes above the
+median of their 5 × 5 neighbourhood, mean of the two seeds:
+
+| Case | Whole frame, A → B | Light flat surfaces, A → B | Sofa box, A → B | Light, B over A |
+| --- | --- | --- | --- | --- |
+| `example7` | 13,248 → 9,919 | 1,584 → 1 | 697 → 610 | 0.9999 |
+| `example7-night` | 15,808 → 4,516 | 6,102 → 20 | 466 → 128 | 0.9980, 0.9986 |
+| `modern-flat` | 28,458 → 6,680 | 13,891 → 7 | 3,364 → 1,706 | 0.9998, 0.9995 |
+| `modern-flat-night` | 17,010 → 9,134 | 2,168 → 3 | 6,503 → 5,380 | 0.9996, 1.0000 |
+
+What stays with `sharpness` 0 is at the 8 × reference's level (4,670 and 7,244 on `example7-night` and `modern-flat`): thin bright
+edges, folds and weave, which the dot rule also counts. Fabric detail improves (the correlation of textured sofa patches with the
+reference rises from 0.78 and 0.82 to 0.97 and 0.95), blotchiness in smooth areas, the light and the render time do not move, and C
+adds nothing over B. So the setting is the whole fix: `render.denoiseSharpness` 0.0.
+
+### What Plan 5 changes (Tasks 1 to 4)
+
+- `render.denoiseSharpness` **0.0** in `config/tunables.json`, set on the OIDN pipeline of a job that denoises, GPU and CPU alike;
+  previews and stopped jobs (the raw film, R17) get no `sharpness` property and look as in 0.5.0 (UC-20, AC-20-1).
+- Lamp planning asks Stop between its steps, and an error in it costs the glow, not the render (AC-07-1, TH-05, AC-11-4).
+- A mesh a source sits on glows as its bulb only when its bounding radius is at most `lamps.bulbMeshRadiusFactor` (**3.5**) times
+  the light's `radius_m` (AC-11-4; `docs/audit/plan5/bulb_mesh_sizes.py` measures it).
+- `compare.py --summary` reports `dots` per case (`frame16`, `frame32`, `lightFlat16`) and, with `--previous`, `againstPrevious`
+  (the mean luminance and the emitter pixels over the previous run's) (UC-41).
+
+### The comparison run (Task 5, 26 Nov)
+
+Runs: comparison **`20261126-005636`** (14 cases, Standard, 1024 × 768; each lamp case also rendered with the glow off in
+`gpu-noglow\`; `summary-first.json` inside, the summary against `--previous`), calibration **`20261126-004750-calibration`** (20
+homes, the four lamp homes twice), and the look pages in `20261126-005636\look\` (`look_pages.py RUN --previous PREV --also
+CALIB_RUN`, exit 0, nothing skipped). The previous run (PREV) is Plan 4's **`20261125-024031`** (renderer 0.5.0), its calibration
+`20261125-023213-calibration`. The scenes are Plan 4's, the exporter being untouched: each case's package differs from Plan 4's only
+by `source.exportedAt` and, for the six Example7 cases, by the random object, light and room ids the exporter gives that home
+(the `.glb` is the same size, 181,821,836 bytes for `example7`).
+
+- **`ComparisonWinTest` exited 1** (the Windows test run: 15 tests, 1 failure): `rent-A9`'s registered home hash no longer matches
+  the file on disk (the home file changed on 24 Nov; the hash check is a failing assertion, not a skip). The other 13 cases
+  exported; `rent-A9` was given its 23 Nov package by hand (`scene.sh3d_render.json` and `scene.glb` byte for byte as in Plan 4's
+  folder, `case.json` from the main checkout's), as the decisions row of 25 Nov says (Suhayb: “Keep comparing the 23 Nov version”).
+  The test needs a new registration of that home to pass: not done, by that decision.
+- Times: `windows_test.sh` calibration export 13 s, `compare.py --calibration` 400 s, the comparison export 67 s, `compare.py`
+  456 s (every render exit 0, no case notes), `--summary` 29 s.
+- The installed renderer's checks before the run (26 Nov): `win_e2e.py` ok (hello 1.74 s, largest frame gap 0.9 s, stop 1.17 s,
+  every check true), `m3_check.py` ok (no problems), `m3_check.py --golden` ok (no problems).
+
+### The light (spec §4: each case's mean luminance within 0.99 to 1.01 of Plan 4's)
+
+`againstPrevious` of the summary: the mean Rec. 709 luma of the GPU job's `final.npz` over the previous job's. **All 14 cases pass:
+0.9982 (`example7-low-sun`) to 1.0014 (`alps-hotel-lamps-night`).** The same table has the emitter pixels (next section) and each
+case's render time (`done.times.render_s`: the preset's halts apply, so the time moves with the samples the GPU reaches; 0.99 to 1.11
+times Plan 4's, the largest on `example7-lamps-night`, 23.1 s against 20.9 s, and no case over 24 s).
+
+| Case | Mean luminance, new over Plan 4 | Emitter pixels, new over Plan 4 | Render s, Plan 4 → new |
+| --- | --- | --- | --- |
+| `alps-hotel` | 1.0000 | 1.0000 | 6.8 → 7.0 |
+| `alps-hotel-lamps-night` | 1.0014 | none in view | 15.4 → 15.5 |
+| `example7` | 1.0001 | 1.0006 | 10.7 → 11.7 |
+| `example7-dusk` | 1.0008 | 1.0007 | 11.7 → 11.8 |
+| `example7-lamps-day` | 1.0005 | 1.0044 | 11.9 → 12.0 |
+| `example7-lamps-night` | 0.9994 | 0.9985 | 20.9 → 23.1 |
+| `example7-low-sun` | 0.9982 | 0.9971 | 10.9 → 11.8 |
+| `example7-night` | 0.9989 | 0.9979 | 19.2 → 21.2 |
+| `modern-flat` | 0.9995 | 0.9997 | 10.7 → 10.9 |
+| `modern-flat-ceiling-off` | 0.9998 | 1.0007 | 11.0 → 11.5 |
+| `modern-flat-night` | 0.9999 | 1.0002 | 21.9 → 22.1 |
+| `modern-flat-night-ceiling-off` | 0.9998 | 1.0009 | 22.0 → 22.3 |
+| `rent-A9` | 1.0002 | none in view | 22.3 → 22.8 |
+| `tiny-flat-35m2` | 1.0001 | 0.9989 | 12.6 → 12.4 |
+
+### The bright points (spec §4: emitter pixels at least 0.90 of Plan 4's)
+
+The emitter pixels are those where the new job's own `measure.npz` emission luma is above 0 (`compare.against_previous`).
+**Every measurable ratio passes: 0.9971 (`example7-low-sun`) to 1.0044 (`example7-lamps-day`).** Two cases give no ratio, and a
+missing ratio is not a pass, so the reason is recorded: in `alps-hotel-lamps-night` and in `rent-A9` the `emission` layer of
+`measure.npz` is 0 everywhere, in both runs. `alps-hotel-lamps-night` is the case Plan 4 found with no glowing pixel in view (its
+three pendants' bulbs sit above the shades' rims, “For Suhayb's judgement” of Plan 4), and `rent-A9` shows no emitter either; the
+bar is empty for them, and their light is the mean luminance above (1.0014 and 1.0002). Those two cases cannot show a bright point
+lost or kept.
+
+The four calibration lamp homes (ruling R1 of the coordinator: `docs/audit/plan5/calib_emitters.py`, which calls
+`compare.against_previous` on `<home>\gpu\` of the calibration run against the previous calibration run; read only):
+
+| Lamp home | Emitter pixels, new over Plan 4 | Mean luminance, new over Plan 4 | Glow on over glow off at the lamp patches (TH-50, bar 0.95 to 1.05; Plan 4 in brackets) |
+| --- | --- | --- | --- |
+| `calib-lamp-bare` | 1.0228 | 1.0185 | ceiling 1.0014 (1.0234), wall 0.9987 (0.9983) |
+| `calib-lamp-glass` | 1.0115 | 1.0061 | floor 1.0046 (1.0120), wall 0.9936 (1.0004) |
+| `calib-lamp-glass-opaque` | 1.0021 | 1.0011 | ceiling 1.0102 (1.0087), wall 1.0435 (1.0113) |
+| `calib-lamp-shade` | 1.0004 | 1.0003 | ceiling 1.0002 (1.0056), wall 1.0005 (1.0003) |
+
+All four pass the 0.90 bar and all eight lamp rows stay within TH-50; the closest to its bar is the opaque-glass home's wall, 1.0435
+(Plan 4 1.0113), which is a glow-on render against a separate glow-off render, so it carries render noise.
+
+### The marks (spec §4: no new entry in `failed`; the accepted misses not moved past by more than noise)
+
+`failed` of `summary-first.json` holds the **same 13 marks** as Plan 4's own summary (`compare.py --summary PREV`): no mark newly
+failed, none newly passed. They are the 13 Suhayb accepted on 25 Nov (“For Suhayb's judgement” of Plan 4). Spec §4 sets no number for
+“noise”, so the reading used here: a value is within noise when it moved toward its bar or stayed, or moved further past it by no
+more than the same mark's own accepted movement between Plan 3's run and Plan 4's (TM5 on `example7` 1.29 to 1.21, 6.2 %; band (b)
+33.7 to 33.5 and 71.3 to 70.8 per cent). TM5 is a low percentile of the 8-bit image and moves in steps of about 0.07 code.
+
+| Mark | Bar | Accepted 25 Nov | Plan 4's run | New | New against accepted | Direction |
+| --- | --- | --- | --- | --- | --- | --- |
+| `whiteWall:alps-hotel` | [180, 225] | 231.6 | 231.6 | 231.6 | -0.016 (-0.0 %) | unchanged |
+| `b:example7-night` | [0.35, 0.7] | 33.5 % | 33.5 % | 33.3 % | -0.17 points (-0.5 %) | further past |
+| `b:modern-flat-night` | [0.35, 0.7] | 70.8 % | 70.8 % | 70.7 % | -0.11 points (-0.2 %) | toward the bar |
+| `tm5:example7` | [2, 25] | 1.21 | 1.21 | 1.14 | -0.066 (-5.4 %) | further past |
+| `tm5:example7-night` | [2, 25] | 0.93 | 0.93 | 1.14 | +0.210 (+22.6 %) | toward the bar |
+| `tm5:example7-lamps-night` | [2, 25] | 1.35 | 1.35 | 1.43 | +0.075 (+5.6 %) | toward the bar |
+| `cw1:alps-hotel` | at most 0.25 | 1.460 | 1.459 | 1.459 | -0.001 (-0.1 %) | toward the bar |
+| `cw1:example7-dusk` | at most 0.25 | 0.400 | 0.397 | 0.398 | -0.002 (-0.6 %) | toward the bar |
+| `cw1:example7-low-sun` | at most 0.25 | 0.300 | 0.302 | 0.294 | -0.006 (-1.9 %) | toward the bar |
+| `cw1:modern-flat` | at most 0.25 | 1.660 | 1.656 | 1.649 | -0.011 (-0.7 %) | toward the bar |
+| `cw1:modern-flat-ceiling-off` | at most 0.25 | 2.600 | 2.605 | 2.600 | -0.000 (-0.0 %) | toward the bar |
+| `cw1:tiny-flat-35m2` | at most 0.25 | 0.710 | 0.712 | 0.710 | +0.000 (+0.1 %) | further past |
+| `cw1:example7-lamps-day` | at most 0.25 | 0.252 | 0.252 | 0.255 | +0.003 (+1.3 %) | further past |
+
+Nine of the 13 moved toward their bars or not at all, four moved a little further past (band (b) on `example7-night` 0.17 points, TM5
+on `example7` 0.066 code, the `cw1` marks on `tiny-flat-35m2` and `example7-lamps-day` 0.0004 and 0.0032): the largest relative move
+past is 5.4 %, under TM5's accepted 6.2 %. **All 13 are within noise.** TM5's movement between the two runs on all 14 cases runs from
+−0.07 to +0.68 code in both directions (`alps-hotel-lamps-night` +0.68, `modern-flat` +0.28), so a move of 0.07 to 0.21 code is the
+spread of the mark, not a trend.
+
+- **Every `noise:<case>` mark passes (14 of 14).** The 11 day and night cases against Plan 4's run and the three lamp cases against
+  their own glow-off render: grain 0 and speckles 0 in every case (Plan 4's: grain up to 3.0e-3, speckles up to 152 on
+  `example7-night`), against limits of 3.0e-5 to 3.5e-3 and 10 to 177. The other marks that pass: `nightW:*` (the six night cases,
+  1.5e-7 to 5.9e-6 against the bar 0.005), `wallB:` on `example7` −4.5, `example7-low-sun` −2.8 and `example7-dusk` −6.6
+  (minimum −8); `nightGrainOverDay` is null (every case's grain is 0, so there is no day grain to divide by).
+- **The m3 figures pass their bars** (the installed 0.6.0 on the RTX 3070 Ti, 26 Nov):
+
+  | Bar | Figure |
+  | --- | --- |
+  | [TH-04] largest frame gap 1 s | 0.9 s (`win_e2e.py`, long render; 0.87 s the short one), 0.786 s (`m3_check.py`) |
+  | [TH-05] Stop to finished 2 s | 1.17 s (`win_e2e.py`), 0.693 s (`m3_check.py`) |
+  | VRAM returns (`checks.vramReturnToleranceMB` 100 within 3 s) | e2e 6,836 MB before, 7,525 peak, 6,624 after; m3 1,477 after hello, 2,801 peak, 1,504 after Stop (delta 27 MB) |
+  | `load_s` at most `checks.sceneLoadMax_s` (10 s), `--golden` | Example7 7.14 s, Modern Flat 5.80 s, Tiny Flat 3.66 s, Alps Hotel 6.62 s |
+  | The second render reuses the scene (AC-40-2) | `sceneReused` true on all four, first frame 4.07 to 6.47 s (bar 10 s) |
+  | Speckles and grain of the first golden renders | 0 and 0 on all four (Plan 4: 0, 9, 1, 0 and 2.3e-5, 2.0e-3, 1.2e-4, 0) |
+
+  Also from `m3_check.py`: warm hello 0.863 s, the dialog's device line 0.883 s, first frame 10.8 s, crash detection 0.194 s, the
+  out-of-memory case `out-of-core` with the job `DONE` and the next render `DONE`.
+
+### The dots (Task 6, Step 4: per case, new against Plan 4)
+
+`dots` of the summary: the pixels of the GPU image more than 16 (`frame16`) and more than 32 (`frame32`) codes above the median of
+their 5 × 5 neighbourhood, and the 16-code ones on the light flat surfaces of the case's albedo (`lightFlat16`, the figure of the
+proposed [AC-20-5] and [TH-53] in `docs/requirements/review.md` §7). Plan 4's figures are `compare.py --summary PREV`, read again
+with today's definition. In the trial the light flat dots fell by 99.7 to 99.95 % on its four cases.
+
+| Case | Whole frame > 16 codes | Whole frame > 32 codes | Light flat surfaces > 16 codes |
+| --- | --- | --- | --- |
+| `alps-hotel` | 17,201 → 16,936 (-1.5 %) | 6,575 → 6,481 (-1.4 %) | 113 → 100 (-11.5 %) |
+| `alps-hotel-lamps-night` | 40,452 → 2,315 (-94.3 %) | 13,453 → 456 (-96.6 %) | 3,613 → 36 (-99.0 %) |
+| `example7` | 14,071 → 9,925 (-29.5 %) | 3,797 → 3,524 (-7.2 %) | 2,164 → 3 (-99.9 %) |
+| `example7-dusk` | 13,629 → 10,685 (-21.6 %) | 3,965 → 3,746 (-5.5 %) | 1,239 → 1 (-99.9 %) |
+| `example7-lamps-day` | 9,813 → 3,282 (-66.6 %) | 1,612 → 1,273 (-21.0 %) | 4,568 → 0 (-100 %) |
+| `example7-lamps-night` | 16,500 → 2,026 (-87.7 %) | 7,107 → 643 (-91.0 %) | 11,855 → 12 (-99.9 %) |
+| `example7-low-sun` | 14,218 → 10,564 (-25.7 %) | 3,883 → 3,624 (-6.7 %) | 1,701 → 1 (-99.9 %) |
+| `example7-night` | 15,683 → 4,532 (-71.1 %) | 6,055 → 1,216 (-79.9 %) | 5,856 → 11 (-99.8 %) |
+| `modern-flat` | 28,372 → 6,763 (-76.2 %) | 6,922 → 2,487 (-64.1 %) | 13,701 → 11 (-99.9 %) |
+| `modern-flat-ceiling-off` | 32,262 → 5,991 (-81.4 %) | 7,781 → 2,226 (-71.4 %) | 17,412 → 10 (-99.9 %) |
+| `modern-flat-night` | 16,709 → 8,813 (-47.3 %) | 2,703 → 1,816 (-32.8 %) | 1,969 → 0 (-100 %) |
+| `modern-flat-night-ceiling-off` | 23,475 → 11,582 (-50.7 %) | 5,524 → 2,238 (-59.5 %) | 8,223 → 1 (-100 %) |
+| `rent-A9` | 7,210 → 3,519 (-51.2 %) | 1,504 → 1,234 (-18.0 %) | 912 → 0 (-100 %) |
+| `tiny-flat-35m2` | 28,981 → 4,043 (-86.0 %) | 5,057 → 1,799 (-64.4 %) | 11,997 → 109 (-99.1 %) |
+
+- **The light flat dots fall as in the trial on 13 of 14 cases:** 99.0 to 100 % (the trial's 99.7 to 99.95 %): 12 of the 14 now have
+  at most 36 (0 to 36), `tiny-flat-35m2` has 109. **`alps-hotel` does not fall: 113 → 100 (−11.5 %), and its whole frame 17,201 →
+  16,936 (−1.5 %)**, where every other case falls by a fifth or more. Not a stop (the verdicts judge it). Crops, not in git:
+  `task6-crop-alps-hotel-prev-new.png` (the densest 128 × 96 px of the 100 dots at 5 ×, Plan 4 left, new right) and the whole
+  frames `task6-frames-alps-hotel-prev-new.png`, in the session's scratch folder, not kept. They show why: the grain on the wall is gone in the new crop, and in the densest tile (78 of
+  the 100 dots) what is left sits along the edge of a wall's shadow and of a thin bright strip across it, where the albedo is flat
+  and the picture has a real edge. `tiny-flat-35m2` (`task6-crop-tiny-flat-35m2-prev-new.png`, 66 of its 109 in the densest tile):
+  the speckle over the table top and the vase is gone, and no grain shows in the crop.
+- **The proposed [TH-53] (at most 100) is met by 13 of 14 cases, `alps-hotel` exactly (100), and missed by `tiny-flat-35m2` (109).**
+  The trial's four cases had 1 to 20; the bar was five times the worst of them. The proposal is Suhayb's to take or not and nothing
+  marks it (`checks` has no entry); the figure and the reason are in review.md §7.
+- The whole frame at 16 codes falls on every case (−1.5 % to −94.3 %) and at 32 codes on every case too (−1.4 % to −96.6 %): what
+  stays is the thin edges, folds and weave of the trial's 8 × reference.
+- `rent-A9` (Suhayb's own home): 7,210 → 3,519 on the whole frame, 912 → 0 on the light flat surfaces; light 1.0002.
+
+### Verdicts (Task 8)
+
+To be filled in by Task 8. Suhayb judges the rules Plan 5 can move at full size on `20261126-005636\look\` (the GPU before column
+is Plan 4's `20261125-024031`): IQ2 (bright dots), IQ3 (blotches, smeared fabrics), MT9 and MT11 (fabric, wood, texture), and the
+rules the anti-goals name for bright points, EX5, TM3, MT10 and MT5; the question for `alps-hotel` and `tiny-flat-35m2` is whether
+the dots that remain are the picture. Not yet asked. Answers, the fix round (if any), the rulings made during execution and “For
+Suhayb's judgement” follow here.

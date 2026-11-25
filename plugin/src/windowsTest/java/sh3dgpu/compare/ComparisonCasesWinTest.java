@@ -78,7 +78,7 @@ class ComparisonCasesWinTest {
 
   /**
    * Plan 3's two cases, the riskiest for white balance (spec §5.6): golden-hour warmth, and mixed light at dusk. They
-   * were the last cases until Plan 4 put its four lamp cases after them, so they are found by id, not at the end.
+   * were the last cases until Plan 4 put its three lamp cases after them, so they are found by id, not at the end.
    */
   @Test
   @Tag("UC-41")
@@ -136,12 +136,13 @@ class ComparisonCasesWinTest {
 
 
   private static final List<String> LAMP_CASES = Arrays.asList("example7-lamps-night", "example7-lamps-day",
-      "modern-flat-lamps-night", "alps-hotel-lamps-night");
+      "alps-hotel-lamps-night");
 
   /**
-   * Plan 4's four lamp cases (spec §5.7) come right after Plan 3's dusk, in this order, each with its view; Example7's
+   * Plan 4's three lamp cases (spec §5.7) come right after Plan 3's dusk, in this order, each with its view; Example7's
    * two share one view and differ in the time of day, and a view that moves moves the SunFlow reference's name with it
    * (the name has no other trace of where the camera stands), while the name of a case with no view is Plan 2's.
+   * {@code modern-flat-lamps-night}, the fourth of the spec, is not in the run (see the next test).
    */
   @Test
   @Tag("UC-41")
@@ -163,7 +164,6 @@ class ComparisonCasesWinTest {
     assertEquals(ComparisonCases.NIGHT, night.variant());
     assertEquals(ComparisonCases.DAY, day.variant());
     assertEquals(night.view(), day.view(), "the same view by night and by day");
-    assertEquals(ComparisonCases.NIGHT, find(cases, "modern-flat-lamps-night").variant());
     assertEquals(ComparisonCases.NIGHT, find(cases, "alps-hotel-lamps-night").variant());
     for (String id : LAMP_CASES) {
       Case lamps = find(cases, id);
@@ -191,6 +191,23 @@ class ComparisonCasesWinTest {
     Case movedCase = new Case(night.id(), night.homeFile(), night.sha256(), night.variant(), night.ceilingLights(), moved);
     assertNotEquals(night.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT),
         movedCase.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT), "a moved view finds no old reference");
+  }
+
+  /**
+   * Suhayb, 25 Nov 2026: {@code modern-flat-lamps-night} is left out of Plan 4, because SunFlow's reference was stopped
+   * three times by its time caps and never finished. A run with the case in {@code all()} would wait on that reference
+   * until the timeout killed the JVM, and the case after it ({@code alps-hotel-lamps-night}) would never be exported. Its
+   * view stays defined, for the backlog's lamp-coverage item.
+   */
+  @Test
+  @Tag("UC-41")
+  @Tag("AC-11-4")
+  void UC_41_modernFlatLampsNightIsLeftOutOfTheRunButItsViewStaysDefined() throws IOException {
+    for (Case comparison : ComparisonCases.all(GOLDEN)) {
+      assertNotEquals("modern-flat-lamps-night", comparison.id(), "a case whose SunFlow reference cannot finish");
+    }
+    View bedroom = ComparisonCases.MODERN_FLAT_LAMPS;
+    assertTrue(bedroom.fieldOfView() > 0 && bedroom.fieldOfView() < Math.PI, "its view is kept: a field of view");
   }
 
   /**

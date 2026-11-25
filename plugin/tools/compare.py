@@ -82,7 +82,10 @@ TUNABLES = REPO / "config" / "tunables.json"
 DEFAULT_PRESET = "standard"
 CLIP_LEVEL = 250  # a SunFlow pixel with a channel at 250 or more is clipped: its colour says little about its light
 GRID = (4, 3)  # patch ratios: columns, rows (a 4:3 image gives square cells)
-# Plan 4: the cases and homes whose lamps glow, rendered a second time with the glow off for the comparison
+# Plan 4: the cases and homes whose lamps glow, rendered a second time with the glow off for the comparison.
+# `modern-flat-lamps-night` is named but is not in ComparisonCases.all() (left out 25 Nov 2026: SunFlow could not finish
+# its reference), so no run folder has it; this tool reads only the packages that exist, and `--cases` for it says
+# "no such case". Putting the case back needs no change here.
 LAMP_CASES = ("example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night", "alps-hotel-lamps-night")
 LAMP_HOME_PREFIX = "calib-lamp-"  # the lamp calibration homes' ids (CalibrationScenes): calib-lamp-glass, ...
 NO_GLOW = "gpu-noglow"  # the folder of a case's glow-off render, beside its `gpu` folder

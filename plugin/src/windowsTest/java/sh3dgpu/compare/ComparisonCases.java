@@ -83,15 +83,23 @@ public final class ComparisonCases {
 
   // The lamp cases' views, chosen with tools/lamp_views.py on the packages of the 23 Nov 2026 run at 1024 x 768: a lamp
   // counts when its body is at least 40 px tall and at least half of it is seen (spec §5.7), and each view was looked at
-  // in a draft render. Together they show three lamps of the class inside glass, two of glass plus opaque and three open
-  // shades: at least two of each class that glows.
+  // in a draft render. Together the four views show three lamps of the class inside glass, two of glass plus opaque and
+  // three open shades: at least two of each class that glows. Only three of them are cases of the run (see
+  // MODERN_FLAT_LAMPS), so the run shows one inside-glass lamp.
 
   /**
    * Example7's dining room, from its west end along the dining table: a hanging light (inside glass, 83 px) and two
    * wall uplights (glass plus opaque, 68 and 43 px).
    */
   static final View EXAMPLE7_LAMPS = new View(68, 602, 144, -1.9303f, -0.0772f, 1.0996f);
-  /** Modern Flat's bedroom, from the foot of the bed: the two bedside lamps (inside glass, 132 and 137 px). */
+  /**
+   * Modern Flat's bedroom, from the foot of the bed: the two bedside lamps (inside glass, 132 and 137 px). Not used by
+   * {@link #all}: the case {@code modern-flat-lamps-night} is left out of Plan 4 (Suhayb, 25 Nov 2026), because SunFlow's
+   * reference for it was stopped three times by its time caps and never finished, so inside-glass lamps have one judgeable
+   * lamp in the run and bare lamps none. The view stays for the backlog's "Lamp coverage for inside-glass and bare
+   * lamps" item (docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md): a SunFlow-free path or another view puts
+   * the case back with one line in {@code all()}.
+   */
   static final View MODERN_FLAT_LAMPS = new View(472, 953, 133, 3.0989f, 0.0597f, 1.2217f);
   /** Alps Hotel's dining hall, from its east end: three pendants (open shade, 168, 380 and 172 px, the nearest tall). */
   static final View ALPS_HOTEL_LAMPS = new View(1524, 396, 145, 2.3499f, -0.05f, 1.2217f);
@@ -390,9 +398,9 @@ public final class ComparisonCases {
   /**
    * Every comparison case, in order: the required golden homes, the local homes, then {@code example7-night},
    * {@code modern-flat-night}, {@code modern-flat-ceiling-off}, {@code modern-flat-night-ceiling-off},
-   * {@code example7-low-sun}, {@code example7-dusk} and the four lamp cases, each with its {@link View}:
-   * {@code example7-lamps-night}, {@code example7-lamps-day} (the same view by day), {@code modern-flat-lamps-night} and
-   * {@code alps-hotel-lamps-night}.
+   * {@code example7-low-sun}, {@code example7-dusk} and the three lamp cases, each with its {@link View}:
+   * {@code example7-lamps-night}, {@code example7-lamps-day} (the same view by day) and {@code alps-hotel-lamps-night}.
+   * {@code modern-flat-lamps-night} is not among them ({@link #MODERN_FLAT_LAMPS}).
    *
    * @param goldenDir sunroom.golden: the golden homes, {@code scenes.json} and, if there is one,
    *     {@code local-scenes.json}; a relative {@code file} is resolved against it, an absolute one kept
@@ -425,8 +433,6 @@ public final class ComparisonCases {
         new Case(EXAMPLE7 + "-dusk", example7.homeFile(), example7.sha256(), DUSK, Boolean.TRUE),
         new Case(EXAMPLE7 + "-lamps-night", example7.homeFile(), example7.sha256(), NIGHT, null, EXAMPLE7_LAMPS),
         new Case(EXAMPLE7 + "-lamps-day", example7.homeFile(), example7.sha256(), DAY, null, EXAMPLE7_LAMPS),
-        new Case(MODERN_FLAT + "-lamps-night", modernFlat.homeFile(), modernFlat.sha256(), NIGHT, null,
-            MODERN_FLAT_LAMPS),
         new Case(ALPS_HOTEL + "-lamps-night", alpsHotel.homeFile(), alpsHotel.sha256(), NIGHT, null,
             ALPS_HOTEL_LAMPS)));
 

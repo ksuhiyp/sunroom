@@ -470,8 +470,9 @@ def test_AC_41_2_each_lamp_case_has_a_whole_frame_crop_for_its_rules():
 def test_AC_41_2_example7_at_night_has_whole_frames_for_iq2_so_its_verdict_shows_the_23_nov_image():
     """Pre-flight F26: IQ2 had no crops; example7-night has 128 speckles on 23 Nov and is in the previous run."""
     crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
-    frames = [crop for crop in crops if crop["case"] == "example7-night" and "IQ2" in crop["rules"]]
-    assert frames and all(crop["box"] == [0, 0, *compare.LOOK_IMAGE_SIZE] and crop["scale"] == 1 for crop in frames)
+    frames = [crop for crop in crops if crop["case"] == "example7-night" and "IQ2" in crop["rules"]
+              and crop["box"] == [0, 0, *compare.LOOK_IMAGE_SIZE]]  # (Task 16 added detail crops beside the frames)
+    assert frames and all(crop["scale"] == 1 for crop in frames)
 
 
 def test_AC_41_2_every_rule_a_crop_names_is_in_the_rulebook():
@@ -482,3 +483,50 @@ def test_AC_41_2_every_rule_a_crop_names_is_in_the_rulebook():
         assert set(crop["rules"]) <= rulebook, (crop["id"], set(crop["rules"]) - rulebook)
         for lesson in crop["teach"]:
             assert lesson["rule"] in rulebook and lesson["column"] in ("new", "before", "today", "sunflow", "yafaray")
+
+
+# ---- Plan 4 Task 16: the detail crops and the verdict round's rules ----
+
+VERDICT_ROUND_RULES = ("CW1", "CW2", "CW4", "CW5", "CW6", "EX3", "EX5", "TM3", "MT10", "MT6", "MT7", "LT1", "LT6",
+                       "IQ2")
+WHOLE_FRAME_RULES = ("CW1", "CW2", "CW4", "CW5", "CW6", "EX3", "EX5", "MT10")  # judged on the whole frame
+WHOLE_FRAME_ONLY_RULES = ("CW2", "EX3")  # judged on nothing smaller: no detail crop of them is meant
+BULB_CROP_CASES = {"calib-lamp-bare", "calib-lamp-shade"}  # the bulbs glow only in the calibration homes' views
+
+
+def test_AC_41_2_every_rule_of_the_verdict_round_has_detail_crops_and_the_whole_frame_rules_have_whole_frames():
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    full = [crop["box"] == [0, 0, *compare.LOOK_IMAGE_SIZE] for crop in crops]
+    for rule in VERDICT_ROUND_RULES:
+        mine = [(crop, whole) for crop, whole in zip(crops, full) if rule in crop["rules"]]
+        assert rule in WHOLE_FRAME_ONLY_RULES or any(not whole for _, whole in mine), f"{rule} has no detail crop"
+        if rule in WHOLE_FRAME_RULES:
+            assert any(whole for _, whole in mine), f"{rule} has no whole frame"
+
+
+def test_AC_41_2_lamp_detail_crops_cover_two_glowing_bulbs_and_two_glowing_covers_and_both_lamp_times():
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    mt10 = [crop for crop in crops if "MT10" in crop["rules"] and crop["box"] != [0, 0, *compare.LOOK_IMAGE_SIZE]]
+    assert {crop["case"] for crop in mt10} >= BULB_CROP_CASES | {"example7-lamps-night", "example7-lamps-day"}
+    assert sum(crop["case"] == "example7-lamps-night" for crop in mt10) >= 2  # glowing covers
+    assert {crop["case"] for crop in crops if "TM3" in crop["rules"]} >= BULB_CROP_CASES  # a bulb's core clipping
+    assert {crop["case"] for crop in crops if "CW1" in crop["rules"] and crop["box"] == [380, 10, 560, 150]} \
+        == {"example7", "example7-low-sun", "example7-dusk"}  # the bounce-lit wall box, day, low sun and dusk
+
+
+def test_AC_41_1_mt10_teaches_a_pass_from_the_lamp_night_new_column_and_a_fail_from_its_before_column():
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    lessons = [(crop["case"], lesson["column"], lesson["verdict"]) for crop in crops for lesson in crop["teach"]
+               if lesson["rule"] == "MT10"]
+    assert ("example7-lamps-night", "new", "pass") in lessons and ("example7-lamps-night", "before", "fail") in lessons
+
+
+def test_AC_41_2_iq2_has_crops_on_a_day_case_and_on_example7_night_that_both_have_a_23_nov_image():
+    """Pre-flight F26: its question is 'compared with GPU before', so GPU before must be the 23 Nov image, not only a
+    lamp case's glow-off render: the day case and the night case are in the 23 Nov run."""
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
+    iq2 = {crop["case"] for crop in crops if "IQ2" in crop["rules"]}
+    assert {"example7-night", "modern-flat"} <= iq2
+    whole = [0, 0, *compare.LOOK_IMAGE_SIZE]
+    detail = {crop["case"] for crop in crops if "IQ2" in crop["rules"] and crop["box"] != whole}
+    assert detail >= {"example7-night", "modern-flat"}

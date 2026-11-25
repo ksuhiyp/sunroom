@@ -365,6 +365,38 @@ def test_AC_11_4_a_lamp_glass_that_is_a_mesh_light_is_left_to_the_mesh_light(tmp
     assert any("mesh light" in note for note in stats.notes) and stats.lamp_covers == 0
 
 
+# -- planning that goes wrong ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("step", ["plan_lamps", "plan_glows"])
+def test_AC_11_4_a_lamp_planning_error_builds_the_glow_off_scene_and_says_so(tmp_path, monkeypatch, step):
+    """A planning step that raises costs the lamps their glow, not the render: the scene is built as `lamps.glow` 0 builds
+    it (every light as it was, nothing glowing written), and a note says what went wrong."""
+    pkg = lamp_package(tmp_path, "glass", camera=GLOW_CAMERA)
+    off, _ = properties(pkg, tmp_path, GLOW_OFF)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(lamps, step, boom)
+    props, stats = properties(pkg, tmp_path, GLOW_ON)
+    assert props == off
+    assert (stats.lamp_covers, stats.lamp_bulbs) == (0, 0)
+    assert scene_loader.LAMP_PLANNING_FAILED.format(error="RuntimeError: boom") in stats.notes
+
+
+def test_AC_11_4_a_stop_inside_lamp_planning_is_not_a_planning_error(tmp_path, monkeypatch):
+    """The planning guard passes a `LoadStopped` on: a Stop that surfaces from planning ends the load; it is not a
+    "planning failed" note on a scene that goes on being built."""
+    pkg = lamp_package(tmp_path, "glass", camera=GLOW_CAMERA)
+
+    def stopped(*args, **kwargs):
+        raise scene_loader.LoadStopped
+
+    monkeypatch.setattr(lamps, "plan_lamps", stopped)
+    with pytest.raises(scene_loader.LoadStopped):
+        build_scene(pkg, tmp_path, GLOW_ON)
+
+
 # -- the switch ----------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("body", ["glass", "glass-opaque", "shade", "sits-on"])

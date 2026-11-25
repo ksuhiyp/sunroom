@@ -26,6 +26,7 @@ from sunroom_render.glb import split_chunks
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
+from sunroom_render import scene_loader
 from sunroom_render.scene_loader import SKY_MARKER_GROUP, _screen_window, camera_fov_deg
 from sunroom_render.sky_colour import sky_colour_image
 
@@ -317,6 +318,31 @@ def test_a_stop_between_textures_ends_loading(tmp_path, probe, monkeypatch):
     assert len(checks) == STOP_AT_TEXTURE
     assert [file.name for file in (tmp_path / "job" / "lux").iterdir()] == ["texture_0.png"]
     assert cache.fingerprint is None
+
+
+@pytest.mark.parametrize("step", ["plan_lamps", "plan_glows"])
+def test_AC_07_1_a_stop_during_lamp_planning_ends_loading(tmp_path, probe, monkeypatch, step):
+    """AC-07-1, TH-05: a stop that comes while a home's lamps are planned is seen at once, as the textures' is: the job
+    ends `done` (stopped) before rendering, nothing glowing was written (the glow map is written after the planning), and
+    nothing is kept. Planning cannot be interrupted, so the stop is seen when the step that was running returns."""
+    cache, jobs = SceneCache(), []
+    run_cpu(package(tmp_path / "other", sun=False), probe, cache)
+    real = getattr(scene_loader.lamps, step)
+
+    def stop_then_plan(*args, **kwargs):
+        jobs[0].stop()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(scene_loader.lamps, step, stop_then_plan)
+    events = Events()
+    path = package(tmp_path / "job", sun=False, lamp_body="glass")
+    jobs.append(RenderJob(RenderRequest(path, device="cpu"), events, CONFIG, probe, cache))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == ["loading"]
+    assert_stopped_before_rendering(done, tmp_path / "job", started)
+    assert cache.fingerprint is None
+    assert not (tmp_path / "job" / "lux" / scene_loader.GLOW_MAP_FILE).exists()
 
 
 def test_a_stop_while_the_package_is_parsed_ends_before_building(tmp_path, probe, monkeypatch):

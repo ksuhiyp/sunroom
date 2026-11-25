@@ -272,6 +272,23 @@ def test_AC_11_4_a_source_sitting_on_its_bulb_mesh_makes_that_mesh_glow(tmp_path
     assert np.count_nonzero(emission > 0) >= 9
 
 
+@pytest.mark.parametrize("body, bulb_meshes", [("bare", 0), ("sits-on", 1)])
+def test_AC_11_4_a_shade_sized_mesh_a_source_sits_on_does_not_glow(tmp_path, body, bulb_meshes):
+    """A source on the bottom of a mesh far larger than its bulb (a shade or a globe it stands on): the mesh keeps its look and
+    only a mesh of the bulb's size glows."""
+    pkg = lamp_package(tmp_path, body, camera=GLOW_CAMERA)
+    radius = (TUNABLES["lamps"]["bulbMeshRadiusFactor"] + 1) * fixturegen.LAMP_RADIUS_M
+    positions, indices, _ = fixturegen._icosphere(np.array(fixturegen.LAMP) + (0, 0, radius), radius, 2)
+    node = pkg.gltf.primitives[lamp_primitives(pkg)[0]].node
+    pkg.gltf.primitives.append(Primitive(np.asarray(positions, dtype=np.float32), None, None,
+                                         np.asarray(indices, dtype=np.uint32), None, node))
+    big = len(pkg.gltf.primitives) - 1
+    plans, _, glows = glows_of(pkg)
+    assert big in plans[0].sits_on and big not in plans[0].bulb_mesh
+    assert big not in {glow.primitive for glow in glows}
+    assert len([glow for glow in glows if glow.bulb]) == bulb_meshes  # the ball, when there is one
+
+
 def test_AC_11_4_a_bulb_mesh_modelled_inside_out_glows_from_outside(tmp_path):
     """An opaque mesh stops a camera ray on either side and the glow is emitted from both, so a bulb mesh glows seen from
     outside however it is wound (17 of Alps Hotel's sits-on meshes face in, mostly)."""

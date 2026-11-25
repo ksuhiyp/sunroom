@@ -228,6 +228,45 @@ def test_AC_11_4_a_source_sitting_on_a_mesh_skips_it_for_the_class_and_makes_it_
     assert p.nearest_m is None and p.bulb_radius_m is None  # the ball is the bulb: no sphere is added
 
 
+def shade_sized_sphere(pkg):
+    """A sphere a source stands on the bottom of: its surface passes through the lamp's source, and it is larger than a bulb
+    by more than `lamps.bulbMeshRadiusFactor` times the light's `radius_m`. Added to the lamp's own body, in memory."""
+    radius = (SETTINGS["bulbMeshRadiusFactor"] + 1) * fixturegen.LAMP_RADIUS_M
+    positions, indices = sphere(np.array(fixturegen.LAMP) + (0, 0, radius), radius)
+    return add_body_primitive(pkg, positions, indices, material_named(pkg, "lampshade"))
+
+
+def test_AC_11_4_a_shade_sized_mesh_the_source_sits_on_stays_as_drawn_and_gets_the_floor_sphere(tmp_path):
+    pkg = load(tmp_path, "bare")
+    (before,), _ = plan(pkg)
+    assert before.sits_on == ()  # the stick's top is 1.5 cm under the source: nothing to sit on yet
+    big = shade_sized_sphere(pkg)
+    (p,), covers = plan(pkg)
+    assert p.kind == lamps.BULB and not covers
+    assert p.sits_on == (big,) and p.bulb_mesh == ()  # it stays as drawn: it is a shade, not a bulb
+    assert p.bulb_radius_m == SETTINGS["bulbMinRadius_m"]  # a sphere on its surface reaches out of it by the floor only
+
+
+def test_AC_11_4_of_two_meshes_a_source_sits_on_only_the_bulb_sized_one_glows(tmp_path):
+    pkg = load(tmp_path, "sits-on")
+    (ball,) = lamp_primitives(pkg)
+    big = shade_sized_sphere(pkg)
+    (p,), _ = plan(pkg)
+    assert p.sits_on == (ball, big)  # the source stands on both
+    assert p.bulb_mesh == (ball,)  # 0.024 m against 0.0325 m x the factor: the ball is the bulb, the big one stays as drawn
+    assert p.bulb_radius_m is None  # the bulb mesh is the bulb: no sphere is added
+
+
+@pytest.mark.parametrize("radius_m", [0.0, 1e-9])
+def test_AC_11_4_a_light_of_radius_0_glows_no_mesh_and_draws_the_floor_sphere(tmp_path, radius_m):
+    pkg = load(tmp_path, "sits-on")
+    (ball,) = lamp_primitives(pkg)
+    pkg.render["lights"]["point"][0]["radius_m"] = radius_m  # in memory: no mesh is as small as this light
+    (p,), _ = plan(pkg)  # nothing raises
+    assert p.kind == lamps.BULB and p.sits_on == (ball,) and p.bulb_mesh == ()
+    assert p.bulb_radius_m == SETTINGS["bulbMinRadius_m"]
+
+
 def test_AC_11_4_with_sits_on_glows_off_the_mesh_stays_as_drawn_and_the_sphere_bulb_is_only_the_floor(tmp_path):
     pkg = load(tmp_path, "sits-on")
     (ball,) = lamp_primitives(pkg)
@@ -264,6 +303,12 @@ def test_AC_11_4_no_sphere_bulb_reaches_outside_a_mesh_the_source_sits_on(tmp_pa
     (light,) = pkg.render["lights"]["point"]
     assert p.bulb_radius_m is None or p.bulb_radius_m <= SETTINGS["bulbMinRadius_m"] < light["radius_m"]
     assert (p.bulb_radius_m is None) == bool(glows)
+
+
+def test_AC_11_4_the_bounding_radius_is_half_the_diagonal_of_the_axis_aligned_box():
+    tris = np.array([[[0, 0, 0], [0.3, 0, 0], [0, 0.4, 0]], [[0.1, 0.1, 0.1], [0, 0, 1.2], [0.3, 0.4, 0.5]]])
+    assert lamps._bounding_radius(tris) == pytest.approx(0.5 * np.linalg.norm([0.3, 0.4, 1.2]))  # 0.65: a 0.3 x 0.4 x 1.2 box
+    assert lamps._bounding_radius(np.zeros((0, 3, 3))) == 0.0  # no triangles, no size
 
 
 def test_AC_11_4_a_glass_mesh_a_covered_source_sits_on_joins_its_cover(tmp_path):

@@ -6,7 +6,7 @@
     "luminousEfficacy_lm_per_W": 13.3
   },
   "ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},
-  "lamps": {"glow": 1, "rays": 200, "bareMissMin": 0.80, "coverGlassMin": 0.20, "coverPrimitiveShareMin": 0.01, "sitsOnMax_m": 0.005, "sitsOnGlows": 1, "bulbFraction": 0.5, "bulbMinRadius_m": 0.0012, "bulbSubdivisions": 2, "coverBounceRays": 16},
+  "lamps": {"glow": 1, "rays": 200, "bareMissMin": 0.80, "coverGlassMin": 0.20, "coverPrimitiveShareMin": 0.01, "sitsOnMax_m": 0.005, "sitsOnGlows": 1, "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5, "bulbMinRadius_m": 0.0012, "bulbSubdivisions": 2, "coverBounceRays": 16},
   "roughnessFloor": 0.05,
   "render": {"radianceClamp": 90000, "radianceClampNight": 1600, "nightSampleFactor": 2.0, "denoiseSharpness": 0.0},
   "presets": {

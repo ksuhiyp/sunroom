@@ -24,9 +24,10 @@ object (`objects[].nodes`), and the first hit of each ray says what surrounds th
 - **Bulb**: a mesh the source sits on, glass or opaque, is the bulb when `lamps.sitsOnGlows` and the mesh is bulb-sized: the
   half diagonal of its bounding box (`_bounding_radius`) at most `lamps.bulbMeshRadiusFactor` x the light's `radius_m` (it
   emits the source's watts, and no sphere is added; a light of radius 0 has no such mesh). A mesh the source sits on that is
-  not the bulb (with `sitsOnGlows` 0, or a shade or globe larger than a bulb) stays as drawn, and the sphere bulb has the
-  radius `lamps.bulbMinRadius_m` only, so it reaches out of that mesh by no more than the floor. Without such a mesh the bulb
-  is a sphere of radius max(`lamps.bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` x d)), so it stays inside its body.
+  not the bulb (with `sitsOnGlows` 0, or a shade or globe larger than a bulb) stays as drawn. When none of the meshes it sits
+  on is the bulb, the sphere bulb has the radius `lamps.bulbMinRadius_m` only, so it reaches out of them by no more than the
+  floor; when one is, no sphere is added, and a larger mesh it also sits on stays as drawn. Without a mesh it sits on, the
+  bulb is a sphere of radius max(`lamps.bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` x d)), so it stays inside its body.
 
 The plan never changes the package.
 
@@ -35,8 +36,9 @@ sphere light, so the room is lit as before; the lamp's own glass is drawn as bef
 A cover glows on the glass its light *leaves* through, not the glass it meets first: its sources cast the same rays
 through the body, a ray that crosses only glass gives the primitive it leaves by its watts times what the glass passes, a
 ray that meets an opaque part first bounces off it (`lamps.coverBounceRays` rays), and a glass primitive that at least
-`lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles (`Glow`). A mesh a bulb-kind source
-sits on glows, all of it, with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader draws the
+`lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles (`Glow`). A bulb-sized mesh a bulb-kind
+source sits on (`SourcePlan.bulb_mesh`: its bounding radius at most `lamps.bulbMeshRadiusFactor` x `radius_m`) glows, all of it,
+with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader draws the
 glowing triangles as the package does, and takes the sphere bulb's radius (`bulb_radius_m`, drawn with `icosphere`).
 """
 from dataclasses import dataclass

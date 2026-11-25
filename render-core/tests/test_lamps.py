@@ -253,7 +253,7 @@ def test_AC_11_4_of_two_meshes_a_source_sits_on_only_the_bulb_sized_one_glows(tm
     big = shade_sized_sphere(pkg)
     (p,), _ = plan(pkg)
     assert p.sits_on == (ball, big)  # the source stands on both
-    assert p.bulb_mesh == (ball,)  # 0.024 m against 0.0325 m x the factor: the ball is the bulb, the big one stays as drawn
+    assert p.bulb_mesh == (ball,)  # the ball's bounding radius, 0.0416 m (1.28 radius_m), is under factor x radius_m: it is the bulb, the big one stays as drawn
     assert p.bulb_radius_m is None  # the bulb mesh is the bulb: no sphere is added
 
 

@@ -473,8 +473,9 @@ What gets written:
   - **Bulbs.** A bulb-kind source: the mesh it sits on, glass or opaque, glows, all of it, with the source's watts
     (`lamps.sitsOnGlows` 1; no sphere is added) when it is bulb-sized, its bounding radius (half the diagonal of the
     box round its triangles) at most `lamps.bulbMeshRadiusFactor` (3.5) × the light's `radius_m`; with `sitsOnGlows` 0, or
-    for a larger mesh (a shade, a globe), it stays as drawn and the sphere bulb has the radius `lamps.bulbMinRadius_m`
-    (1.2 mm) only. Without such a mesh the bulb is a sphere `b<k>` (k the index in
+    for a larger mesh (a shade, a globe), it stays as drawn. When none of the meshes the source sits on is the bulb, the
+    sphere bulb has the radius `lamps.bulbMinRadius_m` (1.2 mm) only; when one is, no sphere is added, and a larger mesh
+    the source also sits on stays as drawn. Without a mesh it sits on, the bulb is a sphere `b<k>` (k the index in
     `lights.point`) at the source, an icosphere of `lamps.bulbSubdivisions` (2: 320 triangles), of radius
     max(`bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` (0.5) × d)), d the distance to the nearest triangle of the
     body: the fraction keeps it inside the body, the floor keeps it about a pixel at 1024 × 768 from 2 m. Its material

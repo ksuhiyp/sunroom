@@ -2470,8 +2470,9 @@ on 24 Nov; §12 holds his later picks: keep-archglow, camera-only bulbs, the sky
 merges into `main` only with Suhayb's OK). Renderer **0.5.0** (LuxCore 2.10.1, OptiX, the RTX 3070 Ti), installed from the
 branch on 25 Nov; the plugin stays 0.3.0. Every folder named lies under `%LOCALAPPDATA%\Sunroom\compare\`; the images are
 not in git. This section holds the spikes (Tasks 1, 1b, 1c and 7), the replay of the white-point rule (Tasks 2 and 4), the
-comparison's figures (Tasks 14 and 15), the lamp cases and the look pages (Tasks 10, 14 and 16) and the rulings made during
-execution. The verdict round (Task 17), the fix round (Task 18) and “For Suhayb's judgement” are to come.
+comparison's figures (Tasks 14 and 15), the lamp cases and the look pages (Tasks 10, 14 and 16), the rulings made during
+execution, Suhayb's verdicts and answers (Task 17), the fix round (Task 18) and “For Suhayb's judgement”. The comparison has
+14 cases: `modern-flat-lamps-night`, the fourth lamp case, was left out (see below), so there are three lamp cases.
 
 ### The spikes: how a lamp glows (Tasks 1, 1b, 1c and 7, 24 Nov)
 
@@ -2576,10 +2577,13 @@ kept the cap on 24 Nov. The meter's extra cost with the indirect layer is 24–5
 Runs: comparison **`20261125-024031`** (14 cases, Standard, 1024 × 768; each lamp case also rendered with the glow off in
 `gpu-noglow\`), calibration **`20261125-023213-calibration`** (20 homes, the four lamp homes twice), the glow checks
 **`plan4-glowcheck-20261125-030225`** and the Alps Hotel wall images `plan4-t15-20261125-030439`. The previous run (PREV) is
-`20261123-005036` (renderer 0.4.0, eleven cases). **`modern-flat-lamps-night`: pending (SunFlow reference still
-rendering)**: one 64 × 64 bucket of its SunFlow reference ran for over 3 h on one thread, so it renders alone and its
-figures are added when it lands. `rent-A9` was compared from its 23 Nov package (the home file changed on 24 Nov; a
-question for Suhayb is pending).
+`20261123-005036` (renderer 0.4.0, eleven cases). **`modern-flat-lamps-night` is not in the run.** SunFlow could not
+finish its reference: it stopped at its 10 h cap twice (one run 02:53 to 12:53 on 25 Nov), on one 64 × 64 tile that one
+thread works through very slowly (the home's lamps are meshes SunFlow samples as lights, and the tile size is fixed inside
+Sweet Home 3D). No reference means no package, so Plan 4 compares 14 cases, three of them lamp cases (Suhayb, 25 Nov,
+“Leave it out of Plan 4”); the case stays defined in `ComparisonCases`, and the earlier “15 cases” and “four lamp cases” of
+the plan and the first drafts of these documents became 14 and three. `rent-A9` was compared from its 23 Nov package (the
+home file changed on 24 Nov; Suhayb chose to keep comparing the 23 Nov version).
 
 **Lamp kinds per golden home** (the planner, `lamps.plan_lamps`, on the comparison run's packages; the last column is the
 renderer's log line: glowing covers, bulbs, sphere lights)
@@ -2608,7 +2612,6 @@ Every source keeps its sphere light at full watts (keep-archglow), so "sphere li
 | `example7-lamps-night` | 24 lamp objects in the home, 20 overlapping the image, 3 judgeable (at least 40 px tall at 1024 × 768 and at least half of the body seen, `lamp_views.py`) | incident reading | 0.2081 | 0.2099 | 0.9915 |
 | `example7-lamps-day` | the same view by day | incident reading | 185.68 | 185.56 | 1.0006 |
 | `alps-hotel-lamps-night` | 62 lamp objects in the home, 16 overlapping the image, 3 judgeable; no glowing pixel in view, so this reading does not exercise a glow | incident reading | 0.2716 | 0.2716 | 0.9999 |
-| `modern-flat-lamps-night` | | | pending (SunFlow reference still rendering) | | |
 | WSL fixtures (CPU, 1024 samples, night clamp; bar `checks.lampLightChangeFixtureMax` 0.08) | glass globe as made | floor, wall | | | 1.002, 0.997 |
 | | glass globe inside out | floor, wall | | | 1.000, 0.996 |
 | | glass globe, 1 triangle in 40 turned | floor, wall | | | 1.001, 0.997 |
@@ -2649,15 +2652,15 @@ new lamp case from its own glow-off render)
 | rent-A9 | 1.003, 1.000, 0.996 | 6,476 → 6,478 | 0.0032 | 0.000003 | 2.614 |
 | example7-lamps-night | 1.206, 0.978, 0.616 | 4,669 (glow off) → 4,669 | 0.0059 | 0.00002 | 0.208 |
 | alps-hotel-lamps-night | 1.267, 0.970, 0.507 | 4,298 (glow off) → 4,298 | 0.0074 | 0.0000 | 0.272 |
-| modern-flat-lamps-night | pending (SunFlow reference still rendering) | | | | |
 
 The 23 Nov column is not the same formula as the "now" column: the 23 Nov run stored McCamy's CCT. Krystek's, taken on that
 run's stored W, reads 4,106 K (Alps Hotel), 4,658 (Example7), 6,793 (dusk), 6,581 (low sun), 6,158 (Modern Flat) and 5,110
 (its ceiling-off pair): 0 to 7 K from the stored values, small against the moves. Δuv does not depend on the formula.
 
-Every `nightW` mark passes (Δuv 0.000002 to 0.000005, bar 0.005): at night W is exactly the direct light's. Six day cases
-moved, each toward a higher CCT with W_d's Duv kept, four of them at the 0.010 cap Suhayb kept. Tiny Flat did not
+Every `nightW` mark passes (Δuv 0.000002 to 0.000005, bar 0.005): at night W is exactly the direct light's. Six of the eight
+day cases moved, each toward a higher CCT with W_d's Duv kept, four of them at the 0.010 cap Suhayb kept. Tiny Flat did not
 move: the near-neutral surfaces W_t is measured on cover 0.3 % of its image, under `tone.meterMinShare` (1 %), so W = W_d.
+`example7-lamps-day` did not move either: W_t is W_d there (4,673 K).
 Against 23 Nov, the incident meter moved −0.20 % to +0.16 % by day (Example7 −0.196 %, Tiny Flat +0.155 %; Alps Hotel
 +0.058 %, 1,877.8 → 1,878.9) and −0.45 % to +0.09 % at night (`example7-night` −0.451 %, `rent-A9` +0.089 %), where W did
 not move, so the renders' own noise may explain these (no repeat render was made to measure it). EX1 moved by 0.0006 stops
@@ -2682,7 +2685,6 @@ night cases are compared with the 23 Nov run, and lamp cases with their own glow
 | example7-lamps-day (vs glow off) | 1.7e-5 (4.1e-5) | 0 (10) |
 | example7-lamps-night (vs glow off) | 6.08e-3 (6.23e-3) | 59 (71.6) |
 | alps-hotel-lamps-night (vs glow off) | 6.96e-3 (7.73e-3) | 5 (12.2) |
-| modern-flat-lamps-night | pending (SunFlow reference still rendering) | |
 
 Night grain over day grain (`nightGrainOverDay`, the 23 Nov case set): **1.63** (23 Nov 1.92; bar 1.0, AC-20-3 still missed).
 `example7-lamps-night` is the closest to its limit: its grain is 7.9 % above its glow-off render's (5.64e-3), 2.4 % under
@@ -2701,11 +2703,11 @@ summary code run on PREV). Cleared since 23 Nov: `wallB` on the low sun and dusk
 
 | Mark | Now | 23 Nov | Reason |
 | --- | --- | --- | --- |
-| `b:example7-night`, `b:modern-flat-night` | 33.5 %, 70.8 % | 33.7 %, 71.3 % | Plan 3's two accepted band (b) misses. Night W did not move, but the day image they are divided by did; Suhayb is asked whether the acceptance still holds (pending ask 3) |
-| `tm5:example7`, `tm5:example7-night` | 1.21, 0.93 | 1.29, 0.93 | Plan 3's two accepted TM5 misses (his TM5 verdict: deep blacks with detail); Example7's day figure moved with its W (pending ask 3) |
-| `tm5:example7-lamps-night` | 1.35 | new case | Example7's dark end at night from the lamp camera; its glow-off render gives 1.35 too (pending ask 3) |
-| `whiteWall:alps-hotel` | 231.6 | 222.3 | **New.** The W move alone: the light on those pixels is the same (0.9997 of 23 Nov), and the meter (+0.058 %) and EX1 (+0.00015 stops) hardly moved. Toned with the 23 Nov W, today's image gives 222.3. In Alps Hotel's outside view the pixels are sunlit snow, the snowy trees and the snowman. Red, green, blue went from 199, 218, 250 (bluish) to 218, 229, 248 (pending ask 2) |
-| `cw1` ×7 | Alps Hotel 1.46, dusk 0.40, low sun 0.30, Modern Flat 1.66, its ceiling-off pair 2.60, Tiny Flat 0.71, `example7-lamps-day` 0.252 | 2.39, 0.86, 0.97, 1.79, 5.49, 0.70, new | The rules W follows, measured below; no bug. The marks go to Suhayb with the CW1 verdict (Task 17) |
+| `b:example7-night`, `b:modern-flat-night` | 33.5 %, 70.8 % | 33.7 %, 71.3 % | Plan 3's two accepted band (b) misses. Night W did not move, but the day image they are divided by did; Suhayb kept them accepted (25 Nov) |
+| `tm5:example7`, `tm5:example7-night` | 1.21, 0.93 | 1.29, 0.93 | Plan 3's two accepted TM5 misses (his TM5 verdict: deep blacks with detail); Example7's day figure moved with its W; kept accepted (25 Nov) |
+| `tm5:example7-lamps-night` | 1.35 | new case | Example7's dark end at night from the lamp camera; its glow-off render gives 1.35 too; accepted with the others (25 Nov) |
+| `whiteWall:alps-hotel` | 231.6 | 222.3 | **New.** The W move alone: the light on those pixels is the same (0.9997 of 23 Nov), and the meter (+0.058 %) and EX1 (+0.00015 stops) hardly moved. Toned with the 23 Nov W, today's image gives 222.3. In Alps Hotel's outside view the pixels are sunlit snow, the snowy trees and the snowman. Red, green, blue went from 199, 218, 250 (bluish) to 218, 229, 248. Accepted by Suhayb (25 Nov); TH-47's bar stays 180 to 225 |
+| `cw1` ×7 | Alps Hotel 1.46, dusk 0.40, low sun 0.30, Modern Flat 1.66, its ceiling-off pair 2.60, Tiny Flat 0.71, `example7-lamps-day` 0.252 | 2.39, 0.86, 0.97, 1.79, 5.49, 0.70, new | The rules W follows, measured below; no bug. CW1 passed by eye (Task 17); the marks stay failed until `cw1` is redefined (backlog) |
 
 `cw1` (bar 0.25) on the same pixels with W changed one rule at a time (diagnosis only; nothing changed):
 
@@ -2766,12 +2768,12 @@ summary code run on PREV). Cleared since 23 Nov: `wallB` on the low sun and dusk
 
 | Goal | Status | Figures |
 | --- | --- | --- |
-| 2, the room lit as before ([TH-50]) | **Met** on every class: every sphere light stays as it was (keep-archglow), and the GPU deviations are probably render noise (none measured, see the TH-50 note); `modern-flat-lamps-night` pending | 0.998–1.023 (bar ±5 %) |
+| 2, the room lit as before ([TH-50]) | **Met** on every class: every sphere light stays as it was (keep-archglow), and the GPU deviations are probably render noise (none measured, see the TH-50 note) | 0.998–1.023 (bar ±5 %) |
 | 3, white walls in bounced light ([TH-51], AC-31-5) | **Met** | −4.50, −3.05, −6.57 (bar −8) |
-| 4, only the sky's bounce moves W | **Met** at night (every `nightW` 0.000005 or less); six day cases moved toward a higher CCT, four at the cap. One new white-wall miss, three moved accepted misses (band (b) twice, TM5 on Example7; TM5 on `example7-night` did not move) and one new TM5 miss (`example7-lamps-night`) wait for Suhayb (pending asks 2 and 3) | white wall 231.6 on Alps Hotel (bar 225); band (b) 33.5 %, 70.8 %; TM5 1.21, 0.93, 1.35 |
+| 4, only the sky's bounce moves W | **Met** at night (every `nightW` 0.000005 or less); six of eight day cases moved toward a higher CCT, four at the cap. One new white-wall miss, three moved accepted misses (band (b) twice, TM5 on Example7; TM5 on `example7-night` did not move) and one new TM5 miss (`example7-lamps-night`): all accepted by Suhayb on 25 Nov | white wall 231.6 on Alps Hotel (bar 225); band (b) 33.5 %, 70.8 %; TM5 1.21, 0.93, 1.35 |
 | Anti-goal: more grain or speckles ([TH-52]) | **Met**, 14 of 14 | `example7-lamps-night` closest (grain 2.4 % under its limit) |
 | Anti-goal: previews slower than TH-04 | **Met** | largest frame gap 0.805 s (1 s); loads 3.6–6.7 s (10 s) |
-| CW1's mark (`cw1`) | Fails on 7 of 8 day cases, explained by the cap, the Duv rule and two nearly neutral regions; to the CW1 verdict | 0.252–2.60 (bar 0.25) |
+| CW1's mark (`cw1`) | Fails on 7 of 8 day cases, explained by the cap, the Duv rule and two nearly neutral regions; CW1 passed by eye, the mark is to be redefined (backlog) | 0.252–2.60 (bar 0.25) |
 
 ### The lamp cases and the look pages (Tasks 10, 14 and 16, 25 Nov)
 
@@ -2780,7 +2782,7 @@ summary code run on PREV). Cleared since 23 Nov: `wallB` on the low sun and dusk
 `alps-hotel-lamps-night`: open shade or hood 3. The calibration lamp homes show one lamp each, all close enough: bare
 (182 px), inside glass (57 px), glass plus opaque (110 px), open shade (907 px, half seen). The design asked for at least
 two lamps of each class that glows between the cases: that holds for glass plus opaque and open shade, not for inside glass
-(one) and bare (none in a case; only `calib-lamp-bare`) until `modern-flat-lamps-night` is added.
+(one) and bare (none in a case; only `calib-lamp-bare`), and they stay short because `modern-flat-lamps-night` was left out (backlog).
 
 **Look pages** (Task 16; commits e678f0e and a872bcf; `RUN\look\index.html` of `20261125-024031`, 9 pages, 290 images, 101 MB,
 offline). Built with `look_pages.py RUN --previous PREV --also CALIB_RUN`: the columns are GPU new, GPU before (23 Nov's
@@ -2800,8 +2802,8 @@ show, for the verdict round:
   23 Nov image).
 - Alps Hotel's lamp case shows no glowing pixel (its bulbs sit above the shades' rims), so its crop is the opaque-shade pass; its
   grain is the heaviest of the lamp cases (7.0e-3).
-- `modern-flat-lamps-night` has no crops yet; the one skipped crop (`mfl-full`) is why a rebuild of the pages exits 1 until it
-  lands.
+- `modern-flat-lamps-night` has no crops: its one crop (`mfl-full`) was removed from `look_crops.json` when the case was left
+  out (commit b056730), so a rebuild of the pages (`--previous` and `--also`) skips nothing and exits 0.
 
 ### Rulings made during execution
 
@@ -2837,23 +2839,127 @@ line each, with what a wrong call would cost.
   renderers, not the branch renderer. Cost: a re-export if the exporter mattered (it does not change in Plan 4).
 - **Run Tasks 14, 15 and 16 unattended** (Suhayb away overnight, 25 Nov): Task 15's stop questions (a TH-50 miss after two
   tries, a wall-box miss, a noise miss) are recorded in the pending questions with their figures instead of asked; the verdict
-  round and every question wait for his return. Cost: Task 15 and 16's work redone if an answer changes tunables.
+  round and every question waited for his return (asked on 25 Nov, answers in “Verdicts” below). Cost: Task 15 and 16's work redone if an answer changes tunables.
 - **Task 14 on sonnet, not haiku:** long multi-step runs with background waits and many numbers; haiku takes two to three times
   the turns. Cost: a few cents.
 - **`rent-A9` is compared from its 23 Nov package:** the home file changed on 24 Nov, so the comparison test, which checks the
   registered hash, skips it; the package comes from the previous run (the exporter is unchanged: `git diff
   main..HEAD -- plugin/src/main` is empty) with its cached references, and `golden/local-scenes.json` is never edited. Cost: its
-  row shows the 23 Nov home, the same home the previous run shows. A question for Suhayb is pending.
+  row shows the 23 Nov home, the same home the previous run shows. Suhayb chose to keep it so (25 Nov).
 
-### Verdicts (Task 17)
+### Verdicts (Task 17, 25 Nov)
 
-To come: Suhayb's verdicts on MT10, CW1 and the rules the plan can move (CW2, CW4, CW5, CW6, EX3, EX5, LT1, LT6, TM3, MT6,
-MT7, IQ2), and his answers to the questions held for his return.
+Suhayb judged the rules Plan 4 can move, each as its own question with the rule's ID, what to look at, one line each on what
+a pass and a fail look like, the page's complete Windows path (`%LOCALAPPDATA%\Sunroom\compare\20261125-024031\look\1-colour.html#CW1`
+and the like) and the instruction to compare with the GPU before column. The answers are in `verdicts.json` of the run folder.
+**Result: 14 rules asked, 13 pass first time, and IQ2 passes on its second asking.** His setup: Night light off, HDR off,
+Edge or Chrome, and no sRGB mode on the monitor (`docs/look-rules.md` asks for one; `verdicts.json` notes it on every
+verdict), so each verdict is of the picture as that monitor shows it.
 
-### Fix round (Task 18)
+| Rule | What | Page | Verdict |
+| --- | --- | --- | --- |
+| CW1 | One white balance for the whole frame; warm lamps stay warm | `1-colour` | **Pass** |
+| CW2 | The eye adapts only part of the way | `1-colour` | **Pass** |
+| CW4 | Night interior with lamps only | `1-colour` | **Pass** |
+| CW5 | Sun colour depends on how high the sun is (judged on the GPU new at D = 0 column) | `1-colour` | **Pass** |
+| CW6 | Sky, shadow and window-view colour | `1-colour` | **Pass** |
+| EX3 | Typical light strengths | `3-exposure` | **Pass** |
+| EX5 | Night interior: pools of light and dark falloff | `3-exposure` | **Pass** |
+| TM3 | Path to white (asked with the note that only the two bare bulbs' cores clip and no lamp-case glow does) | `2-tone` | **Pass** |
+| MT10 | Lamps and lampshades (asked with the notes that the glows show at about a quarter of their planned brightness, faint by day, and that the `cs-shade` crop's white disc above the bowl's rim is that calibration lamp's real bulb position) | `4-materials` | **Pass** |
+| MT6 | Glass: a little reflection, mostly see-through, faint green with thickness | `4-materials` | **Pass** |
+| MT7 | Window reflection against the view (asked with the note that the reflection crop is one faint blob and the whole frame is on the page) | `4-materials` | **Pass** |
+| LT1 | Shadow softness follows the light's size | `5-light` | **Pass** |
+| LT6 | Light falls off with the square of distance | `5-light` | **Pass** |
+| IQ2 | Fireflies (bright dots): “compared with GPU before, are there more bright dots?” | `6-quality` | First **More** (seen in Modern Flat by day and in Example7 at night); after the fix round, asked once more with its figures: **Same or fewer** |
 
-To come, after the verdicts.
+The two rules the plan most wanted settled passed: **CW1**, which failed on 23 Nov (white walls bluish at dusk and at the low
+sun), and **MT10**, whose lamps were not drawn lit then. The automatic `cw1` mark still fails on 7 of 8 day cases (see “For
+Suhayb's judgement”).
+
+**His answers to the questions held for his return** (the figures are in the sections above):
+
+| Ask | Answer | Recorded |
+| --- | --- | --- |
+| 1. `rent-A9`'s home file changed on 24 Nov | “Keep comparing the 23 Nov version”: no new registration, no new SunFlow reference | decisions row of 25 Nov |
+| 2. Alps Hotel's white wall 231.6 against TH-47's 180 to 225 (222.3 on 23 Nov) | “Accept this miss”: TH-47's bar stays 180 to 225; the mark stays failed and is listed as accepted | decisions row; `docs/requirements/review.md` §8 TH-47 |
+| 3. Plan 3's accepted misses moved a little, and one case is new | “Keep accepted”: band (b) on `example7-night` 33.5 % (33.7) and `modern-flat-night` 70.8 % (71.3); TM5 on `example7` 1.21 (1.29), `example7-night` 0.93, and the new `example7-lamps-night` 1.35 (1.35 with the glow off) | decisions row; review.md §9 |
+| 4. `modern-flat-lamps-night` has no SunFlow reference | “Leave it out of Plan 4”: 14 cases, three lamp cases; the case stays defined | decisions row; the comparison section above |
+
+### Fix round (Task 18, 25 Nov): none needed
+
+IQ2 (SAMPLING) was the one rule answered “More”, so the one fix round of spec §8 opened, limited to this plan's tunables.
+Step A, the diagnosis (a “dot” here is a pixel more than 16 codes above the luma median of its 5 × 5 neighbourhood; the
+8×-median rule never fires on a bright wall):
+
+- **Modern Flat by day has the same dots, pixel for pixel.** Its package is byte-identical to the 23 Nov one. The high-pass
+  correlation of new against before is 0.997 and 95 % of before's dots sit on the same pixel in new. Counts: whole frame
+  28,355 against 28,670, sconce crop 2,477 against 2,424. Contrast against the wall is unchanged (CIELAB dE > 10 on light
+  surfaces 7,751 against 7,735; mean dL/dC 14.0/8.0 against 14.1/8.1). Only the colour changed: the sky-bounce rule moved W
+  from 6,158 to 6,748 K (the same Duv), so the wall went from blue-grey to cream and the same dots from bluish-white to
+  yellowish.
+- **Example7 at night: the dots moved, but there are not more of them.** The glow changes the path sampling everywhere: glow
+  on against off at the same seed correlates 0.33, a re-render 0.97, and today's re-export against the 23 Nov package 0.98,
+  so the new column shows different dots from the before column. Over 7 seeds each, glow on against glow off (glow off is
+  0.4.0's lamps): whole frame 15,690 [15,582 to 15,830] against 15,785 [15,541 to 16,014] (−0.6 %); above 32 codes −0.4 %;
+  sofa box +0.5 % (+4.8 % above 32 codes) with fully overlapping ranges; walls −1.5 %. The run's default-seed render is at the
+  top of the sofa range (524 against 438 to 526), which is the +6 to 7 % the page's sofa crop shows.
+- **`example7-lamps-night`** (the one case that read +9 % on the page) is the same: over 4 seeds, whole frame +0.1 %, 8×-median count
+  74 against 74; the run's render has 85, the top of the 59 to 85 range.
+- **The page was fair**: its before column matches a 0.5.0 glow-off re-render of the 23 Nov package (correlation 0.97). The
+  dots are 0.4.0's: they survive the denoiser in both versions (TH-52 passed 14 of 14) and `lamps.glow` 0 leaves their number
+  unchanged. No `lamps.*` value, `tone.neutralAlbedoRatioMax` or sky-bounce detail reduces them, and moving Modern Flat's W
+  back would only undo the white-balance passes.
+
+Step B stopped, on the amendment's own rule (“run-to-run noise that 0.4.0 shows as much”): no allowed tunable changes them, so
+no fix was made. Suhayb was shown the evidence and IQ2 was asked once more; he answered **Same or fewer**, and the
+dots that both 0.4.0 and 0.5.0 show go to the backlog (his pick, “Backlog item”) with what each way of reducing them costs
+(the decisions row of 25 Nov and the Plan 3 backlog's “Reduce bright dots”). GPU time was about 12 min, one job at a time, the installed 0.5.0 run
+through its own `python.exe` with `renderengine.seed`; the spot images (`mf-sconce-8x.png`, `e7n-sofa-seeds-3x.png` and others),
+23 renders and the seed and glow scripts are in `%LOCALAPPDATA%\Sunroom\compare\plan4-iq2-20261125-171557\`.
+
+One commit came of the round, b056730: `mfl-full`, the only crop of the case left out, was removed from
+`plugin/tools/look_crops.json` and the whole-frame test now asserts it is gone, so `look_pages.py RUN --previous PREV
+--also CALIB_RUN` writes the run's `look\` pages and exits 0 with nothing skipped. The suite then ran 922 passed, 4
+deselected (the known flaky tests), `test_lamp_views.py` 8 passed, `test_look_pages.py` 32 passed.
 
 ### For Suhayb's judgement
 
-To come, after the verdicts and the fix round.
+What stays for him to watch, each with its figures in the sections above, and what Plan 4 leaves for the next plans.
+
+**Things to look at when he uses the renderer**
+- **The glow shows at about a quarter of its planned brightness** (0.25 to 0.26 without the clamp), because `archglass`
+  stops a camera ray on a quarter of its samples at normal incidence. It is faint by day (on Example7's lamp cases no glow
+  pixel reaches white by day) and speckled before the denoiser; it is clear glass glowing with the bulb and fitting seen
+  through it, not frosted. He passed MT10 with this in the question. A frosted look, or a glow at full planned brightness,
+  needs the glow composited from a separate camera pass (a later plan).
+- **`alps-hotel-lamps-night` shows no glowing pixel**: its three pendants' bulbs sit above the shades' rims, out of the
+  camera's sight, so that case is the opaque-shade pass only and Alps Hotel's glow is judged by nothing in that view.
+- **The night clamp (`render.radianceClampNight` 1,600) cuts the bright small bulbs**, the candle's and the open shade's, to
+  6 to 9 % of their planned radiance, yet 92 to 94 % of their pixels still clip to white. It cuts a bright glow sample by
+  sample, and not by the same amount for the two windings of a glow mesh: the bulb mesh shows 3,734 as made and 3,097 inside
+  out, the globe 539 and 510 (without the clamp the bulb mesh shows 15,987 and 15,993). The clamp is the night firefly
+  guard, so changing it belongs with the dots below.
+- **The automatic `cw1` mark fails on 7 of the 8 day cases** (0.252 to 2.60; bar 0.25) while CW1 passed by eye. The kept
+  cap explains Alps Hotel (0.12 with it lifted), W keeping W_d's Duv explains the dusk and low-sun cases (0.15 and 0.11 with W
+  = W_t), and two regions are nearly neutral before balance. Lifting the cap would also move Alps Hotel's white wall to
+  240.0, over any bar of 235. A redefinition of `cw1` is in the backlog; the cap is his call.
+- **The accepted misses**: Alps Hotel's white wall 231.6 (TH-47's bar stays 180 to 225), band (b) 33.5 % and 70.8 %, TM5 on
+  `example7` 1.21, `example7-night` 0.93 and `example7-lamps-night` 1.35. A blue room by day may lose a little blue, up to
+  the cap's Δuv 0.010 (over TH-49's 0.005): known, and kept on 24 Nov.
+- **TH-50's GPU deviations (0.998 to 1.023) are probably render noise**: every sphere light is as it was, and no glow-off
+  repeat render was made on the GPU to measure the noise (on the CPU, glow-off renders at different seeds differed by up to
+  2.4 %).
+- **The dots**: those that 0.4.0 shows, on walls and dark fabric, survive the denoiser in both versions and are in the
+  backlog with the three ways of reducing them and their costs.
+- **Lamp coverage**: inside-glass lamps have one judgeable lamp in the cases and bare lamps none (only `calib-lamp-bare`
+  shows one), because `modern-flat-lamps-night` was left out.
+
+**Not done by choice**: no Kelvin setting for lamps, no lamp power fitted to SunFlow, no bloom, no change to the plugin
+(0.3.0), the protocol (v1) or the exporter; D3's translation list and IQ3 stay in the backlog.
+
+**Left for the next plans** (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`, “From Plan 4”): the bright dots,
+bulbs hidden above Alps Hotel's shades, a frosted glow from a camera pass, lamp coverage for inside-glass and bare lamps (a
+SunFlow reference for `modern-flat-lamps-night`, or a GPU-only path for lamp cases SunFlow cannot finish), `cw1` redefined
+while the cap stays, and the `cw1` diagnosis script that is not in git. **The branch** `phase2-plan4-lamps-white` is not
+merged; it merges into `main` only with his OK. The installed Windows renderer is 0.5.0.

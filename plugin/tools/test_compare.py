@@ -2,6 +2,7 @@
 """compare.py's numbers (UC-31): the EV that matches a GPU image to its SunFlow reference, and the patch ratios; the
 grain it reports per case (UC-20).
 Run with render-core/.venv/bin/pytest (NumPy and Pillow come from that venv)."""
+import itertools
 import json
 import math
 import shutil
@@ -1011,7 +1012,11 @@ def test_AC_11_4_lamp_cases_and_lamp_homes_are_rendered_a_second_time_without_th
     failing = compare.compare_case(compare.Case("example7-lamps-day", package, tmp_path / "sf.png", {}),
                                    tmp_path / "run2", fake_renderer([], radiance, fail_without_glow=True))
     assert failing["matchedEV"] is not None and failing["noGlow"] is None
-    assert any("glow" in note and "RuntimeError" in note for note in failing["notes"])
+    assert any("glow" in note and "RuntimeError" in note and "counts as failed" in note for note in failing["notes"])
+    assert compare.case_failed("example7-lamps-day", failing)  # no baseline for the lamp checks: the exit code is 1
+    assert not compare.case_failed("example7-lamps-day", reports["example7-lamps-day"])
+    assert not compare.case_failed("example7", reports["example7"])  # a plain case never has a glow-off render
+    assert compare.case_failed("example7", {**reports["example7"], "matchedEV": None})
 
 
 def fake_lamp_home(**ys):
@@ -1378,10 +1383,10 @@ def test_UC_20_noise_marks_compare_with_the_previous_run_or_the_glow_off_render(
     write_rgb8_case(run, "example7-lamps-night", quiet, folder=compare.NO_GLOW)
     write_rgb8_case(run, "modern-flat-lamps-night", grainy, sun=False)  # twice its glow-off render's speckles
     write_rgb8_case(run, "modern-flat-lamps-night", quiet, folder=compare.NO_GLOW)
-    write_rgb8_case(run, "alps-hotel-lamps-night", quiet, sun=False)  # no glow-off render: no mark
+    write_rgb8_case(run, "alps-hotel-lamps-night", quiet, sun=False)  # no glow-off render: a failed mark, not none
     summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
     assert {name for name in summary["checks"] if name.startswith("noise:")} == {
-        "noise:example7-lamps-night", "noise:modern-flat-lamps-night"}
+        "noise:example7-lamps-night", "noise:modern-flat-lamps-night", "noise:alps-hotel-lamps-night"}
     assert summary["checks"]["noise:example7-lamps-night"]["pass"] is True
     assert summary["noise"]["example7-lamps-night"]["against"] == "glow-off"
     assert summary["checks"]["noise:modern-flat-lamps-night"]["pass"] is False
@@ -1390,11 +1395,79 @@ def test_UC_20_noise_marks_compare_with_the_previous_run_or_the_glow_off_render(
     # without --previous the lamp cases still have their glow-off marks, and no other case has one
     alone = compare.look_summary(run, TUNABLES_FOR_LOOK)
     assert {name for name in alone["checks"] if name.startswith("noise:")} == {
-        "noise:example7-lamps-night", "noise:modern-flat-lamps-night"}
+        "noise:example7-lamps-night", "noise:modern-flat-lamps-night", "noise:alps-hotel-lamps-night"}
     # the previous run is read, never written
     before = sorted(str(path) for path in previous.rglob("*"))
     compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
     assert sorted(str(path) for path in previous.rglob("*")) == before
+
+
+def test_UC_41_a_lamp_case_without_a_glow_off_render_fails_its_noise_mark_and_says_so(tmp_path, capsys):
+    """Task 9's minor: with no gpu-noglow render the anti-goal mark could not be made and the case passed by default."""
+    clean = noisy_image()
+    run = tmp_path / "run"
+    write_rgb8_case(run, "example7-lamps-night", clean, sun=False)
+    write_rgb8_case(run, "example7-lamps-night", clean, folder=compare.NO_GLOW)
+    write_rgb8_case(run, "alps-hotel-lamps-night", clean, sun=False)  # its glow-off render is missing
+
+    for previous in (None, tmp_path / "previous"):  # with a previous run, which is never the lamp case's baseline
+        if previous is not None:
+            write_rgb8_case(previous, "alps-hotel-lamps-night", clean, sun=False)
+        summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+        mark = summary["checks"]["noise:alps-hotel-lamps-night"]
+        assert mark == {"value": None, "bar": None, "pass": False}
+        assert "noise:alps-hotel-lamps-night" in summary["failed"]
+        assert summary["checks"]["noise:example7-lamps-night"]["pass"] is True
+        assert "noise:example7-lamps-night" not in summary["failed"]
+        assert "alps-hotel-lamps-night" not in summary["noise"]  # there are no figures
+        (note,) = [note for note in summary["notes"] if note.startswith("alps-hotel-lamps-night: no gpu-noglow")]
+        assert "counts as failed" in note and "noise" in note
+    assert compare.main(["--summary", str(run)]) == 1  # the exit code carries it
+    assert "noise:alps-hotel-lamps-night" in json.loads(capsys.readouterr().out)["failed"]
+
+
+def test_UC_41_a_case_missing_from_the_previous_run_gets_a_note_naming_the_marks_it_lacks(tmp_path):
+    """Task 9's minor: a case with no baseline in the previous run used to drop its noise and nightW marks silently."""
+    clean = noisy_image()
+    previous, run = tmp_path / "previous", tmp_path / "run"
+    write_rgb8_case(previous, "in-both", clean)
+    write_rgb8_case(previous, "in-both-night", clean, sun=False)
+    for case, sun in (("in-both", True), ("in-both-night", False), ("only-after", True), ("only-after-night", False),
+                      ("example7-lamps-day", True), ("alps-hotel-lamps-night", False)):
+        write_rgb8_case(run, case, clean, sun=sun)
+    for case in ("example7-lamps-day", "alps-hotel-lamps-night"):  # their baseline is their own glow-off render
+        write_rgb8_case(run, case, clean, folder=compare.NO_GLOW)
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK, previous=previous)
+
+    notes = {case: [note for note in summary["notes"] if note.startswith(f"{case}: not in the previous run")]
+             for case in summary["grain"]}
+    assert notes["in-both"] == notes["in-both-night"] == []
+    assert notes["example7-lamps-day"] == []  # a day lamp case: glow-off noise baseline, no night white point
+    (day,) = notes["only-after"]
+    assert "no noise mark" in day and "night white point" not in day
+    (night,) = notes["only-after-night"]
+    assert "no noise mark" in night and "no night white point mark" in night
+    (lamp,) = notes["alps-hotel-lamps-night"]
+    assert "no night white point mark" in lamp and "noise" not in lamp
+    for case in ("only-after", "only-after-night"):  # a note, not an invented mark
+        assert f"noise:{case}" not in summary["checks"]
+    assert "nightW:only-after-night" not in summary["checks"]
+    # without --previous nothing is compared with it, so nothing is said about it
+    assert not [note for note in compare.look_summary(run, TUNABLES_FOR_LOOK)["notes"] if "previous run" in note]
+
+
+def test_UC_41_summary_refuses_a_previous_run_that_is_not_a_folder(tmp_path, capsys):
+    """Task 9's minor: a mistyped --previous gave a summary with no noise or nightW mark and `failed` empty."""
+    run = tmp_path / "run"
+    run.mkdir()
+    (tmp_path / "a-file").write_text("not a run", encoding="utf-8")
+    for previous in (tmp_path / "mistyped", tmp_path / "a-file"):
+        with pytest.raises(SystemExit) as stop:
+            compare.main(["--summary", str(run), "--previous", str(previous)])
+        assert stop.value.code == 2  # argparse's own error exit
+        error = capsys.readouterr().err
+        assert "--previous" in error and "not a folder" in error and str(previous) in error
 
 
 def test_AC_31_5_night_white_points_are_marked_against_the_previous_run(tmp_path):
@@ -1501,3 +1574,42 @@ def test_AC_11_4_a_calibration_run_renders_each_lamp_home_twice_and_writes_the_l
     assert "calib-lamp-glass" in (run / "calibration.md").read_text(encoding="utf-8")
     report = json.loads((run / "report.json").read_text(encoding="utf-8"))["cases"]
     assert report["calib-lamp-glass"]["noGlow"] == {"render_s": 1.0} and report["calib-point-1-white"]["noGlow"] is None
+
+
+def test_UC_41_main_exits_1_when_a_lamp_case_has_no_glow_off_render(tmp_path, monkeypatch, capsys):
+    """main end to end with a fake renderer: the glow-on comparison stands, the note says what is missing, and the exit
+    code is 1 for a lamp case whose glow-off render failed (it was 0)."""
+    cases = tmp_path / "cases"
+    sunflow = sunflow_image()
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+    for case_id in ("example7-lamps-night", "example7"):
+        write_package(cases / case_id, case_id)
+        Image.fromarray(sunflow).save(tmp_path / f"{case_id}.png")
+        (cases / case_id / "case.json").write_text(json.dumps({"id": case_id, "sunflowPng": f"{tmp_path / case_id}.png"}),
+                                                   encoding="utf-8")
+    local = tmp_path / "local"
+    renderer = local / "Sunroom" / "renderer" / "sunroom-render.cmd"
+    renderer.parent.mkdir(parents=True)
+    renderer.write_text("", encoding="utf-8")
+    failing = {"glow-off": False}
+
+    def render(source, folder, renderer, preset, glow=True):
+        return fake_renderer([], radiance, fail_without_glow=failing["glow-off"])(source, folder, glow=glow)
+
+    monkeypatch.setattr(compare, "CASES", cases)
+    monkeypatch.setattr(compare, "render_on_windows", render)
+    monkeypatch.setattr(compare, "powershell", lambda command: str(local))
+    monkeypatch.setattr(compare, "wsl_path", lambda windows: Path(windows.replace("\\", "/")))
+    monkeypatch.setattr(compare, "windows_path", str)
+    stamps = itertools.count()  # the run folder is named by the second: three runs in one test need three names
+    monkeypatch.setattr(compare.time, "strftime", lambda form: f"run-{next(stamps)}")
+
+    assert compare.main(["--cases", "example7-lamps-night,example7"]) == 0
+    capsys.readouterr()
+    failing["glow-off"] = True
+    assert compare.main(["--cases", "example7-lamps-night,example7"]) == 1
+    printed = json.loads(capsys.readouterr().out)["cases"]
+    assert printed["example7-lamps-night"]["matchedEV"] is not None and printed["example7-lamps-night"]["noGlow"] is None
+    assert any("counts as failed" in note for note in printed["example7-lamps-night"]["notes"])
+    assert printed["example7"]["matchedEV"] is not None
+    assert compare.main(["--cases", "example7"]) == 0  # the plain case alone is unaffected

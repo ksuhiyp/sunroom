@@ -46,11 +46,13 @@ GPU image and of SunFlow's. Plan 4 adds, for the day cases, ``cw1`` measured on 
 on (``white_point.total_light_region``), Example7's wall box ``wallBox`` and its mark ``wallB:<case>`` ([TH-51]) and,
 with ``--previous RUN`` (a run folder of an older renderer, read only), ``noise:<case>`` (grain and speckles against
 that run's, [TH-52]) and ``nightW:<case>`` (the night white point against that run's); the lamp cases' ``noise``
-marks compare with their own ``gpu-noglow`` render instead, with or without ``--previous``.
+marks compare with their own ``gpu-noglow`` render instead, with or without ``--previous``. A ``--previous`` that is not a
+folder is an error; a case missing from it gets a note; a lamp case with no ``gpu-noglow`` render fails its ``noise`` mark.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
-report as one JSON object on stdout (progress on stderr); exit 1 when a case could not be compared.
+report as one JSON object on stdout (progress on stderr); exit 1 when a case could not be compared or a lamp case's
+glow-off render is missing.
 """
 import argparse
 import html
@@ -254,10 +256,18 @@ def renders_without_glow(case_id: str) -> bool:
     return case_id in LAMP_CASES or is_lamp_home(case_id)
 
 
+def case_failed(case_id: str, report: dict) -> bool:
+    """Whether a case's report entry makes the run exit 1: it could not be compared (`matchedEV` None), or it is a lamp
+    case or home (`renders_without_glow`) whose glow-off render is missing, which is the baseline of [TH-50] and of the
+    noise mark."""
+    return report["matchedEV"] is None or (renders_without_glow(case_id) and report["noGlow"] is None)
+
+
 def _render_without_glow(case: Case, run: Path, render: Callable, report: dict) -> None:
     """Renders the case again, glow off, into `run/<id>/gpu-noglow/` (the baseline of [TH-50] and of the lamp cases'
     noise marks). `report["noGlow"]` gets its `render_s`; its notes join the case's with "glow off: " in front; a
-    failure is a note, and the glow-on comparison stands."""
+    failure is a note, and the glow-on comparison stands, but the case counts as failed (`case_failed`: without the
+    glow-off render the lamp checks have no baseline)."""
     folder = run / case.id / NO_GLOW
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -265,7 +275,8 @@ def _render_without_glow(case: Case, run: Path, render: Callable, report: dict) 
         report["noGlow"] = {"render_s": done["times"]["render_s"]}
         report["notes"] += [f"glow off: {note}" for note in done["notes"]]
     except (RuntimeError, ValueError, OSError) as error:
-        report["notes"].append(f"glow off: {type(error).__name__}: {error}")
+        report["notes"].append(f"glow off: {type(error).__name__}: {error}: the lamp checks have no baseline, so the "
+                               "case counts as failed")
 
 
 # ---- the run folder ----
@@ -851,7 +862,8 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
     `noise:<case>`, its grain and speckles against the previous run's image (re-toned with `tunables`), and each night
     case in both `nightW:<case>`, Δuv of its white point from the previous run's, against
     `checks.neutralWhiteDeltaUvMax`. A lamp case with a `gpu-noglow` render compares its noise with that render instead,
-    previous or not. `noise` holds the figures: {case: {against, grain, speckles}}, each {new, before, limit}; the mark's
+    previous or not; one without it has a failed `noise:<case>` (value and bar None, no figures) and a note. A case that
+    is not in `previous` gets a note naming the marks it lacks. `noise` holds the figures: {case: {against, grain, speckles}}, each {new, before, limit}; the mark's
     value and bar are {grain, speckles} (new, and the limit: before x (1 + `checks.noiseIncreaseMax`) plus
     `checks.noiseGrainAllowance` or `checks.noiseSpeckleAllowance`; no division, so a clean case has a bar too)."""
     gpu, sunflow, radiance, lbar, sky_mask, images, autos, measured = {}, {}, {}, {}, {}, {}, {}, {}
@@ -1010,6 +1022,7 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
     marks.update(_noise_marks(summary, run, tunables, gpu, previous))
     if previous is not None:
         marks.update(_night_white_marks(run, previous, tunables, gpu, images, sun))
+        summary["notes"] += _missing_baseline_notes(previous, gpu, sun)
     summary["checks"] = marks
     summary["failed"] = [name for name, mark in marks.items() if mark["pass"] is False]
 
@@ -1031,7 +1044,8 @@ def _measured_white(metering: white_point.Metering, with_indirect: bool) -> dict
 def _noise_marks(summary: dict, run: Path, tunables: dict, gpu: dict, previous: Path | None) -> dict:
     """`noise:<case>` ([TH-52], the anti-goal): per case with a baseline, the grain and the speckles of its toned image
     against the baseline's, which is the case in the `previous` run (toned with `tunables` the same way), or, for a
-    lamp case with a `gpu-noglow` render, that render. A metric passes when it is at most before x (1 +
+    lamp case with a `gpu-noglow` render, that render. A lamp case without one has no baseline at all (the previous
+    run is never its baseline): its mark fails, with a note, so a missing render cannot pass as a quiet one. A metric passes when it is at most before x (1 +
     `checks.noiseIncreaseMax`) plus its allowance (`noiseGrainAllowance`, `noiseSpeckleAllowance`): a run of fireflies
     is a regression, but a case with none before cannot be held to a share of nothing. Fills `summary["noise"]`."""
     checks = tunables["checks"]
@@ -1043,6 +1057,9 @@ def _noise_marks(summary: dict, run: Path, tunables: dict, gpu: dict, previous: 
         if case in LAMP_CASES:
             if (run / case / NO_GLOW / "final.npz").is_file():
                 baseline, against = _toned(run / case, tunables, NO_GLOW)[0], "glow-off"
+            else:
+                marks[f"noise:{case}"] = {"value": None, "bar": None, "pass": False}
+                summary["notes"].append(f"{case}: no {NO_GLOW} render: its noise mark cannot be made and counts as failed")
         elif previous is not None and (previous / case / "gpu" / "final.npz").is_file():
             baseline, against = _toned(previous / case, tunables)[0], "previous"
         if baseline is None:
@@ -1054,6 +1071,20 @@ def _noise_marks(summary: dict, run: Path, tunables: dict, gpu: dict, previous: 
                                                                    "limit": limit[metric]} for metric in new}}
         marks[f"noise:{case}"] = {"value": new, "bar": limit, "pass": bool(all(new[m] <= limit[m] for m in new))}
     return marks
+
+
+def _missing_baseline_notes(previous: Path, gpu: dict, sun: dict) -> list[str]:
+    """A note per case that is not in the `previous` run and so lacks a mark that run would have given it: its noise
+    mark (a lamp case has its glow-off render for that) and, for a night case, its `nightW` mark. Without a note a
+    mistyped case id or a case added since the run would pass for want of a comparison."""
+    notes = []
+    for case in gpu:
+        if (previous / case / "gpu" / "final.npz").is_file():
+            continue
+        lacks = ([] if case in LAMP_CASES else ["noise mark"]) + ([] if sun.get(case, True) else ["night white point mark"])
+        if lacks:
+            notes.append(f"{case}: not in the previous run ({previous.name}): no " + " and no ".join(lacks))
+    return notes
 
 
 def _night_white_marks(run: Path, previous: Path, tunables: dict, gpu: dict, images: dict, sun: dict) -> dict:
@@ -1148,16 +1179,20 @@ def main(argv=None) -> int:
     parser.add_argument("--no-sky", metavar="FOLDER",
                         help="with --summary: a case folder of the night-sky case rendered without its sky")
     parser.add_argument("--previous", metavar="RUN",
-                        help="with --summary: an older run folder (WSL or Windows path; read only): each case in both "
-                             "gets noise marks against it ([TH-52]) and each night case a white point mark (the lamp "
-                             "cases' noise marks use their own glow-off render)")
+                        help="with --summary: an older run folder (WSL or Windows path; read only; an error when it is "
+                             "not a folder): each case in both gets noise marks against it ([TH-52]) and each night "
+                             "case a white point mark (the lamp cases' noise marks use their own glow-off render); a "
+                             "case not in it gets a note")
     args = parser.parse_args(argv)
     if args.summary:
         def local(path):
             return wsl_path(path) if ":" in path else Path(path)
+        previous = local(args.previous) if args.previous else None
+        if previous is not None and not previous.is_dir():
+            parser.error(f"--previous {args.previous} is not a folder: a mistyped run gives no noise or night white "
+                         "point mark, and the summary would pass without them")
         tunables = json.loads(TUNABLES.read_text(encoding="utf-8"))
-        summary = look_summary(local(args.summary), tunables, local(args.no_sky) if args.no_sky else None,
-                               local(args.previous) if args.previous else None)
+        summary = look_summary(local(args.summary), tunables, local(args.no_sky) if args.no_sky else None, previous)
         print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
         return 1 if summary["failed"] else 0
     if args.no_sky:
@@ -1216,7 +1251,7 @@ def main(argv=None) -> int:
     if args.calibration:
         summary["calibration"] = _calibration_summary(run, rows, lamp_rows(lamp_homes(measured), measured_off))
     print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
-    return 0 if all(report["matchedEV"] is not None for report in reports.values()) else 1
+    return 1 if any(case_failed(case_id, report) for case_id, report in reports.items()) else 0
 
 
 def _calibration_summary(run: Path, rows: list[dict], lamp: list[dict] = ()) -> dict:

@@ -530,3 +530,63 @@ def test_AC_41_2_iq2_has_crops_on_a_day_case_and_on_example7_night_that_both_hav
     whole = [0, 0, *compare.LOOK_IMAGE_SIZE]
     detail = {crop["case"] for crop in crops if "IQ2" in crop["rules"] and crop["box"] != whole}
     assert detail >= {"example7-night", "modern-flat"}
+
+
+# ---- Plan 4 Task 16 fix round 1: case folders from other runs (--also), and the crops a build skips ----
+
+import shutil  # noqa: E402
+
+LAMP_CROP = {"id": "c3-lamp", "case": "c3", "box": [4, 4, 30, 20], "title": "Case 3: lamp", "rules": ["CW7"],
+             "curveRound": False, "teach": []}
+FAR_CROP = {**LAMP_CROP, "id": "c4-lamp", "case": "c4", "title": "Case 4: lamp"}
+
+
+def other_run(tmp_path, name, case, run):
+    """A second run folder (as the calibration run is, beside the comparison run) holding one case the first lacks: a
+    copy of c2's folder named `case`."""
+    other = tmp_path / name
+    shutil.copytree(run / "c2", other / case)
+    return other
+
+
+def test_AC_41_2_also_takes_a_case_folder_from_a_second_run(tmp_path):
+    run = fixture_run(tmp_path)
+    other = other_run(tmp_path, "other", "c3", run)
+    crops = {"crops": [*FIXTURE_CROPS["crops"], LAMP_CROP]}
+    out = run / "look"
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3,
+                                    windows=windows_of, also=[other])
+    assert result["skipped"] == []
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert "GPU new" in figure_of(colour, "CW7", "c3", "GPU new")
+    assert (out / "img" / "c3-lamp-new-a.png").is_file()
+    assert "c3" in (out / "index.html").read_text(encoding="utf-8")
+
+
+def test_AC_41_2_a_crop_whose_case_is_in_no_run_is_reported_by_name_and_the_other_pages_are_built(tmp_path):
+    run = fixture_run(tmp_path)
+    crops = {"crops": [*FIXTURE_CROPS["crops"], LAMP_CROP]}
+    out = run / "look"
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3,
+                                    windows=windows_of)
+    assert len(result["skipped"]) == 1
+    assert "c3-lamp" in result["skipped"][0] and "c3" in result["skipped"][0]  # the crop and the case
+    assert not (out / "img" / "c3-lamp-new-a.png").exists()
+    assert (out / "img" / "c1-wall-new-a.png").is_file()  # the rest is built
+
+
+def test_AC_41_2_the_command_line_takes_each_also_and_exits_1_naming_a_skipped_crop(tmp_path, monkeypatch, capsys):
+    run = fixture_run(tmp_path)
+    first, second = other_run(tmp_path, "first", "c3", run), other_run(tmp_path, "second", "c4", run)
+    (tmp_path / "rules.md").write_text(RULEBOOK, encoding="utf-8")
+    (tmp_path / "crops.json").write_text(json.dumps({"crops": [*FIXTURE_CROPS["crops"], LAMP_CROP, FAR_CROP]}),
+                                         encoding="utf-8")
+    monkeypatch.setattr(compare, "windows_path", windows_of)
+    command = [str(run), "--rules", str(tmp_path / "rules.md"), "--crops", str(tmp_path / "crops.json")]
+    assert look_pages.main([*command, "--also", str(first), "--also", str(second)]) == 0  # repeatable
+    assert all((run / "look" / "img" / f"{crop}-new-a.png").is_file() for crop in ("c3-lamp", "c4-lamp"))
+    capsys.readouterr()
+    assert look_pages.main([*command, "--also", str(first)]) == 1  # c4 is in no run
+    message = capsys.readouterr().err
+    assert "c4-lamp" in message and "c4" in message and "c3-lamp" not in message
+    assert (run / "look" / "index.html").is_file()  # the pages are still written

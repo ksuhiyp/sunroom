@@ -23,6 +23,12 @@ Every GPU column is re-toned from the same render, `<run>/<case>/gpu/final.npz` 
 
 The pages' toggle shows each column at its automatic exposure (as GPU Photo shows it) or at one fixed exposure that
 matches SunFlow's mean (compare.matched_ev; comparison only). Crops come from look_crops.json.
+
+Usage: `look_pages.py RUN [--previous PREV] [--also RUN]...`. A crop's `case` is looked up in RUN, then in each `--also`
+run, in the order given: the lamp crops of the bulbs come from the calibration run's homes (`calib-lamp-*`), so Plan 4's
+rebuild is `look_pages.py <comparison run> --previous <23 Nov run> --also <calibration run>`. A crop whose case folder
+(`<case>/gpu/final.npz` and `sunflow.png`) is in none of them is left out of the pages and named on stderr, and the
+command exits 1 (the other pages are still written); a lamp case not yet rendered is such a case.
 """
 import json
 import random
@@ -410,7 +416,8 @@ def _rule_text(rule: Rule) -> str:
 
 
 def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: Path, seed: int, *,
-                windows: Callable[[Path], str] | None = None, previous: Path | None = None) -> dict:
+                windows: Callable[[Path], str] | None = None, previous: Path | None = None,
+                also: list[Path] | None = None) -> dict:
     """The look pages of a comparison run, written into `out` (`<run>/look/`): index.html, one page per rule section
     (1-colour.html to 6-quality.html: each rule's text and its crops across the cases where it applies, columns GPU new
     | GPU before | SunFlow | YafaRay, plus the other curve on CW7, CW8, TM3 and EX2 and GPU new at D = 0 on CW5, the
@@ -420,17 +427,26 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     `out/img`, so every page opens offline;
     every page shows its complete Windows path (`windows`, default compare.windows_path). `previous` is the run folder
     GPU before comes from (the 23 Nov run), for the cases it has; a case it lacks shows its own glow-off render when
-    `<run>/<case>/gpu-noglow/` has one. Returns {"pages": [their Windows paths], "key": the key's}."""
+    `<run>/<case>/gpu-noglow/` has one. `also` lists more run folders (the calibration run) whose case folders a crop
+    may name: each case is taken from `run` first, then from `also` in order. Returns {"pages": [their Windows paths],
+    "key": the key's, "skipped": [one message per crop whose case folder is in no run]}."""
     run, out = Path(run), Path(out)
     windows = windows or compare.windows_path
     writer = _Writer(out, windows)
-    report = run / "report.json"
-    notes = ({case: entry.get("notes", []) for case, entry in json.loads(report.read_text(encoding="utf-8"))
-              .get("cases", {}).items()} if report.is_file() else {})
+    folders = [run, *(Path(folder) for folder in also or [])]
+    notes: dict[str, list[str]] = {}
+    for folder in reversed(folders):  # a case's notes come from the run its images come from
+        report = folder / "report.json"
+        if report.is_file():
+            notes.update({case: entry.get("notes", []) for case, entry in json.loads(report.read_text(encoding="utf-8"))
+                          .get("cases", {}).items()})
     needed = {entry["case"] for entry in crops["crops"]}
     previous = None if previous is None else Path(previous)
-    cases = {case: _Case(run, case, tunables, notes, previous) for case in sorted(needed)
-             if (run / case / "gpu" / "final.npz").is_file() and (run / case / "sunflow.png").is_file()}
+    homes = {case: next((folder for folder in folders if (folder / case / "gpu" / "final.npz").is_file()
+                         and (folder / case / "sunflow.png").is_file()), None) for case in sorted(needed)}
+    cases = {case: _Case(home, case, tunables, notes, previous) for case, home in homes.items() if home is not None}
+    skipped = [f"crop {entry['id']}: case {entry['case']} has no folder with gpu/final.npz and sunflow.png in "
+               + ", ".join(str(folder) for folder in folders) for entry in crops["crops"] if entry["case"] not in cases]
     by_rule: dict[str, list[dict]] = {}
     for entry in crops["crops"]:
         if entry["case"] in cases:
@@ -502,7 +518,7 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
                                                     before_line],
                 f"<ul>{links}</ul><h2>White point per case</h2><table><tr><th>Case</th><th>White point</th></tr>"
                 f"{index_rows}</table>", toggle=False)
-    return {"pages": [windows(path) for path in writer.pages], "key": windows(key_path)}
+    return {"pages": [windows(path) for path in writer.pages], "key": windows(key_path), "skipped": skipped}
 
 
 def main(argv=None) -> int:
@@ -513,16 +529,23 @@ def main(argv=None) -> int:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="the curve round's order")
     parser.add_argument("--previous", help="the run folder GPU before comes from (WSL or Windows path): the 23 Nov "
                                            "run, whose final.npz files are renderer 0.4.0's")
+    parser.add_argument("--also", action="append", default=[], help="another run folder (WSL or Windows path) whose "
+                        "case folders the crops may name, e.g. the calibration run's calib-lamp-* homes; repeatable")
     args = parser.parse_args(argv)
-    run = compare.wsl_path(args.run) if ":" in args.run else Path(args.run)
-    previous = None if args.previous is None else (compare.wsl_path(args.previous) if ":" in args.previous
-                                                   else Path(args.previous))
+
+    def folder_of(path: str) -> Path:
+        return compare.wsl_path(path) if ":" in path else Path(path)
+
+    run = folder_of(args.run)
+    previous = None if args.previous is None else folder_of(args.previous)
     tunables = json.loads(compare.TUNABLES.read_text(encoding="utf-8"))
     rules = parse_rules(Path(args.rules).read_text(encoding="utf-8"))
     result = build_pages(run, rules, load_crops(Path(args.crops)), tunables, run / "look", args.seed,
-                         previous=previous)
+                         previous=previous, also=[folder_of(path) for path in args.also])
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 0
+    for message in result["skipped"]:
+        print(f"look_pages: skipped {message}", file=sys.stderr)
+    return 1 if result["skipped"] else 0
 
 
 if __name__ == "__main__":

@@ -48,6 +48,12 @@ Prints one JSON line per render: the package, the setting, the renderer's device
   render) left out (`light_loss` below; look fixes design §6.2, the bar `checks.dayClampLightLossMax`). Only on the
   lines of a run with `--clamp 0`, and not on the unclamped render's own line.
 
+Two more definitions live here, as functions, for `compare.py --summary` to report per case (Plan 5, UC-41; they are
+not part of a render's JSON line): `dot_mask(rgb8, step)`, the pixels whose luma is more than `step` codes above the
+median of their 5 x 5 neighbourhood, and `light_flat_mask(albedo)`, the light flat surfaces of an albedo layer (luma above
+0.5 and an even 5 x 5 window): the summary's `dots` counts the first at 16 and 32 codes over the whole frame and at 16
+inside the second.
+
 A number that cannot be measured (no flat region, an unreadable `final.png` or `final.npz`) is null or left out, and
 `measureNotes` says why: the run goes on. Progress goes to stderr. Exit code 1 when a render did not end `done`. The
 worker side (`--worker`) is what runs a render, in the renderer's own Python: it is not for people.
@@ -78,6 +84,10 @@ CELL = 8  # gridPeak: flatness is judged on the means of CELL x CELL cells, whic
 REGION_LUMA = (32, 224)  # gridPeak: a candidate region's luma stays within these: noise neither crushed nor clipped
 SHADING_CUTOFF = 2  # gridPeak: frequencies of at most this many cycles per region (in x and y) are shading, not a grid
 PANE_REACH = 2  # paneNoise: a pixel counts when every pixel within this many of it is at sky_mask 0.5 or more
+DOT_WINDOW = 5  # dot_mask: the side of the neighbourhood whose median a dot is measured against
+LIGHT_FLAT_ALBEDO = 0.5  # light_flat_mask: a surface is light when its albedo's luma is above this
+LIGHT_FLAT_RANGE = 0.1  # light_flat_mask: and flat when its 5 x 5 window's range is under this share of the window's mean
+LIGHT_FLAT_FLOOR = 0.02  # ... or under this absolute range, whichever is larger
 MOVED = ("final.png", "final.npz", "final.exr", "preview.png", "renderer.log", "albedo.exr", "normal.exr")
 _REC709 = np.array([0.2126, 0.7152, 0.0722])
 _REC709_10K = np.array([2126, 7152, 722], dtype=np.int64)  # the same weights times 10000, for exact integer luma
@@ -153,6 +163,41 @@ def grain(rgb8) -> float:
     dots = tiles(9 * y - around >= 9 * GRAIN_DOT * 10000)[:, 1:-1, :, 1:-1]  # 9 (Y - box mean) >= 9 GRAIN_DOT
     counted = int(flat.sum()) * (GRAIN_TILE - 2) ** 2
     return int(dots.sum(axis=(1, 3))[flat].sum()) / counted
+
+
+def dot_excess(rgb8) -> np.ndarray:
+    """For each pixel of an 8-bit sRGB image (height, width, 3 or more) its luma minus the median luma of its 5 x 5
+    neighbourhood (the pixel included, reflect padding at the borders), times 10000, as exact integers: the luma is
+    `luma` (Rec. 709 of the encoded values) times 10000, and the median of 25 integers is one of them. Integers because
+    a dot is *more than* a step: in floats the luma of grey 144 is 144.00000000000003, so 16 codes over grey 128 would
+    count as more than 16."""
+    y = (np.asarray(rgb8, dtype=np.int64)[..., :3] @ _REC709_10K).astype(np.int32)  # 255 x 10000 fits
+    reach, size = DOT_WINDOW // 2, DOT_WINDOW ** 2
+    windows = np.lib.stride_tricks.sliding_window_view(np.pad(y, reach, mode="reflect"), (DOT_WINDOW, DOT_WINDOW))
+    median = np.partition(windows.reshape(*y.shape, size), size // 2, axis=-1)[..., size // 2]
+    return y - median
+
+
+def dot_mask(rgb8, step: int) -> np.ndarray:
+    """The dots of an 8-bit sRGB image (height, width, 3 or more): a (height, width) boolean array, True where the
+    Rec. 709 luma of the pixel's codes (`luma`) minus the median of its 5 x 5 neighbourhood (reflect padding, the
+    pixel included) is greater than `step` codes. The brainstorm's dots (`dotlib.py` of the Plan 5 trial's diagnosis
+    scripts), at 16 or 32 codes; `compare.py --summary` counts them per case (`dots`). Exact: see `dot_excess`."""
+    return dot_excess(rgb8) > step * 10000
+
+
+def light_flat_mask(albedo) -> np.ndarray:
+    """The light, flat surfaces of a linear albedo image (height, width, 3), such as the `albedo` layer of
+    measure.npz: a (height, width) boolean array. With `a` the Rec. 709 luma of the albedo, a pixel is light and flat
+    when `a` is above 0.5 and the range of its 5 x 5 window of `a` (reflect padding, the pixel included), max minus
+    min, is under the larger of 10 % of the window's mean and 0.02. Walls, ceilings and light floors: not texture, an
+    edge or a dark surface, where a bright dot is the picture's own."""
+    a = np.asarray(albedo, dtype=np.float64)[..., :3] @ _REC709
+    reach = DOT_WINDOW // 2
+    windows = np.lib.stride_tricks.sliding_window_view(np.pad(a, reach, mode="reflect"), (DOT_WINDOW, DOT_WINDOW))
+    spread = windows.max(axis=(-2, -1)) - windows.min(axis=(-2, -1))
+    limit = np.maximum(LIGHT_FLAT_RANGE * windows.mean(axis=(-2, -1)), LIGHT_FLAT_FLOOR)
+    return (a > LIGHT_FLAT_ALBEDO) & (spread < limit)
 
 
 def flattest_region(rgb8, side=REGION_SIDE) -> tuple[int, int, int, int]:

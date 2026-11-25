@@ -1,5 +1,5 @@
 {
- "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1)",
+ "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1); Plan 5 Task 4's four noise crops (IQ1 to IQ3, at 3x, so a dot is judged at full size) and IQ3 on the two sofa crops (the boxes are in the 1024 x 768 comparison images: the wall and window boxes of Example7 are the diagnosis's, Modern Flat's white wall [826, 200, 986, 300] and its sofa weave [350, 670, 550, 768] were picked on the 25 Nov run 20261125-024031's gpu-auto.png, clear of plant, picture, ceiling edge and arch)",
  "crops": [
   {
    "id": "e7-bricks",
@@ -46,7 +46,8 @@
    "rules": [
     "CW7",
     "MT1",
-    "MT9"
+    "MT9",
+    "IQ3"
    ],
    "curveRound": true,
    "teach": []
@@ -174,7 +175,8 @@
     "EX5",
     "LT7",
     "IQ1",
-    "IQ2"
+    "IQ2",
+    "IQ3"
    ],
    "curveRound": false,
    "teach": []
@@ -741,6 +743,82 @@
    "curveRound": false,
    "teach": [],
    "scale": 1
+  },
+  {
+   "id": "e7n-wall-dots",
+   "case": "example7-night",
+   "box": [
+    380,
+    10,
+    560,
+    150
+   ],
+   "title": "Example7 at night: the wall at 3x, for dots, grain and blotches",
+   "rules": [
+    "IQ1",
+    "IQ2",
+    "IQ3"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 3
+  },
+  {
+   "id": "e7-window-frame",
+   "case": "example7",
+   "box": [
+    100,
+    0,
+    260,
+    120
+   ],
+   "title": "Example7 by day: the window frame and the wall beside it at 3x, for dots, grain and blotches",
+   "rules": [
+    "IQ1",
+    "IQ2",
+    "IQ3"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 3
+  },
+  {
+   "id": "mf-wall-dots",
+   "case": "modern-flat",
+   "box": [
+    826,
+    200,
+    986,
+    300
+   ],
+   "title": "Modern Flat by day: a white wall at 3x (no plant, no picture), for dots, grain and blotches",
+   "rules": [
+    "IQ1",
+    "IQ2",
+    "IQ3"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 3
+  },
+  {
+   "id": "mf-sofa-weave",
+   "case": "modern-flat",
+   "box": [
+    350,
+    670,
+    550,
+    768
+   ],
+   "title": "Modern Flat by day: the foreground sofa's weave at 3x, for dots, grain and blotches",
+   "rules": [
+    "IQ1",
+    "IQ2",
+    "IQ3"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 3
   }
  ]
 }

@@ -536,6 +536,24 @@ def test_AC_41_2_iq2_has_crops_on_a_day_case_and_on_example7_night_that_both_hav
     assert detail >= {"example7-night", "modern-flat"}
 
 
+# ---- Plan 5 Task 4: full-size noise crops (UC-41, UC-20) ----
+
+def test_AC_41_2_the_noise_crops_are_shown_at_3x_for_the_noise_rules_and_iq3_is_on_the_sofas():
+    """Suhayb sees white dots when he zooms on walls, sofas and window frames: IQ1 to IQ3 have four crops at 3x (a dot
+    is judged at full size, where a 2x crop is still small), two on Example7 and two on Modern Flat by day, and the two
+    sofa crops that carried IQ1 and IQ2 carry IQ3 too."""
+    crops = {crop["id"]: crop for crop in json.loads(CROPS.read_text(encoding="utf-8"))["crops"]}
+    wanted = {"e7n-wall-dots": ("example7-night", [380, 10, 560, 150]), "e7-window-frame": ("example7", [100, 0, 260, 120]),
+              "mf-wall-dots": ("modern-flat", None), "mf-sofa-weave": ("modern-flat", None)}
+    for crop_id, (case, box) in wanted.items():
+        crop = crops[crop_id]
+        assert crop["case"] == case and crop["rules"] == ["IQ1", "IQ2", "IQ3"] and crop["scale"] == 3, crop_id
+        assert crop["teach"] == [] and crop["curveRound"] is False, crop_id
+        assert box is None or crop["box"] == box, crop_id
+    assert crops["mf-sofa-weave"]["box"][1] >= 650 and crops["mf-sofa-weave"]["box"][2] <= 760  # in the foreground sofa
+    assert "IQ3" in crops["e7n-sofa"]["rules"] and "IQ3" in crops["e7-sofa"]["rules"]
+
+
 # ---- Plan 4 Task 16 fix round 1: case folders from other runs (--also), and the crops a build skips ----
 
 import shutil  # noqa: E402

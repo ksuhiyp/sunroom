@@ -799,7 +799,10 @@ def against_previous(gpu: Path, previous_gpu: Path) -> dict:
     {"meanLuminance", "emitters"}. `gpu` and `previous_gpu` are job folders (a comparison run's `<case>/gpu/`, or the
     same layout in a calibration run), read only. `meanLuminance` is the mean Rec. 709 luma of `gpu`'s `final.npz`
     radiance over `previous_gpu`'s; `emitters` is the same ratio over the pixels where `gpu`'s own `measure.npz`
-    emission luma is above 0 (the lamps and other emitters the camera sees; the previous job's measure.npz is not read).
+    emission luma is above 0 (the previous job's measure.npz is not read). Those are the lamps and other emitters the
+    camera sees, but in most cases mostly the sky: on `example7` by day 96 % of the emitter radiance is in the pixels of
+    the sky picture, and `alps-hotel` has 193,872 emitter pixels. So the figure guards the bright points only where the
+    emitters are lamps; the guard rests on the two Example7 lamp cases, the four calibration homes and the verdicts.
     A ratio is None when it cannot be made: `emitters` for a `gpu` with no measure.npz or no such pixel, or when the two
     images are of different sizes; either ratio for a previous render of no light there (a division by 0). Neither is a
     mark; the bars are for Task 6 to read."""

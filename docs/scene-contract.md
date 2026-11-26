@@ -695,8 +695,9 @@ RTX 3070 Ti, 13.5× SunFlow level 4 on the same PC.
 Renderer requirement (Plan 5, UC-20, AC-20-1): the denoised image holds none of the raw film. LuxCore's `INTEL_OIDN` step
 adds `sharpness` × (raw pixel − denoised pixel) back, 0.1 by default, which returned every firefly at a tenth of its
 strength; the renderer sets `film.imagepipelines.1.0.sharpness` to `render.denoiseSharpness` of `config/tunables.json`
-(**0.0**, renderer 0.6.0) on every denoising job. A job that does not denoise (`denoise` off, a stopped job) has no such
-step and no such property, and a preview (pipeline 0) is never denoised.
+(**0.0**, renderer 0.6.0) on every denoising job. A job that does not denoise (`denoise` off) has no such step and no such
+property; a stopped job's image never passes through the step (R17: it is the raw film), and a preview (pipeline 0) is never
+denoised.
 
 ## 10. Object ids
 

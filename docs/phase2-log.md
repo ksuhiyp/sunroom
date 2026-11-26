@@ -3010,7 +3010,8 @@ adds nothing over B. So the setting is the whole fix: `render.denoiseSharpness` 
 ### What Plan 5 changes (Tasks 1 to 4)
 
 - `render.denoiseSharpness` **0.0** in `config/tunables.json`, set on the OIDN pipeline of a job that denoises, GPU and CPU alike;
-  previews and stopped jobs (the raw film, R17) get no `sharpness` property and look as in 0.5.0 (UC-20, AC-20-1).
+  previews (never denoised) and a job that does not denoise get no `sharpness` property and look as in 0.5.0, and a stopped job's
+  image never passes through the step (the raw film, R17) (UC-20, AC-20-1).
 - Lamp planning asks Stop between its steps, and an error in it costs the glow, not the render (AC-07-1, TH-05, AC-11-4).
 - A mesh a source sits on glows as its bulb only when its bounding radius is at most `lamps.bulbMeshRadiusFactor` (**3.5**) times
   the light's `radius_m` (AC-11-4; `docs/audit/plan5/bulb_mesh_sizes.py` measures it).
@@ -3064,6 +3065,9 @@ times Plan 4's, the largest on `example7-lamps-night`, 23.1 s against 20.9 s, an
 ### The bright points (spec §4: emitter pixels at least 0.90 of Plan 4's)
 
 The emitter pixels are those where the new job's own `measure.npz` emission luma is above 0 (`compare.against_previous`).
+Most of them are the sky: on `example7` by day 96 % of the emitter radiance is in sky-picture pixels, and `alps-hotel` has
+193,872 emitter pixels. So the ratio guards the bright points only where the emitters are lamps, and the guard rests on the two
+Example7 lamp cases, the four calibration homes below and the verdicts.
 **Every measurable ratio passes: 0.9971 (`example7-low-sun`) to 1.0044 (`example7-lamps-day`).** Two cases give no ratio, and a
 missing ratio is not a pass, so the reason is recorded: in `alps-hotel-lamps-night` and in `rent-A9` the `emission` layer of
 `measure.npz` is 0 everywhere, in both runs. `alps-hotel-lamps-night` is the case Plan 4 found with no glowing pixel in view (its

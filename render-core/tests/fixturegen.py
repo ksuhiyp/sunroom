@@ -183,6 +183,7 @@ BEAD_RADIUS_M = 0.005  # the glass bead of the "...-bead" bodies: 1 cm across
 BEAD_DISTANCE_M = 0.06  # how far from the source it hangs, on one of the lamp planner's rays
 SOURCE_SPACING_M = 0.02  # `lamp_sources` sources stand this far apart, along X, centred on the lamp
 TWO_GLOBES_HALF_GAP_M = 0.2  # the globes of "two-globes" are centred this far either side of LAMP along X
+BULB_IN_BAND_RADIUS_M = 0.03  # the glass bulb of "bulb-in-band": 6 cm across, wholly inside the 8 cm band
 
 
 def _icosphere(centre, radius: float, subdivisions: int = LAMP_SUBDIVISIONS, inward: bool = False):
@@ -307,6 +308,14 @@ def _body_two_globes():
     return [("glass", *_icosphere(a, 0.08)), ("glass", *_icosphere(b, 0.08, inward=True))], [tuple(a), tuple(b)]
 
 
+def _body_bulb_in_band():
+    """The glass side band of "glass-opaque" with no cap, open at both ends, and a glass icosphere round the source inside
+    it: the source's light leaves through the band (about 45 % of the rays: those within 27 degrees of the horizontal) and
+    through the bulb alone at its top and bottom, so the bulb's glow is seen through the band from the side and directly
+    from above and below, as the hanging light's bulb (Example7) is seen through its shade."""
+    return [_glass_opaque_parts()[0], ("glass", *_icosphere(LAMP, BULB_IN_BAND_RADIUS_M))], None
+
+
 # name -> a function giving (the body's parts, where its sources stand or None for `lamp_sources` along X). A part is
 # (material, positions, indices, normals), the material "glass" (as the window's, in `lamp_glass_colour`) or "opaque";
 # the parts of a body become the primitives of one mesh, in this order.
@@ -314,6 +323,7 @@ LAMP_BODIES: dict[str, Callable[[], tuple[list, list | None]]] = {
     "glass": _body_glass,  # a closed glass icosphere, r 0.08 m, round LAMP
     "double-glass": _body_double_glass,  # two concentric shells, r 0.07 and 0.08
     "glass-opaque": lambda: (_glass_opaque_parts(), None),  # a glass side band plus an opaque bottom cap, open at the top
+    "bulb-in-band": _body_bulb_in_band,  # the glass-opaque band with no cap, open at both ends, plus a glass icosphere, r 0.03, round LAMP
     "shade": lambda: (_shade_parts(), None),  # an opaque cylinder, r 0.12, open at the bottom, closed at the top
     "bare": _body_bare,  # an opaque 2 x 2 x 15 cm stick whose top is 1.5 cm under the source
     "sits-on": _body_sits_on,  # an opaque sphere, r 0.024, whose surface passes through the source

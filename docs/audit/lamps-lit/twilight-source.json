@@ -1,0 +1,57 @@
+{
+  "source": "Janiczek, P. M. and DeYoung, J. A., Computer programs for sun and moon illuminance, with contingent tables and diagrams, U.S. Naval Observatory Circular No. 171, Washington, D.C., 1987 (DTIC ADA182110)",
+  "url": "https://archive.org/details/DTIC_ADA182110",
+  "textUrl": "https://archive.org/download/DTIC_ADA182110/DTIC_ADA182110_djvu.txt",
+  "fetched": "2026-11-27",
+  "quantity": "Illuminance on a horizontal surface by the Sun and the sky together (the circular's SOLAR ILLUMINANCE), clear sky (sky factor 1), as a function of the Sun's geometric altitude; the circular's published formula, computed here, because the circular prints it as a graph and as code, not as a table",
+  "unit": "lux",
+  "basis": "The circular's Appendix B (pp. 128-132): the formula represents the data of Jones and Condit (J. Opt. Soc. Am. 38, 1948; Sun 3 degrees above the horizon and higher) and of Brown (Natural Illumination Charts, Bureau of Ships report 374-1, 1952: more than 12,000 photoelectric and photometer measurements of 1943-47 over the Arctic, the Antarctic and both hemispheres' temperate and torrid zones, smoothed into one curve of illumination against solar altitude from +90 to -90 degrees), for Sun altitudes from the zenith to nautical twilight; no night-sky term (the circular adds 0.0003 lux elsewhere)",
+  "procedure": "From the geometric altitude H (degrees): if H >= refractionThreshold_deg, the apparent altitude HA = H + 1 / tan((H + refractionA_deg / (H + refractionB_deg)) degrees) / 60, else HA = H. Then, with U = sin HA, S = asin(airMassX cos HA / (airMassX + 1)) and the air mass A = airMassX (cos S - U) + cos S: M = exp(-directExtinction A) U + skyTermScale exp(-skyTermExtinction A) (1 + (HA + skyTermAltitudeOffset_deg) U / skyTermAltitudeScale_deg), and the illuminance is illuminanceZenithScale_lux M (sky factor 1). The FORTRAN subroutines for the refraction and ATMOS (listing, pp. 22-23) and the BASIC statements 208-217 (p. 39) give the same constants. The circular's own refraction step stops below -5/6 degree, so its curve jumps there (the illuminance at H = -0.80 is 674 lux, at -0.84 it is 436): the rows below sit on integer degrees, clear of the jump, and the table interpolates across it.",
+  "coefficients": {
+    "illuminanceZenithScale_lux": 133775.0,
+    "airMassX": 753.66156,
+    "directExtinction": 0.21,
+    "skyTermScale": 0.0289,
+    "skyTermExtinction": 0.042,
+    "skyTermAltitudeOffset_deg": 90.0,
+    "skyTermAltitudeScale_deg": 57.2957795,
+    "refractionThreshold_deg": -0.8333333333333334,
+    "refractionA_deg": 8.6,
+    "refractionB_deg": 4.42
+  },
+  "printedChecks": [
+    {
+      "what": "the circular's own test run, Sun at the zenith (p. 15)",
+      "altitude_deg": 90,
+      "illuminance_lux": 123786,
+      "computedHere_lux": 123789.1
+    },
+    {
+      "what": "the circular's test run, Sun at 0 degrees after rounding the printed altitude (p. 15): the geometric altitude lies between -0.83 and 0.01",
+      "altitude_deg": 0,
+      "illuminance_lux": 697,
+      "computedHere_lux_between": [
+        662.0,
+        989.0
+      ]
+    },
+    {
+      "what": "Figure 3's FORTRAN test session, Sun altitude printed as -10 (rounded: -10.5 to -9.5), SOLAR ILLUMINANCE",
+      "altitude_deg": -10,
+      "illuminance_lux": 0.0278,
+      "computedHere_lux_between": [
+        0.0671,
+        0.0225
+      ]
+    }
+  ],
+  "values": {
+    "0": 984.47,
+    "-1": 386.775,
+    "-2": 169.045,
+    "-3": 66.3986,
+    "-4": 24.4378,
+    "-5": 8.65195,
+    "-6": 2.99214
+  }
+}

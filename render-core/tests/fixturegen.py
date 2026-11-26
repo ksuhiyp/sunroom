@@ -49,6 +49,7 @@ MULLION_M = 0.07  # the width of a mullion bar (`make_package(mullions=...)`)
 MULLION_Y = 0.01  # the bars stand this far in front of the glass, in the room
 MULLION_COLOUR = [0.15, 0.08, 0.04]  # linear, a dark frame
 GROUND_COLOR = [0.3916, 0.0908, 0.0497]
+SKY_GROUND_ALBEDO = [0.2, 0.2, 0.2]  # a physical sky's `groundAlbedo`
 ROOT_ROTATION = [-0.70710678, 0, 0, 0.70710678]  # -90 deg about X: maps C to glTF's Y-up
 CAMERA_ROTATION = [0, 0.70710678, 0.70710678, 0]  # 180 deg about (0,1,1): looks along -Y, +Z up
 
@@ -540,6 +541,26 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     return path
 
 
+def sun_at(render: dict, elevation_deg: float) -> dict:
+    """Puts the sun of a loaded `SH3D_render` document at `elevation_deg`, the way the exporter writes it (Plan 6:
+    the sky tests need a package at any sun height); returns `render`. `environment.sun` gets `direction` [0, -cos e,
+    sin e] (the sun shines in through the south window, as the default package's does), `elevation_deg` e and `enabled`
+    = sin e above TH-11 (`SunSky.java:65` compares the sine, not the angle). A physical sky is the sky of a sun that is on,
+    and no sky that of one that is off (`SunSky.java:82`), so `sky.mode` becomes "physical" (keeping a `groundAlbedo`
+    it has, else SKY_GROUND_ALBEDO) or "none"; a sky picture ("texture") stays whatever the sun does."""
+    e = math.radians(elevation_deg)
+    environment = render["environment"]
+    sun = environment["sun"]
+    sun["direction"] = [0, -math.cos(e), math.sin(e)]
+    sun["elevation_deg"] = float(elevation_deg)
+    sun["enabled"] = math.sin(e) > load_config().thresholds["TH-11"]["value"]
+    sky = environment["sky"]
+    if sky["mode"] != "texture":
+        albedo = sky.get("groundAlbedo", SKY_GROUND_ALBEDO)
+        environment["sky"] = {"mode": "physical", "groundAlbedo": list(albedo)} if sun["enabled"] else {"mode": "none"}
+    return render
+
+
 def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None, sources=None,
                  sh3d_power=SH3D_POWER, view=None) -> dict:
     """The `SH3D_render` document. `sources` is a list of (node name, position) of the point lights (None: the one at LAMP
@@ -572,7 +593,7 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
                         "localDateTime": "2026-06-21T14:00:00" if sun else "2026-06-21T23:00:00"},
             "sun": {"enabled": sun, "direction": [0, -math.cos(math.radians(elevation)), math.sin(math.radians(elevation))],
                     "elevation_deg": elevation, "azimuth_deg": 180, "turbidity": 6, "gain": 1, "tint": [1, 1, 1]},
-            "sky": sky or ({"mode": "physical", "groundAlbedo": [0.2, 0.2, 0.2]} if sun else {"mode": "none"}),
+            "sky": sky or ({"mode": "physical", "groundAlbedo": list(SKY_GROUND_ALBEDO)} if sun else {"mode": "none"}),
             "ground": {"node": nodes["ground"], "color": GROUND_COLOR, "textured": False, "topElevation_m": GROUND_TOP_M},
             "homeLightColor": [1, 1, 1],
         },

@@ -119,12 +119,13 @@ def test_AC_12_3_sun_at_sets_the_direction_the_flag_and_the_sky_mode_as_the_expo
 
 def test_AC_12_3_the_twilight_values_follow_from_the_sources_published_coefficients():
     """The circular prints its curve as a graph and as code: `values` of twilight-source.json are that code run at the
-    rows' altitudes, so this runs it again from the coefficients the file holds."""
+    rows' geometric altitudes, without its refraction correction (the sun, LuxCore's and SH3D's, is geometric), so this
+    runs it again from the coefficients the file holds, and with the correction for the circular's own printed output."""
     c = SOURCE["coefficients"]
 
-    def illuminance(altitude_deg: float) -> float:
+    def illuminance(altitude_deg: float, refracted: bool = False) -> float:
         apparent = altitude_deg
-        if altitude_deg >= c["refractionThreshold_deg"]:
+        if refracted and altitude_deg >= c["refractionThreshold_deg"]:
             apparent += 1 / math.tan(math.radians(altitude_deg + c["refractionA_deg"] / (altitude_deg + c["refractionB_deg"]))) / 60
         u = math.sin(math.radians(apparent))
         s = math.asin(c["airMassX"] * math.cos(math.radians(apparent)) / (c["airMassX"] + 1))
@@ -135,5 +136,11 @@ def test_AC_12_3_the_twilight_values_follow_from_the_sources_published_coefficie
 
     for key, value in SOURCE["values"].items():
         assert illuminance(float(key)) == pytest.approx(value, rel=1e-5), key
-    zenith = SOURCE["printedChecks"][0]
+    zenith, sunset, below = SOURCE["printedChecks"]
     assert illuminance(zenith["altitude_deg"]) == pytest.approx(zenith["illuminance_lux"], rel=1e-3)
+    low, high = sunset["computedWithRefraction_lux_between"]  # the program's own output, refraction included
+    assert low <= sunset["illuminance_lux"] <= high
+    assert illuminance(-5 / 6, refracted=True) == pytest.approx(low, abs=0.5)
+    assert illuminance(0.01, refracted=True) == pytest.approx(high, abs=0.5)
+    low, high = sorted(below["computedHere_lux_between"])
+    assert low <= below["illuminance_lux"] <= high

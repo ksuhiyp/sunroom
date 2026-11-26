@@ -6,7 +6,8 @@ height leaves, read from the tables of `sky` in `config/tunables.json`. Arithmet
   exporter writes) by elevation, over its value at 45 degrees, measured by `render-core/tools/sky_by_elevation.py`. Linear
   in elevation between rows; at or below the horizon k is k(0), as `sky2` is flat below it; above the top row, the top row.
 - t(e), `sky.twilightFactors`: below the horizon, a published twilight curve (the U.S. Naval Observatory's, USNO Circular
-  171, `docs/audit/lamps-lit/twilight-source.json`) over its value at 0 degrees, interpolated log-linearly between rows,
+  171, at the Sun's geometric altitude, `docs/audit/lamps-lit/twilight-source.json`) over its value at 0 degrees,
+  interpolated log-linearly between rows,
   1 at and above 0, the lowest row's value below the lowest row (the sun is still on there: held, never raised).
 - The sky's light is k(max(e, 0)) x t(e); the painted sky takes t(e) alone (the picture already carries k).
 

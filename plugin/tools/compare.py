@@ -48,6 +48,12 @@ with ``--previous RUN`` (a run folder of an older renderer, read only), ``noise:
 that run's, [TH-52]) and ``nightW:<case>`` (the night white point against that run's); the lamp cases' ``noise``
 marks compare with their own ``gpu-noglow`` render instead, with or without ``--previous``. A ``--previous`` that is not a
 folder is an error; a case missing from it gets a note; a lamp case with no ``gpu-noglow`` render fails its ``noise`` mark.
+Plan 5 adds, for every case, ``dots`` (``dot_figures``, UC-41): the pixels of the GPU image more than 16 (``frame16``)
+and more than 32 (``frame32``) codes above the median of their 5 x 5 neighbourhood, and the 16-code ones on the light flat
+surfaces of the case's albedo (``lightFlat16``; None without ``measure.npz``), the figure the proposed bar of
+``docs/requirements/review.md`` §7 is for; and, with ``--previous``, ``againstPrevious`` per case in both runs
+(``against_previous``): the mean luminance of the GPU's linear radiance and of its emitter pixels over the previous
+run's, the anti-goal figures of Plan 5 spec §4. Neither is a mark: they never reach ``failed``.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
@@ -777,6 +783,45 @@ def _measure_layers(folder: Path):
                 layers["indirect"] if "indirect" in layers.files else None)
 
 
+def dot_figures(rgb8, albedo=None) -> dict:
+    """The dots of an 8-bit display image (UC-41, Plan 5): {"frame16", "frame32", "lightFlat16"}. `frame16` and
+    `frame32` count the pixels of the whole frame whose luma is more than 16, and more than 32, codes above the median
+    of their 5 x 5 neighbourhood (`clean_check.dot_mask`); `lightFlat16` counts the 16-code dots on the light flat
+    surfaces of the linear `albedo` layer of measure.npz (`clean_check.light_flat_mask`: walls, ceilings and light
+    floors, where a dot is noise and never the picture), None without an albedo."""
+    fine = clean_check.dot_mask(rgb8, 16)
+    return {"frame16": int(fine.sum()), "frame32": int(clean_check.dot_mask(rgb8, 32).sum()),
+            "lightFlat16": None if albedo is None else int((fine & clean_check.light_flat_mask(albedo)).sum())}
+
+
+def against_previous(gpu: Path, previous_gpu: Path) -> dict:
+    """The light of a GPU job against the same case's in an earlier run (the anti-goal bars of Plan 5 spec §4; UC-41):
+    {"meanLuminance", "emitters"}. `gpu` and `previous_gpu` are job folders (a comparison run's `<case>/gpu/`, or the
+    same layout in a calibration run), read only. `meanLuminance` is the mean Rec. 709 luma of `gpu`'s `final.npz`
+    radiance over `previous_gpu`'s; `emitters` is the same ratio over the pixels where `gpu`'s own `measure.npz`
+    emission luma is above 0 (the previous job's measure.npz is not read). Those are the lamps and other emitters the
+    camera sees, but in most cases mostly the sky: on `example7` by day 96 % of the emitter radiance is in the pixels of
+    the sky picture, and `alps-hotel` has 193,872 emitter pixels. So the figure guards the bright points only where the
+    emitters are lamps; the guard rests on the two Example7 lamp cases, the four calibration homes and the verdicts.
+    A ratio is None when it cannot be made: `emitters` for a `gpu` with no measure.npz or no such pixel, or when the two
+    images are of different sizes; either ratio for a previous render of no light there (a division by 0). Neither is a
+    mark; the bars are for Task 6 to read."""
+    now, before = (LinearImage.load(folder / "final.npz").radiance for folder in (gpu, previous_gpu))
+    y_now, y_before = luminance(now), luminance(before)
+
+    def ratio(over_now, over_before):
+        base = over_before.mean()
+        return float(over_now.mean() / base) if base > 0 else None
+
+    emitters = None
+    if (gpu / MEASURE).is_file() and y_now.shape == y_before.shape:
+        with np.load(gpu / MEASURE, allow_pickle=False) as layers:
+            seen = luminance(layers["emission"]) > 0
+        if seen.any():
+            emitters = ratio(y_now[seen], y_before[seen])
+    return {"meanLuminance": ratio(y_now, y_before), "emitters": emitters}
+
+
 def _chroma_of_mean(rgb8, region) -> float:
     mean = lin(rgb8[region]).mean(axis=0)
     return float(colorimetry.chroma_hue(colorimetry.lab_from_rgb(mean))[0])
@@ -865,7 +910,13 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
     previous or not; one without it has a failed `noise:<case>` (value and bar None, no figures) and a note. A case that
     is not in `previous` gets a note naming the marks it lacks. `noise` holds the figures: {case: {against, grain, speckles}}, each {new, before, limit}; the mark's
     value and bar are {grain, speckles} (new, and the limit: before x (1 + `checks.noiseIncreaseMax`) plus
-    `checks.noiseGrainAllowance` or `checks.noiseSpeckleAllowance`; no division, so a clean case has a bar too)."""
+    `checks.noiseGrainAllowance` or `checks.noiseSpeckleAllowance`; no division, so a clean case has a bar too).
+
+    Plan 5: `dots` is {case: `dot_figures`}: {frame16, frame32, lightFlat16}, the dots of the GPU image (more than 16 and
+    more than 32 codes above their 5 x 5 median) in the whole frame, and the 16-code ones on the light flat albedo
+    surfaces (None without measure.npz). With `previous`, `againstPrevious` is {case: `against_previous`}: {meanLuminance,
+    emitters}, this run's mean linear luminance, and that of the pixels with emission, over `previous`'s, for each case
+    in both runs. Neither is a mark: never in `checks` or `failed`."""
     gpu, sunflow, radiance, lbar, sky_mask, images, autos, measured = {}, {}, {}, {}, {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
                          and (path / "sunflow.png").is_file()):
@@ -895,6 +946,12 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
                   if (image.shape[1], image.shape[0]) != LOOK_IMAGE_SIZE]}
     summary["grain"] = {case: clean_check.grain(image) for case, image in gpu.items()}
     summary["speckles"] = {case: clean_check.speckles(image) for case, image in gpu.items()}
+    summary["dots"] = {case: dot_figures(image, None if measured[case] is None else measured[case][1])
+                       for case, image in gpu.items()}
+    if previous is not None:  # the cases in both runs; neither this nor `dots` is a mark
+        summary["againstPrevious"] = {
+            case: against_previous(Path(run) / case / "gpu", Path(previous) / case / "gpu")
+            for case in gpu if (Path(previous) / case / "gpu" / "final.npz").is_file()}
     summary["paneNoise"] = {case: {"gpu": clean_check.pane_noise(gpu[case], sky_mask[case]),
                                    "sunflow": clean_check.pane_noise(sunflow[case], sky_mask[case])}
                             for case in gpu if sky_mask[case] is not None}
@@ -1182,7 +1239,8 @@ def main(argv=None) -> int:
                         help="with --summary: an older run folder (WSL or Windows path; read only; an error when it is "
                              "not a folder): each case in both gets noise marks against it ([TH-52]) and each night "
                              "case a white point mark (the lamp cases' noise marks use their own glow-off render); a "
-                             "case not in it gets a note")
+                             "case not in it gets a note; each case in both also gets its light against it, "
+                             "`againstPrevious` (no mark)")
     args = parser.parse_args(argv)
     if args.summary:
         def local(path):

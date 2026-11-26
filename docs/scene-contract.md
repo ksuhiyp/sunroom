@@ -471,8 +471,11 @@ What gets written:
     rest). So glass shows its glow at about a quarter of the planned radiance (measured 0.25 to 0.26; it can be up to
     three quarters at grazing angles), on its front side, and speckled before the denoiser.
   - **Bulbs.** A bulb-kind source: the mesh it sits on, glass or opaque, glows, all of it, with the source's watts
-    (`lamps.sitsOnGlows` 1; no sphere is added); with `sitsOnGlows` 0 it stays as drawn and the sphere bulb has the
-    radius `lamps.bulbMinRadius_m` (1.2 mm) only. Without such a mesh the bulb is a sphere `b<k>` (k the index in
+    (`lamps.sitsOnGlows` 1; no sphere is added) when it is bulb-sized, its bounding radius (half the diagonal of the
+    box round its triangles) at most `lamps.bulbMeshRadiusFactor` (3.5) × the light's `radius_m`; with `sitsOnGlows` 0, or
+    for a larger mesh (a shade, a globe), it stays as drawn. When none of the meshes the source sits on is the bulb, the
+    sphere bulb has the radius `lamps.bulbMinRadius_m` (1.2 mm) only; when one is, no sphere is added, and a larger mesh
+    the source also sits on stays as drawn. Without a mesh it sits on, the bulb is a sphere `b<k>` (k the index in
     `lights.point`) at the source, an icosphere of `lamps.bulbSubdivisions` (2: 320 triangles), of radius
     max(`bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` (0.5) × d)), d the distance to the nearest triangle of the
     body: the fraction keeps it inside the body, the floor keeps it about a pixel at 1024 × 768 from 2 m. Its material
@@ -688,6 +691,13 @@ Renderer requirement (Phase 0 finding, `docs/phase0-results.md`): when `denoise`
 renderer must give OIDN **albedo and normal** guide passes; colour-only denoising smears
 textures. Phase 0 measured 64 spp + guided OIDN at 18.3 s for Example7 at 1024 px on an
 RTX 3070 Ti, 13.5× SunFlow level 4 on the same PC.
+
+Renderer requirement (Plan 5, UC-20, AC-20-1): the denoised image holds none of the raw film. LuxCore's `INTEL_OIDN` step
+adds `sharpness` × (raw pixel − denoised pixel) back, 0.1 by default, which returned every firefly at a tenth of its
+strength; the renderer sets `film.imagepipelines.1.0.sharpness` to `render.denoiseSharpness` of `config/tunables.json`
+(**0.0**, renderer 0.6.0) on every denoising job. A job that does not denoise (`denoise` off) has no such step and no such
+property; a stopped job's image never passes through the step (R17: it is the raw film), and a preview (pipeline 0) is never
+denoised.
 
 ## 10. Object ids
 
@@ -1147,6 +1157,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   the day maximum 2.102e-3 (Modern Flat with the ceiling light off): the run-to-run spread (5 to 13 %); nothing in the
   fixes touches the nights' grain. Speckles: `example7-night` 190, the other nights 0. Render time: by day 5.8 to 12.1 s,
   at night 19.0, 20.4, 20.5 and 20.9 s.
+  **The grain and speckle figures of this bullet, and of the runs before Plan 5, include the raw blend:** until renderer
+  0.6.0 the denoised image held 10 % of the raw film (§9, `render.denoiseSharpness`), so each firefly came back at a tenth
+  of its strength; they are not comparable with figures from 0.6.0 on.
 - **How the tone, sky and night figures are measured** (Task 11; `plugin/tools/compare.py --summary RUN [--no-sky
   FOLDER]` recomputes them, reading only; the regions are `LOOK_BOXES` in `compare.py`, the case lists `DAY_CASES`,
   `GOLDEN_DAY_CASES`, `NIGHT_PAIRS` and `NIGHT_SKY_CASE` beside it):

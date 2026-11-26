@@ -6,6 +6,15 @@ Items Plan 3 found or left for later plans, each with its rule ID and crop. Verd
 SCENE rule failed; the crops of the fails are named below. After them come the non-goals of the design (§3), the
 forward notes and the smaller items Plan 3 left (Task 19, `docs/phase2-log.md`, “Plan 3”).
 
+**Plan 5 update (26 Nov 2026, `docs/phase2-log.md`, “Plan 5”).** Plan 5 took the sampling noise: renderer 0.6.0 sets OIDN's
+`sharpness` to 0 (`render.denoiseSharpness`), so the denoised image no longer blends the raw film back. It closed “Reduce bright
+dots” and “Night grain under Neutral”, the three robustness items of Plan 4's final review (a Stop during lamp planning, a lamp
+planning error, a mesh a source sits on glowing whole), and the IQ2 and IQ3 fails of “Verdict fails”; each is marked *Done in
+Plan 5* below. Plan 5's verdicts (run `20261126-005636`, against Plan 4's run): IQ1, IQ2, IQ3, MT5, MT9, MT10, MT11, TM3 and EX5
+pass. While answering EX5 and MT10 Suhayb found that Example7's lamps read as unlit or too dim by day and at dusk (the same in
+0.5.0 and 0.6.0); both are folded into “A frosted glow, and a glow at full planned brightness”. The new items are at the end under
+“From Plan 5”. Open besides those: the other items below (the glow, lamp coverage, `cw1`), the lenses and the Phase 2 gate.
+
 **Plan 4 update (25 Nov 2026, `docs/phase2-log.md`, “Plan 4”).** Plan 4 took two of these: the lamp finding (MT10) and CW1's
 tone part. Each is marked below as *Done in Plan 4* with what is left, and the new items are at the end under “From Plan 4”.
 Plan 4's verdicts (run `20261125-024031`): CW1, CW2, CW4, CW5, CW6, EX3, EX5, TM3, MT10, MT6, MT7, LT1 and LT6 pass; IQ2
@@ -38,8 +47,12 @@ IQ3, the material and lamp translation's other items, lenses and the Phase 2 gat
   `look\img\e7n-full-new-a.png`, `look\img\e7-sofa-new-a.png`.
   **Plan 4 (25 Nov): judged again, “Same or fewer” than 0.4.0 (first “More”).** The dots are 0.4.0's, not new; the item
   stays open as “Reduce bright dots” under “From Plan 4”.
+  **Done in Plan 5 (26 Nov): IQ2 passes** against Plan 4's run (renderer 0.6.0; see “Reduce bright dots”).
 - **IQ3 Denoiser blotches and smeared detail (SAMPLING): Fail.** Seen most in the night images and in fabrics and
   textures (waxy or smeared). Same crops.
+  **Done in Plan 5 (26 Nov): IQ3 passes** against Plan 4's run (renderer 0.6.0: the denoiser no longer blends the raw film back,
+  and the trial's correlation of textured sofa patches with the 8 × reference rose from 0.78 and 0.82 to 0.97 and 0.95), so it
+  needs none of the next tools of the research (PhotonGI's indirect cache, a firefly pre-filter before the denoiser).
 
 ## Findings
 
@@ -71,7 +84,7 @@ Written down in `docs/superpowers/specs/2026-11-22-phase2-plan3-eye-look-design.
   (look-fixes backlog, M9), so a lens plan needs a guard first.
 - **Local tone mapping or an HDR look** (decision D2: Suhayb chose a good photograph's one global exposure and curve).
 - **A user white-balance control in GPU Photo, and any UI change in the dialog.** `tone.whiteBalanceDegree` is a tunable only.
-- **Sampling and noise work** (the IQ rules other than banding): judged and recorded only; IQ2 and IQ3 above start it.
+- **Sampling and noise work** (the IQ rules other than banding): judged and recorded only; IQ2 and IQ3 above start it. **Done in Plan 5 (26 Nov):** IQ1, IQ2 and IQ3 pass at renderer 0.6.0.
 
 ## Forward notes
 
@@ -99,6 +112,10 @@ Written down in `docs/superpowers/specs/2026-11-22-phase2-plan3-eye-look-design.
   kept accepted:** `example7` 1.21, `example7-night` 0.93 and the new `example7-lamps-night` 1.35 (the same with the glow off).
 - **Night grain under Neutral** is 1.92 times the day's (AgX 0.715): Neutral's contrast pushes more night dots over the grain
   threshold. It belongs with IQ2 and IQ3 (Phase 3's presets or the sampling plan).
+  **Done in Plan 5 (26 Nov): grain is 0 on every case of Plan 5's run, night and day** (renderer 0.6.0; Plan 4's run had up to
+  3.1e-3 over its 11 non-lamp cases, `modern-flat-night-ceiling-off`, and up to 6.96e-3 on its lamp cases,
+  `alps-hotel-lamps-night`), so `nightGrainOverDay` is null for want of a day grain to divide by (its bar
+  `checks.nightGrainOverDayMax` 1.0 marks nothing failed).
 - **Band (b)** keeps two accepted misses (Example7 at night 33.7 %, Modern Flat at night 71.3 %). No `adaptation` meets all three
   pairs: moving the band, or the pair's definition (the ceiling light makes a night image about twice as bright, the band's
   whole width), needs Suhayb. **Plan 4 (25 Nov): kept accepted** at 33.5 % and 70.8 %.
@@ -130,6 +147,16 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
     6 to 9 % of their planned radiance.
   - **Raise the presets' samples.** Final render time grows about in proportion.
   - **Add a post-denoise dot filter.** A code change; real bright points such as bare bulbs (EX5, TM3) are at risk.
+
+  **Done in Plan 5 (26 Nov), by none of the three:** the dots had a cause none of them touches. LuxCore 2.10.1's `INTEL_OIDN` step
+  blends `sharpness` (default 0.1) of the raw, un-denoised film back into its output, so each firefly came back at a tenth of its
+  strength; renderer 0.6.0 sets it to 0 (`render.denoiseSharpness`; previews and stopped jobs are as before). In the run
+  `20261126-005636` the dots on light flat surfaces fell 99.0 to 100 % on 13 of the 14 cases (Example7 2,164 to 3, Modern Flat
+  13,701 to 11; `alps-hotel` 113 to 100, `tiny-flat-35m2` 11,997 to 109), the whole frame at 16 codes fell on every case
+  (−1.5 % to −94.3 %), the mean luminance stayed within 0.9982 to 1.0014 of Plan 4's, the emitter pixels within 0.9971 to 1.0044,
+  and IQ1, IQ2, IQ3, MT5, MT9, MT11, TM3, EX5 and MT10 pass. What is left is thin edges, folds and weave (the 8 × reference has as
+  many) and the night-leather shine speckle under “From Plan 5”. The proposed bar [TH-53] (at most 100) is Suhayb's to take or
+  not.
 - **Bulbs hidden above Alps Hotel's shades.** Alps Hotel's lamp case shows no glowing pixel: its three pendants' bulbs sit above
   the shades' rims, where the camera cannot see them, so that case judges only the opaque-shade pass and nothing shows its glow.
   A view or a lamp where the bulb is seen is needed.
@@ -137,6 +164,14 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
   at about a quarter of its planned radiance (0.25 to 0.26), faint by day, speckled before the denoiser. LuxCore 2.10.1 has no
   surface the camera sees while bounced rays pass through, so a frosted look or the full brightness needs the glow composited
   from a separate camera pass.
+  - **Plan 5's verdict round (26 Nov): two findings of Suhayb's, both this item's, the same in 0.5.0 and 0.6.0.** *Example7 by day*
+    (MT10): the hanging light (inside glass) and the right wall uplight (glass plus opaque) read as unlit or too dim, in the new
+    image and in the before one (“not lit or too dim in today and before”): the glow at about a quarter of its planned brightness,
+    faint by day. *Example7 at dusk* (EX5): the lamp-lit right wall and doorway do not read as lamp-lit (“lamps are not lit in
+    Example7 at dusk: the lamp-lit right wall and doorway GPU renders”); the dusk frames of 0.6.0 and 0.5.0 match (mean light 1.0008
+    of Plan 4's), and the likely causes, not examined further, are the bright dusk sky through the windows, the automatic
+    exposure and the glow at a quarter of its planned brightness. He chose “Backlog it” and “Add to that backlog item” and passed
+    both rules when asked again (EX5 on the night cases, MT10 as “did Plan 5 change any lamp against Plan 4”). The cases to judge a fix on are `example7-lamps-day` and `example7-dusk`.
   - **Volume glass glows about four times brighter than archglass** (`render-core/sunroom_render/materials.py`,
     `camera_glow_props` :235; final review, Minor 6). Glass with `KHR_materials_volume` is drawn as `glass`, which stops every
     camera ray, so its glow shows at 100 %; archglass shows 25 to 75 %. Settle it with the frosted or full-brightness glow.
@@ -167,18 +202,60 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
   `_add_lamps`; final review, Minor 2). It never asks `should_stop()`: planning plus the glows take up to about 0.9 s of CPU on
   Example7 and Alps Hotel, more on a home with many large lamps, while TH-05 is 2 s and the rest of the load checks Stop per
   texture and per primitive. Check between `plan_lamps`, `plan_glows` and the glow loop, raising `LoadStopped`.
+  **Done in Plan 5 (26 Nov):** `_add_lamps` asks `should_stop()` before and after `plan_lamps`, after `plan_glows`, before each glow
+  and before each sphere bulb, raising `LoadStopped` (AC-07-1, TH-05; the tests raise a Stop at each planning step).
 - **A lamp edge case can cost the whole render** (`render-core/sunroom_render/scene_loader.py:261-326`, `_add_lamps`; final review,
   recommendation). `plan_lamps` and `plan_glows` are new geometry code on every protocol render, and the tests cover the known odd
   bodies only. If either raises, add a note and build the scene without the glow (as `lamps.glow` 0 does).
+  **Done in Plan 5 (26 Nov):** an error in either call (anything but `LoadStopped`, which still stops the load) is caught, a note
+  says “lamps: planning failed (…); the lamps are drawn without their glow”, and the scene is built with the `lamps.glow` 0
+  properties (AC-11-4).
 - **A mesh a source sits on glows whole, with no size check** (`render-core/sunroom_render/lamps.py:298, 316`, `_bulb_glows`
   :624-644; final review, Minor 3). A primitive with one triangle within `lamps.sitsOnMax_m` of a bulb-kind source becomes its
   bulb and glows on all its triangles; in a lamp whose bulb and shade share one material (one glTF primitive) the whole shade would
   glow for the camera, against §2 item 5 (opaque shades stay opaque). The golden homes do not show it (MT10 passed); users' homes may.
   Use the mesh as the bulb only when it is bulb-sized (for example its bounding radius at most a few times `radius_m`), else the
   sphere bulb.
+  **Done in Plan 5 (26 Nov):** a mesh a source sits on is its bulb only when its bounding radius is at most
+  `lamps.bulbMeshRadiusFactor` (3.5) times the light's `radius_m`, else the sphere bulb is drawn (AC-11-4). The largest ratio on
+  the golden and calibration homes is 2.331 (Alps Hotel), so the 37 bulb meshes there are unchanged; 3.5 is 1.5 times that, so a
+  source sitting on one of the Alps lamps' other parts at 2.37 or 3.02 times `radius_m` (none does today) would still glow whole.
 - **`_FADE = 2` is a guard parameter typed in code** (`render-core/sunroom_render/white_point.py:32`; final review, Minor 4). Spec §5.9
   counts the guard's parameters among the fix round's tunables, and values live in config. Make it a `tone.*` leaf, or record in
   `docs/decisions.md` that it is a fixed shape constant.
 - **No red-room guard test** (`render-core/tests/test_white_point.py:239-260`; final review, Minor 5). Spec §3's anti-goal names
   green, red and wood rooms; the tests cover green, magenta, wood and blue. A red bounce lowers CCT(W_t), so the rule rejects it by
   construction; one parametrised case (red walls under the sun, shares 0.3 and 0.6) would pin it.
+
+## From Plan 5 (26 Nov 2026)
+
+Items Plan 5 found or left, each from `docs/phase2-log.md`, “Plan 5” (run `20261126-005636`; the images are not in git). The
+research and the scripts behind them are in `docs/audit/2026-11-25-luxcore-noise-tools.md` and `docs/audit/luxcore-noise-tools/`.
+IQ3 passed, so it has no item here; Suhayb's two findings on the lamps are under “A frosted glow, and a glow at full planned
+brightness” above.
+
+- **The night-leather shine speckle (IQ2, SAMPLING).** The trial's classification of the dots (`results.md`, “Shine classification
+  of the dots”; design §1) found shine speckle on dark leather at night in the render with `sharpness` 0.1 (renderer 0.5.0's, its
+  table A): Example7's night sofa had 466 dots, 178 of them with no diffuse spike, and 160 of those carried an `INDIRECT_GLOSSY`
+  spike on dark albedo, of which 1 % repeated at the same pixel in the other seed (the mark of noise, not structure). With
+  `sharpness` 0 (table B, the mean of two seeds) the sofa has 128 dots, 20 with no diffuse spike and none with a shine spike; over
+  the whole frame 880 of the 3,810 dots with no diffuse spike carry one (4,516 dots in all). Whether any speckle remains on the
+  night sofa at 0.6.0 was not measured (Plan 5's run counts dots without classifying them), and Suhayb passed IQ2, so this is a
+  watch item, small next to what Plan 5 removed. Ways, each needing a
+  trial and new IQ1, IQ2 and EX5 verdicts: LuxCore's `firefly.sigma` when a release carries it (next item), BCD's spike filter
+  before the denoiser (`filterspikes`, research §2.5, §2.6 and §4.1; +223 MB of VRAM, and it may blur fabric), or a dot filter
+  (a code change that would now mostly hit real edges and weave).
+- **A trial of a looser `render.radianceClampNight`, now that the denoiser no longer puts fireflies back.** The night clamp (1,600)
+  takes the candle's and the open shade's small bulbs down to 6 to 9 % of their planned radiance (Plan 4); it is the night firefly
+  guard, and the 0.1 blend that put each firefly back is gone (design §3). A trial, not a change: render the night cases at higher night clamps
+  (`clean_check.py --clamp`, about 30 to 60 min of GPU), read dots, speckles and TH-52 (`compare.py --summary --previous`) and the
+  light, then ask Suhayb for EX5, TM3, MT10, IQ1 and IQ2. Those bulbs could show at more of their planned radiance.
+- **The LuxCore release that carries `firefly.sigma`.** LuxCore's `master` gained it on 9 Oct 2026 (PR #731: a 5 × 5 median and MAD
+  outlier scaling on `INTEL_OIDN`, before the denoiser, off by default). The research found it in neither the installed 2.10.1 nor
+  the 2.11.0 to 2.11.2 tags (the latest it saw), and BlendLuxCore's master already exposes it, so the next release should carry it
+  (`docs/audit/2026-11-25-luxcore-noise-tools.md` §1 item 7 and §2.5). When one does: check its release notes and
+  `grep -a -c firefly` on the wheel's `pyluxcore` binary, move the renderer's LuxCore pin (`render-core/requirements-windows.txt`)
+  in a trial, and try it on the shine speckle above. A new pin is a new renderer version and a full check run.
+- **`compare.py` records the renderer version in `report.json`, so `look_pages.py` needs no `--previous-renderer`.** No run folder
+  holds the renderer's version (it is only in the protocol's `hello`), so the GPU before column's caption is given it by hand
+  (`--previous-renderer 0.5.0`) and names only the date without it (UC-41; the caption fix of 26 Nov).

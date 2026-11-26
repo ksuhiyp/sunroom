@@ -26,6 +26,7 @@ from sunroom_render.glb import split_chunks
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
+from sunroom_render import scene_loader
 from sunroom_render.scene_loader import SKY_MARKER_GROUP, _screen_window, camera_fov_deg
 from sunroom_render.sky_colour import sky_colour_image
 
@@ -317,6 +318,31 @@ def test_a_stop_between_textures_ends_loading(tmp_path, probe, monkeypatch):
     assert len(checks) == STOP_AT_TEXTURE
     assert [file.name for file in (tmp_path / "job" / "lux").iterdir()] == ["texture_0.png"]
     assert cache.fingerprint is None
+
+
+@pytest.mark.parametrize("step", ["plan_lamps", "plan_glows"])
+def test_AC_07_1_a_stop_during_lamp_planning_ends_loading(tmp_path, probe, monkeypatch, step):
+    """AC-07-1, TH-05: a stop that comes while a home's lamps are planned is seen at once, as the textures' is: the job
+    ends `done` (stopped) before rendering, nothing glowing was written (the glow map is written after the planning), and
+    nothing is kept. Planning cannot be interrupted, so the stop is seen when the step that was running returns."""
+    cache, jobs = SceneCache(), []
+    run_cpu(package(tmp_path / "other", sun=False), probe, cache)
+    real = getattr(scene_loader.lamps, step)
+
+    def stop_then_plan(*args, **kwargs):
+        jobs[0].stop()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(scene_loader.lamps, step, stop_then_plan)
+    events = Events()
+    path = package(tmp_path / "job", sun=False, lamp_body="glass")
+    jobs.append(RenderJob(RenderRequest(path, device="cpu"), events, CONFIG, probe, cache))
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == ["loading"]
+    assert_stopped_before_rendering(done, tmp_path / "job", started)
+    assert cache.fingerprint is None
+    assert not (tmp_path / "job" / "lux" / scene_loader.GLOW_MAP_FILE).exists()
 
 
 def test_a_stop_while_the_package_is_parsed_ends_before_building(tmp_path, probe, monkeypatch):
@@ -882,6 +908,62 @@ def test_one_oidn_run_per_job(tmp_path, probe):
     done, _, _ = render(package(tmp_path / "job"), probe, device="cpu", denoise=True)
     assert done["type"] == "done", done
     assert oidn_runs(tmp_path / "job") == 1
+
+
+def test_UC_20_the_oidn_step_takes_the_configured_sharpness():
+    """LuxCore's INTEL_OIDN blends `sharpness` x (raw - denoised) back; the renderer sets it from config (0: none)."""
+    assert CONFIG.tunables["render"]["denoiseSharpness"] == 0.0
+    for gpu in (True, False):
+        assert luxcore_settings(gpu=gpu, denoise=True).Get("film.imagepipelines.1.0.sharpness").GetFloat() == 0.0
+        other = {**CONFIG.tunables, "render": {**CONFIG.tunables["render"], "denoiseSharpness": 0.1}}
+        assert luxcore_settings(gpu=gpu, denoise=True, tunables=other).Get(
+            "film.imagepipelines.1.0.sharpness").GetFloat() == pytest.approx(0.1)
+        assert not any(name.endswith(".sharpness")
+                       for name in luxcore_settings(gpu=gpu, denoise=False).GetAllNames("film.imagepipelines."))
+
+
+def denoised_and_raw_pipelines(tmp_path, tunables):
+    """Renders the fixture room (no sun) on the CPU to 16 samples per pixel with the job's own denoising settings plus
+    two extra pipelines on the same film, pure OIDN (sharpness 0.0, index 2) and the raw film (index 3), each read
+    through a film output of its own; returns the job's linear pipeline (1) and those two, as float64 arrays."""
+    pkg = engine.parse_package(engine.read_package(fixturegen.make_package(tmp_path / "pkg", sun=False)))
+    scene, _ = engine.build_scene(pkg, tmp_path / "work", CONFIG)
+    settings = luxcore_settings(gpu=False, denoise=True, tunables=tunables)
+    extra = {"batch.haltspp": 16,
+             "film.imagepipelines.2.0.type": "INTEL_OIDN", "film.imagepipelines.2.0.sharpness": 0.0,
+             "film.imagepipelines.3.0.type": "TONEMAP_LINEAR", "film.imagepipelines.3.0.scale": 1.0}
+    for number, index in ((20, 1), (21, 2), (22, 3)):  # output numbers the job (film_outputs) does not use
+        extra |= {f"film.outputs.{number}.type": "RGB_IMAGEPIPELINE", f"film.outputs.{number}.index": index,
+                  f"film.outputs.{number}.filename": str(tmp_path / f"pipeline-{index}.exr")}
+    for name, value in extra.items():
+        settings.Set(pyluxcore.Property(name, value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    session.Start()
+    while not session.HasDone():
+        time.sleep(0.05)
+        session.UpdateStats()
+    session.Stop()
+    film = session.GetFilm()
+    images = []
+    for index in (1, 2, 3):
+        image = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, image, index)
+        images.append(image.astype(np.float64))
+    return images
+
+
+def test_UC_20_AC_20_1_the_denoised_image_holds_none_of_the_raw_film(tmp_path, probe):
+    """LuxCore's default sharpness 0.1 put a tenth of the raw pixel back (each firefly at a tenth of its strength). With
+    the configured 0 the job's denoised image (pipeline 1) is pure OIDN (an extra pipeline at sharpness 0, on the same
+    film); with sharpness 0.1 it is that plus 0.1 x (raw - denoised), so LuxCore honours the property and the 0 case is
+    not vacuous (the Plan 5 trial's sharpness_check fitted 0.1000)."""
+    job, pure, raw = denoised_and_raw_pipelines(tmp_path / "zero", CONFIG.tunables)
+    assert np.abs(job - pure).max() <= 1e-5 * raw.max()
+    assert np.abs(raw - pure).mean() > 0  # the raw film differs from the denoised one, so the check can fail
+    tenth = {**CONFIG.tunables, "render": {**CONFIG.tunables["render"], "denoiseSharpness": 0.1}}
+    job, pure, raw = denoised_and_raw_pipelines(tmp_path / "tenth", tenth)
+    assert np.abs(raw - pure).mean() > 0
+    assert np.abs(job - (pure + 0.1 * (raw - pure))).max() <= 1e-4 * raw.max()
 
 
 def no_rendering(*args, **kwargs):

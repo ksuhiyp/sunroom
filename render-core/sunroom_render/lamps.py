@@ -21,10 +21,13 @@ object (`objects[].nodes`), and the first hit of each ray says what surrounds th
   source sits on. A lamp object has one cover, of all its covered sources, and a glass primitive belongs to one cover. Its
   colour is the sources' watts in their colours times what gets out today: `passed` plus the rays that miss. These are
   the first hits, for tools: what glows is planned by `plan_glows`, below.
-- **Bulb**: a mesh the source sits on, glass or opaque, is the bulb when `lamps.sitsOnGlows` (it emits the source's watts, and
-  no sphere is added); with `sitsOnGlows` 0 it stays as drawn and the sphere bulb has the radius `lamps.bulbMinRadius_m`
-  only, so it reaches out of that mesh by no more than the floor. Without such a mesh the bulb is a sphere of radius
-  max(`lamps.bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` x d)), so it stays inside its body.
+- **Bulb**: a mesh the source sits on, glass or opaque, is the bulb when `lamps.sitsOnGlows` and the mesh is bulb-sized: the
+  half diagonal of its bounding box (`_bounding_radius`) at most `lamps.bulbMeshRadiusFactor` x the light's `radius_m` (it
+  emits the source's watts, and no sphere is added; a light of radius 0 has no such mesh). A mesh the source sits on that is
+  not the bulb (with `sitsOnGlows` 0, or a shade or globe larger than a bulb) stays as drawn. When none of the meshes it sits
+  on is the bulb, the sphere bulb has the radius `lamps.bulbMinRadius_m` only, so it reaches out of them by no more than the
+  floor; when one is, no sphere is added, and a larger mesh it also sits on stays as drawn. Without a mesh it sits on, the
+  bulb is a sphere of radius max(`lamps.bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` x d)), so it stays inside its body.
 
 The plan never changes the package.
 
@@ -33,8 +36,9 @@ sphere light, so the room is lit as before; the lamp's own glass is drawn as bef
 A cover glows on the glass its light *leaves* through, not the glass it meets first: its sources cast the same rays
 through the body, a ray that crosses only glass gives the primitive it leaves by its watts times what the glass passes, a
 ray that meets an opaque part first bounces off it (`lamps.coverBounceRays` rays), and a glass primitive that at least
-`lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles (`Glow`). A mesh a bulb-kind source
-sits on glows, all of it, with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader draws the
+`lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles (`Glow`). A bulb-sized mesh a bulb-kind
+source sits on (`SourcePlan.bulb_mesh`: its bounding radius at most `lamps.bulbMeshRadiusFactor` x `radius_m`) glows, all of it,
+with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader draws the
 glowing triangles as the package does, and takes the sphere bulb's radius (`bulb_radius_m`, drawn with `icosphere`).
 """
 from dataclasses import dataclass
@@ -79,7 +83,7 @@ class SourcePlan:
     passed: tuple[float, float, float]  # per channel, the mean over all rays of the product of kt for glass-first rays
     cover: tuple[int, ...]  # primitive indices of the glass this source covers (kind COVER)
     sits_on: tuple[int, ...]  # primitives the source sits on
-    bulb_mesh: tuple[int, ...]  # the sits-on primitives, glass or opaque, that emit as the bulb (kind BULB, `sitsOnGlows`)
+    bulb_mesh: tuple[int, ...]  # the sits-on primitives, glass or opaque, that emit as the bulb: bulb-sized (kind BULB, `sitsOnGlows`)
     bulb_radius_m: float | None  # the sphere bulb's radius (kind BULB without `bulb_mesh`)
     nearest_m: float | None  # d: the distance to the nearest triangle of the body, sits-on primitives left out
 
@@ -278,6 +282,15 @@ class _Body:
     kt: list  # per primitive: what its glass lets through per channel, or None when it is not glass
 
 
+def _bounding_radius(tris: np.ndarray) -> float:
+    """Half the diagonal of the axis-aligned bounding box of `tris` (T, 3, 3), in the units they are in (metres, world space,
+    as `_Body.tris` holds them): the size of a mesh for the bulb-size check. 0 for no triangles."""
+    if not len(tris):
+        return 0.0
+    points = tris.reshape(-1, 3)
+    return float(0.5 * np.linalg.norm(points.max(axis=0) - points.min(axis=0)))
+
+
 # -- planning one source -------------------------------------------------------------------------------------------------
 
 def _unplanned(index: int, off: bool) -> SourcePlan:
@@ -313,7 +326,12 @@ def _plan_source(index: int, light: dict, world: _World, settings: dict) -> Sour
         cover |= sits_on_glass  # a glass mesh the source sits on joins its cover
     else:
         cover = set()  # a bulb has no cover: the glass of its body stays plain glass
-    bulb_mesh = sits_on_meshes if kind == BULB and settings["sitsOnGlows"] else ()  # an opaque cover's socket stays as drawn
+    bulb_mesh = ()  # an opaque cover's socket stays as drawn, and so does a mesh larger than a bulb
+    if kind == BULB and settings["sitsOnGlows"]:
+        largest_m = settings["bulbMeshRadiusFactor"] * float(light["radius_m"])  # a light of radius 0: no mesh is that small
+        if largest_m > 0:
+            bulb_mesh = tuple(body.primitives[k] for k in np.flatnonzero(sits_on)
+                              if _bounding_radius(body.tris[body.owner == k]) <= largest_m)
     radius = None
     if kind == BULB and not bulb_mesh:
         if sits_on_meshes:  # it stays as drawn: a sphere on its surface may reach out of it by the floor only

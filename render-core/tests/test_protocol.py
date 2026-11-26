@@ -25,7 +25,7 @@ from sunroom_render.config import load_config
 from sunroom_render.linear_image import LinearImage
 
 CONFIG = load_config()
-RENDERER_VERSION = "0.5.0"  # Phase 2 Plan 4: glowing lamps (AC-11-4), the sky's bounce in the white point (AC-31-5) (the plugin still needs 0.3.0)
+RENDERER_VERSION = "0.6.0"  # Phase 2 Plan 5: the denoiser blends none of the raw film back (UC-20, AC-20-1) (the plugin still needs 0.3.0)
 TH02 = CONFIG.thresholds["TH-02"]["value"]  # hello time limit, s
 TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
 READ_TIMEOUT_S = 60  # test slack: longest wait for any one line (the longest quiet period is a CPU render's start)

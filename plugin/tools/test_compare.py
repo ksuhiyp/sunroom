@@ -1613,3 +1613,143 @@ def test_UC_41_main_exits_1_when_a_lamp_case_has_no_glow_off_render(tmp_path, mo
     assert any("counts as failed" in note for note in printed["example7-lamps-night"]["notes"])
     assert printed["example7"]["matchedEV"] is not None
     assert compare.main(["--cases", "example7"]) == 0  # the plain case alone is unaffected
+
+
+# ---- Plan 5 Task 4: the dots per case, and the light against the previous run (UC-41) ----
+
+def dots_image(faint=0, strong=0, per_row=40):
+    """An 8-bit grey 128 image (LOOK_IMAGE_SIZE) with `faint` dots 20 codes up (dots at 16, not at 32) and `strong` ones
+    40 up (dots at both), 8 px apart in rows 12 px apart, so no 5 x 5 window holds two."""
+    width, height = compare.LOOK_IMAGE_SIZE
+    rgb8 = np.full((height, width, 3), 128, dtype=np.uint8)
+    for k in range(faint + strong):
+        rgb8[10 + 12 * (k // per_row), 10 + 8 * (k % per_row)] += 20 if k < faint else 40
+    return rgb8
+
+
+def add_measure(run: Path, case: str, albedo, emission=None):
+    """A gpu/measure.npz for a case folder: direct light (albedo x 10), `albedo`, `emission` (none by default) and a
+    zero indirect layer, as float32 (height, width, 3)."""
+    albedo = np.ascontiguousarray(albedo, dtype=np.float32)
+    layers = {"direct": albedo * 10, "albedo": albedo,
+              "emission": np.zeros_like(albedo) if emission is None else np.ascontiguousarray(emission, np.float32),
+              "indirect": np.zeros_like(albedo)}
+    with open(run / case / "gpu" / "measure.npz", "wb") as file:
+        np.savez(file, **layers)
+
+
+def test_UC_41_the_summary_reports_the_dots_per_case_and_the_light_flat_ones_when_there_is_a_measure(tmp_path):
+    """dots[case] = {frame16, frame32, lightFlat16}: the dots of the GPU display image at 16 and at 32 codes over the
+    whole frame, and the 16-code ones on the light flat albedo (clean_check.light_flat_mask of measure.npz's albedo);
+    lightFlat16 is None for a case without measure.npz."""
+    run = tmp_path / "run"
+    width, height = compare.LOOK_IMAGE_SIZE
+    image = dots_image(faint=30, strong=50)  # 80 dots at 16 codes, 50 of them at 32; rows 10..70 of the image
+    write_rgb8_case(run, "no-measure", image)
+    write_rgb8_case(run, "with-measure", image)
+    albedo = np.full((height, width, 3), 0.8, dtype=np.float32)  # a light flat wall ...
+    albedo[:, width // 2:] = 0.1  # ... on the left half; a dark surface on the right
+    add_measure(run, "with-measure", albedo)
+    wide = dots_image()  # 60 dots 30 codes up (dots at 16, not at 32) in one row, 16 px apart from x = 10 to 954:
+    for k in range(60):  # 32 on the wall (x < 512), 28 on the dark surface ...
+        wide[100, 10 + 16 * k] += 30
+    wide[100, 510] += 30  # ... and one two pixels from where they meet: its window holds both, so it is not flat
+    write_rgb8_case(run, "straddles", wide)
+    add_measure(run, "straddles", albedo)
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+
+    assert set(summary["dots"]) == {"no-measure", "with-measure", "straddles"}
+    assert summary["dots"]["no-measure"] == {"frame16": 80, "frame32": 50, "lightFlat16": None}
+    assert summary["dots"]["with-measure"] == {"frame16": 80, "frame32": 50, "lightFlat16": 80}  # all on the wall
+    mask = clean_check.dot_mask(wide, 16)
+    on_wall = int((mask & clean_check.light_flat_mask(albedo)).sum())
+    assert summary["dots"]["straddles"] == {"frame16": int(mask.sum()), "frame32": 0, "lightFlat16": on_wall}
+    assert int(mask.sum()) == 61 and on_wall == 32
+    assert [note for note in summary["notes"] if note.startswith("no-measure: no measure.npz")]  # said already
+    assert not [name for name in summary["checks"] if name.startswith("dots")]  # a figure, not a mark
+
+
+def test_UC_41_the_dots_are_those_of_the_toned_image_and_none_in_a_flat_one(tmp_path):
+    run = tmp_path / "run"
+    image = dotty_case(run, "dotty", 2, sun=True)
+    write_rgb8_case(run, "flat", noisy_image())
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    assert summary["dots"]["dotty"] == {"frame16": 2 * 3072, "frame32": 2 * 3072, "lightFlat16": None}
+    assert summary["dots"]["dotty"]["frame16"] == int(clean_check.dot_mask(image, 16).sum())
+    assert summary["dots"]["flat"] == {"frame16": 0, "frame32": 0, "lightFlat16": None}
+
+
+def test_UC_41_against_previous_is_the_light_of_the_new_render_over_the_previous_ones(tmp_path):
+    """meanLuminance: the mean Rec. 709 luma of this render's final.npz radiance over the previous render's; emitters:
+    the same ratio over the pixels where this render's measure.npz emission luma is above 0 (None when there are none,
+    or no measure.npz). The function takes the two job folders, so Task 6 can call it on calibration cases."""
+    height, width = SMALL
+    rng = np.random.default_rng(5)
+    before = rng.uniform(0.1, 2.0, (height, width, 3)).astype(np.float32)
+    emission = np.zeros((height, width, 3), dtype=np.float32)
+    emission[:10, :12] = (3.0, 2.0, 1.0)  # the emitter pixels: the top left corner
+    layers = (before * 10, np.full_like(before, 0.5), emission)
+    after = before * np.float32(1.02)
+    after[:10, :12] *= np.float32(0.95 / 1.02)  # the emitters 5 % darker, the rest 2 % brighter
+    previous, run = tmp_path / "previous", tmp_path / "run"
+    write_case(previous, "room", before, layers=layers)
+    write_case(run, "room", after, layers=layers)
+
+    figures = compare.against_previous(run / "room" / "gpu", previous / "room" / "gpu")
+
+    assert set(figures) == {"meanLuminance", "emitters"}
+    y_before, y_after = compare.luminance(before), compare.luminance(after)
+    assert figures["meanLuminance"] == pytest.approx(y_after.mean() / y_before.mean())
+    assert figures["emitters"] == pytest.approx(y_after[:10, :12].mean() / y_before[:10, :12].mean())
+    assert figures["emitters"] == pytest.approx(0.95, abs=1e-6)
+    # the emission is this run's: the previous run's measure.npz is not read (it may have none, as a 0.4.0 job)
+    (previous / "room" / "gpu" / "measure.npz").unlink()
+    assert compare.against_previous(run / "room" / "gpu", previous / "room" / "gpu") == figures
+    # no emitter pixels, or no measure.npz: no emitter figure, the mean's all the same
+    write_case(tmp_path / "dark-run", "room", after, layers=(layers[0], layers[1], np.zeros_like(emission)))
+    assert compare.against_previous(tmp_path / "dark-run" / "room" / "gpu", previous / "room" / "gpu") == {
+        "meanLuminance": pytest.approx(figures["meanLuminance"]), "emitters": None}
+    write_case(tmp_path / "bare-run", "room", after)
+    assert compare.against_previous(tmp_path / "bare-run" / "room" / "gpu", previous / "room" / "gpu") == {
+        "meanLuminance": pytest.approx(figures["meanLuminance"]), "emitters": None}
+    # a previous render of no light, or of another size, gives no ratio rather than a division by 0 or a broadcast error
+    write_case(tmp_path / "black", "room", np.zeros_like(before), layers=layers)
+    assert compare.against_previous(run / "room" / "gpu", tmp_path / "black" / "room" / "gpu") == {
+        "meanLuminance": None, "emitters": None}
+    write_case(tmp_path / "other-size", "room", np.full((20, 30, 3), 0.5, dtype=np.float32))
+    other = compare.against_previous(run / "room" / "gpu", tmp_path / "other-size" / "room" / "gpu")
+    assert other["meanLuminance"] == pytest.approx(y_after.mean() / (0.5 * 1.0)) and other["emitters"] is None
+
+
+def test_UC_41_the_summary_reports_against_previous_per_case_in_both_runs_and_it_is_no_mark(tmp_path):
+    """With --previous: identical runs give 1.0 and a run whose radiance is scaled by 1.02 gives 1.02; a case missing
+    from the previous run has no entry; without --previous there is no `againstPrevious`. Neither it nor `dots` adds a
+    mark, so a run that is 3 times darker than the previous one fails nothing new."""
+    height, width = SMALL
+    radiance = np.random.default_rng(8).uniform(0.2, 1.0, (height, width, 3)).astype(np.float32)
+    emission = np.zeros_like(radiance)
+    emission[:8, :8] = 1.0
+    layers = (radiance * 10, np.full_like(radiance, 0.5), emission)
+    previous, same, brighter, darker = (tmp_path / name for name in ("previous", "same", "brighter", "darker"))
+    for folder, scale in ((previous, 1.0), (same, 1.0), (brighter, 1.02), (darker, 1 / 3)):
+        write_case(folder, "room", radiance * np.float32(scale), layers=layers, tonemap="linear")
+    write_case(previous, "night-room", radiance, layers=layers, sun=False, tonemap="linear")
+    for folder in (same, brighter, darker):
+        write_case(folder, "only-here", radiance, layers=layers, tonemap="linear")
+
+    results = {folder.name: compare.look_summary(folder, TUNABLES_FOR_LOOK, previous=previous)
+               for folder in (same, brighter, darker)}
+
+    assert results["same"]["againstPrevious"]["room"] == {"meanLuminance": pytest.approx(1.0),
+                                                          "emitters": pytest.approx(1.0)}
+    assert results["brighter"]["againstPrevious"]["room"] == {"meanLuminance": pytest.approx(1.02, abs=1e-6),
+                                                              "emitters": pytest.approx(1.02, abs=1e-6)}
+    assert results["darker"]["againstPrevious"]["room"]["meanLuminance"] == pytest.approx(1 / 3, abs=1e-6)
+    for result in results.values():
+        assert set(result["againstPrevious"]) == {"room"}  # only-here is in no previous run, night-room in no new one
+    assert "againstPrevious" not in compare.look_summary(same, TUNABLES_FOR_LOOK)
+    for result in results.values():
+        assert not [name for name in result["checks"] if name.startswith(("againstPrevious", "dots"))]
+        assert not [name for name in result["failed"] if name.startswith(("againstPrevious", "dots"))]
+    assert results["darker"]["failed"] == results["same"]["failed"]  # a third of the light moves no mark

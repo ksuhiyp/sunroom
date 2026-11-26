@@ -40,6 +40,8 @@ REVERSED_COPY_OFFSET_M = 1e-4
 # `<work>/lux/` when a scene has lamps that glow (any size gives the same radiance, measured)
 GLOW_MAP_FILE = "glow-both-sides.png"
 GLOW_MAP_SIZE = (4, 2)
+# The note when lamp planning raises (`_add_lamps`): the scene is built as `lamps.glow` 0 builds it, and says so
+LAMP_PLANNING_FAILED = "lamps: planning failed ({error}); the lamps are drawn without their glow"
 
 
 class LoadStopped(Exception):
@@ -81,9 +83,10 @@ def build_scene(pkg: Package, work: Path, config: Config,
     """The LuxCore scene of `pkg`; its textures go under `<work>/lux/`. Raises nothing for a broken texture: the
     material keeps its base colour and a note says so.
 
-    `should_stop()` is asked before each texture, before each primitive and before the scene is parsed; when it answers
-    yes the build ends with `LoadStopped` (a stop asked while a big home loads is then seen within one texture or one
-    primitive, not at the end). LuxCore's `Parse` of the whole scene cannot be interrupted.
+    `should_stop()` is asked before each texture, between the steps of the lamps' planning and before each glow and bulb
+    they define (`_add_lamps`), before each primitive and before the scene is parsed; when it answers yes the build ends
+    with `LoadStopped` (a stop asked while a big home loads is then seen within one texture or one primitive, not at the
+    end). LuxCore's `Parse` of the whole scene cannot be interrupted, nor can one step of the lamps' planning.
     """
     lux = Path(work).absolute() / "lux"
     lux.mkdir(parents=True, exist_ok=True)
@@ -95,7 +98,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files, texture_peaks,
                                              config.tunables, notes)
     lamp_covers, lamp_bulbs, remainders = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables,
-                                                     emitters, notes)
+                                                     emitters, notes, should_stop)
     triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables, should_stop,
                                      emitters, remainders)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
@@ -260,7 +263,7 @@ class _Lamps(NamedTuple):
 
 def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package, lux: Path,
                texture_files: dict[int, Path], texture_peaks: dict[int, tuple[float, float, float]], tunables: dict,
-               mesh_lights: dict[int, str], notes: list[str]) -> _Lamps:
+               mesh_lights: dict[int, str], notes: list[str], should_stop: Callable[[], bool]) -> _Lamps:
     """Lamps that are on glow for the camera (AC-11-4; Plan 4 spec section 12, "keep-archglow"). Every `lights.point[]`
     entry stays the sphere light it was (`_add_point_lights`), so the room's light, shadows and reflections are renderer
     0.4.0's; what is added here lights nothing and is seen by the camera only.
@@ -276,16 +279,37 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     sphere bulb (`bulb_radius_m`) gets mesh, object and material `b<k>` (k its index in `lights.point`): a `lamps.icosphere`
     of that radius at its position, of `materials.bulb_props`, which every ray but the camera's goes through. A primitive
     that is a mesh light (`mesh_lights`) is left to it, with a note. `lamps.glow` 0 adds nothing and plans nothing:
-    renderer 0.4.0's lamps. Returns the covers that glow, the bulb-kind sources shown as a bulb, and the remainders."""
+    renderer 0.4.0's lamps. Returns the covers that glow, the bulb-kind sources shown as a bulb, and the remainders.
+
+    `should_stop()` is asked before `plan_lamps`, after it, after `plan_glows` and before each glow and each sphere bulb
+    defined; on yes this raises `LoadStopped` (AC-07-1: one planning step cannot be interrupted, so a stop that comes
+    during it is seen when it returns, and nothing glowing is written before then). A planning step that raises anything
+    else costs the lamps their glow, not the render (AC-11-4): `LAMP_PLANNING_FAILED` goes in `notes` and the result is
+    that of `lamps.glow` 0, `_Lamps(0, 0, {})`, returned before the glow map is written. Only the planning is
+    guarded (the two calls and the stop check between them): an error while the glows are defined is a bug that must be
+    seen, and a `LoadStopped` is never a planning error."""
     settings = tunables["lamps"]
     if not settings["glow"]:
         return _Lamps(0, 0, {})
     lights = pkg.render["lights"].get("point", [])
     materials = pkg.gltf.json.get("materials", [])
-    plans, covers = lamps.plan_lamps(pkg, tunables)
+    if should_stop():
+        raise LoadStopped
+    try:
+        plans, covers = lamps.plan_lamps(pkg, tunables)
+        if should_stop():
+            raise LoadStopped
+        planned = lamps.plan_glows(pkg, plans, covers, tunables)
+    except LoadStopped:
+        raise
+    except Exception as error:
+        notes.append(LAMP_PLANNING_FAILED.format(error=f"{type(error).__name__}: {error}"))
+        return _Lamps(0, 0, {})
+    if should_stop():
+        raise LoadStopped
     efficacy = float(tunables["lightUnits"]["luminousEfficacy_lm_per_W"])
     glows = []
-    for glow in lamps.plan_glows(pkg, plans, covers, tunables):
+    for glow in planned:
         if glow.primitive in mesh_lights:
             notes.append(f"lamp primitive {glow.primitive} is a mesh light: it glows as the mesh light only")
         else:
@@ -298,6 +322,8 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     bulbs_shown: set[int] = set()
     remainders: dict[int, np.ndarray] = {}
     for glow in glows:
+        if should_stop():
+            raise LoadStopped
         prim = pkg.gltf.primitives[glow.primitive]
         name = f"g{glow.primitive}"
         values = material_props(name, {} if prim.material is None else materials[prim.material], texture_files, tunables,
@@ -315,6 +341,8 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         else:
             covers_shown.add(glow.sources)
     for plan in spheres:
+        if should_stop():
+            raise LoadStopped
         light = lights[plan.index]
         positions, indices = lamps.icosphere(light["position"], plan.bulb_radius_m, settings["bulbSubdivisions"])
         name = f"b{plan.index}"

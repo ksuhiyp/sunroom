@@ -372,3 +372,83 @@ def test_AC_12_3_measure_reports_the_pane_noise_of_a_sky_picture_render(tmp_path
     assert result["paneNoise"] == pytest.approx((72 + 8 * 9) / clean_check.pane_region(mask).sum(), abs=1e-3)
     plain = clean_check.measure(write_render(tmp_path / "night", grey(96, 128), np.ones((96, 128, 3))), None)
     assert plain["paneNoise"] is None and "measureNotes" not in plain
+
+
+# ---- dots and light flat albedo (UC-41): the figures compare.py --summary reports per case (Plan 5 Task 4) ----
+
+def test_UC_41_a_dot_is_a_pixel_more_than_step_codes_above_its_5x5_median():
+    """A grey 9 x 9 image with one pixel 17 codes up and one 16 up: with step 16 only the first is a dot (strictly
+    more than the step). Grey 128 is the case float arithmetic gets wrong: the luma of 144 is 144.00000000000003, so
+    its excess over 128 is 16.00000000000003 and a float comparison would count it."""
+    image = grey(9, 9)
+    image[2, 2] += 17
+    image[6, 6] += 16
+    mask = clean_check.dot_mask(image, 16)
+    assert mask.dtype == bool and mask.shape == (9, 9)
+    assert [tuple(point) for point in np.argwhere(mask)] == [(2, 2)]
+    assert [tuple(point) for point in np.argwhere(clean_check.dot_mask(image, 15))] == [(2, 2), (6, 6)]
+    assert not clean_check.dot_mask(image, 17).any()
+
+
+def test_UC_41_the_median_of_the_5x5_neighbourhood_is_robust_to_a_second_dot_and_pads_by_reflection():
+    """The median includes the centre and 24 neighbours: two dots in one 5 x 5 window do not hide each other (a mean
+    would), and a dot in the corner still has a full window (reflect padding), so it counts."""
+    image = grey(9, 9)
+    image[0, 0] += 40  # the corner
+    image[4, 4] += 40
+    image[4, 5] += 40  # two neighbours: 2 of 25 values, the median stays grey
+    assert {tuple(point) for point in np.argwhere(clean_check.dot_mask(image, 32))} == {(0, 0), (4, 4), (4, 5)}
+    block = grey(9, 9)
+    block[3:6, 3:6] += 40  # a 3 x 3 patch: 9 of 25 values, still under the half: the patch is dots
+    assert clean_check.dot_mask(block, 32).sum() == 9
+    big = grey(9, 9)
+    big[2:7, 2:7] += 40  # a 5 x 5 patch: its centre's window is all patch, so the centre is no dot
+    assert not clean_check.dot_mask(big, 32)[4, 4]
+
+
+def test_UC_41_the_luma_of_a_dot_is_the_rec709_luma_of_its_codes():
+    """A red pixel (200, 128, 128) over grey 128: its luma is 128 + 72 x 0.2126 = 143.31, 15.3 up: no dot at 16, and a
+    dot at 15. A green one (128, 200, 128) is 128 + 72 x 0.7152 = 179.5, 51.5 up."""
+    image = grey(9, 9)
+    image[2, 2] = (200, 128, 128)
+    image[6, 6] = (128, 200, 128)
+    assert {tuple(point) for point in np.argwhere(clean_check.dot_mask(image, 16))} == {(6, 6)}
+    assert {tuple(point) for point in np.argwhere(clean_check.dot_mask(image, 15))} == {(2, 2), (6, 6)}
+    assert {tuple(point) for point in np.argwhere(clean_check.dot_mask(image, 51))} == {(6, 6)}
+    assert not clean_check.dot_mask(image, 52).any()
+
+
+def test_UC_41_a_flat_grey_has_no_dots_and_an_image_smaller_than_the_window_is_read_by_reflection():
+    assert not clean_check.dot_mask(grey(30, 40), 0).any()
+    assert not clean_check.dot_mask(grey(2, 3), 0).any()
+
+
+def test_UC_41_light_flat_albedo_is_bright_and_even():
+    """A white even patch passes; a white patch with a 0.1 step inside does not (where a 5 x 5 window holds the step:
+    its range 0.1 is not under 10 % of the mean 0.95); a dark even patch does not."""
+    white = np.full((12, 16, 3), 0.9, dtype=np.float32)
+    assert clean_check.light_flat_mask(white).all()
+    stepped = white.copy()
+    stepped[:, 8:] = 1.0
+    mask = clean_check.light_flat_mask(stepped)
+    assert mask.dtype == bool and mask.shape == (12, 16)
+    assert not mask[:, 6:10].any()  # the windows that hold both sides: columns 6 to 9 (2 either side of the step)
+    assert mask[:, :6].all() and mask[:, 10:].all()
+    assert not clean_check.light_flat_mask(np.full((12, 16, 3), 0.3, dtype=np.float32)).any()
+
+
+def test_UC_41_light_flat_albedo_edges_of_the_definition():
+    """Brighter than 0.5 is strict, the luma is Rec. 709, and the evenness limit is 10 % of the window's mean: a pixel
+    0.03 over a 0.55 surface is even, 0.07 over it is not."""
+    assert not clean_check.light_flat_mask(np.full((8, 8, 3), 0.5, dtype=np.float32)).any()  # not above 0.5
+    assert clean_check.light_flat_mask(np.full((8, 8, 3), 0.51, dtype=np.float32)).all()
+    red = np.zeros((8, 8, 3), dtype=np.float32)
+    red[..., 0] = 1.0  # luma 0.2126
+    green = np.zeros((8, 8, 3), dtype=np.float32)
+    green[..., 1] = 1.0  # luma 0.7152
+    assert not clean_check.light_flat_mask(red).any() and clean_check.light_flat_mask(green).all()
+    ripple = np.full((8, 8), 0.55, dtype=np.float32)
+    ripple[3, 3] += 0.03
+    assert clean_check.light_flat_mask(np.repeat(ripple[..., None], 3, axis=-1))[3, 3]  # 0.03 < 0.1 x 0.55
+    ripple[3, 3] += 0.04  # 0.07 over its neighbours: more than 10 % of the window's mean, about 0.055
+    assert not clean_check.light_flat_mask(np.repeat(ripple[..., None], 3, axis=-1))[3, 3]

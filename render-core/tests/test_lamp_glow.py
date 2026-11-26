@@ -272,6 +272,23 @@ def test_AC_11_4_a_source_sitting_on_its_bulb_mesh_makes_that_mesh_glow(tmp_path
     assert np.count_nonzero(emission > 0) >= 9
 
 
+@pytest.mark.parametrize("body, bulb_meshes", [("bare", 0), ("sits-on", 1)])
+def test_AC_11_4_a_shade_sized_mesh_a_source_sits_on_does_not_glow(tmp_path, body, bulb_meshes):
+    """A source on the bottom of a mesh far larger than its bulb (a shade or a globe it stands on): the mesh keeps its look and
+    only a mesh of the bulb's size glows."""
+    pkg = lamp_package(tmp_path, body, camera=GLOW_CAMERA)
+    radius = (TUNABLES["lamps"]["bulbMeshRadiusFactor"] + 1) * fixturegen.LAMP_RADIUS_M
+    positions, indices, _ = fixturegen._icosphere(np.array(fixturegen.LAMP) + (0, 0, radius), radius, 2)
+    node = pkg.gltf.primitives[lamp_primitives(pkg)[0]].node
+    pkg.gltf.primitives.append(Primitive(np.asarray(positions, dtype=np.float32), None, None,
+                                         np.asarray(indices, dtype=np.uint32), None, node))
+    big = len(pkg.gltf.primitives) - 1
+    plans, _, glows = glows_of(pkg)
+    assert big in plans[0].sits_on and big not in plans[0].bulb_mesh
+    assert big not in {glow.primitive for glow in glows}
+    assert len([glow for glow in glows if glow.bulb]) == bulb_meshes  # the ball, when there is one
+
+
 def test_AC_11_4_a_bulb_mesh_modelled_inside_out_glows_from_outside(tmp_path):
     """An opaque mesh stops a camera ray on either side and the glow is emitted from both, so a bulb mesh glows seen from
     outside however it is wound (17 of Alps Hotel's sits-on meshes face in, mostly)."""
@@ -363,6 +380,38 @@ def test_AC_11_4_a_lamp_glass_that_is_a_mesh_light_is_left_to_the_mesh_light(tmp
     props, stats = properties(pkg, tmp_path, GLOW_ON)
     assert not glow_objects(props) and props[f"scene.objects.o{globe}.material"] == f"e0_{globe}"
     assert any("mesh light" in note for note in stats.notes) and stats.lamp_covers == 0
+
+
+# -- planning that goes wrong ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("step", ["plan_lamps", "plan_glows"])
+def test_AC_11_4_a_lamp_planning_error_builds_the_glow_off_scene_and_says_so(tmp_path, monkeypatch, step):
+    """A planning step that raises costs the lamps their glow, not the render: the scene is built as `lamps.glow` 0 builds
+    it (every light as it was, nothing glowing written), and a note says what went wrong."""
+    pkg = lamp_package(tmp_path, "glass", camera=GLOW_CAMERA)
+    off, _ = properties(pkg, tmp_path, GLOW_OFF)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(lamps, step, boom)
+    props, stats = properties(pkg, tmp_path, GLOW_ON)
+    assert props == off
+    assert (stats.lamp_covers, stats.lamp_bulbs) == (0, 0)
+    assert scene_loader.LAMP_PLANNING_FAILED.format(error="RuntimeError: boom") in stats.notes
+
+
+def test_AC_11_4_a_stop_inside_lamp_planning_is_not_a_planning_error(tmp_path, monkeypatch):
+    """The planning guard passes a `LoadStopped` on: a Stop that surfaces from planning ends the load; it is not a
+    "planning failed" note on a scene that goes on being built."""
+    pkg = lamp_package(tmp_path, "glass", camera=GLOW_CAMERA)
+
+    def stopped(*args, **kwargs):
+        raise scene_loader.LoadStopped
+
+    monkeypatch.setattr(lamps, "plan_lamps", stopped)
+    with pytest.raises(scene_loader.LoadStopped):
+        build_scene(pkg, tmp_path, GLOW_ON)
 
 
 # -- the switch ----------------------------------------------------------------------------------------------------------

@@ -113,7 +113,8 @@ Written down in `docs/superpowers/specs/2026-11-22-phase2-plan3-eye-look-design.
 - **Night grain under Neutral** is 1.92 times the day's (AgX 0.715): Neutral's contrast pushes more night dots over the grain
   threshold. It belongs with IQ2 and IQ3 (Phase 3's presets or the sampling plan).
   **Done in Plan 5 (26 Nov): grain is 0 on every case of Plan 5's run, night and day** (renderer 0.6.0; Plan 4's run had up to
-  3.1e-3, `modern-flat-night-ceiling-off`), so `nightGrainOverDay` is null for want of a day grain to divide by (its bar
+  3.1e-3 over its 11 non-lamp cases, `modern-flat-night-ceiling-off`, and up to 6.96e-3 on its lamp cases,
+  `alps-hotel-lamps-night`), so `nightGrainOverDay` is null for want of a day grain to divide by (its bar
   `checks.nightGrainOverDayMax` 1.0 marks nothing failed).
 - **Band (b)** keeps two accepted misses (Example7 at night 33.7 %, Modern Flat at night 71.3 %). No `adaptation` meets all three
   pairs: moving the band, or the pair's definition (the ceiling light makes a night image about twice as bright, the band's
@@ -170,7 +171,7 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
     Example7 at dusk: the lamp-lit right wall and doorway GPU renders”); the dusk frames of 0.6.0 and 0.5.0 match (mean light 1.0008
     of Plan 4's), and the likely causes, not examined further, are the bright dusk sky through the windows, the automatic
     exposure and the glow at a quarter of its planned brightness. He chose “Backlog it” and “Add to that backlog item” and passed
-    both rules once asked whether Plan 5 changed any lamp. The cases to judge a fix on are `example7-lamps-day` and `example7-dusk`.
+    both rules when asked again (EX5 on the night cases, MT10 as “did Plan 5 change any lamp against Plan 4”). The cases to judge a fix on are `example7-lamps-day` and `example7-dusk`.
   - **Volume glass glows about four times brighter than archglass** (`render-core/sunroom_render/materials.py`,
     `camera_glow_props` :235; final review, Minor 6). Glass with `KHR_materials_volume` is drawn as `glass`, which stops every
     camera ray, so its glow shows at 100 %; archglass shows 25 to 75 %. Settle it with the frosted or full-brightness glow.
@@ -233,10 +234,14 @@ research and the scripts behind them are in `docs/audit/2026-11-25-luxcore-noise
 IQ3 passed, so it has no item here; Suhayb's two findings on the lamps are under “A frosted glow, and a glow at full planned
 brightness” above.
 
-- **The night-leather shine speckle (IQ2, SAMPLING).** With `sharpness` 0 the one real noise the trial found is the shine
-  speckle on dark leather at night: of the 178 dots on Example7's night sofa that carry no diffuse spike, 160 carry an
-  `INDIRECT_GLOSSY` spike on dark albedo, and 1 % repeat across seeds (the trial's classification, `results.md`, “Shine
-  classification of the dots”; design §1). It is small next to what Plan 5 removed and Suhayb passed IQ2. Ways, each needing a
+- **The night-leather shine speckle (IQ2, SAMPLING).** The trial's classification of the dots (`results.md`, “Shine classification
+  of the dots”; design §1) found shine speckle on dark leather at night in the render with `sharpness` 0.1 (renderer 0.5.0's, its
+  table A): Example7's night sofa had 466 dots, 178 of them with no diffuse spike, and 160 of those carried an `INDIRECT_GLOSSY`
+  spike on dark albedo, of which 1 % repeated at the same pixel in the other seed (the mark of noise, not structure). With
+  `sharpness` 0 (table B, the mean of two seeds) the sofa has 128 dots, 20 with no diffuse spike and none with a shine spike; over
+  the whole frame 880 of the 3,810 dots with no diffuse spike carry one (4,516 dots in all). Whether any speckle remains on the
+  night sofa at 0.6.0 was not measured (Plan 5's run counts dots without classifying them), and Suhayb passed IQ2, so this is a
+  watch item, small next to what Plan 5 removed. Ways, each needing a
   trial and new IQ1, IQ2 and EX5 verdicts: LuxCore's `firefly.sigma` when a release carries it (next item), BCD's spike filter
   before the denoiser (`filterspikes`, research §2.5, §2.6 and §4.1; +223 MB of VRAM, and it may blur fabric), or a dot filter
   (a code change that would now mostly hit real edges and weave).

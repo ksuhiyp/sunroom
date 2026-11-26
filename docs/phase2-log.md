@@ -2844,7 +2844,7 @@ line each, with what a wrong call would cost.
 - **Task 14 on sonnet, not haiku:** long multi-step runs with background waits and many numbers; haiku takes two to three times
   the turns. Cost: a few cents.
 - **`rent-A9` is compared from its 23 Nov package:** the home file changed on 24 Nov, so the comparison test, which checks the
-  registered hash, skips it; the package comes from the previous run (the exporter is unchanged: `git diff
+  registered hash, skips it (as Plan 5 found, it fails its hash assertion rather than skipping; see Plan 5); the package comes from the previous run (the exporter is unchanged: `git diff
   main..HEAD -- plugin/src/main` is empty) with its cached references, and `golden/local-scenes.json` is never edited. Cost: its
   row shows the 23 Nov home, the same home the previous run shows. Suhayb chose to keep it so (25 Nov).
 
@@ -2983,7 +2983,10 @@ anti-goals (§4; Task 6), Suhayb's verdicts of 26 Nov and “For Suhayb's judgem
 ### The trial in brief (25 Nov, brainstorm)
 
 Folder **`plan5-trial-20261125-212843\`** (`results.md`, `results.json`, `scripts\`, `crops\`; `notes\` holds the LuxCore research,
-`luxcore-research.md`, and the dot diagnosis of Plan 4's run `20261125-024031`). In git: the research as `docs/audit/2026-11-25-luxcore-noise-tools.md` and, in `docs/audit/luxcore-noise-tools/`, the trial's scripts and the diagnosis scripts, among them `sharpness_check.py` (one film, three pipelines: the raw film, OIDN's default and OIDN at `sharpness` 0, to show the blend). Suhayb sees white dots when he zooms on sofas,
+`luxcore-research.md`, and the dot diagnosis of Plan 4's run `20261125-024031`). In git: the research as
+`docs/audit/2026-11-25-luxcore-noise-tools.md` and, in `docs/audit/luxcore-noise-tools/`, the trial's scripts and the diagnosis
+scripts, among them `sharpness_check.py` (one film, three pipelines: the raw film, OIDN's default and OIDN at `sharpness` 0, to
+show the blend). Suhayb sees white dots when he zooms on sofas,
 walls and window frames. On walls, at night and in Modern Flat by day they are single-pixel fireflies in the raw indirect diffuse
 light; the denoiser cuts each about tenfold but LuxCore 2.10.1's `INTEL_OIDN` plugin blends `sharpness` (default **0.1**) of the
 raw, un-denoised pixel back (`out = denoised + sharpness × (raw − denoised)`), which leaves it more than 16 codes over its
@@ -3221,7 +3224,7 @@ Each rule was then asked again with the finding set aside: EX5 on the night case
 and both passed. Both findings are in the backlog's item on the glow (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`).
 
 **A stale label on the pages while the verdicts were asked.** The GPU before column's caption read “23 Nov (renderer 0.4.0), today's
-curve”, a caption fixed in `look_pages.py` that named the 23 Nov render whatever `--previous` was given; the image in the column is
+curve”, a caption hard-coded in `look_pages.py` that named the 23 Nov render whatever `--previous` was given; the image in the column is
 Plan 4's 25 Nov render (renderer 0.5.0). It was found in the EX5 round. The question text he answered named the right run and
 renderer, so the images he judged were the right ones; only the caption was wrong. Fixed in eb06742: `look_pages.py` names the
 previous run by its folder's date, and by its renderer when `--previous-renderer VERSION` is given (no run records its renderer
@@ -3282,12 +3285,14 @@ What stays for him to decide or to watch, each with its figures in the sections 
   bright strip. He passed IQ1, IQ2 and IQ3.
 - **Lamps by day and at dusk may read as unlit or dim** (his two findings, not from Plan 5; 0.5.0 shows them as 0.6.0 does): the glow at
   a quarter of its planned brightness, and the bright dusk sky with the automatic exposure. In the backlog.
-- **Dark leather at night keeps a shine speckle** (the trial: of the 178 dots on Example7's night sofa that carry no
-  diffuse spike, 160 carry an `INDIRECT_GLOSSY` spike; 1 % repeat across seeds). In the backlog.
+- **Dark leather at night may keep a shine speckle.** The trial's render with `sharpness` 0.1 had 466 dots on Example7's night
+  sofa, 178 with no diffuse spike and 160 of those with an `INDIRECT_GLOSSY` spike (1 % repeating across seeds); with `sharpness` 0
+  the sofa has 128 dots, 20 with no diffuse spike and none with a shine spike, and over the whole frame 880 of the 4,516 dots (of
+  the 3,810 with no diffuse spike) carry one. Whether any remains on the sofa at 0.6.0 was not measured. In the backlog.
 - **The night clamp** (`render.radianceClampNight` 1,600) still cuts the candle's and the open shade's bulbs to 6 to 9 % of their
   planned radiance; with the denoiser no longer putting fireflies back, a looser clamp is a backlog trial.
 
-**Left for the next plans** (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`, “Plan 5 update” and “From Plan 4”): the
+**Left for the next plans** (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`, “Plan 5 update”, “From Plan 5” and “From Plan 4”): the
 frosted glow and the glow at full planned brightness, now with his two findings; the night-leather shine speckle; the trial of a
 looser night clamp; the LuxCore release that carries `firefly.sigma`; `compare.py` recording the renderer version; bulbs hidden above
 Alps Hotel's shades; lamp coverage for inside-glass and bare lamps; `cw1` redefined while the cap stays; the `cw1` diagnosis script;

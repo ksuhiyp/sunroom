@@ -575,22 +575,48 @@ def _mirror_view(fov_deg):
     return {"position": tuple(position), "forward": tuple(image - position), "fov_deg": fov_deg}
 
 
-# (body, field of view, the box round the lamp's image): the globe 12 px across at 12 degrees; the bare stick's sphere
-# bulb (7.5 mm) about 5 px at 3 degrees, so a bulb that blocked light would darken the box to about 0.7 (measured)
-MIRROR_VIEWS = [("glass", 12.0, (slice(18, 30), slice(26, 38))), ("bare", 3.0, (slice(21, 28), slice(29, 36)))]
+# (body, field of view, the box round the lamp's image, whether its material is the one the glow-off build draws): the globe
+# 12 px across at 12 degrees; the bare stick's sphere bulb (7.5 mm) about 5 px at 3 degrees, so a bulb that blocked light
+# would darken the box to about 0.7 (measured). A cover's glass is stop-glass, which has no reflection (spec section 2.2)
+MIRROR_VIEWS = [("glass", 12.0, (slice(18, 30), slice(26, 38)), False), ("bare", 3.0, (slice(21, 28), slice(29, 36)), True)]
 
 
-@pytest.mark.parametrize("body, fov_deg, box", MIRROR_VIEWS, ids=["cover", "bulb"])
-def test_AC_11_4_a_mirror_shows_a_glowing_lamp_as_with_the_glow_off(tmp_path, body, fov_deg, box):
-    """Review Focus 1: the glow is hidden from mirror rays, and nothing of it stops them (no black ball where the lamp
-    is mirrored): a cover's glass is the glass it always was, and a sphere bulb's archglass lets them through."""
+def without_camera_emission(monkeypatch):
+    """From here on the scene loader builds every glow and sphere bulb without its emission (`camera_glow_props`, where
+    `scene_loader` and `materials.bulb_props` use it), their materials otherwise as they are."""
+    emitting = materials.camera_glow_props
+
+    def silent(name, colour, power_W, efficacy, both_sides):
+        return {key: value for key, value in emitting(name, colour, power_W, efficacy, both_sides).items() if ".emission" not in key}
+
+    monkeypatch.setattr(materials, "camera_glow_props", silent)
+    monkeypatch.setattr(scene_loader, "camera_glow_props", silent)
+
+
+@pytest.mark.parametrize("body, fov_deg, box, same_material", MIRROR_VIEWS, ids=["cover", "bulb"])
+def test_AC_11_4_a_mirror_shows_a_glowing_lamp_without_its_glow(tmp_path, monkeypatch, body, fov_deg, box, same_material):
+    """Review Focus 1, spec section 6.3: the glow is hidden from mirror rays, so a mirror shows a lamp's glass without its
+    glow: its image is that of the same build with the glow's emission left out (a cover's stop-glass stays: it loses the
+    reflections of the archglass it replaces, accepted in spec sections 2.2 and 12, so against the glow-off build the image
+    legitimately differs and that ratio is only printed). A sphere bulb is the same archglass with the glow on or off, which
+    lets mirror rays through (no black ball where the lamp is mirrored), so its image is also the glow-off build's."""
     pkg = lamp_package(tmp_path, body, camera=_mirror_view(fov_deg), mirror=True)
     on = render_layers(pkg, tmp_path, GLOW_ON, ROOM_SAMPLES)
     off = render_layers(pkg, tmp_path, GLOW_OFF, ROOM_SAMPLES, seed=SEED + 1)
     assert np.all(on["EMISSION"] == 0)  # only the mirror shows the lamp
-    ratio = luminance(on["RGB"])[box].mean() / luminance(off["RGB"])[box].mean()
-    print(f"mirror, {body}: the lamp's image glow on / off {ratio:.4f}")
-    assert abs(ratio - 1) <= CHANGE_MAX
+    emitters = lambda props: [name for name in props  # noqa: E731 - the glow's own materials that have an emission colour
+                              if name.startswith(("scene.materials.g", "scene.materials.b")) and name.endswith(".emission")]
+    assert emitters(properties(pkg, tmp_path, GLOW_ON)[0])
+    without_camera_emission(monkeypatch)
+    props, _ = properties(pkg, tmp_path, GLOW_ON)
+    assert glow_objects(props) and not emitters(props)  # the same glows and bulbs, none of them emitting
+    silent = render_layers(pkg, tmp_path, GLOW_ON, ROOM_SAMPLES, seed=SEED + 2)
+    image = lambda layers: luminance(layers["RGB"])[box].mean()  # noqa: E731
+    print(f"mirror, {body}: the lamp's image glow on / without its glow {image(on) / image(silent):.4f}, "
+          f"glow on / glow off build {image(on) / image(off):.4f}")
+    assert abs(image(on) / image(silent) - 1) <= CHANGE_MAX
+    if same_material:
+        assert abs(image(on) / image(off) - 1) <= CHANGE_MAX
 
 
 # -- counts, glass, speed --------------------------------------------------------------------------------------------------

@@ -3079,7 +3079,9 @@ The four calibration lamp homes (ruling R1 of the coordinator: `docs/audit/plan5
 | `calib-lamp-shade` | 1.0004 | 1.0003 | ceiling 1.0002 (1.0056), wall 1.0005 (1.0003) |
 
 All four pass the 0.90 bar and all eight lamp rows stay within TH-50; the closest to its bar is the opaque-glass home's wall, 1.0435
-(Plan 4 1.0113), which is a glow-on render against a separate glow-off render, so it carries render noise.
+(Plan 4 1.0113), which is a glow-on render against a separate glow-off render, so it carries render noise. `calib-lamp-bare`'s
+mean luminance, 1.0185, is outside 0.99 to 1.01, but the light bar is for each comparison case, not for the calibration homes:
+its bulb pixels carry the figure (emitters 1.0228) and its room light ratio at the lamp patches passes TH-50 (1.0014 and 0.9987).
 
 ### The marks (spec §4: no new entry in `failed`; the accepted misses not moved past by more than noise)
 
@@ -3088,6 +3090,10 @@ failed, none newly passed. They are the 13 Suhayb accepted on 25 Nov (“For Suh
 “noise”, so the reading used here: a value is within noise when it moved toward its bar or stayed, or moved further past it by no
 more than the same mark's own accepted movement between Plan 3's run and Plan 4's (TM5 on `example7` 1.29 to 1.21, 6.2 %; band (b)
 33.7 to 33.5 and 71.3 to 70.8 per cent). TM5 is a low percentile of the 8-bit image and moves in steps of about 0.07 code.
+`cw1:example7-lamps-day` and `cw1:tiny-flat-35m2` have no such earlier move (Plan 4 redefined `cw1`, and the lamp case is new
+in Plan 4), so for them the reading is the spread of the same mark's moves from Plan 4's run to this one over the other cases:
+the other six `cw1` marks moved −0.0081 to +0.0008 (none by more than 0.008), and the two cases' moves past their accepted
+values, +0.0032 and +0.0004, lie inside it. This reading is the coordinator's (ruling R7b); Suhayb calls whether it is noise.
 
 | Mark | Bar | Accepted 25 Nov | Plan 4's run | New | New against accepted | Direction |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -3108,13 +3114,13 @@ more than the same mark's own accepted movement between Plan 3's run and Plan 4'
 Nine of the 13 moved toward their bars or not at all, four moved a little further past (band (b) on `example7-night` 0.17 points, TM5
 on `example7` 0.066 code, the `cw1` marks on `tiny-flat-35m2` and `example7-lamps-day` 0.0004 and 0.0032): the largest relative move
 past is 5.4 %, under TM5's accepted 6.2 %. **All 13 are within noise.** TM5's movement between the two runs on all 14 cases runs from
-−0.07 to +0.68 code in both directions (`alps-hotel-lamps-night` +0.68, `modern-flat` +0.28), so a move of 0.07 to 0.21 code is the
-spread of the mark, not a trend.
+−0.07 to +0.68 code, mostly upward (`alps-hotel-lamps-night` +0.68, `modern-flat` +0.28); the moves of 0.07 to 0.21 code on
+the three accepted TM5 marks are judged within that spread, which is a judgement and not a measured noise level.
 
 - **Every `noise:<case>` mark passes (14 of 14).** The 11 day and night cases against Plan 4's run and the three lamp cases against
-  their own glow-off render: grain 0 and speckles 0 in every case (Plan 4's: grain up to 3.0e-3, speckles up to 152 on
-  `example7-night`), against limits of 3.0e-5 to 3.5e-3 and 10 to 177. The other marks that pass: `nightW:*` (the six night cases,
-  1.5e-7 to 5.9e-6 against the bar 0.005), `wallB:` on `example7` −4.5, `example7-low-sun` −2.8 and `example7-dusk` −6.6
+  their own glow-off render: grain 0 and speckles 0 in every case (Plan 4's: grain up to 3.1e-3 on `modern-flat-night-ceiling-off`,
+  speckles up to 152 on `example7-night`), against limits of 3.0e-5 to 3.5e-3 and 10 to 177. The other marks that pass: `nightW:*`
+  (the six night cases, 1.5e-7 to 5.9e-6 against the bar 0.005), `wallB:` on `example7` −4.5, `example7-low-sun` −2.8 and `example7-dusk` −6.6
   (minimum −8); `nightGrainOverDay` is null (every case's grain is 0, so there is no day grain to divide by).
 - **The m3 figures pass their bars** (the installed 0.6.0 on the RTX 3070 Ti, 26 Nov):
 
@@ -3156,15 +3162,18 @@ with today's definition. In the trial the light flat dots fell by 99.7 to 99.95 
 
 - **The light flat dots fall as in the trial on 13 of 14 cases:** 99.0 to 100 % (the trial's 99.7 to 99.95 %): 12 of the 14 now have
   at most 36 (0 to 36), `tiny-flat-35m2` has 109. **`alps-hotel` does not fall: 113 → 100 (−11.5 %), and its whole frame 17,201 →
-  16,936 (−1.5 %)**, where every other case falls by a fifth or more. Not a stop (the verdicts judge it). Crops, not in git:
-  `task6-crop-alps-hotel-prev-new.png` (the densest 128 × 96 px of the 100 dots at 5 ×, Plan 4 left, new right) and the whole
-  frames `task6-frames-alps-hotel-prev-new.png`, in the session's scratch folder, not kept. They show why: the grain on the wall is gone in the new crop, and in the densest tile (78 of
-  the 100 dots) what is left sits along the edge of a wall's shadow and of a thin bright strip across it, where the albedo is flat
-  and the picture has a real edge. `tiny-flat-35m2` (`task6-crop-tiny-flat-35m2-prev-new.png`, 66 of its 109 in the densest tile):
-  the speckle over the table top and the vase is gone, and no grain shows in the crop.
-- **The proposed [TH-53] (at most 100) is met by 13 of 14 cases, `alps-hotel` exactly (100), and missed by `tiny-flat-35m2` (109).**
-  The trial's four cases had 1 to 20; the bar was five times the worst of them. The proposal is Suhayb's to take or not and nothing
-  marks it (`checks` has no entry); the figure and the reason are in review.md §7.
+  16,936 (−1.5 %)**, where every other case falls by a fifth or more. Not a stop (the verdicts judge it). Crops, not in git, in
+  `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261126-005636\plan5-crops\`: `task6-crop-alps-hotel-prev-new.png` (the
+  densest 128 × 96 px tile of the 100 dots at 5 ×, Plan 4 left, new right) and the whole frames
+  `task6-frames-alps-hotel-prev-new.png` (half size, same order). They show why: the grain on the wall is gone in the new crop, and
+  in the densest tile (78 of the 100 dots) what is left sits along the edge of a wall's shadow and of a thin bright strip across
+  it, where the albedo is flat and the picture has a real edge. `tiny-flat-35m2` (`task6-crop-tiny-flat-35m2-prev-new.png` and
+  `task6-frames-tiny-flat-35m2-prev-new.png`; 66 of its 109 in the densest tile): the speckle over the table top and the vase is
+  gone, no grain shows in the crop, and a thin bright strip runs along the table edge. Only those densest tiles were looked at.
+- **The proposed [TH-53] (at most 100) is met by 13 of 14 cases, `alps-hotel` exactly (100, no margin: 101 would fail), and
+  missed by `tiny-flat-35m2` (109).** Alps Hotel's 113 in Plan 4's run would have failed it, so the bar tells its before from its
+  after, by 13 dots. The trial's four cases had 1 to 20; the bar was five times the worst of them. The proposal is Suhayb's to
+  take or not and nothing marks it (`checks` has no entry); the figure and the reason are in review.md §7.
 - The whole frame at 16 codes falls on every case (−1.5 % to −94.3 %) and at 32 codes on every case too (−1.4 % to −96.6 %): what
   stays is the thin edges, folds and weave of the trial's 8 × reference.
 - `rent-A9` (Suhayb's own home): 7,210 → 3,519 on the whole frame, 912 → 0 on the light flat surfaces; light 1.0002.

@@ -14,7 +14,7 @@ An emissive material (a light-source shape, `emissiveFactor`) is mapped by the s
 changes nothing. The light of a light-source shape comes from its `lights.mesh[]` entry, as `emission_props` (the scene
 loader adds it to the material of each primitive the entry covers). A lamp's glow, which only the camera sees and which
 lights nothing, is `camera_glow_props` added to its glass, which is drawn as `stop_glass_props` (Plan 6), and its bulb
-`bulb_props` (Plan 4, AC-11-4).
+`bulb_props` (Plan 4, stop-glass since Plan 6; AC-11-4).
 
 glTF defaults apply to absent fields. `metallicFactor` is not read: the contract writes metallic 1 only
 for mirrors, which are recognised by `extras.sh3d.kind`. Colours are linear already; images are sRGB.
@@ -56,9 +56,6 @@ MAX_KS = 0.999  # the base's compensation, 1 / (1 - ks), is taken at most at thi
 DEFAULT_IOR = 1.5  # KHR_materials_ior default
 UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's unlit outputs are for it
 UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
-# A camera-only bulb's archglass (`bulb_props`): an interior IOR just above 1 gives a Fresnel reflection of about 2.5e-7, so
-# LuxCore stops a ray at it now and then (where the camera sees the emission) while what it passes stays all but whole
-BULB_IOR = 1.001
 # A camera-only glow is emitted from both sides of its triangles (`camera_glow_props`) through a uniform emission map: LuxCore
 # 2.10.1 emits from the front only otherwise (its `emission.theta` stops at 90 degrees), and with a map it skips that test
 # (`TriangleLight_GetRadiance`). A mapped emitter's watts are spread over the whole sphere: measured, without the clamp,
@@ -274,15 +271,14 @@ def stop_glass_props(name: str, kt: Sequence[float], shadow: Sequence[float]) ->
 
 
 def bulb_props(name: str, colour: list[float], power_W: float, efficacy: float, both_sides: Path) -> dict[str, object]:
-    """Material `name` as a bulb only the camera sees and every other ray goes through (Plan 4): `archglass` passing all
-    (`kt` 1), reflecting `kr` 1 x the Fresnel term of an interior IOR of BULB_IOR, about 2.5e-7, plus `camera_glow_props`.
-    Entering it, LuxCore's archglass passes a ray through three times in four at 4/3 its weight and stops it the fourth
-    time, reflecting nearly nothing: on average a bounced or shadow ray goes on as if the bulb were not there (unbiased;
-    leaving it costs the same 2.5e-7), and a mirror shows what is behind it. A camera ray stopped there sees the bulb's
-    emission, so the bulb glows at a quarter of its emission over what is behind it."""
-    material = f"scene.materials.{name}"
-    return {f"{material}.type": "archglass", f"{material}.kt": [1.0, 1.0, 1.0], f"{material}.kr": [1.0, 1.0, 1.0],
-            f"{material}.interiorior": BULB_IOR, **camera_glow_props(name, colour, power_W, efficacy, both_sides)}
+    """Material `name` as a sphere bulb only the camera sees (Plan 4; stop-glass since Plan 6 spec section 6.2):
+    `stop_glass_props` passing everything (`kt` 1, `transparency.shadow` 1) plus `camera_glow_props`. Every camera ray stops at
+    it and picks up the bulb's emission, so it shows its planned radiance on every sample, then goes on through, as through
+    clear glass, to what is behind it. A shadow ray passes at its full weight, and a bounced ray meets the glass as `kt` 1
+    (the glow is hidden from it), so the sphere light still lights the room and a mirror shows what is behind the bulb. (The
+    archglass it replaces, at an interior IOR of 1.001, passed a ray three times in four and showed the bulb on the
+    fourth, so at a quarter of its radiance.)"""
+    return stop_glass_props(name, [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]) | camera_glow_props(name, colour, power_W, efficacy, both_sides)
 
 
 def _scale(texture: str, source: str, factor: float | list[float]) -> dict[str, object]:

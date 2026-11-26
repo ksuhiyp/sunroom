@@ -271,18 +271,20 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     From `lamps.plan_lamps` and `lamps.plan_glows`: the glowing triangles of each glowing primitive (the glass a cover's
     light leaves through, or a mesh a bulb-kind source sits on) become mesh, object and material `g<primitive>`, plus
     `camera_glow_props`: the glow's watts and colour, hidden from every bounced ray, never sampled as a light, and emitted
-    from both sides (through the white emission map `lux/GLOW_MAP_FILE`, written here). A mesh a bulb-kind source sits on is
-    drawn with the primitive's own material (`material_props`, as `_add_geometry` draws it). A cover's glass, drawn as glass
-    by `material_props`, becomes **stop-glass** (`materials.stop_glass_props`, Plan 6 spec section 6.1): glass at IOR 1 that
-    stops every camera ray on either side, so the glow shows at its planned radiance on every sample (the side only
-    matters for f), with the material's `kt` and `transparency.shadow` what a shadow ray passed before: `kt` x
-    `Glow.shadow_factor` for archglass (f, from `lamps.shadow_factor`: LuxCore takes archglass's side, and so what it lets
-    through, from the shading normal), black for `glass` (a volume glass blocks a shadow ray, so it still does). The
+    from both sides (through the white emission map `lux/GLOW_MAP_FILE`, written here). A glowing mesh drawn as glass by
+    `material_props`, a cover's glass or a glass bulb mesh a bulb-kind source sits on, becomes **stop-glass**
+    (`materials.stop_glass_props`, Plan 6 spec section 6.1): glass at IOR 1 that stops every camera ray on either side, so the
+    glow shows at its planned radiance on every sample (the side only matters for f), with the material's `kt` and
+    `transparency.shadow` what a shadow ray passed before: `kt` x `Glow.shadow_factor` for archglass (f, from
+    `lamps.shadow_factor`: LuxCore takes archglass's side, and so what it lets through, from the shading normal; 1 for a bulb
+    mesh, the source sitting on the glass), black for `glass` (a volume glass blocks a shadow ray, so it still does). The
     triangles keep the package's winding, vertex normals and UVs (`_glow_mesh`), which f is worked out on, so every ray
-    but the camera's meets the glass as renderer 0.6.0's did. The rest of the primitive is
+    but the camera's meets the glass as renderer 0.6.0's did. An opaque mesh a bulb-kind source sits on is drawn with the
+    primitive's own material (`material_props`, as `_add_geometry` draws it) plus the glow, as in 0.6.0: it keeps what it
+    lets through (Plan 6 Task 2). The rest of the primitive is
     drawn as before (`remainders`). A bulb-kind source with a
     sphere bulb (`bulb_radius_m`) gets mesh, object and material `b<k>` (k its index in `lights.point`): a `lamps.icosphere`
-    of that radius at its position, of `materials.bulb_props`, which every ray but the camera's goes through. A primitive
+    of that radius at its position, of `materials.bulb_props` (stop-glass that passes every ray but the camera's). A primitive
     that is a mesh light (`mesh_lights`) is left to it, with a note. `lamps.glow` 0 adds nothing and plans nothing:
     renderer 0.4.0's lamps. Returns the covers that glow, the bulb-kind sources shown as a bulb, and the remainders.
 
@@ -336,7 +338,7 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         for key in ("id", "emission.gain"):  # an unlit material that glows is an emitter only, as a mesh light is
             values.pop(f"scene.materials.{name}.{key}", None)
         glass = values.get(f"scene.materials.{name}.type")
-        if not glow.bulb and glass in ("archglass", "glass"):  # a cover's glass stops the camera and passes shadow rays as it did
+        if glass in ("archglass", "glass"):  # glass stops the camera and passes shadow rays as it did (an opaque bulb mesh keeps its material)
             kt = values[f"scene.materials.{name}.kt"]
             shadow = [c * glow.shadow_factor for c in kt] if glass == "archglass" else [0.0, 0.0, 0.0]
             values |= stop_glass_props(name, kt, shadow)

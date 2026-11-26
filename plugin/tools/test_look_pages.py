@@ -208,17 +208,18 @@ def stored_image(folder, seed, shape=(48, 64)):
     return image
 
 
-def previous_run(tmp_path):
-    """The 23 Nov run as far as the fixture goes: c1 has an image, c2 is a case that did not exist then."""
-    previous = tmp_path / "previous"
+def previous_run(tmp_path, name="20261125-024031"):
+    """A previous run as far as the fixture goes: c1 has an image, c2 is a case that did not exist then. Its folder is
+    named as a comparison run's is (`yyyyMMdd-HHmmss`; this one is Plan 4's of 25 Nov)."""
+    previous = tmp_path / name
     return previous, stored_image(previous / "c1" / "gpu", seed=21)
 
 
-def build(tmp_path, seed=3, previous=None, crops=FIXTURE_CROPS):
+def build(tmp_path, seed=3, previous=None, crops=FIXTURE_CROPS, renderer=None):
     run = fixture_run(tmp_path)
     out = run / "look"
     result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, seed,
-                                    windows=windows_of, previous=previous)
+                                    windows=windows_of, previous=previous, previous_renderer=renderer)
     return run, out, result
 
 
@@ -344,7 +345,7 @@ def figure_of(html_text, rule_id, case_id, label):
 
 def test_AC_41_2_before_is_the_previous_runs_image_as_it_was_toned(tmp_path):
     previous, image = previous_run(tmp_path)
-    run, out, _ = build(tmp_path, previous=previous)
+    run, out, _ = build(tmp_path, previous=previous, renderer="0.5.0")
     box = FIXTURE_CROPS["crops"][0]["box"]
     # the stored white point and meter reading are used as they are (a 0.4.0 file), toned as the new column is
     expected = look_pages.crop(look_pages.new_image(LinearImage.load(previous / "c1" / "gpu" / "final.npz"), TUNABLES),
@@ -367,12 +368,13 @@ def test_AC_41_2_before_is_the_previous_runs_image_as_it_was_toned(tmp_path):
                                   look_pages.crop(look_pages.matched_image(image, TUNABLES, "before", ev), box))
     colour = (out / "1-colour.html").read_text(encoding="utf-8")
     before = figure_of(colour, "CW7", "c1", "GPU before")
-    assert "23 Nov (renderer 0.4.0)" in before and 'src="img/c1-wall-before-a.png"' in before
+    assert "25 Nov (renderer 0.5.0)" in before and 'src="img/c1-wall-before-a.png"' in before
     assert html.escape("today's curve") in before and "not available" not in before
     # the index tells Suhayb what GPU before is, so a curve difference is not taken for a regression
     index = (out / "index.html").read_text(encoding="utf-8")
-    assert "GPU before: the 23 Nov render" in index and windows_of(previous) in index  # (index lines are not escaped)
-    assert "toned with today's curve (PBR Neutral)" in index and "not the AgX picture of that day" in index
+    assert "GPU before: the render of the previous run, 25 Nov (renderer 0.5.0)" in index  # (index lines are not escaped)
+    assert windows_of(previous) in index
+    assert "toned with today's curve (PBR Neutral)" in index and "not the curve it was first toned with" in index
     assert "lamps not glowing" in index
 
 
@@ -388,7 +390,7 @@ def test_AC_41_2_before_of_a_new_lamp_case_is_its_glow_off_render(tmp_path):
                                   look_pages.crop(look_pages.new_image(glow_off, TUNABLES), box))
     colour = (out / "1-colour.html").read_text(encoding="utf-8")
     c2 = figure_of(colour, "CW7", "c2", "GPU before")
-    assert "lamps not glowing" in c2 and "23 Nov" not in c2 and "not available" not in c2
+    assert "lamps not glowing" in c2 and "25 Nov" not in c2 and "not available" not in c2
     assert "lamps not glowing" not in figure_of(colour, "CW7", "c1", "GPU before")  # c1 keeps the previous run's image
 
 
@@ -420,7 +422,7 @@ def test_AC_41_2_a_previous_image_of_another_size_is_not_shown(tmp_path):
 
 def test_AC_41_1_the_teaching_page_keeps_today_and_shows_a_before_lesson(tmp_path):
     previous, image = previous_run(tmp_path)
-    _, out, _ = build(tmp_path, previous=previous)
+    _, out, _ = build(tmp_path, previous=previous, renderer="0.5.0")
     teach = (out / "look-rules.html").read_text(encoding="utf-8")
     mt3 = rule_block(teach, "MT3")
     box = FIXTURE_CROPS["crops"][0]["box"]
@@ -429,7 +431,7 @@ def test_AC_41_1_the_teaching_page_keeps_today_and_shows_a_before_lesson(tmp_pat
     today = look_pages.crop(look_pages.today_image(own, TUNABLES), box, 2)
     np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "teach-c1-wall-MT3-before.png")), before)
     np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "teach-c1-wall-MT3-today.png")), today)
-    assert "dull shine" in mt3 and "GPU before" in mt3 and "23 Nov (renderer 0.4.0)" in mt3
+    assert "dull shine" in mt3 and "GPU before" in mt3 and "25 Nov (renderer 0.5.0)" in mt3
     assert "0.3.0 shine" in mt3 and "GPU today" in mt3  # kept here, and only here
     # with no previous run the lesson says so instead of failing
     _, bare, _ = build(tmp_path / "bare")
@@ -445,6 +447,65 @@ def test_AC_41_2_the_command_line_takes_a_previous_run(tmp_path, monkeypatch):
     assert look_pages.main([str(run), "--rules", str(tmp_path / "rules.md"), "--crops", str(tmp_path / "crops.json"),
                             "--previous", str(previous)]) == 0
     assert (run / "look" / "img" / "c1-wall-before-a.png").is_file()
+
+
+# ---- UC-41: GPU before names the previous run as it is, not as the 23 Nov run of Plan 4 ----
+
+def before_caption(tmp_path, name, renderer):
+    """The caption under c1's GPU before on the colour page, and the index page, for a previous run folder `name`."""
+    previous, _ = previous_run(tmp_path, name)
+    _, out, _ = build(tmp_path, previous=previous, renderer=renderer)
+    figure = figure_of((out / "1-colour.html").read_text(encoding="utf-8"), "CW7", "c1", "GPU before")
+    return figure, (out / "index.html").read_text(encoding="utf-8")
+
+
+def test_UC_41_the_before_caption_names_the_previous_run_by_its_own_date_and_renderer(tmp_path):
+    figure, index = before_caption(tmp_path, "20261125-024031", "0.5.0")
+    assert html.escape("25 Nov (renderer 0.5.0), today's curve") in figure
+    assert "23 Nov" not in figure and "0.4.0" not in figure
+    assert "the render of the previous run, 25 Nov (renderer 0.5.0)" in index
+    assert "23 Nov" not in index and "0.4.0" not in index
+
+
+def test_UC_41_the_before_caption_of_plan_4s_own_previous_run_still_reads_23_nov(tmp_path):
+    figure, _ = before_caption(tmp_path, "20261123-005036", "0.4.0")
+    assert html.escape("23 Nov (renderer 0.4.0), today's curve") in figure
+
+
+def test_UC_41_a_folder_name_that_is_no_date_is_the_caption_as_it_is(tmp_path):
+    figure, index = before_caption(tmp_path, "plan5-trial", "0.5.0")
+    assert html.escape("plan5-trial (renderer 0.5.0), today's curve") in figure
+    assert "the render of the previous run, plan5-trial (renderer 0.5.0)" in index
+    # a calibration run's folder has a suffix after its time: not a date either, so its own name
+    assert look_pages.previous_label(Path("/runs/20261126-004750-calibration")) == "20261126-004750-calibration"
+    assert look_pages.previous_label(Path("/runs/20261340-024031")) == "20261340-024031"  # no 40th of November
+
+
+def test_UC_41_a_renderer_version_that_is_not_known_is_left_out_of_the_caption(tmp_path):
+    figure, index = before_caption(tmp_path, "20261125-024031", None)
+    assert html.escape("25 Nov, today's curve") in figure and "renderer" not in figure
+    assert "the render of the previous run, 25 Nov," in index
+    assert look_pages.previous_label(Path("/runs/20261125-024031"), "") == "25 Nov"  # an empty version is none
+
+
+def test_UC_41_the_day_has_no_leading_zero_and_the_month_is_english_whatever_the_locale():
+    assert look_pages.previous_label(Path("20261205-010203"), "0.6.0") == "5 Dec (renderer 0.6.0)"
+    assert look_pages.previous_label(Path("20260301-235959")) == "1 Mar"
+
+
+def test_UC_41_the_command_line_takes_the_previous_runs_renderer(tmp_path, monkeypatch):
+    previous, _ = previous_run(tmp_path)
+    run = fixture_run(tmp_path)
+    (tmp_path / "rules.md").write_text(RULEBOOK, encoding="utf-8")
+    (tmp_path / "crops.json").write_text(json.dumps(FIXTURE_CROPS), encoding="utf-8")
+    monkeypatch.setattr(compare, "windows_path", windows_of)
+    args = [str(run), "--rules", str(tmp_path / "rules.md"), "--crops", str(tmp_path / "crops.json"),
+            "--previous", str(previous)]
+    assert look_pages.main(args + ["--previous-renderer", "0.5.0"]) == 0
+    assert "25 Nov (renderer 0.5.0), today" in (run / "look" / "1-colour.html").read_text(encoding="utf-8")
+    assert look_pages.main(args) == 0
+    colour = (run / "look" / "1-colour.html").read_text(encoding="utf-8")
+    assert "25 Nov, today" in colour and "renderer 0.5.0" not in colour
 
 
 # ---- Plan 4 Task 13: the lamp cases' whole frames ----

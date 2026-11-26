@@ -281,7 +281,9 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     triangles keep the package's winding, vertex normals and UVs (`_glow_mesh`), which f is worked out on, so every ray
     but the camera's meets the glass as renderer 0.6.0's did. An opaque mesh a bulb-kind source sits on is drawn with the
     primitive's own material (`material_props`, as `_add_geometry` draws it) plus the glow, as in 0.6.0: it keeps what it
-    lets through (Plan 6 Task 2). The rest of the primitive is
+    lets through (Plan 6 Task 2). A glow that is `inner` (`lamps._inner_glows`: the camera sees it only through another
+    glowing glass of its lamp) is let be seen after a specular bounce, `visibility.indirect.specular.enable` true after
+    `camera_glow_props` set it false (diffuse and glossy stay false: Plan 6 spec section 6.3). The rest of the primitive is
     drawn as before (`remainders`). A bulb-kind source with a
     sphere bulb (`bulb_radius_m`) gets mesh, object and material `b<k>` (k its index in `lights.point`): a `lamps.icosphere`
     of that radius at its position, of `materials.bulb_props` (stop-glass that passes every ray but the camera's). A primitive
@@ -345,8 +347,10 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         positions, indices, normals, uvs = _glow_mesh(prim, glow.triangles)
         scene.DefineMesh(name, _rows(positions), _rows(indices), None if normals is None else _rows(normals),
                          None if uvs is None else _rows(uvs), None, None)
-        _set(props, values | camera_glow_props(name, list(glow.colour), glow.power_W, efficacy, both_sides)
-             | {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name})
+        values |= camera_glow_props(name, list(glow.colour), glow.power_W, efficacy, both_sides)
+        if glow.inner:  # seen through another glow of its lamp: a camera ray that has crossed that glass may see it
+            values[f"scene.materials.{name}.visibility.indirect.specular.enable"] = True
+        _set(props, values | {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name})
         remainders[glow.primitive] = np.delete(prim.indices, glow.triangles, axis=0)
         if glow.bulb:
             bulbs_shown.update(glow.sources)

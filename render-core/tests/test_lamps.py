@@ -469,6 +469,44 @@ def test_AC_11_4_two_separate_globes_glow_each_round_its_own_source(tmp_path):
     assert (np.einsum("ij,ij->i", normals, centroids - centre) < 0).all()
 
 
+# -- inner glows: a glow the camera sees only through another glowing glass of its lamp (Plan 6 spec section 6.3) ---------
+
+def test_AC_11_4_a_glass_bulb_inside_a_glowing_band_is_an_inner_glow(tmp_path):
+    """The source's light leaves through the band (about 45 % of its rays) and, at the two open ends, through the bulb alone:
+    both glow, and the bulb, the smaller by glowing area, is seen through the band, so it is the inner glow."""
+    pkg = load(tmp_path, "bulb-in-band")
+    band, bulb = lamp_primitives(pkg)
+    _, _, found = glows(pkg)
+    by_primitive = {g.primitive: g for g in found}
+    assert set(by_primitive) == {band, bulb}
+    assert by_primitive[bulb].inner and not by_primitive[band].inner
+    assert not any(g.bulb for g in found)
+    assert dataclasses.replace(by_primitive[bulb], inner=False) != by_primitive[bulb]  # `inner` is part of what a Glow is
+
+
+def test_AC_11_4_two_globes_with_a_source_each_have_no_inner_glow(tmp_path):
+    """Each globe is lit by its own source and seen directly: the few rays of one source that leave its globe towards the
+    other globe and through it are no share of that source's light worth a glow, so neither globe is inner."""
+    pkg = load(tmp_path, "two-globes", lamp_sources=2)
+    _, _, found = glows(pkg)
+    assert len(found) == 2 and not any(g.inner for g in found)
+
+
+def test_AC_11_4_double_glass_has_no_inner_glow(tmp_path):
+    """The inner shell of two concentric shells does not glow (no light leaves through it), so there is no inner glow, as
+    before: it is seen through the clear outer glass, drawn as it is."""
+    pkg = load(tmp_path, "double-glass")
+    _, _, found = glows(pkg)
+    assert len(found) == 1 and not found[0].inner
+
+
+@pytest.mark.parametrize("body", ["glass", "glass-opaque", "sits-on"])
+def test_AC_11_4_a_lamp_with_one_glow_has_no_inner_glow_and_a_bulb_mesh_never_has(tmp_path, body):
+    pkg = load(tmp_path, body)
+    _, _, found = glows(pkg)
+    assert len(found) <= 1 and not any(g.inner for g in found)
+
+
 def test_AC_11_4_planning_never_changes_the_package(tmp_path):
     pkg = load(tmp_path, "two-globes", lamp_sources=2)
     before = [(p.positions.copy(), None if p.normals is None else p.normals.copy(), p.indices.copy())

@@ -45,6 +45,14 @@ WALL_PATCH[10:32, 2:22] = WALL_PATCH[10:32, 42:62] = True
 # A camera 0.73 m from the lamp, looking at it: the 16 cm globe is about 20 pixels across, so its middle pixels are
 # all glow
 GLOW_CAMERA = {"position": (2.0, 2.7, 2.1), "forward": (0.0, -0.7, 0.2), "fov_deg": 40.0}
+# A camera 0.5 m from the "bulb-in-band" lamp and a little above its band, looking at the bulb's upper half through the band
+# (a ray to the aim point crosses the band's wall at 2.333 m, under its top at 2.34 m)
+INNER_CAMERA = {"position": (2.0, 2.5, 2.4), "forward": (0.0, -0.5, -0.08), "fov_deg": 20.0}
+# The lamp's power there: at the default 60 W the bulb's glow (planned 22,000 in luminance) is cut by the night clamp, which
+# caps any emitter pixel at about `radianceClampNight` x (1 + ln n) (8,250 at 64 samples), and the view crosses two of its caps,
+# so the ratio would be clamp-limited. At 8 W the bulb's planned luminance is 3,000 and the two caps plus the band's 380 stay
+# under that cap: the figures are the glows', not the clamp's
+INNER_POWER_W = 8.0
 # A camera under the shade, looking up at the source through the open bottom: the source is the middle pixel
 UP_CAMERA = {"position": (2.0, 2.6, 1.6), "forward": (0.0, -0.6, 0.7), "fov_deg": 40.0}
 RED_GLASS = (0.9, 0.2, 0.1)  # Review Focus 5: a glass that passes this per channel
@@ -290,6 +298,31 @@ def test_AC_11_4_TH_54_glowing_glass_shows_its_planned_radiance_with_the_night_c
     ratio = emission[box].mean() / planned
     print(f"TH-54 {body}: glow radiance {emission[box].mean():.1f} over planned {planned:.1f} = {ratio:.4f}")
     assert CHECKS["glowPlannedMin"] <= ratio <= CHECKS["glowPlannedMax"]
+
+
+INNER_BOX = (slice(22, 27), slice(28, 36))  # in INNER_CAMERA's 64 x 48 view: the bulb's top cap, seen through the band
+
+
+def test_AC_11_4_an_inner_glow_is_seen_through_its_outer_glass(tmp_path, monkeypatch):
+    """Plan 6 spec section 6.3: the bulb inside a glowing band is stop-glass inside stop-glass, and a glow is hidden from a
+    ray that has bounced, a camera ray that has crossed the band included, so it would show dark. An inner glow keeps
+    `visibility.indirect.specular.enable` true (diffuse and glossy stay false) and shows through the band: the same view
+    with every glow's `inner` forced False is dimmer where the bulb shows through the band."""
+    pkg = lamp_package(tmp_path, "bulb-in-band", camera=INNER_CAMERA, lamp_power_W=INNER_POWER_W)
+    band, bulb = lamp_primitives(pkg)
+    props, _ = properties(pkg, tmp_path, GLOW_ON)
+    visible = lambda p, kind: props[f"scene.materials.g{p}.visibility.indirect.{kind}.enable"]  # noqa: E731
+    assert [visible(bulb, kind) for kind in ("specular", "diffuse", "glossy")] == ["1", "0", "0"]
+    assert [visible(band, kind) for kind in ("specular", "diffuse", "glossy")] == ["0", "0", "0"]
+    seen = render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)
+    planned = lamps.plan_glows
+    monkeypatch.setattr(scene_loader.lamps, "plan_glows",
+                        lambda *args, **kwargs: [dataclasses.replace(g, inner=False) for g in planned(*args, **kwargs)])
+    hidden = render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)
+    assert luminance(hidden["EMISSION"])[INNER_BOX].min() > 0  # the band glows over the whole box
+    ratio = luminance(seen["RGB"])[INNER_BOX].mean() / luminance(hidden["RGB"])[INNER_BOX].mean()
+    print(f"inner glow: box luminance with / without {ratio:.3f}")
+    assert ratio >= 1.5
 
 
 # -- bulbs ---------------------------------------------------------------------------------------------------------------
@@ -616,7 +649,8 @@ def test_AC_11_4_glow_off_builds_the_scene_of_renderer_0_4_0(tmp_path, body, mon
 # -- the room's light ------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("body, modelled", [("glass", "as made"), ("glass", "inside out"), ("glass", "mixed"),
-                                             ("glass-opaque", "as made"), ("shade", "as made"), ("bare", "as made")])
+                                             ("glass-opaque", "as made"), ("bulb-in-band", "as made"), ("shade", "as made"),
+                                             ("bare", "as made")])
 def test_AC_11_4_TH_50_each_lamp_lights_the_room_as_with_the_glow_off(tmp_path, body, modelled):
     pkg = lamp_package(tmp_path, body)
     if MODELLED[modelled]:  # a glass globe modelled inside out, or with a few triangles turned (the fix round's finding)
@@ -718,7 +752,8 @@ def test_AC_11_4_a_mirror_shows_a_glowing_lamp_without_its_glow(tmp_path, monkey
     legitimately differs and that ratio is only printed). A sphere bulb is stop-glass that passes every ray but the camera's,
     glow on or off, so a mirror shows what is behind it (no black ball where the lamp is mirrored) and its image is also the
     glow-off build's, within the bar (0.9616 with stop-glass, 1.0009 with the archglass bulb it replaces: the glass crossing
-    spends two specular vertices of the path)."""
+    spends two specular vertices of the path). Neither lamp has an inner glow (spec section 6.3: a mirror shows those, and
+    only those, glows of a lamp), so both mirror images stay as they are."""
     pkg = lamp_package(tmp_path, body, camera=_mirror_view(fov_deg), mirror=True)
     on = render_layers(pkg, tmp_path, GLOW_ON, ROOM_SAMPLES)
     off = render_layers(pkg, tmp_path, GLOW_OFF, ROOM_SAMPLES, seed=SEED + 1)

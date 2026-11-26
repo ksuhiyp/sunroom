@@ -46,9 +46,15 @@ that stops every camera ray, so it shows its glow at the full `planned_radiance`
 archglass it replaces, passing `shadow_factor` of its `kt` (`Glow.shadow_factor`, worked out here in planning for each
 glow: `archglass_shadow_transmission` of each glowing triangle, weighted by the solid angle it subtends at the cover's
 source), so the room is lit as before.
+
+**Inner glows** (Plan 6 spec section 6.3, `_inner_glows`): a glow is hidden from every bounced ray, and a camera ray that has
+crossed a glowing glass is one, so a glow seen only through another glowing glass of its lamp (a bulb inside a glowing shade)
+would show dark. For each source of a cover, the glows its planning rays leave through: where a source has two or more, every
+one but the largest by glowing area is `Glow.inner`, and the scene loader lets an inner glow be seen after a specular
+bounce. A bulb mesh is never inner.
 """
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -121,11 +127,14 @@ class Glow:
     # The share of what its kt a shadow ray from the room towards the sources passes through the archglass it replaces
     # (`shadow_factor`, at the cover's centre, with the glass's IOR); 1 for a bulb mesh, which has no side to weigh
     shadow_factor: float = 1.0
+    # The camera sees it only through another glowing glass of its lamp (Plan 6 spec section 6.3, `_inner_glows`): the scene
+    # loader lets a camera ray that has crossed that glass see it. Never a bulb mesh.
+    inner: bool = False
 
     def __eq__(self, other):
         return (isinstance(other, Glow)
-                and (self.primitive, self.power_W, self.colour, self.sources, self.bulb, self.shadow_factor)
-                == (other.primitive, other.power_W, other.colour, other.sources, other.bulb, other.shadow_factor)
+                and (self.primitive, self.power_W, self.colour, self.sources, self.bulb, self.shadow_factor, self.inner)
+                == (other.primitive, other.power_W, other.colour, other.sources, other.bulb, other.shadow_factor, other.inner)
                 and np.array_equal(self.triangles, other.triangles))
 
 
@@ -765,7 +774,9 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
     that miss the body are the sphere light's, seen through no glass. So each glass is shared what leaves through it, not
     an area's share. A glass primitive glows when at least `lamps.coverPrimitiveShareMin` of the cover's watts leave
     through it, on its exit triangles only (`_exit_triangles`): an inner shell, or the inner face of thick glass, that no
-    light leaves through stays as it is drawn, seen through the clear glass round it."""
+    light leaves through stays as it is drawn, seen through the clear glass round it. A glow the camera sees only through
+    another glow of its lamp is marked `inner` (`_inner_glows`); the scene loader lets that one be seen after a specular
+    bounce."""
     body = world.body(cover.object_id)
     if body is None:
         return []
@@ -774,8 +785,10 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
     watts = np.zeros(len(body.primitives))
     light_rgb = np.zeros((len(body.primitives), 3))
     left_through: set[int] = set()  # rows of `body.tris` a planning ray left the body through
+    sent: list[np.ndarray] = []  # per source of the cover, the watts it sends out through each primitive of the body
     normals = np.cross(body.tris[:, 1] - body.tris[:, 0], body.tris[:, 2] - body.tris[:, 0])
     for i in cover.sources:
+        before = watts.copy()
         light = lights[i]
         source = np.asarray(light["position"], dtype=np.float64)
         share = float(light["power_W"]) / rays
@@ -799,8 +812,9 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
                 light_rgb[k] += share * colour * through
                 left_through.add(int(surfaces[-1][1]))
         _bounce(bounces, body, rows, share, watts, light_rgb, int(settings["coverBounceRays"]))
+        sent.append(watts - before)
     sources = np.array([lights[i]["position"] for i in cover.sources], dtype=np.float64)
-    glows = []
+    glows, areas, kept = [], [], []  # the glows, each one's glowing area, and its position in `body.primitives`
     for k, primitive in enumerate(body.primitives):
         if body.kt[k] is None or not watts[k] >= settings["coverPrimitiveShareMin"] * cover.power_W or not watts[k] > 0:
             continue
@@ -810,11 +824,31 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
             continue
         prim = world.gltf.primitives[primitive]
         corners = prim.indices[triangles]
-        f = shadow_factor(prim.positions[corners].astype(np.float64),
-                          None if prim.normals is None else prim.normals[corners].astype(np.float64),
+        corner_points = prim.positions[corners].astype(np.float64)
+        f = shadow_factor(corner_points, None if prim.normals is None else prim.normals[corners].astype(np.float64),
                           np.asarray(cover.centre, dtype=np.float64), world.ior(prim.material))
         glows.append(Glow(primitive, triangles, float(watts[k]), tuple(float(c) for c in colour), cover.sources, False, f))
-    return glows
+        areas.append(0.5 * float(np.linalg.norm(np.cross(corner_points[:, 1] - corner_points[:, 0],
+                                                         corner_points[:, 2] - corner_points[:, 0]), axis=1).sum()))
+        kept.append(k)
+    inner = _inner_glows(sent, kept, areas, settings["coverPrimitiveShareMin"] * cover.power_W)
+    return [replace(glow, inner=True) if n in inner else glow for n, glow in enumerate(glows)]
+
+
+def _inner_glows(sent: list[np.ndarray], kept: list[int], areas: list[float], least_W: float) -> set[int]:
+    """Which of a cover's glows are inner (Plan 6 spec section 6.3, Task 3's rule): the camera sees an inner glow only through
+    another glowing glass of its lamp, so a camera ray has crossed that glass first, and a glow is hidden from such a ray
+    unless it is let through. For each source, the glows its planning rays leave through (`sent[s][k]` watts through the
+    body's primitive `k`, `kept[n]` the primitive of glow `n`): those that take at least `least_W` of it (the share of the
+    cover's watts that makes a glass glow at all, so the few rays one globe of two sends through the other do not count).
+    Where a source has two or more, every one but the largest by glowing area (`areas[n]`) is inner; a glow that is inner
+    for any source is inner. Returns the numbers `n` of the inner glows."""
+    inner: set[int] = set()
+    for through in sent:
+        mine = [n for n, k in enumerate(kept) if through[k] > 0 and through[k] >= least_W]
+        if len(mine) >= 2:
+            inner.update(set(mine) - {max(mine, key=lambda n: areas[n])})
+    return inner
 
 
 def _rows_counted(body: _Body, sits_on: tuple[int, ...]) -> np.ndarray:

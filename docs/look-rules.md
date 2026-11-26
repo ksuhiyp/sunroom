@@ -101,9 +101,9 @@ itself.** The rules decide. If the GPU image passes a rule and SunFlow looks dif
   lack it.
 - SunFlow uses SH3D's plain colours raw, not converted to linear light, so its mid-greys and pastels look paler than
   such paint really is (MT1).
-- The other columns: **GPU new** is what this plan ships. **GPU before** is the last image you judged: the 23 Nov
-  render, toned with today's curve (PBR Neutral) so that only the render differs; for a lamp case, which has no 23 Nov
-  image, the same render with the lamps not glowing. **AgX** (on CW7, CW8, TM3, EX2) is the other candidate curve, the
+- The other columns: **GPU new** is what this plan ships. **GPU before** is the last image you judged: the previous
+  run's render, toned with today's curve (PBR Neutral) so that only the render differs; for a lamp case with no render in the previous
+  run, the same render with the lamps not glowing. **AgX** (on CW7, CW8, TM3, EX2) is the other candidate curve, the
   one that does not ship. **GPU new at D = 0** (on CW5) is GPU new without white balance, showing the light's own
   colour. **GPU today**, GPU Photo 0.3.0's look (filmic curve, the old averaging meter, no white balance) re-toned from
   the same render, is on the teaching page only. The page toggle "matched to SunFlow's brightness" is for comparison

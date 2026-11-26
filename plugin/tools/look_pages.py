@@ -11,7 +11,11 @@ Every GPU column is re-toned from the same render, `<run>/<case>/gpu/final.npz` 
   previous run's file, with the white point and meter reading it stored (they are not measured again); its caption
   names that run by its date (its folder's name) and, when given, its renderer (`--previous-renderer`, see below);
   for a case the previous run lacks, its own `<case>/gpu-noglow/final.npz`, the render with the lamps not glowing
-  (compare.NO_GLOW); for neither, "not available". The rule pages show it beside GPU new;
+  (compare.NO_GLOW); for neither, "not available". A lamp case the previous run holds shows the previous run's render
+  (with the glow: that is what Suhayb judged). The rule pages show it beside GPU new;
+- **GPU glow off** (`noglow`, teaching page only): always `<case>/gpu-noglow/final.npz`, the case's own render with
+  the lamps not glowing, toned as `new` is, whatever previous run is given; "not available" when the case has none.
+  MT10's fail lesson is a lamp drawn dark, which only this column shows;
 - **GPU today**: GPU Photo 0.3.0's look, the `filmic` curve at today's reflected automatic exposure, unbalanced. The
   `filmic` tonemap applies no automatic exposure, so the tool computes it with TODAY_TONE, the tone block frozen here
   because it leaves config/tunables.json with Plan 3; without it the column is a white frame. Since Plan 4 only the
@@ -50,7 +54,7 @@ import compare  # noqa: E402
 
 # Today's tone block (config/tunables.json before Plan 3: the look fixes' fix wave), frozen for the GPU today column
 TODAY_TONE = {"key": 0.1275, "adaptation": 0.82, "referenceLuminance": 208.13, "luminanceFloor": 0.0001}
-COLUMNS = ("new", "before", "today", "other", "unbalanced")  # the re-toned GPU columns
+COLUMNS = ("new", "before", "noglow", "today", "other", "unbalanced")  # the re-toned GPU columns
 OTHER_CURVE = "agx" if tone.PRODUCT_CURVE == "neutral" else "neutral"  # the curve that does not ship
 CURVE_ROUND_RULES = ("CW7", "CW8", "TM3", "EX2")  # the colour rules the curve round's crops come from (spec §5.4)
 CURVE_ROUND_MAX = 8  # crops in the curve round
@@ -108,10 +112,10 @@ def matched_image(image: LinearImage, tunables: dict, column: str, ev: float) ->
 
 def column_image(image: LinearImage, tunables: dict, column: str) -> np.ndarray:
     """`column` of `image` at its own automatic exposure. For `before`, `image` is the previous run's (or the glow-off
-    render's), toned as `new` is: its stored white point and meter reading, with today's curve and tone block, not the
+    render's), and for `noglow` the glow-off render, toned as `new` is: its stored white point and meter reading, with today's curve and tone block, not the
     curve and reference luminance in its own tone_record (AgX and 208.13 on 23 Nov; PBR Neutral and 159.71 shipped
     after the curve round). So a difference from GPU new is the render's, not the curve's."""
-    if column in ("new", "before"):
+    if column in ("new", "before", "noglow"):
         return new_image(image, tunables)
     if column == "today":
         return today_image(image, tunables)
@@ -227,12 +231,13 @@ SECTION_PAGES = {"A": ("1-colour", "Colour and white balance"), "B": ("2-tone", 
                  "F": ("6-quality", "Image quality")}
 OTHER_CURVE_RULES = ("CW7", "CW8", "TM3", "EX2")  # also shown with the other curve (spec §5.6)
 UNBALANCED_RULES = ("CW5",)  # also shown at D = 0, with W and its colour temperature (spec §5.6)
-LABELS = {"new": "GPU new", "before": "GPU before", "today": "GPU today", "sunflow": "SunFlow", "yafaray": "YafaRay",
+LABELS = {"new": "GPU new", "before": "GPU before", "noglow": "GPU glow off", "today": "GPU today", "sunflow": "SunFlow", "yafaray": "YafaRay",
           "other": {"agx": "AgX", "neutral": "PBR Neutral"}[OTHER_CURVE], "unbalanced": "GPU new at D = 0"}
 AUTO_LABEL = "automatic (as GPU Photo shows it)"
 FIXED_LABEL = "matched to SunFlow's brightness (comparison only)"
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")  # not the locale's
 BEFORE_NO_GLOW = "lamps not glowing"  # and when it is a new lamp case's own glow-off render
+NOGLOW_NOTE = "the case's own render with the lamps not glowing, today's curve"  # GPU glow off's caption
 KEY_FILE = "curve-round-key.json"
 DEFAULT_SEED = 1122
 E = html.escape
@@ -243,7 +248,7 @@ def previous_label(previous: Path, renderer: str | None = None) -> str:
     `yyyyMMdd-HHmmss`: `20261125-024031` is "25 Nov"; a name that is no such date, a calibration run's with its suffix
     for one, is shown as it is) and, when it is known, "(renderer X.Y.Z)". Nothing is inferred: no run folder records
     its renderer's version, so it comes from the person who knows it (`--previous-renderer`) or is left out."""
-    name = Path(previous).name
+    name = Path(previous).resolve().name  # `--previous .` names its folder, not nothing
     try:
         day = datetime.strptime(name, "%Y%m%d-%H%M%S")
         label = f"{day.day} {MONTHS[day.month - 1]}"
@@ -302,6 +307,8 @@ class _Case:
         self.ev = compare.matched_ev(self.image.radiance, self.sunflow)
         self.before, self.before_note, self.before_reason = self._before(folder, previous, previous_caption)
         self.before_ev = None if self.before is None else compare.matched_ev(self.before.radiance, self.sunflow)
+        self.noglow, self.noglow_reason = self._noglow(folder)
+        self.noglow_ev = None if self.noglow is None else compare.matched_ev(self.noglow.radiance, self.sunflow)
         self.tunables = tunables
         self._columns = {}
         measure = folder / "gpu" / compare.MEASURE
@@ -328,31 +335,47 @@ class _Case:
             return None, None, "the previous run's image is another size"
         return image, note, None
 
+    def _noglow(self, folder: Path) -> tuple[LinearImage | None, str | None]:
+        """GPU glow off's source: (the case's own `<case>/gpu-noglow/final.npz`, None), or (None, why there is none).
+        Never the previous run's: the lesson that shows a lamp drawn dark must not depend on which run is given."""
+        path = folder / compare.NO_GLOW / "final.npz"
+        if not path.is_file():
+            return None, "no glow-off render of this case"
+        image = LinearImage.load(path)
+        if image.radiance.shape != self.image.radiance.shape:
+            return None, "the glow-off render is another size"
+        return image, None
+
     def column(self, name: str, mode: str) -> np.ndarray:
         """The full image of column `name` in `mode` (`auto`, or `fixed` at the matched EV; SunFlow and YafaRay have
-        one picture). `before` needs `self.before` (check it first); it is matched with its own radiance."""
+        one picture). `before` and `noglow` need `self.before` and `self.noglow` (check them first); each is matched
+        with its own radiance."""
         if name == "sunflow":
             return self.sunflow
         if name == "yafaray":
             return self.yafaray
-        image, ev = (self.before, self.before_ev) if name == "before" else (self.image, self.ev)
+        image, ev = {"before": (self.before, self.before_ev), "noglow": (self.noglow, self.noglow_ev)}.get(
+            name, (self.image, self.ev))
         if (name, mode) not in self._columns:
             self._columns[(name, mode)] = (column_image(image, self.tunables, name) if mode == "auto"
                                            else matched_image(image, self.tunables, name, ev))
         return self._columns[(name, mode)]
 
     def unavailable(self, column: str) -> str | None:
-        """Why `column` has no picture for this case, or None. Only YafaRay and GPU before can lack one."""
+        """Why `column` has no picture for this case, or None. Only YafaRay, GPU before and GPU glow off can lack one."""
         if column == "yafaray" and self.yafaray is None:
             return self.yafaray_reason
         if column == "before" and self.before is None:
             return self.before_reason
+        if column == "noglow" and self.noglow is None:
+            return self.noglow_reason
         return None
 
     def label(self, column: str) -> str:
-        """`column`'s name for a caption: GPU before says which image it is."""
-        return f"{LABELS[column]} · {self.before_note}" if column == "before" and self.before is not None \
-            else LABELS[column]
+        """`column`'s name for a caption: GPU before and GPU glow off say which image they are."""
+        if column == "before" and self.before is not None:
+            return f"{LABELS[column]} · {self.before_note}"
+        return f"{LABELS[column]} · {NOGLOW_NOTE}" if column == "noglow" and self.noglow is not None else LABELS[column]
 
     def white_text(self) -> str:
         w = self.image.white_point
@@ -412,8 +435,8 @@ def _figure(writer: _Writer, case: _Case, crop_entry: dict, column: str) -> str:
 
 
 def _teach_figure(writer: _Writer, case: _Case, entry: dict, rule: Rule, lesson: dict) -> str:
-    """A teaching crop: the lesson's column of the crop, labelled with the rule and its verdict; a GPU before lesson on
-    a case with no before image says why there is none."""
+    """A teaching crop: the lesson's column of the crop, labelled with the rule and its verdict; a GPU before or GPU
+    glow off lesson on a case with no such image says why there is none."""
     column = lesson["column"]
     verdict = E(lesson["verdict"])
     caption = (f'<span class="{verdict}">{E(rule.id)} {verdict}</span>: {E(lesson["caption"])} '
@@ -448,7 +471,8 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     every page shows its complete Windows path (`windows`, default compare.windows_path). `previous` is the run folder
     GPU before comes from, for the cases it has, named in its caption and on the index by its date (`previous_label`)
     and `previous_renderer`, the renderer that made it (None: left out); a case it lacks shows its own glow-off render
-    when `<run>/<case>/gpu-noglow/` has one. `also` lists more run folders (the calibration run) whose case folders a crop
+    when `<run>/<case>/gpu-noglow/` has one (a lamp case it holds shows its render, with the glow). The teaching page's
+    lessons may use the column `noglow`, always the case's own glow-off render, whatever `previous` is. `also` lists more run folders (the calibration run) whose case folders a crop
     may name: each case is taken from `run` first, then from `also` in order. Returns {"pages": [their Windows paths],
     "key": the key's, "skipped": [one message per crop whose case folder is in no run]}."""
     run, out = Path(run), Path(out)
@@ -533,8 +557,9 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     links = "".join(f'<li><a href="{path.name}">{E(path.name)}</a></li>' for path in writer.pages)
     before_line = (f"GPU before: the render of the previous run, {E(previous_name)}, in {E(windows(previous))}, toned "
                    "with today's curve (PBR Neutral) so that only the render differs from GPU new, not the curve it "
-                   "was first toned with; for a lamp case, which has no image there, the same render with the lamps "
-                   "not glowing." if previous is not None else
+                   "was first toned with; a case the previous run lacks shows its own render with the lamps not "
+                   "glowing, and a lamp case the previous run holds shows the previous run's render, glow included "
+                   "(the teaching page's dark-lamp lesson uses the glow-off render itself)." if previous is not None else
                    "No previous run was given, so GPU before is only a lamp case's own render with the lamps not "
                    "glowing, toned with today's curve (PBR Neutral) like GPU new.")
     writer.page("index.html", "Plan 3 look pages", ["SunFlow and YafaRay are shown for comparison only; a difference "

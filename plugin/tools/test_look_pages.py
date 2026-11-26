@@ -438,6 +438,66 @@ def test_AC_41_1_the_teaching_page_keeps_today_and_shows_a_before_lesson(tmp_pat
     assert "not available" in rule_block((bare / "look-rules.html").read_text(encoding="utf-8"), "MT3")
 
 
+def noglow_crops(*columns):
+    """c1's crop with one MT3 lesson per column given (all fails), for the glow-off lesson column."""
+    lessons = [{"rule": "MT3", "column": column, "verdict": "fail", "caption": f"lesson {column}"} for column in columns]
+    return {"crops": [{**FIXTURE_CROPS["crops"][0], "teach": lessons}]}
+
+
+def test_UC_41_a_lessons_noglow_column_is_the_glow_off_render_even_when_the_previous_run_holds_the_case(tmp_path):
+    """Final review finding 1: the previous run (Plan 4's) holds the lamp cases, so GPU before is its render, with the
+    glow. The lesson that must show a lamp drawn dark reads `<case>/gpu-noglow/final.npz` whatever run is given, and its
+    caption says what it is; the verdict pages' GPU before stays the previous run's render."""
+    previous, prev_image = previous_run(tmp_path)  # holds c1, with the glow
+    run = fixture_run(tmp_path)
+    glow_off = stored_image(run / "c1" / compare.NO_GLOW, seed=33)
+    out = run / "look"
+    crops = noglow_crops("before", "noglow")
+    look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3, windows=windows_of,
+                           previous=previous, previous_renderer="0.5.0")
+    box = crops["crops"][0]["box"]
+    shown = np.asarray(Image.open(out / "img" / "teach-c1-wall-MT3-noglow.png"))
+    np.testing.assert_array_equal(shown, look_pages.crop(look_pages.new_image(glow_off, TUNABLES), box, 2))
+    before = np.asarray(Image.open(out / "img" / "teach-c1-wall-MT3-before.png"))
+    np.testing.assert_array_equal(before, look_pages.crop(look_pages.new_image(prev_image, TUNABLES), box, 2))
+    assert not np.array_equal(shown, before)
+    mt3 = rule_block((out / "look-rules.html").read_text(encoding="utf-8"), "MT3")
+    noglow_figure = next(figure for figure in re.findall(r"<figure>.*?</figure>", mt3, flags=re.S)
+                         if "lesson noglow" in figure)
+    assert "GPU glow off" in noglow_figure and "lamps not glowing" in noglow_figure and "25 Nov" not in noglow_figure
+    # the verdict pages keep the previous run's render as GPU before, and have no glow-off column
+    colour = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert "25 Nov (renderer 0.5.0)" in figure_of(colour, "CW7", "c1", "GPU before")
+    assert "GPU glow off" not in colour
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "c1-wall-before-a.png")),
+                                  look_pages.crop(look_pages.new_image(prev_image, TUNABLES), box))
+    # the 'with a previous run' index no longer says a lamp case's GPU before is its glow-off render
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert "which has no image there" not in index
+    assert "a case the previous run lacks shows its own render with the lamps not glowing" in index
+    assert "a lamp case the previous run holds shows the previous run's render" in index
+
+
+def test_UC_41_the_noglow_lesson_of_a_case_with_no_glow_off_render_says_so(tmp_path):
+    run = fixture_run(tmp_path)  # no gpu-noglow folder
+    out = run / "look"
+    look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), noglow_crops("noglow"), TUNABLES, out, 3,
+                           windows=windows_of)
+    mt3 = rule_block((out / "look-rules.html").read_text(encoding="utf-8"), "MT3")
+    assert "not available: no glow-off render of this case" in mt3
+    assert not (out / "img" / "teach-c1-wall-MT3-noglow.png").exists()
+
+
+def test_UC_41_the_noglow_lesson_of_another_size_than_the_case_is_not_shown(tmp_path):
+    run = fixture_run(tmp_path)
+    stored_image(run / "c1" / compare.NO_GLOW, seed=33, shape=(24, 32))
+    out = run / "look"
+    look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), noglow_crops("noglow"), TUNABLES, out, 3,
+                           windows=windows_of)
+    mt3 = rule_block((out / "look-rules.html").read_text(encoding="utf-8"), "MT3")
+    assert html.escape("not available: the glow-off render is another size") in mt3
+
+
 def test_AC_41_2_the_command_line_takes_a_previous_run(tmp_path, monkeypatch):
     previous, _ = previous_run(tmp_path)
     run = fixture_run(tmp_path)
@@ -486,6 +546,15 @@ def test_UC_41_a_renderer_version_that_is_not_known_is_left_out_of_the_caption(t
     assert html.escape("25 Nov, today's curve") in figure and "renderer" not in figure
     assert "the render of the previous run, 25 Nov," in index
     assert look_pages.previous_label(Path("/runs/20261125-024031"), "") == "25 Nov"  # an empty version is none
+
+
+def test_UC_41_a_previous_run_given_as_the_current_folder_is_named_by_that_folder(tmp_path, monkeypatch):
+    """`--previous .` from inside the run folder: the caption names the folder, not an empty name."""
+    folder = tmp_path / "20261125-024031"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    assert look_pages.previous_label(Path("."), "0.5.0") == "25 Nov (renderer 0.5.0)"
+    assert look_pages.previous_label(Path(".")) == "25 Nov"
 
 
 def test_UC_41_the_day_has_no_leading_zero_and_the_month_is_english_whatever_the_locale():
@@ -547,7 +616,7 @@ def test_AC_41_2_every_rule_a_crop_names_is_in_the_rulebook():
     for crop in crops:
         assert set(crop["rules"]) <= rulebook, (crop["id"], set(crop["rules"]) - rulebook)
         for lesson in crop["teach"]:
-            assert lesson["rule"] in rulebook and lesson["column"] in ("new", "before", "today", "sunflow", "yafaray")
+            assert lesson["rule"] in rulebook and lesson["column"] in ("new", "before", "noglow", "today", "sunflow", "yafaray")
 
 
 # ---- Plan 4 Task 16: the detail crops and the verdict round's rules ----
@@ -579,11 +648,14 @@ def test_AC_41_2_lamp_detail_crops_cover_two_glowing_bulbs_and_two_glowing_cover
         == {"example7", "example7-low-sun", "example7-dusk"}  # the bounce-lit wall box, day, low sun and dusk
 
 
-def test_AC_41_1_mt10_teaches_a_pass_from_the_lamp_night_new_column_and_a_fail_from_its_before_column():
+def test_AC_41_1_mt10_teaches_a_pass_from_the_lamp_night_new_column_and_a_fail_from_its_glow_off_column():
+    """The fail is a lamp drawn dark: the `noglow` column, which is always the glow-off render. `before` is not it,
+    because the previous run (Plan 4's, with the glow) holds the lamp cases (the final review's finding 1)."""
     crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
     lessons = [(crop["case"], lesson["column"], lesson["verdict"]) for crop in crops for lesson in crop["teach"]
                if lesson["rule"] == "MT10"]
-    assert ("example7-lamps-night", "new", "pass") in lessons and ("example7-lamps-night", "before", "fail") in lessons
+    assert ("example7-lamps-night", "new", "pass") in lessons and ("example7-lamps-night", "noglow", "fail") in lessons
+    assert all(column != "before" for _, column, verdict in lessons if verdict == "fail")
 
 
 def test_AC_41_2_iq2_has_crops_on_a_day_case_and_on_example7_night_that_both_have_a_23_nov_image():

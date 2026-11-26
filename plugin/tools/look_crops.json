@@ -370,7 +370,7 @@
     },
     {
      "rule": "MT10",
-     "column": "before",
+     "column": "noglow",
      "verdict": "fail",
      "caption": "The lamp is on, drawn dark: the same hanging light with its glass not glowing"
     }

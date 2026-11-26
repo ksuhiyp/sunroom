@@ -20,7 +20,7 @@ from PIL import Image
 
 import fixturegen
 from fixturegen import turned
-from sunroom_render import engine, lamps, materials, scene_loader, white_point
+from sunroom_render import devices, engine, lamps, materials, scene_loader, white_point
 from sunroom_render.colorimetry import REC709_Y, delta_uv
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
@@ -85,14 +85,27 @@ def shadow_transparency(pkg, work, config, material):
     return list(scene.ToProperties().Get(f"scene.materials.{material}.transparency.shadow").GetFloats())
 
 
+def path_depth(pkg, config):
+    """The maximum path depth the engine itself renders `pkg` at: `RenderJob._halts` of the package's own `quality` (no preset
+    asked for), which for the fixtures is the Draft preset's `maxPathDepth` in `config`. Under LuxCore's default depths a
+    stop-glass crossing spends a specular vertex that archglass's pass-through did not, and the room's light would be measured
+    as no render of the product has it (spec section 4 goal 2)."""
+    probe = devices.Probe(luxcore=pyluxcore.Version(), devices=[], optix=False, notes=[])
+    job = engine.RenderJob(engine.RenderRequest(Path("job") / "room.sh3d_render.json"), lambda event: None, config, probe)
+    return job._halts(pkg.render["quality"]).depth
+
+
 def render_layers(pkg, work, config, samples, seed=SEED):
     """RGB, EMISSION, ALBEDO and DIRECT_DIFFUSE of `pkg` (top row first), PATHCPU, at `samples` per pixel, LuxCore seed
-    `seed`, with the product's firefly clamp for the package's sun (`engine.radiance_clamp`), no sky added."""
+    `seed`, with the product's firefly clamp for the package's sun (`engine.radiance_clamp`) and its path depth
+    (`path_depth`), no sky added."""
     scene, _ = build_scene(pkg, work, config)
     width, height = pkg.render["image"]["width"], pkg.render["image"]["height"]
     kinds = ("RGB", "EMISSION", "ALBEDO", "DIRECT_DIFFUSE")
+    depth = path_depth(pkg, config)
     values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": samples, "renderengine.seed": seed,
               "film.width": width, "film.height": height,
+              **{f"path.pathdepth.{kind}": depth for kind in ("total", "diffuse", "glossy", "specular")},
               "path.clamping.variance.maxvalue": engine.radiance_clamp(config.tunables,
                                                                       pkg.render["environment"]["sun"]["enabled"])}
     for number, kind in enumerate(kinds):

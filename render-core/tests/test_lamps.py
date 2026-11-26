@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import lamps
+from sunroom_render import lamps, materials
 from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
 from sunroom_render.glb import Primitive
@@ -533,3 +533,96 @@ def test_AC_11_4_the_rays_are_the_recons_fibonacci_sphere():
     assert dirs.shape == (SETTINGS["rays"], 3) and np.allclose(np.linalg.norm(dirs, axis=1), 1)
     assert abs(dirs.sum(axis=0)).max() < 0.1  # evenly spread: they sum to about nothing
     assert (np.diff(dirs[:, 2]) < 0).all()  # from the top pole down
+
+
+# -- stop-glass: what a glowing glass passes of a shadow ray (Plan 6 Task 1) ----------------------------------------------
+
+GLASS_IOR = 1.55  # TH-12, the fixture lamp glass's
+AS_MADE_F = 1.0  # a globe wound outward round its source: every ray leaves it on the shading normal's side
+BACK_F = 0.9112  # 1 - (1 + (1 - r)^2) r, r = (0.55 / 2.55)^2: what archglass passes entering from its back at normal incidence
+F_TOLERANCE = 0.005
+
+
+def test_AC_11_4_archglass_passes_all_from_the_front_and_0_911_from_the_back():
+    assert lamps.archglass_shadow_transmission(GLASS_IOR, 0.5) == 1.0
+    r = (0.55 / 2.55) ** 2
+    assert lamps.archglass_shadow_transmission(GLASS_IOR, -1.0) == pytest.approx(1 - (1 + (1 - r) ** 2) * r, abs=1e-6)
+    assert lamps.archglass_shadow_transmission(GLASS_IOR, -1.0) == pytest.approx(BACK_F, abs=F_TOLERANCE)
+
+
+def glow_f(pkg):
+    """The shadow factor of the one glow the fixture's glass globe gives (`Glow.shadow_factor`)."""
+    plans, covers = plan(pkg)
+    (glow,) = lamps.plan_glows(pkg, plans, covers, TUNABLES)
+    return glow.shadow_factor
+
+
+def test_AC_11_4_f_weighs_the_glass_by_the_solid_angle_it_shows_its_source(tmp_path):
+    """f of a glow is archglass's shadow factor per glowing triangle, weighted by the solid angle the triangle subtends at
+    the cover's source: 1 for a globe as made, 0.911 for one inside out (shading normals turned too), and unchanged by
+    triangles wound the wrong way while the vertex normals, which LuxCore shades by, stay."""
+    as_made = glow_f(load(tmp_path / "made", "glass"))
+    assert as_made == pytest.approx(AS_MADE_F)
+    pkg = load(tmp_path / "out", "glass")
+    inside_out = glow_f(fixturegen.turned(pkg, lamp_primitives(pkg)[0], 1))
+    assert inside_out == pytest.approx(BACK_F, abs=F_TOLERANCE)
+    pkg = load(tmp_path / "mixed", "glass")
+    mixed = glow_f(fixturegen.turned(pkg, lamp_primitives(pkg)[0], 40))
+    assert mixed == pytest.approx(as_made, abs=F_TOLERANCE)
+
+
+def test_AC_11_4_a_glow_that_is_not_a_cover_glow_has_f_1(tmp_path):
+    """A mesh a bulb-kind source sits on (a bulb) has no side to weigh: f stays its default, 1."""
+    pkg = load(tmp_path, "sits-on")
+    plans, covers = plan(pkg)
+    (glow,) = lamps.plan_glows(pkg, plans, covers, TUNABLES)
+    assert glow.bulb and glow.shadow_factor == 1.0
+
+
+def test_AC_11_4_f_reads_the_glass_s_own_ior(tmp_path):
+    """The IOR is the glass's `KHR_materials_ior`, the default 1.5 (`materials.DEFAULT_IOR`) when it names none: an inside-out
+    globe at IOR 1.2 passes more than at 1.55 (r = (0.2 / 2.2)^2 against (0.55 / 2.55)^2)."""
+    def inside_out_f(ior):
+        pkg = load(tmp_path / str(ior), "glass")
+        (globe,) = lamp_primitives(pkg)
+        mat = pkg.gltf.json["materials"][pkg.gltf.primitives[globe].material]
+        if ior is None:
+            del mat["extensions"]["KHR_materials_ior"]
+        else:
+            mat["extensions"]["KHR_materials_ior"]["ior"] = ior
+        return glow_f(fixturegen.turned(pkg, globe, 1))
+    expected = lambda ior: lamps.archglass_shadow_transmission(ior, -1.0)  # noqa: E731
+    assert inside_out_f(1.2) == pytest.approx(expected(1.2), abs=F_TOLERANCE) and inside_out_f(1.2) > inside_out_f(1.55)
+    assert inside_out_f(None) == pytest.approx(expected(materials.DEFAULT_IOR), abs=F_TOLERANCE)
+
+
+def test_AC_11_4_f_uses_the_winding_without_normals_and_is_1_with_no_solid_angle(tmp_path):
+    """Review Focus 3: a glass with no vertex normals is weighed by its winding; triangles that subtend no solid angle (no
+    area, or the source on them) have no weight, and when none has any f is 1, never a division by zero."""
+    pkg = load(tmp_path, "glass")
+    (globe,) = lamp_primitives(pkg)
+    prim = pkg.gltf.primitives[globe]
+    tris = prim.positions[prim.indices].astype(np.float64)
+    source = np.array(fixturegen.LAMP)
+    with np.errstate(all="raise"):
+        assert lamps.shadow_factor(tris, None, source, GLASS_IOR) == pytest.approx(AS_MADE_F, abs=F_TOLERANCE)
+        assert lamps.shadow_factor(tris, prim.normals[prim.indices].astype(np.float64), source, GLASS_IOR) \
+            == pytest.approx(AS_MADE_F, abs=F_TOLERANCE)
+        a = source + (0.0, 0.0, 0.1)
+        flat = np.array([[a, a, a],  # one point
+                         [a, a + (0.05, 0.0, 0.0), a + (0.1, 0.0, 0.0)],  # collinear corners
+                         [a + (0.0, 0.1, 0.0), a + (0.0, 0.1, 0.0), a + (0.1, 0.0, 0.0)]])  # a repeated corner
+        assert lamps.shadow_factor(flat, None, source, GLASS_IOR) == 1.0
+        assert lamps.shadow_factor(flat, np.zeros_like(flat), source, GLASS_IOR) == 1.0
+        assert lamps.shadow_factor(np.zeros((0, 3, 3)), None, source, GLASS_IOR) == 1.0
+        exact = np.array([2.0, 2.0, 2.5])  # every sum below is exact in floats: the triangle's centroid is the source itself
+        through = np.array([[exact + (-0.125, -0.125, 0.0), exact + (0.25, -0.125, 0.0), exact + (-0.125, 0.25, 0.0)]])
+        assert np.array_equal(through.mean(axis=1)[0], exact)
+        assert lamps.shadow_factor(through, None, exact, GLASS_IOR) == 1.0  # no direction from the source: no weight
+
+
+def test_AC_11_4_the_planned_radiance_of_a_glow_is_its_colour_times_watts_times_efficacy_over_pi_area():
+    efficacy = TUNABLES["lightUnits"]["luminousEfficacy_lm_per_W"]
+    got = lamps.planned_radiance((1.0, 0.5, 0.25), 40.0, 0.2, efficacy)
+    assert isinstance(got, np.ndarray)
+    assert got == pytest.approx(np.array([1.0, 0.5, 0.25]) * 40.0 * efficacy / (np.pi * 0.2))

@@ -8,7 +8,7 @@ import pytest
 import fixturegen
 from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
-from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, emission_props, material_props
+from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, emission_props, material_props, stop_glass_props
 
 TOLERANCE = 1e-6
 TUNABLES = load_config().tunables
@@ -67,6 +67,16 @@ def test_transmission_without_volume_is_archglass():
 def test_glass_ior_defaults_to_the_gltf_value():
     props = props_of(material(extensions={"KHR_materials_transmission": {"transmissionFactor": 1}}))
     assert own(props, "interiorior") == 1.5
+
+
+def test_AC_11_4_stop_glass_is_glass_at_ior_1_that_reflects_nothing():
+    """A glowing lamp's glass (Plan 6 spec section 6.1): `glass` at IOR 1 on both sides with `kr` black, so LuxCore stops
+    every camera ray at it, bends nothing and reflects nothing; `shadow` is what a shadow ray passes, given as it is
+    (black blocks)."""
+    props = stop_glass_props(NAME, (0.9, 0.8, 0.7), (0.5, 0.4, 0.3))
+    assert props == {PREFIX + "type": "glass", PREFIX + "kt": [0.9, 0.8, 0.7], PREFIX + "kr": [0.0, 0.0, 0.0],
+                     PREFIX + "interiorior": 1.0, PREFIX + "exteriorior": 1.0, PREFIX + "transparency.shadow": [0.5, 0.4, 0.3]}
+    assert own(stop_glass_props(NAME, [1, 1, 1], [0, 0, 0]), "transparency.shadow") == [0.0, 0.0, 0.0]  # always set
 
 
 def test_transmission_with_volume_is_solid_glass():

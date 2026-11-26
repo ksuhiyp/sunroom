@@ -28,7 +28,7 @@ from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
 from sunroom_render.materials import (UNLIT_ID, bulb_props, camera_glow_props, decode_image, emission_props,
-                                      material_props)
+                                      material_props, stop_glass_props)
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
 # How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`). A tie-break, not
@@ -269,12 +269,17 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     0.4.0's; what is added here lights nothing and is seen by the camera only.
 
     From `lamps.plan_lamps` and `lamps.plan_glows`: the glowing triangles of each glowing primitive (the glass a cover's
-    light leaves through, or a mesh a bulb-kind source sits on) become mesh, object and material `g<primitive>`, drawn
-    with the primitive's own material (`material_props`, as `_add_geometry` draws it) plus `camera_glow_props`: the glow's
-    watts and colour, hidden from every bounced ray, never sampled as a light, and emitted from both sides (through the
-    white emission map `lux/GLOW_MAP_FILE`, written here). They keep the
-    package's winding, vertex normals and UVs (`_glow_mesh`): LuxCore takes archglass's side, and so what it lets through,
-    from the shading normal, so every ray but the camera's meets the glass of renderer 0.4.0. The rest of the primitive is
+    light leaves through, or a mesh a bulb-kind source sits on) become mesh, object and material `g<primitive>`, plus
+    `camera_glow_props`: the glow's watts and colour, hidden from every bounced ray, never sampled as a light, and emitted
+    from both sides (through the white emission map `lux/GLOW_MAP_FILE`, written here). A mesh a bulb-kind source sits on is
+    drawn with the primitive's own material (`material_props`, as `_add_geometry` draws it). A cover's glass, drawn as glass
+    by `material_props`, becomes **stop-glass** (`materials.stop_glass_props`, Plan 6 spec section 6.1): glass at IOR 1 that
+    stops every camera ray on either side, so the glow shows at its planned radiance on every sample (the side only
+    matters for f), with the material's `kt` and `transparency.shadow` what a shadow ray passed before: `kt` x
+    `Glow.shadow_factor` for archglass (f, from `lamps.shadow_factor`: LuxCore takes archglass's side, and so what it lets
+    through, from the shading normal), black for `glass` (a volume glass blocks a shadow ray, so it still does). The
+    triangles keep the package's winding, vertex normals and UVs (`_glow_mesh`), which f is worked out on, so every ray
+    but the camera's meets the glass as renderer 0.6.0's did. The rest of the primitive is
     drawn as before (`remainders`). A bulb-kind source with a
     sphere bulb (`bulb_radius_m`) gets mesh, object and material `b<k>` (k its index in `lights.point`): a `lamps.icosphere`
     of that radius at its position, of `materials.bulb_props`, which every ray but the camera's goes through. A primitive
@@ -330,6 +335,11 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
                                 texture_peaks)
         for key in ("id", "emission.gain"):  # an unlit material that glows is an emitter only, as a mesh light is
             values.pop(f"scene.materials.{name}.{key}", None)
+        glass = values.get(f"scene.materials.{name}.type")
+        if not glow.bulb and glass in ("archglass", "glass"):  # a cover's glass stops the camera and passes shadow rays as it did
+            kt = values[f"scene.materials.{name}.kt"]
+            shadow = [c * glow.shadow_factor for c in kt] if glass == "archglass" else [0.0, 0.0, 0.0]
+            values |= stop_glass_props(name, kt, shadow)
         positions, indices, normals, uvs = _glow_mesh(prim, glow.triangles)
         scene.DefineMesh(name, _rows(positions), _rows(indices), None if normals is None else _rows(normals),
                          None if uvs is None else _rows(uvs), None, None)

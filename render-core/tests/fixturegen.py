@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image
 
 from sunroom_render.config import load_config
-from sunroom_render.glb import split_chunks
+from sunroom_render.glb import Primitive, split_chunks
 
 ROOM = (4.0, 4.0, 2.5)  # X, Y, Z extents in metres
 WINDOW = (1.0, 3.0, 0.9, 2.0)  # opening in the south wall: x0, x1, z0, z1
@@ -321,6 +321,17 @@ LAMP_BODIES: dict[str, Callable[[], tuple[list, list | None]]] = {
     "shade-bead": lambda: ([*_shade_parts(), _bead()], None),  # the shade with a glass bead hit by one ray in 200
     "glass-opaque-bead": lambda: ([*_glass_opaque_parts(), _bead()], None),  # likewise inside the glass-opaque lamp
 }
+
+
+def turned(pkg, primitive, every=1):
+    """`pkg` with every `every`-th triangle of `primitive` turned inside out (winding reversed, and, for every=1, its
+    vertex normals too): a lamp modelled inside out, or one with a few triangles wound the wrong way. In memory only."""
+    prim = pkg.gltf.primitives[primitive]
+    indices = np.array(prim.indices, copy=True)
+    indices[::every] = indices[::every][:, [0, 2, 1]]
+    normals = None if prim.normals is None else (-prim.normals if every == 1 else prim.normals)
+    pkg.gltf.primitives[primitive] = Primitive(prim.positions, normals, prim.uvs, indices, prim.material, prim.node)
+    return pkg
 
 
 def lamp_sources_at(body: str | None, count: int = 1) -> list:

@@ -13,7 +13,8 @@ caller (the scene loader) sets them on a pyluxcore scene. Cases are checked in t
 An emissive material (a light-source shape, `emissiveFactor`) is mapped by the same cases: the factor is visual only and
 changes nothing. The light of a light-source shape comes from its `lights.mesh[]` entry, as `emission_props` (the scene
 loader adds it to the material of each primitive the entry covers). A lamp's glow, which only the camera sees and which
-lights nothing, is `camera_glow_props` added to its glass, and its bulb `bulb_props` (Plan 4, AC-11-4).
+lights nothing, is `camera_glow_props` added to its glass, which is drawn as `stop_glass_props` (Plan 6), and its bulb
+`bulb_props` (Plan 4, AC-11-4).
 
 glTF defaults apply to absent fields. `metallicFactor` is not read: the contract writes metallic 1 only
 for mirrors, which are recognised by `extras.sh3d.kind`. Colours are linear already; images are sRGB.
@@ -42,6 +43,7 @@ pair of film outputs finds them all. A textured material that also says unlit st
 """
 import io
 import math
+from collections.abc import Sequence
 from pathlib import Path
 
 from PIL import Image
@@ -242,7 +244,10 @@ def camera_glow_props(name: str, colour: list[float], power_W: float, efficacy: 
     change what the glass lets through. LuxCore adds a surface's emission only where a ray stops at it: an opaque surface
     stops the camera's rays on both sides; `archglass` stops them only on its front, the side its shading normal faces,
     where it reflects, at least a quarter of the samples (it passes the others through,
-    `ArchGlassMaterial_GetPassThroughTransparency`), so lamp glass shows its glow at that share, on that side."""
+    `ArchGlassMaterial_GetPassThroughTransparency`), so archglass shows its glow at that share, on that side. Lamp glass is
+    not drawn as archglass with this any more but as `stop_glass_props` (Plan 6): glass at IOR 1 stops every camera ray, on
+    either side, so the glow shows at its full planned radiance on every sample; the side the shading normal faces matters
+    only for what a shadow ray passes (`lamps.shadow_factor`)."""
     material = f"scene.materials.{name}"
     return {
         **emission_props(name, colour, power_W, efficacy),
@@ -251,6 +256,21 @@ def camera_glow_props(name: str, colour: list[float], power_W: float, efficacy: 
         **{f"{material}.visibility.indirect.{kind}.enable": False for kind in ("diffuse", "glossy", "specular")},
         f"{material}.emission.directlightsampling.type": "DISABLED",
     }
+
+
+def stop_glass_props(name: str, kt: Sequence[float], shadow: Sequence[float]) -> dict[str, object]:
+    """Material `name` as stop-glass (Plan 6 spec section 6.1), the glass of a lamp that glows for the camera: LuxCore `glass`
+    at an index of 1 on both sides, `kr` black. With no change of index it bends nothing and (Fresnel 0) reflects nothing,
+    and `glass` is not pass-through, so every camera ray stops at it, on either side, and picks up the glow's emission
+    (`camera_glow_props`, added by the caller) at its full radiance; the ray then goes on through, `kt` per channel, as
+    through clear glass. `shadow` is `transparency.shadow`, what a shadow ray passes, always set (black blocks it):
+    the caller gives the share the glass it replaces passed (`lamps.shadow_factor`), so the room is lit as before. A ray
+    that is not the camera's and not a shadow ray meets the glass as `kt` (on the GPU a bounced path does not sample
+    the BSDF of a shadow-transparent surface), and the glow is hidden from it (`camera_glow_props`)."""
+    material = f"scene.materials.{name}"
+    return {f"{material}.type": "glass", f"{material}.kt": [float(c) for c in kt], f"{material}.kr": [0.0, 0.0, 0.0],
+            f"{material}.interiorior": 1.0, f"{material}.exteriorior": 1.0,
+            f"{material}.transparency.shadow": [float(c) for c in shadow]}
 
 
 def bulb_props(name: str, colour: list[float], power_W: float, efficacy: float, both_sides: Path) -> dict[str, object]:

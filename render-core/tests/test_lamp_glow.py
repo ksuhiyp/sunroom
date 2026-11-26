@@ -19,6 +19,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
+from fixturegen import turned
 from sunroom_render import engine, lamps, materials, scene_loader, white_point
 from sunroom_render.colorimetry import REC709_Y, delta_uv
 from sunroom_render.config import load_config
@@ -47,7 +48,7 @@ GLOW_CAMERA = {"position": (2.0, 2.7, 2.1), "forward": (0.0, -0.7, 0.2), "fov_de
 # A camera under the shade, looking up at the source through the open bottom: the source is the middle pixel
 UP_CAMERA = {"position": (2.0, 2.6, 1.6), "forward": (0.0, -0.6, 0.7), "fov_deg": 40.0}
 RED_GLASS = (0.9, 0.2, 0.1)  # Review Focus 5: a glass that passes this per channel
-GLASS_KEYS = ("type", "kt", "kr", "interiorior")  # what makes archglass what it is
+CHECKS = TUNABLES["checks"]
 SAME_RADIANCE_REL = 0.03  # a ball's radiance seen two ways (measured within 1.6 %: its flat triangles)
 
 
@@ -75,6 +76,13 @@ def properties(pkg, work, config):
     scene, stats = build_scene(pkg, work, config)
     props = scene.ToProperties()
     return {name: props.Get(name).GetString() for name in props.GetAllNames() if not name.endswith(".id")}, stats
+
+
+def shadow_transparency(pkg, work, config, material):
+    """`transparency.shadow` of material `material` in the built scene, its three channels: `properties`' strings hold only the
+    first of a property that LuxCore stores as three floats."""
+    scene, _ = build_scene(pkg, work, config)
+    return list(scene.ToProperties().Get(f"scene.materials.{material}.transparency.shadow").GetFloats())
 
 
 def render_layers(pkg, work, config, samples, seed=SEED):
@@ -126,17 +134,6 @@ def floats(text):
     return [float(x) for x in text.split()]
 
 
-def turned(pkg, primitive, every=1):
-    """`pkg` with every `every`-th triangle of `primitive` turned inside out (winding reversed, and, for every=1, its
-    vertex normals too): a lamp modelled inside out, or one with a few triangles wound the wrong way. In memory only."""
-    prim = pkg.gltf.primitives[primitive]
-    indices = np.array(prim.indices, copy=True)
-    indices[::every] = indices[::every][:, [0, 2, 1]]
-    normals = None if prim.normals is None else (-prim.normals if every == 1 else prim.normals)
-    pkg.gltf.primitives[primitive] = Primitive(prim.positions, normals, prim.uvs, indices, prim.material, prim.node)
-    return pkg
-
-
 MODELLED = {"as made": None, "inside out": 1, "mixed": 40}  # how the glass is wound: None, or every n-th triangle turned
 
 
@@ -156,10 +153,16 @@ def test_AC_11_4_a_lamp_inside_glass_glows_for_the_camera_and_keeps_its_sphere_l
     off, _ = properties(pkg, tmp_path, GLOW_OFF)
     assert props["scene.lights.p0.type"] == "sphere"  # the room's light: the sphere as renderer 0.4.0 makes it
     assert float(props["scene.lights.p0.power"]) == pytest.approx(light["power_W"])
-    glass = f"scene.materials.{off[f'scene.objects.o{globe}.material']}"  # the globe's material with the glow off
+    _, _, (planned,) = glows_of(pkg)
     glow = f"scene.materials.g{globe}"  # every triangle glows: every ray leaves the closed globe through it
     assert props[f"scene.objects.g{globe}.material"] == f"g{globe}" and f"scene.objects.o{globe}.material" not in props
-    assert all(props[f"{glow}.{key}"] == off[f"{glass}.{key}"] for key in GLASS_KEYS)  # drawn as before: archglass
+    # stop-glass (Plan 6 spec section 6.1): glass at IOR 1 that reflects nothing and stops every camera ray, passing a
+    # shadow ray as the archglass it replaces did (kt x f)
+    assert props[f"{glow}.type"] == "glass" and floats(props[f"{glow}.kt"]) == pytest.approx([0.9, 0.8, 0.7])
+    assert floats(props[f"{glow}.kr"]) == [0.0, 0.0, 0.0]
+    assert float(props[f"{glow}.interiorior"]) == 1.0 and float(props[f"{glow}.exteriorior"]) == 1.0
+    assert shadow_transparency(pkg, tmp_path, GLOW_ON, f"g{globe}") == pytest.approx([c * planned.shadow_factor for c in (0.9, 0.8, 0.7)])
+    assert off[f"scene.materials.{off[f'scene.objects.o{globe}.material']}.type"] == "archglass"  # as the glow-off scene draws it
     assert not any(name.endswith("camerainvisible") and value == "1" for name, value in props.items())  # nothing hidden
     assert floats(props[f"{glow}.emission"]) == pytest.approx([0.9, 0.8, 0.7])  # color (white) x kt
     assert float(props[f"{glow}.emission.power"]) == pytest.approx(light["power_W"])
@@ -224,6 +227,49 @@ def test_AC_11_4_nested_glass_glows_on_the_glass_the_light_leaves(tmp_path):
     off, _ = properties(pkg, tmp_path, GLOW_OFF)
     assert glow_objects(props) == [f"g{outer}"] and props[f"scene.objects.o{inner}.material"] == off[f"scene.objects.o{inner}.material"]
     assert luminance(render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)["EMISSION"])[22:26, 30:34].min() > 0
+
+
+def test_AC_11_4_glowing_volume_glass_is_stop_glass_that_still_blocks_shadow_rays(tmp_path):
+    """Glass drawn as `glass` (it has `KHR_materials_volume`) passes no shadow ray today, so its glow's stop-glass passes none
+    either (Plan 6 spec section 6.1: its room light is unchanged), and its `kt` is its base colour."""
+    pkg = lamp_package(tmp_path, "glass", camera=GLOW_CAMERA, lamp_glass_colour=(0.9, 0.8, 0.7))
+    (globe,) = lamp_primitives(pkg)
+    (lamp_glass,) = [m for m in pkg.gltf.json["materials"] if m["name"] == "lampglass"]
+    lamp_glass["extensions"]["KHR_materials_volume"] = {}
+    off, _ = properties(pkg, tmp_path, GLOW_OFF)
+    assert off[f"scene.materials.{off[f'scene.objects.o{globe}.material']}.type"] == "glass"  # drawn as glass without the glow
+    props, _ = properties(pkg, tmp_path, GLOW_ON)
+    glow = f"scene.materials.g{globe}"
+    assert props[f"{glow}.type"] == "glass" and floats(props[f"{glow}.kt"]) == pytest.approx([0.9, 0.8, 0.7])
+    assert floats(props[f"{glow}.kr"]) == [0.0, 0.0, 0.0]
+    assert float(props[f"{glow}.interiorior"]) == 1.0 and float(props[f"{glow}.exteriorior"]) == 1.0
+    assert shadow_transparency(pkg, tmp_path, GLOW_ON, f"g{globe}") == [0.0, 0.0, 0.0]
+
+
+# the middle of the glow in GLOW_CAMERA's 64 x 48 view, wholly inside it (the first is the globe's `[22:26, 30:34]`); the
+# band of the glass-opaque lamp is read off its EMISSION image
+TH_54_BOXES = {"glass": (slice(22, 26), slice(30, 34)), "glass-opaque": (slice(21, 25), slice(29, 35))}
+
+
+@pytest.mark.parametrize("body", TH_54_BOXES)
+def test_AC_11_4_TH_54_glowing_glass_shows_its_planned_radiance_with_the_night_clamp(tmp_path, body):
+    """[TH-54]: the mean EMISSION luminance over pixels wholly inside a glow, over its planned radiance (its watts in its
+    colour over pi x its area, `lamps.planned_radiance`), is within `checks.glowPlannedMin` and `glowPlannedMax`, with the
+    night clamp on (a fixture is a night package): stop-glass stops every camera ray, so the clamp no longer cuts the glow."""
+    pkg = lamp_package(tmp_path, body, camera=GLOW_CAMERA)
+    _, _, (glow,) = glows_of(pkg)
+    prim = pkg.gltf.primitives[glow.primitive]
+    corners = prim.positions[prim.indices[glow.triangles]].astype(np.float64)
+    glow_area = 0.5 * np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1).sum()
+    efficacy = float(TUNABLES["lightUnits"]["luminousEfficacy_lm_per_W"])
+    planned = luminance(lamps.planned_radiance(glow.colour, glow.power_W, glow_area, efficacy))
+    assert engine.radiance_clamp(TUNABLES, False) > 0  # the night clamp is on
+    emission = luminance(render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)["EMISSION"])
+    box = TH_54_BOXES[body]
+    assert emission[box].min() > 0  # the box is inside the glow
+    ratio = emission[box].mean() / planned
+    print(f"TH-54 {body}: glow radiance {emission[box].mean():.1f} over planned {planned:.1f} = {ratio:.4f}")
+    assert CHECKS["glowPlannedMin"] <= ratio <= CHECKS["glowPlannedMax"]
 
 
 # -- bulbs ---------------------------------------------------------------------------------------------------------------
@@ -345,7 +391,9 @@ def test_AC_11_4_a_lamp_at_0_w_or_black_glows_nothing(tmp_path, change):
     pkg = lamp_package(tmp_path, "glass", camera=GLOW_CAMERA)
     pkg.render["lights"]["point"][0].update(change)
     props, stats = properties(pkg, tmp_path, GLOW_ON)
+    off, _ = properties(pkg, tmp_path, GLOW_OFF)
     assert not glow_objects(props)
+    assert props == off  # an off lamp's glass is drawn as today: the glow-off build's properties
     assert (stats.lamp_covers, stats.lamp_bulbs) == (0, 0)
     assert np.all(render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)["EMISSION"] == 0)
 

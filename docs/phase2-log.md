@@ -2978,12 +2978,12 @@ worktree; it merges into `main` only with Suhayb's OK). Renderer **0.6.0** (LuxC
 installed from the branch on 26 Nov (`render-core/tools/install_windows.sh`); the plugin stays 0.3.0, `MIN_RENDERER` stays “0.3.0”,
 the protocol (v1) and the exporter are untouched. Every folder named lies under `%LOCALAPPDATA%\Sunroom\compare\`; the images are
 not in git. This section holds the trial in brief, what Plan 5 changes, the comparison run, the figures read against the design's
-anti-goals (§4; Task 6), and, for Task 8, a place for Suhayb's verdicts.
+anti-goals (§4; Task 6), Suhayb's verdicts of 26 Nov and “For Suhayb's judgement”.
 
 ### The trial in brief (25 Nov, brainstorm)
 
 Folder **`plan5-trial-20261125-212843\`** (`results.md`, `results.json`, `scripts\`, `crops\`; `notes\` holds the LuxCore research,
-`luxcore-research.md`, and the dot diagnosis of Plan 4's run `20261125-024031`). Suhayb sees white dots when he zooms on sofas,
+`luxcore-research.md`, and the dot diagnosis of Plan 4's run `20261125-024031`). In git: the research as `docs/audit/2026-11-25-luxcore-noise-tools.md` and, in `docs/audit/luxcore-noise-tools/`, the trial's scripts and the diagnosis scripts, among them `sharpness_check.py` (one film, three pipelines: the raw film, OIDN's default and OIDN at `sharpness` 0, to show the blend). Suhayb sees white dots when he zooms on sofas,
 walls and window frames. On walls, at night and in Modern Flat by day they are single-pixel fireflies in the raw indirect diffuse
 light; the denoiser cuts each about tenfold but LuxCore 2.10.1's `INTEL_OIDN` plugin blends `sharpness` (default **0.1**) of the
 raw, un-denoised pixel back (`out = denoised + sharpness × (raw − denoised)`), which leaves it more than 16 codes over its
@@ -3092,11 +3092,13 @@ its bar or stayed, or moved further past it by no more than the same mark's own 
 Plan 4's. Those movements are TM5 on `example7` 1.29 to 1.21 (6.2 %), band (b) 33.7 to 33.5 and 71.3 to 70.8 per cent, and `cw1`
 on `tiny-flat-35m2` 0.70 to 0.71 (about +0.01: the 23 Nov column of Plan 4's table above, re-run with Plan 4's code). TM5 is a low
 percentile of the 8-bit image and moves in steps of about 0.07 code. `cw1:example7-lamps-day` alone has no earlier move (the case
-is new in Plan 4), so its reading (ruling R7b) is the spread of the other `cw1` marks' moves from Plan 4's run to this one. Stated
-exactly: its move, like for like, is +0.0030 (+0.0032 against the accepted 0.252). It lies within the size of the other `cw1`
-marks' moves (the largest is −0.0081, `example7-low-sun`; the six others, `alps-hotel`, `example7`, `example7-dusk`,
-`example7-low-sun`, `modern-flat` and `modern-flat-ceiling-off`, moved −0.0081 to +0.0008), but it is above their signed range:
-five of the six moved toward the bar, and +0.0030 is about four times the largest upward move (+0.0008, `example7-dusk`).
+is new in Plan 4), so its reading (the coordinator's ruling R7c: for a mark with no earlier move, the spread of the same mark's moves
+on the other day cases of this run) is that spread. Stated exactly: its move, like for like, is +0.0030 (+0.0032 against the accepted
+0.252). The other seven day cases' `cw1` moved from Plan 4's run to this one by −0.0081 (`example7-low-sun`) to +0.0008
+(`example7-dusk`): `alps-hotel` −0.0003, `example7` −0.0029, `example7-dusk` +0.0008, `example7-low-sun` −0.0081, `modern-flat`
+−0.0072, `modern-flat-ceiling-off` −0.0050 and `tiny-flat-35m2` −0.0017. The +0.0030 lies within the size of those moves (the largest
+is −0.0081) but above their signed range: six of the seven moved down, and +0.0030 is about four times the largest upward move
+(+0.0008, `example7-dusk`).
 `cw1:tiny-flat-35m2` moved −0.0017 like for like (+0.0004 against the rounded accepted 0.71), well inside its own +0.01.
 
 | Mark | Bar | Accepted 25 Nov | Plan 4's run | New | New against Plan 4's run | New against accepted | Direction (against accepted) |
@@ -3185,10 +3187,119 @@ with today's definition. In the trial the light flat dots fell by 99.7 to 99.95 
   stays is the thin edges, folds and weave of the trial's 8 × reference.
 - `rent-A9` (Suhayb's own home): 7,210 → 3,519 on the whole frame, 912 → 0 on the light flat surfaces; light 1.0002.
 
-### Verdicts (Task 8)
+### Verdicts (Task 8, 26 Nov)
 
-To be filled in by Task 8. Suhayb judges the rules Plan 5 can move at full size on `20261126-005636\look\` (the GPU before column
-is Plan 4's `20261125-024031`): IQ2 (bright dots), IQ3 (blotches, smeared fabrics), MT9 and MT11 (fabric, wood, texture), and the
-rules the anti-goals name for bright points, EX5, TM3, MT10 and MT5; the question for `alps-hotel` and `tiny-flat-35m2` is whether
-the dots that remain are the picture. Not yet asked. Answers, the fix round (if any), the rulings made during execution and “For
-Suhayb's judgement” follow here.
+Suhayb judged the nine rules Plan 5 can move, at full size, on `20261126-005636\look\` (`look_pages.py RUN --previous 20261125-024031
+--also 20261126-004750-calibration`; the GPU before column is Plan 4's run, renderer 0.5.0), each as “GPU new against GPU before”
+with the Pass and Fail words of `docs/look-rules.md`; `verdicts.json` is in the run folder. **All nine Pass, so no plan step for
+a fail applies (no stop, no IQ3 item for the backlog, no fix round) and the branch's code stands as it is.**
+
+| Rule | Page | Verdict |
+| --- | --- | --- |
+| IQ2 Fireflies (bright dots) | `6-quality` | **Pass** |
+| IQ1 Noise | `6-quality` | **Pass** |
+| IQ3 Denoiser blotches and smeared detail | `6-quality` | **Pass** (it failed on 23 Nov) |
+| MT9 Sheer curtains and fabrics | `4-materials` | **Pass** |
+| MT11 Textures: no painted-in light, believable scale | `4-materials` | **Pass** |
+| MT5 Roughness: highlight size and reflection sharpness | `4-materials` | **Pass** |
+| TM3 Path to white | `2-tone` | **Pass** |
+| EX5 Night interior: pools of light and dark falloff | `3-exposure` | **Pass**, after a finding (below) |
+| MT10 Lamps and lampshades | `4-materials` | **Pass**, after a finding (below) |
+
+His answers do not name a case, so the dots that remain on `alps-hotel` (100) and `tiny-flat-35m2` (109) were not singled out; their
+figures are in “The dots” above and in “For Suhayb's judgement” below. IQ3 passing means the backlog needs no IQ3 item and none of the
+next tools of the research (PhotonGI's indirect cache, a firefly pre-filter before the denoiser) is taken up.
+
+**Two findings he made while answering, and what he chose** (his words in `verdicts.json`, `note`):
+
+| Rule | His finding | Answer given | His choice |
+| --- | --- | --- | --- |
+| EX5 | “lamps are not lit in Example7 at dusk: the lamp-lit right wall and doorway GPU renders” | Not new in Plan 5: the dusk frames of 0.6.0 and 0.5.0 match (mean light 1.0008 over Plan 4's, the table above, and a whole-frame check of the two dusk frames). The likely causes are the bright dusk sky through the windows, the automatic exposure and the glow at a quarter of its planned brightness | “Backlog it” |
+| MT10 | “Example7 lamps by day: hanging light (inside glass) and Example7 lamps by day: right wall uplight (glass plus opaque) are not lit or too dim in today and before” | Not from Plan 5: the glow shows at about a quarter of its planned brightness since Plan 4 (`archglass` stops a camera ray on a quarter of its samples), faint by day, and it reads the same in the before column | “Add to that backlog item” (“A frosted glow, and a glow at full planned brightness”) |
+
+Each rule was then asked again with the finding set aside: EX5 on the night cases, MT10 as “did Plan 5 change any lamp against Plan 4”,
+and both passed. Both findings are in the backlog's item on the glow (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`).
+
+**A stale label on the pages while the verdicts were asked.** The GPU before column's caption read “23 Nov (renderer 0.4.0), today's
+curve”, a caption fixed in `look_pages.py` that named the 23 Nov render whatever `--previous` was given; the image in the column is
+Plan 4's 25 Nov render (renderer 0.5.0). It was found in the EX5 round. The question text he answered named the right run and
+renderer, so the images he judged were the right ones; only the caption was wrong. Fixed in eb06742: `look_pages.py` names the
+previous run by its folder's date, and by its renderer when `--previous-renderer VERSION` is given (no run records its renderer
+version, so the rebuilt pages were given `--previous-renderer 0.5.0` by hand); the pages of `20261126-005636\look\` were rebuilt, now
+“25 Nov (renderer 0.5.0), today's curve” (24 captions on `6-quality.html`, none with 23 Nov), and `verdicts.json` and `plan5-crops\`
+were not touched. `docs/look-rules.md` said the same of the 23 Nov render in its “other columns” note; it now says “the previous run's
+render”.
+
+**Rulings made while executing** (the coordinator's; each by content):
+- The calibration lamp homes' emitter pixels were measured against Plan 4's with the same definition as Task 4's (a small script,
+  `docs/audit/plan5/calib_emitters.py`, calling `compare.against_previous`), because `--summary --previous` does not read
+  calibration runs.
+- `rent-A9` was given its 23 Nov package by hand (Plan 4's procedure), by Suhayb's 25 Nov answer.
+- No ratio for `alps-hotel-lamps-night` and `rent-A9` (no emitter pixel in either run) is not a stop: the bar has no pixels to protect
+  there, and the other lamp cases and the four calibration lamp homes cover it.
+- “Within noise” for the 13 accepted marks: toward the bar, or past it by no more than that mark's own Plan 3 to Plan 4 move (TM5 on
+  `example7`, 0.066 code, one quantisation step, is within); for `cw1:example7-lamps-day`, which has no earlier move, the spread of
+  the same mark's moves on the other day cases of this run. Both readings are his to call (below).
+- [TH-53] is proposed at 100 as the plan said, though `tiny-flat-35m2` (109) misses it; the proposal goes to him.
+- The caption fix was made on this branch, not deferred, and `--previous-renderer` was accepted as the way to name the renderer.
+
+**Minors the reviews parked** (none moves a figure): an unused probe fixture in Task 1's effect test; in lamp planning, `should_stop`
+inside the `try` (it cannot raise) and the per-glow stop checks untested; the factor 3.5 would also let a bulb-kind source's mesh glow
+whole if it sat on one of the parts of Alps Hotel's lamps at 2.37 or 3.02 times `radius_m` (none does today; 37 of 37 bulb meshes
+unchanged); the dot counter computing its median twice per case (about 0.13 s) and
+`against_previous` giving None on a previous render of zero light; `calib_emitters.py` raising `FileNotFoundError` on a missing home;
+`look_pages.py`'s date parse accepting a lenient folder name, `--previous .` giving an empty name and `--previous-renderer` without
+`--previous` being ignored.
+
+### For Suhayb's judgement
+
+What stays for him to decide or to watch, each with its figures in the sections above.
+
+**To decide**
+- **The proposed [TH-53] bar for the workbook: at most 100 dots on light flat surfaces** (`dots[case].lightFlat16`, 1024 × 768,
+  Standard; [AC-20-5] and [TH-53] in `docs/requirements/review.md` §7; no `checks` entry, so nothing marks it). 13 of the 14 cases
+  meet it; `tiny-flat-35m2` (109) misses it and `alps-hotel` meets it exactly (100; 101 would fail), while its 113 in Plan 4's run
+  would have failed. A bar of 150 would pass all 14 with room (the figures over 36 are 100 and 109). Take 100, 150 or neither.
+- **The two noise readings that are the coordinator's.** TM5 on `example7` moved from 1.21 to 1.144 (−0.066 code, −5.4 %): counted
+  within noise because it is one quantisation step and under the 6.2 % that mark moved between Plan 3 and Plan 4. `cw1` on
+  `example7-lamps-day` moved +0.0030 like for like (0.252 to 0.255 against the bar 0.25): inside the size of the other day cases'
+  moves (−0.0081 to +0.0008) but above their signed range, about four times the largest upward move. The spec gives no number for
+  “noise”. If he reads either as a real move, that accepted mark needs his word again.
+- **`ComparisonWinTest` exits 1**, because `rent-A9`'s registered home hash no longer matches its file (the home file changed on
+  24 Nov; the hash check is a failing assertion). Register the new version of the home (a new registration, and new SunFlow
+  and YafaRay references), or keep comparing the 23 Nov one, as he chose on 25 Nov (the test then stays red and `rent-A9`'s
+  package is put in by hand, as in Plans 4 and 5).
+- **`--previous-renderer` is typed by hand** until `compare.py` records the renderer version in `report.json` (a backlog item): a
+  look-pages run without it names the previous run by its date only.
+- **Render times are up to 1.11 times Plan 4's, and no bar covers it.** 0.99 to 1.11 times (the largest `example7-lamps-night`, 23.1 s
+  against 20.9 s; no case over 24 s) with the preset's halts; the design's anti-goal says renders must not get slower but gives no
+  number. TH-04 and TH-05 hold (frame gap 0.9 s, Stop 1.17 s).
+
+**Things to look at when he uses the renderer**
+- **The dots that remain**: the whole frame at 16 codes still counts 2,026 to 16,936 dots. By the trial (its 8 × reference counts about
+  as many) and the densest tiles looked at, they are thin edges, folds and weave; Alps Hotel's whole frame hardly moved (17,201 to
+  16,936) and 78 of its 100 light-flat dots (the densest tile, the only part looked at) lie along a wall's shadow edge and a thin
+  bright strip. He passed IQ1, IQ2 and IQ3.
+- **Lamps by day and at dusk may read as unlit or dim** (his two findings, not from Plan 5; 0.5.0 shows them as 0.6.0 does): the glow at
+  a quarter of its planned brightness, and the bright dusk sky with the automatic exposure. In the backlog.
+- **Dark leather at night keeps a shine speckle** (the trial: of the 178 dots on Example7's night sofa that carry no
+  diffuse spike, 160 carry an `INDIRECT_GLOSSY` spike; 1 % repeat across seeds). In the backlog.
+- **The night clamp** (`render.radianceClampNight` 1,600) still cuts the candle's and the open shade's bulbs to 6 to 9 % of their
+  planned radiance; with the denoiser no longer putting fireflies back, a looser clamp is a backlog trial.
+
+**Left for the next plans** (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`, “Plan 5 update” and “From Plan 4”): the
+frosted glow and the glow at full planned brightness, now with his two findings; the night-leather shine speckle; the trial of a
+looser night clamp; the LuxCore release that carries `firefly.sigma`; `compare.py` recording the renderer version; bulbs hidden above
+Alps Hotel's shades; lamp coverage for inside-glass and bare lamps; `cw1` redefined while the cap stays; the `cw1` diagnosis script;
+a GPU repeat render for [TH-50]'s noise. Done in Plan 5 and marked so there: “Reduce bright dots”, the three robustness items of
+Plan 4's final review, and “Night grain under Neutral” (grain 0 on all 14 cases of the run). **The branch**
+`phase2-plan5-sampling-noise` is not merged; it merges into `main` only with his OK. The installed Windows renderer is 0.6.0, the
+plugin 0.3.0.
+
+**Not done by choice**: no firefly filter before or after the denoiser, no more samples or noise halt, no change to a clamp or a
+preset, no change to the plugin (0.3.0), the protocol (v1) or the exporter, and the glow's brightness, lamp coverage and `cw1`
+stay as Plan 4 left them.
+
+**The suite** (the plan's `$SUITE`: `render-core/tests`, `test_compare.py`, `test_look_pages.py`, `test_lamp_views.py`, with the three known
+flaky tests deselected) ran **965 passed, 4 deselected** in 252 s on 26 Nov, after the records above were written: 959 at Task 6, and
+six more with the caption fix (eb06742); nothing since changed code.

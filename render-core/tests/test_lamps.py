@@ -606,6 +606,9 @@ def test_AC_11_4_f_uses_the_winding_without_normals_and_is_1_with_no_solid_angle
     source = np.array(fixturegen.LAMP)
     with np.errstate(all="raise"):
         assert lamps.shadow_factor(tris, None, source, GLASS_IOR) == pytest.approx(AS_MADE_F, abs=F_TOLERANCE)
+        # the winding is what gives the side: the same triangles wound the other way (corners 1 and 2 swapped, no normals)
+        # face the source, and f is then what archglass passes from its back
+        assert lamps.shadow_factor(tris[:, [0, 2, 1]], None, source, GLASS_IOR) == pytest.approx(BACK_F, abs=F_TOLERANCE)
         assert lamps.shadow_factor(tris, prim.normals[prim.indices].astype(np.float64), source, GLASS_IOR) \
             == pytest.approx(AS_MADE_F, abs=F_TOLERANCE)
         a = source + (0.0, 0.0, 0.1)

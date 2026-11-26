@@ -3087,41 +3087,48 @@ its bulb pixels carry the figure (emitters 1.0228) and its room light ratio at t
 
 `failed` of `summary-first.json` holds the **same 13 marks** as Plan 4's own summary (`compare.py --summary PREV`): no mark newly
 failed, none newly passed. They are the 13 Suhayb accepted on 25 Nov (“For Suhayb's judgement” of Plan 4). Spec §4 sets no number for
-“noise”, so the reading used here: a value is within noise when it moved toward its bar or stayed, or moved further past it by no
-more than the same mark's own accepted movement between Plan 3's run and Plan 4's (TM5 on `example7` 1.29 to 1.21, 6.2 %; band (b)
-33.7 to 33.5 and 71.3 to 70.8 per cent). TM5 is a low percentile of the 8-bit image and moves in steps of about 0.07 code.
-`cw1:example7-lamps-day` and `cw1:tiny-flat-35m2` have no such earlier move (Plan 4 redefined `cw1`, and the lamp case is new
-in Plan 4), so for them the reading is the spread of the same mark's moves from Plan 4's run to this one over the other cases:
-the other six `cw1` marks moved −0.0081 to +0.0008 (none by more than 0.008), and the two cases' moves past their accepted
-values, +0.0032 and +0.0004, lie inside it. This reading is the coordinator's (ruling R7b); Suhayb calls whether it is noise.
+“noise”, so the readings used here, which are the coordinator's, for Suhayb to call: a value is within noise when it moved toward
+its bar or stayed, or moved further past it by no more than the same mark's own accepted movement between Plan 3's run and
+Plan 4's. Those movements are TM5 on `example7` 1.29 to 1.21 (6.2 %), band (b) 33.7 to 33.5 and 71.3 to 70.8 per cent, and `cw1`
+on `tiny-flat-35m2` 0.70 to 0.71 (about +0.01: the 23 Nov column of Plan 4's table above, re-run with Plan 4's code). TM5 is a low
+percentile of the 8-bit image and moves in steps of about 0.07 code. `cw1:example7-lamps-day` alone has no earlier move (the case
+is new in Plan 4), so its reading (ruling R7b) is the spread of the other `cw1` marks' moves from Plan 4's run to this one. Stated
+exactly: its move, like for like, is +0.0030 (+0.0032 against the accepted 0.252). It lies within the size of the other `cw1`
+marks' moves (the largest is −0.0081, `example7-low-sun`; the six others, `alps-hotel`, `example7`, `example7-dusk`,
+`example7-low-sun`, `modern-flat` and `modern-flat-ceiling-off`, moved −0.0081 to +0.0008), but it is above their signed range:
+five of the six moved toward the bar, and +0.0030 is about four times the largest upward move (+0.0008, `example7-dusk`).
+`cw1:tiny-flat-35m2` moved −0.0017 like for like (+0.0004 against the rounded accepted 0.71), well inside its own +0.01.
 
-| Mark | Bar | Accepted 25 Nov | Plan 4's run | New | New against accepted | Direction |
-| --- | --- | --- | --- | --- | --- | --- |
-| `whiteWall:alps-hotel` | [180, 225] | 231.6 | 231.6 | 231.6 | -0.016 (-0.0 %) | unchanged |
-| `b:example7-night` | [0.35, 0.7] | 33.5 % | 33.5 % | 33.3 % | -0.17 points (-0.5 %) | further past |
-| `b:modern-flat-night` | [0.35, 0.7] | 70.8 % | 70.8 % | 70.7 % | -0.11 points (-0.2 %) | toward the bar |
-| `tm5:example7` | [2, 25] | 1.21 | 1.21 | 1.14 | -0.066 (-5.4 %) | further past |
-| `tm5:example7-night` | [2, 25] | 0.93 | 0.93 | 1.14 | +0.210 (+22.6 %) | toward the bar |
-| `tm5:example7-lamps-night` | [2, 25] | 1.35 | 1.35 | 1.43 | +0.075 (+5.6 %) | toward the bar |
-| `cw1:alps-hotel` | at most 0.25 | 1.460 | 1.459 | 1.459 | -0.001 (-0.1 %) | toward the bar |
-| `cw1:example7-dusk` | at most 0.25 | 0.400 | 0.397 | 0.398 | -0.002 (-0.6 %) | toward the bar |
-| `cw1:example7-low-sun` | at most 0.25 | 0.300 | 0.302 | 0.294 | -0.006 (-1.9 %) | toward the bar |
-| `cw1:modern-flat` | at most 0.25 | 1.660 | 1.656 | 1.649 | -0.011 (-0.7 %) | toward the bar |
-| `cw1:modern-flat-ceiling-off` | at most 0.25 | 2.600 | 2.605 | 2.600 | -0.000 (-0.0 %) | toward the bar |
-| `cw1:tiny-flat-35m2` | at most 0.25 | 0.710 | 0.712 | 0.710 | +0.000 (+0.1 %) | further past |
-| `cw1:example7-lamps-day` | at most 0.25 | 0.252 | 0.252 | 0.255 | +0.003 (+1.3 %) | further past |
+| Mark | Bar | Accepted 25 Nov | Plan 4's run | New | New against Plan 4's run | New against accepted | Direction (against accepted) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `whiteWall:alps-hotel` | [180, 225] | 231.6 | 231.6 | 231.6 | +0.0004 | -0.016 (-0.0 %) | unchanged |
+| `b:example7-night` | [0.35, 0.7] | 33.5 % | 33.5 % | 33.3 % | -0.18 points | -0.17 points (-0.5 %) | further past |
+| `b:modern-flat-night` | [0.35, 0.7] | 70.8 % | 70.8 % | 70.7 % | -0.08 points | -0.11 points (-0.2 %) | toward the bar |
+| `tm5:example7` | [2, 25] | 1.21 | 1.21 | 1.14 | -0.068 | -0.066 (-5.4 %) | further past |
+| `tm5:example7-night` | [2, 25] | 0.93 | 0.93 | 1.14 | +0.213 | +0.210 (+22.6 %) | toward the bar |
+| `tm5:example7-lamps-night` | [2, 25] | 1.35 | 1.35 | 1.43 | +0.072 | +0.075 (+5.6 %) | toward the bar |
+| `cw1:alps-hotel` | at most 0.25 | 1.460 | 1.459 | 1.459 | -0.0003 | -0.001 (-0.1 %) | toward the bar |
+| `cw1:example7-dusk` | at most 0.25 | 0.400 | 0.397 | 0.398 | +0.0008 | -0.002 (-0.6 %) | toward the bar |
+| `cw1:example7-low-sun` | at most 0.25 | 0.300 | 0.302 | 0.294 | -0.0081 | -0.006 (-1.9 %) | toward the bar |
+| `cw1:modern-flat` | at most 0.25 | 1.660 | 1.656 | 1.649 | -0.0072 | -0.011 (-0.7 %) | toward the bar |
+| `cw1:modern-flat-ceiling-off` | at most 0.25 | 2.600 | 2.605 | 2.600 | -0.0050 | -0.000 (-0.0 %) | toward the bar |
+| `cw1:tiny-flat-35m2` | at most 0.25 | 0.710 | 0.712 | 0.710 | -0.0017 | +0.000 (+0.1 %) | further past |
+| `cw1:example7-lamps-day` | at most 0.25 | 0.252 | 0.252 | 0.255 | +0.0030 | +0.003 (+1.3 %) | further past |
 
-Nine of the 13 moved toward their bars or not at all, four moved a little further past (band (b) on `example7-night` 0.17 points, TM5
-on `example7` 0.066 code, the `cw1` marks on `tiny-flat-35m2` and `example7-lamps-day` 0.0004 and 0.0032): the largest relative move
-past is 5.4 %, under TM5's accepted 6.2 %. **All 13 are within noise.** TM5's movement between the two runs on all 14 cases runs from
-−0.07 to +0.68 code, mostly upward (`alps-hotel-lamps-night` +0.68, `modern-flat` +0.28); the moves of 0.07 to 0.21 code on
-the three accepted TM5 marks are judged within that spread, which is a judgement and not a measured noise level.
+Nine of the 13 moved toward their bars or not at all, four moved a little further past their accepted values (band (b) on
+`example7-night` 0.17 points, TM5 on `example7` 0.066 code, the `cw1` marks on `tiny-flat-35m2` +0.0004 and on
+`example7-lamps-day` +0.0032, which like for like against Plan 4's run are −0.0017 and +0.0030): the largest relative move past is
+5.4 %, under TM5's accepted 6.2 %. **All 13 are within noise, by the readings above**, the one that rests on the spread alone
+being `cw1:example7-lamps-day`. TM5's movement between the two runs on all 14 cases runs from −0.07 to +0.68 code, mostly upward
+(`alps-hotel-lamps-night` +0.68, `modern-flat` +0.28); the moves of 0.07 to 0.21 code on the three accepted TM5 marks are judged
+within that spread, which is a judgement and not a measured noise level.
 
-- **Every `noise:<case>` mark passes (14 of 14).** The 11 day and night cases against Plan 4's run and the three lamp cases against
-  their own glow-off render: grain 0 and speckles 0 in every case (Plan 4's: grain up to 3.1e-3 on `modern-flat-night-ceiling-off`,
-  speckles up to 152 on `example7-night`), against limits of 3.0e-5 to 3.5e-3 and 10 to 177. The other marks that pass: `nightW:*`
-  (the six night cases, 1.5e-7 to 5.9e-6 against the bar 0.005), `wallB:` on `example7` −4.5, `example7-low-sun` −2.8 and `example7-dusk` −6.6
-  (minimum −8); `nightGrainOverDay` is null (every case's grain is 0, so there is no day grain to divide by).
+- **Every `noise:<case>` mark passes (14 of 14).** The 11 day and night cases against Plan 4's run and the three lamp cases
+  against their own glow-off render: grain 0 and speckles 0 in every case (Plan 4's, for the 11: grain up to 3.1e-3 on
+  `modern-flat-night-ceiling-off`, speckles up to 152 on `example7-night`; the three lamp cases' grain in Plan 4 was up to 7.0e-3,
+  `alps-hotel-lamps-night` 6.96e-3), against limits of 3.0e-5 to 3.5e-3 and 10 to 177. The other marks that pass: `nightW:*` (the
+  six night cases, 1.5e-7 to 5.9e-6 against the bar 0.005), `wallB:` on `example7` −4.5, `example7-low-sun` −2.8 and
+  `example7-dusk` −6.6 (minimum −8); `nightGrainOverDay` is null (every case's grain is 0, so there is no day grain to divide by).
 - **The m3 figures pass their bars** (the installed 0.6.0 on the RTX 3070 Ti, 26 Nov):
 
   | Bar | Figure |

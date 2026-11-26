@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """The bright-point bar for the four calibration lamp homes (Phase 2 Plan 5 Task 6, spec §4, UC-41, AC-11-4): a calibration run's
 GPU jobs against the earlier run's, with the definition of the summary's `emitters` (`compare.against_previous`).
 

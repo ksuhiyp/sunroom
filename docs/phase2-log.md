@@ -3752,10 +3752,12 @@ What stays for him to decide or to watch, each with its figures in the sections 
   program would give 0.1717 (t at TH-11, 0.02363 against 0.01815). The twilight sky is 30 % brighter than the program's curve; the lamps still give
   0.769 of the wall. It is a table in `config/tunables.json` (`sky.twilightFactors`): the other curve is a config edit, a re-run and new verdicts
   on EX5, CW1 and CW4 at twilight.
-- **The night clamp caps an opaque bulb mesh's glow:** any emitter pixel is capped at about `render.radianceClampNight` × (1 + ln n), 9,363 at
-  128 samples, so a bulb planned above it shows below its plan. No bulb in view of the lamp cases is (two of Alps Hotel's, planned 12,518 and
-  18,393, and Example7's b0 and b13, planned 23,619 and 65,608, are not seen; Tiny Flat's bulb meshes are behind its camera and, in a view aimed
-  at them, inside an opaque fixture), so [TH-54] has no GPU reading for one. If a home shows one, raise the night clamp (a backlog trial that
+- **The night clamp caps any glow planned above its reach, and no GPU view measures an opaque bulb mesh:** any emitter pixel is capped at about
+  `render.radianceClampNight` × (1 + ln n), 9,363 at 128 samples, whatever its drawing (a sphere stop-glass bulb planned at 359k read 0.024 of plan
+  on a WSL fixture, Task 2), so a glow planned above it shows below its plan. No glow in view of the lamp cases is (two of Alps Hotel's, planned
+  12,518 and 18,393, and Example7's b0 and b13, planned 23,619 and 65,608, are not seen). The case no GPU view measures is an opaque bulb mesh, the
+  one drawing that could not be moved to stop-glass (Tiny Flat's are behind its camera and, in a view aimed at them, inside an opaque fixture), so
+  [TH-54] has no GPU reading for one. If a home shows a glow above the reach, raise the night clamp (a backlog trial that
   was already there) or accept it.
 - **`calib-lamp-bare`'s ceiling patch passes [TH-50] narrowly:** 1.0535 on the run, 5-seed mean 1.0482 against the bar 1.05 (sd 0.0130; three of
   the five single renders are over 1.05, the mean has a standard error of about 0.006). 0.6.0's own mean was 1.067. It can fail on another
@@ -3777,7 +3779,7 @@ the sky within 0.1° of the horizon (a sun there gets a sky up to 15 % below `sk
 acceptance.
 
 **Left for the next plans** (`docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md`, “Plan 6 update” and “From Plan 6”): the glow's
-brightness and the dusk are done; open: glowing glass without its reflections, the night clamp's cap on bulbs, the step at TH-11 (recorded,
+brightness and the dusk are done; open: glowing glass without its reflections, the night clamp's cap on glows planned above its reach, the step at TH-11 (recorded,
 within 2 ×), and the earlier items (the night-leather speckle, the looser night clamp's room-light trial, the LuxCore
 release that carries `firefly.sigma`, `compare.py` recording the renderer version, bulbs hidden above Alps Hotel's shades, lamp coverage for
 inside-glass and bare lamps, `cw1` redefined, the `cw1` diagnosis script, a GPU repeat render for [TH-50]'s noise). **The branch**
@@ -3793,7 +3795,7 @@ normals, `_inner_glows` with three glows or an area tie, `sky_by_elevation.py`'s
 the inner-glow share floor's flip distance (two globes 0.3 m apart: a gap of 14 cm flags one inner, which TH-50 bounds); `plan6-seeds/driver.py`'s
 hard-coded Windows Python path; a combined share cell in the twilight table can differ by 0.1 point from the sum of its rounded parts;
 `scene-contract.md` lines 255 and 276 still say the sun and sky are at gain 1 (it is so above the horizon); `plugin/tools/look_crops.json`'s
-MT10 caption (line 389) still reads “its glass glows, stays clear, and the bulb shows through it”, a stale line in a config file this plan did not touch.
+MT10 caption (line 389) still reads “its glass glows, stays clear, and the bulb shows through it”: only “stays clear” is stale (the glass reads as milky; the bulb does show through it), in a config file this plan did not touch.
 
 **The suite** (the plan's `$SUITE`: `render-core/tests`, `test_compare.py`, `test_look_pages.py`, `test_lamp_views.py`, with the three known
 flaky tests left out): **1,025 passed, 4 deselected** in 292 s on 27 Nov (Task 13), run once in the background while the records above were written, the timing

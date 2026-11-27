@@ -179,14 +179,14 @@ Items Plan 4 found or left, each from `docs/phase2-log.md`, “Plan 4” (run `2
   surface the camera sees while bounced rays pass through, so a frosted look or the full brightness needs the glow composited
   from a separate camera pass.
   **Done in Plan 6 (27 Nov): the full brightness, by another way; the frosted composite is not built.** Glowing glass is stop-glass (glass at
-  IOR 1 that stops every camera ray and passes a shadow ray as `archglass` did), so the camera-only emission shows on every sample: every outer
+  IOR 1 that every camera ray stops at, picking up the glow and going on through, and that passes a shadow ray as `archglass` did), so the camera-only emission shows on every sample: every outer
   glow and bulb in view reads 0.993 to 1.013 of its plan ([TH-54], proposed 0.95 to 1.05), the room's light within [TH-50] (the night cases
   +1.1 % over Plan 5's, which Suhayb accepted), and a glow seen through another glowing glass of its lamp is let through (inner glows). By
   day the glass reads as evenly lit, milky glass without reflections; Suhayb judged that “lit” (26 Nov: “ok” to the spike's crops, no second
   camera pass) and passed MT10 on `example7-lamps-day` and `example7-lamps-night` and EX5 on `example7-twilight` on 27 Nov. Both findings
   below are answered: the glow is at plan, and the dusk wall's light by source is measured (the lamps give 0.178 of it at `example7-dusk`, 0.769 at
-  `example7-twilight`, Plan 5 0.056). What stays open is in “From Plan 6”: glowing glass without its reflections, and the night clamp's cap on an
-  opaque bulb mesh.
+  `example7-twilight`, Plan 5 0.056). What stays open is in “From Plan 6”: glowing glass without its reflections, and the night clamp's cap on glows planned above its
+  reach.
   - **Plan 5's verdict round (26 Nov): two findings of Suhayb's, both this item's, the same in 0.5.0 and 0.6.0.** *Example7 by day*
     (MT10): the hanging light (inside glass) and the right wall uplight (glass plus opaque) read as unlit or too dim, in the new
     image and in the before one (“not lit or too dim in today and before”): the glow at about a quarter of its planned brightness,
@@ -283,7 +283,7 @@ brightness” above.
   light, then ask Suhayb for EX5, TM3, MT10, IQ1 and IQ2. Those bulbs could show at more of their planned radiance.
   **Plan 6 (27 Nov): the bulb part is overtaken; the room-light part stays.** Glass and sphere bulbs are stop-glass now, so the clamp no longer
   drags them on and off: the candle's bulbs read 0.993 to 1.002 of plan (the open shade's bulb 1.013) with the night clamp on. What is left of the bulb
-  part is an opaque bulb mesh planned above the clamp's reach (“From Plan 6”). The room-light part (what a looser clamp would do to the room's
+  part is any glow planned above the clamp's reach, whatever its drawing (“From Plan 6”). The room-light part (what a looser clamp would do to the room's
   light and the dots) was not touched.
 - **The LuxCore release that carries `firefly.sigma`.** LuxCore's `master` gained it on 9 Oct 2026 (PR #731: a 5 × 5 median and MAD
   outlier scaling on `INTEL_OIDN`, before the denoiser, off by default). The research found it in neither the installed 2.10.1 nor
@@ -306,13 +306,14 @@ so no verdict fail is listed here.
   reads 0.748 of the old glow-off render), and by day it reads as evenly lit, milky glass. A lamp whose glass is meant to sparkle (cut glass,
   a chandelier) may read wrong; the lamp cases show only Example7's, Alps Hotel's and the calibration lamps, and Suhayb passed MT10 on them.
   Ways back, none tried: a reflecting stop-glass (a `kr` above 0) or the second camera pass.
-- **The night clamp caps an opaque bulb mesh's glow** (`render.radianceClampNight` 1,600). The variance clamp caps any emitter pixel at about
-  clamp × (1 + ln n) (9,363 at 128 samples), whatever the material, so an opaque bulb mesh planned above it shows below its plan; glass and
-  sphere bulbs are stop-glass and read at plan, but an opaque mesh keeps its own material (Task 2's ruling: black stop-glass would block rays a
-  MASK or BLEND mesh passes). Planned above the reach in the lamp cases: Example7's b0 (23,619) and b13 (65,608), two of Alps Hotel's (12,518 and
-  18,393), all not seen. **No opaque bulb mesh is seen on the GPU** (Tiny Flat's are behind the case camera and inside an opaque fixture in a view
-  aimed at them), so [TH-54] has no GPU reading for one; a view or home that shows one comes first, then the clamp (this item and the looser
-  clamp's trial share the knob).
+- **The night clamp caps any glow planned above its reach** (`render.radianceClampNight` 1,600). The variance clamp caps any emitter pixel at about
+  clamp × (1 + ln n) (9,363 at 128 samples), whatever the drawing, so a glow planned above it shows below its plan: stop-glass reads at plan only
+  when planned under the reach (a sphere stop-glass bulb planned at 359k read 0.024 of plan on a WSL fixture, 1.0195 with the clamp off, Task 2).
+  Planned above the reach in the lamp cases: Example7's b0 (23,619) and b13 (65,608), two of Alps Hotel's (12,518 and 18,393), all not seen.
+  The case **no GPU view measures is an opaque bulb mesh**, the one drawing that could not be moved to stop-glass (Task 2's ruling: black
+  stop-glass would block rays a MASK or BLEND mesh passes; it keeps its own material): Tiny Flat's are behind the case camera and inside an
+  opaque fixture in a view aimed at them, so [TH-54] has no GPU reading for one. A view or home that shows a glow above the reach comes first,
+  then the clamp (this item and the looser clamp's trial share the knob).
 - **The step at TH-11 stays** (recorded, TH-11 not moved). The room is within 0.912 and the window within 1.128 of each other across TH-11
   (above over below, −4.2° on, −4.4° off, each toned as shipped), inside the design's 2 ×; the sky's own light steps 22 ×, the automatic exposure
   absorbs 0.59 EV of it. Moving TH-11 or another night level is a requirement change of Suhayb's (spec §6.5); not asked.

@@ -19,10 +19,15 @@ line number in node's message is the line in the page.
 
 Public functions (the tests and the page-editing workflow rely on these names):
     page_data(html)                        -> dict, the parsed data block (ValueError if unusable)
+    write_page_data(path, data)            -> replaces the page's data block, in the pages' layout
     page_problems(html)                    -> offline and text-safety problems
     backlog_problems(backlog)              -> problems in the backlog data
     roadmap_problems(roadmap, backlog)     -> problems in the roadmap data and against the backlog
     main(argv=None)                        -> exit code
+
+Editing a page (the two lines that keep its layout; see CLAUDE.md, "Editing the pages"):
+    data = page_data(Path(path).read_text(encoding="utf-8"))   # change `data` in Python, then
+    write_page_data(path, data)     # one record per line, every < written as \\u003c, the rest of the page untouched
 """
 
 import datetime
@@ -44,14 +49,19 @@ _DATA_BLOCK = re.compile(
 )
 
 
-def page_data(html):
-    """The parsed JSON of the page's single data block; ValueError naming the problem."""
+def _only_block(html):
+    """The match of the page's single data block; ValueError if there is none or more than one."""
     blocks = list(_DATA_BLOCK.finditer(html))
     if not blocks:
         raise ValueError('no data block: expected one <script type="application/json" id="data">')
     if len(blocks) > 1:
         raise ValueError(f"{len(blocks)} data blocks: expected exactly one")
-    block = blocks[0]
+    return blocks[0]
+
+
+def page_data(html):
+    """The parsed JSON of the page's single data block; ValueError naming the problem."""
+    block = _only_block(html)
     try:
         data = json.loads(block.group(1))
     except json.JSONDecodeError as err:
@@ -62,15 +72,69 @@ def page_data(html):
     return data
 
 
+def _dump(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _is_record_list(value):
+    """A non-empty list of objects: the lists the pages lay out one record per line."""
+    return isinstance(value, list) and bool(value) and all(isinstance(v, dict) for v in value)
+
+
+def _record_text(record):
+    """One record on one line, with json.dumps' separators. A list of records inside it (a
+    phase's plans) opens on that line and puts each of its own records on a line of its own."""
+    fields = []
+    for key, value in record.items():
+        if _is_record_list(value):
+            value = "[\n" + ",\n".join(_record_text(r) for r in value) + "\n]"
+        else:
+            value = _dump(value)
+        fields.append(f"{_dump(key)}: {value}")
+    return "{" + ", ".join(fields) + "}"
+
+
+def _block_text(data):
+    """The data block's text. Top-level values that are not lists of records stay compact on the
+    first line; each list of records is one record per line. The backlog's one list opens on the
+    first line (`{"version":1,"items":[`); with several lists (the roadmap's) each starts a line."""
+    several = sum(_is_record_list(v) for v in data.values()) > 1
+    text = ""
+    for index, (key, value) in enumerate(data.items()):
+        listed = _is_record_list(value)
+        if index:
+            text += "," + ("\n" if listed and several else "")
+        if listed:
+            text += f'{_dump(key)}:[\n' + ",\n".join(_record_text(r) for r in value) + "\n]"
+        else:
+            text += f"{_dump(key)}:{_dump(value)}"
+    return "\n{" + text + "}\n"
+
+
+def write_page_data(path, data):
+    """Replace the page's data block with `data`, written in the layout both pages use: one backlog
+    item, plan, done plan, change-log line and back-test line per line, and every `<` in a string
+    as \\u003c. Everything outside the block stays byte for byte as it was. ValueError, and the
+    page untouched, if the page has no single data block."""
+    path = Path(path)
+    html = path.read_bytes().decode("utf-8")
+    block = _only_block(html)
+    text = _block_text(data).replace("<", "\\u003c")
+    path.write_bytes((html[: block.start(1)] + text + html[block.end(1):]).encode("utf-8"))
+
+
 # ----------------------------------------------------------------- offline and text safety
 
 # (construct, pattern). The data block is inert text and is blanked out before these run,
-# so a note may mention fetch( or innerHTML.
+# so a note may mention fetch( or innerHTML. An outside address is http:, https: or
+# protocol-relative (`//host`: from a file:// page it is a Windows network path).
 _BANNED = [
     ("<script src=", re.compile(r"<script\b[^>]*\bsrc\s*=", re.I)),
-    ("<link to http:/https:", re.compile(r"<link\b[^>]*\bhttps?:[^\s\"'>]*", re.I)),
-    ("@import of http:/https:", re.compile(r"@import\s*(?:url\(\s*)?[\"']?https?:[^\s\"')]*", re.I)),
-    ("url( to http:/https:", re.compile(r"\burl\(\s*[\"']?https?:[^\s\"')]*", re.I)),
+    ("<link to http:, https: or //",
+     re.compile(r"<link\b[^>]*?(?:\bhttps?:|\bhref\s*=\s*[\"']?//)[^\s\"'>]*", re.I)),
+    ("@import of http:, https: or //",
+     re.compile(r"@import\s*(?:url\(\s*)?[\"']?(?:https?:|//)[^\s\"')]*", re.I)),
+    ("url( to http:, https: or //", re.compile(r"\burl\(\s*[\"']?(?:https?:|//)[^\s\"')]*", re.I)),
     ("fetch(", re.compile(r"\bfetch\s*\(")),
     ("XMLHttpRequest", re.compile(r"XMLHttpRequest")),
     ("innerHTML", re.compile(r"innerHTML")),
@@ -234,7 +298,7 @@ def backlog_problems(backlog):
 # ----------------------------------------------------------------- roadmap
 
 _ROADMAP_KEYS = ("version", "updated", "phases", "done", "changelog", "backtest")
-_PHASE_KEYS = ("phase", "title", "milestone", "budget", "plans")
+_PHASE_KEYS = ("phase", "title", "milestone", "gatePassed", "budget", "plans")
 _BUDGET_KEYS = ("plans", "setBy", "date")
 _PLAN_KEYS = ("id", "title", "goal", "items", "size", "targetWeek", "status")
 _DONE_KEYS = ("id", "title", "phase", "started", "merged", "commit", "origin")
@@ -312,6 +376,10 @@ def _check_shapes(roadmap, problems):
             numbers[number] += 1
         for key in ("title", "milestone"):
             _text(phase, key, label, problems)
+        if phase.get("gatePassed") is not None and not _is_date(phase["gatePassed"]):
+            problems.append(
+                f"{label}: gatePassed {phase['gatePassed']!r} must be a date, YYYY-MM-DD, or null"
+            )
         _check_budget(phase.get("budget"), label, problems)
         for j, plan in enumerate(_list(phase, "plans", label, problems)):
             pid = plan.get("id") if isinstance(plan, dict) else None
@@ -389,29 +457,89 @@ def _duplicate_plan_ids(open_plans, done, problems):
             problems.append(f"plan {pid} is defined more than once ({', '.join(places)})")
 
 
-def _next_plan_problems(open_plans, current, budget, done_ids, problems):
-    """Exactly one plan is `next`: the first unfinished plan of the current phase's budget."""
-    next_ids = [p["id"] for _, p in open_plans if p.get("status") == "next" and _is_text(p.get("id"))]
-    if open_plans and len(next_ids) != 1:
+def _numbered_phases(phases):
+    """(number, phase) for each phase with a usable number, lowest first."""
+    usable = [(p["phase"], p) for p in phases if isinstance(p, dict) and _is_int(p.get("phase"), 0, 4)]
+    return sorted(usable, key=lambda pair: pair[0])
+
+
+def _budget_plans(phase):
+    """The plan ids of the phase's approved budget, or None if it has none."""
+    budget = phase.get("budget")
+    if not isinstance(budget, dict):
+        return None
+    ids = budget.get("plans")
+    return [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+
+
+def _gate_problems(numbered, open_plans, problems):
+    """Gates pass in order, and a phase whose gate passed has no open plan. Returns the current
+    phase: the lowest whose gate has not passed (`gatePassed` null), or None if all have."""
+    current, last = None, None  # last: (number, date) of the latest gate passed so far
+    for number, phase in numbered:
+        date = phase.get("gatePassed")
+        if date is None:
+            current = number if current is None else current
+            continue
+        label = f"Phase {number}"
+        if current is not None:
+            problems.append(f"{label} gatePassed is set but the Phase {current} gate has not passed")
+        for pid in _plan_ids([p for n, p in open_plans if n == number]):
+            problems.append(f"plan {pid} is still open in {label}, whose gate passed on {date}")
+        if _is_date(date):
+            if last is not None and date < last[1]:
+                problems.append(f"{label} gatePassed {date} is before Phase {last[0]}'s, {last[1]}")
+            last = (number, date)
+    return current
+
+
+def _unbudgeted_plan_problems(open_plans, budgets, problems):
+    """A phase without an approved budget holds proposed plans only: a plan is `planned` or
+    `next` only inside a budget."""
+    for number, plan in open_plans:
+        status = plan.get("status")
+        if (_is_int(number, 0, 4) and budgets.get(number) is None and _is_text(plan.get("id"))
+                and status in ("next", "planned")):
+            problems.append(
+                f"plan {plan['id']} is in Phase {number}, which has no approved budget: "
+                f"its status must be proposed, not {status}"
+            )
+
+
+def _first_unfinished(open_plans, current, budget_ids):
+    """The first plan of the current phase's budget that is not done, or None: the gate is next
+    (every budget plan is done), the phase has no budget, or no phase is current."""
+    if budget_ids is None:
+        return None
+    in_phase = set(_plan_ids([p for n, p in open_plans if n == current]))
+    return next((i for i in budget_ids if i in in_phase), None)
+
+
+def _next_plan_problems(open_plans, budgets, current, first, problems):
+    """`next` marks the first unfinished plan of the current phase's budget, and nothing else: once
+    that budget is all done the gate is next, and before a budget exists there is no plan to start.
+    (A plan in a phase without a budget is reported by _unbudgeted_plan_problems.)"""
+    next_ids = [p["id"] for n, p in open_plans if p.get("status") == "next" and _is_text(p.get("id"))
+                and budgets.get(n) is not None]
+    if first is None:
+        if current is None:
+            why = "every phase gate has passed"
+        elif budgets.get(current) is None:
+            why = f"Phase {current}, the current phase, has no approved budget"
+        else:
+            why = f"every plan of the Phase {current} budget is done, so the gate is next"
+        for pid in next_ids:
+            problems.append(f"plan {pid} has status next but {why}")
+    elif len(next_ids) != 1:
         problems.append(
             "exactly one plan must have status next, found "
             + (", ".join(next_ids) if next_ids else "none")
         )
-    if len(next_ids) == 1 and budget is not None and isinstance(budget.get("plans"), list):
-        first = next((i for i in budget["plans"] if isinstance(i, str) and i not in done_ids), None)
-        if first is not None and next_ids[0] != first:
-            problems.append(
-                f"plan {next_ids[0]} has status next but the first unfinished plan of the "
-                f"Phase {current} budget is {first}"
-            )
-
-
-def _first_budget_plan(open_plans, current, budget):
-    """The first id of the current phase's budget that is one of that phase's plans, or None."""
-    if budget is None or not isinstance(budget.get("plans"), list):
-        return None
-    in_phase = set(_plan_ids([p for n, p in open_plans if n == current]))
-    return next((i for i in budget["plans"] if isinstance(i, str) and i in in_phase), None)
+    elif next_ids[0] != first:
+        problems.append(
+            f"plan {next_ids[0]} has status next but the first unfinished plan of the "
+            f"Phase {current} budget is {first}"
+        )
 
 
 def _slot_text(slot):
@@ -448,6 +576,29 @@ def _reference_problems(plans_by_id, items, done_ids, problems):
             problems.append(f"{bl_id} has slot {slot} but no plan {slot} exists")
 
 
+def _slot_problems(items, open_plans, budgets, problems):
+    """An open item is not slotted. A planned or in-plan item's slot names a plan of its phase's
+    approved budget (a proposed plan of a phase with no budget takes no items yet)."""
+    home = {p["id"]: n for n, p in open_plans if _is_text(p.get("id"))}
+    for bl_id, item in items.items():
+        status, slot = item.get("status"), item.get("slot")
+        if status == "open" and slot is not None:
+            problems.append(
+                f"{bl_id} is open but has slot {_slot_text(slot)}: only a planned or in plan item "
+                f"is slotted, an open item has slot null"
+            )
+        elif status in ("planned", "in plan") and isinstance(slot, str) and slot in home:
+            budget_ids = budgets.get(home[slot])
+            if budget_ids is None:
+                problems.append(
+                    f"{bl_id} has slot {slot} but Phase {home[slot]} has no approved budget, "
+                    f"so its plans take no items yet"
+                )
+            elif slot not in budget_ids:
+                problems.append(f"{bl_id} has slot {slot} but plan {slot} is not in the "
+                                f"Phase {home[slot]} budget")
+
+
 def _backlog_items_by_id(backlog):
     listed = backlog.get("items") if isinstance(backlog, dict) else None
     if not isinstance(listed, list):
@@ -467,24 +618,24 @@ def roadmap_problems(roadmap, backlog):
     _duplicate_plan_ids(open_plans, done, problems)
     _check_budgets(phases, open_plans, done_ids, problems)
 
-    # The current phase is the lowest with an unfinished plan (a done plan lives only in `done`).
-    with_plans = [n for n, _ in open_plans if _is_int(n, 0, 4)]
-    current = min(with_plans) if with_plans else None
-    budget = None
-    if current is not None:
-        phase = next(p for p in phases if isinstance(p, dict) and p.get("phase") == current)
-        budget = phase.get("budget") if isinstance(phase.get("budget"), dict) else None
-        if budget is None:
-            problems.append(f"Phase {current} is the current phase but has no approved budget")
-    _next_plan_problems(open_plans, current, budget, done_ids, problems)
+    # The current phase is the lowest whose gate has not passed. Its budget's first unfinished plan
+    # is `next`; with every budget plan done the gate is next, and a phase without a budget (its
+    # design not yet approved) holds proposed plans only.
+    numbered = _numbered_phases(phases)
+    budgets = {n: _budget_plans(p) for n, p in numbered}
+    current = _gate_problems(numbered, open_plans, problems)
+    first = _first_unfinished(open_plans, current, budgets.get(current))
+    _unbudgeted_plan_problems(open_plans, budgets, problems)
+    _next_plan_problems(open_plans, budgets, current, first, problems)
 
     items = _backlog_items_by_id(backlog)
     plans_by_id = {p["id"]: p for _, p in open_plans if _is_text(p.get("id"))}
     _reference_problems(plans_by_id, items, done_ids, problems)
+    _slot_problems(items, open_plans, budgets, problems)
 
     # P1 breaks something that worked: it goes into the next plan of the budget, which is the
-    # budget's first plan, whatever the `next` flags say.
-    first = _first_budget_plan(open_plans, current, budget)
+    # budget's first unfinished plan, whatever the `next` flags say. With no such plan (the gate
+    # is next, or the phase has no budget) it moves at the gate, or into the no-go plan.
     for bl_id, item in items.items():
         if (first is not None and item.get("priority") == "P1" and item.get("phase") == current
                 and item.get("status") in _NOT_FINISHED and item.get("slot") != first):

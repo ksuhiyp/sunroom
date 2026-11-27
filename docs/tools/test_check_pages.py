@@ -63,7 +63,7 @@ def rplan(id_, items=(), status="planned", **over):
 def rphase(number, plans, budget=None, **over):
     phase = {
         "phase": number, "title": f"Phase {number}", "milestone": "The milestone.",
-        "budget": budget, "plans": plans,
+        "gatePassed": None, "budget": budget, "plans": plans,
     }
     phase.update(over)
     return phase
@@ -193,6 +193,33 @@ class PageProblemsTests(ProblemTestCase):
         html = self.with_head("<style>body{background:url(https://x.test/a.png)}</style>")
         self.assertProblem(page_problems(html), "url(")
 
+    def test_flags_a_protocol_relative_link(self):
+        for href in ('"//x.test/a.css"', "'//x.test/a.css'", "//x.test/a.css"):
+            with self.subTest(href=href):
+                html = self.with_head(f"<link rel=stylesheet href={href}>")
+                self.assertProblem(page_problems(html), "<link", "//x.test")
+
+    def test_flags_a_protocol_relative_import(self):
+        for style in ("@import '//x.test/a.css';", '@import "//x.test/a.css";',
+                      "@import url(//x.test/a.css);", '@import url( "//x.test/a.css" );'):
+            with self.subTest(style=style):
+                html = self.with_head(f"<style>{style}</style>")
+                self.assertProblem(page_problems(html), "@import", "//x.test")
+
+    def test_flags_a_protocol_relative_url_function(self):
+        for value in ("//x.test/a.png", '"//x.test/a.png"', "'//x.test/a.png'", ' "//x.test/a.png"'):
+            with self.subTest(value=value):
+                html = self.with_head(f"<style>body{{background:url({value})}}</style>")
+                self.assertProblem(page_problems(html), "url(", "//x.test")
+
+    def test_paths_with_slashes_inside_are_not_protocol_relative(self):
+        html = self.with_head(
+            '<link rel="stylesheet" href="/a.css"><link rel="icon" href="img//a.png">'
+            "<style>@import 'sub//a.css'; a{background:url(images//a.png)} "
+            "b{background:url(/a.png)}</style>"
+        )
+        self.assertClean(page_problems(html))
+
     def test_flags_fetch_and_xmlhttprequest(self):
         self.assertProblem(page_problems(page({}, "fetch('data.json')")), "fetch(")
         self.assertProblem(page_problems(page({}, "new XMLHttpRequest()")), "XMLHttpRequest")
@@ -234,6 +261,102 @@ class PageProblemsTests(ProblemTestCase):
     def test_a_note_that_only_mentions_a_banned_construct_is_inert(self):
         data = {"note": "the plugin used innerHTML and fetch( before; see url(https://x.test)"}
         self.assertClean(page_problems(page(data)))
+
+
+# ---------------------------------------------------------- write_page_data
+
+
+def real_pages():
+    """The two pages under docs/: (name, path)."""
+    return [(path.name, path) for path in check_pages._default_paths()]
+
+
+def block_of(html):
+    return html.split(DATA_TAG)[1].split("</script>")[0]
+
+
+class WritePageDataTests(ProblemTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def copy_of(self, real):
+        copy = self.dir / real.name
+        copy.write_bytes(real.read_bytes())
+        return copy
+
+    def test_a_round_trip_reproduces_each_real_page_byte_for_byte(self):
+        for name, real in real_pages():
+            with self.subTest(page=name):
+                copy = self.copy_of(real)
+                check_pages.write_page_data(copy, page_data(copy.read_text(encoding="utf-8")))
+                self.assertEqual(real.read_bytes(), copy.read_bytes())
+
+    def test_a_note_with_angle_brackets_comes_back_unchanged_and_leaves_no_raw_bracket(self):
+        note = "render <case></script> and <!-- <script>"
+        for name, real in real_pages():
+            with self.subTest(page=name):
+                copy = self.copy_of(real)
+                before = copy.read_text(encoding="utf-8")
+                data = page_data(before)
+                if "items" in data:
+                    data["items"][0]["note"] = note
+                else:
+                    data["changelog"][0]["text"] = note
+                check_pages.write_page_data(copy, data)
+                after = copy.read_text(encoding="utf-8")
+                self.assertNotIn("<", block_of(after))
+                self.assertIn("\\u003c", block_of(after))
+                self.assertEqual(data, page_data(after))
+                self.assertClean(page_problems(after))
+                # nothing outside the block moved
+                self.assertEqual(before.split(DATA_TAG)[0], after.split(DATA_TAG)[0])
+                self.assertEqual(before.split("</script>", 1)[1:], after.split("</script>", 1)[1:])
+
+    def test_the_block_keeps_one_record_per_line(self):
+        backlog, roadmap = clean_pair()
+        path = self.dir / "roadmap.html"
+        path.write_text(page(roadmap), encoding="utf-8")
+        check_pages.write_page_data(path, roadmap)
+        lines = block_of(path.read_text(encoding="utf-8")).strip("\n").split("\n")
+        # the phases' plans, done plans, change-log and back-test lines are one per line
+        for plan in ("lenses", "dry-run", "fix", "lamps-lit"):
+            with self.subTest(plan=plan):
+                self.assertEqual(1, sum(f'{{"id": "{plan}"' in line for line in lines))
+        self.assertEqual(1, sum(line.startswith('{"phase": 2') and line.endswith('"plans": [')
+                                for line in lines))
+        self.assertEqual(1, sum(line.startswith('{"date": "2026-11-27"') for line in lines))
+        self.assertEqual(1, sum('"finding": "sky behind glowing glass"' in line for line in lines))
+        path.write_text(page(backlog), encoding="utf-8")
+        check_pages.write_page_data(path, backlog)
+        lines = block_of(path.read_text(encoding="utf-8")).strip("\n").split("\n")
+        self.assertEqual(len(backlog["items"]) + 2, len(lines))
+        self.assertEqual('{"version":1,"items":[', lines[0])
+        self.assertEqual("]}", lines[-1])
+
+    def test_it_changes_only_the_block_and_can_run_twice(self):
+        backlog, _ = clean_pair()
+        path = self.dir / "backlog.html"
+        path.write_text(page({"version": 1, "items": []}, "var x = 1;"), encoding="utf-8")
+        before = path.read_text(encoding="utf-8")
+        check_pages.write_page_data(path, backlog)
+        once = path.read_text(encoding="utf-8")
+        check_pages.write_page_data(path, backlog)
+        self.assertEqual(once, path.read_text(encoding="utf-8"))
+        self.assertEqual(before.split(DATA_TAG)[0], once.split(DATA_TAG)[0])
+        self.assertEqual(before.split("</script>", 1)[1], once.split("</script>", 1)[1])
+        self.assertEqual(backlog, page_data(once))
+
+    def test_a_page_without_one_data_block_is_left_alone_with_a_message(self):
+        path = self.dir / "x.html"
+        for html, message in (("<html><body></body></html>", "no data block"),
+                              (page({"a": 1}) + DATA_TAG + "{}</script>", "2 data blocks")):
+            with self.subTest(message=message):
+                path.write_text(html, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    check_pages.write_page_data(path, {"a": 2})
+                self.assertEqual(html, path.read_text(encoding="utf-8"))
 
 
 # ----------------------------------------------------------- backlog_problems
@@ -317,6 +440,21 @@ class RoadmapProblemsTests(ProblemTestCase):
 
     def phase(self, number):
         return next(p for p in self.roadmap["phases"] if p["phase"] == number)
+
+    def at_the_gate(self):
+        """The state after the last budget plan's checkpoint: all three budget plans are done, so
+        Phase 2 lists no plan, nothing is `next`, and the items they closed are done."""
+        self.phase(2)["plans"] = []
+        self.roadmap["done"] += [done_plan(pid, phase=2) for pid in ("lenses", "dry-run", "fix")]
+        self.backlog["items"][0].update(status="done", slot="lenses")
+        self.backlog["items"][1].update(status="done", slot="dry-run")
+
+    def after_the_go(self):
+        """The state after Suhayb's go: Phase 2's gate has passed, Phase 3 is current with no
+        budget and only proposed plans."""
+        self.at_the_gate()
+        self.phase(2)["gatePassed"] = "2026-12-20"
+        self.phase(3)["plans"] = [rplan("later", [], "proposed")]
 
     def test_a_clean_pair_has_no_problems(self):
         self.assertClean(self.problems())
@@ -430,19 +568,6 @@ class RoadmapProblemsTests(ProblemTestCase):
         self.roadmap["done"] = [done_plan("lamps-lit", phase=2)]
         self.assertClean(self.problems())
 
-    def test_the_current_phase_must_have_a_budget(self):
-        self.phase(2)["budget"] = None
-        self.assertProblem(self.problems(), "Phase 2", "current phase", "no approved budget")
-
-    def test_the_current_phase_is_the_lowest_with_a_plan(self):
-        self.phase(2)["plans"] = []
-        self.phase(2)["budget"] = None
-        self.phase(3)["plans"] = [rplan("later", [], "next")]
-        self.backlog["items"] = [bl("BL-003", phase=3, priority="P3")]
-        problems = self.problems()
-        self.assertProblem(problems, "Phase 3", "current phase", "no approved budget")
-        self.assertFalse(any("Phase 2" in p for p in problems), problems)
-
     def test_a_later_phase_with_plans_needs_no_budget_yet(self):
         self.phase(3)["plans"] = [rplan("later", [], "proposed")]
         self.assertClean(self.problems())
@@ -467,6 +592,84 @@ class RoadmapProblemsTests(ProblemTestCase):
         self.assertClean(self.problems())
         self.phase(2)["plans"][0]["status"] = "planned"
         self.assertProblem(self.problems(), "exactly one", "next")
+
+    # the gate: gatePassed, the current phase, what `next` means
+
+    def test_flags_a_missing_and_a_bad_gate_passed(self):
+        del self.phase(3)["gatePassed"]
+        self.assertProblem(self.problems(), "Phase 3", "missing", "gatePassed")
+        self.phase(3)["gatePassed"] = "27 Nov"
+        self.assertProblem(self.problems(), "Phase 3", "gatePassed", "27 Nov", "date")
+        self.phase(3)["gatePassed"] = 7
+        self.assertProblem(self.problems(), "Phase 3", "gatePassed", "7")
+
+    def test_the_state_at_the_gate_is_valid_with_no_next_plan(self):
+        self.at_the_gate()
+        self.assertClean(self.problems())
+
+    def test_a_next_plan_is_flagged_once_the_budget_is_all_done(self):
+        self.at_the_gate()
+        self.phase(3)["plans"] = [rplan("later", [], "next")]
+        self.phase(3)["budget"] = budget(["later"])
+        self.assertProblem(self.problems(), "plan later has status next", "Phase 2 budget is done",
+                           "the gate is next")
+
+    def test_the_state_after_the_go_is_valid(self):
+        self.after_the_go()
+        self.assertClean(self.problems())
+
+    def test_a_phase_whose_gate_passed_may_list_no_open_plan(self):
+        self.phase(2)["gatePassed"] = "2026-12-20"
+        problems = self.problems()
+        for pid in ("lenses", "dry-run", "fix"):
+            with self.subTest(plan=pid):
+                self.assertProblem(problems, "Phase 2", "gate passed", f"plan {pid}")
+
+    def test_the_current_phase_is_the_lowest_whose_gate_has_not_passed(self):
+        self.after_the_go()
+        self.phase(3)["plans"] = [rplan("later", [], "next")]
+        self.phase(3)["budget"] = budget(["later"])
+        self.assertClean(self.problems())
+
+    def test_a_later_phase_cannot_have_the_next_plan_while_an_earlier_gate_is_open(self):
+        self.phase(3)["plans"] = [rplan("later", [], "next")]
+        self.phase(3)["budget"] = budget(["later"])
+        self.assertProblem(self.problems(), "exactly one", "next", "lenses", "later")
+        self.phase(2)["plans"][0]["status"] = "planned"
+        self.assertProblem(self.problems(), "plan later has status next",
+                           "first unfinished plan of the Phase 2 budget is lenses")
+
+    def test_a_plan_in_a_phase_without_a_budget_must_be_proposed(self):
+        for status in ("next", "planned"):
+            with self.subTest(status=status):
+                self.after_the_go()
+                self.phase(3)["plans"] = [rplan("later", [], status)]
+                self.assertProblem(self.problems(), "plan later", "Phase 3", "no approved budget",
+                                   "proposed", status)
+
+    def test_a_later_phase_without_a_budget_also_holds_only_proposed_plans(self):
+        self.phase(3)["plans"] = [rplan("later", [], "planned")]
+        self.assertProblem(self.problems(), "plan later", "Phase 3", "no approved budget", "proposed")
+
+    def test_gate_dates_ascend_with_the_phase_number(self):
+        self.roadmap["phases"].insert(0, rphase(1, [], gatePassed="2026-11-20"))
+        self.phase(2)["gatePassed"] = "2026-11-18"
+        self.phase(2)["plans"] = []
+        problems = self.problems()
+        self.assertProblem(problems, "Phase 2", "2026-11-18", "Phase 1", "2026-11-20")
+        self.phase(2)["gatePassed"] = "2026-11-21"
+        self.assertFalse(any("Phase 2" in p and "Phase 1" in p for p in self.problems()))
+
+    def test_a_gate_cannot_pass_before_an_earlier_one(self):
+        self.roadmap["phases"].insert(0, rphase(1, []))
+        self.phase(2)["gatePassed"] = "2026-11-21"
+        self.phase(2)["plans"] = []
+        self.assertProblem(self.problems(), "Phase 2", "gate", "Phase 1", "not passed")
+
+    def test_the_p1_rule_does_not_apply_at_the_gate(self):
+        self.at_the_gate()
+        self.backlog["items"].append(bl("BL-004", priority="P1"))
+        self.assertClean(self.problems())
 
     # references between the pages
 
@@ -525,6 +728,23 @@ class RoadmapProblemsTests(ProblemTestCase):
         self.phase(2)["plans"][2]["items"] = ["BL-002"]
         self.assertProblem(self.problems(), "plan fix", "BL-002", "dry-run")
 
+    def test_an_open_item_has_no_slot(self):
+        self.backlog["items"][1]["status"] = "open"
+        self.assertProblem(self.problems(), "BL-002", "open", "slot", "dry-run")
+
+    def test_a_slot_must_name_a_plan_of_a_budget(self):
+        self.after_the_go()
+        self.phase(3)["plans"][0]["items"] = ["BL-003"]
+        self.backlog["items"][2].update(status="planned", slot="later")
+        self.assertProblem(self.problems(), "BL-003", "later", "Phase 3", "no approved budget")
+
+    def test_a_slot_into_a_plan_outside_its_phases_budget_is_flagged(self):
+        self.phase(2)["budget"]["plans"].remove("fix")
+        self.phase(2)["plans"][2]["items"] = ["BL-003"]
+        self.backlog["items"][2].update(status="planned", slot="fix")
+        problems = self.problems()
+        self.assertProblem(problems, "BL-003", "fix", "not in the Phase 2 budget")
+
     # P1
 
     def test_flags_an_open_p1_of_the_current_phase_without_a_slot(self):
@@ -564,11 +784,9 @@ class RoadmapProblemsTests(ProblemTestCase):
         self.assertFalse(any("P1" in p for p in problems), problems)
 
     def test_the_p1_rule_has_no_plan_to_compare_with_when_the_phase_has_no_budget(self):
-        self.phase(2)["budget"] = None
-        self.backlog["items"].append(bl("BL-004", priority="P1"))
-        problems = self.problems()
-        self.assertProblem(problems, "Phase 2", "no approved budget")
-        self.assertFalse(any("P1" in p for p in problems), problems)
+        self.after_the_go()
+        self.backlog["items"].append(bl("BL-004", priority="P1", phase=3))
+        self.assertClean(self.problems())
 
     def test_p1_rule_ignores_other_phases_other_priorities_and_finished_items(self):
         self.backlog["items"] += [

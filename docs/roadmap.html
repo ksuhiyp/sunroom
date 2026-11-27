@@ -126,7 +126,7 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: .92em; 
 .tl .wk .wn { font-weight: 700; }
 .tl .wk .wd, .tl .wk .wy { color: var(--muted); font-size: .7rem; white-space: nowrap; }
 .tl .wk .wy { min-height: .9rem; }
-.tl .wk.now { background: var(--today-bg); box-shadow: inset 0 -3px 0 var(--today); }
+.tl .wk.thisweek { background: var(--today-bg); box-shadow: inset 0 -3px 0 var(--today); }
 .tl .lab { position: sticky; left: 0; z-index: 3; background: var(--card); padding: .3rem .6rem; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl .lab .pid { font-weight: 700; margin-right: .4rem; }
 .tl .lab.rowhead { background: var(--head); font-weight: 700; }
@@ -239,7 +239,7 @@ var data = null;
 var phases = [];     // phases in number order
 var doneById = {};   // finished plans by id
 var openById = {};   // plans still to do by id
-var current = null;  // the lowest-numbered phase with an open plan
+var current = null;  // the lowest-numbered phase whose gate has not passed (gatePassed is null)
 
 var DAY = 86400000;
 var WEEK = 7 * DAY;
@@ -355,19 +355,40 @@ function drawNow() {
   var card = el('div', 'now');
   box.appendChild(card);
   if (!current) {
-    put(card, el('p', '', 'No phase has an open plan.'));
+    put(card, el('p', '', 'Every phase gate has passed.'));
     return;
   }
-  var next = current.plans.filter(function (p) { return p.status === 'next'; })[0] || current.plans[0];
+  var next = current.plans.filter(function (p) { return p.status === 'next'; })[0];
+  var unfinished = current.budget ? current.budget.plans.filter(function (id) { return !doneById[id]; }) : [];
   var dl = el('dl');
   function row(term, content) { put(dl, el('dt', '', term), put(el('dd'), content)); }
   row('Current phase', el('span', 'big', 'Phase ' + current.phase + ': ' + current.title));
-  row('Milestone', current.milestone);
-  row('Next plan', put(el('span'),
-    link('#' + encodeURIComponent(next.id), next.id + ' ' + next.title, 'big'),
-    el('div', '', next.goal),
-    el('div', 'muted', 'size ' + next.size + ', target ' + next.targetWeek + ', ' +
-      plural(next.items.length, 'backlog item', 'backlog items'))));
+  if (next) {
+    row('Milestone', current.milestone);
+    row('Next plan', put(el('span'),
+      link('#' + encodeURIComponent(next.id), next.id + ' ' + next.title, 'big'),
+      el('div', '', next.goal),
+      el('div', 'muted', 'size ' + next.size + ', target ' + next.targetWeek + ', ' +
+        plural(next.items.length, 'backlog item', 'backlog items'))));
+  } else if (current.budget && !unfinished.length) { // every budget plan is done: the gate is next
+    row('Next step', put(el('span'),
+      el('span', 'big', 'Next: the Phase ' + current.phase + ' gate'),
+      el('div', '', current.milestone),
+      el('div', 'muted', 'Every plan of the budget is done, so no plan is next. Suhayb judges the gate: on a go, ' +
+        'the open items move to the next phase; on a no-go, one plan is added for exactly the gate\'s fails.')));
+  } else if (!current.budget) { // the phase's design and budget are not approved yet
+    var proposed = el('div', 'chips');
+    current.plans.forEach(function (p) {
+      proposed.appendChild(link('#' + encodeURIComponent(p.id), p.id + ' ' + p.title, 'pill proposed'));
+    });
+    row('Milestone', current.milestone);
+    row('Next step', put(el('span'),
+      el('span', 'big', 'Next: Phase ' + current.phase + '\'s design and plan budget (Suhayb approves)'),
+      el('div', 'muted', 'No plan starts until the budget is approved.' + (current.plans.length ? ' Proposed plans:' : '')),
+      proposed));
+  } else {
+    row('Next plan', 'No plan is marked next. Run docs/tools/check_pages.py.');
+  }
   if (current.budget) {
     var chips = el('div', 'chips');
     current.budget.plans.forEach(function (id) {
@@ -427,7 +448,7 @@ function drawTimeline() {
 
   grid.appendChild(place(el('div', 'corner', 'Plan'), 1, 1));
   for (var w = first; w <= range.last; w++) {
-    var head = el('div', 'wk' + (w === todayWeek ? ' now' : ''));
+    var head = el('div', 'wk' + (w === todayWeek ? ' thisweek' : ''));
     var showYear = w === first || isoWeekNumber(w) === 1;
     put(head, el('span', 'wy', showYear ? String(thursdayOf(w).getUTCFullYear()) : ''),
       el('span', 'wn', 'W' + pad2(isoWeekNumber(w))), el('span', 'wd', mondayText(w)));
@@ -487,15 +508,16 @@ function drawLegend() {
 
 // ---- Phases
 function phaseState(ph) {
-  if (ph === current) return 'current';
-  if (ph.plans.length) return 'later';
-  return !current || ph.phase < current.phase ? 'complete' : 'later';
+  if (ph.gatePassed) return 'complete';
+  return ph === current ? 'current' : 'later';
 }
 function drawPhase(ph) {
   var state = phaseState(ph);
   var art = el('article', 'phase ' + state);
   art.id = 'phase-' + ph.phase;
-  put(art, put(el('h3'), 'Phase ' + ph.phase + ': ' + ph.title, el('span', 'tag state-' + state, state)));
+  var heading = put(el('h3'), 'Phase ' + ph.phase + ': ' + ph.title, el('span', 'tag state-' + state, state));
+  if (ph.gatePassed) heading.appendChild(el('span', 'tag', 'gate passed ' + ph.gatePassed));
+  put(art, heading);
   put(art, put(el('p'), el('strong', '', 'Milestone: '), ph.milestone));
   var inBudget = ph.budget ? ph.budget.plans : [];
   if (ph.budget) {
@@ -598,7 +620,7 @@ function start() {
   phases = data.phases.slice().sort(function (a, b) { return a.phase - b.phase; });
   doneById = byId(data.done);
   phases.forEach(function (ph) { ph.plans.forEach(function (p) { openById[p.id] = p; }); });
-  current = phases.filter(function (ph) { return ph.plans.length > 0; })[0] || null;
+  current = phases.filter(function (ph) { return !ph.gatePassed; })[0] || null;
 
   field('updated').textContent = 'Updated ' + data.updated;
   drawNow();

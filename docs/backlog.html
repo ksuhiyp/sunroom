@@ -150,10 +150,10 @@ thead th { background: var(--head); padding: 0; white-space: nowrap; }
 thead button { font: inherit; font-weight: 600; color: var(--fg); background: none; border: 0; padding: .5rem .6rem; width: 100%; text-align: left; cursor: pointer; }
 thead button:hover { background: var(--accent-bg); }
 tbody tr:last-child td { border-bottom: 0; }
-td.c-title { min-width: 13rem; font-weight: 600; }
-td.c-source { min-width: 11rem; }
-td.c-note { min-width: 17rem; }
-td.c-reqs { min-width: 5.5rem; }
+td.c-title { min-width: 11rem; overflow-wrap: anywhere; font-weight: 600; }
+td.c-source { min-width: 9rem; overflow-wrap: anywhere; }
+td.c-note { min-width: 15rem; overflow-wrap: anywhere; }
+td.c-reqs { min-width: 5rem; }
 td.c-id, td.c-kind, td.c-area, td.c-phase, td.c-priority, td.c-size, td.c-status, td.c-slot { white-space: nowrap; }
 td.c-id { font-family: ui-monospace, Consolas, monospace; }
 tr.finished td { color: var(--muted); }

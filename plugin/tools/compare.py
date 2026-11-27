@@ -53,7 +53,10 @@ and more than 32 (``frame32``) codes above the median of their 5 x 5 neighbourho
 surfaces of the case's albedo (``lightFlat16``; None without ``measure.npz``), the figure the proposed bar of
 ``docs/requirements/review.md`` §7 is for; and, with ``--previous``, ``againstPrevious`` per case in both runs
 (``against_previous``): the mean luminance of the GPU's linear radiance and of its emitter pixels over the previous
-run's, the anti-goal figures of Plan 5 spec §4. Neither is a mark: they never reach ``failed``.
+run's, the anti-goal figures of Plan 5 spec §4. Plan 6 adds ``room`` to it: the same ratio over the pixels where neither
+run's ``measure.npz`` emission is above 0 (None when either lacks one), so the glows, four times brighter, and the sky
+seen directly do not hide the room's light, and its wall box ``wallBox`` also covers ``example7-twilight`` (the sun 2°
+below the horizon, the ceiling light on). None of these is a mark: they never reach ``failed`` except ``wallB:<case>``.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
@@ -673,8 +676,10 @@ LOOK_BOXES = {
     "window": {"tiny-flat-35m2": ((0, 0, 152, 224),), "example7": ((0, 0, 352, 336),)},
     "sky": {"tiny-flat-35m2": ((4, 4, 76, 70),), "example7": ((200, 8, 310, 100),)},
     "wall": {"example7-night": ((560, 30, 700, 110),)},
-    # Example7's white wall by day, at a low sun and at dusk (Plan 4, [TH-51]): the box the backlog measured b* in
-    "wallBox": {case: ((380, 10, 560, 150),) for case in ("example7", "example7-low-sun", "example7-dusk")},
+    # Example7's white wall by day, at a low sun, at dusk and in twilight (Plan 4, [TH-51]; the twilight case Plan 6): the
+    # box the backlog measured b* in
+    "wallBox": {case: ((380, 10, 560, 150),) for case in
+                ("example7", "example7-low-sun", "example7-dusk", "example7-twilight")},
 }
 DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel", "modern-flat-ceiling-off")  # grain's days
 GOLDEN_DAY_CASES = ("example7", "modern-flat", "tiny-flat-35m2", "alps-hotel")  # tone.referenceLuminance's median
@@ -795,17 +800,20 @@ def dot_figures(rgb8, albedo=None) -> dict:
 
 
 def against_previous(gpu: Path, previous_gpu: Path) -> dict:
-    """The light of a GPU job against the same case's in an earlier run (the anti-goal bars of Plan 5 spec §4; UC-41):
-    {"meanLuminance", "emitters"}. `gpu` and `previous_gpu` are job folders (a comparison run's `<case>/gpu/`, or the
-    same layout in a calibration run), read only. `meanLuminance` is the mean Rec. 709 luma of `gpu`'s `final.npz`
-    radiance over `previous_gpu`'s; `emitters` is the same ratio over the pixels where `gpu`'s own `measure.npz`
-    emission luma is above 0 (the previous job's measure.npz is not read). Those are the lamps and other emitters the
-    camera sees, but in most cases mostly the sky: on `example7` by day 96 % of the emitter radiance is in the pixels of
-    the sky picture, and `alps-hotel` has 193,872 emitter pixels. So the figure guards the bright points only where the
-    emitters are lamps; the guard rests on the two Example7 lamp cases, the four calibration homes and the verdicts.
-    A ratio is None when it cannot be made: `emitters` for a `gpu` with no measure.npz or no such pixel, or when the two
-    images are of different sizes; either ratio for a previous render of no light there (a division by 0). Neither is a
-    mark; the bars are for Task 6 to read."""
+    """The light of a GPU job against the same case's in an earlier run (the anti-goal bars of Plan 5 spec §4 and Plan 6
+    spec §4; UC-41): {"meanLuminance", "emitters", "room"}. `gpu` and `previous_gpu` are job folders (a comparison run's
+    `<case>/gpu/`, or the same layout in a calibration run), read only. `meanLuminance` is the mean Rec. 709 luma of
+    `gpu`'s `final.npz` radiance over `previous_gpu`'s; `emitters` is the same ratio over the pixels where `gpu`'s own
+    `measure.npz` emission luma is above 0. Those are the lamps and other emitters the camera sees, but in most cases
+    mostly the sky: on `example7` by day 96 % of the emitter radiance is in the pixels of the sky picture, and
+    `alps-hotel` has 193,872 emitter pixels. So the figure guards the bright points only where the emitters are lamps.
+    `room` (Plan 6) is the same ratio over the pixels where neither run's `measure.npz` emission is above 0: the
+    glows (four times brighter) and the sky seen directly leave it out, so it is the light the room itself receives
+    (what the lamps' light and the sky's change, k·t, move), and `meanLuminance` is not hidden by them.
+    A ratio is None when it cannot be made: `emitters` for a `gpu` with no measure.npz or no such pixel, `room` when
+    either job has no measure.npz or the two have no pixel in common that no emitter covers, or when the two images
+    are of different sizes (the emission layers of two sizes cannot be combined); either ratio for a previous render of
+    no light there (a division by 0). Neither is a mark; the bars are for Task 6 to read."""
     now, before = (LinearImage.load(folder / "final.npz").radiance for folder in (gpu, previous_gpu))
     y_now, y_before = luminance(now), luminance(before)
 
@@ -813,13 +821,24 @@ def against_previous(gpu: Path, previous_gpu: Path) -> dict:
         base = over_before.mean()
         return float(over_now.mean() / base) if base > 0 else None
 
-    emitters = None
-    if (gpu / MEASURE).is_file() and y_now.shape == y_before.shape:
-        with np.load(gpu / MEASURE, allow_pickle=False) as layers:
+    def emission_seen(folder):
+        """The pixels where `folder`'s measure.npz emission is above 0; None without the file or of another size."""
+        if not (folder / MEASURE).is_file():
+            return None
+        with np.load(folder / MEASURE, allow_pickle=False) as layers:
             seen = luminance(layers["emission"]) > 0
-        if seen.any():
-            emitters = ratio(y_now[seen], y_before[seen])
-    return {"meanLuminance": ratio(y_now, y_before), "emitters": emitters}
+        return seen if seen.shape == y_now.shape else None
+
+    emitters = room = None
+    if y_now.shape == y_before.shape:
+        seen_now, seen_before = emission_seen(gpu), emission_seen(previous_gpu)
+        if seen_now is not None and seen_now.any():
+            emitters = ratio(y_now[seen_now], y_before[seen_now])
+        if seen_now is not None and seen_before is not None:
+            quiet = ~(seen_now | seen_before)
+            if quiet.any():
+                room = ratio(y_now[quiet], y_before[quiet])
+    return {"meanLuminance": ratio(y_now, y_before), "emitters": emitters, "room": room}
 
 
 def _chroma_of_mean(rgb8, region) -> float:
@@ -915,8 +934,9 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
     Plan 5: `dots` is {case: `dot_figures`}: {frame16, frame32, lightFlat16}, the dots of the GPU image (more than 16 and
     more than 32 codes above their 5 x 5 median) in the whole frame, and the 16-code ones on the light flat albedo
     surfaces (None without measure.npz). With `previous`, `againstPrevious` is {case: `against_previous`}: {meanLuminance,
-    emitters}, this run's mean linear luminance, and that of the pixels with emission, over `previous`'s, for each case
-    in both runs. Neither is a mark: never in `checks` or `failed`."""
+    emitters, room}, this run's mean linear luminance, that of the pixels with emission, and (Plan 6) that of the
+    pixels neither run's measure.npz has emission at, over `previous`'s, for each case in both runs. None is a mark:
+    never in `checks` or `failed`."""
     gpu, sunflow, radiance, lbar, sky_mask, images, autos, measured = {}, {}, {}, {}, {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
                          and (path / "sunflow.png").is_file()):

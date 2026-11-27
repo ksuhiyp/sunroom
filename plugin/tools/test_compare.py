@@ -1247,14 +1247,21 @@ def wall_box_image(b_star_sign, size=compare.LOOK_IMAGE_SIZE):
     return image
 
 
+def test_UC_41_the_twilight_case_is_measured_in_the_wall_box_after_dusk():
+    """Plan 6 spec 6.8: `example7-twilight` is judged in the box the dusk case is (Example7's white wall)."""
+    assert "example7-twilight" in compare.LOOK_BOXES["wallBox"]
+    assert compare.LOOK_BOXES["wallBox"]["example7-twilight"] == compare.LOOK_BOXES["wallBox"]["example7-dusk"]
+
+
 def test_AC_31_5_TH_51_the_wall_box_b_star_is_marked(tmp_path):
     assert compare.LOOK_BOXES["wallBox"] == {case: ((380, 10, 560, 150),) for case in
-                                             ("example7", "example7-low-sun", "example7-dusk")}
+                                             ("example7", "example7-low-sun", "example7-dusk", "example7-twilight")}
     run = tmp_path / "run"
     grey = srgb8(look_image(0.2))
     write_look_case(run, "example7", wall_box_image(0), grey, sun=True)  # a neutral wall
     write_look_case(run, "example7-dusk", wall_box_image(1), grey, sun=True)  # a bluish wall
     write_look_case(run, "example7-low-sun", wall_box_image(0), grey, sun=True)
+    write_look_case(run, "example7-twilight", wall_box_image(1), grey, sun=True)  # Plan 6: marked like the dusk case
     write_look_case(run, "modern-flat", wall_box_image(1), grey, sun=True)  # no wall box for this home
 
     summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
@@ -1265,7 +1272,7 @@ def test_AC_31_5_TH_51_the_wall_box_b_star_is_marked(tmp_path):
         return float(colorimetry.lab_from_rgb(mean)[2])
 
     minimum = CHECKS["wallBoxBStarMin"]
-    assert set(summary["wallBox"]) == {"example7", "example7-dusk", "example7-low-sun"}
+    assert set(summary["wallBox"]) == {"example7", "example7-dusk", "example7-low-sun", "example7-twilight"}
     assert b_star("example7-dusk") < minimum <= b_star("example7")  # the images tell the two apart
     for case in summary["wallBox"]:
         assert summary["wallBox"][case] == pytest.approx(b_star(case), abs=1e-6)
@@ -1274,7 +1281,8 @@ def test_AC_31_5_TH_51_the_wall_box_b_star_is_marked(tmp_path):
         assert mark["bar"] == {"min": minimum}  # one-sided: no infinity to print as null
         assert mark["pass"] is bool(b_star(case) >= minimum)
     assert "wallB:modern-flat" not in summary["checks"]
-    assert {"wallB:example7-dusk"} <= set(summary["failed"]) and "wallB:example7" not in summary["failed"]
+    assert {"wallB:example7-dusk", "wallB:example7-twilight"} <= set(summary["failed"])
+    assert "wallB:example7" not in summary["failed"]
     printed = json.dumps(compare._json_safe(summary["checks"]["wallB:example7"]))
     assert "null" not in printed and "Infinity" not in printed
     rgb8 = srgb8(wall_box_image(1))
@@ -1698,28 +1706,66 @@ def test_UC_41_against_previous_is_the_light_of_the_new_render_over_the_previous
 
     figures = compare.against_previous(run / "room" / "gpu", previous / "room" / "gpu")
 
-    assert set(figures) == {"meanLuminance", "emitters"}
+    assert set(figures) == {"meanLuminance", "emitters", "room"}
     y_before, y_after = compare.luminance(before), compare.luminance(after)
     assert figures["meanLuminance"] == pytest.approx(y_after.mean() / y_before.mean())
     assert figures["emitters"] == pytest.approx(y_after[:10, :12].mean() / y_before[:10, :12].mean())
     assert figures["emitters"] == pytest.approx(0.95, abs=1e-6)
-    # the emission is this run's: the previous run's measure.npz is not read (it may have none, as a 0.4.0 job)
+    assert figures["room"] == pytest.approx(1.02, abs=1e-6)  # Plan 6: the pixels that are no emitter in either run
+    # the emitters' emission is this run's: the previous run's measure.npz is not read (it may have none, as a 0.4.0
+    # job), so `emitters` and `meanLuminance` do not need it (`room` does: None without it)
     (previous / "room" / "gpu" / "measure.npz").unlink()
-    assert compare.against_previous(run / "room" / "gpu", previous / "room" / "gpu") == figures
+    assert compare.against_previous(run / "room" / "gpu", previous / "room" / "gpu") == {
+        **figures, "room": None}
     # no emitter pixels, or no measure.npz: no emitter figure, the mean's all the same
     write_case(tmp_path / "dark-run", "room", after, layers=(layers[0], layers[1], np.zeros_like(emission)))
     assert compare.against_previous(tmp_path / "dark-run" / "room" / "gpu", previous / "room" / "gpu") == {
-        "meanLuminance": pytest.approx(figures["meanLuminance"]), "emitters": None}
+        "meanLuminance": pytest.approx(figures["meanLuminance"]), "emitters": None, "room": None}
     write_case(tmp_path / "bare-run", "room", after)
     assert compare.against_previous(tmp_path / "bare-run" / "room" / "gpu", previous / "room" / "gpu") == {
-        "meanLuminance": pytest.approx(figures["meanLuminance"]), "emitters": None}
+        "meanLuminance": pytest.approx(figures["meanLuminance"]), "emitters": None, "room": None}
     # a previous render of no light, or of another size, gives no ratio rather than a division by 0 or a broadcast error
     write_case(tmp_path / "black", "room", np.zeros_like(before), layers=layers)
     assert compare.against_previous(run / "room" / "gpu", tmp_path / "black" / "room" / "gpu") == {
-        "meanLuminance": None, "emitters": None}
+        "meanLuminance": None, "emitters": None, "room": None}
     write_case(tmp_path / "other-size", "room", np.full((20, 30, 3), 0.5, dtype=np.float32))
     other = compare.against_previous(run / "room" / "gpu", tmp_path / "other-size" / "room" / "gpu")
     assert other["meanLuminance"] == pytest.approx(y_after.mean() / (0.5 * 1.0)) and other["emitters"] is None
+    assert other["room"] is None
+
+
+def test_UC_41_room_light_against_the_previous_run_leaves_emitters_out(tmp_path):
+    """`room` (Plan 6): the mean luma ratio over the pixels where neither run's measure.npz emission is above 0, so the
+    glows (4 x brighter) and the sky seen directly do not hide the room's light in `meanLuminance`. Two runs whose
+    emitter pixels differ 4 x and whose other pixels are equal: room 1.0, meanLuminance above 1. A run without
+    measure.npz (either one) gives room None."""
+    height, width = SMALL
+    rng = np.random.default_rng(12)
+    before = rng.uniform(0.1, 2.0, (height, width, 3)).astype(np.float32)
+    emission_now = np.zeros((height, width, 3), dtype=np.float32)
+    emission_now[:10, :12] = 1.0  # the new run's emitters: the top left corner
+    emission_before = np.zeros_like(emission_now)
+    emission_before[-8:, -9:] = 1.0  # the previous run's: the bottom right corner, a place the new run's are not
+    after = before.copy()
+    after[:10, :12] *= np.float32(4)  # the new run's emitters four times brighter ...
+    after[-8:, -9:] *= np.float32(3)  # ... and the pixels that were the previous run's, 3 x: neither is the room
+    albedo = np.full_like(before, 0.5)
+    previous, run = tmp_path / "previous", tmp_path / "run"
+    write_case(previous, "room", before, layers=(before * 10, albedo, emission_before))
+    write_case(run, "room", after, layers=(after * 10, albedo, emission_now))
+
+    figures = compare.against_previous(run / "room" / "gpu", previous / "room" / "gpu")
+
+    assert figures["room"] == pytest.approx(1.0, abs=1e-6)
+    assert figures["meanLuminance"] > 1.0  # the glows are in this one
+    assert figures["emitters"] == pytest.approx(4.0, abs=1e-6)
+    # a run without measure.npz, new or previous: no room figure, the other two as they were
+    write_case(tmp_path / "bare-run", "room", after)
+    bare = compare.against_previous(tmp_path / "bare-run" / "room" / "gpu", previous / "room" / "gpu")
+    assert bare["room"] is None and bare["emitters"] is None and bare["meanLuminance"] == figures["meanLuminance"]
+    write_case(tmp_path / "bare-previous", "room", before)
+    bare = compare.against_previous(run / "room" / "gpu", tmp_path / "bare-previous" / "room" / "gpu")
+    assert bare["room"] is None and bare["emitters"] == pytest.approx(4.0, abs=1e-6)
 
 
 def test_UC_41_the_summary_reports_against_previous_per_case_in_both_runs_and_it_is_no_mark(tmp_path):
@@ -1742,9 +1788,11 @@ def test_UC_41_the_summary_reports_against_previous_per_case_in_both_runs_and_it
                for folder in (same, brighter, darker)}
 
     assert results["same"]["againstPrevious"]["room"] == {"meanLuminance": pytest.approx(1.0),
-                                                          "emitters": pytest.approx(1.0)}
+                                                          "emitters": pytest.approx(1.0),
+                                                          "room": pytest.approx(1.0)}
     assert results["brighter"]["againstPrevious"]["room"] == {"meanLuminance": pytest.approx(1.02, abs=1e-6),
-                                                              "emitters": pytest.approx(1.02, abs=1e-6)}
+                                                              "emitters": pytest.approx(1.02, abs=1e-6),
+                                                              "room": pytest.approx(1.02, abs=1e-6)}
     assert results["darker"]["againstPrevious"]["room"]["meanLuminance"] == pytest.approx(1 / 3, abs=1e-6)
     for result in results.values():
         assert set(result["againstPrevious"]) == {"room"}  # only-here is in no previous run, night-room in no new one

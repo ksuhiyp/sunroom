@@ -687,6 +687,26 @@ def test_AC_41_2_the_noise_crops_are_shown_at_3x_for_the_noise_rules_and_iq3_is_
     assert "IQ3" in crops["e7n-sofa"]["rules"] and "IQ3" in crops["e7-sofa"]["rules"]
 
 
+# ---- Plan 6 Task 8: the twilight case's crops (UC-41, AC-41-2) ----
+
+def test_AC_41_2_the_twilight_case_has_the_dusk_lampwall_box_and_a_whole_frame():
+    """`tw-lampwall` is `dk-lampwall`'s box on `example7-twilight`; EX5 (a twilight interior) is judged on one whole
+    frame of that case at 1x, and the dusk case's whole frame holds EX5 too (verdict pages need whole frames)."""
+    crops = {crop["id"]: crop for crop in json.loads(CROPS.read_text(encoding="utf-8"))["crops"]}
+    assert crops["tw-lampwall"]["case"] == "example7-twilight"
+    assert crops["tw-lampwall"]["box"] == crops["dk-lampwall"]["box"] == [760, 100, 1020, 400]
+    assert set(crops["tw-lampwall"]["rules"]) == {"CW1", "CW4", "EX5", "LT6"}
+    assert crops["tw-lampwall"]["curveRound"] is False and crops["tw-lampwall"]["teach"] == []
+    whole = [0, 0, *compare.LOOK_IMAGE_SIZE]
+    frames = [crop for crop in crops.values() if crop["case"] == "example7-twilight" and crop["box"] == whole]
+    assert [crop["id"] for crop in frames] == ["tw-full"]
+    assert frames[0]["scale"] == 1 and "EX5" in frames[0]["rules"] and not frames[0]["curveRound"]
+    assert set(frames[0]["rules"]) == {"CW1", "CW2", "CW4", "CW5", "CW6", "EX5"} and frames[0]["teach"] == []
+    assert "EX5" in crops["dk-full"]["rules"] and crops["dk-full"]["case"] == "example7-dusk"
+    source = json.loads(CROPS.read_text(encoding="utf-8"))["source"]
+    assert "tw-lampwall" in source and "tw-full" in source  # the source text names the twilight crops
+
+
 # ---- Plan 4 Task 16 fix round 1: case folders from other runs (--also), and the crops a build skips ----
 
 import shutil  # noqa: E402

@@ -55,8 +55,9 @@ surfaces of the case's albedo (``lightFlat16``; None without ``measure.npz``), t
 (``against_previous``): the mean luminance of the GPU's linear radiance and of its emitter pixels over the previous
 run's, the anti-goal figures of Plan 5 spec §4. Plan 6 adds ``room`` to it: the same ratio over the pixels where neither
 run's ``measure.npz`` emission is above 0 (None when either lacks one), so the glows, four times brighter, and the sky
-seen directly do not hide the room's light, and its wall box ``wallBox`` also covers ``example7-twilight`` (the sun 2°
-below the horizon, the ceiling light on). None of these is a mark: they never reach ``failed`` except ``wallB:<case>``.
+seen directly do not hide the room's light. Plan 6 also makes the wall box ``wallBox`` cover ``example7-twilight`` (the sun
+2° below the horizon, the ceiling light on). None of these figures is a mark, and so none reaches ``failed``, except the
+wall box's ``wallB:<case>``.
 
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
@@ -813,7 +814,7 @@ def against_previous(gpu: Path, previous_gpu: Path) -> dict:
     A ratio is None when it cannot be made: `emitters` for a `gpu` with no measure.npz or no such pixel, `room` when
     either job has no measure.npz or the two have no pixel in common that no emitter covers, or when the two images
     are of different sizes (the emission layers of two sizes cannot be combined); either ratio for a previous render of
-    no light there (a division by 0). Neither is a mark; the bars are for Task 6 to read."""
+    no light there (a division by 0). None of the three is a mark: the bars are read by the plans' tasks, not here."""
     now, before = (LinearImage.load(folder / "final.npz").radiance for folder in (gpu, previous_gpu))
     y_now, y_before = luminance(now), luminance(before)
 

@@ -1498,6 +1498,39 @@ def test_AC_12_3_a_turbidity_other_than_the_tables_is_a_note(tmp_path):
     assert build_scene(package, tmp_path / "night", CONFIG)[1].notes == ()
 
 
+def test_AC_12_3_a_physical_sky_gets_no_turbidity_note_whatever_its_turbidity(tmp_path):
+    """Only a sky picture takes k(e), which is measured at one turbidity; `sky2` uses the package's own turbidity, so a day
+    package with a physical sky at another turbidity has no k to be wrong and gets no note."""
+    other = CONFIG.tunables["sky"]["elevationFactorsTurbidity"] + 2
+    package = load_package(fixturegen.make_package(tmp_path / "package", sun=True))
+    fixturegen.sun_at(package.render, 15)
+    package.render["environment"]["sun"]["turbidity"] = other
+    assert package.render["environment"]["sky"]["mode"] == "physical"
+    props, notes = sky_properties_of(package, tmp_path / "physical")
+    assert props.Get("scene.lights.sky.type").GetString() == "sky2" and notes == []
+    assert float(props.Get("scene.lights.sky.turbidity").GetString()) == other
+
+
+@pytest.mark.parametrize("table, broken, match", [
+    ("twilightFactors", {"0": 0.9, "-6": 0.01}, "'0'"),  # not 1 at 0 degrees: t would step at the horizon
+    ("twilightFactors", {"0": 1, "x": 0.5}, "key 'x'"),  # a key that is not an elevation names itself
+    ("elevationFactors", {"0": 0.1, "y": 1.0}, "key 'y'"),
+])
+def test_AC_12_3_a_broken_sky_table_fails_the_load_of_a_day_package_at_any_elevation(tmp_path, table, broken, match):
+    """The load-time check of `_add_sky`: by day both tables are read at load (at -1 degree), so a table broken in config
+    makes `build_scene` raise although the sun is high (15 degrees) and the failing row is never evaluated; a package
+    whose sun is off reads neither table and loads."""
+    sky = {**CONFIG.tunables["sky"], table: broken}
+    config = dataclasses.replace(CONFIG, tunables={**CONFIG.tunables, "sky": sky})
+    package = sky_package(sky_map())
+    fixturegen.sun_at(package.render, 15)
+    assert package.render["environment"]["sun"]["enabled"] is True
+    with pytest.raises(ValueError, match=match):
+        build_scene(package, tmp_path / "day", config)
+    package.render["environment"]["sun"]["enabled"] = False
+    build_scene(package, tmp_path / "night", config)  # nothing is read at night
+
+
 # The sky at its own colour (AC-12-3, design section 6.3): by day, with a sky picture, the film marks the pixels where the
 # camera sees the sky, directly or through architectural glass, and the tone step paints the picture's own colour there.
 # The mark is the light group of `skymark`, a camera-only `constantinfinite` light the scene loader adds beside the sky

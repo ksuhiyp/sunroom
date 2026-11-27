@@ -386,7 +386,7 @@
      "rule": "MT10",
      "column": "new",
      "verdict": "pass",
-     "caption": "The lamp is on and reads as lit: its glass glows, stays clear, and the bulb shows through it"
+     "caption": "The lamp is on and reads as lit: its glass glows as evenly lit, milky glass, and the bulb shows through it"
     },
     {
      "rule": "MT10",

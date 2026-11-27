@@ -262,8 +262,10 @@ def stop_glass_props(name: str, kt: Sequence[float], shadow: Sequence[float]) ->
     (`camera_glow_props`, added by the caller) at its full radiance; the ray then goes on through, `kt` per channel, as
     through clear glass. `shadow` is `transparency.shadow`, what a shadow ray passes, always set (black blocks it):
     the caller gives the share the glass it replaces passed (`lamps.shadow_factor`), so the room is lit as before. A ray
-    that is not the camera's and not a shadow ray meets the glass as `kt` (on the GPU a bounced path does not sample
-    the BSDF of a shadow-transparent surface), and the glow is hidden from it (`camera_glow_props`)."""
+    that is not the camera's and not a shadow ray meets the glass as clear glass of `kt` and the glow is hidden from it
+    (`camera_glow_props`); the crossing spends two specular path vertices, so a path of the engine's depth has two bounces
+    fewer behind the glass, and a camera ray that has crossed it counts as a bounced ray (what lies behind glowing glass
+    is not shown as through clear glass: contract section 8, "Behind glowing glass")."""
     material = f"scene.materials.{name}"
     return {f"{material}.type": "glass", f"{material}.kt": [float(c) for c in kt], f"{material}.kr": [0.0, 0.0, 0.0],
             f"{material}.interiorior": 1.0, f"{material}.exteriorior": 1.0,

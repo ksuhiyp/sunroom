@@ -38,8 +38,9 @@ through the body, a ray that crosses only glass gives the primitive it leaves by
 ray that meets an opaque part first bounces off it (`lamps.coverBounceRays` rays), and a glass primitive that at least
 `lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles (`Glow`). A bulb-sized mesh a bulb-kind
 source sits on (`SourcePlan.bulb_mesh`: its bounding radius at most `lamps.bulbMeshRadiusFactor` x `radius_m`) glows, all of it,
-with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader draws the
-glowing triangles as the package does, and takes the sphere bulb's radius (`bulb_radius_m`, drawn with `icosphere`).
+with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader keeps
+the glowing triangles' winding, normals and UVs as the package has them, and takes the sphere bulb's radius (`bulb_radius_m`,
+drawn with `icosphere`).
 
 **Stop-glass** (Plan 6 spec section 6.1): a glowing cover's glass is drawn as `materials.stop_glass_props`, glass at an index of 1
 that stops every camera ray, so it shows its glow at the full `planned_radiance`; a shadow ray meets it as it met the
@@ -115,9 +116,10 @@ class Cover:
 class Glow:
     """What of one primitive of a lamp that is on glows (Plan 4 spec section 12, "keep-archglow"): its triangles
     `triangles` (local indices into its `indices`, ascending), glowing `power_W` watts in `colour` (not normalised), the
-    light that leaves through them today. The scene loader draws them exactly as the package does (its winding and
-    normals: LuxCore takes archglass's side from them) with that emission added, for the camera only and from both sides:
-    the glow lights nothing, and the sources' sphere lights still light the room."""
+    light that leaves through them today. The scene loader keeps the package's winding, vertex normals and UVs on them
+    (`shadow_factor` is worked out on the winding and normals) and adds that emission, for the camera only and from both
+    sides; glass that `material_props` draws as glass becomes stop-glass (`materials.stop_glass_props`), and anything else is
+    drawn with its own material. The glow lights nothing, and the sources' sphere lights still light the room."""
     primitive: int
     triangles: np.ndarray
     power_W: float

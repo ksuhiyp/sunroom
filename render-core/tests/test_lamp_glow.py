@@ -274,6 +274,27 @@ def test_AC_11_4_glowing_volume_glass_is_stop_glass_that_still_blocks_shadow_ray
     assert shadow_transparency(pkg, tmp_path, GLOW_ON, f"g{globe}") == [0.0, 0.0, 0.0]
 
 
+def test_AC_11_4_an_inside_out_globe_s_glow_passes_kt_times_0_911_of_a_shadow_ray(tmp_path):
+    """f reaches the scene away from 1 too (Review Focus 3, the final review's M3): a globe wound inside out, which archglass
+    lets 0.911 of a shadow ray through from the room, gets `transparency.shadow` = kt x f with f the plan's, 0.911 at the
+    glass's IOR of 1.55 (1 - (1 + (1 - r)^2) r, r = (0.55 / 2.55)^2), where a globe as made gets kt itself."""
+    colour = (0.9, 0.8, 0.7)
+    r = (0.55 / 2.55) ** 2
+    back_f = 1 - (1 + (1 - r) ** 2) * r
+    shadow = {}
+    for modelled in ("as made", "inside out"):
+        pkg = lamp_package(tmp_path / modelled, "glass", camera=GLOW_CAMERA, lamp_glass_colour=colour)
+        (globe,) = lamp_primitives(pkg)
+        if MODELLED[modelled]:
+            turned(pkg, globe, MODELLED[modelled])
+        _, _, (glow,) = glows_of(pkg)
+        shadow[modelled] = shadow_transparency(pkg, tmp_path / modelled, GLOW_ON, f"g{globe}")
+        assert shadow[modelled] == pytest.approx([c * glow.shadow_factor for c in colour])  # exactly kt x the plan's f
+    assert shadow["as made"] == pytest.approx(list(colour), abs=0.005)
+    assert shadow["inside out"] == pytest.approx([c * back_f for c in colour], abs=0.005)
+    assert shadow["inside out"][0] < shadow["as made"][0]
+
+
 # the middle of the glow in GLOW_CAMERA's 64 x 48 view, wholly inside it (the first is the globe's `[22:26, 30:34]`); the
 # band of the glass-opaque lamp is read off its EMISSION image
 TH_54_BOXES = {"glass": (slice(22, 26), slice(30, 34)), "glass-opaque": (slice(21, 25), slice(29, 35))}

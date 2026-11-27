@@ -40,8 +40,8 @@ The sky by day (AC-12-3): a job whose scene draws the sky picture by day (SceneS
 for every preview and the final image (sky_layers.read_sky_layers): the sky's coverage of each pixel, the picture's own
 colour along each pixel's ray (sky_view, computed once per job: the camera is fixed) with the glass's hue, the sky's
 share of the radiance and the glass's transmission, which tone.display puts back as it puts back the unlit materials.
-The room's light is not touched. Below the horizon (Plan 6) every one of those images also carries the picture's
-twilight factor, `sky_paint_factor` = t(e) of the package's sun direction (sky_factors.paint_factor; 1 above the
+The room's light is not touched. Below the horizon (Plan 6) every one of those images (the ones with sky layers) also carries
+the picture's twilight factor, `sky_paint_factor` = t(e) of the package's sun direction (sky_factors.paint_factor; 1 above the
 horizon): tone.display dims the painted sky by it, and final.npz records it for `retone`.
 
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
@@ -180,8 +180,8 @@ class RenderJob:
         self._daylight = False  # the scene's sun is on (SceneStats.sun): the meter counts the sky's bounce (AC-31-5)
         self._sky_picture: bytes | None = None  # the scene draws this sky picture by day: the images carry the sky layers
         self._sky: SkyView | None = None  # the picture along the job's camera rays, once rendering starts
-        # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image the job tones, previews
-        # and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
+        # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image with sky layers, the
+        # previews and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
         self._sky_paint_factor: float | None = None
 
     def set_exposure(self, exposure_ev: float) -> None:

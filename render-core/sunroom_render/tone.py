@@ -308,8 +308,9 @@ def _sky_colour(image: LinearImage) -> np.ndarray:
     glass's hue), or with GLASS_DIMS_THE_SKY that colour dimmed by the glass's transmission in linear light; then, when
     the image carries a paint factor f below 1 (`sky_paint_factor`: the sun is below the horizon, AC-12-3), srgb(f x
     lin(colour)), the picture dimmed by the twilight in linear light. Without a factor, or at 1 or more, nothing changes.
-    The factor is applied where the sky covers the pixel (the other pixels are never read), so a preview pays for the
-    window and not for the frame; a colour that is NaN or infinite stays black."""
+    The factor is worked out only where the sky covers the pixel (the other pixels stay zero and are never read), so a
+    preview computes on the window, not on the frame (it still allocates a frame-sized array); a colour that is NaN or
+    infinite stays black."""
     colour = image.sky_colour
     if GLASS_DIMS_THE_SKY and image.sky_transmission is not None:
         passes = np.clip(np.nan_to_num(image.sky_transmission, nan=1.0), 0, 1)[..., None]

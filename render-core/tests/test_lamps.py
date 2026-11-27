@@ -504,7 +504,28 @@ def test_AC_11_4_double_glass_has_no_inner_glow(tmp_path):
 def test_AC_11_4_a_lamp_with_one_glow_has_no_inner_glow_and_a_bulb_mesh_never_has(tmp_path, body):
     pkg = load(tmp_path, body)
     _, _, found = glows(pkg)
-    assert len(found) <= 1 and not any(g.inner for g in found)
+    assert len(found) == 1 and not any(g.inner for g in found)  # exactly one glow, so there is nothing for it to be inner to
+
+
+def test_AC_11_4_the_inner_glow_rule_by_its_branches():
+    """`lamps._inner_glows` is a pure rule on what each source sends through each glow's primitive: with two or more glows
+    that a source sends at least `least_W` through (zero never counts), all but the largest by area are inner (the first
+    of an area tie is the outer), a glow that is inner for any source is inner, and one glow alone is never inner."""
+    inner = lamps._inner_glows
+    three = [np.array([0.0, 30.0, 20.0, 10.0])]  # one source: watts through primitives 0..3; glows 0, 1, 2 are primitives 1, 2, 3
+    assert inner(three, [1, 2, 3], [0.1, 0.5, 0.3], 1.0) == {0, 2}  # three glows: all but the largest (glow 1)
+    assert inner(three, [1, 2, 3], [0.4, 0.4, 0.4], 1.0) == {1, 2}  # an area tie: the first named is the outer
+    assert inner(three, [1, 2, 3], [0.1, 0.5, 0.3], 15.0) == {0}  # only glows 0 and 1 (30 and 20 W) reach 15 W: 0 is the smaller
+    assert inner(three, [1, 2, 3], [0.1, 0.5, 0.3], 25.0) == set()  # only glow 0 reaches 25 W: nothing is inner to it
+    pair = [np.array([5.0, 2.0])]
+    assert inner(pair, [0, 1], [1.0, 0.1], 2.0) == {1}  # a share exactly at `least_W` counts
+    assert inner(pair, [0, 1], [1.0, 0.1], np.nextafter(2.0, 3.0)) == set()  # a hair under it does not
+    assert inner([np.array([5.0, 0.0])], [0, 1], [1.0, 0.1], 0.0) == set()  # no light through a glow never counts
+    # two sources, the first sending through glows 0 and 1, the second through glow 1 only: glow 1 is inner for the first
+    sources = [np.array([5.0, 3.0]), np.array([0.0, 4.0])]
+    assert inner(sources, [0, 1], [1.0, 0.1], 1.0) == {1}
+    assert inner(sources, [0, 1], [0.1, 1.0], 1.0) == {0}  # the other way round by area: glow 0 is inner for the first
+    assert inner([], [0, 1], [1.0, 0.1], 1.0) == set()
 
 
 def test_AC_11_4_planning_never_changes_the_package(tmp_path):

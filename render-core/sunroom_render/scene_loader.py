@@ -278,17 +278,19 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     `transparency.shadow` what a shadow ray passed before: `kt` x `Glow.shadow_factor` for archglass (f, from
     `lamps.shadow_factor`: LuxCore takes archglass's side, and so what it lets through, from the shading normal; 1 for a bulb
     mesh, the source sitting on the glass), black for `glass` (a volume glass blocks a shadow ray, so it still does). The
-    triangles keep the package's winding, vertex normals and UVs (`_glow_mesh`), which f is worked out on, so every ray
-    but the camera's meets the glass as renderer 0.6.0's did. An opaque mesh a bulb-kind source sits on is drawn with the
+    triangles keep the package's winding, vertex normals and UVs (`_glow_mesh`), which f is worked out on, so a shadow ray
+    meets the glass as renderer 0.6.0's did. A ray that is neither the camera's nor a shadow ray does not: stop-glass has
+    no reflection, and each crossing spends two specular path vertices that archglass's pass-through did not (contract
+    section 8, "Mirrors and the glass's own reflection"). An opaque mesh a bulb-kind source sits on is drawn with the
     primitive's own material (`material_props`, as `_add_geometry` draws it) plus the glow, as in 0.6.0: it keeps what it
     lets through (Plan 6 Task 2). A glow that is `inner` (`lamps._inner_glows`: the camera sees it only through another
     glowing glass of its lamp) is let be seen after a specular bounce, `visibility.indirect.specular.enable` true after
     `camera_glow_props` set it false (diffuse and glossy stay false: Plan 6 spec section 6.3). The rest of the primitive is
-    drawn as before (`remainders`). A bulb-kind source with a
-    sphere bulb (`bulb_radius_m`) gets mesh, object and material `b<k>` (k its index in `lights.point`): a `lamps.icosphere`
-    of that radius at its position, of `materials.bulb_props` (stop-glass that passes every ray but the camera's). A primitive
-    that is a mesh light (`mesh_lights`) is left to it, with a note. `lamps.glow` 0 adds nothing and plans nothing:
-    renderer 0.4.0's lamps. Returns the covers that glow, the bulb-kind sources shown as a bulb, and the remainders.
+    drawn as before (`remainders`). A bulb-kind source with a sphere bulb (`bulb_radius_m`) gets mesh, object and material
+    `b<k>` (k its index in `lights.point`): a `lamps.icosphere` of that radius at its position, of `materials.bulb_props`
+    (stop-glass that passes every ray but the camera's). A primitive that is a mesh light (`mesh_lights`) is left to it,
+    with a note. `lamps.glow` 0 adds nothing and plans nothing: renderer 0.4.0's lamps. Returns the covers that glow, the
+    bulb-kind sources shown as a bulb, and the remainders.
 
     `should_stop()` is asked before `plan_lamps`, after it, after `plan_glows` and before each glow and each sphere bulb
     defined; on yes this raises `LoadStopped` (AC-07-1: one planning step cannot be interrupted, so a stop that comes
@@ -340,7 +342,8 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         for key in ("id", "emission.gain"):  # an unlit material that glows is an emitter only, as a mesh light is
             values.pop(f"scene.materials.{name}.{key}", None)
         glass = values.get(f"scene.materials.{name}.type")
-        if glass in ("archglass", "glass"):  # glass stops the camera and passes shadow rays as it did (an opaque bulb mesh keeps its material)
+        # Glass becomes stop-glass: stops the camera, passes shadow rays as before (an opaque bulb mesh keeps its material).
+        if glass in ("archglass", "glass"):
             kt = values[f"scene.materials.{name}.kt"]
             shadow = [c * glow.shadow_factor for c in kt] if glass == "archglass" else [0.0, 0.0, 0.0]
             values |= stop_glass_props(name, kt, shadow)

@@ -8,8 +8,9 @@ forward notes and the smaller items Plan 3 left (Task 19, `docs/phase2-log.md`, 
 
 **Plan 6 update (27 Nov 2026, `docs/phase2-log.md`, “Plan 6”).** Plan 6 took the lamps that read as unlit (Plan 5's two findings) and the sky that
 did not dim with the sun: renderer 0.7.0 draws a lamp's glass as stop-glass, so every glow shows at its planned brightness (0.993 to 1.013 of
-plan on the GPU; 0.6.0 0.22 to 0.25), lets a glow seen through another glowing glass show, and dims a sky picture and LuxCore's sky with the
-sun's elevation and through twilight to TH-11 (`sky.elevationFactors`, `sky.twilightFactors`). It closed “A frosted glow, and a glow at full
+plan on the GPU; 0.6.0 0.22 to 0.25), lets a glow seen through another glowing glass show, and dims a sky picture with the
+sun's elevation and through twilight to TH-11 (`sky.elevationFactors`, `sky.twilightFactors`), and LuxCore's own `sky2` only below the
+horizon (above it `sky2` is unchanged). It closed “A frosted glow, and a glow at full
 planned brightness” (the frosted composite is not built, by Suhayb's choice of 26 Nov) and “Volume glass glows about four times brighter than
 archglass”, and overtook the bulb part of the looser night clamp's trial; each is marked *Done in Plan 6* below. Plan 6's verdicts (run
 `20261127-041543`, against Plan 5's run): MT10, TM3, EX5 (on `example7-twilight`, `example7-dusk` and the night cases), LT6, CW1, CW4, EX1, EX2,
@@ -303,7 +304,9 @@ so no verdict fail is listed here.
 
 - **Glowing glass loses its reflections** (spec §12; `render-core/sunroom_render/materials.py`, `stop_glass_props`). Stop-glass is glass at IOR 1
   with `kr` 0: it bends nothing and has no Fresnel reflection, so a glowing lamp's glass shows no reflection of the room (a mirror-test cover
-  reads 0.748 of the old glow-off render), and by day it reads as evenly lit, milky glass. A lamp whose glass is meant to sparkle (cut glass,
+  reads 0.748 of the old glow-off render at the Draft preset's path depth (8), 0.810 at Standard's (12) and 0.831 at 24: part of the loss is the two
+  specular vertices each stop-glass crossing spends, not the reflection, and what is seen through glowing glass at Draft gets two bounces fewer),
+  and by day it reads as evenly lit, milky glass. A lamp whose glass is meant to sparkle (cut glass,
   a chandelier) may read wrong; the lamp cases show only Example7's, Alps Hotel's and the calibration lamps, and Suhayb passed MT10 on them.
   Ways back, none tried: a reflecting stop-glass (a `kr` above 0) or the second camera pass.
 - **The night clamp caps any glow planned above its reach** (`render.radianceClampNight` 1,600). The variance clamp caps any emitter pixel at about
@@ -325,10 +328,9 @@ so no verdict fail is listed here.
   real time. A row at 0.001° would break the continuity bar.
 - **EX4 has no crop** (`plugin/tools/look_crops.json`; its page says “no crop yet”), so it was not asked in Plan 6; a day-lighting crop on
   `example7` (`e7-full` or `ls-full`) would let a later round judge it.
-- **Look-page text that no longer matches the product** (`plugin/tools/look_crops.json`, not touched by Plan 6's records): the MT10 caption (line
-  389) says the lamp's glass “stays clear, and the bulb shows through it”; `e7-window-frame` is titled “the window frame and the wall beside it”
-  but shows a sky pane and a mullion (the pane-noise box, as Plan 5's verdicts used it). `docs/look-rules.md`'s MT10 was brought up to date in
-  Plan 6.
-- **The Plan 6 reviews' minors** are listed in the log's “Minors the reviews parked”: stale docstrings in `lamps.py`, a few untested branches, the
-  inner-glow share floor's flip distance, a hard-coded Windows Python path in `docs/audit/lamps-lit/plan6-seeds/driver.py`, and
-  `scene-contract.md` lines 255 and 276 (“at gain 1” is true above the horizon only).
+- **Look-page text that no longer matches the product** (`plugin/tools/look_crops.json`): `e7-window-frame` is titled “the window frame and the wall
+  beside it” but shows a sky pane and a mullion (the pane-noise box, as Plan 5's verdicts used it). `docs/look-rules.md`'s MT10 was brought up to
+  date in Plan 6, and its teaching caption (line 389, “stays clear”) in the final review's fix wave.
+- **The Plan 6 reviews' minors** the final review's fix wave did not take are listed in the log's “Minors the reviews parked”: a few untested branches
+  (the `shadow_factor` fallback for cancelling corner normals, `sky_by_elevation.py`'s exit-code logic), the inner-glow share floor's flip
+  distance, and a hard-coded Windows Python path in `docs/audit/lamps-lit/plan6-seeds/driver.py`.

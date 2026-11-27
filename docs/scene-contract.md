@@ -252,7 +252,7 @@ be confirmed against SunFlow output in Phase 2.
 | `ground` | Ground node index, `lin(groundColor)` or textured, top at −0.001 m | G3 | AC-10-2 |
 | `homeLightColor` | `lin(lightColor) / lin(0xD0)`: already folded into every light's colour; kept for traceability | T1–T4 | AC-11-3 |
 
-Sun and sky use the engine's physical model (LuxCore `sun` + `sky2`) at gain 1; SunFlow's sphere
+Sun and sky use the engine's physical model (LuxCore `sun` + `sky2`) at gain 1 above the horizon (renderer 0.7.0 gives `sky2` t(e) below it, and the sky picture k(e) × t(e), §7 “The sky by the sun's elevation”); SunFlow's sphere
 sun and its powers 10/40 (T4) and ambient occlusion (T6) are dropped. Exposure is handled by
 `imagePipeline` (auto exposure by default, §13), not by scaling lights.
 
@@ -273,7 +273,7 @@ off, CPU, gets the same luminance from golden Tiny Flat's sky map at that gain a
 (floor Y 7757.2 from `sky2`, 0.31947 from the map at gain 1). It stays there (the physical gain is kept,
 `docs/decisions.md`, 20 Nov 2026): SunFlow's sky texture is a background that lights nothing, while this one lights
 the room, so matching its visible brightness to SunFlow's would scale a light to SunFlow's brightness, which the
-design's anti-goal forbids (the sun and sky stay at gain 1). The plan's check "the sky seen through the windows within
+design's anti-goal forbids (the sun and sky stay at gain 1 above the horizon; since 0.7.0 they follow the sun's elevation below it). The plan's check "the sky seen through the windows within
 0.7–1.4 times SunFlow's display luminance there" is recorded, not enforced: measured as §13 says, it is 2.89
 (Example7) and 3.54 (Tiny Flat). Lowering the gain would meet it for Example7 only (1.36 at 900; Tiny Flat stays about
 3 times SunFlow's at any gain from 800 to 24281, its room being lit by that sky so that the automatic exposure gives
@@ -595,10 +595,13 @@ What gets written:
   - **Mirrors and the glass's own reflection.** A mirror shows a lamp's inner glows (they are seen after a specular bounce)
     but not its outer ones (hidden from every bounced ray). Glowing glass also **loses its reflection**, to the camera and in
     a mirror: stop-glass reflects nothing (`kr` black, no change of index), where the archglass it replaces reflected a
-    share of what faced it. That is accepted (spec §2.2); in the WSL fixtures at the engine's path depth a mirror shows the
-    glowing globe at about 0.75 of the brightness it has in the same build without the glow, and the bare stick's sphere
-    bulb (the glass crossing spends two specular path vertices) at 0.96. The mirror test compares a glowing lamp with the
-    same build without its glow for that reason.
+    share of what faced it. That is accepted (spec §2.2); in the WSL fixtures a mirror shows the glowing globe at **0.748**
+    of the brightness it has in the archglass glow-off build at the Draft preset's path depth (8), **0.810** at the Standard
+    preset's (12) and 0.831 at 24 (measured on the stop-glass without its emission, in the mirror box of the fixture), and the
+    bare stick's sphere bulb at 0.96 at depth 8. Not all of that is the lost reflection: each stop-glass crossing spends two
+    specular path vertices that archglass's pass-through did not, so part of the 0.75 is path depth (the same cause as the
+    bulb's 0.96), and what is seen *through* glowing glass at Draft gets two bounces fewer of indirect light. The mirror
+    test compares a glowing lamp with the same build without its emission for that reason.
   - **The night clamp caps a glow whatever its drawing.** The night clamp (`render.radianceClampNight`, §13) is LuxCore's
     variance clamp, which caps any emitter pixel at about `radianceClampNight` × (1 + ln n) at n samples, whether the emitter
     is stop-glass, archglass or an opaque mesh (at the clamp's 1600: 5,409 at 16 samples, 8,480 at 64, measured on a black

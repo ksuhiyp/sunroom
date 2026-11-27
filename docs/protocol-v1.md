@@ -45,8 +45,9 @@ protocol cannot ask for it.
 
 Phase 2 Plan 6 (lamps that read as lit, the sky by the sun's elevation) changed no message either, only the version
 (renderer **0.7.0**), what the renderer draws (a glowing lamp's glass is stop-glass and shows its plan, `docs/scene-contract.md`
-§8; by day the sky's light follows the sun's elevation and fades through twilight, the windows' painted sky with it, §7) and
-one additive, optional entry of `final.npz`: `sky_paint_factor` (§7, `docs/scene-contract.md` §13). Protocol v1 itself,
+§8; by day the sky's light follows the sun's elevation and fades through twilight, the windows' painted sky with it,
+`docs/scene-contract.md` §7) and one additive, optional entry of `final.npz`: `sky_paint_factor` (this document's §7;
+`docs/scene-contract.md` §13). Protocol v1 itself,
 the client's messages, the schema and `done` are unchanged, so the plugin stays 0.3.0 and `MIN_RENDERER` stays “0.3.0”.
 
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the

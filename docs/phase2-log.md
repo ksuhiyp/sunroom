@@ -3428,7 +3428,7 @@ docs/audit/lamps-lit/plan6-seeds/driver.py <that folder> <CALIB_RUN> calib-lamp-
 
 **It passes: the 5-seed mean 1.0482 is within 0.05** (and nearer 1 than 0.6.0's). No 0.6.0 install was needed. The spike's 1.067 for 0.6.0 is
 the mean of four seeds (default, 3, 4, 5: 1.000, 1.012, 1.120, 1.138), not five. **The whole frame's `room` light, glow on over glow off**
-(`compare.against_previous` on the two jobs; the pixels neither emission covers; bar 0.05): `alps-hotel-lamps-night` 1.0017,
+(`compare.against_previous` on the two jobs, run by `docs/audit/lamps-lit/plan6-seeds/room_ratio.py` (its `room-ratio.json` is in the workspace, not in git); the pixels neither emission covers; bar 0.05): `alps-hotel-lamps-night` 1.0017,
 `example7-lamps-day` 0.9999, `example7-lamps-night` 1.0099, `tiny-flat-35m2` 1.0006 (its glow-off render is new, `gpu-noglow\`). All within.
 
 ### Every glow at its planned brightness ([TH-54]: bar 0.95 to 1.05)
@@ -3461,7 +3461,7 @@ mask pixel lies in some unit's footprint.
   `example7-lamps-night`'s b0 (23,619) and b13 (65,608) are planned above it too and are not seen (b13 is in frame but unseen): no bulb
   seen is planned above the clamp's reach.
 - **Tiny Flat: no bulb mesh in view.** In the case's camera the three bulb meshes (g927, g928, g933, planned 1,729 each) are 1.7–2.0 m behind
-  the camera. The same package rendered with a camera aimed at the kitchen pendant (glow off and on, day and night; `glow-at-plan-tiny-views.json`)
+  the camera. The same package rendered with a camera aimed at the kitchen pendant (glow off and on, day and night; made by `docs/audit/lamps-lit/plan6-seeds/tiny_views.py`, read with `glow_at_plan.py`; the output JSON, `glow-at-plan-tiny-views.json`, is in the workspace, not in git)
   has the three bulbs in frame and not seen (`EMISSION` identical on and off; they sit inside the opaque fixture). So no bulb-mesh reading
   exists on Tiny Flat; the choice to leave an opaque bulb mesh as it is rests on Task 2's fixture figures (`docs/decisions.md`).
 - The 2-px core of the hanging shade misses (0.936 and 0.938, bar 0.95): its median is 1.000, its 4-px core 1.000, its plateau 0.992. See ruling 1.
@@ -3522,7 +3522,7 @@ The sky's dimming shows where it should: `example7-dusk` 0.278 (k·t 0.270), `ex
 touch (the physical-sky homes by day and the night cases that pass) read 1.0000 to 1.0030. Render times, no bar: 0.90 to 1.13 times Plan 5's (the largest `example7`, 13.2 s
 against 11.7 s; no case over 23 s); the m3 figures above (TH-04, `load_s`) pass.
 
-**Stop 1: two night cases are 0.0008 and 0.0010 over the band's top** (`example7-night` 1.0110, `example7-lamps-night` 1.0108). Measured
+**Stop 1: two night cases are 0.0010 and 0.0008 over the band's top** (`example7-night` 1.0110, `example7-lamps-night` 1.0108). Measured
 here for the stop (`t11b/night_room.py`, `night_excess.py` in the task's workspace, not in git): the excess is the glow's. For
 `example7-lamps-night` the glow-off render over Plan 5's is **1.0010** and the glow-on over the glow-off render **1.0099** (the same figure the
 [TH-50] room check above gives, within its bar 0.05). It is spread over the room, not at the lamps: keeping a ring around every pixel the
@@ -3535,7 +3535,7 @@ glow-off render; its 1.0110 matches the lamp case's). The other night cases are
 `example7-night-prev-new-diff.png`, `example7-lamps-night-prev-new-diff.png`. **Decided (27 Nov): Suhayb chose “Accept”** (the glow's own
 light, inside [TH-50]), asked with the verdicts among “Accept it (the glow's own light, inside [TH-50])” / “Judge it in the verdicts” /
 “Stop and rethink” (the brief names no options for Step 4; these followed its other steps; the coordinator recommended Accept). The two
-night cases stay 0.0008 and 0.0010 over the plan's band, by his word; nothing in the code changed for it.
+night cases stay 0.0010 and 0.0008 over the plan's band, by his word; nothing in the code changed for it.
 
 ### The lamps' share of the light on the plain right wall (Step 5, goal 6)
 
@@ -3631,9 +3631,11 @@ and twilight cases, spec §6.9), or have the tone or the elevation changed. The 
 ### Rulings made during execution (Task 11)
 
 1. **The hanging shade passes [TH-54] on its 4-px core, not the literal 2-px core.** Its 4-px core reads 1.000 (median 1.000, plateau 0.992); the
-   2-px core reads 0.936 at night and 0.938 by day, because the faint, thin shade's 2-px core still holds edge pixels the denoiser blended. Both
-   figures are recorded; the script passes a unit whose 2-px core misses when its 4-px core passes and prints both. Cost if wrong: a 6 % miss on
-   one faint glass (0.6.0: about 0.24); MT10 judges it by eye.
+   2-px core reads 0.936 at night and 0.938 by day, because the faint, thin shade's 2-px core still holds edge pixels that the film's reconstruction filter blended (the final review's correction:
+   the measure reads the raw `EMISSION` of `measure.npz`, which the denoiser never touches). Both figures are recorded; the script marks each unit by
+   the first of four measures that lands in the band: the 2-px core, the 4-px core, the plateau (a unit with no core) and the matte-black reference,
+   and prints all of them; `docs/requirements/review.md` §10's [TH-54] proposal names that order, so the bar is not quoted against a stricter measure than
+   the one that passed. Cost if wrong: a 6 % miss on one faint glass (0.6.0: about 0.24); MT10 judges it by eye.
 2. **`calib-lamp-bare`'s bulbs are measured by their plateau, `calib-lamp-glass` against a matte-black reference render:** their cores are all
    edge pixels (bulbs about 6 px across: core mean 0.60–0.64; the glass a 3-px crescent: plateau 0.768, as a matte-black copy also reads). The
    reference is a matte-black, clamp-off render of the glass (Plan 4's reference; `glow_at_plan.py --reference plan6-seeds-20261127-044922`, which reads
@@ -3642,8 +3644,13 @@ and twilight cases, spec §6.9), or have the tone or the elevation changed. The 
    reads 0.995, so deleting the seeds folder after the merge loses nothing. Cost if wrong: none material.
 3. **Inner glows are not marked against [TH-54]:** seen through their outer glass, the plan is not their yardstick (`EMISSION` holds the first hit
    only; on the denoised image the hanging light's bulb glass reads 0.914 and 0.922 at its brightest pixel, on an object 9 × 5 px); spec goal 3 asks
-   that they show (the fixture renders 12.6 × the forced-hidden case, Task 3) and MT10 judges by eye. Cost if wrong: an inner glow too dim goes
-   unmeasured and the verdict round sees it.
+   that they show (the fixture renders 12.6 × the forced-hidden case, Task 3) and MT10 judges by eye. `calib-lamp-glass-opaque`'s inner g30 reads
+   0.345 on the same measure (`glow-at-plan.json`, in the workspace): the files give a likely, untested reason and no more. g30 is a sliver, 137
+   pixels in an 82 × 10 px box (under 2 px thick on average) and 0.0011 m² against its outer glass's 0.0382 m², and the module's own note says the
+   filter and the denoiser flatten an object a few pixels wide, so its brightest pixel stays far under its plan (the hanging light's bulb glass, 9 × 5 px,
+   reads 0.91 to 0.92); the 11A report says only that g30 “cannot be told from its outer glass (peak 0.345 is not a measure)”. No matte-black or
+   clamp-off render of g30 was made to separate the filter from the clamp's cap on the summed pixel or from the outer's `kt`, so the cause is not
+   confirmed. Cost if wrong: an inner glow too dim goes unmeasured and the verdict round sees it.
 4. **No glow is in view in `alps-hotel-lamps-night`, and Tiny Flat's bulb meshes are not in view:** recorded, no reading (above). Cost if wrong: the
    opaque bulb mesh's clamp cap is not measured on the GPU; Task 2's fixture finding stands in `docs/decisions.md`.
 5. **The step packages' sun azimuth moved to the south by `sun_at` (the case's is 277°) stands:** below the horizon LuxCore's sun gives nothing
@@ -3659,7 +3666,7 @@ Each by content, with what it costs if it was wrong; the rows of `docs/decisions
    pass-through was not. Cost if wrong: the fixture tests are slower and Plan 4's figures no longer compare directly.
 2. **The mirror test's reference is the same stop-glass build with the camera glow's emission left out** (Task 1): spec §2.2 and §12 accept that
    glowing glass loses its reflections and §6.3 that a mirror shows no outer glow; the test keeps proving the glow is hidden from mirror rays.
-   The lost reflection is recorded with its figure (a cover reads 0.748 of the old glow-off render). Cost if wrong: a change in how a lamp
+   The lost reflection is recorded with its figure (a cover reads 0.748 of the old glow-off render at Draft's path depth 8, 0.810 at Standard's 12 and 0.831 at 24: the final review's probe; part of it is path depth, the two specular vertices a stop-glass crossing spends, not the reflection). Cost if wrong: a change in how a lamp
    looks in a mirror is no longer guarded by a test; the verdict round sees it.
 3. **An opaque bulb mesh keeps today's drawing, its own material plus the glow, not black stop-glass** (Task 2): the premise (removing the
    night clamp's drag on the mesh's own lit surface) was disproven on the fixture (0.243 against 0.235), and black stop-glass would block rays a
@@ -3760,7 +3767,7 @@ What stays for him to decide or to watch, each with its figures in the sections 
   [TH-54] has no GPU reading for one. If a home shows a glow above the reach, raise the night clamp (a backlog trial that
   was already there) or accept it.
 - **`calib-lamp-bare`'s ceiling patch passes [TH-50] narrowly:** 1.0535 on the run, 5-seed mean 1.0482 against the bar 1.05 (sd 0.0130; three of
-  the five single renders are over 1.05, the mean has a standard error of about 0.006). 0.6.0's own mean was 1.067. It can fail on another
+  the five single renders are over 1.05, the mean has a standard error of about 0.006). 0.6.0's own mean (of four seeds) was 1.067. It can fail on another
   seed set; the rule (spec §4 goal 2) was written for this patch.
 - **Glowing glass loses its reflections** (spec §12): a lamp whose glass is meant to sparkle (cut glass, a chandelier) may read wrong, and by
   day the uplight reads as evenly lit, milky glass. The lamp cases show only Example7's, Alps Hotel's and the calibration lamps, and he passed
@@ -3789,13 +3796,18 @@ inside-glass and bare lamps, `cw1` redefined, the `cw1` diagnosis script, a GPU 
 hanging shade by day, no change to TH-11, to the lamp power formula, to the plugin (0.3.0), the protocol (v1), the exporter or the schema, no
 [TH-54] mark on an inner glow, no bulb-mesh reading on the GPU, and no re-run of any case after the verdicts.
 
-**Minors the reviews parked** (none moves a figure; each is in the ledger of the branch's git-ignored workspace): docstrings that still say a cover is drawn
-as the package has it (`lamps.py`, `Glow`, `_add_lamps`); a few untested branches (the `shadow_factor` fallback for cancelling corner
-normals, `_inner_glows` with three glows or an area tie, `sky_by_elevation.py`'s exit-code logic, the load-time table check, bad twilight keys);
-the inner-glow share floor's flip distance (two globes 0.3 m apart: a gap of 14 cm flags one inner, which TH-50 bounds); `plan6-seeds/driver.py`'s
-hard-coded Windows Python path; a combined share cell in the twilight table can differ by 0.1 point from the sum of its rounded parts;
-`scene-contract.md` lines 255 and 276 still say the sun and sky are at gain 1 (it is so above the horizon); `plugin/tools/look_crops.json`'s
-MT10 caption (line 389) still reads “its glass glows, stays clear, and the bulb shows through it”: only “stays clear” is stale (the glass reads as milky; the bulb does show through it), in a config file this plan did not touch.
+**Minors the reviews parked** (none moves a figure; each is in the ledger of the branch's git-ignored workspace). The final review's fix wave
+(27 Nov; no product behaviour changed) took the cheap ones: the docstrings that said a cover is drawn as the package has it or meets every
+ray as 0.6.0's did (`lamps.py` `Glow`, `scene_loader._add_lamps`, `materials.stop_glass_props`, whose claim about the GPU's bounced path
+is gone), the tests (one glow exactly, an inside-out globe's `transparency.shadow` of kt × 0.911, the load-time table check, `_inner_glows`
+by its branches, a physical sky with no turbidity note), `scene-contract.md` lines 255 and 276 (the sun and sky are at gain 1 above the horizon),
+`plugin/tools/look_crops.json`'s MT10 caption, the wording of the mirror's 0.75 (path depth 8: 0.748, 12: 0.810, 24: 0.831) and of the
+hanging shade's 2-px core (the film's reconstruction filter, not the denoiser), and several figures in these records. Left as they are: the
+`shadow_factor` fallback for a kept triangle whose corner normals cancel, `sky_by_elevation.py`'s exit-code logic and unchecked `--samples`,
+the inner-glow share floor's flip distance (two globes 0.3 m apart: a gap of 14 cm flags one inner, which TH-50 bounds),
+`plan6-seeds/driver.py`'s hard-coded Windows Python path, the glass-bulb-mesh test's emitting-pixel count (its drawing is pinned by the
+property assertions and the bulb's radiance by the [TH-54] test), and a combined share cell in the twilight table that can differ by 0.1 point
+from the sum of its rounded parts.
 
 **The suite** (the plan's `$SUITE`: `render-core/tests`, `test_compare.py`, `test_look_pages.py`, `test_lamp_views.py`, with the three known
 flaky tests left out): **1,025 passed, 4 deselected** in 292 s on 27 Nov (Task 13), run once in the background while the records above were written, the timing

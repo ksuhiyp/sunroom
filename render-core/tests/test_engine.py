@@ -2367,3 +2367,111 @@ def test_AC_31_4_pngs_carry_the_srgb_chunk(tmp_path, probe):
     for name in ("final.png", "preview.png"):
         with Image.open(tmp_path / "job" / name) as png:
             assert png.info.get("srgb") == 0, name
+
+
+# ---- Plan 6 Task 6: the painted sky below the horizon, recorded for re-tones (AC-12-3, TH-11) ----
+from dataclasses import replace  # noqa: E402
+
+from sunroom_render import sky_factors  # noqa: E402
+
+
+def sun_package(folder, elevation, quality=None, **fixture):
+    """The fixture package with a sky picture (a day one: the window open), its sun put at `elevation` degrees
+    (`fixturegen.sun_at`, in the JSON on disk)."""
+    path = package(folder, quality, **{"glass": False, "sky_texture": sky_picture(), **fixture})
+    document = json.loads(path.read_text(encoding="utf-8"))
+    fixturegen.sun_at(document, elevation)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def painted(colour, factor):
+    """What the window shows of a picture colour (8-bit sRGB) dimmed by `factor` in linear light."""
+    return tone.srgb_encode(factor * tone.srgb_decode(np.array(colour) / 255)) * 255
+
+
+def test_AC_12_3_a_job_below_the_horizon_paints_and_records_its_twilight_factor(tmp_path, probe, monkeypatch):
+    """Review Focus 5: a day job with the sun at -2 degrees dims the sky picture its windows show by t(-2), in final.npz
+    (`sky_paint_factor`) and the tone record (`skyPaintFactor`); every image the job tones, previews and the final one,
+    carries that factor (the windows do not jump when the final image arrives); and a re-tone at the job's own exposure
+    gives final.png back, the windows still at t(-2) (Brightness moved after the job). Above the horizon the factor is
+    1.0 and the window shows the picture; with the sun off or no sky picture there is none."""
+    t = TUNABLES["sky"]["twilightFactors"]["-2"]
+    seen, own_display = [], tone.display
+
+    def display(image, *args, **kwargs):
+        seen.append(image.sky_paint_factor)
+        return own_display(image, *args, **kwargs)
+
+    monkeypatch.setattr(tone, "display", display)
+    jobs, folder = [], tmp_path / "below"
+
+    def emit(event):
+        if event["type"] == "frame" and event["seq"] == PREVIEWS_BEFORE_STOP:
+            jobs[0].stop()
+
+    jobs.append(RenderJob(RenderRequest(sun_package(folder, -2, LONG_RENDER), device="cpu"), emit, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done", done
+    assert len(seen) >= 2 and seen == [pytest.approx(t, rel=1e-9)] * len(seen), seen  # previews and the final image
+    monkeypatch.undo()
+    stored = LinearImage.load(folder / "final.npz")
+    assert stored.sky_paint_factor == pytest.approx(t, rel=1e-9)
+    assert stored.sky_paint_factor == pytest.approx(sky_factors.paint_factor(-2, TUNABLES), rel=1e-9)
+    assert stored.tone_record["skyPaintFactor"] == stored.sky_paint_factor
+    assert stored.sky_mask[WINDOW_SKY] == pytest.approx(1.0, abs=1e-3)
+    for name in ("final.png", "preview.png"):
+        shown = png_rgb(folder / name)[WINDOW_SKY].astype(float)
+        assert np.abs(shown - painted(SKY_BLUE, t)).max() <= 2, name  # dimmed, as the preview was
+    assert_png_is_the_toned_npz(done, folder)
+    before = png_rgb(folder / "final.png")
+    assert engine.retone(folder, done["exposure"]["exposure_EV"], CONFIG)["image"] == str(folder / "final.png")
+    assert np.array_equal(png_rgb(folder / "final.png"), before)
+    assert engine.retone(folder, 1.0, CONFIG)["image"] == str(folder / "final.png")
+    assert np.abs(png_rgb(folder / "final.png")[WINDOW_SKY].astype(float) - painted(SKY_BLUE, t)).max() <= 2
+
+    day, _, _ = render(sun_package(tmp_path / "above", 10), probe, device="cpu")
+    assert day["type"] == "done", day
+    above = LinearImage.load(tmp_path / "above" / "final.npz")
+    assert above.sky_paint_factor == 1.0 and above.tone_record["skyPaintFactor"] == 1.0
+    assert_window_shows_the_sky(tmp_path / "above" / "final.png")
+
+    night, _, _ = render(sun_package(tmp_path / "off", -10), probe, device="cpu")  # below TH-11: the sun is off
+    assert night["type"] == "done", night
+    dark = LinearImage.load(tmp_path / "off" / "final.npz")
+    assert dark.sky_mask is None and dark.sky_paint_factor is None and dark.tone_record["skyPaintFactor"] is None
+    plain, _, _ = render(package(tmp_path / "plain", glass=False), probe, device="cpu")
+    assert plain["type"] == "done", plain
+    without = LinearImage.load(tmp_path / "plain" / "final.npz")
+    assert without.sky_mask is None and without.sky_paint_factor is None
+    assert without.tone_record["skyPaintFactor"] is None
+
+
+def v060_job(folder):
+    """A renderer 0.6.0 job: sky layers, the white point and the meter's reading, and a tone record without
+    `skyPaintFactor`; the file has no `sky_paint_factor` entry."""
+    plan3_v030_npz(folder)
+    image = LinearImage.load(folder / "final.npz")
+    w = np.float32([1.2, 1.0, 0.7])
+    image.white_point, image.metered_luminance = w / (colorimetry.REC709_Y @ w), 140.0
+    record = tone.record(image, 0.0, 0.0, TUNABLES)
+    del record["skyPaintFactor"]
+    image.tone_record = record
+    image.save(folder / "final.npz")
+
+
+def test_AC_12_3_a_0_6_0_final_npz_retones_as_before_through_the_engine(tmp_path):
+    """A final.npz of renderer 0.6.0 (sky layers, no paint factor) loads with the factor None, and `engine.retone`
+    writes the final.png that `tone.display` makes of the same image with the factor 1.0, the sky at the picture's own
+    colour, at any exposure."""
+    folder = tmp_path / "v060"
+    v060_job(folder)
+    with np.load(folder / "final.npz", allow_pickle=False) as archive:
+        assert "sky_paint_factor" not in archive.files
+    stored = LinearImage.load(folder / "final.npz")
+    assert stored.sky_paint_factor is None and stored.sky_mask is not None and "skyPaintFactor" not in stored.tone_record
+    for exposure in (0.5, -1.0):
+        assert engine.retone(folder, exposure, CONFIG)["image"] == str(folder / "final.png")
+        rgb = png_rgb(folder / "final.png")
+        assert np.array_equal(rgb, tone.display(replace(stored, sky_paint_factor=1.0), exposure, TUNABLES)[0])
+        assert np.abs(rgb[5:11, 8:18].astype(float) - np.array([0.4, 0.6, 0.9]) * 255).max() <= 1  # undimmed

@@ -1,5 +1,5 @@
 {
- "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1); Plan 5 Task 4's four noise crops (IQ1 to IQ3, at 3x, so a dot is judged at full size) and IQ3 on the two sofa crops (the boxes are in the 1024 x 768 comparison images: the wall and window boxes of Example7 are the diagnosis's, Modern Flat's white wall [826, 200, 986, 300] and its sofa weave [350, 670, 550, 768] were picked on the 25 Nov run 20261125-024031's gpu-auto.png, clear of plant, picture, ceiling edge and arch)",
+ "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1); Plan 5 Task 4's four noise crops (IQ1 to IQ3, at 3x, so a dot is judged at full size) and IQ3 on the two sofa crops (the boxes are in the 1024 x 768 comparison images: the wall and window boxes of Example7 are the diagnosis's, Modern Flat's white wall [826, 200, 986, 300] and its sofa weave [350, 670, 550, 768] were picked on the 25 Nov run 20261125-024031's gpu-auto.png, clear of plant, picture, ceiling edge and arch); Plan 6 Task 8's twilight crops (`tw-lampwall`, the `dk-lampwall` box, and the whole frame `tw-full`, both of `example7-twilight`: the sun 2° below the horizon, the ceiling light on; `dk-full` gains EX5, which is judged on whole frames; Plan 6 Task 12: `ls-full` gains EX1 (the exposure of the low-sun case is judged on its whole frame) and `l7n-sconce-left` gains IQ1 (noise in a lamp-lit pool))",
  "crops": [
   {
    "id": "e7-bricks",
@@ -309,6 +309,25 @@
    "teach": []
   },
   {
+   "id": "tw-lampwall",
+   "case": "example7-twilight",
+   "box": [
+    760,
+    100,
+    1020,
+    400
+   ],
+   "title": "Example7 in twilight, sun 2° below the horizon: the lamp-lit right wall and doorway",
+   "rules": [
+    "CW1",
+    "CW4",
+    "EX5",
+    "LT6"
+   ],
+   "curveRound": false,
+   "teach": []
+  },
+  {
    "id": "e7-wall",
    "case": "example7",
    "box": [
@@ -340,6 +359,7 @@
     "LT1",
     "LT6",
     "EX5",
+    "IQ1",
     "IQ2"
    ],
    "curveRound": false,
@@ -366,7 +386,7 @@
      "rule": "MT10",
      "column": "new",
      "verdict": "pass",
-     "caption": "The lamp is on and reads as lit: its glass glows, stays clear, and the bulb shows through it"
+     "caption": "The lamp is on and reads as lit: its glass glows as evenly lit, milky glass, and the bulb shows through it"
     },
     {
      "rule": "MT10",
@@ -607,7 +627,8 @@
     "CW1",
     "CW2",
     "CW5",
-    "CW6"
+    "CW6",
+    "EX1"
    ],
    "curveRound": false,
    "teach": [],
@@ -628,7 +649,30 @@
     "CW2",
     "CW4",
     "CW5",
-    "CW6"
+    "CW6",
+    "EX5"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "tw-full",
+   "case": "example7-twilight",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Example7 in twilight, sun 2° below the horizon, lamps on: the whole frame",
+   "rules": [
+    "CW1",
+    "CW2",
+    "CW4",
+    "CW5",
+    "CW6",
+    "EX5"
    ],
    "curveRound": false,
    "teach": [],

@@ -87,6 +87,25 @@ def test_a_task3_file_loads_without_the_transmission_layer(tmp_path):
     assert_same(loaded, image)
 
 
+def test_AC_12_3_the_paint_factor_round_trips_and_an_older_file_has_none(tmp_path):
+    """Renderer 0.7.0 records the factor the windows' painted sky is dimmed by (0-d float64, left out when None): saved
+    with 0.5 it loads 0.5; saved with None the archive has no `sky_paint_factor` entry and it loads None, as every file
+    of 0.6.0 and before does."""
+    image = full_image()
+    image.sky_paint_factor = 0.5
+    image.save(tmp_path / "final.npz")
+    with np.load(tmp_path / "final.npz", allow_pickle=False) as archive:
+        assert archive["sky_paint_factor"].dtype == np.float64 and archive["sky_paint_factor"].shape == ()
+    loaded = LinearImage.load(tmp_path / "final.npz")
+    assert loaded.sky_paint_factor == 0.5 and isinstance(loaded.sky_paint_factor, float)
+    assert_same(loaded, image)
+    image.sky_paint_factor = None
+    image.save(tmp_path / "older.npz")
+    with np.load(tmp_path / "older.npz", allow_pickle=False) as archive:
+        assert "sky_paint_factor" not in archive.files
+    assert LinearImage.load(tmp_path / "older.npz").sky_paint_factor is None
+
+
 def test_one_unlit_layer_alone_stays_alone(tmp_path):
     image = full_image()
     image.unlit_colour = None

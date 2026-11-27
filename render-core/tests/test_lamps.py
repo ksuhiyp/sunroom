@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import lamps
+from sunroom_render import lamps, materials
 from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
 from sunroom_render.glb import Primitive
@@ -469,6 +469,65 @@ def test_AC_11_4_two_separate_globes_glow_each_round_its_own_source(tmp_path):
     assert (np.einsum("ij,ij->i", normals, centroids - centre) < 0).all()
 
 
+# -- inner glows: a glow the camera sees only through another glowing glass of its lamp (Plan 6 spec section 6.3) ---------
+
+def test_AC_11_4_a_glass_bulb_inside_a_glowing_band_is_an_inner_glow(tmp_path):
+    """The source's light leaves through the band (about 45 % of its rays) and, at the two open ends, through the bulb alone:
+    both glow, and the bulb, the smaller by glowing area, is seen through the band, so it is the inner glow."""
+    pkg = load(tmp_path, "bulb-in-band")
+    band, bulb = lamp_primitives(pkg)
+    _, _, found = glows(pkg)
+    by_primitive = {g.primitive: g for g in found}
+    assert set(by_primitive) == {band, bulb}
+    assert by_primitive[bulb].inner and not by_primitive[band].inner
+    assert not any(g.bulb for g in found)
+    assert dataclasses.replace(by_primitive[bulb], inner=False) != by_primitive[bulb]  # `inner` is part of what a Glow is
+
+
+def test_AC_11_4_two_globes_with_a_source_each_have_no_inner_glow(tmp_path):
+    """Each globe is lit by its own source and seen directly: the few rays of one source that leave its globe towards the
+    other globe and through it are no share of that source's light worth a glow, so neither globe is inner."""
+    pkg = load(tmp_path, "two-globes", lamp_sources=2)
+    _, _, found = glows(pkg)
+    assert len(found) == 2 and not any(g.inner for g in found)
+
+
+def test_AC_11_4_double_glass_has_no_inner_glow(tmp_path):
+    """The inner shell of two concentric shells does not glow (no light leaves through it), so there is no inner glow, as
+    before: it is seen through the clear outer glass, drawn as it is."""
+    pkg = load(tmp_path, "double-glass")
+    _, _, found = glows(pkg)
+    assert len(found) == 1 and not found[0].inner
+
+
+@pytest.mark.parametrize("body", ["glass", "glass-opaque", "sits-on"])
+def test_AC_11_4_a_lamp_with_one_glow_has_no_inner_glow_and_a_bulb_mesh_never_has(tmp_path, body):
+    pkg = load(tmp_path, body)
+    _, _, found = glows(pkg)
+    assert len(found) == 1 and not any(g.inner for g in found)  # exactly one glow, so there is nothing for it to be inner to
+
+
+def test_AC_11_4_the_inner_glow_rule_by_its_branches():
+    """`lamps._inner_glows` is a pure rule on what each source sends through each glow's primitive: with two or more glows
+    that a source sends at least `least_W` through (zero never counts), all but the largest by area are inner (the first
+    of an area tie is the outer), a glow that is inner for any source is inner, and one glow alone is never inner."""
+    inner = lamps._inner_glows
+    three = [np.array([0.0, 30.0, 20.0, 10.0])]  # one source: watts through primitives 0..3; glows 0, 1, 2 are primitives 1, 2, 3
+    assert inner(three, [1, 2, 3], [0.1, 0.5, 0.3], 1.0) == {0, 2}  # three glows: all but the largest (glow 1)
+    assert inner(three, [1, 2, 3], [0.4, 0.4, 0.4], 1.0) == {1, 2}  # an area tie: the first named is the outer
+    assert inner(three, [1, 2, 3], [0.1, 0.5, 0.3], 15.0) == {0}  # only glows 0 and 1 (30 and 20 W) reach 15 W: 0 is the smaller
+    assert inner(three, [1, 2, 3], [0.1, 0.5, 0.3], 25.0) == set()  # only glow 0 reaches 25 W: nothing is inner to it
+    pair = [np.array([5.0, 2.0])]
+    assert inner(pair, [0, 1], [1.0, 0.1], 2.0) == {1}  # a share exactly at `least_W` counts
+    assert inner(pair, [0, 1], [1.0, 0.1], np.nextafter(2.0, 3.0)) == set()  # a hair under it does not
+    assert inner([np.array([5.0, 0.0])], [0, 1], [1.0, 0.1], 0.0) == set()  # no light through a glow never counts
+    # two sources, the first sending through glows 0 and 1, the second through glow 1 only: glow 1 is inner for the first
+    sources = [np.array([5.0, 3.0]), np.array([0.0, 4.0])]
+    assert inner(sources, [0, 1], [1.0, 0.1], 1.0) == {1}
+    assert inner(sources, [0, 1], [0.1, 1.0], 1.0) == {0}  # the other way round by area: glow 0 is inner for the first
+    assert inner([], [0, 1], [1.0, 0.1], 1.0) == set()
+
+
 def test_AC_11_4_planning_never_changes_the_package(tmp_path):
     pkg = load(tmp_path, "two-globes", lamp_sources=2)
     before = [(p.positions.copy(), None if p.normals is None else p.normals.copy(), p.indices.copy())
@@ -533,3 +592,99 @@ def test_AC_11_4_the_rays_are_the_recons_fibonacci_sphere():
     assert dirs.shape == (SETTINGS["rays"], 3) and np.allclose(np.linalg.norm(dirs, axis=1), 1)
     assert abs(dirs.sum(axis=0)).max() < 0.1  # evenly spread: they sum to about nothing
     assert (np.diff(dirs[:, 2]) < 0).all()  # from the top pole down
+
+
+# -- stop-glass: what a glowing glass passes of a shadow ray (Plan 6 Task 1) ----------------------------------------------
+
+GLASS_IOR = 1.55  # TH-12, the fixture lamp glass's
+AS_MADE_F = 1.0  # a globe wound outward round its source: every ray leaves it on the shading normal's side
+BACK_F = 0.9112  # 1 - (1 + (1 - r)^2) r, r = (0.55 / 2.55)^2: what archglass passes entering from its back at normal incidence
+F_TOLERANCE = 0.005
+
+
+def test_AC_11_4_archglass_passes_all_from_the_front_and_0_911_from_the_back():
+    assert lamps.archglass_shadow_transmission(GLASS_IOR, 0.5) == 1.0
+    r = (0.55 / 2.55) ** 2
+    assert lamps.archglass_shadow_transmission(GLASS_IOR, -1.0) == pytest.approx(1 - (1 + (1 - r) ** 2) * r, abs=1e-6)
+    assert lamps.archglass_shadow_transmission(GLASS_IOR, -1.0) == pytest.approx(BACK_F, abs=F_TOLERANCE)
+
+
+def glow_f(pkg):
+    """The shadow factor of the one glow the fixture's glass globe gives (`Glow.shadow_factor`)."""
+    plans, covers = plan(pkg)
+    (glow,) = lamps.plan_glows(pkg, plans, covers, TUNABLES)
+    return glow.shadow_factor
+
+
+def test_AC_11_4_f_weighs_the_glass_by_the_solid_angle_it_shows_its_source(tmp_path):
+    """f of a glow is archglass's shadow factor per glowing triangle, weighted by the solid angle the triangle subtends at
+    the cover's source: 1 for a globe as made, 0.911 for one inside out (shading normals turned too), and unchanged by
+    triangles wound the wrong way while the vertex normals, which LuxCore shades by, stay."""
+    as_made = glow_f(load(tmp_path / "made", "glass"))
+    assert as_made == pytest.approx(AS_MADE_F)
+    pkg = load(tmp_path / "out", "glass")
+    inside_out = glow_f(fixturegen.turned(pkg, lamp_primitives(pkg)[0], 1))
+    assert inside_out == pytest.approx(BACK_F, abs=F_TOLERANCE)
+    pkg = load(tmp_path / "mixed", "glass")
+    mixed = glow_f(fixturegen.turned(pkg, lamp_primitives(pkg)[0], 40))
+    assert mixed == pytest.approx(as_made, abs=F_TOLERANCE)
+
+
+def test_AC_11_4_a_glow_that_is_not_a_cover_glow_has_f_1(tmp_path):
+    """A mesh a bulb-kind source sits on (a bulb) has no side to weigh: f stays its default, 1."""
+    pkg = load(tmp_path, "sits-on")
+    plans, covers = plan(pkg)
+    (glow,) = lamps.plan_glows(pkg, plans, covers, TUNABLES)
+    assert glow.bulb and glow.shadow_factor == 1.0
+
+
+def test_AC_11_4_f_reads_the_glass_s_own_ior(tmp_path):
+    """The IOR is the glass's `KHR_materials_ior`, the default 1.5 (`materials.DEFAULT_IOR`) when it names none: an inside-out
+    globe at IOR 1.2 passes more than at 1.55 (r = (0.2 / 2.2)^2 against (0.55 / 2.55)^2)."""
+    def inside_out_f(ior):
+        pkg = load(tmp_path / str(ior), "glass")
+        (globe,) = lamp_primitives(pkg)
+        mat = pkg.gltf.json["materials"][pkg.gltf.primitives[globe].material]
+        if ior is None:
+            del mat["extensions"]["KHR_materials_ior"]
+        else:
+            mat["extensions"]["KHR_materials_ior"]["ior"] = ior
+        return glow_f(fixturegen.turned(pkg, globe, 1))
+    expected = lambda ior: lamps.archglass_shadow_transmission(ior, -1.0)  # noqa: E731
+    assert inside_out_f(1.2) == pytest.approx(expected(1.2), abs=F_TOLERANCE) and inside_out_f(1.2) > inside_out_f(1.55)
+    assert inside_out_f(None) == pytest.approx(expected(materials.DEFAULT_IOR), abs=F_TOLERANCE)
+
+
+def test_AC_11_4_f_uses_the_winding_without_normals_and_is_1_with_no_solid_angle(tmp_path):
+    """Review Focus 3: a glass with no vertex normals is weighed by its winding; triangles that subtend no solid angle (no
+    area, or the source on them) have no weight, and when none has any f is 1, never a division by zero."""
+    pkg = load(tmp_path, "glass")
+    (globe,) = lamp_primitives(pkg)
+    prim = pkg.gltf.primitives[globe]
+    tris = prim.positions[prim.indices].astype(np.float64)
+    source = np.array(fixturegen.LAMP)
+    with np.errstate(all="raise"):
+        assert lamps.shadow_factor(tris, None, source, GLASS_IOR) == pytest.approx(AS_MADE_F, abs=F_TOLERANCE)
+        # the winding is what gives the side: the same triangles wound the other way (corners 1 and 2 swapped, no normals)
+        # face the source, and f is then what archglass passes from its back
+        assert lamps.shadow_factor(tris[:, [0, 2, 1]], None, source, GLASS_IOR) == pytest.approx(BACK_F, abs=F_TOLERANCE)
+        assert lamps.shadow_factor(tris, prim.normals[prim.indices].astype(np.float64), source, GLASS_IOR) \
+            == pytest.approx(AS_MADE_F, abs=F_TOLERANCE)
+        a = source + (0.0, 0.0, 0.1)
+        flat = np.array([[a, a, a],  # one point
+                         [a, a + (0.05, 0.0, 0.0), a + (0.1, 0.0, 0.0)],  # collinear corners
+                         [a + (0.0, 0.1, 0.0), a + (0.0, 0.1, 0.0), a + (0.1, 0.0, 0.0)]])  # a repeated corner
+        assert lamps.shadow_factor(flat, None, source, GLASS_IOR) == 1.0
+        assert lamps.shadow_factor(flat, np.zeros_like(flat), source, GLASS_IOR) == 1.0
+        assert lamps.shadow_factor(np.zeros((0, 3, 3)), None, source, GLASS_IOR) == 1.0
+        exact = np.array([2.0, 2.0, 2.5])  # every sum below is exact in floats: the triangle's centroid is the source itself
+        through = np.array([[exact + (-0.125, -0.125, 0.0), exact + (0.25, -0.125, 0.0), exact + (-0.125, 0.25, 0.0)]])
+        assert np.array_equal(through.mean(axis=1)[0], exact)
+        assert lamps.shadow_factor(through, None, exact, GLASS_IOR) == 1.0  # no direction from the source: no weight
+
+
+def test_AC_11_4_the_planned_radiance_of_a_glow_is_its_colour_times_watts_times_efficacy_over_pi_area():
+    efficacy = TUNABLES["lightUnits"]["luminousEfficacy_lm_per_W"]
+    got = lamps.planned_radiance((1.0, 0.5, 0.25), 40.0, 0.2, efficacy)
+    assert isinstance(got, np.ndarray)
+    assert got == pytest.approx(np.array([1.0, 0.5, 0.25]) * 40.0 * efficacy / (np.pi * 0.2))

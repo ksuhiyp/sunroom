@@ -815,7 +815,7 @@ def test_AC_31_3_record_says_how_the_image_was_toned():
     assert incident == {"curve": tone.PRODUCT_CURVE, "key": TONE["key"], "adaptation": TONE["adaptation"],
                         "referenceLuminance": TONE["referenceLuminance"], "whiteBalanceDegree": D,
                         "meteredLuminance": 12.5, "meter": "incident", "whitePoint": w.tolist(), "autoEV": -5.0,
-                        "exposureEV": 0.3}
+                        "exposureEV": 0.3, "skyPaintFactor": None}
     reflected = tone.record(image(random_radiance()), -4.0, 0.0, TUNABLES, curve="neutral")
     assert reflected["meter"] == "reflected" and reflected["whitePoint"] is None
     assert reflected["whiteBalanceDegree"] == 0.0 and reflected["curve"] == "neutral"
@@ -837,3 +837,74 @@ def test_AC_12_3_a_frame_pixel_before_a_saturated_sky_tones_like_its_balanced_ba
     scale = np.float32(2.0 ** auto)
     expected = (1 - coverage) * product(colorimetry.adapt(background, w, D) * scale) * 255 + coverage * sky_colour * 255
     assert np.abs(rgb.astype(float) - expected).max() <= 1, (rgb[0, 0], expected)
+
+
+# ---- Plan 6 Task 6: the painted sky below the horizon (AC-12-3, TH-11) ----
+# Below the horizon the sky picture the windows show is dimmed by the twilight factor t(e), a factor of `final.npz`
+# (`sky_paint_factor`); above it, and in a file that has none (renderer 0.6.0 and before), it is the picture as it is.
+PAINT_FACTOR = 0.25  # any factor below 1: the test is of the arithmetic, the engine test reads t(e) from the tables
+
+
+def code_to_linear(code):
+    return tone.srgb_decode(code.astype(np.float64) / 255)
+
+
+def test_AC_12_3_the_painted_sky_is_dimmed_by_the_paint_factor_in_linear_light():
+    """One image with sky layers toned at factor 1.0 and at 0.25: where the sky covers the pixel the picture's linear
+    light is 0.25 of what it was (within one code), where it does not the codes are equal (the room keeps its
+    exposure: the sky is left out of the automatic one). A factor of 1 or more is the picture as it is."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    plain = tone.display(replace(with_sky(radiance), sky_paint_factor=1.0), 0.0, TUNABLES)[0]
+    dimmed = tone.display(replace(with_sky(radiance), sky_paint_factor=PAINT_FACTOR), 0.0, TUNABLES)[0]
+    assert np.abs(plain[WINDOW].astype(int) - picture_8_bit()).max() <= 1
+    wanted = tone.srgb_encode(PAINT_FACTOR * code_to_linear(plain[WINDOW])) * 255
+    assert np.abs(dimmed[WINDOW].astype(float) - wanted).max() <= 1
+    assert (dimmed[WINDOW].astype(int) < plain[WINDOW].astype(int)).all()  # it really is darker
+    outside = np.ones(SHAPE, dtype=bool)
+    outside[WINDOW] = False
+    assert np.array_equal(dimmed[outside], plain[outside])
+    for factor in (1.0, 1.5, None):
+        assert np.array_equal(tone.display(replace(with_sky(radiance), sky_paint_factor=factor), 0.0, TUNABLES)[0], plain)
+
+
+def test_AC_12_3_the_paint_factor_and_the_glass_variant_multiply_in_linear_light(monkeypatch):
+    """The glass variant's own dimming (tone.GLASS_DIMS_THE_SKY, when switched on) comes first, then the paint factor:
+    the two multiply in linear light."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    one = tone.display(replace(with_glass(radiance, 0.6), sky_paint_factor=1.0), 0.0, TUNABLES)[0]
+    monkeypatch.setattr(tone, "GLASS_DIMS_THE_SKY", True)
+    glass_only = tone.display(replace(with_glass(radiance, 0.6), sky_paint_factor=1.0), 0.0, TUNABLES)[0]
+    both = tone.display(replace(with_glass(radiance, 0.6), sky_paint_factor=PAINT_FACTOR), 0.0, TUNABLES)[0]
+    wanted = tone.srgb_encode(PAINT_FACTOR * 0.6 * tone.srgb_decode(np.array(PICTURE))) * 255
+    assert np.abs(both[WINDOW].astype(float) - wanted).max() <= 1
+    assert (glass_only[WINDOW].astype(int) < one[WINDOW].astype(int)).all()
+
+
+def test_AC_12_3_a_0_6_0_final_npz_retones_as_before():
+    """Files of renderer 0.6.0 and before have no paint factor: it loads None, and the image tones byte for byte as the
+    same image with the factor 1.0; the tone record says None."""
+    radiance = random_radiance(SHAPE)
+    radiance[WINDOW] = SKY_RADIANCE
+    for exposure in (-1.0, 0.0, 0.7):
+        older = with_sky(radiance, coverage=0.6)
+        assert older.sky_paint_factor is None
+        assert np.array_equal(tone.display(older, exposure, TUNABLES)[0],
+                              tone.display(replace(with_sky(radiance, coverage=0.6), sky_paint_factor=1.0), exposure,
+                                           TUNABLES)[0])
+    assert tone.record(with_sky(radiance), -3.0, 0.0, TUNABLES)["skyPaintFactor"] is None
+    assert tone.record(replace(with_sky(radiance), sky_paint_factor=PAINT_FACTOR), -3.0, 0.0,
+                       TUNABLES)["skyPaintFactor"] == PAINT_FACTOR
+    assert tone.record(image(radiance), -3.0, 0.0, TUNABLES)["skyPaintFactor"] is None
+
+
+def test_AC_12_3_a_non_finite_colour_stays_black_when_the_paint_factor_dims_it():
+    """A picture colour that is NaN or infinite is black whatever the factor (the composite's own rule)."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    spoiled = with_sky(radiance)
+    spoiled.sky_colour[0, 1], spoiled.sky_colour[0, 2] = np.nan, np.inf
+    plain = tone.display(replace(spoiled, sky_paint_factor=1.0), 0.0, TUNABLES)[0]
+    dimmed = tone.display(replace(spoiled, sky_paint_factor=PAINT_FACTOR), 0.0, TUNABLES)[0]
+    assert (plain[0, 1:3] == 0).all() and (dimmed[0, 1:3] == 0).all()

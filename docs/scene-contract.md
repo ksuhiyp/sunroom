@@ -252,7 +252,7 @@ be confirmed against SunFlow output in Phase 2.
 | `ground` | Ground node index, `lin(groundColor)` or textured, top at −0.001 m | G3 | AC-10-2 |
 | `homeLightColor` | `lin(lightColor) / lin(0xD0)`: already folded into every light's colour; kept for traceability | T1–T4 | AC-11-3 |
 
-Sun and sky use the engine's physical model (LuxCore `sun` + `sky2`) at gain 1; SunFlow's sphere
+Sun and sky use the engine's physical model (LuxCore `sun` + `sky2`) at gain 1 above the horizon (renderer 0.7.0 gives `sky2` t(e) below it, and the sky picture k(e) × t(e), §7 “The sky by the sun's elevation”); SunFlow's sphere
 sun and its powers 10/40 (T4) and ambient occlusion (T6) are dropped. Exposure is handled by
 `imagePipeline` (auto exposure by default, §13), not by scaling lights.
 
@@ -261,9 +261,10 @@ sun and its powers 10/40 (T4) and ambient occlusion (T6) are dropped. Exposure i
 `xOffset × width`, drawn at `W·xOffset` and `W·(xOffset − 1)` so it wraps around; the bottom half is the top half's
 vertical mirror (SunFlow mirrors the unwrapped image, which leaves a black strip when `xOffset > 0`; the contract
 mirrors the wrapped one). The renderer writes the image to `lux/sky.png` and adds a LuxCore `infinite` light `skytex`:
-`gamma` 2.2, `gain` = `(g, g, g)` with g = `sky.texture.gain` when `sun.enabled`, and g × `sky.textureNightFactor`
-(`config/tunables.json`) when it is not (dim but visible at night: SunFlow shows the texture at night too); no `sky2`,
-the `sun` kept when `sun.enabled`. Its `transformation` is `diag(1, −1, 1, 1)`, a mirror of Y: LuxCore reads its
+`gamma` 2.2, `gain` = `(g, g, g)` with g = `sky.texture.gain` × k(e) × t(e) when `sun.enabled` (renderer 0.7.0: the sky by
+the sun's elevation, next paragraph; renderers before it used `sky.texture.gain` alone), and g = `sky.texture.gain` ×
+`sky.textureNightFactor` (`config/tunables.json`) when it is not (dim but visible at night: SunFlow shows the texture at
+night too); no `sky2`, the `sun` kept when `sun.enabled`. Its `transformation` is `diag(1, −1, 1, 1)`, a mirror of Y: LuxCore reads its
 frame's direction d at u = atan2(d.y, d.x)/2π, v = acos(d.z)/π (measured); SunFlow's `ibl` (PR:294–295) shows, in C,
 the image's horizontal centre along −X, a quarter of its width along −Y, three quarters along +Y and its top row
 towards +Z; the mirror maps the one onto the other. `sky.textureGain` is 24281 and `sky.textureNightFactor` 0.0001
@@ -272,7 +273,7 @@ off, CPU, gets the same luminance from golden Tiny Flat's sky map at that gain a
 (floor Y 7757.2 from `sky2`, 0.31947 from the map at gain 1). It stays there (the physical gain is kept,
 `docs/decisions.md`, 20 Nov 2026): SunFlow's sky texture is a background that lights nothing, while this one lights
 the room, so matching its visible brightness to SunFlow's would scale a light to SunFlow's brightness, which the
-design's anti-goal forbids (the sun and sky stay at gain 1). The plan's check "the sky seen through the windows within
+design's anti-goal forbids (the sun and sky stay at gain 1 above the horizon; since 0.7.0 they follow the sun's elevation below it). The plan's check "the sky seen through the windows within
 0.7–1.4 times SunFlow's display luminance there" is recorded, not enforced: measured as §13 says, it is 2.89
 (Example7) and 3.54 (Tiny Flat). Lowering the gain would meet it for Example7 only (1.36 at 900; Tiny Flat stays about
 3 times SunFlow's at any gain from 800 to 24281, its room being lit by that sky so that the automatic exposure gives
@@ -282,18 +283,68 @@ sky (display luminance 0.17 in a sky area of its windows, 0.01 with no sky) dark
 them) and adding 0.15 % to the room's mean linear luminance (rule: under 5 %; with the night clamp of §13, 0.69 times
 the walls and +2.1 %, against a no-sky night rendered with it too); 0.00005 also passes (0.27 times the walls), 0.0002
 puts the sky above the walls (1.08 times; +3.0 %), and the first value, 0.001, added 27 % and showed the sky 2.4–2.9
-times as bright as the walls. At dusk the step at TH-11 is therefore a factor 10000 on the sky's light: Example7 with
-its sun at −0.070 rad (on, below the horizon, so lighting nothing itself) and at −0.080 rad (off) measured a room mean
-linear luminance 303 times as high just above the threshold and an image 2.03 times as bright on screen (mean display
-luminance 0.263 and 0.130); the 0.01 rad between the two is about 3.5 minutes of camera time at Example7's place and
-date, and the step itself is instantaneous at the threshold. An image the renderer cannot decode is a note
-(`sky texture unreadable`), and the physical sky is rendered by day instead.
+times as bright as the walls. Until renderer 0.6.0 the step at TH-11 was therefore a factor 10000 on the sky's light (the sky
+picture at its full gain just above it): Example7 with its sun at −0.070 rad (on, below the horizon, so lighting nothing
+itself) and at −0.080 rad (off) measured a room mean linear luminance 303 times as high just above the threshold and an
+image 2.03 times as bright on screen (mean display luminance 0.263 and 0.130); the 0.01 rad between the two is about 3.5
+minutes of camera time at Example7's place and date, and the step itself is instantaneous at the threshold. Since 0.7.0
+the sky just above TH-11 is already at its twilight level (next paragraph), so the step on the sky's light is about 20
+(0.001974 against 0.0001). An image the renderer cannot decode is a note (`sky texture unreadable`), and the physical sky
+is rendered by day instead.
+
+**The sky by the sun's elevation (AC-12-3, TH-11; Phase 2 Plan 6, renderer 0.7.0; `sky_factors.py`, `scene_loader._add_sky`
+and `_add_sky_texture`).** Before 0.7.0 the sky picture lit the room alike at every sun height by day (its gain was
+constant) and `sky2` stayed at its sunset level below the horizon, so a lamp-lit dusk was under a sunset sky until TH-11
+switched the sun off. Now by day the sky's light follows the sun's elevation e.
+
+- **e** is the elevation of `environment.sun.direction`, degrees(asin(z / |d|)) (`sky_factors.sun_elevation_deg`), never
+  `elevation_deg`: the direction is what LuxCore's sun and `sky2` are given and what the exporter compares with TH-11
+  (`SunSky.java:65`). **The sun flag, not e, decides day or night:** a package with `sun.enabled` false keeps the night
+  rules above (`sky.textureNightFactor`, no `sky2`, no factor below) whatever its direction; one that is on at −4.2° gets
+  k(0) × t(−4.2°).
+- **k(e)**, `sky.elevationFactors` in `config/tunables.json`: the luminance of a white matte plane under LuxCore's `sky2`
+  alone at sun elevation e, over the same at 45° (which `sky.textureGain` was measured at, so k(45°) = 1); rows from 0° to
+  90°, chosen so that linear interpolation is within 1 % of a measurement at every midpoint (at most 0.5 % past the first
+  interval, below). Above 45° the sky is brighter than at 45° (LuxCore's own curve, 1.08 at the zenith). `sky2` is flat
+  below the horizon, so k is k(0) at and below 0°, and the top row above 90°. It is measured at turbidity
+  `sky.elevationFactorsTurbidity` (6, the constant the exporter writes: `SunSky.TURBIDITY`).
+- **t(e)**, `sky.twilightFactors`: from 0° down to −6°, the illuminance of the Sun and sky together on a horizontal surface in
+  a clear sky, by the Sun's geometric altitude, over its value at 0° (the U.S. Naval Observatory's, Janiczek and DeYoung,
+  *Computer programs for sun and moon illuminance*, USNO Circular 171, 1987, DTIC ADA182110: its Appendix B formula, which
+  fits Jones and Condit's 1948 and Brown's 1952 measurements, run without the program's refraction step because SH3D's
+  elevation, LuxCore's sun and `sky2` are all geometric; source, coefficients and the rows' derivation in
+  `docs/audit/lamps-lit/twilight-source.json`, fetched 27 Nov 2026). Interpolated log-linearly between rows; 1 at and above
+  0° (so the fade starts where the sky stands at sunset); below the lowest row (−6°, the sun still on) held at that row,
+  never raised. At TH-11's elevation (asin(−0.075) = −4.301°) t is 0.02363.
+- **Both tables** are objects of numbers keyed by the elevation in degrees written as a decimal string (`"-2"`, `"0.5"`:
+  `config/tunables.json` holds no arrays); a key that is not a number is refused with the key in the message
+  (`sky_factors.factor_table`), and the loader reads both tables by day, so a broken one fails at load.
+- **The sky picture by day:** gain = `sky.texture.gain` × k(max(e, 0)) × t(e) (t is 1 at and above 0°). The sky marker
+  `skymark` is unchanged: it measures coverage, not brightness.
+- **`sky2` by day:** the model itself above the horizon, unchanged; below it LuxCore's `gain` property, the one every light
+  has (`scene.lights.sky.gain`), is set to (t(e), t(e), t(e)), and only there. A floor lit by `sky2` alone at −2° renders at
+  0.2234 of the same scene at gain 1, where t(−2°) is 0.2234 (6 runs, within 0.07 %). It also fades the physical sky that a
+  picture the renderer cannot read falls back to. At night there is no `sky2`.
+- **Another turbidity.** The tables are for one turbidity. A day package with a sky picture whose `sun.turbidity` is not
+  `sky.elevationFactorsTurbidity` gets the note `sky: the elevation factors are for turbidity 6; the package's is <T>`; the
+  factors still apply. A physical sky has no k to be wrong and gets no note.
+- **The step at TH-11** is much smaller than before: just above it the picture's gain is `sky.texture.gain` × k(0) ×
+  t(−4.301°) (0.08355 × 0.02363 = 0.001974), just below it × `sky.textureNightFactor` (0.0001). The step on the image of a
+  home with a sky picture is measured by Plan 6's comparison run, not here.
+- **The tool** `render-core/tools/sky_by_elevation.py` measures k: per row, a white matte plane under `sky2` alone (turbidity
+  and elevation as given, no sun light, PATHCPU, 512 samples), Y the Rec. 709 luminance of the film's mean; `--check` also
+  renders each midpoint between two rows and exits 1 when the straight line misses the measurement by more than 1 %.
+  **One interval is exempt:** the first, from the horizon to a row at or below `HORIZON_CUSP_DEG` (0.25°). LuxCore's sky has
+  a cusp there: Y is 0.0835 of the 45° sky at 0° and below, 0.0952 at 0.001°, 0.1000 at 0.01° and 0.0963 at 0.2°, so no
+  straight line from the row at 0° is within 1 % (8.7 % at 0.05°, the midpoint of 0° to 0.1°), and a row near enough to 0°
+  to be within 1 % would make the table a step. A sun between 0° and 0.1° therefore gets a picture sky up to 8.7 % darker
+  than `sky2`'s own (ruled 27 Nov 2026); the miss is printed in the tool's output and left out of its exit code.
 
 **The sky at its own colour (AC-12-3, design §6.3; Phase 2 look fixes Task 3, renderer as built 20 Nov 2026).** By day
 (`sun.enabled`) with a sky picture (`sky.mode` `"texture"`), the sky the camera sees through an open window or through
 architectural glass is drawn at the picture's own colour, as unlit materials are drawn (§5); the sky's light in the room
-is unchanged (`sky.textureGain` stays physical, R29), and at night the dim sky above stays as it is (design §3). Homes
-with the physical sky are not touched.
+is unchanged (`sky.textureGain` stays physical, R29; by the sun's elevation since 0.7.0, above), and at night the dim sky
+above stays as it is (design §3). Homes with the physical sky are not touched.
 
 - **The mark.** Beside `skytex` the renderer adds `skymark`, a LuxCore `constantinfinite` light of radiance 1e-4 in light
   group 1 (every other light stays in group 0), `importance` 0 (direct-light sampling never picks it) and
@@ -345,10 +396,21 @@ with the physical sky are not touched.
     correction the denoiser's moves across a window's edges left dark specks and halos in its rim (at 128 × 96, 64
     samples: up to 63–115 levels below and 16–24 above the pixels round them), and the raw remainder the raw film's
     grain (up to 89 levels at 64 × 48).
+- **Below the horizon** (renderer 0.7.0, Plan 6; AC-12-3, `tone._sky_colour`, `engine.RenderJob._sky_paint_factor`): the
+  picture the windows show is dimmed by t(e) of the sun's elevation (above), in linear light, srgb(t × lin(D)) where D is the
+  layer's colour (after the glass variant's step): the windows darken through twilight toward how they look at night. Above
+  the horizon, and in a file with no factor, the picture is shown as it is (k is not applied: the picture is the sky as its
+  author picked it at any sun height). It is a factor and not a baked colour, so `sky_colour` keeps its meaning (the picture's
+  own colour, undimmed). The engine gives every image it builds with sky layers the same factor, previews and the final image
+  alike, so the windows do not jump when the final image arrives or Brightness moves, and `final.npz` records it (next
+  bullet) so a re-tone gives the windows the job showed. It applies where the sky covers the pixel (a preview pays for the
+  window, not the frame); a colour that is NaN or infinite stays black. A package with no sky picture, or at night, has no
+  sky layers and nothing to dim.
 - **`final.npz`** carries the four as `sky_mask` (height × width: the coverage), `sky_colour` and `sky_radiance` (height
   × width × 3) and `sky_transmission` (height × width: T's clearest channel where s > 0, else 0), float32, top row
   first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file have none, and a
-  0.2.0 file re-tones byte for byte as before (Review focus 4). A file of the look fixes before the fix wave has the
+  0.2.0 file re-tones byte for byte as before (Review focus 4). Since renderer 0.7.0 a day job with a sky picture also
+  records `sky_paint_factor` (§13). A file of the look fixes before the fix wave has the
   first three, its `sky_mask` being the mark (coverage × transmission), and re-tones as it did then. §13 says how they
   are toned. Since renderer 0.4.0 the file also records the white point, the meter's reading and how the job was toned
   (`white_point`, `metered_luminance`, `tone_record`: §13); a file without them re-tones as before, with no white balance.
@@ -431,9 +493,10 @@ What gets written:
   radiance is power × colour per channel, as SunFlow's L ∝ c · h. The glTF line above stays as it
   is: glTF's colour and intensity semantics (unit colour, candela) are separate from this.
   *Lamps that are on glow, for the camera only* (Plan 4, renderer 0.5.0; AC-11-4, TH-50; `lamps.py`,
-  `scene_loader._add_lamps`, `materials.camera_glow_props` and `bulb_props`; Suhayb's pick of 24 Nov 2026, spec §12,
-  “keep-archglow”). Every entry stays the sphere light above, at its full `power_W`, so the room's light, shadows and
-  reflections are renderer 0.4.0's. What is added lights nothing and only the camera sees it.
+  `scene_loader._add_lamps`, `materials.camera_glow_props`, `stop_glass_props` and `bulb_props`; Suhayb's pick of 24 Nov 2026,
+  spec §12, “keep-archglow”; drawn as stop-glass since Plan 6, renderer 0.7.0, which also adds TH-54: below). Every entry
+  stays the sphere light above, at its full `power_W`, so the room's light and shadows are renderer 0.4.0's (its reflections
+  too, but for the glowing glass's own: the mirror bullet below). What is added lights nothing and only the camera sees it.
   - **The lamp plan** (`lamps.plan_lamps`; geometry only, no LuxCore; the package is never changed). For each entry with
     power above 0 and a colour that is not black, `lamps.rays` (200) directions, a Fibonacci sphere (the lamp recon's,
     `docs/audit/lamp-recon/`), are cast from the source against the primitives of the light's own `objects[].nodes` only,
@@ -447,29 +510,53 @@ What gets written:
     source sits on; a lamp object has one cover. For the tools only, `lamps.detail_class` splits the kinds as the recon
     did: inside glass (glass first hits at least 0.50), glass plus opaque, bare, open shade or hood (misses at least
     0.10), nearly closed. The kinds per golden home are in `docs/phase2-log.md`, “Plan 4”.
-  - **Glowing covers.** The glass is drawn exactly as the package has it: the same `archglass`, with its winding, vertex
-    normals and UVs, because LuxCore takes archglass's side, and so what it lets through, from the shading normal. The
-    glass the light *leaves* through also glows (`lamps.plan_glows`): the same rays go on through the body; a ray that
-    crosses only glass gives the primitive it leaves by the source's watts times what the glass passes (the product of
+  - **Glowing covers.** The glass keeps the package's winding, vertex normals and UVs (the share f of a shadow ray it lets
+    through, stop-glass below, is worked out from them), and what a shadow ray passes is what the archglass it replaces
+    passed, so the room is lit as before. The glass the light *leaves* through also glows (`lamps.plan_glows`): the same
+    rays go on through the body; a ray that crosses only glass gives the primitive it leaves by the source's watts times what the glass passes (the product of
     its `kt`); a ray that meets an opaque part first bounces off it (`lamps.coverBounceRays`, 16 rays); a glass primitive
     that at least `coverPrimitiveShareMin` of the watts leave through glows on its exit triangles. A glow's watts and
     colour are the light that leaves through that primitive today (the source's `color` times that glass's
     transmission), shared by where the rays leave, not by area. Its triangles become mesh, object and material
-    `g<primitive>`, the primitive's own material plus emission (as a mesh light's: efficacy η, `normalizebycolor` false),
-    and the rest of the primitive is drawn as before. The emission is **for the camera only**: hidden from every
-    bounced ray (`visibility.indirect.diffuse`, `glossy` and `specular` `.enable` false) and never sampled as a light
-    (`emission.directlightsampling.type` DISABLED), so it lights nothing and a mirror shows the lamp as it did without
-    the glow. The lamp's inside (bulb, fitting) shows through the glowing glass: it is not frosted (LuxCore 2.10.1 has no
-    surface the camera sees that bounced rays pass through; a frosted look would need the glow composited from a camera
-    pass, a later plan). A mesh light's primitive that a glow would cover is left to the mesh light, with a note.
+    `g<primitive>`: the primitive's material drawn as stop-glass (below) plus emission (as a mesh light's: efficacy η,
+    `normalizebycolor` false), and the rest of the primitive is drawn as before. The emission is **for the camera only**:
+    hidden from every bounced ray (`visibility.indirect.diffuse`, `glossy` and `specular` `.enable` false, but for an inner
+    glow, below) and never sampled as a light (`emission.directlightsampling.type` DISABLED), so it lights nothing and a
+    mirror does not show it (the mirror bullet below). The lamp's inside (bulb, fitting) shows through the glowing glass:
+    it is not frosted (LuxCore 2.10.1 has no surface the camera sees that bounced rays pass through; a frosted look would
+    need the glow composited from a camera pass, a later plan). A mesh light's primitive that a glow would cover is left to the mesh light, with a note.
   - **Emission direction:** both sides. LuxCore takes a triangle light's side from the same shading normal as archglass's
     side, so a one-sided glow could face away only by turning the glass. The glow goes through a uniform white
     `emission.mapfile` (`GLOW_MAP_FILE`) at `emission.gain` 4π (`materials.GLOW_MAP_GAIN`): a mapped emitter skips the
     side test and spreads its watts over the whole sphere (measured 1/12.6 of the one-sided radiance without the gain).
-  - **How bright it shows:** LuxCore adds an emission only where a ray stops. An opaque surface stops camera rays on
-    both sides; archglass stops them on its front side only, on a quarter of the samples at normal incidence (it passes the
-    rest). So glass shows its glow at about a quarter of the planned radiance (measured 0.25 to 0.26; it can be up to
-    three quarters at grazing angles), on its front side, and speckled before the denoiser.
+  - **Stop-glass: how bright it shows, and what a shadow ray passes** (Plan 6, renderer 0.7.0; AC-11-4, TH-50, TH-54;
+    `materials.stop_glass_props`, `lamps.shadow_factor`). LuxCore adds an emission only where a ray stops, and archglass
+    stops a camera ray on its front side only, on a quarter of the samples at normal incidence, so the archglass glow of 0.5.0
+    and 0.6.0 showed at about a quarter of its plan (measured 0.25 to 0.26), speckled before the denoiser, and the night
+    clamp (below) then cut what it showed. A glowing cover's glass that §5 draws as glass is now **stop-glass**: LuxCore
+    `glass` with `kt` the glass's colour (its base colour, as archglass's), `kr` black, `interiorior` and `exteriorior` 1.
+    With no change of index it bends nothing and reflects nothing, and `glass` is not pass-through, so every camera ray stops
+    at it, on either side, picks up the emission at its planned radiance and goes on through, `kt` per channel, as through clear
+    glass. A ray that is neither the camera's nor a shadow ray meets it as clear glass of `kt`, and the glow is hidden from it.
+    `transparency.shadow` = `kt` × **f**, which is what archglass passed of a shadow ray from the room toward the source
+    (`ArchGlassMaterial_EvalSpecularTransmission`): 1 for a ray arriving on the side the shading normal faces, and from the
+    other side 1 − (1 + (1 − c_e)²) c_e, c_e the exiting Fresnel term at the glass's index (`KHR_materials_ior`, 1.5 when
+    absent; 0.911 at normal incidence for 1.55). **f** is worked out per glow in planning (`Glow.shadow_factor`): that
+    share for each glowing triangle (its shading normal the sum of its corners' vertex normals, else its winding's), averaged
+    weighted by the solid angle the triangle subtends at the cover's source centre (`Cover.centre`: the power-weighted
+    position of its sources), area × |cosine of its winding's normal with the direction| / distance²; a triangle with no
+    area, or whose centroid is the source, has no weight, and f is 1 when no triangle has any, so nothing is divided by zero.
+    Almost all lamp glass faces away from its light, so f is mostly 1 (in the golden and calibration homes it is below 1 in
+    three only: Example7 0.9865, Alps Hotel 0.9902, `calib-lamp-glass` 0.9948; every other cover 1.000); a glass wound inside
+    out, or with no normals, gives f from its winding (0.911 for a globe wound inward). **Volume glass**
+    (`KHR_materials_volume`, which §5 draws as `glass`, not pass-through) that glows is stop-glass too, with
+    `transparency.shadow` black: it blocked a shadow ray before and still does. None of the 237 glowing covers in the homes of Plan 5's comparison and calibration runs is volume glass, so
+    that case rests on a test. Lamps that are off and glass that does not glow are drawn as before.
+  - **The bar, TH-54** (proposed in `docs/requirements/review.md` §10 until the workbook carries it): a glow shows its plan,
+    the mean `EMISSION` luminance over the pixels wholly inside it over its planned radiance
+    (`lamps.planned_radiance`: colour × watts × η / (π × area)) between `checks.glowPlannedMin` (0.95) and
+    `checks.glowPlannedMax` (1.05), with the night clamp on (a bulb: its central 4 × 4 pixels; `test_lamp_glow.py`, the TH-54
+    tests; the GPU lamp cases' figures are Plan 6's comparison run's).
   - **Bulbs.** A bulb-kind source: the mesh it sits on, glass or opaque, glows, all of it, with the source's watts
     (`lamps.sitsOnGlows` 1; no sphere is added) when it is bulb-sized, its bounding radius (half the diagonal of the
     box round its triangles) at most `lamps.bulbMeshRadiusFactor` (3.5) × the light's `radius_m`; with `sitsOnGlows` 0, or
@@ -478,12 +565,70 @@ What gets written:
     the source also sits on stays as drawn. Without a mesh it sits on, the bulb is a sphere `b<k>` (k the index in
     `lights.point`) at the source, an icosphere of `lamps.bulbSubdivisions` (2: 320 triangles), of radius
     max(`bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` (0.5) × d)), d the distance to the nearest triangle of the
-    body: the fraction keeps it inside the body, the floor keeps it about a pixel at 1024 × 768 from 2 m. Its material
-    (`bulb_props`) is `archglass` with `kt` 1, `kr` 1 and interior IOR 1.001, plus the camera-only emission at the
-    source's full `power_W` and colour. Every ray but the camera's goes through it (LuxCore's archglass stops a quarter of
-    the rays, reflects about 2.5e-7, and passes the rest at 4/3 weight), so it neither blocks light nor shows black in a
-    mirror, and the camera sees it on a quarter of its samples. It does not carry the source's light: the sphere light still
-    does, so shadows do not sharpen.
+    body: the fraction keeps it inside the body, the floor keeps it about a pixel at 1024 × 768 from 2 m. How each is drawn
+    (Plan 6; `materials.bulb_props`, `scene_loader._add_lamps`), always with the camera-only emission at the source's full
+    `power_W` and colour:
+    - a **sphere bulb** is stop-glass passing everything: `kt` 1, `kr` black, both IORs 1, `transparency.shadow` 1. Every
+      camera ray stops at it and shows the planned radiance (over 4π r², the sphere's area), and every other ray goes through it, so it
+      neither blocks light nor shows black in a mirror; the archglass it replaces, at an interior IOR of 1.001 (`BULB_IOR`,
+      gone), showed the bulb on a quarter of its samples;
+    - a **glass bulb mesh** is stop-glass passing what it passed before: archglass with `kt` and `transparency.shadow` = `kt`
+      (f is 1: the source sits on the glass, which has no side to weigh), volume glass with `kt` and `transparency.shadow`
+      black;
+    - an **opaque bulb mesh** keeps its own material plus the glow, as in 0.6.0: it already stops every camera ray and
+      blocks its own sphere light, glow or not, and keeps blocking bounced and shadow rays (a black emitter instead gained
+      nothing measurable and would block what a `MASK` or `BLEND` mesh passes today).
+
+    It does not carry the source's light: the sphere light still does, so shadows do not sharpen.
+  - **Inner glows** (Plan 6; AC-11-4, TH-50; `lamps._inner_glows`, `Glow.inner`). A camera ray that has crossed a glowing
+    glass is a bounced ray, and a glow is hidden from bounced rays, so a glow the camera sees only through another glow of
+    its lamp (a bulb inside a glowing shade) would show dark. Such a glow is **inner**: `visibility.indirect.specular.enable`
+    true, so a camera ray that has passed the outer glass sees it (diffuse and glossy stay false, so no bounced path sees it).
+    The rule works on the planning rays: for each source of a cover, the glows its rays leave through, a glow counting for a
+    source only when that source alone sends it at least `lamps.coverPrimitiveShareMin` (0.01) of the cover's watts (the share
+    that makes a glass glow at all, so the few rays one globe of two sends through the other do not count); where a source has
+    two or more, every one but the largest by glowing area (its exit triangles) is inner, and a glow that is inner for any
+    source is inner. A bulb mesh is never inner. The rule finds the hanging light's bulb, which the camera sees along lines
+    that never pass its source (a rule on "a source ray crosses A, then B" would not). A wrong "inner" costs only a leak that
+    TH-50 bounds (+0.3 to 1.4 % of the room's light in the design spike, `docs/audit/lamps-lit/`; 1.0047 on the floor and
+    0.9955 on the wall of the `bulb-in-band` fixture, bar 0.08).
+  - **Mirrors and the glass's own reflection.** A mirror shows a lamp's inner glows (they are seen after a specular bounce)
+    but not its outer ones (hidden from every bounced ray). Glowing glass also **loses its reflection**, to the camera and in
+    a mirror: stop-glass reflects nothing (`kr` black, no change of index), where the archglass it replaces reflected a
+    share of what faced it. That is accepted (spec §2.2); in the WSL fixtures a mirror shows the glowing globe at **0.748**
+    of the brightness it has in the archglass glow-off build at the Draft preset's path depth (8), **0.810** at the Standard
+    preset's (12) and 0.831 at 24 (measured on the stop-glass without its emission, in the mirror box of the fixture), and the
+    bare stick's sphere bulb at 0.96 at depth 8. Not all of that is the lost reflection: each stop-glass crossing spends two
+    specular path vertices that archglass's pass-through did not, so part of the 0.75 is path depth (the same cause as the
+    bulb's 0.96), and what is seen *through* glowing glass at Draft gets two bounces fewer of indirect light. The mirror
+    test compares a glowing lamp with the same build without its emission for that reason.
+  - **Behind glowing glass: the sky picture, unlit materials and another lamp's glow are not shown as through clear glass**
+    (a known regression of 0.7.0, found by Plan 6's final review and not fixed in it; AC-12-3, AC-11-4). A camera ray that has
+    crossed stop-glass counts as a bounced ray, the same fact that hides an outer glow from it. The sky marker `skymark`
+    is invisible to bounced rays (`visibility.indirect.*` false, §7) and `sky_mask` is the marker's light group, so behind
+    glowing glass `sky_mask` is 0 and the tone step paints no picture there; the sky's radiance behind the glass reaches the
+    film through the indirect-specular layer, not `EMISSION`, so the tone step does not take it out either, and the pixel shows
+    the **raw film sky**: the glow plus `kt` × the sky picture × `sky.texture.gain` × k(e), far above the room's white, a pale
+    near-white patch where 0.6.0 showed the painted picture (its archglass glow passed the camera ray on about three samples
+    in four, so the marker and the picture showed through it). It is visible on faint glass (Example7's hanging shade, planned
+    45.8, by day) and in twilight; bright glass clips to white with or without it. In the review's CPU probe (a lamp at 0.05 W
+    hung in front of an open window, a sky picture, by day) the rows behind the globe read `sky_mask` 0 with the glow on and
+    at least 0.5 with it off, and `final.png` about (206, 227, 254) against the painted picture's (90, 136, 209). On the GPU
+    (renderer 0.7.0 at Standard, Example7's kitchen pendant, planned 35, hung in front of the garden door by day) the pixels of
+    the shade that have the painted sky behind them with the glow off read `sky_mask` 0.01 with the glow on against 0.96 off,
+    and `final.png` (169, 197, 252) with it on against (116, 153, 188) off: a flat pale-blue patch brighter than the painted sky
+    beside it (luma 195 against 174), where clear tinted glass reads darker than the sky (147). The same
+    mechanism hides an unlit material behind glowing glass (`MATERIAL_ID_MASK` is the first hit) and the glow of another lamp
+    seen through it (the inner-glow rule above is per lamp). Two ways to fix it, neither tried: a second marker
+    that bounced rays see after a specular event, in its own light group, with the sky's radiance behind stop-glass taken out of
+    `INDIRECT_SPECULAR`; or `skymark` visible to indirect specular, which then has to handle mirror and archglass reflections.
+    `docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md` (“From Plan 6”) and `docs/phase2-log.md` (“Plan 6”, “For
+    Suhayb's judgement”) carry the item.
+  - **The night clamp caps a glow whatever its drawing.** The night clamp (`render.radianceClampNight`, §13) is LuxCore's
+    variance clamp, which caps any emitter pixel at about `radianceClampNight` × (1 + ln n) at n samples, whether the emitter
+    is stop-glass, archglass or an opaque mesh (at the clamp's 1600: 5,409 at 16 samples, 8,480 at 64, measured on a black
+    stop-glass mesh). A bulb or glow planned above that therefore shows below its plan on any drawing; the TH-54 tests set a
+    fixture lamp's watts for a planned radiance under that reach, and the GPU lamp cases are measured in Plan 6's run.
   - **What stays a sphere light:** every source, at its full watts, whatever it became (cover, bulb or none). Nothing
     replaces a sphere light.
   - **`lamps.glow`** (`config/tunables.json`: 1 or 0, a number because the exporter's config test reads numbers): 0 plans
@@ -492,8 +637,8 @@ What gets written:
     (`compare.py --calibration` and the lamp cases, `gpu-noglow\`) is this switch.
   - **Exposure and white balance:** a glow's pixels carry `EMISSION` above 0, so the light mask (§13) leaves them out: the
     glow's own pixels do not enter the meter or W. On the lamp cases the incident reading with the glow on over off is 0.9915
-    to 1.0006 and W moves by Δuv 0.00002 at most (`docs/phase2-log.md`, “Plan 4”): the glow changes the path sampling, so
-    that is probably render noise, not light the glow adds.
+    to 1.0006 and W moves by Δuv 0.00002 at most (`docs/phase2-log.md`, “Plan 4”, the archglass glow of 0.5.0): the glow
+    changes the path sampling, so that is probably render noise, not light the glow adds. The stop-glass glow's are Plan 6's.
   - **Checked** (TH-50, AC-11-4): the room's light with the glow on over the glow off, per patch of a lamp calibration home
     (below) within `checks.lampLightChangeMax` (0.05); on the WSL fixtures (`test_lamp_glow.py`, CPU, a small lamp body of
     each class in a closed box) within `checks.lampLightChangeFixtureMax` (0.08). Figures: `docs/phase2-log.md`, “Plan 4”.
@@ -906,7 +1051,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   is toned exactly as renderer 0.2.0 toned it. `plugin/tools/compare.py`'s L̄ leaves out the same pixels as the
   automatic exposure (`tone.left_out`). **The physical variant**, shown to Suhayb beside the shipped one (page 2 of the
   fix wave's pages): D dimmed by the glass in linear light, srgb(T × lin(D)); `tone.GLASS_DIMS_THE_SKY = True` is the
-  one line that ships it instead (an image without T is not dimmed).
+  one line that ships it instead (an image without T is not dimmed). **Below the horizon** (renderer 0.7.0, §7) D is also
+  dimmed by the image's `sky_paint_factor` f in linear light, srgb(f × lin(D)), after that variant's step, where the sky
+  covers the pixel; with no factor, or f = 1, D is shown as it is.
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
@@ -932,6 +1079,12 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   renderer 0.4.0 run with `--measure` (tools only: `compare.py` passes it) also writes `measure.npz` beside it: the raw
   film's `direct`, `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`), (height, width, 3)
   float32, uncompressed, never on the protocol path: what a tool needs to measure W_d and W_t again.
+- **`final.npz` since 0.7.0** adds one optional entry beside those: `sky_paint_factor` (a 0-d float64), the factor the painted
+  sky is dimmed by in linear light where the windows show it: t(e) below the horizon, 1 above it (§7). The engine writes it
+  for every image with sky layers, so a day job with a sky picture has it; it is absent for a night job, a day job with no sky
+  picture and every file of 0.6.0 and before, which load it as None and re-tone as before (the picture as it is). The tone
+  record gains `skyPaintFactor` (the same number; null for an image without one). `LinearImage.load` reads the entry as
+  None when absent, and the field is the dataclass's last, so a caller that passes the fields in order still works.
 - **The comparison cases** (`ComparisonCases`): the cases of the look fixes plus, since Plan 3, **`example7-low-sun`** (a
   clone of Example7 at the time its sun first drops to 15° after noon on the camera's date: LuxCore's sun is r/g 1.86
   there) and **`example7-dusk`** (4°, with the ceiling light on: mixed light), eleven with `rent-A9`. They test the white

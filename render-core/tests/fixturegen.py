@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image
 
 from sunroom_render.config import load_config
-from sunroom_render.glb import split_chunks
+from sunroom_render.glb import Primitive, split_chunks
 
 ROOM = (4.0, 4.0, 2.5)  # X, Y, Z extents in metres
 WINDOW = (1.0, 3.0, 0.9, 2.0)  # opening in the south wall: x0, x1, z0, z1
@@ -49,6 +49,7 @@ MULLION_M = 0.07  # the width of a mullion bar (`make_package(mullions=...)`)
 MULLION_Y = 0.01  # the bars stand this far in front of the glass, in the room
 MULLION_COLOUR = [0.15, 0.08, 0.04]  # linear, a dark frame
 GROUND_COLOR = [0.3916, 0.0908, 0.0497]
+SKY_GROUND_ALBEDO = [0.2, 0.2, 0.2]  # a physical sky's `groundAlbedo`
 ROOT_ROTATION = [-0.70710678, 0, 0, 0.70710678]  # -90 deg about X: maps C to glTF's Y-up
 CAMERA_ROTATION = [0, 0.70710678, 0.70710678, 0]  # 180 deg about (0,1,1): looks along -Y, +Z up
 
@@ -183,6 +184,7 @@ BEAD_RADIUS_M = 0.005  # the glass bead of the "...-bead" bodies: 1 cm across
 BEAD_DISTANCE_M = 0.06  # how far from the source it hangs, on one of the lamp planner's rays
 SOURCE_SPACING_M = 0.02  # `lamp_sources` sources stand this far apart, along X, centred on the lamp
 TWO_GLOBES_HALF_GAP_M = 0.2  # the globes of "two-globes" are centred this far either side of LAMP along X
+BULB_IN_BAND_RADIUS_M = 0.03  # the glass bulb of "bulb-in-band": 6 cm across, wholly inside the 8 cm band
 
 
 def _icosphere(centre, radius: float, subdivisions: int = LAMP_SUBDIVISIONS, inward: bool = False):
@@ -307,6 +309,14 @@ def _body_two_globes():
     return [("glass", *_icosphere(a, 0.08)), ("glass", *_icosphere(b, 0.08, inward=True))], [tuple(a), tuple(b)]
 
 
+def _body_bulb_in_band():
+    """The glass side band of "glass-opaque" with no cap, open at both ends, and a glass icosphere round the source inside
+    it: the source's light leaves through the band (about 45 % of the rays: those within 27 degrees of the horizontal) and
+    through the bulb alone at its top and bottom, so the bulb's glow is seen through the band from the side and directly
+    from above and below, as the hanging light's bulb (Example7) is seen through its shade."""
+    return [_glass_opaque_parts()[0], ("glass", *_icosphere(LAMP, BULB_IN_BAND_RADIUS_M))], None
+
+
 # name -> a function giving (the body's parts, where its sources stand or None for `lamp_sources` along X). A part is
 # (material, positions, indices, normals), the material "glass" (as the window's, in `lamp_glass_colour`) or "opaque";
 # the parts of a body become the primitives of one mesh, in this order.
@@ -314,6 +324,7 @@ LAMP_BODIES: dict[str, Callable[[], tuple[list, list | None]]] = {
     "glass": _body_glass,  # a closed glass icosphere, r 0.08 m, round LAMP
     "double-glass": _body_double_glass,  # two concentric shells, r 0.07 and 0.08
     "glass-opaque": lambda: (_glass_opaque_parts(), None),  # a glass side band plus an opaque bottom cap, open at the top
+    "bulb-in-band": _body_bulb_in_band,  # the glass-opaque band with no cap, open at both ends, plus a glass icosphere, r 0.03, round LAMP
     "shade": lambda: (_shade_parts(), None),  # an opaque cylinder, r 0.12, open at the bottom, closed at the top
     "bare": _body_bare,  # an opaque 2 x 2 x 15 cm stick whose top is 1.5 cm under the source
     "sits-on": _body_sits_on,  # an opaque sphere, r 0.024, whose surface passes through the source
@@ -321,6 +332,17 @@ LAMP_BODIES: dict[str, Callable[[], tuple[list, list | None]]] = {
     "shade-bead": lambda: ([*_shade_parts(), _bead()], None),  # the shade with a glass bead hit by one ray in 200
     "glass-opaque-bead": lambda: ([*_glass_opaque_parts(), _bead()], None),  # likewise inside the glass-opaque lamp
 }
+
+
+def turned(pkg, primitive, every=1):
+    """`pkg` with every `every`-th triangle of `primitive` turned inside out (winding reversed, and, for every=1, its
+    vertex normals too): a lamp modelled inside out, or one with a few triangles wound the wrong way. In memory only."""
+    prim = pkg.gltf.primitives[primitive]
+    indices = np.array(prim.indices, copy=True)
+    indices[::every] = indices[::every][:, [0, 2, 1]]
+    normals = None if prim.normals is None else (-prim.normals if every == 1 else prim.normals)
+    pkg.gltf.primitives[primitive] = Primitive(prim.positions, normals, prim.uvs, indices, prim.material, prim.node)
+    return pkg
 
 
 def lamp_sources_at(body: str | None, count: int = 1) -> list:
@@ -519,6 +541,26 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     return path
 
 
+def sun_at(render: dict, elevation_deg: float) -> dict:
+    """Puts the sun of a loaded `SH3D_render` document at `elevation_deg`, the way the exporter writes it (Plan 6:
+    the sky tests need a package at any sun height); returns `render`. `environment.sun` gets `direction` [0, -cos e,
+    sin e] (the sun shines in through the south window, as the default package's does), `elevation_deg` e and `enabled`
+    = sin e above TH-11 (`SunSky.java:65` compares the sine, not the angle). A physical sky is the sky of a sun that is on,
+    and no sky that of one that is off (`SunSky.java:82`), so `sky.mode` becomes "physical" (keeping a `groundAlbedo`
+    it has, else SKY_GROUND_ALBEDO) or "none"; a sky picture ("texture") stays whatever the sun does."""
+    e = math.radians(elevation_deg)
+    environment = render["environment"]
+    sun = environment["sun"]
+    sun["direction"] = [0, -math.cos(e), math.sin(e)]
+    sun["elevation_deg"] = float(elevation_deg)
+    sun["enabled"] = math.sin(e) > load_config().thresholds["TH-11"]["value"]
+    sky = environment["sky"]
+    if sky["mode"] != "texture":
+        albedo = sky.get("groundAlbedo", SKY_GROUND_ALBEDO)
+        environment["sky"] = {"mode": "physical", "groundAlbedo": list(albedo)} if sun["enabled"] else {"mode": "none"}
+    return render
+
+
 def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None, sources=None,
                  sh3d_power=SH3D_POWER, view=None) -> dict:
     """The `SH3D_render` document. `sources` is a list of (node name, position) of the point lights (None: the one at LAMP
@@ -551,7 +593,7 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
                         "localDateTime": "2026-06-21T14:00:00" if sun else "2026-06-21T23:00:00"},
             "sun": {"enabled": sun, "direction": [0, -math.cos(math.radians(elevation)), math.sin(math.radians(elevation))],
                     "elevation_deg": elevation, "azimuth_deg": 180, "turbidity": 6, "gain": 1, "tint": [1, 1, 1]},
-            "sky": sky or ({"mode": "physical", "groundAlbedo": [0.2, 0.2, 0.2]} if sun else {"mode": "none"}),
+            "sky": sky or ({"mode": "physical", "groundAlbedo": list(SKY_GROUND_ALBEDO)} if sun else {"mode": "none"}),
             "ground": {"node": nodes["ground"], "color": GROUND_COLOR, "textured": False, "topElevation_m": GROUND_TOP_M},
             "homeLightColor": [1, 1, 1],
         },

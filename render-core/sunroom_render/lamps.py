@@ -38,17 +38,31 @@ through the body, a ray that crosses only glass gives the primitive it leaves by
 ray that meets an opaque part first bounces off it (`lamps.coverBounceRays` rays), and a glass primitive that at least
 `lamps.coverPrimitiveShareMin` of the watts leave through glows on its exit triangles (`Glow`). A bulb-sized mesh a bulb-kind
 source sits on (`SourcePlan.bulb_mesh`: its bounding radius at most `lamps.bulbMeshRadiusFactor` x `radius_m`) glows, all of it,
-with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader draws the
-glowing triangles as the package does, and takes the sphere bulb's radius (`bulb_radius_m`, drawn with `icosphere`).
+with the source's watts; a primitive glows once. Nothing is re-wound: the scene loader keeps
+the glowing triangles' winding, normals and UVs as the package has them, and takes the sphere bulb's radius (`bulb_radius_m`,
+drawn with `icosphere`).
+
+**Stop-glass** (Plan 6 spec section 6.1): a glowing cover's glass is drawn as `materials.stop_glass_props`, glass at an index of 1
+that stops every camera ray, so it shows its glow at the full `planned_radiance`; a shadow ray meets it as it met the
+archglass it replaces, passing `shadow_factor` of its `kt` (`Glow.shadow_factor`, worked out here in planning for each
+glow: `archglass_shadow_transmission` of each glowing triangle, weighted by the solid angle it subtends at the cover's
+source), so the room is lit as before.
+
+**Inner glows** (Plan 6 spec section 6.3, `_inner_glows`): a glow is hidden from every bounced ray, and a camera ray that has
+crossed a glowing glass is one, so a glow seen only through another glowing glass of its lamp (a bulb inside a glowing shade)
+would show dark. For each source of a cover, the glows its planning rays leave through: where a source has two or more, every
+one but the largest by glowing area is `Glow.inner`, and the scene loader lets an inner glow be seen after a specular
+bounce. A bulb mesh is never inner.
 """
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, area
-from sunroom_render.materials import decode_image, drawn_as_glass
+from sunroom_render.materials import DEFAULT_IOR, decode_image, drawn_as_glass
 
 NONE, COVER, BULB = "none", "cover", "bulb"  # what a source becomes: an invisible sphere light, glowing glass, a bulb
 
@@ -102,19 +116,27 @@ class Cover:
 class Glow:
     """What of one primitive of a lamp that is on glows (Plan 4 spec section 12, "keep-archglow"): its triangles
     `triangles` (local indices into its `indices`, ascending), glowing `power_W` watts in `colour` (not normalised), the
-    light that leaves through them today. The scene loader draws them exactly as the package does (its winding and
-    normals: LuxCore takes archglass's side from them) with that emission added, for the camera only and from both sides:
-    the glow lights nothing, and the sources' sphere lights still light the room."""
+    light that leaves through them today. The scene loader keeps the package's winding, vertex normals and UVs on them
+    (`shadow_factor` is worked out on the winding and normals) and adds that emission, for the camera only and from both
+    sides; glass that `material_props` draws as glass becomes stop-glass (`materials.stop_glass_props`), and anything else is
+    drawn with its own material. The glow lights nothing, and the sources' sphere lights still light the room."""
     primitive: int
     triangles: np.ndarray
     power_W: float
     colour: tuple[float, float, float]
     sources: tuple[int, ...]  # indices into lights.point of the sources whose light it shows, ascending
     bulb: bool  # a mesh bulb-kind sources sit on (`SourcePlan.bulb_mesh`), else the glass of a cover
+    # The share of what its kt a shadow ray from the room towards the sources passes through the archglass it replaces
+    # (`shadow_factor`, at the cover's centre, with the glass's IOR); 1 for a bulb mesh, which has no side to weigh
+    shadow_factor: float = 1.0
+    # The camera sees it only through another glowing glass of its lamp (Plan 6 spec section 6.3, `_inner_glows`): the scene
+    # loader lets a camera ray that has crossed that glass see it. Never a bulb mesh.
+    inner: bool = False
 
     def __eq__(self, other):
-        return (isinstance(other, Glow) and (self.primitive, self.power_W, self.colour, self.sources, self.bulb)
-                == (other.primitive, other.power_W, other.colour, other.sources, other.bulb)
+        return (isinstance(other, Glow)
+                and (self.primitive, self.power_W, self.colour, self.sources, self.bulb, self.shadow_factor, self.inner)
+                == (other.primitive, other.power_W, other.colour, other.sources, other.bulb, other.shadow_factor, other.inner)
                 and np.array_equal(self.triangles, other.triangles))
 
 
@@ -201,6 +223,82 @@ def icosphere(centre, radius: float, subdivisions: int) -> tuple[np.ndarray, np.
     return positions.astype(np.float32), np.array(faces, dtype=np.uint32)
 
 
+def planned_radiance(colour: Sequence[float], power_W: float, area_m2: float, efficacy: float) -> np.ndarray:
+    """The radiance per channel a glow of `power_W` watts in `colour` (not normalised) over `area_m2` shows when it is drawn as
+    it is planned, LuxCore's for an emission of that power (`materials.emission_props`; the camera-only glow's two-sided map
+    is at `GLOW_MAP_GAIN`, which gives the one-sided radiance back): colour x power_W x `efficacy` / (pi x area). `efficacy` is
+    lm/W, `lightUnits.luminousEfficacy_lm_per_W`. A sphere bulb's area is 4 pi r^2. [TH-54] is measured against it."""
+    return np.asarray(colour, dtype=np.float64) * float(power_W) * float(efficacy) / (np.pi * float(area_m2))
+
+
+def _dielectric_fresnel(ior: float, cos_i: np.ndarray) -> np.ndarray:
+    """The unpolarised Fresnel reflectance of a ray arriving at `cos_i` (>= 0) from outside (index 1) on a surface of index `ior`;
+    1 where it would be total reflection (only `ior` below 1)."""
+    sin_t2 = (1.0 - cos_i * cos_i) / (ior * ior)
+    reflectance = np.ones_like(cos_i)
+    through = sin_t2 < 1.0
+    c = cos_i[through]
+    cos_t = np.sqrt(1.0 - sin_t2[through])
+    parallel = (cos_t - ior * c) / (cos_t + ior * c)
+    perpendicular = (c - ior * cos_t) / (c + ior * cos_t)
+    reflectance[through] = (parallel * parallel + perpendicular * perpendicular) / 2.0
+    return reflectance
+
+
+def _archglass_shadow_transmission(ior: float, cos_theta: np.ndarray) -> np.ndarray:
+    """`archglass_shadow_transmission` for an array of cosines."""
+    back = np.clip(cos_theta, -1.0, 0.0)  # the Fresnel term is only worked out for the back side (cos_theta <= 0)
+    c_e = _dielectric_fresnel(ior, -back)
+    return np.where(cos_theta > 0.0, 1.0, 1.0 - (1.0 + (1.0 - c_e) ** 2) * c_e)
+
+
+def archglass_shadow_transmission(ior: float, cos_theta: float) -> float:
+    """The share of its `kt` that LuxCore's archglass passes of a shadow ray (`ArchGlassMaterial_EvalSpecularTransmission`, on
+    average over the samples; the spike's `arch_trans_factor`, docs/audit/lamps-lit/stop-glass/analyse_glows.py): 1 when the
+    ray arrives on the side the shading normal faces (`cos_theta` above 0, the cosine between that normal and the direction
+    from the surface to where the ray comes from), else 1 - (1 + (1 - c_e)^2) c_e, c_e the dielectric Fresnel term at `ior`
+    for -`cos_theta` (0.911 at normal incidence for IOR 1.55)."""
+    return float(_archglass_shadow_transmission(float(ior), np.asarray([cos_theta], dtype=np.float64))[0])
+
+
+def shadow_factor(tris: np.ndarray, normals: np.ndarray | None, source: np.ndarray, ior: float) -> float:
+    """f of a glow: the share of its `kt` a shadow ray from the room towards `source` passes through the archglass of index `ior`
+    that drew these triangles (`tris` (T, 3, 3), in the order of their corners; `normals` the (T, 3, 3) vertex normals of those
+    corners, or None when the glass has none and its winding gives the side). Per triangle, `archglass_shadow_transmission` of
+    the cosine between its shading normal (the sum of its corners' normals, or the winding's) and (centroid - source) / the
+    distance, which is the direction the shadow ray comes from; the mean over the triangles weighted by the solid angle each
+    subtends at `source`, area x |cos of the winding's normal with that direction| / distance^2. A triangle with no area, or
+    whose centroid is the source, has no weight, and when none has any (nothing subtends a solid angle) f is 1: nothing is
+    divided by zero. Almost all lamp glass faces away from its light, so f is mostly 1 (the spike's: 1.000 on all but three of
+    Example7's glows, 0.9865 on two and 0.9948 on one); a glass modelled inside out has f about 0.911."""
+    tris = np.asarray(tris, dtype=np.float64)
+    source = np.asarray(source, dtype=np.float64)
+    if not len(tris):
+        return 1.0
+    cross = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    twice_area = np.linalg.norm(cross, axis=1)
+    away = tris.mean(axis=1) - source
+    distance = np.linalg.norm(away, axis=1)
+    kept = (twice_area > 0) & (distance > 0)
+    if not kept.any():
+        return 1.0
+    geometric = cross[kept] / twice_area[kept, None]
+    direction = away[kept] / distance[kept, None]
+    shading = geometric
+    if normals is not None:
+        summed = np.asarray(normals, dtype=np.float64)[kept].sum(axis=1)
+        length = np.linalg.norm(summed, axis=1)
+        has_normal = length > 0
+        shading = geometric.copy()
+        shading[has_normal] = summed[has_normal] / length[has_normal, None]  # a triangle whose normals cancel keeps its winding's
+    weight = 0.5 * twice_area[kept] * np.abs((geometric * direction).sum(axis=1)) / (distance[kept] ** 2)
+    total = weight.sum()
+    if not total > 0:
+        return 1.0
+    factor = _archglass_shadow_transmission(float(ior), (shading * direction).sum(axis=1))
+    return float((factor * weight).sum() / total)
+
+
 # -- the world: primitives, materials, objects ---------------------------------------------------------------------------
 
 class _World:
@@ -232,6 +330,12 @@ class _World:
                     kt = (float(colour[0]), float(colour[1]), float(colour[2]))
             self._glass[material] = kt
         return self._glass[material]
+
+    def ior(self, material: int | None) -> float:
+        """The index of refraction a material's glass is drawn with: its `KHR_materials_ior`, `materials.DEFAULT_IOR` when it
+        names none (`material_props` reads it the same way)."""
+        mat = self.materials[material] if material is not None and 0 <= material < len(self.materials) else {}
+        return float(mat.get("extensions", {}).get("KHR_materials_ior", {}).get("ior", DEFAULT_IOR))
 
     def albedo(self, material: int | None) -> np.ndarray:
         """The base colour of a material (RGB, linear; glTF's default white for none): what an opaque part of a lamp
@@ -672,7 +776,9 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
     that miss the body are the sphere light's, seen through no glass. So each glass is shared what leaves through it, not
     an area's share. A glass primitive glows when at least `lamps.coverPrimitiveShareMin` of the cover's watts leave
     through it, on its exit triangles only (`_exit_triangles`): an inner shell, or the inner face of thick glass, that no
-    light leaves through stays as it is drawn, seen through the clear glass round it."""
+    light leaves through stays as it is drawn, seen through the clear glass round it. A glow the camera sees only through
+    another glow of its lamp is marked `inner` (`_inner_glows`); the scene loader lets that one be seen after a specular
+    bounce."""
     body = world.body(cover.object_id)
     if body is None:
         return []
@@ -681,8 +787,10 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
     watts = np.zeros(len(body.primitives))
     light_rgb = np.zeros((len(body.primitives), 3))
     left_through: set[int] = set()  # rows of `body.tris` a planning ray left the body through
+    sent: list[np.ndarray] = []  # per source of the cover, the watts it sends out through each primitive of the body
     normals = np.cross(body.tris[:, 1] - body.tris[:, 0], body.tris[:, 2] - body.tris[:, 0])
     for i in cover.sources:
+        before = watts.copy()
         light = lights[i]
         source = np.asarray(light["position"], dtype=np.float64)
         share = float(light["power_W"]) / rays
@@ -706,8 +814,9 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
                 light_rgb[k] += share * colour * through
                 left_through.add(int(surfaces[-1][1]))
         _bounce(bounces, body, rows, share, watts, light_rgb, int(settings["coverBounceRays"]))
+        sent.append(watts - before)
     sources = np.array([lights[i]["position"] for i in cover.sources], dtype=np.float64)
-    glows = []
+    glows, areas, kept = [], [], []  # the glows, each one's glowing area, and its position in `body.primitives`
     for k, primitive in enumerate(body.primitives):
         if body.kt[k] is None or not watts[k] >= settings["coverPrimitiveShareMin"] * cover.power_W or not watts[k] > 0:
             continue
@@ -715,8 +824,33 @@ def _cover_glows(cover: Cover, plans: list[SourcePlan], lights: list[dict], worl
         triangles = _exit_triangles(body, k, cover, plans, sources, left_through)
         if not len(triangles) or not colour.max() > 0:
             continue
-        glows.append(Glow(primitive, triangles, float(watts[k]), tuple(float(c) for c in colour), cover.sources, False))
-    return glows
+        prim = world.gltf.primitives[primitive]
+        corners = prim.indices[triangles]
+        corner_points = prim.positions[corners].astype(np.float64)
+        f = shadow_factor(corner_points, None if prim.normals is None else prim.normals[corners].astype(np.float64),
+                          np.asarray(cover.centre, dtype=np.float64), world.ior(prim.material))
+        glows.append(Glow(primitive, triangles, float(watts[k]), tuple(float(c) for c in colour), cover.sources, False, f))
+        areas.append(0.5 * float(np.linalg.norm(np.cross(corner_points[:, 1] - corner_points[:, 0],
+                                                         corner_points[:, 2] - corner_points[:, 0]), axis=1).sum()))
+        kept.append(k)
+    inner = _inner_glows(sent, kept, areas, settings["coverPrimitiveShareMin"] * cover.power_W)
+    return [replace(glow, inner=True) if n in inner else glow for n, glow in enumerate(glows)]
+
+
+def _inner_glows(sent: list[np.ndarray], kept: list[int], areas: list[float], least_W: float) -> set[int]:
+    """Which of a cover's glows are inner (Plan 6 spec section 6.3, Task 3's rule): the camera sees an inner glow only through
+    another glowing glass of its lamp, so a camera ray has crossed that glass first, and a glow is hidden from such a ray
+    unless it is let through. For each source, the glows its planning rays leave through (`sent[s][k]` watts through the
+    body's primitive `k`, `kept[n]` the primitive of glow `n`): those that take at least `least_W` of it (the share of the
+    cover's watts that makes a glass glow at all, so the few rays one globe of two sends through the other do not count).
+    Where a source has two or more, every one but the largest by glowing area (`areas[n]`) is inner; a glow that is inner
+    for any source is inner. Returns the numbers `n` of the inner glows."""
+    inner: set[int] = set()
+    for through in sent:
+        mine = [n for n, k in enumerate(kept) if through[k] > 0 and through[k] >= least_W]
+        if len(mine) >= 2:
+            inner.update(set(mine) - {max(mine, key=lambda n: areas[n])})
+    return inner
 
 
 def _rows_counted(body: _Body, sits_on: tuple[int, ...]) -> np.ndarray:

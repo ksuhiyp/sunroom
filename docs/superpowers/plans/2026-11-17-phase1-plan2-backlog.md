@@ -1,3 +1,5 @@
+> **Frozen 27 Nov 2026.** Open items moved to `docs/backlog.html` (BL ids in its `source` field); this file is history and is not edited.
+
 # Phase 1 Plan 2 (exporter): deferred items and carries
 
 Extracted from the execution ledger when Plan 2 finished (branch phase1-exporter), so findings that

@@ -1,3 +1,5 @@
+> **Frozen 27 Nov 2026.** Open items moved to `docs/backlog.html` (BL ids in its `source` field); this file is history and is not edited.
+
 # Phase 2 Plan 3 backlog
 
 Items Plan 3 found or left for later plans, each with its rule ID and crop. Verdicts of 23 Nov 2026 on the run

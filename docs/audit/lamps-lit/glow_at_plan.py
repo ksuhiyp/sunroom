@@ -22,6 +22,8 @@ luminance:
   reference   with `--reference DIR` (`DIR/<case>/VP/measure.npz`: the same case rendered with every glow drawn matte black
               and the clamp off, Plan 4's reference, whose pixels are the plan seen through the same filter), the unit's
               glow emission over the reference's over the unit's pixels, for a glow too thin for any pixel to reach its plan.
+              The exit code is 1 when a seen unit is outside the bar, a case could not be measured, no case was found, or a
+              glow-mask pixel lies in no unit's footprint.
 The mark is `coreMean` against `checks.glowPlannedMin` and `checks.glowPlannedMax`; when it misses, `coreMean4`; a unit with no
 core is marked by `plateau`, and when that misses too, by `reference`. The basis of each mark is in the output. An inner glow
 (seen only through another glass of its lamp) is left out of its outer glow's pixels and is not marked: `emission` holds a
@@ -226,7 +228,9 @@ def measure_case(folder: Path, tunables: dict, crops: Path | None, reference: Pa
             outer = [v for v in units if v["lamp"] == u["lamp"] and not v["inner"] and v["sources"] == u["sources"]]
             outer = max(outer, key=lambda v: v["area"], default=None)
             if outer is None or outer["kt"] is None:
-                row["status"] = "seen (inner glow, no outer glass to weigh it by): not marked"
+                row.update(status="seen", innerPeak=None, pass_=None, measuredOn=None,
+                           basis="inner glow, no outer glass to weigh it by: not marked")
+                row["pass"] = row.pop("pass_")
                 continue
             kt_y, outer_y = float(Y(outer["kt"])), float(Y(outer["planned"]))
             over = (seen_through - outer_y)[u["footprint"] & mask] / (kt_y * planned_y)
@@ -260,6 +264,9 @@ def measure_case(folder: Path, tunables: dict, crops: Path | None, reference: Pa
         else:
             row["ratio"] = row["coreMean"] if row["coreMean"] is not None else row["plateau"]
             row["pass"], row["basis"] = False, "core mean" if row["coreMean"] is not None else "plateau (no core)"
+            if row["edgeOnly"] and e_ref is None:  # the one unit that could still be passed by a reference
+                out["notes"].append(f"{u['id']}: no pixel reaches its plan and there is no matte-black reference for it "
+                                    f"({'--reference gave no ' + folder.name + '/VP/measure.npz' if reference else 'no --reference given'})")
         if crops is not None and not row["pass"]:
             row["crop"] = save_crop(folder, u, mine, core2 if not row["edgeOnly"] else mine, crops)
     covered = np.zeros((h, w), bool)
@@ -272,7 +279,7 @@ def measure_case(folder: Path, tunables: dict, crops: Path | None, reference: Pa
         if row.get("status", "").startswith("seen"):
             lamps_seen.setdefault(row["lamp"], []).append(row)
     out["lamps"] = [{"lamp": key, "glows": [r["unit"] for r in rows], "marked": [r["unit"] for r in rows if r.get("pass") is not None],
-                     "pass": all(r["pass"] is not False for r in rows)} for key, rows in lamps_seen.items()]
+                     "pass": all(r.get("pass") is not False for r in rows)} for key, rows in lamps_seen.items()]
     return out
 
 
@@ -314,16 +321,26 @@ def main():
     only = set(args.cases.split(",")) if args.cases else None
     result = {"bar": {"min": tunables["checks"]["glowPlannedMin"], "max": tunables["checks"]["glowPlannedMax"]},
               "runs": [str(args.run), *map(str, args.also)], "cases": {}}
+    problems = []  # each one makes the exit code 1: an audit that cannot pass silently
     for run in [args.run, *args.also]:
+        if not run.is_dir():
+            problems.append(f"{run} is not a folder")
+            continue
         for folder in lamp_cases(run):
             if only and folder.name not in only:
                 continue
             key = folder.name if run == args.run else f"{run.name}/{folder.name}"
             try:
                 result["cases"][key] = measure_case(folder, tunables, args.crops, args.reference)
-            except Exception as error:  # one case does not stop the others
+            except Exception as error:  # one case does not stop the others, and is a problem
                 result["cases"][key] = {"folder": str(folder), "error": f"{type(error).__name__}: {error}"}
+                problems.append(f"{key}: {type(error).__name__}: {error}")
             print(f"measured {key}", file=sys.stderr, flush=True)
+    if not result["cases"]:
+        problems.append("no case measured: no folder with gpu\\measure.npz and gpu-noglow\\measure.npz"
+                        + (f" among {sorted(only)}" if only else "") + f" in {', '.join(result['runs'])}")
+    if only and not only <= {key.split("/")[-1] for key in result["cases"]}:
+        problems.append(f"requested cases not found: {sorted(only - {key.split('/')[-1] for key in result['cases']})}")
     args.out.write_text(json.dumps(result, indent=1, default=float))
     fails = 0
     fmt = lambda x: "-" if x is None else f"{x:.3f}"  # noqa: E731
@@ -331,6 +348,8 @@ def main():
         print(f"\n{key}: n={case.get('samplesPerPixel')} clamp={case.get('clamp')} reach="
               f"{case.get('clampReach') and round(case['clampReach'])} glow-mask pixels {case.get('glowMaskPixels')}, {case.get('maskPixelsInNoFootprint')} in no unit's footprint"
               + (f" ERROR {case['error']}" if "error" in case else ""))
+        if case.get("maskPixelsInNoFootprint"):
+            problems.append(f"{key}: {case['maskPixelsInNoFootprint']} glow-mask pixels in no unit's footprint (a glow this audit does not account for)")
         for note in case.get("notes", []):
             print(f"  note: {note}")
         rows = {u["unit"]: u for u in case.get("units", [])}
@@ -341,18 +360,26 @@ def main():
                 head = (f"    {name:>6} {u['kind']:<9}{' inner' if u['inner'] else '      '} plan {u['plannedY']:9.1f} reach "
                         f"{u['reach'] and round(u['reach'])}{' CLAMP-LIMITED' if u['clampLimited'] else ''}")
                 if u["inner"]:
-                    print(f"{head} innerPeak {fmt(u.get('innerPeak'))} [{u['basis']}]")
+                    print(f"{head} innerPeak {fmt(u.get('innerPeak'))} [{u.get('basis')}]")
                 else:
-                    fails += 0 if u["pass"] else 1
-                    print(f"{head} {'ok  ' if u['pass'] else 'FAIL'} ratio {fmt(u['ratio'])} [{u['basis']}] core {fmt(u['coreMean'])} core4 "
-                          f"{fmt(u['coreMean4'])} median {fmt(u['coreMedian'])} plateau {fmt(u['plateau'])} ref {fmt(u['reference'])}"
-                          f" ({u['corePixels']} core px)")
+                    fails += 0 if u.get("pass") else 1
+                    print(f"{head} {'ok  ' if u.get('pass') else 'FAIL'} ratio {fmt(u.get('ratio'))} [{u.get('basis')}] core {fmt(u.get('coreMean'))} core4 "
+                          f"{fmt(u.get('coreMean4'))} median {fmt(u.get('coreMedian'))} plateau {fmt(u.get('plateau'))} ref {fmt(u.get('reference'))}"
+                          f" ({u.get('corePixels')} core px)")
         unseen = [u for u in case.get("units", []) if not u.get("status", "").startswith("seen")]
         hidden = sum(1 for u in unseen if u["status"].startswith("not seen"))
         print(f"  {len(unseen)} of {len(case.get('units', []))} glowing units not seen: {hidden} hidden or too small, "
               f"{len(unseen) - hidden} out of frame")
+    if args.reference is not None:
+        found = [key for key in result["cases"] if (args.reference / key.split("/")[-1] / "VP" / "measure.npz").exists()]
+        print(f"\n--reference {args.reference}: a VP render for {found or 'no case'}; the other cases need none unless a "
+              f"note above says a unit did")
     print(f"\n{fails} seen unit(s) outside [{result['bar']['min']}, {result['bar']['max']}]")
-    return 1 if fails else 0
+    for problem in problems:
+        print(f"PROBLEM: {problem}", file=sys.stderr)
+    if problems:
+        print(f"{len(problems)} problem(s): the audit did not pass", file=sys.stderr)
+    return 1 if fails or problems else 0
 
 
 if __name__ == "__main__":

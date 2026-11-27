@@ -334,3 +334,18 @@ so no verdict fail is listed here.
 - **The Plan 6 reviews' minors** the final review's fix wave did not take are listed in the log's “Minors the reviews parked”: a few untested branches
   (the `shadow_factor` fallback for cancelling corner normals, `sky_by_elevation.py`'s exit-code logic), the inner-glow share floor's flip
   distance, and a hard-coded Windows Python path in `docs/audit/lamps-lit/plan6-seeds/driver.py`.
+- **Behind glowing glass the windows' painted sky, unlit materials and another lamp's glow are not shown as through clear glass** (renderer 0.7.0, found
+  by the final review of Plan 6, I1; `docs/scene-contract.md` §8 “Behind glowing glass”; `docs/phase2-log.md`, “Plan 6”, “For Suhayb's
+  judgement”). A camera ray that has crossed stop-glass is a bounced ray, so the sky marker behind the glass (invisible to bounced rays) is not seen,
+  `sky_mask` is 0 there and the tone step paints no picture; the sky's radiance behind the glass is in the indirect-specular film, not `EMISSION`, so
+  it is not taken out either, and the pixel shows the raw film sky, a pale near-white patch, where 0.6.0's archglass glow (the camera ray passed it on
+  about three samples in four) showed the painted picture. It shows on faint glowing glass hung in front of a window by day (Example7's hanging shade,
+  planned 45.8) and in twilight; bright glass clips to white anyway. An unlit material behind glowing glass loses its `MATERIAL_ID_MASK` (the first
+  hit), and the glow of another lamp seen through it is hidden (the inner rule is per lamp). Two ways to fix it, neither tried: (1) a second marker that
+  is visible after a specular event, in its own light group, with the sky's radiance behind stop-glass taken out of `INDIRECT_SPECULAR`; or (2) make
+  `skymark` visible to indirect specular, then handle mirror and archglass reflections (the sky seen in a mirror is deliberately not marked today, contract §7). Once a fix exists, the
+  review's CPU probe (a day fixture with a sky picture, the open window and the `"glass"` lamp moved in front of it, rendered glow on and off) becomes
+  its WSL regression test. Not fixed in Plan 6 pending Suhayb's choice (merge and backlog it, or fix first); the verdict round had no crop with a lamp
+  against a window, so he had not seen it. A real GPU view (Example7's kitchen pendant against the garden door by day, glow on | glow off) is
+  in `20261127-041543\plan6-frames\sky-behind-glass.png`: the shade over the painted sky reads a pale-blue patch (luma 195, the sky beside it 174, clear
+  tinted glass 147).

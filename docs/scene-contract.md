@@ -602,6 +602,28 @@ What gets written:
     specular path vertices that archglass's pass-through did not, so part of the 0.75 is path depth (the same cause as the
     bulb's 0.96), and what is seen *through* glowing glass at Draft gets two bounces fewer of indirect light. The mirror
     test compares a glowing lamp with the same build without its emission for that reason.
+  - **Behind glowing glass: the sky picture, unlit materials and another lamp's glow are not shown as through clear glass**
+    (a known regression of 0.7.0, found by Plan 6's final review and not fixed in it; AC-12-3, AC-11-4). A camera ray that has
+    crossed stop-glass counts as a bounced ray, the same fact that hides an outer glow from it. The sky marker `skymark`
+    is invisible to bounced rays (`visibility.indirect.*` false, §7) and `sky_mask` is the marker's light group, so behind
+    glowing glass `sky_mask` is 0 and the tone step paints no picture there; the sky's radiance behind the glass reaches the
+    film through the indirect-specular layer, not `EMISSION`, so the tone step does not take it out either, and the pixel shows
+    the **raw film sky**: the glow plus `kt` × the sky picture × `sky.texture.gain` × k(e), far above the room's white, a pale
+    near-white patch where 0.6.0 showed the painted picture (its archglass glow passed the camera ray on about three samples
+    in four, so the marker and the picture showed through it). It is visible on faint glass (Example7's hanging shade, planned
+    45.8, by day) and in twilight; bright glass clips to white with or without it. In the review's CPU probe (a lamp at 0.05 W
+    hung in front of an open window, a sky picture, by day) the rows behind the globe read `sky_mask` 0 with the glow on and
+    at least 0.5 with it off, and `final.png` about (206, 227, 254) against the painted picture's (90, 136, 209). On the GPU
+    (renderer 0.7.0 at Standard, Example7's kitchen pendant, planned 35, hung in front of the garden door by day) the pixels of
+    the shade that have the painted sky behind them with the glow off read `sky_mask` 0.01 with the glow on against 0.96 off,
+    and `final.png` (169, 197, 252) with it on against (116, 153, 188) off: a flat pale-blue patch brighter than the painted sky
+    beside it (luma 195 against 174), where clear tinted glass reads darker than the sky (147). The same
+    mechanism hides an unlit material behind glowing glass (`MATERIAL_ID_MASK` is the first hit) and the glow of another lamp
+    seen through it (the inner-glow rule above is per lamp). Two ways to fix it, neither tried: a second marker
+    that bounced rays see after a specular event, in its own light group, with the sky's radiance behind stop-glass taken out of
+    `INDIRECT_SPECULAR`; or `skymark` visible to indirect specular, which then has to handle mirror and archglass reflections.
+    `docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md` (“From Plan 6”) and `docs/phase2-log.md` (“Plan 6”, “For
+    Suhayb's judgement”) carry the item.
   - **The night clamp caps a glow whatever its drawing.** The night clamp (`render.radianceClampNight`, §13) is LuxCore's
     variance clamp, which caps any emitter pixel at about `radianceClampNight` × (1 + ln n) at n samples, whether the emitter
     is stop-glass, archglass or an opaque mesh (at the clamp's 1600: 5,409 at 16 samples, 8,480 at 64, measured on a black

@@ -3772,6 +3772,23 @@ What stays for him to decide or to watch, each with its figures in the sections 
 - **Glowing glass loses its reflections** (spec §12): a lamp whose glass is meant to sparkle (cut glass, a chandelier) may read wrong, and by
   day the uplight reads as evenly lit, milky glass. The lamp cases show only Example7's, Alps Hotel's and the calibration lamps, and he passed
   MT10 on them. A mirror shows a lamp's inner glows and not its outer ones.
+- **Behind glowing glass the windows' painted sky is not painted: awaiting Suhayb (merge question).** Found by the final review of the branch
+  (I1), not seen in the verdict round (no crop put a lamp against a window). A camera ray that crosses a glowing lamp's stop-glass counts as a
+  bounced ray, so the sky marker behind the glass is hidden, `sky_mask` is 0 there, the tone step paints no picture and the pixel shows the raw
+  film sky (the glow plus `kt` × the sky); 0.6.0's archglass glow passed the camera ray on about three samples in four, so the picture showed
+  through it. The same mechanism hides an unlit material and another lamp's glow behind glowing glass. Faint glowing glass (Example7's teal
+  hanging shade, planned 35 to 46, “faint by day”) and a lamp against a window in twilight are where it shows; bright glass clips to white with
+  or without it. **A real view, GPU, 0.7.0:** Example7's kitchen pendant (`light-456eb6a1`, `g3961`, planned 35) seen from the doorway, against the
+  garden door (`Slider window`), by day: camera at (6.0, −4.6, 1.75) m looking at (6.87, −2.08, 1.9) m, 45°, the `example7-lamps-day` package with only
+  its `camera` changed (`...\20261127-041543\plan6-sky-behind-glass\gpu\` glow on, 67 samples, and `gpu-noglow\`, `--no-glow`, 70 samples; both
+  `done` on the GPU, 1024 × 768 Standard). Of the 7,431 pixels where the shade differs between the two, 3,694 have the painted sky behind them with
+  the glow off: there `sky_mask` is 0.01 with the glow on and 0.96 off, and `final.png` reads (169, 197, 252) with the glow on against (116, 153, 188)
+  off, the painted sky beside the shade being (163, 176, 191): the glow-on shade is a flat, pale-blue patch brighter than the sky it hangs against
+  (luma 195 against 174), where clear teal glass reads darker (147). The frame, glow on | glow off with a 3× crop of each:
+  `20261127-041543\plan6-frames\sky-behind-glass.png`. **Choose:** merge and backlog it (it is in `docs/scene-contract.md` §8 “Behind glowing
+  glass” and the backlog's “From Plan 6”, with the review's two fix directions: a second sky marker that bounced rays see after a specular event,
+  in its own light group, with the sky's radiance behind stop-glass taken out of `INDIRECT_SPECULAR`; or `skymark` visible to indirect specular, then
+  handling mirror and archglass reflections), or fix it first (a small design; the review's CPU probe becomes its WSL regression test).
 - **EX4 (the exposure rule on a lamp-lit night) was not asked** (ruling 12): no crop carries it.
 - **The proposals for the workbook** (`docs/requirements/review.md` §10): [AC-11-4] and [AC-12-3] amended, [TH-54] 0.95 to 1.05
   (`checks.glowPlannedMin` and `glowPlannedMax`), with this round's figures; **[TH-11] is not moved**: the step there was 0.912 for the room and

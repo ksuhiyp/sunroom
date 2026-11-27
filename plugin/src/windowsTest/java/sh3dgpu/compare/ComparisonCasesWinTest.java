@@ -77,30 +77,36 @@ class ComparisonCasesWinTest {
   }
 
   /**
-   * Plan 3's two cases, the riskiest for white balance (spec §5.6): golden-hour warmth, and mixed light at dusk. They
-   * were the last cases until Plan 4 put its three lamp cases after them, so they are found by id, not at the end.
+   * Plan 3's two cases, the riskiest for white balance (spec §5.6): golden-hour warmth, and mixed light at dusk, and
+   * Plan 6's third, {@code example7-twilight} (spec §6.8), right after dusk. They were the last cases until Plan 4 put
+   * its three lamp cases after them, so they are found by id, not at the end.
    */
   @Test
   @Tag("UC-41")
   void UC_41_lowSunAndDuskAreExample7VariantsAfterTheOthers() throws IOException {
     List<Case> cases = ComparisonCases.all(GOLDEN);
-    int last = indexOf(cases, "example7-dusk");
-    assertEquals("modern-flat-night-ceiling-off", cases.get(last - 2).id());
-    assertEquals("example7-low-sun", cases.get(last - 1).id());
-    assertEquals("example7-dusk", cases.get(last).id());
+    int last = indexOf(cases, "example7-twilight");
+    assertEquals("modern-flat-night-ceiling-off", cases.get(last - 3).id());
+    assertEquals("example7-low-sun", cases.get(last - 2).id());
+    assertEquals("example7-dusk", cases.get(last - 1).id());
+    assertEquals("example7-twilight", cases.get(last).id());
     Case example7 = find(cases, "example7");
-    for (Case variant : cases.subList(last - 1, last + 1)) {
+    for (Case variant : cases.subList(last - 2, last + 1)) {
       assertEquals(example7.homeFile(), variant.homeFile(), variant.id() + ": Example7's home");
       assertEquals(example7.sha256(), variant.sha256());
       assertFalse(variant.isNight(), variant.id() + ": the sun is up");
     }
-    assertEquals(ComparisonCases.LOW_SUN, cases.get(last - 1).variant());
-    assertEquals(ComparisonCases.DUSK, cases.get(last).variant());
-    assertNull(cases.get(last - 1).ceilingLights(), "the low sun keeps the home's lights as saved");
-    assertTrue(cases.get(last - 1).referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)
+    assertEquals(ComparisonCases.LOW_SUN, cases.get(last - 2).variant());
+    assertEquals(ComparisonCases.DUSK, cases.get(last - 1).variant());
+    assertEquals(ComparisonCases.TWILIGHT, cases.get(last).variant());
+    assertNull(cases.get(last - 2).ceilingLights(), "the low sun keeps the home's lights as saved");
+    assertEquals(Boolean.TRUE, cases.get(last).ceilingLights(), "the twilight case has the ceiling light on, as dusk");
+    assertTrue(cases.get(last - 2).referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)
         .endsWith("-" + ComparisonCases.LOW_SUN + "-home"), "its own reference, named by its variant word");
-    assertTrue(cases.get(last).referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)
+    assertTrue(cases.get(last - 1).referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)
         .endsWith("-" + ComparisonCases.DUSK + "-on"));
+    assertTrue(cases.get(last).referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)
+        .endsWith("-" + ComparisonCases.TWILIGHT + "-on"), "its own reference: -twilight-on");
   }
 
   @Test
@@ -134,27 +140,54 @@ class ComparisonCasesWinTest {
     assertEquals(ComparisonCases.CEILING_LIGHT_ON, clone.getEnvironment().getCeillingLightColor(), "ceiling light on");
   }
 
+  /**
+   * Plan 6 spec §6.8: the sun 2 degrees below the horizon is still on (sin(-2 deg) = -0.035 is above TH-11, -0.075), so
+   * the lamps are judged in a sky that is dusk's, not a night's; the ceiling light is on as for dusk, and the home's
+   * file is not touched.
+   */
+  @Test
+  @Tag("UC-41")
+  @Tag("AC-12-3")
+  void UC_41_theTwilightCaseSetsTheSunTo2DegreesBelowTheHorizonWithTheCeilingLightOn() throws Exception {
+    Case twilight = find(ComparisonCases.all(GOLDEN), "example7-twilight");
+    String before = PackageCheck.sha256(twilight.homeFile());
+    Home clone = example7Clone(twilight);
+    clone.getEnvironment().setCeillingLightColor(0);
+    WinTestKit.onEdt(() -> {
+      twilight.applyTo(clone);
+      return null;
+    });
+    double elevation = sunElevationDeg(clone);
+    assertEquals(ComparisonCases.TWILIGHT_ELEVATION_DEG, elevation, ELEVATION_TOLERANCE_DEG);
+    assertTrue(elevation < 0, "the sun is below the horizon: " + elevation + " degrees");
+    assertTrue(Math.sin(Math.toRadians(elevation)) > WinTestKit.threshold("TH-11"),
+        "the sun stays on (TH-11): " + elevation + " degrees");
+    assertEquals(ComparisonCases.CEILING_LIGHT_ON, clone.getEnvironment().getCeillingLightColor(), "ceiling light on");
+    assertEquals(before, PackageCheck.sha256(twilight.homeFile()), "the home file is untouched");
+  }
+
 
   private static final List<String> LAMP_CASES = Arrays.asList("example7-lamps-night", "example7-lamps-day",
       "alps-hotel-lamps-night");
 
   /**
-   * Plan 4's three lamp cases (spec §5.7) come right after Plan 3's dusk, in this order, each with its view; Example7's
-   * two share one view and differ in the time of day, and a view that moves moves the SunFlow reference's name with it
-   * (the name has no other trace of where the camera stands), while the name of a case with no view is Plan 2's.
+   * Plan 4's three lamp cases (spec §5.7) come right after Plan 3's dusk and Plan 6's twilight, in this order, each with
+   * its view; Example7's two share one view and differ in the time of day, and a view that moves moves the SunFlow
+   * reference's name with it (the name has no other trace of where the camera stands), while the name of a case with no
+   * view is Plan 2's.
    * {@code modern-flat-lamps-night}, the fourth of the spec, is not in the run (see the next test).
    */
   @Test
   @Tag("UC-41")
   @Tag("AC-11-4")
-  void UC_41_theLampCasesComeAfterDuskWithTheirViews() throws IOException {
+  void UC_41_theLampCasesComeAfterTwilightWithTheirViews() throws IOException {
     List<Case> cases = ComparisonCases.all(GOLDEN);
-    int dusk = indexOf(cases, "example7-dusk");
+    int twilight = indexOf(cases, "example7-twilight");
     List<String> after = new ArrayList<String>();
-    for (Case comparison : cases.subList(dusk + 1, cases.size())) {
+    for (Case comparison : cases.subList(twilight + 1, cases.size())) {
       after.add(comparison.id());
     }
-    assertEquals(LAMP_CASES, after, "the lamp cases, and nothing else, follow dusk");
+    assertEquals(LAMP_CASES, after, "the lamp cases, and nothing else, follow twilight");
 
     Case example7 = find(cases, "example7");
     Case modernFlat = find(cases, "modern-flat");

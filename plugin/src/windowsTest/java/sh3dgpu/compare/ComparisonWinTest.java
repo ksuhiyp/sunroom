@@ -101,7 +101,7 @@ class ComparisonWinTest {
   private static final String PRESET = "standard";
   private static final String TONEMAP = "auto";
   private static final String CASE_FILE = "case.json";
-  /** The low-sun and dusk packages export the sun within this of its target elevation (Plan 3 Task 10). */
+  /** The low-sun, dusk and twilight packages export the sun within this of its target elevation (Plan 3 Task 10). */
   private static final double SUN_ELEVATION_TOLERANCE_DEG = 1;
   /** A lamp case's exported camera is at its view within a millimetre ... */
   private static final double VIEW_POSITION_TOLERANCE_M = 0.001;
@@ -309,10 +309,13 @@ class ComparisonWinTest {
           comparison.id() + ": the night package exports sun.enabled false");
     }
     boolean lowSun = ComparisonCases.LOW_SUN.equals(comparison.variant());
-    if (lowSun || ComparisonCases.DUSK.equals(comparison.variant())) {
+    boolean twilight = ComparisonCases.TWILIGHT.equals(comparison.variant());
+    if (lowSun || twilight || ComparisonCases.DUSK.equals(comparison.variant())) {
+      // twilight: below the horizon, but sin(-2 degrees) is above TH-11, so the sun is on (Plan 6 spec §6.8)
       JsonNode sun = PackageCheck.readJson(folder).path("environment").path("sun");
       assertTrue(sun.path("enabled").asBoolean(false), comparison.id() + ": the sun is on");
-      assertEquals(lowSun ? ComparisonCases.LOW_SUN_ELEVATION_DEG : ComparisonCases.DUSK_ELEVATION_DEG,
+      assertEquals(lowSun ? ComparisonCases.LOW_SUN_ELEVATION_DEG
+              : twilight ? ComparisonCases.TWILIGHT_ELEVATION_DEG : ComparisonCases.DUSK_ELEVATION_DEG,
           sun.path("elevation_deg").asDouble(), SUN_ELEVATION_TOLERANCE_DEG, comparison.id() + ": the sun's elevation");
     }
     if (comparison.view() != null) {

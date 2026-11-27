@@ -35,8 +35,9 @@ import sh3dgpu.exporter.PackageCheck;
  * (ceiling light on) makes the A/B pair of AC-19-1, and Modern Flat at night with its ceiling light off, the night pair
  * the ceiling light is judged on (its on/off difference and its shadows: by day the sun and the sky outweigh it; look
  * fixes design §6.4); and since Plan 3 two Example7 variants that test white balance where it is riskiest (spec §5.6):
- * a low sun ({@link #LOW_SUN}, golden-hour warmth) and dusk with the lamps on ({@link #DUSK}, mixed light); and since
- * Plan 4 four lamp cases, each with a {@link View} that aims the camera at lamps (spec §5.7; chosen with
+ * a low sun ({@link #LOW_SUN}, golden-hour warmth) and dusk with the lamps on ({@link #DUSK}, mixed light); since
+ * Plan 6 a third, twilight with the lamps on ({@link #TWILIGHT}, the sun 2 degrees below the horizon: a lamp-lit
+ * dusk); and since Plan 4 four lamp cases, each with a {@link View} that aims the camera at lamps (spec §5.7; chosen with
  * tools/lamp_views.py): Example7 by night and by day, Modern Flat by night and Alps Hotel by night. A variant or a view
  * changes the snapshot clone only, never the home or its file. {@link #calibration}
  * gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
@@ -60,10 +61,20 @@ public final class ComparisonCases {
   public static final String LOW_SUN = "lowsun";
   /** The camera's own date when the sun first drops to {@link #DUSK_ELEVATION_DEG}, with the ceiling light on. */
   public static final String DUSK = "dusk";
+  /**
+   * The camera's own date when the sun first drops to {@link #TWILIGHT_ELEVATION_DEG} (below the horizon, after sunset),
+   * with the ceiling light on as for dusk (Plan 6 spec §6.8).
+   */
+  public static final String TWILIGHT = "twilight";
   /** LuxCore's sun is r/g 1.86 at about 15 degrees (look diagnosis): golden-hour warmth to be judged. */
   static final double LOW_SUN_ELEVATION_DEG = 15;
   /** Still above TH-11, so the sun stays on, with the lamps lit: the mixed light D4 was chosen for. */
   static final double DUSK_ELEVATION_DEG = 4;
+  /**
+   * Below the horizon, yet the sun stays on: sin(-2 degrees) = -0.035 is above TH-11 (-0.075), which turns the sun off
+   * (SunSky). The sky is dim and the lamps are the room's light: the dusk the lamps are judged in (Plan 6 spec §6.8).
+   */
+  static final double TWILIGHT_ELEVATION_DEG = -2;
   private static final long MINUTE_MS = 60_000L;
   private static final int MINUTES_A_DAY = 24 * 60;
   /** The colour SH3D's photo panel gives the ceiling light when its checkbox is ticked (swing/PhotoPanel.java:449). */
@@ -121,7 +132,7 @@ public final class ComparisonCases {
      * @param id the case's id, unique among the cases: a home's id, or the home's id and the variant
      * @param homeFile the {@code .sh3d} file
      * @param sha256 its SHA-256, lowercase hex
-     * @param variant {@link #DAY}, {@link #NIGHT}, {@link #LOW_SUN} or {@link #DUSK}
+     * @param variant {@link #DAY}, {@link #NIGHT}, {@link #LOW_SUN}, {@link #DUSK} or {@link #TWILIGHT}
      * @param ceilingLights the ceiling light on or off, or null for the home's own setting
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
@@ -147,9 +158,9 @@ public final class ComparisonCases {
 
     private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                  CalibrationCase calibration, View view) {
-      if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK).contains(variant)) {
+      if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK, TWILIGHT).contains(variant)) {
         throw new IllegalArgumentException("Variant '" + variant + "' of " + id
-            + " is not day, night, lowsun or dusk");
+            + " is not day, night, lowsun, dusk or twilight");
       }
       if (sha256 == null || !sha256.matches("[0-9a-f]{64}")) {
         throw new IllegalArgumentException("SHA-256 '" + sha256 + "' of " + id + " is not 64 lowercase hex digits");
@@ -224,7 +235,7 @@ public final class ComparisonCases {
      * the clone's camera, the one SunFlow and the exporter render, is set to {@link #NIGHT_HOUR}:00 on its own date.
      * SH3D stores a camera time as the compass zone's wall clock read in a UTC calendar ({@code Camera.getTime},
      * converted with {@code Camera.convertTimeToTimeZone}, model/Camera.java:291-303), so the hour is set in UTC.
-     * Low sun and dusk: the time {@link #timeForElevation} gives for their elevation. Ceiling: the clone's ceiling light
+     * Low sun, dusk and twilight: the time {@link #timeForElevation} gives for their elevation. Ceiling: the clone's ceiling light
      * colour as the photo panel's checkbox sets it (swing/PhotoPanel.java:449).
      */
     public void applyTo(Home clone) {
@@ -240,9 +251,9 @@ public final class ComparisonCases {
         observer.setFieldOfView(view.fieldOfView());
         clone.setCamera(observer);
       }
-      if (LOW_SUN.equals(variant) || DUSK.equals(variant)) {
-        clone.getCamera().setTime(timeForElevation(clone,
-            LOW_SUN.equals(variant) ? LOW_SUN_ELEVATION_DEG : DUSK_ELEVATION_DEG));
+      if (LOW_SUN.equals(variant) || DUSK.equals(variant) || TWILIGHT.equals(variant)) {
+        clone.getCamera().setTime(timeForElevation(clone, LOW_SUN.equals(variant) ? LOW_SUN_ELEVATION_DEG
+            : DUSK.equals(variant) ? DUSK_ELEVATION_DEG : TWILIGHT_ELEVATION_DEG));
       }
       if (isNight()) {
         Camera camera = clone.getCamera();
@@ -398,7 +409,8 @@ public final class ComparisonCases {
   /**
    * Every comparison case, in order: the required golden homes, the local homes, then {@code example7-night},
    * {@code modern-flat-night}, {@code modern-flat-ceiling-off}, {@code modern-flat-night-ceiling-off},
-   * {@code example7-low-sun}, {@code example7-dusk} and the three lamp cases, each with its {@link View}:
+   * {@code example7-low-sun}, {@code example7-dusk}, {@code example7-twilight} and the three lamp cases, each with
+   * its {@link View}:
    * {@code example7-lamps-night}, {@code example7-lamps-day} (the same view by day) and {@code alps-hotel-lamps-night}.
    * {@code modern-flat-lamps-night} is not among them ({@link #MODERN_FLAT_LAMPS}).
    *
@@ -431,6 +443,7 @@ public final class ComparisonCases {
             Boolean.FALSE),
         new Case(EXAMPLE7 + "-low-sun", example7.homeFile(), example7.sha256(), LOW_SUN, null),
         new Case(EXAMPLE7 + "-dusk", example7.homeFile(), example7.sha256(), DUSK, Boolean.TRUE),
+        new Case(EXAMPLE7 + "-twilight", example7.homeFile(), example7.sha256(), TWILIGHT, Boolean.TRUE),
         new Case(EXAMPLE7 + "-lamps-night", example7.homeFile(), example7.sha256(), NIGHT, null, EXAMPLE7_LAMPS),
         new Case(EXAMPLE7 + "-lamps-day", example7.homeFile(), example7.sha256(), DAY, null, EXAMPLE7_LAMPS),
         new Case(ALPS_HOTEL + "-lamps-night", alpsHotel.homeFile(), alpsHotel.sha256(), NIGHT, null,

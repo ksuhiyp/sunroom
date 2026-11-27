@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sh3d-gpu roadmap</title>
+<!-- The data block is the only part Claude edits: one item per line, and every "<" inside a string
+     is written as \u003c (a raw one would end or confuse the block). It sits in the head, which this
+     page's style makes visible, so a browser without scripts still shows the raw data. -->
+<script type="application/json" id="data">
+{"version":1,"updated":"2026-11-27",
+"phases":[
+{"phase":0,"title":"Sample: research and decisions","milestone":"Sample: the approach is chosen","budget":null,"plans":[]},
+{"phase":1,"title":"Sample: first GPU image","milestone":"Sample: one home renders on the GPU","budget":null,"plans":[]},
+{"phase":2,"title":"Sample: visual quality","milestone":"Sample: the gate, a side-by-side look review on the five homes","budget":{"plans":["P2-7","P2-8","P2-9"],"setBy":"Suhayb","date":"2026-11-27"},"plans":[
+{"id":"P2-7","title":"Sample: lenses","goal":"Sample: fisheye, panorama and depth of field, with the sky-colour guard for non-pinhole cameras.","items":["BL-001","BL-002"],"size":"M","targetWeek":"2026-W49","status":"next"},
+{"id":"P2-8","title":"Sample: gate dry run","goal":"Sample: judge the gate pack on the five homes as the gate will be, and list the fails.","items":["BL-003"],"size":"S","targetWeek":"2026-W51","status":"planned"},
+{"id":"P2-9","title":"Sample: gate fixes","goal":"Sample: one plan for the dry run's fails.","items":[],"size":"M","targetWeek":"2027-W02","status":"planned"}
+]},
+{"phase":3,"title":"Sample: ship locally","milestone":"Sample: Suhayb installs and renders from the plugin","budget":null,"plans":[
+{"id":"P3-1","title":"Sample: installer and first run","goal":"Sample: a plan proposed from the phase plan; no budget yet.","items":[],"size":"L","targetWeek":"2027-W10","status":"proposed"}
+]},
+{"phase":4,"title":"Sample: cloud MVP","milestone":"Sample: a render runs in the cloud","budget":null,"plans":[]}
+],
+"done":[
+{"id":"P0-1","title":"Sample: research and decisions","phase":0,"started":"2026-10-05","merged":"2026-10-09","commit":"0000001","origin":"roadmap plan"},
+{"id":"P1-1","title":"Sample: first GPU image","phase":1,"started":"2026-11-02","merged":"2026-11-13","commit":"0000002","origin":"roadmap plan"},
+{"id":"P2-1","title":"Sample: speed and framing","phase":2,"started":"2026-11-16","merged":"2026-11-20","commit":"0000003","origin":"roadmap plan"},
+{"id":"P2-5","title":"Sample: sampling noise","phase":2,"started":"2026-11-24","merged":"2026-11-25","commit":"0000004","origin":"finding plan"},
+{"id":"P2-6","title":"Sample: lamps that read as lit","phase":2,"started":"2026-11-25","merged":"2026-11-27","commit":"0000005","origin":"finding plan"}
+],
+"backtest":[
+{"plan":"P2-5","finding":"Sample: noise left in dark rooms","gateCriterion":"Sample: noise at the five homes","wouldFail":true,"note":"Sample data. Would have failed the gate, so the plan was fair to take; the budget still lists it."},
+{"plan":"P2-6","finding":"Sample: sky behind glowing glass","gateCriterion":null,"wouldFail":false,"note":"Sample data. No gate criterion names it; a P1 in the backlog instead."}
+],
+"changelog":[
+{"date":"2026-11-26","text":"Sample line: an older checkpoint, drawn below the newer one."},
+{"date":"2026-11-27","text":"Sample data; replaced by the first content."}
+]}
+</script>
+<style>
+/* Colours are variables; the dark set follows the system setting; print is always light. */
+:root {
+  --bg: #f5f6f8; --fg: #1c2230; --muted: #5b6475; --line: #d6dae2; --card: #ffffff; --head: #eceff4;
+  --accent: #1f5fd1; --accent-bg: #e1eafb;
+  --bad: #a8231b; --bad-bg: #fde5e3;
+  --warn: #85530a; --warn-bg: #fdefd0;
+  --ok: #1b6e3f; --ok-bg: #ddf2e5;
+  --neutral: #465063; --neutral-bg: #e6eaf0;
+  --bar-roadmap: #2a64b8; --bar-finding: #9a5b00; --bar-fg: #ffffff;
+  --today: #d4351c; --today-bg: rgba(212, 53, 28, .09);
+  color-scheme: light;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --fg: #e3e7ef; --muted: #98a2b4; --line: #2d3441; --card: #1a1f28; --head: #222836;
+    --accent: #8db0ff; --accent-bg: #1d2a47;
+    --bad: #ff9f96; --bad-bg: #402220;
+    --warn: #f0c46a; --warn-bg: #3a2d12;
+    --ok: #7fd8a0; --ok-bg: #16301f;
+    --neutral: #b6bfce; --neutral-bg: #272d3a;
+    --bar-roadmap: #7aa8ee; --bar-finding: #e8b25a; --bar-fg: #0f1520;
+    --today: #ff8a73; --today-bg: rgba(255, 138, 115, .12);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); }
+/* Without scripts the raw data is the page: show the head's data block as text. */
+head { display: block; }
+#data { display: block; white-space: pre-wrap; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 0; padding: 1rem 1.25rem; background: var(--card); border-bottom: 1px solid var(--line); }
+header.top, main, noscript { max-width: 1400px; margin: 0 auto; padding-left: 1.25rem; padding-right: 1.25rem; }
+header.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1.5rem; padding-top: 1rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+h2 { margin: 2rem 0 .5rem; font-size: 1.2rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line); }
+h3 { margin: 0 0 .3rem; font-size: 1.05rem; }
+h4 { margin: 1rem 0 .3rem; font-size: .95rem; color: var(--muted); }
+nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+nav a { font-weight: 600; }
+.muted { color: var(--muted); }
+.hint { margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); }
+.error { position: fixed; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 100; width: min(60rem, calc(100% - 2rem)); margin: 0; padding: .75rem 1rem; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .3); }
+code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: .92em; }
+
+.tag, .pill { display: inline-block; padding: 0 .55em; border-radius: 999px; font-size: .78rem; font-weight: 600; line-height: 1.5; white-space: nowrap; color: var(--chip-fg, var(--neutral)); background: var(--chip-bg, var(--neutral-bg)); }
+.tag { margin-left: .5rem; vertical-align: .1em; }
+.next, .state-current { --chip-fg: var(--accent); --chip-bg: var(--accent-bg); }
+.planned, .state-later { --chip-fg: var(--warn); --chip-bg: var(--warn-bg); }
+.proposed { --chip-fg: var(--neutral); --chip-bg: var(--neutral-bg); }
+.state-complete, .is-done { --chip-fg: var(--ok); --chip-bg: var(--ok-bg); }
+.origin-finding, .fail { --chip-fg: var(--bad); --chip-bg: var(--bad-bg); }
+.origin-roadmap, .pass { --chip-fg: var(--ok); --chip-bg: var(--ok-bg); }
+
+/* Now */
+.now { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 1rem 1.25rem; }
+.now dl { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1.25rem; margin: 0; }
+.now dt { color: var(--muted); }
+.now dd { margin: 0; }
+.now .big { font-size: 1.1rem; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chips a, .chips span { text-decoration: none; }
+
+/* Timeline: one grid, a label column and one column per week */
+.scroller { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.tl { display: grid; grid-template-columns: 15rem repeat(var(--weeks), minmax(3.1rem, 1fr)); position: relative; font-size: .8rem; }
+.tl .corner, .tl .wk { background: var(--head); border-bottom: 1px solid var(--line); }
+.tl .corner { position: sticky; left: 0; z-index: 4; padding: .4rem .6rem; font-weight: 600; }
+.tl .wk { display: flex; flex-direction: column; align-items: center; padding: .25rem 0; border-left: 1px solid var(--line); line-height: 1.25; min-width: 0; }
+.tl .wk .wn { font-weight: 700; }
+.tl .wk .wd, .tl .wk .wy { color: var(--muted); font-size: .7rem; white-space: nowrap; }
+.tl .wk .wy { min-height: .9rem; }
+.tl .wk.now { background: var(--today-bg); box-shadow: inset 0 -3px 0 var(--today); }
+.tl .lab { position: sticky; left: 0; z-index: 3; background: var(--card); padding: .3rem .6rem; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl .lab .pid { font-weight: 700; margin-right: .4rem; }
+.tl .lab.rowhead { background: var(--head); font-weight: 700; }
+.tl .lane { border-bottom: 1px solid var(--line); background-image: linear-gradient(to right, var(--line) 1px, transparent 1px); background-size: calc(100% / var(--weeks)) 100%; }
+.tl .lane.rowhead { background-color: var(--head); }
+.tl .bar, .tl .mark { z-index: 1; align-self: center; margin: .22rem 2px; height: 1.35rem; line-height: 1.35rem; border-radius: 4px; padding: 0 .35rem; overflow: hidden; white-space: nowrap; font-size: .72rem; font-weight: 700; text-align: center; }
+.tl .bar.roadmap, .legend .sw.roadmap { background: var(--bar-roadmap); color: var(--bar-fg); }
+.tl .bar.finding, .legend .sw.finding { background: var(--bar-finding); color: var(--bar-fg); }
+.tl .mark { background: var(--card); color: var(--fg); border: 2px solid var(--neutral); }
+.tl .mark.next { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+.tl .mark.planned { border-color: var(--warn); color: var(--warn); }
+.tl .mark.proposed { border-style: dashed; border-color: var(--neutral); color: var(--neutral); }
+.tl .nowband { z-index: 2; pointer-events: none; background: var(--today-bg); border-left: 2px solid var(--today); border-right: 2px solid var(--today); }
+.legend { display: flex; flex-wrap: wrap; gap: .3rem 1.25rem; list-style: none; padding: 0; margin: .6rem 0 0; font-size: .82rem; color: var(--muted); }
+.legend .sw { display: inline-block; width: 1.4rem; height: .8rem; border-radius: 3px; vertical-align: -.1em; margin-right: .35rem; }
+.legend .sw.mark { border: 2px solid var(--neutral); background: var(--card); }
+.legend .sw.mark.next { border-color: var(--accent); background: var(--accent-bg); }
+.legend .sw.mark.planned { border-color: var(--warn); }
+.legend .sw.mark.proposed { border-style: dashed; }
+.legend .sw.today { background: var(--today-bg); border-left: 2px solid var(--today); border-right: 2px solid var(--today); border-radius: 0; }
+
+/* Phases and plans */
+.phase { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .9rem 1.25rem; margin-bottom: .9rem; }
+.phase.current { border-left: 4px solid var(--accent); }
+.phase p { margin: .25rem 0; }
+ol.plans { list-style: none; counter-reset: plan; margin: .5rem 0 0; padding: 0; display: grid; gap: .5rem; }
+li.plan { counter-increment: plan; border: 1px solid var(--line); border-radius: 6px; padding: .5rem .8rem .5rem 2.4rem; position: relative; background: var(--bg); }
+li.plan::before { content: counter(plan); position: absolute; left: .7rem; top: .5rem; font-weight: 700; color: var(--muted); }
+li.plan.status-next { border-color: var(--accent); }
+li.plan.finished { color: var(--muted); }
+li.plan .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .6rem; }
+li.plan .pid { font-weight: 700; }
+li.plan .ptitle { font-weight: 600; }
+li.plan .tag { margin-left: 0; }
+li.plan p { margin: .2rem 0 0; }
+.plan:target, li.plan.hit { outline: 3px solid var(--accent); }
+
+/* Tables */
+.tablewrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .87rem; }
+th, td { padding: .4rem .6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+thead th { background: var(--head); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+td.nowrap { white-space: nowrap; }
+td.title { font-weight: 600; }
+tr.hit td { background: var(--accent-bg); }
+ul.log { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+ul.log li { padding: .45rem .8rem; border-bottom: 1px solid var(--line); display: flex; gap: 1rem; }
+ul.log li:last-child { border-bottom: 0; }
+ul.log .date { font-family: ui-monospace, Consolas, monospace; color: var(--muted); white-space: nowrap; }
+
+@media (max-width: 700px) {
+  .now dl { grid-template-columns: 1fr; gap: 0; }
+  .now dd { margin-bottom: .5rem; }
+  .tl { grid-template-columns: 8rem repeat(var(--weeks), minmax(3.1rem, 1fr)); }
+}
+@media print {
+  @page { size: landscape; margin: 12mm; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { background: #fff; color: #000; font-size: 9.5pt; }
+  #data, nav { display: none; }
+  a { color: inherit; text-decoration: none; }
+  header.top, main { max-width: none; padding: 0; }
+  .scroller, .tablewrap { overflow: visible; }
+  .tl { grid-template-columns: 11rem repeat(var(--weeks), minmax(1.5rem, 1fr)); font-size: 7.5pt; }
+  .tl .lab, .tl .corner { position: static; }
+  .tl .wk .wd { display: none; }
+  .tl .bar, .tl .mark { padding: 0; font-size: 6.5pt; }
+  .phase, li.plan, tr, ul.log li, .now { break-inside: avoid; }
+  h2 { break-after: avoid; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>sh3d-gpu roadmap</h1>
+  <nav>
+    <a href="backlog.html">Backlog</a>
+    <a href="#now">Now</a><a href="#timeline">Timeline</a><a href="#phases">Phases</a>
+    <a href="#done">Done</a><a href="#backtest">Back-test</a><a href="#changelog">Change log</a>
+  </nav>
+  <span id="updated" class="muted"></span>
+</header>
+<noscript><p>This page draws its tables and timeline with a small script, and your browser has scripts turned off. The raw data is shown above.</p></noscript>
+<p id="error" class="error" role="alert" hidden></p>
+<main>
+  <section id="now" aria-labelledby="now-h"><h2 id="now-h">Now</h2><div id="now-body"></div></section>
+  <section id="timeline" aria-labelledby="timeline-h">
+    <h2 id="timeline-h">Timeline</h2>
+    <p class="hint">One column per week; scroll sideways for more weeks. Done plans run from the week they started to the week they merged; plans still to do sit at their target week. Targets are re-estimated at each checkpoint: they are targets, not promises.</p>
+    <div id="timeline-body"></div>
+  </section>
+  <section id="phases" aria-labelledby="phases-h">
+    <h2 id="phases-h">Phases and plan budgets</h2>
+    <p class="hint">A budget is the fixed list of plans before a phase's gate, in order. Findings go to the backlog and never add a plan to it; only the owner changes a budget.</p>
+    <div id="phases-body"></div>
+  </section>
+  <section id="done" aria-labelledby="done-h"><h2 id="done-h">Done</h2><div id="done-body"></div></section>
+  <section id="backtest" aria-labelledby="backtest-h">
+    <h2 id="backtest-h">Back-test</h2>
+    <p class="hint">Each finding that started a plan, checked against the gate's criteria afterwards. A record of how the project drifted, not a rule.</p>
+    <div id="backtest-body"></div>
+  </section>
+  <section id="changelog" aria-labelledby="changelog-h"><h2 id="changelog-h">Change log</h2><div id="changelog-body"></div></section>
+</main>
+<script>
+'use strict';
+var dataNode = document.getElementById('data');
+var data = null;
+var phases = [];     // phases in number order
+var doneById = {};   // finished plans by id
+var openById = {};   // plans still to do by id
+var current = null;  // the lowest-numbered phase with an open plan
+
+var DAY = 86400000;
+var WEEK = 7 * DAY;
+var MONDAY0 = Date.UTC(1970, 0, 5); // a Monday: weeks are counted from it
+var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// ---- small helpers: text goes in only as text nodes
+function el(tag, className, text) {
+  var node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function put(parent) {
+  for (var i = 1; i < arguments.length; i++) {
+    var kid = arguments[i];
+    parent.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+  }
+  return parent;
+}
+function link(href, label, className) {
+  var a = el('a', className || '', label);
+  a.setAttribute('href', href);
+  return a;
+}
+function field(id) { return document.getElementById(id); }
+function pad2(n) { return n < 10 ? '0' + n : String(n); }
+function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+function slug(text) { return String(text).replace(/[^A-Za-z0-9]+/g, '-'); }
+function byId(list) {
+  var map = {};
+  list.forEach(function (p) { map[p.id] = p; });
+  return map;
+}
+function backlogLinks(ids) {
+  var span = el('span');
+  ids.forEach(function (id, i) {
+    if (i) put(span, ', ');
+    put(span, link('backlog.html#' + encodeURIComponent(id), id));
+  });
+  return span;
+}
+
+// ---- weeks: a week is its number of weeks since Monday 5 Jan 1970, so they sort and subtract
+function dayMs(isoDate) {
+  var p = isoDate.split('-').map(Number);
+  return Date.UTC(p[0], p[1] - 1, p[2]);
+}
+function weekOfMs(ms) { return Math.floor((ms - MONDAY0) / WEEK); }
+function weekOfDate(isoDate) { return weekOfMs(dayMs(isoDate)); }
+function weekOfIso(isoWeek) { // "2026-W48": week 1 is the week with 4 January in it
+  var p = isoWeek.split('-W').map(Number);
+  var jan4 = Date.UTC(p[0], 0, 4);
+  var monday = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY;
+  return weekOfMs(monday) + p[1] - 1;
+}
+function thursdayOf(week) { return new Date(MONDAY0 + week * WEEK + 3 * DAY); }
+function isoWeekNumber(week) {
+  var thursday = thursdayOf(week);
+  return Math.floor((thursday.getTime() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / WEEK) + 1;
+}
+function isoWeekName(week) { return thursdayOf(week).getUTCFullYear() + '-W' + pad2(isoWeekNumber(week)); }
+function mondayText(week) {
+  var monday = new Date(MONDAY0 + week * WEEK);
+  return monday.getUTCDate() + ' ' + MONTHS[monday.getUTCMonth()];
+}
+// Today, from the viewer's clock (their calendar date, not UTC).
+var now = new Date();
+var todayText = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+var todayWeek = weekOfDate(todayText);
+
+// ---- plans
+function planStatus(id) { return doneById[id] ? 'done' : (openById[id] ? openById[id].status : 'missing'); }
+function orderedPlans(phase) { // budget order first, then the rest in the order written
+  var ids = phase.budget ? phase.budget.plans : [];
+  function rank(p) { var i = ids.indexOf(p.id); return i < 0 ? ids.length : i; }
+  return phase.plans.slice().sort(function (a, b) { return rank(a) - rank(b); });
+}
+function originClass(plan) { return plan.origin === 'finding plan' ? 'origin-finding' : 'origin-roadmap'; }
+
+function drawPlan(plan) {
+  var li = el('li', 'plan status-' + plan.status);
+  li.id = plan.id;
+  put(li, put(el('div', 'head'),
+    el('span', 'pid', plan.id), el('span', 'ptitle', plan.title),
+    el('span', 'tag ' + slug(plan.status), plan.status),
+    el('span', 'tag', 'size ' + plan.size),
+    el('span', 'tag', 'target ' + plan.targetWeek)));
+  put(li, el('p', 'goal', plan.goal));
+  var takes = el('p', 'takes muted');
+  if (plan.items.length) put(takes, 'Takes ' + plural(plan.items.length, 'backlog item', 'backlog items') + ': ', backlogLinks(plan.items));
+  else put(takes, 'Takes no backlog items yet.');
+  return put(li, takes);
+}
+function drawDoneEntry(plan) { // a finished plan inside its phase's budget; its row is in the Done table
+  var li = el('li', 'plan finished');
+  return put(li, put(el('div', 'head'),
+    el('span', 'pid', plan.id), el('span', 'ptitle', plan.title),
+    el('span', 'tag is-done', 'done'),
+    el('span', 'tag ' + originClass(plan), plan.origin),
+    el('span', 'tag', 'merged ' + plan.merged)),
+    put(el('p', 'muted'), link('#' + encodeURIComponent(plan.id), 'See it in the Done table')));
+}
+function drawBudgetEntry(id) {
+  if (doneById[id]) return drawDoneEntry(doneById[id]);
+  if (openById[id]) return drawPlan(openById[id]);
+  return put(el('li', 'plan'), put(el('div', 'head'), el('span', 'pid', id), el('span', 'tag fail', 'no such plan')));
+}
+
+// ---- Now
+function drawNow() {
+  var box = field('now-body');
+  var card = el('div', 'now');
+  box.appendChild(card);
+  if (!current) {
+    put(card, el('p', '', 'No phase has an open plan.'));
+    return;
+  }
+  var next = current.plans.filter(function (p) { return p.status === 'next'; })[0] || current.plans[0];
+  var dl = el('dl');
+  function row(term, content) { put(dl, el('dt', '', term), put(el('dd'), content)); }
+  row('Current phase', el('span', 'big', 'Phase ' + current.phase + ': ' + current.title));
+  row('Milestone', current.milestone);
+  row('Next plan', put(el('span'),
+    link('#' + encodeURIComponent(next.id), next.id + ' ' + next.title, 'big'),
+    el('div', '', next.goal),
+    el('div', 'muted', 'size ' + next.size + ', target ' + next.targetWeek + ', ' +
+      plural(next.items.length, 'backlog item', 'backlog items'))));
+  if (current.budget) {
+    var chips = el('div', 'chips');
+    current.budget.plans.forEach(function (id) {
+      var status = planStatus(id);
+      var className = 'pill ' + (status === 'done' ? 'is-done' : slug(status));
+      var label = id + ' (' + status + ')';
+      chips.appendChild(openById[id] ? link('#' + encodeURIComponent(id), label, className) : el('span', className, label));
+    });
+    var finished = current.budget.plans.filter(function (id) { return doneById[id]; }).length;
+    row('Plan budget', put(el('span'), chips,
+      el('div', 'muted', finished + ' of ' + current.budget.plans.length + ' done. Set by ' +
+        current.budget.setBy + ' on ' + current.budget.date + '.')));
+  }
+  row('Today', 'Today is ' + todayText + ', week ' + isoWeekName(todayWeek) + ' (from this computer\'s clock).');
+  card.appendChild(dl);
+}
+
+// ---- Timeline
+function timelineRows() { // phase headings, then each phase's done plans and open plans
+  var numbers = phases.map(function (ph) { return ph.phase; });
+  data.done.forEach(function (p) { if (numbers.indexOf(p.phase) < 0) numbers.push(p.phase); });
+  numbers.sort(function (a, b) { return a - b; });
+  var rows = [];
+  numbers.forEach(function (n) {
+    var ph = phases.filter(function (x) { return x.phase === n; })[0];
+    var done = data.done.filter(function (p) { return p.phase === n; })
+      .sort(function (a, b) { return a.started.localeCompare(b.started); });
+    var open = ph ? orderedPlans(ph) : [];
+    if (!done.length && !open.length) return;
+    rows.push({ type: 'phase', text: 'Phase ' + n + (ph ? ': ' + ph.title : '') });
+    done.forEach(function (p) { rows.push({ type: 'done', plan: p }); });
+    open.forEach(function (p) { rows.push({ type: 'open', plan: p }); });
+  });
+  return rows;
+}
+function weekRange(rows) {
+  var weeks = [todayWeek];
+  rows.forEach(function (r) {
+    if (r.type === 'done') weeks.push(weekOfDate(r.plan.started), weekOfDate(r.plan.merged));
+    if (r.type === 'open') weeks.push(weekOfIso(r.plan.targetWeek));
+  });
+  return { first: Math.min.apply(null, weeks) - 1, last: Math.max.apply(null, weeks) + 1 };
+}
+function place(node, row, from, to) {
+  node.style.gridRow = String(row);
+  node.style.gridColumn = to === undefined ? String(from) : from + ' / ' + to;
+  return node;
+}
+function drawTimeline() {
+  var box = field('timeline-body');
+  var rows = timelineRows();
+  var range = weekRange(rows);
+  var first = range.first;
+  function col(week) { return week - first + 2; } // column 1 holds the labels
+  var grid = el('div', 'tl');
+  grid.style.setProperty('--weeks', String(range.last - first + 1));
+
+  grid.appendChild(place(el('div', 'corner', 'Plan'), 1, 1));
+  for (var w = first; w <= range.last; w++) {
+    var head = el('div', 'wk' + (w === todayWeek ? ' now' : ''));
+    var showYear = w === first || isoWeekNumber(w) === 1;
+    put(head, el('span', 'wy', showYear ? String(thursdayOf(w).getUTCFullYear()) : ''),
+      el('span', 'wn', 'W' + pad2(isoWeekNumber(w))), el('span', 'wd', mondayText(w)));
+    head.title = isoWeekName(w) + ', from Monday ' + mondayText(w) + (w === todayWeek ? ' (this week)' : '');
+    grid.appendChild(place(head, 1, col(w)));
+  }
+
+  var r = 2;
+  rows.forEach(function (row) {
+    var plan = row.plan;
+    var label = el('div', 'lab' + (row.type === 'phase' ? ' rowhead' : ''));
+    var lane = el('div', 'lane' + (row.type === 'phase' ? ' rowhead' : ''));
+    if (row.type === 'phase') {
+      label.textContent = row.text;
+    } else {
+      put(label, el('span', 'pid', plan.id), plan.title);
+      label.title = plan.id + ': ' + plan.title;
+    }
+    grid.appendChild(place(label, r, 1));
+    grid.appendChild(place(lane, r, 2, -1));
+    if (row.type === 'done') {
+      var a = weekOfDate(plan.started);
+      var b = weekOfDate(plan.merged);
+      var bar = el('div', 'bar ' + (plan.origin === 'finding plan' ? 'finding' : 'roadmap'), plan.id);
+      bar.title = plan.id + ' ' + plan.title + ': ' + plan.origin + ', ' + plan.started + ' to ' + plan.merged;
+      grid.appendChild(place(bar, r, col(Math.min(a, b)), col(Math.max(a, b)) + 1));
+    } else if (row.type === 'open') {
+      var mark = el('div', 'mark ' + slug(plan.status), plan.id);
+      mark.title = plan.id + ' ' + plan.title + ': ' + plan.status + ', target ' + plan.targetWeek;
+      grid.appendChild(place(mark, r, col(weekOfIso(plan.targetWeek))));
+    }
+    r++;
+  });
+  var band = place(el('div', 'nowband'), 1, col(todayWeek));
+  band.style.gridRow = '1 / ' + r;
+  band.setAttribute('aria-hidden', 'true');
+  grid.appendChild(band);
+
+  var scroller = put(el('div', 'scroller'), grid);
+  box.appendChild(scroller);
+  box.appendChild(drawLegend());
+  // open on this week: scroll so the this-week column is in the middle of what can be seen
+  scroller.scrollLeft = Math.max(0, band.offsetLeft - scroller.clientWidth / 2);
+}
+function drawLegend() {
+  var ul = el('ul', 'legend');
+  [
+    ['sw roadmap', 'done: roadmap plan'],
+    ['sw finding', 'done: finding plan'],
+    ['sw mark next', 'next plan'],
+    ['sw mark planned', 'planned'],
+    ['sw mark proposed', 'proposed'],
+    ['sw today', 'this week, ' + isoWeekName(todayWeek) + ' (from this computer\'s clock)']
+  ].forEach(function (entry) { put(ul, put(el('li'), el('span', entry[0]), entry[1])); });
+  return ul;
+}
+
+// ---- Phases
+function phaseState(ph) {
+  if (ph === current) return 'current';
+  if (ph.plans.length) return 'later';
+  return !current || ph.phase < current.phase ? 'complete' : 'later';
+}
+function drawPhase(ph) {
+  var state = phaseState(ph);
+  var art = el('article', 'phase ' + state);
+  art.id = 'phase-' + ph.phase;
+  put(art, put(el('h3'), 'Phase ' + ph.phase + ': ' + ph.title, el('span', 'tag state-' + state, state)));
+  put(art, put(el('p'), el('strong', '', 'Milestone: '), ph.milestone));
+  var inBudget = ph.budget ? ph.budget.plans : [];
+  if (ph.budget) {
+    put(art, el('p', 'muted', 'Budget set by ' + ph.budget.setBy + ' on ' + ph.budget.date + ', in this order:'));
+    var list = el('ol', 'plans');
+    inBudget.forEach(function (id) { list.appendChild(drawBudgetEntry(id)); });
+    art.appendChild(list);
+  }
+  var others = orderedPlans(ph).filter(function (p) { return inBudget.indexOf(p.id) < 0; });
+  if (others.length) {
+    put(art, el('h4', '', ph.budget ? 'Plans outside the budget' : 'Proposed plans (no budget yet)'));
+    var more = el('ol', 'plans');
+    others.forEach(function (p) { more.appendChild(drawPlan(p)); });
+    art.appendChild(more);
+  }
+  if (!ph.budget && !others.length) {
+    var finished = data.done.filter(function (p) { return p.phase === ph.phase; }).length;
+    put(art, el('p', 'muted', 'No open plans' +
+      (finished ? '; ' + plural(finished, 'plan', 'plans') + ' done in this phase (see Done below).' : '.')));
+  }
+  return art;
+}
+
+// ---- Done, Back-test, Change log
+function makeTable(headers) {
+  var table = el('table');
+  var tr = el('tr');
+  headers.forEach(function (h) { var th = el('th', '', h); th.setAttribute('scope', 'col'); tr.appendChild(th); });
+  table.appendChild(put(el('thead'), tr));
+  table.appendChild(el('tbody'));
+  return table;
+}
+function addRow(table, cells, id) {
+  var tr = el('tr');
+  if (id) tr.id = id;
+  cells.forEach(function (c) { tr.appendChild(put(el('td', c[0]), c[1])); });
+  table.lastChild.appendChild(tr);
+}
+function wrap(table) { return put(el('div', 'tablewrap'), table); }
+function drawDone() {
+  var box = field('done-body');
+  var list = data.done.slice().sort(function (a, b) {
+    return b.merged.localeCompare(a.merged) || b.started.localeCompare(a.started) || b.id.localeCompare(a.id);
+  });
+  var findings = list.filter(function (p) { return p.origin === 'finding plan'; }).length;
+  put(box, el('p', 'hint', plural(list.length, 'plan', 'plans') + ' done: ' + (list.length - findings) +
+    ' roadmap ' + (list.length - findings === 1 ? 'plan' : 'plans') + ', ' + findings + ' finding ' +
+    (findings === 1 ? 'plan' : 'plans') + '. Newest first. A finding plan started from the findings of the plan before it.'));
+  if (!list.length) return;
+  var table = makeTable(['Plan', 'Title', 'Phase', 'Started', 'Merged', 'Commit', 'Origin']);
+  list.forEach(function (p) {
+    var commit = el('code', '', p.commit.slice(0, 7));
+    commit.title = p.commit;
+    addRow(table, [
+      ['nowrap', el('strong', '', p.id)], ['title', p.title], ['nowrap', String(p.phase)],
+      ['nowrap', p.started], ['nowrap', p.merged], ['nowrap', commit],
+      ['nowrap', el('span', 'pill ' + originClass(p), p.origin)]
+    ], p.id);
+  });
+  box.appendChild(wrap(table));
+}
+function drawBacktest() {
+  var box = field('backtest-body');
+  if (!data.backtest.length) { put(box, el('p', 'muted', 'Nothing recorded.')); return; }
+  var table = makeTable(['Plan', 'Finding that started it', 'Gate criterion', 'Would it fail?', 'Note']);
+  data.backtest.forEach(function (b) {
+    addRow(table, [
+      ['nowrap', el('strong', '', b.plan)], ['title', b.finding],
+      ['', b.gateCriterion === null ? el('span', 'muted', 'none') : b.gateCriterion],
+      ['nowrap', el('span', 'pill ' + (b.wouldFail ? 'fail' : 'pass'), b.wouldFail ? 'would fail' : 'would pass')],
+      ['', b.note]
+    ]);
+  });
+  box.appendChild(wrap(table));
+}
+function drawChangelog() {
+  var box = field('changelog-body');
+  if (!data.changelog.length) { put(box, el('p', 'muted', 'Nothing recorded.')); return; }
+  var lines = data.changelog.map(function (line, index) { return { line: line, index: index }; });
+  lines.sort(function (a, b) { return b.line.date.localeCompare(a.line.date) || b.index - a.index; }); // newest first
+  var ul = el('ul', 'log');
+  lines.forEach(function (l) { ul.appendChild(put(el('li'), el('span', 'date', l.line.date), l.line.text)); });
+  box.appendChild(ul);
+}
+
+// ---- a link from the backlog (roadmap.html#P2-7) lands on that plan
+function hashId() {
+  try { return decodeURIComponent(location.hash.slice(1)); } catch (err) { return ''; }
+}
+function scrollToHash() {
+  var id = hashId();
+  var target = id ? field(id) : null;
+  if (!target || !(target.tagName === 'LI' || target.tagName === 'TR')) return;
+  target.className += ' hit';
+  target.scrollIntoView({ block: 'center' });
+}
+
+function start() {
+  data = JSON.parse(dataNode.textContent);
+  phases = data.phases.slice().sort(function (a, b) { return a.phase - b.phase; });
+  doneById = byId(data.done);
+  phases.forEach(function (ph) { ph.plans.forEach(function (p) { openById[p.id] = p; }); });
+  current = phases.filter(function (ph) { return ph.plans.length > 0; })[0] || null;
+
+  field('updated').textContent = 'Updated ' + data.updated;
+  drawNow();
+  drawTimeline();
+  phases.forEach(function (ph) { field('phases-body').appendChild(drawPhase(ph)); });
+  drawDone();
+  drawBacktest();
+  drawChangelog();
+  dataNode.hidden = true; // drawn: the raw block is only for a browser without scripts, or an error
+  scrollToHash();
+}
+try {
+  start();
+} catch (err) {
+  dataNode.hidden = false;
+  var box = field('error');
+  box.hidden = false;
+  box.textContent = 'This page could not draw its data (' + err.message + '). The raw data is shown on the page.';
+}
+</script>
+</body>
+</html>

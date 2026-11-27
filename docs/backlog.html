@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sh3d-gpu backlog</title>
+<!-- The data block is the only part Claude edits: one item per line, and every "<" inside a string
+     is written as \u003c (a raw one would end or confuse the block). It sits in the head, which this
+     page's style makes visible, so a browser without scripts still shows the raw data. -->
+<script type="application/json" id="data">
+{"version":1,"items":[
+{"id":"BL-001","title":"Sample: sky shows through glowing glass","kind":"bug","area":"look","phase":2,"priority":"P1","size":"M","status":"planned","slot":"P2-7","reqs":["AC-11-4"],"source":"Sample data, plan 6 follow-ups","note":"Sample data. Seen in the \u003ccase> with the sun behind the window; the page must show \u003c, > and & as plain text."},
+{"id":"BL-002","title":"Sample: fisheye lens","kind":"feature","area":"camera","phase":2,"priority":"P2","size":"M","status":"planned","slot":"P2-7","reqs":["UC-12"],"source":"Sample data, Phase 2 design","note":"Sample data. Keep the sky colour right for non-pinhole cameras; a note may even say \u003c/script> without breaking the page."},
+{"id":"BL-003","title":"Sample: gate pack script for the five homes","kind":"tool","area":"speed","phase":2,"priority":"P2","size":"S","status":"planned","slot":"P2-8","reqs":[],"source":"Sample data, roadmap design","note":"Sample data. R&D numbers go in the records, one line per home."},
+{"id":"BL-004","title":"Sample: tidy the noise threshold constants","kind":"debt","area":"noise","phase":3,"priority":"P3","size":"S","status":"open","slot":null,"reqs":[],"source":"Sample data, plan 5 backlog","note":"Sample data. Not needed for the gate."},
+{"id":"BL-005","title":"Sample: record render times per home","kind":"records","area":"speed","phase":3,"priority":"P2","size":"S","status":"open","slot":null,"reqs":["TH-50"],"source":"Sample data, plan 4 review","note":"Sample data. Evidence: docs/phase2-log.md."},
+{"id":"BL-006","title":"Sample: a queue for cloud render jobs","kind":"feature","area":"cloud","phase":4,"priority":"P3","size":"L","status":"open","slot":null,"reqs":["G1"],"source":"Sample data, Phase 4 idea","note":"Sample data. Bigger than one plan; gets its own roadmap entry later."},
+{"id":"BL-007","title":"Sample: lamp glass looks grey","kind":"bug","area":"lamps","phase":2,"priority":"P2","size":"S","status":"done","slot":"P2-6","reqs":["UC-41"],"source":"Sample data, plan 5 follow-ups","note":"Sample data. Done and hidden until \"show done and dropped\" is ticked."},
+{"id":"BL-008","title":"Sample: bloom filter on windows","kind":"feature","area":"look","phase":3,"priority":"P3","size":"M","status":"dropped","slot":null,"reqs":[],"source":"Sample data, plan 3 backlog","note":"Sample data. Dropped: nobody asked for it."}
+]}
+</script>
+<style>
+/* Colours are variables; the dark set follows the system setting; print is always light. */
+:root {
+  --bg: #f5f6f8; --fg: #1c2230; --muted: #5b6475; --line: #d6dae2; --card: #ffffff; --head: #eceff4;
+  --accent: #1f5fd1; --accent-bg: #e1eafb;
+  --bad: #a8231b; --bad-bg: #fde5e3;
+  --warn: #85530a; --warn-bg: #fdefd0;
+  --ok: #1b6e3f; --ok-bg: #ddf2e5;
+  --neutral: #465063; --neutral-bg: #e6eaf0;
+  color-scheme: light;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --fg: #e3e7ef; --muted: #98a2b4; --line: #2d3441; --card: #1a1f28; --head: #222836;
+    --accent: #8db0ff; --accent-bg: #1d2a47;
+    --bad: #ff9f96; --bad-bg: #402220;
+    --warn: #f0c46a; --warn-bg: #3a2d12;
+    --ok: #7fd8a0; --ok-bg: #16301f;
+    --neutral: #b6bfce; --neutral-bg: #272d3a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); }
+/* Without scripts the raw data is the page: show the head's data block as text. */
+head { display: block; }
+#data { display: block; white-space: pre-wrap; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 0; padding: 1rem 1.25rem; background: var(--card); border-bottom: 1px solid var(--line); }
+header.top, main, noscript { max-width: 1600px; margin: 0 auto; padding-left: 1.25rem; padding-right: 1.25rem; }
+header.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1.5rem; padding-top: 1rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+nav a { margin-right: 1rem; font-weight: 600; }
+.muted { color: var(--muted); }
+.error { position: fixed; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 100; width: min(60rem, calc(100% - 2rem)); margin: 0; padding: .75rem 1rem; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .3); }
+
+#summary { margin: .75rem 0 .25rem; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; font-size: 1rem; }
+#summary .label { color: var(--muted); margin-left: .75rem; }
+.hint { margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); }
+details { margin: 0 0 1rem; font-size: .9rem; }
+details summary { cursor: pointer; color: var(--accent); }
+details dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: .5rem 0 0; }
+details dt { font-weight: 600; }
+details dd { margin: 0; }
+
+#filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem 1rem; padding: .75rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+#filters label { display: flex; flex-direction: column; gap: .15rem; font-size: .8rem; color: var(--muted); }
+#filters select, #filters input[type="search"], #filters button { font: inherit; font-size: .9rem; padding: .3rem .5rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+#filters input[type="search"] { min-width: 16rem; }
+#filters label.check { flex-direction: row; align-items: center; gap: .4rem; font-size: .9rem; color: var(--fg); padding-bottom: .35rem; }
+#filters button { cursor: pointer; }
+#count { margin: .6rem 0; font-size: .9rem; color: var(--muted); }
+
+.tablewrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .87rem; }
+th, td { padding: .4rem .6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+thead th { background: var(--head); padding: 0; white-space: nowrap; }
+thead button { font: inherit; font-weight: 600; color: var(--fg); background: none; border: 0; padding: .5rem .6rem; width: 100%; text-align: left; cursor: pointer; }
+thead button:hover { background: var(--accent-bg); }
+tbody tr:last-child td { border-bottom: 0; }
+td.c-title { min-width: 13rem; font-weight: 600; }
+td.c-source { min-width: 11rem; }
+td.c-note { min-width: 17rem; }
+td.c-reqs { min-width: 5.5rem; }
+td.c-id, td.c-kind, td.c-area, td.c-phase, td.c-priority, td.c-size, td.c-status, td.c-slot { white-space: nowrap; }
+td.c-id { font-family: ui-monospace, Consolas, monospace; }
+tr.finished td { color: var(--muted); }
+tr.finished td.c-title { font-weight: 400; }
+tr.hit td { background: var(--accent-bg); }
+.pill { display: inline-block; padding: 0 .55em; border-radius: 999px; font-size: .78rem; font-weight: 600; line-height: 1.5; white-space: nowrap; color: var(--chip-fg); background: var(--chip-bg); }
+.pill.P1 { --chip-fg: var(--bad); --chip-bg: var(--bad-bg); }
+.pill.P2 { --chip-fg: var(--warn); --chip-bg: var(--warn-bg); }
+.pill.P3, .pill.s-dropped { --chip-fg: var(--neutral); --chip-bg: var(--neutral-bg); }
+.pill.s-open { --chip-fg: var(--accent); --chip-bg: var(--accent-bg); }
+.pill.s-planned, .pill.s-in-plan { --chip-fg: var(--warn); --chip-bg: var(--warn-bg); }
+.pill.s-done { --chip-fg: var(--ok); --chip-bg: var(--ok-bg); }
+.pill.plain { --chip-fg: var(--fg); --chip-bg: var(--neutral-bg); }
+
+@media (max-width: 700px) {
+  #filters input[type="search"] { min-width: 0; width: 100%; }
+}
+@media print {
+  @page { size: landscape; margin: 12mm; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { background: #fff; color: #000; font-size: 9.5pt; }
+  #data, #filters, details, nav, .hint { display: none; }
+  a { color: inherit; text-decoration: none; }
+  header.top, main { max-width: none; padding: 0; }
+  .tablewrap { overflow: visible; border: 0; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  table { font-size: 8.5pt; }
+  th, td { padding: .2rem .35rem; }
+  td.c-title, td.c-source, td.c-note, td.c-reqs { min-width: 0; }
+  td.c-kind, td.c-area { white-space: normal; }
+  thead button { padding: .2rem .35rem; }
+  .arrow { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>sh3d-gpu backlog</h1>
+  <nav><a href="roadmap.html">Roadmap</a></nav>
+</header>
+<noscript><p>This page draws its table with a small script, and your browser has scripts turned off. The raw data is shown above.</p></noscript>
+<p id="error" class="error" role="alert" hidden></p>
+<main>
+  <p id="summary" aria-label="Summary"></p>
+  <p class="hint">Open means status open, planned or in plan. Every item, wherever it was found; click a column header to sort.</p>
+  <details>
+    <summary>How to read priority, size and status</summary>
+    <dl>
+      <dt>P1</dt><dd>breaks something that worked: goes into the next plan of the budget.</dd>
+      <dt>P2</dt><dd>serves this phase's goal or gate: a budget plan if one has room, else the next phase.</dd>
+      <dt>P3</dt><dd>later, or nice to have.</dd>
+      <dt>Priority</dt><dd>orders work and never adds a plan.</dd>
+      <dt>Size</dt><dd>S fits inside a plan with other items; M is about one plan; L is more than one plan.</dd>
+      <dt>Status</dt><dd>open (not slotted), planned (slotted to a budget plan), in plan (its plan is running), done, dropped.</dd>
+      <dt>Slot</dt><dd>the budget plan that takes the item; click it to see the plan on the roadmap.</dd>
+    </dl>
+  </details>
+
+  <form id="filters" aria-label="Filters" onsubmit="return false">
+    <label>Status <select id="f-status"></select></label>
+    <label>Priority <select id="f-priority"></select></label>
+    <label>Phase <select id="f-phase"></select></label>
+    <label>Kind <select id="f-kind"></select></label>
+    <label>Area <select id="f-area"></select></label>
+    <label>Search <input id="f-search" type="search" placeholder="title, note, source or id" autocomplete="off"></label>
+    <label class="check"><input id="f-finished" type="checkbox"> show done and dropped</label>
+    <button id="f-clear" type="button">Clear filters</button>
+  </form>
+  <p id="count" role="status" aria-live="polite"></p>
+
+  <div class="tablewrap">
+    <table>
+      <thead><tr id="head-row"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+'use strict';
+var dataNode = document.getElementById('data');
+var FINISHED = ['done', 'dropped'];
+// The order the values sort in (and the order the filters list them).
+var ORDER = {
+  priority: ['P1', 'P2', 'P3'],
+  size: ['S', 'M', 'L'],
+  status: ['open', 'planned', 'in plan', 'done', 'dropped'],
+  kind: ['feature', 'bug', 'debt', 'tool', 'records']
+};
+var COLUMNS = [
+  { key: 'id', label: 'ID' }, { key: 'title', label: 'Title' }, { key: 'kind', label: 'Kind' },
+  { key: 'area', label: 'Area' }, { key: 'phase', label: 'Phase' }, { key: 'priority', label: 'Priority' },
+  { key: 'size', label: 'Size' }, { key: 'status', label: 'Status' }, { key: 'slot', label: 'Slot' },
+  { key: 'reqs', label: 'Reqs' }, { key: 'source', label: 'Source' }, { key: 'note', label: 'Note' }
+];
+var FILTERS = ['status', 'priority', 'phase', 'kind', 'area'];
+var items = [];
+var sort = { key: 'priority', dir: 1 };
+
+// ---- small helpers: text goes in only as text nodes
+function el(tag, className, text) {
+  var node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function put(parent) {
+  for (var i = 1; i < arguments.length; i++) {
+    var kid = arguments[i];
+    parent.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+  }
+  return parent;
+}
+function link(href, label) {
+  var a = el('a', '', label);
+  a.setAttribute('href', href);
+  return a;
+}
+function field(id) { return document.getElementById(id); }
+function isFinished(item) { return FINISHED.indexOf(item.status) >= 0; }
+function slug(text) { return String(text).replace(/[^A-Za-z0-9]+/g, '-'); }
+function distinct(values) {
+  return values.filter(function (v, i) { return values.indexOf(v) === i; });
+}
+
+// ---- header, filters, summary
+function buildHeader() {
+  var row = field('head-row');
+  COLUMNS.forEach(function (col) {
+    var th = el('th');
+    th.setAttribute('scope', 'col');
+    th.setAttribute('data-key', col.key);
+    var button = put(el('button', '', col.label), el('span', 'arrow'));
+    button.type = 'button';
+    button.addEventListener('click', function () { sortBy(col.key); });
+    row.appendChild(put(th, button));
+  });
+}
+function fillSelect(name, values, label) {
+  var select = field('f-' + name);
+  select.appendChild(el('option', '', 'All'));
+  select.firstChild.value = '';
+  values.forEach(function (v) {
+    var option = el('option', '', label ? label(v) : String(v));
+    option.value = String(v);
+    select.appendChild(option);
+  });
+}
+function buildFilters() {
+  fillSelect('status', ORDER.status);
+  fillSelect('priority', ORDER.priority);
+  fillSelect('phase', distinct(items.map(function (i) { return i.phase; })).sort(function (a, b) { return a - b; }),
+    function (n) { return 'Phase ' + n; });
+  fillSelect('kind', ORDER.kind);
+  fillSelect('area', distinct(items.map(function (i) { return i.area; })).sort());
+}
+function chip(className, text) { return el('span', 'pill ' + className, text); }
+function drawSummary() {
+  var open = items.filter(function (i) { return !isFinished(i); });
+  var box = field('summary');
+  put(box, el('strong', '', String(open.length)), open.length === 1 ? ' open item' : ' open items');
+  if (open.length) {
+    put(box, el('span', 'label', 'By priority'));
+    ORDER.priority.forEach(function (p) {
+      put(box, chip(p, p + ': ' + open.filter(function (i) { return i.priority === p; }).length));
+    });
+    put(box, el('span', 'label', 'By phase'));
+    distinct(open.map(function (i) { return i.phase; })).sort(function (a, b) { return a - b; }).forEach(function (n) {
+      put(box, chip('plain', 'Phase ' + n + ': ' + open.filter(function (i) { return i.phase === n; }).length));
+    });
+  }
+  var finished = items.length - open.length;
+  if (finished) put(box, el('span', 'label', finished + ' done or dropped'));
+}
+
+// ---- filtering and sorting
+function readFilters() {
+  var f = {};
+  FILTERS.forEach(function (name) { f[name] = field('f-' + name).value; });
+  f.words = field('f-search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  f.showFinished = field('f-finished').checked;
+  return f;
+}
+function hiddenAsFinished(item, f) {
+  // done and dropped stay hidden unless ticked, or the status filter asks for exactly that status
+  return isFinished(item) && !f.showFinished && f.status !== item.status;
+}
+function matches(item, f) {
+  if (hiddenAsFinished(item, f)) return false;
+  if (f.status && item.status !== f.status) return false;
+  if (f.priority && item.priority !== f.priority) return false;
+  if (f.phase && String(item.phase) !== f.phase) return false;
+  if (f.kind && item.kind !== f.kind) return false;
+  if (f.area && item.area !== f.area) return false;
+  if (!f.words.length) return true;
+  var text = [item.id, item.title, item.note, item.source].join('\n').toLowerCase();
+  return f.words.every(function (word) { return text.indexOf(word) >= 0; });
+}
+function sortValue(item, key) {
+  if (ORDER[key]) {
+    var rank = ORDER[key].indexOf(item[key]);
+    return rank < 0 ? ORDER[key].length : rank;
+  }
+  if (key === 'reqs') return item.reqs.join(' ');
+  if (key === 'slot') return item.slot || String.fromCharCode(65535); // no slot sorts last
+  return item[key];
+}
+function compareValues(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+function compare(a, b) {
+  var order = compareValues(sortValue(a, sort.key), sortValue(b, sort.key)) * sort.dir;
+  return order || compareValues(a.id, b.id);
+}
+function sortBy(key) {
+  sort = { key: key, dir: sort.key === key ? -sort.dir : 1 };
+  render();
+}
+
+// ---- the table
+function cell(className) {
+  var td = el('td', className);
+  for (var i = 1; i < arguments.length; i++) put(td, arguments[i]);
+  return td;
+}
+function slotCell(slot) {
+  return slot ? link('roadmap.html#' + encodeURIComponent(slot), slot) : el('span', 'muted', 'none');
+}
+function drawRow(item) {
+  var tr = el('tr', isFinished(item) ? 'finished' : '');
+  tr.id = item.id;
+  return put(tr,
+    cell('c-id', item.id),
+    cell('c-title', item.title),
+    cell('c-kind', item.kind),
+    cell('c-area', item.area),
+    cell('c-phase', String(item.phase)),
+    cell('c-priority', chip(item.priority, item.priority)),
+    cell('c-size', item.size),
+    cell('c-status', chip('s-' + slug(item.status), item.status)),
+    cell('c-slot', slotCell(item.slot)),
+    cell('c-reqs', item.reqs.join(', ')),
+    cell('c-source', item.source),
+    cell('c-note', item.note));
+}
+function markSort() {
+  var headers = document.querySelectorAll('#head-row th');
+  for (var i = 0; i < headers.length; i++) {
+    var th = headers[i];
+    var active = th.getAttribute('data-key') === sort.key;
+    th.setAttribute('aria-sort', active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none');
+    th.querySelector('.arrow').textContent = active ? (sort.dir === 1 ? ' ▲' : ' ▼') : '';
+  }
+}
+function render() {
+  var f = readFilters();
+  var shown = items.filter(function (i) { return matches(i, f); }).sort(compare);
+  var body = field('rows');
+  while (body.firstChild) body.removeChild(body.firstChild);
+  shown.forEach(function (item) { body.appendChild(drawRow(item)); });
+  if (!shown.length) {
+    var td = el('td', 'muted', 'No items match these filters.');
+    td.setAttribute('colspan', String(COLUMNS.length));
+    body.appendChild(put(el('tr'), td));
+  }
+  var hidden = items.filter(function (i) { return hiddenAsFinished(i, f); }).length;
+  field('count').textContent = 'Showing ' + shown.length + ' of ' + items.length + ' items' +
+    (hidden ? '; ' + hidden + ' done or dropped hidden' : '') + '.';
+  markSort();
+}
+function clearFilters() {
+  FILTERS.forEach(function (name) { field('f-' + name).value = ''; });
+  field('f-search').value = '';
+  field('f-finished').checked = false;
+  render();
+}
+
+// ---- a link from the roadmap (backlog.html#BL-004) opens the page at that row
+function hashId() {
+  try { return decodeURIComponent(location.hash.slice(1)); } catch (err) { return ''; }
+}
+function revealHash() {
+  var id = hashId();
+  var item = items.filter(function (i) { return i.id === id; })[0];
+  if (item && isFinished(item)) field('f-finished').checked = true;
+  return id;
+}
+function scrollToHash(id) {
+  var row = id ? field(id) : null;
+  if (!row) return;
+  row.className += ' hit';
+  row.scrollIntoView({ block: 'center' });
+}
+
+function start() {
+  items = JSON.parse(dataNode.textContent).items;
+  buildHeader();
+  buildFilters();
+  drawSummary();
+  FILTERS.concat(['finished']).forEach(function (name) { field('f-' + name).addEventListener('change', render); });
+  field('f-search').addEventListener('input', render);
+  field('f-clear').addEventListener('click', clearFilters);
+  var id = revealHash();
+  render();
+  scrollToHash(id);
+  dataNode.hidden = true;
+}
+try {
+  start();
+} catch (err) {
+  var box = field('error');
+  box.hidden = false;
+  box.textContent = 'This page could not draw its data (' + err.message + '). The raw data is shown on the page.';
+}
+</script>
+</body>
+</html>

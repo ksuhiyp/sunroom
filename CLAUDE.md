@@ -151,24 +151,34 @@ The order of plans and each phase's budget live in `docs/roadmap.html` (rules: W
 The roadmap decides the next plan; the backlog holds everything else. `docs/roadmap.html` (phases, each phase's plan
 budget, done plans, change log) and `docs/backlog.html` (every open item) are self-contained pages, each drawn from one
 JSON block. Win+R paths and the check: Commands table. Design: `docs/superpowers/specs/2026-11-27-roadmap-backlog-design.md`.
+The **current phase** is the lowest phase whose gate has not passed (its `gatePassed` is null). A **roadmap plan** is the
+next plan of a phase's budget; a **finding plan** is a plan started from a previous plan's findings, outside the budget
+(Phase 2's Plans 3 to 6 were).
 
 1. **The roadmap decides the next plan:** the first plan not done in the current phase's budget.
 2. **Findings go to the backlog.** Anything found during a plan (a finding, a review's follow-up, a verdict moved out, an
    idea) goes into the backlog, never straight into the next plan, and never adds a plan to a budget.
 3. **Checkpoint after every plan, before the merge question.** The finished plan moves from its phase's `plans` into
-   `done` (`merged` is that day, `origin`, `commit` is its branch's last commit before the checkpoint commit; the budget
-   keeps its id). In the same edit: the next budget plan becomes `next`; an open P1 of the current phase goes into it; the
-   plan's done items stay `done` with its slot; its unfinished items move to a later budget plan, reopen (slot null,
-   status `open`) or are dropped with the reason; new items go in with priority, size and slot; target weeks (rule 4) and
-   a change-log line. The merge message says in a few lines what moved, why, which plan is next, and whether the plan just
-   done was a "roadmap plan" or a "finding plan". Suhayb can override any of it.
+   `done` (`started` is the day its work began, `merged` is that day, `origin` is `roadmap plan` or `finding plan`, `commit`
+   is its branch's last commit before the checkpoint commit; the budget keeps its id). In the same edit: the next budget plan
+   becomes `next` (after the budget's last plan none does: the gate is next, see The gate); an open P1 of the current phase
+   goes into it; the plan's done items stay `done` with its slot; its unfinished items move to a later budget plan, reopen
+   (slot null, status `open`) or are dropped with the reason; new items go in with priority, size and slot; target weeks
+   (rule 4) and a change-log line. The merge message says in a few lines what moved, why, which plan is next, and
+   whether the plan just done was a "roadmap plan" or a "finding plan". Suhayb can override any of it.
 4. **Target weeks** are re-estimated at each checkpoint from the actual pace: targets, not promises.
 5. **Every plan's records task** updates both pages (its items done, new items in), so no item lives only in a log.
 
 **Budget.** A phase's budget is the plans Suhayb approved for it, then the gate. Only Suhayb changes a budget; the checker
-rejects a plan in the current phase that is not in it. Phase 2 (27 Nov 2026): lenses → gate dry run → one fix plan → the
-gate. Open items at the gate move to Phase 3 (with their priority); a no-go gets one plan for exactly the gate's fails.
-Later phases get a budget when their design is approved.
+rejects a plan in a phase with a budget that is not in it. Phase 2 (27 Nov 2026): lenses → gate dry run → one fix plan →
+the gate. Later phases get a budget when their design is approved; until then their plans are `proposed` and none starts.
+
+**The gate.** After the last budget plan's checkpoint no plan is `next`: the gate is (the roadmap's Now card says so).
+Suhayb judges it. On his **go**: set that phase's `gatePassed` to that day, move the phase's open items to the next phase
+with their priority (their `phase` changes; spec §4), and add a change-log line. The next phase then has no budget: its
+plans stay `proposed`, and no plan starts before Suhayb approves its design and budget. On his **no-go**: Claude adds
+exactly one plan to that phase's budget, for the gate's fails and only those (Suhayb's 27 Nov rule, so no need to ask),
+with a change-log line, and he judges again. Nothing else changes a budget.
 
 **Priority** orders work and never adds a plan. P1 breaks something that worked: it goes into the next plan of the budget.
 P2 serves this phase's goal or gate: a budget plan if one has room, else the next phase. P3 is later. **Size:** S fits
@@ -182,6 +192,11 @@ inside a plan with other items; M is about one plan; L is more than one (it gets
 `done[].commit` with the merge commit and corrects `merged` if the day differs: a merge commit cannot contain its own
 hash. `origin` is `roadmap plan` or `finding plan`.
 
-**Editing the pages:** change only the `<script type="application/json" id="data">` block, one item per line. It may hold
-no raw `<`: write `\u003c` (editors may un-escape it, so write the block with a small Python script using
-`json.dumps(..., ensure_ascii=False).replace("<", "\\u003c")`). Run the check until it says `pages: ok`.
+**Editing the pages:** change only the `<script type="application/json" id="data">` block, and write it with
+`write_page_data` (`docs/tools/check_pages.py`), which keeps one record per line, writes every `<` as `\u003c`
+and leaves the rest of the page as it is. In a small Python script (after `sys.path.insert(0, "docs/tools")`), the two lines:
+
+    data = page_data(Path(path).read_text(encoding="utf-8"))   # change `data`; keys are written in the order they have in it
+    write_page_data(path, data)
+
+Run the check until it says `pages: ok`.

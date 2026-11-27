@@ -43,6 +43,12 @@ messages, the schema and `done` are unchanged, so the plugin stays 0.3.0 and `MI
 `render --no-glow` (tools only, this run only) draws the lamps as renderer 0.4.0 did, the baseline of the lamp checks; the
 protocol cannot ask for it.
 
+Phase 2 Plan 6 (lamps that read as lit, the sky by the sun's elevation) changed no message either, only the version
+(renderer **0.7.0**), what the renderer draws (a glowing lamp's glass is stop-glass and shows its plan, `docs/scene-contract.md`
+§8; by day the sky's light follows the sun's elevation and fades through twilight, the windows' painted sky with it, §7) and
+one additive, optional entry of `final.npz`: `sky_paint_factor` (§7, `docs/scene-contract.md` §13). Protocol v1 itself,
+the client's messages, the schema and `done` are unchanged, so the plugin stays 0.3.0 and `MIN_RENDERER` stays “0.3.0”.
+
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
 where they appear. TH-02, TH-04 and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a
@@ -102,7 +108,7 @@ PC, limit TH-02 5 s).
 | --- | --- | --- |
 | `type` | string | `"hello"` |
 | `protocol` | integer | `1` |
-| `renderer` | string | renderer version, `"0.5.0"` (`render-core/pyproject.toml`; `0.4.0` before Phase 2 Plan 4, without the lamps' glow and the sky's bounce in the white point; `0.3.0` before Phase 2 Plan 3, without white balance, the incident meter and PBR Neutral; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
+| `renderer` | string | renderer version, `"0.7.0"` (`render-core/pyproject.toml`; `0.6.0` before Phase 2 Plan 6, without stop-glass lamp glass, the sky by the sun's elevation and the painted sky's `sky_paint_factor`; `0.5.0` before Phase 2 Plan 5, which blended the raw film into the denoised image; `0.4.0` before Phase 2 Plan 4, without the lamps' glow and the sky's bounce in the white point; `0.3.0` before Phase 2 Plan 3, without white balance, the incident meter and PBR Neutral; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
@@ -118,7 +124,7 @@ PC, limit TH-02 5 s).
 | `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
 
 ```json
-{"type": "hello", "protocol": 1, "renderer": "0.5.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+{"type": "hello", "protocol": 1, "renderer": "0.7.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
 ```
 
 A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of
@@ -376,6 +382,9 @@ running job.
   `error bad-message`, like a malformed `render`; nothing else is a reason for an `error`.
 - The client must not hold `final.png` open while it waits (§7); it reads the new image when `toned` arrives.
 - **A job from before 0.4.0 re-toned by a renderer 0.4.0 or later** has no white point and no incident reading in its `final.npz`: it is re-toned with PBR Neutral, `key` 0.18 and the reflected meter, **without white balance** (D = 0), so a stored `final.npz` of 0.2.0 or 0.3.0 changes look with the curve and the tone values (its exposure is the formula with the reflected L̄ and the installed values, not the brightness a new render of the home would get), and always re-tones to the same image. A job of 0.4.0 or later re-tones with its stored W at the installed `tone.whiteBalanceDegree`: a 0.4.0 job's W is the direct light's, a 0.5.0 job's has the sky's bounce in it by day, and neither is measured again.
+- **A job from before 0.7.0 re-toned by a renderer 0.7.0 or later** has no `sky_paint_factor` in its `final.npz`: its painted
+  sky is shown as the picture is, as it was (a day job of 0.7.0 or later records the factor, 1 above the horizon, and a re-tone
+  dims the windows by it below, `docs/scene-contract.md` §7 and §13).
 - **An older job re-toned by a newer renderer** takes the newer renderer's tone values (`tone` of its
   `config/tunables.json`), not the ones it was rendered with: the automatic exposure of a renderer 0.2.0 job (Plan 2's
   key 0.105, adaptation 0.85, reference luminance 191.402) re-toned by 0.3.0 (0.1275, 0.82, 208.13 since the look fixes'
@@ -443,7 +452,7 @@ The renderer writes only inside `job` (a job's, or a `tone`'s, §5.4) and never 
 | --- | --- |
 | `preview.png` | the latest preview (§3.3), present from the first `frame` |
 | `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised (one OIDN run), the EXR linear and without tonemapping (R15). `final.png` is `final.npz` toned (`done.exposure`); a `tone` for the folder writes it again |
-| `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr`, top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. Since renderer 0.4.0 also `white_point` (W, (3,) float32), `metered_luminance` (the incident reading, a 0-d float64) and `tone_record` (how the job was toned, JSON in a 0-d unicode array: curve, tone values, white-balance degree, meter, W and the EVs): optional entries, a file without them re-tones without white balance. What a `tone` re-tones; the client never reads it |
+| `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr`, top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. Since renderer 0.4.0 also `white_point` (W, (3,) float32), `metered_luminance` (the incident reading, a 0-d float64) and `tone_record` (how the job was toned, JSON in a 0-d unicode array: curve, tone values, white-balance degree, meter, W and the EVs): optional entries, a file without them re-tones without white balance. Since renderer 0.7.0 also `sky_paint_factor` (a 0-d float64: the factor the painted sky is dimmed by in linear light, t(e) below the horizon and 1 above it; `tone_record` gains `skyPaintFactor`), an additive optional entry on a day job with a sky picture: a file without it (any before 0.7.0, or a night job) re-tones as before, with the sky picture as it is. What a `tone` re-tones; the client never reads it |
 | `measure.npz` | only for a CLI `render --measure` of a finished job (renderer 0.4.0; tools, never the protocol path): the raw film's `direct` (`DIRECT_DIFFUSE`), `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`: the diffuse light that reached the surface after at least one bounce, times its albedo), (height, width, 3) float32, top row first, uncompressed; a job stopped before it rendered writes none |
 | `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
 | `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |

@@ -3370,7 +3370,8 @@ Runs: comparison **`20261127-041543\`** (15 cases, Standard, 1024 × 768; each l
 too; `summary-first.json` inside, the summary against `--previous 20261126-005636`), calibration **`20261127-035856-calibration\`** (89
 rows, the four lamp homes twice), the look pages in `20261127-041543\look\` (`look_pages.py RUN --previous 20261126-005636
 --previous-renderer 0.6.0 --also CALIB_RUN`, exit 0, nothing skipped), and, in the run folder, the extra renders `step\above\` (sun at
-−4.2°, on), `step\below\` (−4.4°, off), `groups\dusk\` and `groups\twilight\` (light groups). The previous run (PREV) is Plan 5's
+−4.2°, on), `step\below\` (−4.4°, off), `groups\dusk\` and `groups\twilight\` (light groups), and `plan6-frames\` (the whole frames the Step 4 stop and the step at TH-11 point to).
+The previous run (PREV) is Plan 5's
 **`20261126-005636`** (renderer 0.6.0), its calibration `20261126-004750-calibration`. Other folders: the clamp trial
 `clean-plan6-clamp-20261127-043138\`, and the 5-seed renders `plan6-seeds-20261127-044922\` (1.6 GB; delete after the merge).
 
@@ -3416,7 +3417,9 @@ lamp rows (Plan 5's ratio, `PREV_CALIB`, beside):
 
 Seven of eight within the bar. The eighth, `calib-lamp-bare`'s ceiling (+5.3 %), is the patch the design named (a dim patch, 0.034 against
 0.31 on the other homes' ceilings, carried by fireflies). **The 5-seed rule of spec §4 goal 2** (glow on over glow off at the same seed;
-the run's own render is the default seed; renderer 0.7.0 on the GPU, 128 samples, night clamp 1,600 as the run's; Task 11A):
+the run's own render is the default seed; renderer 0.7.0 on the GPU, 128 samples, night clamp 1,600 as the run's; Task 11A; the seed
+renders are in `plan6-seeds-20261127-044922\calib-lamp-bare\V0-s2` to `V1-s5`, made with `render-core/.venv/bin/python
+docs/audit/lamps-lit/plan6-seeds/driver.py <that folder> <CALIB_RUN> calib-lamp-bare --variants V0,V1 --seeds 2,3,4,5` and read with `seeds_analyse.py` (both in that git folder):
 
 | Patch | default | seed 2 | seed 3 | seed 4 | seed 5 | Mean (sd) | 0.6.0's mean |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
@@ -3447,7 +3450,7 @@ samples (`batch.haltspp`) and the reach the variance clamp's cap on one pixel, c
 | | light-b9365108, g3956 | 45.8 | 1.000 (2-px core 0.938) | yes, ruling 1 |
 | | the same lamp, g3959 (inner) | 1,132.0 | not marked; peak 0.922 | ruling 3 |
 | `calib-lamp-bare` (128, 1,600, 9,363) | light-75a72d23: b0 / b1 / b2 | 8,414 / 7,392 / 7,572 | 0.993 / 1.002 / 0.998 (plateau) | yes, ruling 2 |
-| `calib-lamp-glass` | light-890bd31c, g33 | 1,257.2 | 0.996 (against a matte-black reference; plateau 0.768) | yes, ruling 2 |
+| `calib-lamp-glass` | light-890bd31c, g33 | 1,257.2 | 0.996 (against the matte-black reference `plan6-seeds-20261127-044922\calib-lamp-glass\VP`; plateau 0.768) | yes, ruling 2 |
 | `calib-lamp-glass-opaque` | light-57186e68, g31 | 720.8 | 1.000 | yes |
 | | the same lamp, g30 (inner) | 678.7 | not marked | ruling 3 |
 | `calib-lamp-shade` | light-d892dcb1, b0 | 5,382.3 | 1.013 | yes |
@@ -3526,7 +3529,7 @@ between 0.1 and 10 in luminance (93 to 97 % of the light) read 1.008 to 1.012 (t
 of the spike's inner-glow leak (+0.3 to 1.4 % room light, V2i) which the design accepted and [TH-50] bounds; which of the glow's changes carries it
 (inner glows after a specular bounce, or the stop-glass's lost reflection spending path vertices) was not separated (`example7-night` has no
 glow-off render; its 1.0110 matches the lamp case's). The other night cases are
-1.0000 to 1.0030 (`alps-hotel-lamps-night`, with no glow in view, 1.0028). Whole frames, Plan 5's, new, and the difference at 8 times its size about mid-grey, in the workspace folder `t11b/`:
+1.0000 to 1.0030 (`alps-hotel-lamps-night`, with no glow in view, 1.0028). Whole frames, Plan 5's, new, and the difference at 8 times its size about mid-grey, in `20261127-041543\plan6-frames\`:
 `example7-night-prev-new-diff.png`, `example7-lamps-night-prev-new-diff.png`. **Awaiting Suhayb:** “Accept it (the glow's own light, inside
 [TH-50])” / “Judge it in the verdicts” / “Stop and rethink”. The brief names no options for Step 4; these follow its other steps.
 
@@ -3574,7 +3577,7 @@ the window that box.
 differs by 0.59 EV (the meter reads 0.66 below and 1.09 above), which is how the room and the window stay within 1.13 × of each other. The two packages come from
 `fixturegen.sun_at`, which also turns the sun's direction to the south (the case's is west, azimuth 277°); below the horizon LuxCore's sun gives
 nothing and a picture home has no `sky2`, so the azimuth changes nothing in these images (ruling 5). The case itself (−2.04°) has room 0.1756
-and window 0.1978. Both frames side by side: `t11b/step-above-below.png`.
+and window 0.1978. Both frames side by side: `20261127-041543\plan6-frames\step-above-below.png`.
 
 ### The marks (Step 7: `failed` of `summary-first.json`, against Plan 5's 13 accepted marks)
 
@@ -3628,7 +3631,10 @@ and twilight cases, spec §6.9), or have the tone or the elevation changed.
    one faint glass (0.6.0: about 0.24); MT10 judges it by eye.
 2. **`calib-lamp-bare`'s bulbs are measured by their plateau, `calib-lamp-glass` against a matte-black reference render:** their cores are all
    edge pixels (bulbs about 6 px across: core mean 0.60–0.64; the glass a 3-px crescent: plateau 0.768, as a matte-black copy also reads). The
-   reference is a matte-black, clamp-off render of the glass (`--reference`, `calib-lamp-glass\VP`, Plan 4's). Cost if wrong: none material.
+   reference is a matte-black, clamp-off render of the glass (Plan 4's reference; `glow_at_plan.py --reference plan6-seeds-20261127-044922`, which reads
+   `plan6-seeds-20261127-044922\calib-lamp-glass\VP`), made with `render-core/.venv/bin/python docs/audit/lamps-lit/plan6-seeds/driver.py <that folder>
+   <CALIB_RUN> calib-lamp-glass --variants VP --seeds default --clamp 0`; rendered again with that command (27 Nov re-check, folder deleted) it
+   reads 0.995, so deleting the seeds folder after the merge loses nothing. Cost if wrong: none material.
 3. **Inner glows are not marked against [TH-54]:** seen through their outer glass, the plan is not their yardstick (`EMISSION` holds the first hit
    only; on the denoised image the hanging light's bulb glass reads 0.914 and 0.922 at its brightest pixel, on an object 9 × 5 px); spec goal 3 asks
    that they show (the fixture renders 12.6 × the forced-hidden case, Task 3) and MT10 judges by eye. Cost if wrong: an inner glow too dim goes

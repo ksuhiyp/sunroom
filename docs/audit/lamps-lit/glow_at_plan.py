@@ -22,8 +22,13 @@ luminance:
   reference   with `--reference DIR` (`DIR/<case>/VP/measure.npz`: the same case rendered with every glow drawn matte black
               and the clamp off, Plan 4's reference, whose pixels are the plan seen through the same filter), the unit's
               glow emission over the reference's over the unit's pixels, for a glow too thin for any pixel to reach its plan.
-              The exit code is 1 when a seen unit is outside the bar, a case could not be measured, no case was found, or a
-              glow-mask pixel lies in no unit's footprint.
+              Plan 6's one such render is `%LOCALAPPDATA%\\Sunroom\\compare\\plan6-seeds-20261127-044922\\calib-lamp-glass\\VP`,
+              made with (WSL, from the repo root; C is the compare folder as /mnt/c/Users/<user>/AppData/Local/Sunroom/compare)
+                render-core/.venv/bin/python docs/audit/lamps-lit/plan6-seeds/driver.py C/plan6-seeds-20261127-044922 \\
+                  C/20261127-035856-calibration calib-lamp-glass --variants VP --seeds default --clamp 0
+              (driver.py and worker.py are in `plan6-seeds/`; the figures are `glow_at_plan.py C/20261127-041543 --also
+              C/20261127-035856-calibration --reference C/plan6-seeds-20261127-044922`). The exit code is 1 when a seen unit is
+              outside the bar, a case could not be measured, no case was found, or a glow-mask pixel lies in no unit's footprint.
 The mark is `coreMean` against `checks.glowPlannedMin` and `checks.glowPlannedMax`; when it misses, `coreMean4`; a unit with no
 core is marked by `plateau`, and when that misses too, by `reference`. The basis of each mark is in the output. An inner glow
 (seen only through another glass of its lamp) is left out of its outer glow's pixels and is not marked: `emission` holds a

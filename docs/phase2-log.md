@@ -3746,15 +3746,14 @@ items (approach B for a dusk still “not lit”; a brighter plan for the hangin
 ### For Suhayb's judgement
 
 What stays for him to decide or to watch, each with its figures in the sections above. **Decided:** Stop 1, the night cases' room light (27 Nov,
-“Accept”).
+“Accept”); the sky behind glowing glass (27 Nov, “Merge and backlog it”); the nine marks on the changed-sky cases (27 Nov, “Accept the nine”); the branch's merge (27 Nov, “Merge now”).
 
 **To decide**
-- **The marks on the cases whose sky changed:** the two that moved (`cw1:example7-dusk` 0.398 to 0.562, `cw1:example7-low-sun` 0.294 to 0.364, both
+- **Decided (27 Nov, “Accept the nine”). The marks on the cases whose sky changed:** the two that moved (`cw1:example7-dusk` 0.398 to 0.562, `cw1:example7-low-sun` 0.294 to 0.364, both
   already failing against 0.25) and the seven new (`tm5:example7-dusk` 1.856 and `wallB:example7-dusk` −9.60; on `example7-twilight` `tm5` 0.787,
   `whiteWall` 163.5, `cw1` 0.513, `ex1` −1.079 and `wallB` −8.65), each with its bar in the table above. His eye rules on those cases passed
   (CW1, CW2, CW4, CW5, CW6 and EX5 on dusk and twilight, TM6 and EX2 on dusk), but EX1 was asked on the low sun only and TM5 not at all, so
-  `ex1:example7-twilight`, `tm5:example7-dusk` and `tm5:example7-twilight` rest on the figures. Accept them as he did the 13 on 25 Nov, or have
-  the tone or the twilight elevation changed.
+  `ex1:example7-twilight`, `tm5:example7-dusk` and `tm5:example7-twilight` rest on the figures. Suhayb chose “Accept the nine” on 27 Nov 2026: they join Plan 5's 13 accepted marks.
 - **The twilight curve is taken at the geometric elevation, not by the USNO program's refraction step** (ruling 6): t(−2°) is 0.2234, where the
   program would give 0.1717 (t at TH-11, 0.02363 against 0.01815). The twilight sky is 30 % brighter than the program's curve; the lamps still give
   0.769 of the wall. It is a table in `config/tunables.json` (`sky.twilightFactors`): the other curve is a config edit, a re-run and new verdicts
@@ -3772,7 +3771,7 @@ What stays for him to decide or to watch, each with its figures in the sections 
 - **Glowing glass loses its reflections** (spec §12): a lamp whose glass is meant to sparkle (cut glass, a chandelier) may read wrong, and by
   day the uplight reads as evenly lit, milky glass. The lamp cases show only Example7's, Alps Hotel's and the calibration lamps, and he passed
   MT10 on them. A mirror shows a lamp's inner glows and not its outer ones.
-- **Behind glowing glass the windows' painted sky is not painted: awaiting Suhayb (merge question).** Found by the final review of the branch
+- **Decided (27 Nov, “Merge and backlog it”). Behind glowing glass the windows' painted sky is not painted.** Found by the final review of the branch
   (I1), not seen in the verdict round (no crop put a lamp against a window). A camera ray that crosses a glowing lamp's stop-glass counts as a
   bounced ray, so the sky marker behind the glass is hidden, `sky_mask` is 0 there, the tone step paints no picture and the pixel shows the raw
   film sky (the glow plus `kt` × the sky); 0.6.0's archglass glow passed the camera ray on about three samples in four, so the picture showed
@@ -3785,10 +3784,10 @@ What stays for him to decide or to watch, each with its figures in the sections 
   the glow off: there `sky_mask` is 0.01 with the glow on and 0.96 off, and `final.png` reads (169, 197, 252) with the glow on against (116, 153, 188)
   off, the painted sky beside the shade being (163, 176, 191): the glow-on shade is a flat, pale-blue patch brighter than the sky it hangs against
   (luma 195 against 174), where clear teal glass reads darker (147). The frame, glow on | glow off with a 3× crop of each:
-  `20261127-041543\plan6-frames\sky-behind-glass.png`. **Choose:** merge and backlog it (it is in `docs/scene-contract.md` §8 “Behind glowing
+  `20261127-041543\plan6-frames\sky-behind-glass.png`. **Chosen 27 Nov 2026:** merge and backlog it (it is in `docs/scene-contract.md` §8 “Behind glowing
   glass” and the backlog's “From Plan 6”, with the review's two fix directions: a second sky marker that bounced rays see after a specular event,
   in its own light group, with the sky's radiance behind stop-glass taken out of `INDIRECT_SPECULAR`; or `skymark` visible to indirect specular, then
-  handling mirror and archglass reflections), or fix it first (a small design; the review's CPU probe becomes its WSL regression test).
+  handling mirror and archglass reflections), over fixing it first (a small design; the review's CPU probe becomes its WSL regression test).
 - **EX4 (the exposure rule on a lamp-lit night) was not asked** (ruling 12): no crop carries it.
 - **The proposals for the workbook** (`docs/requirements/review.md` §10): [AC-11-4] and [AC-12-3] amended, [TH-54] 0.95 to 1.05
   (`checks.glowPlannedMin` and `glowPlannedMax`), with this round's figures; **[TH-11] is not moved**: the step there was 0.912 for the room and
@@ -3807,7 +3806,7 @@ brightness and the dusk are done; open: glowing glass without its reflections, t
 within 2 ×), and the earlier items (the night-leather speckle, the looser night clamp's room-light trial, the LuxCore
 release that carries `firefly.sigma`, `compare.py` recording the renderer version, bulbs hidden above Alps Hotel's shades, lamp coverage for
 inside-glass and bare lamps, `cw1` redefined, the `cw1` diagnosis script, a GPU repeat render for [TH-50]'s noise). **The branch**
-`phase2-plan6-lamps-lit` is not merged; it merges into `main` only with his OK. The installed Windows renderer is 0.7.0, the plugin 0.3.0.
+`phase2-plan6-lamps-lit` was to merge into `main` only with his OK; he chose “Merge now” (27 Nov 2026). The installed Windows renderer is 0.7.0, the plugin 0.3.0.
 
 **Not done by choice**: no frosted glow (a second camera pass; his pick of 26 Nov: the stop-glass look reads as lit), no brighter plan for the
 hanging shade by day, no change to TH-11, to the lamp power formula, to the plugin (0.3.0), the protocol (v1), the exporter or the schema, no

@@ -345,7 +345,7 @@ so no verdict fail is listed here.
   is visible after a specular event, in its own light group, with the sky's radiance behind stop-glass taken out of `INDIRECT_SPECULAR`; or (2) make
   `skymark` visible to indirect specular, then handle mirror and archglass reflections (the sky seen in a mirror is deliberately not marked today, contract §7). Once a fix exists, the
   review's CPU probe (a day fixture with a sky picture, the open window and the `"glass"` lamp moved in front of it, rendered glow on and off) becomes
-  its WSL regression test. Not fixed in Plan 6 pending Suhayb's choice (merge and backlog it, or fix first); the verdict round had no crop with a lamp
+  its WSL regression test. Not fixed in Plan 6: Suhayb chose to merge and backlog it (27 Nov 2026); the verdict round had no crop with a lamp
   against a window, so he had not seen it. A real GPU view (Example7's kitchen pendant against the garden door by day, glow on | glow off) is
   in `20261127-041543\plan6-frames\sky-behind-glass.png`: the shade over the painted sky reads a pale-blue patch (luma 195, the sky beside it 174, clear
   tinted glass 147).

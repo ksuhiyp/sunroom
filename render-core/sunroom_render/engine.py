@@ -40,7 +40,9 @@ The sky by day (AC-12-3): a job whose scene draws the sky picture by day (SceneS
 for every preview and the final image (sky_layers.read_sky_layers): the sky's coverage of each pixel, the picture's own
 colour along each pixel's ray (sky_view, computed once per job: the camera is fixed) with the glass's hue, the sky's
 share of the radiance and the glass's transmission, which tone.display puts back as it puts back the unlit materials.
-The room's light is not touched.
+The room's light is not touched. Below the horizon (Plan 6) every one of those images also carries the picture's
+twilight factor, `sky_paint_factor` = t(e) of the package's sun direction (sky_factors.paint_factor; 1 above the
+horizon): tone.display dims the painted sky by it, and final.npz records it for `retone`.
 
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
@@ -60,7 +62,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, tone, white_point
+from sunroom_render import devices, sky_factors, tone, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -178,6 +180,9 @@ class RenderJob:
         self._daylight = False  # the scene's sun is on (SceneStats.sun): the meter counts the sky's bounce (AC-31-5)
         self._sky_picture: bytes | None = None  # the scene draws this sky picture by day: the images carry the sky layers
         self._sky: SkyView | None = None  # the picture along the job's camera rays, once rendering starts
+        # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image the job tones, previews
+        # and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
+        self._sky_paint_factor: float | None = None
 
     def set_exposure(self, exposure_ev: float) -> None:
         """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
@@ -261,6 +266,8 @@ class RenderJob:
                     # Once per job, for every preview and the final image (0.2 s at 1024 x 768, about 3 s at 4096 x 3072):
                     # before the session and the last stop check, so a stop meanwhile ends the job unrendered (T3 M2)
                     self._sky = sky_view(self._sky_picture, render)
+                    self._sky_paint_factor = sky_factors.paint_factor(
+                        sky_factors.sun_elevation_deg(render["environment"]["sun"]), self._config.tunables)
                 if not self._stop.is_set():
                     settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun,
                                               self._sky_picture is not None)
@@ -483,7 +490,8 @@ class RenderJob:
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = (read_sky_layers(film, self._sky, None if light is None else light.emission) if self._sky is not None
                else (None, None, None, None))
-        image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, *sky), light)
+        image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, *sky,
+                                          sky_paint_factor=self._sky_paint_factor), light)
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
 
@@ -538,7 +546,8 @@ class RenderJob:
                else (None, None, None, None))
         if raw is not None:
             rebase_on_denoised(sky[0], sky[2], radiance[::-1], raw)
-        image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, *sky), light)
+        image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, *sky,
+                                          sky_paint_factor=self._sky_paint_factor), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note
             notes.append(WHITE_POINT_NOTE)
         png, exposure = self._write_toned(image, folder)

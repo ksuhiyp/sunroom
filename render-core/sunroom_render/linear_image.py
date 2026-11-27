@@ -20,6 +20,12 @@ reading (a 0-d float64, grey-card units); `tone_record`, tone.record's dict as J
 0.2.0 and 0.3.0 have none of them: they load as None, and such an image is toned without white balance, by the
 reflected meter.
 
+Since renderer 0.7.0 (Plan 6) a job with sky layers also records `sky_paint_factor` (a 0-d float64, optional): the
+factor the painted sky is dimmed by in linear light where the windows show it, t(e) of the sun's elevation below the
+horizon (sky_factors.paint_factor), 1 above it; tone.py applies it, so a re-tone (Brightness moved after the job) shows
+the windows as the job did. It is None, and left out of the file, for an image without sky layers and in every file of
+0.6.0 and before, which load it as None and tone as they did (the picture as it is).
+
 The file is a plain NumPy archive, uncompressed (reading it back at 1024 x 768 takes 4 ms, compressing would cost far
 more than it saves) and without pickled objects. A layer that is None is left out of it, and loads as None.
 """
@@ -46,6 +52,7 @@ class LinearImage:
     white_point: np.ndarray | None = None
     metered_luminance: float | None = None
     tone_record: dict | None = None
+    sky_paint_factor: float | None = None  # last, so callers that pass the fields in order keep working
 
     def save(self, path: Path) -> None:
         """Writes the archive next to `path` and moves it over `path` in one step, so a reader sees the old file or the
@@ -63,6 +70,8 @@ class LinearImage:
             layers["metered_luminance"] = np.array(float(self.metered_luminance), dtype=np.float64)
         if self.tone_record is not None:
             layers["tone_record"] = np.array(json.dumps(self.tone_record))
+        if self.sky_paint_factor is not None:
+            layers["sky_paint_factor"] = np.array(float(self.sky_paint_factor), dtype=np.float64)
         try:
             with open(temporary, "wb") as file:  # a file object: np.savez would append ".npz" to a name
                 np.savez(file, **layers)
@@ -77,7 +86,9 @@ class LinearImage:
             layers = {name: archive[name] for name in archive.files}
         metered = layers.get("metered_luminance")
         record = layers.get("tone_record")
+        paint = layers.get("sky_paint_factor")
         return cls(layers["radiance"], layers.get("unlit_mask"), layers.get("unlit_colour"), layers["tonemap"].item(),
                    **{name: layers.get(name) for name in _LAYERS[2:]}, white_point=layers.get("white_point"),
                    metered_luminance=None if metered is None else float(metered),
-                   tone_record=None if record is None else json.loads(record.item()))
+                   tone_record=None if record is None else json.loads(record.item()),
+                   sky_paint_factor=None if paint is None else float(paint))

@@ -38,7 +38,10 @@ the sky adds a great deal of its own (10^4 and more, far above a room), so S is 
 it is, with no curve: the picture is an sRGB image already. Where u + s would pass 1 the sky gets what the unlit surface
 leaves (1 - u). The sky's light in the room is not touched: only how the sky itself looks where the camera sees it.
 GLASS_DIMS_THE_SKY switches to the physical variant shown to Suhayb beside it: D dimmed by the glass in linear light,
-srgb(T x lin(D)).
+srgb(T x lin(D)). Below the horizon (Plan 6, spec §6.6) the image carries the twilight factor f its sun leaves
+(`sky_paint_factor`, sky_factors.paint_factor, recorded in final.npz so a re-tone reproduces it): D is then dimmed by f in
+linear light too, srgb(f x lin(D)), after the glass variant; at f = 1, or with no factor (every file of 0.6.0 and before),
+D is shown as it is.
 """
 import math
 
@@ -257,8 +260,9 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
 
 def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dict, curve: str | None = None) -> dict:
     """How `image` was toned (final.npz's `tone_record`), so a re-tone or the page tool can reproduce a job's look:
-    the curve, the tone values, the white balance's degree, the meter and its reading, the white point (unadapted) and
-    the two EVs."""
+    the curve, the tone values, the white balance's degree, the meter and its reading, the white point (unadapted), the
+    two EVs and, since renderer 0.7.0, `skyPaintFactor` (the factor the painted sky was dimmed by below the horizon,
+    `image.sky_paint_factor`; None for an image without one, which is the picture as it is)."""
     tone = tunables["tone"]
     auto = image.tonemap == "auto"
     metered = None if image.metered_luminance is None else float(image.metered_luminance)
@@ -267,7 +271,8 @@ def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dic
             "whiteBalanceDegree": _degree(image, tunables) if auto else 0.0, "meteredLuminance": metered,
             "meter": "incident" if auto and metered is not None else "reflected",
             "whitePoint": None if image.white_point is None else [float(c) for c in image.white_point],
-            "autoEV": auto_ev, "exposureEV": exposure_ev}
+            "autoEV": auto_ev, "exposureEV": exposure_ev,
+            "skyPaintFactor": None if image.sky_paint_factor is None else float(image.sky_paint_factor)}
 
 
 def _degree(image: LinearImage, tunables: dict) -> float:
@@ -300,11 +305,23 @@ def left_out(image: LinearImage) -> np.ndarray | None:
 
 def _sky_colour(image: LinearImage) -> np.ndarray:
     """The colour the composite shows where the sky covers the pixel: the image's sky_colour (the picture's, with the
-    glass's hue), or with GLASS_DIMS_THE_SKY that colour dimmed by the glass's transmission in linear light."""
-    if not GLASS_DIMS_THE_SKY or image.sky_transmission is None:
-        return image.sky_colour
-    passes = np.clip(np.nan_to_num(image.sky_transmission, nan=1.0), 0, 1)[..., None]
-    return srgb_encode(passes * srgb_decode(np.clip(np.nan_to_num(image.sky_colour, nan=0.0), 0, 1)))
+    glass's hue), or with GLASS_DIMS_THE_SKY that colour dimmed by the glass's transmission in linear light; then, when
+    the image carries a paint factor f below 1 (`sky_paint_factor`: the sun is below the horizon, AC-12-3), srgb(f x
+    lin(colour)), the picture dimmed by the twilight in linear light. Without a factor, or at 1 or more, nothing changes.
+    The factor is applied where the sky covers the pixel (the other pixels are never read), so a preview pays for the
+    window and not for the frame; a colour that is NaN or infinite stays black."""
+    colour = image.sky_colour
+    if GLASS_DIMS_THE_SKY and image.sky_transmission is not None:
+        passes = np.clip(np.nan_to_num(image.sky_transmission, nan=1.0), 0, 1)[..., None]
+        colour = srgb_encode(passes * srgb_decode(np.clip(np.nan_to_num(colour, nan=0.0), 0, 1)))
+    factor = image.sky_paint_factor
+    if factor is None or not factor < 1:
+        return colour
+    seen = np.nan_to_num(image.sky_mask, nan=0.0) > 0
+    dimmed = np.zeros(colour.shape, dtype=np.float32)
+    clean = np.clip(np.nan_to_num(colour[seen], nan=0.0, posinf=0.0, neginf=0.0), 0, 1)
+    dimmed[seen] = srgb_encode(np.float32(max(factor, 0.0)) * srgb_decode(clean))
+    return dimmed
 
 
 def _sky_coverage(sky_mask: np.ndarray, unlit_coverage: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:

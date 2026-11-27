@@ -86,13 +86,16 @@ def _line_of(text, offset):
 
 def page_problems(html):
     """Offline and text-safety problems: nothing external, nothing that turns text into markup,
-    and no `</` inside the data block (writers escape `<` in JSON strings as \\u003c)."""
+    and no raw `<` inside the data block: writers escape every `<` in JSON strings as \\u003c.
+    (`</script>` would end the block, and `<!--` followed by `<script` would make the browser's
+    script parser ignore the block's own `</script>`; neither contains anything but `<`.)"""
     problems = []
     for block in _DATA_BLOCK.finditer(html):
-        if "</" in block.group(1):
-            line = _line_of(html, block.start(1) + block.group(1).index("</"))
+        text = block.group(1)
+        if "<" in text:
+            line = _line_of(html, block.start(1) + text.index("<"))
             problems.append(
-                f"data block contains '</' at line {line}; escape every < in its strings as \\u003c"
+                f"data block contains a raw '<' at line {line}; write every < in its strings as \\u003c"
             )
     # Blank the data blocks (keeping their newlines) so line numbers still match the page.
     code = _DATA_BLOCK.sub(lambda m: "\n" * m.group(0).count("\n"), html)
@@ -180,6 +183,7 @@ _PRIORITIES = ("P1", "P2", "P3")
 _SIZES = ("S", "M", "L")
 _STATUSES = ("open", "planned", "in plan", "done", "dropped")
 _NOT_FINISHED = ("open", "planned", "in plan")
+_FINISHED = ("done", "dropped")
 
 
 def backlog_problems(backlog):
@@ -386,24 +390,28 @@ def _duplicate_plan_ids(open_plans, done, problems):
 
 
 def _next_plan_problems(open_plans, current, budget, done_ids, problems):
-    """Exactly one plan is `next`: the first unfinished plan of the current phase's budget.
-    Returns the id of the next plan, or None when there is not exactly one."""
+    """Exactly one plan is `next`: the first unfinished plan of the current phase's budget."""
     next_ids = [p["id"] for _, p in open_plans if p.get("status") == "next" and _is_text(p.get("id"))]
     if open_plans and len(next_ids) != 1:
         problems.append(
             "exactly one plan must have status next, found "
             + (", ".join(next_ids) if next_ids else "none")
         )
-    if len(next_ids) != 1:
-        return None
-    if budget is not None and isinstance(budget.get("plans"), list):
+    if len(next_ids) == 1 and budget is not None and isinstance(budget.get("plans"), list):
         first = next((i for i in budget["plans"] if isinstance(i, str) and i not in done_ids), None)
         if first is not None and next_ids[0] != first:
             problems.append(
                 f"plan {next_ids[0]} has status next but the first unfinished plan of the "
                 f"Phase {current} budget is {first}"
             )
-    return next_ids[0]
+
+
+def _first_budget_plan(open_plans, current, budget):
+    """The first id of the current phase's budget that is one of that phase's plans, or None."""
+    if budget is None or not isinstance(budget.get("plans"), list):
+        return None
+    in_phase = set(_plan_ids([p for n, p in open_plans if n == current]))
+    return next((i for i in budget["plans"] if isinstance(i, str) and i in in_phase), None)
 
 
 def _slot_text(slot):
@@ -411,7 +419,8 @@ def _slot_text(slot):
 
 
 def _reference_problems(plans_by_id, items, done_ids, problems):
-    """Plans and backlog items refer to each other: items exist, slots name plans, both agree."""
+    """Plans and backlog items refer to each other: items exist, slots name plans, both agree.
+    A slot is null, or names an open plan that lists the item, or (done/dropped items) a done plan."""
     for pid, plan in plans_by_id.items():
         for bl_id in _items_of(plan):
             if bl_id not in items:
@@ -424,11 +433,19 @@ def _reference_problems(plans_by_id, items, done_ids, problems):
         slot = item.get("slot")
         if not isinstance(slot, str):
             continue
-        if slot not in plans_by_id:
-            reason = "that plan is already done" if slot in done_ids else f"no plan {slot} exists"
-            problems.append(f"{bl_id} has slot {slot} but {reason}")
-        elif bl_id not in _items_of(plans_by_id[slot]):
-            problems.append(f"{bl_id} has slot {slot} but plan {slot} does not list it")
+        if slot in plans_by_id:
+            if bl_id not in _items_of(plans_by_id[slot]):
+                problems.append(f"{bl_id} has slot {slot} but plan {slot} does not list it")
+        elif slot in done_ids:
+            # A done plan has no items list; a finished item keeps its slot as the history of
+            # which plan closed it. An unfinished item cannot be in a plan that is over.
+            if item.get("status") not in _FINISHED:
+                problems.append(
+                    f"{bl_id} has slot {slot} but that plan is already done "
+                    f"(only a done or dropped item keeps a done plan's slot)"
+                )
+        else:
+            problems.append(f"{bl_id} has slot {slot} but no plan {slot} exists")
 
 
 def _backlog_items_by_id(backlog):
@@ -459,19 +476,21 @@ def roadmap_problems(roadmap, backlog):
         budget = phase.get("budget") if isinstance(phase.get("budget"), dict) else None
         if budget is None:
             problems.append(f"Phase {current} is the current phase but has no approved budget")
-    next_id = _next_plan_problems(open_plans, current, budget, done_ids, problems)
+    _next_plan_problems(open_plans, current, budget, done_ids, problems)
 
     items = _backlog_items_by_id(backlog)
     plans_by_id = {p["id"]: p for _, p in open_plans if _is_text(p.get("id"))}
     _reference_problems(plans_by_id, items, done_ids, problems)
 
-    # P1 breaks something that worked: it goes into the next plan of the budget.
+    # P1 breaks something that worked: it goes into the next plan of the budget, which is the
+    # budget's first plan, whatever the `next` flags say.
+    first = _first_budget_plan(open_plans, current, budget)
     for bl_id, item in items.items():
-        if (next_id is not None and item.get("priority") == "P1" and item.get("phase") == current
-                and item.get("status") in _NOT_FINISHED and item.get("slot") != next_id):
+        if (first is not None and item.get("priority") == "P1" and item.get("phase") == current
+                and item.get("status") in _NOT_FINISHED and item.get("slot") != first):
             problems.append(
                 f"{bl_id} is an open P1 of Phase {current} but its slot is "
-                f"{_slot_text(item.get('slot'))}, not the next plan {next_id}"
+                f"{_slot_text(item.get('slot'))}, not the next plan of its budget, {first}"
             )
     return problems
 

@@ -212,9 +212,24 @@ class PageProblemsTests(ProblemTestCase):
         problems = page_problems(page({}, "var a = 1;\nel.innerHTML = a;"))
         self.assertProblem(problems, "innerHTML", "line 8")
 
-    def test_flags_a_closing_tag_in_the_data_block(self):
-        html = raw_page('{"note": "render <case></div>"}')
-        self.assertProblem(page_problems(html), "data block", "</")
+    def test_flags_a_raw_angle_bracket_in_the_data_block(self):
+        for note in ("render <case>", "render <case></div>", "a < b"):
+            with self.subTest(note=note):
+                html = raw_page(json.dumps({"note": note}))
+                self.assertProblem(page_problems(html), "data block", "raw '<'", "\\u003c")
+
+    def test_flags_a_comment_start_before_a_script_tag_in_the_data_block(self):
+        # No "</" here, but "<!--" then "<script" puts the browser's script parser in the
+        # double-escaped state, where the block's own </script> no longer ends it.
+        note = "<!-- <script>"
+        self.assertNotIn("</", note)
+        self.assertProblem(page_problems(raw_page(json.dumps({"note": note}))), "data block", "raw '<'")
+        self.assertClean(page_problems(page({"note": note})))
+
+    def test_the_data_block_problem_names_the_page_line_of_the_bracket(self):
+        html = raw_page('{"a": 1,\n"b": 2,\n"note": "<x>"}')
+        # the block's first line is page line 4, so the bracket is on page line 6
+        self.assertProblem(page_problems(html), "data block", "line 6")
 
     def test_a_note_that_only_mentions_a_banned_construct_is_inert(self):
         data = {"note": "the plugin used innerHTML and fetch( before; see url(https://x.test)"}
@@ -463,9 +478,40 @@ class RoadmapProblemsTests(ProblemTestCase):
         self.backlog["items"][2]["slot"] = "nowhere"
         self.assertProblem(self.problems(), "BL-003", "slot", "nowhere")
 
-    def test_flags_a_slot_that_names_a_done_plan(self):
-        self.backlog["items"][2]["slot"] = "lamps-lit"
-        self.assertProblem(self.problems(), "BL-003", "lamps-lit", "done")
+    def test_flags_an_unfinished_item_slotted_to_a_done_plan(self):
+        for status in ("open", "planned", "in plan"):
+            with self.subTest(status=status):
+                self.backlog["items"][2]["slot"] = "lamps-lit"
+                self.backlog["items"][2]["status"] = status
+                self.assertProblem(self.problems(), "BL-003", "lamps-lit", "already done")
+
+    def test_a_done_or_dropped_item_may_keep_the_slot_of_the_done_plan_that_closed_it(self):
+        for status in ("done", "dropped"):
+            with self.subTest(status=status):
+                self.backlog["items"][2]["slot"] = "lamps-lit"
+                self.backlog["items"][2]["status"] = status
+                self.assertClean(self.problems())
+
+    def test_a_null_slot_is_fine_for_any_status(self):
+        for status in ("open", "done", "dropped"):
+            with self.subTest(status=status):
+                self.backlog["items"][2]["status"] = status
+                self.assertClean(self.problems())
+
+    def test_a_done_item_slotted_to_nothing_is_dangling(self):
+        self.backlog["items"][2].update(status="done", slot="nowhere")
+        self.assertProblem(self.problems(), "BL-003", "slot nowhere", "no plan nowhere exists")
+
+    def test_a_done_item_slotted_to_an_open_plan_must_be_listed_by_it(self):
+        self.backlog["items"][2].update(status="done", slot="fix")
+        self.assertProblem(self.problems(), "BL-003", "fix", "does not list")
+        self.phase(2)["plans"][2]["items"] = ["BL-003"]
+        self.assertClean(self.problems())
+
+    def test_an_open_plan_listing_an_item_needs_that_slot_whatever_its_status(self):
+        self.backlog["items"][2].update(status="done", slot="lamps-lit")
+        self.phase(2)["plans"][2]["items"] = ["BL-003"]
+        self.assertProblem(self.problems(), "plan fix", "BL-003", "lamps-lit")
 
     def test_flags_a_slotted_item_its_plan_does_not_list(self):
         self.backlog["items"][2]["slot"] = "fix"
@@ -490,6 +536,39 @@ class RoadmapProblemsTests(ProblemTestCase):
         self.phase(2)["plans"][0]["items"] = []
         self.phase(2)["plans"][1]["items"] = ["BL-001", "BL-002"]
         self.assertProblem(self.problems(), "BL-001", "P1", "dry-run", "lenses")
+
+    def test_the_p1_rule_still_fires_with_two_next_plans(self):
+        self.phase(2)["plans"][1]["status"] = "next"
+        self.backlog["items"].append(bl("BL-004", priority="P1"))
+        problems = self.problems()
+        self.assertProblem(problems, "exactly one", "next", "lenses", "dry-run")
+        self.assertProblem(problems, "BL-004", "P1", "Phase 2", "lenses")
+
+    def test_the_p1_rule_still_fires_with_no_next_plan(self):
+        self.phase(2)["plans"][0]["status"] = "planned"
+        self.backlog["items"].append(bl("BL-004", priority="P1"))
+        problems = self.problems()
+        self.assertProblem(problems, "exactly one", "next", "none")
+        self.assertProblem(problems, "BL-004", "P1", "Phase 2", "lenses")
+
+    def test_a_p1_in_the_first_budget_plan_passes_whichever_plans_are_next(self):
+        self.phase(2)["plans"][1]["status"] = "next"
+        problems = self.problems()
+        self.assertProblem(problems, "exactly one", "next")
+        self.assertFalse(any("P1" in p for p in problems), problems)
+
+    def test_the_p1_rule_skips_a_budget_id_that_is_not_a_plan_of_the_phase(self):
+        self.phase(2)["budget"]["plans"].insert(0, "ghost")
+        problems = self.problems()
+        self.assertProblem(problems, "plan ghost", "budget")
+        self.assertFalse(any("P1" in p for p in problems), problems)
+
+    def test_the_p1_rule_has_no_plan_to_compare_with_when_the_phase_has_no_budget(self):
+        self.phase(2)["budget"] = None
+        self.backlog["items"].append(bl("BL-004", priority="P1"))
+        problems = self.problems()
+        self.assertProblem(problems, "Phase 2", "no approved budget")
+        self.assertFalse(any("P1" in p for p in problems), problems)
 
     def test_p1_rule_ignores_other_phases_other_priorities_and_finished_items(self):
         self.backlog["items"] += [

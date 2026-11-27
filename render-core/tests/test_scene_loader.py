@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import engine, sky_layers, tone
+from sunroom_render import engine, scene_loader, sky_factors, sky_layers, tone
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
@@ -429,6 +429,7 @@ UNLIT_SIZE = (96, 72)  # width, height
 EXPOSURE_OFFSETS = (-1.0, 0.0, 1.0)  # EV
 LAMP_POSITION = [0.8, -1.2, 1.6]
 SUN_DIRECTION = [0.3, -0.4, 0.866]  # towards the sun: from the camera's side, high; the panel's front is lit
+SUN_ELEVATION_DEG = math.degrees(math.asin(SUN_DIRECTION[2] / np.linalg.norm(SUN_DIRECTION)))  # 60 degrees, to 0.005
 
 
 def unlit_package(*, lamp_W=None, sun=False, panel="unlit", double_sided=False, camera_y=-3.0):
@@ -1299,9 +1300,9 @@ def test_AC_12_3_no_seam_at_the_horizon(tmp_path):
 
 
 def test_the_sun_stays_with_a_sky_texture(tmp_path):
-    """By day: the sun and the texture as an `infinite` light at `sky.texture.gain` (three components, R4); no physical
-    sky, no note. (LuxCore reports the gamma of a loaded map as 1, the map being linear by then: the render of
-    test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it checks the 2.2.)"""
+    """By day: the sun and the texture as an `infinite` light at `sky.texture.gain` times the sun-height factor k(60
+    degrees) (three components, R4); no physical sky, no note. (LuxCore reports the gamma of a loaded map as 1, the map
+    being linear by then: the render of test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it checks the 2.2.)"""
     package = sky_package(sky_map())
     scene, stats = build_scene(package, tmp_path, CONFIG)
     [(sun, props)] = lights_of_type(scene, "sun")
@@ -1309,7 +1310,9 @@ def test_the_sun_stays_with_a_sky_texture(tmp_path):
     assert props.Get(f"{sun}.dir").GetFloats() == pytest.approx(toward_the_sun, abs=FLOAT32_TOLERANCE)
     assert lights_of_type(scene, "sky2") == []
     [(sky, props)] = lights_of_type(scene, "infinite")
-    assert props.Get(f"{sky}.gain").GetFloats() == pytest.approx([SKY_GAIN] * 3, rel=1e-6)  # GetFloats() is float32
+    # by day the picture dims as the physical sky does by the sun's height (k, AC-12-3); GetFloats() is float32
+    gain = SKY_GAIN * sky_factors.sky_factor(SUN_ELEVATION_DEG, CONFIG.tunables)
+    assert props.Get(f"{sky}.gain").GetFloats() == pytest.approx([gain] * 3, rel=1e-6)
     assert Path(props.Get(f"{sky}.file").GetString()).read_bytes() == package.gltf.images[0]
     assert (stats.sun, stats.notes) == (True, ())
 
@@ -1319,7 +1322,8 @@ NIGHT_DIM_SAMPLES = 64  # final review m5: at SKY_SAMPLES (16) the 2 x 2 centre'
 
 def test_a_night_sky_texture_is_dim(tmp_path):
     """Sun off: the texture lights a white floor at `sky.textureNightFactor` x what it gives by day (the day scene
-    rendered without its sun), within 5 %, on the mean of the whole floor at NIGHT_DIM_SAMPLES (two renders of different
+    rendered without its sun, its gain `sky.texture.gain` x k(60 degrees): the factor divides out), within 5 %, on the mean
+    of the whole floor at NIGHT_DIM_SAMPLES (two renders of different
     scenes, so their noise is independent: over 60 runs the ratio varied by a standard deviation of 0.3 % per channel, the
     worst by 1.5 %; with the 2 x 2 centre at 16 samples, 1 % and 6 %: the flake)."""
     day = sky_package(sky_map(), floor=True, **LOOK_DOWN)
@@ -1334,7 +1338,8 @@ def test_a_night_sky_texture_is_dim(tmp_path):
     at_night = render_rgb(night, tmp_path / "night", white_sky=False, scene=night_scene,
                           samples=NIGHT_DIM_SAMPLES).mean(axis=(0, 1))
     assert by_day.min() > 0
-    assert at_night / by_day == pytest.approx([NIGHT_FACTOR] * 3, rel=0.05)
+    day_factor = sky_factors.sky_factor(SUN_ELEVATION_DEG, CONFIG.tunables)  # the day picture's gain carries k(e)
+    assert at_night / by_day == pytest.approx([NIGHT_FACTOR / day_factor] * 3, rel=0.05)
 
 
 def test_an_unreadable_sky_texture_is_a_note_and_the_physical_sky_by_day(tmp_path):
@@ -1344,6 +1349,153 @@ def test_an_unreadable_sky_texture_is_a_note_and_the_physical_sky_by_day(tmp_pat
         assert lights_of_type(scene, "infinite") == []
         assert len(lights_of_type(scene, "sky2")) == (1 if sun else 0)
         assert len(stats.notes) == 1 and "sky texture" in stats.notes[0]
+
+
+# The sky by sun elevation (AC-12-3, TH-11; design section 6.5): by day a sky picture's gain is `sky.texture.gain` x k(e) x
+# t(e) (it dims as LuxCore's physical sky does as the sun gets low, then fades through twilight); the physical sky's `gain`
+# (LuxCore's light property of that name, set for every light) is t(e) below the horizon only. The sun flag, not the
+# elevation, decides day or night. The factors are read from `sky_factors`, whose own tests pin their values.
+TWILIGHT_SAMPLES = 128
+
+
+def sky_factor(elevation_deg):
+    return sky_factors.sky_factor(elevation_deg, CONFIG.tunables)
+
+
+def twilight_factor(elevation_deg):
+    return sky_factors.twilight_factor(elevation_deg, CONFIG.tunables)
+
+
+def picture_gain(scene):
+    """The gain of the scene's one `infinite` light (the sky picture), its three components."""
+    [(name, props)] = lights_of_type(scene, "infinite")
+    return props.Get(f"{name}.gain").GetFloats()
+
+
+def sky2_gain(scene):
+    """The gain of the scene's physical sky, its three components (LuxCore lists 1 1 1 for a light with none set)."""
+    [(name, props)] = lights_of_type(scene, "sky2")
+    return props.Get(f"{name}.gain").GetFloats()
+
+
+def sky_properties_of(package, tmp_path):
+    """What `_add_sky` alone writes for `package`'s environment, as (Properties, notes): bare, so that a property it does
+    not set is not there (a built scene lists a default for every light property)."""
+    (tmp_path / "lux").mkdir(parents=True)
+    props, notes = pyluxcore.Properties(), []
+    scene_loader._add_sky(props, package.render["environment"], package.gltf, tmp_path / "lux", CONFIG.tunables, notes)
+    return props, notes
+
+
+@pytest.mark.parametrize("elevation", [60, 42.85, 15, 3.87, 0.5, -2, -4.2])
+def test_AC_12_3_the_sky_picture_follows_the_physical_sky_by_elevation(tmp_path, elevation):
+    """By day the picture's gain is `sky.texture.gain` x k(e) x t(e) of the sun's elevation, up to the lowest elevation the
+    sun is still on at (-4.2 degrees is above TH-11's -4.3: its sine is above -0.075)."""
+    package = sky_package(sky_map())
+    fixturegen.sun_at(package.render, elevation)
+    assert package.render["environment"]["sun"]["enabled"] is True
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    assert picture_gain(scene) == pytest.approx([SKY_GAIN * sky_factor(elevation)] * 3, rel=1e-6)
+    assert stats.sky_picture == package.gltf.images[0]
+
+
+def test_AC_12_3_the_physical_sky_is_unchanged_above_the_horizon_and_fades_below(tmp_path):
+    """`sky2` gets no `gain` at 10 degrees (the model as it is), and t(e) on all three components at -2 degrees."""
+    above = load_package(fixturegen.make_package(tmp_path / "above package", sun=True))
+    fixturegen.sun_at(above.render, 10)
+    props, notes = sky_properties_of(above, tmp_path / "above")
+    assert props.Get("scene.lights.sky.type").GetString() == "sky2"
+    assert not props.IsDefined("scene.lights.sky.gain")
+    assert notes == []
+    assert sky2_gain(build_scene(above, tmp_path / "above built", CONFIG)[0]) == pytest.approx([1.0] * 3)
+
+    below = load_package(fixturegen.make_package(tmp_path / "below package", sun=True))
+    fixturegen.sun_at(below.render, -2)
+    assert below.render["environment"]["sun"]["enabled"] is True
+    props, notes = sky_properties_of(below, tmp_path / "below")
+    assert props.Get("scene.lights.sky.gain").GetFloats() == pytest.approx([twilight_factor(-2)] * 3, rel=1e-6)
+    assert twilight_factor(-2) < 1
+    assert sky2_gain(build_scene(below, tmp_path / "below built", CONFIG)[0]) == pytest.approx([twilight_factor(-2)] * 3,
+                                                                                               rel=1e-6)
+
+
+def test_AC_12_3_luxcore_dims_sky2_by_its_gain(tmp_path, monkeypatch):
+    """A white floor under `sky2` alone at -2 degrees (no sun light, no point light), built twice, the second time with
+    t(e) patched to 1: the first's mean luminance over the second's is t(-2) within 5 %, so LuxCore honours the property
+    the loader sets (the property tests above are not vacuous). Two renders of different scenes: independent noise."""
+    def floor_under_sky2(folder):
+        package = sky_package(sky_map(), floor=True, **LOOK_DOWN)
+        package.render["environment"]["sky"] = {"mode": "physical"}
+        fixturegen.sun_at(package.render, -2)
+        scene, _ = build_scene(package, folder, CONFIG)
+        scene.DeleteLight("sun")
+        assert [name for name, _ in lights_of_type(scene, "sky2")] == ["scene.lights.sky"]
+        assert lights_of_type(scene, "sun") == []
+        return luminance(render_rgb(package, folder, white_sky=False, scene=scene, samples=TWILIGHT_SAMPLES))
+
+    expected = twilight_factor(-2)  # before the patch
+    assert expected < 1
+    dimmed = floor_under_sky2(tmp_path / "dimmed")
+    monkeypatch.setattr(sky_factors, "twilight_factor", lambda elevation_deg, tunables: 1.0)
+    undimmed = floor_under_sky2(tmp_path / "undimmed")
+    assert undimmed > 0
+    assert dimmed / undimmed == pytest.approx(expected, rel=0.05)
+
+
+def luminance(rgb):
+    """Rec. 709 luminance of the mean linear colour of an image."""
+    return float(rgb.mean(axis=(0, 1)) @ np.array([0.2126, 0.7152, 0.0722]))
+
+
+def test_AC_12_3_the_sun_flag_decides_day_or_night(tmp_path):
+    """Review Focus 1. A sun that is off keeps the night sky whatever its direction (+10 degrees here): the picture at
+    `sky.textureNightFactor`, no `sky2`, no sun-height factor. A sun that is on at -4.2 degrees (above TH-11) gets
+    k(0) x t(-4.2): the horizon's k, as `sky2` is flat below it, and the twilight factor."""
+    off = sky_package(sky_map())
+    fixturegen.sun_at(off.render, 10)
+    off.render["environment"]["sun"]["enabled"] = False
+    scene, stats = build_scene(off, tmp_path / "off", CONFIG)
+    assert picture_gain(scene) == pytest.approx([SKY_GAIN * NIGHT_FACTOR] * 3, rel=1e-6)
+    assert lights_of_type(scene, "sky2") == [] and lights_of_type(scene, "sun") == []
+    assert (stats.sun, stats.sky_picture, stats.notes) == (False, None, ())
+
+    on = sky_package(sky_map())
+    fixturegen.sun_at(on.render, -4.2)
+    assert on.render["environment"]["sun"]["enabled"] is True
+    scene, stats = build_scene(on, tmp_path / "on", CONFIG)
+    horizon = sky_factors.elevation_factor(0, CONFIG.tunables)
+    assert picture_gain(scene) == pytest.approx([SKY_GAIN * horizon * twilight_factor(-4.2)] * 3, rel=1e-6)
+    assert stats.sun is True and stats.notes == ()
+
+
+def test_AC_12_3_an_unreadable_picture_below_the_horizon_falls_back_to_a_fading_physical_sky(tmp_path):
+    """Review Focus 4. The note is the one of today, the physical sky is rendered instead, and below the horizon it fades
+    by t(e) as a physical-sky package's does."""
+    package = sky_package(b"corrupt")
+    fixturegen.sun_at(package.render, -2)
+    scene, stats = build_scene(package, tmp_path, CONFIG)
+    assert stats.notes == ("sky texture unreadable: a physical sky is rendered",)
+    assert lights_of_type(scene, "infinite") == [] and stats.sky_picture is None
+    assert sky2_gain(scene) == pytest.approx([twilight_factor(-2)] * 3, rel=1e-6)
+
+
+def test_AC_12_3_a_turbidity_other_than_the_tables_is_a_note(tmp_path):
+    """The elevation factors are for one turbidity (`sky.elevationFactorsTurbidity`, the exporter's): a day package at
+    another gets a note, and the factors still apply. At the table's turbidity, or at night, there is no note."""
+    table = CONFIG.tunables["sky"]["elevationFactorsTurbidity"]
+    other = table + 2
+    package = sky_package(sky_map())
+    fixturegen.sun_at(package.render, 15)
+    package.render["environment"]["sun"]["turbidity"] = other
+    scene, stats = build_scene(package, tmp_path / "other", CONFIG)
+    assert stats.notes == (f"sky: the elevation factors are for turbidity {table:g}; the package's is {other:g}",)
+    assert stats.notes == (scene_loader.SKY_TURBIDITY_NOTE.format(table=table, turbidity=other),)
+    assert picture_gain(scene) == pytest.approx([SKY_GAIN * sky_factor(15)] * 3, rel=1e-6)
+
+    package.render["environment"]["sun"]["turbidity"] = table
+    assert build_scene(package, tmp_path / "same", CONFIG)[1].notes == ()
+    package.render["environment"]["sun"].update(turbidity=other, enabled=False)
+    assert build_scene(package, tmp_path / "night", CONFIG)[1].notes == ()
 
 
 # The sky at its own colour (AC-12-3, design section 6.3): by day, with a sky picture, the film marks the pixels where the

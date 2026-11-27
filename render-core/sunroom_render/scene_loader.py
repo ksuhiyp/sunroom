@@ -23,7 +23,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import lamps, polygons
+from sunroom_render import lamps, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
@@ -453,18 +453,39 @@ def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Pa
 
     The physical sky needs the sun's direction to orient it, so a scene without sun has no `sky2` (the contract has
     `sky.mode` "none" at night). The sky texture (G11) is an `infinite` light (`_add_sky_texture`) by day and at night,
-    the sun kept with it when on; one that cannot be read is a note, and the physical sky is rendered instead."""
+    the sun kept with it when on; one that cannot be read is a note, and the physical sky is rendered instead.
+
+    The sun flag, not its elevation, decides day or night (AC-12-3, TH-11: the exporter turns the sun off below TH-11). By
+    day the sun's elevation, from its direction (`sky_factors.sun_elevation_deg`), sets the sky's light (design section
+    6.5): the sky picture dims by k(e) x t(e) (`_add_sky_texture`), and `sky2` is left as the model it is above the horizon
+    and fades below it by t(e), through LuxCore's `gain` property of the light, the one every light has, set only then.
+    A picture or `sky2` whose sun is off has neither factor."""
     sun, sky = environment["sun"], environment["sky"]
-    textured = sky["mode"] == "texture" and _add_sky_texture(props, sky["texture"], sun["enabled"], gltf, lux, tunables,
-                                                             notes)
-    if not sun["enabled"]:
+    day = bool(sun["enabled"])
+    elevation = sky_factors.sun_elevation_deg(sun) if day else None
+    if day:  # a table broken in config fails here, at load, not only when a sun below the horizon is evaluated
+        for evaluate in (sky_factors.elevation_factor, sky_factors.twilight_factor):
+            evaluate(-1.0, tunables)
+    textured = sky["mode"] == "texture" and _add_sky_texture(props, sky["texture"], elevation, gltf, lux, tunables, notes)
+    if not day:
         return False, None
     lights = {"sun": "sun"} if sky["mode"] == "none" or textured else {"sun": "sun", "sky": "sky2"}
     for name, kind in lights.items():
         _set(props, {f"scene.lights.{name}.type": kind,
                      f"scene.lights.{name}.dir": [float(x) for x in sun["direction"]],
                      f"scene.lights.{name}.turbidity": float(sun["turbidity"])})
+    if "sky" in lights and elevation < 0:  # the physical sky, a picture that could not be read included
+        _set(props, {"scene.lights.sky.gain": [sky_factors.twilight_factor(elevation, tunables)] * 3})
+    table_turbidity = tunables["sky"]["elevationFactorsTurbidity"]
+    if textured and float(sun["turbidity"]) != float(table_turbidity):  # k is for one turbidity; it still applies
+        notes.append(SKY_TURBIDITY_NOTE.format(table=table_turbidity, turbidity=float(sun["turbidity"])))
     return True, (gltf.images[sky["texture"]["image"]] if textured else None)
+
+
+# The note when a day package's sun turbidity is not the one the sky factors were measured at
+# (`sky.elevationFactorsTurbidity`, the exporter's constant); the factors still apply. Only a sky picture takes k(e): the
+# physical sky is the model itself.
+SKY_TURBIDITY_NOTE = "sky: the elevation factors are for turbidity {table:g}; the package's is {turbidity:g}"
 
 
 # LuxCore's `infinite` light reads the direction d of its own frame at u = atan2(d.y, d.x) / 2 pi (u 0 at +X, a quarter
@@ -495,12 +516,15 @@ SKY_MARKER_GROUP = 1
 SKY_MARKER_RADIANCE = 1e-4
 
 
-def _add_sky_texture(props: pyluxcore.Properties, texture: dict, day: bool, gltf: Gltf, lux: Path, tunables: dict,
-                     notes: list[str]) -> bool:
+def _add_sky_texture(props: pyluxcore.Properties, texture: dict, elevation: float | None, gltf: Gltf, lux: Path,
+                     tunables: dict, notes: list[str]) -> bool:
     """The sky map (glTF image `texture.image`, written to `<lux>/sky.<ext>`) as an `infinite` light facing as SunFlow's
-    does, at gain `texture.gain` by day and that times `sky.textureNightFactor` at night (`day` false: the sun is off),
-    as LuxCore's three-component gain (R4); by day the sky marker joins it. The map already holds SH3D's X offset and its
-    mirror below the horizon. Returns False, with a note, when the image is missing or cannot be decoded."""
+    does, at gain `texture.gain` times k(e) x t(e) of the sun's `elevation` in degrees by day (`sky_factors.sky_factor`:
+    the picture dims as LuxCore's physical sky does as the sun gets low, then fades through twilight, design section 6.5),
+    and times `sky.textureNightFactor` at night (`elevation` None: the sun is off), as LuxCore's three-component gain (R4);
+    by day the sky marker joins it. The map already holds SH3D's X offset and its mirror below the horizon. Returns False,
+    with a note, when the image is missing or cannot be decoded."""
+    day = elevation is not None
     index = texture["image"]
     data = gltf.images[index] if 0 <= index < len(gltf.images) else b""
     suffix = _image_suffix(data)
@@ -509,7 +533,8 @@ def _add_sky_texture(props: pyluxcore.Properties, texture: dict, day: bool, gltf
         return False
     path = lux / f"sky{suffix}"
     path.write_bytes(data)
-    gain = float(texture["gain"]) * (1.0 if day else float(tunables["sky"]["textureNightFactor"]))
+    gain = float(texture["gain"]) * (sky_factors.sky_factor(elevation, tunables) if day
+                                     else float(tunables["sky"]["textureNightFactor"]))
     light = f"scene.lights.{SKY_TEXTURE_LIGHT}"
     _set(props, {f"{light}.type": "infinite",
                  f"{light}.file": str(path),

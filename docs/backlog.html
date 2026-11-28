@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sh3d-gpu backlog</title>
+<!-- The data block is the only part Claude edits: one item per line, and every "<" inside a string
+     is written as \u003c (a raw one would end or confuse the block). It sits in the head, which this
+     page's style makes visible, so a browser without scripts still shows the raw data. -->
+<script type="application/json" id="data">
+{"version":1,"items":[
+{"id": "BL-001", "title": "Sky behind glowing glass is not painted (renderer 0.7.0)", "kind": "bug", "area": "sky", "phase": 2, "priority": "P1", "size": "M", "status": "planned", "slot": "P2-7", "reqs": ["AC-11-4", "AC-12-3"], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 6 (27 Nov)", "note": "Stop-glass makes a camera ray that crossed glowing glass a bounced ray, so the window's sky marker is hidden and sky_mask is 0: a faint shade before a window by day or in twilight shows a pale raw-film patch where 0.6.0 showed the painted sky (unlit materials and other lamps' glows behind it are lost too). Evidence: docs/scene-contract.md §8; %LOCALAPPDATA%\\Sunroom\\compare\\20261127-041543\\plan6-frames\\sky-behind-glass.png."},
+{"id": "BL-002", "title": "Fisheye lens", "kind": "feature", "area": "camera", "phase": 2, "priority": "P2", "size": "M", "status": "planned", "slot": "P2-7", "reqs": ["UC-16", "AC-05-1"], "source": "2026-11-17-phase1-plan1-backlog.md § Carries to later plans (17 Nov)", "note": "GPU Photo draws every lens as a pinhole today (done.notes says so and the dialog shows a line). SH3D's fisheye is SunFlow's orthographic FisheyeLens (a square image holding a 180-degree circle, field of view ignored); the design renders it through LuxCore's environment camera and checks it side by side with a SunFlow fisheye, and rent-A9 is the fisheye home (docs/superpowers/specs/2026-11-18-phase2-visual-quality-design.md §6.6, §6.7)."},
+{"id": "BL-003", "title": "Spherical (panorama) lens", "kind": "feature", "area": "camera", "phase": 2, "priority": "P2", "size": "S", "status": "planned", "slot": "P2-7", "reqs": ["UC-16", "AC-05-1", "AC-16-2"], "source": "2026-11-17-phase1-plan1-backlog.md § Carries to later plans (17 Nov)", "note": "A 2:1 equirectangular image with a level horizon that opens as a 360-degree panorama in a viewer: LuxCore's environment camera, pitch 0 (already exported), and the saved file must carry the panorama metadata viewers look for; Suhayb checks it in a panorama viewer. Evidence: Phase 2 design §6.6 and §8."},
+{"id": "BL-004", "title": "Depth of field (Normal lens)", "kind": "feature", "area": "camera", "phase": 2, "priority": "P2", "size": "S", "status": "planned", "slot": "P2-7", "reqs": ["UC-16", "AC-16-1"], "source": "2026-11-17-phase1-plan1-backlog.md § Carries to later plans (17 Nov)", "note": "A perspective camera with lensradius and focaldistance from camera.dof (0.01 m and 2.5 m unless overridden), which the exporter already writes; the model is to be confirmed against SunFlow's thin lens (Phase 2 design §6.6, G13 in the Render Rules)."},
+{"id": "BL-005", "title": "Gate pack: the five homes rendered and judged as the gate will be", "kind": "tool", "area": "gate", "phase": 2, "priority": "P2", "size": "M", "status": "planned", "slot": "P2-8", "reqs": ["AC-05-1", "AC-05-2", "AC-16-1", "AC-16-2"], "source": "2026-11-22-phase2-plan3-backlog.md § Non-goals of the design (§3) (22 Nov)", "note": "The four golden homes plus rent-A9 (git-ignored golden/local-scenes.json) rendered with the lenses and compared with SunFlow against docs/look-rules.md, ending in the list of fails; the budget's gate dry run. Evidence: Phase 2 design §7 (Plan 3 row) and §8."},
+{"id": "BL-006", "title": "ComparisonWinTest fails on rent-A9's home hash; its package goes in by hand", "kind": "tool", "area": "gate", "phase": 2, "priority": "P2", "size": "M", "status": "planned", "slot": "P2-8", "reqs": [], "source": "docs/phase2-log.md § Plan 5, For Suhayb's judgement (26 Nov)", "note": "rent-A9's home file changed on 24 Nov, so its registered hash fails the test (exit 1) in every run; on 25 Nov Suhayb chose to keep comparing the 23 Nov version, and the package is put in by hand (Plans 4, 5, 6). Registering the new version needs new SunFlow and YafaRay references (hours of machine time); rent-A9 is one of the gate's five homes."},
+{"id": "BL-007", "title": "EX4 (day interior: light falls off from the window) has no crop on the look page", "kind": "records", "area": "look", "phase": 2, "priority": "P2", "size": "S", "status": "planned", "slot": "P2-8", "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 6 (27 Nov)", "note": "EX4's look page says \"no crop yet\" (plugin/tools/look_crops.json), so it was not asked in Plan 6 (ruling 12); a day-lighting crop on example7 (e7-full or ls-full) would let a round judge it. Evidence: docs/look-rules.md, EX4."},
+{"id": "BL-008", "title": "Sky colour layers assume a pinhole camera", "kind": "bug", "area": "sky", "phase": 2, "priority": "P2", "size": "S", "status": "planned", "slot": "P2-7", "reqs": ["UC-16", "AC-12-3"], "source": "2026-11-20-phase2-look-fixes-backlog.md § Renderer: the sky colour (T3) (21 Nov)", "note": "sky_colour.camera_rays maps pixels to directions for the Default lens only (M9), so the sky composite is wrong for fisheye and spherical; the lens plan needs a guard first (no sky layers for those lenses, or their own ray mapping). Evidence: render-core/sunroom_render/sky_colour.py."},
+{"id": "BL-009", "title": "Remove the dialog's \"lens not rendered yet\" line as each lens renders", "kind": "debt", "area": "plugin", "phase": 2, "priority": "P2", "size": "S", "status": "planned", "slot": "P2-7", "reqs": ["UC-16"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "Plan 1 added the line \"The Fisheye lens is not rendered yet...\" (GpuPhotoDialog, PhotoSize.rendersAsDefault, its Windows test) and the renderer's \"rendered as pinhole\" note; both go lens by lens (also 2026-11-19-phase2-plan1-backlog.md § Phase 1 carries still open after Plan 1)."},
+{"id": "BL-010", "title": "Take the proposed rows of docs/requirements/review.md into the workbook", "kind": "records", "area": "records", "phase": 2, "priority": "P2", "size": "S", "status": "planned", "slot": "P2-8", "reqs": ["AC-07-1", "AC-09-2", "UC-40", "AC-40-1", "AC-40-2", "TH-33", "TH-34", "AC-20-5", "TH-53", "AC-11-4", "AC-12-3", "TH-54"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "Until Suhayb takes the proposals into the workbook (his file) the tests read the bars from `checks` in config/tunables.json and the gate is judged against proposals: the AC-07-1 VRAM bar, AC-09-2 wording, UC-40 rows, TH-35 to TH-52, AC-20-5 with TH-53 (at most 100 dots; tiny-flat-35m2 has 109), amended AC-11-4 and AC-12-3 with TH-54. Evidence: docs/requirements/review.md §6 to §10."},
+{"id": "BL-011", "title": "Re-run the analytic GPU sub-pixel alignment check on Windows", "kind": "tool", "area": "camera", "phase": 2, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": ["AC-05-2", "TH-09"], "source": "2026-11-19-phase2-plan1-backlog.md § Added by the final fix wave (19 Nov)", "note": "Design §6.6 expects under 0.3 px; Plan 1 measured whole pixels on Windows (AlignmentWinTest p95 1.0, p99 1.0, max 4.0 px against TH-09 2 px) and sub-pixels only on the CPU in WSL (edges within 0.045 px). Evidence: docs/phase2-log.md, \"Plan 1\"."},
+{"id": "BL-012", "title": "rent-A9 is silently not a comparison case when golden/local-scenes.json is not linked in", "kind": "tool", "area": "gate", "phase": 2, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-20-phase2-look-fixes-backlog.md § Where to look for a later plan (21 Nov)", "note": "A git worktree needs the git-ignored golden/local-scenes.json linked in, or the comparison drops rent-A9 without a word (T6; CLAUDE.md, Compare row); have the tool say so."},
+{"id": "BL-013", "title": "Look-page text that no longer matches the product", "kind": "records", "area": "look", "phase": 2, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 6 (27 Nov)", "note": "plugin/tools/look_crops.json: e7-window-frame is titled \"the window frame and the wall beside it\" but shows a sky pane and a mullion (the pane-noise box Plan 5's verdicts used)."},
+{"id": "BL-014", "title": "Redefine the automatic cw1 mark (fails on 7 of 8 day cases)", "kind": "tool", "area": "tone", "phase": 2, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["TH-44"], "source": "2026-11-22-phase2-plan3-backlog.md § Smaller items Plan 3 left (23 Nov)", "note": "The mark fails on 7 of 8 day cases (0.252 to 2.60, bar 0.25) although CW1 passes by eye; Suhayb accepted the seven marks (25 Nov) and kept the delta-uv 0.010 cap, so it needs a definition that holds with the cap. The diagnosis script is not in git (put one under plugin/tools). Evidence: docs/phase2-log.md \"Plan 4\" (cw1 table); Plan 6 moved dusk 0.398 to 0.562 and low-sun 0.294 to 0.364."},
+{"id": "BL-015", "title": "Previews are not steady: night auto exposure drifts, the white point is unsmoothed", "kind": "bug", "area": "tone", "phase": 2, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § From the final runs (Task 13) (20 Nov)", "note": "example7-night at 1024 x 768 Standard: auto_EV is -1.20 at the first preview and -2.39 for the final image, so it darkens 0.43 EV at the end (not re-measured since Plan 2); each preview also measures its own white point, so an early noisy one may flicker in colour. Sources: 2026-11-19-phase2-plan2-backlog.md § From the final runs; 2026-11-22-phase2-plan3-backlog.md § Forward notes."},
+{"id": "BL-016", "title": "Glowing glass has no reflections (stop-glass)", "kind": "bug", "area": "lamps", "phase": 2, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["AC-11-4"], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 6 (27 Nov)", "note": "Stop-glass (glass at IOR 1, kr 0) shows no reflection of the room and by day reads as evenly lit, milky glass (a mirror-test cover reads 0.748 of the old render at path depth 8, 0.810 at 12); cut glass or a chandelier may read wrong, though Suhayb passed MT10. Ways back, none tried: a reflecting stop-glass or the second camera pass (render-core/sunroom_render/materials.py, stop_glass_props)."},
+{"id": "BL-017", "title": "Lamp comparison cases lack inside-glass and bare lamps", "kind": "tool", "area": "lamps", "phase": 2, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 4 (25 Nov)", "note": "The design asked for two lamps of each glowing class across the cases; with modern-flat-lamps-night out of ComparisonCases.all() since 25 Nov, inside-glass lamps have one judgeable lamp and bare lamps none. Ways: a SunFlow reference for that case (it hit its time caps three times), a GPU-only path (about an hour plus a review), or another view or home. Evidence: docs/phase2-log.md \"Plan 4\"."},
+{"id": "BL-018", "title": "No GPU view shows an opaque bulb mesh or a glow above the night clamp's reach", "kind": "tool", "area": "lamps", "phase": 2, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["TH-54"], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 4 (25 Nov)", "note": "alps-hotel-lamps-night shows no glowing pixel (59 glowing units: 16 hidden above the shades' rims, 43 out of frame) and Tiny Flat's bulb meshes are behind the case camera, or inside an opaque fixture when aimed at, so TH-54 has no GPU reading for an opaque bulb mesh (Plan 6). A view or home that shows one, or a glow above the clamp's reach, has to come before any clamp change."},
+{"id": "BL-019", "title": "TH-50's render noise: repeat renders on the GPU", "kind": "tool", "area": "lamps", "phase": 2, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": ["TH-50"], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 4 (25 Nov)", "note": "Plan 6 rendered calib-lamp-bare's ceiling patch at five seeds on the GPU (glow on over off 1.0482 mean, sd 0.0130, against the bar 1.05; three of the five single renders are over it); the other seven patches were rendered once, so their noise is unmeasured. Evidence: docs/phase2-log.md, \"Plan 6\" (seeds folder to delete: see the clean-up item)."},
+{"id": "BL-020", "title": "Glass materials: tint and volume calibration, transparency classes, the grainy veil of furniture glass", "kind": "feature", "area": "glass", "phase": 3, "priority": "P3", "size": "L", "status": "open", "slot": null, "reqs": ["UC-13"], "source": "2026-11-20-phase2-look-fixes-backlog.md § For Plan 3 (21 Nov)", "note": "Phase 3 by the Phase 2 design (18 Nov, §9 call 9), a later and more specific call than CLAUDE.md's phase-plan line; P3, L. Three pieces: tint and volume calibration (KHR_materials_volume), transparency classes (all glass is thin and clear today) and the grey grainy veil of thin archglass furniture glass (diagnosis 1D). Evidence: docs/audit/2026-11-21-look-diagnosis.md."},
+{"id": "BL-021", "title": "Trial of a looser night clamp, and the cap on glows planned above its reach", "kind": "debt", "area": "noise", "phase": 2, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["TH-52", "TH-54"], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 5 (26 Nov)", "note": "render.radianceClampNight (1,600) is the night firefly guard; with OIDN sharpness 0 a looser value may return room light and small bulbs: render the night cases at higher clamps (clean_check.py --clamp, 30 to 60 min of GPU), read dots and TH-52, then ask EX5, TM3, MT10, IQ1, IQ2. The clamp also caps any emitter pixel near 9,363 (128 samples), so a glow planned above reads below plan (none in view). Evidence: docs/phase2-log.md \"Plan 6\"."},
+{"id": "BL-022", "title": "Night-leather shine speckle (IQ2)", "kind": "bug", "area": "noise", "phase": 2, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 5 (26 Nov)", "note": "Plan 5's trial found shine speckle on dark night leather at sharpness 0.1 (Example7's sofa: 466 dots, 160 with an INDIRECT_GLOSSY spike); at sharpness 0 it has 128 dots and none with a shine spike, but 0.6.0 was not measured and IQ2 passed, so it is a watch item. Ways: firefly.sigma, BCD's spike filter (+223 MB VRAM), a dot filter. Evidence: docs/audit/2026-11-25-luxcore-noise-tools.md and %LOCALAPPDATA%\\Sunroom\\compare\\plan5-trial-20261125-212843\\results.md (docs/phase2-log.md, Plan 5, \"The trial in brief\")."},
+{"id": "BL-023", "title": "Re-derive TH-13c (denoised High against a converged reference) from a 16x reference", "kind": "tool", "area": "noise", "phase": 2, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": ["AC-20-1"], "source": "2026-11-19-phase2-plan2-backlog.md § For a later plan (design calls, not defects) (20 Nov)", "note": "The proposal 0.94 comes from a 4x reference at another seed, itself noisy (two seeds agree at 0.972); review.md §1 suggests a reference of at least 16x. Plan 5's trial measured textured sofa patches at 0.97 and 0.95 against an 8x reference (docs/audit/luxcore-noise-tools/)."},
+{"id": "BL-024", "title": "Stop at 4096 x 3072 takes 5.4 to 5.8 s against TH-05's 2 s", "kind": "bug", "area": "renderer", "phase": 3, "priority": "P2", "size": "M", "status": "open", "slot": null, "reqs": ["UC-07", "AC-07-1", "TH-05"], "source": "2026-11-19-phase2-plan2-backlog.md § From the final runs (Task 13) (20 Nov)", "note": "Example7 at 4096 x 3072: Stop to done 5.42 s (5.83 s with the look-fix sky layers), previews 4.0 to 4.2 s apart, VRAM peak 4,131 MB back to idle; at 1024 x 768 a stop takes 0.35 to 0.68 s. Likely routes: see a stop during a preview write, and write a stopped job's images after done (or smaller); evidence: docs/phase2-log.md, \"Fix wave after the final review (21 Nov)\" (the 4096 x 3072 run, about line 1817; its folder, stop4k-20261121-041917, is gone) and \"Where the look fixes leave the criteria\" (the AC-07-1, TH-05 row, about line 1965), and 2026-11-20-phase2-look-fixes-backlog.md § Found by the final pages (T7)."},
+{"id": "BL-025", "title": "A Stop during a warm Start() can end in the TH-05 kill", "kind": "bug", "area": "renderer", "phase": 3, "priority": "P2", "size": "M", "status": "open", "slot": null, "reqs": ["UC-07", "AC-07-1", "TH-05"], "source": "2026-11-19-phase2-plan1-backlog.md § Added by the final fix wave (19 Nov)", "note": "A warm RenderSession.Start() takes about 0.6 to 2.5 s on the golden homes (Alps Hotel 2.471 s), so a Stop there can pass TH-05 and the client kills the renderer, losing the kept home; a client-visible \"starting\" phase or a longer grace there would avoid it. Also not interruptible: reading, hashing and parsing the package and LuxCore's Parse (docs/protocol-v1.md §6)."},
+{"id": "BL-026", "title": "Large homes: an out-of-core render holds about 2.5 times the texture size in host memory", "kind": "feature", "area": "renderer", "phase": 3, "priority": "P2", "size": "L", "status": "open", "slot": null, "reqs": ["UC-22", "AC-22-1"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "One CLI trial of the AC-09-2 package: 22.6 GB working set for 9 GB of textures, free host memory fell from 18 GB to 15 MB with about 30 s of heavy paging, so a 16 GB PC would thrash; every m3_check.py run without --golden renders that package again. Size is a guess until a texture downscale policy is designed. Evidence: docs/phase1-log.md M3."},
+{"id": "BL-027", "title": "AC-09-2's out-of-memory message path is proven only in WSL", "kind": "tool", "area": "renderer", "phase": 3, "priority": "P2", "size": "S", "status": "open", "slot": null, "reqs": ["UC-09", "AC-09-2"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "Run the renderer's python.exe with NVIDIA's \"CUDA - Sysmem Fallback Policy\" set to \"Prefer No Sysmem Fallback\" to exercise it on Windows; today it is proven against the scripted renderer (R-T7b)."},
+{"id": "BL-028", "title": "A \"denoising\" status so the dialog can show \"Finishing...\" and disable Stop", "kind": "feature", "area": "plugin", "phase": 3, "priority": "P2", "size": "M", "status": "open", "slot": null, "reqs": ["UC-07", "AC-07-1"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "A Stop during OIDN (about 2 s at 1024 x 768, more at large sizes) is not seen and kills a nearly finished image; the renderer needs the status and the dialog the wording (a Phase 2 design non-goal, Phase 3). Also listed in the Phase 2 Plan 1 backlog."},
+{"id": "BL-029", "title": "An OutOfMemoryError while cloning a huge home escapes on the event thread", "kind": "bug", "area": "plugin", "phase": 3, "priority": "P2", "size": "S", "status": "open", "slot": null, "reqs": ["UC-09"], "source": "2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "GpuPhotoController.render() catches only RuntimeException around HomeSnapshot.take (GpuPhotoController.java:185), so an OutOfMemoryError from cloning a huge home is not caught where SH3D must never go down; catch it and say so in the dialog."},
+{"id": "BL-030", "title": "Dialog memory: decode previews subsampled and cache a scaled copy of the final image", "kind": "feature", "area": "plugin", "phase": 3, "priority": "P2", "size": "M", "status": "open", "slot": null, "reqs": ["UC-09"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "At 8k a full-size preview is about 200 MB of SH3D's 2 GB heap and the full-size image is rescaled bilinear on every repaint on the event thread (PreviewPanel.java:62-63); decode with ImageReadParam.setSourceSubsampling, keep only final.png at full size, and revisit R-T4a (the last preview kept after a stop). GpuPhotoAction also keeps the disposed dialog and its full-size image until the next open (GpuPhotoAction.java:47, 64)."},
+{"id": "BL-031", "title": "A custom samples setting in GPU Photo (presets UI)", "kind": "feature", "area": "plugin", "phase": 3, "priority": "P2", "size": "M", "status": "open", "slot": null, "reqs": ["UC-21"], "source": "2026-11-17-phase1-plan1-backlog.md § Carries to later plans (17 Nov)", "note": "Phase 1 sends a preset only (Draft, Standard, High); a custom samples or halt setting stayed out of Phase 1 (plan \"Dialog defaults\") and belongs to Phase 3's presets UI."},
+{"id": "BL-032", "title": "Locate the renderer again when it was installed while SH3D runs", "kind": "feature", "area": "install", "phase": 3, "priority": "P2", "size": "S", "status": "open", "slot": null, "reqs": ["UC-23"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "RendererClient.session() locates the renderer once, when GPU Photo first opens in an SH3D session, so a renderer installed afterwards is found only after a restart (R-F4); the not-installed message says so for now."},
+{"id": "BL-033", "title": "Installer inputs: a persistent kernel-cache location, pre-warm of mesh lights and mirrors, pinned transitive dependencies", "kind": "feature", "area": "install", "phase": 3, "priority": "P2", "size": "M", "status": "open", "slot": null, "reqs": ["UC-23"], "source": "2026-11-17-phase1-plan1-backlog.md § Carries to later plans (17 Nov)", "note": "LuxCore's kernel cache lives in %TEMP%, so a Temp clean-up makes the next render cold (about 2 min; 126.9 s to the first frame in the cold run); pre-warm covered only matte, glass, textures, point light, sun and sky, presets and denoise, and the renderer's transitive Python pins are open (Parked, Minor 9). Also check a non-ASCII %TEMP% kernel cache. Evidence: docs/phase1-log.md M3."},
+{"id": "BL-034", "title": "white_point.py: _FADE is typed in code, and no red-room guard test", "kind": "debt", "area": "tone", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 4 (25 Nov)", "note": "_FADE = 2 (render-core/sunroom_render/white_point.py:32) is a guard parameter typed in code although spec §5.9 counts the guard's parameters among the tunables: make it a tone.* leaf or record in docs/decisions.md that it is a fixed shape constant. Spec §3 names green, red and wood rooms but test_white_point.py (:239-260) covers green, magenta, wood and blue: one parametrised red-wall case (shares 0.3 and 0.6) would pin it."},
+{"id": "BL-035", "title": "Tone and re-tone minors (Plan 2 T3, T4)", "kind": "debt", "area": "tone", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Tone and re-tone (T3, T4) (20 Nov)", "note": "About 15 small findings on tone and re-tone (nan_to_num on overflow, a 0.3 s timing window, an untestable os._exit, retriedEv, a same-folder re-render race). Listed in 2026-11-19-phase2-plan2-backlog.md § Tone and re-tone (T3, T4)."},
+{"id": "BL-036", "title": "Lamp translation leftovers: Kelvin or warm default, SunFlow's power and roughness formulas, CAM16's D for warm night scenes", "kind": "feature", "area": "lamps", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["UC-11"], "source": "2026-11-22-phase2-plan3-backlog.md § Non-goals of the design (§3) (22 Nov)", "note": "Plan 4 chose no Kelvin field, no warm default and no lamp power fitted to SunFlow (CW3, CW4 and MT10 pass by eye), so only the power and roughness formulas stay open; with warm lamps one global whiteBalanceDegree (0.85) may not fit night scenes, since CAM16 gives D about 0.84 at 10 cd/m2 and 0.89 at 40 (spec §5.2, 2026-11-22-phase2-plan3-backlog.md § Forward notes)."},
+{"id": "BL-037", "title": "Light calibration by day was not checked", "kind": "tool", "area": "lamps", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § For a later plan (design calls, not defects) (20 Nov)", "note": "The calibration homes are night scenes (SunFlow's day GI is ambient occlusion), so the light units were not checked by day; by day the sun and sky outweigh the ceiling light and the on/off pair looks alike on the GPU (2026-11-20-phase2-look-fixes-backlog.md § Ceiling light and materials (T4, T5))."},
+{"id": "BL-038", "title": "Ceiling light geometry: sloped ceilings and rooms round a hole", "kind": "bug", "area": "lamps", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["UC-19", "AC-19-1"], "source": "2026-11-19-phase2-plan2-backlog.md § For a later plan (design calls, not defects) (20 Nov)", "note": "Sloped ceilings use one height per room (SunFlow parity), so part of the flat light can sit above a sloping wall's real ceiling; a room round a hole has its outline cut through the hole by vertical lines, at most 64 cuts per room, and past that the holes are lit over (SH3D's own hole bridging, Object3DBranch:451-551, would avoid it)."},
+{"id": "BL-039", "title": "Mesh-light minors (Plan 2 T6, T7)", "kind": "debt", "area": "lamps", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Mesh lights (T6, T7) (20 Nov)", "note": "About 15 small findings on mesh lights (untested end-to-end colour, shared materials, BLEND emitters, silent black entries, fixture nits). Listed in 2026-11-19-phase2-plan2-backlog.md § Mesh lights (T6, T7)."},
+{"id": "BL-040", "title": "Twilight curve at the geometric elevation, not the USNO program's refraction step", "kind": "debt", "area": "sky", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 6 (27 Nov)", "note": "t(-2 deg) is 0.2234 against 0.1717 for the program's curve (the geometric curve is 30 % brighter); the table is sky.twilightFactors in config/tunables.json, so the other curve is a config edit, a re-run of the twilight and dusk cases and new verdicts on the rules their crops carry."},
+{"id": "BL-041", "title": "sky2 has a cusp at the horizon", "kind": "bug", "area": "sky", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 6 (27 Nov)", "note": "0.0835 of its 45-degree level at 0 deg, 0.1000 at 0.01 deg: the first table interval (0 to 0.1 deg) is a ramp exempt from the 1 % midpoint check, so a sun there gets a sky 8.7 % to about 15 % below sky2's own for seconds of real time; a row at 0.001 deg would break the continuity bar."},
+{"id": "BL-042", "title": "TH-11: its label says \"elevation, rad\" but is applied to sin(elevation); the step across it", "kind": "records", "area": "sky", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": ["TH-11"], "source": "2026-11-17-phase1-plan2-backlog.md § Carries to later plans (17 Nov)", "note": "thresholds.json labels TH-11 \"elevation, rad\" but it is applied to sin(elevation). The dusk step across it stays (Plan 6: room 0.912 and window 1.128, the sky's light stepping 22x, the auto exposure absorbing 0.59 EV, inside 2x); a ramp over a few degrees would smooth it, and moving TH-11 is Suhayb's requirement change. Sources: 2026-11-19-phase2-plan2-backlog.md § For a later plan; 2026-11-22-phase2-plan3-backlog.md § From Plan 6."},
+{"id": "BL-043", "title": "Sky composite edge cases: thin window bars vanish, small panes take a patchy background", "kind": "bug", "area": "sky", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["AC-12-3"], "source": "2026-11-20-phase2-look-fixes-backlog.md § Found by the final pages (T7) and the fix wave (21 Nov)", "note": "A bar under about 1 px leaves no edge pixel, so the sky composite paints over it; 2 px bars between small panes take a patchy background (luma 21 to 65 along one bar at 128 x 96); glazed rims keep noise in their part coverage (T3 M5), a rim pixel with unlit coverage gets too bright a background (57 against 47) and the sun's disc counts as sky-free (M11, M12); glass passing under 5 % is not marked. The real homes' windows have large panes."},
+{"id": "BL-044", "title": "Sky-layer code and test tidy-up", "kind": "debt", "area": "sky", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-20-phase2-look-fixes-backlog.md § Renderer: the sky colour (T3) (21 Nov)", "note": "About 6 small code and test findings on the sky layers (the sun margin uses hfov / width, SETTLE_* constants, a duplicated ternary, the rebase cost missing from the contract, two weak or flaky tests). Listed in 2026-11-20-phase2-look-fixes-backlog.md § Renderer: the sky colour (T3) (M3, M4, M6, M7, M8, M13)."},
+{"id": "BL-045", "title": "Sky texture minors (Plan 2 T10)", "kind": "debt", "area": "sky", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Sky texture (T10) (20 Nov)", "note": "About 3 small findings on the sky texture (no non-ASCII folder test, an unreadable image fails the export while the renderer falls back, a style nit). Listed in 2026-11-19-phase2-plan2-backlog.md § Sky texture (T10)."},
+{"id": "BL-046", "title": "Metals: only mirrors exist as metal", "kind": "feature", "area": "materials", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["UC-15"], "source": "2026-11-22-phase2-plan3-backlog.md § Non-goals of the design (§3) (22 Nov)", "note": "Plan 3's spec left metals to the material and lamp translation: only mirrors exist today; MT3 to MT6 passed by eye."},
+{"id": "BL-047", "title": "Ceiling-light and material nits (Plan 2 T8; look fixes T4, T5)", "kind": "debt", "area": "materials", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Ceiling light (T8) (20 Nov)", "note": "About 15 small findings on the ceiling light and materials (PhotoPanel:449's colour, soft-shadow test margins, long lines, test names, MaterialInput's constructors). Listed in 2026-11-19-phase2-plan2-backlog.md § Ceiling light (T8) and 2026-11-20-phase2-look-fixes-backlog.md § Ceiling light and materials (T4, T5)."},
+{"id": "BL-048", "title": "rent-A9 loads in about 15 s against TH-33's 10 s", "kind": "feature", "area": "speed", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["TH-33", "AC-40-1"], "source": "2026-11-19-phase2-plan2-backlog.md § For a later plan (design calls, not defects) (20 Nov)", "note": "TH-33 (10 s first load) is met on the golden homes; rent-A9, the real loading case (7,595 primitives), took about 15 s in Plan 1's checklist and Plan 2 did not change loading."},
+{"id": "BL-049", "title": "Render-time bars: nothing covers a slower renderer", "kind": "records", "area": "speed", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-20-phase2-look-fixes-backlog.md § Renderer and tools: night, clamp and grain (T1, T2, T6) (21 Nov)", "note": "The night time margin is 1.95x against the design's 2x (guidance, not a threshold); Plan 5's renders took 0.99 to 1.11x Plan 4's (example7-lamps-night 23.1 s against 20.9 s) and Plan 6's 0.90 to 1.13x Plan 5's (example7 13.2 s against 11.7 s) with no bar covering either, since the design's anti-goal says renders must not get slower but gives no number; propose one."},
+{"id": "BL-050", "title": "The renderer ignores some exported fields: sun.gain, sun.tint, sky.groundAlbedo, JPEG alpha, lights.calibration", "kind": "debt", "area": "renderer", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": ["AC-12-1"], "source": "2026-11-17-phase1-plan1-backlog.md § Carries to later plans (17 Nov)", "note": "Still unread by render-core: sun.gain, sun.tint and sky.groundAlbedo (white balance took the tint's job, D4), JPEG alpha on a BLEND material, the glTF KHR_lights_punctual lights and the JSON's lights.calibration; the translation list also names sky turbidity 6. doubleSided is read since Plan 2. Also listed in 2026-11-17-phase1-plan2-backlog.md § Carries to later plans."},
+{"id": "BL-051", "title": "Host out-of-memory is classified loosely", "kind": "bug", "area": "renderer", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": ["UC-09", "AC-09-2"], "source": "2026-11-17-phase1-plan1-backlog.md § Final-review triage (what goes where) (17 Nov)", "note": "A MemoryError while parsing a huge .glb ends bad-scene, an OSError with ENOMEM becomes internal, and a LuxCore log line echoing a job path that holds \"out of memory\" ends a good render error out-of-memory; match LuxCore's own messages only and map MemoryError first. Listed in 2026-11-17-phase1-plan1-backlog.md § Final-review triage; see also 2026-11-19-phase2-plan1-backlog.md § Added by the final fix wave."},
+{"id": "BL-052", "title": "Loading a big home: memory peaks of the .glb parse", "kind": "debt", "area": "renderer", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["UC-22"], "source": "2026-11-19-phase2-plan1-backlog.md § Added by the final fix wave (19 Nov)", "note": "parse_glb parses the whole .glb into arrays before the first DefineMesh (interleaving makes the parse stoppable between primitives and lowers the peak); glb.split_chunks copies, so a miss holds about 3x the .glb (about 1.5 GB for rent-A9; use memoryview slices); read_package holds the file once more (up to 489 MB); list(zip(*arr.T.tolist())) would use about 30 % less transient memory than _rows' conversion; two json.loads per miss."},
+{"id": "BL-053", "title": "Next LuxCore release: firefly.sigma and DLS_CACHE, a trial on a new pin", "kind": "tool", "area": "renderer", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": [], "source": "2026-11-20-phase2-look-fixes-backlog.md § Renderer and tools: night, clamp and grain (T1, T2, T6) (21 Nov)", "note": "LuxCore master gained firefly.sigma on 9 Oct 2026 (PR #731, off by default) but 2.10.1 and the 2.11.0 to 2.11.2 tags lack it: when a release carries it, grep -a -c firefly the pyluxcore binary, try a new pin (render-core/requirements-windows.txt) on the shine speckle, and measure DLS_CACHE once (unusable in 2.10.1). Evidence: docs/audit/2026-11-25-luxcore-noise-tools.md §1, §2.5."},
+{"id": "BL-054", "title": "Plan 6 reviews' parked minors", "kind": "debt", "area": "renderer", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 6 (27 Nov)", "note": "About 8 small findings the Plan 6 reviews parked (the shadow_factor fallback, sky_by_elevation.py's exit codes, the inner-glow share floor, driver.py's Windows path, twilight table rounding). Listed in docs/phase2-log.md, \"Plan 6\", \"Minors the reviews parked\"; summarised in 2026-11-22-phase2-plan3-backlog.md § From Plan 6."},
+{"id": "BL-055", "title": "Unlit composite edge cases (Plan 2 T9)", "kind": "debt", "area": "renderer", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Unlit (T9) (20 Nov)", "note": "About 5 small findings on the unlit composite (float32 overflow, exposure at partial-coverage edges, BLEND surfaces untested, no preview-cost guard, a constant that is not a tunable). Listed in 2026-11-19-phase2-plan2-backlog.md § Unlit (T9)."},
+{"id": "BL-056", "title": "Phase 2 Plan 1 minors (loader, cache, lens line, Windows tests, docs)", "kind": "debt", "area": "renderer", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan1-backlog.md § Deferred minor findings (per task) (19 Nov)", "note": "About 35 small findings of Phase 2 Plan 1 (loader and cache tests, the lens line, Windows-test nits, stale doc spots, the warm Start() wording). Listed in 2026-11-19-phase2-plan1-backlog.md § Deferred minor findings (per task), § From the fix wave's re-review and § Added by the final fix wave."},
+{"id": "BL-057", "title": "Phase 1 renderer minors and final-triage leftovers (Phase 1 Plan 1)", "kind": "debt", "area": "renderer", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan1-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "About 35 small findings of Phase 1 Plan 1 (win_e2e leftovers, lux/ cleanup policy, preview-cadence maxima, untested reader paths, test polish). Listed in 2026-11-17-phase1-plan1-backlog.md § Final-review triage, § Deferred minor findings (per task) and § Parked."},
+{"id": "BL-058", "title": "A user white-balance control in GPU Photo", "kind": "feature", "area": "plugin", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § Non-goals of the design (§3) (22 Nov)", "note": "tone.whiteBalanceDegree is a tunable only; Plan 3 left any dialog control for white balance, and any other UI change, for later."},
+{"id": "BL-059", "title": "No Windows test drives the client's kill path or a stop during the cold kernel compile", "kind": "tool", "area": "plugin", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["UC-07", "AC-07-1"], "source": "2026-11-17-phase1-plan3-backlog.md § Carries to Phase 2 and later (17 Nov)", "note": "Since Plan 1 the Windows kill test was replaced, so the destroyForcibly path (the cold compile, denoising) is covered only by RendererClientTest's scripted ignore-stop renderer and Phase 1's run of R-F5; a test-only hook that makes the renderer ignore a stop, or a stop during a forced cold compile as m3_check.py --cold does, would close it (also 2026-11-19-phase2-plan1-backlog.md § Deferred minor findings, Task 6)."},
+{"id": "BL-060", "title": "RendererClient races in millisecond windows and loose ends (Phase 1 Plan 3 Task 2)", "kind": "bug", "area": "plugin", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": ["UC-09"], "source": "2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "A render can attach to a connection the watchdog has decided to kill, connect() checks only ended and the hello completes outside the lock (fix: a dying flag, stopTimedOut on the Job); the end of read() sits outside its catch Throwable. Evidence: RendererClient.java:162-171, 259, 428, 474-482, 566, 697; the rest is listed in 2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (Task 2)."},
+{"id": "BL-061", "title": "Protocol, messages and engine minors (Phase 1 Plan 3 Tasks 1, 3)", "kind": "debt", "area": "plugin", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "About 8 small findings on the protocol, messages and engine (RendererError on a missing code, the bare-name check, null lists, protocol.py's duplicated try/send, NaN in JSON). Listed in 2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task), Tasks 1 and 3."},
+{"id": "BL-062", "title": "GPU Photo controller, dialog and image-saver minors (Phase 1 Plan 3 Tasks 4 to 6)", "kind": "debt", "area": "plugin", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "About 20 small findings on GPU Photo's controller, dialog and image saver (render() clears the image before submit, Escape stops without asking, a 100-minute label, the JPEG copy, console encoding). Listed in 2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task), Tasks 4 to 6."},
+{"id": "BL-063", "title": "Export Render Scene... and Save...: failure paths no test provokes", "kind": "debt", "area": "export", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan2-backlog.md § Carries to later plans (17 Nov)", "note": "mkdirs of the exports root still runs on the EDT; the failure dialog before the export thread, deleteIfEmpty of a failed export's folder, Save onto a locked file and \"keep 3D view proportions\" with a 3D view on screen are provoked by no test. Evidence: docs/phase1-gate.md §4; 2026-11-17-phase1-plan3-backlog.md § Not covered by automation; 2026-11-17-phase1-plan2-backlog.md § Carries to later plans."},
+{"id": "BL-064", "title": "Exporter carries: one ExportConfig path, homeVersion at run time, unreferenced vertices, leftover temp files", "kind": "debt", "area": "export", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan2-backlog.md § Carries to later plans (17 Nov)", "note": "LightUnits loads its own static ExportConfig copy (a load failure surfaces as ExceptionInInitializerError, then NoClassDefFoundError); source.homeVersion is Home.CURRENT_VERSION inlined at compile time (7400 everywhere); the .glb keeps vertices G6 leaves unreferenced (about 83 bytes per triangle); a temp sunroom-glb-*.bin or partial scene.glb can remain if SH3D quits mid-export (rare)."},
+{"id": "BL-065", "title": "Exporter minors (Phase 1 Plan 2 Tasks 1 to 9)", "kind": "debt", "area": "export", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan2-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "About 40 small findings of the Phase 1 exporter (test gaps, GlbWriter and MaterialMapper polish, a DST gap in cameraTime, m2_check.py robustness, windows_test.sh, a contract §5 pointer). Listed in 2026-11-17-phase1-plan2-backlog.md § Deferred minor findings (per task)."},
+{"id": "BL-066", "title": "Flaky tests: make them deterministic", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "M", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "About eight tests in render-core/tests are timing- or noise-flaky (the time-halt timing test, the GPU sky-layer marks test, the sky-colour image test, the sphere-not-seen pair, the window-frames-halo test, the bye-waits-for-the-retone test); the suites deselect four. Fix with measured bars or more samples. Listed in 2026-11-20-phase2-look-fixes-backlog.md § Found by the final pages (T7) and the fix wave."},
+{"id": "BL-067", "title": "compare.py records the renderer version in report.json", "kind": "tool", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-22-phase2-plan3-backlog.md § From Plan 5 (26 Nov)", "note": "No run folder holds the renderer's version (it is only in the protocol's hello), so look_pages.py needs --previous-renderer typed by hand and names the previous run by its date only without it (UC-41, the caption fix of 26 Nov); record it in report.json and drop the option."},
+{"id": "BL-068", "title": "Plan 5 reviews' parked minors", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "docs/phase2-log.md § Plan 5, Minors the reviews parked (26 Nov)", "note": "About 8 small findings the Plan 5 reviews parked (an unused probe fixture, untested stop checks, the 3.5 bulb-mesh factor nuance, the dot counter, look_pages.py and calib_emitters.py edge cases). Listed in docs/phase2-log.md, \"Plan 5\", \"Minors the reviews parked\"."},
+{"id": "BL-069", "title": "Comparison tool and SunFlow reference minors (Plan 2 T1, T2, T11)", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Comparison tool and SunFlow references (T1, T2, T11) (20 Nov)", "note": "About 25 small findings on compare.py, the SunFlow reference cache and ComparisonWinTest (a stale-cache check, unpinned LOOK_BOXES, a silent --summary, untested branches). Listed in 2026-11-19-phase2-plan2-backlog.md § Comparison tool and SunFlow references (T1, T2, T11)."},
+{"id": "BL-070", "title": "clean_check.py and grain-measure minors (Plan 2 T1, T2, T5, T6)", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Clean images (T5) (20 Nov)", "note": "About 25 small findings on clean_check.py and the grain measure (a non-monotone grain figure, NaN light_loss, an untested pairing, T1 and T2 test nits, R28). Listed in 2026-11-19-phase2-plan2-backlog.md § Clean images (T5) and 2026-11-20-phase2-look-fixes-backlog.md § Renderer and tools: night, clamp and grain (T1, T2, T6)."},
+{"id": "BL-071", "title": "Criterion-scene tool minors and a renderer seed option (Plan 2 T12)", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": ["AC-15-1"], "source": "2026-11-19-phase2-plan2-backlog.md § Criterion scenes (T12) (20 Nov)", "note": "About 10 small findings on the criterion-scene tools (AC-15-1 is one-directional, SunShadowWinTest leaves no image on failure, denoise_check.py nits) and a seed option the CLI lacks. Listed in 2026-11-19-phase2-plan2-backlog.md § Criterion scenes (T12) and § For a later plan."},
+{"id": "BL-072", "title": "Stale ruling labels in code comments and test docstrings", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-19-phase2-plan2-backlog.md § Stale doc spots the reviews named (20 Nov)", "note": "About 10 stale Plan 2 ruling labels (R21, R4, R19, R23, R1, R6, R32, \"R3\") in code comments and test docstrings, to replace when each file is next touched. Listed in 2026-11-19-phase2-plan2-backlog.md § Stale doc spots the reviews named."},
+{"id": "BL-073", "title": "Windows test kit and M3/M5 tooling minors (Phase 1 Plan 3 Tasks 6 to 9)", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "About 25 small findings on the Windows test kit and the M3/M5 tools (WinTestKit.run's limit not enforced, SpyRenderer, VramSampler, m3_check.py edge cases). Listed in 2026-11-17-phase1-plan3-backlog.md § Deferred minor findings (per task), Tasks 6 to 9."},
+{"id": "BL-074", "title": "Helpers copied across the Windows tools and tests", "kind": "debt", "area": "tools", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-17-phase1-plan1-backlog.md § Deferred minor findings (per task) (17 Nov)", "note": "powershell, wsl_path and windows_path are copied across m2_check.py, m3_check.py, compare.py, win_e2e.py, clean_check.py and denoise_check.py (the PowerShell UTF-8 prefix three times); largestGap, waitUntil and seconds are duplicated between Windows tests (2026-11-19-phase2-plan2-backlog.md § Comparison tool; 2026-11-17-phase1-plan3-backlog.md Tasks 7, 9); one shared module each would remove them."},
+{"id": "BL-075", "title": "Clean up %LOCALAPPDATA%\\Sunroom\\compare (Plan 6's scratch folders first)", "kind": "records", "area": "records", "phase": 3, "priority": "P3", "size": "S", "status": "open", "slot": null, "reqs": [], "source": "2026-11-20-phase2-look-fixes-backlog.md § Where to look for a later plan (21 Nov)", "note": "The folder holds 30 entries on 27 Nov and one comparison run takes about 2.1 GB; Plan 6's plan6-seeds-20261127-044922 (1.6 GB, nothing in it is needed), clean-plan6-clamp-20261127-043138 and the run 20261127-041543's step and groups folders can go (the frames the log cites are in plan6-frames, which stays), and the folders contract §13 and the log do not cite once judged."},
+{"id": "BL-076", "title": "Ceiling-light shadows are not distinct on modern-flat-night", "kind": "bug", "area": "lamps", "phase": 2, "priority": "P3", "size": "S", "status": "dropped", "slot": null, "reqs": [], "source": "2026-11-20-phase2-look-fixes-backlog.md § Found by the final pages (T7) and the fix wave (21 Nov)", "note": "Dropped, overtaken: SunFlow's floor showed shadows under the chairs and table that ours lacked. Since 22 Nov the look is judged by the eye rulebook, not by closeness to SunFlow (D1), and Plan 3's round failed no shadow rule (only CW1's tone part, IQ2 and IQ3 failed; LT1 passed again in Plan 4). Evidence: docs/look-rules.md LT1, LT7; Plan 3 backlog header. The gate dry run re-checks."},
+{"id": "BL-077", "title": "Tiny Flat's window: yellow ground below the sky, and clipping at Auto", "kind": "bug", "area": "tone", "phase": 2, "priority": "P3", "size": "S", "status": "dropped", "slot": null, "reqs": ["TH-41"], "source": "2026-11-19-phase2-plan2-backlog.md § For a later plan (design calls, not defects) (20 Nov)", "note": "Dropped, overtaken: flat 255 in the window boxes read 1.026 % on Tiny Flat and is 0 % on both homes since the look fixes (docs/phase2-log.md, \"The final runs (Task 7, 21 Nov)\"), and Plan 3 built the hue-keeping PBR Neutral curve the yellow ground asked for (its \"can't tell\" pairs were Tiny Flat's bed and ground). Also in 2026-11-20-phase2-look-fixes-backlog.md § Found by the final pages. The gate dry run re-checks."},
+{"id": "BL-078", "title": "Bright pixels, 4 to 9x SunFlow's grain and night speckles of Plans 2 and 3", "kind": "bug", "area": "noise", "phase": 2, "priority": "P3", "size": "S", "status": "dropped", "slot": null, "reqs": ["TH-36", "TH-37"], "source": "2026-11-19-phase2-plan2-backlog.md § From the final runs (Task 13) (20 Nov)", "note": "Dropped, overtaken: Plan 5 (renderer 0.6.0, OIDN sharpness 0) cut dots on light flat surfaces 99 to 100 % on 13 of 14 cases (Example7 2,164 to 3), grain is 0 on every case of its run and IQ1, IQ2, IQ3 pass; this covers Modern Flat's 4 to 6 bright pixels, the GPU's 4 to 9x grain and the night speckles (night leather stays BL-022). Evidence: docs/phase2-log.md \"Plan 5\"; also 2026-11-20-phase2-look-fixes-backlog.md. The gate dry run re-checks."}
+]}
+</script>
+<style>
+/* Colours are variables; the dark set follows the system setting; print is always light. */
+:root {
+  --bg: #f5f6f8; --fg: #1c2230; --muted: #5b6475; --line: #d6dae2; --card: #ffffff; --head: #eceff4;
+  --accent: #1f5fd1; --accent-bg: #e1eafb;
+  --bad: #a8231b; --bad-bg: #fde5e3;
+  --warn: #85530a; --warn-bg: #fdefd0;
+  --ok: #1b6e3f; --ok-bg: #ddf2e5;
+  --neutral: #465063; --neutral-bg: #e6eaf0;
+  color-scheme: light;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --fg: #e3e7ef; --muted: #98a2b4; --line: #2d3441; --card: #1a1f28; --head: #222836;
+    --accent: #8db0ff; --accent-bg: #1d2a47;
+    --bad: #ff9f96; --bad-bg: #402220;
+    --warn: #f0c46a; --warn-bg: #3a2d12;
+    --ok: #7fd8a0; --ok-bg: #16301f;
+    --neutral: #b6bfce; --neutral-bg: #272d3a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); }
+/* Without scripts the raw data is the page: show the head's data block as text. */
+head { display: block; }
+#data { display: block; white-space: pre-wrap; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 0; padding: 1rem 1.25rem; background: var(--card); border-bottom: 1px solid var(--line); }
+header.top, main, noscript { max-width: 1600px; margin: 0 auto; padding-left: 1.25rem; padding-right: 1.25rem; }
+header.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1.5rem; padding-top: 1rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+nav a { margin-right: 1rem; font-weight: 600; }
+.muted { color: var(--muted); }
+.error { position: fixed; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 100; width: min(60rem, calc(100% - 2rem)); margin: 0; padding: .75rem 1rem; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .3); }
+
+#summary { margin: .75rem 0 .25rem; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; font-size: 1rem; }
+#summary .label { color: var(--muted); margin-left: .75rem; }
+.hint { margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); }
+details { margin: 0 0 1rem; font-size: .9rem; }
+details summary { cursor: pointer; color: var(--accent); }
+details dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: .5rem 0 0; }
+details dt { font-weight: 600; }
+details dd { margin: 0; }
+
+#filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem 1rem; padding: .75rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+#filters label { display: flex; flex-direction: column; gap: .15rem; font-size: .8rem; color: var(--muted); }
+#filters select, #filters input[type="search"], #filters button { font: inherit; font-size: .9rem; padding: .3rem .5rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+#filters input[type="search"] { min-width: 16rem; }
+#filters label.check { flex-direction: row; align-items: center; gap: .4rem; font-size: .9rem; color: var(--fg); padding-bottom: .35rem; }
+#filters button { cursor: pointer; }
+#count { margin: .6rem 0; font-size: .9rem; color: var(--muted); }
+
+.tablewrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: .87rem; }
+th, td { padding: .4rem .6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+thead th { background: var(--head); padding: 0; white-space: nowrap; }
+thead button { font: inherit; font-weight: 600; color: var(--fg); background: none; border: 0; padding: .5rem .6rem; width: 100%; text-align: left; cursor: pointer; }
+thead button:hover { background: var(--accent-bg); }
+tbody tr:last-child td { border-bottom: 0; }
+td.c-title { min-width: 11rem; overflow-wrap: anywhere; font-weight: 600; }
+td.c-source { min-width: 9rem; overflow-wrap: anywhere; }
+td.c-note { min-width: 15rem; overflow-wrap: anywhere; }
+td.c-reqs { min-width: 5rem; }
+td.c-id, td.c-kind, td.c-area, td.c-phase, td.c-priority, td.c-size, td.c-status, td.c-slot { white-space: nowrap; }
+td.c-id { font-family: ui-monospace, Consolas, monospace; }
+tr.finished td { color: var(--muted); }
+tr.finished td.c-title { font-weight: 400; }
+tr.hit td { background: var(--accent-bg); }
+.pill { display: inline-block; padding: 0 .55em; border-radius: 999px; font-size: .78rem; font-weight: 600; line-height: 1.5; white-space: nowrap; color: var(--chip-fg); background: var(--chip-bg); }
+.pill.P1 { --chip-fg: var(--bad); --chip-bg: var(--bad-bg); }
+.pill.P2 { --chip-fg: var(--warn); --chip-bg: var(--warn-bg); }
+.pill.P3, .pill.s-dropped { --chip-fg: var(--neutral); --chip-bg: var(--neutral-bg); }
+.pill.s-open { --chip-fg: var(--accent); --chip-bg: var(--accent-bg); }
+.pill.s-planned, .pill.s-in-plan { --chip-fg: var(--warn); --chip-bg: var(--warn-bg); }
+.pill.s-done { --chip-fg: var(--ok); --chip-bg: var(--ok-bg); }
+.pill.plain { --chip-fg: var(--fg); --chip-bg: var(--neutral-bg); }
+
+@media (max-width: 700px) {
+  #filters input[type="search"] { min-width: 0; width: 100%; }
+}
+@media print {
+  @page { size: landscape; margin: 12mm; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { background: #fff; color: #000; font-size: 9.5pt; }
+  #data, #filters, details, nav, .hint { display: none; }
+  a { color: inherit; text-decoration: none; }
+  header.top, main { max-width: none; padding: 0; }
+  .tablewrap { overflow: visible; border: 0; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  table { font-size: 8.5pt; }
+  th, td { padding: .2rem .35rem; }
+  td.c-title, td.c-source, td.c-note, td.c-reqs { min-width: 0; }
+  td.c-kind, td.c-area { white-space: normal; }
+  thead button { padding: .2rem .35rem; }
+  .arrow { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>sh3d-gpu backlog</h1>
+  <nav><a href="roadmap.html">Roadmap</a></nav>
+</header>
+<noscript><p>This page draws its table with a small script, and your browser has scripts turned off. The raw data is shown above.</p></noscript>
+<p id="error" class="error" role="alert" hidden></p>
+<main>
+  <p id="summary" aria-label="Summary"></p>
+  <p class="hint">Open means status open, planned or in plan. Every item, wherever it was found; click a column header to sort.</p>
+  <details>
+    <summary>How to read priority, size and status</summary>
+    <dl>
+      <dt>P1</dt><dd>breaks something that worked: goes into the next plan of the budget.</dd>
+      <dt>P2</dt><dd>serves this phase's goal or gate: a budget plan if one has room, else the next phase.</dd>
+      <dt>P3</dt><dd>later, or nice to have.</dd>
+      <dt>Priority</dt><dd>orders work and never adds a plan.</dd>
+      <dt>Size</dt><dd>S fits inside a plan with other items; M is about one plan; L is more than one plan.</dd>
+      <dt>Status</dt><dd>open (not slotted), planned (slotted to a budget plan), in plan (its plan is running), done, dropped.</dd>
+      <dt>Slot</dt><dd>the budget plan that takes the item; click it to see the plan on the roadmap.</dd>
+    </dl>
+  </details>
+
+  <form id="filters" aria-label="Filters" onsubmit="return false">
+    <label>Status <select id="f-status"></select></label>
+    <label>Priority <select id="f-priority"></select></label>
+    <label>Phase <select id="f-phase"></select></label>
+    <label>Kind <select id="f-kind"></select></label>
+    <label>Area <select id="f-area"></select></label>
+    <label>Search <input id="f-search" type="search" placeholder="title, note, source or id" autocomplete="off"></label>
+    <label class="check"><input id="f-finished" type="checkbox"> show done and dropped</label>
+    <button id="f-clear" type="button">Clear filters</button>
+  </form>
+  <p id="count" role="status" aria-live="polite"></p>
+
+  <div class="tablewrap">
+    <table>
+      <thead><tr id="head-row"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+'use strict';
+var dataNode = document.getElementById('data');
+var FINISHED = ['done', 'dropped'];
+// The order the values sort in (and the order the filters list them).
+var ORDER = {
+  priority: ['P1', 'P2', 'P3'],
+  size: ['S', 'M', 'L'],
+  status: ['open', 'planned', 'in plan', 'done', 'dropped'],
+  kind: ['feature', 'bug', 'debt', 'tool', 'records']
+};
+var COLUMNS = [
+  { key: 'id', label: 'ID' }, { key: 'title', label: 'Title' }, { key: 'kind', label: 'Kind' },
+  { key: 'area', label: 'Area' }, { key: 'phase', label: 'Phase' }, { key: 'priority', label: 'Priority' },
+  { key: 'size', label: 'Size' }, { key: 'status', label: 'Status' }, { key: 'slot', label: 'Slot' },
+  { key: 'reqs', label: 'Reqs' }, { key: 'source', label: 'Source' }, { key: 'note', label: 'Note' }
+];
+var FILTERS = ['status', 'priority', 'phase', 'kind', 'area'];
+var items = [];
+var sort = { key: 'priority', dir: 1 };
+
+// ---- small helpers: text goes in only as text nodes
+function el(tag, className, text) {
+  var node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function put(parent) {
+  for (var i = 1; i < arguments.length; i++) {
+    var kid = arguments[i];
+    parent.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+  }
+  return parent;
+}
+function link(href, label) {
+  var a = el('a', '', label);
+  a.setAttribute('href', href);
+  return a;
+}
+function field(id) { return document.getElementById(id); }
+function isFinished(item) { return FINISHED.indexOf(item.status) >= 0; }
+function slug(text) { return String(text).replace(/[^A-Za-z0-9]+/g, '-'); }
+function distinct(values) {
+  return values.filter(function (v, i) { return values.indexOf(v) === i; });
+}
+
+// ---- header, filters, summary
+function buildHeader() {
+  var row = field('head-row');
+  COLUMNS.forEach(function (col) {
+    var th = el('th');
+    th.setAttribute('scope', 'col');
+    th.setAttribute('data-key', col.key);
+    var button = put(el('button', '', col.label), el('span', 'arrow'));
+    button.type = 'button';
+    button.addEventListener('click', function () { sortBy(col.key); });
+    row.appendChild(put(th, button));
+  });
+}
+function fillSelect(name, values, label) {
+  var select = field('f-' + name);
+  select.appendChild(el('option', '', 'All'));
+  select.firstChild.value = '';
+  values.forEach(function (v) {
+    var option = el('option', '', label ? label(v) : String(v));
+    option.value = String(v);
+    select.appendChild(option);
+  });
+}
+function buildFilters() {
+  fillSelect('status', ORDER.status);
+  fillSelect('priority', ORDER.priority);
+  fillSelect('phase', distinct(items.map(function (i) { return i.phase; })).sort(function (a, b) { return a - b; }),
+    function (n) { return 'Phase ' + n; });
+  fillSelect('kind', ORDER.kind);
+  fillSelect('area', distinct(items.map(function (i) { return i.area; })).sort());
+}
+function chip(className, text) { return el('span', 'pill ' + className, text); }
+function drawSummary() {
+  var open = items.filter(function (i) { return !isFinished(i); });
+  var box = field('summary');
+  put(box, el('strong', '', String(open.length)), open.length === 1 ? ' open item' : ' open items');
+  if (open.length) {
+    put(box, el('span', 'label', 'By priority'));
+    ORDER.priority.forEach(function (p) {
+      put(box, chip(p, p + ': ' + open.filter(function (i) { return i.priority === p; }).length));
+    });
+    put(box, el('span', 'label', 'By phase'));
+    distinct(open.map(function (i) { return i.phase; })).sort(function (a, b) { return a - b; }).forEach(function (n) {
+      put(box, chip('plain', 'Phase ' + n + ': ' + open.filter(function (i) { return i.phase === n; }).length));
+    });
+  }
+  var finished = items.length - open.length;
+  if (finished) put(box, el('span', 'label', finished + ' done or dropped'));
+}
+
+// ---- filtering and sorting
+function readFilters() {
+  var f = {};
+  FILTERS.forEach(function (name) { f[name] = field('f-' + name).value; });
+  f.words = field('f-search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  f.showFinished = field('f-finished').checked;
+  return f;
+}
+function hiddenAsFinished(item, f) {
+  // done and dropped stay hidden unless ticked, or the status filter asks for exactly that status
+  return isFinished(item) && !f.showFinished && f.status !== item.status;
+}
+function matches(item, f) {
+  if (hiddenAsFinished(item, f)) return false;
+  if (f.status && item.status !== f.status) return false;
+  if (f.priority && item.priority !== f.priority) return false;
+  if (f.phase && String(item.phase) !== f.phase) return false;
+  if (f.kind && item.kind !== f.kind) return false;
+  if (f.area && item.area !== f.area) return false;
+  if (!f.words.length) return true;
+  var text = [item.id, item.title, item.note, item.source].join('\n').toLowerCase();
+  return f.words.every(function (word) { return text.indexOf(word) >= 0; });
+}
+function sortValue(item, key) {
+  if (ORDER[key]) {
+    var rank = ORDER[key].indexOf(item[key]);
+    return rank < 0 ? ORDER[key].length : rank;
+  }
+  if (key === 'reqs') return item.reqs.join(' ');
+  if (key === 'slot') return item.slot || String.fromCharCode(65535); // no slot sorts last
+  return item[key];
+}
+function compareValues(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+function compare(a, b) {
+  var order = compareValues(sortValue(a, sort.key), sortValue(b, sort.key)) * sort.dir;
+  return order || compareValues(a.id, b.id);
+}
+function sortBy(key) {
+  sort = { key: key, dir: sort.key === key ? -sort.dir : 1 };
+  render();
+}
+
+// ---- the table
+function cell(className) {
+  var td = el('td', className);
+  for (var i = 1; i < arguments.length; i++) put(td, arguments[i]);
+  return td;
+}
+function slotCell(slot) {
+  return slot ? link('roadmap.html#' + encodeURIComponent(slot), slot) : el('span', 'muted', 'none');
+}
+function drawRow(item) {
+  var tr = el('tr', isFinished(item) ? 'finished' : '');
+  tr.id = item.id;
+  return put(tr,
+    cell('c-id', item.id),
+    cell('c-title', item.title),
+    cell('c-kind', item.kind),
+    cell('c-area', item.area),
+    cell('c-phase', String(item.phase)),
+    cell('c-priority', chip(item.priority, item.priority)),
+    cell('c-size', item.size),
+    cell('c-status', chip('s-' + slug(item.status), item.status)),
+    cell('c-slot', slotCell(item.slot)),
+    cell('c-reqs', item.reqs.join(', ')),
+    cell('c-source', item.source),
+    cell('c-note', item.note));
+}
+function markSort() {
+  var headers = document.querySelectorAll('#head-row th');
+  for (var i = 0; i < headers.length; i++) {
+    var th = headers[i];
+    var active = th.getAttribute('data-key') === sort.key;
+    th.setAttribute('aria-sort', active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none');
+    th.querySelector('.arrow').textContent = active ? (sort.dir === 1 ? ' ▲' : ' ▼') : '';
+  }
+}
+function render() {
+  var f = readFilters();
+  var shown = items.filter(function (i) { return matches(i, f); }).sort(compare);
+  var body = field('rows');
+  while (body.firstChild) body.removeChild(body.firstChild);
+  shown.forEach(function (item) { body.appendChild(drawRow(item)); });
+  if (!shown.length) {
+    var td = el('td', 'muted', 'No items match these filters.');
+    td.setAttribute('colspan', String(COLUMNS.length));
+    body.appendChild(put(el('tr'), td));
+  }
+  var hidden = items.filter(function (i) { return hiddenAsFinished(i, f); }).length;
+  field('count').textContent = 'Showing ' + shown.length + ' of ' + items.length + ' items' +
+    (hidden ? '; ' + hidden + ' done or dropped hidden' : '') + '.';
+  markSort();
+}
+function clearFilters() {
+  FILTERS.forEach(function (name) { field('f-' + name).value = ''; });
+  field('f-search').value = '';
+  field('f-finished').checked = false;
+  render();
+}
+
+// ---- a link from the roadmap (backlog.html#BL-004) opens the page at that row
+function hashId() {
+  try { return decodeURIComponent(location.hash.slice(1)); } catch (err) { return ''; }
+}
+function revealHash() {
+  var id = hashId();
+  var item = items.filter(function (i) { return i.id === id; })[0];
+  if (item && isFinished(item)) field('f-finished').checked = true;
+  return id;
+}
+function scrollToHash(id) {
+  var row = id ? field(id) : null;
+  if (!row) return;
+  row.className += ' hit';
+  row.scrollIntoView({ block: 'center' });
+}
+
+function start() {
+  items = JSON.parse(dataNode.textContent).items;
+  buildHeader();
+  buildFilters();
+  drawSummary();
+  FILTERS.concat(['finished']).forEach(function (name) { field('f-' + name).addEventListener('change', render); });
+  field('f-search').addEventListener('input', render);
+  field('f-clear').addEventListener('click', clearFilters);
+  var id = revealHash();
+  render();
+  scrollToHash(id);
+  dataNode.hidden = true;
+}
+try {
+  start();
+} catch (err) {
+  var box = field('error');
+  box.hidden = false;
+  box.textContent = 'This page could not draw its data (' + err.message + '). The raw data is shown on the page.';
+}
+</script>
+</body>
+</html>

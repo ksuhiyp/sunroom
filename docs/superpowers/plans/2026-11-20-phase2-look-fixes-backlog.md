@@ -1,3 +1,5 @@
+> **Frozen 27 Nov 2026.** Open items moved to `docs/backlog.html` (each item's `source` names the file and section it was first found in); this file is history and is not edited.
+
 # Phase 2 look fixes: what this work leaves open
 
 Extracted from the execution ledger when the look fixes finished (branch `phase2-look-fixes`, 21 Nov 2026), so findings

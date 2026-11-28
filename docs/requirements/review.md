@@ -234,3 +234,11 @@ Video is back in scope in Phase 3 (`docs/decisions.md`, 28 Nov). Suggestions onl
 | --- | --- | --- | --- |
 | [UC-38] (moved) | P3 | §4's **stored points of view** moves from Phase 2 to Phase 3: render several of the home's saved points of view in one batch through the GPU renderer, one image per point of view, as SH3D's Create photos at points of view does (backlog BL-082, roadmap P3-4) | Suhayb, 28 Nov 2026 |
 | [UC-42] | P3 | **Video**: render the home's video path through the GPU renderer and save it as SH3D's Create video does (backlog BL-083, roadmap P3-5); its design sets the time per frame and how much frame-to-frame flicker is allowed | Suhayb, 28 Nov 2026: video in Phase 3, before the cloud MVP. UC-42 was free in `requirements.md` and this file on 28 Nov; if the workbook takes it first, use the next free one |
+
+## 12. From the P2-7 Lenses design (28 Nov 2026)
+
+Suggestions only (Suhayb edits the workbook). Design: `docs/superpowers/specs/2026-11-28-phase2-plan7-lenses-design.md`.
+
+| Proposed | Phase | What | Why |
+| --- | --- | --- | --- |
+| UC-16 (change) | P2 → P3 for the fisheye | UC-16's **fisheye** moves to Phase 3 as LuxCore's own cameras offered as they are (backlog BL-084); Phase 2 renders Default, Depth of field (AC-16-1) and Spherical (AC-16-2). AC-05-1 is unchanged: a Fisheye camera's image is still square (TH-25), rendered with the Default lens | Suhayb, 28 Nov 2026: “Drop the fisheye”; LuxCore has no fisheye camera (`docs/decisions.md`, 28 Nov) |

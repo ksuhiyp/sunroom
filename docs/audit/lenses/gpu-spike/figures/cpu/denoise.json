@@ -1,0 +1,119 @@
+{
+ "info": {
+  "device": "cpu",
+  "no_clamp": true,
+  "gpu": null,
+  "luxcore": "2.10.1",
+  "optix": false,
+  "python": "3.13.15",
+  "platform": "linux"
+ },
+ "spp": 16,
+ "size": [
+  1024,
+  512
+ ],
+ "sharpness": 0.0,
+ "stats": {
+  "render_s": 3.019,
+  "vram_peak_mb": null,
+  "vram_idle_mb": null,
+  "samples": 16
+ },
+ "results": {
+  "session_groups": 3,
+  "a_oidn_seconds": 0.872,
+  "raw_seam_ratio": 0.919568,
+  "a_seam_ratio": 3.846727,
+  "plan_standalone_film": {
+   "p16": {
+    "padded_groups": 1,
+    "session_groups": 3,
+    "every_group_carried": false,
+    "centre_rgb_max_abs_diff": 46.243679,
+    "centre_rgb_max_rel_diff": 1.0,
+    "left_pad_equals_right_edge": 5.841789,
+    "right_pad_equals_left_edge": 6.335893,
+    "seam_ratio": null,
+    "crop_mean": 0.0,
+    "seconds": 1.002
+   },
+   "p32": {
+    "padded_groups": 1,
+    "session_groups": 3,
+    "every_group_carried": false,
+    "centre_rgb_max_abs_diff": 46.243679,
+    "centre_rgb_max_rel_diff": 1.0,
+    "left_pad_equals_right_edge": 6.10474,
+    "right_pad_equals_left_edge": 6.454859,
+    "seam_ratio": null,
+    "crop_mean": 0.0,
+    "seconds": 0.951
+   },
+   "p64": {
+    "padded_groups": 1,
+    "session_groups": 3,
+    "every_group_carried": false,
+    "centre_rgb_max_abs_diff": 46.243679,
+    "centre_rgb_max_rel_diff": 1.0,
+    "left_pad_equals_right_edge": 6.37955,
+    "right_pad_equals_left_edge": 6.454859,
+    "seam_ratio": null,
+    "crop_mean": 0.0,
+    "seconds": 0.978
+   }
+  },
+  "stub_scene_film": {
+   "p16": {
+    "padded_groups": 3,
+    "session_groups": 3,
+    "every_group_carried": true,
+    "centre_rgb_max_abs_diff": 0.0,
+    "centre_rgb_max_rel_diff": 0.0,
+    "left_pad_equals_right_edge": 0.0,
+    "right_pad_equals_left_edge": 0.0,
+    "seam_ratio": 0.901232,
+    "crop_mean": 2.140589,
+    "seconds": 1.005
+   },
+   "p32": {
+    "padded_groups": 3,
+    "session_groups": 3,
+    "every_group_carried": true,
+    "centre_rgb_max_abs_diff": 0.0,
+    "centre_rgb_max_rel_diff": 0.0,
+    "left_pad_equals_right_edge": 0.0,
+    "right_pad_equals_left_edge": 0.0,
+    "seam_ratio": 0.580493,
+    "crop_mean": 2.140524,
+    "seconds": 1.014
+   },
+   "p64": {
+    "padded_groups": 3,
+    "session_groups": 3,
+    "every_group_carried": true,
+    "centre_rgb_max_abs_diff": 0.0,
+    "centre_rgb_max_rel_diff": 0.0,
+    "left_pad_equals_right_edge": 0.0,
+    "right_pad_equals_left_edge": 0.0,
+    "seam_ratio": 0.435486,
+    "crop_mean": 2.140495,
+    "seconds": 1.124
+   }
+  },
+  "final_exr_holds_the_crop": {
+   "oidn_pipeline/index": {
+    "error": "RuntimeError: Currently, only USER_IMPORTANCE channel can be updated with Film::UpdateOutput<float>()"
+   },
+   "oidn_pipeline/index+False": {
+    "error": "RuntimeError: Currently, only USER_IMPORTANCE channel can be updated with Film::UpdateOutput<float>()"
+   },
+   "same_film_as_session/index": {
+    "error": "RuntimeError: Currently, only USER_IMPORTANCE channel can be updated with Film::UpdateOutput<float>()"
+   },
+   "same_film_as_session/index+False": {
+    "error": "RuntimeError: Currently, only USER_IMPORTANCE channel can be updated with Film::UpdateOutput<float>()"
+   }
+  }
+ }
+}

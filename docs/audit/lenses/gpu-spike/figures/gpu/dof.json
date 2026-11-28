@@ -1,0 +1,202 @@
+{
+ "info": {
+  "device": "gpu",
+  "no_clamp": false,
+  "gpu": "NVIDIA GeForce RTX 3070 Ti",
+  "luxcore": "2.10.1",
+  "optix": true,
+  "python": "3.13.17",
+  "platform": "win32"
+ },
+ "spp": 128,
+ "size": [
+  256,
+  16
+ ],
+ "fov": 100.0,
+ "edges": [
+  {
+   "lens_radius_m": 0.01,
+   "focus_m": 1.0,
+   "edge_m": 0.5,
+   "blur_px": 1.4,
+   "predicted_px": 1.074048,
+   "error_px": 0.325952,
+   "rise_10_90_px": 2.398994,
+   "edge_at_px": 128.049447,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.01,
+   "focus_m": 1.0,
+   "edge_m": 1.0,
+   "blur_px": 1.2,
+   "predicted_px": 0.0,
+   "error_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.01,
+   "focus_m": 1.0,
+   "edge_m": 5.0,
+   "blur_px": 1.3,
+   "predicted_px": 0.859238,
+   "error_px": 0.440762,
+   "rise_10_90_px": 2.291228,
+   "edge_at_px": 128.041781,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.01,
+   "focus_m": 2.5,
+   "edge_m": 0.5,
+   "blur_px": 2.0,
+   "predicted_px": 1.718476,
+   "error_px": 0.281524,
+   "rise_10_90_px": 2.854015,
+   "edge_at_px": 128.06296,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.01,
+   "focus_m": 2.5,
+   "edge_m": 2.5,
+   "blur_px": 1.2,
+   "predicted_px": 0.0,
+   "error_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.01,
+   "focus_m": 2.5,
+   "edge_m": 5.0,
+   "blur_px": 1.2,
+   "predicted_px": 0.21481,
+   "error_px": 0.98519,
+   "rise_10_90_px": 2.206361,
+   "edge_at_px": 128.040913,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.1,
+   "focus_m": 1.0,
+   "edge_m": 0.5,
+   "blur_px": 10.8,
+   "predicted_px": 10.740475,
+   "error_px": 0.059525,
+   "rise_10_90_px": 14.827745,
+   "edge_at_px": 128.388624,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.1,
+   "focus_m": 1.0,
+   "edge_m": 1.0,
+   "blur_px": 1.2,
+   "predicted_px": 0.0,
+   "error_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.1,
+   "focus_m": 1.0,
+   "edge_m": 5.0,
+   "blur_px": 8.6,
+   "predicted_px": 8.59238,
+   "error_px": 0.00762,
+   "rise_10_90_px": 11.90014,
+   "edge_at_px": 128.369104,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.1,
+   "focus_m": 2.5,
+   "edge_m": 0.5,
+   "blur_px": 17.2,
+   "predicted_px": 17.18476,
+   "error_px": 0.01524,
+   "rise_10_90_px": 23.658,
+   "edge_at_px": 128.693465,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.1,
+   "focus_m": 2.5,
+   "edge_m": 2.5,
+   "blur_px": 1.2,
+   "predicted_px": 0.0,
+   "error_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335,
+   "expected_edge_px": 128.0
+  },
+  {
+   "lens_radius_m": 0.1,
+   "focus_m": 2.5,
+   "edge_m": 5.0,
+   "blur_px": 2.3,
+   "predicted_px": 2.148095,
+   "error_px": 0.151905,
+   "rise_10_90_px": 3.39412,
+   "edge_at_px": 128.089252,
+   "expected_edge_px": 128.0
+  }
+ ],
+ "pinhole": [
+  {
+   "edge_m": 0.5,
+   "blur_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335
+  },
+  {
+   "edge_m": 1.0,
+   "blur_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335
+  },
+  {
+   "edge_m": 2.5,
+   "blur_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335
+  },
+  {
+   "edge_m": 5.0,
+   "blur_px": 1.2,
+   "rise_10_90_px": 2.206102,
+   "edge_at_px": 128.039335
+  }
+ ],
+ "same_scene_parsed_again": {
+  "lens": {
+   "blur_px": 5.4,
+   "rise_10_90_px": 7.492606
+  },
+  "reparsed_without_lensradius": {
+   "blur_px": 1.2,
+   "rise_10_90_px": 2.206102
+  },
+  "reparsed_with_lensradius_0": {
+   "blur_px": 1.2,
+   "rise_10_90_px": 2.206102
+  }
+ },
+ "worst_error_px": 1.2,
+ "worst_error_px_where_predicted_ge_2": 0.151905,
+ "pinhole_fitted_blur_px": [
+  1.2,
+  1.2,
+  1.2,
+  1.2
+ ],
+ "in_focus_max_blur_px": 1.2,
+ "in_focus_max_rise_10_90_px": 2.206102,
+ "pinhole_max_rise_10_90_px": 2.206102
+}

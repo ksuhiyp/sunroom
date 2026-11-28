@@ -1,0 +1,116 @@
+{
+ "info": {
+  "device": "gpu",
+  "no_clamp": false,
+  "gpu": "NVIDIA GeForce RTX 3070 Ti",
+  "luxcore": "2.10.1",
+  "optix": true,
+  "python": "3.13.17",
+  "platform": "win32"
+ },
+ "spp": 8,
+ "runs": [
+  {
+   "label": "1024x768-without-1",
+   "size": "1024x768",
+   "groups": false,
+   "idle_vram_mb": 2553,
+   "type": "done",
+   "vram_peak_mb": 3873,
+   "samples": 11,
+   "times": {
+    "load_s": 6.437,
+    "start_s": 1.473,
+    "firstSample_s": 3.011,
+    "render_s": 3.685,
+    "denoise_s": 1.546
+   },
+   "error": null
+  },
+  {
+   "label": "1024x768-with-1",
+   "size": "1024x768",
+   "groups": true,
+   "idle_vram_mb": 2553,
+   "type": "done",
+   "vram_peak_mb": 3919,
+   "samples": 11,
+   "times": {
+    "load_s": 6.39,
+    "start_s": 1.458,
+    "firstSample_s": 3.139,
+    "render_s": 3.863,
+    "denoise_s": 1.551
+   },
+   "error": null
+  },
+  {
+   "label": "1024x768-without-2",
+   "size": "1024x768",
+   "groups": false,
+   "idle_vram_mb": 2553,
+   "type": "done",
+   "vram_peak_mb": 3873,
+   "samples": 11,
+   "times": {
+    "load_s": 6.352,
+    "start_s": 1.322,
+    "firstSample_s": 2.909,
+    "render_s": 3.533,
+    "denoise_s": 1.532
+   },
+   "error": null
+  },
+  {
+   "label": "4096x3072-without-1",
+   "size": "4096x3072",
+   "groups": false,
+   "idle_vram_mb": 2553,
+   "type": "done",
+   "vram_peak_mb": 5537,
+   "samples": 12,
+   "times": {
+    "load_s": 6.448,
+    "start_s": 3.518,
+    "firstSample_s": 32.055,
+    "render_s": 46.03,
+    "denoise_s": 24.612
+   },
+   "error": null
+  },
+  {
+   "label": "4096x3072-with-1",
+   "size": "4096x3072",
+   "groups": true,
+   "idle_vram_mb": 2553,
+   "type": "done",
+   "vram_peak_mb": 6257,
+   "samples": 15,
+   "times": {
+    "load_s": 6.495,
+    "start_s": 3.288,
+    "firstSample_s": 38.085,
+    "render_s": 51.805,
+    "denoise_s": 24.739
+   },
+   "error": null
+  },
+  {
+   "label": "4096x3072-without-2",
+   "size": "4096x3072",
+   "groups": false,
+   "idle_vram_mb": 2553,
+   "type": "done",
+   "vram_peak_mb": 5537,
+   "samples": 11,
+   "times": {
+    "load_s": 6.451,
+    "start_s": 2.806,
+    "firstSample_s": 27.884,
+    "render_s": 40.695,
+    "denoise_s": 24.199
+   },
+   "error": null
+  }
+ ]
+}

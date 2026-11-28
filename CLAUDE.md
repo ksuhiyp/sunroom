@@ -14,7 +14,7 @@ Full R&D: `docs/rnd.md` (exported from the R&D doc). Read it before architectura
 | GPU target | NVIDIA only, Windows + Linux |
 | Engine | LuxCoreRender 2.10.x (Apache-2.0), CUDA + OptiX; Cycles is the fallback only |
 | Denoiser | Intel Open Image Denoise 2.x |
-| Scope | Stills only (no video) |
+| Scope | Stills, and video from Phase 3, before the cloud MVP (Suhayb, 28 Nov 2026, `docs/decisions.md`; stills only from 5 Nov until then) |
 | Look | Physically based; images may differ from SunFlow. Reference: the eye, judged by `docs/look-rules.md`; SunFlow and YafaRay for comparison only (Suhayb, 22 Nov 2026). The tone stage is a good photograph's: white balance from the scene's own lights, an incident (grey-card) exposure meter, PBR Neutral (`docs/decisions.md`, 22 and 23 Nov) |
 | Integration | Plugin (`.sh3p`) + separate renderer process (Python, decided 16 Nov) over stdin/stdout |
 | Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength/unlit/specular, KHR_lights_punctual) + JSON extension `SH3D_render`; spec in `docs/scene-contract.md`. `KHR_materials_specular` (a shiny material's specular colour, `specularColorFactor`) added 20 Nov 2026 |
@@ -140,7 +140,8 @@ Linux `~/.eteks/sweethome3d/plugins`.
 - **Phase 2 — Visual quality:** glass tint and volume calibration, mesh lights, ceiling light
   option, sky textures, depth of field / fisheye / spherical lenses, light calibration,
   firefly clamping, fixed-exposure image comparison, exposure control, golden-scene look review.
-- **Phase 3 — Ship locally:** presets UI, crash/VRAM handling, installer for the renderer.
+- **Phase 3 — Ship locally:** presets UI, crash/VRAM handling, installer for the renderer; photos at points of view and
+  video (added 28 Nov 2026).
 - **Phase 4 — Cloud MVP:** render-api + queue + spot GPU worker + "Render in cloud" action.
 
 Gate between phases = Suhayb's go/no-go. Don't start the next phase's code without it.

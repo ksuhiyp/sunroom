@@ -10,6 +10,7 @@ Renders are CPU (PATHCPU) night fixtures seen from a camera that sees the lamp (
 import copy
 import dataclasses
 import io
+import math
 import time
 from pathlib import Path
 
@@ -25,8 +26,10 @@ from sunroom_render.colorimetry import REC709_Y, delta_uv
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
-from sunroom_render.materials import decode_image, material_props
-from sunroom_render.scene_loader import build_scene
+from sunroom_render.materials import STOP_GLASS_ID, decode_image, material_props
+from sunroom_render.scene_loader import (GLOW_GROUP, SKY_MARKER2_GROUP, SKY_MARKER2_LIGHT, SKY_MARKER_GROUP,
+                                         SKY_MARKER_LIGHT, SKY_MARKER_RADIANCE, build_scene)
+from sunroom_render.sky_layers import SETTLE_FLOOR
 
 CONFIG = load_config()
 TUNABLES = CONFIG.tunables
@@ -110,10 +113,17 @@ def path_depth(pkg, config):
     return job._halts(pkg.render["quality"]).depth
 
 
-def render_layers(pkg, work, config, samples, seed=SEED):
+# More film outputs `render_layers` reads when asked (`extra`, BL-001): name -> (film output type, the id it is for, channels).
+# `mark1` and `mark2` are the sky markers' light groups (their radiance over SKY_MARKER_RADIANCE is the share of the pixel's
+# camera paths that reach the marker), `stop` the share of each pixel the stop-glass objects cover.
+EXTRA_OUTPUTS = {"mark1": ("RADIANCE_GROUP", SKY_MARKER_GROUP, 3), "mark2": ("RADIANCE_GROUP", SKY_MARKER2_GROUP, 3),
+                 "stop": ("OBJECT_ID_MASK", STOP_GLASS_ID, 1)}
+
+
+def render_layers(pkg, work, config, samples, seed=SEED, extra=()):
     """RGB, EMISSION, ALBEDO and DIRECT_DIFFUSE of `pkg` (top row first), PATHCPU, at `samples` per pixel, LuxCore seed
     `seed`, with the product's firefly clamp for the package's sun (`engine.radiance_clamp`) and its path depth
-    (`path_depth`), no sky added."""
+    (`path_depth`), no sky added. `extra` names more outputs to read, of `EXTRA_OUTPUTS`, under their own names."""
     scene, _ = build_scene(pkg, work, config)
     width, height = pkg.render["image"]["width"], pkg.render["image"]["height"]
     kinds = ("RGB", "EMISSION", "ALBEDO", "DIRECT_DIFFUSE")
@@ -125,6 +135,10 @@ def render_layers(pkg, work, config, samples, seed=SEED):
                                                                       pkg.render["environment"]["sun"]["enabled"])}
     for number, kind in enumerate(kinds):
         values |= {f"film.outputs.{number}.type": kind, f"film.outputs.{number}.filename": str(work / f"{kind}.exr")}
+    for number, name in enumerate(extra, len(kinds)):
+        kind, ident, _ = EXTRA_OUTPUTS[name]
+        values |= {f"film.outputs.{number}.type": kind, f"film.outputs.{number}.id": ident,
+                   f"film.outputs.{number}.filename": str(work / f"{name}.exr")}
     settings = pyluxcore.Properties()
     for name, value in values.items():
         settings.Set(pyluxcore.Property(name, value))
@@ -139,6 +153,11 @@ def render_layers(pkg, work, config, samples, seed=SEED):
         layer = np.zeros((height, width, 3), dtype=np.float32)
         film.GetOutputFloat(getattr(pyluxcore.FilmOutputType, kind), layer)
         layers[kind] = layer[::-1]  # LuxCore's rows run bottom-up
+    for name in extra:
+        kind, ident, channels = EXTRA_OUTPUTS[name]
+        layer = np.zeros((height, width, channels) if channels > 1 else (height, width), dtype=np.float32)
+        film.GetOutputFloat(getattr(pyluxcore.FilmOutputType, kind), layer, ident if kind == "RADIANCE_GROUP" else 0)
+        layers[name] = layer[::-1]
     return layers
 
 
@@ -901,3 +920,240 @@ def test_AC_11_4_planning_the_glow_of_a_large_lamp_takes_a_small_share_of_the_lo
         best = min(best, time.process_time() - start)
     assert [g.primitive for g in glows] == [globe] and len(glows[0].triangles) == len(faces)
     assert best <= TUNABLES["checks"]["sceneLoadMax_s"] / 10
+
+
+# -- the sky behind glowing glass (BL-001): by day, with a sky picture ------------------------------------------------------
+# The plan's second marker, the stop-glass object id and the glow's light group are added only by day with a sky picture and
+# glowing stop-glass; Task 3 reads them in the film. From the default CAMERA the globe of the fixture is seen through the
+# open window (a hole: `glass=False`), below where `mirror=True` puts the mirror.
+
+DAY_LAMP_AT = (2.0, 1.0, 1.2)
+# The render test's view. From the default CAMERA (1.5 m up) the globe is seen against the window with the ground outside
+# behind it (the fixture's ground plane is infinite), where no marker is seen; from 1.1 m up its sight line rises, so the
+# window shows the sky behind it, still under the mirror (z 1.4 to 2.4) and above the floor
+SKY_VIEW = {"position": (2.0, 3.5, 1.1), "forward": (0.0, -1.0, 0.0), "fov_deg": fixturegen.HORIZONTAL_FOV_DEG}
+DAY_SIZE = (192, 144)  # the globe is about 10 px across, the mask is 1 over about 40 of them
+DAY_SAMPLES = 64
+
+
+def _sky_map() -> bytes:
+    out = io.BytesIO()
+    pixels = np.full((32, 64, 3), (150, 170, 200), dtype=np.uint8)
+    pixels[:8] = (60, 90, 200)  # a bluer zenith
+    Image.fromarray(pixels).save(out, format="PNG")
+    return out.getvalue()
+
+
+SKY_MAP = _sky_map()
+
+
+def day_lamp_package(tmp_path, body, **options) -> Package:
+    """The day fixture with `body` round its light, loaded (`lamp_package` forces `sun=False`): the sun on, a sky picture, the
+    window an open hole, the lamp 1 m in front of it so that from the default CAMERA the globe is seen through the open
+    window. `options` go to `make_package` and replace these."""
+    options = {"sun": True, "sky_texture": SKY_MAP, "glass": False, "lamp_at": DAY_LAMP_AT, "camera": None} | options
+    return load_package(fixturegen.make_package(tmp_path / "package", lamp_body=body, **options))
+
+
+def ids_of(pkg, work, config) -> dict[str, str]:
+    """name -> value of the `.id` properties of the built scene that the loader sets or leaves at their default, which
+    `properties()` leaves out: every light's light group (`scene.lights.<name>.id`), every material's `emission.id`, and the
+    materials' and objects' `id` that is `UNLIT_ID` or `STOP_GLASS_ID`. A material or object that has no `id` gets a random
+    one from LuxCore, different on every build, so those are not in the result."""
+    scene, _ = build_scene(pkg, work, config)
+    props = scene.ToProperties()
+    ours = {str(materials.UNLIT_ID), str(STOP_GLASS_ID)}
+    ids = {name: props.Get(name).GetString() for name in props.GetAllNames() if name.endswith(".id")}
+    return {name: value for name, value in ids.items()
+            if name.startswith("scene.lights.") or name.endswith(".emission.id") or value in ours}
+
+
+def material_of_objects(scene) -> dict[str, str]:
+    """object name -> the name of its material, every object of the built scene."""
+    props = scene.ToProperties()
+    return {obj.split(".")[2]: props.Get(f"{obj}.material").GetString() for obj in props.GetAllUniqueSubNames("scene.objects")}
+
+
+def _glass_and_sits_on():
+    """A glass globe with a source in it, and beside it an opaque ball a second source sits on (`lamp_sources` 2): the
+    scene has stop-glass and a glowing opaque bulb mesh."""
+    left = np.array(fixturegen.LAMP) - (fixturegen.TWO_GLOBES_HALF_GAP_M, 0, 0)
+    right = np.array(fixturegen.LAMP) + (fixturegen.TWO_GLOBES_HALF_GAP_M, 0, 0)
+    ball = fixturegen._icosphere(right - (0, 0, 0.024), 0.024)
+    return [("glass", *fixturegen._icosphere(left, 0.08)), ("opaque", *ball)], [tuple(left), tuple(right)]
+
+
+def test_BL_001_a_glowing_lamp_before_a_sky_picture_by_day_gets_the_second_marker(tmp_path, monkeypatch):
+    """The second marker is the first's twin in light group 2, seen after a specular bounce; the globe's object has the
+    stop-glass id and its glow the glow's light group. A sphere bulb is stop-glass as well. A glowing opaque bulb mesh is
+    not stop-glass and keeps its object id, but its glow joins the group when the scene has stop-glass: the glow behind a
+    glass cover must not count as sky."""
+    marker = f"scene.lights.{SKY_MARKER2_LIGHT}"
+    loaded = {}
+    real = scene_loader._add_sky_behind_glass
+
+    def spy(props, stop_glass, glows):
+        real(props, stop_glass, glows)
+        loaded["props"] = props  # the loader's own properties: LuxCore does not report a light's `importance`
+
+    monkeypatch.setattr(scene_loader, "_add_sky_behind_glass", spy)
+    pkg = day_lamp_package(tmp_path, "glass")
+    (globe,) = lamp_primitives(pkg)
+    props, stats = properties(pkg, tmp_path, GLOW_ON)
+    ids = ids_of(pkg, tmp_path, GLOW_ON)
+    scene, _ = build_scene(pkg, tmp_path, GLOW_ON)
+    built = scene.ToProperties()
+    assert stats.sky_behind_glass is True and stats.sky_picture is not None
+    assert props[f"{marker}.type"] == "constantinfinite"
+    assert built.Get(f"{marker}.color").GetFloats() == pytest.approx([SKY_MARKER_RADIANCE] * 3)
+    assert loaded["props"].Get(f"{marker}.importance").GetFloat() == 0.0
+    assert [props[f"{marker}.visibility.indirect.{kind}.enable"] for kind in ("diffuse", "glossy", "specular")] == ["0", "0", "1"]
+    assert ids[f"{marker}.id"] == str(SKY_MARKER2_GROUP) == "2"
+    assert ids[f"scene.lights.{SKY_MARKER_LIGHT}.id"] == str(SKY_MARKER_GROUP)  # the first marker as it was
+    assert props[f"scene.lights.{SKY_MARKER_LIGHT}.visibility.indirect.specular.enable"] == "0"
+    assert ids[f"scene.objects.g{globe}.id"] == str(STOP_GLASS_ID) == "4243"
+    assert ids[f"scene.materials.g{globe}.emission.id"] == str(GLOW_GROUP) == "3"
+    assert f"scene.objects.o{globe}.material" not in props  # the globe is drawn by its glow's object, not its own
+    assert ids["scene.lights.p0.id"] == "0"  # the room's light stays in the default group
+
+    bare = day_lamp_package(tmp_path / "bare", "bare")
+    (stick,) = lamp_primitives(bare)
+    ids = ids_of(bare, tmp_path / "bare", GLOW_ON)
+    assert properties(bare, tmp_path / "bare", GLOW_ON)[1].sky_behind_glass is True
+    assert ids["scene.objects.b0.id"] == "4243" and ids["scene.materials.b0.emission.id"] == "3"
+    assert ids.get(f"scene.objects.o{stick}.id") != "4243"
+
+    monkeypatch.setitem(fixturegen.LAMP_BODIES, "glass-and-sits-on", _glass_and_sits_on)
+    mixed = day_lamp_package(tmp_path / "mixed", "glass-and-sits-on", lamp_sources=2)
+    globe, ball = lamp_primitives(mixed)
+    ids = ids_of(mixed, tmp_path / "mixed", GLOW_ON)
+    assert properties(mixed, tmp_path / "mixed", GLOW_ON)[1].sky_behind_glass is True
+    assert ids[f"scene.objects.g{globe}.id"] == "4243" and ids[f"scene.materials.g{globe}.emission.id"] == "3"
+    assert ids[f"scene.materials.g{ball}.emission.id"] == "3"  # the opaque bulb mesh glows too ...
+    assert ids.get(f"scene.objects.g{ball}.id") != "4243"  # ... and is no stop-glass
+
+
+NOTHING_ADDED = {
+    "the same lamp at night": (dict(sun=False), "glass", GLOW_ON),
+    "by day under a physical sky": (dict(sky_texture=None), "glass", GLOW_ON),
+    "a sky picture by day with no lamp": ({}, None, GLOW_ON),
+    "glow off": ({}, "glass", GLOW_OFF),
+    "an opaque bulb mesh and no stop-glass": ({}, "sits-on", GLOW_ON),
+}
+
+
+@pytest.mark.parametrize("case", NOTHING_ADDED)
+def test_BL_001_without_a_sky_picture_by_day_or_without_stop_glass_the_scene_is_0_7_0s(tmp_path, monkeypatch, case):
+    """No second marker, no stop-glass id, no glow group and no film outputs for them: the scene's properties, ids included,
+    are those of a build in which `_add_sky_behind_glass` does nothing at all."""
+    options, body, config = NOTHING_ADDED[case]
+    pkg = day_lamp_package(tmp_path, body, **options)
+    props, stats = properties(pkg, tmp_path, config)
+    ids = ids_of(pkg, tmp_path, config)
+    monkeypatch.setattr(scene_loader, "_add_sky_behind_glass", lambda *args: None)
+    assert (props, ids) == (properties(pkg, tmp_path, config)[0], ids_of(pkg, tmp_path, config))
+    assert stats.sky_behind_glass is False
+    assert f"scene.lights.{SKY_MARKER2_LIGHT}.type" not in props and f"scene.lights.{SKY_MARKER2_LIGHT}.id" not in ids
+    assert str(STOP_GLASS_ID) not in ids.values()
+    assert all(value == "0" for name, value in ids.items() if name.endswith(".emission.id"))
+
+
+class _Recorded:
+    """The names of the materials `materials.stop_glass_props` and `materials.camera_glow_props` were asked for: the
+    independent record of what the loader drew as stop-glass and as a glow, kept by spying where `scene_loader` and
+    `materials.bulb_props` call them."""
+
+    def __init__(self, monkeypatch):
+        self.stop, self.glow = [], []
+        stop, glow = materials.stop_glass_props, materials.camera_glow_props
+
+        def spy_stop(name, *args):
+            self.stop.append(name)
+            return stop(name, *args)
+
+        def spy_glow(name, *args):
+            self.glow.append(name)
+            return glow(name, *args)
+
+        for module in (materials, scene_loader):
+            monkeypatch.setattr(module, "stop_glass_props", spy_stop)
+            monkeypatch.setattr(module, "camera_glow_props", spy_glow)
+
+
+@pytest.mark.parametrize("body, options", [
+    ("glass", {}), ("double-glass", {}), ("glass-opaque", {}), ("bulb-in-band", {}), ("bare", {}), ("shade", {}),
+    ("two-globes", {"lamp_sources": 2}), ("glass-and-sits-on", {"lamp_sources": 2})])
+def test_BL_001_every_object_drawn_as_stop_glass_has_the_id_and_no_other_does(tmp_path, monkeypatch, body, options):
+    """Objects are made in several places (a cover's `g<p>`, a glass bulb mesh's, a sphere bulb's `b<k>`, the rest of a
+    glowing primitive `o<p>`, a mirrored copy `o<p>r`): the record of what `stop_glass_props` and `camera_glow_props` were asked
+    for says which materials are stop-glass and which glow, whichever step drew the object, and the built scene must agree:
+    every object of a stop-glass material has `STOP_GLASS_ID` and no other object has, every glowing material has
+    `GLOW_GROUP` and no other material has."""
+    monkeypatch.setitem(fixturegen.LAMP_BODIES, "glass-and-sits-on", _glass_and_sits_on)
+    seen = _Recorded(monkeypatch)
+    pkg = day_lamp_package(tmp_path, body, **options)
+    scene, stats = build_scene(pkg, tmp_path, GLOW_ON)
+    built = scene.ToProperties()
+    assert seen.stop and set(seen.stop) <= set(seen.glow) and stats.sky_behind_glass is True
+    objects = material_of_objects(scene)
+    stop_glass = {obj for obj, material in objects.items() if material in set(seen.stop)}
+    assert stop_glass  # at least one object is drawn as stop-glass
+    for obj, material in objects.items():
+        assert (built.Get(f"scene.objects.{obj}.id").GetInt() == STOP_GLASS_ID) == (obj in stop_glass), obj
+    for material in built.GetAllUniqueSubNames("scene.materials"):
+        name = material.split(".")[2]
+        assert (built.Get(f"{material}.emission.id").GetInt() == GLOW_GROUP) == (name in set(seen.glow)), name
+
+
+def _project(render, point, width, height):
+    """(column, row) of the point, in pixels, seen from the package's camera (rows run down)."""
+    camera = render["camera"]
+    forward, up = np.array(camera["forward"]), np.array(camera["up"])
+    right = np.cross(forward, up)
+    d = np.array(point, dtype=np.float64) - camera["position"]
+    half = math.tan(math.radians(camera["horizontalFov_deg"]) / 2)
+    return (width / 2 * (1 + d @ right / (d @ forward) / half), height / 2 * (1 - d @ up / (d @ forward) / (half * height / width)))
+
+
+def _box(render, x0, x1, z0, z1, y, width, height, grow=0.0):
+    """The (rows, columns) slices of the image of the rectangle x0..x1, z0..z1 at depth y, `grow` pixels larger on each side."""
+    corners = np.array([_project(render, (x, y, z), width, height) for x in (x0, x1) for z in (z0, z1)])
+    (left, top), (right, bottom) = corners.min(axis=0), corners.max(axis=0)  # the camera looks south: +X is on its left
+    return (slice(max(int(top - grow), 0), min(int(bottom + grow) + 1, height)),
+            slice(max(int(left - grow), 0), min(int(right + grow) + 1, width)))
+
+
+def test_BL_001_the_second_marker_reads_the_sky_past_glowing_glass_only(tmp_path):
+    """CPU, 64 samples, from `SKY_VIEW`. Where the stop-glass mask is 1 and the glow-off build (the globe as archglass, a window
+    to the sky) has its mark at least 0.5, the second marker less the first's is that mark (within 10 %: the sky past the stop-glass,
+    kt 1, as the glow-off build shows it). On open sky the two marks are the same sky, the difference under `SETTLE_FLOOR`.
+    The stop-glass mask is 0 on the mirror and on the floor."""
+    width, height = DAY_SIZE
+    pkg = day_lamp_package(tmp_path, "glass", mirror=True, width=width, height=height, camera=SKY_VIEW)
+    on = render_layers(pkg, tmp_path / "on", GLOW_ON, DAY_SAMPLES, extra=("mark1", "mark2", "stop"))
+    off = render_layers(pkg, tmp_path / "off", GLOW_OFF, DAY_SAMPLES, seed=SEED + 1, extra=("mark1",))
+    mark = lambda layer: layer.mean(axis=2) / SKY_MARKER_RADIANCE  # noqa: E731 - the share of camera paths, over the channels
+    first, second, stop, before = mark(on["mark1"]), mark(on["mark2"]), on["stop"], mark(off["mark1"])
+    past = (stop == 1) & (before >= 0.5)
+    assert past.sum() >= 20, past.sum()
+    ratio = (second - first)[past].mean() / before[past].mean()
+    print(f"stop-glass pixels {past.sum()}: (m2 - m1) / glow-off mark {ratio:.3f}")
+    assert ratio == pytest.approx(1.0, abs=0.1)
+    assert first[past].max() <= SETTLE_FLOOR  # the first marker is blind past the stop-glass
+
+    render = pkg.render
+    globe = _box(render, 2 - 0.12, 2 + 0.12, 1.2 - 0.12, 1.2 + 0.12, 1.0, width, height, grow=3)
+    window = np.zeros((height, width), dtype=bool)
+    window[_box(render, 1.0, 3.0, 0.9, 2.0, 0.0, width, height, grow=-4)] = True
+    window[int(0.45 * height):] = False  # the rows above the horizon: lower ones see the ground outside
+    window[_box(render, *fixturegen.MIRROR[:2], *fixturegen.MIRROR[2:], fixturegen.MIRROR_Y, width, height, grow=4)] = False
+    window[globe] = False
+    assert window.sum() >= 100
+    difference = second - first
+    print(f"open sky {window.sum()} pixels: m2 - m1 in [{difference[window].min():.4f}, {difference[window].max():.4f}]")
+    assert np.abs(difference[window]).max() < SETTLE_FLOOR
+    assert first[window].min() > 0.5  # it is the sky: the marks are not both 0
+
+    mirror = _box(render, *fixturegen.MIRROR[:2], *fixturegen.MIRROR[2:], fixturegen.MIRROR_Y, width, height, grow=-2)
+    floor = slice(int(_project(render, (2.0, 0.0, 0.0), width, height)[1]) + 2, height)
+    assert stop[mirror].size and stop[floor].size and stop[mirror].max() == 0 and stop[floor].max() == 0

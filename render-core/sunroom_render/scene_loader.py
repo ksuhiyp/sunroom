@@ -14,7 +14,7 @@ files, is gone). Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 from pathlib import Path
@@ -27,8 +27,8 @@ from sunroom_render import lamps, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
-from sunroom_render.materials import (UNLIT_ID, bulb_props, camera_glow_props, decode_image, emission_props,
-                                      material_props, stop_glass_props)
+from sunroom_render.materials import (STOP_GLASS_ID, UNLIT_ID, bulb_props, camera_glow_props, decode_image,
+                                      emission_props, material_props, stop_glass_props)
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
 # How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`). A tie-break, not
@@ -64,6 +64,9 @@ class SceneStats:
     ceiling_lights: int = 0  # `lights.ceiling[]` entries that emit: SunFlow's ceiling spheres that are not black
     lamp_covers: int = 0  # lamp covers that glow for the camera (`_add_lamps`): their glass shows a glow
     lamp_bulbs: int = 0  # bulb-kind sources the camera sees as a bulb: a small glowing sphere or the mesh they sit on
+    # The scene draws a sky picture by day and has glowing stop-glass: it carries the second sky marker, the stop-glass id
+    # and the glow's light group (`_add_sky_behind_glass`), and the job reads their film outputs (BL-001)
+    sky_behind_glass: bool = False
 
 
 def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
@@ -97,11 +100,13 @@ def build_scene(pkg: Package, work: Path, config: Config,
     texture_files, texture_peaks = _write_textures(pkg.gltf, lux, notes, should_stop)
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files, texture_peaks,
                                              config.tunables, notes)
-    lamp_covers, lamp_bulbs, remainders = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables,
-                                                     emitters, notes, should_stop)
+    drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
     triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables, should_stop,
-                                     emitters, remainders)
+                                     emitters, drawn.remainders)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
+    sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
+    if sky_behind_glass:
+        _add_sky_behind_glass(props, drawn.stop_glass, drawn.glows)
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
     ceiling_lights = _add_ceiling_lights(props, pkg.render["lights"].get("ceiling", []), config.tunables, notes)
     area_lights = _add_area_lights(scene, props, pkg.render["lights"]["area"], config.tunables, notes)
@@ -111,7 +116,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     scene.Parse(props)
     apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
-                             ceiling_lights, lamp_covers, lamp_bulbs)
+                             ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -259,6 +264,10 @@ class _Lamps(NamedTuple):
     covers: int  # the covers that glow
     bulbs: int  # the bulb-kind sources shown as a bulb
     remainders: dict[int, np.ndarray]  # primitive -> the triangles `_add_geometry` still draws of it: the rest glow
+    # The materials drawn as stop-glass (a cover's glass, a glass bulb mesh, a sphere bulb `b<k>`) and the materials that
+    # glow (those and an opaque bulb mesh's): what `_add_sky_behind_glass` marks when the scene draws a sky picture by day
+    stop_glass: tuple[str, ...] = ()
+    glows: tuple[str, ...] = ()
 
 
 def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package, lux: Path,
@@ -290,7 +299,10 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     `b<k>` (k its index in `lights.point`): a `lamps.icosphere` of that radius at its position, of `materials.bulb_props`
     (stop-glass that passes every ray but the camera's). A primitive that is a mesh light (`mesh_lights`) is left to it,
     with a note. `lamps.glow` 0 adds nothing and plans nothing: renderer 0.4.0's lamps. Returns the covers that glow, the
-    bulb-kind sources shown as a bulb, and the remainders.
+    bulb-kind sources shown as a bulb, the remainders, and the names of the materials drawn as stop-glass and of those that
+    glow. Nothing is added here for the sky behind glowing glass: `build_scene` hands those names to
+    `_add_sky_behind_glass` only when the scene draws a sky picture by day (BL-001), so the scene is renderer 0.7.0's
+    otherwise.
 
     `should_stop()` is asked before `plan_lamps`, after it, after `plan_glows` and before each glow and each sphere bulb
     defined; on yes this raises `LoadStopped` (AC-07-1: one planning step cannot be interrupted, so a stop that comes
@@ -332,6 +344,8 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     covers_shown: set[tuple[int, ...]] = set()
     bulbs_shown: set[int] = set()
     remainders: dict[int, np.ndarray] = {}
+    stop_glass: list[str] = []
+    glowing: list[str] = []
     for glow in glows:
         if should_stop():
             raise LoadStopped
@@ -347,6 +361,8 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
             kt = values[f"scene.materials.{name}.kt"]
             shadow = [c * glow.shadow_factor for c in kt] if glass == "archglass" else [0.0, 0.0, 0.0]
             values |= stop_glass_props(name, kt, shadow)
+            stop_glass.append(name)
+        glowing.append(name)
         positions, indices, normals, uvs = _glow_mesh(prim, glow.triangles)
         scene.DefineMesh(name, _rows(positions), _rows(indices), None if normals is None else _rows(normals),
                          None if uvs is None else _rows(uvs), None, None)
@@ -369,7 +385,9 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         _set(props, bulb_props(name, light["color"], float(light["power_W"]), efficacy, both_sides)
              | {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name})
         bulbs_shown.add(plan.index)
-    return _Lamps(len(covers_shown), len(bulbs_shown), remainders)
+        stop_glass.append(name)
+        glowing.append(name)
+    return _Lamps(len(covers_shown), len(bulbs_shown), remainders, tuple(stop_glass), tuple(glowing))
 
 
 def _glow_mesh(prim: Primitive, triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
@@ -512,11 +530,17 @@ SKY_TEXTURE_LIGHT = "skytex"
 # passes a camera ray through `archglass`, three times in four, weighting it up), times the glass's transmission. Its
 # `importance` 0 keeps direct-light sampling from ever picking it, and bounced paths are blind to it, so it lights nothing
 # and shows in no mirror (measured, Task 3: an importance of 1 lit a wall to 0.71 of the mark, bounced paths seeing it
-# lit the wall to 0.80 and the mirror to 0.90). Every other light stays in group 0. Its radiance, 1e-4, adds at most that
-# to a sky pixel whose radiance is about 10^4: nothing an image can show (the unlit materials' gain is the same).
+# lit the wall to 0.80 and the mirror to 0.90). Every other light stays in group 0, but the second marker (below). Its
+# radiance, 1e-4, adds at most that to a sky pixel whose radiance is about 10^4: nothing an image can show (the unlit
+# materials' gain is the same).
 SKY_MARKER_LIGHT = "skymark"
 SKY_MARKER_GROUP = 1
 SKY_MARKER_RADIANCE = 1e-4
+# The second sky marker, the glow's light group (`_add_sky_behind_glass`, BL-001): next to the first marker's group, in
+# light groups of their own so that the film's RADIANCE_GROUP outputs for them read apart from the room's light
+SKY_MARKER2_LIGHT = "skymark2"
+SKY_MARKER2_GROUP = 2
+GLOW_GROUP = 3
 
 
 def _add_sky_texture(props: pyluxcore.Properties, texture: dict, elevation: float | None, gltf: Gltf, lux: Path,
@@ -554,6 +578,35 @@ def _add_sky_texture(props: pyluxcore.Properties, texture: dict, elevation: floa
     return True
 
 
+def _add_sky_behind_glass(props: pyluxcore.Properties, stop_glass: Sequence[str], glows: Sequence[str]) -> None:
+    """What the film needs to show the sky behind glowing glass (BL-001; Plan 7 spec section 6.1), added to `props` only
+    for a scene that draws a sky picture by day (the sky marker beside it, `_add_sky_texture`) and has glowing stop-glass
+    (`_Lamps`): `build_scene` calls this in no other scene, so every other scene is renderer 0.7.0's.
+
+    A second marker, `SKY_MARKER2_LIGHT`: a `constantinfinite` light of `SKY_MARKER_RADIANCE` and `importance` 0 as the first
+    is, in `SKY_MARKER2_GROUP`, but seen by a camera ray after a specular bounce as well (`visibility.indirect.specular`;
+    diffuse and glossy stay off, so no bounced light path sees it and it lights and mirrors nothing). The first marker is
+    blind to a ray that has crossed stop-glass; the second reads the sky there, and is seen by every ray that never bounced
+    too, which is why the job reads the stop-glass part as the second marker's group less the first's, where the glass is.
+    `STOP_GLASS_ID` is the `id` of every object drawn with a material of `stop_glass` (the film's OBJECT_ID_MASK for it is
+    the glass's share of each pixel: an object id because PATHOCL takes one MATERIAL_ID_MASK and the unlit layers have it),
+    found in `props` whichever step of the loader declared the object; `GLOW_GROUP` is the `emission.id` of each material of
+    `glows` (the stop-glass's, and an opaque bulb mesh's), so the film's RADIANCE_GROUP for it is the glow alone."""
+    marker = f"scene.lights.{SKY_MARKER2_LIGHT}"
+    _set(props, {f"{marker}.type": "constantinfinite",
+                 f"{marker}.color": [SKY_MARKER_RADIANCE] * 3,
+                 f"{marker}.id": SKY_MARKER2_GROUP,
+                 f"{marker}.importance": 0.0,
+                 f"{marker}.visibility.indirect.diffuse.enable": False,
+                 f"{marker}.visibility.indirect.glossy.enable": False,
+                 f"{marker}.visibility.indirect.specular.enable": True})
+    glass = set(stop_glass)
+    for obj in props.GetAllUniqueSubNames("scene.objects"):
+        if props.Get(f"{obj}.material").GetString() in glass:
+            _set(props, {f"{obj}.id": STOP_GLASS_ID})
+    _set(props, {f"scene.materials.{name}.emission.id": GLOW_GROUP for name in glows})
+
+
 def _add_point_lights(props: pyluxcore.Properties, lights: list[dict], tunables: dict) -> int:
     """Point lights as LuxCore `sphere` lights p<i> (R4), emitting colour x power per channel (contract section 8).
 
@@ -567,8 +620,8 @@ def _add_point_lights(props: pyluxcore.Properties, lights: list[dict], tunables:
 def _add_ceiling_lights(props: pyluxcore.Properties, lights: list[dict], tunables: dict, notes: list[str]) -> int:
     """Each `lights.ceiling[]` entry (SunFlow's ceiling light: a sphere of `radius_m` at `position` in the room, contract
     section 8, T3) as a LuxCore `sphere` light `c<i>`, exactly as a point light is (`_add_sphere_lights`): the entry's
-    colour and watts, LuxCore's default light group, like every light but the sky marker (`SKY_MARKER_GROUP`). Returns the
-    entries that emit.
+    colour and watts, LuxCore's default light group, like every light but the sky markers (`SKY_MARKER_GROUP`,
+    `SKY_MARKER2_GROUP`). Returns the entries that emit.
 
     A LuxCore light is not geometry, so no camera ray ends at it and no ray stops at it: the room's ceiling is seen and
     lit as it is without a light, and the sphere lights the ceiling above it, as SunFlow's does. Its radius gives the soft

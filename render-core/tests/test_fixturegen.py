@@ -192,6 +192,37 @@ def test_AC_11_4_the_two_globes_have_a_source_in_the_middle_of_each(tmp_path):
         fixturegen.make_package(tmp_path / "x", lamp_body="two-globes")
 
 
+def test_BL_001_lamp_at_moves_the_light_and_its_body_together(tmp_path):
+    """`lamp_at` puts the lamp somewhere else: every source's position (and its glTF node's translation) and every vertex of
+    the body move by `lamp_at - LAMP`, the body's shape and the lights' other fields as they were. `lamp_at` None, and
+    `lamp_at` LAMP itself, write the package `make_package` always wrote, byte for byte."""
+    lamp_at = (2.0, 1.0, 1.2)
+    offset = np.array(lamp_at) - np.array(fixturegen.LAMP)
+    options = {"sun": False, "lamp_body": "bulb-in-band", "lamp_sources": 2}
+    here, there = tmp_path / "here", tmp_path / "there"
+    render, gltf = load(fixturegen.make_package(here, **options))
+    moved_render, moved = load(fixturegen.make_package(there, lamp_at=lamp_at, **options))
+    jsonschema.Draft202012Validator(SCHEMA).validate(moved_render)
+    assert len(moved_render["lights"]["point"]) == 2
+    for before, after in zip(render["lights"]["point"], moved_render["lights"]["point"]):
+        assert after["position"] == pytest.approx(np.array(before["position"]) + offset)
+        assert moved.json["nodes"][after["node"]]["translation"] == after["position"]
+        assert {k: v for k, v in after.items() if k != "position"} == {k: v for k, v in before.items() if k != "position"}
+    old, new = lamp_parts(gltf, render), lamp_parts(moved, moved_render)
+    assert len(old) == len(new) == 2 and sum(len(p.positions) for p in old) > 0
+    for before, after in zip(old, new):
+        assert after.positions.astype(np.float64) == pytest.approx(before.positions.astype(np.float64) + offset, abs=1e-6)
+        assert np.array_equal(after.indices, before.indices) and np.array_equal(after.normals, before.normals)
+    lamp = {id(p) for p in old + new}
+    rest = [(a, b) for a, b in zip(gltf.primitives, moved.primitives) if id(a) not in lamp and id(b) not in lamp]
+    assert rest and all(np.array_equal(a.positions, b.positions) for a, b in rest)  # the room stays where it was
+    plain, none, same = tmp_path / "plain", tmp_path / "none", tmp_path / "same"
+    for folder, extra in ((plain, {}), (none, {"lamp_at": None}), (same, {"lamp_at": fixturegen.LAMP})):
+        fixturegen.make_package(folder, **options, **extra)
+    for name in ("room.glb", "room.sh3d_render.json"):
+        assert (none / name).read_bytes() == (plain / name).read_bytes() == (same / name).read_bytes()
+
+
 def _project(render, point):
     """(horizontal, vertical) tangents of `point` seen from the package's camera; None when behind it."""
     camera = render["camera"]

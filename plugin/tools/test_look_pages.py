@@ -106,7 +106,7 @@ def test_AC_41_2_every_crop_box_lies_inside_its_case_image():
     for crop in crops:
         x0, y0, x1, y1 = crop["box"]
         assert 0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height, crop["id"]
-        assert crop["rules"], crop["id"]
+        assert crop["rules"] or crop.get("verdict"), crop["id"]  # a Plan 7 verdict crop is judged on its verdict page
     curve_round = [crop for crop in crops if crop["curveRound"]]
     assert 0 < len(curve_round) <= look_pages.CURVE_ROUND_MAX
     for crop in curve_round:
@@ -581,6 +581,7 @@ def test_UC_41_the_command_line_takes_the_previous_runs_renderer(tmp_path, monke
 
 LAMP_NIGHT_RULES = {"MT10", "CW1", "CW2", "CW4", "EX5", "TM3", "LT1", "MT7", "IQ2"}
 LAMP_DAY_RULES = {"MT10", "CW1", "CW6", "EX3", "TM3"}
+PLAN_7_LAMP_CASE = "example7-pendant-day"  # Plan 7's: a lamp case with no rule, only a verdict
 # Suhayb, 25 Nov 2026: modern-flat-lamps-night is left out of Plan 4 (its SunFlow reference cannot finish in 10 h), so
 # it has no crop and the comparison run has no folder for it.
 LAMP_CASES_LEFT_OUT = {"modern-flat-lamps-night"}
@@ -592,12 +593,15 @@ def test_AC_41_2_each_lamp_case_has_a_whole_frame_crop_for_its_rules():
     crops = json.loads(CROPS.read_text(encoding="utf-8"))["crops"]
     width, height = compare.LOOK_IMAGE_SIZE
     assert set(compare.LAMP_CASES) == {"example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night",
-                                       "alps-hotel-lamps-night"}
+                                       "alps-hotel-lamps-night", PLAN_7_LAMP_CASE}
     assert not [crop["id"] for crop in crops if crop["case"] in LAMP_CASES_LEFT_OUT]
     for case in (case for case in compare.LAMP_CASES if case not in LAMP_CASES_LEFT_OUT):
         frames = [crop for crop in crops if crop["case"] == case and crop["box"] == [0, 0, width, height]]
         assert len(frames) == 1, case
         assert frames[0]["scale"] == 1 and not frames[0]["curveRound"] and frames[0]["teach"] == []
+        if case == PLAN_7_LAMP_CASE:  # judged on its verdict page (7-lenses.html), not on a rule's
+            assert frames[0]["rules"] == [] and frames[0]["verdict"] == "pendant"
+            continue
         assert set(frames[0]["rules"]) == (LAMP_DAY_RULES if case.endswith("-day") else LAMP_NIGHT_RULES), case
 
 
@@ -765,3 +769,133 @@ def test_AC_41_2_the_command_line_takes_each_also_and_exits_1_naming_a_skipped_c
     message = capsys.readouterr().err
     assert "c4-lamp" in message and "c4" in message and "c3-lamp" not in message
     assert (run / "look" / "index.html").is_file()  # the pages are still written
+
+
+# ---- Plan 7 Task 11: the verdict page (UC-41, AC-41-2) ----
+
+PLAN_7_IDS = ("pendant", "dof", "panorama")
+PLAN_7_CROPS = {"p7-pendant": "pendant", "p7-pendant-full": "pendant", "p7-dof-near": "dof", "p7-dof-far": "dof",
+                "p7-dof-full": "dof", "p7-pano-horizon": "panorama", "p7-pano-windows": "panorama",
+                "p7-pano-full": "panorama"}
+PLAN_7_CASES = {"pendant": "example7-pendant-day", "dof": "example7-dof", "panorama": "example7-panorama"}
+PLAN_7_FRAMES = {"p7-pendant-full": [0, 0, 1024, 768], "p7-dof-full": [0, 0, 1024, 768],
+                 "p7-pano-full": [0, 0, 1024, 512]}  # a Spherical image is twice as wide as high
+
+
+def test_AC_41_2_every_plan_7_crop_names_a_verdict_and_a_case():
+    source = json.loads(CROPS.read_text(encoding="utf-8"))
+    crops = {crop["id"]: crop for crop in source["crops"] if "verdict" in crop}
+    assert set(crops) == set(PLAN_7_CROPS)  # the eight crops
+    verdicts = {verdict["id"]: verdict for verdict in source["verdicts"]}
+    assert tuple(verdicts) == PLAN_7_IDS  # in the order Task 14 asks them
+    for verdict in verdicts.values():
+        assert all(isinstance(verdict[key], str) and verdict[key].strip() for key in ("title", "see", "notSee"))
+    for crop_id, crop in crops.items():
+        assert crop["verdict"] == PLAN_7_CROPS[crop_id] and crop["case"] == PLAN_7_CASES[crop["verdict"]], crop_id
+        assert crop["rules"] == [] and crop["curveRound"] is False and crop["teach"] == [], crop_id
+        assert crop["title"].strip(), crop_id
+    for crop_id, box in PLAN_7_FRAMES.items():
+        assert crops[crop_id]["box"] == box and crops[crop_id]["scale"] == 1, crop_id  # the whole frame, at scale 1
+    width, height = 1024, 512  # the panorama's image; the others are 1024 x 768
+    for crop_id, crop in crops.items():
+        x0, y0, x1, y1 = crop["box"]
+        size = (width, height) if crop["case"] == "example7-panorama" else compare.LOOK_IMAGE_SIZE
+        assert 0 <= x0 < x1 <= size[0] and 0 <= y0 < y1 <= size[1], crop_id
+    pendant = crops["p7-pendant"]["box"]  # the spike's pendant pixels (358, 354) to (627, 443), 20 px more on each side
+    assert pendant == [338, 334, 648, 464]
+    assert "p7-" in source["source"]  # the source text names Plan 7's crops
+    assert "verdict" not in {key for crop in source["crops"] if crop["id"] not in PLAN_7_CROPS for key in crop}
+
+
+PLAN_7_FIXTURE_VERDICTS = [
+    {"id": "pendant", "title": "Pendant (BL-001)", "see": "the garden behind the teal shade", "notSee": "a flat pale patch"},
+    {"id": "dof", "title": "Depth of field (AC-16-1)", "see": "blur nearer and farther", "notSee": "a halo at the window"},
+    {"id": "panorama", "title": "Panorama (AC-16-2)", "see": "a level horizon", "notSee": "a visible seam"}]
+
+
+def plan_7_fixture_crops():
+    """Plan 7's crops on the fixture's cases: the pendant on c1 (which gets a glow-off render), the lenses on c2."""
+    def crop(crop_id, case, box, verdict, **extra):
+        return {"id": crop_id, "case": case, "box": box, "title": f"{crop_id} title", "rules": [], "curveRound": False,
+                "teach": [], "verdict": verdict, **extra}
+    full = [0, 0, 64, 48]
+    return {"verdicts": PLAN_7_FIXTURE_VERDICTS, "crops": [
+        crop("p7-pendant", "c1", [4, 4, 40, 30], "pendant"), crop("p7-pendant-full", "c1", full, "pendant", scale=1),
+        crop("p7-dof-near", "c2", [0, 24, 30, 48], "dof"), crop("p7-dof-far", "c2", [30, 0, 64, 20], "dof"),
+        crop("p7-dof-full", "c2", full, "dof", scale=1), crop("p7-pano-horizon", "c2", [0, 10, 30, 38], "panorama"),
+        crop("p7-pano-windows", "c2", [20, 4, 50, 30], "panorama"), crop("p7-pano-full", "c2", full, "panorama", scale=1),
+        *FIXTURE_CROPS["crops"]]}
+
+
+def verdict_block(html_text, verdict_id):
+    start = html_text.index(f'id="{verdict_id}"')
+    end = html_text.find("<section", start)
+    return html_text[start:end if end > 0 else len(html_text)]
+
+
+def test_AC_41_2_the_plan_7_page_shows_each_verdict_with_a_whole_frame(tmp_path):
+    run = fixture_run(tmp_path)
+    stored_image(run / "c1" / compare.NO_GLOW, seed=33)  # the pendant case's own glow-off render
+    previous, _ = previous_run(tmp_path)
+    out = run / "look"
+    crops = plan_7_fixture_crops()
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, out, 3, windows=windows_of,
+                                    previous=previous)
+    assert result["skipped"] == []
+    page = (out / "7-lenses.html").read_text(encoding="utf-8")
+    assert "Plan 7: the sky behind glowing glass and the lenses" in page and windows_of(out / "7-lenses.html") in page
+    assert windows_of(out / "7-lenses.html") in result["pages"]
+
+    columns = {"pendant": ["GPU new", "GPU before", "GPU glow off", "SunFlow", "YafaRay"],
+               "dof": ["GPU new", "GPU before", "SunFlow", "YafaRay"],
+               "panorama": ["GPU new", "GPU before", "SunFlow", "YafaRay"]}
+    for verdict in PLAN_7_FIXTURE_VERDICTS:
+        block = verdict_block(page, verdict["id"])
+        assert verdict["title"] in block and verdict["see"] in block and verdict["notSee"] in block
+        mine = [crop for crop in crops["crops"] if crop.get("verdict") == verdict["id"]]
+        assert block.count("<h3>") == len(mine) >= 2
+        for crop in mine:  # a row per crop, its columns in order, the glow-off one for the pendant only
+            row = block[block.index(f'<h3>{crop["id"]} title'):]
+            row = row[:row.find("<h3>", 1) if "<h3>" in row[1:] else len(row)]
+            shown = captions(row)
+            assert len(shown) == len(columns[verdict["id"]]), (crop["id"], shown)
+            positions = [next(i for i, caption in enumerate(shown) if label in caption) for label in columns[verdict["id"]]]
+            assert positions == sorted(positions), crop["id"]
+        whole = [crop for crop in mine if crop["id"].endswith("-full")]
+        assert len(whole) == 1  # the whole frame, at scale 1: the image is the case's own size
+        assert Image.open(out / "img" / f"{whole[0]['id']}-new-a.png").size == (64, 48)
+        detail = next(crop for crop in mine if not crop["id"].endswith("-full"))
+        x0, y0, x1, y1 = detail["box"]
+        assert Image.open(out / "img" / f"{detail['id']}-new-a.png").size == (2 * (x1 - x0), 2 * (y1 - y0))
+    assert "GPU glow off" not in verdict_block(page, "dof") + verdict_block(page, "panorama")
+    # the pendant's glow-off column is the case's own glow-off render, toned as GPU new is
+    glow_off = LinearImage.load(run / "c1" / compare.NO_GLOW / "final.npz")
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "p7-pendant-full-noglow-a.png")),
+                                  look_pages.new_image(glow_off, TUNABLES))
+    # the page is offline like the others, and the index links it, with the rule pages' links before it
+    for link in re.findall(r'(?:src|href)="([^"]+)"', page):
+        assert link.startswith("#") or (out / link.split("#")[0]).is_file(), link
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert '<a href="7-lenses.html">7-lenses.html</a>' in index
+    assert index.index("6-quality.html") < index.index("7-lenses.html")
+    # the rule pages do not show a verdict crop, whose rules are none
+    assert "p7-" not in (out / "1-colour.html").read_text(encoding="utf-8")
+
+
+def test_AC_41_2_a_run_with_no_verdicts_has_no_plan_7_page_and_a_verdict_crop_with_no_case_says_so(tmp_path):
+    _, out, _ = build(tmp_path)  # the fixture's crops have no `verdicts`
+    assert not (out / "7-lenses.html").exists()
+    assert "7-lenses" not in (out / "index.html").read_text(encoding="utf-8")
+    run = fixture_run(tmp_path / "second")
+    crops = plan_7_fixture_crops()
+    crops["crops"] = [{**crop, "case": "gone"} if crop.get("verdict") == "dof" else crop for crop in crops["crops"]]
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), crops, TUNABLES, run / "look", 3,
+                                    windows=windows_of)
+    assert len(result["skipped"]) == 3 and all("gone" in message for message in result["skipped"])
+    page = (run / "look" / "7-lenses.html").read_text(encoding="utf-8")
+    assert "no crop yet" in verdict_block(page, "dof") and "no crop yet" not in verdict_block(page, "pendant")
+    bad = {**plan_7_fixture_crops(), "verdicts": PLAN_7_FIXTURE_VERDICTS[:2]}  # a crop whose verdict is not described
+    third = fixture_run(tmp_path / "third")
+    with pytest.raises(ValueError, match="panorama"):
+        look_pages.build_pages(third, look_pages.parse_rules(RULEBOOK), bad, TUNABLES, third / "look", 3,
+                               windows=windows_of)

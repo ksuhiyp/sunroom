@@ -29,6 +29,13 @@ Every GPU column is re-toned from the same render, `<run>/<case>/gpu/final.npz` 
 The pages' toggle shows each column at its automatic exposure (as GPU Photo shows it) or at one fixed exposure that
 matches SunFlow's mean (compare.matched_ev; comparison only). Crops come from look_crops.json.
 
+**The Plan 7 page** (`7-lenses.html`, "Plan 7: the sky behind glowing glass and the lenses"; UC-41, AC-41-2): the three verdicts
+of look_crops.json's `verdicts` block (`pendant`, `dof`, `panorama`; each with its text, what you should see and what you
+should not), each followed by the crops that carry `"verdict": <its id>` (no rules: a verdict crop is on no rule page), a
+row per crop with the columns GPU new, GPU before, GPU glow off (the pendant's only: the lens cases have no glow-off render),
+SunFlow and YafaRay, and a whole frame at scale 1 beside the detail crops. It is written only when the crops file has
+`verdicts`; a verdict none of whose crops' cases is in a run says "no crop yet" (and the crops are named as skipped).
+
 Usage: `look_pages.py RUN [--previous PREV] [--also RUN]...`. A crop's `case` is looked up in RUN, then in each `--also`
 run, in the order given: the lamp crops of the bulbs come from the calibration run's homes (`calib-lamp-*`), so Plan 4's
 rebuild is `look_pages.py <comparison run> --previous <previous run> --also <calibration run>` (Plan 4's previous run
@@ -147,8 +154,9 @@ def curve_pairs(crop_ids: list[str], seed: int) -> tuple[list[tuple[str, str, st
 
 def load_crops(path: Path) -> dict:
     """look_crops.json: {"crops": [{"id", "case", "box": [x0, y0, x1, y1], "rules", "curveRound", "teach": [{"rule",
-    "column", "verdict", "caption"}], "scale" (optional, CROP_SCALE when absent: 1 for a whole-frame view)}]} (boxes in
-    the 1024 x 768 comparison images)."""
+    "column", "verdict", "caption"}], "scale" (optional, CROP_SCALE when absent: 1 for a whole-frame view), "verdict"
+    (optional: one of the `verdicts` ids, for a crop of Plan 7's page; its `rules` may be empty)}], "verdicts" (optional,
+    Plan 7): [{"id", "title", "see", "notSee"}]} (boxes in the case's own image: 1024 x 768, a panorama's 1024 x 512)."""
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
@@ -239,6 +247,10 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 BEFORE_NO_GLOW = "lamps not glowing"  # and when it is a new lamp case's own glow-off render
 NOGLOW_NOTE = "the case's own render with the lamps not glowing, today's curve"  # GPU glow off's caption
 KEY_FILE = "curve-round-key.json"
+PLAN_7_PAGE = "7-lenses.html"
+PLAN_7_TITLE = "Plan 7: the sky behind glowing glass and the lenses"
+PLAN_7_COLUMNS = ("new", "before", "sunflow", "yafaray")  # a verdict's columns, "noglow" after "before" for the pendant
+GLOW_OFF_VERDICT = "pendant"  # the verdict whose rows show the lamp not glowing: it is about a glow
 DEFAULT_SEED = 1122
 E = html.escape
 
@@ -450,6 +462,32 @@ def _teach_figure(writer: _Writer, case: _Case, entry: dict, rule: Rule, lesson:
             "</figure>")
 
 
+def _verdict_text(verdict: dict) -> str:
+    return ("<dl>" + "".join(f"<dt>{name}</dt><dd>{E(verdict[key])}</dd>"
+                             for name, key in (("You should see", "see"), ("You should not see", "notSee"))) + "</dl>")
+
+
+def _plan_7_page(writer: _Writer, crops: dict, cases: dict) -> None:
+    """`7-lenses.html`: per verdict of `crops["verdicts"]`, its text and a row for each crop that names it (the cases a run
+    lacks are left out: "no crop yet"). ValueError for a crop whose verdict the block does not describe."""
+    ids = [verdict["id"] for verdict in crops["verdicts"]]
+    for entry in crops["crops"]:
+        if entry.get("verdict") is not None and entry["verdict"] not in ids:
+            raise ValueError(f"crop {entry['id']} names the verdict {entry['verdict']!r}, which is not one of {ids}")
+    body = []
+    for verdict in crops["verdicts"]:
+        columns = list(PLAN_7_COLUMNS)
+        if verdict["id"] == GLOW_OFF_VERDICT:
+            columns.insert(columns.index("before") + 1, "noglow")
+        rows = [f'<h3>{E(entry["title"])} <span class="mode">({E(entry["case"])})</span></h3><div class="row">'
+                + "".join(_figure(writer, cases[entry["case"]], entry, column) for column in columns) + "</div>"
+                for entry in crops["crops"] if entry.get("verdict") == verdict["id"] and entry["case"] in cases]
+        body.append(f'<section class="verdict" id="{E(verdict["id"])}"><h2>{E(verdict["title"])}</h2>'
+                    f'{_verdict_text(verdict)}' + ("".join(rows) or "<p>no crop yet</p>") + "</section>")
+    writer.page(PLAN_7_PAGE, PLAN_7_TITLE, ["Detail crops at 2×, whole frames at 1×; click one for its full size."],
+                "".join(body), toggle=True)
+
+
 def _rule_text(rule: Rule) -> str:
     parts = [("You should see", rule.see), ("You should not see", rule.not_see), ("Why", rule.why)]
     if rule.numbers:
@@ -466,7 +504,8 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     | GPU before | SunFlow | YafaRay, plus the other curve on CW7, CW8, TM3 and EX2 and GPU new at D = 0 on CW5, the
     automatic/matched toggle and click-to-enlarge), look-rules.html (the teaching page: every EYE rule with its
     labelled pass and fail crops, from any column including GPU today, or "no crop yet"), curve-round.html (the curve
-    round's crops as unlabelled Left/Right pairs) and, outside `out`, `<run>/curve-round-key.json`. Images go under
+    round's crops as unlabelled Left/Right pairs), when `crops` has `verdicts` 7-lenses.html (Plan 7's verdicts and the crops
+    that name them; the module docstring) and, outside `out`, `<run>/curve-round-key.json`. Images go under
     `out/img`, so every page opens offline;
     every page shows its complete Windows path (`windows`, default compare.windows_path). `previous` is the run folder
     GPU before comes from, for the cases it has, named in its caption and on the index by its date (`previous_label`)
@@ -515,6 +554,9 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
                         f"{_rule_text(rule)}" + ("".join(rows) or "<p>no crop yet</p>") + "</section>")
         writer.page(f"{page}.html", f"{letter}. {label}", ["Crops at 2×; click one for its full size."],
                     "".join(body) or "<p>No rules in this section.</p>", toggle=True)
+
+    if crops.get("verdicts"):
+        _plan_7_page(writer, crops, cases)
 
     teach = []
     for rule in rules:

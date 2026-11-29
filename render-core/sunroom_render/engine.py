@@ -25,6 +25,13 @@ final.npz and final.png take that same output. PREVIEW is pipeline 0 because Lux
 final.png the raw film toned as the previews are. LuxCore's float buffers are bottom-up, so rows are flipped before
 anything is toned or saved.
 
+A Spherical job's final image is denoised with its left and right edges wrapped (AC-16-2): LuxCore's pipeline cannot, and
+treats the edges as an image's, which leaves them 3.8 times as far apart as neighbouring columns (the spike, 1024 x 512).
+`wrapped_denoise` adds the film's edges on both sides of a padded film (`Film.AddFilm`, `render.panoramaDenoisePad_px`
+columns each), runs the LINEAR pipeline on it and crops it back: final.npz and final.png hold that. final.exr stays
+LuxCore's own, unwrapped, denoise (`UpdateOutputFloat` refuses RGB_IMAGEPIPELINE, so the EXR cannot hold the crop), saved
+first; so for a panorama final.npz is not the pixels of final.exr.
+
 Every job writes final.npz (linear_image.LinearImage): the pixels of final.exr, top row first, with the package's
 tonemap. Without denoising they are the film's RGB output; with it, the LINEAR pipeline's output that final.exr was
 saved from, read back without running OIDN again. final.png is final.npz through tone.display, byte for byte. A job
@@ -187,6 +194,7 @@ class RenderJob:
         self._started = time.monotonic()
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
+        self._lens = lenses.PINHOLE  # the lens the job draws (lenses.rendered_lens), once the package is read
         self._unlit = False  # the scene has unlit materials: previews and the final image carry their layers
         self._daylight = False  # the scene's sun is on (SceneStats.sun): the meter counts the sky's bounce (AC-31-5)
         self._sky_picture: bytes | None = None  # the scene draws this sky picture by day: the images carry the sky layers
@@ -244,6 +252,7 @@ class RenderJob:
         except ContractError as error:
             raise JobError(error.code, error.message) from error
         render = raw.render
+        self._lens = lenses.rendered_lens(render["camera"])
         notes += lenses.lens_notes(render)
         quality = render["quality"]
         sun = render["environment"]["sun"]["enabled"]  # which firefly clamp (radiance_clamp) and halts (night_halts)
@@ -272,7 +281,7 @@ class RenderJob:
                         self._daylight = stats.sun
                         self._sky_picture = stats.sky_picture
                         self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
-                        lens = lenses.rendered_lens(render["camera"])
+                        lens = self._lens
                         if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
                             # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
                             self._sky_picture, self._sky_behind_glass = None, False
@@ -540,8 +549,9 @@ class RenderJob:
                      tonemap: str) -> tuple[Path, Path, float, dict]:
         """final.exr, final.npz and final.png from the halted session. When denoising, final.exr is the LINEAR
         pipeline's output (one guided OIDN run), which final.npz reads back from the film; else both are the raw film.
-        final.png is final.npz toned (_write_toned). Returns the PNG's and the EXR's paths, the seconds spent writing
-        the three when OIDN ran (else 0.0), and `done.exposure`."""
+        A denoised Spherical job's final.npz is the wrapped denoise instead (wrapped_denoise, a second OIDN run on the
+        padded film; AC-16-2): final.exr is still LuxCore's own. final.png is final.npz toned (_write_toned). Returns the
+        PNG's and the EXR's paths, the seconds spent writing the three when OIDN ran (else 0.0), and `done.exposure`."""
         exr = folder / "final.exr"
         film = session.GetFilm()
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
@@ -562,6 +572,10 @@ class RenderJob:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, linear)
             # SaveOutput ran the pipeline and left its result in the film: read it without running OIDN again
             film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
+            if self._lens == lenses.SPHERICAL:  # after the EXR: a wrapped image cannot be put into it
+                tunables = self._config.tunables["render"]
+                radiance = np.ascontiguousarray(wrapped_denoise(
+                    film, int(tunables["panoramaDenoisePad_px"]), float(tunables["denoiseSharpness"]))[::-1])
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         light = read_light_layers(film) if tonemap == "auto" or self.req.measure else None  # raw: never denoised
@@ -624,6 +638,66 @@ class RenderJob:
 
     def _elapsed(self) -> float:
         return _round(time.monotonic() - self._started)
+
+
+def wrapped_denoise(film, pad: int, sharpness: float) -> np.ndarray:
+    """`film`'s image denoised with its left and right edges wrapped: (height, width, 3) float32, top row first, the LINEAR
+    pipeline's output (guided OIDN at `sharpness`) cropped back from a film `pad` columns wider on each side (AC-16-2).
+
+    The padded film is the film of a one-sample PATHCPU session of a stub scene whose lights stand in every radiance group of
+    `film` (`GetRadianceGroupCount()`): a stand-alone `pyluxcore.Film` has one group and its count is not a property (it kept
+    one group of three in the spike), so only a session's film carries every group of the job's film for AddFilm to add
+    exactly (spike D6, docs/audit/lenses/gpu-spike/report.md section 5). The film is
+    Clear()ed, then filled by three AddFilm calls: `film`'s last `pad` columns on the left, all of it in the middle and its
+    first `pad` columns on the right. The stub session is CPU whatever the job's device, and is stopped and dropped before
+    this returns. `pad` is limited to the film's width; 0 adds no columns (the film only goes through the stub)."""
+    width, height = film.GetWidth(), film.GetHeight()
+    pad = max(0, min(pad, width))
+    scene = pyluxcore.Scene()
+    scene.DefineMesh("t", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], None, None, None, None)
+    values: dict[str, object] = {
+        "scene.materials.m.type": "matte", "scene.objects.o.shape": "t", "scene.objects.o.material": "m",
+        "scene.camera.type": "environment"}
+    for group in range(film.GetRadianceGroupCount()):  # black lights: only their groups matter
+        values |= {f"scene.lights.g{group}.type": "constantinfinite", f"scene.lights.g{group}.color": [0.0, 0.0, 0.0],
+                   f"scene.lights.g{group}.id": group}
+    props = pyluxcore.Properties()
+    for name, value in values.items():
+        props.Set(pyluxcore.Property(name, value))
+    scene.Parse(props)
+    settings = pyluxcore.Properties()
+    for name, value in {
+            "renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": 1, "film.opencl.enable": False,
+            "film.width": width + 2 * pad, "film.height": height,
+            "film.outputs.0.type": "RGB", "film.outputs.0.filename": "wrap-rgb.exr",
+            "film.outputs.1.type": "ALBEDO", "film.outputs.1.filename": "wrap-albedo.exr",
+            "film.outputs.2.type": "AVG_SHADING_NORMAL", "film.outputs.2.filename": "wrap-normal.exr",
+            f"film.imagepipelines.{PREVIEW}.0.type": "TONEMAP_LINEAR", f"film.imagepipelines.{PREVIEW}.0.scale": 1.0,
+            f"film.imagepipelines.{LINEAR}.0.type": "INTEL_OIDN", f"film.imagepipelines.{LINEAR}.0.sharpness": sharpness
+    }.items():
+        settings.Set(pyluxcore.Property(name, value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    try:
+        session.Start()
+        while not session.HasDone():
+            time.sleep(0.01)
+            session.UpdateStats()
+        session.Stop()
+        padded = session.GetFilm()
+        padded.Clear()
+        if pad:
+            padded.AddFilm(film, width - pad, 0, pad, height, 0, 0)
+        padded.AddFilm(film, 0, 0, width, height, pad, 0)
+        if pad:
+            padded.AddFilm(film, 0, 0, pad, height, width + pad, 0)
+        padded.ExecuteImagePipeline(LINEAR)
+        image = np.empty((height, width + 2 * pad, 3), dtype=np.float32)
+        padded.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, image, LINEAR, False)
+        del padded  # a kept film would keep the session alive
+    finally:
+        if session.IsStarted():
+            session.Stop()
+    return np.ascontiguousarray(image[:, pad:pad + width][::-1])  # LuxCore's rows run bottom-up
 
 
 def radiance_clamp(tunables: dict, sun: bool) -> float:

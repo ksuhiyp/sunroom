@@ -1720,6 +1720,125 @@ def test_AC_16_2_a_spherical_job_on_a_kept_scene_reuses_it_and_paints_its_sky(tm
     assert not np.array_equal(layers["panorama"].sky_colour, layers["first"].sky_colour)
 
 
+def seam_ratio(radiance):
+    """How much a panorama's seam shows (Plan 7 Task 1, on luminance): the mean |column 0 - column W - 1| over the mean
+    |column c - column c + 1| of the interior (its first and last 8 columns left out)."""
+    y = tone.luminance(radiance)
+    return float(np.abs(y[:, 0] - y[:, -1]).mean() / np.abs(np.diff(y[:, 8:-8], axis=1)).mean())
+
+
+def panorama_finals(tmp_path, probe, monkeypatch, device, width, height):
+    """final.npz's radiance of a denoised Spherical job, once with the configured pad (`render.panoramaDenoisePad_px`) and
+    once with the pad at 0: the same wrapped recipe with no columns added (the stub film and OIDN, nothing wrapped)."""
+    pad = TUNABLES["render"]["panoramaDenoisePad_px"]
+    assert pad > 0
+    finals = {}
+    for name, columns in (("padded", pad), ("unpadded", 0)):
+        with monkeypatch.context() as patch:
+            patch.setitem(TUNABLES["render"], "panoramaDenoisePad_px", columns)
+            done, _, _ = render(package(tmp_path / name, lens="spherical", width=width, height=height), probe,
+                                device=device, denoise=True)
+        assert done["type"] == "done" and done["device"] == device, done
+        finals[name] = LinearImage.load(tmp_path / name / "final.npz").radiance
+    return finals
+
+
+def test_AC_16_2_a_denoised_panorama_has_no_seam(tmp_path, probe, monkeypatch):
+    """A 128 x 64 Spherical job on the CPU, denoised: its first and last columns are one column apart round the back, so
+    final.npz must not show a seam there. LuxCore's own denoise treats the two edges as the edges of an image and leaves
+    them 3.8 times as far apart as neighbouring columns (the spike's figure); the wrapped denoise (the film's edges
+    added to a padded film, `render.panoramaDenoisePad_px` columns each side) brings that below the pad-0 run's, and
+    to within what the interior's own neighbouring columns differ by (their 95th percentile)."""
+    finals = panorama_finals(tmp_path, probe, monkeypatch, "cpu", 128, 64)
+    assert seam_ratio(finals["padded"]) < seam_ratio(finals["unpadded"])
+    y = tone.luminance(finals["padded"])
+    seam = np.abs(y[:, 0] - y[:, -1]).mean()
+    assert seam <= np.percentile(np.abs(np.diff(y[:, 8:-8], axis=1)).mean(axis=0), 95)
+
+
+@pytest.mark.gpu
+def test_AC_16_2_a_denoised_panorama_has_no_seam_on_the_gpu(tmp_path, probe, monkeypatch):
+    """The same on a CUDA film (PATHOCL), 256 x 128: the stub session is a CPU one whatever the job's device, and AddFilm
+    takes the GPU film's pixels as well."""
+    if devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) is None:
+        pytest.skip("no CUDA GPU")
+    finals = panorama_finals(tmp_path, probe, monkeypatch, "gpu", 256, 128)
+    assert seam_ratio(finals["padded"]) < seam_ratio(finals["unpadded"])
+
+
+@pytest.mark.parametrize("lens, denoise", [("pinhole", True), ("normal", True), ("spherical", False)])
+def test_AC_16_2_only_a_panoramas_final_image_is_wrapped(tmp_path, probe, monkeypatch, lens, denoise):
+    """The wrap is for a denoised Spherical job's final image alone: a pinhole or a Depth of field job that is denoised
+    and a Spherical one that is not never ask for it."""
+    def refuse(*args, **kwargs):
+        raise AssertionError("wrapped_denoise was called")
+
+    monkeypatch.setattr(engine, "wrapped_denoise", refuse)
+    extra = {"lens_radius_m": 0.05, "focus_distance_m": 1.0} if lens == "normal" else {}
+    shape = {"width": 64, "height": 32} if lens == "spherical" else {}
+    done, _, _ = render(package(tmp_path / "job", lens=lens, **shape, **extra), probe, device="cpu", denoise=denoise)
+    assert done["type"] == "done", done
+
+
+def test_AC_16_2_final_png_of_a_panorama_is_its_final_npz_toned(tmp_path, probe):
+    """A denoised panorama's final.npz holds the wrapped denoise, final.png is that toned (byte for byte, as every job's),
+    and final.exr is LuxCore's own unwrapped denoise, saved before the wrapped one ran: UpdateOutputFloat refuses
+    RGB_IMAGEPIPELINE, so the EXR cannot hold the crop (spike D6)."""
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder, lens="spherical", width=64, height=32), probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    assert_png_is_the_toned_npz(done, folder)
+    assert (folder / "final.exr").is_file() and done["images"]["exr"] == str(folder / "final.exr")
+    lines = log_lines(folder)
+    runs = [index for index, line in enumerate(lines) if "Applying single OIDN" in line]
+    exr = next(index for index, line in enumerate(lines) if "Outputting film:" in line and "final.exr" in line)
+    assert len(runs) == 2 and runs[0] < exr < runs[1]  # LuxCore's own run saves the EXR; the padded film's follows
+
+
+def test_AC_16_2_the_padded_film_carries_every_radiance_group_of_the_job(tmp_path, probe, monkeypatch):
+    """The stub session's lights stand in each radiance group of the job's film, so AddFilm adds every group exactly: a
+    Spherical day job with a glowing globe before a window has four (the scene, two sky markers and the glow), and with no
+    pad the wrapped denoise of its film is LuxCore's own LINEAR output of that film, the same OIDN run on the same pixels
+    (a padded film that kept one group of three was off by up to 45 in the spike). Recorded while the job writes its final
+    images, the session halted but alive."""
+    import test_lamp_glow
+
+    seen = []
+    write_final = RenderJob._write_final
+
+    def spy(self, session, *args, **kwargs):
+        film = session.GetFilm()
+        own = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, own, engine.LINEAR)
+        seen.append((film.GetRadianceGroupCount(), own[::-1], engine.wrapped_denoise(film, 0, 0.0)))
+        del film  # a kept film would keep the session alive
+        return write_final(self, session, *args, **kwargs)
+
+    monkeypatch.setattr(RenderJob, "_write_final", spy)
+    path = fixturegen.make_package(tmp_path / "job", sun=True, sky_texture=test_lamp_glow.SKY_MAP, glass=False,
+                                   lamp_at=test_lamp_glow.DAY_LAMP_AT, lamp_body="glass", lens="spherical", width=64,
+                                   height=32, camera={"position": (2.0, 1.5, 1.2), "forward": (0.0, -1.0, 0.0)})
+    done, _, _ = render(path, probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    groups, own, unpadded = seen[0]
+    assert groups == 4
+    assert np.allclose(unpadded, own, rtol=1e-4, atol=1e-6), np.abs(unpadded - own).max()
+
+
+@pytest.mark.parametrize("pad", [0, 3, 100])
+def test_AC_16_2_wrapped_denoise_gives_the_films_own_shape_whatever_the_pad(pad):
+    """(height, width, 3) float32, top row first, for no pad, a pad and a pad wider than the film (limited to its width)."""
+    properties = pyluxcore.Properties()
+    for name, value in {"film.width": 8, "film.height": 6, "film.opencl.enable": False,
+                        "film.outputs.0.type": "RGB", "film.outputs.0.filename": "rgb.exr",
+                        "film.outputs.1.type": "ALBEDO", "film.outputs.1.filename": "albedo.exr",
+                        "film.outputs.2.type": "AVG_SHADING_NORMAL", "film.outputs.2.filename": "normal.exr"}.items():
+        properties.Set(pyluxcore.Property(name, value))
+    devices.init_luxcore()
+    image = engine.wrapped_denoise(pyluxcore.Film(properties, True, False), pad, 0.0)
+    assert image.shape == (6, 8, 3) and image.dtype == np.float32 and image.flags["C_CONTIGUOUS"]
+
+
 def test_cuda_selection_uses_the_first_cuda_entry_only():
     """Task 1: on Windows the GPU is listed twice as OPENCL_GPU and once as CUDA_GPU; only the CUDA entry is used."""
     assert devices.cuda_selection(WINDOWS_DEVICE_LIST) == ("0001", "NVIDIA GeForce RTX 3070 Ti")

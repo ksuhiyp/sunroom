@@ -26,7 +26,6 @@ from sunroom_render import lamps, lenses, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
-from sunroom_render.lenses import camera_fov_deg, screen_window as _screen_window  # noqa: F401  (their old home: the tests import them here)
 from sunroom_render.materials import (STOP_GLASS_ID, UNLIT_ID, bulb_props, camera_glow_props, decode_image,
                                       emission_props, material_props, stop_glass_props)
 

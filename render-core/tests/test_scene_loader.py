@@ -17,10 +17,11 @@ from sunroom_render import engine, scene_loader, sky_factors, sky_layers, tone
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
+from sunroom_render.lenses import camera_fov_deg
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_LIGHT, SKY_MARKER_RADIANCE, LoadStopped, SceneStats,
-                                         apply_camera, build_scene, camera_fov_deg)
+                                         apply_camera, build_scene)
 from sunroom_render.sky_colour import sky_colour_image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -404,11 +405,15 @@ def lens_render(lens, width=EDGE_WIDTH, height=EDGE_HEIGHT, lens_radius_m=0.0, f
     return {"camera": camera, "image": {"width": width, "height": height}}
 
 
-def edge_scene(depth, with_horizon=False):
+def edge_scene(depth, with_horizon=False, first_render=None):
     """A vertical edge at x = 0 on the plane y = `depth`, white (an emitter, so the profile has no lighting noise) to its
     right and black to its left, seen from the origin; `with_horizon` puts `lens_check`'s horizon sphere round it too (the
-    Spherical lens's known picture), the plane inside it. The camera is the caller's (`apply_camera`)."""
-    scene = lens_check.horizon_scene(PANORAMA_WIDTH) if with_horizon else pyluxcore.Scene()
+    Spherical lens's known picture), the plane inside it. The scene has no camera but `first_render`'s (a package's
+    `camera` and `image`, as `apply_camera` takes them; with the horizon and none given, the Spherical lens's), set before
+    anything else: the caller's `apply_camera` changes it."""
+    scene = lens_check.horizon_scene(PANORAMA_WIDTH, first_render) if with_horizon else pyluxcore.Scene()
+    if first_render is not None and not with_horizon:
+        apply_camera(scene, first_render)
     values = {"scene.materials.edge_white.type": "matte", "scene.materials.edge_white.kd": [0.0] * 3,
               "scene.materials.edge_white.emission": [1.0] * 3, "scene.materials.edge_white.emission.normalizebycolor": False,
               "scene.materials.edge_black.type": "matte", "scene.materials.edge_black.kd": [0.0] * 3}
@@ -443,13 +448,23 @@ def render_film(scene, width, height, samples, **settings):
     return image[::-1]
 
 
-def edge_profile(scene, render):
-    """The edge's profile along the image after `apply_camera(scene, render)`: the red channel's mean over the rows. The
+def current_edge_profile(scene):
+    """The edge's profile along the image through the camera `scene` has now: the red channel's mean over the rows. The
     film's filter is a box of width 1, as the spike's and the audit's were."""
-    apply_camera(scene, render)
-    image = render_film(scene, render["image"]["width"], render["image"]["height"], EDGE_SAMPLES,
-                        film__filter__type="BOX", film__filter__width=1.0)
+    image = render_film(scene, EDGE_WIDTH, EDGE_HEIGHT, EDGE_SAMPLES, film__filter__type="BOX", film__filter__width=1.0)
     return image[..., 0].mean(axis=0)
+
+
+def edge_profile(scene, render):
+    """The edge's profile after `apply_camera(scene, render)`."""
+    apply_camera(scene, render)
+    return current_edge_profile(scene)
+
+
+def camera_dump(scene):
+    """Every `scene.camera.*` property LuxCore holds for `scene`, as strings: what the camera is, whatever built it."""
+    props = scene.ToProperties()
+    return {name: props.Get(name).GetValuesString() for name in props.GetAllNames("scene.camera")}
 
 
 def disc_edge(x, radius):
@@ -516,18 +531,26 @@ def test_AC_16_1_TH_57_a_planar_edge_blurs_by_the_thin_lens_and_the_focal_plane_
 def test_AC_16_1_AC_16_2_a_lens_change_on_a_kept_scene_leaves_nothing_behind():
     """Review focus 1. One built scene shown through Depth of field, the Default lens, Spherical and the Default lens again:
     the Default lens's edge profiles (second and fourth) fit as a fresh build's within `checks.dofBlurErrorMax_px`, with no
-    lens radius left from the first; the Spherical film is the environment camera's (the horizon on `lens_check`'s row)."""
+    lens radius left from the first, and the scene's camera properties are the fresh build's, key for key; the Spherical
+    film is the environment camera's (the horizon on `lens_check`'s row, within `checks.horizonErrorMax_rows`). The fresh
+    build is the same scene whose first camera is the Default lens."""
     bar = CONFIG.tunables["checks"]["dofBlurErrorMax_px"]
+    horizon_bar = CONFIG.tunables["checks"]["horizonErrorMax_rows"]
     depth, lens_radius_m, focus_m = 2.0, 0.1, 1.0
-    fresh_blur, fresh_edge = fit_blur(edge_profile(edge_scene(depth, with_horizon=True), lens_render("pinhole")))
+    fresh = edge_scene(depth, with_horizon=True, first_render=lens_render("pinhole"))
+    fresh_blur, fresh_edge = fit_blur(current_edge_profile(fresh))
+    fresh_camera = camera_dump(fresh)
     assert fresh_blur < 2  # the pinhole's own width: 1.2 px
+    assert fresh_camera["scene.camera.lensradius"] == "0"
 
-    kept = edge_scene(depth, with_horizon=True)
+    kept = edge_scene(depth, with_horizon=True)  # its first camera is the Spherical lens's
     blur, _ = fit_blur(edge_profile(kept, lens_render("normal", lens_radius_m=lens_radius_m, focus_distance_m=focus_m)))
     assert blur > 4 * fresh_blur  # the lens blurs this scene: 5.4 px
+    assert camera_dump(kept)["scene.camera.lensradius"] == "0.1"
 
     blur, edge = fit_blur(edge_profile(kept, lens_render("pinhole")))
     assert blur == pytest.approx(fresh_blur, abs=bar) and edge == pytest.approx(fresh_edge, abs=bar)
+    assert camera_dump(kept) == fresh_camera
 
     panorama = lens_render("spherical", PANORAMA_WIDTH, PANORAMA_WIDTH // 2)
     apply_camera(kept, panorama)
@@ -535,10 +558,11 @@ def test_AC_16_1_AC_16_2_a_lens_change_on_a_kept_scene_leaves_nothing_behind():
     rows = lens_check.horizon_rows(film)
     behind = np.r_[rows[:PANORAMA_WIDTH // 4], rows[-PANORAMA_WIDTH // 4:]]  # the half behind the camera: the edge's quads are ahead
     assert np.isfinite(behind).all()
-    assert np.median(behind) == pytest.approx(lens_check.expected_row("cpu", PANORAMA_WIDTH), abs=0.1)
+    assert np.median(behind) == pytest.approx(lens_check.expected_row("cpu", PANORAMA_WIDTH), abs=horizon_bar)
 
     blur, edge = fit_blur(edge_profile(kept, lens_render("pinhole")))
     assert blur == pytest.approx(fresh_blur, abs=bar) and edge == pytest.approx(fresh_edge, abs=bar)
+    assert camera_dump(kept) == fresh_camera
 
 
 def test_texture_is_upright(tmp_path):

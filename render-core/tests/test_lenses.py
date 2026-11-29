@@ -9,12 +9,14 @@ import numpy as np
 import pytest
 
 from sunroom_render import lenses
+from sunroom_render.config import load_config
 from sunroom_render.lenses import (FISHEYE, FISHEYE_NOTE, NORMAL, PINHOLE, SPHERICAL, blur_at_infinity_px, camera_props,
                                    lens_notes, pixel_angle_rad, rendered_lens)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import lens_check  # noqa: E402  (the horizon scene and where its horizon lies, on the CPU and the GPU)
 
+CONFIG = load_config()
 IMAGE = {"width": 1024, "height": 768}
 DOF = {"focusDistance_m": 2.5, "lensRadius_m": 0.01}  # SH3D's defaults, as the exporter writes them
 POSITION, FORWARD, UP = [1.0, -2.0, 1.5], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]
@@ -113,4 +115,5 @@ def test_AC_16_2_the_horizon_lies_where_lens_check_expects_on_the_cpu():
     tool checks it on Windows). The scene is `lens_check`'s, drawn through `scene_loader.apply_camera`."""
     assert lens_check.HORIZON_ROW_OFFSET == {"gpu": 0, "cpu": 1}
     assert lens_check.expected_row("cpu", 64) == 17.0 == lens_check.expected_row("gpu", 64) + 1
-    assert lens_check.horizon_row("cpu", 64) == pytest.approx(lens_check.expected_row("cpu", 64), abs=0.1)
+    bar = CONFIG.tunables["checks"]["horizonErrorMax_rows"]
+    assert lens_check.horizon_row("cpu", 64) == pytest.approx(lens_check.expected_row("cpu", 64), abs=bar)

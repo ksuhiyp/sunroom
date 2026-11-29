@@ -23,12 +23,12 @@ from sunroom_render.config import Config, load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
-from sunroom_render.lenses import FISHEYE_NOTE
+from sunroom_render.lenses import FISHEYE_NOTE, camera_fov_deg, screen_window
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import STOP_GLASS_ID, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render import scene_loader
-from sunroom_render.scene_loader import SKY_MARKER_GROUP, _screen_window, camera_fov_deg
+from sunroom_render.scene_loader import SKY_MARKER_GROUP
 from sunroom_render.sky_colour import sky_colour_image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -1390,7 +1390,7 @@ def test_a_new_image_shape_reframes_the_kept_scene(tmp_path, probe):
         assert camera.Get("scene.camera.fieldofview").GetFloat() == pytest.approx(
             camera_fov_deg(fixturegen.HORIZONTAL_FOV_DEG, width, height), abs=FLOAT32_TOLERANCE)
         assert camera.Get("scene.camera.screenwindow").GetFloats() == pytest.approx(
-            _screen_window(width, height), abs=FLOAT32_TOLERANCE)
+            screen_window(width, height), abs=FLOAT32_TOLERANCE)
 
 
 def test_a_failure_while_rendering_keeps_the_scene_for_the_next_job(tmp_path, probe, monkeypatch):

@@ -88,8 +88,8 @@ def camera_props(camera: dict, image: dict) -> dict[str, object]:
 
 
 def pixel_angle_rad(camera: dict, image: dict) -> float:
-    """The angle one pixel spans at the centre of the image: the horizontal field of view over the width, 2 pi over the
-    width for the panorama."""
+    """The mean angle one pixel spans across the width: the horizontal field of view over the width, 2 pi over the width
+    for the panorama. A perspective image's pixels span less towards its edges and more at its centre than this."""
     if rendered_lens(camera) == SPHERICAL:
         return 2 * math.pi / image["width"]
     return math.radians(camera["horizontalFov_deg"]) / image["width"]

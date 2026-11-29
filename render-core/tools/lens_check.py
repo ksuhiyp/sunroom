@@ -18,7 +18,8 @@ and exits 1 when a check fails (or the device cannot render).
 
 - `shape`: the film is exactly W x W/2.
 - `horizon`: per column, the sub-pixel row (the top row is 0, pixel centres at r + 0.5) where the image crosses half its
-  white, then the median of the columns. The environment camera's horizon lies on the middle row on the GPU (W/4 of W/2
+  white, then the median of the columns, within `checks.horizonErrorMax_rows` of the expected row (the GPU's verdict on
+  AC-16-2). The environment camera's horizon lies on the middle row on the GPU (W/4 of W/2
   rows) and one row lower on the CPU (spike D5, `docs/audit/lenses/gpu-spike/report.md` section 3: 256.0 and 257.0 at
   1024 x 512, 16.0 and 17.0 at 64 x 32; the CPU's rays are one row too high, audit 2026-11-28-luxcore-lens-tools section 2).
   The CPU's offset is accepted and recorded in the contract.
@@ -34,10 +35,10 @@ import numpy as np
 import pyluxcore
 
 from sunroom_render import __version__, devices, lenses, scene_loader
+from sunroom_render.config import load_config
 
 DEVICES = ("cpu", "gpu")
 HORIZON_ROW_OFFSET = {"gpu": 0, "cpu": 1}  # rows below the middle row, top row first (D5)
-HORIZON_TOLERANCE_ROWS = 0.1  # the median of the columns' crossings: GPU 255.98 to 256.02 at 1024 x 512, 0.1 at 64 x 32
 DEFAULT_WIDTH = 1024
 MIN_WIDTH = 32  # the horizon's crossing is searched four rows each side of the middle row
 SAMPLES = 32
@@ -59,8 +60,9 @@ def horizon_render(width: int) -> dict:
             "image": {"width": width, "height": width // 2}}
 
 
-def horizon_scene(width: int) -> pyluxcore.Scene:
-    """The sphere round the camera with the Spherical lens of `horizon_render(width)`, set by `apply_camera`."""
+def horizon_scene(width: int, render: dict | None = None) -> pyluxcore.Scene:
+    """The sphere round the camera, its camera set by `apply_camera` from `render` (default: `horizon_render(width)`, the
+    Spherical lens)."""
     scene = pyluxcore.Scene()
     props = pyluxcore.Properties()
     theta = np.linspace(0.0, math.pi, SPHERE_STACKS + 1)
@@ -87,7 +89,7 @@ def horizon_scene(width: int) -> pyluxcore.Scene:
     values |= {"scene.materials.white.emission": [1.0, 1.0, 1.0], "scene.materials.white.emission.normalizebycolor": False}
     scene_loader._set(props, values)
     scene.Parse(props)
-    scene_loader.apply_camera(scene, horizon_render(width))
+    scene_loader.apply_camera(scene, horizon_render(width) if render is None else render)
     return scene
 
 
@@ -176,7 +178,7 @@ def run_checks(device: str, width: int) -> dict[str, dict]:
     return {"shape": {"size": [image.shape[1], image.shape[0]], "expected": [width, height],
                       "pass": image.shape[:2] == (height, width)},
             "horizon": {"row": None if math.isnan(row) else round(row, 3), "expected": expected,
-                        "pass": bool(abs(row - expected) <= HORIZON_TOLERANCE_ROWS)}}
+                        "pass": bool(abs(row - expected) <= load_config().tunables["checks"]["horizonErrorMax_rows"])}}
 
 
 def main(argv=None) -> int:

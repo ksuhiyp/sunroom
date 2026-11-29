@@ -252,7 +252,11 @@ drawn (`rendered_lens`), none of them the contract's name for it.
   1.2 px (the 1 px box filter's width, which every pinhole edge fits as), and the camera parsed again without `lensradius`
   is sharp again. [TH-57] `checks.dofBlurErrorMax_px` (0.5 px) bounds the fit's error, the pinhole's width taken in
   quadrature (`test_AC_16_1_TH_57_a_planar_edge_blurs_by_the_thin_lens_and_the_focal_plane_stays_sharp`: a 0.1 m lens
-  focused at 2 m, edges at 1 m, 2 m and 3 m fit 5.45, 1.20 and 2.00 px against 5.50, 1.20 and 2.16 predicted).
+  focused at 2 m, edges at 1 m, 2 m and 3 m fit 5.45, 1.20 and 2.00 px against 5.50, 1.20 and 2.16 predicted). **On the GPU, in
+  a home** (29 Nov, `example7-dof`, the dining area from (1.5, −6.1, 1.45) m tilted 23° down, 2.04 % of its pixels nearer than 1 m and 22.2 % beyond 5 m,
+  Standard, 1024 × 768; Suhayb passed it on 30 Nov: the table's middle distance sharp, the sofa, the far wall and the window frames blurred): the grain
+  0.0, the pane noise 0.222 against `example7`'s 0.194, and the window's sky mask edge 5.8 partial pixels wide per transition against 4.0, the wider rim
+  the blur gives, with no halo and no wrong coverage in the 4× crops (§7).
 - **Spherical.** LuxCore's `environment` camera: `type` `environment`, `environment.degrees` 360, `lookat` from the
   position and forward (the pitch is already 0, above), `up`; **no field of view, no screen window and no lens key**. The
   image is width × width/2 (TH-25). For column c of W and row r of H (the top row 0) the ray is lon = 360° · ((c + 0.5)/W −
@@ -287,7 +291,10 @@ drawn (`rendered_lens`), none of them the contract's name for it.
 - **The checks.** `render-core/tools/lens_check.py [--device cpu|gpu] [--width W]` (Windows: the installed renderer's
   Python, `--device gpu`) renders the sphere scene above through `apply_camera` and prints one JSON line, exit 1 when a
   check fails: `shape` (the film is exactly W × W/2), `horizon` (above) and `skyColour` (§7, `checks.skyColourErrorMax`
-  0.05).
+  0.05). **On the GPU (29 Nov 2026, the installed renderer 0.8.0 on the RTX 3070 Ti, `--device gpu --width 1024`, exit 0):** the image
+  1024 × 512, the horizon on row **256.0** (expected 256.0, within `checks.horizonErrorMax_rows`), the sky colour error **0.00009**
+  (bar 0.05). The same run's `example7-panorama` (the observer's camera as a panorama, 1024 × 512, Standard) rendered on the GPU
+  (PATHOCL on CUDA), and Suhayb passed it in the offline viewer (30 Nov: level horizon, no visible seam, windows painted).
 
 ## 7. Environment
 
@@ -494,7 +501,7 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
   LuxCore by `lens_check.sky_colour_error` (at most `checks.skyColourErrorMax`, 0.05 of full scale, the bar
   `test_AC_12_3_sky_colour_image_matches_the_rendered_sky` has had since Plan 3): the sky picture seen through the
   environment camera with no geometry, a 64 × 32 map of red, green, blue and grey, against `sky_colour_image` inside the
-  colour blocks, 0.00009 on the CPU at 64 and at 1024 wide (run after run; the largest error shared by a pixel's 3 × 3 neighbours, as
+  colour blocks, 0.00009 on the CPU at 64 and at 1024 wide and **0.00009 on the GPU at 1024 wide (29 Nov, renderer 0.8.0)** (run after run; the largest error shared by a pixel's 3 × 3 neighbours, as
   `lens_check.shared_error` counts it: LuxCore's film now and then reads a single pixel at 1 + 1/32 of its colour, one sample too
   many, which a maximum over single pixels reports as 0.03125) and 0.0001 at 48 × 48. The whole sphere is in view, so the world's
   zenith and nadir are, where LuxCore blends the picture's top row with its bottom one: the pixels within half a texel and
@@ -513,7 +520,8 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
   through a thin lens, 96 × 72, 128 samples; `test_AC_16_1_a_blurred_window_keeps_full_coverage_inside_and_paints_no_wall`):
   at 3 px of blur the pixels more than `rim_px` + 2 inside a window are fully covered and an open window's transmission is 1,
   with or without the growth; at 6 px the reach of 4 left the blurred edge in the mean and took the open window's
-  transmission down to 0.94 inside it, 1.0 with the grown reach.
+  transmission down to 0.94 inside it, 1.0 with the grown reach. On the GPU at 4 px of blur (`example7-dof`, 29 Nov) the sky mask's edges at the window are 5.8
+  partial pixels wide per transition against 4.0 on `example7`'s, and a 4× crop of each shows no halo and no wrong coverage at the rims.
 - **A panorama's seam and sun.** A Spherical image's first and last columns are one seam, but the marks are settled as an
   image's (the box sums and distances stop at the edges): a window the seam cuts is measured as two panes, each with its own
   transmission. The sun's disc is left out of the sky with its margin at both edges when the sun stands straight behind the
@@ -570,6 +578,14 @@ put back on top (§13).
   entirely (m2 − m1) / the glow-off build's mark is 1.075 (the bar 0.9 to 1.1; the spike's pendant 1.072), m1 there 0, and on
   564 open-sky pixels m2 − m1 is 0.0000 (under `SETTLE_FLOOR`); the mean |`sky_mask` on − off| over the globe's 77–78 pixels
   is 0.0000 ([TH-55] `checks.skyBehindGlowMaskMax`, 0.05; it is 1.0 with the loader's addition left out, which is 0.7.0).
+- **Measured on the GPU** (comparison run `20261129-231803`, renderer 0.8.0, `example7-pendant-day`: Example7's kitchen pendant against the garden
+  door by day, Standard, 1024 × 768; `compare.py --summary`, the mark `skyBehindGlow:example7-pendant-day`): over the **3,635** pixels (of 8,244 where the
+  glow changes the emission) that have the painted sky behind them in the glow-off render (Plan 6's 0.7.0 render of the view: 3,632 of 8,260), the mean
+  |`sky_mask` glow on − glow off| is **0.0268** ([TH-55] bar 0.05; 0.7.0's 0.960) and `darkerShare` **0.2514** ([TH-56] bar 0.01: the share darker in the toned
+  glow-on image by more than 3 codes in any channel, R 25.1 %, G 17.3 %, B 3.1 %). The darker pixels are a **difference of hue**, not a lost sky: 636 of the
+  914 are interior pixels, 622 of them in 11 rows at the shade's lower edge, where the glow-on glass paints a more tinted hue (median R/B 0.398 against
+  0.629); 72.1 % of the pixels are at least as bright in all three channels. Suhayb passed the pendant verdict on 30 Nov, which accepts the [TH-56] miss; the
+  bar is for review (backlog BL-089). The room's light with the glow on over off is 0.9990 on `example7-pendant-day` (bar 0.95 to 1.05, [TH-50]).
 - **Cost** (spike D7, GPU, the pendant at 8 spp, the whole GPU's peak, the two light groups and their outputs): +46 MiB at
   1024 × 768 (3,873 to 3,919 MiB), +720 MiB at 4096 × 3072 (5,537 to 6,257 of 8,192 MiB), no out-of-memory; the render took
   41 to 46 s without and 52 s with at 4096 × 3072.
@@ -765,7 +781,7 @@ What gets written:
     second marker and the stop-glass's own id (§7, "The sky behind a lamp's glowing glass"), painted with the glass's hue
     (kt² × T behind a closed globe) and the glow added on top (§13): the pixel is never darker than the painted sky alone,
     and the lamp's inner glows (group 3) are kept. [TH-55]: the mean |`sky_mask` on − off| over the globe's pixels is 0.0000 on the CPU fixture
-    (`checks.skyBehindGlowMaskMax` 0.05), where 0.7.0's is 1.0, the sky lost. **What stays lost, BL-085** (Phase 3, P3, rare: a
+    (`checks.skyBehindGlowMaskMax` 0.05), where 0.7.0's is 1.0, the sky lost, and 0.0268 on the GPU's kitchen pendant (29 Nov; 0.7.0's 0.960, §7). **What stays lost, BL-085** (Phase 3, P3, rare: a
     lamp's glass in front of an unlit surface or of another lamp): an **unlit material** behind the glass (the unlit layers
     read `MATERIAL_ID_MASK`, the first hit, and the first hit is the glass) and **the glow of another lamp** seen through it
     (the inner-glow rule above is per lamp; the glass's own lamp is kept). Fixing them needs a second camera-only pass for
@@ -1214,7 +1230,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   (M the white balance; without it, or for `filmic` and `linear`, M is 1 and the curve the image's own). So the glass is
   never darker than the painted sky alone, the glow still shows on it, and at G = 0 the pixel is 0.7.0's. Only the pixels
   where G is above 0 are touched, so an image whose G is 0 everywhere, or None, is toned byte for byte as before; a G that is
-  NaN or infinite is no glow.
+  NaN or infinite is no glow. On the GPU's `example7-pendant-day` (29 Nov) the toned glow-on shade is as bright as the glow-off one or brighter in 72.1 % of its
+  pixels in all three channels, and its blue is brighter by a median 9 codes; §7 has the figures of the pixels that are darker.
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
@@ -1280,13 +1297,21 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
     exception's type and message, cut to 120 characters>`; protocol v1 §3.4).
   - **Figures** (spike section 5, 1024 × 512, 16 samples, three radiance groups; wrap time is one OIDN run on 1056 to 1152
     columns): seam ratio at p 16 / 32 / 64: GPU 0.60 / 0.34 / 0.41 and CPU 0.90 / 0.58 / 0.44, against 3.80 and 3.85 for
-    LuxCore's own; 0.84 / 0.86 / 0.97 s on the GPU (1.0 to 1.1 s on the CPU) for a wrap. p 16 was taken.
+    LuxCore's own; 0.84 / 0.86 / 0.97 s on the GPU (1.0 to 1.1 s on the CPU) for a wrap. p 16 was taken. **In the comparison run**
+    (29 Nov, `example7-panorama`, 1024 × 512, Standard, the GPU): the seam ratio is **0.295** on `final.npz`'s linear radiance (0.279 on the toned 8-bit
+    image: the seam's mean difference 6.2 against 21.1 for the interior's, whose 95th percentile is 62.8), the plan's bar at most 1.0; the pane noise
+    1.075 (SunFlow's 0.934), reported and not barred. Suhayb passed the panorama on 30 Nov, in the viewer with the saved PNG and JPEG (both 1024 × 512 and
+    tagged).
 - **The comparison cases** (`ComparisonCases`): the cases of the look fixes plus, since Plan 3, **`example7-low-sun`** (a
   clone of Example7 at the time its sun first drops to 15° after noon on the camera's date: LuxCore's sun is r/g 1.86
   there) and **`example7-dusk`** (4°, with the ceiling light on: mixed light), eleven with `rent-A9`. They test the white
   balance where it is riskiest, cancelling golden-hour warmth and mixed light. Since Plan 4 three **lamp cases** follow, each
   a camera aimed at lamps (`lamp_views.py`): `example7-lamps-night`, `example7-lamps-day` and `alps-hotel-lamps-night`, so
-  14 cases with `rent-A9`. `modern-flat-lamps-night` is left out of `ComparisonCases.all()` (only its view
+  14 cases with `rent-A9`; Plan 6 added `example7-twilight` (15) and **Plan 7 three more, after `alps-hotel-lamps-night`: `example7-pendant-day`
+  (Example7's kitchen from (6.0, −4.6, 1.75) m looking at (6.87, −2.08, 1.9) m, 45°, by day: a lamp case, also rendered with the glow off, and a day case by its
+  sun though not in `compare.DAY_CASES`), `example7-dof` (the Depth of field lens, the dining area view of §6) and `example7-panorama` (the observer camera's
+  position and yaw with the Spherical lens, pitch 0, 1024 × 512): eighteen cases with `rent-A9`** (`docs/decisions.md`, 29 Nov). A lens case has a note in
+  place of the box figures (the window, sky, wall and wall boxes are Example7's 1024 × 768 pixels). `modern-flat-lamps-night` is left out of `ComparisonCases.all()` (only its view
   `MODERN_FLAT_LAMPS` stays defined): SunFlow was stopped three times by its time caps (7,200 s, 10,800 s and 36,000 s,
   24 to 25 Nov) without finishing its reference, each time on its last 64 × 64 tile (one core). Each case also has a
   YafaRay reference (`yafaray.png`, `case.json` `yafarayPng`; `yafarayNote` when it cannot render).

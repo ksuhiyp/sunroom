@@ -3829,3 +3829,206 @@ from the sum of its rounded parts.
 flaky tests left out): **1,025 passed, 4 deselected** in 292 s on 27 Nov (Task 13), run once in the background while the records above were written, the timing
 test `test_AC_31_3_white_balance_and_the_meter_cost_a_1024_x_768_preview_little` included (it passed; no re-run needed). The count is Task 11's:
 Tasks 11 to 13 changed documents, `look_crops.json` and audit scripts, none of which the suite runs apart from the look-page tests.
+
+## Plan 7: the sky behind glowing glass, and the lens cases
+
+Dates: 28–29 Nov 2026. Design: `docs/superpowers/specs/2026-11-28-phase2-plan7-lenses-design.md` (approved by Suhayb on 28 Nov, `5be8b91`); plan:
+`docs/superpowers/plans/2026-11-28-phase2-plan7-lenses.md` (approved 29 Nov, `aa9dba4`). Code: branch `phase2-plan7-lenses` (a worktree; it merges
+into `main` only with Suhayb's OK). Renderer **0.8.0** (LuxCore 2.10.1, OptiX, the RTX 3070 Ti, driver 621.01), installed from the branch on 29 Nov
+(`render-core/tools/install_windows.sh`); plugin 0.4.0 (its install is Suhayb's step, Task 14), `MIN_RENDERER` "0.8.0", protocol v1 (one note's
+text changes), the exporter and the schema untouched. Every folder named lies under `%LOCALAPPDATA%\Sunroom\compare\`; the images are not in git.
+This section holds the GPU spike in brief, what Plan 7 changes, the runs of 29 Nov, Task 13's reading of them against the plan's bars (BL-001,
+Plan 6 kept, no change elsewhere, the lenses, the costs) and the four stops and one flag that are open for Suhayb. Nothing below is decided:
+every miss is recorded as **open: for Suhayb**, with its figures and the plan's options.
+
+### The GPU spike in brief (Task 1, 29 Nov)
+
+SPIKE = `plan7-spike-20261129-005225\` (4.3 GB, outside git); report `docs/audit/lenses/gpu-spike/report.md`, scripts and figures in `docs/audit/lenses/gpu-spike/`.
+The installed renderer 0.7.0 driven as a library (PATHOCL on CUDA with OptiX, the engine's own job settings, the production clamp on).
+
+- **Findings the plan did not expect:** PATHOCL takes one MATERIAL_ID_MASK (and one OBJECT_ID_MASK; the CPU takes two); PATHCPU segfaults at
+  `Start()` with an INDIRECT_SPECULAR_TRANSMIT output and a variance clamp above 0; `film.radiancegorup.count` is a stats name, not a Film property,
+  so a stand-alone Film keeps only 1 of 3 light groups; `Film.UpdateOutputFloat` accepts only USER_IMPORTANCE; pyluxcore can segfault at exit.
+- **Decisions (Suhayb chose D6 on 29 Nov):** D1 as written (median of (m2 − m1) over the glow-off mark 1.0717 on the pixel's largest channel); D2 as
+  written (glow group over emission 1.0000, bulb 0.99999); D3 an OBJECT id (`STOP_GLASS_ID` 4243) beside the unlit MATERIAL_ID_MASK; D4 the sky's
+  radiance behind glass is S = max(RGB − G, 0) (IST − (G − E) was 1.19 of the glow-off emission); D5 the environment camera renders on PATHOCL, its horizon
+  row exactly 256.0, `HORIZON_ROW_OFFSET` {gpu 0, cpu 1}; D6 the stub-scene padded film, pad 16, seam ratio 0.598 on the GPU against OIDN's own 3.80,
+  `final.exr` staying LuxCore's own unwrapped denoise; D7 reported, no stop: +46 MiB at 1024 × 768 and +720 MiB at 4096 × 3072 (peak 6,257 of 8,192 MiB).
+- **Depth of field:** the fitted blur matched r|d − f|/f to 0.15 px (worst case where the prediction is at least 2 px); in focus the pinhole's
+  1.2 px; a lens radius of 0 renders sharp again.
+
+### What Plan 7 changes (Tasks 2 to 11)
+
+- **BL-001:** by day with a sky picture and glowing glass the loader adds a second camera-only marker (`skymark2`, light group 2), the shared object id
+  `STOP_GLASS_ID` on every stop-glass object and the glow's light group 3; `sky_layers` settles the stop-glass share apart from the window's and merges
+  them, S = max(RGB − G, 0); `tone.display` paints the sky there in the glass's hue and adds the glow back in display-linear light; `final.npz` gains an
+  optional `sky_glow`. A scene with no stop-glass or no sky picture builds as 0.7.0's (`7e689ce` and the commits before it: `6e41e4b`, `a025db3`, `c662b58`).
+- **The lenses:** `lenses.py` maps Depth of field to LuxCore's `perspective` (thin lens) and Spherical to the `environment` camera; the sky picture is
+  painted along the job's own rays; a panorama is denoised with its edges wrapped; Fisheye stays Default (`8764b7d`, `7a6c180`, `38468c2`, `dae2e85`, `1a05ed0`).
+- **The plugin:** 0.4.0 names only Fisheye as "not rendered yet" and needs renderer 0.8.0; Save… writes the GPano tags into a Spherical render's PNG and
+  JPEG; `docs/tools/panorama.html` shows them offline (`6c29058`, `65c8e2a`, `37b75fa`, `96ef9aa`).
+- **The tools:** the cases `example7-pendant-day`, `example7-dof` (the view `View(150, 610, 145, 3.6, 0.4, 1.0995574, NORMAL)`: 2.04 % of its pixels
+  nearer than 1 m, 22.2 % beyond 5 m) and `example7-panorama`, the `skyBehindGlow:<case>` mark, the Plan 7 verdict page, `lens_check.py` (`b27b942`,
+  `fd73681`, `99f326a`, `01a9815`).
+
+### The runs (29 Nov)
+
+Runs: comparison **`20261129-231803\`** (18 cases, Standard, 1024 × 768, the panorama 1024 × 512; every lamp case, the pendant case included, also with the
+glow off in `gpu-noglow\`; `summary-first.json` inside, the summary against `--previous 20261127-041543`), calibration
+**`20261129-225224-calibration\`** (89 rows), the look pages in `20261129-231803\look\` (`look_pages.py RUN --previous PREV --previous-renderer 0.7.0 --also
+CALIB_RUN`, exit 0, nothing skipped; `7-lenses.html` is new) and the saved panorama in `plan7-saved\`. The previous run (PREV) is Plan 6's
+**`20261127-041543`** (renderer 0.7.0), its calibration `20261127-035856-calibration`. Whole frames and crops for the stops below: `20261129-231803\plan7-frames\`.
+Task 12's first attempt stopped on a game holding about 7 GB of VRAM; it resumed after Suhayb closed it.
+
+- **Installed renderer:** hello `renderer 0.8.0`, protocol 1, luxcore 2.10.1, RTX 3070 Ti (8,191 MB, driver 621.01), OptiX true, notes none; pre-warm 10.4 s and 17.8 s.
+- **`win_e2e.py`:** run 1 failed under the game (frameGaps, stopLatency); run 2, GPU free, failed `frameGaps` alone, **one 1.04 s gap** (TH-04 bar 1 s; the
+  other gaps 0.58–0.80 s); **run 3 every check true:** hello 0.94 s (TH-02 5 s), short render first frame 2.73 s, long render largest gap **0.75 s**,
+  Stop to finished **0.85 s** (TH-05 2 s), VRAM idle 1,428 MB, peak 2,456 MB, after Stop 1,430 MB (delta +2 MB, bar 100 MB). Plan 6's run: gap 0.83 s, stop 0.81 s, peak 2,730 MB.
+- **`m3_check.py` ok, no problems** (RendererClientWinTest 7/7, GpuPhotoWinTest 9/9, OutOfMemoryWinTest 1/1): largest frame gap **0.794 s** (TH-04 1 s), first
+  frame 12.2 s, warm hello 0.798 s, Stop to finished 0.811 s, VRAM after hello 1,485 MB, peak **2,834 MB**, after Stop 1,480 MB (delta −5 MB), crash
+  detection 0.182 s, out-of-memory `out-of-core` (the job and the next render `DONE`). Plan 6: gap 0.742 s, peak 3,038 MB, after hello 1,696 MB.
+- **`m3_check.py --golden` ok** (every render `done` on the GPU, speckles 0, grain 0.0; `load_s` bar `checks.sceneLoadMax_s` 10 s):
+
+  | Home | `load_s` (Plan 6) | Render s | Total s | Largest gap s | Samples | VRAM peak MB | Second render: reused, first frame (bar 10 s) |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `example7` | 6.49 (6.47) | 11.84 | 23.65 | 0.784 | 72 | 2,390 | yes, 5.3 s |
+  | `modern-flat` | 5.48 (5.58) | 11.03 | 21.17 | 0.801 | 66 | 2,354 | yes, 4.2 s |
+  | `tiny-flat-35m2` | 3.63 (3.38) | 11.13 | 19.04 | 0.779 | 64 | 2,244 | yes, 3.9 s |
+  | `alps-hotel` | 6.62 (6.68) | 6.49 | 17.11 | 0.460 | 68 | 2,328 | yes, 4.6 s |
+
+- **Lens check** (`lens_check.py --device gpu --width 1024`, renderer 0.8.0): exit 0; the image 1024 × 512; the horizon on row **256.0** (expected 256.0);
+  the sky colour error **9e-05** (bar `checks.skyColourErrorMax` 0.05).
+- **Windows tests:** `GpuPhotoDialogWinTest` 6/6; `GpuPhotoWinTest` 9/9 (the Spherical Save… test, 23.5 s, and `BL_009_aRenderer070IsRefused`, 0.5 s, among them);
+  `ComparisonWinTest` for the calibration homes (21 tests, 1 skipped), then for `example7-pendant-day`, `example7-dof` and `example7-panorama` one at a time
+  (exit 0 each), then for every case, all cached: exit 1, 19 tests, **1 failure, the known one** (`rent-A9`'s registered home hash, Plan 5's log; it was given its 23 Nov package by hand).
+- **The saved panorama** (`plan7-saved\`): `example7-panorama.png` and `.jpg`, 1024 × 512, both carrying ProjectionType equirectangular, full size 1024 × 512, cropped full.
+- **Comparison:** `compare.py`: exit 0, 18 cases, every case `notes` none. `--summary` exit 1: **27 failed marks, Plan 6's 20 (none cleared) and 7 new**.
+- **Lens cases on the GPU:** `example7-dof`, `example7-panorama` and `example7-pendant-day` all rendered with `renderengine.type = "PATHOCL"` on the NVIDIA CUDA device (their `renderer.log`); none fell back to the CPU.
+
+### BL-001: the sky behind the kitchen pendant (Step 1; [TH-55], [TH-56])
+
+`skyBehindGlow:<case>` (`compare.sky_behind_glow`): of the pixels where the two renders' emission differs by more than half the larger (`of`), those with
+the painted sky behind them in the glow-off render (`pixels`); over those, `maskDifference` (mean |`sky_mask` glow on − glow off|, bar `checks.skyBehindGlowMaskMax` 0.05)
+and `darkerShare` (the share darker in the toned glow-on image than in the glow-off one by more than `checks.skyBehindGlowDarkerCodes` 3 codes in any channel,
+bar `checks.skyBehindGlowDarkerShareMax` 0.01).
+
+| Case | `pixels` of `of` | Plan 6 (0.7.0) | `maskDifference` [TH-55] | `darkerShare` [TH-56] | Mark |
+| --- | ---: | --- | ---: | ---: | --- |
+| `example7-pendant-day` | **3,635 of 8,244** | 3,694 of 7,431 | **0.0268 (pass)**, 0.7.0: 0.960 | **0.2514 (FAIL)**, bar 0.01 | **fails: Stop 1** |
+| `example7-lamps-day` | 0 of 2,264 | | none | none | no mark (nothing to measure: its view puts no shade before the sky) |
+
+TH-55 passes: the painted sky is back behind the pendant's shade (`sky_mask` within 0.027 of the glow-off render's, where 0.7.0's differed by 0.96). TH-56
+does not. Whole frames, glow off | glow on, and a 4× crop with the darker pixels marked: `20261129-231803\plan7-frames\pendant-glow-off-on-whole.png` and
+`pendant-crop-4x-off-on-darker-map.png` (Plan 6's before frame: `20261127-041543\plan6-frames\sky-behind-glass.png`).
+
+**Stop 1: `skyBehindGlow:example7-pendant-day` `darkerShare` 0.2514 against the bar 0.01 ([TH-56]).** Diagnosis, read only on the run's `final.npz` and
+`measure.npz` (the 3,635 pixels; codes are toned 8-bit values, glow off minus glow on, so positive is glow-on darker):
+
+- **Per channel, which are darker:** share darker by more than 3 codes R 25.1 %, G 17.3 %, B 3.1 % (any channel 25.1 %, luma 19.4 %). Median (off − on) R −3,
+  G −5, B −9 codes (glow-on is **brighter**: the glow lies on the painted sky); p90 R +29, G +10, B −7. The 914 darker pixels: median (off − on) R +25, G +8, B −7;
+  p90 R +41, G +17, B +6. 74.9 % of the pixels are not darker by more than 3 codes in any channel; 72.1 % are at least as bright in all three.
+- **Is glow-off's sky tinted by the glass?** Yes, on most of the set: on 2,588 of the 2,721 pixels that pass (95 %), the painted colour (`sky_colour`) is the same in both renders
+  (linear ratio on/off within 2 %; median hue R/B 0.279 and G/B 0.589 in both). `sky_transmission` is the clearest-channel scalar in both renders by construction
+  (median 0.125 on, 0.113 off), but the paint reads the per-channel tint (`sky_colour`), not that scalar, so the hypothesis "glow-off untinted, glow-on tinted" is not
+  what the numbers show.
+- **Where it differs:** 636 of the 914 are interior pixels (both masks above 0.95) whose painted tint differs (95 % of them in rows 404 to 414, the shade's lower edge;
+  622 of the 914 lie in those 11 rows), where the glow-on painted hue is **more tinted** than glow-off's (median R/B 0.398 against 0.629, G/B 0.667 against 0.785) and
+  `sky_transmission` is 0.16 on against 0.27 off (median ratio 0.60); mean (off − on) there R +23.5, G +6.6, B −7.9. The other 278 are rim pixels (a mask at or below 0.95:
+  243 with the same painted colour, mean (off − on) R +23, G +14, B +8, so the rim's coverage and background differ; 35 with a different tint). Not examined: why the lower edge of the shade is clearer with the glow off
+  (the glow-off glass is archglass with its reflections, the glow-on glass stop-glass, which spec §12 accepts as losing them; a likely but untested reason).
+- **Darker on the clearest channel?** No: blue is brighter with the glow on by a median 9 codes; 3.1 % of the pixels (112) are darker in blue by more than 3 codes, all of them rim pixels (a mask at or below 0.95; none in the interior or the lower edge), which is itself above the 1 % bar. Leaving the 11-row lower edge out, 10.1 % of the remaining pixels are still darker in some channel.
+- **So TH-56, as written (any channel, 3 codes), flags a real but local difference of the glass's hue** (a stronger tint at the shade's lower edge and at its rim,
+  red and green lower, blue higher), not a loss of the sky behind the shade (TH-55 and the 72 % of the set at least as bright show the sky is there). No reading
+  of the bar (blue only, luma only, without the lower edge) comes under 0.01.
+
+Options (the brief's): **"Accept this miss"** / **"Judge it in the pendant verdict"** (Task 14 shows the shade, glow off beside glow on, whole frame and crops) /
+**"Fix round"** (Task 14 Step 5's route; a fix would have to bring the stop-glass's tint at the shade's lower edge and rim to the glow-off render's, or the bar
+be redefined, which the plan does not allow). **Open: for Suhayb.**
+
+### Plan 6 kept (Step 2)
+
+**Noise ([TH-52]): all 16 `noise:<case>` marks pass**, grain 0.0 and speckles 0 in every case (limits 3e-5 and 10); the lens cases have no Plan 6 render, so no
+noise mark (a `summary` note); `nightGrainOverDay` null. **Glow on over glow off, the whole frame's `room` light** (bar 0.05): `example7-pendant-day` 0.9990,
+`example7-lamps-day` 0.9998, `example7-lamps-night` 1.0110 (Plan 6: 1.0099), `alps-hotel-lamps-night` 0.9990.
+
+**Calibration ([TH-50], bar `checks.lampLightChangeMax` 0.05)**: exit 0, 89 rows, none missed. The eight lamp rows, Plan 6's (`PREV_CALIB`) beside:
+
+| Home | Patch | On | Off | Ratio | Within | Plan 6 |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| `calib-lamp-bare` | ceiling | 0.03571 | 0.03289 | **1.0858** | **no** | 1.0535 |
+| `calib-lamp-bare` | wall | 0.004732 | 0.004740 | 0.9983 | yes | 0.9986 |
+| `calib-lamp-glass` | floor | 0.009667 | 0.009499 | 1.0177 | yes | 1.0145 |
+| `calib-lamp-glass` | wall | 0.002891 | 0.002887 | 1.0014 | yes | 1.0101 |
+| `calib-lamp-glass-opaque` | ceiling | 0.31273 | 0.31251 | 1.0007 | yes | 0.9924 |
+| `calib-lamp-glass-opaque` | wall | 0.018553 | 0.018505 | 1.0026 | yes | 1.0050 |
+| `calib-lamp-shade` | ceiling | 0.32126 | 0.32072 | 1.0017 | yes | 1.0033 |
+| `calib-lamp-shade` | wall | 0.019885 | 0.019888 | 0.9999 | yes | 1.0005 |
+
+**Stop 2: `calib-lamp-bare`'s ceiling is 1.0858, outside the bar** (Plan 6's run: 1.0535, also outside; the 5-seed rule passed it at a mean of 1.0482, sd 0.0130, seeds
+1.0535 / 1.0550 / 1.0297 / 1.0402 / 1.0624). Plan 6 Task 11 Step 2's rule (spec §4 goal 2): render that home glow on and glow off at seeds 2 to 5; it passes when the
+5-seed mean is within 0.05, or no further from 1 than 0.6.0's own mean (1.067, four seeds). **That rule has not been run** (it needs the Windows GPU, eight 128-sample renders
+with `render-core/.venv/bin/python docs/audit/lamps-lit/plan6-seeds/driver.py <folder> C:\...\compare\20261129-225224-calibration calib-lamp-bare --variants V0,V1 --seeds 2,3,4,5`,
+read with `seeds_analyse.py`; note the driver's hard-coded Windows Python path and that the renderer there is now 0.8.0). Evidence read without rendering: the home has no sun and no sky,
+so the loader adds none of Plan 7's (no `skymark2`, no `STOP_GLASS_ID`, no glow group): its `scene.glb` is byte for byte Plan 6's and its `scene.sh3d_render.json` differs only in `source.exportedAt`;
+yet the glow-off render's own patch moved from 0.03354 to 0.03289 (−1.9 %) and the glow-on from 0.03533 to 0.03571 (+1.1 %), both at 128 samples: this patch is firefly-dominated and its single-render ratio moves by
+about ±3 % on an unchanged build. The run's 1.0858 is 2.9 sd above Plan 6's 5-seed mean. Illustration only, not a measurement: with this run's render in place of the default-seed one and Plan 6's seeds 2 to 5 as they were, the mean would be 1.0546, over 0.05 and under 1.067
+(the seeds are unlikely to reproduce render for render, since the default-seed render did not). Options: **run the 5-seed rule** (Plan 6's own route) and apply its verdict; on a fail,
+Plan 6's three: **"Accept this miss"** / **"Judge it in the verdicts"** / **"Stop and rethink"**. **Open: for Suhayb.**
+
+**The failed marks against Plan 6's 20 accepted (`PREV\summary-first.json`):** all 20 still fail and none is cleared; the largest move in relative terms is `tm5:example7-dusk` 1.8556 → 1.7874 (−3.7 %, −0.068: one step of
+the same size as Stop 3's), then `wallB:example7-dusk` −9.598 → −9.432 (−1.7 %); the other 17 move by at most 1.7 % of their figure (`cw1:example7-dusk` −1.6 %, `cw1:example7-twilight` +0.9 %, `wallB:example7-twilight` −0.8 %, the rest 0.5 % or less). Seven new:
+
+| Mark | Figure | Bar | Case | Verdict |
+| --- | --- | --- | --- | --- |
+| `skyBehindGlow:example7-pendant-day` | darkerShare 0.2514 | at most 0.01 | pendant | Stop 1 |
+| `tm5:example7-low-sun` | 1.9318 (Plan 6 2.0000) | 2 to 25 | **a case of Plan 6's run** | **Stop 3** |
+| `tm5:example7-pendant-day` | 129.87 | 2 to 25 | pendant; passes on `example7-lamps-day` (5.51) | **Stop 4** |
+| `cw1:example7-pendant-day` | 0.6901 | at most 0.25 | pendant; also fails, accepted, on `example7-lamps-day` (0.2547) | listed for Suhayb (brief: accepted) |
+| `tm5:example7-dof` | 0.9318 | 2 to 25 | lens case | listed, not a stop |
+| `cw1:example7-panorama` | 0.4644 | at most 0.25 | lens case | listed, not a stop |
+| `whiteWall:example7-panorama` | 227.75 | 180 to 225 | lens case | listed, not a stop |
+
+The pendant's `whiteWall` (214.46), `tm6` (0) and `ex1` (−0.077 stops) pass, and so do the dof's `whiteWall` (221.17), `cw1` (0.2048), `tm6` and `ex1` (+0.21 stops) and the panorama's `tm5` (24.08, near the bar's top 25), `tm6` and `ex1`.
+
+**Stop 3: `tm5:example7-low-sun` 1.9318 against a bar of at least 2 (Plan 6: exactly 2.0000), a case of Plan 6's run.** Diagnosis: it is run-to-run noise, with no change in the build
+(the case has no stop-glass: its mean luminance is 1.0005 and its room light 1.0003 of Plan 6's). TM5 is the 1st percentile of the display luma (index 7,864 of 786,432 pixels). Plan 6's image had **7,857** pixels below luma 2.0 and 164 at exactly 2.0000, so the percentile fell on 2.0000;
+this run's has **7,897** below, so it fell on 1.9318 among the values just under 2.0: a difference of 40 pixels, 0.005 % of the frame, moved the figure by 0.0682. `example7-dusk`
+moved by exactly that step (1.8556 → 1.7874) in the same direction, and `alps-hotel` and `alps-hotel-lamps-night` by 0.036 and 0.077 on unchanged builds. The mark sat on the bar's edge in Plan 6 ("passing, but near their bars": 2.000). Options (the brief's):
+**"Accept"** (add it to the accepted marks as the noise it is) / **"Fix round"** / **"Move to the backlog"** (the bar on the 1st percentile of an image whose darkest shadows sit on a plateau). **Open: for Suhayb.**
+
+**Stop 4: `tm5:example7-pendant-day` 129.87 against 2 to 25, a mark that does not also fail on `example7-lamps-day` (5.51 there).** Diagnosis: a property of the view, not of Plan 7. The pendant's frame (the shade against the garden door) has
+no dark pixel: its minimum display luma is 39.3, its 1st percentile 129.9 (glow off 130.7), its median 192.6. Plan 6's 0.7.0 render of the same view, toned the same way, reads **131.2** (glow on) and **130.5** (glow off), and
+`cw1` is 0.690 here, 0.691 glow off, 0.692 Plan 6's: the figures do not depend on the glow or on the release. Options (the brief's): **"Accept"** / **"Fix round"** / **"Move to the backlog"** (TM5 and CW1 are
+frame-wide rules the pendant view is not built for). **Open: for Suhayb.** The pendant's `cw1` (0.690), which also fails on `example7-lamps-day`, is accepted by the brief and listed here for him.
+
+### No change elsewhere (Step 3)
+
+Every one of Plan 6's 15 cases (none has glowing glass before the sky picture in its view): `againstPrevious.meanLuminance` **0.9989 to 1.0007** and `room` **0.9989 to 1.0011** (bar 0.99 to 1.01): pass,
+no stop. The extremes: `example7-dusk` mean 0.9989, `example7-lamps-night` room 1.0011, `example7-night` mean 1.0007.
+
+### The lenses (Step 4)
+
+- **The lens check and the Windows tests passed** (above); all three new cases rendered on the GPU.
+- **`example7-dof`:** `paneNoise` (GPU) **0.222** against `example7`'s **0.194** (the bar `checks.paneNoiseMax` 1.0 is not a mark; SunFlow's figures 0.425 and 0.421); grain 0.0, `lightFlat16` 0. Its view is not `example7`'s (the camera
+  (1.5, −6.1, 1.45) m against (0.86, −6.31, 1.64) m; the lens radius 0.01 m, focus 2.5 m, so the blur at infinity is 4 px). The window's sky share is small (rows 0 to 32): its mask edges are
+  5.8 partial pixels wide per transition against `example7`'s 4.0, the wider rim the blur gives; a crop at 4× of each (`plan7-frames\dof-window-rim-4x.png` and `example7-window-rim-4x.png`, the picture left and the sky mask right) shows, by eye on those two crops, **no halo and no wrong
+  coverage at the rims**; the mask speckles where the tree's leaves cross the pane, as the leaves do. The blurred parts (the sofa, the far wall, the window frames, the dark table top) show the denoiser's smearing (a painterly texture on the table), no bright dots at 1×; reported, not barred. Nothing goes to the backlog from this reading; the verdict (Task 14) is Suhayb's eye.
+- **`example7-panorama`:** `final.png` and `final.npz` 1024 × 512; its seam ratio (Task 1's definition: mean |column 0 − column W − 1| over the interior's mean column-to-column difference, on luminance) **0.295** on the linear radiance of
+  `final.npz` (0.279 on the toned 8-bit image; the seam mean 6.2 against an interior mean 21.1 and 95th percentile 62.8), against 0.598 in the spike and 3.80 for LuxCore's own unwrapped denoise; the plan's bar at most 1.0: pass. Its `paneNoise` 1.075 (SunFlow 0.934) is reported, not marked.
+
+### Costs (Step 5)
+
+Render s against Plan 6's, per case (no bar; the harness halts by time, so a sample count differs): `alps-hotel` 6.32 (6.49), `alps-hotel-lamps-night` 15.96 (15.99), `example7` 12.50 (13.20), `example7-dusk` 13.72 (11.73), `example7-lamps-day` 12.33 (12.12), `example7-lamps-night`
+20.93 (20.71), `example7-low-sun` 12.52 (11.51), `example7-night` 21.31 (19.32), `example7-twilight` 12.32 (10.33), `modern-flat` 13.00 (11.09), `modern-flat-ceiling-off` 11.22 (11.33), `modern-flat-night` 22.10 (22.27),
+`modern-flat-night-ceiling-off` 21.76 (22.27), `rent-A9` 23.09 (22.95), `tiny-flat-35m2` 11.48 (12.10): 0.95 to 1.19 times (on cases whose build did not change); the new cases `example7-pendant-day` 12.82 (glow off 11.97), `example7-dof` 12.57,
+`example7-panorama` 8.59. VRAM: m3 peak 2,834 MB (Plan 6: 3,038), golden peaks 2,244 to 2,390 MB, the e2e peak 2,456 MB (Plan 6: 2,730); the spike's controlled A/B put the cost of the new outputs at +46 MiB at 1024 × 768. `load_s` at most 6.62 s (bar 10 s).
+TH-04: m3 0.794 s, golden 0.46 to 0.80 s, e2e run 3 0.75 s: pass; **flag: one e2e run of three (run 2, GPU free) had a 1.04 s gap** (bar 1 s), which a re-run did not repeat; **open: for Suhayb** if he wants it treated as a miss.
+
+### For Suhayb's judgement
+
+All **open**; each with its figures above. Stop 1 (TH-56, the pendant's darker share 0.2514), Stop 2 (`calib-lamp-bare`'s ceiling 1.0858: the 5-seed rule is not yet run), Stop 3 (`tm5:example7-low-sun` 1.9318, noise by the 40-pixel
+measure above), Stop 4 (`tm5:example7-pendant-day` 129.9, a property of the view); the pendant's `cw1` 0.690 and the lens cases' `tm5:example7-dof` 0.9318, `cw1:example7-panorama` 0.464 and `whiteWall:example7-panorama` 227.75
+(listed, not stops); the TH-04 flag. The dof rims and the panorama's seam are reported without a miss; the verdicts (Task 14) are still to come.
+
+**The suite** (the plan's `$SUITE`: `render-core/tests`, `test_compare.py`, `test_look_pages.py`, `test_lamp_views.py`, the three known flaky tests left out with `-k`): **1,129 passed, 4 deselected** in 312 s on 29 Nov (Task 13),
+run once in the background while this section was written; the same count as Task 11's (Tasks 12 and 13 changed no code).

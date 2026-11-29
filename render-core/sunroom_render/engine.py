@@ -19,11 +19,11 @@ final.png and every re-tone (tone.display: automatic exposure, filmic curve, sRG
 so previews and the final image look the same. PREVIEW (pipeline 0) is TONEMAP_LINEAR at scale 1, an identity: the
 film's linear radiance, read for each preview. LINEAR (pipeline 1, only when denoising) is guided OIDN alone; it runs
 once, after the halt, when final.exr is saved from it (the denoised scene-referred HDR image, ruling R15), and
-final.npz and final.png take that same output. PREVIEW is pipeline 0 because LuxCore's adaptive sampler runs pipeline
-0 every few dozen samples while rendering: with OIDN in it each run stalled the render loop for 1.5 to 7 s at 1024 x
-768 (measured, GPU and CPU). A stopped render is not denoised (ruling R17): final.exr and final.npz are the raw film,
-final.png the raw film toned as the previews are. LuxCore's float buffers are bottom-up, so rows are flipped before
-anything is toned or saved.
+final.npz and final.png take that same output (a Spherical job's, a wrapped one: below). PREVIEW is pipeline 0 because
+LuxCore's adaptive sampler runs pipeline 0 every few dozen samples while rendering: with OIDN in it each run stalled the
+render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). A stopped render is not denoised (ruling R17):
+final.exr and final.npz are the raw film, final.png the raw film toned as the previews are. LuxCore's float buffers are
+bottom-up, so rows are flipped before anything is toned or saved.
 
 A Spherical job's final image is denoised with its left and right edges wrapped (AC-16-2): LuxCore's pipeline cannot, and
 treats the edges as an image's, which leaves them 3.8 times as far apart as neighbouring columns (the spike, 1024 x 512).
@@ -33,9 +33,10 @@ LuxCore's own, unwrapped, denoise (`UpdateOutputFloat` refuses RGB_IMAGEPIPELINE
 first; so for a panorama final.npz is not the pixels of final.exr.
 
 Every job writes final.npz (linear_image.LinearImage): the pixels of final.exr, top row first, with the package's
-tonemap. Without denoising they are the film's RGB output; with it, the LINEAR pipeline's output that final.exr was
-saved from, read back without running OIDN again. final.png is final.npz through tone.display, byte for byte. A job
-stopped before it rendered writes zeros (and a black final.png, toned the same way).
+tonemap, except for a denoised Spherical job (above), whose final.npz is the wrapped denoise and final.exr LuxCore's own.
+Without denoising they are the film's RGB output; with it, the LINEAR pipeline's output that final.exr was saved from,
+read back without running OIDN again (a Spherical job's, wrapped, instead). final.png is final.npz through tone.display,
+byte for byte. A job stopped before it rendered writes zeros (and a black final.png, toned the same way).
 
 Exposure: a job starts from its package's imagePipeline.exposure_EV, unless set_exposure() came first; set_exposure()
 (the protocol's `tone` for the running job) changes it for the next preview and for the final image. Each `frame` says

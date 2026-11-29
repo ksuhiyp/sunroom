@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""The linear image of a job, `final.npz`: the pixels of `final.exr` with what is needed to tone them again.
+"""The linear image of a job, `final.npz`: the pixels of `final.exr` (a denoised Spherical job's are its wrapped denoise,
+which `final.exr` cannot hold: engine.wrapped_denoise) with what is needed to tone them again.
 
 `radiance` is scene-referred and linear, (height, width, 3) float32 with the top row first (LuxCore's own buffers are
 bottom-up). `unlit_mask` (height, width) and `unlit_colour` (height, width, 3) are the layers of the unlit materials,

@@ -143,7 +143,10 @@ def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, beh
     `coverage_and_transmission`, and the two merged: the coverage is their sum, clipped to 1, the transmission their
     coverage-weighted mean, per channel. Where the stop-glass coverage is above 0 (and the ray misses the sun) `radiance`
     is S = max(RGB - G, 0), G the glow's RADIANCE_GROUP (scene_loader.GLOW_GROUP; spike D4), and `glow` (height, width, 3)
-    is G; elsewhere `glow` is 0."""
+    is G; elsewhere `glow` is 0. RGB is the film's raw RGB output, the radiance the engine reads for a preview's and an
+    undenoised final's pixels. That S holds the whole pixel, so where the glass covers a pixel in part (a rim over a wall,
+    a frame, the lamp's metal) S is rebased as a denoised final's is (`rebase_on_denoised`, on RGB - G both ways): the
+    rest of the pixel is the sky-free pixels beside it, not 0 (`_rebase_rims_behind_glass`)."""
     height, width = film.GetHeight(), film.GetWidth()
     if emission is None:
         emission = _read(film, pyluxcore.FilmOutputType.EMISSION, 3)
@@ -165,11 +168,30 @@ def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, beh
         radiance[behind] = np.maximum(rgb[behind] - glowing[behind], 0)
         glow = np.zeros((height, width, 3), dtype=np.float32)
         glow[behind] = glowing[behind]
+        _rebase_rims_behind_glass(mask, radiance, rgb - glow, behind)
     clearest = _largest(transmission)
     glass = np.where(sky, clearest, 0).astype(np.float32)
     tint = transmission / np.maximum(clearest, np.float32(1e-30))[..., None]
     return SkyLayers(np.ascontiguousarray(mask, dtype=np.float32), _through_glass(view.colour, tint, sky), radiance,
                      np.ascontiguousarray(glass), glow)
+
+
+def _rebase_rims_behind_glass(mask: np.ndarray, radiance: np.ndarray, rest: np.ndarray, behind: np.ndarray) -> None:
+    """Changes `radiance` (S, in place) at the pixels behind stop-glass the sky covers in part (`behind`, mask below 1) to
+    what `rebase_on_denoised(mask, S, rest, rest)` gives them, `rest` the film's RGB less the glow: their background is the
+    sky-free pixels beside them. Worked on the rectangle round those pixels only (a lamp is a small part of an image), and
+    no other pixel changes, so a window's layers stay as they were."""
+    rim = behind & (mask < 1)
+    if not rim.any():
+        return
+    rows, columns = np.flatnonzero(rim.any(axis=1)), np.flatnonzero(rim.any(axis=0))
+    margin = 2 * REBASE_RADIUS_PX + 1  # the rebase's reach, and the reach of the pixels it averages
+    part = (slice(max(rows[0] - margin, 0), rows[-1] + margin + 1),
+            slice(max(columns[0] - margin, 0), columns[-1] + margin + 1))
+    sky = radiance[part].copy()
+    rebase_on_denoised(mask[part], sky, rest[part], rest[part])
+    here = rim[part]
+    radiance[part][here] = sky[here]
 
 
 def _read(film, kind, channels: int, index: int = 0) -> np.ndarray:

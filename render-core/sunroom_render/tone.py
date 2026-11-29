@@ -238,7 +238,8 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     glow = image.sky_glow if sky else None
     glowing = None
     if glow is not None:
-        glowing = np.nan_to_num(glow, nan=0.0, posinf=0.0, neginf=0.0).max(axis=-1) > 0
+        glow = np.nan_to_num(glow, nan=0.0, posinf=0.0, neginf=0.0)  # a G that is NaN or infinite is no glow
+        glowing = glow.max(axis=-1) > 0
         glow = glow[glowing] if glowing.any() else None  # only those pixels are touched: the rest tone as without it
     if image.tonemap == "auto":
         degree = _degree(image, tunables)
@@ -259,7 +260,7 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     scaled = radiance * scale
     np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
     if glow is not None:
-        glow = np.nan_to_num(glow * scale, nan=0.0, posinf=0.0, neginf=0.0)
+        glow = glow * scale
         scaled[glowing] = np.maximum(scaled[glowing] - glow, 0)
     unlit_coverage = np.clip(image.unlit_mask, 0, 1) if unlit else None  # a NaN stays NaN: it covers nothing below
     coverage = unlit_coverage

@@ -196,3 +196,68 @@ def test_BL_001_without_a_stop_glass_mark_the_layers_are_the_windows_alone():
     expected = sky_layers.coverage_and_transmission(seen)
     assert past is None
     assert np.array_equal(coverage, expected[0]) and np.array_equal(transmission, expected[1])
+
+
+class FakeFilm:
+    """A film of synthetic layers, read as LuxCore's: (kind, index) -> (height, width[, 3]) top row first, handed back
+    bottom-up as GetOutputFloat does."""
+
+    def __init__(self, layers):
+        self.layers = layers
+        self.height, self.width = next(iter(layers.values())).shape[:2]
+
+    def GetHeight(self):
+        return self.height
+
+    def GetWidth(self):
+        return self.width
+
+    def GetOutputFloat(self, kind, out, index=0):
+        out[...] = self.layers[(kind, index)][::-1]
+
+
+def glass_over_a_wall():
+    """A lamp's glowing glass disc (kt 0.6, glow 0.3) seen against the sky, in a wall of radiance 0.4, every channel; the
+    pixel filter leaves a ring of pixels half glass, half wall round it. Returns the film and the ring."""
+    import pyluxcore
+
+    from sunroom_render.scene_loader import GLOW_GROUP, SKY_MARKER2_GROUP, SKY_MARKER_GROUP, SKY_MARKER_RADIANCE
+
+    rows, columns = np.mgrid[:HEIGHT, :WIDTH]
+    distance = np.hypot(rows - 20, columns - 30)
+    share = np.where(distance <= 8, 1.0, np.where(distance <= 9, 0.5, 0.0)).astype(np.float32)
+    ring = (share == 0.5)
+    kt, sky, glow, wall = 0.6, 2e4, 0.3, 0.4
+    three = lambda layer: np.repeat(layer[..., None], 3, axis=2).astype(np.float32)  # noqa: E731
+    kinds = pyluxcore.FilmOutputType
+    film = FakeFilm({(kinds.RADIANCE_GROUP, SKY_MARKER_GROUP): three(np.zeros_like(share)),
+                     (kinds.RADIANCE_GROUP, SKY_MARKER2_GROUP): three(share * kt * SKY_MARKER_RADIANCE),
+                     (kinds.OBJECT_ID_MASK, 0): share,
+                     (kinds.RADIANCE_GROUP, GLOW_GROUP): three(share * glow),
+                     (kinds.EMISSION, 0): three(share * glow),
+                     (kinds.RGB, 0): three(share * (kt * sky + glow) + (1 - share) * wall)})
+    return film, ring, wall
+
+
+def test_BL_001_a_rim_pixel_of_glass_over_a_wall_keeps_its_wall_on_a_preview():
+    """A preview (or a final that is not denoised) of the glass over the wall: a ring pixel, half glass with the sky
+    behind and half wall, tones no darker than the wall seen whole, within one code (the dither's: the synthetic layers
+    have no grain, and the wall beside the ring is uniform). Its background is the wall beside it, not the 0 left by
+    S = RGB - G over the whole pixel; the glass's pixels are painted bright, so the blend is at least the wall."""
+    from sunroom_render import tone
+    from sunroom_render.config import load_config
+    from sunroom_render.linear_image import LinearImage
+
+    film, ring, wall = glass_over_a_wall()
+    view = sky_layers.SkyView(np.full((HEIGHT, WIDTH, 3), 0.9, dtype=np.float32), np.ones((HEIGHT, WIDTH), np.float32))
+    layers = sky_layers.read_sky_layers(film, view, behind_glass=True)
+    assert layers.mask[ring] == pytest.approx(0.5, abs=0.01)
+    import pyluxcore
+
+    radiance = film.layers[(pyluxcore.FilmOutputType.RGB, 0)]  # what a preview's pixels are
+    tunables = load_config().tunables
+    rgb, _ = tone.display(LinearImage(radiance, None, None, "filmic", *layers[:4], sky_glow=layers.glow), 0.0, tunables)
+    whole, _ = tone.display(LinearImage(np.full((HEIGHT, WIDTH, 3), wall, np.float32), None, None, "filmic"), 0.0,
+                            tunables)
+    print(f"ring codes {rgb[ring].min()}..{rgb[ring].max()}, the wall {whole[0, 0]}")
+    assert rgb[ring].astype(int).min() >= int(whole[0, 0, 0]) - 1

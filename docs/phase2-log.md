@@ -4122,9 +4122,7 @@ Stop 2 was not asked (the rule passed). **Not yet asked: the branch's merge** (T
 whose window crosses the seam is measured as two panes (the settle's box sums are not wrapped, BL-093); `calib-lamp-bare`'s ceiling ratio (BL-095); the wrapped denoise's note `panorama edges not wrapped: ...` (fail-soft);
 the raw glow added over a denoised sky (BL-091).
 
-**Left for the next plans** (the backlog's “From Plan 7” items BL-089 to BL-097; BL-085 is open and was created in the design: an unlit material and another lamp's glow behind a glowing glass; BL-084 is LuxCore's own cameras; BL-081 the lens picker):
-the TH-56 bar, the id collision, the glow over a denoised sky, the sky layers' time and reach, TM5 and CW1 on views that are not rooms, the bare ceiling's ratio, the panorama's horizon crop and the reviews' minors. **The branch**
-`phase2-plan7-lenses` merges into `main` only with his OK (Task 17). The installed Windows renderer is 0.8.0, the plugin 0.4.0.
+**Left for the next plans:** the backlog's new items BL-089 to BL-097, from Plan 7 (BL-089 the TH-56 bar, BL-090 the id collision, BL-091 the glow over a denoised sky, BL-092 and BL-093 the sky layers' time and reach, BL-094 TM5 and CW1 on views that are not rooms, BL-095 the bare ceiling's ratio, BL-096 the panorama's horizon crop, BL-097 the reviews' minors), and the items the design created: BL-085 (an unlit material and another lamp's glow behind glowing glass), BL-084 (LuxCore's own cameras) and BL-081 (the lens picker). **The branch** `phase2-plan7-lenses` merges into `main` only with his OK (Task 17). The installed Windows renderer is 0.8.0, the plugin 0.4.0.
 
 **Not done by choice**: no Fisheye (it renders as Default with its line and note: LuxCore has no fisheye camera, BL-084), no lens picker, no unlit materials or other lamps' glows behind glowing glass (BL-085), no `INDIRECT_SPECULAR_TRANSMIT`
 output, no new eye rules (`docs/look-rules.md` is unchanged, spec §3), no change to the exporter, the schema or a protocol message (one note's text changed), and no re-run of any case after the verdicts.

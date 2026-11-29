@@ -94,6 +94,10 @@ WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on" 
 SKY_LENS_NOTE = "sky: the {lens} lens has no sky layers; the windows show the rendered sky"
 PREVIEW, LINEAR = 0, 1  # image pipeline indices (module docstring: why the preview is 0); LINEAR only when denoising
 STOPPED_NOTE = "stopped: not denoised"  # ruling R17
+# a Spherical job whose wrapped denoise failed keeps LuxCore's own denoised image (AC-16-2): once, in `done.notes`
+PANORAMA_WRAP_NOTE = "panorama edges not wrapped: {reason}"
+_WRAP_REASON_CHARS = 120  # the exception's type and message in PANORAMA_WRAP_NOTE, cut to this
+_WRAP_SESSION_TIMEOUT_S = 5.0  # the stub session's one sample takes milliseconds: a few seconds is a failure
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
 
@@ -550,8 +554,9 @@ class RenderJob:
         """final.exr, final.npz and final.png from the halted session. When denoising, final.exr is the LINEAR
         pipeline's output (one guided OIDN run), which final.npz reads back from the film; else both are the raw film.
         A denoised Spherical job's final.npz is the wrapped denoise instead (wrapped_denoise, a second OIDN run on the
-        padded film; AC-16-2): final.exr is still LuxCore's own. final.png is final.npz toned (_write_toned). Returns the
-        PNG's and the EXR's paths, the seconds spent writing the three when OIDN ran (else 0.0), and `done.exposure`."""
+        padded film; AC-16-2): final.exr is still LuxCore's own, and when the wrap fails final.npz is too, with a note
+        (PANORAMA_WRAP_NOTE) and the job done. final.png is final.npz toned (_write_toned). Returns the PNG's and the
+        EXR's paths, the seconds spent writing the three when OIDN ran (else 0.0), and `done.exposure`."""
         exr = folder / "final.exr"
         film = session.GetFilm()
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
@@ -574,8 +579,14 @@ class RenderJob:
             film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
             if self._lens == lenses.SPHERICAL:  # after the EXR: a wrapped image cannot be put into it
                 tunables = self._config.tunables["render"]
-                radiance = np.ascontiguousarray(wrapped_denoise(
-                    film, int(tunables["panoramaDenoisePad_px"]), float(tunables["denoiseSharpness"]))[::-1])
+                try:
+                    wrapped = wrapped_denoise(film, int(tunables["panoramaDenoisePad_px"]),
+                                              float(tunables["denoiseSharpness"]))
+                except Exception as error:  # out of memory, the stub session failing: LuxCore's own denoise is in hand
+                    reason = " ".join(f"{type(error).__name__}: {error}".split())[:_WRAP_REASON_CHARS]
+                    notes.append(PANORAMA_WRAP_NOTE.format(reason=reason))
+                else:
+                    radiance = np.ascontiguousarray(wrapped[::-1])
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         light = read_light_layers(film) if tonemap == "auto" or self.req.measure else None  # raw: never denoised
@@ -650,7 +661,8 @@ def wrapped_denoise(film, pad: int, sharpness: float) -> np.ndarray:
     exactly (spike D6, docs/audit/lenses/gpu-spike/report.md section 5). The film is
     Clear()ed, then filled by three AddFilm calls: `film`'s last `pad` columns on the left, all of it in the middle and its
     first `pad` columns on the right. The stub session is CPU whatever the job's device, and is stopped and dropped before
-    this returns. `pad` is limited to the film's width; 0 adds no columns (the film only goes through the stub)."""
+    this returns, also when it raises (a stub that takes over _WRAP_SESSION_TIMEOUT_S raises TimeoutError; the engine keeps
+    LuxCore's own denoise then). `pad` is limited to the film's width; 0 adds no columns (the film only goes through the stub)."""
     width, height = film.GetWidth(), film.GetHeight()
     pad = max(0, min(pad, width))
     scene = pyluxcore.Scene()
@@ -679,7 +691,12 @@ def wrapped_denoise(film, pad: int, sharpness: float) -> np.ndarray:
     session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
     try:
         session.Start()
-        while not session.HasDone():
+        deadline = time.monotonic() + _WRAP_SESSION_TIMEOUT_S
+        while True:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"the stub session did not finish one sample in {_WRAP_SESSION_TIMEOUT_S:g} s")
+            if session.HasDone():
+                break
             time.sleep(0.01)
             session.UpdateStats()
         session.Stop()

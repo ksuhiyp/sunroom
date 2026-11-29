@@ -220,7 +220,8 @@ same image.
 
 Notes the renderer writes today (the client displays them and must not parse them): `no CUDA GPU found:
 rendered on the CPU` (`auto` without a CUDA GPU), `stopped: not denoised` (R17), `the scene has no light
-source: the image is black` (a night scene with no lights: a black image and `done`, not an error), and the
+source: the image is black` (a night scene with no lights: a black image and `done`, not an error), `panorama edges
+not wrapped: <reason>` (a Spherical render whose wrapped denoise failed keeps LuxCore's own denoised image and ends `done`), and the
 scene loader's notes (`texture 3 unreadable`: a broken texture is replaced by the base colour; `sky texture
 unreadable: ...`: the physical sky is rendered instead by day; until Phase 2 Plan 2 every sky texture had a note, `sky
 texture is not supported in Phase 1`). One more says what the package asks and Phase 1 does not do; it appears at most

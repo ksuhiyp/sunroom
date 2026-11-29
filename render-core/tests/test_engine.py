@@ -1766,18 +1766,26 @@ def test_AC_16_2_a_denoised_panorama_has_no_seam_on_the_gpu(tmp_path, probe, mon
     assert seam_ratio(finals["padded"]) < seam_ratio(finals["unpadded"])
 
 
-@pytest.mark.parametrize("lens, denoise", [("pinhole", True), ("normal", True), ("spherical", False)])
-def test_AC_16_2_only_a_panoramas_final_image_is_wrapped(tmp_path, probe, monkeypatch, lens, denoise):
-    """The wrap is for a denoised Spherical job's final image alone: a pinhole or a Depth of field job that is denoised
-    and a Spherical one that is not never ask for it."""
+@pytest.mark.parametrize("lens, denoise, stop_after_s", [("pinhole", True, None), ("normal", True, None),
+                                                          ("fisheye", True, None), ("spherical", False, None),
+                                                          ("spherical", True, STOP_AFTER_S)])
+def test_AC_16_2_only_a_panoramas_final_image_is_wrapped(tmp_path, probe, monkeypatch, lens, denoise, stop_after_s):
+    """The wrap is for a denoised Spherical job's finished image alone: a pinhole, a Depth of field and a Fisheye job (drawn
+    as the Default lens) that are denoised, a Spherical one that is not, and a denoised Spherical one that was stopped
+    (ruling R17: not denoised at all) never ask for it."""
     def refuse(*args, **kwargs):
         raise AssertionError("wrapped_denoise was called")
 
     monkeypatch.setattr(engine, "wrapped_denoise", refuse)
     extra = {"lens_radius_m": 0.05, "focus_distance_m": 1.0} if lens == "normal" else {}
     shape = {"width": 64, "height": 32} if lens == "spherical" else {}
-    done, _, _ = render(package(tmp_path / "job", lens=lens, **shape, **extra), probe, device="cpu", denoise=denoise)
+    quality = LONG_RENDER if stop_after_s else None  # a render only stop() ends
+    done, _, _ = render(package(tmp_path / "job", quality, lens=lens, **shape, **extra), probe, device="cpu",
+                        denoise=denoise, stop_after_s=stop_after_s)
     assert done["type"] == "done", done
+    assert done["stopped"] is (stop_after_s is not None)
+    if stop_after_s:
+        assert "stopped: not denoised" in done["notes"]
 
 
 def test_AC_16_2_final_png_of_a_panorama_is_its_final_npz_toned(tmp_path, probe):
@@ -1793,6 +1801,48 @@ def test_AC_16_2_final_png_of_a_panorama_is_its_final_npz_toned(tmp_path, probe)
     runs = [index for index, line in enumerate(lines) if "Applying single OIDN" in line]
     exr = next(index for index, line in enumerate(lines) if "Outputting film:" in line and "final.exr" in line)
     assert len(runs) == 2 and runs[0] < exr < runs[1]  # LuxCore's own run saves the EXR; the padded film's follows
+
+
+def test_AC_16_2_a_panorama_whose_wrap_fails_keeps_lux_cores_own_denoise(tmp_path, probe, monkeypatch):
+    """The wrap runs after LuxCore's own denoise has the whole image: when it fails (out of memory, the stub session not
+    finishing) the job still ends `done`, final.npz holds LuxCore's own denoised radiance (the pixels final.exr was
+    saved from), final.png is that toned, and one note says why the edges are not wrapped."""
+    own = []
+    write_final = RenderJob._write_final
+
+    def spy(self, session, *args, **kwargs):
+        film = session.GetFilm()
+        image = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, image, engine.LINEAR)
+        own.append(image[::-1].copy())
+        del film  # a kept film would keep the session alive
+        return write_final(self, session, *args, **kwargs)
+
+    def fail(*args, **kwargs):
+        raise MemoryError("the padded film")
+
+    monkeypatch.setattr(RenderJob, "_write_final", spy)
+    monkeypatch.setattr(engine, "wrapped_denoise", fail)
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder, lens="spherical", width=64, height=32), probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    assert done["notes"] == [engine.PANORAMA_WRAP_NOTE.format(reason="MemoryError: the padded film")]
+    assert np.array_equal(LinearImage.load(folder / "final.npz").radiance, own[0])
+    assert_png_is_the_toned_npz(done, folder)
+    assert (folder / "final.exr").is_file()
+
+
+def test_AC_16_2_a_stub_session_that_does_not_finish_raises(monkeypatch):
+    """The stub session's one sample takes milliseconds: a session still running after _WRAP_SESSION_TIMEOUT_S ends in a
+    TimeoutError (the engine then keeps LuxCore's own denoise)."""
+    monkeypatch.setattr(engine, "_WRAP_SESSION_TIMEOUT_S", -1.0)  # already over at the first look
+    properties = pyluxcore.Properties()
+    for name, value in {"film.width": 8, "film.height": 6, "film.opencl.enable": False,
+                        "film.outputs.0.type": "RGB", "film.outputs.0.filename": "rgb.exr"}.items():
+        properties.Set(pyluxcore.Property(name, value))
+    devices.init_luxcore()
+    with pytest.raises(TimeoutError, match="did not finish one sample"):
+        engine.wrapped_denoise(pyluxcore.Film(properties, True, False), 3, 0.0)
 
 
 def test_AC_16_2_the_padded_film_carries_every_radiance_group_of_the_job(tmp_path, probe, monkeypatch):

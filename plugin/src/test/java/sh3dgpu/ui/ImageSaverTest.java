@@ -5,12 +5,14 @@ package sh3dgpu.ui;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,15 +32,21 @@ import javax.imageio.metadata.IIOMetadata;
 import javax.imageio.metadata.IIOMetadataNode;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 import org.w3c.dom.Node;
+import org.xml.sax.InputSource;
+import sh3dgpu.PanoramaTags;
 import sh3dgpu.exporter.ExportConfig;
 
 /**
  * Save... writes the rendered image as PNG or JPEG at full resolution (AC-08-1), through a temporary file in the
  * target's folder that is moved over the target. Writing and reading go through ImageIO, which works headless.
+ * A Spherical render's file also carries the GPano 360-degree tags (AC-16-2), read back by {@link PanoramaTags}.
  */
 class ImageSaverTest {
   private static final int MID_GREY = 128;
@@ -253,5 +261,127 @@ class ImageSaverTest {
   void aNullImageIsRefusedBeforeAnythingIsWritten() throws IOException {
     assertThrows(NullPointerException.class, () -> ImageSaver.save(null, folder.resolve("render.png"), config));
     assertEquals(Collections.emptyList(), names(folder));
+  }
+
+  // ---- AC-16-2: the panorama's 360-degree tags ----
+
+  private static final String GPANO_NAMESPACE = "http://ns.google.com/photos/1.0/panorama/";
+  private static final String RDF_NAMESPACE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+  /** The rdf:Description of an XMP packet, parsed as XML with namespaces (the packet must be well-formed). */
+  private static Element description(String xmp) throws Exception {
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    factory.setNamespaceAware(true);
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+    Document document = factory.newDocumentBuilder().parse(new InputSource(new StringReader(xmp)));
+    assertEquals("xmpmeta", document.getDocumentElement().getLocalName(), "the packet's root is x:xmpmeta");
+    assertEquals("adobe:ns:meta/", document.getDocumentElement().getNamespaceURI());
+    assertEquals(1, document.getElementsByTagNameNS(RDF_NAMESPACE, "Description").getLength());
+    return (Element) document.getElementsByTagNameNS(RDF_NAMESPACE, "Description").item(0);
+  }
+
+  private static String gpano(Element description, String name) {
+    assertTrue(description.hasAttributeNS(GPANO_NAMESPACE, name), "GPano:" + name + " is missing");
+    return description.getAttributeNS(GPANO_NAMESPACE, name);
+  }
+
+  /** The two images have the same size and the same pixels (a PNG is lossless). */
+  private static void assertSamePixels(BufferedImage expected, BufferedImage actual) {
+    assertEquals(expected.getWidth(), actual.getWidth());
+    assertEquals(expected.getHeight(), actual.getHeight());
+    for (int y = 0; y < expected.getHeight(); y++) {
+      for (int x = 0; x < expected.getWidth(); x++) {
+        assertEquals(expected.getRGB(x, y), actual.getRGB(x, y), "pixel " + x + "," + y);
+      }
+    }
+  }
+
+  @Tag("AC-16-2")
+  @Test
+  void AC_16_2_aPanoramaPngCarriesTheGPanoXmpInAnITXtChunk() throws IOException {
+    BufferedImage image = noise(512, 256);
+    Path png = folder.resolve("panorama.png");
+
+    ImageSaver.save(image, png, config, true);
+
+    assertEquals(ImageSaver.gpanoXmp(512, 256), PanoramaTags.xmp(png));
+    BufferedImage back = ImageIO.read(png.toFile());
+    assertNotNull(back, "PNG not readable");
+    assertSamePixels(image, back);
+    assertEquals(Collections.singletonList("panorama.png"), names(folder), "no temporary file is left");
+  }
+
+  @Tag("AC-16-2")
+  @Test
+  void AC_16_2_aPanoramaJpegCarriesTheGPanoXmpInAnApp1Segment() throws IOException {
+    BufferedImage image = noise(512, 256);
+    Path jpg = folder.resolve("panorama.jpg");
+
+    ImageSaver.save(image, jpg, config, true);
+
+    byte[] bytes = Files.readAllBytes(jpg);
+    assertEquals(0xFF, bytes[0] & 0xFF, "SOI");
+    assertEquals(0xD8, bytes[1] & 0xFF, "SOI");
+    assertEquals(0xFF, bytes[2] & 0xFF, "the JFIF APP0 follows SOI");
+    assertEquals(0xE0, bytes[3] & 0xFF, "the JFIF APP0 follows SOI");
+    assertEquals("JFIF", new String(bytes, 6, 4, StandardCharsets.US_ASCII));
+    int app0Length = ((bytes[4] & 0xFF) << 8) | (bytes[5] & 0xFF);
+    int app1 = 4 + app0Length;   // the marker, then the length (which counts itself)
+    assertEquals(0xFF, bytes[app1] & 0xFF, "the XMP APP1 follows the APP0");
+    assertEquals(0xE1, bytes[app1 + 1] & 0xFF, "the XMP APP1 follows the APP0");
+    int app1Length = ((bytes[app1 + 2] & 0xFF) << 8) | (bytes[app1 + 3] & 0xFF);
+    String header = "http://ns.adobe.com/xap/1.0/\0";
+    assertEquals(header, new String(bytes, app1 + 4, header.length(), StandardCharsets.US_ASCII));
+    assertEquals(app1Length - 2 - header.length(),
+        ImageSaver.gpanoXmp(512, 256).getBytes(StandardCharsets.UTF_8).length, "the segment holds the whole packet");
+    assertEquals(ImageSaver.gpanoXmp(512, 256), PanoramaTags.xmp(jpg));
+
+    BufferedImage back = ImageIO.read(jpg.toFile());
+    assertNotNull(back, "JPEG not readable");
+    assertEquals(512, back.getWidth());
+    assertEquals(256, back.getHeight());
+    assertEquals("0", jpegProcess(jpg), "baseline JPEG (SOF0)");
+    float quality = (float) config.tunable("client.jpegQuality");
+    long size = Files.size(jpg) - (2 + app1Length);   // without the tags, as the other JPEG checks measure it
+    assertTrue(size > referenceJpegSize(image, quality - 0.1f), "below the configured quality: " + size);
+    assertTrue(size < referenceJpegSize(image, Math.min(1f, quality + 0.05f)),
+        "above the configured quality: " + size);
+    assertEquals(Collections.singletonList("panorama.jpg"), names(folder), "no temporary file is left");
+  }
+
+  @Tag("AC-16-2")
+  @Test
+  void AC_16_2_anImageThatIsNotAPanoramaGetsNoTags() throws IOException {
+    BufferedImage image = noise(64, 32);
+    for (String name : new String[] {"a.png", "b.jpg", "c.JPEG"}) {
+      Path threeArguments = folder.resolve("three-" + name);
+      Path notPanorama = folder.resolve("false-" + name);
+
+      ImageSaver.save(image, threeArguments, config);
+      ImageSaver.save(image, notPanorama, config, false);
+
+      assertNull(PanoramaTags.xmp(threeArguments), "the three-argument save of " + name);
+      assertNull(PanoramaTags.xmp(notPanorama), "panorama false for " + name);
+      assertNotNull(ImageIO.read(threeArguments.toFile()), name);
+    }
+  }
+
+  @Tag("AC-16-2")
+  @Test
+  void AC_16_2_theGPanoPacketNamesTheImagesOwnSize() throws Exception {
+    Element description = description(ImageSaver.gpanoXmp(1024, 512));
+
+    assertEquals("equirectangular", gpano(description, "ProjectionType"));
+    assertEquals("True", gpano(description, "UsePanoramaViewer"));
+    assertEquals("1024", gpano(description, "FullPanoWidthPixels"));
+    assertEquals("512", gpano(description, "FullPanoHeightPixels"));
+    assertEquals("1024", gpano(description, "CroppedAreaImageWidthPixels"));
+    assertEquals("512", gpano(description, "CroppedAreaImageHeightPixels"));
+    assertEquals("0", gpano(description, "CroppedAreaLeftPixels"));
+    assertEquals("0", gpano(description, "CroppedAreaTopPixels"));
+
+    Element other = description(ImageSaver.gpanoXmp(3000, 1500));
+    assertEquals("3000", gpano(other, "FullPanoWidthPixels"));
+    assertEquals("1500", gpano(other, "CroppedAreaImageHeightPixels"));
   }
 }

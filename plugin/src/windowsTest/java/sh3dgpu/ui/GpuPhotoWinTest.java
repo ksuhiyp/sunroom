@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sh3dgpu.WinTestKit.CONFIG;
 import static sh3dgpu.WinTestKit.HEIGHT;
 import static sh3dgpu.WinTestKit.JOB_LIMIT_S;
+import static sh3dgpu.WinTestKit.OUT;
 import static sh3dgpu.WinTestKit.STAGE;
 import static sh3dgpu.WinTestKit.WIDTH;
 import static sh3dgpu.WinTestKit.alive;
@@ -40,10 +41,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import sh3dgpu.PanoramaTags;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.WinTestKit.RecordingView;
 import sh3dgpu.WinTestKit.SpyRenderer;
@@ -180,6 +183,69 @@ class GpuPhotoWinTest {
     assertEquals(expected[0], fisheye.getWidth(), "TH-25: a fisheye keeps the width");
     assertEquals(expected[1], fisheye.getHeight(), "TH-25: a fisheye image is square");
     assertEquals(fisheye.getWidth(), fisheye.getHeight(), "square");
+  }
+
+  // ---- AC-05-1, AC-16-2 ----
+
+  /**
+   * Example7 seen through the Spherical lens at 1024 wide, Standard: the image is 2:1 as {@link PhotoSize#rendered}
+   * says, the controller calls it a panorama, and Save… (through {@link ImageSaver}) writes the GPano tags into its PNG
+   * and its JPEG. The two files stay in {@code sunroom.out/panorama/} (copied to {@code plugin/build/windows-out/
+   * panorama/}) for the viewer page and the look verdict.
+   */
+  @Test
+  @Tag("slow")
+  @Tag("AC-05-1")
+  @Tag("AC-16-2")
+  void AC_05_1_AC_16_2_aSphericalRenderIs2To1AndItsSavedFilesCarryThePanoramaTags() throws Exception {
+    startRenderer();
+    Home home = WinTestKit.readGolden(EXAMPLE7);
+    RecordingView view = new RecordingView();
+    GpuPhotoController controller = open(home, view);
+    onEdt(() -> {
+      home.getCamera().setLens(Camera.Lens.SPHERICAL);
+      return null;
+    });
+
+    double renderSeconds = renderToTheEnd(controller, view, WIDTH, HEIGHT, "standard");
+    BufferedImage image = onEdt(controller::image);
+    boolean panorama = onEdt(controller::imageIsPanorama);
+    int[] expected = PhotoSize.rendered(Camera.Lens.SPHERICAL, WIDTH, HEIGHT, CONFIG);
+    Path folder = OUT.resolve("panorama");
+    Files.createDirectories(folder);
+    Path png = folder.resolve("example7-panorama.png");
+    Path jpg = folder.resolve("example7-panorama.jpg");
+    if (panorama) {
+      ImageSaver.save(image, png, CONFIG, true);
+      ImageSaver.save(image, jpg, CONFIG, true);
+    }
+    String packet = ImageSaver.gpanoXmp(expected[0], expected[1]);
+    BufferedImage pngBack = panorama ? ImageIO.read(png.toFile()) : null;
+    BufferedImage jpgBack = panorama ? ImageIO.read(jpg.toFile()) : null;
+
+    Map<String, Object> metrics = new LinkedHashMap<String, Object>();
+    metrics.put("requested", WIDTH + "x" + HEIGHT);
+    metrics.put("expected", expected[0] + "x" + expected[1]);
+    metrics.put("image", image.getWidth() + "x" + image.getHeight());
+    metrics.put("render_s", round3(renderSeconds));
+    metrics.put("imageIsPanorama", panorama);
+    metrics.put("png", pngBack == null ? null : pngBack.getWidth() + "x" + pngBack.getHeight());
+    metrics.put("jpg", jpgBack == null ? null : jpgBack.getWidth() + "x" + jpgBack.getHeight());
+    metrics.put("pngTagsEqual", panorama && packet.equals(PanoramaTags.xmp(png)));
+    metrics.put("jpgTagsEqual", panorama && packet.equals(PanoramaTags.xmp(jpg)));
+    writeMetrics("AC-05-1-AC-16-2-panorama", metrics);
+
+    assertEquals(1024, expected[0], "rendered at the width asked");
+    assertEquals(512, expected[1], "a Spherical image is 2:1");
+    assertEquals(expected[0], image.getWidth(), "the image has the lens's width");
+    assertEquals(expected[1], image.getHeight(), "the image is 2:1");
+    assertTrue(panorama, "the image of a Spherical job is a panorama");
+    assertEquals(expected[0], pngBack.getWidth(), "the saved PNG is at full size");
+    assertEquals(expected[1], pngBack.getHeight());
+    assertEquals(expected[0], jpgBack.getWidth(), "the saved JPEG is at full size");
+    assertEquals(expected[1], jpgBack.getHeight());
+    assertEquals(packet, PanoramaTags.xmp(png), "the PNG carries the GPano tags");
+    assertEquals(packet, PanoramaTags.xmp(jpg), "the JPEG carries the GPano tags");
   }
 
   // ---- AC-05-3 ----

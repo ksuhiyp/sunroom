@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.ui;
 
+import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -147,6 +148,11 @@ public final class GpuPhotoController {
   /** The other home whose job holds the renderer, or null; always null while this home has a job. */
   private String busyElsewhere;
   private BufferedImage image;
+  /**
+   * Whether {@link #image}, when there is one, came from a job whose snapshot's camera lens was Spherical: set by
+   * {@link #render} from the snapshot (the home's lens may change afterwards) and kept through the job's re-tones.
+   */
+  private boolean imageIsPanorama;
   private int progress;
   private String samples = "";
   /** How the last job ended, and its elapsed time when it did. */
@@ -270,6 +276,7 @@ public final class GpuPhotoController {
     job = started;
     forgetToneFolder();   // the last job's image goes: a re-tone of it that is still out is ignored
     image = null;
+    imageIsPanorama = snapshot.home().getCamera().getLens() == Camera.Lens.SPHERICAL;
     progress = -1;
     samples = "";
     message = null;
@@ -343,6 +350,15 @@ public final class GpuPhotoController {
   /** The image shown: the latest preview, or the final image; null when there is none. What Save writes. */
   public BufferedImage image() {
     return image;
+  }
+
+  /**
+   * Whether {@link #image} is a panorama: it came from a job whose camera's lens was Spherical when Render was
+   * clicked, whatever the home's lens is now, and through that job's re-tones (AC-16-2). False with no image. Save…
+   * writes the 360-degree tags into such an image's file.
+   */
+  public boolean imageIsPanorama() {
+    return image != null && imageIsPanorama;
   }
 
   // ---- on the worker ----

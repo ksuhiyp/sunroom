@@ -596,12 +596,13 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       saved.completeExceptionally(new IllegalStateException("There is no image to save"));
       return saved;
     }
+    boolean panorama = controller.imageIsPanorama();   // the image's own job's lens, read with the image (AC-16-2)
     saving = true;
     saveButton.setEnabled(false);
     Thread thread = new Thread(() -> {
       Throwable failure = null;
       try {
-        ImageSaver.save(image, target, config);   // the image is never drawn into once shown (ViewState)
+        ImageSaver.save(image, target, config, panorama);   // the image is never drawn into once shown (ViewState)
       } catch (Throwable thrown) {   // out of memory included: it must reach the user
         failure = thrown;
         if (!(thrown instanceof IOException)) {

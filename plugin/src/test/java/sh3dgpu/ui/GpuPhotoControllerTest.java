@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Wall;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1377,6 +1378,53 @@ class GpuPhotoControllerTest {
     assertEquals("Brightness:", label("GPU_PHOTO.brightnessLabel"));
     assertEquals("+0.3 EV", format("GPU_PHOTO.brightnessValue", "+0.3"));
     assertEquals("Auto", label("GPU_PHOTO.auto"));
+  }
+
+  // ---- AC-16-2: the image's own lens decides its tags (Review Focus 5) ----
+
+  @Test
+  @Tag("AC-16-2")
+  void AC_16_2_theImageIsAPanoramaWhenItsJobsLensIsSpherical() throws Exception {
+    open(controller, gpuHello());
+    assertFalse(panorama(), "no image is shown");
+
+    onEdt(() -> home.getCamera().setLens(Camera.Lens.SPHERICAL));
+    ScriptedRenderer.Sent spherical = render();
+    assertFalse(panorama(), "the job has no image yet");
+    frame(spherical, 1, 8, 64, 12, RED);
+    assertTrue(panorama(), "a preview of a Spherical job");
+    Path png = finish(spherical, BLUE, 0.0);
+    assertTrue(panorama(), "its final image");
+
+    onEdt(() -> home.getCamera().setLens(Camera.Lens.PINHOLE));   // changed in SH3D after the render
+    assertTrue(panorama(), "the image keeps its own job's lens, not the home's now");
+    onEdt(() -> controller.setExposure(1.0));
+    writePng(png, RED);
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()), "the image was re-toned");
+    assertTrue(panorama(), "a re-tone of the Spherical job's image");
+
+    ScriptedRenderer.Sent pinhole = render();
+    assertFalse(panorama(), "the new job has no image yet");
+    frame(pinhole, 1, 8, 64, 12, GREEN);
+    assertFalse(panorama(), "a preview of a Pinhole job");
+    Path pinholePng = finish(pinhole, BLUE, 1.0);
+    assertFalse(panorama(), "its final image");
+
+    onEdt(() -> home.getCamera().setLens(Camera.Lens.SPHERICAL));   // the other way round
+    assertFalse(panorama(), "the home's lens is not the image's");
+    onEdt(() -> controller.setExposure(0.0));
+    writePng(pinholePng, RED);
+    renderer.retones.get(1).answer(pinholePng);
+    settle();
+    assertFalse(panorama(), "a re-tone of the Pinhole job's image");
+  }
+
+  private boolean panorama() throws Exception {
+    boolean[] panorama = new boolean[1];
+    onEdt(() -> panorama[0] = controller.imageIsPanorama());
+    return panorama[0];
   }
 
   // ---- helpers ----

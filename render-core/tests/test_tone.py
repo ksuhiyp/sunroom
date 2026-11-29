@@ -908,3 +908,124 @@ def test_AC_12_3_a_non_finite_colour_stays_black_when_the_paint_factor_dims_it()
     plain = tone.display(replace(spoiled, sky_paint_factor=1.0), 0.0, TUNABLES)[0]
     dimmed = tone.display(replace(spoiled, sky_paint_factor=PAINT_FACTOR), 0.0, TUNABLES)[0]
     assert (plain[0, 1:3] == 0).all() and (dimmed[0, 1:3] == 0).all()
+
+
+# ---- Plan 7 Task 3: the glow of a lamp's glass over the painted sky (BL-001) ----
+GLOW = (0.6, 0.4, 0.2)  # a warm glow G, linear: it shows over the picture at the test's exposures, unclipped
+GLOWING = (slice(0, 1), slice(1, 4))  # the window's first row glows, its second does not
+
+
+def with_glow(radiance, coverage=1.0, glow=GLOW, tonemap="auto", sky=SKY_RADIANCE):
+    """`radiance` + G over GLOWING, with the sky layers over WINDOW (`with_sky`) and `sky_glow` G there (0 elsewhere)."""
+    layer = np.zeros((*SHAPE, 3), dtype=np.float32)
+    layer[GLOWING] = glow
+    glowing = radiance.copy()
+    glowing[GLOWING] += layer[GLOWING]
+    return replace(with_sky(glowing, coverage, sky=sky, tonemap=tonemap), sky_glow=layer)
+
+
+def glow_over(codes, glow, scale, tonemap="filmic"):
+    """The composite's formula (module docstring): 255 srgb(min(1, lin(c / 255) + lin(curve(scale G))))."""
+    toned = tone.srgb_decode(tone._curve(np.float32(scale) * np.asarray(glow, dtype=np.float32), tonemap, None))
+    return tone.srgb_encode(np.minimum(1, tone.srgb_decode(codes.astype(np.float64) / 255) + toned)) * 255
+
+
+@pytest.mark.parametrize("tonemap", tone.TONEMAPS)
+def test_BL_001_the_glow_is_added_over_the_painted_sky_and_never_darkens_it(tonemap):
+    """At coverage 1 every channel's code is at least the painted sky's alone (`sky_glow` zero), and above it where G is
+    above 0, by the composite's formula (within a code); at coverage 0.5 the background is toned from the radiance less G
+    (and less S), then the glow added over the blend; a `sky_glow` of 0 everywhere tones byte for byte as None; and below
+    the horizon the painted sky behind the glass is dimmed in linear light as a window's is (spec section 6.1 step 4),
+    the glow added over it."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    glowing = with_glow(radiance, tonemap=tonemap)
+    alone = replace(glowing, sky_glow=np.zeros((*SHAPE, 3), dtype=np.float32))
+    for exposure in (-1.0, 0.0, 1.0):
+        rgb, auto = tone.display(glowing, exposure, TUNABLES)
+        painted, _ = tone.display(alone, exposure, TUNABLES)
+        assert (rgb.astype(int) >= painted.astype(int)).all()
+        assert (rgb[GLOWING].astype(int).sum(axis=-1) > painted[GLOWING].astype(int).sum(axis=-1)).all()  # it shows
+        assert np.array_equal(rgb[1, 1:4], painted[1, 1:4])  # no glow there: the painted sky as it is
+        wanted = glow_over(painted[GLOWING], GLOW, 2.0 ** (auto + exposure), tonemap)
+        assert np.abs(rgb[GLOWING].astype(float) - wanted).max() <= 1, (tonemap, exposure)
+        plain = replace(glowing, radiance=radiance, sky_glow=None)
+        assert np.array_equal(painted, tone.display(plain, exposure, TUNABLES)[0])  # G 0 everywhere: as without it
+
+    if tonemap != "auto":  # auto's exposure is the image's own; the formula at part coverage is checked on the other two
+        frame, coverage = 0.4, 0.5
+        radiance = grey(frame)
+        radiance[WINDOW] = (1 - coverage) * frame + coverage * SKY_RADIANCE
+        rgb, _ = tone.display(with_glow(radiance, coverage, tonemap=tonemap), 0.0, TUNABLES)
+        toned, _ = tone.display(image(grey(frame), tonemap), 0.0, TUNABLES)
+        blend = (1 - coverage) * toned[GLOWING].astype(float) + coverage * picture_8_bit()
+        assert np.abs(rgb[GLOWING] - glow_over(blend, GLOW, 1.0, tonemap)).max() <= 1.0, tonemap
+        assert np.abs(rgb[1, 1:4] - ((1 - coverage) * toned[1, 1:4].astype(float) + coverage * picture_8_bit())).max() <= 1.0
+
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    plain = replace(with_glow(radiance, tonemap=tonemap), sky_paint_factor=1.0)
+    dimmed = replace(with_glow(radiance, tonemap=tonemap), sky_paint_factor=PAINT_FACTOR)
+    window = tone.display(replace(with_sky(radiance, tonemap=tonemap), sky_paint_factor=PAINT_FACTOR), 0.0, TUNABLES)[0]
+    rgb, auto = tone.display(dimmed, 0.0, TUNABLES)
+    assert np.array_equal(rgb[1, 1:4], window[1, 1:4])  # behind the glass where it does not glow: a window's dimming
+    wanted = glow_over(window[GLOWING], GLOW, 2.0 ** auto, tonemap)
+    assert np.abs(rgb[GLOWING].astype(float) - wanted).max() <= 1
+    assert (rgb[GLOWING].astype(int) <= tone.display(plain, 0.0, TUNABLES)[0][GLOWING].astype(int)).all()
+
+
+def test_BL_001_the_glow_is_white_balanced_with_the_radiance():
+    """With a white point the glow is adapted as the radiance is (M G): a warm glow over a warm white point comes out as
+    the same glow's radiance adapted, within a code of the formula."""
+    radiance = grey(0.5)
+    radiance[WINDOW] = SKY_RADIANCE
+    w = np.float32([1.2, 1.0, 0.7])
+    w /= np.float32(tone._REC709) @ w
+    glowing = replace(with_glow(radiance), white_point=w, metered_luminance=0.18)
+    alone = replace(glowing, sky_glow=np.zeros((*SHAPE, 3), dtype=np.float32))
+    rgb, auto = tone.display(glowing, 0.0, TUNABLES)
+    painted, _ = tone.display(alone, 0.0, TUNABLES)
+    m = tone.adaptation_matrix(w, D).T.astype(np.float32)
+    wanted = glow_over(painted[GLOWING], np.float32(GLOW) @ m, 2.0 ** auto, "auto")
+    assert np.abs(rgb[GLOWING].astype(float) - wanted).max() <= 1
+
+
+V070_TONED = {-0.5: "fd7385cc29c6a234c505683ebcac2eefc1eb0692bc7a897564cc95d42e48a903",
+              0.0: "4923ca10c83d06cbc523c572464153ae0b5cfcfe3f960a758cd68b1da7abe789",
+              0.8: "b0bd149f994b59fe00e6c3af263fb5eb9e5999276aae0e8ba6ec74a3a5ec4080"}  # renderer 0.7.0's final.png
+
+
+def v070_layers():
+    """A renderer 0.7.0 final.npz: sky layers with part-covered rims, a white point, a reading, a paint factor; no glow."""
+    rng = np.random.default_rng(707)
+    height, width = 24, 32
+    sky = np.zeros((height, width), dtype=np.float32)
+    sky[4:12, 6:20], sky[3, 6:20], sky[12, 6:20] = 1.0, 0.4, 0.7
+    w = np.float32([1.1, 1.0, 0.8])
+    w /= np.float32([0.2126, 0.7152, 0.0722]) @ w
+    return {"radiance": (rng.random((height, width, 3)) * 300).astype(np.float32), "tonemap": np.array("auto"),
+            "sky_mask": sky, "sky_colour": np.broadcast_to(np.float32([0.4, 0.6, 0.9]), (height, width, 3)).copy(),
+            "sky_radiance": (sky[..., None] * np.float32([9000, 12000, 16000])).astype(np.float32),
+            "sky_transmission": (sky > 0).astype(np.float32), "white_point": w.astype(np.float32),
+            "metered_luminance": np.array(120.0), "sky_paint_factor": np.array(0.6)}
+
+
+def test_BL_001_a_0_7_0_final_npz_retones_as_before(tmp_path):
+    """A final.npz of renderer 0.7.0 (no `sky_glow`) loads it as None, and engine.retone writes the final.png 0.7.0 wrote
+    from it (its digests, taken with 0.7.0's code), at every exposure."""
+    import hashlib
+
+    from PIL import Image
+
+    from sunroom_render import engine
+    from sunroom_render.config import load_config
+
+    folder = tmp_path / "v070"
+    folder.mkdir()
+    with open(folder / "final.npz", "wb") as file:
+        np.savez(file, **v070_layers())
+    assert LinearImage.load(folder / "final.npz").sky_glow is None
+    for exposure, digest in V070_TONED.items():
+        assert engine.retone(folder, exposure, load_config())["image"] == str(folder / "final.png")
+        with Image.open(folder / "final.png") as png:
+            assert hashlib.sha256(np.asarray(png.convert("RGB")).tobytes()).hexdigest() == digest, exposure

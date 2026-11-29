@@ -42,6 +42,18 @@ srgb(T x lin(D)). Below the horizon (Plan 6, spec §6.6) the image carries the t
 (`sky_paint_factor`, sky_factors.paint_factor, recorded in final.npz so a re-tone reproduces it): D is then dimmed by f in
 linear light too, srgb(f x lin(D)), after the glass variant; at f = 1, or with no factor (every file of 0.6.0 and before),
 D is shown as it is.
+
+Behind a lamp's glowing glass before a window (BL-001, renderer 0.8.0) the sky is painted as behind a window's glass: the
+sky layers cover the glass's pixels with the picture's colour in the glass's hue, and S there is the radiance less the
+glow. The image carries that glow G (`sky_glow`, sky_layers.read_sky_layers). G is white-balanced with the radiance (M,
+the same adaptation), taken out of the radiance (after the exposure: scale x M x G) before the sky's take-out, so the
+background of a pixel the glass covers in part is toned without it, and added back after the sky is painted, toned by the
+same curve and added in display-linear light, clipped at 1:
+
+    c = 255 · srgb(min(1, lin(c / 255) + lin(curve(scale · M · G))))
+
+so the glass is never darker than the painted sky alone, the glow still shows on it, and only the pixels where G is above
+0 are touched (an image whose G is 0 everywhere, or None, tones as before, byte for byte).
 """
 import math
 
@@ -223,6 +235,11 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     unlit = image.unlit_mask is not None and image.unlit_colour is not None
     sky = image.sky_mask is not None and image.sky_colour is not None
     radiance, sky_radiance, auto = image.radiance, image.sky_radiance, 0.0
+    glow = image.sky_glow if sky else None
+    glowing = None
+    if glow is not None:
+        glowing = np.nan_to_num(glow, nan=0.0, posinf=0.0, neginf=0.0).max(axis=-1) > 0
+        glow = glow[glowing] if glowing.any() else None  # only those pixels are touched: the rest tone as without it
     if image.tonemap == "auto":
         degree = _degree(image, tunables)
         if degree:
@@ -232,6 +249,8 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
             radiance = radiance @ m
             if sky and sky_radiance is not None:
                 sky_radiance = sky_radiance @ m
+            if glow is not None:
+                glow = glow @ m
         average = image.metered_luminance
         if average is None:
             average = log_average_luminance(np.maximum(radiance, 0), tunables, left_out(image))
@@ -239,6 +258,9 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     scale = np.float32(2.0 ** (auto + exposure_ev))
     scaled = radiance * scale
     np.nan_to_num(scaled, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+    if glow is not None:
+        glow = np.nan_to_num(glow * scale, nan=0.0, posinf=0.0, neginf=0.0)
+        scaled[glowing] = np.maximum(scaled[glowing] - glow, 0)
     unlit_coverage = np.clip(image.unlit_mask, 0, 1) if unlit else None  # a NaN stays NaN: it covers nothing below
     coverage = unlit_coverage
     if sky:
@@ -255,6 +277,8 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
         _put_back_unlit(encoded, unlit_coverage, image.unlit_colour)
     if sky:
         _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image))
+    if glow is not None:
+        _add_the_glow(encoded, glowing, glow, image.tonemap, curve)
     return dither_quantise(encoded, coverage), auto
 
 
@@ -361,6 +385,15 @@ def _put_back_sky(encoded: np.ndarray, seen: np.ndarray, sky_coverage: np.ndarra
     weight = sky_coverage[seen][:, None]
     own = np.clip(np.nan_to_num(colour[seen], nan=0.0, posinf=0.0, neginf=0.0), 0, 1) * 255
     encoded[seen] += weight * (own - background)
+
+
+def _add_the_glow(encoded: np.ndarray, glowing: np.ndarray, glow: np.ndarray, tonemap: str, curve: str | None) -> None:
+    """Adds the glow of a lamp's glass back over the painted sky (BL-001, module docstring): at the `glowing` pixels of
+    `encoded` (sRGB x 255, float, changed in place), c = 255 srgb(min(1, lin(c / 255) + lin(curve(glow)))), `glow` the
+    exposed, white-balanced glow of those pixels (scale x M x G), toned by the image's own curve."""
+    toned = srgb_decode(_curve(np.maximum(glow, 0), tonemap, curve))
+    here = srgb_decode(np.clip(encoded[glowing] / 255, 0, 1))
+    encoded[glowing] = srgb_encode(np.minimum(1, here + toned)) * 255
 
 
 def _unweight_background(scaled: np.ndarray, coverage: np.ndarray) -> None:

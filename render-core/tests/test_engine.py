@@ -24,7 +24,7 @@ from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
 from sunroom_render.linear_image import LinearImage
-from sunroom_render.materials import UNLIT_ID
+from sunroom_render.materials import STOP_GLASS_ID, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render import scene_loader
 from sunroom_render.scene_loader import SKY_MARKER_GROUP, _screen_window, camera_fov_deg
@@ -844,7 +844,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
         without = time.perf_counter() - started
         started = time.perf_counter()
         layers = sky_layers.read_sky_layers(film, view)
-        tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers), 0.0, TUNABLES)
+        tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers[:4], sky_glow=layers.glow), 0.0, TUNABLES)
         best_extra = min(best_extra, time.perf_counter() - started - without)
     assert layers[0].max() == pytest.approx(1.0)  # the window's sky is there
     print(f"sky view once per job {per_job:.3f} s; extra per 1024 x 768 preview {best_extra:.3f} s")
@@ -2047,6 +2047,31 @@ def test_AC_31_5_film_outputs_always_number_indirect_diffuse(tmp_path, denoise, 
     assert all(f"film.outputs.{n}.filename" in outputs for n in numbers)
 
 
+@pytest.mark.parametrize("denoise", [False, True])
+def test_BL_001_the_behind_glass_outputs_follow_the_skys_and_are_numbered_once(tmp_path, denoise):
+    """With every flag the numbers run 0 to n - 1 once each and the three stop-glass outputs come right after the sky's
+    RADIANCE_GROUP, in order: the second marker's group, the stop-glass object id mask, the glow's group. Without
+    `behind_glass` the outputs are exactly 0.7.0's (the same properties as a call without it)."""
+    outputs = engine.film_outputs(tmp_path, denoise, True, True, behind_glass=True)
+    numbers = sorted({int(name.split(".")[2]) for name in outputs})
+    assert numbers == list(range(len(numbers)))
+    kinds = [(outputs[f"film.outputs.{n}.type"], outputs.get(f"film.outputs.{n}.id")) for n in numbers]
+    sky = kinds.index(("RADIANCE_GROUP", scene_loader.SKY_MARKER_GROUP))
+    assert kinds[sky + 1:] == [("RADIANCE_GROUP", scene_loader.SKY_MARKER2_GROUP), ("OBJECT_ID_MASK", STOP_GLASS_ID),
+                               ("RADIANCE_GROUP", scene_loader.GLOW_GROUP)]
+    assert ("MATERIAL_ID_MASK", UNLIT_ID) in kinds  # the unlit mask, a kind of its own, at its own index
+    assert "INDIRECT_SPECULAR_TRANSMIT" not in [kind for kind, _ in kinds]
+    assert all(f"film.outputs.{n}.filename" in outputs for n in numbers)
+    for unlit, sky in product([False, True], repeat=2):  # 0.7.0's: 6 always, the normal, the unlit pair, the sky's group
+        plain = engine.film_outputs(tmp_path, denoise, unlit, sky, behind_glass=False)
+        assert plain == engine.film_outputs(tmp_path, denoise, unlit, sky)
+        types = [plain[f"film.outputs.{n}.type"] for n in range(6 + denoise + 2 * unlit + sky)]
+        assert len(plain) == 2 * len(types) + 1 + 2 * unlit + sky  # each a type and a file, the preview's index, the ids
+        assert "OBJECT_ID_MASK" not in types and types.count("RADIANCE_GROUP") == sky
+    assert len(engine.film_outputs(tmp_path, denoise, False, True, True)) == \
+        len(engine.film_outputs(tmp_path, denoise, False, True)) + 9
+
+
 def metered_calls(folder, probe, monkeypatch, **fixture):
     """Runs a CPU job of the fixture package and returns the (args, kwargs) of every white_point.meter call (the
     previews' and the final image's), each with the real meter's answer."""
@@ -2475,3 +2500,42 @@ def test_AC_12_3_a_0_6_0_final_npz_retones_as_before_through_the_engine(tmp_path
         rgb = png_rgb(folder / "final.png")
         assert np.array_equal(rgb, tone.display(replace(stored, sky_paint_factor=1.0), exposure, TUNABLES)[0])
         assert np.abs(rgb[5:11, 8:18].astype(float) - np.array([0.4, 0.6, 0.9]) * 255).max() <= 1  # undimmed
+
+
+# ---- Plan 7 Task 3: the sky behind a lamp's glowing glass before a window (BL-001) ----
+
+@pytest.mark.parametrize("denoise", [False, True])
+def test_BL_001_a_job_with_a_lamp_before_a_window_records_the_glow_and_a_retone_reproduces_it(tmp_path, probe, monkeypatch,
+                                                                                             denoise):
+    """Task 2's day fixture (the glowing globe 1 m before the open window, from SKY_VIEW, where it is seen against the sky)
+    as a tiny CPU job: final.npz's `sky_glow` is above 0 on the globe's painted sky and 0 where no sky is behind the glass;
+    every preview and the final image tone.display sees carry it; a re-tone at the job's exposure reproduces final.png
+    byte for byte (as test_AC_31_2_a_retone_at_the_same_exposure_reproduces_final_png asserts for every job)."""
+    import test_lamp_glow
+
+    toned = []
+    display = tone.display
+
+    def watched(image, *args, **kwargs):
+        toned.append(image.sky_glow is not None and image.sky_glow.max() > 0)
+        return display(image, *args, **kwargs)
+
+    monkeypatch.setattr(tone, "display", watched)
+    folder = tmp_path / "job"
+    width, height = 96, 72
+    path = fixturegen.make_package(folder, sun=True, sky_texture=test_lamp_glow.SKY_MAP, glass=False,
+                                   lamp_at=test_lamp_glow.DAY_LAMP_AT, lamp_body="glass", camera=test_lamp_glow.SKY_VIEW,
+                                   width=width, height=height)
+    done, events, _ = render(path, probe, device="cpu", denoise=denoise)
+    assert done["type"] == "done", done
+    image = LinearImage.load(folder / "final.npz")
+    assert image.sky_glow is not None and image.sky_glow.shape == (height, width, 3) and image.sky_glow.dtype == np.float32
+    glowing = image.sky_glow.max(axis=-1) > 0
+    assert glowing.sum() >= 10, glowing.sum()
+    assert (image.sky_mask[glowing] > 0).all() and image.sky_mask[glowing].max() == pytest.approx(1.0)
+    assert events.of("frame") and len(toned) >= len(events.of("frame")) + 1 and all(toned), toned  # previews, the final
+    assert_png_is_the_toned_npz(done, folder)
+    monkeypatch.setattr(tone, "display", display)
+    before = png_rgb(folder / "final.png")
+    assert engine.retone(folder, done["exposure"]["exposure_EV"], CONFIG)["image"] == str(folder / "final.png")
+    assert np.array_equal(png_rgb(folder / "final.png"), before)

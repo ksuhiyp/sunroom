@@ -14,19 +14,32 @@ glass passes. The composite blends the picture's colour in by the coverage; the 
 coverage, the product (about 0.6 behind SH3D's window glass) had put the glass's undenoised reflection of the room back
 at weight 0.4 in every pane: grain of 18.5 levels on Example7's pane and 8.2 on Tiny Flat's, where Plan 2 and SunFlow
 show about 0.3.
+
+Behind a lamp's glowing glass (BL-001; Plan 7 spec section 6.1): a camera ray that crosses stop-glass counts as bounced, so
+the first marker is blind past it. When the scene draws its sky picture by day and has stop-glass, the loader adds a second
+marker (scene_loader.SKY_MARKER2_*) that a camera ray sees after a specular event too, gives every stop-glass object the
+id materials.STOP_GLASS_ID and every glow the light group scene_loader.GLOW_GROUP; the job reads three more outputs
+(`behind_glass_film_outputs`). The second marker is seen by every ray that never bounced as well, so the stop-glass part of
+the mark is the second mark past the first, where the stop-glass covers the pixel (`stop_glass_mark`). The window's mark
+and the stop-glass mark are settled apart (`coverage_and_transmission` on each: a lamp's kt x T and the window's T are not
+averaged in one box) and merged: the coverages add, clipped to 1, the transmission is their coverage-weighted mean. Behind
+the glass the sky's radiance S is the film's radiance less the glow G (EMISSION there is the glass's own glow, and the sky
+past it is not in EMISSION), and G is a layer of its own, which tone.display adds back over the painted sky.
 """
 import functools
 import io
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pyluxcore
 from PIL import Image
 
 from sunroom_render import tone
-from sunroom_render.scene_loader import SKY_MARKER_GROUP, SKY_MARKER_RADIANCE
+from sunroom_render.materials import STOP_GLASS_ID
+from sunroom_render.scene_loader import GLOW_GROUP, SKY_MARKER2_GROUP, SKY_MARKER_GROUP, SKY_MARKER_RADIANCE
 from sunroom_render.sky_colour import camera_rays, picture_along
 
 # The sun's disc is not sky (design section 6.3): LuxCore 2.10.1's `sun` at relsize 1 has the angular radius asin(sun
@@ -57,6 +70,24 @@ def sky_film_outputs(first: int, folder: Path) -> dict[str, object]:
     }
 
 
+def behind_glass_film_outputs(first: int, folder: Path) -> dict[str, object]:
+    """LuxCore film outputs `film.outputs.<first>` to `<first + 2>` for the sky behind glowing glass (BL-001), for a scene
+    whose SceneStats.sky_behind_glass is set: RADIANCE_GROUP for the second marker's group (scene_loader.SKY_MARKER2_GROUP),
+    OBJECT_ID_MASK for materials.STOP_GLASS_ID (the stop-glass's share of each pixel: an object id, since PATHOCL takes one
+    MATERIAL_ID_MASK and the unlit layers have it; spike D3) and RADIANCE_GROUP for scene_loader.GLOW_GROUP (the glow alone).
+    `read_sky_layers(..., behind_glass=True)` reads them with the sky's and the film's RGB. No INDIRECT_SPECULAR_TRANSMIT
+    (spike D4: S is the radiance less the glow; and PATHCPU crashes at Start() with it while the clamp is on). `first` must be
+    above the numbers of the outputs the job already has; the files are never written."""
+    folder = Path(folder)
+    values: dict[str, object] = {}
+    for number, (kind, ident, name) in enumerate((("RADIANCE_GROUP", SKY_MARKER2_GROUP, "sky-mark2.exr"),
+                                                  ("OBJECT_ID_MASK", STOP_GLASS_ID, "stop-glass-mask.exr"),
+                                                  ("RADIANCE_GROUP", GLOW_GROUP, "glow.exr")), first):
+        values |= {f"film.outputs.{number}.type": kind, f"film.outputs.{number}.id": ident,
+                   f"film.outputs.{number}.filename": str(folder / name)}
+    return values
+
+
 @dataclass(frozen=True)
 class SkyView:
     """The sky picture as a job's camera sees it, worked out once per job (the camera is fixed) and used for every preview
@@ -83,11 +114,20 @@ def sky_view(picture: bytes, render: dict) -> SkyView:
     return SkyView(picture_along(pixels, rays), beside_sun)
 
 
-def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray,
-                                                                                  np.ndarray]:
-    """The sky layers of a film that has `sky_film_outputs` and an EMISSION output: (mask, colour, radiance,
-    transmission), float32, top row first. `emission` is that EMISSION already read, top row first
-    (engine.read_light_layers), or None to read it here.
+class SkyLayers(NamedTuple):
+    """The sky layers of a film (`read_sky_layers`), float32, top row first; LinearImage's sky_mask, sky_colour,
+    sky_radiance, sky_transmission and sky_glow."""
+    mask: np.ndarray
+    colour: np.ndarray
+    radiance: np.ndarray
+    transmission: np.ndarray
+    glow: np.ndarray | None
+
+
+def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, behind_glass: bool = False) -> SkyLayers:
+    """The sky layers of a film that has `sky_film_outputs` and an EMISSION output (and `behind_glass_film_outputs` and RGB
+    when `behind_glass`). `emission` is that EMISSION already read, top row first (engine.read_light_layers), or None to read
+    it here.
 
     `mask` (height, width) is how much of each pixel the sky covers, 0 to 1, whatever the glass passes
     (`coverage_and_transmission`), and 0 at the sun. `colour` (height, width, 3) is the picture's colour from `view`, through
@@ -96,25 +136,74 @@ def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None) -> 
     above 0 and 0 elsewhere: the radiance the sky puts in the pixel, sample for sample the part of the raw film's radiance
     it accounts for (lamps the camera sees are in EMISSION too, and are left out with the mask). `transmission` (height,
     width) is what the glass passes in its clearest channel where the mask is above 0 (1 for an open window) and 0
-    elsewhere: the physical variant (tone.GLASS_DIMS_THE_SKY) dims the colour by it."""
+    elsewhere: the physical variant (tone.GLASS_DIMS_THE_SKY) dims the colour by it. `glow` is None without `behind_glass`.
+
+    With `behind_glass` (BL-001) the stop-glass mark (`stop_glass_mark`: the second marker past the first, where the
+    OBJECT_ID_MASK of STOP_GLASS_ID, read at index 0, is above 0) is settled apart from the window's mark, each by
+    `coverage_and_transmission`, and the two merged: the coverage is their sum, clipped to 1, the transmission their
+    coverage-weighted mean, per channel. Where the stop-glass coverage is above 0 (and the ray misses the sun) `radiance`
+    is S = max(RGB - G, 0), G the glow's RADIANCE_GROUP (scene_loader.GLOW_GROUP; spike D4), and `glow` (height, width, 3)
+    is G; elsewhere `glow` is 0."""
     height, width = film.GetHeight(), film.GetWidth()
-    marked = np.empty((height, width, 3), dtype=np.float32)
-    film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, marked, SKY_MARKER_GROUP)
     if emission is None:
-        emitted = np.empty((height, width, 3), dtype=np.float32)
-        film.GetOutputFloat(pyluxcore.FilmOutputType.EMISSION, emitted)
-        emission = emitted[::-1]  # LuxCore's rows run bottom-up
-    seen = marked[::-1] / np.float32(SKY_MARKER_RADIANCE)
-    coverage, transmission = coverage_and_transmission(seen)
+        emission = _read(film, pyluxcore.FilmOutputType.EMISSION, 3)
+    seen = _read(film, pyluxcore.FilmOutputType.RADIANCE_GROUP, 3, SKY_MARKER_GROUP) / np.float32(SKY_MARKER_RADIANCE)
+    stop = None
+    if behind_glass:
+        seen2 = _read(film, pyluxcore.FilmOutputType.RADIANCE_GROUP, 3, SKY_MARKER2_GROUP) / np.float32(SKY_MARKER_RADIANCE)
+        stop = stop_glass_mark(seen, seen2, _read(film, pyluxcore.FilmOutputType.OBJECT_ID_MASK, 1))
+    coverage, transmission, past = settle_marks(seen, stop)
     mask = coverage * view.beside_sun
     sky = mask > 0
     radiance = np.zeros((height, width, 3), dtype=np.float32)
     radiance[sky] = emission[sky]
+    glow = None
+    if behind_glass:
+        behind = (past * view.beside_sun) > 0
+        glowing = _read(film, pyluxcore.FilmOutputType.RADIANCE_GROUP, 3, GLOW_GROUP)
+        rgb = _read(film, pyluxcore.FilmOutputType.RGB, 3)
+        radiance[behind] = np.maximum(rgb[behind] - glowing[behind], 0)
+        glow = np.zeros((height, width, 3), dtype=np.float32)
+        glow[behind] = glowing[behind]
     clearest = _largest(transmission)
     glass = np.where(sky, clearest, 0).astype(np.float32)
     tint = transmission / np.maximum(clearest, np.float32(1e-30))[..., None]
-    return (np.ascontiguousarray(mask, dtype=np.float32), _through_glass(view.colour, tint, sky), radiance,
-            np.ascontiguousarray(glass))
+    return SkyLayers(np.ascontiguousarray(mask, dtype=np.float32), _through_glass(view.colour, tint, sky), radiance,
+                     np.ascontiguousarray(glass), glow)
+
+
+def _read(film, kind, channels: int, index: int = 0) -> np.ndarray:
+    """Film output `kind` at `index`, (height, width, `channels`) or (height, width) for one channel, top row first."""
+    shape = (film.GetHeight(), film.GetWidth()) + ((channels,) if channels > 1 else ())
+    layer = np.empty(shape, dtype=np.float32)
+    film.GetOutputFloat(kind, layer, index)
+    return np.ascontiguousarray(layer[::-1])  # LuxCore's rows run bottom-up
+
+
+def settle_marks(seen: np.ndarray, stop: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """(coverage (height, width), transmission (height, width, 3), the stop-glass's coverage or None) of the window's mark
+    `seen` and the stop-glass mark `stop` (`stop_glass_mark`; None: a scene without it, whose coverage and transmission are
+    `coverage_and_transmission(seen)`'s). The two marks are settled apart, each by `coverage_and_transmission` (a lamp's
+    kt x T and the window's T beside it are not averaged in one box), and merged: the coverage is their sum, clipped to 1,
+    the transmission their coverage-weighted mean, per channel (1 where neither covers the pixel)."""
+    coverage, transmission = coverage_and_transmission(seen)
+    if stop is None:
+        return coverage, transmission, None
+    past, through = coverage_and_transmission(stop)
+    both = coverage + past
+    some = both > 0
+    merged = np.ones(transmission.shape, dtype=np.float32)
+    merged[some] = (coverage[some, None] * transmission[some] + past[some, None] * through[some]) / both[some, None]
+    return np.clip(both, 0, 1).astype(np.float32), merged, past
+
+
+def stop_glass_mark(seen: np.ndarray, seen2: np.ndarray, share: np.ndarray) -> np.ndarray:
+    """The stop-glass part of the mark (BL-001), (height, width, 3): max(`seen2` - `seen`, 0) where `share` (height, width,
+    the stop-glass's coverage of the pixel) is above 0, else 0. `seen` and `seen2` are the first and the second marker over
+    SKY_MARKER_RADIANCE: the second is seen past stop-glass and by every ray that never bounced, the first by the latter
+    only, so open sky marks both alike and a mirror (the second marker seen after its specular bounce) has no stop-glass."""
+    part = np.maximum(seen2 - seen, 0)
+    return np.where((share > 0)[..., None], part, 0).astype(np.float32)
 
 
 def coverage_and_transmission(seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

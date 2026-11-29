@@ -144,3 +144,55 @@ def test_AC_12_3_a_non_finite_mark_leaves_the_split_as_it_is():
     assert (coverage == 1).sum() >= (clean == 1).sum() - 9  # at most the NaN pixel and the 8 round it (now an edge)
     inside = (slice(rows.start + 1, rows.stop - 1), slice(columns.start + 1, columns.stop - 1))
     assert np.median(transmission[inside]) == pytest.approx(0.6, abs=0.02)
+
+
+# -- the sky behind glowing glass (BL-001) ----------------------------------------------------------------------------------
+
+def test_BL_001_the_stop_glass_mark_is_the_second_mark_past_the_first_in_the_share():
+    """max(m2 - m1, 0) where the stop-glass covers the pixel: open sky marks both markers alike (and has no share), behind
+    the glass only the second marker is seen, a mirror shows the second marker after its bounce but has no stop-glass, the
+    floor's faint leak has none either, and a pixel half glass, half open sky keeps the glass's half."""
+    cases = {"open sky": (1.0, 1.0, 0.0, 0.0), "behind glass": (0.0, 0.6, 1.0, 0.6), "mirror": (0.0, 0.9, 0.0, 0.0),
+             "floor": (0.0, 0.08, 0.0, 0.0), "half glass, half open sky": (0.5, 0.8, 0.5, 0.3)}
+    first = np.array([[c[0]] * 3 for c in cases.values()], dtype=np.float32)[None]
+    second = np.array([[c[1]] * 3 for c in cases.values()], dtype=np.float32)[None]
+    share = np.array([[c[2] for c in cases.values()]], dtype=np.float32)
+    mark = sky_layers.stop_glass_mark(first, second, share)
+    assert mark.shape == first.shape and mark.dtype == np.float32
+    for index, (name, (*_, expected)) in enumerate(cases.items()):
+        assert mark[0, index] == pytest.approx([expected] * 3, abs=1e-6), name
+
+
+def test_BL_001_a_window_and_the_lamp_glass_before_it_are_settled_apart():
+    """A window of glass that passes 0.8 with a lamp's disc of kt 0.6 before it (its stop-glass mark 0.48; the first marker
+    is blind there): settled apart and merged, the coverage is 1 inside both, the transmission 0.8 on the window and 0.48 on
+    the disc, and the window's pixels next to the disc keep 0.8, where one 15 x 15 mean of the two marks would mix them."""
+    rng = np.random.default_rng(22)
+    height, width = 60, 100
+    rows, columns = np.mgrid[:height, :width]
+    pane = (rows >= 6) & (rows < 54) & (columns >= 6) & (columns < 94)  # a pane large enough to settle round the disc
+    disc = (rows - 30) ** 2 + (columns - 50) ** 2 <= 7 ** 2
+    noisy = lambda: np.clip(1 + 0.05 * rng.standard_normal((height, width)), 0, None)  # noqa: E731 - the glass's grain
+    window = np.where(pane & ~disc, 0.8 * noisy(), 0).astype(np.float32)[..., None].repeat(3, axis=2)
+    stop = np.where(disc, 0.48 * noisy(), 0).astype(np.float32)[..., None].repeat(3, axis=2)
+    coverage, transmission, past = sky_layers.settle_marks(window, stop)
+    grow = lambda where: sky_layers._spread(where.astype(np.float32), np.maximum) > 0  # noqa: E731
+    ring = grow(disc) & ~disc  # the window's pixels next to the disc
+    inner = disc & ~grow(~disc)  # the disc less its rim
+    window_inside = pane & ~grow(~pane) & ~grow(grow(disc))  # the window less its rims
+    assert coverage[inner].min() == 1.0 and coverage[window_inside].min() == 1.0
+    assert transmission[inner] == pytest.approx(0.48, abs=0.01)
+    assert transmission[window_inside] == pytest.approx(0.8, abs=0.02)  # fewer settled marks at the corners
+    assert transmission[ring] == pytest.approx(0.8, abs=0.01)
+    assert past[disc].min() > 0 and past[~disc].max() == 0
+    _, mixed = sky_layers.coverage_and_transmission(window + stop)  # the two marks as one: the ring takes the disc's in
+    assert mixed[ring].min() < 0.75
+
+
+def test_BL_001_without_a_stop_glass_mark_the_layers_are_the_windows_alone():
+    rng = np.random.default_rng(23)
+    seen, _ = marks_through((0.6, 0.7, 0.8), rng)
+    coverage, transmission, past = sky_layers.settle_marks(seen)
+    expected = sky_layers.coverage_and_transmission(seen)
+    assert past is None
+    assert np.array_equal(coverage, expected[0]) and np.array_equal(transmission, expected[1])

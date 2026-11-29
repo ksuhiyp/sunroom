@@ -42,7 +42,11 @@ colour along each pixel's ray (sky_view, computed once per job: the camera is fi
 share of the radiance and the glass's transmission, which tone.display puts back as it puts back the unlit materials.
 The room's light is not touched. Below the horizon (Plan 6) every one of those images (the ones with sky layers) also carries
 the picture's twilight factor, `sky_paint_factor` = t(e) of the package's sun direction (sky_factors.paint_factor; 1 above the
-horizon): tone.display dims the painted sky by it, and final.npz records it for `retone`.
+horizon): tone.display dims the painted sky by it, and final.npz records it for `retone`. A scene that also has a lamp's
+glowing glass (SceneStats.sky_behind_glass, BL-001) reads three more outputs (sky_layers.behind_glass_film_outputs): the sky
+is painted behind that glass as behind a window's, and every image carries the glow, `sky_glow`, which tone.display adds
+back on top; final.npz records it for `retone`. When denoising, the denoised and the raw radiance less the glow are what the
+sky's radiance is rebased on (rebase_on_denoised).
 
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
@@ -70,7 +74,8 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
-from sunroom_render.sky_layers import SkyView, read_sky_layers, rebase_on_denoised, sky_film_outputs, sky_view
+from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
+                                      sky_film_outputs, sky_view)
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
@@ -180,6 +185,9 @@ class RenderJob:
         self._daylight = False  # the scene's sun is on (SceneStats.sun): the meter counts the sky's bounce (AC-31-5)
         self._sky_picture: bytes | None = None  # the scene draws this sky picture by day: the images carry the sky layers
         self._sky: SkyView | None = None  # the picture along the job's camera rays, once rendering starts
+        # the scene has a lamp's glowing glass before the sky picture (SceneStats.sky_behind_glass): the film reads the
+        # stop-glass outputs and the images carry the glow (BL-001)
+        self._sky_behind_glass = False
         # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image with sky layers, the
         # previews and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
         self._sky_paint_factor: float | None = None
@@ -257,6 +265,7 @@ class RenderJob:
                         self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
                         self._daylight = stats.sun
                         self._sky_picture = stats.sky_picture
+                        self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
                         self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
                                        f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
@@ -270,7 +279,7 @@ class RenderJob:
                         sky_factors.sun_elevation_deg(render["environment"]["sun"]), self._config.tunables)
                 if not self._stop.is_set():
                     settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun,
-                                              self._sky_picture is not None)
+                                              self._sky_picture is not None, self._sky_behind_glass)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
                         preparing = not lux.config.HasCachedKernels()
@@ -384,9 +393,11 @@ class RenderJob:
         return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
 
     def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
-                  denoise: bool, unlit: bool, sun: bool, sky: bool = False) -> pyluxcore.Properties:
+                  denoise: bool, unlit: bool, sun: bool, sky: bool = False,
+                  behind_glass: bool = False) -> pyluxcore.Properties:
         """The job's LuxCore settings; `sun` is the package's `environment.sun.enabled` (the firefly clamp's
-        choice, radiance_clamp); `sky` that the scene draws its sky picture by day (the sky layers' outputs)."""
+        choice, radiance_clamp); `sky` that the scene draws its sky picture by day (the sky layers' outputs);
+        `behind_glass` that it also has a lamp's glowing glass (SceneStats.sky_behind_glass: the stop-glass outputs)."""
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -406,7 +417,7 @@ class RenderJob:
             "path.pathdepth.specular": halts.depth,
             "film.width": width,
             "film.height": height,
-            **film_outputs(folder, denoise, unlit, sky),
+            **film_outputs(folder, denoise, unlit, sky, behind_glass),
         }
         clamp = radiance_clamp(self._config.tunables, sun)
         if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
@@ -488,12 +499,18 @@ class RenderJob:
         exposure_ev = self._exposure()
         light = read_light_layers(film) if tonemap == "auto" else None
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = (read_sky_layers(film, self._sky, None if light is None else light.emission) if self._sky is not None
-               else (None, None, None, None))
-        image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, *sky,
+        sky = self._sky_layers(film, light)
+        image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor), light)
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
+
+    def _sky_layers(self, film, light: "LightLayers | None") -> SkyLayers | None:
+        """The film's sky layers (read_sky_layers), or None for a job without a sky picture by day."""
+        if self._sky is None:
+            return None
+        return read_sky_layers(film, self._sky, None if light is None else light.emission,
+                               behind_glass=self._sky_behind_glass)
 
     def _metered(self, image: LinearImage, light: "LightLayers | None") -> LinearImage:
         """`image` with the white point and the incident reading of its raw light layers (white_point.meter; `light`
@@ -542,11 +559,13 @@ class RenderJob:
         if tonemap != "auto":
             light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = (read_sky_layers(film, self._sky, None if light is None else light.emission) if self._sky is not None
-               else (None, None, None, None))
+        sky = self._sky_layers(film, light)
         if raw is not None:
-            rebase_on_denoised(sky[0], sky[2], radiance[::-1], raw)
-        image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, *sky,
+            denoised = radiance[::-1]
+            if sky.glow is not None:  # the glow is put back over the painted sky: the rebase is of the rest (BL-001)
+                denoised, raw = denoised - sky.glow, raw - sky.glow
+            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw)
+        image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note
             notes.append(WHITE_POINT_NOTE)
@@ -633,12 +652,23 @@ def night_halts(halts: _Halts, tunables: dict, sun: bool) -> _Halts:
                   time_s=None if halts.time_s is None else halts.time_s * factor, depth=halts.depth)
 
 
-def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool) -> dict[str, object]:
+def _sky_fields(sky: SkyLayers | None) -> dict[str, np.ndarray | None]:
+    """LinearImage's sky layers, by name, of `sky` (read_sky_layers'; None: none)."""
+    if sky is None:
+        return {}
+    return {"sky_mask": sky.mask, "sky_colour": sky.colour, "sky_radiance": sky.radiance,
+            "sky_transmission": sky.transmission, "sky_glow": sky.glow}
+
+
+def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False) -> dict[str, object]:
     """The job's LuxCore film outputs, the one place that numbers them, 0 to n - 1 in this order: RGB_IMAGEPIPELINE (the
     PREVIEW pipeline), RGB, ALBEDO, DIRECT_DIFFUSE, EMISSION and INDIRECT_DIFFUSE (always: the white point and the
     incident meter read them, read_light_layers; OIDN's albedo guide is the same ALBEDO), AVG_SHADING_NORMAL when
     denoising (OIDN's normal guide; without both guides it smears textures, Phase 0), the unlit pair
-    (unlit_film_outputs) and the sky's RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too). LuxCore
+    (unlit_film_outputs), the sky's RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too) and, with
+    `behind_glass` (a scene whose SceneStats.sky_behind_glass is set, BL-001), the three stop-glass outputs right after the
+    sky's (sky_layers.behind_glass_film_outputs: the second marker's RADIANCE_GROUP, the stop-glass OBJECT_ID_MASK, the
+    glow's RADIANCE_GROUP; read_sky_layers reads RGB too). Without it the outputs are renderer 0.7.0's. LuxCore
     writes none of these files (the engine saves its own images), but each output needs a name in a format it could
     write."""
     folder = Path(folder)
@@ -655,6 +685,8 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool) -> dict[st
         values |= unlit_film_outputs(len(kinds), folder)
     if sky:
         values |= sky_film_outputs(len(kinds) + 2 * unlit, folder)
+    if behind_glass:
+        values |= behind_glass_film_outputs(len(kinds) + 2 * unlit + int(sky), folder)
     return values
 
 

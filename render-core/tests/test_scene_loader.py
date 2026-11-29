@@ -3,6 +3,7 @@
 import dataclasses
 import io
 import math
+import sys
 import time
 from pathlib import Path
 
@@ -1715,12 +1716,12 @@ def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
     film, session = run_session(lux_settings(width, height, work, samples, outputs), scene)
     radiance = np.zeros((height, width, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
-    sky = (None, None, None)
+    sky = sky_layers.SkyLayers(None, None, None, None, None)
     if layers:
         sky = sky_layers.read_sky_layers(film, sky_layers.sky_view(stats.sky_picture, package.render))
     del film, session
     tonemap = package.render.get("imagePipeline", {}).get("tonemap", "auto")
-    return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky)
+    return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky[:4], sky_glow=sky.glow)
 
 
 @pytest.mark.parametrize("width, height, forward, up", [
@@ -2054,3 +2055,187 @@ def test_T8_without_the_extension_the_highlight_stays_grey(tmp_path):
     _, _, _, highlight, panel = render_highlight(tmp_path, specular=None)
     assert highlight[0] / highlight[1] == pytest.approx(1.0, abs=0.05)
     assert panel[0] / panel[1] == pytest.approx(1.0, abs=0.05)
+
+
+# ---- Plan 7 Task 3: the sky behind a lamp's glowing glass before a window (BL-001, AC-12-3) ----
+# Task 2's day fixture (test_lamp_glow.day_lamp_package: the sun on, a sky picture, the lamp 1 m before the window) seen
+# from test_lamp_glow.SKY_VIEW, where the globe is against the sky, rendered as the engine's film has it (engine.film_outputs
+# with the scene's own flags) and read as the engine reads it (sky_layers.read_sky_layers).
+import test_lamp_glow as lamp_glow  # noqa: E402
+
+BEHIND_SAMPLES = 64
+
+
+@dataclasses.dataclass
+class BehindGlass:
+    """What `behind_glass_render` read of a film."""
+    sky: sky_layers.SkyLayers
+    unlit: tuple  # (mask, colour), or (None, None)
+    share: np.ndarray  # the stop-glass's OBJECT_ID_MASK (zeros without it)
+    image: LinearImage  # what the engine tones for a preview (not denoised)
+    view: sky_layers.SkyView
+    light: engine.LightLayers
+
+
+def behind_glass_render(pkg, work, config, samples=BEHIND_SAMPLES, seed=lamp_glow.SEED, camera_view=None):
+    """`pkg` rendered on the CPU with the product's clamp and path depth (as test_lamp_glow.render_layers) and the job's
+    film outputs for the scene's flags (engine.film_outputs: unlit pair, sky, behind glass): (the sky layers, the unlit
+    layers (mask, colour) or (None, None), the stop-glass share (OBJECT_ID_MASK, or zeros without it), the LinearImage the
+    engine would tone (not denoised), the SkyView, the light layers), as a BehindGlass."""
+    work.mkdir(parents=True, exist_ok=True)
+    scene, stats = build_scene(pkg, work, config)
+    width, height = pkg.render["image"]["width"], pkg.render["image"]["height"]
+    depth = lamp_glow.path_depth(pkg, config)
+    values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": samples, "renderengine.seed": seed,
+              "film.width": width, "film.height": height,
+              **{f"path.pathdepth.{kind}": depth for kind in ("total", "diffuse", "glossy", "specular")},
+              "path.clamping.variance.maxvalue": engine.radiance_clamp(config.tunables, True),
+              **engine.film_outputs(work, False, stats.unlit, True, stats.sky_behind_glass)}
+    settings = pyluxcore.Properties()
+    for name, value in values.items():
+        settings.Set(pyluxcore.Property(name, value))
+    film, session = run_session(settings, scene)
+    view = sky_layers.sky_view(stats.sky_picture, pkg.render)
+    layers = sky_layers.read_sky_layers(film, view, behind_glass=stats.sky_behind_glass)
+    unlit = engine.read_unlit_layers(film) if stats.unlit else (None, None)
+    share = (sky_layers._read(film, pyluxcore.FilmOutputType.OBJECT_ID_MASK, 1) if stats.sky_behind_glass
+             else np.zeros((height, width), dtype=np.float32))
+    radiance = sky_layers._read(film, pyluxcore.FilmOutputType.RGB, 3)
+    light = engine.read_light_layers(film)
+    del film, session
+    image = LinearImage(radiance, *unlit, "auto", *layers[:4], sky_glow=layers.glow)
+    return BehindGlass(layers, unlit, share, image, view, light)
+
+
+def no_sky_behind_glass(monkeypatch):
+    """Renderer 0.7.0's scene: the loader adds nothing for the sky behind glowing glass, and the film reads no more."""
+    monkeypatch.setattr(scene_loader, "_add_sky_behind_glass", lambda *args: None)
+    built = scene_loader.build_scene
+
+    def build(*args, **kwargs):
+        scene, stats = built(*args, **kwargs)
+        return scene, dataclasses.replace(stats, sky_behind_glass=False)
+
+    monkeypatch.setattr(sys.modules[__name__], "build_scene", build)
+
+
+def day_lamp(tmp_path, body="glass", **options):
+    width, height = lamp_glow.DAY_SIZE
+    return lamp_glow.day_lamp_package(tmp_path, body, **({"width": width, "height": height, "camera": lamp_glow.SKY_VIEW}
+                                                         | options))
+
+
+def test_BL_001_AC_12_3_the_sky_behind_glowing_glass_is_painted_as_behind_plain_glass(tmp_path, monkeypatch):
+    """Over the globe's pixels (its stop-glass share at least 0.5) where the glow-off build (the globe as archglass: a
+    window to the sky) has its sky mask at least 0.5, the glow-on mask is the glow-off one: mean |on - off| at most
+    `checks.skyBehindGlowMaskMax` [TH-55]; with the loader's addition left out (0.7.0) it is above 0.9, the sky lost. With
+    window glass (0.8, 0.9, 1.0) and a lamp glass of (0.9, 0.8, 0.7) the painted sky there carries both hues: the ray
+    crosses the closed globe twice, so the tint, `sky_colour` over the picture's own in linear light over its largest
+    channel, is kt^2 x T over its largest, within 0.02 per channel. The mirror's and the floor's sky mask are 0, as in the
+    glow-off build."""
+    pkg = day_lamp(tmp_path / "pkg", mirror=True)
+    seen = behind_glass_render(pkg, tmp_path / "on", lamp_glow.GLOW_ON)
+    on, share = seen.sky, seen.share
+    off = behind_glass_render(pkg, tmp_path / "off", lamp_glow.GLOW_OFF, seed=lamp_glow.SEED + 1).sky
+    globe = (share >= 0.5) & (off.mask >= 0.5)
+    assert globe.sum() >= 20, globe.sum()
+    difference = np.abs(on.mask - off.mask)[globe].mean()
+    print(f"globe {globe.sum()} px: mean |sky_mask on - off| {difference:.4f}")
+    assert difference <= CONFIG.tunables["checks"]["skyBehindGlowMaskMax"]
+    assert (on.glow[globe].max(axis=-1) > 0).all() and on.glow[~(share > 0)].max() == 0
+
+    render, (width, height) = pkg.render, lamp_glow.DAY_SIZE
+    # 4 px inside the mirror's edge: a window's own mark leaks a sample or two onto the pixels at a frame's edge (a
+    # coverage of 1/65 seen once in three renders), as in 0.7.0
+    mirror = lamp_glow._box(render, *fixturegen.MIRROR[:2], *fixturegen.MIRROR[2:], fixturegen.MIRROR_Y, width, height,
+                            grow=-4)
+    floor = slice(int(lamp_glow._project(render, (2.0, 0.0, 0.0), width, height)[1]) + 2, height)
+    for layers in (on, off):
+        assert layers.mask[mirror].size and layers.mask[floor].size
+        assert layers.mask[mirror].max() == 0 and layers.mask[floor].max() == 0
+
+    tinted = day_lamp(tmp_path / "tinted", glass=True, glass_colour=(0.8, 0.9, 1.0), lamp_glass_colour=(0.9, 0.8, 0.7))
+    seen = behind_glass_render(tinted, tmp_path / "tinted-on", lamp_glow.GLOW_ON)
+    layers, share, view = seen.sky, seen.share, seen.view
+    inside = (share >= 0.99) & (layers.mask >= 0.99)
+    assert inside.sum() >= 20, inside.sum()
+    tint = tone.srgb_decode(layers.colour[inside].astype(np.float64)) / tone.srgb_decode(view.colour[inside].astype(np.float64))
+    tint = np.median(tint / tint.max(axis=1, keepdims=True), axis=0)
+    expected = np.square([0.9, 0.8, 0.7]) * [0.8, 0.9, 1.0]
+    print(f"tint behind the lamp's glass {np.round(tint, 3)}, kt^2 T {np.round(expected / expected.max(), 3)}")
+    assert tint == pytest.approx(expected / expected.max(), abs=0.02)
+
+    no_sky_behind_glass(monkeypatch)
+    lost = behind_glass_render(pkg, tmp_path / "lost", lamp_glow.GLOW_ON).sky
+    assert lost.glow is None
+    assert np.abs(lost.mask - off.mask)[globe].mean() > 0.9
+
+
+# A view across the room from the north, over the panel (z 0.8 to 1.6 at y = 1) and up through the window's upper part, with
+# the lamp 0.6 m before the window: the globe is seen against the sky above the panel (its lowest sight line passes 7 cm over
+# the panel's top), the panel below it
+UNLIT_LAMP_AT = (2.0, 0.6, 1.766)
+UNLIT_VIEW = {"position": (2.0, 3.5, 1.6), "forward": (0.0, -1.0, 0.06), "fov_deg": fixturegen.HORIZONTAL_FOV_DEG}
+
+
+def test_BL_001_an_unlit_panel_and_a_glowing_lamp_before_a_window_keep_their_own_masks(tmp_path):
+    """Review Focus 3: the unlit MATERIAL_ID_MASK and the stop-glass OBJECT_ID_MASK are outputs of their own kinds, each read
+    at its own index: with an unlit panel and the glowing globe in one view, the unlit mask is the panel's alone (the same
+    view without the lamp: equal where both cover the pixel, and within 0.01 in the mean over the pixels either covers, the
+    edges' pixel filter sampled apart), the sky mask is 0 on the panel and above 0.5 on the globe."""
+    options = {"unlit_panel": True, "lamp_at": UNLIT_LAMP_AT, "camera": UNLIT_VIEW}
+    pkg = day_lamp(tmp_path / "pkg", **options)
+    seen = behind_glass_render(pkg, tmp_path / "on", lamp_glow.GLOW_ON)
+    layers, (unlit, _), share = seen.sky, seen.unlit, seen.share
+    bare = day_lamp(tmp_path / "bare", None, **options)  # the lamp's light without a body: no glass, the panel alone
+    alone, _ = behind_glass_render(bare, tmp_path / "alone", lamp_glow.GLOW_ON, seed=lamp_glow.SEED + 1).unlit
+    panel = unlit >= 0.99
+    globe = share >= 0.99
+    assert panel.sum() >= 100 and globe.sum() >= 20, (panel.sum(), globe.sum())
+    either = (unlit > 0) | (alone > 0)
+    assert np.array_equal(unlit[panel & (alone >= 0.99)], alone[panel & (alone >= 0.99)])
+    assert np.abs(unlit - alone)[either].mean() <= 0.01
+    assert unlit[globe].max() == 0 and share[panel].max() == 0
+    assert layers.mask[panel].max() == 0
+    assert layers.mask[globe].min() > 0.5
+
+
+def toned_luminance(image, exposure_ev=0.0):
+    """The Rec. 709 luminance of `image` toned (tone.display), in display-linear light."""
+    rgb, _ = tone.display(image, exposure_ev, CONFIG.tunables)
+    return tone.luminance(tone.srgb_decode(rgb.astype(np.float32) / 255))
+
+
+# "bulb-in-band" 1 m before the window from 0.8 m, a little below the band's middle: the bulb shows through the band's front
+# wall, the sky behind both
+BAND_VIEW = {"position": (2.0, 1.8, 1.17), "forward": (0.0, -1.0, 0.0375), "fov_deg": fixturegen.HORIZONTAL_FOV_DEG}
+BAND_SIZE = (128, 96)
+
+
+def test_BL_001_an_inner_glow_behind_glowing_glass_before_a_window_is_kept(tmp_path, monkeypatch):
+    """The bulb's glow seen through the glowing band is part of G and is added back over the painted sky: the mean toned
+    luminance of the box where the bulb shows through the band less that of a band box beside it is at least 0.9 x the
+    same difference with the loader's addition left out (0.7.0: the band and the bulb toned as rendered, no sky)."""
+    width, height = BAND_SIZE
+    pkg = day_lamp(tmp_path / "pkg", "bulb-in-band", camera=BAND_VIEW, width=width, height=height,
+                   lamp_power_W=lamp_glow.INNER_POWER_W)
+    x, y, z = lamp_glow.DAY_LAMP_AT
+    project = lambda point: lamp_glow._project(pkg.render, point, width, height)  # noqa: E731
+    centre, beside = project((x, y + 0.08, z)), project((x + 0.05, y + 0.08, z))  # the bulb seen within 0.027 m
+    span = abs(project((x + 0.01, y + 0.08, z))[0] - centre[0])  # pixels per centimetre at the band's front
+    box = lambda at: (slice(int(at[1] - span), int(at[1] + span) + 1), slice(int(at[0] - span), int(at[0] + span) + 1))  # noqa: E731
+    bulb, band = box(centre), box(beside)
+    seen = behind_glass_render(pkg, tmp_path / "on", lamp_glow.GLOW_ON)
+    share, image = seen.share, seen.image
+    assert share[bulb].min() >= 0.95 and share[band].min() >= 0.95  # the boxes are the glass (a ray or two by the open end)
+    assert image.sky_mask[bulb].min() > 0.5 and image.sky_mask[band].min() > 0.5  # the sky is painted behind both
+    toned = toned_luminance(image)
+    kept = toned[bulb].mean() - toned[band].mean()
+    no_sky_behind_glass(monkeypatch)
+    before = behind_glass_render(pkg, tmp_path / "before", lamp_glow.GLOW_ON).image
+    assert before.sky_mask[bulb].max() == 0
+    toned = toned_luminance(before)
+    was = toned[bulb].mean() - toned[band].mean()
+    print(f"bulb box less band box, toned: {kept:.4f} with the sky painted, {was:.4f} in 0.7.0")
+    assert was > 0
+    assert kept >= 0.9 * was

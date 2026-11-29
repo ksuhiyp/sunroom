@@ -286,9 +286,13 @@ def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.nda
     part = (slice(max(rows[0] - margin, 0), rows[-1] + margin + 1),
             slice(max(columns[0] - margin, 0), columns[-1] + margin + 1))
     seen, largest, marked = seen[part], largest[part], marked[part]
-    near = [(~marked).astype(np.float32)]  # near[k]: an unmarked pixel within k pixels
-    for _ in range(reach):
-        near.append(_spread(near[-1], np.maximum))
+    # near[k]: an unmarked pixel within k pixels. Only two levels are read, next to the pixel (k = 1) and at the reach, so only
+    # those are kept: the dilation is worked level by level and the earlier ones dropped (the cost does not grow with rim_px)
+    near_one = near_reach = (~marked).astype(np.float32)
+    for level in range(1, reach + 1):
+        near_reach = _spread(near_reach, np.maximum)
+        if level == 1:
+            near_one = near_reach
     mean = np.full(seen.shape, np.nan)  # T per channel
     noise = np.zeros(largest.shape)  # the standard deviation of the marks T is the mean of, over T
 
@@ -305,10 +309,10 @@ def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.nda
         return found
 
     some = largest > 0  # a pixel with any mark: marked, or a faint tail of the pixel filter beside a window
-    window_mean(some, (near[reach] == 0) & marked)  # the settled pixels
+    window_mean(some, (near_reach == 0) & marked)  # the settled pixels
     small = some & np.isnan(mean[..., 0])
     if small.any():  # panes under 9 px: their pixels with no unmarked pixel next to them, then with no dim one
-        found = window_mean(small, (near[1] == 0) & marked)
+        found = window_mean(small, (near_one == 0) & marked)
         if found.any():  # a bar's blurred pixels are often above SETTLE_FLOOR: leave out the pixels next to any pixel
             first = np.where(found, _largest(mean), 0)  # marked under half the first estimate as well
             dim = ~marked | (largest < 0.5 * first)

@@ -2633,3 +2633,38 @@ def test_BL_001_a_job_with_a_lamp_before_a_window_records_the_glow_and_a_retone_
     before = png_rgb(folder / "final.png")
     assert engine.retone(folder, done["exposure"]["exposure_EV"], CONFIG)["image"] == str(folder / "final.png")
     assert np.array_equal(png_rgb(folder / "final.png"), before)
+
+
+def test_BL_008_BL_001_a_panorama_with_glowing_glass_before_a_window_paints_the_sky_behind_it(tmp_path, probe):
+    """Plan 7 Task 5: a Spherical day job (64 x 32, CPU) with a sky picture and a lamp's glowing glass globe 0.5 m before the
+    open window, seen against the sky: the scene carries the second marker, the stop-glass id and the glow group
+    (SceneStats.sky_behind_glass), and the film's OBJECT_ID_MASK and second marker are read through the environment camera.
+    The job ends done with no note, the sky layers and the glow are finite, final.npz's `sky_glow` is above 0 on the globe's
+    pixels (the pixels whose ray is within 20 degrees of the globe, the globe, 0.5 m away, spanning about 16 degrees round its centre) with the sky covering them, and the picture's colour is
+    the environment camera's (sky_colour_image) through the clear glass."""
+    import test_lamp_glow
+    from sunroom_render.sky_colour import camera_rays
+
+    camera = {"position": (2.0, 1.5, 1.2), "forward": (0.0, -1.0, 0.0)}  # the globe straight ahead, 0.5 m away
+    folder, cache = tmp_path / "job", SceneCache()
+    path = fixturegen.make_package(folder, sun=True, sky_texture=test_lamp_glow.SKY_MAP, glass=False,
+                                   lamp_at=test_lamp_glow.DAY_LAMP_AT, lamp_body="glass", lens="spherical", camera=camera,
+                                   width=64, height=32)
+    done, events, _ = render(path, probe, device="cpu", denoise=False, cache=cache)
+    assert done["type"] == "done" and done["notes"] == [], done
+    assert cache.get(cache.fingerprint)[1].sky_behind_glass is True
+    image = LinearImage.load(folder / "final.npz")
+    layers = sky_layer_fields(image)
+    assert all(layer is not None and np.isfinite(layer).all() for layer in layers.values()), [k for k, v in layers.items() if v is None]
+    render_block = json.loads(path.read_text(encoding="utf-8"))
+    rays = camera_rays(render_block["camera"], 64, 32)
+    globe = np.asarray(test_lamp_glow.DAY_LAMP_AT) - np.asarray(camera["position"])
+    angle = np.degrees(np.arccos(np.clip(rays @ (globe / np.linalg.norm(globe)), -1, 1)))
+    glowing = image.sky_glow.max(axis=-1) > 0
+    assert glowing.sum() >= 5, glowing.sum()
+    assert (angle[glowing] < 20).all(), angle[glowing].max()  # the glow is on the globe, nowhere else
+    assert (image.sky_mask[glowing] > 0).all() and image.sky_glow[glowing].min() > 0
+    with Image.open(io.BytesIO(test_lamp_glow.SKY_MAP)) as picture:
+        expected = sky_colour_image(np.asarray(picture.convert("RGB")), render_block["camera"], 64, 32)
+    assert np.abs(image.sky_colour - expected).max() <= 0.02  # clear glass gives the picture's colour its hue only: none
+    assert events.of("frame")

@@ -447,3 +447,20 @@ def test_AC_16_1_the_rebase_reaches_as_far_as_the_rim_does():
     again = np.repeat(mask[..., None] * sky, 3, axis=2).astype(np.float32)
     sky_layers.rebase_on_denoised(mask, again, denoised, raw)
     assert np.array_equal(narrow, again)
+
+
+def test_AC_16_1_the_settle_step_gives_what_it_gave_when_it_kept_every_dilation_level():
+    """coverage_and_transmission used to keep every level of the dilation of the unmarked pixels (a list as long as the reach,
+    4 + rim_px: 0.52 s and 276 MiB at rim 0 on a 2048 x 1536 pane, 0.74 s and 398 MiB at rim 15) and read two of them; it keeps
+    those two only. Its output at rim_px 0 and 5 for a window with 12 x 8 px panes (settled at rim 0, between bars at rim 5) and
+    one without panes is what the old code gave, stored in data/settle_golden.npz with the inputs (generated from the code at
+    7a6c180)."""
+    from pathlib import Path
+
+    golden = np.load(Path(__file__).parent / "data" / "settle_golden.npz")
+    for name in ("paned", "plain"):
+        for rim in (0, 5):
+            coverage, transmission = sky_layers.coverage_and_transmission(golden[f"{name}_seen"], rim)
+            assert np.array_equal(coverage, golden[f"{name}_rim{rim}_coverage"]), (name, rim)
+            assert np.array_equal(transmission, golden[f"{name}_rim{rim}_transmission"]), (name, rim)
+    assert not np.array_equal(golden["paned_rim0_coverage"], golden["paned_rim5_coverage"])  # the two cases differ

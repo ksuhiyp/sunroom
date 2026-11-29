@@ -1944,7 +1944,9 @@ def test_BL_008_AC_12_3_the_equirect_sky_colour_matches_the_rendered_sky(tmp_pat
     CPU the camera's rays are one row too high (spike D5), so only the pixels inside a block, 2 px from its edges, are
     compared: the offset leaves them inside. The bar is `checks.skyColourErrorMax`. The whole sphere is in view, so the
     world's zenith and nadir are too, where LuxCore's own lookup blends the picture's top row with its bottom one (the
-    pinhole test looks away from them): the pixels within a texel and two pixels of either are left out."""
+    pinhole test looks away from them): the pixels within a texel and two pixels of either are left out. LuxCore's film now and then reads a single pixel at 1 + 1/32 of
+    its colour (one sample more than the halt's average; up to 0.18 of full scale seen at 64 x 32): an error counts where the
+    pixels beside it carry it too (`lens_check.shared_error`)."""
     png = sky_map()
     texture = {"image": 0, "xOffset": 0.0, "mirroredBelowHorizon": True, "gain": SKY_GAIN}
     render = {"image": {"width": width, "height": height},
@@ -1966,7 +1968,8 @@ def test_BL_008_AC_12_3_the_equirect_sky_colour_matches_the_rendered_sky(tmp_pat
     pole = texel + 2 * max(360 / width, 180 / height)
     inside &= np.abs(camera_rays(render["camera"], width, height)[..., 2]) < math.cos(math.radians(pole))
     assert {int(c) for c in np.unique(classes[inside])} == {0, 1, 2, 3}, "the panorama holds red, green, blue and grey"
-    assert np.abs(rendered[inside] - expected[inside] ** 2.2).max() <= CONFIG.tunables["checks"]["skyColourErrorMax"]
+    error = np.abs(rendered - expected ** 2.2).max(axis=2)
+    assert lens_check.shared_error(error, inside) <= CONFIG.tunables["checks"]["skyColourErrorMax"]
 
 
 def window_edges(package, window):

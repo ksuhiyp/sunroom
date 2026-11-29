@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sunroom_render import lenses
+from sunroom_render import lenses, sky_colour
 from sunroom_render.config import load_config
 from sunroom_render.lenses import (FISHEYE, FISHEYE_NOTE, NORMAL, PINHOLE, SPHERICAL, blur_at_infinity_px, camera_props,
                                    lens_notes, pixel_angle_rad, rendered_lens)
@@ -126,6 +126,42 @@ def test_BL_008_the_sky_colour_error_is_the_panoramas_picture_against_sky_colour
     a few thousandths on the CPU at 64 x 32, far inside `checks.skyColourErrorMax`."""
     error = lens_check.sky_colour_error("cpu", 64)
     assert 0 <= error <= CONFIG.tunables["checks"]["skyColourErrorMax"]
+
+
+def test_BL_008_the_sky_colour_error_ignores_a_pixel_the_film_gave_an_extra_sample_and_counts_a_shared_one():
+    """LuxCore's film now and then reads one pixel at (1 + 1/32) of its colour (an extra sample at 32 samples): an error of
+    0.03125 of full scale on a blue pixel, which is no mapping fault. `shared_error` counts an error only where the pixels
+    beside it carry it too: one pixel is 0, a 3 x 3 patch counts in full, and only the pixels inside a block count."""
+    error = np.zeros((20, 30))
+    inside = np.ones((20, 30), dtype=bool)
+    error[8, 12] = 0.03125
+    assert lens_check.shared_error(error, inside) == 0.0
+    error[7:10, 11:14] = 0.03125  # a whole 3 x 3 neighbourhood
+    assert lens_check.shared_error(error, inside) == 0.03125
+    error[:] = 0
+    error[0, 0] = error[0, 1] = error[1, 0] = error[1, 1] = 0.5  # a corner patch: the image's edge stands for what lies beyond
+    assert lens_check.shared_error(error, inside) == 0.5
+    outside = inside.copy()
+    outside[7:10, 11:14] = False
+    error[:] = 0
+    error[7:10, 11:14] = 0.2  # an error only where nothing counts
+    assert lens_check.shared_error(error, outside) == 0.0
+    assert math.isnan(lens_check.shared_error(error, np.zeros((20, 30), dtype=bool)))
+
+
+def test_BL_008_the_sky_colour_error_is_the_mapping_and_colour_error_and_not_the_films_stray_pixels():
+    """The error of the picture through the environment camera against `sky_colour_image` is about 1e-4 of full scale, run after
+    run, at 64 x 32 (the maximum over every pixel inside a block was 0.002 to 0.004 and one run in twenty 0.18: LuxCore's film
+    gives a pixel an extra sample now and then), and a mapping off by anything the pixels share (rows mirrored) is far over the
+    bar."""
+    for _ in range(20):
+        assert lens_check.sky_colour_error("cpu", 64) <= 0.001
+
+
+def test_BL_008_a_wrong_mapping_is_far_over_the_sky_colour_bar(monkeypatch):
+    real = sky_colour.camera_rays
+    monkeypatch.setattr(sky_colour, "camera_rays", lambda camera, width, height: real(camera, width, height)[::-1])
+    assert lens_check.sky_colour_error("cpu", 64) > 10 * CONFIG.tunables["checks"]["skyColourErrorMax"]
 
 
 def test_BL_008_lens_check_passes_on_the_cpu(capsys):

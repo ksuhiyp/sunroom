@@ -494,7 +494,9 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
   LuxCore by `lens_check.sky_colour_error` (at most `checks.skyColourErrorMax`, 0.05 of full scale, the bar
   `test_AC_12_3_sky_colour_image_matches_the_rendered_sky` has had since Plan 3): the sky picture seen through the
   environment camera with no geometry, a 64 × 32 map of red, green, blue and grey, against `sky_colour_image` inside the
-  colour blocks, 0.0013 on the CPU at 64 and at 1024 wide and 0.0001 at 48 × 48. The whole sphere is in view, so the world's
+  colour blocks, 0.00009 on the CPU at 64 and at 1024 wide (run after run; the largest error shared by a pixel's 3 × 3 neighbours, as
+  `lens_check.shared_error` counts it: LuxCore's film now and then reads a single pixel at 1 + 1/32 of its colour, one sample too
+  many, which a maximum over single pixels reports as 0.03125) and 0.0001 at 48 × 48. The whole sphere is in view, so the world's
   zenith and nadir are, where LuxCore blends the picture's top row with its bottom one: the pixels within half a texel and
   two pixels of either are left out.
 - **A lens the sky code does not map has no sky layers.** A day job with a sky picture whose rendered lens is not in

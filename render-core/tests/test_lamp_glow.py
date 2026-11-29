@@ -924,8 +924,8 @@ def test_AC_11_4_planning_the_glow_of_a_large_lamp_takes_a_small_share_of_the_lo
 
 # -- the sky behind glowing glass (BL-001): by day, with a sky picture ------------------------------------------------------
 # The plan's second marker, the stop-glass object id and the glow's light group are added only by day with a sky picture and
-# glowing stop-glass; Task 3 reads them in the film. From the default CAMERA the globe of the fixture is seen through the
-# open window (a hole: `glass=False`), below where `mirror=True` puts the mirror.
+# glowing stop-glass; Task 3 reads them in the film. The fixture's window is an open hole (`glass=False`) and the lamp stands
+# 1 m in front of it; from the default CAMERA the globe is seen against the ground outside (see `SKY_VIEW`).
 
 DAY_LAMP_AT = (2.0, 1.0, 1.2)
 # The render test's view. From the default CAMERA (1.5 m up) the globe is seen against the window with the ground outside
@@ -949,8 +949,8 @@ SKY_MAP = _sky_map()
 
 def day_lamp_package(tmp_path, body, **options) -> Package:
     """The day fixture with `body` round its light, loaded (`lamp_package` forces `sun=False`): the sun on, a sky picture, the
-    window an open hole, the lamp 1 m in front of it so that from the default CAMERA the globe is seen through the open
-    window. `options` go to `make_package` and replace these."""
+    window an open hole, the lamp 1 m in front of it: from the default CAMERA the globe is seen against the ground outside
+    the window, from `SKY_VIEW` against the sky. `options` go to `make_package` and replace these."""
     options = {"sun": True, "sky_texture": SKY_MAP, "glass": False, "lamp_at": DAY_LAMP_AT, "camera": None} | options
     return load_package(fixturegen.make_package(tmp_path / "package", lamp_body=body, **options))
 
@@ -1031,6 +1031,18 @@ def test_BL_001_a_glowing_lamp_before_a_sky_picture_by_day_gets_the_second_marke
     assert ids[f"scene.objects.g{globe}.id"] == "4243" and ids[f"scene.materials.g{globe}.emission.id"] == "3"
     assert ids[f"scene.materials.g{ball}.emission.id"] == "3"  # the opaque bulb mesh glows too ...
     assert ids.get(f"scene.objects.g{ball}.id") != "4243"  # ... and is no stop-glass
+
+
+def test_BL_001_an_object_without_a_material_is_left_alone(monkeypatch):
+    """`_add_sky_behind_glass` reads each object's material in the loader's own properties; an object that has none yet
+    (nothing in the loader declares one, but the properties are LuxCore's to read) gets no id and raises nothing."""
+    props = pyluxcore.Properties()
+    for name, value in {"scene.objects.bare.shape": "s0", "scene.objects.glass.shape": "s1",
+                        "scene.objects.glass.material": "g1", "scene.objects.other.material": "m0"}.items():
+        props.Set(pyluxcore.Property(name, value))
+    scene_loader._add_sky_behind_glass(props, ("g1",), ("g1",))
+    assert props.Get("scene.objects.glass.id").GetInt() == STOP_GLASS_ID
+    assert not props.IsDefined("scene.objects.bare.id") and not props.IsDefined("scene.objects.other.id")
 
 
 NOTHING_ADDED = {

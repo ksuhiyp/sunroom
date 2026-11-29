@@ -602,7 +602,7 @@ def _add_sky_behind_glass(props: pyluxcore.Properties, stop_glass: Sequence[str]
                  f"{marker}.visibility.indirect.specular.enable": True})
     glass = set(stop_glass)
     for obj in props.GetAllUniqueSubNames("scene.objects"):
-        if props.Get(f"{obj}.material").GetString() in glass:
+        if props.IsDefined(f"{obj}.material") and props.Get(f"{obj}.material").GetString() in glass:
             _set(props, {f"{obj}.id": STOP_GLASS_ID})
     _set(props, {f"scene.materials.{name}.emission.id": GLOW_GROUP for name in glows})
 

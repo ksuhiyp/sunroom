@@ -27,7 +27,7 @@ Pixel set: PNGs of two independent renders differ everywhere by noise (727,426 p
 
 | figure | GPU | CPU 16 spp |
 | --- | --- | --- |
-| median (m2−m1)/glow-off mark: clearest channel (blue); green; red | 1.072; 0.770; 0.431 | 1.072; 0.770; 0.435 |
+| median (m2−m1)/glow-off mark: of the pixel's largest channel (`median_of_max_channel`; D1's figure); per channel green; red (blue 1.072) | 1.0717; 0.770; 0.431 | 1.0721; 0.770; 0.435 |
 | share of the set with stop-glass mask at least 0.5 | 0.991 | 0.978 |
 | G/E on the shade (mask at least 0.99): median; within 2 %; sum ratio | 1.000; 0.969; 1.180 (the bulb's glow adds to G) | 1.000; 0.975; 1.176 |
 | IST filled in the set | 0.998 | 0.998 |
@@ -36,7 +36,7 @@ Pixel set: PNGs of two independent renders differ everywhere by noise (727,426 p
 | m2 outside the stop-glass share: mean; share above 0.05 | 0.0077; 0.014 | 0.0077; 0.014 |
 | render s; samples; VRAM peak (whole GPU) | 13.73; 78; 3,925 MiB | 12.34; 17; n/a |
 
-Plan 6's glow-on GPU run (render-stdout.txt; renderer.log has no VRAM line): 11.47 s, 67 samples, 3,661 MiB, i.e. 0.176 s per sample against 0.171, and +264 MiB. Mean over the 3,210 whole-stop-glass pixels, GPU RGB: IST−(G−E) 451/908/1496 against glow-off EMISSION 359/752/1264 and glow-off radiance 484/865/1360; RGB−G is 0.93/1.05/1.10 of that radiance. IST holds what lies behind the shade beyond emitters (the window glass's reflections of the room, frames).
+The glow-off mark is the clearest channel by construction (`sky_layers` stores `sky_transmission` as the clearest channel of T), so the glow-on clearest channel, the pixel's largest of (m2−m1), is the like-for-like figure; the per-channel medians show the glass's hue. Plan 6's glow-on GPU run (render-stdout.txt; renderer.log has no VRAM line): 11.47 s, 67 samples, 3,661 MiB, i.e. 0.176 s per sample against 0.171, and +264 MiB (a different run, at another moment: §6's +46 MiB is the controlled A/B). Mean over the 3,210 whole-stop-glass pixels, GPU RGB: IST−(G−E) 451/908/1496 against glow-off EMISSION 359/752/1264 and glow-off radiance 484/865/1360; RGB−G is 0.93/1.05/1.10 of that radiance. IST holds what lies behind the shade beyond emitters (the window glass's reflections of the room, frames).
 
 ## 3. environment (1024x512 and 64x32; 32 spp; the white half of the sphere is an emitter, since a closed sphere cannot be lit from outside)
 | | GPU | CPU |
@@ -72,11 +72,13 @@ Worst error where the prediction is at least 2 px: 0.15 px (CPU 0.15). The audit
 | 1024x768 | 3,873 MiB (twice) | 3,919 MiB | +46 MiB |
 | 4096x3072 | 5,537 MiB (twice) | 6,257 MiB of 8,192 | +720 MiB; no out-of-memory; render 41–46 s without, 52 s with |
 
+§6's +46 MiB is the controlled A/B (same scene, size and idle); §2's +264 MiB compares different runs (Plan 6's, 27 Nov, against this one).
+
 ## 7. Decisions, by Task 1 Step 8's rules
-- **D1** Tasks 2–3 as written (1.072 within 0.9–1.1; mirror and floor mask 0).
+- **D1** Tasks 2–3 as written: the median of (m2−m1) over the glow-off mark, taken on the pixel's largest channel (`median_of_max_channel`), is 1.0717 (0.9–1.1); the glow-off mark is the clearest channel by construction (`sky_layers` stores `sky_transmission` as the clearest channel of T), so this is the like-for-like figure; mirror and floor have mask 0.
 - **D2** as written (G/E 1.0000; bulb 0.99999).
 - **D3** amend Tasks 2–3 to object ids (`scene.objects.<name>.id`, OBJECT_ID_MASK): index 1 after the unlit mask is refused on the GPU (alone at index 0 it reads); OBJECT_ID_MASK 4243 beside MATERIAL_ID_MASK 4242 reads 1 on stop-glass, band, bulb and 0 elsewhere on GPU and CPU.
 - **D4** S = max(RGB − G, 0) where the stop-glass coverage is above 0 (IST − (G − E) is 1.19 of the glow-off EMISSION, not within 10 %).
 - **D5** Tasks 4–6 (renders on PATHOCL, outputs finite, OIDN runs, GPU row 256.0 a whole row; `HORIZON_ROW_OFFSET` {gpu 0, cpu +1} in top-first rows; contract: the GPU is pixel-exact, the CPU's horizon is one row lower).
-- **D6** stop (needs Suhayb): the plan's stand-alone film drops groups 1 and 2. The stub-scene film carries every group and its smallest tried p, 16, has seam ratio 0.598 GPU; `final.exr` cannot hold the crop and would stay LuxCore's own denoise.
+- **D6** the plan's stand-alone film drops groups 1 and 2, so the rule stopped; Suhayb chose (29 Nov) the stub-scene padded film (a one-sample PATHCPU session of a stub scene, carrying every group), pad 16, seam ratio 0.598 GPU against OIDN's own 3.80; `final.exr` cannot hold the crop and stays LuxCore's own unwrapped denoise.
 - **D7** reported, no stop: +46 MiB at 1024x768, +720 MiB at 4096x3072, peak 6,257 of 8,192 MiB, no out-of-memory.

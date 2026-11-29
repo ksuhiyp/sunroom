@@ -457,7 +457,9 @@ def cmd_pendant(ctx: Ctx, out: Path, spp: int | None) -> None:
     for name, channel in (("red", 0), ("green", 1), ("blue", 2)):
         ratios[name] = float(np.median(d[..., channel][chosen] / np.maximum(mark_off[chosen], 1e-9)))
     figures["m2_minus_m1_over_glow_off_mark"] = {
-        "median_by_channel": ratios, "clearest_channel": max(ratios.values()),
+        # D1's figure: the pixel's largest channel of (m2 - m1) over the glow-off mark, which is the clearest channel of T by
+        # construction (sky_layers stores sky_transmission that way); the per-channel medians show the glass's hue
+        "median_by_channel": ratios,
         "median_of_max_channel": float(np.median(d.max(axis=-1)[chosen] / np.maximum(mark_off[chosen], 1e-9))),
         "ratio_of_medians_green": float(np.median(d[..., 1][chosen]) / np.median(mark_off[chosen])),
         "median_m1": float(np.median(capture["g1"][..., 1][chosen] / MARK)), "median_m2": float(np.median(capture["g2"][..., 1][chosen] / MARK)),
@@ -1019,7 +1021,9 @@ def main(argv=None) -> int:
     COMMANDS[args.sub](ctx, args.out, args.spp)
     print(f"{args.sub}: {time.monotonic() - began:.1f} s", flush=True)
     sys.stdout.flush()
-    os._exit(0)  # pyluxcore can crash while the interpreter tears its objects down; the results are written
+    # pyluxcore can crash while the interpreter tears its objects down; the results are written. Note this also hides any
+    # error raised after finish() (a failed print, a late exception): the exit code is 0 whatever happens from here on
+    os._exit(0)
 
 
 if __name__ == "__main__":

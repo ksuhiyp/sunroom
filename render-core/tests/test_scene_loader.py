@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import engine, scene_loader, sky_factors, sky_layers, tone
+from sunroom_render import engine, lenses, scene_loader, sky_factors, sky_layers, tone
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
@@ -22,7 +22,7 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_LIGHT, SKY_MARKER_RADIANCE, LoadStopped, SceneStats,
                                          apply_camera, build_scene)
-from sunroom_render.sky_colour import sky_colour_image
+from sunroom_render.sky_colour import camera_rays, sky_colour_image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import lens_check  # noqa: E402  (its horizon scene: the Spherical lens's known picture)
@@ -1934,6 +1934,85 @@ def test_AC_12_3_sky_colour_image_matches_the_rendered_sky(tmp_path, width, heig
     inside = np.all([n == classes for n in neighbours], axis=0) & (classes >= 0)
     assert {int(c) for c in np.unique(classes[inside])} == {0, 1, 2, 3}, "the view holds red, green, blue and grey"
     assert np.abs(rendered[inside] - expected[inside] ** 2.2).max() <= 0.05
+
+
+@pytest.mark.parametrize("width, height", [(64, 32), (48, 48)])
+def test_BL_008_AC_12_3_the_equirect_sky_colour_matches_the_rendered_sky(tmp_path, width, height):
+    """test_AC_12_3_sky_colour_image_matches_the_rendered_sky for the Spherical lens (the environment camera, 360 degrees):
+    LuxCore's sky and sky_colour_image name the same colour at every pixel inside a block of the test map, and the panorama
+    holds all four colours. A square panorama (48 x 48) maps both axes, the whole turn across and the half turn down. On the
+    CPU the camera's rays are one row too high (spike D5), so only the pixels inside a block, 2 px from its edges, are
+    compared: the offset leaves them inside. The bar is `checks.skyColourErrorMax`. The whole sphere is in view, so the
+    world's zenith and nadir are too, where LuxCore's own lookup blends the picture's top row with its bottom one (the
+    pinhole test looks away from them): the pixels within a texel and two pixels of either are left out."""
+    png = sky_map()
+    texture = {"image": 0, "xOffset": 0.0, "mirroredBelowHorizon": True, "gain": SKY_GAIN}
+    render = {"image": {"width": width, "height": height},
+              "camera": {"lens": "spherical", "position": [0, 0, 1.5], "forward": [-1, -0.5, 0.3], "up": [0, 0, 1],
+                         "horizontalFov_deg": 100.0},
+              "environment": {"sun": {"enabled": False}, "sky": {"mode": "texture", "texture": texture}},
+              "lights": {"point": [], "mesh": [], "area": []}}
+    package = Package(render, Gltf({"materials": []}, [], [png]), None)
+    rendered = render_rgb(package, tmp_path, white_sky=False, samples=32) / (SKY_GAIN * NIGHT_FACTOR)
+    expected = sky_colour_image(picture_pixels(png), render["camera"], width, height)
+    colours = np.array([RED, GREEN, BLUE, GREY]) / 255
+    classes = np.full((height, width), -1)
+    for index, colour in enumerate(colours):
+        classes[np.abs(expected - colour).max(axis=2) < 1e-3] = index
+    padded = np.pad(classes, 2, mode="edge")
+    neighbours = [padded[r:r + height, c:c + width] for r in range(5) for c in range(5)]
+    inside = np.all([n == classes for n in neighbours], axis=0) & (classes >= 0)
+    texel = 180 / 32 / 2  # half a row of the test map (sky_map's 32 rows), in degrees
+    pole = texel + 2 * max(360 / width, 180 / height)
+    inside &= np.abs(camera_rays(render["camera"], width, height)[..., 2]) < math.cos(math.radians(pole))
+    assert {int(c) for c in np.unique(classes[inside])} == {0, 1, 2, 3}, "the panorama holds red, green, blue and grey"
+    assert np.abs(rendered[inside] - expected[inside] ** 2.2).max() <= CONFIG.tunables["checks"]["skyColourErrorMax"]
+
+
+def window_edges(package, window):
+    """(depth inside, distance outside), both (height, width) in pixels, of each pixel centre against the window `window`
+    (y0, y1, z0, z1 on the wall at WALL_X) as the pinhole camera projects it: the depth is positive inside and 0 outside,
+    the distance positive outside and 0 inside."""
+    y0, y1, z0, z1 = window
+    camera = package.render["camera"]
+    width, height = WINDOW_SIZE
+    distance = camera["position"][0] - WALL_X
+    scale = (width / 2) / math.tan(math.radians(camera["horizontalFov_deg"]) / 2) / distance  # pixels per metre on the wall
+    x0, x1 = width / 2 + y0 * scale, width / 2 + y1 * scale
+    top, bottom = height / 2 - (z1 - camera["position"][2]) * scale, height / 2 - (z0 - camera["position"][2]) * scale
+    rows, columns = np.mgrid[:height, :width] + 0.5
+    inside = np.minimum.reduce([columns - x0, x1 - columns, rows - top, bottom - rows])
+    away = np.hypot(np.maximum.reduce([x0 - columns, columns - x1, np.zeros_like(columns)]),
+                    np.maximum.reduce([top - rows, rows - bottom, np.zeros_like(rows)]))
+    return np.maximum(inside, 0), away
+
+
+@pytest.mark.parametrize("focus_m, radius_m, rim", [(1.0, 0.03, 3), (0.5, 0.03, 6)], ids=["3 px at infinity", "6 px at infinity"])
+def test_AC_16_1_a_blurred_window_keeps_full_coverage_inside_and_paints_no_wall(tmp_path, focus_m, radius_m, rim):
+    """The window wall seen through a thin lens (a lens radius of 3 cm focused at 1 m: the sky at infinity is blurred by 3
+    pixels, `rim_px`, the wall's own edges by about 1.7; focused at 0.5 m: 6 and 4.4): a window's rim is wider, and the
+    sky layers settle it as such. At every pixel more than `rim_px` + 2 inside a window's projected edge, open or glazed,
+    the sky covers the pixel fully (sky_mask 1); at every pixel more than `rim_px` + 2 outside both the sky covers none of
+    it, nor of the wall's top edge (sky_mask 0, so no wall is painted with the sky's colour). The open window passes all there (transmission 1: at 6 px
+    the settle's reach of 4 left the blurred rim in the mean and took it down to 0.94). CPU, 128 samples."""
+    package = window_wall_package(sky_map(), mullion=False, room=True)
+    package.render["camera"].update(lens="normal", dof={"focusDistance_m": focus_m, "lensRadius_m": radius_m})
+    assert lenses.blur_at_infinity_px(package.render["camera"], package.render["image"]) == rim
+    image = render_with_sky_layers(package, tmp_path, samples=128)
+    reach = rim + 2
+    far_from_both = np.ones(image.sky_mask.shape, dtype=bool)
+    for window in (OPEN_WINDOW, GLAZED_WINDOW):
+        depth, away = window_edges(package, window)
+        deep = depth > reach
+        assert deep.sum() > 100, window
+        assert image.sky_mask[deep].min() >= 0.999, (window, image.sky_mask[deep].min(), int((image.sky_mask[deep] < 0.999).sum()))
+        far_from_both &= away > reach
+        if window == OPEN_WINDOW:
+            assert image.sky_transmission[deep].min() >= 0.999
+    wall_depth, _ = window_edges(package, (-3.0, 3.0, 0.0, 3.0))  # the wall's own top edge, 3 px above the top row
+    far_from_both &= wall_depth > reach  # sky shows over it too, and a thin lens blurs it into the rows below
+    assert far_from_both.sum() > 1000
+    assert image.sky_mask[far_from_both].max() == 0
 
 
 def composite_expected(image, exposure_ev):

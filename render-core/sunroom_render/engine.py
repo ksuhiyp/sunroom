@@ -47,6 +47,10 @@ glowing glass (SceneStats.sky_behind_glass, BL-001) reads three more outputs (sk
 is painted behind that glass as behind a window's, and every image carries the glow, `sky_glow`, which tone.display adds
 back on top; final.npz records it for `retone`. When denoising, the denoised and the raw radiance less the glow are what the
 sky's radiance is rebased on (rebase_on_denoised).
+The sky is painted along the job's own lens (sky_colour.camera_rays; BL-008, AC-16-1, AC-16-2): a Spherical job's rays are the
+environment camera's, and a thin lens (Depth of field) widens the rim settings by its blur at infinity (SkyView.rim_px: the
+sun's margin, the settle reach and the rebase's radius). A job whose lens the sky code does not map
+(sky_colour.MAPPED_LENSES) gets no sky view, no sky outputs and `SKY_LENS_NOTE`: its windows show the rendered sky.
 
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
@@ -66,7 +70,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, lenses, sky_factors, tone, white_point
+from sunroom_render import devices, lenses, sky_colour, sky_factors, tone, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -74,11 +78,13 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
-from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
-                                      sky_film_outputs, sky_view)
+from sunroom_render.sky_layers import (REBASE_RADIUS_PX, SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers,
+                                      rebase_on_denoised, sky_film_outputs, sky_view)
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
+# a day scene with a sky picture whose lens the sky code does not map (sky_colour.MAPPED_LENSES; BL-008): once, in `done.notes`
+SKY_LENS_NOTE = "sky: the {lens} lens has no sky layers; the windows show the rendered sky"
 PREVIEW, LINEAR = 0, 1  # image pipeline indices (module docstring: why the preview is 0); LINEAR only when denoising
 STOPPED_NOTE = "stopped: not denoised"  # ruling R17
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
@@ -266,6 +272,11 @@ class RenderJob:
                         self._daylight = stats.sun
                         self._sky_picture = stats.sky_picture
                         self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
+                        lens = lenses.rendered_lens(render["camera"])
+                        if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
+                            # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
+                            self._sky_picture, self._sky_behind_glass = None, False
+                            notes.append(SKY_LENS_NOTE.format(lens=lens))
                         self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
                                        f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
@@ -564,7 +575,7 @@ class RenderJob:
             denoised = radiance[::-1]
             if sky.glow is not None:  # the glow is put back over the painted sky: the rebase is of the rest (BL-001)
                 denoised, raw = denoised - sky.glow, raw - sky.glow
-            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw)
+            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, REBASE_RADIUS_PX + self._sky.rim_px)
         image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note

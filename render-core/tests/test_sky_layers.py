@@ -261,3 +261,189 @@ def test_BL_001_a_rim_pixel_of_glass_over_a_wall_keeps_its_wall_on_a_preview():
                             tunables)
     print(f"ring codes {rgb[ring].min()}..{rgb[ring].max()}, the wall {whole[0, 0]}")
     assert rgb[ring].astype(int).min() >= int(whole[0, 0, 0]) - 1
+
+
+# -- the sky for the lenses (BL-008, AC-16-1) -------------------------------------------------------------------------------
+
+def sky_png(width=64, height=32):
+    """A sky picture (PNG bytes): blue above the horizon, green below."""
+    import io
+
+    from PIL import Image
+
+    pixels = np.empty((height, width, 3), dtype=np.uint8)
+    pixels[:height // 2], pixels[height // 2:] = (90, 140, 220), (70, 100, 70)
+    out = io.BytesIO()
+    Image.fromarray(pixels).save(out, format="PNG")
+    return out.getvalue()
+
+
+def lens_render(lens, width, height, sun, forward=(0.0, -1.0, 0.0), **dof):
+    """The package's `render` block, as sky_view reads it: a camera at 1.5 m looking along `forward`, 63 degrees across,
+    with a thin lens for `normal`, and the sun (`sun`: its direction) on."""
+    camera = {"lens": lens, "position": [0, 0, 1.5], "forward": list(forward), "up": [0, 0, 1], "horizontalFov_deg": 63.0}
+    if dof:
+        camera["dof"] = dof
+    return {"camera": camera, "image": {"width": width, "height": height},
+            "environment": {"sun": {"enabled": True, "direction": list(sun), "turbidity": 6}}}
+
+
+def angles_deg(render, direction):
+    """The angle in degrees between each pixel's ray and `direction`, of the camera rays sky_view uses."""
+    from sunroom_render.sky_colour import camera_rays
+
+    rays = camera_rays(render["camera"], render["image"]["width"], render["image"]["height"])
+    return np.degrees(np.arccos(np.clip(rays @ (np.asarray(direction) / np.linalg.norm(direction)), -1, 1)))
+
+
+def test_BL_008_a_window_cut_by_the_panorama_seam_is_measured_as_two():
+    """A Spherical image's left and right edges are one seam, but the marks are settled as an image's: a pane that the seam
+    cuts is two panes, the box sums and the distances stopping at the image's edges. A pane of T 0.6 in the first six
+    columns and another of T 0.9 in the last six each keep their own transmission (nothing of one is averaged into the other),
+    and each is covered fully where the pixels are settled."""
+    rng = np.random.default_rng(30)
+    rows = slice(8, 32)
+    seen = np.zeros((HEIGHT, WIDTH, 3), dtype=np.float32)
+    for columns, transmission in ((slice(0, 6), 0.6), (slice(WIDTH - 6, WIDTH), 0.9)):
+        factor = np.clip(1 + 0.14 * rng.standard_normal((HEIGHT, 6)), 0, None).astype(np.float32)
+        seen[:, columns] = transmission * factor[..., None]
+    seen[:8] = 0
+    seen[32:] = 0
+    coverage, transmission = sky_layers.coverage_and_transmission(seen)
+    left, right = (rows, slice(0, 2)), (rows, slice(WIDTH - 2, WIDTH))  # beyond 4 px of the pane's inner edge
+    assert transmission[left] == pytest.approx(0.6, abs=0.06)
+    assert transmission[right] == pytest.approx(0.9, abs=0.09)
+    assert transmission[left].mean() == pytest.approx(0.6, abs=0.02)
+    assert transmission[right].mean() == pytest.approx(0.9, abs=0.02)
+    assert coverage[(slice(12, 28), slice(0, 2))].min() == 1.0 and coverage[(slice(12, 28), slice(WIDTH - 2, WIDTH))].min() == 1.0
+    assert coverage[:, 6:WIDTH - 6].max() == 0
+
+
+@pytest.mark.parametrize("width, height", [(64, 32), (48, 48)])
+def test_BL_008_the_sun_behind_a_panoramas_camera_is_left_out_at_both_edges(width, height):
+    """Review focus 2. The sun straight behind a Spherical camera sits on the seam: its disc is left out of the sky at the
+    image's first and last columns alike. The margin is the sun's angular radius plus SUN_MARGIN_PX pixels of the panorama's
+    own pixel, 360 degrees over the width (the pinhole's field of view over the width, 63 degrees here, would leave a margin
+    of a fifth of it), and every pixel inside it is left out, every pixel outside it is not."""
+    forward = (0.0, -1.0, 0.0)
+    behind = (0.0, 1.0, 0.0)
+    render = lens_render("spherical", width, height, behind, forward)
+    view = sky_layers.sky_view(sky_png(), render)
+    assert view.rim_px == 0
+    margin = sky_layers.SUN_HALF_ANGLE_DEG + sky_layers.SUN_MARGIN_PX * 360 / width
+    angle = angles_deg(render, behind)
+    assert (view.beside_sun[angle <= margin - 1e-6] == 0).all()
+    assert (view.beside_sun[angle >= margin + 1e-6] == 1).all()
+    middle = height // 2
+    for row in (middle - 1, middle):  # the rows at the horizon, 2.8 or 3.75 degrees off it
+        assert view.beside_sun[row, 0] == 0 and view.beside_sun[row, width - 1] == 0
+        assert view.beside_sun[row, width // 2] == 1  # straight ahead
+    assert (view.beside_sun == 0).sum() > 8
+
+
+def test_AC_16_1_the_rim_settings_grow_by_the_blur_at_infinity():
+    """A normal lens blurring what lies at infinity by 3 pixels (a lens radius 0.08 m, focus 2.5 m, pixels of 63 degrees
+    over 96: 2.8 of them, rounded up): the sky view carries rim_px 3, the sun's margin grows from SUN_MARGIN_PX to 3 more
+    pixels, and the settle reach from 4 to 7 pixels. A Default lens's view has rim_px 0, its sun margin the pinhole's as it
+    was, and its layers are what they were."""
+    from sunroom_render import lenses
+
+    width, height = 96, 72
+    sun = (0.2, -1.0, 0.3)
+    thin = lens_render("normal", width, height, sun, focusDistance_m=2.5, lensRadius_m=0.08)
+    assert lenses.blur_at_infinity_px(thin["camera"], thin["image"]) == 3
+    view = sky_layers.sky_view(sky_png(), thin)
+    assert view.rim_px == 3
+    pixel = 63.0 / width
+    margin = sky_layers.SUN_HALF_ANGLE_DEG + (sky_layers.SUN_MARGIN_PX + 3) * pixel
+    angle = angles_deg(thin, sun)
+    assert (angle <= margin - 1e-6).sum() > 20 and (view.beside_sun == 0).sum() == (angle <= margin).sum()
+    assert (view.beside_sun[angle <= margin - 1e-6] == 0).all() and (view.beside_sun[angle >= margin + 1e-6] == 1).all()
+
+    pinhole = lens_render("pinhole", width, height, sun)
+    plain = sky_layers.sky_view(sky_png(), pinhole)
+    assert plain.rim_px == 0
+    old = np.ones((height, width), dtype=np.float32)  # the margin as 0.7.0 worked it out: a pixel's angle at the centre
+    old[angles_deg(pinhole, sun) <= sky_layers.SUN_HALF_ANGLE_DEG + sky_layers.SUN_MARGIN_PX * pixel] = 0
+    assert np.array_equal(plain.beside_sun, old)
+
+    rng = np.random.default_rng(31)
+    seen, _ = marks_through((0.6, 0.6, 0.6), rng)
+    assert np.array_equal(sky_layers.coverage_and_transmission(seen, rim_px=0)[1], sky_layers.coverage_and_transmission(seen)[1])
+    assert np.array_equal(sky_layers.coverage_and_transmission(seen, rim_px=0)[0], sky_layers.coverage_and_transmission(seen)[0])
+
+
+def soft_band():
+    """The pixels of PANE 4 to 6 pixels in from its edge, as a boolean (HEIGHT, WIDTH) mask."""
+    rows, columns = PANE
+    pixel_rows, pixel_columns = np.mgrid[:HEIGHT, :WIDTH]
+    distance = np.minimum.reduce([pixel_rows - rows.start, rows.stop - 1 - pixel_rows,
+                                  pixel_columns - columns.start, columns.stop - 1 - pixel_columns])
+    return (distance >= 4) & (distance <= 6)
+
+
+def test_AC_16_1_the_settled_pixels_keep_4_plus_the_rim_from_the_unmarked():
+    """A pane whose first pixels in are softer than the glass (a blurred edge: the marks at 4 to 6 pixels in are half the
+    glass's, which a pinhole's edge does not have) settles its transmission on the pixels 4 + rim_px or more from the
+    unmarked ones. At rim_px 0 the soft band is in the mean (0.5 at the pane's middle, where the glass passes 0.6); at 3 the
+    mean is the glass's, 0.6. settle_marks passes the reach on to the window's mark and the stop-glass's."""
+    rows, columns = PANE
+    seen = np.zeros((HEIGHT, WIDTH, 3), dtype=np.float32)
+    seen[PANE] = 0.6
+    seen[soft_band()] = 0.3
+    middle = (20, 30)
+    _, plain = sky_layers.coverage_and_transmission(seen)
+    _, wider = sky_layers.coverage_and_transmission(seen, rim_px=3)
+    assert plain[middle] == pytest.approx(0.5, abs=0.01)
+    assert wider[middle] == pytest.approx(0.6, abs=1e-3)
+    coverage, transmission, past = sky_layers.settle_marks(seen, seen, 3)
+    assert transmission[middle] == pytest.approx(0.6, abs=1e-3) and past[middle] == 1.0
+    assert coverage[middle] == 1.0
+
+
+def test_AC_16_1_the_film_is_read_with_the_views_rim():
+    """read_sky_layers settles the marks with the view's rim_px (the sky view of the job's own lens)."""
+    import pyluxcore
+
+    from sunroom_render.scene_loader import SKY_MARKER_GROUP, SKY_MARKER_RADIANCE
+
+    seen = np.zeros((HEIGHT, WIDTH, 3), dtype=np.float32)
+    seen[PANE] = 0.6
+    seen[soft_band()] = 0.3
+    kinds = pyluxcore.FilmOutputType
+    film = FakeFilm({(kinds.RADIANCE_GROUP, SKY_MARKER_GROUP): seen * np.float32(SKY_MARKER_RADIANCE),
+                     (kinds.EMISSION, 0): seen * np.float32(1e4)})
+    colour, sun = np.full((HEIGHT, WIDTH, 3), 0.5, dtype=np.float32), np.ones((HEIGHT, WIDTH), dtype=np.float32)
+    for rim in (0, 3):
+        layers = sky_layers.read_sky_layers(film, sky_layers.SkyView(colour, sun, rim))
+        assert layers.transmission[20, 30] == pytest.approx(coverage_transmission_clearest(seen, rim), abs=1e-6), rim
+    assert coverage_transmission_clearest(seen, 0) < 0.55 and coverage_transmission_clearest(seen, 3) > 0.59
+
+
+def coverage_transmission_clearest(seen, rim_px):
+    return sky_layers.coverage_and_transmission(seen, rim_px)[1][20, 30].max()
+
+
+def test_AC_16_1_the_rebase_reaches_as_far_as_the_rim_does():
+    """rebase_on_denoised takes a rim pixel's background from the sky-free pixels within `radius` (REBASE_RADIUS_PX, 3,
+    unless the job's lens blurs wider). A coverage ramp over six columns, the wall at 0.4 beyond it: the first ramp pixel
+    (coverage 0.9) has its nearest wall pixel 6 columns away, out of reach at 3 (it takes the raw remainder of the pixels
+    that are less than half covered) and within reach at 6 (the denoised wall beside it, x (1 - coverage))."""
+    mask = np.zeros((1, 24), dtype=np.float32)
+    mask[0, :8] = 1.0
+    mask[0, 8:14] = (0.9, 0.7, 0.5, 0.3, 0.2, 0.1)
+    wall = 0.4
+    sky = 1e4
+    denoised = (mask[..., None] * sky + (1 - mask[..., None]) * wall).repeat(3, axis=2).astype(np.float32)
+    raw = denoised.copy()
+    raw[0, 8:14] += 7.0  # the raw film's grain on the rim: it is what a far rim takes as its background
+    narrow, wide = (np.repeat(mask[..., None] * sky, 3, axis=2).astype(np.float32) for _ in range(2))
+    sky_layers.rebase_on_denoised(mask, narrow, denoised, raw)
+    sky_layers.rebase_on_denoised(mask, wide, denoised, raw, radius=9)
+    first = (0, 8)
+    assert denoised[first] - wide[first] == pytest.approx((1 - 0.9) * wall, abs=1e-3)
+    assert not np.allclose(denoised[first] - narrow[first], (1 - 0.9) * wall, atol=1e-3)
+    sky_layers.rebase_on_denoised(mask, narrow, denoised, raw, radius=sky_layers.REBASE_RADIUS_PX)  # the default's own value
+    again = np.repeat(mask[..., None] * sky, 3, axis=2).astype(np.float32)
+    sky_layers.rebase_on_denoised(mask, again, denoised, raw)
+    assert np.array_equal(narrow, again)

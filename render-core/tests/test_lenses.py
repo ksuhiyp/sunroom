@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """The lenses (AC-16-1, AC-16-2, AC-05-1): which of the contract's lenses LuxCore draws and with which camera properties,
 the pixel angle and the blur at infinity, the notes, and the horizon `tools/lens_check.py` expects."""
+import json
 import math
 import sys
 from pathlib import Path
@@ -117,3 +118,22 @@ def test_AC_16_2_the_horizon_lies_where_lens_check_expects_on_the_cpu():
     assert lens_check.expected_row("cpu", 64) == 17.0 == lens_check.expected_row("gpu", 64) + 1
     bar = CONFIG.tunables["checks"]["horizonErrorMax_rows"]
     assert lens_check.horizon_row("cpu", 64) == pytest.approx(lens_check.expected_row("cpu", 64), abs=bar)
+
+
+def test_BL_008_the_sky_colour_error_is_the_panoramas_picture_against_sky_colour_image_on_the_cpu():
+    """`lens_check.sky_colour_error`: the sky picture seen through the environment camera against `sky_colour_image` (the
+    pixels inside the colour blocks, as test_BL_008_AC_12_3_the_equirect_sky_colour_matches_the_rendered_sky measures it):
+    a few thousandths on the CPU at 64 x 32, far inside `checks.skyColourErrorMax`."""
+    error = lens_check.sky_colour_error("cpu", 64)
+    assert 0 <= error <= CONFIG.tunables["checks"]["skyColourErrorMax"]
+
+
+def test_BL_008_lens_check_passes_on_the_cpu(capsys):
+    """The tool's own run: `main(["--device", "cpu", "--width", "64"])` returns 0 and its JSON line marks every check
+    passed (the shape, the horizon and, since BL-008, the sky colour)."""
+    assert lens_check.main(["--device", "cpu", "--width", "64"]) == 0
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report["device"] == "cpu" and set(report["checks"]) == {"shape", "horizon", "skyColour"}
+    assert all(check["pass"] is True for check in report["checks"].values()), report
+    assert report["checks"]["skyColour"]["bar"] == CONFIG.tunables["checks"]["skyColourErrorMax"]
+    assert report["checks"]["skyColour"]["error"] <= report["checks"]["skyColour"]["bar"]

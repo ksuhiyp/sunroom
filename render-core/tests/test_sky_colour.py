@@ -7,6 +7,7 @@ import math
 import numpy as np
 import pytest
 
+from sunroom_render import sky_colour
 from sunroom_render.sky_colour import camera_rays, sky_colour_image
 
 RED, GREEN, BLUE, GREY = (255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128)
@@ -99,3 +100,59 @@ def test_an_up_vector_off_square_is_made_square():
     rays = camera_rays(camera((-1, 0, -0.5), up=(0, 0, 1), fov_deg=40.0), 9, 7)
     assert rays[:, 4, 1] == pytest.approx(0, abs=1e-12)
     assert rays[0, 4, 2] > rays[3, 4, 2] > rays[6, 4, 2]
+
+
+def panorama_camera(forward=(-1, -0.5, 0.3), up=(0, 0, 1)):
+    """A Spherical camera (the 360 degrees of the environment camera; its field of view is not used)."""
+    return {"lens": "spherical", "position": [0, 0, 1.5], "forward": list(forward), "up": list(up), "horizontalFov_deg": 63.0}
+
+
+def angle_deg(a, b):
+    return math.degrees(math.acos(float(np.clip(np.dot(a, b), -1, 1))))
+
+
+def test_BL_008_the_environment_cameras_rays_follow_its_mapping():
+    """Audit 2026-11-28 section 2: column c from the left, row r from the top, W x H pixels at their centres,
+    lon = 360 degrees (((c + 0.5) / W) - 0.5), lat = 90 degrees - 180 degrees (r + 0.5) / H, the ray cos lat sin lon right +
+    sin lat up + cos lat cos lon forward, right = forward x up and up made square. At 64 x 32 a pixel is 5.625 degrees: the
+    centre of the image lies between its two middle columns and rows, column 0 and column 63 are 2.8125 degrees from the
+    seam straight behind the camera, row 0 is 2.8125 degrees from up."""
+    width, height = 64, 32
+    camera = panorama_camera()
+    rays = camera_rays(camera, width, height)
+    assert rays.shape == (height, width, 3)
+    assert np.linalg.norm(rays, axis=2) == pytest.approx(1.0, abs=1e-9)
+    forward = np.asarray(camera["forward"], dtype=np.float64)
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, camera["up"])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    pixel = 360 / width
+    for row, column in ((0, 0), (0, 63), (5, 17), (16, 40), (31, 12), (15, 31), (16, 32), (10, 63)):
+        lon, lat = math.radians(360 * ((column + 0.5) / width - 0.5)), math.radians(90 - 180 * (row + 0.5) / height)
+        expected = math.cos(lat) * math.sin(lon) * right + math.sin(lat) * up + math.cos(lat) * math.cos(lon) * forward
+        assert rays[row, column] == pytest.approx(expected, abs=1e-9), (row, column)
+    middle = rays[15:17, 31:33].reshape(-1, 3)  # the four pixels round the centre look forward, half a pixel either side
+    assert (middle.mean(axis=0) / np.linalg.norm(middle.mean(axis=0))) == pytest.approx(forward, abs=1e-9)
+    assert all(angle_deg(ray, forward) == pytest.approx(math.hypot(pixel / 2, pixel / 2), abs=0.05) for ray in middle)
+    for column, side in ((0, -1), (63, 1)):
+        ray = rays[15, column]  # the equator's rows are 2.8125 degrees off it: leave them out of the longitude
+        lon = math.degrees(math.atan2(np.dot(ray, right), np.dot(ray, forward)))
+        assert lon == pytest.approx(side * (180 - pixel / 2), abs=1e-6)
+    assert angle_deg(rays[0, 20], up) == pytest.approx(pixel / 2, abs=1e-6)
+    assert angle_deg(rays[31, 20], -up) == pytest.approx(pixel / 2, abs=1e-6)
+
+
+def test_BL_008_a_lens_the_sky_code_does_not_map_raises():
+    assert sky_colour.MAPPED_LENSES == ("pinhole", "normal", "spherical")
+    with pytest.raises(ValueError, match="orthographic"):
+        camera_rays({**camera((-1, 0, 0)), "lens": "orthographic"}, 8, 8)
+
+
+def test_BL_008_the_default_the_depth_of_field_and_the_fisheye_lenses_are_mapped_as_the_pinhole():
+    """The sky code draws the pinhole's directions for every lens the loader draws as a perspective camera, and for a camera
+    with no lens (the loader's hand-built test packages)."""
+    bare = camera((-1, 0.2, 0.1), fov_deg=63.0)
+    expected = camera_rays(bare, 20, 12)
+    for lens in ("pinhole", "normal", "fisheye"):
+        assert np.array_equal(camera_rays({**bare, "lens": lens}, 20, 12), expected), lens

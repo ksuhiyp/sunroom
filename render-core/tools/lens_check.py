@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""The lenses' own checks (AC-16-2, AC-05-1; Plan 7): what a Spherical render of a known scene looks like, on the CPU or the
-GPU, through the scene loader's own camera (`scene_loader.apply_camera`).
+"""The lenses' own checks (AC-16-2, AC-05-1, BL-008; Plan 7): what a Spherical render of a known scene looks like, on the CPU
+or the GPU, through the scene loader's own camera (`scene_loader.apply_camera`).
 
     render-core/.venv/bin/python render-core/tools/lens_check.py [--device cpu|gpu] [--width W]
 
@@ -12,7 +12,8 @@ The scene: a sphere of radius 50 m round the camera, black below its equator and
 a closed sphere cannot be lit from outside), seen by a Spherical lens (360 degrees, forward +Y, up +Z). Prints one JSON line,
 
     {"device": "cpu", "renderer": "0.8.0", "checks": {"shape": {"size": [W, H], "expected": [W, W/2], "pass": true},
-                                                      "horizon": {"row": 257.0, "expected": 257.0, "pass": true}}}
+                                                      "horizon": {"row": 257.0, "expected": 257.0, "pass": true},
+                                                      "skyColour": {"error": 0.002, "bar": 0.05, "pass": true}}}
 
 and exits 1 when a check fails (or the device cannot render).
 
@@ -23,28 +24,43 @@ and exits 1 when a check fails (or the device cannot render).
   rows) and one row lower on the CPU (spike D5, `docs/audit/lenses/gpu-spike/report.md` section 3: 256.0 and 257.0 at
   1024 x 512, 16.0 and 17.0 at 64 x 32; the CPU's rays are one row too high, audit 2026-11-28-luxcore-lens-tools section 2).
   The CPU's offset is accepted and recorded in the contract.
+- `skyColour` (BL-008, AC-12-3): the sky picture the scene loader lights a scene with, seen through the environment camera
+  with no geometry (a 64 x 32 map of four colours: red, green, blue and grey), against `sky_colour_image`, the colour the
+  tone step paints in a Spherical render's windows. The error is the largest |rendered - colour ** 2.2| (LuxCore's `infinite`
+  light decodes the picture with gamma 2.2) over the pixels inside a block of the map (`sky_colour_error`), at most
+  `checks.skyColourErrorMax` of full scale. The CPU's one-row offset leaves the pixels inside a block inside it.
 """
 import argparse
+import io
 import json
 import math
 import os
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import numpy as np
 import pyluxcore
+from PIL import Image
 
 from sunroom_render import __version__, devices, lenses, scene_loader
 from sunroom_render.config import load_config
+from sunroom_render.contract import Package
+from sunroom_render.glb import Gltf
+from sunroom_render.sky_colour import camera_rays, sky_colour_image
 
 DEVICES = ("cpu", "gpu")
 HORIZON_ROW_OFFSET = {"gpu": 0, "cpu": 1}  # rows below the middle row, top row first (D5)
 DEFAULT_WIDTH = 1024
-MIN_WIDTH = 32  # the horizon's crossing is searched four rows each side of the middle row
+MIN_WIDTH = 64  # the horizon's crossing is searched four rows each side of the middle row; the sky map's blocks need room
 SAMPLES = 32
 PATH_DEPTH = 4
 SPHERE_RADIUS_M = 50.0
 SPHERE_STACKS, SPHERE_SECTORS = 90, 180  # latitude rings every 2 degrees, so one of them is the equator, exactly
+SKY_MAP_SIZE = (64, 32)  # the sky picture's columns and rows (`sky_map`)
+SKY_FORWARD = [-1.0, -0.5, 0.3]  # the sky check's camera looks along this, turned and a little up: no block lines up with the grid
+SKY_COLOURS = {"red": (255, 0, 0), "green": (0, 255, 0), "blue": (0, 0, 255), "grey": (128, 128, 128)}
 WAIT_S = 900  # a cold GPU start compiles its kernels for about 2 minutes (TH-03)
 
 
@@ -170,15 +186,70 @@ def horizon_row(device: str, width: int) -> float:
     return median_row(horizon_image(device, width))
 
 
+def sky_map() -> np.ndarray:
+    """The sky picture of the sky colour check, (rows, columns, 3) uint8: grey, with a red block at its horizontal centre and a
+    green one at a quarter of its width, both on the horizon (the middle quarter of its rows), and its top quarter blue (from
+    45 degrees up to the zenith). The map of test_scene_loader's `sky_map`."""
+    columns, rows = SKY_MAP_SIZE
+    pixels = np.full((rows, columns, 3), SKY_COLOURS["grey"], dtype=np.uint8)
+    block = slice(rows // 2 - rows // 8, rows // 2 + rows // 8)
+    for column, colour in ((columns // 2, "red"), (columns // 4, "green")):
+        pixels[block, column - columns // 16:column + columns // 16] = SKY_COLOURS[colour]
+    pixels[:rows // 4] = SKY_COLOURS["blue"]
+    return pixels
+
+
+def sky_colour_error(device: str, width: int) -> float:
+    """The sky picture through the environment camera against `sky_colour_image`, on `device`: the largest
+    |rendered radiance / gain - colour ** 2.2| over the pixels of a width x width/2 panorama that lie inside a block of the
+    map (the pixel and the 5 x 5 round it one of the four colours exactly; LuxCore's pixel filter reaches two pixels, and it
+    blends texels in linear light where `sky_colour_image` blends their sRGB values), as
+    test_BL_008_AC_12_3_the_equirect_sky_colour_matches_the_rendered_sky measures it. The whole sphere is in view, so the
+    world's zenith and nadir are too, where LuxCore's lookup blends the picture's top row with its bottom one: the pixels
+    within half a texel and two pixels of either are left out. NaN when the four colours are not all inside a block (the
+    panorama is too small for the map)."""
+    height = width // 2
+    tunables = load_config().tunables
+    gain = tunables["sky"]["textureGain"] * tunables["sky"]["textureNightFactor"]  # what the loader gives a night sky texture
+    pixels = sky_map()
+    picture = io.BytesIO()
+    Image.fromarray(pixels).save(picture, format="PNG")
+    texture = {"image": 0, "xOffset": 0.0, "mirroredBelowHorizon": True, "gain": tunables["sky"]["textureGain"]}
+    render = {"image": {"width": width, "height": height},
+              "camera": {"lens": lenses.SPHERICAL, "position": [0.0, 0.0, 1.5], "forward": SKY_FORWARD, "up": [0.0, 0.0, 1.0],
+                         "horizontalFov_deg": 100.0},
+              "environment": {"sun": {"enabled": False}, "sky": {"mode": "texture", "texture": texture}},
+              "lights": {"point": [], "mesh": [], "area": []}}
+    package = Package(render, Gltf({"materials": []}, [], [picture.getvalue()]), None)
+    with tempfile.TemporaryDirectory() as work:  # the loader writes the map's file here; the scene is rendered before it goes
+        scene, _ = scene_loader.build_scene(package, Path(work), load_config())
+        rendered = render_rgb(scene, device, width, height) / gain
+    expected = sky_colour_image(pixels, render["camera"], width, height)
+    classes = np.full((height, width), -1)
+    for index, colour in enumerate(SKY_COLOURS.values()):
+        classes[np.abs(expected - np.asarray(colour) / 255).max(axis=2) < 1e-3] = index
+    padded = np.pad(classes, 2, mode="edge")
+    inside = np.all([padded[r:r + height, c:c + width] == classes for r in range(5) for c in range(5)], axis=0) & (classes >= 0)
+    pole = 180 / SKY_MAP_SIZE[1] / 2 + 2 * max(360 / width, 180 / height)  # degrees from the zenith and the nadir
+    inside &= np.abs(camera_rays(render["camera"], width, height)[..., 2]) < math.cos(math.radians(pole))
+    if {int(c) for c in np.unique(classes[inside])} != set(range(len(SKY_COLOURS))):
+        return math.nan
+    return float(np.abs(rendered[inside] - expected[inside] ** scene_loader.SKY_TEXTURE_GAMMA).max())
+
+
 def run_checks(device: str, width: int) -> dict[str, dict]:
-    """The checks of one render of the horizon scene on `device`: `shape` and `horizon`."""
+    """The checks of the renders on `device`: `shape` and `horizon` of one render of the horizon scene, and `skyColour` of
+    one of the sky picture."""
+    checks = load_config().tunables["checks"]
     image = horizon_image(device, width)
     height = width // 2
     row, expected = median_row(image), expected_row(device, width)
+    error, bar = sky_colour_error(device, width), checks["skyColourErrorMax"]
     return {"shape": {"size": [image.shape[1], image.shape[0]], "expected": [width, height],
                       "pass": image.shape[:2] == (height, width)},
             "horizon": {"row": None if math.isnan(row) else round(row, 3), "expected": expected,
-                        "pass": bool(abs(row - expected) <= load_config().tunables["checks"]["horizonErrorMax_rows"])}}
+                        "pass": bool(abs(row - expected) <= checks["horizonErrorMax_rows"])},
+            "skyColour": {"error": None if math.isnan(error) else round(error, 5), "bar": bar, "pass": bool(error <= bar)}}
 
 
 def main(argv=None) -> int:

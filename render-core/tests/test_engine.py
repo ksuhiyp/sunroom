@@ -18,7 +18,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import devices, engine, sky_layers, tone
+from sunroom_render import devices, engine, sky_colour, sky_layers, tone
 from sunroom_render.config import Config, load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
@@ -1639,6 +1639,85 @@ def test_AC_16_2_a_spherical_job_writes_exactly_its_packages_size(tmp_path, prob
         with Image.open(image) as picture:
             assert picture.size == (64, 32)
     assert len(events.of("frame")) >= 1
+
+
+def sky_layer_fields(image):
+    """LinearImage's sky layers, by name (None: absent)."""
+    return {name: getattr(image, name) for name in ("sky_mask", "sky_colour", "sky_radiance", "sky_transmission", "sky_glow")}
+
+
+def test_BL_008_a_lens_the_sky_code_does_not_know_gets_no_sky_layers_and_a_note(tmp_path, probe, monkeypatch):
+    """A day job with a sky picture whose rendered lens is not one the sky code maps (sky_colour.MAPPED_LENSES; here the
+    Spherical lens taken out of it) gets no sky view, no sky outputs, no sky layers in final.npz and previews, and one note
+    that names the lens: its windows show the rendered sky (the picture is in the scene as the sun's light, the layers only
+    paint it). A job of a lens it maps has its layers and no note."""
+    asked = []
+    real = engine.film_outputs
+    folder = tmp_path / "job"
+    with monkeypatch.context() as patch:
+        patch.setattr(sky_colour, "MAPPED_LENSES", ("pinhole", "normal"))
+        patch.setattr(engine, "film_outputs", lambda *args, **kwargs: asked.append((args, kwargs)) or real(*args, **kwargs))
+        patch.setattr(engine, "sky_view", lambda *args: pytest.fail("the sky view is worked out for an unmapped lens"))
+        done, events, _ = render(package(folder, glass=False, sky_texture=sky_picture(), lens="spherical", width=64,
+                                         height=32), probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == [engine.SKY_LENS_NOTE.format(lens="spherical")]
+    assert "spherical" in done["notes"][0] and done["notes"][0].startswith("sky: ")
+    assert asked and all(call[0][3] is False for call in asked), asked  # film_outputs(folder, denoise, unlit, sky, ...)
+    assert set(sky_layer_fields(LinearImage.load(folder / "final.npz")).values()) == {None}
+    assert len(events.of("frame")) >= 1
+    mapped, _, _ = render(package(tmp_path / "mapped", glass=False, sky_texture=sky_picture(), lens="spherical", width=64,
+                                  height=32), probe, device="cpu", denoise=False)
+    assert mapped["notes"] == []
+    assert LinearImage.load(tmp_path / "mapped" / "final.npz").sky_mask is not None
+
+
+def test_AC_16_1_a_denoised_final_rebases_its_sky_over_the_lens_blur(tmp_path, probe, monkeypatch):
+    """The rebase of a denoised final looks for the wall beside a rim as far as the job's rim is wide: REBASE_RADIUS_PX plus
+    the blur of the thin lens at infinity (a 5 cm lens radius focused at 1 m, 63 degrees across 64 px: 3 px), and plain
+    REBASE_RADIUS_PX for a pinhole."""
+    radii = []
+    real = engine.rebase_on_denoised
+    monkeypatch.setattr(engine, "rebase_on_denoised", lambda *args: radii.append(args[4]) or real(*args))
+    for name, extra, rim in (("pinhole", {}, 0), ("thin", {"lens": "normal", "lens_radius_m": 0.05, "focus_distance_m": 1.0}, 3)):
+        done, _, _ = render(package(tmp_path / name, glass=False, sky_texture=sky_picture(), **extra), probe, device="cpu",
+                            denoise=True)
+        assert done["type"] == "done", done
+        assert radii.pop() == sky_layers.REBASE_RADIUS_PX + rim, name
+    assert radii == []
+
+
+def test_AC_16_2_a_spherical_job_on_a_kept_scene_reuses_it_and_paints_its_sky(tmp_path, probe):
+    """Review focus 1. A pinhole job, then the same package as a Spherical one (64 x 32) on the same cache, then a pinhole job
+    again: the second reuses the kept scene (the fingerprint ignores the camera) and paints its sky along the environment
+    camera's rays, its sky_colour the picture as sky_colour_image gives it for that camera; the third has the first's sky
+    layers again, nothing of the panorama's directions left behind."""
+    cache = SceneCache()
+    look = {"position": (2.0, 2.0, 1.5), "forward": (0.0, -1.0, 0.0)}  # nearer the window than the fixture's own camera
+
+    def job(name, lens):
+        return package(tmp_path / name, glass=False, sky_texture=sky_picture(), lens=lens, width=64, height=32, camera=look)
+
+    layers = {}
+    for name, lens in (("first", "pinhole"), ("panorama", "spherical"), ("last", "pinhole")):
+        done, _, _ = render(job(name, lens), probe, device="cpu", denoise=False, cache=cache)
+        assert done["type"] == "done" and done["notes"] == [], (name, done)
+        assert done["sceneReused"] is (name != "first"), name
+        layers[name] = LinearImage.load(tmp_path / name / "final.npz")
+    data = json.loads((tmp_path / "panorama" / "room.sh3d_render.json").read_text(encoding="utf-8"))
+    assert data["camera"]["lens"] == "spherical"
+    with Image.open(io.BytesIO(sky_picture())) as picture:
+        pixels = np.asarray(picture.convert("RGB"))
+    expected = sky_colour_image(pixels, data["camera"], 64, 32)
+    assert np.array_equal(layers["panorama"].sky_colour, expected)
+    assert layers["panorama"].sky_mask.max() > 0.5  # the open window is in the panorama (a few pixels wide)
+    first, last = layers["first"], layers["last"]
+    assert np.array_equal(last.sky_colour, first.sky_colour)  # the picture along the pinhole's rays: exact
+    assert np.abs(last.sky_mask - first.sky_mask).max() <= 0.2  # the film's samples differ from job to job
+    window = (first.sky_mask >= 0.99) & (last.sky_mask >= 0.99)
+    assert window.any() and np.allclose(last.sky_radiance[window], first.sky_radiance[window], rtol=0.3)
+    assert last.sky_transmission[window] == pytest.approx(1.0, abs=1e-4) and first.sky_transmission[window] == pytest.approx(1.0, abs=1e-4)
+    assert not np.array_equal(layers["panorama"].sky_colour, layers["first"].sky_colour)
 
 
 def test_cuda_selection_uses_the_first_cuda_entry_only():

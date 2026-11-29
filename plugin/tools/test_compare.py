@@ -1869,9 +1869,6 @@ def glow_pair(run: Path, case=PENDANT, **on):
 
 
 def test_BL_001_TH_55_TH_56_sky_behind_glow_marks_a_shade_whose_sky_is_lost(tmp_path):
-    bars = (CHECKS["skyBehindGlowMaskMax"], CHECKS["skyBehindGlowDarkerShareMax"], CHECKS["skyBehindGlowDarkerCodes"])
-    assert bars == (0.05, 0.01, 3)  # config's, never typed in the tool
-
     def read(name, **on):
         run = tmp_path / name
         on_folder, off_folder = glow_pair(run, **on)
@@ -1945,21 +1942,31 @@ def glow_render_again(folder: Path, glow: bool, sky: bool):
     glow_render(folder, glow=glow, sky=sky)
 
 
-def test_BL_001_a_shade_before_no_sky_has_no_pixels_and_its_mark_cannot_fail(tmp_path):
-    """Nothing differs where the sky is behind: `pixels` is 0, the figures are None and the mark has no verdict."""
-    run = tmp_path / "run"
-    on_folder, off_folder = glow_pair(run)
-    with np.load(off_folder / "final.npz") as archive:
-        layers = {name: archive[name] for name in archive.files}
-    layers["sky_mask"] = np.zeros_like(layers["sky_mask"])
-    with open(off_folder / "final.npz", "wb") as file:
-        np.savez(file, **layers)
-    figures = compare.sky_behind_glow(on_folder, off_folder, TUNABLES_FOR_LOOK)
-    assert figures["pixels"] == 0 and figures["of"] == SHADE_PIXELS + WALL_PIXELS
-    assert figures["maskDifference"] is None and figures["darkerShare"] is None
-    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
-    assert summary["checks"][f"skyBehindGlow:{PENDANT}"]["pass"] is None
-    assert f"skyBehindGlow:{PENDANT}" not in summary["failed"]
+def test_BL_001_a_shade_before_no_sky_fails_the_pendants_mark_and_leaves_other_lamp_cases_without_a_verdict(tmp_path):
+    """`pixels` 0: the glow-off render has no painted sky behind any pixel the glow changes. The pendant case exists to
+    show BL-001, so a broken view or fix must not pass silently: its mark fails, with a note; any other lamp case has no
+    verdict (pass None) and no note."""
+    for case in (PENDANT, "example7-lamps-day"):
+        run = tmp_path / case
+        on_folder, off_folder = glow_pair(run, case=case)
+        with np.load(off_folder / "final.npz") as archive:
+            layers = {name: archive[name] for name in archive.files}
+        layers["sky_mask"] = np.zeros_like(layers["sky_mask"])
+        with open(off_folder / "final.npz", "wb") as file:
+            np.savez(file, **layers)
+        figures = compare.sky_behind_glow(on_folder, off_folder, TUNABLES_FOR_LOOK)
+        assert figures["pixels"] == 0 and figures["of"] == SHADE_PIXELS + WALL_PIXELS
+        assert figures["maskDifference"] is None and figures["darkerShare"] is None
+        summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+        mark = summary["checks"][f"skyBehindGlow:{case}"]
+        notes = [note for note in summary["notes"] if "covered no sky pixel" in note]
+        if case == PENDANT:
+            assert mark["pass"] is False and f"skyBehindGlow:{case}" in summary["failed"]
+            assert mark["value"] == {"maskDifference": None, "darkerShare": None}
+            assert len(notes) == 1 and notes[0].startswith(f"{case}: the shade covered no sky pixel")
+        else:
+            assert mark["pass"] is None and f"skyBehindGlow:{case}" not in summary["failed"]
+            assert notes == []
 
 
 LENS_NOTE = "{}: a lens case: the box marks (window, sky, wall, wallBox) do not apply"

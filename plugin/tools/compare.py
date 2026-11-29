@@ -62,7 +62,7 @@ wall box's ``wallB:<case>``.
 Plan 7 adds, per lamp case whose two renders (``<case>/gpu`` and ``gpu-noglow``) both have sky layers and a ``measure.npz``,
 ``skyBehindGlow`` (``sky_behind_glow``, BL-001) and the mark ``skyBehindGlow:<case>``: over the pixels where the two renders'
 emission differs by more than ``GLOW_DIFFERS`` of the larger one and the glow-off render has the painted sky behind them
-(``pixels``, of ``of``), ``maskDifference`` (the mean |``sky_mask`` glow on - glow off|, at most
+(``pixels``, of ``of``; ``example7-pendant-day`` fails its mark, with a note, when ``pixels`` is 0), ``maskDifference`` (the mean |``sky_mask`` glow on - glow off|, at most
 ``checks.skyBehindGlowMaskMax``, [TH-55]) and ``darkerShare`` (the share darker in the toned glow-on image than in the glow-off
 one by more than ``checks.skyBehindGlowDarkerCodes`` codes in a channel, at most ``checks.skyBehindGlowDarkerShareMax``,
 [TH-56]); one mark, failing when either fails. ``LENS_CASES`` (``example7-dof`` and ``example7-panorama``, whose panorama is
@@ -111,8 +111,9 @@ GRID = (4, 3)  # patch ratios: columns, rows (a 4:3 image gives square cells)
 # Plan 7 adds `example7-pendant-day`, the kitchen pendant by day with its glass before the garden door (BL-001): a lamp case by
 # its glow-off baseline and its noise mark, a day case by its sun (every per-case day mark), but not one of DAY_CASES, the
 # grain's day list, which stays the night-over-day grain mark's of Plan 6.
+PENDANT_CASE = "example7-pendant-day"  # the case that exists to show BL-001: its shade must cover painted sky
 LAMP_CASES = ("example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night", "alps-hotel-lamps-night",
-              "example7-pendant-day")
+              PENDANT_CASE)
 # Plan 7's lens cases: Example7 through the Depth of field lens and as a 1024 x 512 panorama. The marks keyed to Example7's
 # 1024 x 768 boxes (LOOK_BOXES) do not apply to them: `look_summary` says so in a note, and every other mark applies.
 LENS_CASES = ("example7-dof", "example7-panorama")
@@ -997,7 +998,8 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
     Plan 7: `skyBehindGlow` is {case: `sky_behind_glow`}: {pixels, of, maskDifference, darkerShare} for each lamp case whose
     glow-on and glow-off renders both have sky layers and a measure.npz, and each such case has the mark
     `skyBehindGlow:<case>` ([TH-55], [TH-56]: `checks.skyBehindGlowMaskMax`, `checks.skyBehindGlowDarkerShareMax`; value and
-    bar {maskDifference, darkerShare}; failing when either fails, no verdict when `pixels` is 0). A LENS_CASES case gets
+    bar {maskDifference, darkerShare}; failing when either fails; with `pixels` 0 no verdict, but a failure and a note for
+    PENDANT_CASE). A LENS_CASES case gets
     no size note and none of the box figures (`c`, `sky`, `wallBox`) but LENS_NOTE; every other mark applies to it."""
     gpu, sunflow, radiance, lbar, sky_mask, images, autos, measured = {}, {}, {}, {}, {}, {}, {}, {}
     for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
@@ -1218,8 +1220,9 @@ def _sky_behind_glow_marks(summary: dict, run: Path, tunables: dict, gpu: dict) 
     """`skyBehindGlow:<case>` ([TH-55], [TH-56], BL-001): per lamp case with both its renders' sky layers and
     `measure.npz`, `sky_behind_glow`'s figures in `summary["skyBehindGlow"]` and one mark whose value is {maskDifference,
     darkerShare} and whose bar is {`checks.skyBehindGlowMaskMax`, `checks.skyBehindGlowDarkerShareMax`}: it fails when either
-    figure is above its bar, and has no verdict (pass None) when no pixel had the painted sky behind it. A lamp case
-    without them (a night one, a render without a glow-off baseline) has neither the figures nor the mark."""
+    figure is above its bar. When no pixel had the painted sky behind it the mark has no verdict (pass None), except for
+    `PENDANT_CASE`, whose shade is there to cover sky: it fails, with a note, so a broken view or fix cannot pass silently.
+    A lamp case without the figures (a night one, a render without a glow-off baseline) has neither them nor the mark."""
     checks = tunables["checks"]
     bar = {"maskDifference": checks["skyBehindGlowMaskMax"], "darkerShare": checks["skyBehindGlowDarkerShareMax"]}
     marks = {}
@@ -1229,7 +1232,14 @@ def _sky_behind_glow_marks(summary: dict, run: Path, tunables: dict, gpu: dict) 
             continue
         summary["skyBehindGlow"][case] = figures
         value = {name: figures[name] for name in bar}
-        passed = None if not figures["pixels"] else bool(all(value[name] <= bar[name] for name in bar))
+        if figures["pixels"]:
+            passed = bool(all(value[name] <= bar[name] for name in bar))
+        else:
+            passed = False if case == PENDANT_CASE else None
+            if passed is False:
+                summary["notes"].append(f"{case}: the shade covered no sky pixel (no pixel where the glow changes the "
+                                        "emission has the painted sky behind it in the glow-off render): the "
+                                        "skyBehindGlow mark counts as failed")
         marks[f"skyBehindGlow:{case}"] = {"value": value, "bar": bar, "pass": passed}
     return marks
 

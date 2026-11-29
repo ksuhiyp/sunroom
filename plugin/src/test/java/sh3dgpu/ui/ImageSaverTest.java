@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.zip.CRC32;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -309,6 +310,24 @@ class ImageSaverTest {
     assertNotNull(back, "PNG not readable");
     assertSamePixels(image, back);
     assertEquals(Collections.singletonList("panorama.png"), names(folder), "no temporary file is left");
+
+    // The chunk is where a reader looks (after IHDR), and its CRC is the one libpng and Pillow check, which ImageIO
+    // does not: recomputed here over the type and the data, and a flipped byte of the packet is caught.
+    byte[] bytes = Files.readAllBytes(png);
+    int chunk = 8 + 12 + 13;   // the signature and the 13-byte IHDR chunk
+    int length = ((bytes[chunk] & 0xFF) << 24) | ((bytes[chunk + 1] & 0xFF) << 16) | ((bytes[chunk + 2] & 0xFF) << 8)
+        | (bytes[chunk + 3] & 0xFF);
+    assertEquals("iTXt", new String(bytes, chunk + 4, 4, StandardCharsets.US_ASCII), "the iTXt chunk follows IHDR");
+    CRC32 crc = new CRC32();
+    crc.update(bytes, chunk + 4, 4 + length);
+    int stored = ((bytes[chunk + 8 + length] & 0xFF) << 24) | ((bytes[chunk + 9 + length] & 0xFF) << 16)
+        | ((bytes[chunk + 10 + length] & 0xFF) << 8) | (bytes[chunk + 11 + length] & 0xFF);
+    assertEquals((int) crc.getValue(), stored, "the chunk's CRC covers its type and its data");
+    bytes[chunk + 8 + length - 10] ^= 0x01;   // a byte of the packet's tail
+    Path corrupt = folder.resolve("corrupt.png");
+    Files.write(corrupt, bytes);
+    IOException bad = assertThrows(IOException.class, () -> PanoramaTags.xmp(corrupt));
+    assertTrue(bad.getMessage().contains("CRC"), bad.getMessage());
   }
 
   @Tag("AC-16-2")

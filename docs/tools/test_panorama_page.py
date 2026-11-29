@@ -33,8 +33,13 @@ class PanoramaPageTest(unittest.TestCase):
             self.assertIsNone(_EXTERNAL.match(value), f"an outside address in {found.group(0)!r}")
         self.assertIsNone(re.search(r"<script\b[^>]*\bsrc\s*=", html, re.I), "an external script")
         self.assertIsNone(re.search(r"<link\b", html, re.I), "a <link>: no external style, font or icon")
-        for construct in (r"\bfetch\s*\(", r"XMLHttpRequest", r"\bimport\b"):
-            self.assertIsNone(re.search(construct, html), f"{construct} is not allowed: the page loads nothing")
+        self.assertIsNone(
+            re.search(r"""\burl\(\s*["']?\s*(?:https?:|//)""", html, re.I), "a CSS url( to an outside address"
+        )
+        for construct in (
+            r"\bfetch\s*\(", r"XMLHttpRequest", r"\bimport\b", r"@import", r"WebSocket", r"<iframe\b",
+        ):
+            self.assertIsNone(re.search(construct, html, re.I), f"{construct} is not allowed: the page loads nothing")
 
     def test_AC_16_2_the_viewer_opens_a_local_file_and_reads_its_gpano_tags(self):
         html = page_text()

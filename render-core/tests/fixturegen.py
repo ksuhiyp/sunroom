@@ -438,7 +438,8 @@ def _mullion_quads(columns: int, rows: int) -> list:
 def make_package(folder: Path, *, glass=True, point_light=True, sun=True, texture=None,
                  width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
                  mullions=None, lamp_body=None, lamp_glass_colour=(1, 1, 1), lamp_power_W=None, lamp_sources=1,
-                 camera=None, mirror=False, lamp_at=None) -> Path:
+                 camera=None, mirror=False, lamp_at=None, lens="pinhole", lens_radius_m=0.01,
+                 focus_distance_m=2.5) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -461,7 +462,10 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     MIRROR_COLOUR) MIRROR_Y in front of the south wall over MIRROR, facing the room: from MIRROR_CAMERA it shows the lamp
     behind the camera; it is not part of TRIANGLES. `lamp_at` (None: LAMP) is where the lamp stands, (x, y, z): the light,
     its sources and its body move together by `lamp_at - LAMP`, and the package is otherwise the same; None writes the
-    package as it always was.
+    package as it always was. `lens` (the contract's `camera.lens`: "pinhole", "normal", "fisheye" or "spherical") is
+    written as it is, and `camera.dof` with `lens_radius_m` and `focus_distance_m` for "normal" only (the schema's rule);
+    the image shape is `width` x `height` whatever the lens: a Spherical package is 2:1 when the caller says so
+    (`width=64, height=32`, TH-25).
     """
     if lamp_body is not None and lamp_body not in LAMP_BODIES:
         raise ValueError(f"unknown lamp body {lamp_body!r}, not one of {sorted(LAMP_BODIES)}")
@@ -543,7 +547,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     (folder / "room.glb").write_bytes(glb)
     sh3d_power = SH3D_POWER if lamp_power_W is None else min(1.0, math.sqrt(power_W / units["kPoint_W"]))
     render = _render_json(units, draft, nodes, hashlib.sha256(glb).hexdigest(), power_W, width, height, sun, point_light,
-                          sky, sources, sh3d_power, view)
+                          sky, sources, sh3d_power, view, lens, lens_radius_m, focus_distance_m)
     path = folder / "room.sh3d_render.json"
     path.write_text(json.dumps(render, indent=2), encoding="utf-8")
     return path
@@ -570,10 +574,11 @@ def sun_at(render: dict, elevation_deg: float) -> dict:
 
 
 def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None, sources=None,
-                 sh3d_power=SH3D_POWER, view=None) -> dict:
+                 sh3d_power=SH3D_POWER, view=None, lens="pinhole", lens_radius_m=0.01, focus_distance_m=2.5) -> dict:
     """The `SH3D_render` document. `sources` is a list of (node name, position) of the point lights (None: the one at LAMP
-    when `point_light`), `view` what `_view` returns (None: the default camera). `render-core/tools/make_vram_hog.py` calls
-    this with the first nine arguments."""
+    when `point_light`), `view` what `_view` returns (None: the default camera), `lens` the camera's lens (with a `dof` of
+    `lens_radius_m` and `focus_distance_m` for "normal" only). `render-core/tools/make_vram_hog.py` calls this with the
+    first nine arguments."""
     if sources is None:
         sources = [("lamp", LAMP)] if point_light else []
     view = _view(None) if view is None else view
@@ -591,8 +596,9 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
                    "homeName": "fixture"},
         "image": {"width": width, "height": height},
         "camera": {
-            "kind": "observer", "lens": "pinhole", "node": nodes["camera"],
+            "kind": "observer", "lens": lens, "node": nodes["camera"],
             "position": view["position"], "forward": view["forward"], "up": view["up"], "horizontalFov_deg": view["fov"],
+            **({"dof": {"focusDistance_m": focus_distance_m, "lensRadius_m": lens_radius_m}} if lens == "normal" else {}),
             "sh3d": {"x_cm": view["position"][0] * 100, "y_cm": -view["position"][1] * 100, "z_cm": view["position"][2] * 100,
                      "yaw_rad": view["yaw"], "pitch_rad": view["pitch"], "fieldOfView_rad": math.radians(view["fov"])},
         },

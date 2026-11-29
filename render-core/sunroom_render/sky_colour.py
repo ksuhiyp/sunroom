@@ -6,7 +6,7 @@ The camera is the one the scene loader gives LuxCore (`apply_camera`): a pinhole
 `camera.forward`, its frame made square as LuxCore's look-at makes it (right = forward x up, then up = right x forward),
 the contract's field of view across the image's width at every shape (LuxCore applies `fieldofview` to the longer side,
 and the scene loader turns it into the vertical one for a portrait image), pixel centres at half pixels, the top row
-first. The screen window's one-pixel shift (scene_loader._screen_window, R-T8b) only puts LuxCore's image back on this
+first. The screen window's one-pixel shift (lenses.screen_window, R-T8b) only puts LuxCore's image back on this
 pinhole projection (test_edges_land_on_the_pinhole_projection), so it does not appear here.
 
 The picture faces as the scene loader's `infinite` light does (scene_loader.SKY_TEXTURE_TRANSFORMATION): a direction d of

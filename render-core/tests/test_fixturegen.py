@@ -277,3 +277,22 @@ def test_AC_11_4_the_camera_node_looks_where_the_json_says(tmp_path, camera):
 def test_AC_11_4_a_camera_cannot_look_straight_up(tmp_path):
     with pytest.raises(ValueError, match="straight up or down"):
         fixturegen.make_package(tmp_path, camera={"position": (2, 2, 1), "forward": (0, 0, 1)})
+
+
+@pytest.mark.parametrize("lens", ["pinhole", "normal", "fisheye", "spherical"])
+def test_AC_16_1_the_lens_is_written_and_the_dof_only_for_the_normal_lens(tmp_path, lens):
+    """`make_package(lens=...)` writes `camera.lens`, and `camera.dof` (the options' lens radius and focus distance) for the
+    normal lens only, as the schema asks; every package is schema-valid, a Spherical one at its 2:1 size."""
+    render, _ = load(fixturegen.make_package(tmp_path, lens=lens, lens_radius_m=0.05, focus_distance_m=3.0, width=64, height=32))
+    jsonschema.Draft202012Validator(SCHEMA).validate(render)
+    assert render["camera"]["lens"] == lens
+    if lens == "normal":
+        assert render["camera"]["dof"] == {"focusDistance_m": 3.0, "lensRadius_m": 0.05}
+    else:
+        assert "dof" not in render["camera"]
+    assert (render["image"]["width"], render["image"]["height"]) == (64, 32)
+
+
+def test_AC_16_1_the_default_package_is_a_pinhole_with_no_dof(tmp_path):
+    render, _ = load(fixturegen.make_package(tmp_path))
+    assert render["camera"]["lens"] == "pinhole" and "dof" not in render["camera"]

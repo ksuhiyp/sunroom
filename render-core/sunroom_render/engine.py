@@ -66,7 +66,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, sky_factors, tone, white_point
+from sunroom_render import devices, lenses, sky_factors, tone, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -238,7 +238,7 @@ class RenderJob:
         except ContractError as error:
             raise JobError(error.code, error.message) from error
         render = raw.render
-        notes += _phase1_limits(render)
+        notes += lenses.lens_notes(render)
         quality = render["quality"]
         sun = render["environment"]["sun"]["enabled"]  # which firefly clamp (radiance_clamp) and halts (night_halts)
         halts = night_halts(self._halts(quality), self._config.tunables, sun)
@@ -782,17 +782,6 @@ def retone(job: Path, exposure_ev: float, config: Config) -> dict:
     except Exception as error:  # a disk error, a final.npz whose layers do not fit together, ...
         message = f"{job} could not be re-toned: {type(error).__name__}: {error}"
     return toned | {"message": " ".join(message.splitlines())}
-
-
-def _phase1_limits(render: dict) -> list[str]:
-    """Notes for what the package asks and Phase 1 does not do: a lens other than pinhole (the camera is always a
-    pinhole, with no depth of field). Point, mesh and ceiling lights are all built; the scene loader notes a mesh light
-    with no geometry and a ceiling light with no area."""
-    notes = []
-    lens = render["camera"]["lens"]
-    if lens != "pinhole":
-        notes.append(f"{lens} lens rendered as pinhole (Phase 1)")
-    return notes
 
 
 def _poll(session) -> tuple[int, bool]:

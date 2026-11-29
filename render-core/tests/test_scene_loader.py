@@ -23,6 +23,9 @@ from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_LIGHT, SKY
                                          apply_camera, build_scene, camera_fov_deg)
 from sunroom_render.sky_colour import sky_colour_image
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import lens_check  # noqa: E402  (its horizon scene: the Spherical lens's known picture)
+
 CONFIG = load_config()
 TOLERANCE = 1e-6
 FLOAT32_TOLERANCE = 1e-4  # LuxCore keeps the field of view as a float32
@@ -383,6 +386,159 @@ def test_apply_camera_moves_the_view(tmp_path):
     apply_camera(scene, package.render)
     reach = DISTANCE_M * math.tan(math.radians(fixturegen.HORIZONTAL_FOV_DEG) / 2)
     assert covered_fraction() == pytest.approx(0.5 - 0.5 / (2 * reach), abs=0.05)  # the edge moved 0.5 m left of centre
+
+
+# --- The thin lens and the lens change on a kept scene (AC-16-1, AC-16-2, TH-57; docs/audit/lenses/environment-camera/exp5.py
+# and the GPU spike's `cmd_dof`: a planar edge, its profile along a 256 x 16 image, the blur radius fitted to it)
+EDGE_WIDTH, EDGE_HEIGHT, EDGE_FOV_DEG, EDGE_SAMPLES = 256, 16, 100.0, 128
+EDGE_HALF_HEIGHT_M = 1.0  # the edge's quads reach this far above and below the camera: well past the 16-row view
+PANORAMA_WIDTH = 64  # the kept scene's panorama stage: 64 x 32
+
+
+def lens_render(lens, width=EDGE_WIDTH, height=EDGE_HEIGHT, lens_radius_m=0.0, focus_distance_m=1.0):
+    """The camera and image of a package, as `apply_camera` takes them: at the origin looking along +Y, Z up."""
+    camera = {"lens": lens, "position": [0.0, 0.0, 0.0], "forward": [0.0, 1.0, 0.0], "up": [0.0, 0.0, 1.0],
+              "horizontalFov_deg": EDGE_FOV_DEG}
+    if lens == "normal":
+        camera["dof"] = {"focusDistance_m": focus_distance_m, "lensRadius_m": lens_radius_m}
+    return {"camera": camera, "image": {"width": width, "height": height}}
+
+
+def edge_scene(depth, with_horizon=False):
+    """A vertical edge at x = 0 on the plane y = `depth`, white (an emitter, so the profile has no lighting noise) to its
+    right and black to its left, seen from the origin; `with_horizon` puts `lens_check`'s horizon sphere round it too (the
+    Spherical lens's known picture), the plane inside it. The camera is the caller's (`apply_camera`)."""
+    scene = lens_check.horizon_scene(PANORAMA_WIDTH) if with_horizon else pyluxcore.Scene()
+    values = {"scene.materials.edge_white.type": "matte", "scene.materials.edge_white.kd": [0.0] * 3,
+              "scene.materials.edge_white.emission": [1.0] * 3, "scene.materials.edge_white.emission.normalizebycolor": False,
+              "scene.materials.edge_black.type": "matte", "scene.materials.edge_black.kd": [0.0] * 3}
+    for name, (x0, x1) in {"edge_white": (0.0, 10.0), "edge_black": (-10.0, 0.0)}.items():
+        z = EDGE_HALF_HEIGHT_M  # wound so that the quad faces the camera: an emitter shines from its front only
+        scene.DefineMesh(name, [(x0, depth, -z), (x1, depth, -z), (x1, depth, z), (x0, depth, z)], [(0, 1, 2), (0, 2, 3)],
+                         None, None, None, None)
+        values |= {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name}
+    props = pyluxcore.Properties()
+    scene_loader._set(props, values)
+    scene.Parse(props)
+    return scene
+
+
+def render_film(scene, width, height, samples, **settings):
+    """The film's RGB of `scene` on the CPU, (height, width, 3), top row first; `settings` are LuxCore properties
+    (`film__filter__type` for `film.filter.type`) over lens_check's own."""
+    session_settings = lens_check.settings("cpu", width, height)
+    session_settings.Set(pyluxcore.Property("batch.haltspp", samples))
+    for name, value in settings.items():
+        session_settings.Set(pyluxcore.Property(name.replace("__", "."), value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(session_settings, scene))
+    session.Start()
+    while True:
+        time.sleep(0.01)
+        session.UpdateStats()
+        if session.HasDone():
+            break
+    session.Stop()
+    image = np.zeros((height, width, 3), dtype=np.float32)
+    session.GetFilm().GetOutputFloat(pyluxcore.FilmOutputType.RGB, image)
+    return image[::-1]
+
+
+def edge_profile(scene, render):
+    """The edge's profile along the image after `apply_camera(scene, render)`: the red channel's mean over the rows. The
+    film's filter is a box of width 1, as the spike's and the audit's were."""
+    apply_camera(scene, render)
+    image = render_film(scene, render["image"]["width"], render["image"]["height"], EDGE_SAMPLES,
+                        film__filter__type="BOX", film__filter__width=1.0)
+    return image[..., 0].mean(axis=0)
+
+
+def disc_edge(x, radius):
+    """The edge response of a step blurred by a uniform disc of `radius` pixels at offset `x` from the step."""
+    x = np.asarray(x, dtype=float)
+    if radius < 1e-6:
+        return (x > 0).astype(float)
+    return 0.5 + (x * np.sqrt(np.clip(radius ** 2 - x ** 2, 0, None)) +
+                  radius ** 2 * np.arcsin(np.clip(x / radius, -1, 1))) / (np.pi * radius ** 2)
+
+
+def fit_blur(profile):
+    """(blur radius, edge position), in pixels, of the disc-blurred step (seen through a 1 px box) that fits `profile`
+    best over 80 pixels round the edge: a coarse grid, then a fine one. The film filter's own width fits as 1.2 px on a
+    pinhole's edge, whatever its distance (spike section 4)."""
+    centres = np.arange(len(profile)) + 0.5
+    peak = profile.max()
+    middle = int(np.argmin(np.abs(profile - 0.5 * peak)))
+    window = slice(max(0, middle - 40), min(len(profile), middle + 40))
+
+    def best(radii, positions):
+        errors = [(((np.mean([disc_edge(centres[window] - x0 + t, radius) for t in np.linspace(-0.5, 0.5, 21)], axis=0)
+                     * peak - profile[window]) ** 2).sum(), radius, x0) for radius in radii for x0 in positions]
+        return min(errors)
+
+    _, radius, x0 = best(np.arange(0, 30.01, 0.5), np.arange(centres[middle] - 3, centres[middle] + 3, 0.25))
+    _, radius, x0 = best(np.arange(max(0, radius - 0.5), radius + 0.51, 0.05), np.arange(x0 - 0.25, x0 + 0.26, 0.05))
+    return float(radius), float(x0)
+
+
+def footprint_px(depth):
+    """How many metres of a plane `depth` away one pixel of the edge image covers."""
+    return 2 * depth * math.tan(math.radians(EDGE_FOV_DEG / 2)) / EDGE_WIDTH
+
+
+def predicted_blur_px(depth, lens_radius_m, focus_distance_m, pinhole_blur_px):
+    """The thin lens's blur of a plane at `depth`, r |d - f| / f in metres over a pixel's footprint there, with the
+    pinhole's own width (the box filter's, fitted on the same plane through the pinhole) added in quadrature."""
+    lens_blur = lens_radius_m * abs(depth - focus_distance_m) / focus_distance_m / footprint_px(depth)
+    return math.hypot(lens_blur, pinhole_blur_px)
+
+
+def test_AC_16_1_TH_57_a_planar_edge_blurs_by_the_thin_lens_and_the_focal_plane_stays_sharp():
+    """A Depth of field camera blurs an edge at distance d by r |d - f| / f in pixels' worth of metres and keeps an edge at
+    the focus as sharp as the pinhole's. Edges at 1 m and 3 m with a 0.1 m lens focused at 2 m (5.4 and 1.8 px beyond the
+    pinhole's own 1.2): each fitted blur is within `checks.dofBlurErrorMax_px` of the prediction, the edge at 2 m within it of
+    the pinhole's, and no edge moves."""
+    bar = CONFIG.tunables["checks"]["dofBlurErrorMax_px"]
+    lens_radius_m, focus_m = 0.1, 2.0
+    blurs = {}
+    for depth in (1.0, 2.0, 3.0):
+        scene = edge_scene(depth)
+        blur, edge = fit_blur(edge_profile(scene, lens_render("normal", lens_radius_m=lens_radius_m, focus_distance_m=focus_m)))
+        pinhole_blur, pinhole_edge = fit_blur(edge_profile(scene, lens_render("pinhole")))  # the same scene, the camera again
+        blurs[depth] = (blur, pinhole_blur)
+        assert edge == pytest.approx(EDGE_WIDTH / 2, abs=bar) and pinhole_edge == pytest.approx(EDGE_WIDTH / 2, abs=bar)
+        if depth == focus_m:
+            assert blur == pytest.approx(pinhole_blur, abs=bar)  # in focus: as sharp as the pinhole
+        else:
+            assert blur == pytest.approx(predicted_blur_px(depth, lens_radius_m, focus_m, pinhole_blur), abs=bar)
+    assert blurs[1.0][0] > 4 * blurs[2.0][0]  # the near edge is plainly blurred beside the one in focus
+
+
+def test_AC_16_1_AC_16_2_a_lens_change_on_a_kept_scene_leaves_nothing_behind():
+    """Review focus 1. One built scene shown through Depth of field, the Default lens, Spherical and the Default lens again:
+    the Default lens's edge profiles (second and fourth) fit as a fresh build's within `checks.dofBlurErrorMax_px`, with no
+    lens radius left from the first; the Spherical film is the environment camera's (the horizon on `lens_check`'s row)."""
+    bar = CONFIG.tunables["checks"]["dofBlurErrorMax_px"]
+    depth, lens_radius_m, focus_m = 2.0, 0.1, 1.0
+    fresh_blur, fresh_edge = fit_blur(edge_profile(edge_scene(depth, with_horizon=True), lens_render("pinhole")))
+    assert fresh_blur < 2  # the pinhole's own width: 1.2 px
+
+    kept = edge_scene(depth, with_horizon=True)
+    blur, _ = fit_blur(edge_profile(kept, lens_render("normal", lens_radius_m=lens_radius_m, focus_distance_m=focus_m)))
+    assert blur > 4 * fresh_blur  # the lens blurs this scene: 5.4 px
+
+    blur, edge = fit_blur(edge_profile(kept, lens_render("pinhole")))
+    assert blur == pytest.approx(fresh_blur, abs=bar) and edge == pytest.approx(fresh_edge, abs=bar)
+
+    panorama = lens_render("spherical", PANORAMA_WIDTH, PANORAMA_WIDTH // 2)
+    apply_camera(kept, panorama)
+    film = render_film(kept, PANORAMA_WIDTH, PANORAMA_WIDTH // 2, lens_check.SAMPLES)
+    rows = lens_check.horizon_rows(film)
+    behind = np.r_[rows[:PANORAMA_WIDTH // 4], rows[-PANORAMA_WIDTH // 4:]]  # the half behind the camera: the edge's quads are ahead
+    assert np.isfinite(behind).all()
+    assert np.median(behind) == pytest.approx(lens_check.expected_row("cpu", PANORAMA_WIDTH), abs=0.1)
+
+    blur, edge = fit_blur(edge_profile(kept, lens_render("pinhole")))
+    assert blur == pytest.approx(fresh_blur, abs=bar) and edge == pytest.approx(fresh_edge, abs=bar)
 
 
 def test_texture_is_upright(tmp_path):

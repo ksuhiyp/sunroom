@@ -1,0 +1,116 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""The lenses (AC-16-1, AC-16-2, AC-05-1): which of the contract's lenses LuxCore draws and with which camera properties,
+the pixel angle and the blur at infinity, the notes, and the horizon `tools/lens_check.py` expects."""
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from sunroom_render import lenses
+from sunroom_render.lenses import (FISHEYE, FISHEYE_NOTE, NORMAL, PINHOLE, SPHERICAL, blur_at_infinity_px, camera_props,
+                                   lens_notes, pixel_angle_rad, rendered_lens)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import lens_check  # noqa: E402  (the horizon scene and where its horizon lies, on the CPU and the GPU)
+
+IMAGE = {"width": 1024, "height": 768}
+DOF = {"focusDistance_m": 2.5, "lensRadius_m": 0.01}  # SH3D's defaults, as the exporter writes them
+POSITION, FORWARD, UP = [1.0, -2.0, 1.5], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]
+
+
+def camera(lens, dof=None):
+    """The package's `camera` block, 63 degrees across, with `dof` for the normal lens (the schema's rule)."""
+    block = {"lens": lens, "position": POSITION, "forward": FORWARD, "up": UP, "horizontalFov_deg": 63.0}
+    if lens == NORMAL:
+        block["dof"] = dict(DOF if dof is None else dof)
+    return block
+
+
+def test_AC_16_1_the_normal_lens_is_the_perspective_camera_with_the_packages_thin_lens():
+    pinhole = camera_props(camera(PINHOLE), IMAGE)
+    props = camera_props(camera(NORMAL), IMAGE)
+    assert props["type"] == "perspective"
+    assert props["lensradius"] == DOF["lensRadius_m"]
+    assert props["focaldistance"] == DOF["focusDistance_m"]
+    assert props["autofocus.enable"] is False
+    assert not [name for name in props if name.startswith("bokeh")]  # a round aperture
+    # everything else is the pinhole's, the field of view and the one-pixel screen window included
+    assert props["fieldofview"] == pinhole["fieldofview"] == 63.0
+    assert props["screenwindow"] == pinhole["screenwindow"]
+    for name in ("lookat.orig", "lookat.target", "up"):
+        assert props[name] == pinhole[name]
+    assert set(props) - set(pinhole) == {"focaldistance", "autofocus.enable"}
+
+
+@pytest.mark.parametrize("lens", [PINHOLE, FISHEYE])
+def test_AC_16_1_every_other_lens_sets_the_lens_radius_to_0(lens):
+    """Set, not left out: a scene kept from a depth-of-field job loses its blur with the next job's camera."""
+    props = camera_props(camera(lens), IMAGE)
+    assert props["lensradius"] == 0.0
+    assert props["type"] == "perspective"
+    assert {name: value for name, value in props.items() if name != "lensradius"} == {
+        "type": "perspective", "lookat.orig": POSITION, "lookat.target": [1.0, -3.0, 1.5], "up": UP,
+        "fieldofview": 63.0, "screenwindow": lenses.screen_window(1024, 768)}
+
+
+def test_AC_16_2_the_spherical_lens_is_lux_cores_environment_camera_at_360_degrees():
+    props = camera_props(camera(SPHERICAL), {"width": 64, "height": 32})
+    assert props == {"type": "environment", "environment.degrees": 360.0, "lookat.orig": POSITION,
+                     "lookat.target": [1.0, -3.0, 1.5], "up": UP}
+    for name in ("fieldofview", "screenwindow", "lensradius", "focaldistance"):
+        assert name not in props
+
+
+def test_AC_05_1_the_fisheye_renders_as_the_default_lens_with_its_note():
+    assert FISHEYE_NOTE == "fisheye lens rendered as pinhole"
+    assert rendered_lens(camera(FISHEYE)) == PINHOLE
+    assert camera_props(camera(FISHEYE), IMAGE) == camera_props(camera(PINHOLE), IMAGE)
+    assert lens_notes({"camera": camera(FISHEYE)}) == [FISHEYE_NOTE]
+    for lens in (PINHOLE, NORMAL, SPHERICAL):
+        assert rendered_lens(camera(lens)) == lens
+        assert lens_notes({"camera": camera(lens)}) == []
+
+
+def test_AC_05_1_a_camera_with_no_lens_is_the_default_lens():
+    """The schema requires `camera.lens`; the hand-built packages of the loader's tests leave it out."""
+    bare = {key: value for key, value in camera(PINHOLE).items() if key != "lens"}
+    assert rendered_lens(bare) == PINHOLE
+    assert camera_props(bare, IMAGE) == camera_props(camera(PINHOLE), IMAGE)
+    assert lens_notes({"camera": bare}) == [] and blur_at_infinity_px(bare, IMAGE) == 0
+
+
+def test_AC_16_1_the_blur_at_infinity_is_the_lens_radius_over_the_focus_in_pixels():
+    # 0.01 m over 2.5 m is 4 mrad; a pixel of 63 degrees over 1024 is 1.07 mrad: 3.7 pixels, rounded up
+    assert blur_at_infinity_px(camera(NORMAL), IMAGE) == 4
+    assert blur_at_infinity_px(camera(NORMAL, {"focusDistance_m": 2.5, "lensRadius_m": 0.1}), IMAGE) == 38
+    assert blur_at_infinity_px(camera(PINHOLE), IMAGE) == 0
+    assert blur_at_infinity_px(camera(FISHEYE), IMAGE) == 0
+    assert blur_at_infinity_px(camera(SPHERICAL), IMAGE) == 0
+    assert blur_at_infinity_px(camera(NORMAL, {"focusDistance_m": 2.5, "lensRadius_m": 0.0}), IMAGE) == 0
+
+
+def test_AC_16_1_a_lens_radius_of_0_is_the_pinhole_and_divides_by_nothing():
+    """Review focus 4: the schema allows `dof.lensRadius_m` 0 (a minimum, not an exclusive one)."""
+    flat = camera(NORMAL, {"focusDistance_m": 2.5, "lensRadius_m": 0.0})
+    with np.errstate(all="raise"):
+        assert blur_at_infinity_px(flat, IMAGE) == 0
+        props = camera_props(flat, IMAGE)
+    assert props["lensradius"] == 0.0
+    assert props == camera_props(camera(PINHOLE), IMAGE)  # no focus distance, no autofocus: the pinhole's own
+
+
+def test_AC_16_1_a_pixel_is_the_horizontal_field_of_view_over_the_width_and_a_panoramas_is_a_turn_over_it():
+    assert pixel_angle_rad(camera(PINHOLE), IMAGE) == pytest.approx(math.radians(63.0) / 1024)
+    assert pixel_angle_rad(camera(NORMAL), IMAGE) == pixel_angle_rad(camera(PINHOLE), IMAGE)
+    assert pixel_angle_rad(camera(FISHEYE), IMAGE) == pixel_angle_rad(camera(PINHOLE), IMAGE)
+    assert pixel_angle_rad(camera(SPHERICAL), {"width": 64, "height": 32}) == pytest.approx(2 * math.pi / 64)
+
+
+def test_AC_16_2_the_horizon_lies_where_lens_check_expects_on_the_cpu():
+    """The environment camera puts the horizon one row below the middle row on the CPU (the GPU's is exact: the same
+    tool checks it on Windows). The scene is `lens_check`'s, drawn through `scene_loader.apply_camera`."""
+    assert lens_check.HORIZON_ROW_OFFSET == {"gpu": 0, "cpu": 1}
+    assert lens_check.expected_row("cpu", 64) == 17.0 == lens_check.expected_row("gpu", 64) + 1
+    assert lens_check.horizon_row("cpu", 64) == pytest.approx(lens_check.expected_row("cpu", 64), abs=0.1)

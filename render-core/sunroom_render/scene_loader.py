@@ -13,7 +13,6 @@ non-ASCII paths on Windows (ruling R13's working-directory switch, needed only f
 files, is gone). Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
@@ -23,10 +22,11 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import lamps, polygons, sky_factors
+from sunroom_render import lamps, lenses, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
+from sunroom_render.lenses import camera_fov_deg, screen_window as _screen_window  # noqa: F401  (their old home: the tests import them here)
 from sunroom_render.materials import (STOP_GLASS_ID, UNLIT_ID, bulb_props, camera_glow_props, decode_image,
                                       emission_props, material_props, stop_glass_props)
 
@@ -67,18 +67,6 @@ class SceneStats:
     # The scene draws a sky picture by day and has glowing stop-glass: it carries the second sky marker, the stop-glass id
     # and the glow's light group (`_add_sky_behind_glass`), and the job reads their film outputs (BL-001)
     sky_behind_glass: bool = False
-
-
-def camera_fov_deg(horizontal_fov_deg: float, width: int, height: int) -> float:
-    """The `fieldofview` LuxCore expects for an image of this shape; the contract's field of view is horizontal.
-
-    LuxCore 2.10.1 applies `fieldofview` to the *longer* image side (measured with renders, see
-    test_framing_follows_the_horizontal_fov), so a portrait image needs its vertical field of view; landscape
-    and square images keep the horizontal one. (glTF's `yfov` is the other convention: always vertical.)
-    """
-    if width >= height:
-        return horizontal_fov_deg
-    return math.degrees(2 * math.atan(math.tan(math.radians(horizontal_fov_deg) / 2) * height / width))
 
 
 def build_scene(pkg: Package, work: Path, config: Config,
@@ -434,37 +422,18 @@ def _rows(array) -> list[tuple]:
 
 
 def apply_camera(scene: pyluxcore.Scene, render: dict) -> None:
-    """Sets the perspective camera of `scene` from `render["camera"]` and `render["image"]`, replacing the one it
-    has: a scene built before can be shown from another view without being built again."""
-    camera, image = render["camera"], render["image"]
-    position = [float(x) for x in camera["position"]]
-    target = [float(p + f) for p, f in zip(position, camera["forward"])]
+    """Sets the camera of `scene` from `render["camera"]` and `render["image"]`, replacing the one it has: a scene built
+    before can be shown from another view, or through another lens, without being built again.
+
+    The camera is the package's lens as LuxCore draws it (`lenses.camera_props`): the perspective camera for the Default
+    lens, the Fisheye (drawn as the Default lens) and Depth of field (a thin lens), the environment camera for Spherical.
+    A kept scene takes each job's lens whole: LuxCore builds the camera anew from the properties of each `Parse`, and
+    every lens setting is in them (the lens radius is set, to 0 when the lens has none), so nothing of the previous
+    job's blur or projection is left behind (Plan 7 review focus 1, tested in test_scene_loader.py)."""
     props = pyluxcore.Properties()
-    _set(props, {
-        "scene.camera.type": "perspective",
-        "scene.camera.lookat.orig": position,
-        "scene.camera.lookat.target": target,
-        "scene.camera.up": [float(x) for x in camera["up"]],
-        "scene.camera.fieldofview": camera_fov_deg(camera["horizontalFov_deg"], image["width"], image["height"]),
-        "scene.camera.screenwindow": _screen_window(image["width"], image["height"]),
-    })
+    _set(props, {f"scene.camera.{name}": value
+                 for name, value in lenses.camera_props(render["camera"], render["image"]).items()})
     scene.Parse(props)
-
-
-def _screen_window(width: int, height: int) -> list[float]:
-    """LuxCore's default screen window `[x0, x1, y0, y1]` for this image size, moved down by one pixel.
-
-    LuxCore 2.10.1 draws the image one row below the camera's pinhole projection (R-T8b), horizontal edges 1.0 px
-    low and vertical ones within 0.05 px (measured on 19 Nov, test_edges_land_on_the_pinhole_projection). Moving
-    the window `y0` and `y1` by minus one pixel, in window units, puts the image back (plus one makes it 2 px low).
-    The window is set with the field of view, on every job, because the pixel follows the image size.
-    """
-    if width >= height:  # `fieldofview` is on the longer side: the window is 2 wide, or 2 high
-        x0, x1, y0, y1 = -1.0, 1.0, -height / width, height / width
-    else:
-        x0, x1, y0, y1 = -width / height, width / height, -1.0, 1.0
-    pixel = (y1 - y0) / height
-    return [x0, x1, y0 - pixel, y1 - pixel]
 
 
 def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Path, tunables: dict,

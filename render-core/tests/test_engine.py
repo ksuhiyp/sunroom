@@ -23,6 +23,7 @@ from sunroom_render.config import Config, load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
+from sunroom_render.lenses import FISHEYE_NOTE
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import STOP_GLASS_ID, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
@@ -1521,11 +1522,12 @@ def camera_with(lens):
     return {"lens": lens, **dof}
 
 
-@pytest.mark.parametrize("lens", ["normal", "fisheye", "spherical"])
-def test_lens_other_than_pinhole_is_noted(tmp_path, probe, lens):
-    """Phase 1 renders every lens as a pinhole, and says so."""
+@pytest.mark.parametrize("lens, notes", [("normal", []), ("fisheye", [FISHEYE_NOTE]), ("spherical", [])])
+def test_AC_05_1_only_the_fisheye_is_noted(tmp_path, probe, lens, notes):
+    """Depth of field and Spherical are rendered as themselves (LuxCore's thin lens and environment cameras); the Fisheye is
+    rendered as the Default lens, and says so."""
     path = edited_package(tmp_path / "job", camera=camera_with(lens))
-    assert render_notes(path, probe) == [f"{lens} lens rendered as pinhole (Phase 1)"]
+    assert render_notes(path, probe) == notes
 
 
 @pytest.mark.parametrize("lights, notes", [
@@ -1620,10 +1622,23 @@ def test_pinhole_point_lights_and_default_pipeline_have_no_phase_1_note(tmp_path
 
 
 def test_the_phase_1_notes_together(tmp_path, probe):
-    """The lens note is the only Phase 1 note left: ceiling lights are rendered (Phase 2 Plan 2)."""
+    """The Fisheye's lens note is the only Phase 1 note left: ceiling lights are rendered (Phase 2 Plan 2)."""
     path = edited_package(tmp_path / "job", camera=camera_with("fisheye"),
                           lights={"area": [AREA_LIGHT]}, imagePipeline={"tonemap": "filmic"})
-    assert render_notes(path, probe) == ["fisheye lens rendered as pinhole (Phase 1)"]
+    assert render_notes(path, probe) == [FISHEYE_NOTE]
+
+
+def test_AC_16_2_a_spherical_job_writes_exactly_its_packages_size(tmp_path, probe):
+    """A Spherical package's image is its width x width / 2 (TH-25): the job's films, previews and final image are that
+    size, whatever the environment camera draws, and it needs no note."""
+    path = fixturegen.make_package(tmp_path / "job", lens="spherical", width=64, height=32)
+    done, events, _ = render(path, probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == []
+    for image in (done["images"]["png"], tmp_path / "job" / "preview.png"):
+        with Image.open(image) as picture:
+            assert picture.size == (64, 32)
+    assert len(events.of("frame")) >= 1
 
 
 def test_cuda_selection_uses_the_first_cuda_entry_only():

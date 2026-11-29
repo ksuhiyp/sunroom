@@ -206,14 +206,16 @@ class GpuPhotoDialogWinTest {
   }
 
   /**
-   * A lens the renderer does not make yet is named under the size row ("The Fisheye lens is not rendered yet: GPU
-   * Photo renders this view with the Default lens."); the Default lens (pinhole) leaves the line blank. The line
-   * follows the home's camera when the dialog is activated again, as it does after SH3D's own camera dialog closes.
-   * The home is this test's own (as every test's), so its camera can be changed. No render: the line does not depend
-   * on the renderer.
+   * Only the Fisheye, the one lens the renderer still draws as the Default lens, is named under the size row ("The
+   * Fisheye lens is not rendered yet: GPU Photo renders this view with the Default lens."); the Default lens
+   * (pinhole), Depth of field and Spherical, which render since renderer 0.8.0, leave the line blank. The line follows
+   * the home's camera when the dialog is activated again, as it does after SH3D's own camera dialog closes. The home
+   * is this test's own (as every test's), so its camera can be changed. No render: the line does not depend on the
+   * renderer.
    */
   @Test
-  void theLensLineNamesALensThatIsNotRenderedYetAndIsBlankForPinhole() throws Exception {
+  @Tag("BL-009")
+  void BL_009_theLensLineNamesTheFisheyeOnly() throws Exception {
     Home home = smallHome(null);
     onEdt(() -> {
       home.getCamera().setLens(Camera.Lens.FISHEYE);
@@ -229,7 +231,6 @@ class GpuPhotoDialogWinTest {
 
     Camera.Lens[] lenses = {Camera.Lens.PINHOLE, Camera.Lens.SPHERICAL, Camera.Lens.NORMAL, Camera.Lens.FISHEYE,
         Camera.Lens.PINHOLE};
-    String[] names = {null, "Spherical", "Depth of field", "Fisheye", null};   // SH3D's own lens names
     for (int i = 0; i < lenses.length; i++) {
       Camera.Lens lens = lenses[i];
       onEdt(() -> {
@@ -243,11 +244,11 @@ class GpuPhotoDialogWinTest {
         return null;
       });
       String line = onEdt(() -> dialog.lensNotYetText());
-      if (names[i] == null) {
-        assertEquals(" ", line, "the Default lens leaves the line blank (not empty: the row keeps its height)");
+      if (lens != Camera.Lens.FISHEYE) {
+        assertEquals(" ", line, lens.name() + " leaves the line blank (not empty: the row keeps its height)");
       } else {
-        assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.lensNotYet"), names[i]), line, lens.name());
-        assertTrue(line.startsWith("The " + names[i] + " lens is not rendered yet: "), line);
+        assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.lensNotYet"), "Fisheye"), line, lens.name());
+        assertTrue(line.startsWith("The Fisheye lens is not rendered yet: "), line);
         assertTrue(onEdt(() -> dialog.lensNotYetFits()), "the line is not cut off in the dialog: " + line);
       }
     }

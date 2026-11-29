@@ -76,10 +76,10 @@ public final class PhotoSize {
 
   /**
    * Whether GPU Photo renders a view seen through {@code lens} with the Default lens (the pinhole) instead: true for
-   * every lens but {@link Camera.Lens#PINHOLE}, which is what SH3D calls Default. The renderer builds no other
-   * projection yet, and the dialog says so.
+   * {@link Camera.Lens#FISHEYE} only. Renderer 0.8.0 draws Depth of field ({@link Camera.Lens#NORMAL}) as a thin lens
+   * and Spherical as a panorama; the Fisheye still gets no projection of its own, and the dialog says so (BL-009).
    */
   public static boolean rendersAsDefault(Camera.Lens lens) {
-    return lens != Camera.Lens.PINHOLE;
+    return lens == Camera.Lens.FISHEYE;
   }
 }

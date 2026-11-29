@@ -357,18 +357,19 @@ class GpuPhotoWinTest {
     assertEquals(1.0, ExposureMemory.get(home), 0.0, "kept for the home's next render");
   }
 
-  /** A renderer 0.1.0 (the hello scripted, nothing started) is refused: "update the renderer", Render off. */
+  /** A renderer 0.7.0 (the hello scripted, nothing started) is refused: "update the renderer", Render off. */
   @Test
-  void aRenderer010IsRefused() throws Exception {
+  @Tag("BL-009")
+  void BL_009_aRenderer070IsRefused() throws Exception {
     startRenderer();
-    renderer.scriptedHello = new Hello(1, "0.1.0", "2.10.1",
+    renderer.scriptedHello = new Hello(1, "0.7.0", "2.10.1",
         Collections.singletonList(new Device("NVIDIA GeForce RTX 3070 Ti", 8191, "621.01")), true,
         Collections.<String>emptyList());
     RecordingView view = new RecordingView();
     GpuPhotoController controller = WinTestKit.openController(WinTestKit.smallHome("old renderer"), renderer,
         SceneExporter::export, JOBS, view);
     controllers.add(controller);
-    String expected = text("GPU_PHOTO.rendererTooOld", "0.1.0", GpuPhotoController.MIN_RENDERER);
+    String expected = text("GPU_PHOTO.rendererTooOld", "0.7.0", GpuPhotoController.MIN_RENDERER);
     waitUntil("the update message", JOB_LIMIT_S, () -> view.last() != null && expected.equals(view.last().message()));
     onEdt(() -> {
       controller.render(WIDTH, HEIGHT, "draft", false);
@@ -381,7 +382,7 @@ class GpuPhotoWinTest {
     metrics.put("message", shown.message());
     metrics.put("renderEnabled", shown.renderEnabled());
     metrics.put("deviceLine", shown.deviceLine());
-    writeMetrics("renderer-0.1.0-refused", metrics);
+    writeMetrics("renderer-0.7.0-refused", metrics);
 
     assertTrue(shown.message().contains("Update the renderer"), shown.message());
     assertTrue(shown.error());

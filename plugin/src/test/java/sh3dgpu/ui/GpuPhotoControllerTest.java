@@ -144,7 +144,7 @@ class GpuPhotoControllerTest {
 
   @Test
   void aMissingDriverAndNoOptixAreLeftOutOfTheDeviceLine() throws Exception {
-    open(controller, new Hello(1, "0.3.0", "2.10.1",
+    open(controller, new Hello(1, "0.8.0", "2.10.1",
         Collections.singletonList(new Device("NVIDIA RTX A2000 12GB", 12282, null)), false,
         Collections.<String>emptyList()));
 
@@ -155,7 +155,7 @@ class GpuPhotoControllerTest {
   @Tag("AC-04-2")
   void AC_04_2_noGpuOffersCpuAndNamesTheCause() throws Exception {
     String note = "no CUDA GPU found: renders use the CPU";
-    open(controller, new Hello(1, "0.3.0", "2.10.1", Collections.<Device>emptyList(), false,
+    open(controller, new Hello(1, "0.8.0", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.singletonList(note)));
 
     ViewState state = state();
@@ -1274,17 +1274,17 @@ class GpuPhotoControllerTest {
   }
 
   @Test
-  @Tag("AC-19-1")
-  void aRendererOlderThan030SaysUpdateAndDisablesRender() throws Exception {
-    assertEquals("0.3.0", GpuPhotoController.MIN_RENDERER,
-        "0.3.0 reads lights.ceiling (the ceiling light as a sphere), which 0.2.0's schema refuses");
-    open(controller, new Hello(1, "0.2.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+  @Tag("BL-009")
+  void BL_009_aRendererOlderThan080SaysUpdateAndDisablesRender() throws Exception {
+    assertEquals("0.8.0", GpuPhotoController.MIN_RENDERER,
+        "0.8.0 draws Depth of field and Spherical, which the dialog no longer says are drawn as Default");
+    open(controller, new Hello(1, "0.7.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     ViewState state = state();
-    assertFalse(state.renderEnabled(), "a renderer 0.2.0 would refuse the package's lights.ceiling as bad-scene");
+    assertFalse(state.renderEnabled(), "a renderer 0.7.0 would draw Depth of field and Spherical as Default");
     assertTrue(state.error());
-    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"), state.message());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.7.0", "0.8.0"), state.message());
     assertTrue(state.message().contains("Update the renderer"), state.message());
     assertFalse(state.exposureEnabled());
     onEdt(() -> controller.render(320, 240, "draft", false));
@@ -1294,8 +1294,9 @@ class GpuPhotoControllerTest {
   }
 
   @Test
-  void aRenderer030IsAccepted() throws Exception {
-    open(controller, new Hello(1, "0.3.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+  @Tag("BL-009")
+  void BL_009_aRenderer080IsAccepted() throws Exception {
+    open(controller, new Hello(1, "0.8.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     assertTrue(state().renderEnabled());
@@ -1400,7 +1401,7 @@ class GpuPhotoControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.3.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.8.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 

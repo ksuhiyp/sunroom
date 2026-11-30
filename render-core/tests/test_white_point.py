@@ -478,3 +478,28 @@ def test_AC_31_5_near_neutral_is_the_highest_albedo_channel_over_the_lowest_at_m
     mask = np.array([[True, True, True, True, True, False]])
     np.testing.assert_array_equal(white_point.neutral_mask(albedo, mask, TUNABLES),
                                   [[True, True, False, False, False, False]])
+
+
+def test_BL_001_the_measures_read_the_sky_behind_glowing_glass_as_sky(tmp_path):
+    """Plan 7 spec section 6.1 step 5: on Task 2's day fixture (the glowing globe before the open window, from SKY_VIEW) the
+    globe's pixels the sky is painted behind are sky to the measures, as a window's are: light_mask leaves them out by
+    their sky coverage alone (no EMISSION given: the glow is not what leaves them out), and tone.left_out holds them, so
+    the automatic exposure leaves them out too. A window pixel is left out alike."""
+    import test_lamp_glow
+    import test_scene_loader
+
+    pkg = test_scene_loader.day_lamp(tmp_path / "pkg")
+    seen = test_scene_loader.behind_glass_render(pkg, tmp_path / "on", test_lamp_glow.GLOW_ON)
+    globe = (seen.share >= 0.99) & (seen.sky.mask >= 0.99)
+    window = (seen.share == 0) & (seen.sky.mask >= 0.99)
+    assert globe.sum() >= 20 and window.sum() >= 100, (globe.sum(), window.sum())
+    shape = seen.sky.mask.shape
+    lit = white_point.light_mask(field(NEUTRAL, shape), field(NEUTRAL, shape), None, None, None, TUNABLES)
+    assert lit[globe].all()  # nothing else leaves them out here
+    kept = white_point.light_mask(field(NEUTRAL, shape), field(NEUTRAL, shape), None, seen.image.sky_mask, None, TUNABLES)
+    assert not kept[globe].any() and not kept[window].any()
+    measured = white_point.light_mask(seen.light.direct, seen.light.albedo, seen.light.emission, seen.image.sky_mask,
+                                      None, TUNABLES)
+    assert not measured[globe].any()
+    out = tone.left_out(seen.image)
+    assert (out[globe] >= 0.5).all() and (out[window] >= 0.5).all()

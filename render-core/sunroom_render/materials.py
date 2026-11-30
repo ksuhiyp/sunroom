@@ -55,6 +55,10 @@ SPECULAR_DIVISOR = 2.0
 MAX_KS = 0.999  # the base's compensation, 1 / (1 - ks), is taken at most at this ks (ks 1: a mirror coat, no base left)
 DEFAULT_IOR = 1.5  # KHR_materials_ior default
 UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's unlit outputs are for it
+# The object id of every stop-glass object, set by day with a sky picture only (`scene_loader._add_sky_behind_glass`; BL-001).
+# An object id, not a material id: PATHOCL takes one MATERIAL_ID_MASK per film and the unlit layers' is that one (measured,
+# docs/audit/lenses/gpu-spike/report.md, D3); the film's OBJECT_ID_MASK output for it reads the glass's share of each pixel.
+STOP_GLASS_ID = 4243
 UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
 # A camera-only glow is emitted from both sides of its triangles (`camera_glow_props`) through a uniform emission map: LuxCore
 # 2.10.1 emits from the front only otherwise (its `emission.theta` stops at 90 degrees), and with a map it skips that test
@@ -265,7 +269,11 @@ def stop_glass_props(name: str, kt: Sequence[float], shadow: Sequence[float]) ->
     that is not the camera's and not a shadow ray meets the glass as clear glass of `kt` and the glow is hidden from it
     (`camera_glow_props`); the crossing spends two specular path vertices, so a path of the engine's depth has two bounces
     fewer behind the glass, and a camera ray that has crossed it counts as a bounced ray (what lies behind glowing glass
-    is not shown as through clear glass: contract section 8, "Behind glowing glass")."""
+    is not shown as through clear glass: contract section 8, "Behind glowing glass").
+
+    The material is only the glass. Its objects get `STOP_GLASS_ID` as their `id`, and its glow (`camera_glow_props`) the
+    light group `scene_loader.GLOW_GROUP`, from `scene_loader._add_sky_behind_glass` and only in a scene that draws a sky
+    picture by day, beside the second sky marker (BL-001): a night scene, or one under the physical sky, builds as before."""
     material = f"scene.materials.{name}"
     return {f"{material}.type": "glass", f"{material}.kt": [float(c) for c in kt], f"{material}.kr": [0.0, 0.0, 0.0],
             f"{material}.interiorior": 1.0, f"{material}.exteriorior": 1.0,

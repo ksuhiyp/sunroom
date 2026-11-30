@@ -319,7 +319,9 @@ class ComparisonWinTest {
           sun.path("elevation_deg").asDouble(), SUN_ELEVATION_TOLERANCE_DEG, comparison.id() + ": the sun's elevation");
     }
     if (comparison.view() != null) {
-      assertExportedCameraIsTheView(comparison, PackageCheck.readJson(folder).path("camera"));
+      JsonNode exported = PackageCheck.readJson(folder);
+      assertExportedLens(comparison, exported, shape);
+      assertExportedCameraIsTheView(comparison, exported.path("camera"));
     }
     Map<String, Object> written = new LinkedHashMap<String, Object>();
     written.put("id", comparison.id());
@@ -346,6 +348,35 @@ class ComparisonWinTest {
            : yafaray.seconds + " s" + (yafaray.cached ? " (cached)" : "") + ", " + yafaray.png)
         + "; package " + folder);
     return new CaseRun(png, json, cached, folder, shape, shot.lensName(), shot.ceilingOn);
+  }
+
+  /**
+   * The package's camera is drawn with the view's lens (AC-16-1, AC-16-2): {@code camera.lens} is the lens's name,
+   * {@code camera.dof} (the focus distance and the lens radius) is there for Depth of field, SH3D's {@code NORMAL}
+   * lens, and for no other, and the image has the shape SH3D's photo panel gives the lens
+   * ({@link ComparisonCases#imageShape}): 1024 x 512 for the Spherical one.
+   */
+  private static void assertExportedLens(Case comparison, JsonNode render, int[] shape) {
+    Camera.Lens lens = comparison.view().lens();
+    JsonNode camera = render.path("camera");
+    assertEquals(lens.name().toLowerCase(Locale.ROOT), camera.path("lens").asText(),
+        comparison.id() + ": camera.lens is the view's lens");
+    if (lens == Camera.Lens.NORMAL) {
+      JsonNode dof = camera.path("dof");
+      assertTrue(dof.path("focusDistance_m").asDouble() > 0, comparison.id() + ": camera.dof.focusDistance_m");
+      assertTrue(dof.path("lensRadius_m").asDouble() > 0, comparison.id() + ": camera.dof.lensRadius_m");
+    } else {
+      assertFalse(camera.has("dof"), comparison.id() + ": camera.dof is for the Depth of field lens only");
+    }
+    int[] expected = ComparisonCases.imageShape(lens);
+    assertEquals(expected[0], shape[0], comparison.id() + ": the image's width");
+    assertEquals(expected[1], shape[1], comparison.id() + ": the image's height");
+    assertEquals(expected[0], render.path("image").path("width").asInt(), comparison.id() + ": the package's width");
+    assertEquals(expected[1], render.path("image").path("height").asInt(), comparison.id() + ": the package's height");
+    if (lens == Camera.Lens.SPHERICAL) {
+      assertEquals(1024, shape[0], comparison.id() + ": a panorama is 1024 wide");
+      assertEquals(512, shape[1], comparison.id() + " and 512 high");
+    }
   }
 
   /**

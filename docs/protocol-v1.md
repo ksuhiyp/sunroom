@@ -50,6 +50,16 @@ Phase 2 Plan 6 (lamps that read as lit, the sky by the sun's elevation) changed 
 `docs/scene-contract.md` §13). Protocol v1 itself,
 the client's messages, the schema and `done` are unchanged, so the plugin stays 0.3.0 and `MIN_RENDERER` stays “0.3.0”.
 
+Phase 2 Plan 7 (the lenses, the sky behind glowing glass) changed no message and no field either, only the version
+(renderer **0.8.0**), what the renderer draws (SH3D's Depth of field and Spherical lenses as LuxCore's own thin-lens
+`perspective` and `environment` cameras, `docs/scene-contract.md` §6; the painted sky behind a lamp's glowing glass, §7 and
+§8; a Spherical job's final image denoised with its edges wrapped, §13), the text of one note (the lens note below: Fisheye
+only, without “(Phase 1)”), two more notes (`sky: the <lens> lens has no sky layers; ...` and `panorama edges not wrapped:
+<reason>`, below) and one additive, optional entry of `final.npz`: `sky_glow` (this document's §7; `docs/scene-contract.md`
+§13). The client's messages, the schema and `done` are unchanged. The plugin's side of the plan (0.4.0, `MIN_RENDERER`
+“0.8.0”: an older renderer would draw Depth of field and Spherical as the Default lens while the dialog no longer says so)
+is recorded with the plugin.
+
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
 where they appear. TH-02, TH-04 and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a
@@ -109,7 +119,7 @@ PC, limit TH-02 5 s).
 | --- | --- | --- |
 | `type` | string | `"hello"` |
 | `protocol` | integer | `1` |
-| `renderer` | string | renderer version, `"0.7.0"` (`render-core/pyproject.toml`; `0.6.0` before Phase 2 Plan 6, without stop-glass lamp glass, the sky by the sun's elevation and the painted sky's `sky_paint_factor`; `0.5.0` before Phase 2 Plan 5, which blended the raw film into the denoised image; `0.4.0` before Phase 2 Plan 4, without the lamps' glow and the sky's bounce in the white point; `0.3.0` before Phase 2 Plan 3, without white balance, the incident meter and PBR Neutral; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
+| `renderer` | string | renderer version, `"0.8.0"` (`render-core/pyproject.toml`; `0.7.0` before Phase 2 Plan 7, which drew every lens as the Default lens and left the sky behind a lamp's glowing glass unpainted; `0.6.0` before Phase 2 Plan 6, without stop-glass lamp glass, the sky by the sun's elevation and the painted sky's `sky_paint_factor`; `0.5.0` before Phase 2 Plan 5, which blended the raw film into the denoised image; `0.4.0` before Phase 2 Plan 4, without the lamps' glow and the sky's bounce in the white point; `0.3.0` before Phase 2 Plan 3, without white balance, the incident meter and PBR Neutral; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
@@ -125,7 +135,7 @@ PC, limit TH-02 5 s).
 | `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
 
 ```json
-{"type": "hello", "protocol": 1, "renderer": "0.7.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+{"type": "hello", "protocol": 1, "renderer": "0.8.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
 ```
 
 A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of
@@ -216,19 +226,23 @@ same image.
 | `start_s` | number | seconds spent inside `RenderSession.Start()`, a cold kernel compile included (§6); 0.0 when the session was not started |
 | `firstSample_s` | number or null | from `Start()` to the first finished pass; **null when no sample was taken** (R18) |
 | `render_s` | number | from `Start()` to the end of rendering, a cold kernel compile included (§6); 0.0 when none. `render_s - start_s` is the rendering without the start, comparable between a cold and a warm run |
-| `denoise_s` | number | time spent writing the final images, including OIDN (one run) and toning `final.png`; 0.0 when OIDN did not run |
+| `denoise_s` | number | time spent writing the final images, including OIDN (one run; a Spherical job's wrapped denoise is a second one, about 0.8 s at 1024 × 512 on the GPU) and toning `final.png`; 0.0 when OIDN did not run |
 
 Notes the renderer writes today (the client displays them and must not parse them): `no CUDA GPU found:
 rendered on the CPU` (`auto` without a CUDA GPU), `stopped: not denoised` (R17), `the scene has no light
-source: the image is black` (a night scene with no lights: a black image and `done`, not an error), and the
-scene loader's notes (`texture 3 unreadable`: a broken texture is replaced by the base colour; `sky texture
+source: the image is black` (a night scene with no lights: a black image and `done`, not an error), `panorama edges
+not wrapped: <reason>` (a Spherical render whose wrapped denoise failed keeps LuxCore's own denoised image and ends `done`),
+`sky: the <lens> lens has no sky layers; the windows show the rendered sky` (a day job with a sky picture whose lens the
+sky code cannot map: no sky layers, the windows as LuxCore renders them; no lens is unmapped today, the note is for the next
+one), and the scene loader's notes (`texture 3 unreadable`: a broken texture is replaced by the base colour; `sky texture
 unreadable: ...`: the physical sky is rendered instead by day; until Phase 2 Plan 2 every sky texture had a note, `sky
 texture is not supported in Phase 1`). One more says what the package asks and Phase 1 does not do; it appears at most
 once per job, and not for a package that asks for nothing of it:
 
-- `<lens> lens rendered as pinhole (Phase 1)`, with `<lens>` `normal`, `fisheye` or `spherical` (`camera.lens`):
-  the camera is always a pinhole, with no depth of field and no fisheye or spherical projection. No note for
-  `pinhole`.
+- `fisheye lens rendered as pinhole` (`camera.lens` `fisheye`, renderer 0.8.0): the Fisheye is not drawn, the image is the
+  Default lens's at the square size (TH-25). No note for `pinhole`, `normal` (SH3D's Depth of field: a thin lens since
+  0.8.0) or `spherical` (a 360° panorama since 0.8.0). Until 0.8.0 the note read `<lens> lens rendered as pinhole (Phase 1)`
+  for `normal`, `fisheye` and `spherical` alike, as every lens but the Default was drawn as one.
 
 (Until Phase 2 Plan 2 a second one read `mesh and area lights are not rendered in Phase 1`, then `area lights are not
 rendered in Phase 1`; mesh lights and ceiling lights are rendered now.)
@@ -386,6 +400,9 @@ running job.
 - **A job from before 0.7.0 re-toned by a renderer 0.7.0 or later** has no `sky_paint_factor` in its `final.npz`: its painted
   sky is shown as the picture is, as it was (a day job of 0.7.0 or later records the factor, 1 above the horizon, and a re-tone
   dims the windows by it below, `docs/scene-contract.md` §7 and §13).
+- **A job from before 0.8.0 re-toned by a renderer 0.8.0 or later** has no `sky_glow` in its `final.npz`: it is toned as it
+  was, byte for byte (a job of 0.8.0 or later whose scene has glowing glass before a window by day records the glow, and a
+  re-tone puts it back over the painted sky, `docs/scene-contract.md` §13).
 - **An older job re-toned by a newer renderer** takes the newer renderer's tone values (`tone` of its
   `config/tunables.json`), not the ones it was rendered with: the automatic exposure of a renderer 0.2.0 job (Plan 2's
   key 0.105, adaptation 0.85, reference luminance 191.402) re-toned by 0.3.0 (0.1275, 0.82, 208.13 since the look fixes'
@@ -452,8 +469,8 @@ The renderer writes only inside `job` (a job's, or a `tone`'s, §5.4) and never 
 | File | Content |
 | --- | --- |
 | `preview.png` | the latest preview (§3.3), present from the first `frame` |
-| `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised (one OIDN run), the EXR linear and without tonemapping (R15). `final.png` is `final.npz` toned (`done.exposure`); a `tone` for the folder writes it again |
-| `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr`, top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. Since renderer 0.4.0 also `white_point` (W, (3,) float32), `metered_luminance` (the incident reading, a 0-d float64) and `tone_record` (how the job was toned, JSON in a 0-d unicode array: curve, tone values, white-balance degree, meter, W and the EVs): optional entries, a file without them re-tones without white balance. Since renderer 0.7.0 also `sky_paint_factor` (a 0-d float64: the factor the painted sky is dimmed by in linear light, t(e) below the horizon and 1 above it; `tone_record` gains `skyPaintFactor`), an additive optional entry on a day job with a sky picture: a file without it (any before 0.7.0, or a night job) re-tones as before, with the sky picture as it is. What a `tone` re-tones; the client never reads it |
+| `final.png`, `final.exr` | the final images (`done.images`); on a job that ran to a halt with denoising on and some light in the scene, both are guided-OIDN denoised (one OIDN run), the EXR linear and without tonemapping (R15). `final.png` is `final.npz` toned (`done.exposure`); a `tone` for the folder writes it again. A Spherical job's `final.exr` is LuxCore's own denoise, whose left and right edges do not meet; its `final.npz` and `final.png` are denoised with the edges wrapped (renderer 0.8.0, `docs/scene-contract.md` §13), so for a denoised panorama `final.png` is not `final.exr` toned |
+| `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr` (except a denoised panorama's: above), top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. Since renderer 0.4.0 also `white_point` (W, (3,) float32), `metered_luminance` (the incident reading, a 0-d float64) and `tone_record` (how the job was toned, JSON in a 0-d unicode array: curve, tone values, white-balance degree, meter, W and the EVs): optional entries, a file without them re-tones without white balance. Since renderer 0.7.0 also `sky_paint_factor` (a 0-d float64: the factor the painted sky is dimmed by in linear light, t(e) below the horizon and 1 above it; `tone_record` gains `skyPaintFactor`), an additive optional entry on a day job with a sky picture: a file without it (any before 0.7.0, or a night job) re-tones as before, with the sky picture as it is. Since renderer 0.8.0 also `sky_glow` ((height, width, 3) float32: the glow of a lamp's glowing glass where the painted sky is seen behind it, 0 elsewhere), an additive optional entry on a day job with a sky picture whose scene has such glass: a file without it (any before 0.8.0, or a job with no such glass) re-tones as before (`docs/scene-contract.md` §13). What a `tone` re-tones; the client never reads it |
 | `measure.npz` | only for a CLI `render --measure` of a finished job (renderer 0.4.0; tools, never the protocol path): the raw film's `direct` (`DIRECT_DIFFUSE`), `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`: the diffuse light that reached the surface after at least one bounce, times its albedo), (height, width, 3) float32, top row first, uncompressed; a job stopped before it rendered writes none |
 | `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
 | `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |

@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sunroom panorama viewer</title>
+<!-- One self-contained file that opens from a file:// path with no network (Win+R, Edge or Chrome): the script and
+     the style are inline, nothing is loaded, the chosen file is read here and never leaves the machine. It shows a
+     saved Spherical render (PNG or JPEG, 2:1, equirectangular) as a 360 degree panorama and reads the GPano tags
+     that Save… of GPU Photo wrote into it (AC-16-2). Look: drag to look around, wheel (or pinch) to zoom. -->
+<style>
+:root {
+  --bg: #f5f6f8; --fg: #1c2230; --muted: #5b6475; --line: #d6dae2; --bar: #ffffff;
+  --accent: #1f5fd1; --accent-fg: #ffffff; --stage: #1a1d24; --stage-fg: #c9cfdb;
+  --bad: #a8231b;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --fg: #e3e7ef; --muted: #98a2b4; --line: #2d3441; --bar: #1a1f28;
+    --accent: #8db0ff; --accent-fg: #0f1520; --stage: #0b0d11; --stage-fg: #98a2b4;
+    --bad: #ff9f96;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 1rem;
+  background: var(--bar); border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: 1.05rem; }
+.open { display: inline-block; padding: .3rem .95rem; border-radius: 6px; font-weight: 600; cursor: pointer;
+  background: var(--accent); color: var(--accent-fg); }
+.open:focus-within { outline: 2px solid var(--fg); outline-offset: 2px; }
+/* The real file input stays in the page (so the keyboard reaches it) but is drawn as the button above. */
+#file { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; }
+#info { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+#info.problem { color: var(--bad); }
+main { position: relative; flex: 1 1 auto; min-height: 0; background: var(--stage); }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
+canvas.dragging { cursor: grabbing; }
+#hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  margin: 0; padding: 1rem; text-align: center; color: var(--stage-fg); pointer-events: none; }
+#hint[hidden] { display: none; }
+noscript { display: block; padding: 1rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sunroom panorama viewer</h1>
+  <label class="open" for="file">Open…</label>
+  <input type="file" id="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
+  <span id="info" role="status">Open a saved Spherical render (PNG or JPEG) to look around in it.</span>
+</header>
+<main>
+  <canvas id="view" tabindex="0" aria-label="The panorama: drag to look around, scroll to zoom"></canvas>
+  <p id="hint">Open… a panorama, then drag to look around and scroll to zoom.</p>
+</main>
+<noscript>This page needs JavaScript and WebGL 2 to show a panorama.</noscript>
+<script>
+(function () {
+  "use strict";
+
+  var TAG_PROJECTION = "GPano:ProjectionType";
+  var TAG_FULL_WIDTH = "GPano:FullPanoWidthPixels";
+  var TAG_FULL_HEIGHT = "GPano:FullPanoHeightPixels";
+  var TAG_CROPPED_WIDTH = "GPano:CroppedAreaImageWidthPixels";
+  var TAG_CROPPED_HEIGHT = "GPano:CroppedAreaImageHeightPixels";
+  var TAGS = [TAG_PROJECTION, "GPano:UsePanoramaViewer", TAG_FULL_WIDTH, TAG_FULL_HEIGHT, TAG_CROPPED_WIDTH,
+    TAG_CROPPED_HEIGHT, "GPano:CroppedAreaLeftPixels", "GPano:CroppedAreaTopPixels"];
+  var PNG_XMP_KEYWORD = "XML:com.adobe.xmp";
+  var JPEG_XMP_HEADER = "http://ns.adobe.com/xap/1.0/\0";
+  var MIN_FOV = 15 * Math.PI / 180;     // the vertical field of view, radians
+  var MAX_FOV = 110 * Math.PI / 180;
+  var START_FOV = 70 * Math.PI / 180;
+  var MAX_PITCH = Math.PI / 2 - 0.001;
+  var WHEEL_ZOOM = 0.001;               // per unit of the wheel's delta
+  var WHEEL_LINE_UNITS = 33;            // a wheel that scrolls by lines, in pixels
+
+  var input = document.getElementById("file");
+  var info = document.getElementById("info");
+  var hint = document.getElementById("hint");
+  var canvas = document.getElementById("view");
+  var utf8 = new TextDecoder("utf-8");
+
+  // ------------------------------------------------------------------ the file's own tags
+
+  function ascii(bytes, from, to) {
+    var text = "";
+    for (var i = from; i < to; i++) {
+      text += String.fromCharCode(bytes[i]);
+    }
+    return text;
+  }
+
+  function indexOfZero(bytes, from, to) {
+    for (var i = from; i < to; i++) {
+      if (bytes[i] === 0) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  async function inflate(bytes) {
+    if (typeof DecompressionStream !== "function") {
+      return null;
+    }
+    try {
+      var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    } catch (failure) {
+      return null;
+    }
+  }
+
+  // The XMP packet of a PNG: the iTXt chunk whose keyword is XML:com.adobe.xmp (text in UTF-8, maybe deflated).
+  async function pngXmp(bytes) {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var at = 8;                                  // after the signature
+    while (at + 12 <= bytes.length) {
+      var length = view.getUint32(at);
+      var type = ascii(bytes, at + 4, at + 8);
+      var data = at + 8;
+      var end = data + length;
+      if (end > bytes.length || type === "IEND") {
+        break;
+      }
+      if (type === "iTXt") {
+        var keywordEnd = indexOfZero(bytes, data, end);
+        if (keywordEnd > 0 && keywordEnd + 2 < end && ascii(bytes, data, keywordEnd) === PNG_XMP_KEYWORD) {
+          var compressed = bytes[keywordEnd + 1] !== 0;
+          var languageEnd = indexOfZero(bytes, keywordEnd + 3, end);
+          var translatedEnd = languageEnd < 0 ? -1 : indexOfZero(bytes, languageEnd + 1, end);
+          if (translatedEnd >= 0) {
+            var text = bytes.subarray(translatedEnd + 1, end);
+            if (compressed) {
+              text = await inflate(text);
+            }
+            return text ? utf8.decode(text) : null;
+          }
+        }
+      }
+      at = end + 4;                              // the chunk's CRC
+    }
+    return null;
+  }
+
+  // The XMP packet of a JPEG: the APP1 segment that starts with the XMP identifier, before the scan.
+  function jpegXmp(bytes) {
+    var at = 2;                                  // after SOI
+    while (at + 4 <= bytes.length && bytes[at] === 0xFF) {
+      var marker = bytes[at + 1];
+      if (marker === 0xFF) {
+        at += 1;                                 // a fill byte
+        continue;
+      }
+      if (marker === 0x00 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD8)) {
+        at += 2;                                 // a marker with no length
+        continue;
+      }
+      if (marker === 0xDA || marker === 0xD9) {
+        break;                                   // the scan or the end: the tags come before
+      }
+      var length = (bytes[at + 2] << 8) | bytes[at + 3];
+      var data = at + 4;
+      var end = at + 2 + length;
+      if (end > bytes.length) {
+        break;
+      }
+      if (marker === 0xE1 && ascii(bytes, data, Math.min(end, data + JPEG_XMP_HEADER.length)) === JPEG_XMP_HEADER) {
+        return utf8.decode(bytes.subarray(data + JPEG_XMP_HEADER.length, end));
+      }
+      at = end;
+    }
+    return null;
+  }
+
+  async function xmpOf(bytes) {
+    if (bytes.length > 8 && bytes[0] === 0x89 && ascii(bytes, 1, 4) === "PNG") {
+      return pngXmp(bytes);
+    }
+    if (bytes.length > 4 && bytes[0] === 0xFF && bytes[1] === 0xD8) {
+      return jpegXmp(bytes);
+    }
+    return null;
+  }
+
+  // The GPano properties of a packet, written as attributes of rdf:Description or as elements.
+  function readTags(xmp) {
+    var tags = {};
+    if (!xmp) {
+      return tags;
+    }
+    TAGS.forEach(function (name) {
+      var attribute = new RegExp(name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')").exec(xmp);
+      if (attribute) {
+        tags[name] = attribute[1] !== undefined ? attribute[1] : attribute[2];
+        return;
+      }
+      var element = new RegExp("<" + name + "\\s*>([^<]*)</" + name + "\\s*>").exec(xmp);
+      if (element) {
+        tags[name] = element[1].trim();
+      }
+    });
+    return tags;
+  }
+
+  function describeTags(tags) {
+    var parts = [];
+    if (tags[TAG_PROJECTION]) {
+      parts.push(TAG_PROJECTION + " " + tags[TAG_PROJECTION]);
+    }
+    if (tags[TAG_FULL_WIDTH] && tags[TAG_FULL_HEIGHT]) {
+      parts.push("full " + tags[TAG_FULL_WIDTH] + " × " + tags[TAG_FULL_HEIGHT]);
+    }
+    if (tags[TAG_CROPPED_WIDTH] && tags[TAG_CROPPED_HEIGHT]) {
+      parts.push("cropped area " + tags[TAG_CROPPED_WIDTH] + " × " + tags[TAG_CROPPED_HEIGHT]);
+    }
+    return parts.length ? parts.join(" · ") : "no panorama tags";
+  }
+
+  function say(text, problem) {
+    info.textContent = text;
+    info.className = problem ? "problem" : "";
+  }
+
+  // ------------------------------------------------------------------ the sphere
+
+  var VERTEX = [
+    "#version 300 es",
+    "in vec2 corner;",
+    "out vec2 pos;",
+    "void main() {",
+    "  pos = corner;",
+    "  gl_Position = vec4(corner, 0.0, 1.0);",
+    "}"
+  ].join("\n");
+
+  // Every pixel looks along its own ray, which picks a longitude and a latitude of the equirectangular image. The
+  // longitude jumps at the back of the view, so the texture's derivatives are taken from the half-turned copy of u
+  // where the jump is, or the mip level would drop there and draw a line down the seam.
+  var FRAGMENT = [
+    "#version 300 es",
+    "precision highp float;",
+    "uniform sampler2D tex;",
+    "uniform vec2 size;",
+    "uniform vec3 look;",   // yaw, pitch, tan(half the vertical field of view)
+    "in vec2 pos;",
+    "out vec4 color;",
+    "const float PI = 3.14159265358979;",
+    "void main() {",
+    "  vec3 d = normalize(vec3(pos.x * size.x / size.y * look.z, pos.y * look.z, -1.0));",
+    "  float cp = cos(look.y); float sp = sin(look.y);",
+    "  d = vec3(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);",
+    "  float cy = cos(look.x); float sy = sin(look.x);",
+    "  d = vec3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);",
+    "  float u = atan(d.x, -d.z) / (2.0 * PI) + 0.5;",
+    "  float v = 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI;",
+    "  vec2 a = vec2(u, v);",
+    "  vec2 b = vec2(fract(u + 0.5), v);",
+    "  vec2 ax = dFdx(a); vec2 ay = dFdy(a); vec2 bx = dFdx(b); vec2 by = dFdy(b);",
+    "  bool useA = abs(ax.x) + abs(ay.x) <= abs(bx.x) + abs(by.x);",
+    "  color = vec4(textureGrad(tex, a, useA ? ax : bx, useA ? ay : by).rgb, 1.0);",
+    "}"
+  ].join("\n");
+
+  var gl = canvas.getContext("webgl2", {antialias: false, alpha: false});
+  var program = null;
+  var texture = null;
+  var uniforms = {};
+  var maxTexture = 0;
+  var yaw = 0;                 // radians, positive looks to the left
+  var pitch = 0;               // radians, positive looks up
+  var fov = START_FOV;
+  var scheduled = false;
+
+  function compile(type, source) {
+    var shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(shader));
+    }
+    return shader;
+  }
+
+  function start() {
+    program = gl.createProgram();
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(program));
+    }
+    gl.useProgram(program);
+    uniforms.size = gl.getUniformLocation(program, "size");
+    uniforms.look = gl.getUniformLocation(program, "look");
+    uniforms.tex = gl.getUniformLocation(program, "tex");
+    var buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    var corner = gl.getAttribLocation(program, "corner");
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform1i(uniforms.tex, 0);
+    maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    gl.clearColor(0.1, 0.11, 0.14, 1);
+  }
+
+  function resize() {
+    var ratio = Math.min(window.devicePixelRatio || 1, 2);
+    var width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+    var height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+  }
+
+  function draw() {
+    scheduled = false;
+    resize();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (texture) {
+      gl.uniform2f(uniforms.size, canvas.width, canvas.height);
+      gl.uniform3f(uniforms.look, yaw, pitch, Math.tan(fov / 2));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+  }
+
+  function redraw() {
+    if (gl && !scheduled) {
+      scheduled = true;
+      requestAnimationFrame(draw);
+    }
+  }
+
+  // The image as the texture, scaled down first when the graphics card cannot hold it.
+  function show(image) {
+    var source = image;
+    var scale = Math.min(1, maxTexture / image.naturalWidth, maxTexture / image.naturalHeight);
+    if (scale < 1) {
+      source = document.createElement("canvas");
+      source.width = Math.max(1, Math.floor(image.naturalWidth * scale));
+      source.height = Math.max(1, Math.floor(image.naturalHeight * scale));
+      source.getContext("2d").drawImage(image, 0, 0, source.width, source.height);
+    }
+    if (texture) {
+      gl.deleteTexture(texture);
+    }
+    texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);            // the panorama wraps round
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    hint.hidden = true;
+    redraw();
+  }
+
+  // ------------------------------------------------------------------ looking around
+
+  function clamp(value, low, high) {
+    return Math.min(high, Math.max(low, value));
+  }
+
+  function look(dx, dy) {
+    var perPixel = fov / Math.max(1, canvas.clientHeight);   // radians of view per CSS pixel
+    yaw += dx * perPixel;                                    // dragging right turns the view to the left
+    pitch = clamp(pitch + dy * perPixel, -MAX_PITCH, MAX_PITCH);
+    redraw();
+  }
+
+  function zoom(factor) {
+    fov = clamp(fov * factor, MIN_FOV, MAX_FOV);
+    redraw();
+  }
+
+  var pointers = new Map();
+  var pinch = 0;
+
+  function pinchDistance() {
+    var points = Array.from(pointers.values());
+    return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+  }
+
+  canvas.addEventListener("pointerdown", function (event) {
+    canvas.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+    canvas.classList.add("dragging");
+    if (pointers.size === 2) {
+      pinch = pinchDistance();
+    }
+  });
+
+  canvas.addEventListener("pointermove", function (event) {
+    var last = pointers.get(event.pointerId);
+    if (!last) {
+      return;
+    }
+    var dx = event.clientX - last.x;
+    var dy = event.clientY - last.y;
+    pointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+    if (pointers.size === 1) {
+      look(dx, dy);
+    } else if (pointers.size === 2) {
+      var distance = pinchDistance();
+      if (pinch > 0 && distance > 0) {
+        zoom(pinch / distance);
+      }
+      pinch = distance;
+    }
+  });
+
+  function released(event) {
+    pointers.delete(event.pointerId);
+    if (pointers.size === 0) {
+      canvas.classList.remove("dragging");
+    }
+    pinch = 0;
+  }
+  canvas.addEventListener("pointerup", released);
+  canvas.addEventListener("pointercancel", released);
+
+  canvas.addEventListener("wheel", function (event) {
+    event.preventDefault();
+    var delta = event.deltaMode === 1 ? event.deltaY * WHEEL_LINE_UNITS : event.deltaY;
+    zoom(Math.exp(delta * WHEEL_ZOOM));
+  }, {passive: false});
+
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(redraw).observe(canvas);
+  } else {
+    window.addEventListener("resize", redraw);
+  }
+
+  // ------------------------------------------------------------------ opening a file
+
+  function loadImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var image = new Image();
+      image.onload = function () {
+        URL.revokeObjectURL(url);
+        resolve(image);
+      };
+      image.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error("the browser cannot read it as a PNG or JPEG image"));
+      };
+      image.src = url;
+    });
+  }
+
+  var opening = 0;
+
+  async function open(file) {
+    var mine = ++opening;
+    say(file.name + " · reading…", false);
+    try {
+      var bytes = new Uint8Array(await file.arrayBuffer());
+      var tags = readTags(await xmpOf(bytes));
+      var image = await loadImage(file);
+      if (mine !== opening) {
+        return;                                  // another file was chosen meanwhile
+      }
+      var line = file.name + " · " + image.naturalWidth + " × " + image.naturalHeight + " px · " + describeTags(tags);
+      if (gl) {
+        show(image);
+        say(line, false);
+      } else {
+        say(line + " · this browser has no WebGL 2, so the panorama cannot be shown", true);
+      }
+    } catch (failure) {
+      if (mine === opening) {
+        say(file.name + " · " + (failure && failure.message ? failure.message : "could not be read"), true);
+      }
+    }
+  }
+
+  input.addEventListener("change", function () {
+    var file = input.files && input.files[0];
+    if (file) {
+      open(file);
+    }
+    input.value = "";                            // so the same file can be chosen again after it changed
+  });
+
+  if (gl) {
+    try {
+      start();
+      redraw();
+    } catch (failure) {
+      gl = null;
+      hint.hidden = true;
+      say("The panorama cannot be drawn here (" + failure.message + "); its tags can still be read.", true);
+    }
+  } else {
+    hint.textContent = "This browser has no WebGL 2, so a panorama cannot be shown. Open… still reads a file's tags.";
+  }
+})();
+</script>
+</body>
+</html>

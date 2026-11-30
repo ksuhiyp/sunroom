@@ -986,7 +986,7 @@ def test_AC_11_4_lamp_cases_and_lamp_homes_are_rendered_a_second_time_without_th
     package = write_package(tmp_path / "in" / "pkg", "pkg")
     radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
     assert compare.LAMP_CASES == ("example7-lamps-night", "example7-lamps-day", "modern-flat-lamps-night",
-                                  "alps-hotel-lamps-night")
+                                  "alps-hotel-lamps-night", "example7-pendant-day")
     assert compare.LAMP_HOME_PREFIX == "calib-lamp-" and compare.NO_GLOW == "gpu-noglow"
     run = tmp_path / "run"
     calls = []
@@ -1801,3 +1801,202 @@ def test_UC_41_the_summary_reports_against_previous_per_case_in_both_runs_and_it
         assert not [name for name in result["checks"] if name.startswith(("againstPrevious", "dots"))]
         assert not [name for name in result["failed"] if name.startswith(("againstPrevious", "dots"))]
     assert results["darker"]["failed"] == results["same"]["failed"]  # a third of the light moves no mark
+
+
+# ---- Plan 7 Task 11: the sky behind glowing glass, the lens cases (UC-41, BL-001, TH-55, TH-56) ----
+
+def test_BL_001_the_pendant_case_is_a_lamp_case_rendered_without_its_glow_too(tmp_path):
+    assert compare.renders_without_glow("example7-pendant-day")
+    assert "example7-pendant-day" in compare.LAMP_CASES
+    assert "example7-pendant-day" not in compare.DAY_CASES  # a day case by its sun; the grain's day list stays Plan 6's
+    sunflow = sunflow_image()
+    Image.fromarray(sunflow).save(tmp_path / "sf.png")
+    package = write_package(tmp_path / "in" / "pkg", "pkg")
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+    calls = []
+    report = compare.compare_case(compare.Case("example7-pendant-day", package, tmp_path / "sf.png", {}),
+                                  tmp_path / "run", fake_renderer(calls, radiance))
+    assert calls == [("example7-pendant-day", "gpu", True), ("example7-pendant-day", "gpu-noglow", False)]
+    assert report["noGlow"] == {"render_s": 2.0} and not compare.case_failed("example7-pendant-day", report)
+
+
+PENDANT = "example7-pendant-day"
+SHADE_ROWS, SHADE_COLUMNS = slice(10, 20), slice(10, 30)  # the shade before the sky: 200 pixels
+WALL_ROWS = slice(30, 35)  # the shade before a wall: 100 pixels, whose glow-off sky_mask is 0
+DIM_ROWS, DIM_COLUMNS = slice(40, 45), slice(40, 50)  # a glow that changes the emission by less than half: not counted
+SHADE_PIXELS, WALL_PIXELS = 200, 100
+GLOW_CODE = 120  # the code of the sky seen through the shade, glow off
+
+
+def glow_render(folder: Path, *, mask_before_sky=1.0, code_before_sky=GLOW_CODE, darker_pixels=0, glow=True,
+                measure=True, sky=True):
+    """One render of the pendant case: `gpu/` (glow on) or `gpu-noglow/` (glow off), as the renderer leaves them: a
+    `final.npz` (tonemap linear, so the display image is the sRGB of the radiance) with a `sky_mask` and, for a glow-on
+    render, a `measure.npz` whose emission differs on the shade (the glow) and on the dim patch (by less than half). The
+    shade before the sky has `mask_before_sky` as its sky_mask and `code_before_sky` as its display code; the first
+    `darker_pixels` of its pixels are given that code. Everything else reads GLOW_CODE, so the two renders are equal there."""
+    folder.mkdir(parents=True)
+    height, width = SMALL
+    code = np.full((height, width, 3), GLOW_CODE, dtype=np.float64)
+    code[SHADE_ROWS, SHADE_COLUMNS] = code_before_sky
+    shade = np.arange(SHADE_PIXELS).reshape(10, 20) < darker_pixels
+    code[SHADE_ROWS, SHADE_COLUMNS][shade] = GLOW_CODE - 10 if glow else GLOW_CODE
+    sky_mask = np.zeros((height, width), dtype=np.float32)
+    sky_mask[SHADE_ROWS, SHADE_COLUMNS] = mask_before_sky if glow else 1.0
+    sky_mask[DIM_ROWS, DIM_COLUMNS] = 1.0
+    radiance = np.ascontiguousarray(compare.lin(code), dtype=np.float32)
+    LinearImage(radiance, None, None, "linear", sky_mask if sky else None).save(folder / "final.npz")
+    emission = np.zeros((height, width, 3), dtype=np.float32)
+    if glow:
+        emission[SHADE_ROWS, SHADE_COLUMNS] = 2.0
+        emission[WALL_ROWS, SHADE_COLUMNS] = 2.0
+        emission[DIM_ROWS, DIM_COLUMNS] = 1.0
+    else:
+        emission[DIM_ROWS, DIM_COLUMNS] = 0.8  # 0.2 apart, less than half of 1.0
+    if measure:
+        with open(folder / "measure.npz", "wb") as file:
+            np.savez(file, direct=radiance, albedo=np.full_like(radiance, 0.5), emission=emission)
+
+
+def glow_pair(run: Path, case=PENDANT, **on):
+    """`run/<case>/gpu` and `gpu-noglow` (and sunflow.png and the package's sun setting, so the look summary reads the case)."""
+    glow_render(run / case / "gpu", glow=True, **on)
+    glow_render(run / case / compare.NO_GLOW, glow=False)
+    (run / case / "gpu" / "scene.sh3d_render.json").write_text(
+        json.dumps({"environment": {"sun": {"enabled": True}}}), encoding="utf-8")
+    Image.fromarray(np.full((*SMALL, 3), 120, dtype=np.uint8)).save(run / case / "sunflow.png")
+    return run / case / "gpu", run / case / compare.NO_GLOW
+
+
+def test_BL_001_TH_55_TH_56_sky_behind_glow_marks_a_shade_whose_sky_is_lost(tmp_path):
+    def read(name, **on):
+        run = tmp_path / name
+        on_folder, off_folder = glow_pair(run, **on)
+        figures = compare.sky_behind_glow(on_folder, off_folder, TUNABLES_FOR_LOOK)
+        return figures, compare.look_summary(run, TUNABLES_FOR_LOOK)
+
+    # the glow-on render keeps the painted sky behind the shade, a little brighter: passes; `pixels` and `of` are counted
+    figures, summary = read("kept", code_before_sky=GLOW_CODE + 10)
+    assert figures["of"] == SHADE_PIXELS + WALL_PIXELS  # the emission differs by more than half: the dim patch is out
+    assert figures["pixels"] == SHADE_PIXELS  # of those, the glow-off render has the painted sky behind 200
+    assert figures["maskDifference"] == 0.0 and figures["darkerShare"] == 0.0
+    mark = summary["checks"][f"skyBehindGlow:{PENDANT}"]
+    assert mark["pass"] is True and f"skyBehindGlow:{PENDANT}" not in summary["failed"]
+    assert mark["value"] == {"maskDifference": 0.0, "darkerShare": 0.0}
+    assert mark["bar"] == {"maskDifference": CHECKS["skyBehindGlowMaskMax"],
+                           "darkerShare": CHECKS["skyBehindGlowDarkerShareMax"]}
+    assert summary["skyBehindGlow"][PENDANT] == figures
+
+    # 0.7.0's loss: the glow-off sky_mask is 1 on the shade and the glow-on one 0: fails on maskDifference alone
+    figures, summary = read("lost", mask_before_sky=0.0)
+    assert figures["maskDifference"] == pytest.approx(1.0) and figures["darkerShare"] == 0.0
+    mark = summary["checks"][f"skyBehindGlow:{PENDANT}"]
+    assert mark["pass"] is False and f"skyBehindGlow:{PENDANT}" in summary["failed"]
+    assert mark["value"]["maskDifference"] > mark["bar"]["maskDifference"]
+    assert mark["value"]["darkerShare"] <= mark["bar"]["darkerShare"]
+    # a part of the mask: the mean difference over the 200 pixels, whatever the rest of the frame is
+    figures, _ = read("half", mask_before_sky=0.5)
+    assert figures["maskDifference"] == pytest.approx(0.5)
+    figures, _ = read("a-little", mask_before_sky=1 - CHECKS["skyBehindGlowMaskMax"] / 2)
+    assert figures["maskDifference"] == pytest.approx(CHECKS["skyBehindGlowMaskMax"] / 2)
+    assert read("a-little-2", mask_before_sky=1 - CHECKS["skyBehindGlowMaskMax"] / 2)[1]["checks"][
+        f"skyBehindGlow:{PENDANT}"]["pass"] is True
+
+    # equal masks, the glow-on render 10 codes darker on 5 % of the shade's pixels: fails on darkerShare alone
+    dark = round(0.05 * SHADE_PIXELS)
+    figures, summary = read("darker", darker_pixels=dark)
+    assert figures["maskDifference"] == 0.0 and figures["darkerShare"] == pytest.approx(0.05)
+    mark = summary["checks"][f"skyBehindGlow:{PENDANT}"]
+    assert mark["pass"] is False and mark["value"]["maskDifference"] <= mark["bar"]["maskDifference"]
+    assert mark["value"]["darkerShare"] > mark["bar"]["darkerShare"]
+    # a share at the bar passes (2 of 200 pixels is 1 %); one more fails
+    assert read("at-the-bar", darker_pixels=2)[1]["checks"][f"skyBehindGlow:{PENDANT}"]["pass"] is True
+    assert read("over-the-bar", darker_pixels=3)[1]["checks"][f"skyBehindGlow:{PENDANT}"]["pass"] is False
+    # a few codes darker everywhere (noise) is not darker: the bar is more than `skyBehindGlowDarkerCodes`
+    figures, _ = read("noise", code_before_sky=GLOW_CODE - CHECKS["skyBehindGlowDarkerCodes"] + 1)
+    assert figures["darkerShare"] == 0.0
+    figures, _ = read("clearly-darker", code_before_sky=GLOW_CODE - 2 * CHECKS["skyBehindGlowDarkerCodes"])
+    assert figures["darkerShare"] == 1.0
+
+    # no measure.npz in either render, or no sky layer in either: no figures and no mark (None, not a failure)
+    for name, spoil in (("no-on-measure", lambda on, off: (on / "measure.npz").unlink()),
+                        ("no-off-measure", lambda on, off: (off / "measure.npz").unlink()),
+                        ("no-on-sky", lambda on, off: glow_render_again(on, glow=True, sky=False)),
+                        ("no-off-sky", lambda on, off: glow_render_again(off, glow=False, sky=False))):
+        run = tmp_path / name
+        on_folder, off_folder = glow_pair(run)
+        spoil(on_folder, off_folder)
+        assert compare.sky_behind_glow(on_folder, off_folder, TUNABLES_FOR_LOOK) is None, name
+        summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+        assert f"skyBehindGlow:{PENDANT}" not in summary["checks"], name
+        assert PENDANT not in summary["skyBehindGlow"], name
+
+    # only the lamp cases have the mark
+    run = tmp_path / "plain"
+    glow_pair(run, case="modern-flat")
+    assert "skyBehindGlow:modern-flat" not in compare.look_summary(run, TUNABLES_FOR_LOOK)["checks"]
+
+
+def glow_render_again(folder: Path, glow: bool, sky: bool):
+    shutil.rmtree(folder)
+    glow_render(folder, glow=glow, sky=sky)
+
+
+def test_BL_001_a_shade_before_no_sky_fails_the_pendants_mark_and_leaves_other_lamp_cases_without_a_verdict(tmp_path):
+    """`pixels` 0: the glow-off render has no painted sky behind any pixel the glow changes. The pendant case exists to
+    show BL-001, so a broken view or fix must not pass silently: its mark fails, with a note; any other lamp case has no
+    verdict (pass None) and no note."""
+    for case in (PENDANT, "example7-lamps-day"):
+        run = tmp_path / case
+        on_folder, off_folder = glow_pair(run, case=case)
+        with np.load(off_folder / "final.npz") as archive:
+            layers = {name: archive[name] for name in archive.files}
+        layers["sky_mask"] = np.zeros_like(layers["sky_mask"])
+        with open(off_folder / "final.npz", "wb") as file:
+            np.savez(file, **layers)
+        figures = compare.sky_behind_glow(on_folder, off_folder, TUNABLES_FOR_LOOK)
+        assert figures["pixels"] == 0 and figures["of"] == SHADE_PIXELS + WALL_PIXELS
+        assert figures["maskDifference"] is None and figures["darkerShare"] is None
+        summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+        mark = summary["checks"][f"skyBehindGlow:{case}"]
+        notes = [note for note in summary["notes"] if "covered no sky pixel" in note]
+        if case == PENDANT:
+            assert mark["pass"] is False and f"skyBehindGlow:{case}" in summary["failed"]
+            assert mark["value"] == {"maskDifference": None, "darkerShare": None}
+            assert len(notes) == 1 and notes[0].startswith(f"{case}: the shade covered no sky pixel")
+        else:
+            assert mark["pass"] is None and f"skyBehindGlow:{case}" not in summary["failed"]
+            assert notes == []
+
+
+LENS_NOTE = "{}: a lens case: the box marks (window, sky, wall, wallBox) do not apply"
+
+
+def test_UC_41_the_lens_cases_get_a_note_instead_of_the_box_marks(tmp_path):
+    assert compare.LENS_CASES == ("example7-dof", "example7-panorama")
+    run = tmp_path / "run"
+    width, height = compare.LOOK_IMAGE_SIZE
+    panorama = np.full((height // 2, width, 3), 0.2)  # 1024 x 512: SH3D's Spherical image is twice as wide as high
+    write_look_case(run, "example7-panorama", panorama, srgb8(panorama), sun=True)
+    write_look_case(run, "example7-dof", look_image(0.2), srgb8(look_image(0.2)), sun=True)
+    write_look_case(run, "example7", look_image(0.2), srgb8(look_image(0.2)), sun=True)  # a case with its boxes
+
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+
+    for case in compare.LENS_CASES:
+        assert LENS_NOTE.format(case) in summary["notes"]
+        for figure in ("c", "sky", "wallBox"):
+            assert case not in summary[figure], (case, figure)
+        assert f"c:{case}" not in summary["checks"] and f"wallB:{case}" not in summary["checks"]
+        # every other mark applies
+        assert case in summary["tm5"] and f"tm5:{case}" in summary["checks"] and f"tm6:{case}" in summary["checks"]
+        assert f"cw1:{case}" in summary["checks"] and f"ex1:{case}" in summary["checks"]
+        assert case in summary["grain"] and case in summary["speckles"] and case in summary["dots"]
+    assert not [note for note in summary["notes"] if "the boxes refer to" in note]  # the lens note says it already
+    assert not [note for note in summary["notes"] if "example7:" in note and "lens case" in note]
+    assert "example7" in summary["c"] and "example7" in summary["wallBox"]  # the boxes still apply to Example7
+    # a case that is a lens case in no run has no note, and a plain case of another size still gets its size note
+    other = tmp_path / "other"
+    write_look_case(other, "modern-flat", np.full((HEIGHT, WIDTH, 3), 0.2), srgb8(np.full((HEIGHT, WIDTH, 3), 0.2)))
+    notes = compare.look_summary(other, TUNABLES_FOR_LOOK)["notes"]
+    assert older_notes(notes) == [f"modern-flat: {WIDTH} x {HEIGHT}, not the 1024 x 768 the boxes refer to"]

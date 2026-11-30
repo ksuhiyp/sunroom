@@ -227,15 +227,74 @@ The glTF camera node has rotation columns (right, up, −forward); `perspective.
 width/height`, `znear = 0.01`, no `zfar`. `SH3D_render.camera` repeats pose, `horizontalFov_deg`
 and the raw SH3D values so a test can recompute them (AC-05-2).
 
-| Lens | glTF | `SH3D_render.camera` | Image | Tested by |
-| --- | --- | --- | --- | --- |
-| Pinhole | perspective | `lens: "pinhole"` | requested width × height | AC-05-1, AC-05-2 |
-| Normal | perspective | `lens: "normal"`, `dof { focusDistance_m: 2.5, lensRadius_m: 0.01 }` unless overridden | requested | AC-16-1 |
-| Fisheye | perspective (approximate preview) | `lens: "fisheye"`: 180° circular equidistant | width × width | AC-05-1 |
-| Spherical | perspective (approximate preview) | `lens: "spherical"`: 360° × 180° equirectangular, horizon level | width × width/2 | AC-05-1, AC-16-2 |
+| Lens | glTF | `SH3D_render.camera` | Image | Drawn by the renderer (0.8.0) | Tested by |
+| --- | --- | --- | --- | --- | --- |
+| Pinhole (SH3D's Default) | perspective | `lens: "pinhole"` | requested width × height | LuxCore `perspective`, no lens | AC-05-1, AC-05-2 |
+| Normal (SH3D's Depth of field) | perspective | `lens: "normal"`, `dof { focusDistance_m: 2.5, lensRadius_m: 0.01 }` unless overridden | requested | LuxCore `perspective` with `lensradius` and `focaldistance`: a thin lens | AC-16-1 |
+| Fisheye | perspective (approximate preview) | `lens: "fisheye"` | width × width | **not rendered: the Default lens at the square image, with the note `fisheye lens rendered as pinhole`, until BL-084** | AC-05-1 |
+| Spherical | perspective (approximate preview) | `lens: "spherical"`: 360° × 180° equirectangular, horizon level | width × width/2 | LuxCore `environment` at 360° | AC-05-1, AC-16-2 |
 
-The fisheye projection model (equidistant, 180°) is assumed from SunFlow's lens names and must
-be confirmed against SunFlow output in Phase 2.
+**The lenses as built** (renderer 0.8.0; Phase 2 Plan 7: AC-16-1, AC-16-2, AC-05-1, BL-003, BL-004; `lenses.py`,
+`scene_loader.apply_camera`; `docs/decisions.md`, 29 Nov 2026). `lenses.camera_props` is the one place that turns the
+package's camera into LuxCore's camera properties; the loader, the sky code and the engine all ask `lenses` which lens is
+drawn (`rendered_lens`), none of them the contract's name for it.
+
+- **Pinhole.** LuxCore's `perspective` camera: `fieldofview` on the image's longer side (the contract's field of view is
+  horizontal, so a portrait image gets its vertical one), `screenwindow` moved down by one pixel (LuxCore 2.10.1 draws its
+  image one row below the pinhole projection, R-T8b: the 1 px fix), `lensradius` 0.
+- **Normal (SH3D's Depth of field).** The same camera, **the 1 px fix kept**, plus `lensradius` = `camera.dof.lensRadius_m`,
+  `focaldistance` = `camera.dof.focusDistance_m` (SunFlow's own quantities: the exporter's 0.01 m and 2.5 m unless
+  overridden), `autofocus.enable` false and no bokeh setting (a round aperture). A lens radius of 0 (the schema allows it)
+  is the pinhole: no focus distance is read and nothing divides by it. A planar edge at distance d blurs by a disc of
+  radius r |d − f| / (f d) radians (r / f at infinity). Measured on the GPU and the CPU alike (spike section 4,
+  `docs/audit/lenses/gpu-spike/report.md`; lens radius 0.1 and 0.01 m, focus 1 and 2.5 m, edges at 0.5 m and 5 m): the
+  fitted blur is within 0.15 px of the prediction wherever it is at least 2 px, an edge at the focus fits the pinhole's own
+  1.2 px (the 1 px box filter's width, which every pinhole edge fits as), and the camera parsed again without `lensradius`
+  is sharp again. [TH-57] `checks.dofBlurErrorMax_px` (0.5 px) bounds the fit's error, the pinhole's width taken in
+  quadrature (`test_AC_16_1_TH_57_a_planar_edge_blurs_by_the_thin_lens_and_the_focal_plane_stays_sharp`: a 0.1 m lens
+  focused at 2 m, edges at 1 m, 2 m and 3 m fit 5.45, 1.20 and 2.00 px against 5.50, 1.20 and 2.16 predicted). **On the GPU, in
+  a home** (29 Nov, `example7-dof`, the dining area from (1.5, −6.1, 1.45) m tilted 23° down, 2.04 % of its pixels nearer than 1 m and 22.2 % beyond 5 m,
+  Standard, 1024 × 768; Suhayb passed it on 30 Nov: the table's middle distance sharp, the sofa, the far wall and the window frames blurred): the grain
+  0.0, the pane noise 0.222 against `example7`'s 0.194, and the window's sky mask edge 5.8 partial pixels wide per transition against 4.0, the wider rim
+  the blur gives, with no halo and no wrong coverage in the 4× crops (§7).
+- **Spherical.** LuxCore's `environment` camera: `type` `environment`, `environment.degrees` 360, `lookat` from the
+  position and forward (the pitch is already 0, above), `up`; **no field of view, no screen window and no lens key**. The
+  image is width × width/2 (TH-25). For column c of W and row r of H (the top row 0) the ray is lon = 360° · ((c + 0.5)/W −
+  0.5), lat = 90° − 180° · (r + 0.5)/H: the centre column looks forward, x grows to the right, as SunFlow's spherical lens
+  does; `sky_colour.camera_rays` computes it. **The GPU is pixel-exact** (spike D5; a sphere round the camera, black below
+  its equator and white above, with a red patch dead ahead and a green one 90° to the right; 1024 × 512 and 64 × 32 at 32
+  samples): the horizon lies on the middle row, 256.0 (255.98 to 256.02 across the columns) and 16.0, and the patches'
+  centres at columns 511.99 and 767.98 (expected 512 and 768). **The CPU's horizon is one row lower**, 257.0 and 17.0 (its
+  rays are one row too high, audit `docs/audit/2026-11-28-luxcore-lens-tools.md` section 2): 0.35° at 1024 × 512. That
+  offset is accepted and recorded, not corrected: the GPU is the product, the CPU the fallback, and the WSL tests (CPU)
+  measure 2 px inside a colour block or take the row. `lens_check.HORIZON_ROW_OFFSET` `{"gpu": 0, "cpu": 1}` names it
+  (top-first rows); the horizon passes within `checks.horizonErrorMax_rows` (0.1 row), AC-16-2's GPU verdict.
+- **Fisheye: not rendered, the Default lens until BL-084.** A Fisheye camera renders as the Default lens at the square
+  width × width image (TH-25), with the dialog's line and the note `fisheye lens rendered as pinhole` (protocol v1 §3.4;
+  until 0.8.0 every lens but the Default had a note). LuxCore 2.10.1 has no fisheye camera (its scene parser rejects
+  `scene.camera.type = fisheye`, checked 18 Nov), and LuxCore's own cameras as they are come to GPU Photo with BL-084. The
+  model to build then is SunFlow's, **measured on 18 Nov 2026** (its `FisheyeLens`, disassembled from
+  `vendor/.../lib/sunflow-0.07.3i.jar`; Phase 2 design §6.6), which corrects this section's earlier assumption of an
+  equidistant projection: a square image holding a 180° circle, **orthographic**: with x, y in −1…1 across the image and
+  r² = x² + y², the ray is (x, y, −√(1 − x² − y²)) (r = sin θ), black outside the circle, and **the camera's field of view
+  is ignored** (a 120° camera gives the same 180° circle in SH3D's own photo).
+- **A kept scene takes each job's lens whole.** `apply_camera` runs on every job, kept scene or not, and sets every key
+  the job's lens can set: `lensradius` 0 for every perspective lens but a Depth of field one with a lens, and LuxCore
+  builds the camera anew from each `Parse`'s properties, so after Spherical → Default → Depth of field → Default none of
+  an earlier job's lens radius or projection is left (the scene cache's fingerprint ignores the camera;
+  `test_AC_16_1_AC_16_2_a_lens_change_on_a_kept_scene_leaves_nothing_behind`).
+- **The blur at infinity and the rims.** A thin lens blurs the sky and the sun as well, by r / f radians:
+  `lenses.blur_at_infinity_px` turns that into whole pixels, rounded up, over `lenses.pixel_angle_rad` (the horizontal
+  field of view over the width): 4 px at SH3D's own values (0.01 m focused at 2.5 m) at 1024 px across 63°, and 0 for
+  every other lens and for a lens radius of 0. The sky layers' rim settings grow by it (§7). It bounds only the blur of
+  what lies beyond the focus: an edge well in front of the focus has a wider rim than it says (unmeasured).
+- **The checks.** `render-core/tools/lens_check.py [--device cpu|gpu] [--width W]` (Windows: the installed renderer's
+  Python, `--device gpu`) renders the sphere scene above through `apply_camera` and prints one JSON line, exit 1 when a
+  check fails: `shape` (the film is exactly W × W/2), `horizon` (above) and `skyColour` (§7, `checks.skyColourErrorMax`
+  0.05). **On the GPU (29 Nov 2026, the installed renderer 0.8.0 on the RTX 3070 Ti, `--device gpu --width 1024`, exit 0):** the image
+  1024 × 512, the horizon on row **256.0** (expected 256.0, within `checks.horizonErrorMax_rows`), the sky colour error **0.00009**
+  (bar 0.05). The same run's `example7-panorama` (the observer's camera as a panorama, 1024 × 512, Standard) rendered on the GPU
+  (PATHOCL on CUDA), and Suhayb passed it in the offline viewer (30 Nov: level horizon, no visible seam, windows painted).
 
 ## 7. Environment
 
@@ -347,7 +406,8 @@ is unchanged (`sky.textureGain` stays physical, R29; by the sun's elevation sinc
 above stays as it is (design §3). Homes with the physical sky are not touched.
 
 - **The mark.** Beside `skytex` the renderer adds `skymark`, a LuxCore `constantinfinite` light of radiance 1e-4 in light
-  group 1 (every other light stays in group 0), `importance` 0 (direct-light sampling never picks it) and
+  group 1 (every other light stays in group 0, but the second marker and the glows of a scene with glowing stop-glass, below),
+  `importance` 0 (direct-light sampling never picks it) and
   `visibility.indirect.diffuse/glossy/specular.enable` false (bounced paths do not see it): only camera rays see it,
   directly or through `archglass`, which LuxCore passes a camera ray through at random (three times in four, weighted by
   4/3). The film's `RADIANCE_GROUP` output for group 1, over 1e-4, is then per pixel and channel the share of camera
@@ -410,7 +470,8 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
   × width × 3) and `sky_transmission` (height × width: T's clearest channel where s > 0, else 0), float32, top row
   first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file have none, and a
   0.2.0 file re-tones byte for byte as before (Review focus 4). Since renderer 0.7.0 a day job with a sky picture also
-  records `sky_paint_factor` (§13). A file of the look fixes before the fix wave has the
+  records `sky_paint_factor` and, since 0.8.0, a job with glowing stop-glass before a window also `sky_glow` (§13). A file of
+  the look fixes before the fix wave has the
   first three, its `sky_mask` being the mark (coverage × transmission), and re-tones as it did then. §13 says how they
   are toned. Since renderer 0.4.0 the file also records the white point, the meter's reading and how the job was toned
   (`white_point`, `metered_luminance`, `tone_record`: §13); a file without them re-tones as before, with no white balance.
@@ -429,6 +490,107 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
   WSL): the picture along the camera's rays 0.2 s once per job, before the session and the last stop check; each
   preview 0.04 s more (the fixture's window, 7 % of the image; TH-04: 1 s). The visible-sky figures above (2.89 and 3.54
   × SunFlow) are Plan 2's: §13 gives them as built.
+
+**The sky through other lenses (renderer 0.8.0; Phase 2 Plan 7: BL-008, AC-12-3, AC-16-1, AC-16-2;
+`sky_colour.camera_rays`, `sky_layers.sky_view`; `docs/decisions.md`, 29 Nov 2026).**
+
+- **The picture along the job's own rays.** `sky_colour.camera_rays` gives each pixel's ray as LuxCore's camera for the
+  job's rendered lens draws it: the pinhole's for Default, Depth of field (the thin lens's centre ray) and Fisheye (drawn as
+  Default), the environment camera's for Spherical (§6: lon and lat as the GPU draws them; a CPU render differs from it by its
+  one row and nothing is shifted to fit it). The picture's colour is looked up along the ray as before. Checked against
+  LuxCore by `lens_check.sky_colour_error` (at most `checks.skyColourErrorMax`, 0.05 of full scale, the bar
+  `test_AC_12_3_sky_colour_image_matches_the_rendered_sky` has had since Plan 3): the sky picture seen through the
+  environment camera with no geometry, a 64 × 32 map of red, green, blue and grey, against `sky_colour_image` inside the
+  colour blocks, 0.00009 on the CPU at 64 and at 1024 wide and **0.00009 on the GPU at 1024 wide (29 Nov, renderer 0.8.0)** (run after run; the largest error shared by a pixel's 3 × 3 neighbours, as
+  `lens_check.shared_error` counts it: LuxCore's film now and then reads a single pixel at 1 + 1/32 of its colour, one sample too
+  many, which a maximum over single pixels reports as 0.03125) and 0.0001 at 48 × 48. The whole sphere is in view, so the world's
+  zenith and nadir are, where LuxCore blends the picture's top row with its bottom one: the pixels within half a texel and
+  two pixels of either are left out.
+- **A lens the sky code does not map has no sky layers.** A day job with a sky picture whose rendered lens is not in
+  `sky_colour.MAPPED_LENSES` (pinhole, normal, spherical) gets no sky view, no sky outputs (and none of the behind-glass ones
+  below) and one note, `engine.SKY_LENS_NOTE`: `sky: the <lens> lens has no sky layers; the windows show the rendered sky`
+  (protocol v1 §3.4). The picture stays in the scene as the room's light; the windows show the sky as LuxCore renders it.
+  No lens is unmapped today (the Fisheye is drawn as Default): the guard is for the next one, so that no lens is ever
+  painted through the wrong rays.
+- **A thin lens widens the rims.** `SkyView.rim_px` is the blur at infinity in pixels (§6, `lenses.blur_at_infinity_px`; 0 for
+  every other lens). The sun's margin (`SUN_MARGIN_PX`, 2, in the lens's pixel angle: the field of view over the width, 360°
+  over it for the panorama) grows by it, the settle reach of `coverage_and_transmission` from 4 to 4 + `rim_px` pixels and
+  the rebase's radius (`REBASE_RADIUS_PX`, 3) to 3 + `rim_px`, in both its callers, so a blurred window edge is still found
+  and its rim takes the wall beside it, not 0. At `rim_px` 0 every value is 0.7.0's. Measured on the CPU (a window wall
+  through a thin lens, 96 × 72, 128 samples; `test_AC_16_1_a_blurred_window_keeps_full_coverage_inside_and_paints_no_wall`):
+  at 3 px of blur the pixels more than `rim_px` + 2 inside a window are fully covered and an open window's transmission is 1,
+  with or without the growth; at 6 px the reach of 4 left the blurred edge in the mean and took the open window's
+  transmission down to 0.94 inside it, 1.0 with the grown reach. On the GPU at 4 px of blur (`example7-dof`, 29 Nov) the sky mask's edges at the window are 5.8
+  partial pixels wide per transition against 4.0 on `example7`'s, and a 4× crop of each shows no halo and no wrong coverage at the rims.
+- **A panorama's seam and sun.** A Spherical image's first and last columns are one seam, but the marks are settled as an
+  image's (the box sums and distances stop at the edges): a window the seam cuts is measured as two panes, each with its own
+  transmission. The sun's disc is left out of the sky with its margin at both edges when the sun stands straight behind the
+  camera, a pixel being 360°/W.
+
+**The sky behind a lamp's glowing glass (renderer 0.8.0; Phase 2 Plan 7: BL-001, AC-12-3, AC-11-4;
+`scene_loader._add_sky_behind_glass`, `sky_layers.behind_glass_film_outputs`, `stop_glass_mark`, `settle_marks`,
+`read_sky_layers(behind_glass=)`; `docs/decisions.md`, 29 Nov 2026).** In 0.7.0 a camera ray that crossed stop-glass counted
+as bounced, so the first marker was blind past it and the glass showed the raw film sky (§8). Now, by day with a sky picture
+and a lamp's glowing glass, the sky is painted behind that glass as behind a window's, with the glass's hue, and the glow is
+put back on top (§13).
+
+- **What the loader adds**, only when the scene draws its sky picture by day and `_add_lamps` drew at least one stop-glass
+  material (a cover's glass, a glass bulb mesh, a sphere bulb; `SceneStats.sky_behind_glass`). Every other scene (night, the
+  physical sky, no lamp, `lamps.glow` 0, a lamp of an opaque bulb mesh alone) is built exactly as 0.7.0's: no `skymark2`,
+  no id 4243, every `emission.id` 0, the same film outputs.
+  - `skymark2`, the first marker's twin (`constantinfinite`, radiance 1e-4, `importance` 0) in light group
+    `SKY_MARKER2_GROUP` 2, with `visibility.indirect.specular.enable` true and diffuse and glossy false: a camera ray sees it
+    after a specular bounce (through stop-glass), no bounced light path does, so it lights nothing. It is also seen by
+    every ray that never bounced, and by a mirror's reflection (0.900 in the spike's probe), which the stop-glass mask
+    discards.
+  - `materials.STOP_GLASS_ID` 4243 as the `id` of every object drawn with a stop-glass material, found by scanning the
+    loader's own properties (no declaring step, `g<p>`, `b<k>`, `o<p>` or a mirrored copy, can miss one;
+    `test_BL_001_every_object_drawn_as_stop_glass_has_the_id_and_no_other_does`). It is an **object** id, read by
+    `OBJECT_ID_MASK`: PATHOCL takes only one `MATERIAL_ID_MASK` ("PathOCL supports only 1", raised at `Start()`) and the unlit
+    materials' (4242, §5) has it (spike D3).
+  - `GLOW_GROUP` 3 as the `emission.id` of every glowing material (the stop-glass's, and an opaque bulb mesh's glow, so
+    that a glow seen through glass is taken out of the sky).
+- **Three more film outputs**, numbered right after the sky's (`engine.film_outputs(..., behind_glass=)`): RADIANCE_GROUP 2
+  (the second marker), OBJECT_ID_MASK 4243 (index 0: the stop-glass's share of each pixel) and RADIANCE_GROUP 3 (the glow
+  G). **No `INDIRECT_SPECULAR_TRANSMIT`**: IST − (G − E) came out at 1.19 of the glow-off `EMISSION` (spike D4, bar 10 %),
+  and PATHCPU segfaults at `Start()` with that output while the radiance clamp is on. `read_sky_layers` also reads the
+  film's raw RGB.
+- **The stop-glass mark** is max(m2 − m1, 0) where the OBJECT_ID_MASK is above 0 (`stop_glass_mark`; m1 and m2 the two
+  markers over their radiance): open sky marks both alike, so its part is 0 (open sky 1.000 and 1.000, spike section 1), a
+  mirror has no share (the mask is 0 there, as on the floor). Measured on the GPU (spike D1, Example7's kitchen pendant at
+  Standard, 78 samples): the median of m2 − m1 over the glow-off mark, on the pixel's largest channel, is 1.0717 (bar
+  0.9 to 1.1; the CPU's 1.0721), and 99 % of the pixels the glow-off mark covers have the stop-glass mask at least 0.5.
+- **The merge** (`settle_marks`): the window's mark and the stop-glass mark are settled apart, each by
+  `coverage_and_transmission` with the job's `rim_px` (a lamp's kt × T and the window's T beside it are never averaged in
+  one 15 × 15 box), and merged: the coverages add, clipped to 1, and the transmission is their coverage-weighted mean, per
+  channel. **The sky's radiance** where the stop-glass covers the pixel (and the ray misses the sun) is S = max(RGB − G, 0),
+  G the glow group's RADIANCE_GROUP and RGB the film's raw radiance: `EMISSION` there is the glass's own glow, and the sky
+  past the glass is not in it. `sky_glow` is G there and 0 elsewhere. G also holds the glow of the inner lamps seen through
+  the glass, which is why S is what is left. A pixel the glass covers in part (a rim over a wall, a frame, the lamp's metal)
+  holds more than sky in RGB − G, so its S is rebased as a denoised final's is (`rebase_on_denoised`): the rest of the pixel
+  is the sky-free pixels beside it within `REBASE_RADIUS_PX` + `rim_px`, not 0, **on previews and undenoised finals too**
+  (`_rebase_rims_behind_glass`, at those pixels only: a window's layers stay as they were); for a denoised final the
+  denoised and the raw radiance less G go to the rebase.
+- **The tint behind a closed globe is kt² × T, not kt × T**: the camera ray crosses the globe's glass twice. With window
+  glass (0.8, 0.9, 1.0) and lamp glass (0.9, 0.8, 0.7) the painted sky's tint over its largest channel is (1, 0.889, 0.756),
+  kt² × T exactly (kt × T would give (1, 1, 0.972)); the raw mark m2 − m1 is kt² × T × 0.974.
+- **Measured** (CPU, 64 samples, the day fixture of `test_scene_loader.py`): over the 40 pixels the stop-glass mask covers
+  entirely (m2 − m1) / the glow-off build's mark is 1.075 (the bar 0.9 to 1.1; the spike's pendant 1.072), m1 there 0, and on
+  564 open-sky pixels m2 − m1 is 0.0000 (under `SETTLE_FLOOR`); the mean |`sky_mask` on − off| over the globe's 77–78 pixels
+  is 0.0000 ([TH-55] `checks.skyBehindGlowMaskMax`, 0.05; it is 1.0 with the loader's addition left out, which is 0.7.0).
+- **Measured on the GPU** (comparison run `20261129-231803`, renderer 0.8.0, `example7-pendant-day`: Example7's kitchen pendant against the garden
+  door by day, Standard, 1024 × 768; `compare.py --summary`, the mark `skyBehindGlow:example7-pendant-day`): over the **3,635** pixels (of 8,244 where the
+  glow changes the emission) that have the painted sky behind them in the glow-off render (Plan 6's 0.7.0 render of the view: 3,632 of 8,260), the mean
+  |`sky_mask` glow on − glow off| is **0.0268** ([TH-55] bar 0.05; 0.7.0's 0.960) and `darkerShare` **0.2514** ([TH-56] bar 0.01: the share darker in the toned
+  glow-on image by more than 3 codes in any channel, R 25.1 %, G 17.3 %, B 3.1 %). The darker pixels are a **difference of hue**, not a lost sky: 636 of the
+  914 are interior pixels, 622 of them in 11 rows at the shade's lower edge, where the glow-on glass paints a more tinted hue (median R/B 0.398 against
+  0.629); 72.1 % of the pixels are at least as bright in all three channels. Suhayb passed the pendant verdict on 30 Nov, which accepts the [TH-56] miss; the
+  bar is for review (backlog BL-089). The room's light with the glow on over off is 0.9990 on `example7-pendant-day` (bar 0.95 to 1.05, [TH-50]).
+- **Cost** (spike D7, GPU, the pendant at 8 spp, the whole GPU's peak, the two light groups and their outputs): +46 MiB at
+  1024 × 768 (3,873 to 3,919 MiB), +720 MiB at 4096 × 3072 (5,537 to 6,257 of 8,192 MiB), no out-of-memory; the render took
+  41 to 46 s without and 52 s with at 4096 × 3072.
+- **Not changed:** a mirror keeps the raw physical sky; Plan 6's glow at plan, its twilight fade and the stop-glass's light
+  to the room (TH-50, `checks.lampLightChangeMax`) are as they were.
 
 ## 8. Lights and power conversion (T1, T2, T3)
 
@@ -602,28 +764,29 @@ What gets written:
     specular path vertices that archglass's pass-through did not, so part of the 0.75 is path depth (the same cause as the
     bulb's 0.96), and what is seen *through* glowing glass at Draft gets two bounces fewer of indirect light. The mirror
     test compares a glowing lamp with the same build without its emission for that reason.
-  - **Behind glowing glass: the sky picture, unlit materials and another lamp's glow are not shown as through clear glass**
-    (a known regression of 0.7.0, found by Plan 6's final review and not fixed in it; AC-12-3, AC-11-4). A camera ray that has
-    crossed stop-glass counts as a bounced ray, the same fact that hides an outer glow from it. The sky marker `skymark`
-    is invisible to bounced rays (`visibility.indirect.*` false, §7) and `sky_mask` is the marker's light group, so behind
-    glowing glass `sky_mask` is 0 and the tone step paints no picture there; the sky's radiance behind the glass reaches the
-    film through the indirect-specular layer, not `EMISSION`, so the tone step does not take it out either, and the pixel shows
-    the **raw film sky**: the glow plus `kt` × the sky picture × `sky.texture.gain` × k(e), far above the room's white, a pale
-    near-white patch where 0.6.0 showed the painted picture (its archglass glow passed the camera ray on about three samples
-    in four, so the marker and the picture showed through it). It is visible on faint glass (Example7's hanging shade, planned
-    45.8, by day) and in twilight; bright glass clips to white with or without it. In the review's CPU probe (a lamp at 0.05 W
-    hung in front of an open window, a sky picture, by day) the rows behind the globe read `sky_mask` 0 with the glow on and
-    at least 0.5 with it off, and `final.png` about (206, 227, 254) against the painted picture's (90, 136, 209). On the GPU
-    (renderer 0.7.0 at Standard, Example7's kitchen pendant, planned 35, hung in front of the garden door by day) the pixels of
-    the shade that have the painted sky behind them with the glow off read `sky_mask` 0.01 with the glow on against 0.96 off,
-    and `final.png` (169, 197, 252) with it on against (116, 153, 188) off: a flat pale-blue patch brighter than the painted sky
-    beside it (luma 195 against 174), where clear tinted glass reads darker than the sky (147). The same
-    mechanism hides an unlit material behind glowing glass (`MATERIAL_ID_MASK` is the first hit) and the glow of another lamp
-    seen through it (the inner-glow rule above is per lamp). Two ways to fix it, neither tried: a second marker
-    that bounced rays see after a specular event, in its own light group, with the sky's radiance behind stop-glass taken out of
-    `INDIRECT_SPECULAR`; or `skymark` visible to indirect specular, which then has to handle mirror and archglass reflections.
-    `docs/superpowers/plans/2026-11-22-phase2-plan3-backlog.md` (“From Plan 6”) and `docs/phase2-log.md` (“Plan 6”, “For
-    Suhayb's judgement”) carry the item.
+  - **Behind glowing glass: the sky picture is painted since 0.8.0; unlit materials and another lamp's glow are still not
+    shown as through clear glass** (AC-12-3, AC-11-4; BL-001 is fixed, BL-085 is open). A camera ray that has crossed
+    stop-glass counts as a bounced ray, the same fact that hides an outer glow from it. In 0.7.0 that left `sky_mask` 0
+    behind the glass (the sky marker `skymark` is invisible to bounced rays, §7) and the pixel showed the **raw film sky**:
+    the glow plus `kt` × the sky picture × `sky.texture.gain` × k(e), far above the room's white, a pale near-white patch
+    where 0.6.0 had shown the painted picture. It was visible on faint glass (Example7's hanging shade, planned 45.8, by day)
+    and in twilight; bright glass clipped to white either way. On the GPU (renderer 0.7.0 at Standard, Example7's kitchen
+    pendant, planned 35, hung in front of the garden door by day) the pixels of the shade that have the painted sky behind
+    them with the glow off read `sky_mask` 0.01 with the glow on against 0.96 off, and `final.png` (169, 197, 252) with it
+    on against (116, 153, 188) off: a flat pale-blue patch brighter than the painted sky beside it (luma 195 against 174),
+    where clear tinted glass reads darker than the sky (147). The review's CPU probe (a lamp at 0.05 W hung in front of an
+    open window, a sky picture, by day; `docs/audit/lenses/stopglass_probe.py`) read `sky_mask` 0 behind the globe with the
+    glow on and at least 0.5 with it off, and `final.png` about (206, 227, 254) against the painted picture's (90, 136, 209)
+    (`docs/phase2-log.md`, “Plan 6”, “For Suhayb's judgement”). **Since 0.8.0** the sky behind the glass is read through a
+    second marker and the stop-glass's own id (§7, "The sky behind a lamp's glowing glass"), painted with the glass's hue
+    (kt² × T behind a closed globe) and the glow added on top (§13): the pixel is never darker than the painted sky alone,
+    and the lamp's inner glows (group 3) are kept. [TH-55]: the mean |`sky_mask` on − off| over the globe's pixels is 0.0000 on the CPU fixture
+    (`checks.skyBehindGlowMaskMax` 0.05), where 0.7.0's is 1.0, the sky lost, and 0.0268 on the GPU's kitchen pendant (29 Nov; 0.7.0's 0.960, §7). **What stays lost, BL-085** (Phase 3, P3, rare: a
+    lamp's glass in front of an unlit surface or of another lamp): an **unlit material** behind the glass (the unlit layers
+    read `MATERIAL_ID_MASK`, the first hit, and the first hit is the glass) and **the glow of another lamp** seen through it
+    (the inner-glow rule above is per lamp; the glass's own lamp is kept). Fixing them needs a second camera-only pass for
+    the layers (high cost) or the inner-glow rule extended to other lamps' glows (+1 to 4 % of the room's light in the
+    design spike, bounded by TH-50). **Mirrors keep the raw physical sky**, as before.
   - **The night clamp caps a glow whatever its drawing.** The night clamp (`render.radianceClampNight`, §13) is LuxCore's
     variance clamp, which caps any emitter pixel at about `radianceClampNight` × (1 + ln n) at n samples, whether the emitter
     is stop-glass, archglass or an opaque mesh (at the clamp's 1600: 5,409 at 16 samples, 8,480 at 64, measured on a black
@@ -842,7 +1005,7 @@ adds `sharpness` × (raw pixel − denoised pixel) back, 0.1 by default, which r
 strength; the renderer sets `film.imagepipelines.1.0.sharpness` to `render.denoiseSharpness` of `config/tunables.json`
 (**0.0**, renderer 0.6.0) on every denoising job. A job that does not denoise (`denoise` off) has no such step and no such
 property; a stopped job's image never passes through the step (R17: it is the raw film), and a preview (pipeline 0) is never
-denoised.
+denoised. A Spherical job's final image is denoised once more with its left and right edges wrapped (§13).
 
 ## 10. Object ids
 
@@ -943,7 +1106,7 @@ fixes' ceiling spheres, plugin 0.3.0) writes this contract with these limits and
 Plan 2, renderer 0.2.0). LuxCore only renders linear images (with guided OIDN when denoising); the renderer tones
 them itself, in one NumPy function (`render-core/sunroom_render/tone.py`, `display`), for every preview, `final.png`
 and every re-tone, so the previews and the final image look the same. Since renderer 0.4.0 (Phase 2 Plan 3, 23 Nov 2026) `auto` is the tone stage of a good photograph (design `docs/superpowers/specs/2026-11-22-phase2-plan3-eye-look-design.md` §5): white balance from the scene's own lights, an incident (grey-card) exposure meter, PBR Neutral and one dithered encode to 8 bits; `filmic` and `linear` stay for tools and tests (the schema's `tonemap` enum is unchanged and the plugin writes `auto`). Each job saves its linear image as `final.npz`
-next to `final.exr` (the same pixels), so a finished job can be toned again without rendering
+next to `final.exr` (the same pixels, a denoised panorama's excepted: below), so a finished job can be toned again without rendering
 (`docs/protocol-v1.md` §5.4).
 
 | `tonemap` | Scale before the curve | Curve | Use |
@@ -1054,14 +1217,29 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   one line that ships it instead (an image without T is not dimmed). **Below the horizon** (renderer 0.7.0, §7) D is also
   dimmed by the image's `sky_paint_factor` f in linear light, srgb(f × lin(D)), after that variant's step, where the sky
   covers the pixel; with no factor, or f = 1, D is shown as it is.
+- **The glow over the painted sky** (BL-001, AC-12-3, AC-11-4, [TH-55]; renderer 0.8.0; `tone.display`,
+  `tone._add_the_glow`, `final.npz`'s `sky_glow`, §7 "The sky behind a lamp's glowing glass"). Behind a lamp's glowing glass
+  the sky layers cover the glass's pixels with the picture's colour in the glass's hue, and the glow G is a layer of its own.
+  G is white-balanced with the radiance (the same adaptation matrix), scaled by the exposure and **taken out of the exposed
+  radiance at the pixels where G is above 0**, before the sky's take-out (so the background of a pixel the glass covers in
+  part is toned without it); after the sky and the unlit pictures are put back it is **added back in display-linear light,
+  toned by the same curve, clipped at 1**:
+
+      c = 255 · srgb(min(1, lin(c / 255) + lin(curve(scale · M · G))))
+
+  (M the white balance; without it, or for `filmic` and `linear`, M is 1 and the curve the image's own). So the glass is
+  never darker than the painted sky alone, the glow still shows on it, and at G = 0 the pixel is 0.7.0's. Only the pixels
+  where G is above 0 are touched, so an image whose G is 0 everywhere, or None, is toned byte for byte as before; a G that is
+  NaN or infinite is no glow. On the GPU's `example7-pendant-day` (29 Nov) the toned glow-on shade is as bright as the glow-off one or brighter in 72.1 % of its
+  pixels in all three channels, and its blue is brighter by a median 9 codes; §7 has the figures of the pixels that are darker.
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
   `tone.key`, 0.1275), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
 - **The product curve, the encode and the dither** (AC-31-4; Plan 3; `tone.py`). The order of `display` for `auto` is:
-  white balance → exposure scale → sky take-out and background un-weighting → curve → unlit and sky pictures put back in
-  display space → dither and quantise. The curve is **PBR Neutral** (`tone.PRODUCT_CURVE`, Khronos' formula, a 4 %
+  white balance → exposure scale → the glow taken out (renderer 0.8.0) → sky take-out and background un-weighting → curve →
+  unlit and sky pictures put back in display space → the glow added back (0.8.0) → dither and quantise. The curve is **PBR Neutral** (`tone.PRODUCT_CURVE`, Khronos' formula, a 4 %
   specular offset and a highlight compression, in float32 on the bright pixels only), then the sRGB encoding: 18 % grey
   reads 105 and +3 stops reads 248. Suhayb picked it over **AgX** on 23 Nov (7 pairs of crops, unlabelled, in random order,
   Neutral exposed to AgX's mid-grey: Neutral 5, AgX 0, can't tell 2). AgX stays in `tone.py` as the pages' comparison
@@ -1085,12 +1263,55 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   picture and every file of 0.6.0 and before, which load it as None and re-tone as before (the picture as it is). The tone
   record gains `skyPaintFactor` (the same number; null for an image without one). `LinearImage.load` reads the entry as
   None when absent, and the field is the dataclass's last, so a caller that passes the fields in order still works.
+- **`final.npz` since 0.8.0** adds one optional entry beside those: `sky_glow` ((height, width, 3) float32, top row first), the
+  glow G of a lamp's glowing glass (and of any glow seen through it) where the painted sky is seen behind it, 0 elsewhere (§7;
+  the glow's composite is the bullet above). A day job with a sky picture whose scene has glowing stop-glass
+  (`SceneStats.sky_behind_glass`) writes it, the previews carry it in memory, and it is absent for every other job and every
+  file of 0.7.0 and before, which load it as None and re-tone byte for byte as before (digests taken with 0.7.0's code,
+  `test_tone.py`); a re-tone (Brightness moved) shows the glow as the job did. `LinearImage.load` reads the entry as None when
+  absent, and the field is the dataclass's last, after `sky_paint_factor`.
+- **A Spherical job's final image is denoised with its left and right edges wrapped** (AC-16-2; renderer 0.8.0; Plan 7
+  Task 6, spec §6.3; `engine.wrapped_denoise`, `RenderJob._write_final`, `render.panoramaDenoisePad_px` 16 in
+  `config/tunables.json`; spike D6, chosen by Suhayb on 29 Nov 2026). LuxCore's OIDN runs inside the film's pipeline, which
+  treats the film's edges as an image's: a panorama's left and right edges, which meet on the sphere, come out 3.8 times as
+  far apart as neighbouring columns (the seam ratio: the mean luminance |column 0 − column W − 1| over the mean |column c −
+  column c + 1| of the interior; 1024 × 512, 16 samples, GPU 3.80, CPU 3.85), a visible seam in a 360° viewer.
+  - **The recipe.** The padded (W + 2p) × H film is the film of a one-sample PATHCPU session of a stub scene (a one-triangle
+    mesh, camera `environment`) with a black `constantinfinite` light in each of the job film's radiance groups
+    (`GetRadianceGroupCount()`: 1 for an ordinary job, 4 with glowing glass before a window by day), so that it carries every
+    group; it is `Clear()`ed and filled by three `Film.AddFilm` calls (the job film's last p columns to the left, all of it in
+    the middle, its first p columns to the right), the LINEAR pipeline (guided OIDN at `render.denoiseSharpness`) runs on it
+    once, and the crop back to W columns is the radiance. p is `render.panoramaDenoisePad_px` (16; a pad over the width is the
+    width, 0 adds no columns). The stub session is CPU whatever the job's device, and is stopped and dropped before the
+    function returns. A stand-alone `pyluxcore.Film` would keep one radiance group of three (`film.radiancegorup.count` is a
+    statistics name, not a property): the session's film carries every group exactly (centre and both pads equal the job
+    film's).
+  - **When and what.** In `_write_final`, for a denoised job (lit, not stopped) whose rendered lens is Spherical; every other
+    job as before. **`final.exr` stays LuxCore's own, unwrapped, denoise** (the LINEAR output, saved first:
+    `Film.UpdateOutputFloat` refuses RGB_IMAGEPIPELINE, so nothing can put the crop into the EXR), and **`final.npz` and
+    `final.png` are the wrapped one**: a denoised panorama has two OIDN runs (`done.times.denoise_s` counts both), and its
+    `final.npz` is not the pixels of its `final.exr`. The sky layers' rebase takes the wrapped radiance.
+  - **Fail-soft.** LuxCore's own denoised radiance is in hand before the wrap runs, so a wrap that fails (out of memory, the
+    stub session raising, or not finishing its sample in 5 s) does not end the job: `final.npz` and `final.png` keep LuxCore's
+    own denoise, the job ends `done` and one note says why (`engine.PANORAMA_WRAP_NOTE`, `panorama edges not wrapped: <the
+    exception's type and message, cut to 120 characters>`; protocol v1 §3.4).
+  - **Figures** (spike section 5, 1024 × 512, 16 samples, three radiance groups; wrap time is one OIDN run on 1056 to 1152
+    columns): seam ratio at p 16 / 32 / 64: GPU 0.60 / 0.34 / 0.41 and CPU 0.90 / 0.58 / 0.44, against 3.80 and 3.85 for
+    LuxCore's own; 0.84 / 0.86 / 0.97 s on the GPU (1.0 to 1.1 s on the CPU) for a wrap. p 16 was taken. **In the comparison run**
+    (29 Nov, `example7-panorama`, 1024 × 512, Standard, the GPU): the seam ratio is **0.295** on `final.npz`'s linear radiance (0.279 on the toned 8-bit
+    image: the seam's mean difference 6.2 against 21.1 for the interior's, whose 95th percentile is 62.8), the plan's bar at most 1.0; the pane noise
+    1.075 (SunFlow's 0.934), reported and not barred. Suhayb passed the panorama on 30 Nov, in the viewer with the saved PNG and JPEG (both 1024 × 512 and
+    tagged).
 - **The comparison cases** (`ComparisonCases`): the cases of the look fixes plus, since Plan 3, **`example7-low-sun`** (a
   clone of Example7 at the time its sun first drops to 15° after noon on the camera's date: LuxCore's sun is r/g 1.86
   there) and **`example7-dusk`** (4°, with the ceiling light on: mixed light), eleven with `rent-A9`. They test the white
   balance where it is riskiest, cancelling golden-hour warmth and mixed light. Since Plan 4 three **lamp cases** follow, each
   a camera aimed at lamps (`lamp_views.py`): `example7-lamps-night`, `example7-lamps-day` and `alps-hotel-lamps-night`, so
-  14 cases with `rent-A9`. `modern-flat-lamps-night` is left out of `ComparisonCases.all()` (only its view
+  14 cases with `rent-A9`; Plan 6 added `example7-twilight` (15) and **Plan 7 three more, after `alps-hotel-lamps-night`: `example7-pendant-day`
+  (Example7's kitchen from (6.0, −4.6, 1.75) m looking at (6.87, −2.08, 1.9) m, 45°, by day: a lamp case, also rendered with the glow off, and a day case by its
+  sun though not in `compare.DAY_CASES`), `example7-dof` (the Depth of field lens, the dining area view of §6) and `example7-panorama` (the observer camera's
+  position and yaw with the Spherical lens, pitch 0, 1024 × 512): eighteen cases with `rent-A9`** (`docs/decisions.md`, 29 Nov). A lens case has a note in
+  place of the box figures (the window, sky, wall and wall boxes are Example7's 1024 × 768 pixels). `modern-flat-lamps-night` is left out of `ComparisonCases.all()` (only its view
   `MODERN_FLAT_LAMPS` stays defined): SunFlow was stopped three times by its time caps (7,200 s, 10,800 s and 36,000 s,
   24 to 25 Nov) without finishing its reference, each time on its last 64 × 64 tile (one core). Each case also has a
   YafaRay reference (`yafaray.png`, `case.json` `yafarayPng`; `yafarayNote` when it cannot render).

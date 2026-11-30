@@ -1,0 +1,12 @@
+{
+ "info": {
+  "device": "cpu",
+  "no_clamp": false,
+  "gpu": null,
+  "luxcore": "2.10.1",
+  "optix": false,
+  "python": "3.13.15",
+  "platform": "linux"
+ },
+ "skipped": "cost is a GPU measurement"
+}

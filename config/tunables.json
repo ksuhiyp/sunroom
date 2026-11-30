@@ -8,14 +8,14 @@
   "ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},
   "lamps": {"glow": 1, "rays": 200, "bareMissMin": 0.80, "coverGlassMin": 0.20, "coverPrimitiveShareMin": 0.01, "sitsOnMax_m": 0.005, "sitsOnGlows": 1, "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5, "bulbMinRadius_m": 0.0012, "bulbSubdivisions": 2, "coverBounceRays": 16},
   "roughnessFloor": 0.05,
-  "render": {"radianceClamp": 90000, "radianceClampNight": 1600, "nightSampleFactor": 2.0, "denoiseSharpness": 0.0},
+  "render": {"radianceClamp": 90000, "radianceClampNight": 1600, "nightSampleFactor": 2.0, "denoiseSharpness": 0.0, "panoramaDenoisePad_px": 16},
   "presets": {
     "draft": {"haltSamples": 16, "haltTime_s": 30, "maxPathDepth": 8},
     "standard": {"haltSamples": 64, "haltTime_s": 120, "maxPathDepth": 12},
     "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
   },
   "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92},
-  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074, "nightGrainOverDayMax": 1.0, "dayClampLightLossMax": 0.02, "paneNoiseMax": 1.0, "hueDriftMax_deg": 40, "whitePointPreviewFinalDeltaUvMax": 0.003, "neutralWhiteDeltaUvMax": 0.005, "nightOverDayMin": 0.35, "nightOverDayMax": 0.70, "windowClipMax": 0.01, "blackPercentileMin": 2, "blackPercentileMax": 25, "flatWhiteMax": 0.001, "neutralChromaSlack": 0.10, "dayCardStopsMax": 0.75, "whiteWallMin": 180, "whiteWallMax": 225, "lampLightChangeFixtureMax": 0.08, "lampLightChangeMax": 0.05, "wallBoxBStarMin": -8, "noiseIncreaseMax": 0.10, "noiseSpeckleAllowance": 10, "noiseGrainAllowance": 0.00003, "glowPlannedMin": 0.95, "glowPlannedMax": 1.05},
+  "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074, "nightGrainOverDayMax": 1.0, "dayClampLightLossMax": 0.02, "paneNoiseMax": 1.0, "hueDriftMax_deg": 40, "whitePointPreviewFinalDeltaUvMax": 0.003, "neutralWhiteDeltaUvMax": 0.005, "nightOverDayMin": 0.35, "nightOverDayMax": 0.70, "windowClipMax": 0.01, "blackPercentileMin": 2, "blackPercentileMax": 25, "flatWhiteMax": 0.001, "neutralChromaSlack": 0.10, "dayCardStopsMax": 0.75, "whiteWallMin": 180, "whiteWallMax": 225, "lampLightChangeFixtureMax": 0.08, "lampLightChangeMax": 0.05, "wallBoxBStarMin": -8, "noiseIncreaseMax": 0.10, "noiseSpeckleAllowance": 10, "noiseGrainAllowance": 0.00003, "glowPlannedMin": 0.95, "glowPlannedMax": 1.05, "skyBehindGlowMaskMax": 0.05, "skyBehindGlowDarkerCodes": 3, "skyBehindGlowDarkerShareMax": 0.01, "dofBlurErrorMax_px": 0.5, "horizonErrorMax_rows": 0.1, "skyColourErrorMax": 0.05},
   "alignment": {"edgeFraction": 0.05},
   "tone": {"key": 0.18, "adaptation": 0.816, "referenceLuminance": 159.71, "luminanceFloor": 0.0001, "whiteBalanceDegree": 0.85, "albedoFloor": 0.05, "directLightFloor": 0.001, "meterMinShare": 0.01, "neutralAlbedoRatioMax": 1.1, "skyBounceDuvMax": 0.005, "skyBounceMoveMax": 0.01},
   "sky": {

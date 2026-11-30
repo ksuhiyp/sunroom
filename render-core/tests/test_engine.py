@@ -18,16 +18,17 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import devices, engine, sky_layers, tone
+from sunroom_render import devices, engine, sky_colour, sky_layers, tone
 from sunroom_render.config import Config, load_config
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
+from sunroom_render.lenses import FISHEYE_NOTE, camera_fov_deg, screen_window
 from sunroom_render.linear_image import LinearImage
-from sunroom_render.materials import UNLIT_ID
+from sunroom_render.materials import STOP_GLASS_ID, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render import scene_loader
-from sunroom_render.scene_loader import SKY_MARKER_GROUP, _screen_window, camera_fov_deg
+from sunroom_render.scene_loader import SKY_MARKER_GROUP
 from sunroom_render.sky_colour import sky_colour_image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -844,7 +845,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
         without = time.perf_counter() - started
         started = time.perf_counter()
         layers = sky_layers.read_sky_layers(film, view)
-        tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers), 0.0, TUNABLES)
+        tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers[:4], sky_glow=layers.glow), 0.0, TUNABLES)
         best_extra = min(best_extra, time.perf_counter() - started - without)
     assert layers[0].max() == pytest.approx(1.0)  # the window's sky is there
     print(f"sky view once per job {per_job:.3f} s; extra per 1024 x 768 preview {best_extra:.3f} s")
@@ -1389,7 +1390,7 @@ def test_a_new_image_shape_reframes_the_kept_scene(tmp_path, probe):
         assert camera.Get("scene.camera.fieldofview").GetFloat() == pytest.approx(
             camera_fov_deg(fixturegen.HORIZONTAL_FOV_DEG, width, height), abs=FLOAT32_TOLERANCE)
         assert camera.Get("scene.camera.screenwindow").GetFloats() == pytest.approx(
-            _screen_window(width, height), abs=FLOAT32_TOLERANCE)
+            screen_window(width, height), abs=FLOAT32_TOLERANCE)
 
 
 def test_a_failure_while_rendering_keeps_the_scene_for_the_next_job(tmp_path, probe, monkeypatch):
@@ -1521,11 +1522,12 @@ def camera_with(lens):
     return {"lens": lens, **dof}
 
 
-@pytest.mark.parametrize("lens", ["normal", "fisheye", "spherical"])
-def test_lens_other_than_pinhole_is_noted(tmp_path, probe, lens):
-    """Phase 1 renders every lens as a pinhole, and says so."""
+@pytest.mark.parametrize("lens, notes", [("normal", []), ("fisheye", [FISHEYE_NOTE]), ("spherical", [])])
+def test_AC_05_1_only_the_fisheye_is_noted(tmp_path, probe, lens, notes):
+    """Depth of field and Spherical are rendered as themselves (LuxCore's thin lens and environment cameras); the Fisheye is
+    rendered as the Default lens, and says so."""
     path = edited_package(tmp_path / "job", camera=camera_with(lens))
-    assert render_notes(path, probe) == [f"{lens} lens rendered as pinhole (Phase 1)"]
+    assert render_notes(path, probe) == notes
 
 
 @pytest.mark.parametrize("lights, notes", [
@@ -1620,10 +1622,271 @@ def test_pinhole_point_lights_and_default_pipeline_have_no_phase_1_note(tmp_path
 
 
 def test_the_phase_1_notes_together(tmp_path, probe):
-    """The lens note is the only Phase 1 note left: ceiling lights are rendered (Phase 2 Plan 2)."""
+    """The Fisheye's lens note is the only Phase 1 note left: ceiling lights are rendered (Phase 2 Plan 2)."""
     path = edited_package(tmp_path / "job", camera=camera_with("fisheye"),
                           lights={"area": [AREA_LIGHT]}, imagePipeline={"tonemap": "filmic"})
-    assert render_notes(path, probe) == ["fisheye lens rendered as pinhole (Phase 1)"]
+    assert render_notes(path, probe) == [FISHEYE_NOTE]
+
+
+def test_AC_16_2_a_spherical_job_writes_exactly_its_packages_size(tmp_path, probe):
+    """A Spherical package's image is its width x width / 2 (TH-25): the job's films, previews and final image are that
+    size, whatever the environment camera draws, and it needs no note."""
+    path = fixturegen.make_package(tmp_path / "job", lens="spherical", width=64, height=32)
+    done, events, _ = render(path, probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == []
+    for image in (done["images"]["png"], tmp_path / "job" / "preview.png"):
+        with Image.open(image) as picture:
+            assert picture.size == (64, 32)
+    assert len(events.of("frame")) >= 1
+
+
+def sky_layer_fields(image):
+    """LinearImage's sky layers, by name (None: absent)."""
+    return {name: getattr(image, name) for name in ("sky_mask", "sky_colour", "sky_radiance", "sky_transmission", "sky_glow")}
+
+
+def test_BL_008_a_lens_the_sky_code_does_not_know_gets_no_sky_layers_and_a_note(tmp_path, probe, monkeypatch):
+    """A day job with a sky picture whose rendered lens is not one the sky code maps (sky_colour.MAPPED_LENSES; here the
+    Spherical lens taken out of it) gets no sky view, no sky outputs, no sky layers in final.npz and previews, and one note
+    that names the lens: its windows show the rendered sky (the picture is in the scene as the sun's light, the layers only
+    paint it). A job of a lens it maps has its layers and no note."""
+    asked = []
+    real = engine.film_outputs
+    folder = tmp_path / "job"
+    with monkeypatch.context() as patch:
+        patch.setattr(sky_colour, "MAPPED_LENSES", ("pinhole", "normal"))
+        patch.setattr(engine, "film_outputs", lambda *args, **kwargs: asked.append((args, kwargs)) or real(*args, **kwargs))
+        patch.setattr(engine, "sky_view", lambda *args: pytest.fail("the sky view is worked out for an unmapped lens"))
+        done, events, _ = render(package(folder, glass=False, sky_texture=sky_picture(), lens="spherical", width=64,
+                                         height=32), probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == [engine.SKY_LENS_NOTE.format(lens="spherical")]
+    assert "spherical" in done["notes"][0] and done["notes"][0].startswith("sky: ")
+    assert asked and all(call[0][3] is False for call in asked), asked  # film_outputs(folder, denoise, unlit, sky, ...)
+    assert set(sky_layer_fields(LinearImage.load(folder / "final.npz")).values()) == {None}
+    assert len(events.of("frame")) >= 1
+    mapped, _, _ = render(package(tmp_path / "mapped", glass=False, sky_texture=sky_picture(), lens="spherical", width=64,
+                                  height=32), probe, device="cpu", denoise=False)
+    assert mapped["notes"] == []
+    assert LinearImage.load(tmp_path / "mapped" / "final.npz").sky_mask is not None
+
+
+def test_AC_16_1_a_denoised_final_rebases_its_sky_over_the_lens_blur(tmp_path, probe, monkeypatch):
+    """The rebase of a denoised final looks for the wall beside a rim as far as the job's rim is wide: REBASE_RADIUS_PX plus
+    the blur of the thin lens at infinity (a 5 cm lens radius focused at 1 m, 63 degrees across 64 px: 3 px), and plain
+    REBASE_RADIUS_PX for a pinhole."""
+    radii = []
+    real = engine.rebase_on_denoised
+    monkeypatch.setattr(engine, "rebase_on_denoised", lambda *args: radii.append(args[4]) or real(*args))
+    for name, extra, rim in (("pinhole", {}, 0), ("thin", {"lens": "normal", "lens_radius_m": 0.05, "focus_distance_m": 1.0}, 3)):
+        done, _, _ = render(package(tmp_path / name, glass=False, sky_texture=sky_picture(), **extra), probe, device="cpu",
+                            denoise=True)
+        assert done["type"] == "done", done
+        assert radii.pop() == sky_layers.REBASE_RADIUS_PX + rim, name
+    assert radii == []
+
+
+def test_AC_16_2_a_spherical_job_on_a_kept_scene_reuses_it_and_paints_its_sky(tmp_path, probe):
+    """Review focus 1. A pinhole job, then the same package as a Spherical one (64 x 32) on the same cache, then a pinhole job
+    again: the second reuses the kept scene (the fingerprint ignores the camera) and paints its sky along the environment
+    camera's rays, its sky_colour the picture as sky_colour_image gives it for that camera; the third has the first's sky
+    layers again, nothing of the panorama's directions left behind."""
+    cache = SceneCache()
+    look = {"position": (2.0, 2.0, 1.5), "forward": (0.0, -1.0, 0.0)}  # nearer the window than the fixture's own camera
+
+    def job(name, lens):
+        return package(tmp_path / name, glass=False, sky_texture=sky_picture(), lens=lens, width=64, height=32, camera=look)
+
+    layers = {}
+    for name, lens in (("first", "pinhole"), ("panorama", "spherical"), ("last", "pinhole")):
+        done, _, _ = render(job(name, lens), probe, device="cpu", denoise=False, cache=cache)
+        assert done["type"] == "done" and done["notes"] == [], (name, done)
+        assert done["sceneReused"] is (name != "first"), name
+        layers[name] = LinearImage.load(tmp_path / name / "final.npz")
+    data = json.loads((tmp_path / "panorama" / "room.sh3d_render.json").read_text(encoding="utf-8"))
+    assert data["camera"]["lens"] == "spherical"
+    with Image.open(io.BytesIO(sky_picture())) as picture:
+        pixels = np.asarray(picture.convert("RGB"))
+    expected = sky_colour_image(pixels, data["camera"], 64, 32)
+    assert np.array_equal(layers["panorama"].sky_colour, expected)
+    assert layers["panorama"].sky_mask.max() > 0.5  # the open window is in the panorama (a few pixels wide)
+    first, last = layers["first"], layers["last"]
+    assert np.array_equal(last.sky_colour, first.sky_colour)  # the picture along the pinhole's rays: exact
+    assert np.abs(last.sky_mask - first.sky_mask).max() <= 0.2  # the film's samples differ from job to job
+    window = (first.sky_mask >= 0.99) & (last.sky_mask >= 0.99)
+    assert window.any() and np.allclose(last.sky_radiance[window], first.sky_radiance[window], rtol=0.3)
+    assert last.sky_transmission[window] == pytest.approx(1.0, abs=1e-4) and first.sky_transmission[window] == pytest.approx(1.0, abs=1e-4)
+    assert not np.array_equal(layers["panorama"].sky_colour, layers["first"].sky_colour)
+
+
+def seam_ratio(radiance):
+    """How much a panorama's seam shows (Plan 7 Task 1, on luminance): the mean |column 0 - column W - 1| over the mean
+    |column c - column c + 1| of the interior (its first and last 8 columns left out)."""
+    y = tone.luminance(radiance)
+    return float(np.abs(y[:, 0] - y[:, -1]).mean() / np.abs(np.diff(y[:, 8:-8], axis=1)).mean())
+
+
+def panorama_finals(tmp_path, probe, monkeypatch, device, width, height):
+    """final.npz's radiance of a denoised Spherical job, once with the configured pad (`render.panoramaDenoisePad_px`) and
+    once with the pad at 0: the same wrapped recipe with no columns added (the stub film and OIDN, nothing wrapped)."""
+    pad = TUNABLES["render"]["panoramaDenoisePad_px"]
+    assert pad > 0
+    finals = {}
+    for name, columns in (("padded", pad), ("unpadded", 0)):
+        with monkeypatch.context() as patch:
+            patch.setitem(TUNABLES["render"], "panoramaDenoisePad_px", columns)
+            done, _, _ = render(package(tmp_path / name, lens="spherical", width=width, height=height), probe,
+                                device=device, denoise=True)
+        assert done["type"] == "done" and done["device"] == device, done
+        finals[name] = LinearImage.load(tmp_path / name / "final.npz").radiance
+    return finals
+
+
+def test_AC_16_2_a_denoised_panorama_has_no_seam(tmp_path, probe, monkeypatch):
+    """A 128 x 64 Spherical job on the CPU, denoised: its first and last columns are one column apart round the back, so
+    final.npz must not show a seam there. LuxCore's own denoise treats the two edges as the edges of an image and leaves
+    them 3.8 times as far apart as neighbouring columns (the spike's figure); the wrapped denoise (the film's edges
+    added to a padded film, `render.panoramaDenoisePad_px` columns each side) brings that below the pad-0 run's, and
+    to within what the interior's own neighbouring columns differ by (their 95th percentile)."""
+    finals = panorama_finals(tmp_path, probe, monkeypatch, "cpu", 128, 64)
+    assert seam_ratio(finals["padded"]) < seam_ratio(finals["unpadded"])
+    y = tone.luminance(finals["padded"])
+    seam = np.abs(y[:, 0] - y[:, -1]).mean()
+    assert seam <= np.percentile(np.abs(np.diff(y[:, 8:-8], axis=1)).mean(axis=0), 95)
+
+
+@pytest.mark.gpu
+def test_AC_16_2_a_denoised_panorama_has_no_seam_on_the_gpu(tmp_path, probe, monkeypatch):
+    """The same on a CUDA film (PATHOCL), 256 x 128: the stub session is a CPU one whatever the job's device, and AddFilm
+    takes the GPU film's pixels as well."""
+    if devices.cuda_selection(pyluxcore.GetOpenCLDeviceList()) is None:
+        pytest.skip("no CUDA GPU")
+    finals = panorama_finals(tmp_path, probe, monkeypatch, "gpu", 256, 128)
+    assert seam_ratio(finals["padded"]) < seam_ratio(finals["unpadded"])
+
+
+@pytest.mark.parametrize("lens, denoise, stop_after_s", [("pinhole", True, None), ("normal", True, None),
+                                                          ("fisheye", True, None), ("spherical", False, None),
+                                                          ("spherical", True, STOP_AFTER_S)])
+def test_AC_16_2_only_a_panoramas_final_image_is_wrapped(tmp_path, probe, monkeypatch, lens, denoise, stop_after_s):
+    """The wrap is for a denoised Spherical job's finished image alone: a pinhole, a Depth of field and a Fisheye job (drawn
+    as the Default lens) that are denoised, a Spherical one that is not, and a denoised Spherical one that was stopped
+    (ruling R17: not denoised at all) never ask for it."""
+    def refuse(*args, **kwargs):
+        raise AssertionError("wrapped_denoise was called")
+
+    monkeypatch.setattr(engine, "wrapped_denoise", refuse)
+    extra = {"lens_radius_m": 0.05, "focus_distance_m": 1.0} if lens == "normal" else {}
+    shape = {"width": 64, "height": 32} if lens == "spherical" else {}
+    quality = LONG_RENDER if stop_after_s else None  # a render only stop() ends
+    done, _, _ = render(package(tmp_path / "job", quality, lens=lens, **shape, **extra), probe, device="cpu",
+                        denoise=denoise, stop_after_s=stop_after_s)
+    assert done["type"] == "done", done
+    assert done["stopped"] is (stop_after_s is not None)
+    if stop_after_s:
+        assert "stopped: not denoised" in done["notes"]
+
+
+def test_AC_16_2_final_png_of_a_panorama_is_its_final_npz_toned(tmp_path, probe):
+    """A denoised panorama's final.npz holds the wrapped denoise, final.png is that toned (byte for byte, as every job's),
+    and final.exr is LuxCore's own unwrapped denoise, saved before the wrapped one ran: UpdateOutputFloat refuses
+    RGB_IMAGEPIPELINE, so the EXR cannot hold the crop (spike D6)."""
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder, lens="spherical", width=64, height=32), probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    assert_png_is_the_toned_npz(done, folder)
+    assert (folder / "final.exr").is_file() and done["images"]["exr"] == str(folder / "final.exr")
+    lines = log_lines(folder)
+    runs = [index for index, line in enumerate(lines) if "Applying single OIDN" in line]
+    exr = next(index for index, line in enumerate(lines) if "Outputting film:" in line and "final.exr" in line)
+    assert len(runs) == 2 and runs[0] < exr < runs[1]  # LuxCore's own run saves the EXR; the padded film's follows
+
+
+def test_AC_16_2_a_panorama_whose_wrap_fails_keeps_lux_cores_own_denoise(tmp_path, probe, monkeypatch):
+    """The wrap runs after LuxCore's own denoise has the whole image: when it fails (out of memory, the stub session not
+    finishing) the job still ends `done`, final.npz holds LuxCore's own denoised radiance (the pixels final.exr was
+    saved from), final.png is that toned, and one note says why the edges are not wrapped."""
+    own = []
+    write_final = RenderJob._write_final
+
+    def spy(self, session, *args, **kwargs):
+        film = session.GetFilm()
+        image = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, image, engine.LINEAR)
+        own.append(image[::-1].copy())
+        del film  # a kept film would keep the session alive
+        return write_final(self, session, *args, **kwargs)
+
+    def fail(*args, **kwargs):
+        raise MemoryError("the padded film")
+
+    monkeypatch.setattr(RenderJob, "_write_final", spy)
+    monkeypatch.setattr(engine, "wrapped_denoise", fail)
+    folder = tmp_path / "job"
+    done, _, _ = render(package(folder, lens="spherical", width=64, height=32), probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    assert done["notes"] == [engine.PANORAMA_WRAP_NOTE.format(reason="MemoryError: the padded film")]
+    assert np.array_equal(LinearImage.load(folder / "final.npz").radiance, own[0])
+    assert_png_is_the_toned_npz(done, folder)
+    assert (folder / "final.exr").is_file()
+
+
+def test_AC_16_2_a_stub_session_that_does_not_finish_raises(monkeypatch):
+    """The stub session's one sample takes milliseconds: a session still running after _WRAP_SESSION_TIMEOUT_S ends in a
+    TimeoutError (the engine then keeps LuxCore's own denoise)."""
+    monkeypatch.setattr(engine, "_WRAP_SESSION_TIMEOUT_S", -1.0)  # already over at the first look
+    properties = pyluxcore.Properties()
+    for name, value in {"film.width": 8, "film.height": 6, "film.opencl.enable": False,
+                        "film.outputs.0.type": "RGB", "film.outputs.0.filename": "rgb.exr"}.items():
+        properties.Set(pyluxcore.Property(name, value))
+    devices.init_luxcore()
+    with pytest.raises(TimeoutError, match="did not finish one sample"):
+        engine.wrapped_denoise(pyluxcore.Film(properties, True, False), 3, 0.0)
+
+
+def test_AC_16_2_the_padded_film_carries_every_radiance_group_of_the_job(tmp_path, probe, monkeypatch):
+    """The stub session's lights stand in each radiance group of the job's film, so AddFilm adds every group exactly: a
+    Spherical day job with a glowing globe before a window has four (the scene, two sky markers and the glow), and with no
+    pad the wrapped denoise of its film is LuxCore's own LINEAR output of that film, the same OIDN run on the same pixels
+    (a padded film that kept one group of three was off by up to 45 in the spike). Recorded while the job writes its final
+    images, the session halted but alive."""
+    import test_lamp_glow
+
+    seen = []
+    write_final = RenderJob._write_final
+
+    def spy(self, session, *args, **kwargs):
+        film = session.GetFilm()
+        own = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+        film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, own, engine.LINEAR)
+        seen.append((film.GetRadianceGroupCount(), own[::-1], engine.wrapped_denoise(film, 0, 0.0)))
+        del film  # a kept film would keep the session alive
+        return write_final(self, session, *args, **kwargs)
+
+    monkeypatch.setattr(RenderJob, "_write_final", spy)
+    path = fixturegen.make_package(tmp_path / "job", sun=True, sky_texture=test_lamp_glow.SKY_MAP, glass=False,
+                                   lamp_at=test_lamp_glow.DAY_LAMP_AT, lamp_body="glass", lens="spherical", width=64,
+                                   height=32, camera={"position": (2.0, 1.5, 1.2), "forward": (0.0, -1.0, 0.0)})
+    done, _, _ = render(path, probe, device="cpu", denoise=True)
+    assert done["type"] == "done", done
+    groups, own, unpadded = seen[0]
+    assert groups == 4
+    assert np.allclose(unpadded, own, rtol=1e-4, atol=1e-6), np.abs(unpadded - own).max()
+
+
+@pytest.mark.parametrize("pad", [0, 3, 100])
+def test_AC_16_2_wrapped_denoise_gives_the_films_own_shape_whatever_the_pad(pad):
+    """(height, width, 3) float32, top row first, for no pad, a pad and a pad wider than the film (limited to its width)."""
+    properties = pyluxcore.Properties()
+    for name, value in {"film.width": 8, "film.height": 6, "film.opencl.enable": False,
+                        "film.outputs.0.type": "RGB", "film.outputs.0.filename": "rgb.exr",
+                        "film.outputs.1.type": "ALBEDO", "film.outputs.1.filename": "albedo.exr",
+                        "film.outputs.2.type": "AVG_SHADING_NORMAL", "film.outputs.2.filename": "normal.exr"}.items():
+        properties.Set(pyluxcore.Property(name, value))
+    devices.init_luxcore()
+    image = engine.wrapped_denoise(pyluxcore.Film(properties, True, False), pad, 0.0)
+    assert image.shape == (6, 8, 3) and image.dtype == np.float32 and image.flags["C_CONTIGUOUS"]
 
 
 def test_cuda_selection_uses_the_first_cuda_entry_only():
@@ -2045,6 +2308,31 @@ def test_AC_31_5_film_outputs_always_number_indirect_diffuse(tmp_path, denoise, 
     assert types.count("INDIRECT_DIFFUSE") == 1, types
     assert types.index("INDIRECT_DIFFUSE") == types.index("EMISSION") + 1, types
     assert all(f"film.outputs.{n}.filename" in outputs for n in numbers)
+
+
+@pytest.mark.parametrize("denoise", [False, True])
+def test_BL_001_the_behind_glass_outputs_follow_the_skys_and_are_numbered_once(tmp_path, denoise):
+    """With every flag the numbers run 0 to n - 1 once each and the three stop-glass outputs come right after the sky's
+    RADIANCE_GROUP, in order: the second marker's group, the stop-glass object id mask, the glow's group. Without
+    `behind_glass` the outputs are exactly 0.7.0's (the same properties as a call without it)."""
+    outputs = engine.film_outputs(tmp_path, denoise, True, True, behind_glass=True)
+    numbers = sorted({int(name.split(".")[2]) for name in outputs})
+    assert numbers == list(range(len(numbers)))
+    kinds = [(outputs[f"film.outputs.{n}.type"], outputs.get(f"film.outputs.{n}.id")) for n in numbers]
+    sky = kinds.index(("RADIANCE_GROUP", scene_loader.SKY_MARKER_GROUP))
+    assert kinds[sky + 1:] == [("RADIANCE_GROUP", scene_loader.SKY_MARKER2_GROUP), ("OBJECT_ID_MASK", STOP_GLASS_ID),
+                               ("RADIANCE_GROUP", scene_loader.GLOW_GROUP)]
+    assert ("MATERIAL_ID_MASK", UNLIT_ID) in kinds  # the unlit mask, a kind of its own, at its own index
+    assert "INDIRECT_SPECULAR_TRANSMIT" not in [kind for kind, _ in kinds]
+    assert all(f"film.outputs.{n}.filename" in outputs for n in numbers)
+    for unlit, sky in product([False, True], repeat=2):  # 0.7.0's: 6 always, the normal, the unlit pair, the sky's group
+        plain = engine.film_outputs(tmp_path, denoise, unlit, sky, behind_glass=False)
+        assert plain == engine.film_outputs(tmp_path, denoise, unlit, sky)
+        types = [plain[f"film.outputs.{n}.type"] for n in range(6 + denoise + 2 * unlit + sky)]
+        assert len(plain) == 2 * len(types) + 1 + 2 * unlit + sky  # each a type and a file, the preview's index, the ids
+        assert "OBJECT_ID_MASK" not in types and types.count("RADIANCE_GROUP") == sky
+    assert len(engine.film_outputs(tmp_path, denoise, False, True, True)) == \
+        len(engine.film_outputs(tmp_path, denoise, False, True)) + 9
 
 
 def metered_calls(folder, probe, monkeypatch, **fixture):
@@ -2475,3 +2763,77 @@ def test_AC_12_3_a_0_6_0_final_npz_retones_as_before_through_the_engine(tmp_path
         rgb = png_rgb(folder / "final.png")
         assert np.array_equal(rgb, tone.display(replace(stored, sky_paint_factor=1.0), exposure, TUNABLES)[0])
         assert np.abs(rgb[5:11, 8:18].astype(float) - np.array([0.4, 0.6, 0.9]) * 255).max() <= 1  # undimmed
+
+
+# ---- Plan 7 Task 3: the sky behind a lamp's glowing glass before a window (BL-001) ----
+
+@pytest.mark.parametrize("denoise", [False, True])
+def test_BL_001_a_job_with_a_lamp_before_a_window_records_the_glow_and_a_retone_reproduces_it(tmp_path, probe, monkeypatch,
+                                                                                             denoise):
+    """Task 2's day fixture (the glowing globe 1 m before the open window, from SKY_VIEW, where it is seen against the sky)
+    as a tiny CPU job: final.npz's `sky_glow` is above 0 on the globe's painted sky and 0 where no sky is behind the glass;
+    every preview and the final image tone.display sees carry it; a re-tone at the job's exposure reproduces final.png
+    byte for byte (as test_AC_31_2_a_retone_at_the_same_exposure_reproduces_final_png asserts for every job)."""
+    import test_lamp_glow
+
+    toned = []
+    display = tone.display
+
+    def watched(image, *args, **kwargs):
+        toned.append(image.sky_glow is not None and image.sky_glow.max() > 0)
+        return display(image, *args, **kwargs)
+
+    monkeypatch.setattr(tone, "display", watched)
+    folder = tmp_path / "job"
+    width, height = 96, 72
+    path = fixturegen.make_package(folder, sun=True, sky_texture=test_lamp_glow.SKY_MAP, glass=False,
+                                   lamp_at=test_lamp_glow.DAY_LAMP_AT, lamp_body="glass", camera=test_lamp_glow.SKY_VIEW,
+                                   width=width, height=height)
+    done, events, _ = render(path, probe, device="cpu", denoise=denoise)
+    assert done["type"] == "done", done
+    image = LinearImage.load(folder / "final.npz")
+    assert image.sky_glow is not None and image.sky_glow.shape == (height, width, 3) and image.sky_glow.dtype == np.float32
+    glowing = image.sky_glow.max(axis=-1) > 0
+    assert glowing.sum() >= 10, glowing.sum()
+    assert (image.sky_mask[glowing] > 0).all() and image.sky_mask[glowing].max() == pytest.approx(1.0)
+    assert events.of("frame") and len(toned) >= len(events.of("frame")) + 1 and all(toned), toned  # previews, the final
+    assert_png_is_the_toned_npz(done, folder)
+    monkeypatch.setattr(tone, "display", display)
+    before = png_rgb(folder / "final.png")
+    assert engine.retone(folder, done["exposure"]["exposure_EV"], CONFIG)["image"] == str(folder / "final.png")
+    assert np.array_equal(png_rgb(folder / "final.png"), before)
+
+
+def test_BL_008_BL_001_a_panorama_with_glowing_glass_before_a_window_paints_the_sky_behind_it(tmp_path, probe):
+    """Plan 7 Task 5: a Spherical day job (64 x 32, CPU) with a sky picture and a lamp's glowing glass globe 0.5 m before the
+    open window, seen against the sky: the scene carries the second marker, the stop-glass id and the glow group
+    (SceneStats.sky_behind_glass), and the film's OBJECT_ID_MASK and second marker are read through the environment camera.
+    The job ends done with no note, the sky layers and the glow are finite, final.npz's `sky_glow` is above 0 on the globe's
+    pixels (the pixels whose ray is within 20 degrees of the globe, the globe, 0.5 m away, spanning about 16 degrees round its centre) with the sky covering them, and the picture's colour is
+    the environment camera's (sky_colour_image) through the clear glass."""
+    import test_lamp_glow
+    from sunroom_render.sky_colour import camera_rays
+
+    camera = {"position": (2.0, 1.5, 1.2), "forward": (0.0, -1.0, 0.0)}  # the globe straight ahead, 0.5 m away
+    folder, cache = tmp_path / "job", SceneCache()
+    path = fixturegen.make_package(folder, sun=True, sky_texture=test_lamp_glow.SKY_MAP, glass=False,
+                                   lamp_at=test_lamp_glow.DAY_LAMP_AT, lamp_body="glass", lens="spherical", camera=camera,
+                                   width=64, height=32)
+    done, events, _ = render(path, probe, device="cpu", denoise=False, cache=cache)
+    assert done["type"] == "done" and done["notes"] == [], done
+    assert cache.get(cache.fingerprint)[1].sky_behind_glass is True
+    image = LinearImage.load(folder / "final.npz")
+    layers = sky_layer_fields(image)
+    assert all(layer is not None and np.isfinite(layer).all() for layer in layers.values()), [k for k, v in layers.items() if v is None]
+    render_block = json.loads(path.read_text(encoding="utf-8"))
+    rays = camera_rays(render_block["camera"], 64, 32)
+    globe = np.asarray(test_lamp_glow.DAY_LAMP_AT) - np.asarray(camera["position"])
+    angle = np.degrees(np.arccos(np.clip(rays @ (globe / np.linalg.norm(globe)), -1, 1)))
+    glowing = image.sky_glow.max(axis=-1) > 0
+    assert glowing.sum() >= 5, glowing.sum()
+    assert (angle[glowing] < 20).all(), angle[glowing].max()  # the glow is on the globe, nowhere else
+    assert (image.sky_mask[glowing] > 0).all() and image.sky_glow[glowing].min() > 0
+    with Image.open(io.BytesIO(test_lamp_glow.SKY_MAP)) as picture:
+        expected = sky_colour_image(np.asarray(picture.convert("RGB")), render_block["camera"], 64, 32)
+    assert np.abs(image.sky_colour - expected).max() <= 0.02  # clear glass gives the picture's colour its hue only: none
+    assert events.of("frame")

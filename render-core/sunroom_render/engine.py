@@ -19,16 +19,24 @@ final.png and every re-tone (tone.display: automatic exposure, filmic curve, sRG
 so previews and the final image look the same. PREVIEW (pipeline 0) is TONEMAP_LINEAR at scale 1, an identity: the
 film's linear radiance, read for each preview. LINEAR (pipeline 1, only when denoising) is guided OIDN alone; it runs
 once, after the halt, when final.exr is saved from it (the denoised scene-referred HDR image, ruling R15), and
-final.npz and final.png take that same output. PREVIEW is pipeline 0 because LuxCore's adaptive sampler runs pipeline
-0 every few dozen samples while rendering: with OIDN in it each run stalled the render loop for 1.5 to 7 s at 1024 x
-768 (measured, GPU and CPU). A stopped render is not denoised (ruling R17): final.exr and final.npz are the raw film,
-final.png the raw film toned as the previews are. LuxCore's float buffers are bottom-up, so rows are flipped before
-anything is toned or saved.
+final.npz and final.png take that same output (a Spherical job's, a wrapped one: below). PREVIEW is pipeline 0 because
+LuxCore's adaptive sampler runs pipeline 0 every few dozen samples while rendering: with OIDN in it each run stalled the
+render loop for 1.5 to 7 s at 1024 x 768 (measured, GPU and CPU). A stopped render is not denoised (ruling R17):
+final.exr and final.npz are the raw film, final.png the raw film toned as the previews are. LuxCore's float buffers are
+bottom-up, so rows are flipped before anything is toned or saved.
+
+A Spherical job's final image is denoised with its left and right edges wrapped (AC-16-2): LuxCore's pipeline cannot, and
+treats the edges as an image's, which leaves them 3.8 times as far apart as neighbouring columns (the spike, 1024 x 512).
+`wrapped_denoise` adds the film's edges on both sides of a padded film (`Film.AddFilm`, `render.panoramaDenoisePad_px`
+columns each), runs the LINEAR pipeline on it and crops it back: final.npz and final.png hold that. final.exr stays
+LuxCore's own, unwrapped, denoise (`UpdateOutputFloat` refuses RGB_IMAGEPIPELINE, so the EXR cannot hold the crop), saved
+first; so for a panorama final.npz is not the pixels of final.exr.
 
 Every job writes final.npz (linear_image.LinearImage): the pixels of final.exr, top row first, with the package's
-tonemap. Without denoising they are the film's RGB output; with it, the LINEAR pipeline's output that final.exr was
-saved from, read back without running OIDN again. final.png is final.npz through tone.display, byte for byte. A job
-stopped before it rendered writes zeros (and a black final.png, toned the same way).
+tonemap, except for a denoised Spherical job (above), whose final.npz is the wrapped denoise and final.exr LuxCore's own.
+Without denoising they are the film's RGB output; with it, the LINEAR pipeline's output that final.exr was saved from,
+read back without running OIDN again (a Spherical job's, wrapped, instead). final.png is final.npz through tone.display,
+byte for byte. A job stopped before it rendered writes zeros (and a black final.png, toned the same way).
 
 Exposure: a job starts from its package's imagePipeline.exposure_EV, unless set_exposure() came first; set_exposure()
 (the protocol's `tone` for the running job) changes it for the next preview and for the final image. Each `frame` says
@@ -42,7 +50,15 @@ colour along each pixel's ray (sky_view, computed once per job: the camera is fi
 share of the radiance and the glass's transmission, which tone.display puts back as it puts back the unlit materials.
 The room's light is not touched. Below the horizon (Plan 6) every one of those images (the ones with sky layers) also carries
 the picture's twilight factor, `sky_paint_factor` = t(e) of the package's sun direction (sky_factors.paint_factor; 1 above the
-horizon): tone.display dims the painted sky by it, and final.npz records it for `retone`.
+horizon): tone.display dims the painted sky by it, and final.npz records it for `retone`. A scene that also has a lamp's
+glowing glass (SceneStats.sky_behind_glass, BL-001) reads three more outputs (sky_layers.behind_glass_film_outputs): the sky
+is painted behind that glass as behind a window's, and every image carries the glow, `sky_glow`, which tone.display adds
+back on top; final.npz records it for `retone`. When denoising, the denoised and the raw radiance less the glow are what the
+sky's radiance is rebased on (rebase_on_denoised).
+The sky is painted along the job's own lens (sky_colour.camera_rays; BL-008, AC-16-1, AC-16-2): a Spherical job's rays are the
+environment camera's, and a thin lens (Depth of field) widens the rim settings by its blur at infinity (SkyView.rim_px: the
+sun's margin, the settle reach and the rebase's radius). A job whose lens the sky code does not map
+(sky_colour.MAPPED_LENSES) gets no sky view, no sky outputs and `SKY_LENS_NOTE`: its windows show the rendered sky.
 
 Halts: the sample halt is LuxCore's (batch.haltspp); the time halt is the engine's, counted from the moment Start()
 returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(), which on a cold GPU kernel cache
@@ -62,7 +78,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, sky_factors, tone, white_point
+from sunroom_render import devices, lenses, sky_colour, sky_factors, tone, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -70,12 +86,19 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
-from sunroom_render.sky_layers import SkyView, read_sky_layers, rebase_on_denoised, sky_film_outputs, sky_view
+from sunroom_render.sky_layers import (REBASE_RADIUS_PX, SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers,
+                                      rebase_on_denoised, sky_film_outputs, sky_view)
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
+# a day scene with a sky picture whose lens the sky code does not map (sky_colour.MAPPED_LENSES; BL-008): once, in `done.notes`
+SKY_LENS_NOTE = "sky: the {lens} lens has no sky layers; the windows show the rendered sky"
 PREVIEW, LINEAR = 0, 1  # image pipeline indices (module docstring: why the preview is 0); LINEAR only when denoising
 STOPPED_NOTE = "stopped: not denoised"  # ruling R17
+# a Spherical job whose wrapped denoise failed keeps LuxCore's own denoised image (AC-16-2): once, in `done.notes`
+PANORAMA_WRAP_NOTE = "panorama edges not wrapped: {reason}"
+_WRAP_REASON_CHARS = 120  # the exception's type and message in PANORAMA_WRAP_NOTE, cut to this
+_WRAP_SESSION_TIMEOUT_S = 5.0  # the stub session's one sample takes milliseconds: a few seconds is a failure
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
 
@@ -176,10 +199,14 @@ class RenderJob:
         self._started = time.monotonic()
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
+        self._lens = lenses.PINHOLE  # the lens the job draws (lenses.rendered_lens), once the package is read
         self._unlit = False  # the scene has unlit materials: previews and the final image carry their layers
         self._daylight = False  # the scene's sun is on (SceneStats.sun): the meter counts the sky's bounce (AC-31-5)
         self._sky_picture: bytes | None = None  # the scene draws this sky picture by day: the images carry the sky layers
         self._sky: SkyView | None = None  # the picture along the job's camera rays, once rendering starts
+        # the scene has a lamp's glowing glass before the sky picture (SceneStats.sky_behind_glass): the film reads the
+        # stop-glass outputs and the images carry the glow (BL-001)
+        self._sky_behind_glass = False
         # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image with sky layers, the
         # previews and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
         self._sky_paint_factor: float | None = None
@@ -230,7 +257,8 @@ class RenderJob:
         except ContractError as error:
             raise JobError(error.code, error.message) from error
         render = raw.render
-        notes += _phase1_limits(render)
+        self._lens = lenses.rendered_lens(render["camera"])
+        notes += lenses.lens_notes(render)
         quality = render["quality"]
         sun = render["environment"]["sun"]["enabled"]  # which firefly clamp (radiance_clamp) and halts (night_halts)
         halts = night_halts(self._halts(quality), self._config.tunables, sun)
@@ -257,6 +285,12 @@ class RenderJob:
                         self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
                         self._daylight = stats.sun
                         self._sky_picture = stats.sky_picture
+                        self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
+                        lens = self._lens
+                        if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
+                            # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
+                            self._sky_picture, self._sky_behind_glass = None, False
+                            notes.append(SKY_LENS_NOTE.format(lens=lens))
                         self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
                                        f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
@@ -270,7 +304,7 @@ class RenderJob:
                         sky_factors.sun_elevation_deg(render["environment"]["sun"]), self._config.tunables)
                 if not self._stop.is_set():
                     settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun,
-                                              self._sky_picture is not None)
+                                              self._sky_picture is not None, self._sky_behind_glass)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
                         preparing = not lux.config.HasCachedKernels()
@@ -384,9 +418,11 @@ class RenderJob:
         return _Halts(source["haltSamples"], source["haltTime_s"], source["maxPathDepth"])
 
     def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
-                  denoise: bool, unlit: bool, sun: bool, sky: bool = False) -> pyluxcore.Properties:
+                  denoise: bool, unlit: bool, sun: bool, sky: bool = False,
+                  behind_glass: bool = False) -> pyluxcore.Properties:
         """The job's LuxCore settings; `sun` is the package's `environment.sun.enabled` (the firefly clamp's
-        choice, radiance_clamp); `sky` that the scene draws its sky picture by day (the sky layers' outputs)."""
+        choice, radiance_clamp); `sky` that the scene draws its sky picture by day (the sky layers' outputs);
+        `behind_glass` that it also has a lamp's glowing glass (SceneStats.sky_behind_glass: the stop-glass outputs)."""
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -406,7 +442,7 @@ class RenderJob:
             "path.pathdepth.specular": halts.depth,
             "film.width": width,
             "film.height": height,
-            **film_outputs(folder, denoise, unlit, sky),
+            **film_outputs(folder, denoise, unlit, sky, behind_glass),
         }
         clamp = radiance_clamp(self._config.tunables, sun)
         if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
@@ -488,12 +524,18 @@ class RenderJob:
         exposure_ev = self._exposure()
         light = read_light_layers(film) if tonemap == "auto" else None
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = (read_sky_layers(film, self._sky, None if light is None else light.emission) if self._sky is not None
-               else (None, None, None, None))
-        image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, *sky,
+        sky = self._sky_layers(film, light)
+        image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor), light)
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
+
+    def _sky_layers(self, film, light: "LightLayers | None") -> SkyLayers | None:
+        """The film's sky layers (read_sky_layers), or None for a job without a sky picture by day."""
+        if self._sky is None:
+            return None
+        return read_sky_layers(film, self._sky, None if light is None else light.emission,
+                               behind_glass=self._sky_behind_glass)
 
     def _metered(self, image: LinearImage, light: "LightLayers | None") -> LinearImage:
         """`image` with the white point and the incident reading of its raw light layers (white_point.meter; `light`
@@ -512,8 +554,10 @@ class RenderJob:
                      tonemap: str) -> tuple[Path, Path, float, dict]:
         """final.exr, final.npz and final.png from the halted session. When denoising, final.exr is the LINEAR
         pipeline's output (one guided OIDN run), which final.npz reads back from the film; else both are the raw film.
-        final.png is final.npz toned (_write_toned). Returns the PNG's and the EXR's paths, the seconds spent writing
-        the three when OIDN ran (else 0.0), and `done.exposure`."""
+        A denoised Spherical job's final.npz is the wrapped denoise instead (wrapped_denoise, a second OIDN run on the
+        padded film; AC-16-2): final.exr is still LuxCore's own, and when the wrap fails final.npz is too, with a note
+        (PANORAMA_WRAP_NOTE) and the job done. final.png is final.npz toned (_write_toned). Returns the PNG's and the
+        EXR's paths, the seconds spent writing the three when OIDN ran (else 0.0), and `done.exposure`."""
         exr = folder / "final.exr"
         film = session.GetFilm()
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
@@ -534,6 +578,16 @@ class RenderJob:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, linear)
             # SaveOutput ran the pipeline and left its result in the film: read it without running OIDN again
             film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, LINEAR, False)
+            if self._lens == lenses.SPHERICAL:  # after the EXR: a wrapped image cannot be put into it
+                tunables = self._config.tunables["render"]
+                try:
+                    wrapped = wrapped_denoise(film, int(tunables["panoramaDenoisePad_px"]),
+                                              float(tunables["denoiseSharpness"]))
+                except Exception as error:  # out of memory, the stub session failing: LuxCore's own denoise is in hand
+                    reason = " ".join(f"{type(error).__name__}: {error}".split())[:_WRAP_REASON_CHARS]
+                    notes.append(PANORAMA_WRAP_NOTE.format(reason=reason))
+                else:
+                    radiance = np.ascontiguousarray(wrapped[::-1])
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         light = read_light_layers(film) if tonemap == "auto" or self.req.measure else None  # raw: never denoised
@@ -542,11 +596,13 @@ class RenderJob:
         if tonemap != "auto":
             light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
-        sky = (read_sky_layers(film, self._sky, None if light is None else light.emission) if self._sky is not None
-               else (None, None, None, None))
+        sky = self._sky_layers(film, light)
         if raw is not None:
-            rebase_on_denoised(sky[0], sky[2], radiance[::-1], raw)
-        image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, *sky,
+            denoised = radiance[::-1]
+            if sky.glow is not None:  # the glow is put back over the painted sky: the rebase is of the rest (BL-001)
+                denoised, raw = denoised - sky.glow, raw - sky.glow
+            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, REBASE_RADIUS_PX + self._sky.rim_px)
+        image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note
             notes.append(WHITE_POINT_NOTE)
@@ -596,6 +652,72 @@ class RenderJob:
         return _round(time.monotonic() - self._started)
 
 
+def wrapped_denoise(film, pad: int, sharpness: float) -> np.ndarray:
+    """`film`'s image denoised with its left and right edges wrapped: (height, width, 3) float32, top row first, the LINEAR
+    pipeline's output (guided OIDN at `sharpness`) cropped back from a film `pad` columns wider on each side (AC-16-2).
+
+    The padded film is the film of a one-sample PATHCPU session of a stub scene whose lights stand in every radiance group of
+    `film` (`GetRadianceGroupCount()`): a stand-alone `pyluxcore.Film` has one group and its count is not a property (it kept
+    one group of three in the spike), so only a session's film carries every group of the job's film for AddFilm to add
+    exactly (spike D6, docs/audit/lenses/gpu-spike/report.md section 5). The film is
+    Clear()ed, then filled by three AddFilm calls: `film`'s last `pad` columns on the left, all of it in the middle and its
+    first `pad` columns on the right. The stub session is CPU whatever the job's device, and is stopped and dropped before
+    this returns, also when it raises (a stub that takes over _WRAP_SESSION_TIMEOUT_S raises TimeoutError; the engine keeps
+    LuxCore's own denoise then). `pad` is limited to the film's width; 0 adds no columns (the film only goes through the stub)."""
+    width, height = film.GetWidth(), film.GetHeight()
+    pad = max(0, min(pad, width))
+    scene = pyluxcore.Scene()
+    scene.DefineMesh("t", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], None, None, None, None)
+    values: dict[str, object] = {
+        "scene.materials.m.type": "matte", "scene.objects.o.shape": "t", "scene.objects.o.material": "m",
+        "scene.camera.type": "environment"}
+    for group in range(film.GetRadianceGroupCount()):  # black lights: only their groups matter
+        values |= {f"scene.lights.g{group}.type": "constantinfinite", f"scene.lights.g{group}.color": [0.0, 0.0, 0.0],
+                   f"scene.lights.g{group}.id": group}
+    props = pyluxcore.Properties()
+    for name, value in values.items():
+        props.Set(pyluxcore.Property(name, value))
+    scene.Parse(props)
+    settings = pyluxcore.Properties()
+    for name, value in {
+            "renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": 1, "film.opencl.enable": False,
+            "film.width": width + 2 * pad, "film.height": height,
+            "film.outputs.0.type": "RGB", "film.outputs.0.filename": "wrap-rgb.exr",
+            "film.outputs.1.type": "ALBEDO", "film.outputs.1.filename": "wrap-albedo.exr",
+            "film.outputs.2.type": "AVG_SHADING_NORMAL", "film.outputs.2.filename": "wrap-normal.exr",
+            f"film.imagepipelines.{PREVIEW}.0.type": "TONEMAP_LINEAR", f"film.imagepipelines.{PREVIEW}.0.scale": 1.0,
+            f"film.imagepipelines.{LINEAR}.0.type": "INTEL_OIDN", f"film.imagepipelines.{LINEAR}.0.sharpness": sharpness
+    }.items():
+        settings.Set(pyluxcore.Property(name, value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(settings, scene))
+    try:
+        session.Start()
+        deadline = time.monotonic() + _WRAP_SESSION_TIMEOUT_S
+        while True:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"the stub session did not finish one sample in {_WRAP_SESSION_TIMEOUT_S:g} s")
+            if session.HasDone():
+                break
+            time.sleep(0.01)
+            session.UpdateStats()
+        session.Stop()
+        padded = session.GetFilm()
+        padded.Clear()
+        if pad:
+            padded.AddFilm(film, width - pad, 0, pad, height, 0, 0)
+        padded.AddFilm(film, 0, 0, width, height, pad, 0)
+        if pad:
+            padded.AddFilm(film, 0, 0, pad, height, width + pad, 0)
+        padded.ExecuteImagePipeline(LINEAR)
+        image = np.empty((height, width + 2 * pad, 3), dtype=np.float32)
+        padded.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, image, LINEAR, False)
+        del padded  # a kept film would keep the session alive
+    finally:
+        if session.IsStarted():
+            session.Stop()
+    return np.ascontiguousarray(image[:, pad:pad + width][::-1])  # LuxCore's rows run bottom-up
+
+
 def radiance_clamp(tunables: dict, sun: bool) -> float:
     """The firefly clamp (UC-20, design section 6.5) for a package whose sun is on (`sun`, its
     `environment.sun.enabled`) or off: LuxCore's `path.clamping.variance.maxvalue`, in its radiance units; 0 is off.
@@ -633,12 +755,23 @@ def night_halts(halts: _Halts, tunables: dict, sun: bool) -> _Halts:
                   time_s=None if halts.time_s is None else halts.time_s * factor, depth=halts.depth)
 
 
-def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool) -> dict[str, object]:
+def _sky_fields(sky: SkyLayers | None) -> dict[str, np.ndarray | None]:
+    """LinearImage's sky layers, by name, of `sky` (read_sky_layers'; None: none)."""
+    if sky is None:
+        return {}
+    return {"sky_mask": sky.mask, "sky_colour": sky.colour, "sky_radiance": sky.radiance,
+            "sky_transmission": sky.transmission, "sky_glow": sky.glow}
+
+
+def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False) -> dict[str, object]:
     """The job's LuxCore film outputs, the one place that numbers them, 0 to n - 1 in this order: RGB_IMAGEPIPELINE (the
     PREVIEW pipeline), RGB, ALBEDO, DIRECT_DIFFUSE, EMISSION and INDIRECT_DIFFUSE (always: the white point and the
     incident meter read them, read_light_layers; OIDN's albedo guide is the same ALBEDO), AVG_SHADING_NORMAL when
     denoising (OIDN's normal guide; without both guides it smears textures, Phase 0), the unlit pair
-    (unlit_film_outputs) and the sky's RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too). LuxCore
+    (unlit_film_outputs), the sky's RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too) and, with
+    `behind_glass` (a scene whose SceneStats.sky_behind_glass is set, BL-001), the three stop-glass outputs right after the
+    sky's (sky_layers.behind_glass_film_outputs: the second marker's RADIANCE_GROUP, the stop-glass OBJECT_ID_MASK, the
+    glow's RADIANCE_GROUP; read_sky_layers reads RGB too). Without it the outputs are renderer 0.7.0's. LuxCore
     writes none of these files (the engine saves its own images), but each output needs a name in a format it could
     write."""
     folder = Path(folder)
@@ -655,6 +788,8 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool) -> dict[st
         values |= unlit_film_outputs(len(kinds), folder)
     if sky:
         values |= sky_film_outputs(len(kinds) + 2 * unlit, folder)
+    if behind_glass:
+        values |= behind_glass_film_outputs(len(kinds) + 2 * unlit + int(sky), folder)
     return values
 
 
@@ -750,17 +885,6 @@ def retone(job: Path, exposure_ev: float, config: Config) -> dict:
     except Exception as error:  # a disk error, a final.npz whose layers do not fit together, ...
         message = f"{job} could not be re-toned: {type(error).__name__}: {error}"
     return toned | {"message": " ".join(message.splitlines())}
-
-
-def _phase1_limits(render: dict) -> list[str]:
-    """Notes for what the package asks and Phase 1 does not do: a lens other than pinhole (the camera is always a
-    pinhole, with no depth of field). Point, mesh and ceiling lights are all built; the scene loader notes a mesh light
-    with no geometry and a ceiling light with no area."""
-    notes = []
-    lens = render["camera"]["lens"]
-    if lens != "pinhole":
-        notes.append(f"{lens} lens rendered as pinhole (Phase 1)")
-    return notes
 
 
 def _poll(session) -> tuple[int, bool]:

@@ -3,6 +3,7 @@
 import dataclasses
 import io
 import math
+import sys
 import time
 from pathlib import Path
 
@@ -12,15 +13,19 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import engine, scene_loader, sky_factors, sky_layers, tone
+from sunroom_render import engine, lenses, scene_loader, sky_factors, sky_layers, tone
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
+from sunroom_render.lenses import camera_fov_deg
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_ID
 from sunroom_render.scene_loader import (SKY_MARKER_GROUP, SKY_MARKER_LIGHT, SKY_MARKER_RADIANCE, LoadStopped, SceneStats,
-                                         apply_camera, build_scene, camera_fov_deg)
-from sunroom_render.sky_colour import sky_colour_image
+                                         apply_camera, build_scene)
+from sunroom_render.sky_colour import camera_rays, sky_colour_image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import lens_check  # noqa: E402  (its horizon scene: the Spherical lens's known picture)
 
 CONFIG = load_config()
 TOLERANCE = 1e-6
@@ -382,6 +387,182 @@ def test_apply_camera_moves_the_view(tmp_path):
     apply_camera(scene, package.render)
     reach = DISTANCE_M * math.tan(math.radians(fixturegen.HORIZONTAL_FOV_DEG) / 2)
     assert covered_fraction() == pytest.approx(0.5 - 0.5 / (2 * reach), abs=0.05)  # the edge moved 0.5 m left of centre
+
+
+# --- The thin lens and the lens change on a kept scene (AC-16-1, AC-16-2, TH-57; docs/audit/lenses/environment-camera/exp5.py
+# and the GPU spike's `cmd_dof`: a planar edge, its profile along a 256 x 16 image, the blur radius fitted to it)
+EDGE_WIDTH, EDGE_HEIGHT, EDGE_FOV_DEG, EDGE_SAMPLES = 256, 16, 100.0, 128
+EDGE_HALF_HEIGHT_M = 1.0  # the edge's quads reach this far above and below the camera: well past the 16-row view
+PANORAMA_WIDTH = 64  # the kept scene's panorama stage: 64 x 32
+
+
+def lens_render(lens, width=EDGE_WIDTH, height=EDGE_HEIGHT, lens_radius_m=0.0, focus_distance_m=1.0):
+    """The camera and image of a package, as `apply_camera` takes them: at the origin looking along +Y, Z up."""
+    camera = {"lens": lens, "position": [0.0, 0.0, 0.0], "forward": [0.0, 1.0, 0.0], "up": [0.0, 0.0, 1.0],
+              "horizontalFov_deg": EDGE_FOV_DEG}
+    if lens == "normal":
+        camera["dof"] = {"focusDistance_m": focus_distance_m, "lensRadius_m": lens_radius_m}
+    return {"camera": camera, "image": {"width": width, "height": height}}
+
+
+def edge_scene(depth, with_horizon=False, first_render=None):
+    """A vertical edge at x = 0 on the plane y = `depth`, white (an emitter, so the profile has no lighting noise) to its
+    right and black to its left, seen from the origin; `with_horizon` puts `lens_check`'s horizon sphere round it too (the
+    Spherical lens's known picture), the plane inside it. The scene has no camera but `first_render`'s (a package's
+    `camera` and `image`, as `apply_camera` takes them; with the horizon and none given, the Spherical lens's), set before
+    anything else: the caller's `apply_camera` changes it."""
+    scene = lens_check.horizon_scene(PANORAMA_WIDTH, first_render) if with_horizon else pyluxcore.Scene()
+    if first_render is not None and not with_horizon:
+        apply_camera(scene, first_render)
+    values = {"scene.materials.edge_white.type": "matte", "scene.materials.edge_white.kd": [0.0] * 3,
+              "scene.materials.edge_white.emission": [1.0] * 3, "scene.materials.edge_white.emission.normalizebycolor": False,
+              "scene.materials.edge_black.type": "matte", "scene.materials.edge_black.kd": [0.0] * 3}
+    for name, (x0, x1) in {"edge_white": (0.0, 10.0), "edge_black": (-10.0, 0.0)}.items():
+        z = EDGE_HALF_HEIGHT_M  # wound so that the quad faces the camera: an emitter shines from its front only
+        scene.DefineMesh(name, [(x0, depth, -z), (x1, depth, -z), (x1, depth, z), (x0, depth, z)], [(0, 1, 2), (0, 2, 3)],
+                         None, None, None, None)
+        values |= {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name}
+    props = pyluxcore.Properties()
+    scene_loader._set(props, values)
+    scene.Parse(props)
+    return scene
+
+
+def render_film(scene, width, height, samples, **settings):
+    """The film's RGB of `scene` on the CPU, (height, width, 3), top row first; `settings` are LuxCore properties
+    (`film__filter__type` for `film.filter.type`) over lens_check's own."""
+    session_settings = lens_check.settings("cpu", width, height)
+    session_settings.Set(pyluxcore.Property("batch.haltspp", samples))
+    for name, value in settings.items():
+        session_settings.Set(pyluxcore.Property(name.replace("__", "."), value))
+    session = pyluxcore.RenderSession(pyluxcore.RenderConfig(session_settings, scene))
+    session.Start()
+    while True:
+        time.sleep(0.01)
+        session.UpdateStats()
+        if session.HasDone():
+            break
+    session.Stop()
+    image = np.zeros((height, width, 3), dtype=np.float32)
+    session.GetFilm().GetOutputFloat(pyluxcore.FilmOutputType.RGB, image)
+    return image[::-1]
+
+
+def current_edge_profile(scene):
+    """The edge's profile along the image through the camera `scene` has now: the red channel's mean over the rows. The
+    film's filter is a box of width 1, as the spike's and the audit's were."""
+    image = render_film(scene, EDGE_WIDTH, EDGE_HEIGHT, EDGE_SAMPLES, film__filter__type="BOX", film__filter__width=1.0)
+    return image[..., 0].mean(axis=0)
+
+
+def edge_profile(scene, render):
+    """The edge's profile after `apply_camera(scene, render)`."""
+    apply_camera(scene, render)
+    return current_edge_profile(scene)
+
+
+def camera_dump(scene):
+    """Every `scene.camera.*` property LuxCore holds for `scene`, as strings: what the camera is, whatever built it."""
+    props = scene.ToProperties()
+    return {name: props.Get(name).GetValuesString() for name in props.GetAllNames("scene.camera")}
+
+
+def disc_edge(x, radius):
+    """The edge response of a step blurred by a uniform disc of `radius` pixels at offset `x` from the step."""
+    x = np.asarray(x, dtype=float)
+    if radius < 1e-6:
+        return (x > 0).astype(float)
+    return 0.5 + (x * np.sqrt(np.clip(radius ** 2 - x ** 2, 0, None)) +
+                  radius ** 2 * np.arcsin(np.clip(x / radius, -1, 1))) / (np.pi * radius ** 2)
+
+
+def fit_blur(profile):
+    """(blur radius, edge position), in pixels, of the disc-blurred step (seen through a 1 px box) that fits `profile`
+    best over 80 pixels round the edge: a coarse grid, then a fine one. The film filter's own width fits as 1.2 px on a
+    pinhole's edge, whatever its distance (spike section 4)."""
+    centres = np.arange(len(profile)) + 0.5
+    peak = profile.max()
+    middle = int(np.argmin(np.abs(profile - 0.5 * peak)))
+    window = slice(max(0, middle - 40), min(len(profile), middle + 40))
+
+    def best(radii, positions):
+        errors = [(((np.mean([disc_edge(centres[window] - x0 + t, radius) for t in np.linspace(-0.5, 0.5, 21)], axis=0)
+                     * peak - profile[window]) ** 2).sum(), radius, x0) for radius in radii for x0 in positions]
+        return min(errors)
+
+    _, radius, x0 = best(np.arange(0, 30.01, 0.5), np.arange(centres[middle] - 3, centres[middle] + 3, 0.25))
+    _, radius, x0 = best(np.arange(max(0, radius - 0.5), radius + 0.51, 0.05), np.arange(x0 - 0.25, x0 + 0.26, 0.05))
+    return float(radius), float(x0)
+
+
+def footprint_px(depth):
+    """How many metres of a plane `depth` away one pixel of the edge image covers."""
+    return 2 * depth * math.tan(math.radians(EDGE_FOV_DEG / 2)) / EDGE_WIDTH
+
+
+def predicted_blur_px(depth, lens_radius_m, focus_distance_m, pinhole_blur_px):
+    """The thin lens's blur of a plane at `depth`, r |d - f| / f in metres over a pixel's footprint there, with the
+    pinhole's own width (the box filter's, fitted on the same plane through the pinhole) added in quadrature."""
+    lens_blur = lens_radius_m * abs(depth - focus_distance_m) / focus_distance_m / footprint_px(depth)
+    return math.hypot(lens_blur, pinhole_blur_px)
+
+
+def test_AC_16_1_TH_57_a_planar_edge_blurs_by_the_thin_lens_and_the_focal_plane_stays_sharp():
+    """A Depth of field camera blurs an edge at distance d by r |d - f| / f in pixels' worth of metres and keeps an edge at
+    the focus as sharp as the pinhole's. Edges at 1 m and 3 m with a 0.1 m lens focused at 2 m (5.4 and 1.8 px beyond the
+    pinhole's own 1.2): each fitted blur is within `checks.dofBlurErrorMax_px` of the prediction, the edge at 2 m within it of
+    the pinhole's, and no edge moves."""
+    bar = CONFIG.tunables["checks"]["dofBlurErrorMax_px"]
+    lens_radius_m, focus_m = 0.1, 2.0
+    blurs = {}
+    for depth in (1.0, 2.0, 3.0):
+        scene = edge_scene(depth)
+        blur, edge = fit_blur(edge_profile(scene, lens_render("normal", lens_radius_m=lens_radius_m, focus_distance_m=focus_m)))
+        pinhole_blur, pinhole_edge = fit_blur(edge_profile(scene, lens_render("pinhole")))  # the same scene, the camera again
+        blurs[depth] = (blur, pinhole_blur)
+        assert edge == pytest.approx(EDGE_WIDTH / 2, abs=bar) and pinhole_edge == pytest.approx(EDGE_WIDTH / 2, abs=bar)
+        if depth == focus_m:
+            assert blur == pytest.approx(pinhole_blur, abs=bar)  # in focus: as sharp as the pinhole
+        else:
+            assert blur == pytest.approx(predicted_blur_px(depth, lens_radius_m, focus_m, pinhole_blur), abs=bar)
+    assert blurs[1.0][0] > 4 * blurs[2.0][0]  # the near edge is plainly blurred beside the one in focus
+
+
+def test_AC_16_1_AC_16_2_a_lens_change_on_a_kept_scene_leaves_nothing_behind():
+    """Review focus 1. One built scene shown through Depth of field, the Default lens, Spherical and the Default lens again:
+    the Default lens's edge profiles (second and fourth) fit as a fresh build's within `checks.dofBlurErrorMax_px`, with no
+    lens radius left from the first, and the scene's camera properties are the fresh build's, key for key; the Spherical
+    film is the environment camera's (the horizon on `lens_check`'s row, within `checks.horizonErrorMax_rows`). The fresh
+    build is the same scene whose first camera is the Default lens."""
+    bar = CONFIG.tunables["checks"]["dofBlurErrorMax_px"]
+    horizon_bar = CONFIG.tunables["checks"]["horizonErrorMax_rows"]
+    depth, lens_radius_m, focus_m = 2.0, 0.1, 1.0
+    fresh = edge_scene(depth, with_horizon=True, first_render=lens_render("pinhole"))
+    fresh_blur, fresh_edge = fit_blur(current_edge_profile(fresh))
+    fresh_camera = camera_dump(fresh)
+    assert fresh_blur < 2  # the pinhole's own width: 1.2 px
+    assert fresh_camera["scene.camera.lensradius"] == "0"
+
+    kept = edge_scene(depth, with_horizon=True)  # its first camera is the Spherical lens's
+    blur, _ = fit_blur(edge_profile(kept, lens_render("normal", lens_radius_m=lens_radius_m, focus_distance_m=focus_m)))
+    assert blur > 4 * fresh_blur  # the lens blurs this scene: 5.4 px
+    assert camera_dump(kept)["scene.camera.lensradius"] == "0.1"
+
+    blur, edge = fit_blur(edge_profile(kept, lens_render("pinhole")))
+    assert blur == pytest.approx(fresh_blur, abs=bar) and edge == pytest.approx(fresh_edge, abs=bar)
+    assert camera_dump(kept) == fresh_camera
+
+    panorama = lens_render("spherical", PANORAMA_WIDTH, PANORAMA_WIDTH // 2)
+    apply_camera(kept, panorama)
+    film = render_film(kept, PANORAMA_WIDTH, PANORAMA_WIDTH // 2, lens_check.SAMPLES)
+    rows = lens_check.horizon_rows(film)
+    behind = np.r_[rows[:PANORAMA_WIDTH // 4], rows[-PANORAMA_WIDTH // 4:]]  # the half behind the camera: the edge's quads are ahead
+    assert np.isfinite(behind).all()
+    assert np.median(behind) == pytest.approx(lens_check.expected_row("cpu", PANORAMA_WIDTH), abs=horizon_bar)
+
+    blur, edge = fit_blur(edge_profile(kept, lens_render("pinhole")))
+    assert blur == pytest.approx(fresh_blur, abs=bar) and edge == pytest.approx(fresh_edge, abs=bar)
+    assert camera_dump(kept) == fresh_camera
 
 
 def test_texture_is_upright(tmp_path):
@@ -1715,12 +1896,12 @@ def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
     film, session = run_session(lux_settings(width, height, work, samples, outputs), scene)
     radiance = np.zeros((height, width, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
-    sky = (None, None, None)
+    sky = sky_layers.SkyLayers(None, None, None, None, None)
     if layers:
         sky = sky_layers.read_sky_layers(film, sky_layers.sky_view(stats.sky_picture, package.render))
     del film, session
     tonemap = package.render.get("imagePipeline", {}).get("tonemap", "auto")
-    return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky)
+    return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky[:4], sky_glow=sky.glow)
 
 
 @pytest.mark.parametrize("width, height, forward, up", [
@@ -1753,6 +1934,88 @@ def test_AC_12_3_sky_colour_image_matches_the_rendered_sky(tmp_path, width, heig
     inside = np.all([n == classes for n in neighbours], axis=0) & (classes >= 0)
     assert {int(c) for c in np.unique(classes[inside])} == {0, 1, 2, 3}, "the view holds red, green, blue and grey"
     assert np.abs(rendered[inside] - expected[inside] ** 2.2).max() <= 0.05
+
+
+@pytest.mark.parametrize("width, height", [(64, 32), (48, 48)])
+def test_BL_008_AC_12_3_the_equirect_sky_colour_matches_the_rendered_sky(tmp_path, width, height):
+    """test_AC_12_3_sky_colour_image_matches_the_rendered_sky for the Spherical lens (the environment camera, 360 degrees):
+    LuxCore's sky and sky_colour_image name the same colour at every pixel inside a block of the test map, and the panorama
+    holds all four colours. A square panorama (48 x 48) maps both axes, the whole turn across and the half turn down. On the
+    CPU the camera's rays are one row too high (spike D5), so only the pixels inside a block, 2 px from its edges, are
+    compared: the offset leaves them inside. The bar is `checks.skyColourErrorMax`. The whole sphere is in view, so the
+    world's zenith and nadir are too, where LuxCore's own lookup blends the picture's top row with its bottom one (the
+    pinhole test looks away from them): the pixels within a texel and two pixels of either are left out. LuxCore's film now and then reads a single pixel at 1 + 1/32 of
+    its colour (one sample more than the halt's average; up to 0.18 of full scale seen at 64 x 32): an error counts where the
+    pixels beside it carry it too (`lens_check.shared_error`)."""
+    png = sky_map()
+    texture = {"image": 0, "xOffset": 0.0, "mirroredBelowHorizon": True, "gain": SKY_GAIN}
+    render = {"image": {"width": width, "height": height},
+              "camera": {"lens": "spherical", "position": [0, 0, 1.5], "forward": [-1, -0.5, 0.3], "up": [0, 0, 1],
+                         "horizontalFov_deg": 100.0},
+              "environment": {"sun": {"enabled": False}, "sky": {"mode": "texture", "texture": texture}},
+              "lights": {"point": [], "mesh": [], "area": []}}
+    package = Package(render, Gltf({"materials": []}, [], [png]), None)
+    rendered = render_rgb(package, tmp_path, white_sky=False, samples=32) / (SKY_GAIN * NIGHT_FACTOR)
+    expected = sky_colour_image(picture_pixels(png), render["camera"], width, height)
+    colours = np.array([RED, GREEN, BLUE, GREY]) / 255
+    classes = np.full((height, width), -1)
+    for index, colour in enumerate(colours):
+        classes[np.abs(expected - colour).max(axis=2) < 1e-3] = index
+    padded = np.pad(classes, 2, mode="edge")
+    neighbours = [padded[r:r + height, c:c + width] for r in range(5) for c in range(5)]
+    inside = np.all([n == classes for n in neighbours], axis=0) & (classes >= 0)
+    texel = 180 / 32 / 2  # half a row of the test map (sky_map's 32 rows), in degrees
+    pole = texel + 2 * max(360 / width, 180 / height)
+    inside &= np.abs(camera_rays(render["camera"], width, height)[..., 2]) < math.cos(math.radians(pole))
+    assert {int(c) for c in np.unique(classes[inside])} == {0, 1, 2, 3}, "the panorama holds red, green, blue and grey"
+    error = np.abs(rendered - expected ** 2.2).max(axis=2)
+    assert lens_check.shared_error(error, inside) <= CONFIG.tunables["checks"]["skyColourErrorMax"]
+
+
+def window_edges(package, window):
+    """(depth inside, distance outside), both (height, width) in pixels, of each pixel centre against the window `window`
+    (y0, y1, z0, z1 on the wall at WALL_X) as the pinhole camera projects it: the depth is positive inside and 0 outside,
+    the distance positive outside and 0 inside."""
+    y0, y1, z0, z1 = window
+    camera = package.render["camera"]
+    width, height = WINDOW_SIZE
+    distance = camera["position"][0] - WALL_X
+    scale = (width / 2) / math.tan(math.radians(camera["horizontalFov_deg"]) / 2) / distance  # pixels per metre on the wall
+    x0, x1 = width / 2 + y0 * scale, width / 2 + y1 * scale
+    top, bottom = height / 2 - (z1 - camera["position"][2]) * scale, height / 2 - (z0 - camera["position"][2]) * scale
+    rows, columns = np.mgrid[:height, :width] + 0.5
+    inside = np.minimum.reduce([columns - x0, x1 - columns, rows - top, bottom - rows])
+    away = np.hypot(np.maximum.reduce([x0 - columns, columns - x1, np.zeros_like(columns)]),
+                    np.maximum.reduce([top - rows, rows - bottom, np.zeros_like(rows)]))
+    return np.maximum(inside, 0), away
+
+
+@pytest.mark.parametrize("focus_m, radius_m, rim", [(1.0, 0.03, 3), (0.5, 0.03, 6)], ids=["3 px at infinity", "6 px at infinity"])
+def test_AC_16_1_a_blurred_window_keeps_full_coverage_inside_and_paints_no_wall(tmp_path, focus_m, radius_m, rim):
+    """The window wall seen through a thin lens (a lens radius of 3 cm focused at 1 m: the sky at infinity is blurred by 3
+    pixels, `rim_px`, the wall's own edges by about 1.7; focused at 0.5 m: 6 and 4.4): a window's rim is wider, and the
+    sky layers settle it as such. At every pixel more than `rim_px` + 2 inside a window's projected edge, open or glazed,
+    the sky covers the pixel fully (sky_mask 1); at every pixel more than `rim_px` + 2 outside both the sky covers none of
+    it, nor of the wall's top edge (sky_mask 0, so no wall is painted with the sky's colour). The open window passes all there (transmission 1: at 6 px
+    the settle's reach of 4 left the blurred rim in the mean and took it down to 0.94). CPU, 128 samples."""
+    package = window_wall_package(sky_map(), mullion=False, room=True)
+    package.render["camera"].update(lens="normal", dof={"focusDistance_m": focus_m, "lensRadius_m": radius_m})
+    assert lenses.blur_at_infinity_px(package.render["camera"], package.render["image"]) == rim
+    image = render_with_sky_layers(package, tmp_path, samples=128)
+    reach = rim + 2
+    far_from_both = np.ones(image.sky_mask.shape, dtype=bool)
+    for window in (OPEN_WINDOW, GLAZED_WINDOW):
+        depth, away = window_edges(package, window)
+        deep = depth > reach
+        assert deep.sum() > 100, window
+        assert image.sky_mask[deep].min() >= 0.999, (window, image.sky_mask[deep].min(), int((image.sky_mask[deep] < 0.999).sum()))
+        far_from_both &= away > reach
+        if window == OPEN_WINDOW:
+            assert image.sky_transmission[deep].min() >= 0.999
+    wall_depth, _ = window_edges(package, (-3.0, 3.0, 0.0, 3.0))  # the wall's own top edge, 3 px above the top row
+    far_from_both &= wall_depth > reach  # sky shows over it too, and a thin lens blurs it into the rows below
+    assert far_from_both.sum() > 1000
+    assert image.sky_mask[far_from_both].max() == 0
 
 
 def composite_expected(image, exposure_ev):
@@ -2054,3 +2317,187 @@ def test_T8_without_the_extension_the_highlight_stays_grey(tmp_path):
     _, _, _, highlight, panel = render_highlight(tmp_path, specular=None)
     assert highlight[0] / highlight[1] == pytest.approx(1.0, abs=0.05)
     assert panel[0] / panel[1] == pytest.approx(1.0, abs=0.05)
+
+
+# ---- Plan 7 Task 3: the sky behind a lamp's glowing glass before a window (BL-001, AC-12-3) ----
+# Task 2's day fixture (test_lamp_glow.day_lamp_package: the sun on, a sky picture, the lamp 1 m before the window) seen
+# from test_lamp_glow.SKY_VIEW, where the globe is against the sky, rendered as the engine's film has it (engine.film_outputs
+# with the scene's own flags) and read as the engine reads it (sky_layers.read_sky_layers).
+import test_lamp_glow as lamp_glow  # noqa: E402
+
+BEHIND_SAMPLES = 64
+
+
+@dataclasses.dataclass
+class BehindGlass:
+    """What `behind_glass_render` read of a film."""
+    sky: sky_layers.SkyLayers
+    unlit: tuple  # (mask, colour), or (None, None)
+    share: np.ndarray  # the stop-glass's OBJECT_ID_MASK (zeros without it)
+    image: LinearImage  # what the engine tones for a preview (not denoised)
+    view: sky_layers.SkyView
+    light: engine.LightLayers
+
+
+def behind_glass_render(pkg, work, config, samples=BEHIND_SAMPLES, seed=lamp_glow.SEED, camera_view=None):
+    """`pkg` rendered on the CPU with the product's clamp and path depth (as test_lamp_glow.render_layers) and the job's
+    film outputs for the scene's flags (engine.film_outputs: unlit pair, sky, behind glass): (the sky layers, the unlit
+    layers (mask, colour) or (None, None), the stop-glass share (OBJECT_ID_MASK, or zeros without it), the LinearImage the
+    engine would tone (not denoised), the SkyView, the light layers), as a BehindGlass."""
+    work.mkdir(parents=True, exist_ok=True)
+    scene, stats = build_scene(pkg, work, config)
+    width, height = pkg.render["image"]["width"], pkg.render["image"]["height"]
+    depth = lamp_glow.path_depth(pkg, config)
+    values = {"renderengine.type": "PATHCPU", "sampler.type": "SOBOL", "batch.haltspp": samples, "renderengine.seed": seed,
+              "film.width": width, "film.height": height,
+              **{f"path.pathdepth.{kind}": depth for kind in ("total", "diffuse", "glossy", "specular")},
+              "path.clamping.variance.maxvalue": engine.radiance_clamp(config.tunables, True),
+              **engine.film_outputs(work, False, stats.unlit, True, stats.sky_behind_glass)}
+    settings = pyluxcore.Properties()
+    for name, value in values.items():
+        settings.Set(pyluxcore.Property(name, value))
+    film, session = run_session(settings, scene)
+    view = sky_layers.sky_view(stats.sky_picture, pkg.render)
+    layers = sky_layers.read_sky_layers(film, view, behind_glass=stats.sky_behind_glass)
+    unlit = engine.read_unlit_layers(film) if stats.unlit else (None, None)
+    share = (sky_layers._read(film, pyluxcore.FilmOutputType.OBJECT_ID_MASK, 1) if stats.sky_behind_glass
+             else np.zeros((height, width), dtype=np.float32))
+    radiance = sky_layers._read(film, pyluxcore.FilmOutputType.RGB, 3)
+    light = engine.read_light_layers(film)
+    del film, session
+    image = LinearImage(radiance, *unlit, "auto", *layers[:4], sky_glow=layers.glow)
+    return BehindGlass(layers, unlit, share, image, view, light)
+
+
+def no_sky_behind_glass(monkeypatch):
+    """Renderer 0.7.0's scene: the loader adds nothing for the sky behind glowing glass, and the film reads no more."""
+    monkeypatch.setattr(scene_loader, "_add_sky_behind_glass", lambda *args: None)
+    built = scene_loader.build_scene
+
+    def build(*args, **kwargs):
+        scene, stats = built(*args, **kwargs)
+        return scene, dataclasses.replace(stats, sky_behind_glass=False)
+
+    monkeypatch.setattr(sys.modules[__name__], "build_scene", build)
+
+
+def day_lamp(tmp_path, body="glass", **options):
+    width, height = lamp_glow.DAY_SIZE
+    return lamp_glow.day_lamp_package(tmp_path, body, **({"width": width, "height": height, "camera": lamp_glow.SKY_VIEW}
+                                                         | options))
+
+
+def test_BL_001_AC_12_3_the_sky_behind_glowing_glass_is_painted_as_behind_plain_glass(tmp_path, monkeypatch):
+    """Over the globe's pixels (its stop-glass share at least 0.5) where the glow-off build (the globe as archglass: a
+    window to the sky) has its sky mask at least 0.5, the glow-on mask is the glow-off one: mean |on - off| at most
+    `checks.skyBehindGlowMaskMax` [TH-55]; with the loader's addition left out (0.7.0) it is above 0.9, the sky lost. With
+    window glass (0.8, 0.9, 1.0) and a lamp glass of (0.9, 0.8, 0.7) the painted sky there carries both hues: the ray
+    crosses the closed globe twice, so the tint, `sky_colour` over the picture's own in linear light over its largest
+    channel, is kt^2 x T over its largest, within 0.02 per channel. The mirror's and the floor's sky mask are 0, as in the
+    glow-off build."""
+    pkg = day_lamp(tmp_path / "pkg", mirror=True)
+    seen = behind_glass_render(pkg, tmp_path / "on", lamp_glow.GLOW_ON)
+    on, share = seen.sky, seen.share
+    off = behind_glass_render(pkg, tmp_path / "off", lamp_glow.GLOW_OFF, seed=lamp_glow.SEED + 1).sky
+    globe = (share >= 0.5) & (off.mask >= 0.5)
+    assert globe.sum() >= 20, globe.sum()
+    difference = np.abs(on.mask - off.mask)[globe].mean()
+    print(f"globe {globe.sum()} px: mean |sky_mask on - off| {difference:.4f}")
+    assert difference <= CONFIG.tunables["checks"]["skyBehindGlowMaskMax"]
+    assert (on.glow[globe].max(axis=-1) > 0).all() and on.glow[~(share > 0)].max() == 0
+
+    render, (width, height) = pkg.render, lamp_glow.DAY_SIZE
+    # 4 px inside the mirror's edge: a window's own mark leaks a sample or two onto the pixels at a frame's edge (a
+    # coverage of 1/65 seen once in three renders), as in 0.7.0
+    mirror = lamp_glow._box(render, *fixturegen.MIRROR[:2], *fixturegen.MIRROR[2:], fixturegen.MIRROR_Y, width, height,
+                            grow=-4)
+    floor = slice(int(lamp_glow._project(render, (2.0, 0.0, 0.0), width, height)[1]) + 2, height)
+    for layers in (on, off):
+        assert layers.mask[mirror].size and layers.mask[floor].size
+        assert layers.mask[mirror].max() == 0 and layers.mask[floor].max() == 0
+
+    tinted = day_lamp(tmp_path / "tinted", glass=True, glass_colour=(0.8, 0.9, 1.0), lamp_glass_colour=(0.9, 0.8, 0.7))
+    seen = behind_glass_render(tinted, tmp_path / "tinted-on", lamp_glow.GLOW_ON)
+    layers, share, view = seen.sky, seen.share, seen.view
+    inside = (share >= 0.99) & (layers.mask >= 0.99)
+    assert inside.sum() >= 20, inside.sum()
+    tint = tone.srgb_decode(layers.colour[inside].astype(np.float64)) / tone.srgb_decode(view.colour[inside].astype(np.float64))
+    tint = np.median(tint / tint.max(axis=1, keepdims=True), axis=0)
+    expected = np.square([0.9, 0.8, 0.7]) * [0.8, 0.9, 1.0]
+    print(f"tint behind the lamp's glass {np.round(tint, 3)}, kt^2 T {np.round(expected / expected.max(), 3)}")
+    assert tint == pytest.approx(expected / expected.max(), abs=0.02)
+
+    no_sky_behind_glass(monkeypatch)
+    lost = behind_glass_render(pkg, tmp_path / "lost", lamp_glow.GLOW_ON).sky
+    assert lost.glow is None
+    assert np.abs(lost.mask - off.mask)[globe].mean() > 0.9
+
+
+# A view across the room from the north, over the panel (z 0.8 to 1.6 at y = 1) and up through the window's upper part, with
+# the lamp 0.6 m before the window: the globe is seen against the sky above the panel (its lowest sight line passes 7 cm over
+# the panel's top), the panel below it
+UNLIT_LAMP_AT = (2.0, 0.6, 1.766)
+UNLIT_VIEW = {"position": (2.0, 3.5, 1.6), "forward": (0.0, -1.0, 0.06), "fov_deg": fixturegen.HORIZONTAL_FOV_DEG}
+
+
+def test_BL_001_an_unlit_panel_and_a_glowing_lamp_before_a_window_keep_their_own_masks(tmp_path):
+    """Review Focus 3: the unlit MATERIAL_ID_MASK and the stop-glass OBJECT_ID_MASK are outputs of their own kinds, each read
+    at its own index: with an unlit panel and the glowing globe in one view, the unlit mask is the panel's alone (the same
+    view without the lamp: equal where both cover the pixel, and within 0.01 in the mean over the pixels either covers, the
+    edges' pixel filter sampled apart), the sky mask is 0 on the panel and above 0.5 on the globe."""
+    options = {"unlit_panel": True, "lamp_at": UNLIT_LAMP_AT, "camera": UNLIT_VIEW}
+    pkg = day_lamp(tmp_path / "pkg", **options)
+    seen = behind_glass_render(pkg, tmp_path / "on", lamp_glow.GLOW_ON)
+    layers, (unlit, _), share = seen.sky, seen.unlit, seen.share
+    bare = day_lamp(tmp_path / "bare", None, **options)  # the lamp's light without a body: no glass, the panel alone
+    alone, _ = behind_glass_render(bare, tmp_path / "alone", lamp_glow.GLOW_ON, seed=lamp_glow.SEED + 1).unlit
+    panel = unlit >= 0.99
+    globe = share >= 0.99
+    assert panel.sum() >= 100 and globe.sum() >= 20, (panel.sum(), globe.sum())
+    either = (unlit > 0) | (alone > 0)
+    assert np.array_equal(unlit[panel & (alone >= 0.99)], alone[panel & (alone >= 0.99)])
+    assert np.abs(unlit - alone)[either].mean() <= 0.01
+    assert unlit[globe].max() == 0 and share[panel].max() == 0
+    assert layers.mask[panel].max() == 0
+    assert layers.mask[globe].min() > 0.5
+
+
+def toned_luminance(image, exposure_ev=0.0):
+    """The Rec. 709 luminance of `image` toned (tone.display), in display-linear light."""
+    rgb, _ = tone.display(image, exposure_ev, CONFIG.tunables)
+    return tone.luminance(tone.srgb_decode(rgb.astype(np.float32) / 255))
+
+
+# "bulb-in-band" 1 m before the window from 0.8 m, a little below the band's middle: the bulb shows through the band's front
+# wall, the sky behind both
+BAND_VIEW = {"position": (2.0, 1.8, 1.17), "forward": (0.0, -1.0, 0.0375), "fov_deg": fixturegen.HORIZONTAL_FOV_DEG}
+BAND_SIZE = (128, 96)
+
+
+def test_BL_001_an_inner_glow_behind_glowing_glass_before_a_window_is_kept(tmp_path, monkeypatch):
+    """The bulb's glow seen through the glowing band is part of G and is added back over the painted sky: the mean toned
+    luminance of the box where the bulb shows through the band less that of a band box beside it is at least 0.9 x the
+    same difference with the loader's addition left out (0.7.0: the band and the bulb toned as rendered, no sky)."""
+    width, height = BAND_SIZE
+    pkg = day_lamp(tmp_path / "pkg", "bulb-in-band", camera=BAND_VIEW, width=width, height=height,
+                   lamp_power_W=lamp_glow.INNER_POWER_W)
+    x, y, z = lamp_glow.DAY_LAMP_AT
+    project = lambda point: lamp_glow._project(pkg.render, point, width, height)  # noqa: E731
+    centre, beside = project((x, y + 0.08, z)), project((x + 0.05, y + 0.08, z))  # the bulb seen within 0.027 m
+    span = abs(project((x + 0.01, y + 0.08, z))[0] - centre[0])  # pixels per centimetre at the band's front
+    box = lambda at: (slice(int(at[1] - span), int(at[1] + span) + 1), slice(int(at[0] - span), int(at[0] + span) + 1))  # noqa: E731
+    bulb, band = box(centre), box(beside)
+    seen = behind_glass_render(pkg, tmp_path / "on", lamp_glow.GLOW_ON)
+    share, image = seen.share, seen.image
+    assert share[bulb].min() >= 0.95 and share[band].min() >= 0.95  # the boxes are the glass (a ray or two by the open end)
+    assert image.sky_mask[bulb].min() > 0.5 and image.sky_mask[band].min() > 0.5  # the sky is painted behind both
+    toned = toned_luminance(image)
+    kept = toned[bulb].mean() - toned[band].mean()
+    no_sky_behind_glass(monkeypatch)
+    before = behind_glass_render(pkg, tmp_path / "before", lamp_glow.GLOW_ON).image
+    assert before.sky_mask[bulb].max() == 0
+    toned = toned_luminance(before)
+    was = toned[bulb].mean() - toned[band].mean()
+    print(f"bulb box less band box, toned: {kept:.4f} with the sky painted, {was:.4f} in 0.7.0")
+    assert was > 0
+    assert kept >= 0.9 * was

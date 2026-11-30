@@ -356,9 +356,12 @@ def lamp_sources_at(body: str | None, count: int = 1) -> list:
     return [(LAMP[0] + (k - (count - 1) / 2) * SOURCE_SPACING_M, LAMP[1], LAMP[2]) for k in range(count)]
 
 
-def _add_lamp_body(gltf: "_Gltf", nodes: dict, body: str, glass_colour, config) -> list:
-    """Adds the body's materials and its mesh, node "lampbody", to `gltf`; returns the glTF extensions it uses."""
+def _add_lamp_body(gltf: "_Gltf", nodes: dict, body: str, glass_colour, config, shift=None) -> list:
+    """Adds the body's materials and its mesh, node "lampbody", to `gltf`, every vertex moved by `shift` (None: where the
+    body is built, round LAMP); returns the glTF extensions it uses."""
     parts, _ = LAMP_BODIES[body]()
+    if shift is not None:
+        parts = [(kind, np.asarray(positions) + shift, indices, normals) for kind, positions, indices, normals in parts]
     materials = {
         "glass": gltf.add("materials", {
             **_material("lampglass", [*map(float, glass_colour), 1], roughnessFactor=0),
@@ -435,7 +438,8 @@ def _mullion_quads(columns: int, rows: int) -> list:
 def make_package(folder: Path, *, glass=True, point_light=True, sun=True, texture=None,
                  width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
                  mullions=None, lamp_body=None, lamp_glass_colour=(1, 1, 1), lamp_power_W=None, lamp_sources=1,
-                 camera=None, mirror=False) -> Path:
+                 camera=None, mirror=False, lamp_at=None, lens="pinhole", lens_radius_m=0.01,
+                 focus_distance_m=2.5) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -456,7 +460,12 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     optional: the lamp tests use it to see the lamp and the floor under it. Lamp fixtures are night fixtures (`sun=False`);
     the default package is the same with or without these options. `mirror` puts a mirror (`extras.sh3d.kind` "mirror",
     MIRROR_COLOUR) MIRROR_Y in front of the south wall over MIRROR, facing the room: from MIRROR_CAMERA it shows the lamp
-    behind the camera; it is not part of TRIANGLES.
+    behind the camera; it is not part of TRIANGLES. `lamp_at` (None: LAMP) is where the lamp stands, (x, y, z): the light,
+    its sources and its body move together by `lamp_at - LAMP`, and the package is otherwise the same; None writes the
+    package as it always was. `lens` (the contract's `camera.lens`: "pinhole", "normal", "fisheye" or "spherical") is
+    written as it is, and `camera.dof` with `lens_radius_m` and `focus_distance_m` for "normal" only (the schema's rule);
+    the image shape is `width` x `height` whatever the lens: a Spherical package is 2:1 when the caller says so
+    (`width=64, height=32`, TH-25).
     """
     if lamp_body is not None and lamp_body not in LAMP_BODIES:
         raise ValueError(f"unknown lamp body {lamp_body!r}, not one of {sorted(LAMP_BODIES)}")
@@ -500,6 +509,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
         nodes["panel"] = gltf.part("panel", [_wall((x1, PANEL_Y), (x0, PANEL_Y), z0, z1)], gltf.add("materials", screen))
 
     power_W = units["kPoint_W"] * SH3D_POWER ** 2 if lamp_power_W is None else float(lamp_power_W)
+    shift = None if lamp_at is None else np.asarray(lamp_at, dtype=np.float64) - np.asarray(LAMP, dtype=np.float64)
     sources = []  # (node name, position) of each light source of the lamp
     if point_light:
         used.append("KHR_lights_punctual")
@@ -507,8 +517,10 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
         light = {"type": "point", "color": [1, 1, 1], "intensity": candela}
         gltf.doc["extensions"] = {"KHR_lights_punctual": {"lights": [light]}}
         if lamp_body is not None:
-            used += _add_lamp_body(gltf, nodes, lamp_body, lamp_glass_colour, config)
+            used += _add_lamp_body(gltf, nodes, lamp_body, lamp_glass_colour, config, shift)
         for k, position in enumerate(lamp_sources_at(lamp_body, lamp_sources)):
+            if shift is not None:
+                position = tuple(float(c + d) for c, d in zip(position, shift))
             name = "lamp" if k == 0 else f"lamp{k}"
             nodes[name] = gltf.node(name=name, translation=list(position), extensions={"KHR_lights_punctual": {"light": 0}})
             sources.append((name, position))
@@ -535,7 +547,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     (folder / "room.glb").write_bytes(glb)
     sh3d_power = SH3D_POWER if lamp_power_W is None else min(1.0, math.sqrt(power_W / units["kPoint_W"]))
     render = _render_json(units, draft, nodes, hashlib.sha256(glb).hexdigest(), power_W, width, height, sun, point_light,
-                          sky, sources, sh3d_power, view)
+                          sky, sources, sh3d_power, view, lens, lens_radius_m, focus_distance_m)
     path = folder / "room.sh3d_render.json"
     path.write_text(json.dumps(render, indent=2), encoding="utf-8")
     return path
@@ -562,10 +574,11 @@ def sun_at(render: dict, elevation_deg: float) -> dict:
 
 
 def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point_light, sky=None, sources=None,
-                 sh3d_power=SH3D_POWER, view=None) -> dict:
+                 sh3d_power=SH3D_POWER, view=None, lens="pinhole", lens_radius_m=0.01, focus_distance_m=2.5) -> dict:
     """The `SH3D_render` document. `sources` is a list of (node name, position) of the point lights (None: the one at LAMP
-    when `point_light`), `view` what `_view` returns (None: the default camera). `render-core/tools/make_vram_hog.py` calls
-    this with the first nine arguments."""
+    when `point_light`), `view` what `_view` returns (None: the default camera), `lens` the camera's lens (with a `dof` of
+    `lens_radius_m` and `focus_distance_m` for "normal" only). `render-core/tools/make_vram_hog.py` calls this with the
+    first nine arguments."""
     if sources is None:
         sources = [("lamp", LAMP)] if point_light else []
     view = _view(None) if view is None else view
@@ -583,8 +596,9 @@ def _render_json(units, draft, nodes, sha256, power_W, width, height, sun, point
                    "homeName": "fixture"},
         "image": {"width": width, "height": height},
         "camera": {
-            "kind": "observer", "lens": "pinhole", "node": nodes["camera"],
+            "kind": "observer", "lens": lens, "node": nodes["camera"],
             "position": view["position"], "forward": view["forward"], "up": view["up"], "horizontalFov_deg": view["fov"],
+            **({"dof": {"focusDistance_m": focus_distance_m, "lensRadius_m": lens_radius_m}} if lens == "normal" else {}),
             "sh3d": {"x_cm": view["position"][0] * 100, "y_cm": -view["position"][1] * 100, "z_cm": view["position"][2] * 100,
                      "yaw_rad": view["yaw"], "pitch_rad": view["pitch"], "fieldOfView_rad": math.radians(view["fov"])},
         },

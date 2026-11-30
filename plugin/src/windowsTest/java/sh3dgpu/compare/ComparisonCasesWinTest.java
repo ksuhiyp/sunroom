@@ -167,12 +167,16 @@ class ComparisonCasesWinTest {
   }
 
 
+  /** Plan 4's three lamp cases and Plan 7's kitchen pendant by day, which joins them: each has a view, a pinhole one. */
   private static final List<String> LAMP_CASES = Arrays.asList("example7-lamps-night", "example7-lamps-day",
-      "alps-hotel-lamps-night");
+      "alps-hotel-lamps-night", "example7-pendant-day");
+  /** Plan 7's two lens cases, the last cases of the run (AC-16-1, AC-16-2). */
+  private static final List<String> LENS_CASES = Arrays.asList("example7-dof", "example7-panorama");
 
   /**
    * Plan 4's three lamp cases (spec §5.7) come right after Plan 3's dusk and Plan 6's twilight, in this order, each with
-   * its view; Example7's two share one view and differ in the time of day, and a view that moves moves the SunFlow
+   * its view, and Plan 7's {@code example7-pendant-day} with them; then, last, Plan 7's two lens cases. Example7's two
+   * lamp cases share one view and differ in the time of day, and a view that moves moves the SunFlow
    * reference's name with it (the name has no other trace of where the camera stands), while the name of a case with no
    * view is Plan 2's.
    * {@code modern-flat-lamps-night}, the fourth of the spec, is not in the run (see the next test).
@@ -187,7 +191,9 @@ class ComparisonCasesWinTest {
     for (Case comparison : cases.subList(twilight + 1, cases.size())) {
       after.add(comparison.id());
     }
-    assertEquals(LAMP_CASES, after, "the lamp cases, and nothing else, follow twilight");
+    List<String> expected = new ArrayList<String>(LAMP_CASES);
+    expected.addAll(LENS_CASES);
+    assertEquals(expected, after, "the four lamp cases, then the two lens cases, and nothing else, follow twilight");
 
     Case example7 = find(cases, "example7");
     Case modernFlat = find(cases, "modern-flat");
@@ -202,6 +208,7 @@ class ComparisonCasesWinTest {
       Case lamps = find(cases, id);
       assertNotNull(lamps.view(), id + ": has a view");
       assertNull(lamps.ceilingLights(), id + ": keeps the home's ceiling setting");
+      assertEquals(Camera.Lens.PINHOLE, lamps.view().lens(), id + ": a pinhole view, as lamp_views.py measures");
       Case home = id.startsWith("example7") ? example7 : id.startsWith("modern-flat") ? modernFlat : alpsHotel;
       assertEquals(home.homeFile(), lamps.homeFile(), id + ": the home's own file");
       assertEquals(home.sha256(), lamps.sha256());
@@ -227,6 +234,122 @@ class ComparisonCasesWinTest {
   }
 
   /**
+   * Plan 7 (BL-001): the kitchen pendant of the Plan 6 log, by day, is a case of its own: Example7's file and hash, the
+   * day variant (the sun by the home's own time), the home's own ceiling setting, and the view of the {@code PENDANT}
+   * package of the 27 Nov run, (6.0, -4.6, 1.75) m looking at (6.87, -2.08, 1.9) m with a 45 degree field of view. Its
+   * SunFlow reference is named by that view, as a lamp case's is.
+   */
+  @Test
+  @Tag("UC-41")
+  @Tag("BL-001")
+  void UC_41_BL_001_thePendantCaseIsTheKitchenPendantViewByDay() throws IOException {
+    List<Case> cases = ComparisonCases.all(GOLDEN);
+    Case example7 = find(cases, "example7");
+    Case pendant = find(cases, "example7-pendant-day");
+
+    assertEquals(example7.homeFile(), pendant.homeFile(), "Example7's own file");
+    assertEquals(example7.sha256(), pendant.sha256(), "and hash");
+    assertEquals(ComparisonCases.DAY, pendant.variant());
+    assertFalse(pendant.isNight(), "the sun is up");
+    assertNull(pendant.ceilingLights(), "the home's ceiling setting");
+    assertEquals("home", pendant.ceiling());
+    View view = pendant.view();
+    assertSame(ComparisonCases.EXAMPLE7_PENDANT, view, "its view is the pendant's");
+    assertEquals(Camera.Lens.PINHOLE, view.lens(), "a pinhole view");
+    assertEquals(600, view.xCm(), 0);
+    assertEquals(460, view.yCm(), 0);
+    assertEquals(175, view.zCm(), 0);
+    assertEquals(Math.toRadians(45), view.fieldOfView(), 1e-6);
+    double[] position = view.position();
+    double[] toPendant = {6.87 - position[0], -2.08 - position[1], 1.9 - position[2]};
+    double length = Math.sqrt(toPendant[0] * toPendant[0] + toPendant[1] * toPendant[1] + toPendant[2] * toPendant[2]);
+    double[] forward = view.forward();
+    double dot = (forward[0] * toPendant[0] + forward[1] * toPendant[1] + forward[2] * toPendant[2]) / length;
+    assertTrue(Math.toDegrees(Math.acos(Math.min(1, dot))) < 0.1, "it looks at (6.87, -2.08, 1.9) m");
+    assertTrue(pendant.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)
+        .endsWith("-day-home-v" + view.digest()), "its reference name ends -day-home-v<digest>: "
+        + pendant.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT));
+  }
+
+  /**
+   * Plan 7 (AC-16-1, AC-16-2): the Depth of field lens ({@code NORMAL}) and the Spherical one come last, in this order,
+   * both Example7 by day with the home's own ceiling setting. A view carries its lens: the six-argument constructor is
+   * the pinhole, and a pinhole view's digest is what it was before lenses, so every cached SunFlow reference keeps its
+   * name (the two lamp views' digests are those in the names of the files cached on 25 Nov 2026), while another lens puts
+   * its name into the digest, so the same camera by two lenses is two references. A Spherical view looks level whatever
+   * its pitch: SH3D draws a panorama with pitch 0 (PhotoRenderer:605-609), as the exporter writes it.
+   */
+  @Test
+  @Tag("UC-41")
+  @Tag("AC-16-1")
+  @Tag("AC-16-2")
+  void UC_41_AC_16_1_AC_16_2_theLensCasesComeLastWithTheirLenses() throws IOException {
+    List<Case> cases = ComparisonCases.all(GOLDEN);
+    Case example7 = find(cases, "example7");
+    Case dof = cases.get(cases.size() - 2);
+    Case panorama = cases.get(cases.size() - 1);
+    assertEquals("example7-dof", dof.id(), "the second to last case");
+    assertEquals("example7-panorama", panorama.id(), "the last case");
+    for (Case lens : Arrays.asList(dof, panorama)) {
+      assertEquals(example7.homeFile(), lens.homeFile(), lens.id() + ": Example7's own file");
+      assertEquals(example7.sha256(), lens.sha256());
+      assertEquals(ComparisonCases.DAY, lens.variant(), lens.id() + ": by day");
+      assertNull(lens.ceilingLights(), lens.id() + ": the home's ceiling setting");
+      assertNotNull(lens.view(), lens.id() + ": has a view");
+    }
+    assertEquals(Camera.Lens.NORMAL, dof.view().lens(), "Depth of field is SH3D's NORMAL lens");
+    assertSame(ComparisonCases.EXAMPLE7_DOF, dof.view());
+    assertEquals(Camera.Lens.SPHERICAL, panorama.view().lens());
+    assertSame(ComparisonCases.EXAMPLE7_PANORAMA, panorama.view());
+    View observer = panorama.view();
+    assertEquals(86.18587, observer.xCm(), 1e-5, "Example7's observer camera");
+    assertEquals(631.01831, observer.yCm(), 1e-5);
+    assertEquals(164.0, observer.zCm(), 0);
+    assertEquals(47.876831f, observer.yaw(), 0f);
+    assertEquals(0f, observer.pitch(), 0f, "the panorama's pitch is 0");
+    assertEquals(1.0995574f, observer.fieldOfView(), 0f);
+
+    // a Spherical view looks level whatever the pitch it is given; the other lenses follow it
+    View tilted = new View(100, 200, 150, 1f, 0.5f, 1f, Camera.Lens.SPHERICAL);
+    assertEquals(0, tilted.forward()[2], 0, "a panorama looks level");
+    assertArrayEquals(new View(100, 200, 150, 1f, 0f, 1f).forward(), tilted.forward(), 1e-12, "as a level pinhole does");
+    assertEquals(-Math.sin(0.5), new View(100, 200, 150, 1f, 0.5f, 1f).forward()[2], 1e-12, "a pinhole pitches");
+    assertEquals(-Math.sin(0.5), new View(100, 200, 150, 1f, 0.5f, 1f, Camera.Lens.NORMAL).forward()[2], 1e-12,
+        "so does Depth of field");
+
+    // digests: a pinhole view's is what it was, so cached references keep their names
+    assertEquals("a342ac77", ComparisonCases.EXAMPLE7_LAMPS.digest(), "-v<digest> of the cached example7-lamps-* files");
+    assertEquals("ad3c0623", ComparisonCases.ALPS_HOTEL_LAMPS.digest(), "of the cached alps-hotel-lamps-night files");
+    for (Case comparison : cases) {
+      View view = comparison.view();
+      if (view != null && view.lens() == Camera.Lens.PINHOLE) {
+        assertEquals(new View(view.xCm(), view.yCm(), view.zCm(), view.yaw(), view.pitch(), view.fieldOfView()).digest(),
+            view.digest(), comparison.id() + ": a pinhole view's digest is the six-argument one's");
+      }
+    }
+    View pinhole = new View(100, 200, 150, 1f, 0.5f, 1f);
+    View sameCameraNormal = new View(100, 200, 150, 1f, 0.5f, 1f, Camera.Lens.NORMAL);
+    View sameCameraSpherical = new View(100, 200, 150, 1f, 0.5f, 1f, Camera.Lens.SPHERICAL);
+    assertEquals(pinhole.digest(), new View(100, 200, 150, 1f, 0.5f, 1f, Camera.Lens.PINHOLE).digest(),
+        "the seven-argument constructor with the pinhole is the six-argument one");
+    assertNotEquals(pinhole.digest(), sameCameraNormal.digest(), "a lens changes the digest");
+    assertNotEquals(pinhole.digest(), sameCameraSpherical.digest());
+    assertNotEquals(sameCameraNormal.digest(), sameCameraSpherical.digest(), "each lens its own");
+    assertNotEquals(pinhole, sameCameraNormal, "the same camera by another lens is another view");
+    assertEquals(sameCameraNormal, new View(100, 200, 150, 1f, 0.5f, 1f, Camera.Lens.NORMAL));
+
+    Set<String> names = new HashSet<String>();
+    for (Case comparison : cases) {
+      assertTrue(names.add(comparison.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)),
+          comparison.id() + ": its own reference name");
+    }
+    assertTrue(dof.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)
+        .endsWith("-day-home-v" + dof.view().digest()));
+    // Depth of field and the panorama share Example7's day and the observer camera's position, not its view or its lens
+    assertNotEquals(dof.view().digest(), panorama.view().digest());
+  }
+
+  /**
    * Suhayb, 25 Nov 2026: {@code modern-flat-lamps-night} is left out of Plan 4, because SunFlow's reference was stopped
    * three times by its time caps and never finished. A run with the case in {@code all()} would wait on that reference
    * until the timeout killed the JVM, and the case after it ({@code alps-hotel-lamps-night}) would never be exported. Its
@@ -244,16 +367,22 @@ class ComparisonCasesWinTest {
   }
 
   /**
-   * A lamp case puts the clone's observer camera at its view and makes it the home's camera, before the variant sets the
-   * time: Alps Hotel is saved from its top camera, whose time the observer camera does not share, so the night hour must
-   * land on the date of the camera the home was saved with. The open home, its cameras and its file are never touched.
+   * A case with a view puts the clone's observer camera at its view, with its lens, and makes it the home's camera, before
+   * the variant sets the time: Alps Hotel is saved from its top camera, whose time the observer camera does not share, so
+   * the night hour must land on the date of the camera the home was saved with. The open home, its cameras and its file are
+   * never touched. The lamp cases and the kitchen pendant have the Default lens (lamp_views.py measures a pinhole), the two
+   * lens cases theirs.
    */
   @Test
   @Tag("UC-41")
   @Tag("AC-11-4")
-  void UC_41_aLampCaseSetsTheObserverCameraOnTheCloneOnly() throws Exception {
+  @Tag("AC-16-1")
+  @Tag("AC-16-2")
+  void UC_41_aCaseWithAViewSetsTheObserverCameraAndItsLensOnTheCloneOnly() throws Exception {
     List<Case> cases = ComparisonCases.all(GOLDEN);
-    for (String id : LAMP_CASES) {
+    List<String> viewCases = new ArrayList<String>(LAMP_CASES);
+    viewCases.addAll(LENS_CASES);
+    for (String id : viewCases) {
       Case lamps = find(cases, id);
       View view = lamps.view();
       String sha256 = PackageCheck.sha256(lamps.homeFile());
@@ -279,7 +408,9 @@ class ComparisonCasesWinTest {
       assertEquals(view.yaw(), applied.getYaw(), 0f, id + ": yaw");
       assertEquals(view.pitch(), applied.getPitch(), 0f, id + ": pitch");
       assertEquals(view.fieldOfView(), applied.getFieldOfView(), 0f, id + ": field of view");
-      assertEquals(Camera.Lens.PINHOLE, applied.getLens(), id + ": a pinhole, as lamp_views.py measures");
+      assertEquals(view.lens(), applied.getLens(), id + ": the view's lens");
+      assertEquals(LENS_CASES.contains(id) ? lensOf(id) : Camera.Lens.PINHOLE, applied.getLens(),
+          id + ": the lens its case is named for");
       Calendar wallClock = new GregorianCalendar(TimeZone.getTimeZone("UTC"));
       wallClock.setTimeInMillis(applied.getTime());
       if (lamps.isNight()) {
@@ -301,6 +432,11 @@ class ComparisonCasesWinTest {
       assertEquals(savedTime, savedWith.getTime(), id + ": and its time");
       assertEquals(sha256, PackageCheck.sha256(lamps.homeFile()), id + ": the home file is untouched");
     }
+  }
+
+  /** The lens of one of {@link #LENS_CASES}: Depth of field is SH3D's NORMAL lens. */
+  private static Camera.Lens lensOf(String id) {
+    return "example7-dof".equals(id) ? Camera.Lens.NORMAL : Camera.Lens.SPHERICAL;
   }
 
   /** x, y, z, yaw, pitch and field of view of a camera. */

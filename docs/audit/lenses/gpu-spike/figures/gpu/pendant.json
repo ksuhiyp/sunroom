@@ -1,0 +1,98 @@
+{
+ "info": {
+  "device": "gpu",
+  "no_clamp": false,
+  "gpu": "NVIDIA GeForce RTX 3070 Ti",
+  "luxcore": "2.10.1",
+  "optix": true,
+  "python": "3.13.17",
+  "platform": "win32"
+ },
+ "package": "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\compare\\plan7-spike-20261129-005225\\pendant\\gpu\\scene.sh3d_render.json",
+ "spp_override": null,
+ "done": {
+  "type": "done",
+  "device": "gpu",
+  "deviceName": "NVIDIA GeForce RTX 3070 Ti",
+  "samples": 78,
+  "times": {
+   "load_s": 6.445,
+   "start_s": 1.458,
+   "firstSample_s": 6.334,
+   "render_s": 13.73,
+   "denoise_s": 1.544
+  },
+  "vramPeakMB": 3925,
+  "notes": [],
+  "code": null,
+  "message": null
+ },
+ "pixels": {
+  "differ_gpu_glow_on_vs_off": 7455,
+  "pixel_set": 3694,
+  "plan6_counted": [
+   7431,
+   3694
+  ],
+  "differ_codes_over": 29,
+  "emission_differs_by_half": 8260,
+  "emission_differs_and_sky_mask_ge_half": 3632,
+  "png_differs_at_all": 727426,
+  "bbox_x0_y0_x1_y1": [
+   358,
+   354,
+   627,
+   443
+  ]
+ },
+ "m2_minus_m1_over_glow_off_mark": {
+  "median_by_channel": {
+   "red": 0.430626,
+   "green": 0.770206,
+   "blue": 1.071652
+  },
+  "median_of_max_channel": 1.071652,
+  "ratio_of_medians_green": 0.779748,
+  "median_m1": 0.0,
+  "median_m2": 0.087189,
+  "median_glow_off_mark": 0.111628
+ },
+ "stop_glass_share_of_set": 0.990796,
+ "g_over_e_on_the_shade": {
+  "mask_ge_0.99": {
+   "pixels": 3210,
+   "median": 1.0,
+   "sum_ratio": 1.18029,
+   "share_within_2pct": 0.96947
+  },
+  "mask_ge_0.5": {
+   "pixels": 3660,
+   "median": 1.0,
+   "sum_ratio": 0.635239,
+   "share_within_2pct": 0.942623
+  }
+ },
+ "ist_minus_g_minus_e_over_glow_off_emission": {
+  "median_set": 1.194325,
+  "ratio_of_sums_set": 1.18353,
+  "median_set_and_stop_glass_ge_0.99": 1.20873,
+  "ratio_of_sums_stop_glass_ge_0.99": 1.209902,
+  "median_set_and_stop_glass_ge_0.5": 1.195382,
+  "ist_filled_share_of_set": 0.998376
+ },
+ "one_minus_alpha_over_glow_off_coverage": {
+  "median": 0.567901,
+  "mean": 0.581449,
+  "median_stop_glass_part": 0.567901
+ },
+ "m2_outside_stop_glass": {
+  "mean_green": 0.007683,
+  "share_above_0.05": 0.014344,
+  "stop_glass_pixels": 8208
+ },
+ "plan6_gpu_run": {
+  "vramPeakMB": 3661,
+  "render_s": 11.473,
+  "samples": 67
+ }
+}

@@ -38,9 +38,11 @@ import sh3dgpu.exporter.PackageCheck;
  * a low sun ({@link #LOW_SUN}, golden-hour warmth) and dusk with the lamps on ({@link #DUSK}, mixed light); since
  * Plan 6 a third, twilight with the lamps on ({@link #TWILIGHT}, the sun 2 degrees below the horizon: a lamp-lit
  * dusk); and since Plan 4 four lamp cases, each with a {@link View} that aims the camera at lamps (spec §5.7; chosen with
- * tools/lamp_views.py): Example7 by night and by day, Modern Flat by night and Alps Hotel by night. A variant or a view
- * changes the snapshot clone only, never the home or its file. {@link #calibration}
- * gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
+ * tools/lamp_views.py): Example7 by night and by day, Modern Flat by night and Alps Hotel by night; since Plan 7 the
+ * kitchen pendant by day ({@link #EXAMPLE7_PENDANT}, a lamp case by its view) and, last, two lens cases (spec §6.6):
+ * Example7 through SH3D's Depth of field lens ({@link #EXAMPLE7_DOF}) and as a Spherical panorama
+ * ({@link #EXAMPLE7_PANORAMA}). A variant or a view changes the snapshot clone only, never the home or its file.
+ * {@link #calibration} gives the calibration homes of contract §8 instead ({@link CalibrationScenes}).
  *
  * <p>Vendor citations are under vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/.
  */
@@ -115,6 +117,31 @@ public final class ComparisonCases {
   /** Alps Hotel's dining hall, from its east end: three pendants (open shade, 168, 380 and 172 px, the nearest tall). */
   static final View ALPS_HOTEL_LAMPS = new View(1524, 396, 145, 2.3499f, -0.05f, 1.2217f);
 
+  // Plan 7's views (spec §6.6, §7). The pendant is the kitchen pendant of Plan 6's log, a view of the PENDANT package
+  // (compare run 20261127-041543, plan6-sky-behind-glass): the sky behind glowing glass is judged on it by day. The two lens
+  // views are Example7's, the Depth of field one chosen with docs/audit/lenses/dof_view.py.
+
+  /**
+   * The kitchen pendant: Example7's kitchen from (6.0, -4.6, 1.75) m, looking at (6.87, -2.08, 1.9) m, 45 degrees wide.
+   * The numbers are the {@code camera.sh3d} block of the {@code PENDANT} package.
+   */
+  static final View EXAMPLE7_PENDANT = new View(600, 460, 175, -2.8091664f, -0.0562058f, 0.7853982f);
+  /**
+   * Example7's dining area for Depth of field: from (1.5, -6.1, 1.45) m, 1.45 m up and tilted 23 degrees down, across the
+   * dining table (its near end under 1 m from the lens, the lens's focus distance being 2.5 m, {@code CameraExporter}) and
+   * the living room, to the window wall. Chosen with {@code docs/audit/lenses/dof_view.py} on the package of the 27 Nov 2026
+   * run (renderer 0.8.0's CPU, 128 x 96, 4 samples, LuxCore's DEPTH): 2.0 % of the pixels nearer than 1 m and 22.3 % beyond
+   * 5 m (the bars of spec §6.6: 1 % and 10 %). Example7's own observer camera, which the spec prefers, has no pixel
+   * nearer than 1 m (0 %; 51.4 % beyond 5 m), so it is not used.
+   */
+  static final View EXAMPLE7_DOF = new View(150, 610, 145, 3.6f, 0.4f, 1.0995574f, Camera.Lens.NORMAL);
+  /**
+   * Example7's observer camera as a panorama: its position, yaw and field of view, with pitch 0 (a Spherical image is
+   * drawn level, PhotoRenderer:605-609, {@link View#forward}). The field of view is not used by that lens.
+   */
+  static final View EXAMPLE7_PANORAMA = new View(86.18587, 631.01831, 164.0, 47.876831f, 0f, 1.0995574f,
+      Camera.Lens.SPHERICAL);
+
   private ComparisonCases() {
   }
 
@@ -140,8 +167,9 @@ public final class ComparisonCases {
     }
 
     /**
-     * A lamp case: as {@link #Case(String, Path, String, String, Boolean)}, with {@code view}, where the clone's observer
-     * camera is put and made the home's camera ({@link #applyTo}).
+     * A case with a view (a lamp case, the kitchen pendant, a lens case): as
+     * {@link #Case(String, Path, String, String, Boolean)}, with {@code view}, where the clone's observer camera is put,
+     * with the view's lens, and made the home's camera ({@link #applyTo}).
      */
     public Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights, View view) {
       this(id, homeFile, sha256, variant, ceilingLights, null, Objects.requireNonNull(view, "view"));
@@ -204,7 +232,7 @@ public final class ComparisonCases {
       return calibration;
     }
 
-    /** The view that aims the camera at lamps, or null for the home's own camera. */
+    /** The view that sets the camera (at lamps, at the pendant, through a lens), or null for the home's own camera. */
     public View view() {
       return view;
     }
@@ -229,9 +257,9 @@ public final class ComparisonCases {
     /**
      * Applies the view, the variant and the ceiling setting to {@code clone}, the snapshot clone (never the open home).
      * View: first, so that the variant's time lands on the camera the home will use: the observer camera, which takes
-     * the view's position and angles and a pinhole lens (lamp_views.py measures a pinhole) and the date and time of the
-     * camera the home was saved with (Alps Hotel is saved from its top camera, whose time the observer camera does not
-     * share), and becomes the home's camera. Night:
+     * the view's position, angles and lens (a pinhole for the lamp views, which lamp_views.py measures; Depth of field or
+     * Spherical for the lens cases) and the date and time of the camera the home was saved with (Alps Hotel is saved from
+     * its top camera, whose time the observer camera does not share), and becomes the home's camera. Night:
      * the clone's camera, the one SunFlow and the exporter render, is set to {@link #NIGHT_HOUR}:00 on its own date.
      * SH3D stores a camera time as the compass zone's wall clock read in a UTC calendar ({@code Camera.getTime},
      * converted with {@code Camera.convertTimeToTimeZone}, model/Camera.java:291-303), so the hour is set in UTC.
@@ -242,7 +270,7 @@ public final class ComparisonCases {
       if (view != null) {
         ObserverCamera observer = clone.getObserverCamera();
         observer.setTime(clone.getCamera().getTime());
-        observer.setLens(Camera.Lens.PINHOLE);
+        observer.setLens(view.lens());
         observer.setX((float) view.xCm());
         observer.setY((float) view.yCm());
         observer.setZ((float) view.zCm());
@@ -283,7 +311,8 @@ public final class ComparisonCases {
    * {@code pitch} and {@code fieldOfView} (the horizontal one) in <b>radians</b>, as {@code Camera.setYaw},
    * {@code setPitch} and {@code setFieldOfView} take them (a negative pitch looks up). {@code tools/lamp_views.py --view
    * X_CM,Y_CM,Z_CM,YAW,PITCH,FOV} takes the same six numbers in the same units, so a view measured there is typed here
-   * unchanged.
+   * unchanged. A view also has the camera's {@link Camera.Lens}: the Default lens ({@code PINHOLE}) unless it is made with
+   * another.
    */
   public static final class View {
     private final double xCm;
@@ -292,8 +321,14 @@ public final class ComparisonCases {
     private final float yaw;
     private final float pitch;
     private final float fieldOfView;
+    private final Camera.Lens lens;
 
+    /** A view through the Default lens ({@link Camera.Lens#PINHOLE}). */
     public View(double xCm, double yCm, double zCm, float yaw, float pitch, float fieldOfView) {
+      this(xCm, yCm, zCm, yaw, pitch, fieldOfView, Camera.Lens.PINHOLE);
+    }
+
+    public View(double xCm, double yCm, double zCm, float yaw, float pitch, float fieldOfView, Camera.Lens lens) {
       if (!(fieldOfView > 0 && fieldOfView < Math.PI)) {
         throw new IllegalArgumentException("Field of view " + fieldOfView + " rad is outside (0, pi)");
       }
@@ -303,6 +338,7 @@ public final class ComparisonCases {
       this.yaw = yaw;
       this.pitch = pitch;
       this.fieldOfView = fieldOfView;
+      this.lens = Objects.requireNonNull(lens, "lens");
     }
 
     public double xCm() {
@@ -329,20 +365,34 @@ public final class ComparisonCases {
       return fieldOfView;
     }
 
+    /** The lens the camera is drawn through: {@code PINHOLE} (Default), {@code NORMAL} (Depth of field), {@code SPHERICAL}. */
+    public Camera.Lens lens() {
+      return lens;
+    }
+
     /** The camera's position in the package's frame, metres, as the exporter writes {@code camera.position}. */
     public double[] position() {
       return new double[] {xCm / 100, -yCm / 100, zCm / 100};
     }
 
-    /** The camera's forward direction in the package's frame, as the exporter writes {@code camera.forward}. */
+    /**
+     * The camera's forward direction in the package's frame, as the exporter writes {@code camera.forward}: a Spherical
+     * lens looks level whatever the pitch (SH3D draws a panorama with pitch 0, PhotoRenderer:605-609).
+     */
     public double[] forward() {
-      return new double[] {-Math.sin(yaw) * Math.cos(pitch), -Math.cos(yaw) * Math.cos(pitch), -Math.sin(pitch)};
+      double drawnPitch = lens == Camera.Lens.SPHERICAL ? 0 : pitch;
+      return new double[] {-Math.sin(yaw) * Math.cos(drawnPitch), -Math.cos(yaw) * Math.cos(drawnPitch),
+          -Math.sin(drawnPitch)};
     }
 
-    /** Eight hex digits of the SHA-256 of the six numbers: part of a lamp case's SunFlow reference name. */
+    /**
+     * Eight hex digits of the SHA-256 of the six numbers, and of the lens's name unless it is the Default lens: part of
+     * a SunFlow reference's name. A pinhole view's digest is what it was before lenses, so every cached reference keeps
+     * its name; the same camera through another lens is another image and has another digest.
+     */
     public String digest() {
       String numbers = String.format(Locale.ROOT, "%.4f,%.4f,%.4f,%.6f,%.6f,%.6f", xCm, yCm, zCm, yaw, pitch,
-          fieldOfView);
+          fieldOfView) + (lens == Camera.Lens.PINHOLE ? "" : "," + lens.name());
       try {
         byte[] hash = MessageDigest.getInstance("SHA-256").digest(numbers.getBytes(StandardCharsets.UTF_8));
         StringBuilder hex = new StringBuilder();
@@ -367,7 +417,8 @@ public final class ComparisonCases {
 
     @Override
     public String toString() {
-      return String.format(Locale.ROOT, "view %.1f,%.1f,%.1f,%.4f,%.4f,%.4f", xCm, yCm, zCm, yaw, pitch, fieldOfView);
+      return String.format(Locale.ROOT, "view %.1f,%.1f,%.1f,%.4f,%.4f,%.4f", xCm, yCm, zCm, yaw, pitch, fieldOfView)
+          + (lens == Camera.Lens.PINHOLE ? "" : " " + lens.name());
     }
   }
 
@@ -409,9 +460,12 @@ public final class ComparisonCases {
   /**
    * Every comparison case, in order: the required golden homes, the local homes, then {@code example7-night},
    * {@code modern-flat-night}, {@code modern-flat-ceiling-off}, {@code modern-flat-night-ceiling-off},
-   * {@code example7-low-sun}, {@code example7-dusk}, {@code example7-twilight} and the three lamp cases, each with
+   * {@code example7-low-sun}, {@code example7-dusk}, {@code example7-twilight} and the lamp cases, each with
    * its {@link View}:
-   * {@code example7-lamps-night}, {@code example7-lamps-day} (the same view by day) and {@code alps-hotel-lamps-night}.
+   * {@code example7-lamps-night}, {@code example7-lamps-day} (the same view by day), {@code alps-hotel-lamps-night} and,
+   * since Plan 7, {@code example7-pendant-day} (the kitchen pendant by day, for the sky behind glowing glass); then the
+   * two lens cases, by day with the home's own ceiling setting: {@code example7-dof} (Depth of field) and
+   * {@code example7-panorama} (Spherical). That is eighteen cases with {@code rent-A9}.
    * {@code modern-flat-lamps-night} is not among them ({@link #MODERN_FLAT_LAMPS}).
    *
    * @param goldenDir sunroom.golden: the golden homes, {@code scenes.json} and, if there is one,
@@ -447,7 +501,10 @@ public final class ComparisonCases {
         new Case(EXAMPLE7 + "-lamps-night", example7.homeFile(), example7.sha256(), NIGHT, null, EXAMPLE7_LAMPS),
         new Case(EXAMPLE7 + "-lamps-day", example7.homeFile(), example7.sha256(), DAY, null, EXAMPLE7_LAMPS),
         new Case(ALPS_HOTEL + "-lamps-night", alpsHotel.homeFile(), alpsHotel.sha256(), NIGHT, null,
-            ALPS_HOTEL_LAMPS)));
+            ALPS_HOTEL_LAMPS),
+        new Case(EXAMPLE7 + "-pendant-day", example7.homeFile(), example7.sha256(), DAY, null, EXAMPLE7_PENDANT),
+        new Case(EXAMPLE7 + "-dof", example7.homeFile(), example7.sha256(), DAY, null, EXAMPLE7_DOF),
+        new Case(EXAMPLE7 + "-panorama", example7.homeFile(), example7.sha256(), DAY, null, EXAMPLE7_PANORAMA)));
 
     Set<String> ids = new HashSet<String>();
     for (Case comparison : cases) {
@@ -477,9 +534,9 @@ public final class ComparisonCases {
 
   /**
    * The image shape SH3D's photo panel uses for {@code lens} (swing/PhotoPanel.java:829-835), for both engines:
-   * {@link #WIDTH} x {@link #HEIGHT}, a fisheye square, a spherical one 2:1. Until the GPU renders these lenses
-   * (Plan 3), a fisheye or spherical case compares SunFlow's lens image with a GPU pinhole one of the same shape:
-   * its brightness is judged, not its framing.
+   * {@link #WIDTH} x {@link #HEIGHT}, a fisheye square, a spherical one 2:1. The GPU draws the Depth of field and
+   * Spherical lenses since renderer 0.8.0 (Plan 7), so the panorama case compares two panoramas of one shape; a Fisheye
+   * is still drawn by the GPU as the Default lens at the square image (TH-25).
    *
    * @return {width, height}
    */

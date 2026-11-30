@@ -1,0 +1,154 @@
+{
+ "info": {
+  "device": "gpu",
+  "no_clamp": false,
+  "gpu": "NVIDIA GeForce RTX 3070 Ti",
+  "luxcore": "2.10.1",
+  "optix": true,
+  "python": "3.13.17",
+  "platform": "win32"
+ },
+ "size": [
+  280,
+  140
+ ],
+ "spp": 256,
+ "stats": {
+  "full": {
+   "render_s": 1.884,
+   "vram_peak_mb": 3485,
+   "vram_idle_mb": 2553,
+   "samples": 1118
+  },
+  "two_material_masks": null,
+  "material_mask_alone": {
+   "render_s": 1.847,
+   "vram_peak_mb": 3483,
+   "vram_idle_mb": 2553,
+   "samples": 916
+  },
+  "no_bulb_glow": {
+   "render_s": 2.019,
+   "vram_peak_mb": 3485,
+   "vram_idle_mb": 2553,
+   "samples": 1210
+  }
+ },
+ "regions": {
+  "stop-glass": {
+   "m1": 0.0,
+   "m2": 0.599997,
+   "m2_minus_m1": 0.599997,
+   "m2_max": 0.599997,
+   "unlit_mask_4242_index0": 0.0,
+   "object_mask_4243": 1.0,
+   "ist": 4539.674805,
+   "g": 0.0,
+   "e": 0.0,
+   "g_over_e": 0.0,
+   "g_minus_e": 0.0,
+   "material_mask_4243_alone_index0": 1.0,
+   "alpha": 0.0
+  },
+  "band": {
+   "m1": 0.0,
+   "m2": 0.599997,
+   "m2_minus_m1": 0.599997,
+   "m2_max": 0.599997,
+   "unlit_mask_4242_index0": 0.0,
+   "object_mask_4243": 1.0,
+   "ist": 4296.76416,
+   "g": 2172.668213,
+   "e": 2172.668213,
+   "g_over_e": 1.0,
+   "g_minus_e": 0.0,
+   "material_mask_4243_alone_index0": 1.0,
+   "alpha": 0.0
+  },
+  "bulb": {
+   "m1": 0.0,
+   "m2": 0.599997,
+   "m2_minus_m1": 0.599997,
+   "m2_max": 0.599997,
+   "unlit_mask_4242_index0": 0.0,
+   "object_mask_4243": 1.0,
+   "ist": 7240.68457,
+   "g": 4975.800293,
+   "e": 2172.668213,
+   "g_over_e": 2.29018,
+   "g_minus_e": 2803.132324,
+   "material_mask_4243_alone_index0": 1.0,
+   "alpha": 0.0
+  },
+  "open sky": {
+   "m1": 1.000012,
+   "m2": 1.000012,
+   "m2_minus_m1": 0.0,
+   "m2_max": 1.000012,
+   "unlit_mask_4242_index0": 0.0,
+   "object_mask_4243": 0.0,
+   "ist": 0.0,
+   "g": 0.0,
+   "e": 7499.219727,
+   "g_over_e": 0.0,
+   "g_minus_e": -7499.219727,
+   "material_mask_4243_alone_index0": 0.0,
+   "alpha": 0.0
+  },
+  "mirror": {
+   "m1": 0.0,
+   "m2": 0.900009,
+   "m2_minus_m1": 0.900009,
+   "m2_max": 0.900009,
+   "unlit_mask_4242_index0": 0.0,
+   "object_mask_4243": 0.0,
+   "ist": 0.0,
+   "g": 0.0,
+   "e": 0.0,
+   "g_over_e": 0.0,
+   "g_minus_e": 0.0,
+   "material_mask_4243_alone_index0": 0.0,
+   "alpha": 1.0
+  },
+  "panel": {
+   "m1": 0.0,
+   "m2": 0.0,
+   "m2_minus_m1": 0.0,
+   "m2_max": 0.0,
+   "unlit_mask_4242_index0": 1.0,
+   "object_mask_4243": 0.0,
+   "ist": 0.0,
+   "g": 0.0,
+   "e": 5.6e-05,
+   "g_over_e": 0.0,
+   "g_minus_e": -5.6e-05,
+   "material_mask_4243_alone_index0": 0.0,
+   "alpha": 1.0
+  },
+  "floor": {
+   "m1": 0.0,
+   "m2": 0.017052,
+   "m2_minus_m1": 0.017052,
+   "m2_max": 0.044,
+   "unlit_mask_4242_index0": 0.0,
+   "object_mask_4243": 0.0,
+   "ist": 0.0,
+   "g": 0.0,
+   "e": 0.0,
+   "g_over_e": 0.0,
+   "g_minus_e": 0.0,
+   "material_mask_4243_alone_index0": 0.0,
+   "alpha": 1.0
+  }
+ },
+ "errors": {
+  "MATERIAL_ID_MASK 4242 then 4243": "RuntimeError: PathOCL supports only 1 MATERIAL_ID_MASK"
+ },
+ "bulb": {
+  "ist_share_from_difference": 2803.144043,
+  "g_minus_e": 2803.132324,
+  "g_minus_e_over_ist_share": 0.999996,
+  "ist_without_bulb_glow": 4437.540527,
+  "ist_with_bulb_glow": 7240.68457
+ }
+}

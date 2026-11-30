@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-"""The linear image of a job, `final.npz`: the pixels of `final.exr` with what is needed to tone them again.
+"""The linear image of a job, `final.npz`: the pixels of `final.exr` (a denoised Spherical job's are its wrapped denoise,
+which `final.exr` cannot hold: engine.wrapped_denoise) with what is needed to tone them again.
 
 `radiance` is scene-referred and linear, (height, width, 3) float32 with the top row first (LuxCore's own buffers are
 bottom-up). `unlit_mask` (height, width) and `unlit_colour` (height, width, 3) are the layers of the unlit materials,
@@ -26,6 +27,12 @@ horizon (sky_factors.paint_factor), 1 above it; tone.py applies it, so a re-tone
 the windows as the job did. It is None, and left out of the file, for an image without sky layers and in every file of
 0.6.0 and before, which load it as None and tone as they did (the picture as it is).
 
+Since renderer 0.8.0 (Plan 7, BL-001) a job whose scene draws its sky picture by day and has a lamp's glowing glass records
+`sky_glow` (height, width, 3) float32, optional: the glow G of that glass (and of any glow seen through it) where the sky is
+seen behind it, 0 elsewhere (sky_layers.read_sky_layers). tone.display takes it out of the radiance there and adds it back
+over the painted sky, so a re-tone shows the glow as the job did. It is None, and left out of the file, for every other
+image and in every file of 0.7.0 and before, which load it as None and tone as they did.
+
 The file is a plain NumPy archive, uncompressed (reading it back at 1024 x 768 takes 4 ms, compressing would cost far
 more than it saves) and without pickled objects. A layer that is None is left out of it, and loads as None.
 """
@@ -36,7 +43,8 @@ from pathlib import Path
 
 import numpy as np
 
-_LAYERS = ("unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance", "sky_transmission")  # optional
+_LAYERS = ("unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance", "sky_transmission",
+           "sky_glow")  # optional
 
 
 @dataclass
@@ -52,7 +60,8 @@ class LinearImage:
     white_point: np.ndarray | None = None
     metered_luminance: float | None = None
     tone_record: dict | None = None
-    sky_paint_factor: float | None = None  # last, so callers that pass the fields in order keep working
+    sky_paint_factor: float | None = None  # after the others, so callers that pass the fields in order keep working
+    sky_glow: np.ndarray | None = None  # since 0.8.0, after sky_paint_factor for the same reason
 
     def save(self, path: Path) -> None:
         """Writes the archive next to `path` and moves it over `path` in one step, so a reader sees the old file or the

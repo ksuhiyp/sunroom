@@ -1,5 +1,5 @@
 {
- "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1); Plan 5 Task 4's four noise crops (IQ1 to IQ3, at 3x, so a dot is judged at full size) and IQ3 on the two sofa crops (the boxes are in the 1024 x 768 comparison images: the wall and window boxes of Example7 are the diagnosis's, Modern Flat's white wall [826, 200, 986, 300] and its sofa weave [350, 670, 550, 768] were picked on the 25 Nov run 20261125-024031's gpu-auto.png, clear of plant, picture, ceiling edge and arch); Plan 6 Task 8's twilight crops (`tw-lampwall`, the `dk-lampwall` box, and the whole frame `tw-full`, both of `example7-twilight`: the sun 2° below the horizon, the ceiling light on; `dk-full` gains EX5, which is judged on whole frames; Plan 6 Task 12: `ls-full` gains EX1 (the exposure of the low-sun case is judged on its whole frame) and `l7n-sconce-left` gains IQ1 (noise in a lamp-lit pool))",
+ "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1); Plan 5 Task 4's four noise crops (IQ1 to IQ3, at 3x, so a dot is judged at full size) and IQ3 on the two sofa crops (the boxes are in the 1024 x 768 comparison images: the wall and window boxes of Example7 are the diagnosis's, Modern Flat's white wall [826, 200, 986, 300] and its sofa weave [350, 670, 550, 768] were picked on the 25 Nov run 20261125-024031's gpu-auto.png, clear of plant, picture, ceiling edge and arch); Plan 6 Task 8's twilight crops (`tw-lampwall`, the `dk-lampwall` box, and the whole frame `tw-full`, both of `example7-twilight`: the sun 2° below the horizon, the ceiling light on; `dk-full` gains EX5, which is judged on whole frames; Plan 6 Task 12: `ls-full` gains EX1 (the exposure of the low-sun case is judged on its whole frame) and `l7n-sconce-left` gains IQ1 (noise in a lamp-lit pool)); Plan 7 Task 11's eight verdict crops (`p7-*`, each with a `verdict` id and no rules; `look_pages.py` writes them on `7-lenses.html` from the `verdicts` block): `p7-pendant` is the kitchen pendant of `example7-pendant-day` against the garden door, the bounding box of the Plan 7 spike's pendant pixels (x 358 to 627, y 354 to 443 at 1024 x 768) with 20 px more on each side; the Depth of field crops of `example7-dof` (the view (150, 610, 145) cm, yaw 3.6, pitch 0.4) were placed on a CPU depth image of its package (the near end of the dining table, nearer than 1 m along the bottom edge; the window wall at the top left, beyond 5 m) and the panorama's of `example7-panorama` (1024 x 512, the horizon on row 256) on a CPU panorama of it (the horizon beside the left edge, where the seam is; the windows in front of the camera): Task 14 Step 1 checked them on the run 20261129-231803's own images: the pendant, the far wall and the panorama's two boxes hold what their verdicts need; the near box moved from [480, 600, 800, 768], a dark tabletop with a fork's tip, to [520, 560, 840, 768], which holds the whole fork, the plate's edge and the table's end (the strip nearer than 1 m along the bottom edge, x 455 to 760 from y 704); each verdict has a whole frame at scale 1",
  "crops": [
   {
    "id": "e7-bricks",
@@ -863,6 +863,149 @@
    "curveRound": false,
    "teach": [],
    "scale": 3
+  },
+  {
+   "id": "p7-pendant",
+   "case": "example7-pendant-day",
+   "box": [
+    338,
+    334,
+    648,
+    464
+   ],
+   "title": "Kitchen pendant by day: the shade against the garden door",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "pendant"
+  },
+  {
+   "id": "p7-pendant-full",
+   "case": "example7-pendant-day",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Kitchen pendant by day: the whole frame",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "pendant",
+   "scale": 1
+  },
+  {
+   "id": "p7-dof-near",
+   "case": "example7-dof",
+   "box": [
+    520,
+    560,
+    840,
+    768
+   ],
+   "title": "Depth of field: the near end of the dining table, the fork and the table's edge, about 1 m",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "dof"
+  },
+  {
+   "id": "p7-dof-far",
+   "case": "example7-dof",
+   "box": [
+    60,
+    0,
+    380,
+    180
+   ],
+   "title": "Depth of field: the window wall, beyond 5 m",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "dof"
+  },
+  {
+   "id": "p7-dof-full",
+   "case": "example7-dof",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Depth of field: the whole frame (in focus at 2.5 m)",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "dof",
+   "scale": 1
+  },
+  {
+   "id": "p7-pano-horizon",
+   "case": "example7-panorama",
+   "box": [
+    0,
+    196,
+    320,
+    316
+   ],
+   "title": "Panorama: the horizon beside the left edge, where the seam is",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "panorama"
+  },
+  {
+   "id": "p7-pano-windows",
+   "case": "example7-panorama",
+   "box": [
+    340,
+    180,
+    660,
+    320
+   ],
+   "title": "Panorama: the windows in front of the camera, with the painted sky",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "panorama"
+  },
+  {
+   "id": "p7-pano-full",
+   "case": "example7-panorama",
+   "box": [
+    0,
+    0,
+    1024,
+    512
+   ],
+   "title": "Panorama: the whole frame (1024 x 512)",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "panorama",
+   "scale": 1
+  }
+ ],
+ "verdicts": [
+  {
+   "id": "pendant",
+   "title": "The pendant against the garden door (BL-001)",
+   "see": "Through the teal shade you see the garden and the sky behind it, tinted by the glass, with the glow on top, and no darker than in the GPU glow off column.",
+   "notSee": "A flat pale patch, the sky missing, a dark halo round the shade, or the glow gone."
+  },
+  {
+   "id": "dof",
+   "title": "Depth of field (AC-16-1)",
+   "see": "In focus at about 2.5 m, nearer and farther things blurred about as SunFlow blurs them, the windows clean at their edges.",
+   "notSee": "No blur, blur in the wrong places, or a halo at the window rims. More grain in the blurred parts is noted, not a fail."
+  },
+  {
+   "id": "panorama",
+   "title": "Panorama (AC-16-2, AC-05-1)",
+   "see": "A level horizon on the middle row, the windows showing the painted sky, nothing cut off at the edges. The seam and the panorama tags are judged in the viewer page, on the saved file.",
+   "notSee": "A tilted or wavy horizon, grey windows, a hard edge where the left and right sides meet."
   }
  ]
 }

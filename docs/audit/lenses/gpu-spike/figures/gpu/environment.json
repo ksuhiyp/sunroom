@@ -1,0 +1,117 @@
+{
+ "info": {
+  "device": "gpu",
+  "no_clamp": false,
+  "gpu": "NVIDIA GeForce RTX 3070 Ti",
+  "luxcore": "2.10.1",
+  "optix": true,
+  "python": "3.13.17",
+  "platform": "win32"
+ },
+ "spp": 32,
+ "sizes": {
+  "1024x512": {
+   "stats": {
+    "render_s": 2.17,
+    "vram_peak_mb": 3392,
+    "vram_idle_mb": 2553,
+    "samples": 123
+   },
+   "horizon_row_median": 256.0,
+   "horizon_row_min": 255.981705,
+   "horizon_row_max": 256.017853,
+   "columns_without_crossing": 0,
+   "expected_h_over_2": 256.0,
+   "offset_from_h_over_2": 0.0,
+   "red_patch_centroid_xy": [
+    511.994457,
+    170.374169
+   ],
+   "green_patch_centroid_xy": [
+    767.978936,
+    170.354767
+   ],
+   "expected_red_x_green_x_row": [
+    512.0,
+    768.0,
+    170.666667
+   ],
+   "red_x_offset_px": -0.005543,
+   "green_x_offset_px": -0.021064,
+   "patch_row_offset_px": -0.292498
+  },
+  "64x32": {
+   "stats": {
+    "render_s": 0.247,
+    "vram_peak_mb": 2838,
+    "vram_idle_mb": 2553,
+    "samples": 512
+   },
+   "horizon_row_median": 16.0,
+   "horizon_row_min": 15.996523,
+   "horizon_row_max": 16.002092,
+   "columns_without_crossing": 0,
+   "expected_h_over_2": 16.0,
+   "offset_from_h_over_2": 0.0
+  }
+ },
+ "all_outputs_256x128": {
+  "stats": {
+   "render_s": 0.198,
+   "vram_peak_mb": 3001,
+   "vram_idle_mb": 2553,
+   "samples": 21
+  },
+  "outputs": {
+   "RGB_IMAGEPIPELINE": {
+    "finite": true,
+    "nonzero_share": 1.0
+   },
+   "RGB": {
+    "finite": true,
+    "nonzero_share": 1.0
+   },
+   "ALBEDO": {
+    "finite": true,
+    "nonzero_share": 0.625275
+   },
+   "DIRECT_DIFFUSE": {
+    "finite": true,
+    "nonzero_share": 0.624603
+   },
+   "EMISSION": {
+    "finite": true,
+    "nonzero_share": 0.40152
+   },
+   "INDIRECT_DIFFUSE": {
+    "finite": true,
+    "nonzero_share": 0.625153
+   },
+   "AVG_SHADING_NORMAL": {
+    "finite": true,
+    "nonzero_share": 0.64386
+   },
+   "BY_MATERIAL_ID[4242]": {
+    "finite": true,
+    "nonzero_share": 0.026367
+   },
+   "MATERIAL_ID_MASK[4242]": {
+    "finite": true,
+    "nonzero_share": 0.026367
+   },
+   "RADIANCE_GROUP[1]": {
+    "finite": true,
+    "nonzero_share": 0.375153
+   },
+   "INTEL_OIDN (pipeline 1)": {
+    "finite": true,
+    "nonzero_share": 0.997711,
+    "seconds": 0.073,
+    "differs_from_raw": 0.136817
+   }
+  },
+  "all_finite": true,
+  "all_filled": true,
+  "errors": []
+ }
+}

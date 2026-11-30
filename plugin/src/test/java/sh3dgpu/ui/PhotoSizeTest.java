@@ -71,11 +71,12 @@ class PhotoSizeTest {
   }
 
   @Test
-  void everyLensButThePinholeIsRenderedWithTheDefaultLens() {
+  @Tag("BL-009")
+  void BL_009_onlyTheFisheyeIsRenderedWithTheDefaultLens() {
     assertFalse(PhotoSize.rendersAsDefault(Camera.Lens.PINHOLE), "the Default lens is what is rendered");
-    assertTrue(PhotoSize.rendersAsDefault(Camera.Lens.NORMAL));
-    assertTrue(PhotoSize.rendersAsDefault(Camera.Lens.FISHEYE));
-    assertTrue(PhotoSize.rendersAsDefault(Camera.Lens.SPHERICAL));
+    assertFalse(PhotoSize.rendersAsDefault(Camera.Lens.NORMAL), "Depth of field renders (renderer 0.8.0)");
+    assertFalse(PhotoSize.rendersAsDefault(Camera.Lens.SPHERICAL), "Spherical renders (renderer 0.8.0)");
+    assertTrue(PhotoSize.rendersAsDefault(Camera.Lens.FISHEYE), "the Fisheye is still drawn as the Default lens");
   }
 
   // ---- heightFor: SH3D's rounding ----

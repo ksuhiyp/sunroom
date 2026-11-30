@@ -14,19 +14,40 @@ glass passes. The composite blends the picture's colour in by the coverage; the 
 coverage, the product (about 0.6 behind SH3D's window glass) had put the glass's undenoised reflection of the room back
 at weight 0.4 in every pane: grain of 18.5 levels on Example7's pane and 8.2 on Tiny Flat's, where Plan 2 and SunFlow
 show about 0.3.
+
+Behind a lamp's glowing glass (BL-001; Plan 7 spec section 6.1): a camera ray that crosses stop-glass counts as bounced, so
+the first marker is blind past it. When the scene draws its sky picture by day and has stop-glass, the loader adds a second
+marker (scene_loader.SKY_MARKER2_*) that a camera ray sees after a specular event too, gives every stop-glass object the
+id materials.STOP_GLASS_ID and every glow the light group scene_loader.GLOW_GROUP; the job reads three more outputs
+(`behind_glass_film_outputs`). The second marker is seen by every ray that never bounced as well, so the stop-glass part of
+the mark is the second mark past the first, where the stop-glass covers the pixel (`stop_glass_mark`). The window's mark
+and the stop-glass mark are settled apart (`coverage_and_transmission` on each: a lamp's kt x T and the window's T are not
+averaged in one box) and merged: the coverages add, clipped to 1, the transmission is their coverage-weighted mean. Behind
+the glass the sky's radiance S is the film's radiance less the glow G (EMISSION there is the glass's own glow, and the sky
+past it is not in EMISSION), and G is a layer of its own, which tone.display adds back over the painted sky.
+
+The lenses (BL-008, AC-16-1; Plan 7 spec section 6.2): the sky picture is painted along the rays of the job's own lens
+(`sky_colour.camera_rays`: the pinhole's, or the environment camera's for Spherical). A thin lens (Depth of field) blurs the
+window's edges and the sky's mark with them: the marks of an edge spread over the blur at infinity, `SkyView.rim_px` pixels
+(`lenses.blur_at_infinity_px`, 0 for every other lens), so the sun's margin and the settle reach (`coverage_and_transmission`)
+and the rebase's (`rebase_on_denoised`) grow by it. At `rim_px` 0 everything is as it was in 0.7.0. The marks are settled as
+an image's: a Spherical image's first and last columns are one seam, but a window the seam cuts is measured as two panes (the
+box sums and the distances stop at the image's edges), and the sun on the seam is left out at both edges.
 """
 import functools
 import io
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import tone
-from sunroom_render.scene_loader import SKY_MARKER_GROUP, SKY_MARKER_RADIANCE
+from sunroom_render import lenses, tone
+from sunroom_render.materials import STOP_GLASS_ID
+from sunroom_render.scene_loader import GLOW_GROUP, SKY_MARKER2_GROUP, SKY_MARKER_GROUP, SKY_MARKER_RADIANCE
 from sunroom_render.sky_colour import camera_rays, picture_along
 
 # The sun's disc is not sky (design section 6.3): LuxCore 2.10.1's `sun` at relsize 1 has the angular radius asin(sun
@@ -57,37 +78,68 @@ def sky_film_outputs(first: int, folder: Path) -> dict[str, object]:
     }
 
 
+def behind_glass_film_outputs(first: int, folder: Path) -> dict[str, object]:
+    """LuxCore film outputs `film.outputs.<first>` to `<first + 2>` for the sky behind glowing glass (BL-001), for a scene
+    whose SceneStats.sky_behind_glass is set: RADIANCE_GROUP for the second marker's group (scene_loader.SKY_MARKER2_GROUP),
+    OBJECT_ID_MASK for materials.STOP_GLASS_ID (the stop-glass's share of each pixel: an object id, since PATHOCL takes one
+    MATERIAL_ID_MASK and the unlit layers have it; spike D3) and RADIANCE_GROUP for scene_loader.GLOW_GROUP (the glow alone).
+    `read_sky_layers(..., behind_glass=True)` reads them with the sky's and the film's RGB. No INDIRECT_SPECULAR_TRANSMIT
+    (spike D4: S is the radiance less the glow; and PATHCPU crashes at Start() with it while the clamp is on). `first` must be
+    above the numbers of the outputs the job already has; the files are never written."""
+    folder = Path(folder)
+    values: dict[str, object] = {}
+    for number, (kind, ident, name) in enumerate((("RADIANCE_GROUP", SKY_MARKER2_GROUP, "sky-mark2.exr"),
+                                                  ("OBJECT_ID_MASK", STOP_GLASS_ID, "stop-glass-mask.exr"),
+                                                  ("RADIANCE_GROUP", GLOW_GROUP, "glow.exr")), first):
+        values |= {f"film.outputs.{number}.type": kind, f"film.outputs.{number}.id": ident,
+                   f"film.outputs.{number}.filename": str(folder / name)}
+    return values
+
+
 @dataclass(frozen=True)
 class SkyView:
     """The sky picture as a job's camera sees it, worked out once per job (the camera is fixed) and used for every preview
     and the final image."""
     colour: np.ndarray  # (height, width, 3) float32, top row first: the picture's sRGB colour along each pixel's ray
     beside_sun: np.ndarray  # (height, width) float32: 0 where the ray meets the sun's disc (it is not sky), else 1
+    rim_px: int = 0  # how far the job's lens blurs an edge at infinity, in pixels (lenses.blur_at_infinity_px; 0: no blur)
 
 
 def sky_view(picture: bytes, render: dict) -> SkyView:
     """The SkyView of the sky picture `picture` (encoded image bytes, SceneStats.sky_picture) for the package's camera and
-    image size (sky_colour). By day, the pixels whose ray passes within the sun's angular radius plus SUN_MARGIN_PX pixels
-    of `environment.sun.direction` are the sun's, not the sky's."""
+    image size (sky_colour: the job's lens, one of sky_colour.MAPPED_LENSES). By day, the pixels whose ray passes within the
+    sun's angular radius plus SUN_MARGIN_PX pixels of `environment.sun.direction` are the sun's, not the sky's. A pixel is
+    `lenses.pixel_angle_rad` (the field of view over the width, the whole turn over it for the panorama; the largest, at
+    the centre of a perspective image), and the margin grows by `rim_px`, the blur of the job's thin lens at infinity."""
     with Image.open(io.BytesIO(picture)) as image:
         pixels = np.asarray(image.convert("RGB"))
     camera, size = render["camera"], render["image"]
     rays = camera_rays(camera, size["width"], size["height"])
+    rim_px = lenses.blur_at_infinity_px(camera, size)
     beside_sun = np.ones(rays.shape[:2], dtype=np.float32)
     sun = render["environment"]["sun"]
     if sun["enabled"]:
         towards = np.asarray(sun["direction"], dtype=np.float64)
-        pixel = math.radians(camera["horizontalFov_deg"]) / size["width"]  # a pixel's angle at the centre, the largest
-        limit = math.cos(math.radians(SUN_HALF_ANGLE_DEG) + SUN_MARGIN_PX * pixel)
+        pixel = lenses.pixel_angle_rad(camera, size)
+        limit = math.cos(math.radians(SUN_HALF_ANGLE_DEG) + (SUN_MARGIN_PX + rim_px) * pixel)
         beside_sun[rays @ (towards / np.linalg.norm(towards)) >= limit] = 0
-    return SkyView(picture_along(pixels, rays), beside_sun)
+    return SkyView(picture_along(pixels, rays), beside_sun, rim_px)
 
 
-def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray,
-                                                                                  np.ndarray]:
-    """The sky layers of a film that has `sky_film_outputs` and an EMISSION output: (mask, colour, radiance,
-    transmission), float32, top row first. `emission` is that EMISSION already read, top row first
-    (engine.read_light_layers), or None to read it here.
+class SkyLayers(NamedTuple):
+    """The sky layers of a film (`read_sky_layers`), float32, top row first; LinearImage's sky_mask, sky_colour,
+    sky_radiance, sky_transmission and sky_glow."""
+    mask: np.ndarray
+    colour: np.ndarray
+    radiance: np.ndarray
+    transmission: np.ndarray
+    glow: np.ndarray | None
+
+
+def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, behind_glass: bool = False) -> SkyLayers:
+    """The sky layers of a film that has `sky_film_outputs` and an EMISSION output (and `behind_glass_film_outputs` and RGB
+    when `behind_glass`). `emission` is that EMISSION already read, top row first (engine.read_light_layers), or None to read
+    it here. The marks are settled with `view.rim_px`, the blur of the job's lens at infinity (`coverage_and_transmission`).
 
     `mask` (height, width) is how much of each pixel the sky covers, 0 to 1, whatever the glass passes
     (`coverage_and_transmission`), and 0 at the sun. `colour` (height, width, 3) is the picture's colour from `view`, through
@@ -96,30 +148,106 @@ def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None) -> 
     above 0 and 0 elsewhere: the radiance the sky puts in the pixel, sample for sample the part of the raw film's radiance
     it accounts for (lamps the camera sees are in EMISSION too, and are left out with the mask). `transmission` (height,
     width) is what the glass passes in its clearest channel where the mask is above 0 (1 for an open window) and 0
-    elsewhere: the physical variant (tone.GLASS_DIMS_THE_SKY) dims the colour by it."""
+    elsewhere: the physical variant (tone.GLASS_DIMS_THE_SKY) dims the colour by it. `glow` is None without `behind_glass`.
+
+    With `behind_glass` (BL-001) the stop-glass mark (`stop_glass_mark`: the second marker past the first, where the
+    OBJECT_ID_MASK of STOP_GLASS_ID, read at index 0, is above 0) is settled apart from the window's mark, each by
+    `coverage_and_transmission`, and the two merged: the coverage is their sum, clipped to 1, the transmission their
+    coverage-weighted mean, per channel. Where the stop-glass coverage is above 0 (and the ray misses the sun) `radiance`
+    is S = max(RGB - G, 0), G the glow's RADIANCE_GROUP (scene_loader.GLOW_GROUP; spike D4), and `glow` (height, width, 3)
+    is G; elsewhere `glow` is 0. RGB is the film's raw RGB output, the radiance the engine reads for a preview's and an
+    undenoised final's pixels. That S holds the whole pixel, so where the glass covers a pixel in part (a rim over a wall,
+    a frame, the lamp's metal) S is rebased as a denoised final's is (`rebase_on_denoised`, on RGB - G both ways): the
+    rest of the pixel is the sky-free pixels beside it, not 0 (`_rebase_rims_behind_glass`)."""
     height, width = film.GetHeight(), film.GetWidth()
-    marked = np.empty((height, width, 3), dtype=np.float32)
-    film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, marked, SKY_MARKER_GROUP)
     if emission is None:
-        emitted = np.empty((height, width, 3), dtype=np.float32)
-        film.GetOutputFloat(pyluxcore.FilmOutputType.EMISSION, emitted)
-        emission = emitted[::-1]  # LuxCore's rows run bottom-up
-    seen = marked[::-1] / np.float32(SKY_MARKER_RADIANCE)
-    coverage, transmission = coverage_and_transmission(seen)
+        emission = _read(film, pyluxcore.FilmOutputType.EMISSION, 3)
+    seen = _read(film, pyluxcore.FilmOutputType.RADIANCE_GROUP, 3, SKY_MARKER_GROUP) / np.float32(SKY_MARKER_RADIANCE)
+    stop = None
+    if behind_glass:
+        seen2 = _read(film, pyluxcore.FilmOutputType.RADIANCE_GROUP, 3, SKY_MARKER2_GROUP) / np.float32(SKY_MARKER_RADIANCE)
+        stop = stop_glass_mark(seen, seen2, _read(film, pyluxcore.FilmOutputType.OBJECT_ID_MASK, 1))
+    coverage, transmission, past = settle_marks(seen, stop, view.rim_px)
     mask = coverage * view.beside_sun
     sky = mask > 0
     radiance = np.zeros((height, width, 3), dtype=np.float32)
     radiance[sky] = emission[sky]
+    glow = None
+    if behind_glass:
+        behind = (past * view.beside_sun) > 0
+        glowing = _read(film, pyluxcore.FilmOutputType.RADIANCE_GROUP, 3, GLOW_GROUP)
+        rgb = _read(film, pyluxcore.FilmOutputType.RGB, 3)
+        radiance[behind] = np.maximum(rgb[behind] - glowing[behind], 0)
+        glow = np.zeros((height, width, 3), dtype=np.float32)
+        glow[behind] = glowing[behind]
+        _rebase_rims_behind_glass(mask, radiance, rgb - glow, behind, REBASE_RADIUS_PX + view.rim_px)
     clearest = _largest(transmission)
     glass = np.where(sky, clearest, 0).astype(np.float32)
     tint = transmission / np.maximum(clearest, np.float32(1e-30))[..., None]
-    return (np.ascontiguousarray(mask, dtype=np.float32), _through_glass(view.colour, tint, sky), radiance,
-            np.ascontiguousarray(glass))
+    return SkyLayers(np.ascontiguousarray(mask, dtype=np.float32), _through_glass(view.colour, tint, sky), radiance,
+                     np.ascontiguousarray(glass), glow)
 
 
-def coverage_and_transmission(seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _rebase_rims_behind_glass(mask: np.ndarray, radiance: np.ndarray, rest: np.ndarray, behind: np.ndarray,
+                              radius: int = REBASE_RADIUS_PX) -> None:
+    """Changes `radiance` (S, in place) at the pixels behind stop-glass the sky covers in part (`behind`, mask below 1) to
+    what `rebase_on_denoised(mask, S, rest, rest, radius)` gives them, `rest` the film's RGB less the glow: their background is
+    the sky-free pixels beside them within `radius`, the same reach as the denoised final's (the job's lens grows it, as it
+    grows the rim: read_sky_layers passes REBASE_RADIUS_PX + `SkyView.rim_px`). Worked on the rectangle round those pixels
+    only (a lamp is a small part of an image), and no other pixel changes, so a window's layers stay as they were."""
+    rim = behind & (mask < 1)
+    if not rim.any():
+        return
+    rows, columns = np.flatnonzero(rim.any(axis=1)), np.flatnonzero(rim.any(axis=0))
+    margin = 2 * radius + 1  # the rebase's reach, and the reach of the pixels it averages
+    part = (slice(max(rows[0] - margin, 0), rows[-1] + margin + 1),
+            slice(max(columns[0] - margin, 0), columns[-1] + margin + 1))
+    sky = radiance[part].copy()
+    rebase_on_denoised(mask[part], sky, rest[part], rest[part], radius)
+    here = rim[part]
+    radiance[part][here] = sky[here]
+
+
+def _read(film, kind, channels: int, index: int = 0) -> np.ndarray:
+    """Film output `kind` at `index`, (height, width, `channels`) or (height, width) for one channel, top row first."""
+    shape = (film.GetHeight(), film.GetWidth()) + ((channels,) if channels > 1 else ())
+    layer = np.empty(shape, dtype=np.float32)
+    film.GetOutputFloat(kind, layer, index)
+    return np.ascontiguousarray(layer[::-1])  # LuxCore's rows run bottom-up
+
+
+def settle_marks(seen: np.ndarray, stop: np.ndarray | None = None,
+                 rim_px: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """(coverage (height, width), transmission (height, width, 3), the stop-glass's coverage or None) of the window's mark
+    `seen` and the stop-glass mark `stop` (`stop_glass_mark`; None: a scene without it, whose coverage and transmission are
+    `coverage_and_transmission(seen)`'s). The two marks are settled apart, each by `coverage_and_transmission` (a lamp's
+    kt x T and the window's T beside it are not averaged in one box), each with the job's `rim_px`, and merged: the coverage
+    is their sum, clipped to 1, the transmission their coverage-weighted mean, per channel (1 where neither covers the pixel)."""
+    coverage, transmission = coverage_and_transmission(seen, rim_px)
+    if stop is None:
+        return coverage, transmission, None
+    past, through = coverage_and_transmission(stop, rim_px)
+    both = coverage + past
+    some = both > 0
+    merged = np.ones(transmission.shape, dtype=np.float32)
+    merged[some] = (coverage[some, None] * transmission[some] + past[some, None] * through[some]) / both[some, None]
+    return np.clip(both, 0, 1).astype(np.float32), merged, past
+
+
+def stop_glass_mark(seen: np.ndarray, seen2: np.ndarray, share: np.ndarray) -> np.ndarray:
+    """The stop-glass part of the mark (BL-001), (height, width, 3): max(`seen2` - `seen`, 0) where `share` (height, width,
+    the stop-glass's coverage of the pixel) is above 0, else 0. `seen` and `seen2` are the first and the second marker over
+    SKY_MARKER_RADIANCE: the second is seen past stop-glass and by every ray that never bounced, the first by the latter
+    only, so open sky marks both alike and a mirror (the second marker seen after its specular bounce) has no stop-glass."""
+    part = np.maximum(seen2 - seen, 0)
+    return np.where((share > 0)[..., None], part, 0).astype(np.float32)
+
+
+def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.ndarray, np.ndarray]:
     """(coverage (height, width), transmission (height, width, 3)) from the mark `seen` (height, width, 3, not clipped):
-    the mark is the coverage x the glass's transmission per channel, and noisy through glass.
+    the mark is the coverage x the glass's transmission per channel, and noisy through glass. `rim_px` is how far the job's
+    lens blurs an edge at infinity (SkyView.rim_px: a thin lens spreads a window's edge over that many pixels more); 0
+    for every other lens, and then everything below is as it was.
 
     LuxCore passes a camera ray through architectural glass at random (three times in four for glass that passes all,
     weighted by 4/3; less often for glass that passes less), so the mark through glass varies from pixel to pixel: a
@@ -128,8 +256,8 @@ def coverage_and_transmission(seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     mark has none: the ray reaches the sky or not. So:
 
     - The transmission T is the window's mean mark, per channel: over the window's settled pixels (marked, at least
-      SETTLE_FLOOR, with no unmarked pixel within 4 pixels: the pixel filter spreads an edge over two or three, and a mean
-      taken there came out 1 % low at a window's corners) in the (2 SETTLE_RADIUS_PX + 1)^2 box round a pixel; for a pane
+      SETTLE_FLOOR, with no unmarked pixel within 4 + `rim_px` pixels: the pixel filter spreads an edge over two or three,
+      a thin lens over `rim_px` more, and a mean taken there came out 1 % low at a window's corners) in the (2 SETTLE_RADIUS_PX + 1)^2 box round a pixel; for a pane
       too small to hold one (under 9 px, between mullions), over its marked pixels with no unmarked pixel next to them.
       A marked pixel with neither in reach (a slit) keeps its own mark as the coverage and the mark's hue as its tint, as
       before the split.
@@ -153,13 +281,18 @@ def coverage_and_transmission(seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     if not marked.any():
         return coverage, transmission
     rows, columns = np.flatnonzero(marked.any(axis=1)), np.flatnonzero(marked.any(axis=0))
-    margin = SETTLE_RADIUS_PX + 4  # pixels round the rectangle, where the image has them, for the distances and the box
+    reach = 4 + rim_px  # a settled pixel has no unmarked pixel within this
+    margin = SETTLE_RADIUS_PX + reach  # pixels round the rectangle, where the image has them, for the distances and the box
     part = (slice(max(rows[0] - margin, 0), rows[-1] + margin + 1),
             slice(max(columns[0] - margin, 0), columns[-1] + margin + 1))
     seen, largest, marked = seen[part], largest[part], marked[part]
-    near = [(~marked).astype(np.float32)]  # near[k]: an unmarked pixel within k pixels
-    for _ in range(4):
-        near.append(_spread(near[-1], np.maximum))
+    # near[k]: an unmarked pixel within k pixels. Only two levels are read, next to the pixel (k = 1) and at the reach, so only
+    # those are kept: the dilation is worked level by level and the earlier ones dropped (the cost does not grow with rim_px)
+    near_one = near_reach = (~marked).astype(np.float32)
+    for level in range(1, reach + 1):
+        near_reach = _spread(near_reach, np.maximum)
+        if level == 1:
+            near_one = near_reach
     mean = np.full(seen.shape, np.nan)  # T per channel
     noise = np.zeros(largest.shape)  # the standard deviation of the marks T is the mean of, over T
 
@@ -176,10 +309,10 @@ def coverage_and_transmission(seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]
         return found
 
     some = largest > 0  # a pixel with any mark: marked, or a faint tail of the pixel filter beside a window
-    window_mean(some, (near[4] == 0) & marked)  # the settled pixels
+    window_mean(some, (near_reach == 0) & marked)  # the settled pixels
     small = some & np.isnan(mean[..., 0])
     if small.any():  # panes under 9 px: their pixels with no unmarked pixel next to them, then with no dim one
-        found = window_mean(small, (near[1] == 0) & marked)
+        found = window_mean(small, (near_one == 0) & marked)
         if found.any():  # a bar's blurred pixels are often above SETTLE_FLOOR: leave out the pixels next to any pixel
             first = np.where(found, _largest(mean), 0)  # marked under half the first estimate as well
             dim = ~marked | (largest < 0.5 * first)
@@ -242,23 +375,26 @@ def _through_glass(colour: np.ndarray, tint: np.ndarray, sky: np.ndarray) -> np.
     return result
 
 
-def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.ndarray, raw: np.ndarray) -> None:
+def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.ndarray, raw: np.ndarray,
+                       radius: int = REBASE_RADIUS_PX) -> None:
     """For a denoised final image: changes `sky_radiance` (in place, at the pixels the sky covers) so that the denoised
     radiance minus it is the background tone.display puts back (it un-weights that by 1 - the coverage and blends it in
-    at 1 - the coverage). `mask` is the coverage; `denoised` and `raw` are top row first.
+    at 1 - the coverage). `mask` is the coverage; `denoised` and `raw` are top row first. `radius` is how far a rim pixel
+    looks for the pixels beside it (REBASE_RADIUS_PX; the engine grows it by the job's `SkyView.rim_px`: a thin lens's
+    rim is that many pixels wider).
 
     - A pixel the sky covers fully (coverage 1) has no background: the radiance minus the sky's share is 0 there. Through
       glass the raw film's remainder there is the glass's reflection of the room, undenoised and noisy (the denoiser
       leaves the glass's random pass-through as it is); the composite shows the picture's colour instead (final review C1).
     - A pixel the sky covers in part with a pixel beside it that the sky does not touch (coverage 0) within
-      REBASE_RADIUS_PX: the frame, the bar or the wall beside it, as the denoiser left them; its background is their mean
+      `radius`: the frame, the bar or the wall beside it, as the denoiser left them; its background is their mean
       denoised radiance. The denoiser moves light across a window's edges, so the denoised radiance minus the raw film's
       sky share left halos and black specks there, and the raw remainder the raw grain (Task 3, fix round 1). A pixel
       beside it that is not finite is left out of the mean (T3 M10: one would have made every rim pixel within reach
       non-finite).
     - Any other pixel the sky covers in part (no sky-free pixel within reach: a bar between small panes, whose pixels
       all hold the faint share of the sky the pixel filter spreads over them, or a pixel under a slit) takes the mean of
-      the raw remainder (raw - EMISSION) over the pixels within REBASE_RADIUS_PX the sky covers by less than half (the
+      the raw remainder (raw - EMISSION) over the pixels within `radius` the sky covers by less than half (the
       bar), un-weighted by their mean 1 - coverage: the raw film's grain averaged over up to 49 pixels. The denoised
       radiance there holds that faint share of the sky smoothed in (a bar showed pale, 100 levels of luma for its 40),
       and the raw remainder alone holds the raw grain. With no such pixel in reach, the pixel's own raw remainder.
@@ -270,9 +406,9 @@ def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.
     coverage = mask.astype(np.float64)
     finite = np.isfinite(denoised).all(axis=2)
     weight = ((mask == 0) & finite).astype(np.float64)
-    count = _box_sum(weight, REBASE_RADIUS_PX)
+    count = _box_sum(weight, radius)
     clean = np.where(finite[..., None], denoised, 0).astype(np.float64)
-    beside = np.stack([_box_sum(clean[..., channel] * weight, REBASE_RADIUS_PX) for channel in range(3)], axis=2)
+    beside = np.stack([_box_sum(clean[..., channel] * weight, radius) for channel in range(3)], axis=2)
     beside /= np.maximum(count, 1)[..., None]
     part = sky & (mask < 1)
     partly = part & (count > 0)
@@ -282,11 +418,11 @@ def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.
     if inner.any():
         rest = (raw - sky_radiance).astype(np.float64)
         usable = sky & (mask < 0.5) & np.isfinite(rest).all(axis=2)
-        open_share = _box_sum(np.where(usable, 1 - coverage, 0), REBASE_RADIUS_PX)
+        open_share = _box_sum(np.where(usable, 1 - coverage, 0), radius)
         alone = inner & (open_share <= 0)
         inner &= open_share > 0
         for channel in range(3):
-            summed = _box_sum(np.where(usable, rest[..., channel], 0), REBASE_RADIUS_PX)
+            summed = _box_sum(np.where(usable, rest[..., channel], 0), radius)
             background[..., channel][inner] = (1 - coverage[inner]) * summed[inner] / open_share[inner]
         background[alone] = rest[alone]
     sky_radiance[sky] = (denoised[sky] - background[sky]).astype(np.float32)

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sh3dgpu.WinTestKit.CONFIG;
 import static sh3dgpu.WinTestKit.HEIGHT;
 import static sh3dgpu.WinTestKit.JOB_LIMIT_S;
+import static sh3dgpu.WinTestKit.OUT;
 import static sh3dgpu.WinTestKit.STAGE;
 import static sh3dgpu.WinTestKit.WIDTH;
 import static sh3dgpu.WinTestKit.alive;
@@ -25,11 +26,15 @@ import static sh3dgpu.WinTestKit.threshold;
 import static sh3dgpu.WinTestKit.waitUntil;
 import static sh3dgpu.WinTestKit.writeMetrics;
 
+import com.eteks.sweethome3d.io.DefaultUserPreferences;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Wall;
+import com.eteks.sweethome3d.swing.SwingViewFactory;
+import com.eteks.sweethome3d.viewcontroller.HomeController;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.EventQueue;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,14 +45,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import sh3dgpu.PanoramaTags;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.WinTestKit.RecordingView;
 import sh3dgpu.WinTestKit.SpyRenderer;
 import sh3dgpu.exporter.SceneExporter;
+import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.RendererMessages.Device;
@@ -78,6 +87,7 @@ class GpuPhotoWinTest {
   private RendererClient client;
   private SpyRenderer renderer;
   private final List<GpuPhotoController> controllers = new ArrayList<GpuPhotoController>();
+  private final List<GpuPhotoDialog> dialogs = new ArrayList<GpuPhotoDialog>();
   private final List<Long> pids = new ArrayList<Long>();
 
   @AfterAll
@@ -88,6 +98,9 @@ class GpuPhotoWinTest {
   @AfterEach
   void closeEverything() throws Exception {
     onEdt(() -> {
+      for (GpuPhotoDialog dialog : dialogs) {
+        dialog.closeButton().doClick();   // stops the dialog's one-second tick and closes its controller
+      }
       for (GpuPhotoController controller : controllers) {
         controller.close();
       }
@@ -180,6 +193,75 @@ class GpuPhotoWinTest {
     assertEquals(expected[0], fisheye.getWidth(), "TH-25: a fisheye keeps the width");
     assertEquals(expected[1], fisheye.getHeight(), "TH-25: a fisheye image is square");
     assertEquals(fisheye.getWidth(), fisheye.getHeight(), "square");
+  }
+
+  // ---- AC-05-1, AC-16-2 ----
+
+  /**
+   * Example7 seen through the Spherical lens at 1024 wide, Standard: the image is 2:1 as {@link PhotoSize#rendered}
+   * says, the controller calls it a panorama, and Save… writes the GPano tags into its PNG and its JPEG. The files are
+   * saved through the dialog's own {@code saveTo} (the dialog is the controller's second view, built as GPU Photo…
+   * builds it), so a dialog that dropped the panorama flag would write no tags. The two files stay in
+   * {@code sunroom.out/panorama/} (copied to {@code plugin/build/windows-out/panorama/}) for the viewer page and the
+   * look verdict.
+   */
+  @Test
+  @Tag("slow")
+  @Tag("AC-05-1")
+  @Tag("AC-16-2")
+  void AC_05_1_AC_16_2_aSphericalRenderIs2To1AndItsSavedFilesCarryThePanoramaTags() throws Exception {
+    startRenderer();
+    Home home = WinTestKit.readGolden(EXAMPLE7);
+    RecordingView view = new RecordingView();
+    GpuPhotoDialog dialog = openDialog(home, view);
+    GpuPhotoController controller = dialog.controller();
+    onEdt(() -> {
+      home.getCamera().setLens(Camera.Lens.SPHERICAL);
+      return null;
+    });
+
+    double renderSeconds = renderToTheEnd(controller, view, WIDTH, HEIGHT, "standard");
+    BufferedImage image = onEdt(controller::image);
+    boolean panorama = onEdt(controller::imageIsPanorama);
+    int[] expected = PhotoSize.rendered(Camera.Lens.SPHERICAL, WIDTH, HEIGHT, CONFIG);
+    Path folder = OUT.resolve("panorama");
+    Files.createDirectories(folder);
+    Path png = folder.resolve("example7-panorama.png");
+    Path jpg = folder.resolve("example7-panorama.jpg");
+    boolean saveOffered = onEdt(() -> dialog.saveButton().isEnabled());
+    for (Path target : new Path[] {png, jpg}) {
+      Files.deleteIfExists(target);
+      onEdt(() -> dialog.saveTo(target)).get(30, TimeUnit.SECONDS);   // what Save… does after the file is chosen
+    }
+    String packet = ImageSaver.gpanoXmp(expected[0], expected[1]);
+    BufferedImage pngBack = ImageIO.read(png.toFile());
+    BufferedImage jpgBack = ImageIO.read(jpg.toFile());
+
+    Map<String, Object> metrics = new LinkedHashMap<String, Object>();
+    metrics.put("requested", WIDTH + "x" + HEIGHT);
+    metrics.put("expected", expected[0] + "x" + expected[1]);
+    metrics.put("image", image.getWidth() + "x" + image.getHeight());
+    metrics.put("render_s", round3(renderSeconds));
+    metrics.put("imageIsPanorama", panorama);
+    metrics.put("saveOffered", saveOffered);
+    metrics.put("png", pngBack == null ? null : pngBack.getWidth() + "x" + pngBack.getHeight());
+    metrics.put("jpg", jpgBack == null ? null : jpgBack.getWidth() + "x" + jpgBack.getHeight());
+    metrics.put("pngTagsEqual", packet.equals(PanoramaTags.xmp(png)));
+    metrics.put("jpgTagsEqual", packet.equals(PanoramaTags.xmp(jpg)));
+    writeMetrics("AC-05-1-AC-16-2-panorama", metrics);
+
+    assertEquals(1024, expected[0], "rendered at the width asked");
+    assertEquals(512, expected[1], "a Spherical image is 2:1");
+    assertEquals(expected[0], image.getWidth(), "the image has the lens's width");
+    assertEquals(expected[1], image.getHeight(), "the image is 2:1");
+    assertTrue(panorama, "the image of a Spherical job is a panorama");
+    assertTrue(saveOffered, "Save is offered");
+    assertEquals(expected[0], pngBack.getWidth(), "the saved PNG is at full size");
+    assertEquals(expected[1], pngBack.getHeight());
+    assertEquals(expected[0], jpgBack.getWidth(), "the saved JPEG is at full size");
+    assertEquals(expected[1], jpgBack.getHeight());
+    assertEquals(packet, PanoramaTags.xmp(png), "the PNG carries the GPano tags");
+    assertEquals(packet, PanoramaTags.xmp(jpg), "the JPEG carries the GPano tags");
   }
 
   // ---- AC-05-3 ----
@@ -357,18 +439,19 @@ class GpuPhotoWinTest {
     assertEquals(1.0, ExposureMemory.get(home), 0.0, "kept for the home's next render");
   }
 
-  /** A renderer 0.1.0 (the hello scripted, nothing started) is refused: "update the renderer", Render off. */
+  /** A renderer 0.7.0 (the hello scripted, nothing started) is refused: "update the renderer", Render off. */
   @Test
-  void aRenderer010IsRefused() throws Exception {
+  @Tag("BL-009")
+  void BL_009_aRenderer070IsRefused() throws Exception {
     startRenderer();
-    renderer.scriptedHello = new Hello(1, "0.1.0", "2.10.1",
+    renderer.scriptedHello = new Hello(1, "0.7.0", "2.10.1",
         Collections.singletonList(new Device("NVIDIA GeForce RTX 3070 Ti", 8191, "621.01")), true,
         Collections.<String>emptyList());
     RecordingView view = new RecordingView();
     GpuPhotoController controller = WinTestKit.openController(WinTestKit.smallHome("old renderer"), renderer,
         SceneExporter::export, JOBS, view);
     controllers.add(controller);
-    String expected = text("GPU_PHOTO.rendererTooOld", "0.1.0", GpuPhotoController.MIN_RENDERER);
+    String expected = text("GPU_PHOTO.rendererTooOld", "0.7.0", GpuPhotoController.MIN_RENDERER);
     waitUntil("the update message", JOB_LIMIT_S, () -> view.last() != null && expected.equals(view.last().message()));
     onEdt(() -> {
       controller.render(WIDTH, HEIGHT, "draft", false);
@@ -381,7 +464,7 @@ class GpuPhotoWinTest {
     metrics.put("message", shown.message());
     metrics.put("renderEnabled", shown.renderEnabled());
     metrics.put("deviceLine", shown.deviceLine());
-    writeMetrics("renderer-0.1.0-refused", metrics);
+    writeMetrics("renderer-0.7.0-refused", metrics);
 
     assertTrue(shown.message().contains("Update the renderer"), shown.message());
     assertTrue(shown.error());
@@ -474,6 +557,32 @@ class GpuPhotoWinTest {
   private void startRenderer() {
     client = WinTestKit.newClient();
     renderer = new SpyRenderer(client);
+  }
+
+  /**
+   * GPU Photo… as it builds itself (the dialog, then its controller, which shows to it), not shown; the controller's
+   * states also go to {@code view}. Opened, with Render offered.
+   */
+  private GpuPhotoDialog openDialog(Home home, RecordingView view) throws Exception {
+    JobFolders jobs = new JobFolders(JOBS, (int) CONFIG.tunable("client.keepJobs"));
+    GpuPhotoDialog dialog = onEdt(() -> {
+      HomeController homeController = new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory());
+      GpuPhotoDialog built = new GpuPhotoDialog(null, home, homeController, CONFIG, WinTestKit.LABELS);
+      GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), "wintest", renderer,
+          SceneExporter::export, jobs, EventQueue::invokeLater, WinTestKit.WORKER, System::nanoTime, CONFIG,
+          WinTestKit.LABELS, state -> {
+            view.show(state);
+            built.show(state);
+          });
+      built.attach(controller);
+      controller.open();
+      return built;
+    });
+    dialogs.add(dialog);
+    controllers.add(dialog.controller());
+    WinTestKit.hello(renderer);
+    waitUntil("Render is offered", JOB_LIMIT_S, () -> view.last() != null && view.last().renderEnabled());
+    return dialog;
   }
 
   /** A controller for {@code home}, opened, with Render offered. */

@@ -1,0 +1,117 @@
+{
+ "info": {
+  "device": "cpu",
+  "no_clamp": true,
+  "gpu": null,
+  "luxcore": "2.10.1",
+  "optix": false,
+  "python": "3.13.15",
+  "platform": "linux"
+ },
+ "spp": 32,
+ "sizes": {
+  "1024x512": {
+   "stats": {
+    "render_s": 2.729,
+    "vram_peak_mb": null,
+    "vram_idle_mb": null,
+    "samples": 32
+   },
+   "horizon_row_median": 257.0,
+   "horizon_row_min": 256.916656,
+   "horizon_row_max": 257.111115,
+   "columns_without_crossing": 0,
+   "expected_h_over_2": 256.0,
+   "offset_from_h_over_2": 1.0,
+   "red_patch_centroid_xy": [
+    512.054077,
+    171.318636
+   ],
+   "green_patch_centroid_xy": [
+    768.028271,
+    171.36918
+   ],
+   "expected_red_x_green_x_row": [
+    512.0,
+    768.0,
+    170.666667
+   ],
+   "red_x_offset_px": 0.054077,
+   "green_x_offset_px": 0.028271,
+   "patch_row_offset_px": 0.651969
+  },
+  "64x32": {
+   "stats": {
+    "render_s": 0.11,
+    "vram_peak_mb": null,
+    "vram_idle_mb": null,
+    "samples": 165
+   },
+   "horizon_row_median": 17.0,
+   "horizon_row_min": 16.985294,
+   "horizon_row_max": 17.101831,
+   "columns_without_crossing": 0,
+   "expected_h_over_2": 16.0,
+   "offset_from_h_over_2": 1.0
+  }
+ },
+ "all_outputs_256x128": {
+  "stats": {
+   "render_s": 0.208,
+   "vram_peak_mb": null,
+   "vram_idle_mb": null,
+   "samples": 22
+  },
+  "outputs": {
+   "RGB_IMAGEPIPELINE": {
+    "finite": true,
+    "nonzero_share": 1.0
+   },
+   "RGB": {
+    "finite": true,
+    "nonzero_share": 1.0
+   },
+   "ALBEDO": {
+    "finite": true,
+    "nonzero_share": 0.617004
+   },
+   "DIRECT_DIFFUSE": {
+    "finite": true,
+    "nonzero_share": 0.616028
+   },
+   "EMISSION": {
+    "finite": true,
+    "nonzero_share": 0.407959
+   },
+   "INDIRECT_DIFFUSE": {
+    "finite": true,
+    "nonzero_share": 0.616791
+   },
+   "AVG_SHADING_NORMAL": {
+    "finite": true,
+    "nonzero_share": 0.63562
+   },
+   "BY_MATERIAL_ID[4242]": {
+    "finite": true,
+    "nonzero_share": 0.02597
+   },
+   "MATERIAL_ID_MASK[4242]": {
+    "finite": true,
+    "nonzero_share": 0.02597
+   },
+   "RADIANCE_GROUP[1]": {
+    "finite": true,
+    "nonzero_share": 0.381989
+   },
+   "INTEL_OIDN (pipeline 1)": {
+    "finite": true,
+    "nonzero_share": 0.997162,
+    "seconds": 0.064,
+    "differs_from_raw": 0.166778
+   }
+  },
+  "all_finite": true,
+  "all_filled": true,
+  "errors": []
+ }
+}

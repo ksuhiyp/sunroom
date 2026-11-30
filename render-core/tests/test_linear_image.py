@@ -198,3 +198,22 @@ def test_files_of_0_2_0_and_0_3_0_load_without_them(tmp_path):
     full_image().save(tmp_path / "plain.npz")
     with np.load(tmp_path / "plain.npz") as archive:
         assert not {"white_point", "metered_luminance", "tone_record"} & set(archive.files)
+
+
+def test_BL_001_sky_glow_round_trips_and_an_older_file_has_none(tmp_path):
+    """Renderer 0.8.0 records the glow of a lamp's glass before the sky (`sky_glow`, (height, width, 3) float32, left out
+    when None): saved with one it loads equal, bit for bit; saved with None the archive has no `sky_glow` entry and it
+    loads None, as every file of 0.7.0 and before does."""
+    image = full_image()
+    glow = np.zeros((HEIGHT, WIDTH, 3), dtype=np.float32)
+    glow[1:3, 2:5] = np.random.default_rng(32).random((2, 3, 3)).astype(np.float32) * 900
+    image.sky_glow = glow
+    image.save(tmp_path / "final.npz")
+    loaded = LinearImage.load(tmp_path / "final.npz")
+    assert loaded.sky_glow.dtype == np.float32 and loaded.sky_glow.tobytes() == glow.tobytes()
+    assert_same(loaded, image)
+    image.sky_glow = None
+    image.save(tmp_path / "older.npz")
+    with np.load(tmp_path / "older.npz", allow_pickle=False) as archive:
+        assert "sky_glow" not in archive.files
+    assert LinearImage.load(tmp_path / "older.npz").sky_glow is None

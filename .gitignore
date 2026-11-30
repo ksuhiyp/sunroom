@@ -24,3 +24,4 @@ plugin/tools/gltf-validator/node_modules/
 __pycache__/
 *.egg-info/
 .pytest_cache/
+graphify-out/

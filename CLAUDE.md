@@ -30,8 +30,8 @@ schema/              sh3d_render.schema.json (JSON Schema for the extension)
 golden/              golden scenes (.sh3d) + reference renders
 plugin/              Java 11 SH3D plugin (Gradle) -> build/libs/*.sh3p   [GPL-compatible]
 render-core/         Python renderer / cloud worker (pyluxcore, OIDN)  [licence TBD]
-render-api/          NestJS cloud API (later)
-infra/               Terraform/CDK (later)
+render-api/          NestJS cloud API (Phase 4, not created yet)
+infra/               Terraform/CDK (Phase 4, not created yet)
 vendor/              upstream SH3D 7.6.1 source — READ ONLY, git-ignored
 ```
 
@@ -212,3 +212,5 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- `graphify` reads `./graphify-out/graph.json` only and never looks in parent folders: from a subfolder (`plugin/`, `render-core/`) pass `--graph`, e.g. `graphify query "..." --graph ../graphify-out/graph.json`. This graph covers the repo without `vendor/`; SH3D's own code (`PhotoRenderer`, `Object3DFactory`) has its own graph: `--graph vendor/graphify-out/graph.json` from the repo root (tested 29 Nov 2026).
+- Word a question with the code's own terms: “how does the renderer reuse a cached scene fingerprint” found only the Java client, “renderer scene fingerprint cache reuse” found `scene_cache.py` and `engine.py`.

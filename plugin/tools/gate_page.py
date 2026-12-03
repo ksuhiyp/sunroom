@@ -5,8 +5,10 @@ Pure functions over the tools' JSON: the accepted-marks ledger (`config/gate-acc
 the criteria map (`config/gate-criteria.json`), the eye-rule rows from the verdicts, the questions for the verdict round,
 and the writers of `gate.html`, `questions.json` and `fails.md`. `gate_check.py` runs the tools; nothing here does.
 """
+import html
 import json
 import math
+from datetime import date
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parents[2] / "config"
@@ -93,3 +95,290 @@ def mark_status(name: str, check: dict, ledger: dict) -> dict:
         result["accepted"] = {"date": entry["date"], "figure": entry["figure"], "tolerance": tolerance["value"],
                               "source": entry["source"]}
     return result
+
+
+# ---- the roll-up (spec §6.3, §6.6) ----
+
+CRITERIA = CONFIG / "gate-criteria.json"
+GATE_STEPS = ("preflight", "build", "windows-tests", "packages", "renders", "calibration-packages",
+              "calibration-renders", "marks", "checks", "look-pages", "page")  # gate_check.STEPS
+KILL = {"max": 3, "by": "2026-12-11"}  # the council's first kill criterion: more than 3 eye fails by 11 Dec
+RAN = ("pass", "flake", "fail-recorded")  # a step that ran to its end; "error" did not
+EYE_OPTIONS = ["Pass", "Fail: say where", "Can't tell"]
+MARK_OPTIONS = ["Accept", "Fail for P2-9", "It is a bar question (P2-9 decides the bar)"]
+ORDER = ("fail", "verdict", "flake", "accepted", "n/a", "notInPack", "pass")  # the verdict figure's order
+
+
+def rule_page(rule) -> str:
+    """The look page of a rule, `<page>.html#<ID>`, as `look_pages.build_pages` writes it (by its section's letter)."""
+    import look_pages
+    page = look_pages.SECTION_PAGES.get(rule.section[:1], ("index", ""))[0]
+    return f"{page}.html#{rule.id}"
+
+
+def _step_status(gate: dict, ref: str) -> str:
+    """The status of `<step>` or `<step>:<part>` in gate.json, mapped for a criterion: pass, flake, fail, or n/a when
+    it did not run."""
+    step, _, part = ref.partition(":")
+    record = gate.get("steps", {}).get(step)
+    if record is None:
+        return "n/a"
+    status = (record.get("parts", {}).get(part) or {}).get("status") if part else record.get("status")
+    if status is None:
+        return "n/a"
+    return {"pass": "pass", "flake": "flake"}.get(status, "fail")
+
+
+def _combine(statuses) -> str:
+    statuses = list(statuses)
+    for status in ("fail", "verdict", "n/a", "flake"):
+        if status in statuses:
+            return status
+    return "pass"
+
+
+def _lookup(data, path: str) -> list:
+    """Every value at a dotted `path` of `data`, `*` standing for each key of a dict."""
+    values = [data]
+    for key in path.split("."):
+        found = []
+        for value in values:
+            if not isinstance(value, dict):
+                continue
+            found += list(value.values()) if key == "*" else ([value[key]] if key in value else [])
+        values = found
+    return [value for value in values if isinstance(value, (int, float)) and not isinstance(value, bool)]
+
+
+def _eye_rows(rules, look: dict, verdicts: dict) -> list[dict]:
+    not_in_pack = {entry["rule"]: entry for entry in look.get("notInPack", [])}
+    whole = {entry["rule"]: entry for entry in look.get("wholeFrames", [])}
+    rows = []
+    for rule in rules:
+        if "EYE" not in rule.check:
+            continue
+        cases = []
+        for crop in look.get("crops", []):
+            if rule.id in crop.get("rules", []) and crop["case"] not in cases:
+                cases.append(crop["case"])
+        for case in whole.get(rule.id, {}).get("cases", []):
+            if case not in cases:
+                cases.append(case)
+        row = {"id": rule.id, "title": rule.title, "page": rule_page(rule), "cases": cases,
+               "look": whole.get(rule.id, {}).get("look"), "status": "verdict", "words": ""}
+        verdict = verdicts.get(rule.id)
+        if rule.id in not_in_pack:
+            entry = not_in_pack[rule.id]
+            row.update(status="notInPack", words=f"not in the pack: {entry['why']}; passed on {entry['passed']}")
+        elif verdict and verdict["answer"] in ("pass", "fail"):
+            row.update(status=verdict["answer"], words=verdict.get("words", ""), date=verdict.get("date"))
+        elif verdict:
+            row["words"] = verdict.get("words", "")
+        rows.append(row)
+    return rows
+
+
+def _criterion_rows(gate: dict, criteria: dict, eye: list[dict], verdicts: dict, tools: dict) -> list[dict]:
+    eye_status = {row["id"]: row["status"] for row in eye}
+    rows = []
+    for criterion in criteria["criteria"]:
+        parts = {ref: _step_status(gate, ref) for ref in criterion["steps"]}
+        statuses = list(parts.values())
+        if criterion.get("allSteps"):
+            ran = all(gate.get("steps", {}).get(step, {}).get("status") in RAN for step in GATE_STEPS if step != "page")
+            statuses.append("pass" if ran else "fail")
+        for rule_id in criterion["rules"]:
+            status = eye_status.get(rule_id, "verdict")
+            statuses.append({"notInPack": "pass"}.get(status, status))
+        answer = None
+        if criterion.get("question"):
+            verdict = verdicts.get(criterion["id"])
+            answer = verdict if verdict and verdict["answer"] in ("pass", "fail") else None
+            statuses.append(answer["answer"] if answer else "verdict")
+        figures = []
+        for figure in criterion.get("figures", []):
+            values = _lookup(tools.get(figure["part"], {}), figure["path"])
+            figures.append({**figure, "value": max(values) if values else None})
+        rows.append({"id": criterion["id"], "how": criterion["how"], "parts": parts, "rules": criterion["rules"],
+                     "question": criterion.get("question"), "page": criterion.get("page"), "figures": figures,
+                     "words": answer.get("words", "") if answer else "", "extra": criterion.get("extra", False),
+                     "status": _combine(statuses)})
+    return rows
+
+
+def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdicts: dict) -> list[dict]:
+    checks = summary.get("checks", {})
+    previous = (previous_summary or {}).get("checks", {})
+    rows = []
+    for name in summary.get("failed", []):
+        check = checks[name]
+        status = mark_status(name, check, ledger)
+        row = {"id": name, "figure": status["figure"], "value": check.get("value"), "bar": check.get("bar"),
+               "status": status["status"], "accepted": status["accepted"], "barQuestion": False, "words": "", "answer": None,
+               "previous": previous[name]["value"] if name in previous else "new case"}
+        verdict = verdicts.get(name)
+        if row["status"] == "fail" and verdict:
+            row["words"], row["answer"] = verdict.get("words", ""), verdict["answer"]
+            if verdict["answer"] == "accept":
+                row.update(status="accepted", accepted={"date": verdict["date"], "figure": status["figure"],
+                                                        "tolerance": None, "source": "verdict round"})
+            elif verdict["answer"] == "bar-question":
+                row["barQuestion"] = True
+        rows.append(row)
+    return rows
+
+
+def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: dict, criteria: dict, rules: list,
+            look: dict, verdicts: dict, tools: dict | None = None, previous_rollup: dict | None = None) -> dict:
+    """The gate page's rows (spec §6.3): criteria (from gate.json's step statuses, their eye rules and questions), marks
+    (`summary["failed"]` with `mark_status`, a verdict-round answer and the previous run's figure) and the EYE rules
+    (notInPack, the verdict's pass or fail, else verdict; "Can't tell" stays verdict). `tools` holds each check part's
+    JSON (`"checks:<part>"`) for a criterion's `figures`; `previous_rollup` the last gate run's roll-up, for `changed`."""
+    eye = _eye_rows(rules, look, verdicts)
+    rows = {"criteria": _criterion_rows(gate, criteria, eye, verdicts, tools or {}),
+            "marks": _mark_rows(summary, previous_summary, ledger, verdicts), "eye": eye}
+    counts = {}
+    for row in rows["criteria"] + rows["marks"] + rows["eye"]:
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    eye_fails = sum(row["status"] == "fail" for row in eye)
+    changed = []
+    if previous_rollup:
+        before = {(kind, row["id"]): row["status"] for kind in ("criteria", "marks", "eye")
+                  for row in previous_rollup.get(kind, [])}
+        for kind in ("criteria", "marks", "eye"):
+            for row in rows[kind]:
+                was = before.get((kind, row["id"]), "absent")
+                if was != row["status"]:
+                    changed.append({"kind": kind, "id": row["id"], "was": was, "now": row["status"]})
+    return {**rows, "counts": counts, "eyeFails": eye_fails,
+            "killCriterion": {"fails": eye_fails, "max": KILL["max"], "by": KILL["by"], "over": eye_fails > KILL["max"]},
+            "missingReferences": list(gate.get("steps", {}).get("renders", {}).get("outputs", {})
+                                      .get("missingReferences", [])),
+            "changed": changed, "tolerances": ledger.get("tolerances", {})}
+
+
+# ---- the questions, the page, fails.md (spec §6.6, §6.9) ----
+
+def questions(rollup: dict, look: dict, run_rel: str) -> list[dict]:
+    """The verdict round's questions: one per eye rule still `verdict`, one per criterion question not answered, one per
+    failed mark not answered. `page` is relative to the gate folder (`run_rel` is the run folder from it)."""
+    asked = []
+    for row in rollup["eye"]:
+        if row["status"] != "verdict":
+            continue
+        where = f"; whole frames: {row['look']}" if row.get("look") else ""
+        asked.append({"id": row["id"], "kind": "eye",
+                      "text": f"{row['id']} {row['title']} (cases: {', '.join(row['cases']) or 'none'}{where})",
+                      "page": f"{run_rel}/look/{row['page']}", "options": list(EYE_OPTIONS)})
+    for row in rollup["criteria"]:
+        if row.get("question") and not row["words"] and row["status"] == "verdict":
+            asked.append({"id": row["id"], "kind": "criterion", "text": f"{row['id']}: {row['question']}",
+                          "page": f"{run_rel}/look/{row['page']}" if row.get("page") else None,
+                          "options": list(EYE_OPTIONS)})
+    for row in rollup["marks"]:
+        if row["status"] == "fail" and row["answer"] is None:
+            asked.append({"id": row["id"], "kind": "mark",
+                          "text": f"{row['id']} is {_fmt(row['figure'])} against its bar {_fmt(row['bar'])}",
+                          "page": f"{run_rel}/look/index.html", "options": list(MARK_OPTIONS)})
+    return asked
+
+
+def _fmt(value) -> str:
+    if isinstance(value, float):
+        return f"{value:.4g}"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k} {_fmt(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_fmt(v) for v in value) + "]"
+    return "" if value is None else str(value)
+
+
+def _fails(rollup: dict, run_rel: str) -> list[str]:
+    lines = []
+    for row in rollup["eye"]:
+        if row["status"] == "fail":
+            lines.append(f"- eye {row['id']} {row['title']}: “{row['words']}” — {run_rel}/look/{row['page']}")
+    for row in rollup["criteria"]:
+        if row["status"] == "fail":
+            failed = [ref for ref, status in row["parts"].items() if status == "fail"]
+            what = ", ".join(failed) or (f"“{row['words']}”" if row["words"] else "its eye rules")
+            logs = "gate.json" if failed else (f"{run_rel}/look/{row['page']}" if row.get("page") else "gate.html")
+            lines.append(f"- criterion {row['id']}: {what} — {logs}")
+    for row in rollup["marks"]:
+        if row["status"] == "fail":
+            tag = " (bar question)" if row["barQuestion"] else ""
+            lines.append(f"- mark {row['id']}{tag}: {_fmt(row['figure'])} against {_fmt(row['bar'])} — summary.json")
+    return lines
+
+
+E = html.escape
+
+
+def _link(href, text) -> str:
+    return f'<a href="{E(href)}">{E(text)}</a>' if href else E(text)
+
+
+def _criterion_tr(row: dict, run_rel: str) -> str:
+    figure = ", ".join(f"{ref} {status}" for ref, status in row["parts"].items())
+    figure += "".join(f" · {f['path']} {_fmt(f['value'])} {f.get('unit', '')}" for f in row["figures"])
+    if row["rules"]:
+        figure += " · rules " + ", ".join(row["rules"])
+    if row["words"]:
+        figure += " · " + row["words"]
+    evidence = f"{run_rel}/look/{row['page']}" if row.get("page") else "gate.json"
+    return (f"<tr class={E(row['status'])}><td>{E(row['id'])}{' *' if row['extra'] else ''}</td><td>{E(row['how'])}</td>"
+            f"<td>{E(figure)}</td><td>{E(row['status'])}</td><td>{_link(evidence, 'evidence')}</td></tr>")
+
+
+def _mark_tr(row: dict) -> str:
+    status = row["status"] + (" " + row["accepted"]["date"] if row["accepted"] else "")
+    status += " (bar question)" if row["barQuestion"] else ""
+    return (f"<tr class={E(row['status'])}><td>{E(row['id'])}</td><td>{E(_fmt(row['figure']))}</td>"
+            f"<td>{E(_fmt(row['bar']))}</td><td>{E(status)}</td><td>{E(_fmt(row['previous']))}</td>"
+            f"<td>{_link('summary.json', 'summary')}</td></tr>")
+
+
+def _eye_tr(row: dict, run_rel: str) -> str:
+    return (f"<tr class={E(row['status'])}><td>{E(row['id'])} {E(row['title'])}</td><td>{E(', '.join(row['cases']))}</td>"
+            f"<td>{_link(f'{run_rel}/look/{row['page']}', 'page')}</td><td>{E(row['status'])}</td>"
+            f"<td>{E(row['words'])}</td></tr>")
+
+
+STYLE = ("body{font-family:sans-serif;margin:1.5em}table{border-collapse:collapse}td,th{border:1px solid #ccc;"
+         "padding:3px 6px;vertical-align:top}.fail td{background:#fdd}.verdict td{background:#ffd}"
+         ".accepted td{background:#eef}.flake td{background:#fed}.figure{font-size:1.2em}")
+
+
+def write_gate(folder: Path, rollup: dict, run_rel: str, run_name: str = "") -> None:
+    """Writes `gate.html` (offline: relative links only), `questions.json` and `fails.md` into the gate folder.
+    `run_rel` is the comparison run folder relative to the gate folder (`../<RUN>`)."""
+    folder = Path(folder)
+    counts = " · ".join(f"{status} {rollup['counts'][status]}" for status in ORDER if status in rollup["counts"])
+    kill = rollup["killCriterion"]
+    over = " — <b>over</b>" if kill["over"] else ""
+    head = (f"<h1>Phase 2 gate {E(run_name)}</h1><p class=figure>{E(counts)}</p>"
+            f"<p class=figure>Eye-rule fails: <b>{kill['fails']}</b> of {len(rollup['eye'])} against the kill "
+            f"criterion's {kill['max']} by {E(kill['by'])}{over}</p>")
+    if rollup["missingReferences"]:
+        head += f"<p>No SunFlow reference (not a fail): {E(', '.join(rollup['missingReferences']))}</p>"
+    changed = "".join(f"<li>{E(c['kind'])} {E(c['id'])}: {E(c['was'])} → {E(c['now'])}</li>" for c in rollup["changed"])
+    calls = "".join(f"<li>{E(kind)}: {t['value']} — {E(t['source'])}</li>"
+                    for kind, t in rollup.get("tolerances", {}).items() if t.get("call"))
+    body = (head
+            + "<h2>Criteria</h2><table><tr><th>Id</th><th>How shown</th><th>Figure</th><th>Status</th><th>Evidence</th></tr>"
+            + "".join(_criterion_tr(row, run_rel) for row in rollup["criteria"])
+            + "</table><p>* beyond the Phase 2 design's §8</p>"
+            + "<h2>Marks</h2><table><tr><th>Mark</th><th>Figure</th><th>Bar</th><th>Status</th><th>Previous run</th>"
+            + "<th>Evidence</th></tr>" + "".join(_mark_tr(row) for row in rollup["marks"]) + "</table>"
+            + "<h2>Eye rules</h2><table><tr><th>Rule</th><th>Cases</th><th>Page</th><th>Status</th><th>His words</th></tr>"
+            + "".join(_eye_tr(row, run_rel) for row in rollup["eye"]) + "</table>"
+            + f"<h2>Changed since the previous gate run</h2>{'<ul>' + changed + '</ul>' if changed else '<p>None.</p>'}"
+            + f"<h2>Tolerance calls</h2><ul>{calls}</ul>")
+    (folder / "gate.html").write_text(
+        f"<!DOCTYPE html><html><head><meta charset=utf-8><title>Phase 2 gate {E(run_name)}</title>"
+        f"<style>{STYLE}</style></head><body>{body}</body></html>\n", encoding="utf-8")
+    asked = questions(rollup, {}, run_rel)
+    (folder / "questions.json").write_text(json.dumps(asked, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    fails = _fails(rollup, run_rel)
+    (folder / "fails.md").write_text(f"# Gate fails {run_name} ({date.today().isoformat()})\n\n"
+                                     + ("\n".join(fails) if fails else "None.") + "\n", encoding="utf-8")

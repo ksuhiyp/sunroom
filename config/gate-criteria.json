@@ -1,0 +1,348 @@
+{
+  "about": "Phase 2 gate criteria (BL-005, spec 2026-12-03 §6.3, §6.6; Phase 2 design §8 plus AC-04-1, AC-06-1, AC-07-1, TH-33, TH-34). steps: <step> or <step>:<part> as gate.json records them; rules: the EYE rules of docs/look-rules.md that judge a 'golden image review' criterion; question: asked in the verdict round. Read by plugin/tools/gate_page.py.",
+  "criteria": [
+    {
+      "id": "AC-05-2",
+      "how": "AlignmentWinTest after the offset fix: GPU edges within TH-09 of SH3D's 3D view",
+      "steps": [
+        "windows-tests:AlignmentWinTest"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-05-1",
+      "how": "The image has the size asked for, a Fisheye is square, a Spherical render is 2:1 (GpuPhotoWinTest; lens_check shape, TH-25)",
+      "steps": [
+        "windows-tests:GpuPhotoWinTest",
+        "checks:lens"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-16-1",
+      "how": "Depth of field renders as LuxCore's thin lens: the blur unit test (TH-57) and the example7-dof case",
+      "steps": [
+        "build:pytest",
+        "renders"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-16-2",
+      "how": "The Spherical render's horizon and sky (lens_check), its saved files tagged (GpuPhotoWinTest), the panorama opened in docs/tools/panorama.html by Suhayb",
+      "steps": [
+        "windows-tests:GpuPhotoWinTest",
+        "checks:lens"
+      ],
+      "rules": [],
+      "question": "Open docs/tools/panorama.html (Win+R) and Open… the saved panorama of GpuPhotoWinTest; the seam and horizon crops are on look/7-lenses.html#panorama. Pass: the tags found, the horizon level, no seam behind the camera.",
+      "extra": false,
+      "page": "7-lenses.html#panorama"
+    },
+    {
+      "id": "AC-11-2",
+      "how": "Exporter tests at export level and the calibration homes rendered, the ratio table",
+      "steps": [
+        "build:gradle",
+        "calibration-renders"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-11-3",
+      "how": "Exporter tests at export level and the calibration homes rendered, the ratio table",
+      "steps": [
+        "build:gradle",
+        "calibration-renders"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-19-1",
+      "how": "Exporter tests, the calibration ratio table (TH-50) and the ceiling light A/B frames of Modern Flat by day and night",
+      "steps": [
+        "build:gradle",
+        "calibration-renders"
+      ],
+      "rules": [],
+      "question": "look/7-lenses.html#ceiling: Modern Flat with and without the ceiling light, by day and by night. Pass: the ceiling light adds even light from above as SunFlow's does, no visible sphere, nothing else changes.",
+      "extra": false,
+      "page": "7-lenses.html#ceiling"
+    },
+    {
+      "id": "AC-12-1",
+      "how": "Exporter tests and the pole-on-ground scene from the top camera: shadow angle within TH-10 (SunShadowWinTest)",
+      "steps": [
+        "build:gradle",
+        "windows-tests:SunShadowWinTest"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-12-2",
+      "how": "Exporter tests (unchanged in Phase 2)",
+      "steps": [
+        "build:gradle"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-13-2",
+      "how": "Exporter tests (unchanged in Phase 2)",
+      "steps": [
+        "build:gradle"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-18-1",
+      "how": "Exporter tests (unchanged in Phase 2)",
+      "steps": [
+        "build:gradle"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-12-3",
+      "how": "Golden image review: the sky as background lighting the scene, no seam at the horizon (export tests exist)",
+      "steps": [
+        "build:gradle",
+        "renders"
+      ],
+      "rules": [
+        "CW5",
+        "CW6",
+        "EX2"
+      ],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-13-1",
+      "how": "Golden image review: light passes through windows and glass by transmission (export tests exist)",
+      "steps": [
+        "build:gradle",
+        "renders"
+      ],
+      "rules": [
+        "MT6",
+        "MT7"
+      ],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-13-3",
+      "how": "Golden image review: transparent texture areas (plants, curtains) show what is behind them (export tests exist)",
+      "steps": [
+        "build:gradle",
+        "renders"
+      ],
+      "rules": [
+        "MT9"
+      ],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-14-1",
+      "how": "Golden image review: mirror shapes reflect the room (export tests exist)",
+      "steps": [
+        "build:gradle",
+        "renders"
+      ],
+      "rules": [
+        "MT8"
+      ],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-15-2",
+      "how": "Golden image review: shiny materials show highlights by their roughness, matte ones none (export tests exist)",
+      "steps": [
+        "build:gradle",
+        "renders"
+      ],
+      "rules": [
+        "MT3",
+        "MT5"
+      ],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-17-1",
+      "how": "Golden image review: the aerial camera renders rooms without ceilings or dimension lines, lit by sun and sky (export tests exist)",
+      "steps": [
+        "build:gradle"
+      ],
+      "rules": [],
+      "question": "AC-17-1 (the aerial view: rooms without ceilings, no dimension lines, sun and sky light it) has no eye rule and no case of the pack uses the aerial camera; its export-level tests ran in the build. Pass on those tests, or a fail for P2-9 (an aerial case to add)?",
+      "extra": false
+    },
+    {
+      "id": "AC-15-1",
+      "how": "Checker-textured floor: edges aligned with SH3D's 3D view within TH-09 (AlignmentWinTest)",
+      "steps": [
+        "windows-tests:AlignmentWinTest"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-15-3",
+      "how": "Material test: an unlit patch keeps its colour under different lights and lights nothing (exporter and renderer tests)",
+      "steps": [
+        "build:gradle",
+        "build:pytest"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-20-1",
+      "how": "Denoised High against a converged reference, SSIM against the proposed TH-13c (denoise_check)",
+      "steps": [
+        "checks:denoise"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-40-1",
+      "how": "First load of each golden home within TH-33 (m3_check --golden)",
+      "steps": [
+        "checks:m3-golden"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-40-2",
+      "how": "A second render of an unchanged home reuses the scene, first preview within TH-34 (m3_check --golden)",
+      "steps": [
+        "checks:m3-golden"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-31-1",
+      "how": "Automatic exposure by default (WSL controller and renderer tests)",
+      "steps": [
+        "build:gradle",
+        "build:pytest"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-31-2",
+      "how": "A re-tone at 1024 x 768 within TH-35, no re-render (GpuPhotoWinTest)",
+      "steps": [
+        "windows-tests:GpuPhotoWinTest"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": false
+    },
+    {
+      "id": "AC-24-1",
+      "how": "The gate itself stands in for UC-24's CI: it passes when every step of the gate ran (a recorded fail counts as ran)",
+      "steps": [],
+      "rules": [],
+      "question": null,
+      "extra": false,
+      "allSteps": true
+    },
+    {
+      "id": "AC-04-1",
+      "how": "The renderer says hello on the GPU (win_e2e)",
+      "steps": [
+        "checks:win_e2e"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": true
+    },
+    {
+      "id": "AC-06-1",
+      "how": "First frame and frame gaps (win_e2e)",
+      "steps": [
+        "checks:win_e2e"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": true
+    },
+    {
+      "id": "AC-07-1",
+      "how": "Stop latency and VRAM returned (win_e2e)",
+      "steps": [
+        "checks:win_e2e"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": true
+    },
+    {
+      "id": "TH-33",
+      "how": "First load of each golden home (the largest load_s; m3_check --golden)",
+      "steps": [
+        "checks:m3-golden"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": true,
+      "figures": [
+        {
+          "part": "checks:m3-golden",
+          "path": "golden.renders.*.load_s",
+          "unit": "s"
+        }
+      ]
+    },
+    {
+      "id": "TH-34",
+      "how": "Render to first preview of the second render (the largest second.firstFrame_s; m3_check --golden)",
+      "steps": [
+        "checks:m3-golden"
+      ],
+      "rules": [],
+      "question": null,
+      "extra": true,
+      "figures": [
+        {
+          "part": "checks:m3-golden",
+          "path": "golden.renders.*.second.firstFrame_s",
+          "unit": "s"
+        }
+      ]
+    }
+  ]
+}

@@ -30,13 +30,13 @@ Binding where the spec is silent: the Plan 3 plan and design (`docs/superpowers/
 **Worktree** (memory `sh3d-worktree-setup`). On 24 Nov 2026 the main checkout has all five git-ignored resources the worktree needs: `vendor/`, `.venv/`, `golden/scenes/`, `golden/local-scenes.json` (makes `rent-A9` a comparison case) and `plugin/tools/gltf-validator/node_modules/`. Check that they still exist (`ls -d` each), then:
 
 ```bash
-cd /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu
+cd /home/suhayb/repos/sh3d
 git worktree add -b phase2-plan4-lamps-white .claude/worktrees/phase2-plan4-lamps-white main
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/vendor .claude/worktrees/phase2-plan4-lamps-white/vendor
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.venv .claude/worktrees/phase2-plan4-lamps-white/.venv
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/golden/scenes .claude/worktrees/phase2-plan4-lamps-white/golden/scenes
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/golden/local-scenes.json .claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
+ln -s /home/suhayb/repos/sh3d/vendor .claude/worktrees/phase2-plan4-lamps-white/vendor
+ln -s /home/suhayb/repos/sh3d/.venv .claude/worktrees/phase2-plan4-lamps-white/.venv
+ln -s /home/suhayb/repos/sh3d/golden/scenes .claude/worktrees/phase2-plan4-lamps-white/golden/scenes
+ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json .claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
+ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
 cd .claude/worktrees/phase2-plan4-lamps-white
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 FLAKY='not (sky_layer_marks and gpu) and not sky_colour_image_matches_the_rendered_sky and not the_sphere_is_not_seen'
@@ -65,12 +65,12 @@ render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py p
 **Teardown, after the merge only.** Remove the symlinks by their literal paths first:
 
 ```bash
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan4-lamps-white/vendor
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan4-lamps-white/.venv
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan4-lamps-white/golden/scenes
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
-cd /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/vendor
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/.venv
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/golden/scenes
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/golden/local-scenes.json
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan4-lamps-white/plugin/tools/gltf-validator/node_modules
+cd /home/suhayb/repos/sh3d
 git worktree remove .claude/worktrees/phase2-plan4-lamps-white
 git branch -d phase2-plan4-lamps-white
 ```

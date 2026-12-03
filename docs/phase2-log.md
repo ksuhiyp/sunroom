@@ -305,13 +305,13 @@ Take a screenshot of the dialog in steps 4 and 5.
    running one, and it holds the plugin file open. In **CMD**:
 
    ```
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    ```
 
    or in **PowerShell**:
 
    ```
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    ```
 
    The file is the build of `main` after Plan 1 was merged (19 Nov, the final fix wave included; the name stays
@@ -1100,7 +1100,7 @@ above first: the checklist asks for a verdict on each item there.
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.2.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.2.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -1108,7 +1108,7 @@ above first: the checklist asks for a verdict on each item there.
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\plugin\build\libs\Sunroom-0.2.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.2.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -2059,7 +2059,7 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-0.2.0.sh3p"
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -2067,7 +2067,7 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-0.2.0.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 

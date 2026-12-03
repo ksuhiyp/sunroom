@@ -105,7 +105,8 @@ def test_AC_41_2_every_crop_box_lies_inside_its_case_image():
     assert len({crop["id"] for crop in crops}) == len(crops)
     for crop in crops:
         x0, y0, x1, y1 = crop["box"]
-        assert 0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height, crop["id"]
+        wraps = crop["case"] == "example7-panorama" and -width < x0 < 0  # a seam crop wraps round the edge (BL-096)
+        assert (wraps or 0 <= x0 < x1) and 0 <= x1 <= width and 0 <= y0 < y1 <= height, crop["id"]
         assert crop["rules"] or crop.get("verdict"), crop["id"]  # a Plan 7 verdict crop is judged on its verdict page
     curve_round = [crop for crop in crops if crop["curveRound"]]
     assert 0 < len(curve_round) <= look_pages.CURVE_ROUND_MAX
@@ -843,7 +844,7 @@ def test_AC_41_2_the_plan_7_page_shows_each_verdict_with_a_whole_frame(tmp_path)
                                     previous=previous)
     assert result["skipped"] == []
     page = (out / "7-lenses.html").read_text(encoding="utf-8")
-    assert "Plan 7: the sky behind glowing glass and the lenses" in page and windows_of(out / "7-lenses.html") in page
+    assert "Verdicts: lenses, the pendant, the ceiling light" in page and windows_of(out / "7-lenses.html") in page
     assert windows_of(out / "7-lenses.html") in result["pages"]
 
     columns = {"pendant": ["GPU new", "GPU before", "GPU glow off", "SunFlow", "YafaRay"],
@@ -915,3 +916,47 @@ def test_AC_41_2_a_case_with_no_sunflow_reference_shows_that_in_its_column(tmp_p
     assert (out / "img" / "c2-floor-new-a.png").is_file()
     np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "c2-floor-new-f.png")),
                                   np.asarray(Image.open(out / "img" / "c2-floor-new-a.png")))
+
+
+# ---- Plan 8 Task 8: wrapping crops, whole frames for crop-less rules, rules not in the pack (BL-007, BL-096) ----
+
+def test_BL_096_a_crop_box_left_of_zero_wraps_round_the_panorama():
+    image = np.zeros((8, 16, 3), dtype=np.uint8)
+    image[:, :, 0] = np.arange(16, dtype=np.uint8)  # each column its own value
+    seam = look_pages.crop(image, [-4, 0, 4, 8], scale=1)
+    assert seam.shape == (8, 8, 3)
+    assert list(seam[0, :, 0]) == [12, 13, 14, 15, 0, 1, 2, 3]
+    assert list(look_pages.crop(image, [2, 0, 5, 8], scale=1)[0, :, 0]) == [2, 3, 4]  # an ordinary box is as before
+
+
+def test_AC_41_2_a_rule_with_no_crop_shows_its_whole_frames(tmp_path):
+    crops = {**FIXTURE_CROPS, "wholeFrames": [{"rule": "MT8", "cases": ["c1"], "look": "the mirror on the left wall"}]}
+    _, out, _ = build(tmp_path, crops=crops)
+    mt8 = rule_block((out / "4-materials.html").read_text(encoding="utf-8"), "MT8")
+    assert "Whole frames: the mirror on the left wall" in mt8 and "no crop yet" not in mt8
+    labels = " ".join(captions(mt8))
+    for label in ("GPU new", "GPU before", "SunFlow", "YafaRay"):
+        assert label in labels, label
+    first = re.search(r'<img src="([^"]+)"', mt8).group(1)
+    with Image.open(out / first) as image:
+        assert image.size == (64, 48)  # the whole frame, at 1x
+
+
+def test_AC_41_2_a_rule_not_in_the_pack_says_so_with_its_23_nov_pass(tmp_path):
+    crops = {**FIXTURE_CROPS, "notInPack": [{"rule": "MT8", "passed": "2026-11-23", "why": "no case shows a mirror"}]}
+    _, out, _ = build(tmp_path, crops=crops)
+    mt8 = rule_block((out / "4-materials.html").read_text(encoding="utf-8"), "MT8")
+    assert "Not in the pack: no case shows a mirror. Passed on 23 Nov 2026; not asked." in mt8
+    assert "no crop yet" not in mt8 and "<figure>" not in mt8
+
+
+@pytest.mark.xfail(strict=True, reason="Task 9 fills the lists")
+def test_AC_41_2_every_eye_rule_is_shown_or_marked_not_in_the_pack():
+    rules = look_pages.parse_rules((Path(look_pages.__file__).parents[2] / "docs" / "look-rules.md")
+                                   .read_text(encoding="utf-8"))
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))
+    shown = {rule for crop in crops["crops"] for rule in crop["rules"]}
+    shown |= {entry["rule"] for entry in crops.get("wholeFrames", [])}
+    shown |= {entry["rule"] for entry in crops.get("notInPack", [])}
+    missing = [rule.id for rule in rules if rule.eye and rule.id not in shown]
+    assert missing == []

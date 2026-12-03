@@ -29,12 +29,18 @@ Every GPU column is re-toned from the same render, `<run>/<case>/gpu/final.npz` 
 The pages' toggle shows each column at its automatic exposure (as GPU Photo shows it) or at one fixed exposure that
 matches SunFlow's mean (compare.matched_ev; comparison only). Crops come from look_crops.json.
 
-**The Plan 7 page** (`7-lenses.html`, "Plan 7: the sky behind glowing glass and the lenses"; UC-41, AC-41-2): the three verdicts
+**The verdicts page** (`7-lenses.html`, "Verdicts: lenses, the pendant, the ceiling light"; UC-41, AC-41-2; Plan 7, titled
+anew in Plan 8): the verdicts
 of look_crops.json's `verdicts` block (`pendant`, `dof`, `panorama`; each with its text, what you should see and what you
 should not), each followed by the crops that carry `"verdict": <its id>` (no rules: a verdict crop is on no rule page), a
 row per crop with the columns GPU new, GPU before, GPU glow off (the pendant's only: the lens cases have no glow-off render),
 SunFlow and YafaRay, and a whole frame at scale 1 beside the detail crops. It is written only when the crops file has
 `verdicts`; a verdict none of whose crops' cases is in a run says "no crop yet" (and the crops are named as skipped).
+
+**Rules with no crop** (Plan 8, spec §6.6): look_crops.json's `wholeFrames` (`[{"rule", "cases", "look"}]`) gives a rule
+page's crop-less rule a row of whole frames at 1× per case under "Whole frames: <look>"; `notInPack`
+(`[{"rule", "passed", "why"}]`) says "Not in the pack: <why>. Passed on 23 Nov 2026; not asked."; "no crop yet" is left
+for a rule in none of the three lists. A crop box with x0 < 0 wraps round a panorama's left and right edges (BL-096).
 
 Usage: `look_pages.py RUN [--previous PREV] [--also RUN]...`. A crop's `case` is looked up in RUN, then in each `--also`
 run, in the order given: the lamp crops of the bulbs come from the calibration run's homes (`calib-lamp-*`), so Plan 4's
@@ -134,9 +140,11 @@ def column_image(image: LinearImage, tunables: dict, column: str) -> np.ndarray:
 
 
 def crop(rgb8: np.ndarray, box, scale: int = CROP_SCALE) -> np.ndarray:
-    """The (x0, y0, x1, y1) box of an 8-bit image, enlarged `scale` times by repeating pixels (nearest neighbour)."""
+    """The (x0, y0, x1, y1) box of an 8-bit image, enlarged `scale` times by repeating pixels (nearest neighbour). A box
+    with x0 < 0 wraps round a panorama's edge (BL-096): columns x0 … -1 from the right edge, then 0 … x1."""
     x0, y0, x1, y1 = box
-    return rgb8[y0:y1, x0:x1].repeat(scale, axis=0).repeat(scale, axis=1)
+    part = (np.concatenate([rgb8[y0:y1, x0:], rgb8[y0:y1, :x1]], axis=1) if x0 < 0 else rgb8[y0:y1, x0:x1])
+    return part.repeat(scale, axis=0).repeat(scale, axis=1)
 
 
 def curve_pairs(crop_ids: list[str], seed: int) -> tuple[list[tuple[str, str, str]], dict]:
@@ -248,7 +256,7 @@ BEFORE_NO_GLOW = "lamps not glowing"  # and when it is a new lamp case's own glo
 NOGLOW_NOTE = "the case's own render with the lamps not glowing, today's curve"  # GPU glow off's caption
 KEY_FILE = "curve-round-key.json"
 PLAN_7_PAGE = "7-lenses.html"
-PLAN_7_TITLE = "Plan 7: the sky behind glowing glass and the lenses"
+PLAN_7_TITLE = "Verdicts: lenses, the pendant, the ceiling light"
 PLAN_7_COLUMNS = ("new", "before", "sunflow", "yafaray")  # a verdict's columns, "noglow" after "before" for the pendant
 GLOW_OFF_VERDICT = "pendant"  # the verdict whose rows show the lamp not glowing: it is about a glow
 DEFAULT_SEED = 1122
@@ -498,6 +506,31 @@ def _plan_7_page(writer: _Writer, crops: dict, cases: dict) -> None:
                 "".join(body), toggle=True)
 
 
+def _whole_frames(writer: _Writer, cases: dict, entry: dict | None, columns: list[str]) -> str:
+    """A crop-less rule's whole frames (`look_crops.json`'s `wholeFrames`, spec §6.6): a line "Whole frames: <look>",
+    then a row per case of the entry that a run holds, each column the case's whole image at 1×. "" without one."""
+    if entry is None:
+        return ""
+    rows = []
+    for case_id in entry["cases"]:
+        if case_id not in cases:
+            continue
+        height, width = cases[case_id].column("new", "auto").shape[:2]
+        frame = {"id": f"whole-{entry['rule']}-{case_id}", "box": [0, 0, width, height], "scale": 1}
+        rows.append(f'<h3>Whole frame <span class="mode">({E(case_id)})</span></h3><div class="row">'
+                    + "".join(_figure(writer, cases[case_id], frame, column) for column in columns) + "</div>")
+    return f'<p class="look">Whole frames: {E(entry["look"])}</p>' + "".join(rows) if rows else ""
+
+
+def _not_in_pack(entry: dict | None) -> str:
+    """A rule no case of the pack shows (`notInPack`): it says why and when it last passed; it is not asked."""
+    if entry is None:
+        return ""
+    passed = datetime.strptime(entry["passed"], "%Y-%m-%d")
+    return (f'<p class="not-in-pack">Not in the pack: {E(entry["why"])}. Passed on {passed.day} '
+            f'{passed.strftime("%b")} {passed.year}; not asked.</p>')
+
+
 def _rule_text(rule: Rule) -> str:
     parts = [("You should see", rule.see), ("You should not see", rule.not_see), ("Why", rule.why)]
     if rule.numbers:
@@ -534,7 +567,8 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
         if report.is_file():
             notes.update({case: entry.get("notes", []) for case, entry in json.loads(report.read_text(encoding="utf-8"))
                           .get("cases", {}).items()})
-    needed = {entry["case"] for entry in crops["crops"]}
+    needed = {entry["case"] for entry in crops["crops"]} | {case for entry in crops.get("wholeFrames", [])
+                                                            for case in entry["cases"]}
     previous = None if previous is None else Path(previous)
     previous_name = None if previous is None else previous_label(previous, previous_renderer)
     previous_caption = None if previous is None else f"{previous_name}, today's curve"
@@ -549,6 +583,8 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
             for rule_id in entry["rules"]:
                 by_rule.setdefault(rule_id, []).append(entry)
 
+    whole = {entry["rule"]: entry for entry in crops.get("wholeFrames", [])}
+    absent = {entry["rule"]: entry for entry in crops.get("notInPack", [])}
     sections: dict[str, list[Rule]] = {}
     for rule in rules:
         sections.setdefault(rule.section[:1], []).append(rule)
@@ -560,8 +596,10 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
             rows = [f'<h3>{E(entry["title"])} <span class="mode">({E(entry["case"])})</span></h3><div class="row">'
                     + "".join(_figure(writer, cases[entry["case"]], entry, column) for column in columns) + "</div>"
                     for entry in by_rule.get(rule.id, [])]
+            shown = "".join(rows) or _whole_frames(writer, cases, whole.get(rule.id), columns) \
+                or _not_in_pack(absent.get(rule.id)) or "<p>no crop yet</p>"
             body.append(f'<section class="rule" id="{E(rule.id)}"><h2>{E(rule.id)} {E(rule.title)}</h2>'
-                        f"{_rule_text(rule)}" + ("".join(rows) or "<p>no crop yet</p>") + "</section>")
+                        f"{_rule_text(rule)}" + shown + "</section>")
         writer.page(f"{page}.html", f"{letter}. {label}", ["Crops at 2×; click one for its full size."],
                     "".join(body) or "<p>No rules in this section.</p>", toggle=True)
 

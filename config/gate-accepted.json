@@ -1,0 +1,273 @@
+{
+  "about": "Phase 2 gate: failed marks Suhayb accepted (BL-005, spec 2026-12-03 §6.4). A failed mark is accepted while its distance outside its bar is at most the accepted figure's distance plus its kind's tolerance; read by plugin/tools/gate_page.py.",
+  "tolerances": {
+    "tm5": {
+      "value": 0.07,
+      "absolute": false,
+      "source": "docs/phase2-log.md:3101 (TM5 moves in steps of about 0.07 code)",
+      "call": false
+    },
+    "b": {
+      "value": 0.005,
+      "absolute": false,
+      "source": "docs/phase2-log.md:3099 (band (b) 33.7 to 33.5 and 71.3 to 70.8 per cent)",
+      "call": false
+    },
+    "cw1": {
+      "value": 0.01,
+      "absolute": false,
+      "source": "docs/phase2-log.md:3100 (cw1 on tiny-flat-35m2 0.70 to 0.71)",
+      "call": false
+    },
+    "whiteWall": {
+      "value": 1.0,
+      "absolute": false,
+      "source": "call (Plan 8): one display code; no rerun evidence",
+      "call": true
+    },
+    "wallB": {
+      "value": 0.25,
+      "absolute": false,
+      "source": "call (Plan 8): 0.25 b*; no rerun evidence",
+      "call": true
+    },
+    "ex1": {
+      "value": 0.05,
+      "absolute": true,
+      "source": "call (Plan 8): 0.05 stop; no rerun evidence",
+      "call": true
+    },
+    "skyBehindGlow": {
+      "value": 0.01,
+      "absolute": false,
+      "source": "call (Plan 8): 0.01 of the share; no rerun evidence",
+      "call": true
+    }
+  },
+  "accepted": [
+    {
+      "mark": "whiteWall:alps-hotel",
+      "field": null,
+      "figure": 231.6,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "b:example7-night",
+      "field": null,
+      "figure": 0.335,
+      "bar": [
+        0.35,
+        0.7
+      ],
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "b:modern-flat-night",
+      "field": null,
+      "figure": 0.708,
+      "bar": [
+        0.35,
+        0.7
+      ],
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "tm5:example7",
+      "field": null,
+      "figure": 1.21,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "tm5:example7-night",
+      "field": null,
+      "figure": 0.93,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "tm5:example7-lamps-night",
+      "field": null,
+      "figure": 1.35,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "cw1:alps-hotel",
+      "field": null,
+      "figure": 1.46,
+      "bar": 0.25,
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "cw1:example7-dusk",
+      "field": null,
+      "figure": 0.562,
+      "bar": 0.25,
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.400, re-accepted at its 27 Nov figure"
+    },
+    {
+      "mark": "cw1:example7-low-sun",
+      "field": null,
+      "figure": 0.364,
+      "bar": 0.25,
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.300, re-accepted at its 27 Nov figure"
+    },
+    {
+      "mark": "cw1:modern-flat",
+      "field": null,
+      "figure": 1.66,
+      "bar": 0.25,
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "cw1:modern-flat-ceiling-off",
+      "field": null,
+      "figure": 2.6,
+      "bar": 0.25,
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "cw1:tiny-flat-35m2",
+      "field": null,
+      "figure": 0.71,
+      "bar": 0.25,
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "cw1:example7-lamps-day",
+      "field": null,
+      "figure": 0.252,
+      "bar": 0.25,
+      "date": "2026-11-25",
+      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+    },
+    {
+      "mark": "tm5:example7-dusk",
+      "field": null,
+      "figure": 1.856,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+    },
+    {
+      "mark": "wallB:example7-dusk",
+      "field": null,
+      "figure": -9.6,
+      "bar": {
+        "min": -8
+      },
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+    },
+    {
+      "mark": "tm5:example7-twilight",
+      "field": null,
+      "figure": 0.787,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+    },
+    {
+      "mark": "whiteWall:example7-twilight",
+      "field": null,
+      "figure": 163.5,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+    },
+    {
+      "mark": "cw1:example7-twilight",
+      "field": null,
+      "figure": 0.513,
+      "bar": 0.25,
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+    },
+    {
+      "mark": "ex1:example7-twilight",
+      "field": null,
+      "figure": -1.079,
+      "bar": 0.75,
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+    },
+    {
+      "mark": "wallB:example7-twilight",
+      "field": null,
+      "figure": -8.65,
+      "bar": {
+        "min": -8
+      },
+      "date": "2026-11-27",
+      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+    },
+    {
+      "mark": "skyBehindGlow:example7-pendant-day",
+      "field": "darkerShare",
+      "figure": 0.2514,
+      "bar": {
+        "maskDifference": 0.05,
+        "darkerShare": 0.01
+      },
+      "date": "2026-11-30",
+      "source": "docs/phase2-log.md, Plan 7, Verdicts (Task 14, 30 Nov), “Judge it in the pendant verdict” (the pendant's Pass)"
+    },
+    {
+      "mark": "tm5:example7-low-sun",
+      "field": null,
+      "figure": 1.9318,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-11-30",
+      "source": "docs/phase2-log.md, Plan 7, Verdicts (Task 14, 30 Nov), “Accept”"
+    },
+    {
+      "mark": "tm5:example7-pendant-day",
+      "field": null,
+      "figure": 129.87,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-11-30",
+      "source": "docs/phase2-log.md, Plan 7, Verdicts (Task 14, 30 Nov), “Accept”"
+    }
+  ]
+}

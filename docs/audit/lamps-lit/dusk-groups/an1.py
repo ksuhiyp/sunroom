@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 import sys, json
-sys.path.insert(0,'/home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/render-core')
+sys.path.insert(0,'/home/suhayb/repos/sh3d/render-core')
 import numpy as np
 from sunroom_render.linear_image import LinearImage
 RUN=open('/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/runpath.txt').read().strip()

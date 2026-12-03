@@ -1,7 +1,7 @@
 # Brief: can lamp glass stop every camera ray and still let the lamp's light out? (Phase 2 Plan 6 design spike)
 
 A throwaway spike for a design discussion. Nothing goes into git and no file under the repo changes; patch at runtime.
-Repo: `/home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu`. Read first: `CLAUDE.md` ("Clean check", "Render a scene"),
+Repo: `/home/suhayb/repos/sh3d`. Read first: `CLAUDE.md` ("Clean check", "Render a scene"),
 `render-core/sunroom_render/materials.py` (`camera_glow_props`, `bulb_props`, the module notes on archglass and
 `GLOW_MAP_GAIN`), `render-core/sunroom_render/scene_loader.py` (`_add_lamps`), `docs/phase2-log.md` lines 2477-2543
 (Plan 4's glow spikes: what was tried and why each failed), and the backlog item "A frosted glow, and a glow at full

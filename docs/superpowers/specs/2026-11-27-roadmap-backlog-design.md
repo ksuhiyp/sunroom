@@ -57,7 +57,7 @@ answers below).
 ## 4. The design
 
 **Files.** `docs/roadmap.html` and `docs/backlog.html`, each one self-contained page: no internet, no libraries, no build
-step. Suhayb opens them with Win+R, e.g. `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\sh3d-gpu-starter\sh3d-gpu\docs\roadmap.html`.
+step. Suhayb opens them with Win+R, e.g. `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\docs\roadmap.html`.
 
 **Data inside the page (Claude's call).** Each page keeps its content as one JSON block near the top of the file
 (`<script type="application/json" id="data">`), one item per line so git diffs stay readable; a small inline script draws it.

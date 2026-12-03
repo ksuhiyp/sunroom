@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 import sys, json
-sys.path.insert(0,'/home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/render-core')
+sys.path.insert(0,'/home/suhayb/repos/sh3d/render-core')
 import numpy as np
 from PIL import Image, ImageDraw
 from sunroom_render import tone

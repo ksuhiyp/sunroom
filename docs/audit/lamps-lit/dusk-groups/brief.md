@@ -1,7 +1,7 @@
 # Brief: how much of Example7's dusk wall light comes from the lamps (Phase 2 Plan 6 design recon)
 
 You are doing a measurement for a design discussion. Nothing goes into git and no file under the repo changes.
-Repo: `/home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu` (read `CLAUDE.md` rows "Clean check" and "Render a scene (CLI)").
+Repo: `/home/suhayb/repos/sh3d` (read `CLAUDE.md` rows "Clean check" and "Render a scene (CLI)").
 LuxCore Java/vendor sources are ISO-8859-1: use `grep -a` on them.
 
 ## The question

@@ -23,14 +23,14 @@
 **Worktree** (memory `sh3d-worktree-setup`). Check that the main checkout still has `vendor/`, `.venv/`, `golden/scenes/`, `golden/local-scenes.json` and `plugin/tools/gltf-validator/node_modules/` (`ls -d` each), then:
 
 ```bash
-cd /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu
+cd /home/suhayb/repos/sh3d
 W=.claude/worktrees/phase2-plan6-lamps-lit
 git worktree add -b phase2-plan6-lamps-lit $W main
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/vendor $W/vendor
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.venv $W/.venv
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/golden/scenes $W/golden/scenes
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/golden/local-scenes.json $W/golden/local-scenes.json
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
+ln -s /home/suhayb/repos/sh3d/vendor $W/vendor
+ln -s /home/suhayb/repos/sh3d/.venv $W/.venv
+ln -s /home/suhayb/repos/sh3d/golden/scenes $W/golden/scenes
+ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
+ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
 cd $W
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 FLAKY='not (sky_layer_marks and gpu) and not sky_colour_image_matches_the_rendered_sky and not the_sphere_is_not_seen'

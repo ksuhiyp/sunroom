@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-REPO = Path("/home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu")
+REPO = Path("/home/suhayb/repos/sh3d")
 sys.path.insert(0, str(REPO / "render-core" / "tools"))
 from clean_check import grain, speckles  # noqa: E402
 from sunroom_render import tone  # noqa: E402

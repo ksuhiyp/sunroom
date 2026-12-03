@@ -23,13 +23,13 @@ Binding where the spec is silent: `CLAUDE.md` (hard rules, requirement IDs, Comm
 Set up the worktree (memory `sh3d-worktree-setup`):
 
 ```bash
-cd /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu
+cd /home/suhayb/repos/sh3d
 git worktree add -b phase2-plan3-eye-look .claude/worktrees/phase2-plan3-eye-look main
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/vendor .claude/worktrees/phase2-plan3-eye-look/vendor
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.venv .claude/worktrees/phase2-plan3-eye-look/.venv
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/golden/scenes .claude/worktrees/phase2-plan3-eye-look/golden/scenes
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
-ln -s /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/golden/local-scenes.json .claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
+ln -s /home/suhayb/repos/sh3d/vendor .claude/worktrees/phase2-plan3-eye-look/vendor
+ln -s /home/suhayb/repos/sh3d/.venv .claude/worktrees/phase2-plan3-eye-look/.venv
+ln -s /home/suhayb/repos/sh3d/golden/scenes .claude/worktrees/phase2-plan3-eye-look/golden/scenes
+ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules .claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
+ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json .claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
 cd .claude/worktrees/phase2-plan3-eye-look
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py   # all pass, the GPU test skipped
@@ -42,12 +42,12 @@ Then move into the worktree with EnterWorktree, by path.
 **Teardown, after the merge only.** Remove the symlinks by their literal paths first:
 
 ```bash
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan3-eye-look/vendor
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan3-eye-look/.venv
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan3-eye-look/golden/scenes
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
-rm /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu/.claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
-cd /home/suhayb/repos/sh3d/sh3d-gpu-starter/sh3d-gpu
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/vendor
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/.venv
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/golden/scenes
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/plugin/tools/gltf-validator/node_modules
+rm /home/suhayb/repos/sh3d/.claude/worktrees/phase2-plan3-eye-look/golden/local-scenes.json
+cd /home/suhayb/repos/sh3d
 git worktree remove .claude/worktrees/phase2-plan3-eye-look
 git branch -d phase2-plan3-eye-look
 ```

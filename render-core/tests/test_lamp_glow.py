@@ -253,7 +253,7 @@ def test_AC_11_4_a_glow_shows_its_planned_radiance_from_either_side(tmp_path, mo
         if MODELLED[modelled]:
             turned(pkg, lamp_primitives(pkg)[0], MODELLED[modelled])
         seen[modelled] = luminance(render_layers(pkg, tmp_path / modelled, unclamped, 16)["EMISSION"])[22:26, 30:34].mean()
-    one_sided = lambda name, colour, power_W, efficacy, both_sides: {  # noqa: E731 - the plain front-only emission
+    one_sided = lambda name, colour, power_W, efficacy, both_sides, emission_scale=1.0: {  # noqa: E731 - the plain front-only emission
         **materials.emission_props(name, colour, power_W, efficacy), f"scene.materials.{name}.emission.directlightsampling.type": "DISABLED"}
     monkeypatch.setattr(scene_loader, "camera_glow_props", one_sided)
     pkg = lamp_package(tmp_path / "one-sided", "sits-on", camera=GLOW_CAMERA)
@@ -777,8 +777,9 @@ def without_camera_emission(monkeypatch):
     `scene_loader` and `materials.bulb_props` use it), their materials otherwise as they are."""
     emitting = materials.camera_glow_props
 
-    def silent(name, colour, power_W, efficacy, both_sides):
-        return {key: value for key, value in emitting(name, colour, power_W, efficacy, both_sides).items() if ".emission" not in key}
+    def silent(name, colour, power_W, efficacy, both_sides, emission_scale=1.0):
+        return {key: value for key, value in emitting(name, colour, power_W, efficacy, both_sides, emission_scale).items()
+                if ".emission" not in key}
 
     monkeypatch.setattr(materials, "camera_glow_props", silent)
     monkeypatch.setattr(scene_loader, "camera_glow_props", silent)

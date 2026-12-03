@@ -1169,3 +1169,37 @@ def test_BL_001_the_second_marker_reads_the_sky_past_glowing_glass_only(tmp_path
     mirror = _box(render, *fixturegen.MIRROR[:2], *fixturegen.MIRROR[2:], fixturegen.MIRROR_Y, width, height, grow=-2)
     floor = slice(int(_project(render, (2.0, 0.0, 0.0), width, height)[1]) + 2, height)
     assert stop[mirror].size and stop[floor].size and stop[mirror].max() == 0 and stop[floor].max() == 0
+
+
+# ---- BL-089: the glow dark, the glass and its planning unchanged (renderer 0.8.1, `render --dark-glow`) ----
+
+def with_dark_glow(**lamps_changes):
+    """The lamps planned and drawn as with the glow, its emission at 0 (`lamps.glowEmission` 0, as `--dark-glow` sets it)."""
+    return with_glow(1, glowEmission=0, **lamps_changes)
+
+
+def test_BL_089_dark_glow_changes_only_the_glow_gain(tmp_path):
+    """TH-56's baseline must differ from the glow-on render by the glow alone: every property of the built scene is the
+    same, but each glowing material's `emission.gain`, which is 0 (the gain, not the colour: LuxCore normalises a
+    power-given emission by its colour, the gain multiplies after). Stop-glass, its id, the glow's light group and the
+    second sky marker are there in both."""
+    assert TUNABLES["lamps"]["glowEmission"] == 1
+    pkg = day_lamp_package(tmp_path, "glass")
+    work = tmp_path / "work"
+    on, _ = properties(pkg, work, GLOW_ON)
+    on_ids = ids_of(pkg, work, GLOW_ON)
+    dark, _ = properties(pkg, work, with_dark_glow())
+    dark_ids = ids_of(pkg, work, with_dark_glow())
+    assert set(on) == set(dark)
+    differs = {name for name in on if on[name] != dark[name]}
+    assert differs, "the scene has glowing materials"
+    assert all(name.endswith(".emission.gain") for name in differs), differs
+    for name in differs:  # all three channels (GetString shows the first only)
+        material = name.split(".")[2]
+        assert material_floats(pkg, work, with_dark_glow(), material, "emission.gain") == [0.0, 0.0, 0.0]
+        assert material_floats(pkg, work, GLOW_ON, material, "emission.gain") == pytest.approx(
+            [materials.GLOW_MAP_GAIN] * 3)
+    assert on_ids == dark_ids
+    assert str(STOP_GLASS_ID) in on_ids.values()
+    assert any(name.startswith(f"scene.lights.{SKY_MARKER2_LIGHT}.") for name in dark)
+    assert any(value == str(GLOW_GROUP) for name, value in dark_ids.items() if name.endswith(".emission.id"))

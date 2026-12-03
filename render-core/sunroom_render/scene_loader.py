@@ -353,7 +353,7 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         positions, indices, normals, uvs = _glow_mesh(prim, glow.triangles)
         scene.DefineMesh(name, _rows(positions), _rows(indices), None if normals is None else _rows(normals),
                          None if uvs is None else _rows(uvs), None, None)
-        values |= camera_glow_props(name, list(glow.colour), glow.power_W, efficacy, both_sides)
+        values |= camera_glow_props(name, list(glow.colour), glow.power_W, efficacy, both_sides, settings["glowEmission"])
         if glow.inner:  # seen through another glow of its lamp: a camera ray that has crossed that glass may see it
             values[f"scene.materials.{name}.visibility.indirect.specular.enable"] = True
         _set(props, values | {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name})
@@ -369,7 +369,8 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         positions, indices = lamps.icosphere(light["position"], plan.bulb_radius_m, settings["bulbSubdivisions"])
         name = f"b{plan.index}"
         scene.DefineMesh(name, _rows(positions), _rows(indices), None, None, None, None)
-        _set(props, bulb_props(name, light["color"], float(light["power_W"]), efficacy, both_sides)
+        _set(props, bulb_props(name, light["color"], float(light["power_W"]), efficacy, both_sides,
+                               settings["glowEmission"])
              | {f"scene.objects.{name}.shape": name, f"scene.objects.{name}.material": name})
         bulbs_shown.add(plan.index)
         stop_glass.append(name)

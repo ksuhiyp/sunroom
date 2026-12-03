@@ -774,25 +774,30 @@ def test_AC_41_2_the_command_line_takes_each_also_and_exits_1_naming_a_skipped_c
 
 # ---- Plan 7 Task 11: the verdict page (UC-41, AC-41-2) ----
 
-PLAN_7_IDS = ("pendant", "dof", "panorama")
+PLAN_7_IDS = ("pendant", "dof", "panorama", "ceiling")  # Plan 8 adds the ceiling light's A/B
 PLAN_7_CROPS = {"p7-pendant": "pendant", "p7-pendant-full": "pendant", "p7-dof-near": "dof", "p7-dof-far": "dof",
                 "p7-dof-full": "dof", "p7-pano-horizon": "panorama", "p7-pano-windows": "panorama",
-                "p7-pano-full": "panorama"}
-PLAN_7_CASES = {"pendant": "example7-pendant-day", "dof": "example7-dof", "panorama": "example7-panorama"}
+                "p7-pano-full": "panorama", "p7-pano-seam": "panorama",  # Plan 8: the seam crop (BL-096)
+                **{f"ceil-{case}": "ceiling" for case in ("modern-flat", "modern-flat-ceiling-off", "modern-flat-night",
+                                                         "modern-flat-night-ceiling-off")}}  # Plan 8: AC-19-1's A/B
+CEILING_CASES = ("modern-flat", "modern-flat-ceiling-off", "modern-flat-night", "modern-flat-night-ceiling-off")
+PLAN_7_CASES = {"pendant": ("example7-pendant-day",), "dof": ("example7-dof",), "panorama": ("example7-panorama",),
+                "ceiling": CEILING_CASES}
 PLAN_7_FRAMES = {"p7-pendant-full": [0, 0, 1024, 768], "p7-dof-full": [0, 0, 1024, 768],
-                 "p7-pano-full": [0, 0, 1024, 512]}  # a Spherical image is twice as wide as high
+                 "p7-pano-full": [0, 0, 1024, 512],  # a Spherical image is twice as wide as high
+                 **{f"ceil-{case}": [0, 0, 1024, 768] for case in CEILING_CASES}}
 
 
 def test_AC_41_2_every_plan_7_crop_names_a_verdict_and_a_case():
     source = json.loads(CROPS.read_text(encoding="utf-8"))
     crops = {crop["id"]: crop for crop in source["crops"] if "verdict" in crop}
-    assert set(crops) == set(PLAN_7_CROPS)  # the eight crops
+    assert set(crops) == set(PLAN_7_CROPS)  # Plan 7's eight crops and Plan 8's five
     verdicts = {verdict["id"]: verdict for verdict in source["verdicts"]}
     assert tuple(verdicts) == PLAN_7_IDS  # in the order Task 14 asks them
     for verdict in verdicts.values():
         assert all(isinstance(verdict[key], str) and verdict[key].strip() for key in ("title", "see", "notSee"))
     for crop_id, crop in crops.items():
-        assert crop["verdict"] == PLAN_7_CROPS[crop_id] and crop["case"] == PLAN_7_CASES[crop["verdict"]], crop_id
+        assert crop["verdict"] == PLAN_7_CROPS[crop_id] and crop["case"] in PLAN_7_CASES[crop["verdict"]], crop_id
         assert crop["rules"] == [] and crop["curveRound"] is False and crop["teach"] == [], crop_id
         assert crop["title"].strip(), crop_id
     for crop_id, box in PLAN_7_FRAMES.items():
@@ -801,7 +806,9 @@ def test_AC_41_2_every_plan_7_crop_names_a_verdict_and_a_case():
     for crop_id, crop in crops.items():
         x0, y0, x1, y1 = crop["box"]
         size = (width, height) if crop["case"] == "example7-panorama" else compare.LOOK_IMAGE_SIZE
-        assert 0 <= x0 < x1 <= size[0] and 0 <= y0 < y1 <= size[1], crop_id
+        wraps = crop["case"] == "example7-panorama" and -size[0] < x0 < 0  # the seam crop wraps (BL-096)
+        assert (wraps or 0 <= x0 < x1) and x1 <= size[0] and 0 <= y0 < y1 <= size[1], crop_id
+    assert crops["p7-pano-seam"]["box"][0] < 0  # it shows the right edge, then the left
     pendant = crops["p7-pendant"]["box"]  # the spike's pendant pixels (358, 354) to (627, 443), 20 px more on each side
     assert pendant == [338, 334, 648, 464]
     assert "p7-" in source["source"]  # the source text names Plan 7's crops
@@ -950,7 +957,6 @@ def test_AC_41_2_a_rule_not_in_the_pack_says_so_with_its_23_nov_pass(tmp_path):
     assert "no crop yet" not in mt8 and "<figure>" not in mt8
 
 
-@pytest.mark.xfail(strict=True, reason="Task 9 fills the lists")
 def test_AC_41_2_every_eye_rule_is_shown_or_marked_not_in_the_pack():
     rules = look_pages.parse_rules((Path(look_pages.__file__).parents[2] / "docs" / "look-rules.md")
                                    .read_text(encoding="utf-8"))

@@ -1,5 +1,5 @@
 {
- "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1); Plan 5 Task 4's four noise crops (IQ1 to IQ3, at 3x, so a dot is judged at full size) and IQ3 on the two sofa crops (the boxes are in the 1024 x 768 comparison images: the wall and window boxes of Example7 are the diagnosis's, Modern Flat's white wall [826, 200, 986, 300] and its sofa weave [350, 670, 550, 768] were picked on the 25 Nov run 20261125-024031's gpu-auto.png, clear of plant, picture, ceiling edge and arch); Plan 6 Task 8's twilight crops (`tw-lampwall`, the `dk-lampwall` box, and the whole frame `tw-full`, both of `example7-twilight`: the sun 2° below the horizon, the ceiling light on; `dk-full` gains EX5, which is judged on whole frames; Plan 6 Task 12: `ls-full` gains EX1 (the exposure of the low-sun case is judged on its whole frame) and `l7n-sconce-left` gains IQ1 (noise in a lamp-lit pool)); Plan 7 Task 11's eight verdict crops (`p7-*`, each with a `verdict` id and no rules; `look_pages.py` writes them on `7-lenses.html` from the `verdicts` block): `p7-pendant` is the kitchen pendant of `example7-pendant-day` against the garden door, the bounding box of the Plan 7 spike's pendant pixels (x 358 to 627, y 354 to 443 at 1024 x 768) with 20 px more on each side; the Depth of field crops of `example7-dof` (the view (150, 610, 145) cm, yaw 3.6, pitch 0.4) were placed on a CPU depth image of its package (the near end of the dining table, nearer than 1 m along the bottom edge; the window wall at the top left, beyond 5 m) and the panorama's of `example7-panorama` (1024 x 512, the horizon on row 256) on a CPU panorama of it (the horizon beside the left edge, where the seam is; the windows in front of the camera): Task 14 Step 1 checked them on the run 20261129-231803's own images: the pendant, the far wall and the panorama's two boxes hold what their verdicts need; the near box moved from [480, 600, 800, 768], a dark tabletop with a fork's tip, to [520, 560, 840, 768], which holds the whole fork, the plate's edge and the table's end (the strip nearer than 1 m along the bottom edge, x 455 to 760 from y 704); each verdict has a whole frame at scale 1",
+ "source": "seeded from %LOCALAPPDATA%\\Sunroom\\compare\\plan3-ab-20261121-215941\\b-work\\spots.json (the A/B spots and shine boxes) and compare.LOOK_BOXES; boxes are [x0, y0, x1, y1] in the 1024 x 768 comparison images; teaching crops (teach) label a column of the crop pass or fail for a rule (look-rules.html); the lamp cases' whole frames (Plan 4 Task 13; modern-flat-lamps-night is left out of Plan 4 by Suhayb on 25 Nov 2026: its SunFlow reference cannot finish in 10 h) and their detail crops (Task 16, from the comparison run 20261125-024031); the crops of calib-lamp-bare and calib-lamp-shade come from the calibration run (20261125-023213-calibration), so build the pages with `look_pages.py RUN --previous PREV --also CALIBRATION_RUN` (a crop whose case folder is in no run is named on stderr and the command exits 1); Plan 5 Task 4's four noise crops (IQ1 to IQ3, at 3x, so a dot is judged at full size) and IQ3 on the two sofa crops (the boxes are in the 1024 x 768 comparison images: the wall and window boxes of Example7 are the diagnosis's, Modern Flat's white wall [826, 200, 986, 300] and its sofa weave [350, 670, 550, 768] were picked on the 25 Nov run 20261125-024031's gpu-auto.png, clear of plant, picture, ceiling edge and arch); Plan 6 Task 8's twilight crops (`tw-lampwall`, the `dk-lampwall` box, and the whole frame `tw-full`, both of `example7-twilight`: the sun 2° below the horizon, the ceiling light on; `dk-full` gains EX5, which is judged on whole frames; Plan 6 Task 12: `ls-full` gains EX1 (the exposure of the low-sun case is judged on its whole frame) and `l7n-sconce-left` gains IQ1 (noise in a lamp-lit pool)); Plan 7 Task 11's eight verdict crops (`p7-*`, each with a `verdict` id and no rules; `look_pages.py` writes them on `7-lenses.html` from the `verdicts` block): `p7-pendant` is the kitchen pendant of `example7-pendant-day` against the garden door, the bounding box of the Plan 7 spike's pendant pixels (x 358 to 627, y 354 to 443 at 1024 x 768) with 20 px more on each side; the Depth of field crops of `example7-dof` (the view (150, 610, 145) cm, yaw 3.6, pitch 0.4) were placed on a CPU depth image of its package (the near end of the dining table, nearer than 1 m along the bottom edge; the window wall at the top left, beyond 5 m) and the panorama's of `example7-panorama` (1024 x 512, the horizon on row 256) on a CPU panorama of it (the horizon beside the left edge, where the seam is; the windows in front of the camera): Task 14 Step 1 checked them on the run 20261129-231803's own images: the pendant, the far wall and the panorama's two boxes hold what their verdicts need; the near box moved from [480, 600, 800, 768], a dark tabletop with a fork's tip, to [520, 560, 840, 768], which holds the whole fork, the plate's edge and the table's end (the strip nearer than 1 m along the bottom edge, x 455 to 760 from y 704); each verdict has a whole frame at scale 1; Plan 8 Task 9 (3 Dec 2026, on the run 20261129-231803's own images): `p7-pano-horizon` moved to where the garden door's frame crosses row 256 ([620, 196, 940, 316]; the left edge holds only bare wall), `p7-pano-seam` [-160, 380, 160, 512] wraps round the edges (BL-096) where the wall-floor join crosses the seam (the seam's horizon is bare wall), the EX4 bands `e7-ex4` and `mf-ex4` (BL-007, scale 1, the whole width), the ceiling light's four whole frames (`ceil-*`, the `ceiling` verdict, AC-19-1), `wholeFrames` for the 15 eye rules with no crop (rent-A9 left out: the dry run renders its frozen copy by day, so the run's night frame does not stand for it) and `notInPack` (empty: every one of them is shown by at least one case; MT8 by tiny-flat-35m2's dressing-table mirror)",
  "crops": [
   {
    "id": "e7-bricks",
@@ -945,12 +945,27 @@
    "id": "p7-pano-horizon",
    "case": "example7-panorama",
    "box": [
-    0,
+    620,
     196,
-    320,
+    940,
     316
    ],
-   "title": "Panorama: the horizon beside the left edge, where the seam is",
+   "title": "Panorama: the horizon where the garden door's frame crosses it (row 256)",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "panorama"
+  },
+  {
+   "id": "p7-pano-seam",
+   "case": "example7-panorama",
+   "box": [
+    -160,
+    380,
+    160,
+    512
+   ],
+   "title": "Panorama: the seam, the right edge then the left edge side by side, where the wall meets the floor",
    "rules": [],
    "curveRound": false,
    "teach": [],
@@ -986,6 +1001,104 @@
    "teach": [],
    "verdict": "panorama",
    "scale": 1
+  },
+  {
+   "id": "e7-ex4",
+   "case": "example7",
+   "box": [
+    0,
+    100,
+    1024,
+    460
+   ],
+   "title": "Example7: from the window to the far wall, the whole width",
+   "rules": [
+    "EX4"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "mf-ex4",
+   "case": "modern-flat",
+   "box": [
+    0,
+    160,
+    1024,
+    560
+   ],
+   "title": "Modern Flat: from the windows to the kitchen wall, the whole width",
+   "rules": [
+    "EX4"
+   ],
+   "curveRound": false,
+   "teach": [],
+   "scale": 1
+  },
+  {
+   "id": "ceil-modern-flat",
+   "case": "modern-flat",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Modern Flat by day, ceiling light on: the whole frame",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "ceiling",
+   "scale": 1
+  },
+  {
+   "id": "ceil-modern-flat-ceiling-off",
+   "case": "modern-flat-ceiling-off",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Modern Flat by day, ceiling light off: the whole frame",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "ceiling",
+   "scale": 1
+  },
+  {
+   "id": "ceil-modern-flat-night",
+   "case": "modern-flat-night",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Modern Flat at night, ceiling light on: the whole frame",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "ceiling",
+   "scale": 1
+  },
+  {
+   "id": "ceil-modern-flat-night-ceiling-off",
+   "case": "modern-flat-night-ceiling-off",
+   "box": [
+    0,
+    0,
+    1024,
+    768
+   ],
+   "title": "Modern Flat at night, ceiling light off: the whole frame",
+   "rules": [],
+   "curveRound": false,
+   "teach": [],
+   "verdict": "ceiling",
+   "scale": 1
   }
  ],
  "verdicts": [
@@ -1006,6 +1119,161 @@
    "title": "Panorama (AC-16-2, AC-05-1)",
    "see": "A level horizon on the middle row, the windows showing the painted sky, nothing cut off at the edges. The seam and the panorama tags are judged in the viewer page, on the saved file.",
    "notSee": "A tilted or wavy horizon, grey windows, a hard edge where the left and right sides meet."
+  },
+  {
+   "id": "ceiling",
+   "title": "The ceiling light (AC-19-1)",
+   "see": "The same view with the ceiling light on and off, by day and at night: with it on, the room gets an extra, even light from above, as SH3D's own photo gives it; with it off, only the windows (by day) or the lamps (at night) light the room.",
+   "notSee": "No difference between the on and off frames, the light's sphere itself in view, or light from the ceiling that a real ceiling light would not give (a glaring spot, hard shadows)."
   }
- ]
+ ],
+ "wholeFrames": [
+  {
+   "rule": "CW3",
+   "cases": [
+    "alps-hotel-lamps-night",
+    "example7-lamps-night",
+    "modern-flat-night-ceiling-off",
+    "example7-night"
+   ],
+   "look": "each lamp and the light it throws on the wall and floor beside it: its colour against the lamp's kind of bulb"
+  },
+  {
+   "rule": "TM1",
+   "cases": [
+    "example7",
+    "example7-lamps-day",
+    "modern-flat-night",
+    "alps-hotel-lamps-night"
+   ],
+   "look": "round the windows and the lamps (no halo) and across the frame (bright areas bright, dark corners dark, no flat HDR look)"
+  },
+  {
+   "rule": "MT2",
+   "cases": [
+    "example7-night",
+    "modern-flat-night-ceiling-off",
+    "alps-hotel-lamps-night",
+    "tiny-flat-35m2"
+   ],
+   "look": "the rooms lit only by their lamps or windows: no surface brighter than its light allows, light dying away from its source"
+  },
+  {
+   "rule": "MT4",
+   "cases": [
+    "modern-flat",
+    "modern-flat-night",
+    "example7-dof",
+    "example7"
+   ],
+   "look": "the arc lamp's chrome shade on the left (Modern Flat), the cutlery and the fireplace's brass insert (Example7)"
+  },
+  {
+   "rule": "MT8",
+   "cases": [
+    "tiny-flat-35m2"
+   ],
+   "look": "the dressing table's three-panel mirror, left of centre, with the roses in it"
+  },
+  {
+   "rule": "MT11",
+   "cases": [
+    "modern-flat",
+    "tiny-flat-35m2",
+    "example7",
+    "alps-hotel-lamps-night"
+   ],
+   "look": "the wooden floors, the brick fireplace, the floor tiles and the panelled walls and ceiling: grain size, repeats, painted light"
+  },
+  {
+   "rule": "LT2",
+   "cases": [
+    "example7",
+    "example7-low-sun",
+    "example7-dof",
+    "example7-lamps-day"
+   ],
+   "look": "the sunlit patch on the floor by the rug and the armchair, and on the upper left wall in the lamps-by-day view"
+  },
+  {
+   "rule": "LT3",
+   "cases": [
+    "example7",
+    "modern-flat",
+    "tiny-flat-35m2",
+    "example7-low-sun"
+   ],
+   "look": "the shade near the windows: a soft, slightly bluish fill from the sky beside the sun patch"
+  },
+  {
+   "rule": "LT4",
+   "cases": [
+    "modern-flat",
+    "tiny-flat-35m2",
+    "example7",
+    "alps-hotel-lamps-night"
+   ],
+   "look": "where chairs, the plant pot, the bed base, the armchairs and the tables meet the floor, and the room's corners"
+  },
+  {
+   "rule": "LT5",
+   "cases": [
+    "tiny-flat-35m2",
+    "example7",
+    "alps-hotel-lamps-night"
+   ],
+   "look": "white surfaces beside coloured ones: the bed's white cover by the green throw, the wall by the brick fireplace, the wood's tint on the room"
+  },
+  {
+   "rule": "IQ4",
+   "cases": [
+    "modern-flat",
+    "modern-flat-night-ceiling-off",
+    "example7-lamps-night",
+    "alps-hotel-lamps-night"
+   ],
+   "look": "the wall–ceiling and wall–floor joins and the corners: dark, clean creases, no bright lines or spots"
+  },
+  {
+   "rule": "IQ5",
+   "cases": [
+    "modern-flat",
+    "example7",
+    "example7-lamps-day",
+    "tiny-flat-35m2"
+   ],
+   "look": "the lit floors and walls, and the rug on the floor: smooth, no dots, stripes or speckled overlaps"
+  },
+  {
+   "rule": "IQ6",
+   "cases": [
+    "modern-flat",
+    "tiny-flat-35m2",
+    "example7",
+    "alps-hotel-lamps-night"
+   ],
+   "look": "the chair and table legs, the plant pot and the armchairs: each shadow starts where the object touches the floor"
+  },
+  {
+   "rule": "IQ7",
+   "cases": [
+    "modern-flat-night",
+    "example7-lamps-night",
+    "alps-hotel-lamps-night",
+    "example7-twilight"
+   ],
+   "look": "the glow of the ceiling light and the lamps on the ceiling and walls, the dark gradients and the twilight sky: no steps"
+  },
+  {
+   "rule": "IQ8",
+   "cases": [
+    "example7",
+    "modern-flat",
+    "alps-hotel",
+    "tiny-flat-35m2"
+   ],
+   "look": "window frames, chair backs and legs, the balcony railing (Alps Hotel) and the striped cushions: smooth edges, no moiré"
+  }
+ ],
+ "notInPack": []
 }

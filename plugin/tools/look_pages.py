@@ -310,17 +310,18 @@ class _Case:
         self.id = case
         folder = run / case
         self.image = LinearImage.load(folder / "gpu" / "final.npz")
-        self.sunflow = np.asarray(Image.open(folder / "sunflow.png").convert("RGB"))
+        sunflow = folder / "sunflow.png"  # a case rendered without a SunFlow reference has none (BL-006)
+        self.sunflow = np.asarray(Image.open(sunflow).convert("RGB")) if sunflow.is_file() else None
         yafaray = folder / "yafaray.png"
         self.yafaray = np.asarray(Image.open(yafaray).convert("RGB")) if yafaray.is_file() else None
         reason = next((note[len("YafaRay: not available ("):-1] for note in notes.get(case, [])
                        if note.startswith("YafaRay: not available (")), None)
         self.yafaray_reason = reason or "no yafaray.png in the run folder"
-        self.ev = compare.matched_ev(self.image.radiance, self.sunflow)
+        self.ev = self._matched(self.image)
         self.before, self.before_note, self.before_reason = self._before(folder, previous, previous_caption)
-        self.before_ev = None if self.before is None else compare.matched_ev(self.before.radiance, self.sunflow)
+        self.before_ev = None if self.before is None else self._matched(self.before)
         self.noglow, self.noglow_reason = self._noglow(folder)
-        self.noglow_ev = None if self.noglow is None else compare.matched_ev(self.noglow.radiance, self.sunflow)
+        self.noglow_ev = None if self.noglow is None else self._matched(self.noglow)
         self.tunables = tunables
         self._columns = {}
         measure = folder / "gpu" / compare.MEASURE
@@ -332,6 +333,10 @@ class _Case:
             mask = white_point.light_mask(direct, albedo, emission, self.image.sky_mask, self.image.unlit_mask,
                                           tunables)
             self.sensitivity = compare.white_point_sensitivity(direct, albedo, mask, tunables)
+
+    def _matched(self, image: LinearImage) -> float | None:
+        """The EV matching `image` to SunFlow's mean, or None without a SunFlow reference."""
+        return None if self.sunflow is None else compare.matched_ev(image.radiance, self.sunflow)
 
     def _before(self, folder: Path, previous: Path | None, previous_caption: str | None
                 ) -> tuple[LinearImage | None, str | None, str | None]:
@@ -368,13 +373,18 @@ class _Case:
             return self.yafaray
         image, ev = {"before": (self.before, self.before_ev), "noglow": (self.noglow, self.noglow_ev)}.get(
             name, (self.image, self.ev))
+        if ev is None:  # no SunFlow reference to match: the fixed exposure is the automatic one
+            mode = "auto"
         if (name, mode) not in self._columns:
             self._columns[(name, mode)] = (column_image(image, self.tunables, name) if mode == "auto"
                                            else matched_image(image, self.tunables, name, ev))
         return self._columns[(name, mode)]
 
     def unavailable(self, column: str) -> str | None:
-        """Why `column` has no picture for this case, or None. Only YafaRay, GPU before and GPU glow off can lack one."""
+        """Why `column` has no picture for this case, or None. Only SunFlow (a case rendered without its reference),
+        YafaRay, GPU before and GPU glow off can lack one."""
+        if column == "sunflow" and self.sunflow is None:
+            return "no SunFlow reference"
         if column == "yafaray" and self.yafaray is None:
             return self.yafaray_reason
         if column == "before" and self.before is None:
@@ -528,10 +538,10 @@ def build_pages(run: Path, rules: list[Rule], crops: dict, tunables: dict, out: 
     previous = None if previous is None else Path(previous)
     previous_name = None if previous is None else previous_label(previous, previous_renderer)
     previous_caption = None if previous is None else f"{previous_name}, today's curve"
-    homes = {case: next((folder for folder in folders if (folder / case / "gpu" / "final.npz").is_file()
-                         and (folder / case / "sunflow.png").is_file()), None) for case in sorted(needed)}
+    homes = {case: next((folder for folder in folders if (folder / case / "gpu" / "final.npz").is_file()), None)
+             for case in sorted(needed)}
     cases = {case: _Case(home, case, tunables, notes, previous, previous_caption) for case, home in homes.items() if home is not None}
-    skipped = [f"crop {entry['id']}: case {entry['case']} has no folder with gpu/final.npz and sunflow.png in "
+    skipped = [f"crop {entry['id']}: case {entry['case']} has no folder with gpu/final.npz in "
                + ", ".join(str(folder) for folder in folders) for entry in crops["crops"] if entry["case"] not in cases]
     by_rule: dict[str, list[dict]] = {}
     for entry in crops["crops"]:

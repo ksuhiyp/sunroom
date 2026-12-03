@@ -899,3 +899,19 @@ def test_AC_41_2_a_run_with_no_verdicts_has_no_plan_7_page_and_a_verdict_crop_wi
     with pytest.raises(ValueError, match="panorama"):
         look_pages.build_pages(third, look_pages.parse_rules(RULEBOOK), bad, TUNABLES, third / "look", 3,
                                windows=windows_of)
+
+
+def test_AC_41_2_a_case_with_no_sunflow_reference_shows_that_in_its_column(tmp_path):
+    """BL-006: a case rendered without a SunFlow reference is not skipped; its SunFlow column says why there is none and
+    its GPU columns show the image (the fixed exposure, matched to SunFlow, falls back to the automatic one)."""
+    run = fixture_run(tmp_path)
+    (run / "c2" / "sunflow.png").unlink()
+    out = run / "look"
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), FIXTURE_CROPS, TUNABLES, out, 3,
+                                    windows=windows_of)
+    assert result["skipped"] == []
+    page = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert "not available: no SunFlow reference" in page
+    assert (out / "img" / "c2-floor-new-a.png").is_file()
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "c2-floor-new-f.png")),
+                                  np.asarray(Image.open(out / "img" / "c2-floor-new-a.png")))

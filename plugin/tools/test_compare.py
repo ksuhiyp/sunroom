@@ -155,12 +155,56 @@ def test_UC_31_case_json_is_read_and_its_windows_paths_converted(tmp_path):
     assert compare.read_cases(tmp_path, ids=["nope"], convert=str) == []
 
 
-def test_UC_31_a_case_with_a_missing_reference_is_reported_not_fatal(tmp_path):
-    report = compare.compare_case(
-        compare.Case("c1", tmp_path / "missing" / "c1.sh3d_render.json", tmp_path / "no.png", {}),
-        tmp_path / "run", render=lambda package, folder: pytest.fail("rendered without a reference"))
+def test_UC_31_a_case_with_a_missing_reference_is_rendered_and_says_so(tmp_path):
+    """Since Plan 8 (BL-006) a case without its SunFlow image is rendered and judged without the SunFlow figures."""
+    calls = []
+    package = write_package(tmp_path / "in" / "c1", "c1")
+    report = compare.compare_case(compare.Case("c1", package, tmp_path / "no.png", {}), tmp_path / "run",
+                                  fake_renderer(calls, np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32)))
+    assert calls == [("c1", "gpu", True)]
     assert report["matchedEV"] is None and report["patchRatios"] is None
-    assert "SunFlow reference" in report["notes"][0]
+    assert any(note.startswith("no reference: no sunflow.png") for note in report["notes"])
+    assert not compare.case_failed("c1", report)
+
+
+def test_BL_006_a_case_with_no_sunflow_reference_is_rendered_and_not_failed(tmp_path):
+    case = tmp_path / "packages" / "rent-A9"
+    write_package(case, "scene")
+    (case / "case.json").write_text(json.dumps({
+        "id": "rent-A9", "homeSha256": "ab", "sunflowPng": None, "sunflowJson": None,
+        "sunflowNote": "no SunFlow reference (sunroom.compare.noSunflow)", "yafarayPng": None,
+        "yafarayNote": "YafaRay failed"}), encoding="utf-8")
+    [read] = compare.read_cases(tmp_path / "packages", convert=lambda windows: pytest.fail("no path to convert"))
+    assert read.sunflow_png is None
+    calls = []
+    radiance = np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32)
+    report = compare.compare_case(read, tmp_path / "run", fake_renderer(calls, radiance))
+    assert calls == [("rent-A9", "gpu", True)]
+    assert report["matchedEV"] is None and report["patchRatios"] is None
+    assert report["render_s"] == 3.0 and report["logAverageLuminance"] is not None
+    assert "no reference: no SunFlow reference (sunroom.compare.noSunflow)" in report["notes"]
+    assert not (tmp_path / "run" / "rent-A9" / "sunflow.png").exists()
+    assert (tmp_path / "run" / "rent-A9" / "gpu-auto.png").is_file()
+    assert not compare.case_failed("rent-A9", report)
+    assert compare.missing_references({"rent-A9": report, "c1": {"notes": []}}) == ["rent-A9"]
+    failed = compare.compare_case(read, tmp_path / "run2", lambda package, folder: (_ for _ in ()).throw(
+        RuntimeError("the renderer ended with error")))
+    assert compare.case_failed("rent-A9", failed)  # its GPU render failed
+    compare.write_index(tmp_path / "run", {"rent-A9": report})
+    assert "no SunFlow reference" in (tmp_path / "run" / "index.html").read_text(encoding="utf-8")
+
+
+def test_BL_006_the_summary_keeps_a_case_with_no_sunflow_reference(tmp_path):
+    run = tmp_path / "run"
+    radiance, _ = lit_room()
+    write_case(run, "example7", radiance, white_point=warm(), metered=30.0)
+    write_case(run, "rent-A9", radiance, white_point=warm(), metered=30.0)
+    (run / "rent-A9" / "sunflow.png").unlink()
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    assert "tm5:rent-A9" in summary["checks"] and "cw1:rent-A9" in summary["checks"]
+    assert summary["meanDisplayLuminance"]["rent-A9"]["sunflow"] is None
+    assert summary["meanDisplayLuminance"]["rent-A9"]["ratio"] is None
+    assert summary["meanDisplayLuminance"]["example7"]["ratio"] is not None
 
 
 def test_UC_31_compare_case_writes_the_three_images_and_the_numbers(tmp_path):

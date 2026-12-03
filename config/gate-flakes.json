@@ -5,6 +5,7 @@
     {"step": "build", "part": "pytest", "test": "sky_colour_image_matches_the_rendered_sky", "source": "docs/phase2-log.md:2421-2424 (once in a full run, 4 of 4 alone)"},
     {"step": "build", "part": "pytest", "test": "the_sphere_is_not_seen", "source": "docs/phase2-log.md:2421-2424 (once, 4 of 4 alone)"},
     {"step": "build", "part": "pytest", "test": "window_frames_blend_without_a_halo", "source": "Plan 8 Task 4, 3 Dec 2026: 3.0001 against 3 levels on a dithered image, 3 of 4 runs alone, then a pass; render-core unchanged from main"},
+    {"step": "build", "part": "pytest", "test": "a_job_below_the_horizon_paints_and_records_its_twilight_factor", "source": "Plan 8 Task 8, 3 Dec 2026: one pixel of the sky mask 0.9985 against 1 \u00b1 0.001 (CPU sampling) in a full run, then 3 of 3 alone; render-core unchanged from main"},
     {"step": "checks", "part": "win_e2e", "check": "frameGaps", "source": "docs/phase2-log.md:4030 (TH-04: one 1.04 s gap of three e2e runs, recorded as a flake by Suhayb on 30 Nov)"}
   ]
 }

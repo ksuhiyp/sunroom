@@ -161,7 +161,7 @@ def test_UC_31_a_case_with_a_missing_reference_is_rendered_and_says_so(tmp_path)
     package = write_package(tmp_path / "in" / "c1", "c1")
     report = compare.compare_case(compare.Case("c1", package, tmp_path / "no.png", {}), tmp_path / "run",
                                   fake_renderer(calls, np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32)))
-    assert calls == [("c1", "gpu", True)]
+    assert calls == [("c1", "gpu", "on")]
     assert report["matchedEV"] is None and report["patchRatios"] is None
     assert any(note.startswith("no reference: no sunflow.png") for note in report["notes"])
     assert not compare.case_failed("c1", report)
@@ -179,7 +179,7 @@ def test_BL_006_a_case_with_no_sunflow_reference_is_rendered_and_not_failed(tmp_
     calls = []
     radiance = np.full((HEIGHT, WIDTH, 3), 0.2, dtype=np.float32)
     report = compare.compare_case(read, tmp_path / "run", fake_renderer(calls, radiance))
-    assert calls == [("rent-A9", "gpu", True)]
+    assert calls == [("rent-A9", "gpu", "on")]
     assert report["matchedEV"] is None and report["patchRatios"] is None
     assert report["render_s"] == 3.0 and report["logAverageLuminance"] is not None
     assert "no reference: no SunFlow reference (sunroom.compare.noSunflow)" in report["notes"]
@@ -987,8 +987,8 @@ def test_AC_41_3_the_white_wall_is_marked_on_day_cases_only(tmp_path):
 def test_UC_41_the_renderer_is_asked_for_no_glow_only_when_told(tmp_path, monkeypatch):
     renderer, scene = "C:\\renderer\\sunroom-render.cmd", "C:\\run\\scene.sh3d_render.json"
     assert "--no-glow" not in compare.renderer_command(renderer, scene, "standard")
-    assert "--no-glow" not in compare.renderer_command(renderer, scene, "standard", glow=True)
-    off = compare.renderer_command(renderer, scene, "standard", glow=False)
+    assert "--no-glow" not in compare.renderer_command(renderer, scene, "standard", glow="on")
+    off = compare.renderer_command(renderer, scene, "standard", glow="off")
     assert off.count("--no-glow") == 1 and "--measure" in off  # the layers are still asked for
     assert off[:len(compare.renderer_command(renderer, scene, "standard"))] == compare.renderer_command(
         renderer, scene, "standard")  # nothing else changes
@@ -1005,22 +1005,23 @@ def test_UC_41_the_renderer_is_asked_for_no_glow_only_when_told(tmp_path, monkey
     monkeypatch.setattr(compare, "windows_path", lambda path: scene)
     source = write_package(tmp_path / "source")
     (tmp_path / "out").mkdir()
-    for glow in (True, False):
+    for glow in ("on", "off"):
         with pytest.raises(Stop):
             compare.render_on_windows(source, tmp_path / "out", renderer, "standard", glow=glow)
-    assert asked == [compare.renderer_command(renderer, scene, "standard", glow=True),
-                     compare.renderer_command(renderer, scene, "standard", glow=False)]
+    assert asked == [compare.renderer_command(renderer, scene, "standard", glow="on"),
+                     compare.renderer_command(renderer, scene, "standard", glow="off")]
 
 
-def fake_renderer(calls, radiance, fail_without_glow=False):
+def fake_renderer(calls, radiance, fail_without_glow=False, fail_dark=False):
     """A `render` that records (case, folder name, glow) and leaves what the renderer leaves."""
-    def render(source: Path, folder: Path, glow: bool = True) -> dict:
+    def render(source: Path, folder: Path, glow: str = "on") -> dict:
         calls.append((folder.parent.name, folder.name, glow))
-        if fail_without_glow and not glow:
+        if fail_without_glow and glow == "off" or fail_dark and glow == "dark":
             raise RuntimeError("the renderer ended with error")
         LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
         Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
-        return {"times": {"render_s": 3.0 if glow else 2.0}, "notes": [] if glow else ["glow off"]}
+        return {"times": {"render_s": {"on": 3.0, "off": 2.0, "dark": 1.0}[glow]},
+                "notes": {"on": [], "off": ["glow off"], "dark": ["glow dark"]}[glow]}
     return render
 
 
@@ -1042,9 +1043,9 @@ def test_AC_11_4_lamp_cases_and_lamp_homes_are_rendered_a_second_time_without_th
     lamp = [*compare.LAMP_CASES, "calib-lamp-glass", "calib-lamp-bare"]
     expected = []
     for case_id in ids:
-        expected.append((case_id, "gpu", True))
+        expected.append((case_id, "gpu", "on"))
         if case_id in lamp:
-            expected.append((case_id, "gpu-noglow", False))
+            expected.append((case_id, "gpu-noglow", "off"))
     assert calls == expected  # in this order: glow on first, glow off after, only for lamps
     for case_id in lamp:
         assert (run / case_id / "gpu-noglow" / "final.npz").is_file()
@@ -1593,11 +1594,11 @@ def test_AC_11_4_a_calibration_run_renders_each_lamp_home_twice_and_writes_the_l
     renderer.write_text("", encoding="utf-8")
     calls = []
 
-    def render(source, folder, renderer, preset, glow=True):
+    def render(source, folder, renderer, preset, glow="on"):
         calls.append((folder.parent.name, folder.name, glow, preset))
         radiance = np.full((HEIGHT, WIDTH, 3), 0.001, dtype=np.float32)
         for name, (x, y, width, height) in boxes.items():  # the glow raises the wall's light by 20 %, not the floor's
-            radiance[y:y + height, x:x + width] = 0.2 * (1.2 if name == "wall" and glow else 1.0)
+            radiance[y:y + height, x:x + width] = 0.2 * (1.2 if name == "wall" and glow == "on" else 1.0)
         LinearImage(radiance, None, None, "auto").save(folder / "final.npz")
         Image.fromarray(np.full((HEIGHT, WIDTH, 3), 7, dtype=np.uint8)).save(folder / "final.png")
         return {"times": {"render_s": 1.0}, "notes": []}
@@ -1611,8 +1612,8 @@ def test_AC_11_4_a_calibration_run_renders_each_lamp_home_twice_and_writes_the_l
     assert compare.main(["--calibration"]) == 0
     printed = json.loads(capsys.readouterr().out)
 
-    assert calls == [("calib-lamp-glass", "gpu", True, "standard"), ("calib-lamp-glass", "gpu-noglow", False, "standard"),
-                     ("calib-point-1-white", "gpu", True, "standard")]
+    assert calls == [("calib-lamp-glass", "gpu", "on", "standard"), ("calib-lamp-glass", "gpu-noglow", "off", "standard"),
+                     ("calib-point-1-white", "gpu", "on", "standard")]
     summary = printed["calibration"]
     assert summary["lampMissed"] == ["calib-lamp-glass wall: +20.0 %"]
     assert summary["lampPatches"] == {"calib-lamp-glass": {"measured": ["floor", "wall"], "leftOut": []}}
@@ -1645,7 +1646,7 @@ def test_UC_41_main_exits_1_when_a_lamp_case_has_no_glow_off_render(tmp_path, mo
     renderer.write_text("", encoding="utf-8")
     failing = {"glow-off": False}
 
-    def render(source, folder, renderer, preset, glow=True):
+    def render(source, folder, renderer, preset, glow="on"):
         return fake_renderer([], radiance, fail_without_glow=failing["glow-off"])(source, folder, glow=glow)
 
     monkeypatch.setattr(compare, "CASES", cases)
@@ -1860,7 +1861,7 @@ def test_BL_001_the_pendant_case_is_a_lamp_case_rendered_without_its_glow_too(tm
     calls = []
     report = compare.compare_case(compare.Case("example7-pendant-day", package, tmp_path / "sf.png", {}),
                                   tmp_path / "run", fake_renderer(calls, radiance))
-    assert calls == [("example7-pendant-day", "gpu", True), ("example7-pendant-day", "gpu-noglow", False)]
+    assert calls == [("example7-pendant-day", "gpu", "on"), ("example7-pendant-day", "gpu-noglow", "off")]
     assert report["noGlow"] == {"render_s": 2.0} and not compare.case_failed("example7-pendant-day", report)
 
 
@@ -1929,7 +1930,7 @@ def test_BL_001_TH_55_TH_56_sky_behind_glow_marks_a_shade_whose_sky_is_lost(tmp_
     assert mark["value"] == {"maskDifference": 0.0, "darkerShare": 0.0}
     assert mark["bar"] == {"maskDifference": CHECKS["skyBehindGlowMaskMax"],
                            "darkerShare": CHECKS["skyBehindGlowDarkerShareMax"]}
-    assert summary["skyBehindGlow"][PENDANT] == figures
+    assert summary["skyBehindGlow"][PENDANT] == {**figures, "baseline": "glow-off"}
 
     # 0.7.0's loss: the glow-off sky_mask is 1 on the shade and the glow-on one 0: fails on maskDifference alone
     figures, summary = read("lost", mask_before_sky=0.0)
@@ -2044,3 +2045,74 @@ def test_UC_41_the_lens_cases_get_a_note_instead_of_the_box_marks(tmp_path):
     write_look_case(other, "modern-flat", np.full((HEIGHT, WIDTH, 3), 0.2), srgb8(np.full((HEIGHT, WIDTH, 3), 0.2)))
     notes = compare.look_summary(other, TUNABLES_FOR_LOOK)["notes"]
     assert older_notes(notes) == [f"modern-flat: {WIDTH} x {HEIGHT}, not the 1024 x 768 the boxes refer to"]
+
+
+# ---- Plan 8 Task 7: TH-55 and TH-56 against a render with the glow dark (BL-089) ----
+
+def sun_package(folder: Path, name: str, sun: bool) -> Path:
+    path = write_package(folder, name)
+    path.write_text(json.dumps({"gltf": {"uri": f"{name}.glb"}, "environment": {"sun": {"enabled": sun}}}),
+                    encoding="utf-8")
+    return path
+
+
+def test_BL_089_a_day_lamp_case_is_rendered_a_third_time_with_the_glow_dark(tmp_path):
+    renderer, scene = "C:\\renderer\\sunroom-render.cmd", "C:\\run\\scene.sh3d_render.json"
+    dark = compare.renderer_command(renderer, scene, "standard", glow="dark")
+    assert dark.count("--dark-glow") == 1 and "--measure" in dark and "--no-glow" not in dark
+    assert compare.DARK_GLOW == "gpu-darkglow"
+    sunflow = sunflow_image()
+    Image.fromarray(sunflow).save(tmp_path / "sf.png")
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+    day = sun_package(tmp_path / "in" / "day", "day", True)
+    night = sun_package(tmp_path / "in" / "night", "night", False)
+    assert compare.renders_dark_glow("example7-lamps-day", json.loads(day.read_text(encoding="utf-8")))
+    assert not compare.renders_dark_glow("example7-lamps-night", json.loads(night.read_text(encoding="utf-8")))
+    assert not compare.renders_dark_glow("example7", json.loads(day.read_text(encoding="utf-8")))
+    calls = []
+    run = tmp_path / "run"
+    reports = {case_id: compare.compare_case(compare.Case(case_id, package, tmp_path / "sf.png", {}), run,
+                                             fake_renderer(calls, radiance))
+               for case_id, package in (("example7-pendant-day", day), ("example7-lamps-night", night))}
+    assert calls == [("example7-pendant-day", "gpu", "on"), ("example7-pendant-day", "gpu-noglow", "off"),
+                     ("example7-pendant-day", "gpu-darkglow", "dark"),
+                     ("example7-lamps-night", "gpu", "on"), ("example7-lamps-night", "gpu-noglow", "off")]
+    assert reports["example7-pendant-day"]["darkGlow"] == {"render_s": 1.0}
+    assert "dark glow: glow dark" in reports["example7-pendant-day"]["notes"]
+    assert "darkGlow" not in reports["example7-lamps-night"]
+    assert not compare.case_failed("example7-pendant-day", reports["example7-pendant-day"])
+    failing = compare.compare_case(compare.Case("example7-pendant-day", day, tmp_path / "sf.png", {}),
+                                   tmp_path / "run2", fake_renderer([], radiance, fail_dark=True))
+    assert failing["darkGlow"] is None and compare.case_failed("example7-pendant-day", failing)
+    assert any(note.startswith("dark glow: RuntimeError") for note in failing["notes"])
+
+
+def dark_glow_render(run: Path, case=PENDANT):
+    """`run/<case>/gpu-darkglow`: the glow-on image itself (the same glass, the same hue at the shade's rim) with the
+    glow-off render's emission and sky_mask (the glow dark, the painted sky behind it)."""
+    folder = run / case / compare.DARK_GLOW
+    glow_render(folder, glow=False)
+    on = LinearImage.load(run / case / "gpu" / "final.npz")
+    off = LinearImage.load(folder / "final.npz")
+    LinearImage(on.radiance, None, None, "linear", off.sky_mask).save(folder / "final.npz")
+
+
+def test_BL_089_TH_55_TH_56_read_the_dark_glow_render_when_there_is_one(tmp_path):
+    run = tmp_path / "run"
+    glow_pair(run, darker_pixels=60)  # the glow-off render differs at 60 pixels of the shade: TH-56 would fail
+    against_off = compare.sky_behind_glow(run / PENDANT / "gpu", run / PENDANT / compare.NO_GLOW, TUNABLES_FOR_LOOK)
+    assert against_off["darkerShare"] > CHECKS["skyBehindGlowDarkerShareMax"]
+    dark_glow_render(run)
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    figures = summary["skyBehindGlow"][PENDANT]
+    assert figures["baseline"] == "dark-glow"
+    assert figures["darkerShare"] == 0.0 and figures["maskDifference"] == 0.0 and figures["pixels"] > 0
+    assert summary["checks"][f"skyBehindGlow:{PENDANT}"]["pass"] is True
+
+
+def test_BL_089_without_a_dark_glow_render_the_mark_says_which_baseline_it_used(tmp_path):
+    run = tmp_path / "run"
+    glow_pair(run)
+    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    assert summary["skyBehindGlow"][PENDANT]["baseline"] == "glow-off"
+    assert f"{PENDANT}: skyBehindGlow measured against the glow-off render (no dark-glow render)" in summary["notes"]

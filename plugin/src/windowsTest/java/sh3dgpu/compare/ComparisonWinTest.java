@@ -85,7 +85,9 @@ import sh3dgpu.exporter.PackageCheck;
  * each). So render missing references a few cases at a time, with a longer {@code --timeout}: a run that is killed
  * keeps the references it finished. {@code -Dsunroom.compare.cases=ID[,ID...]} runs only those cases (for example
  * {@code -Dsunroom.compare.cases=tiny-flat-35m2} while iterating); then {@link #aSecondRunUsesTheCache} runs only if
- * its case is among them.
+ * its case is among them. {@code -Dsunroom.compare.noSunflow=ID[,ID...]} exports those cases without a SunFlow render
+ * ({@code case.json}'s {@code sunflowNote} says so; YafaRay and the package as before): the gate goes on without a
+ * reference SunFlow cannot finish (BL-006, Phase 2 Plan 8 spec section 6.5 item 5).
  */
 @Tag("slow")
 class ComparisonWinTest {
@@ -93,6 +95,9 @@ class ComparisonWinTest {
   /** The comparison packages, which tools/compare.py reads from plugin/build/windows-out/compare/. */
   private static final Path PACKAGES = OUT.resolve("compare");
   private static final String CASES_PROPERTY = "sunroom.compare.cases";
+  /** The cases exported without a SunFlow reference (BL-006). */
+  private static final String NO_SUNFLOW_PROPERTY = "sunroom.compare.noSunflow";
+  static final String NO_SUNFLOW_NOTE = "no SunFlow reference (sunroom.compare.noSunflow)";
   /** {@code true}: the calibration homes instead of the golden and local ones. */
   private static final String CALIBRATION_PROPERTY = "sunroom.calibration";
   private static final String PATCHES_FILE = "patches.json";
@@ -117,6 +122,27 @@ class ComparisonWinTest {
   private static final String CACHE_CASE = "tiny-flat-35m2";
   private static final ObjectMapper JSON = new ObjectMapper();
 
+  /** Whether {@code sunroom.compare.noSunflow} names the case: it is exported without a SunFlow reference (BL-006). */
+  static boolean noSunflow(String id) {
+    for (String named : System.getProperty(NO_SUNFLOW_PROPERTY, "").split(",")) {
+      if (named.trim().equals(id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The message of a home whose bytes are no longer those its case names (BL-006): the file, both hashes and how to
+   * register the current version and render its references.
+   */
+  static String hashMessage(String id, Path file, String expected, String actual) {
+    return id + ": " + file + " has changed: the case names sha256 " + expected + ", the file has " + actual
+        + ". Freeze the current file and register it: render-core/.venv/bin/python plugin/tools/freeze_home.py freeze \""
+        + file + "\" --id " + id + "; then render its references alone: plugin/tools/windows_test.sh --select"
+        + " ComparisonWinTest --timeout 14400 -Dsunroom.compare.cases=" + id;
+  }
+
   /** The cases of this run: every case, or those {@code sunroom.compare.cases} names, in its order. */
   static List<Case> cases() throws IOException {
     List<Case> all = Boolean.getBoolean(CALIBRATION_PROPERTY)
@@ -140,11 +166,13 @@ class ComparisonWinTest {
   void UC_31_AC_11_3_AC_19_1_everyCaseHasASunflowReferenceAndAGpuPackage(Case comparison) throws Exception {
     CaseRun run = run(comparison);
 
-    BufferedImage image = ImageIO.read(run.png.toFile());
-    assertNotNull(image, run.png + " is a PNG");
-    assertEquals(run.shape[0] + " x " + run.shape[1], image.getWidth() + " x " + image.getHeight(),
-        comparison.id() + ": the SunFlow image has the shape of its lens, " + run.lens);
-    assertTrue(brightestChannel(image) > 0, comparison.id() + ": the SunFlow image is not black");
+    if (run.png != null) {
+      BufferedImage image = ImageIO.read(run.png.toFile());
+      assertNotNull(image, run.png + " is a PNG");
+      assertEquals(run.shape[0] + " x " + run.shape[1], image.getWidth() + " x " + image.getHeight(),
+          comparison.id() + ": the SunFlow image has the shape of its lens, " + run.lens);
+      assertTrue(brightestChannel(image) > 0, comparison.id() + ": the SunFlow image is not black");
+    }
 
     assertEquals(Collections.emptyList(), PackageCheck.problems(run.folder), comparison.id());
     JsonNode render = PackageCheck.readJson(run.folder);
@@ -156,8 +184,14 @@ class ComparisonWinTest {
     JsonNode written = JSON.readTree(run.folder.resolve(CASE_FILE).toFile());
     assertEquals(comparison.id(), written.path("id").asText());
     assertEquals(comparison.ceiling(), written.path("ceiling").asText());
-    assertEquals(run.png.toAbsolutePath().toString(), written.path("sunflowPng").asText());
-    assertTrue(Files.isRegularFile(Paths.get(written.path("sunflowJson").asText())), "case.json names the .json");
+    if (run.png == null) {
+      assertTrue(noSunflow(comparison.id()), comparison.id() + ": only a noSunflow case has no SunFlow image");
+      assertTrue(written.path("sunflowPng").isNull(), comparison.id() + ": no sunflowPng");
+      assertEquals(NO_SUNFLOW_NOTE, written.path("sunflowNote").asText(), comparison.id() + ": sunflowNote");
+    } else {
+      assertEquals(run.png.toAbsolutePath().toString(), written.path("sunflowPng").asText());
+      assertTrue(Files.isRegularFile(Paths.get(written.path("sunflowJson").asText())), "case.json names the .json");
+    }
     assertTrue(written.has("yafarayPng") && written.has("yafarayNote"), "case.json says YafaRay's image or why not");
     assertTrue(written.path("yafarayPng").isNull() != written.path("yafarayNote").isNull(),
         comparison.id() + ": either YafaRay's image or why not, " + written);
@@ -272,7 +306,7 @@ class ComparisonWinTest {
     assertTrue(Files.isRegularFile(file), comparison.id() + ": " + file
         + " is missing (golden homes: python3 golden/fetch.py; local homes: golden/local-scenes.json)");
     String sha256 = PackageCheck.sha256(file);
-    assertEquals(comparison.sha256(), sha256, comparison.id() + ": " + file + " is not the home the case names");
+    assertEquals(comparison.sha256(), sha256, hashMessage(comparison.id(), file, comparison.sha256(), sha256));
 
     Home home = new HomeFileRecorder(0, false, null, false, true).readHome(file.toString());
     Home clone = WinTestKit.snapshot(home).home();
@@ -289,7 +323,8 @@ class ComparisonWinTest {
       assertEquals("observer", shot.camera, comparison.id() + ": a lamp case renders from the observer camera");
     }
     int[] shape = ComparisonCases.imageShape(shot.lens);
-    Reference sunflow = reference(Engine.SUNFLOW, comparison, clone, shape, shot, file, sha256);
+    Reference sunflow = noSunflow(comparison.id()) ? new Reference(null, null, false, 0, NO_SUNFLOW_NOTE)
+        : reference(Engine.SUNFLOW, comparison, clone, shape, shot, file, sha256);
     // YafaRay never fails a case (spec §5.5): what stops it becomes case.json's yafarayNote
     Reference yafaray;
     try {
@@ -331,8 +366,11 @@ class ComparisonWinTest {
     written.put("height", shape[1]);
     written.put("lens", shot.lensName());
     written.put("homeSha256", sha256);
-    written.put("sunflowPng", png.toAbsolutePath().toString());
-    written.put("sunflowJson", json.toAbsolutePath().toString());
+    written.put("sunflowPng", png == null ? null : png.toAbsolutePath().toString());
+    written.put("sunflowJson", json == null ? null : json.toAbsolutePath().toString());
+    if (png == null) {
+      written.put("sunflowNote", sunflow.note);
+    }
     written.put("yafarayPng", yafaray.png == null ? null : yafaray.png.toAbsolutePath().toString());
     written.put("yafarayNote", yafaray.note);
     Files.write(folder.resolve(CASE_FILE), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(written));
@@ -342,8 +380,9 @@ class ComparisonWinTest {
     }
 
     assertEquals(sha256, PackageCheck.sha256(file), comparison.id() + ": the home file's bytes are unchanged");
-    System.out.println("compare " + comparison.id() + ": SunFlow " + sunflowSeconds + " s"
-        + (cached ? " (cached)" : "") + ", " + png + "; YafaRay "
+    System.out.println("compare " + comparison.id() + ": SunFlow "
+        + (png == null ? "not rendered (" + sunflow.note + ")" : sunflowSeconds + " s" + (cached ? " (cached)" : "")
+           + ", " + png) + "; YafaRay "
         + (yafaray.png == null ? "not available (" + yafaray.note + ")"
            : yafaray.seconds + " s" + (yafaray.cached ? " (cached)" : "") + ", " + yafaray.png)
         + "; package " + folder);

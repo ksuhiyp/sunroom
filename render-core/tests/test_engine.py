@@ -2837,3 +2837,36 @@ def test_BL_008_BL_001_a_panorama_with_glowing_glass_before_a_window_paints_the_
         expected = sky_colour_image(np.asarray(picture.convert("RGB")), render_block["camera"], 64, 32)
     assert np.abs(image.sky_colour - expected).max() <= 0.02  # clear glass gives the picture's colour its hue only: none
     assert events.of("frame")
+
+
+# ---- BL-089: `render --dark-glow` (renderer 0.8.1) ----
+
+def day_lamp(folder):
+    """A day fixture with a glass globe 1 m before the open window and a sky picture: from the default camera the
+    globe is seen against the ground outside."""
+    return package(folder, glass=False, sun=True, sky_texture=sky_picture(), lamp_body="glass", lamp_at=(2.0, 1.0, 1.2),
+                   camera=None)
+
+
+def test_BL_089_dark_glow_renders_no_emission_and_keeps_the_sky_layers(tmp_path):
+    on = run_cli(day_lamp(tmp_path / "on"), "--measure")
+    assert on.returncode == 0, on.stdout[-500:]
+    dark = run_cli(day_lamp(tmp_path / "dark"), "--measure", "--dark-glow")
+    assert dark.returncode == 0, dark.stdout[-500:]
+    assert json.loads(dark.stdout.splitlines()[-1])["type"] == "done"
+    with np.load(tmp_path / "on" / "measure.npz") as layers:
+        emission_on = layers["emission"].sum(axis=-1)
+    with np.load(tmp_path / "dark" / "measure.npz") as layers:
+        emission_dark = layers["emission"].sum(axis=-1)
+    image_on = LinearImage.load(tmp_path / "on" / "final.npz")
+    image_dark = LinearImage.load(tmp_path / "dark" / "final.npz")
+    glow = (emission_on > 0) & (image_on.sky_mask < 0.01)  # the globe's glow, against the ground (no sky there)
+    assert glow.sum() > 20
+    assert emission_dark[glow].max() == 0
+    assert image_dark.sky_mask is not None
+
+
+def test_BL_089_dark_glow_and_no_glow_together_are_refused(tmp_path):
+    run = run_cli(day_lamp(tmp_path / "job"), "--dark-glow", "--no-glow")
+    assert run.returncode == 2
+    assert "not allowed with argument" in run.stderr

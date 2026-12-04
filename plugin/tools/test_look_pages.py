@@ -105,7 +105,8 @@ def test_AC_41_2_every_crop_box_lies_inside_its_case_image():
     assert len({crop["id"] for crop in crops}) == len(crops)
     for crop in crops:
         x0, y0, x1, y1 = crop["box"]
-        assert 0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height, crop["id"]
+        wraps = crop["case"] == "example7-panorama" and -width < x0 < 0  # a seam crop wraps round the edge (BL-096)
+        assert (wraps or 0 <= x0 < x1) and 0 <= x1 <= width and 0 <= y0 < y1 <= height, crop["id"]
         assert crop["rules"] or crop.get("verdict"), crop["id"]  # a Plan 7 verdict crop is judged on its verdict page
     curve_round = [crop for crop in crops if crop["curveRound"]]
     assert 0 < len(curve_round) <= look_pages.CURVE_ROUND_MAX
@@ -579,7 +580,8 @@ def test_UC_41_the_command_line_takes_the_previous_runs_renderer(tmp_path, monke
 
 # ---- Plan 4 Task 13: the lamp cases' whole frames ----
 
-LAMP_NIGHT_RULES = {"MT10", "CW1", "CW2", "CW4", "EX5", "TM3", "LT1", "MT7", "IQ2"}
+LAMP_NIGHT_RULES = {"MT10", "CW1", "CW2", "CW4", "EX5", "TM3", "LT1", "MT7", "IQ2",
+                    "LT6", "LT7"}  # Plan 8's verdict round: LT6 and LT7 asked again on whole frames
 LAMP_DAY_RULES = {"MT10", "CW1", "CW6", "EX3", "TM3"}
 PLAN_7_LAMP_CASE = "example7-pendant-day"  # Plan 7's: a lamp case with no rule, only a verdict
 # Suhayb, 25 Nov 2026: modern-flat-lamps-night is left out of Plan 4 (its SunFlow reference cannot finish in 10 h), so
@@ -773,25 +775,30 @@ def test_AC_41_2_the_command_line_takes_each_also_and_exits_1_naming_a_skipped_c
 
 # ---- Plan 7 Task 11: the verdict page (UC-41, AC-41-2) ----
 
-PLAN_7_IDS = ("pendant", "dof", "panorama")
+PLAN_7_IDS = ("pendant", "dof", "panorama", "ceiling")  # Plan 8 adds the ceiling light's A/B
 PLAN_7_CROPS = {"p7-pendant": "pendant", "p7-pendant-full": "pendant", "p7-dof-near": "dof", "p7-dof-far": "dof",
                 "p7-dof-full": "dof", "p7-pano-horizon": "panorama", "p7-pano-windows": "panorama",
-                "p7-pano-full": "panorama"}
-PLAN_7_CASES = {"pendant": "example7-pendant-day", "dof": "example7-dof", "panorama": "example7-panorama"}
+                "p7-pano-full": "panorama", "p7-pano-seam": "panorama",  # Plan 8: the seam crop (BL-096)
+                **{f"ceil-{case}": "ceiling" for case in ("modern-flat", "modern-flat-ceiling-off", "modern-flat-night",
+                                                         "modern-flat-night-ceiling-off")}}  # Plan 8: AC-19-1's A/B
+CEILING_CASES = ("modern-flat", "modern-flat-ceiling-off", "modern-flat-night", "modern-flat-night-ceiling-off")
+PLAN_7_CASES = {"pendant": ("example7-pendant-day",), "dof": ("example7-dof",), "panorama": ("example7-panorama",),
+                "ceiling": CEILING_CASES}
 PLAN_7_FRAMES = {"p7-pendant-full": [0, 0, 1024, 768], "p7-dof-full": [0, 0, 1024, 768],
-                 "p7-pano-full": [0, 0, 1024, 512]}  # a Spherical image is twice as wide as high
+                 "p7-pano-full": [0, 0, 1024, 512],  # a Spherical image is twice as wide as high
+                 **{f"ceil-{case}": [0, 0, 1024, 768] for case in CEILING_CASES}}
 
 
 def test_AC_41_2_every_plan_7_crop_names_a_verdict_and_a_case():
     source = json.loads(CROPS.read_text(encoding="utf-8"))
     crops = {crop["id"]: crop for crop in source["crops"] if "verdict" in crop}
-    assert set(crops) == set(PLAN_7_CROPS)  # the eight crops
+    assert set(crops) == set(PLAN_7_CROPS)  # Plan 7's eight crops and Plan 8's five
     verdicts = {verdict["id"]: verdict for verdict in source["verdicts"]}
     assert tuple(verdicts) == PLAN_7_IDS  # in the order Task 14 asks them
     for verdict in verdicts.values():
         assert all(isinstance(verdict[key], str) and verdict[key].strip() for key in ("title", "see", "notSee"))
     for crop_id, crop in crops.items():
-        assert crop["verdict"] == PLAN_7_CROPS[crop_id] and crop["case"] == PLAN_7_CASES[crop["verdict"]], crop_id
+        assert crop["verdict"] == PLAN_7_CROPS[crop_id] and crop["case"] in PLAN_7_CASES[crop["verdict"]], crop_id
         assert crop["rules"] == [] and crop["curveRound"] is False and crop["teach"] == [], crop_id
         assert crop["title"].strip(), crop_id
     for crop_id, box in PLAN_7_FRAMES.items():
@@ -800,7 +807,9 @@ def test_AC_41_2_every_plan_7_crop_names_a_verdict_and_a_case():
     for crop_id, crop in crops.items():
         x0, y0, x1, y1 = crop["box"]
         size = (width, height) if crop["case"] == "example7-panorama" else compare.LOOK_IMAGE_SIZE
-        assert 0 <= x0 < x1 <= size[0] and 0 <= y0 < y1 <= size[1], crop_id
+        wraps = crop["case"] == "example7-panorama" and -size[0] < x0 < 0  # the seam crop wraps (BL-096)
+        assert (wraps or 0 <= x0 < x1) and x1 <= size[0] and 0 <= y0 < y1 <= size[1], crop_id
+    assert crops["p7-pano-seam"]["box"][0] < 0  # it shows the right edge, then the left
     pendant = crops["p7-pendant"]["box"]  # the spike's pendant pixels (358, 354) to (627, 443), 20 px more on each side
     assert pendant == [338, 334, 648, 464]
     assert "p7-" in source["source"]  # the source text names Plan 7's crops
@@ -843,7 +852,7 @@ def test_AC_41_2_the_plan_7_page_shows_each_verdict_with_a_whole_frame(tmp_path)
                                     previous=previous)
     assert result["skipped"] == []
     page = (out / "7-lenses.html").read_text(encoding="utf-8")
-    assert "Plan 7: the sky behind glowing glass and the lenses" in page and windows_of(out / "7-lenses.html") in page
+    assert "Verdicts: lenses, the pendant, the ceiling light" in page and windows_of(out / "7-lenses.html") in page
     assert windows_of(out / "7-lenses.html") in result["pages"]
 
     columns = {"pendant": ["GPU new", "GPU before", "GPU glow off", "SunFlow", "YafaRay"],
@@ -899,3 +908,62 @@ def test_AC_41_2_a_run_with_no_verdicts_has_no_plan_7_page_and_a_verdict_crop_wi
     with pytest.raises(ValueError, match="panorama"):
         look_pages.build_pages(third, look_pages.parse_rules(RULEBOOK), bad, TUNABLES, third / "look", 3,
                                windows=windows_of)
+
+
+def test_AC_41_2_a_case_with_no_sunflow_reference_shows_that_in_its_column(tmp_path):
+    """BL-006: a case rendered without a SunFlow reference is not skipped; its SunFlow column says why there is none and
+    its GPU columns show the image (the fixed exposure, matched to SunFlow, falls back to the automatic one)."""
+    run = fixture_run(tmp_path)
+    (run / "c2" / "sunflow.png").unlink()
+    out = run / "look"
+    result = look_pages.build_pages(run, look_pages.parse_rules(RULEBOOK), FIXTURE_CROPS, TUNABLES, out, 3,
+                                    windows=windows_of)
+    assert result["skipped"] == []
+    page = (out / "1-colour.html").read_text(encoding="utf-8")
+    assert "not available: no SunFlow reference" in page
+    assert (out / "img" / "c2-floor-new-a.png").is_file()
+    np.testing.assert_array_equal(np.asarray(Image.open(out / "img" / "c2-floor-new-f.png")),
+                                  np.asarray(Image.open(out / "img" / "c2-floor-new-a.png")))
+
+
+# ---- Plan 8 Task 8: wrapping crops, whole frames for crop-less rules, rules not in the pack (BL-007, BL-096) ----
+
+def test_BL_096_a_crop_box_left_of_zero_wraps_round_the_panorama():
+    image = np.zeros((8, 16, 3), dtype=np.uint8)
+    image[:, :, 0] = np.arange(16, dtype=np.uint8)  # each column its own value
+    seam = look_pages.crop(image, [-4, 0, 4, 8], scale=1)
+    assert seam.shape == (8, 8, 3)
+    assert list(seam[0, :, 0]) == [12, 13, 14, 15, 0, 1, 2, 3]
+    assert list(look_pages.crop(image, [2, 0, 5, 8], scale=1)[0, :, 0]) == [2, 3, 4]  # an ordinary box is as before
+
+
+def test_AC_41_2_a_rule_with_no_crop_shows_its_whole_frames(tmp_path):
+    crops = {**FIXTURE_CROPS, "wholeFrames": [{"rule": "MT8", "cases": ["c1"], "look": "the mirror on the left wall"}]}
+    _, out, _ = build(tmp_path, crops=crops)
+    mt8 = rule_block((out / "4-materials.html").read_text(encoding="utf-8"), "MT8")
+    assert "Whole frames: the mirror on the left wall" in mt8 and "no crop yet" not in mt8
+    labels = " ".join(captions(mt8))
+    for label in ("GPU new", "GPU before", "SunFlow", "YafaRay"):
+        assert label in labels, label
+    first = re.search(r'<img src="([^"]+)"', mt8).group(1)
+    with Image.open(out / first) as image:
+        assert image.size == (64, 48)  # the whole frame, at 1x
+
+
+def test_AC_41_2_a_rule_not_in_the_pack_says_so_with_its_23_nov_pass(tmp_path):
+    crops = {**FIXTURE_CROPS, "notInPack": [{"rule": "MT8", "passed": "2026-11-23", "why": "no case shows a mirror"}]}
+    _, out, _ = build(tmp_path, crops=crops)
+    mt8 = rule_block((out / "4-materials.html").read_text(encoding="utf-8"), "MT8")
+    assert "Not in the pack: no case shows a mirror. Passed on 23 Nov 2026; not asked." in mt8
+    assert "no crop yet" not in mt8 and "<figure>" not in mt8
+
+
+def test_AC_41_2_every_eye_rule_is_shown_or_marked_not_in_the_pack():
+    rules = look_pages.parse_rules((Path(look_pages.__file__).parents[2] / "docs" / "look-rules.md")
+                                   .read_text(encoding="utf-8"))
+    crops = json.loads(CROPS.read_text(encoding="utf-8"))
+    shown = {rule for crop in crops["crops"] for rule in crop["rules"]}
+    shown |= {entry["rule"] for entry in crops.get("wholeFrames", [])}
+    shown |= {entry["rule"] for entry in crops.get("notInPack", [])}
+    missing = [rule.id for rule in rules if rule.eye and rule.id not in shown]
+    assert missing == []

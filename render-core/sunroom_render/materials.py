@@ -235,7 +235,8 @@ def emission_props(name: str, colour: list[float], power_W: float, efficacy: flo
     }
 
 
-def camera_glow_props(name: str, colour: list[float], power_W: float, efficacy: float, both_sides: Path) -> dict[str, object]:
+def camera_glow_props(name: str, colour: list[float], power_W: float, efficacy: float, both_sides: Path,
+                      emission_scale: float = 1.0) -> dict[str, object]:
     """Emission of `power_W` watts in `colour` (`emission_props`) that only the camera sees, to add to material `name`: never
     picked by direct-light sampling and hidden from every bounced ray (`visibility.indirect.*`, which in LuxCore 2.10.1
     hides an emission only, never the surface), so it lights nothing and shows in no mirror; the material is otherwise
@@ -248,12 +249,16 @@ def camera_glow_props(name: str, colour: list[float], power_W: float, efficacy: 
     `ArchGlassMaterial_GetPassThroughTransparency`), so archglass shows its glow at that share, on that side. Lamp glass is
     not drawn as archglass with this any more but as `stop_glass_props` (Plan 6): glass at IOR 1 stops every camera ray, on
     either side, so the glow shows at its full planned radiance on every sample; the side the shading normal faces matters
-    only for what a shadow ray passes (`lamps.shadow_factor`)."""
+    only for what a shadow ray passes (`lamps.shadow_factor`). `emission_scale` (`lamps.glowEmission`; 0 for `render
+    --dark-glow`, BL-089) multiplies the gain only: the glass, its planning and every id stay as with the glow, so a
+    render with the glow dark differs from the glow-on render by the glow alone. The gain, not the colour: LuxCore
+    normalises a power-given emission by its colour's luminance, which a black colour would divide by zero; the gain
+    multiplies after that."""
     material = f"scene.materials.{name}"
     return {
         **emission_props(name, colour, power_W, efficacy),
         f"{material}.emission.mapfile": str(both_sides),
-        f"{material}.emission.gain": [GLOW_MAP_GAIN] * 3,
+        f"{material}.emission.gain": [GLOW_MAP_GAIN * float(emission_scale)] * 3,
         **{f"{material}.visibility.indirect.{kind}.enable": False for kind in ("diffuse", "glossy", "specular")},
         f"{material}.emission.directlightsampling.type": "DISABLED",
     }
@@ -280,7 +285,8 @@ def stop_glass_props(name: str, kt: Sequence[float], shadow: Sequence[float]) ->
             f"{material}.transparency.shadow": [float(c) for c in shadow]}
 
 
-def bulb_props(name: str, colour: list[float], power_W: float, efficacy: float, both_sides: Path) -> dict[str, object]:
+def bulb_props(name: str, colour: list[float], power_W: float, efficacy: float, both_sides: Path,
+               emission_scale: float = 1.0) -> dict[str, object]:
     """Material `name` as a sphere bulb only the camera sees (Plan 4; stop-glass since Plan 6 spec section 6.2):
     `stop_glass_props` passing everything (`kt` 1, `transparency.shadow` 1) plus `camera_glow_props`. Every camera ray stops at
     it and picks up the bulb's emission, so it shows its planned radiance on every sample, then goes on through, as through
@@ -288,7 +294,8 @@ def bulb_props(name: str, colour: list[float], power_W: float, efficacy: float, 
     (the glow is hidden from it), so the sphere light still lights the room and a mirror shows what is behind the bulb. (The
     archglass it replaces, at an interior IOR of 1.001, passed a ray three times in four and showed the bulb on the
     fourth, so at a quarter of its radiance.)"""
-    return stop_glass_props(name, [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]) | camera_glow_props(name, colour, power_W, efficacy, both_sides)
+    return stop_glass_props(name, [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]) | camera_glow_props(name, colour, power_W, efficacy,
+                                                                                        both_sides, emission_scale)
 
 
 def _scale(texture: str, source: str, factor: float | list[float]) -> dict[str, object]:

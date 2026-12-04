@@ -122,6 +122,8 @@ GLOW_DIFFERS = 0.5  # `sky_behind_glow`: where a shade is: the two renders' emis
 SKY_BEHIND_MIN = 0.5  # `sky_behind_glow`: ... and the glow-off render's sky_mask is at least this: the painted sky is behind it
 LAMP_HOME_PREFIX = "calib-lamp-"  # the lamp calibration homes' ids (CalibrationScenes): calib-lamp-glass, ...
 NO_GLOW = "gpu-noglow"  # the folder of a case's glow-off render, beside its `gpu` folder
+DARK_GLOW = "gpu-darkglow"  # a day lamp case's render with the glow dark (`--dark-glow`, BL-089): TH-55 and TH-56's baseline
+GLOW_FLAGS = {"on": [], "off": ["--no-glow"], "dark": ["--dark-glow"]}  # renderer_command's `glow`
 LAMP_PATCH_MIN_SHARE = 0.05  # a lamp home's patch counts for [TH-50] when its glow-off light is at least this share of
 # the home's brightest patch's: a dimmer patch's ratio is noise (the uplights' wall patch is about 6 % of their ceiling's)
 _REC709 = np.array([0.2126, 0.7152, 0.0722])
@@ -208,7 +210,7 @@ def log_average_luminance(gpu_radiance) -> float:
 class Case:
     id: str
     package: Path  # the `.sh3d_render.json` of the GPU package, in WSL
-    sunflow_png: Path  # the reference, in WSL
+    sunflow_png: Path | None  # the reference, in WSL; None when case.json has none (`sunflowNote` says why, BL-006)
     info: dict  # case.json
     yafaray_png: Path | None = None  # YafaRay's image, in WSL (Plan 3; None when it could not render or before Plan 3)
 
@@ -225,7 +227,8 @@ def read_cases(root: Path, ids: list[str] | None = None, convert: Callable[[str]
         if len(packages) != 1:
             raise RuntimeError(f"{case_json.parent} holds {len(packages)} packages, not one")
         yafaray = info.get("yafarayPng")
-        cases[info["id"]] = Case(info["id"], packages[0], convert(info["sunflowPng"]), info,
+        sunflow = info.get("sunflowPng")
+        cases[info["id"]] = Case(info["id"], packages[0], None if sunflow is None else convert(sunflow), info,
                                  None if yafaray is None else convert(yafaray))
     return [cases[i] for i in ids if i in cases] if ids is not None else list(cases.values())
 
@@ -234,16 +237,19 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
     """Renders the case into `run/<id>/gpu/` with `render(package, folder)` (which returns the renderer's `done` event
     and leaves final.png and final.npz in `folder`) and writes its three images, and YafaRay's as `yafaray.png` when the
     case has one (else a note says why not; it never fails the case). Returns its report entry; a case that cannot be
-    rendered or compared gets None numbers and says why in `notes`."""
+    rendered or compared gets None numbers and says why in `notes`. A case without its SunFlow image (case.json's
+    `sunflowNote`, or no file; BL-006) is rendered as usual, with `noReference` true, no `matchedEV`, patch ratios or
+    gpu-fixed.png, and the note `no reference: <why>`; it fails only when its GPU render fails (`case_failed`)."""
     folder = run / case.id
     report = {"matchedEV": None, "patchRatios": None, "logAverageLuminance": None, "render_s": None, "notes": [],
-              "noGlow": None}
+              "noGlow": None, "homeSha256": case.info.get("homeSha256")}  # the gate's previous-run check reads it
     notes = report["notes"]
-    if not case.sunflow_png.is_file():
-        notes.append(f"no SunFlow reference at {case.sunflow_png}: run ComparisonWinTest first")
-        return report
     folder.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(case.sunflow_png, folder / "sunflow.png")
+    if case.sunflow_png is None or not case.sunflow_png.is_file():
+        report["noReference"] = True
+        notes.append(f"no reference: {case.info.get('sunflowNote') or 'no sunflow.png'}")
+    else:
+        shutil.copyfile(case.sunflow_png, folder / "sunflow.png")
     if case.yafaray_png is not None and case.yafaray_png.is_file():
         shutil.copyfile(case.yafaray_png, folder / "yafaray.png")
     else:
@@ -262,17 +268,61 @@ def compare_case(case: Case, run: Path, render: Callable[[Path, Path], dict]) ->
                                "(run render-core/tools/install_windows.sh)")
         radiance = LinearImage.load(gpu / "final.npz").radiance
         report["logAverageLuminance"] = log_average_luminance(radiance)
+        if report.get("noReference"):
+            raise _NoReference
         with Image.open(case.sunflow_png) as image:
             sunflow = np.asarray(image.convert("RGB"))
         ev = matched_ev(radiance, sunflow)
         report["matchedEV"] = ev
         report["patchRatios"] = patch_ratios(radiance, ev, sunflow)
         Image.fromarray(gpu_fixed(radiance, ev)).save(folder / "gpu-fixed.png")
+    except _NoReference:
+        pass
     except (RuntimeError, ValueError, OSError) as error:
         notes.append(f"{type(error).__name__}: {error}")
     if report["render_s"] is not None and renders_without_glow(case.id):
         _render_without_glow(case, run, render, report)
+        if renders_dark_glow(case.id, _package(case.package)):
+            _render_dark_glow(case, run, render, report)
     return report
+
+
+def _package(path: Path) -> dict:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def renders_dark_glow(case_id: str, package: dict) -> bool:
+    """Whether a case is rendered a third time with `--dark-glow` (BL-089): a lamp case (`LAMP_CASES`) whose package's
+    sun is on, the only cases where the painted sky can be behind glowing glass and [TH-55] and [TH-56] are measured."""
+    return case_id in LAMP_CASES and bool(package.get("environment", {}).get("sun", {}).get("enabled", False))
+
+
+def _render_dark_glow(case: Case, run: Path, render: Callable, report: dict) -> None:
+    """Renders the case with the glow dark into `run/<id>/gpu-darkglow/`. `report["darkGlow"]` gets its `render_s`;
+    its notes join the case's with "dark glow: " in front; a failure is a note, `darkGlow` stays None and the case
+    counts as failed (`case_failed`)."""
+    folder = run / case.id / DARK_GLOW
+    folder.mkdir(parents=True, exist_ok=True)
+    report["darkGlow"] = None
+    try:
+        done = render(case.package, folder, glow="dark")
+        report["darkGlow"] = {"render_s": done["times"]["render_s"]}
+        report["notes"] += [f"dark glow: {note}" for note in done["notes"]]
+    except (RuntimeError, ValueError, OSError) as error:
+        report["notes"].append(f"dark glow: {type(error).__name__}: {error}: TH-55 and TH-56 have no dark-glow "
+                               "baseline, so the case counts as failed")
+
+
+class _NoReference(Exception):
+    """Ends a case's comparison after its GPU figures when it has no SunFlow reference."""
+
+
+def missing_references(reports: dict) -> list[str]:
+    """The cases rendered without a SunFlow reference (BL-006), for report.json and the gate page."""
+    return [case_id for case_id, report in reports.items() if report.get("noReference")]
 
 
 def is_lamp_home(case_id: str) -> bool:
@@ -288,10 +338,13 @@ def renders_without_glow(case_id: str) -> bool:
 
 
 def case_failed(case_id: str, report: dict) -> bool:
-    """Whether a case's report entry makes the run exit 1: it could not be compared (`matchedEV` None), or it is a lamp
-    case or home (`renders_without_glow`) whose glow-off render is missing, which is the baseline of [TH-50] and of the
-    noise mark."""
-    return report["matchedEV"] is None or (renders_without_glow(case_id) and report["noGlow"] is None)
+    """Whether a case's report entry makes the run exit 1: it could not be compared (`matchedEV` None; for a case with
+    no SunFlow reference, its GPU render failed: no `logAverageLuminance`), or it is a lamp case or home
+    (`renders_without_glow`) whose glow-off render is missing, which is the baseline of [TH-50] and of the noise
+    mark, or a day lamp case whose dark-glow render failed (`darkGlow` None; BL-089)."""
+    compared = report["logAverageLuminance"] is not None if report.get("noReference") else report["matchedEV"] is not None
+    dark_failed = "darkGlow" in report and report["darkGlow"] is None
+    return not compared or (renders_without_glow(case_id) and report["noGlow"] is None) or dark_failed
 
 
 def _render_without_glow(case: Case, run: Path, render: Callable, report: dict) -> None:
@@ -302,7 +355,7 @@ def _render_without_glow(case: Case, run: Path, render: Callable, report: dict) 
     folder = run / case.id / NO_GLOW
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        done = render(case.package, folder, glow=False)
+        done = render(case.package, folder, glow="off")
         report["noGlow"] = {"render_s": done["times"]["render_s"]}
         report["notes"] += [f"glow off: {note}" for note in done["notes"]]
     except (RuntimeError, ValueError, OSError) as error:
@@ -327,7 +380,8 @@ def _json_safe(value):
 
 def write_report(run: Path, reports: dict, preset: str) -> None:
     (run / "report.json").write_text(
-        json.dumps(_json_safe({"run": run.name, "preset": preset, "cases": reports}), indent=2, ensure_ascii=False)
+        json.dumps(_json_safe({"run": run.name, "preset": preset, "cases": reports,
+                               "missingReferences": missing_references(reports)}), indent=2, ensure_ascii=False)
         + "\n", encoding="utf-8")
 
 
@@ -347,7 +401,8 @@ def write_index(run: Path, reports: dict) -> None:
     for case_id, report in reports.items():
         ev = report["matchedEV"]
         parts += [f"<section><h2>{html.escape(case_id)}</h2>"]
-        for name, caption in (("sunflow", "SunFlow"),
+        for name, caption in (("sunflow", "SunFlow" + (": not available, no SunFlow reference"
+                                                       if report.get("noReference") else "")),
                               ("gpu-fixed", "GPU, fixed exposure" + ("" if ev is None else f" ({ev:+.2f} EV)")),
                               ("gpu-auto", "GPU, automatic exposure (the renderer's final.png)")):
             parts.append(f'<figure><img src="{quote(case_id)}/{name}.png" alt="{caption}">'
@@ -726,13 +781,14 @@ MEASURE = "measure.npz"  # the raw light layers the renderer writes with --measu
 COLOUR_CHART_BLOCK = 8  # pixels a side of a ColorChecker patch in the colour chart's image
 
 
-def renderer_command(renderer: str, scene: str, preset: str, glow: bool = True) -> list[str]:
+def renderer_command(renderer: str, scene: str, preset: str, glow: str = "on") -> list[str]:
     """The Windows command that renders the package `scene` with the installed renderer's CLI, asking for the measure
-    layers (measure.npz) the look checks read. With `glow` false it adds `--no-glow`, which renders the lamps as
-    renderer 0.4.0 did (the baseline of [TH-50]); the scene cache does not key on the glow, so that is a run of its
-    own."""
+    layers (measure.npz) the look checks read. `glow` "off" adds `--no-glow`, which renders the lamps as renderer 0.4.0
+    did (the baseline of [TH-50]); "dark" adds `--dark-glow` (renderer 0.8.1): the glowing glass and bulbs as they are
+    with their emission at 0, the baseline of [TH-55] and [TH-56] (BL-089). The scene cache does not key on the glow,
+    so either is a run of its own."""
     command = ["cmd.exe", "/c", "call", renderer, "render", scene, "--preset", preset, "--measure"]
-    return command if glow else command + ["--no-glow"]
+    return command + GLOW_FLAGS[glow]
 
 
 def white_point_sensitivity(direct, albedo, mask, tunables) -> dict:
@@ -1002,20 +1058,20 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
     PENDANT_CASE). A LENS_CASES case gets
     no size note and none of the box figures (`c`, `sky`, `wallBox`) but LENS_NOTE; every other mark applies to it."""
     gpu, sunflow, radiance, lbar, sky_mask, images, autos, measured = {}, {}, {}, {}, {}, {}, {}, {}
-    for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()
-                         and (path / "sunflow.png").is_file()):
+    for folder in sorted(path for path in Path(run).iterdir() if (path / "gpu" / "final.npz").is_file()):
         gpu[folder.name], image, autos[folder.name] = _toned(folder, tunables)
         images[folder.name] = image
         measured[folder.name] = _measure_layers(folder)
         radiance[folder.name] = image.radiance
         sky_mask[folder.name] = image.sky_mask
         lbar[folder.name] = tone.log_average_luminance(image.radiance, tunables, tone.left_out(image))
-        with Image.open(folder / "sunflow.png") as png:
-            sunflow[folder.name] = np.asarray(png.convert("RGB"))
-    mean = {case: {"gpu": mean_display_luminance(gpu[case]), "sunflow": mean_display_luminance(sunflow[case])}
-            for case in gpu}
+        if (folder / "sunflow.png").is_file():  # a case without a SunFlow reference keeps its GPU figures (BL-006)
+            with Image.open(folder / "sunflow.png") as png:
+                sunflow[folder.name] = np.asarray(png.convert("RGB"))
+    mean = {case: {"gpu": mean_display_luminance(gpu[case]),
+                   "sunflow": mean_display_luminance(sunflow[case]) if case in sunflow else None} for case in gpu}
     for figures in mean.values():
-        figures["ratio"] = figures["gpu"] / figures["sunflow"]
+        figures["ratio"] = None if figures["sunflow"] is None else figures["gpu"] / figures["sunflow"]
     readings = {case: images[case].metered_luminance for case in GOLDEN_DAY_CASES if case in images}
     golden = [reading for reading in readings.values() if reading is not None]
     summary = {
@@ -1038,7 +1094,8 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
             case: against_previous(Path(run) / case / "gpu", Path(previous) / case / "gpu")
             for case in gpu if (Path(previous) / case / "gpu" / "final.npz").is_file()}
     summary["paneNoise"] = {case: {"gpu": clean_check.pane_noise(gpu[case], sky_mask[case]),
-                                   "sunflow": clean_check.pane_noise(sunflow[case], sky_mask[case])}
+                                   "sunflow": clean_check.pane_noise(sunflow[case], sky_mask[case])
+                                   if case in sunflow else None}
                             for case in gpu if sky_mask[case] is not None}
     night_cases = [case for case in _night_cases(Path(run), gpu, summary["notes"]) if case not in LAMP_CASES]
     day_grain = [summary["grain"][case] for case in DAY_CASES if case in gpu]
@@ -1050,7 +1107,7 @@ def look_summary(run: Path, tunables: dict, no_sky: Path | None = None, previous
             summary["c"][case] = {"window": float((flat & box_mask(flat.shape, boxes)).sum() / flat.size),
                                   "image": float(flat.sum() / flat.size)}
     for case, boxes in LOOK_BOXES["sky"].items():
-        if case in gpu:
+        if case in gpu and case in sunflow:
             mask = box_mask(gpu[case].shape, boxes)
             summary["sky"][case] = (mean_display_luminance(gpu[case], mask)
                                     / mean_display_luminance(sunflow[case], mask))
@@ -1227,9 +1284,15 @@ def _sky_behind_glow_marks(summary: dict, run: Path, tunables: dict, gpu: dict) 
     bar = {"maskDifference": checks["skyBehindGlowMaskMax"], "darkerShare": checks["skyBehindGlowDarkerShareMax"]}
     marks = {}
     for case in gpu:
-        figures = sky_behind_glow(run / case / "gpu", run / case / NO_GLOW, tunables) if case in LAMP_CASES else None
+        if case not in LAMP_CASES:
+            continue
+        dark = (run / case / DARK_GLOW / "final.npz").is_file()
+        figures = sky_behind_glow(run / case / "gpu", run / case / (DARK_GLOW if dark else NO_GLOW), tunables)
         if figures is None:
             continue
+        figures["baseline"] = "dark-glow" if dark else "glow-off"
+        if not dark:
+            summary["notes"].append(f"{case}: skyBehindGlow measured against the glow-off render (no dark-glow render)")
         summary["skyBehindGlow"][case] = figures
         value = {name: figures[name] for name in bar}
         if figures["pixels"]:
@@ -1302,9 +1365,9 @@ def kill_windows_processes(marker: str) -> None:
         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", pid], capture_output=True, cwd="/mnt/c")
 
 
-def render_on_windows(source: Path, folder: Path, renderer: str, preset: str, glow: bool = True) -> dict:
+def render_on_windows(source: Path, folder: Path, renderer: str, preset: str, glow: str = "on") -> dict:
     """Copies the package of `source` (every file of its folder but case.json) into `folder`, renders it there with the
-    renderer's CLI (`--no-glow` when `glow` is false) and returns the `done` event; RuntimeError when the render ends
+    renderer's CLI (`glow` as `renderer_command` takes it) and returns the `done` event; RuntimeError when the render ends
     in anything else. The renderer's stderr goes to `folder/renderer-stderr.log`."""
     for item in source.parent.iterdir():
         if item.is_file() and item.name != "case.json":
@@ -1419,7 +1482,8 @@ def main(argv=None) -> int:
             except OSError as error:
                 reports[case.id]["notes"].append(f"calibration table not written: {type(error).__name__}: {error}")
             write_report(run, reports, args.preset)
-    summary = {"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset, "cases": reports}
+    summary = {"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset, "cases": reports,
+               "missingReferences": missing_references(reports)}
     if args.calibration:
         summary["calibration"] = _calibration_summary(run, rows, lamp_rows(lamp_homes(measured), measured_off))
     print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))

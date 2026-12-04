@@ -1,0 +1,417 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""The gate page's roll-up (BL-005, AC-24-1; Phase 2 Plan 8): the accepted-marks ledger and each mark's status, the
+criteria, eye-rule and mark rows, the questions, the gate page and fails.md."""
+import json
+
+import pytest
+
+import gate_page
+
+BL_094 = ("tm5:example7-dof", "cw1:example7-panorama", "whiteWall:example7-panorama", "cw1:example7-pendant-day")
+
+
+def ledger_before_the_round() -> dict:
+    """The ledger as Plan 8 began it: the 23 marks accepted before, without BL-094's four, which Suhayb accepted in
+    Plan 8's verdict round (4 Dec 2026); the roll-up tests use those four as marks not on the ledger."""
+    real = gate_page.load_ledger()
+    return {**real, "accepted": [entry for entry in real["accepted"] if entry["mark"] not in BL_094]}
+
+
+@pytest.fixture(scope="module")
+def ledger():
+    return ledger_before_the_round()
+
+
+def test_BL_005_the_ledger_holds_the_23_accepted_marks_and_bl_094s_four_from_the_round(ledger, tmp_path):
+    real = [entry["mark"] for entry in gate_page.load_ledger()["accepted"]]
+    assert len(real) == 27 and len(set(real)) == 27
+    assert set(BL_094) <= set(real)  # accepted in Plan 8's verdict round, 4 Dec 2026
+    assert all(entry["date"] == "2026-12-04" for entry in gate_page.load_ledger()["accepted"] if entry["mark"] in BL_094)
+    names = [entry["mark"] for entry in ledger["accepted"]]
+    assert len(names) == 23
+    assert not set(BL_094) & set(names)
+    assert {name.split(":")[0] for name in names} <= set(ledger["tolerances"])
+    raw = json.loads(gate_page.LEDGER.read_text(encoding="utf-8"))
+    raw["accepted"].append({"mark": "grain:example7", "field": None, "figure": 1.0, "bar": 0.5,
+                            "date": "2026-12-03", "source": "test"})
+    bad = tmp_path / "ledger.json"
+    bad.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="grain:example7"):
+        gate_page.load_ledger(bad)
+    raw["accepted"][-1] = {"mark": "tm5:example7", "figure": 1.0}
+    bad.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="tm5:example7"):
+        gate_page.load_ledger(bad)
+
+
+def test_BL_005_distance_outside_reads_every_bar_form():
+    assert gate_page.distance_outside(1.21, [2, 25]) == pytest.approx(0.79)
+    assert gate_page.distance_outside(30.0, [2, 25]) == pytest.approx(5.0)
+    assert gate_page.distance_outside(0.3, 0.25) == pytest.approx(0.05)
+    assert gate_page.distance_outside(-9.6, {"min": -8}) == pytest.approx(1.6)
+    assert gate_page.distance_outside(5.0, {"max": 4}) == pytest.approx(1.0)
+    assert gate_page.distance_outside(-1.079, 0.75, absolute=True) == pytest.approx(0.329)
+    assert gate_page.distance_outside(10.0, [2, 25]) == 0
+    assert gate_page.distance_outside(0.2, 0.25) == 0
+    assert gate_page.distance_outside(-7.0, {"min": -8}) == 0
+    assert gate_page.distance_outside(-0.5, 0.75, absolute=True) == 0
+
+
+def test_BL_005_a_mark_inside_its_tolerance_is_accepted_and_beyond_it_fails(ledger):
+    status = gate_page.mark_status("tm5:example7", {"value": 1.15, "bar": [2, 25], "pass": False}, ledger)
+    assert status["status"] == "accepted"
+    assert status["accepted"]["date"] == "2026-11-25"
+    assert status["accepted"]["figure"] == 1.21
+    assert status["accepted"]["tolerance"] == 0.07
+    assert status["figure"] == 1.15
+    assert gate_page.mark_status("tm5:example7", {"value": 1.10, "bar": [2, 25], "pass": False},
+                                 ledger)["status"] == "fail"
+
+
+def test_BL_005_a_ledger_mark_that_moved_toward_its_bar_stays_accepted_and_one_that_passes_is_pass(ledger):
+    toward = gate_page.mark_status("cw1:modern-flat", {"value": 1.20, "bar": 0.25, "pass": False}, ledger)
+    assert toward["status"] == "accepted"
+    passed = gate_page.mark_status("cw1:modern-flat", {"value": 0.2, "bar": 0.25, "pass": True}, ledger)
+    assert passed["status"] == "pass"
+    assert passed["accepted"] is None
+
+
+def test_BL_005_a_failed_mark_not_on_the_ledger_fails(ledger):
+    status = gate_page.mark_status("tm5:example7-dof", {"value": 0.9318, "bar": [2, 25], "pass": False}, ledger)
+    assert status["status"] == "fail"
+    assert status["accepted"] is None
+    assert gate_page.mark_status("tm5:example7-dof", {"value": None, "bar": [2, 25], "pass": None},
+                                 ledger)["status"] == "n/a"
+
+
+def test_BL_089_the_sky_behind_glow_mark_is_read_at_its_field(ledger):
+    bar = {"maskDifference": 0.05, "darkerShare": 0.01}
+    name = "skyBehindGlow:example7-pendant-day"
+    accepted = gate_page.mark_status(name, {"value": {"maskDifference": 0.01, "darkerShare": 0.2}, "bar": bar,
+                                            "pass": False}, ledger)
+    assert accepted["status"] == "accepted"
+    assert accepted["figure"] == 0.2
+    assert gate_page.mark_status(name, {"value": {"maskDifference": 0.01, "darkerShare": 0.27}, "bar": bar,
+                                        "pass": False}, ledger)["status"] == "fail"
+
+
+def test_BL_005_a_ledger_mark_never_hides_a_fail_in_a_field_the_ledger_did_not_accept(ledger):
+    """The ledger accepted skyBehindGlow's darkerShare only: a mask difference past its own bar is a fail."""
+    bar = {"maskDifference": 0.05, "darkerShare": 0.01}
+    status = gate_page.mark_status("skyBehindGlow:example7-pendant-day",
+                                   {"value": {"maskDifference": 0.2, "darkerShare": 0.2}, "bar": bar, "pass": False},
+                                   ledger)
+    assert status["status"] == "fail"
+
+
+# ---- Task 2: the roll-up, the questions, the gate page and fails.md ----
+
+import re
+
+import look_pages
+
+REPO = gate_page.CONFIG.parent
+GATE_STEPS = ("preflight", "build", "windows-tests", "packages", "renders", "calibration-packages",
+              "calibration-renders", "marks", "checks", "look-pages", "page")
+SECTION_8 = {"AC-05-2", "AC-05-1", "AC-16-1", "AC-16-2", "AC-11-2", "AC-11-3", "AC-19-1", "AC-12-1", "AC-12-2",
+             "AC-13-2", "AC-18-1", "AC-12-3", "AC-13-1", "AC-13-3", "AC-14-1", "AC-15-2", "AC-17-1", "AC-15-1",
+             "AC-15-3", "AC-20-1", "AC-40-1", "AC-40-2", "AC-31-1", "AC-31-2", "AC-24-1", "AC-04-1", "AC-06-1",
+             "AC-07-1", "TH-33", "TH-34"}
+STATUSES = {"pass", "fail", "accepted", "verdict", "flake", "notInPack", "n/a"}
+
+
+def rule(rule_id, section="A. Colour and white balance", check="EYE"):
+    return look_pages.Rule(rule_id, f"Rule {rule_id}", section, "see", "not see", "why", None, "owner", check, "src")
+
+
+RULES = [rule("CW9"), rule("TM9", "B. Tone mapping"), rule("MT99", "D. Materials")]
+LOOK = {"crops": [{"id": "x", "case": "c1", "box": [0, 0, 4, 4], "title": "x", "rules": ["CW9", "TM9"]}],
+        "wholeFrames": [{"rule": "MT99", "cases": ["c1", "c2"], "look": "the mirror"}], "notInPack": []}
+
+
+def gate_fixture(**changes):
+    steps = {step: {"status": "pass", "parts": {}, "outputs": {}} for step in GATE_STEPS if step != "page"}
+    steps["build"]["parts"] = {"gradle": {"status": "pass", "log": "logs/build-gradle.log"},
+                               "pytest": {"status": "pass", "log": "logs/build-pytest.log"}}
+    steps["checks"]["parts"] = {part: {"status": "pass", "log": f"logs/checks-{part}.log"}
+                                for part in ("lens", "denoise", "m3-golden", "win_e2e")}
+    steps["windows-tests"]["parts"] = {part: {"status": "pass", "log": f"logs/{part}.log"}
+                                       for part in ("AlignmentWinTest", "SunShadowWinTest", "GpuPhotoWinTest")}
+    for key, status in changes.items():
+        step, _, part = key.replace("_", "-").partition(":")
+        if part:
+            steps[step]["parts"][part]["status"] = status
+        else:
+            steps[step]["status"] = status
+    return {"run": "test", "steps": steps}
+
+
+SUMMARY = {"checks": {"tm5:example7": {"value": 1.15, "bar": [2, 25], "pass": False},
+                      "tm5:example7-dof": {"value": 0.93, "bar": [2, 25], "pass": False},
+                      "tm6:example7": {"value": 0.1, "bar": 0.5, "pass": True}},
+           "failed": ["tm5:example7", "tm5:example7-dof"]}
+CRITERIA = {"criteria": [
+    {"id": "AC-05-2", "how": "align", "steps": ["windows-tests:AlignmentWinTest"], "rules": [], "question": None,
+     "extra": False},
+    {"id": "AC-12-3", "how": "eye", "steps": ["build:gradle"], "rules": ["CW9"], "question": None, "extra": False},
+    {"id": "AC-19-1", "how": "a/b", "steps": ["build:gradle"], "rules": [], "question": "Ceiling?", "extra": False,
+     "page": "7-lenses.html#ceiling"},
+    {"id": "AC-24-1", "how": "the gate", "steps": [], "rules": [], "question": None, "extra": False,
+     "allSteps": True}]}
+
+
+def roll(gate=None, verdicts=None, previous=SUMMARY, criteria=CRITERIA, rules=RULES, look=LOOK, ledger=None):
+    return gate_page.roll_up(gate or gate_fixture(), SUMMARY, previous, ledger or ledger_before_the_round(), criteria,
+                             rules, look, verdicts or {})
+
+
+def test_BL_005_every_section_8_criterion_has_one_row():
+    criteria = json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))["criteria"]
+    ids = [row["id"] for row in criteria]
+    assert len(ids) == len(set(ids))
+    assert SECTION_8 <= set(ids)
+    eye = {r.id for r in look_pages.parse_rules((REPO / "docs" / "look-rules.md").read_text(encoding="utf-8"))
+           if "EYE" in r.check}
+    assert len(eye) == 44
+    for row in criteria:
+        for ref in row["steps"]:
+            assert ref.partition(":")[0] in GATE_STEPS, (row["id"], ref)
+        assert set(row["rules"]) <= eye, row["id"]
+        assert row["rules"] or row["question"] or row["steps"] or row.get("allSteps") or row.get("pack"), row["id"]
+    golden = {"AC-12-3", "AC-13-1", "AC-13-3", "AC-14-1", "AC-15-2", "AC-17-1"}
+    for row in criteria:
+        if row["id"] in golden:
+            assert row["rules"] or row["question"], row["id"]
+        if row["id"] in ("AC-16-2", "AC-19-1"):
+            assert row["question"], row["id"]
+    assert gate_page.GATE_STEPS == GATE_STEPS
+
+
+def test_BL_005_every_row_has_a_status():
+    rollup = roll()
+    rows = rollup["criteria"] + rollup["marks"] + rollup["eye"]
+    assert rows
+    assert all(row["status"] in STATUSES for row in rows)
+    assert sum(rollup["counts"].values()) == len(rows)
+    real = gate_page.roll_up(gate_fixture(), SUMMARY, None, ledger_before_the_round(),
+                             json.loads(gate_page.CRITERIA.read_text(encoding="utf-8")),
+                             look_pages.parse_rules((REPO / "docs" / "look-rules.md").read_text(encoding="utf-8")),
+                             json.loads((REPO / "plugin" / "tools" / "look_crops.json").read_text(encoding="utf-8")),
+                             {})
+    assert all(row["status"] in STATUSES for row in real["criteria"] + real["marks"] + real["eye"])
+    assert len(real["eye"]) == 44
+
+
+def test_BL_005_cant_tell_stays_a_verdict_and_only_fails_count_toward_the_kill_criterion():
+    verdicts = {"CW9": {"answer": "pass", "words": "", "date": "2026-12-04"},
+                "TM9": {"answer": "cant-tell", "words": "too small", "date": "2026-12-04"},
+                "MT99": {"answer": "fail", "words": "the mirror is grey", "date": "2026-12-04"}}
+    rollup = roll(verdicts=verdicts)
+    eye = {row["id"]: row for row in rollup["eye"]}
+    assert [eye[i]["status"] for i in ("CW9", "TM9", "MT99")] == ["pass", "verdict", "fail"]
+    assert eye["MT99"]["words"] == "the mirror is grey"
+    assert rollup["eyeFails"] == 1
+    assert rollup["killCriterion"] == {"fails": 1, "max": 3, "by": "2026-12-11", "over": False}
+    rules = [rule(f"CW{n}") for n in range(1, 5)]
+    fails = {f"CW{n}": {"answer": "fail", "words": "x", "date": "2026-12-04"} for n in range(1, 5)}
+    over = roll(verdicts=fails, rules=rules, look={"crops": [], "wholeFrames": [], "notInPack": []})
+    assert over["eyeFails"] == 4 and over["killCriterion"]["over"] is True
+
+
+def test_BL_005_a_rule_not_in_the_pack_carries_its_23_nov_pass_and_is_not_asked():
+    look = dict(LOOK, notInPack=[{"rule": "MT99", "passed": "2026-11-23", "why": "no mirror in the pack"}],
+                wholeFrames=[])
+    rollup = roll(look=look)
+    row = next(row for row in rollup["eye"] if row["id"] == "MT99")
+    assert row["status"] == "notInPack" and "2026-11-23" in row["words"]
+    assert "MT99" not in [q["id"] for q in gate_page.questions(rollup, look, "../run")]
+
+
+def test_BL_005_a_criterion_fails_when_a_step_part_failed_and_is_a_flake_when_its_rerun_passed():
+    verdicts = {"CW9": {"answer": "pass", "words": "", "date": "2026-12-04"},
+                "AC-19-1": {"answer": "pass", "words": "", "date": "2026-12-04"}}
+    rows = {row["id"]: row for row in roll(verdicts=verdicts)["criteria"]}
+    assert rows["AC-05-2"]["status"] == "pass"
+    assert rows["AC-12-3"]["status"] == "pass"
+    assert rows["AC-19-1"]["status"] == "pass"
+    assert rows["AC-24-1"]["status"] == "pass"
+    failed = {row["id"]: row for row in roll(gate_fixture(**{"windows-tests:AlignmentWinTest": "fail-recorded"}),
+                                             verdicts=verdicts)["criteria"]}
+    assert failed["AC-05-2"]["status"] == "fail"
+    assert failed["AC-24-1"]["status"] == "pass"  # a recorded fail still ran
+    flaky = {row["id"]: row for row in roll(gate_fixture(**{"windows-tests:AlignmentWinTest": "flake"}),
+                                            verdicts=verdicts)["criteria"]}
+    assert flaky["AC-05-2"]["status"] == "flake"
+    unanswered = {row["id"]: row for row in roll()["criteria"]}
+    assert unanswered["AC-12-3"]["status"] == "verdict"  # its rule is not answered yet
+    assert unanswered["AC-19-1"]["status"] == "verdict"  # its question is not answered yet
+    rule_failed = {row["id"]: row for row in roll(verdicts={"CW9": {"answer": "fail", "words": "w",
+                                                                    "date": "2026-12-04"}})["criteria"]}
+    assert rule_failed["AC-12-3"]["status"] == "fail"
+    errored = gate_fixture(renders="error")
+    del errored["steps"]["look-pages"]
+    stopped = {row["id"]: row for row in roll(errored, verdicts=verdicts)["criteria"]}
+    assert stopped["AC-24-1"]["status"] == "fail"
+
+
+def test_BL_005_a_mark_missing_from_the_previous_summary_shows_new_case():
+    previous = {"checks": {"tm5:example7": {"value": 1.14, "bar": [2, 25], "pass": False}}, "failed": []}
+    marks = {row["id"]: row for row in roll(previous=previous)["marks"]}
+    assert set(marks) == {"tm5:example7", "tm5:example7-dof"}
+    assert marks["tm5:example7"]["previous"] == 1.14
+    assert marks["tm5:example7"]["status"] == "accepted"
+    assert marks["tm5:example7-dof"]["previous"] == "new case"
+    assert marks["tm5:example7-dof"]["status"] == "fail"
+    assert {row["id"]: row for row in roll(previous=None)["marks"]}["tm5:example7"]["previous"] == "new case"
+
+
+def test_BL_005_a_mark_he_accepts_in_the_round_is_accepted_and_a_bar_question_stays_a_fail():
+    verdicts = {"tm5:example7-dof": {"answer": "accept", "words": "", "date": "2026-12-05"}}
+    mark = next(row for row in roll(verdicts=verdicts)["marks"] if row["id"] == "tm5:example7-dof")
+    assert mark["status"] == "accepted" and mark["accepted"]["date"] == "2026-12-05"
+    verdicts = {"tm5:example7-dof": {"answer": "bar-question", "words": "", "date": "2026-12-05"}}
+    mark = next(row for row in roll(verdicts=verdicts)["marks"] if row["id"] == "tm5:example7-dof")
+    assert mark["status"] == "fail" and mark["barQuestion"] is True
+
+
+def test_AC_24_1_the_gate_page_opens_offline(tmp_path):
+    rollup = roll(verdicts={"MT99": {"answer": "fail", "words": "grey <mirror>", "date": "2026-12-04"}})
+    gate_page.write_gate(tmp_path, rollup, "../20261204-010203")
+    text = (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert "http:" not in text and "https:" not in text
+    hrefs = re.findall(r'(?:href|src)="([^"]*)"', text)
+    assert hrefs
+    assert all(not href.startswith("/") and ":" not in href.split("#")[0] for href in hrefs)
+    assert "grey &lt;mirror&gt;" in text
+    assert "../20261204-010203/look/4-materials.html#MT99" in text
+    for name in ("questions.json", "fails.md"):
+        assert (tmp_path / name).is_file()
+
+
+def test_BL_005_questions_are_one_per_unanswered_rule_criterion_and_failed_mark():
+    verdicts = {"CW9": {"answer": "pass", "words": "", "date": "2026-12-04"}}
+    rollup = roll(verdicts=verdicts)
+    asked = gate_page.questions(rollup, LOOK, "../run")
+    by_kind = {}
+    for question in asked:
+        by_kind.setdefault(question["kind"], []).append(question)
+    assert [q["id"] for q in by_kind["eye"]] == ["TM9", "MT99"]
+    assert by_kind["eye"][0]["options"] == ["Pass", "Fail: say where", "Can't tell"]
+    assert by_kind["eye"][0]["page"] == "../run/look/2-tone.html#TM9"
+    assert "c1" in by_kind["eye"][1]["text"] and "the mirror" in by_kind["eye"][1]["text"]
+    assert [q["id"] for q in by_kind["criterion"]] == ["AC-19-1"]
+    assert by_kind["criterion"][0]["page"] == "../run/look/7-lenses.html#ceiling"
+    assert [q["id"] for q in by_kind["mark"]] == ["tm5:example7-dof"]
+    assert by_kind["mark"][0]["options"] == ["Accept", "Fail for P2-9", "It is a bar question (P2-9 decides the bar)"]
+    assert len(asked) == 4
+
+
+def test_BL_005_fails_md_lists_each_fail_with_its_evidence(tmp_path):
+    verdicts = {"MT99": {"answer": "fail", "words": "the mirror is grey", "date": "2026-12-04"},
+                "tm5:example7-dof": {"answer": "bar-question", "words": "", "date": "2026-12-04"}}
+    rollup = roll(gate_fixture(**{"windows-tests:AlignmentWinTest": "fail-recorded"}), verdicts=verdicts)
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    text = (tmp_path / "fails.md").read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines() if line.startswith("- ")]
+    assert len(lines) == 3
+    assert any("eye" in line and "MT99" in line and "the mirror is grey" in line and "4-materials.html#MT99" in line
+               for line in lines)
+    assert any("criterion" in line and "AC-05-2" in line and "AlignmentWinTest" in line for line in lines)
+    assert any("mark" in line and "tm5:example7-dof" in line and "0.93" in line and "bar question" in line
+               for line in lines)
+    assert json.loads((tmp_path / "questions.json").read_text(encoding="utf-8"))
+
+
+def test_BL_005_a_mark_answered_fail_for_p2_9_without_words_is_not_asked_again():
+    verdicts = {"tm5:example7-dof": {"answer": "fail-p2-9", "words": "", "date": "2026-12-05"}}
+    rollup = roll(verdicts=verdicts)
+    assert next(row for row in rollup["marks"] if row["id"] == "tm5:example7-dof")["status"] == "fail"
+    assert "tm5:example7-dof" not in [q["id"] for q in gate_page.questions(rollup, LOOK, "../run")]
+
+
+# ---- Plan 8 final review fixes ----
+
+def test_TH_50_the_calibration_criteria_read_their_own_parts():
+    """The ratio table fails AC-11-2, AC-11-3 and AC-19-1; a lamp patch over TH-50 fails its own row (C1)."""
+    criteria = {row["id"]: row for row in json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))["criteria"]}
+    for criterion in ("AC-11-2", "AC-11-3", "AC-19-1"):
+        assert "calibration-renders:ratios" in criteria[criterion]["steps"]
+        assert "calibration-renders" not in criteria[criterion]["steps"]
+    assert criteria["TH-50"]["steps"] == ["calibration-renders:lamp"]
+    gate = gate_fixture()
+    gate["steps"]["calibration-renders"]["parts"] = {"ratios": {"status": "pass"},
+                                                     "lamp": {"status": "fail-recorded", "missed": ["bare +6.6 %"]}}
+    rows = {row["id"]: row for row in gate_page.roll_up(
+        gate, SUMMARY, SUMMARY, ledger_before_the_round(), {"criteria": [criteria["TH-50"], criteria["AC-11-2"]]},
+        RULES, LOOK, {})["criteria"]}
+    assert rows["TH-50"]["status"] == "fail"
+    assert rows["AC-11-2"]["status"] == "pass"
+
+
+def test_BL_005_every_step_part_not_passed_is_on_the_page_and_in_fails_md(tmp_path):
+    """A step no criterion reads (packages, look-pages) still shows: a steps table on the page, a line in fails.md
+    (C2)."""
+    gate = gate_fixture(**{"packages": "fail-recorded", "look-pages": "fail-recorded"})
+    gate["steps"]["packages"]["parts"] = {"ComparisonWinTest": {"status": "fail-recorded",
+                                                                "log": "logs/packages-ComparisonWinTest.log",
+                                                                "failed": ["UC_31_AC_11_3_x"]}}
+    rollup = roll(gate)
+    assert {"step": "packages", "part": "ComparisonWinTest", "status": "fail-recorded",
+            "log": "logs/packages-ComparisonWinTest.log", "failed": ["UC_31_AC_11_3_x"]} in rollup["steps"]
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    page = (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert "<h2>Steps</h2>" in page and "ComparisonWinTest" in page
+    lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("- step packages:ComparisonWinTest") and "UC_31_AC_11_3_x" in line for line in lines)
+    assert any(line.startswith("- step look-pages") for line in lines)
+
+
+def test_BL_005_a_case_missing_from_the_pack_fails_the_pack_row(tmp_path):
+    criteria = {"criteria": CRITERIA["criteria"] + [{"id": "pack", "how": "every case", "steps": [], "rules": [],
+                                                     "extra": True, "pack": True}]}
+    rollup = gate_page.roll_up(gate_fixture(), SUMMARY, SUMMARY, ledger_before_the_round(), criteria, RULES, LOOK, {},
+                               {"pack": {"missing": ["rent-A9"]}})
+    row = next(r for r in rollup["criteria"] if r["id"] == "pack")
+    assert row["status"] == "fail" and row["missing"] == ["rent-A9"]
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    assert any("pack" in line and "rent-A9" in line
+               for line in (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines())
+    fine = gate_page.roll_up(gate_fixture(), SUMMARY, SUMMARY, ledger_before_the_round(), criteria, RULES, LOOK, {},
+                             {"pack": {"missing": []}})
+    assert next(r for r in fine["criteria"] if r["id"] == "pack")["status"] == "pass"
+    config = json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))
+    assert len(config["pack"]) == 18 and "rent-A9" in config["pack"]
+    assert any(row.get("pack") for row in config["criteria"])
+
+
+def test_BL_006_the_previous_column_says_left_out_and_shows_no_figure_for_marks_made_against_the_previous_run():
+    """Noise and night white point marks are themselves against the previous run; a case preflight left out (its home
+    changed) has no previous figure (I3)."""
+    summary = {"checks": {"noise:example7": {"value": {"grain": 1}, "bar": {"grain": 0}, "pass": False},
+                          "tm5:rent-A9": {"value": 30, "bar": [2, 25], "pass": False},
+                          "tm5:example7-dof": {"value": 0.93, "bar": [2, 25], "pass": False}},
+               "failed": ["noise:example7", "tm5:rent-A9", "tm5:example7-dof"]}
+    previous = {"checks": {"tm5:rent-A9": {"value": 20, "bar": [2, 25], "pass": True}}, "failed": []}
+    gate = gate_fixture()
+    gate["steps"]["preflight"]["outputs"] = {"leftOut": ["rent-A9"]}
+    marks = {row["id"]: row for row in gate_page.roll_up(gate, summary, previous, ledger_before_the_round(), CRITERIA,
+                                                         RULES, LOOK, {})["marks"]}
+    assert marks["noise:example7"]["previous"] == "—"
+    assert marks["tm5:rent-A9"]["previous"] == "left out: its home changed"
+    assert marks["tm5:example7-dof"]["previous"] == "new case"
+
+
+def test_BL_005_fails_md_carries_a_failed_parts_figures_and_leaves_out_marks_and_the_page_step(tmp_path):
+    """The marks step fail-records whenever a mark fails, which the mark rows judge against the ledger; the page step is
+    `running` while it rolls up; a criterion's failed part carries its misses (the dry run's TH-50 line lacked +8.4 %)."""
+    gate = gate_fixture(**{"marks": "fail-recorded"})
+    gate["steps"]["marks"]["parts"] = {"summary": {"status": "fail-recorded", "log": "logs/marks-summary.log"}}
+    gate["steps"]["page"] = {"status": "running", "parts": {}, "outputs": {}}
+    gate["steps"]["calibration-renders"]["parts"] = {"lamp": {"status": "fail-recorded", "missed": ["bare +8.4 %"]}}
+    criteria = {"criteria": [{"id": "TH-50", "how": "lamp", "steps": ["calibration-renders:lamp"], "rules": [],
+                              "question": None, "extra": True}]}
+    rollup = gate_page.roll_up(gate, SUMMARY, SUMMARY, ledger_before_the_round(), criteria, RULES, LOOK, {})
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert not any(line.startswith("- step marks") or line.startswith("- step page") for line in lines)
+    assert any(line.startswith("- criterion TH-50") and "bare +8.4 %" in line for line in lines)

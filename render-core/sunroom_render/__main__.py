@@ -59,8 +59,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="override the JSON's quality.denoise")
     render.add_argument("--no-denoise", dest="denoise", action="store_false", default=None,
                         help="override it the other way")
-    render.add_argument("--no-glow", action="store_true",
-                        help="render the lamps as renderer 0.4.0 did (lamps.glow 0), for this run only")
+    glow = render.add_mutually_exclusive_group()
+    glow.add_argument("--no-glow", action="store_true",
+                      help="render the lamps as renderer 0.4.0 did (lamps.glow 0), for this run only")
+    glow.add_argument("--dark-glow", action="store_true",
+                      help="renders the lamps' glass and bulbs as with the glow, the glow's emission at 0, for this run "
+                           "only (BL-089)")
     fingerprint = commands.add_parser("fingerprint", help="print the scene fingerprint of a package, as a JSON line")
     render.add_argument("--measure", action="store_true",
                         help="also write measure.npz, the raw light layers, beside final.npz (for tools)")
@@ -70,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
         return _fingerprint(args.json)
     if args.no_glow:  # this process only: the scene cache does not key on lamps.glow, so it must not share a process
         config = replace(config, tunables={**config.tunables, "lamps": {**config.tunables["lamps"], "glow": 0}})
+    if args.dark_glow:  # likewise: lamps.glowEmission is not in the scene cache's key either
+        config = replace(config, tunables={**config.tunables,
+                                           "lamps": {**config.tunables["lamps"], "glowEmission": 0}})
 
     out = protocol_stdout()
 

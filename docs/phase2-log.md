@@ -4322,8 +4322,7 @@ The criteria judged by eye on their own, and the four marks put to him (“Accep
 
 Found while writing these records, not in the findings list above:
 
-- **F16** (gate): the gate's `previous\` folder held no case folders when `marks` and `look-pages` ran (listed from WSL on 4 Dec; the cause was not examined, `preflight` reported nothing left out), so the dry run's
-  summary has no `noise:<case>`, `nightW:<case>` or `againstPrevious` against Plan 7's run and the GPU before cells read “not available: new case” (52 on `1-colour.html`).
+- **F16** (gate, fixed in Plan 8): the gate's `previous\` folder held no case folders when `marks` and `look-pages` ran: a comparison run holds no `case.json` (compare.py copies every package file but it), and `_previous_folder` linked only folders with one. Fixed test-first in `97640c6` (cases linked by `gpu/final.npz`; a home hash from `case.json` or `report.json`, which compare.py now records; with none, a local home's case left out), then `gate_check.py --only preflight,marks,look-pages,page` (4 Dec): 17 cases linked, `rent-A9` left out; **22 marks against Plan 7's run, all pass** (17 `noise:<case>`, every case's grain 0.0 and speckles 0; 5 `nightW:<case>`, e.g. Modern Flat at night Δuv 0.0000007 against 0.005); the look pages' GPU before cells show Plan 7's images; the gate page's counts unchanged (pass 59, fail 15, accepted 26).
 - **F17** (mark): `paneNoise` of `example7-panorama` reads **1.075** against `checks.paneNoiseMax` 1.0 (SunFlow's 0.934), the same figure as Plan 7's run; no mark carries `paneNoise`, so the gate page does not show it.
 
 ### Crop changes (`plugin/tools/look_crops.json`)

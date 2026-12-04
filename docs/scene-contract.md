@@ -586,6 +586,12 @@ put back on top (§13).
   914 are interior pixels, 622 of them in 11 rows at the shade's lower edge, where the glow-on glass paints a more tinted hue (median R/B 0.398 against
   0.629); 72.1 % of the pixels are at least as bright in all three channels. Suhayb passed the pendant verdict on 30 Nov, which accepts the [TH-56] miss; the
   bar is for review (backlog BL-089). The room's light with the glow on over off is 0.9990 on `example7-pendant-day` (bar 0.95 to 1.05, [TH-50]).
+- **The baseline since Plan 8** (renderer 0.8.1, BL-089): [TH-55] and [TH-56] now compare the glow-on render with a render with the glow dark, not with the glow-off render. `render --dark-glow`
+  (tools only, as `--no-glow` is) plans and draws the lamps as the glow-on render does (the same stop-glass, ids and second sky marker) and sets the glow's emission gain `lamps.glowEmission` to 0,
+  so only the glow differs and the glow-off render's archglass hue (the 29 Nov miss above) is no longer counted. `compare.py` renders it into `<case>\gpu-darkglow\` for a day lamp case;
+  `compare.py --summary` names the baseline in the mark (`baseline` “dark-glow”, or “glow-off” with a note when the render is missing). LuxCore 2.10.1 accepted the zero gain, so the fallback
+  (a mean difference against the glow-off render) was not needed. Measured in the dry run (comparison run `20261203-160240`, renderer 0.8.1, `example7-pendant-day`): over **4,065** of 8,331 pixels
+  `maskDifference` **0.0024** ([TH-55] bar 0.05) and `darkerShare` **0.00074** ([TH-56] bar 0.01; 3 pixels); `example7-lamps-day` has no such pixel (0 of 2,269).
 - **Cost** (spike D7, GPU, the pendant at 8 spp, the whole GPU's peak, the two light groups and their outputs): +46 MiB at
   1024 × 768 (3,873 to 3,919 MiB), +720 MiB at 4096 × 3072 (5,537 to 6,257 of 8,192 MiB), no out-of-memory; the render took
   41 to 46 s without and 52 s with at 4096 × 3072.

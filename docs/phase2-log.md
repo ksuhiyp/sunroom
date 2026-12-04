@@ -4140,3 +4140,236 @@ Javadoc says a 0.8.0 package (it is 27 Nov's, with the 0.8.0 loader), `dof_view`
 
 **The suite** (the plan's `$SUITE`: `render-core/tests`, `test_compare.py`, `test_look_pages.py`, `test_lamp_views.py`, the known flaky tests left out with `-k`): **1,129 passed, 4 deselected** in 304 s on 30 Nov (Task 15),
 the same count as Task 11's and Task 13's (Tasks 12 to 15 changed documents and no code).
+
+## Plan 8: the gate dry run
+
+Dates: 3–4 Dec 2026. Design: `docs/superpowers/specs/2026-12-03-phase2-plan8-gate-dry-run-design.md` (approved by Suhayb on 3 Dec, `e924462`); plan:
+`docs/superpowers/plans/2026-12-03-phase2-plan8-gate-dry-run.md` (approved 3 Dec, `73d640f`). Code: branch `phase2-plan8-gate-dry-run` (a worktree; it merges into `main` only
+with Suhayb's OK, Task 17, not yet asked). Renderer **0.8.1** (LuxCore 2.10.1, OptiX, the RTX 3070 Ti, 8,192 MiB, driver 621.01), installed on 3 Dec; plugin 0.4.0, unchanged;
+protocol v1 unchanged. The run is the first run of `plugin/tools/gate_check.py` (the gate as one command, BL-005) over the whole pack: 18 comparison cases, the lens
+cases among them, `rent-A9` from a frozen copy. Every folder named lies under `%LOCALAPPDATA%\Sunroom\compare\`; the images are not in git. This section holds the run and its
+steps, the checks' figures, `rent-A9`, [TH-55] and [TH-56] against the dark-glow baseline, the gate page's counts, the verdicts with his words, the fail list and the kill
+criterion, the findings for the backlog, the crop changes and the rulings. **The result: 13 of the 44 eye rules fail, and through them AC-13-1 and AC-15-2; the kill criterion
+(at most 3 by 11 Dec 2026) is tripped. Suhayb decided on 4 Dec to finish Plan 8 as planned.**
+
+### The run (3 Dec)
+
+- **GATE** = `gate-dryrun-20261203-153937\` (`gate.json`, `logs\`, `windows\<CLASS>\`, the tools' JSON, `rollup.json`, `gate.html`, `questions.json`, `fails.md`, `verdicts.json`),
+  **RUN** = `20261203-160240\` (18 cases, Standard, 1024 × 768, the panorama 1024 × 512; the look pages in `20261203-160240\look\`), **CALIB_RUN** =
+  `20261203-161328-calibration\`. Previous run: Plan 7's `20261129-231803` (renderer 0.8.0), no case left out. Commit of the run: `5c09efe`. Started 15:39:37 on 3 Dec.
+- **Renderer** installed from the branch on 3 Dec (`render-core/tools/install_windows.sh`): hello `0.8.1`, RTX 3070 Ti, driver 621.01, LuxCore 2.10.1; pre-warm 1.17 s and 0.85 s (the kernels were cached).
+- **The first start stopped at `preflight`:** `Sunroom-0.3.0.sh3p` lay in SH3D's plugins folder beside 0.4.0 (the gate needs exactly one `Sunroom-*.sh3p`). On Suhayb's answer it was moved to
+  `%LOCALAPPDATA%\Sunroom\old-plugins\` and the gate resumed with `--from preflight`.
+- **No flake** (no part needed its rerun) and no missing reference (`missingReferences` none: `rent-A9`'s references were rendered in Task 11).
+
+| Step | Status | Seconds | Parts |
+| --- | --- | --- | --- |
+| `preflight` | pass | 2.4 | renderer 1.0, GPU 0.1, commit 0.0 |
+| `build` | pass | 341.2 | Gradle 18.7, pytest 322.5 (1,184 passed, 0 failed, 0 skipped) |
+| `windows-tests` | pass | 220.9 | `AlignmentWinTest` 52.0 (3 tests), `SunShadowWinTest` 12.3 (1), `GpuPhotoWinTest` 156.4 (9) |
+| `packages` | pass | 97.5 | `ComparisonWinTest` |
+| `renders` | pass | 634.3 | `compare.py`, 18 cases |
+| `calibration-packages` | pass | 14.0 | `ComparisonWinTest` (calibration) |
+| `calibration-renders` | pass | 390.1 | `compare.py --calibration` |
+| `marks` | fail-recorded | 60.8 | `--summary` 29.1 and 31.7 (the previous run's): 26 failed marks, 22 accepted by the ledger, 4 not |
+| `checks` | pass | 342.3 | `lens_check` 4.2, `denoise_check` 160.1, `m3_check --golden` 151.5, `win_e2e` 26.4 |
+| `look-pages` | pass | 194.7 | `look_pages.py` |
+| `page` | pass | 0.1 | `gate.html`, `questions.json`, `fails.md` |
+
+The seconds are the first full run's: **2,298 s, about 38 min** on the RTX 3070 Ti. `look-pages` and `page` were run again with `--only look-pages,page` after the crop changes of Tasks 13 and 14
+(Task 13's rerun 193 s); `gate.json` keeps the last record, `look-pages` 201.8 s, `page` 0.1 s. The first roll-up (3 Dec): pass 22, accepted 22, fail 4, verdict 52, eye fails 0;
+`questions.json` held 51 questions (44 eye rules, 4 marks, 3 criteria: AC-16-2, AC-19-1, AC-17-1).
+
+### The marks
+
+`compare.py --summary 20261203-160240` exits 1 with **26 failed marks**; 22 are on the ledger at figures within their kinds' tolerances, and **4 were not, each at the figure of Plan 7's run**:
+`tm5:example7-dof` 0.9318 (2 to 25), `whiteWall:example7-panorama` 227.75 (180 to 225), `cw1:example7-panorama` 0.4644 (at most 0.25) and `cw1:example7-pendant-day` 0.6940 (0.6901 on 29 Nov).
+Suhayb accepted the four on 4 Dec (BL-094; the ledger commit `fd32695`, 27 entries since), so all 26 are accepted. `grain` is 0.0 and `speckles` 0 in all 18 cases, so `nightGrainOverDay` has no
+day grain to divide by (null). The dry run's `--previous` had nothing to compare: the gate's `previous\` held no case folders when the marks ran (cause not examined), so the marks against the previous run
+(`noise:<case>` for the non-lamp cases, `nightW:<case>`) and `againstPrevious` are absent, and the look pages' GPU before column reads “not available: new case” (52 cells on `1-colour.html` alone).
+
+### The checks' figures
+
+- **`lens_check.py --device gpu`** (renderer 0.8.1): exit 0; the image 1024 × 512; the horizon on row **256.0** (expected 256.0); the sky colour error **9e-05** (bar `checks.skyColourErrorMax` 0.05).
+- **`denoise_check.py`** (Example7's package, renderer 0.8.1): High denoised 133 samples (render 22.2 s, denoise 1.66 s); High without denoising 128 samples (`denoise_s` 0.0); the reference 540 samples,
+  4.06 × High's (83.5 s), seed 7. **SSIM 0.9775** (0.9776 at the reference's exposure) against 0.4998 without denoising (0.504); the tool proposes [TH-13c] 0.97 (review.md has 0.94 from 20 Nov); no problems.
+- **`m3_check.py --golden`** (4 tests, 0 failures; every render `done` on the GPU, speckles 0, grain 0.0; bars `checks.sceneLoadMax_s` 10 s and `reRenderFirstPreviewMax_s` 10 s):
+
+  | Home | `load_s` | Render s | Total s | Largest gap s | Samples | VRAM peak MB | Second render: reused, first frame |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `example7` | 6.632 | 12.363 | 25.301 | 0.764 | 69 | 3,763 | yes, 5.726 s |
+  | `modern-flat` | 5.564 | 11.215 | 21.891 | 0.769 | 64 | 3,711 | yes, 4.253 s |
+  | `tiny-flat-35m2` | 3.507 | 12.527 | 20.953 | 0.839 | 70 | 3,609 | yes, 4.203 s |
+  | `alps-hotel` | 6.566 | 6.753 | 17.277 | 0.527 | 68 | 3,575 | yes, 4.888 s |
+
+- **`win_e2e.py`** (all checks true, exit 0, no `\r` on stdout): hello 0.92 s (TH-02 5 s); the short render's first frame 1.18 s with the largest frame gap 0.76 s (TH-04 1 s), the long render's 0.58 s;
+  Stop to finished **0.65 s** (TH-05 2 s); VRAM idle 2,278 MB, peak 3,270 MB, 2,249 MB after Stop (delta −29 MB, bar 100 MB); LuxCore 2.10.1, OptiX true.
+- **Windows tests:** `AlignmentWinTest` 3/3, `SunShadowWinTest` 1/1, `GpuPhotoWinTest` 9/9; the re-tone (`AC_31_2`) took 0.317 s from `tone` to `toned` and 0.345 s to the new image at 1024 × 768 Draft ([TH-35] 2 s).
+- **Calibration** (`calibration.json`, the four lamp homes twice, [TH-50] ±5 %): seven of eight patches within (bare wall 0.9984; glass floor 1.0219 and wall 1.0000; glass-and-opaque ceiling 0.9936 and
+  wall 1.0195; shade ceiling 1.0029 and wall 1.0003); `calib-lamp-bare`'s ceiling **1.0662** (Plan 7 1.0858, Plan 6 1.0535). The 5-seed rule was not run again (BL-095).
+
+### `rent-A9` (Task 11)
+
+- **Frozen copy:** `compare\homes\rent-A9-20261203.sh3d` (copied in 8 s), SHA-256 `74eb683b8abe3a23400b61d0c979c494c68da1e60eabc160715ea10b3ffe8ed9`, 261,019,355 bytes; the home of 23 Nov was
+  `a902f1f8dfb3…`, 316,344,901 bytes, so its hash had changed and its old references no longer applied.
+- **References** (`ComparisonWinTest --select`, `-Dsunroom.compare.cases=rent-A9`, timeout 14,400 s): exit 0 in 8 min (14:16 to 14:24); **SunFlow 365.2 s** and **YafaRay 113.2 s**, cached as
+  `compare\sunflow\rent-A9-74eb683b8abe-1024x768-day-home.png` and `compare\yafaray\...` (same name). **No SunFlow gap:** SunFlow finished in the first run, so the 4-hour fallback (`--no-sunflow`) was not needed.
+- **Role: night became day.** The exported package's role was “observer camera, Default lens 120°, 23:00 Asia/Amman, ceiling light on” and is now “Default lens, 120° wide, day, sun 29°, ceiling light off”, so
+  `rent-A9` counts as a day case (spec §6.5 item 4) and `nightGrainOverDay` loses the night case from Suhayb's home. `freeze_home.py set_role` did not report `changed` (finding F15).
+
+### [TH-55] and [TH-56] against the dark-glow baseline (BL-089)
+
+Renderer 0.8.1's `render --dark-glow` drew the lamps with the glow's gain at 0: LuxCore 2.10.1 accepted the zero gain, so the spec's fallback (a mean difference against the glow-off render) was not taken.
+`example7-pendant-day`: over **4,065 of 8,331 pixels** [TH-55] `maskDifference` **0.0024** (bar 0.05) and [TH-56] `darkerShare` **0.00074** (3 pixels; bar 0.01): the mark passes, and the glow-off baseline's 0.0268 and 0.2514 of 29 Nov
+(over 3,635 of 8,244) are gone. `example7-lamps-day`: 0 of 2,269 pixels (no painted sky behind its glowing glass), no verdict. `docs/requirements/review.md` §14 has the rewritten [TH-56] row.
+
+### The gate page's counts (4 Dec)
+
+Final roll-up of the 100 rows (30 criteria, 44 eye rules, 26 marks): **pass 59, fail 15, accepted 26, verdict 0**. Eye rules 31 pass, 13 fail; criteria 28 pass, 2 fail; marks 26 accepted.
+The criteria through their rules: AC-12-3 (CW5, CW6, EX2) pass, AC-13-1 (MT6, MT7) **fail**, AC-13-3 (MT9) pass, AC-14-1 (MT8) pass, AC-15-2 (MT3, MT5) **fail**; AC-16-2, AC-19-1 and AC-17-1 were asked as questions of their own.
+TH-33 (largest `load_s` 6.632 s) and TH-34 (largest second first frame 5.726 s) pass.
+
+### Verdicts (3 and 4 Dec)
+
+Suhayb judged on `20261203-160240\look\` (`1-colour.html` to `7-lenses.html`), four questions at a time, with the options Pass, Fail (say where) and Can't tell. `verdicts.json` stamps every answer 3 Dec; the
+round ran over 3 and 4 Dec (the AC-16-2 answer refers to the panorama saved on 4 Dec, the marks went on the ledger on 4 Dec).
+**Asked again:** MT5 and MT9 (Can't tell, then better crops: MT5 **fail**, MT9 pass), LT6 and LT7 (Can't tell, then pass), AC-16-2 (Can't tell: “Old image, want today's”; `GpuPhotoWinTest` was run again on 4 Dec and its panorama
+shown: pass). **Notes asked for and answered:** CW1, CW2, MT1, MT6, MT7, TM6, EX1, MT3, MT4, LT2 and IQ6 (where it fails), MT10 (pass, notes kept). His words, verbatim (CW1's shortened with “…”):
+
+| Rule | What it says | Answer | His words |
+| --- | --- | --- | --- |
+| CW1 | One white balance for the whole frame; warm lamps stay warm | **Fail** | Fail; "fail with other important notes unrelated to the gate". Notes: Rent-A9 by day: the white wall under the pictures >> bluish cast on the wall under the middle frame, orange cast of the sun direct ray. Example7, sun at 15°: white wall >> radian warm to blue left to right. Example7 at dusk: white wall >> bluish cast. Example7 at dusk: the lamp-lit right wall and doorway: no lamps lit. Example7 in twilight, sun 2° below the horizon: the lamp-lit right wall and doorway >> warm walls no lamps lit. Example7 by day: white wall, the sun on part of it, skylight bounced on the rest and Example7 lamps by day: the wall the sun does not reach, lit by bounced skylight, with its uplight >> bliush … (the whole answer: `verdicts.json` and `fails.md`, 1,823 characters) |
+| CW2 | The eye adapts only part of the way | **Fail** | Fail: "same notes as CW1", then "same as cw1" (the warm-to-blue gradient of the walls by day, the bluish bounced-light walls) |
+| CW3 | Lamp colours: what each Kelvin value should look like | **Pass** |  |
+| CW4 | Night interior with lamps only | **Pass** |  |
+| CW5 | Sun colour depends on how high the sun is | **Pass** |  |
+| CW6 | Sky, shadow and window-view colour | **Pass** |  |
+| CW7 | The colour of an object must look like the object | **Fail** | Fail. bricks look  orange. not yellow orange |
+| CW8 | Brightness changes colour in a predictable direction | **Pass** |  |
+| TM1 | One global curve, no local tone mapping | **Pass** |  |
+| TM3 | Path to white | **Pass** |  |
+| TM4 | No hue skews (the "notorious six") | **Pass** |  |
+| TM5 | Contrast: not milky, not crushed | **Pass** |  |
+| TM6 | Highlight roll-off and headroom | **Fail** | Example7, sun at 15°: white wall, Example7 at dusk: white wall (example7-dusk), Example7 by day: white wall, the sun on part of it, skylight bounced on the rest (example7), Example7: the windows and the garden view (example7) garden umprella is a big lamp |
+| EX1 | Middle grey and key | **Fail** | Too bright, washed out (the day frames are blown toward white; white walls with no shading) |
+| EX2 | A daytime window shows the view, brighter than the room | **Pass** |  |
+| EX3 | Typical light strengths | **Pass** |  |
+| EX4 | Day interior: light falls off from the window | **Pass** |  |
+| EX5 | Night interior: pools of light and dark falloff | **Pass** |  |
+| MT1 | Albedo: nothing pure black or pure white | **Fail** | Fail (the table top). Notes: Modern Flat: "Black Dining table" (modern-flat) >> table top is black, Rent-A9 by day: the white wall under the pictures (rent-A9) >> picture frame black has odd shine on the left and right |
+| MT2 | Energy conservation | **Pass** |  |
+| MT3 | Reflections grow at grazing angles (Fresnel) | **Fail** | Rent-A9: marble floor (rent-A9) >> reflecctions are very storng and pale, looks ornage neon |
+| MT4 | Metals: tinted reflections, no matt colour | **Fail** | 1 and 2: the arc lamp's chrome (matt grey or plastic, not mirror-like) and the brass fireplace insert (matt yellow or plastic, or reflects white) |
+| MT5 | Roughness: highlight size and reflection sharpness | **Fail** | Fail (as noted). Notes: Rent-A9: marble floor (rent-A9) >> very bight ornage neon marbel and reflected to the kitchen cabinet.poor shadows. Example7: the dining table, glazed plates, cutlery and glasses (highlight size and sharpness) (example7) >> water glass cups shines like plastic, water bottel doesn't tell if it holds water, forks doesn't look metal they are light grey and looks mat. poor chair shadows |
+| MT6 | Glass: a little reflection, mostly see-through, faint green with thickness | **Fail** | Fail (as noted). Notes: Example7: the windows and the garden view (example7) >>  glass so perfect it reflects nothing. Modern Flat: glass-fronted kitchen cabinet (modern-flat) >>  cabinate glass is grey tinted with reflections. Then: at night glass reflects room lamp modestly. but not room objects |
+| MT7 | Window reflection against the view: the brighter side wins | **Fail** | Fail (as noted): at night, the room's lamps are reflected but furniture is not flected clearly in the glass |
+| MT8 | Mirrors | **Pass** |  |
+| MT9 | Sheer curtains and fabrics | **Pass** |  |
+| MT10 | Lamps and lampshades | **Pass** | Pass, notes kept: lamp glass looks noisy in day (Example7 lamps by day: the wall the sun does not reach, lit by bounced skylight, with its uplight; screenshot); lamps on look unlit by day and at dusk (CW1 notes) |
+| MT11 | Textures: no painted-in light, believable scale | **Pass** |  |
+| LT1 | Shadow softness follows the light's size | **Pass** |  |
+| LT2 | Sun patch on the floor | **Fail** | Not the window's shape (no sharp window shape with glazing bars) |
+| LT3 | Skylight through windows | **Pass** |  |
+| LT4 | Contact shadows and ambient occlusion | **Pass** |  |
+| LT5 | Colour bleeding | **Pass** |  |
+| LT6 | Light falls off with the square of distance | **Pass** |  |
+| LT7 | Fill light: shadows in a room are never black | **Pass** |  |
+| IQ1 | Noise | **Pass** |  |
+| IQ2 | Fireflies (bright dots) | **Pass** |  |
+| IQ3 | Denoiser blotches and smeared detail | **Pass** |  |
+| IQ4 | Light leaks at wall, ceiling and floor joins | **Pass** |  |
+| IQ5 | Shadow acne and overlapping surfaces | **Pass** |  |
+| IQ6 | Floating shadows (peter-panning) | **Fail** | only: Whole frame (modern-flat) >> plant, table  and chairs. Whole frame (tiny-flat-35m2) >> no interleaving shadows because of multiple direction light traces |
+| IQ7 | Banding | **Pass** |  |
+| IQ8 | Jagged edges and moiré | **Pass** |  |
+
+The criteria judged by eye on their own, and the four marks put to him (“Accept, or a fail for P2-9?”):
+
+| Item | What it is | Answer | His words |
+| --- | --- | --- | --- |
+| AC-16-2 | The Spherical render's horizon and sky, its saved files tagged, the panorama opened in the viewer | **Pass** | Pass (today's panorama, renderer 0.8.1, saved by GpuPhotoWinTest on 4 Dec) |
+| AC-19-1 | Ceiling light A/B: Modern Flat with and without the ceiling light, day and night | **Pass** |  |
+| AC-17-1 | The aerial camera: rooms without ceilings or dimension lines, lit by sun and sky | **Pass** | Pass on the tests (the export tests are enough for this gate) |
+| `tm5:example7-dof` | TM5: darkest 1 % of the depth-of-field frame, 0.9318 (bar 2 to 25) | **Accept** | Accept |
+| `whiteWall:example7-panorama` | White wall of the panorama, 227.75 (bar 180 to 225) | **Accept** | Accept |
+| `cw1:example7-panorama` | CW1 chroma ratio of the panorama, 0.4644 (bar at most 0.25) | **Accept** | Accept |
+| `cw1:example7-pendant-day` | CW1 chroma ratio of the pendant frame, 0.6940 (bar at most 0.25) | **Accept** | Accept |
+
+### The fails, and the kill criterion
+
+- **13 eye rules:** CW1, CW2, CW7, TM6, EX1, MT1, MT3, MT4, MT5, MT6, MT7, LT2, IQ6; **2 criteria through their rules:** AC-13-1 (MT6, MT7) and AC-15-2 (MT3, MT5). `fails.md` in GATE has each with his words and its page anchor.
+- **Kill criterion** (the council's first, roadmap change log: more than 3 of the 44 eye rules failing by 11 Dec 2026 invalidates the budget's verdict and the fix work is sized from the fail list): **13 fails against at most 3, tripped**
+  (`rollup.json`: `fails` 13, `max` 3, `by` 2026-12-11, `over` true). **Suhayb's call on 4 Dec: finish Plan 8 as planned** (the checkpoint, then the merge question). The plan's Task 17 slots each fail as a P2 item for P2-9 and
+  puts the kill criterion's consequence into the merge question.
+
+### Findings, to the backlog (at the checkpoint)
+
+- **F1** (CW1, CW2 fail): white walls in bounced skylight bluish, a warm-to-blue gradient across the walls by day (`rent-A9` under the middle frame, `example7`, `example7-low-sun`, `example7-dusk`, `example7-lamps-day`).
+- **F2** (MT10): lamps that are on (all 26 of Example7's) read as unlit by day and at dusk; SunFlow shows the fireplace sconce as a white spot.
+- **F3** (EX, look): dusk (sun 4°) reads as midday; Plan 6's “mostly daylit, by design” is questioned by Suhayb.
+- **F4** (TM6, EX2): `rent-A9`'s windows look like big lamps; `example7-low-sun`'s fence is a white block with no detail; `example7-lamps-day`'s sunlit wall is too bright to show detail.
+- **F5** (LT4, IQ6): the dining table casts no shadow at night (`example7-night`) or at the low sun.
+- **F6:** the kitchen behind the door left of the fireplace shows no light at dusk, unlike SunFlow (the ceiling light per room with a visible ceiling).
+- **F7:** the backyard's items, details and colours look skewed (`example7` by day).
+- **F8** (crops): the “lamp-lit right wall” crops of dusk and twilight are lit by the ceiling light, not by lamps: retitle.
+- **F9** (TM6): the garden umbrella in Example7's window view looks like a big lamp; white walls at low sun, dusk and by day clip.
+- **F10** (MT1, MT5): `rent-A9`'s black picture frame has an odd shine on its left and right sides.
+- **F11** (MT10, IQ1): the glowing glass of Example7's uplight by day is noisy: white dots on the glass against the pale wall (Suhayb's screenshot, `example7-lamps-day`).
+- **F12** (MT5, MT3): `rent-A9`'s marble floor is very bright, orange-neon, with its reflection on the kitchen cabinet; poor shadows.
+- **F13** (MT5, MT4, MT6): Example7's water glasses shine like plastic; the bottle does not show whether it holds water; the forks are light grey and matt, not metal; poor chair shadows.
+- **F14** (gate): `windows_test.sh` empties `plugin/build/windows-out` on each run, so the gate loses each Windows class's output; `GpuPhotoWinTest`'s saved panorama must be kept in `GATE\windows\GpuPhotoWinTest\`. Also AC_09_1's “killed renderer is gone” failed once on 4 Dec (an exit race).
+- **F15** (tool): `freeze_home.py set_role` did not report `changed` for `rent-A9`'s night to day flip: the old role text says “23:00”, not “night”, and `_is_night` looks for the word.
+
+Found while writing these records, not in the findings list above:
+
+- **F16** (gate): the gate's `previous\` folder held no case folders when `marks` and `look-pages` ran (listed from WSL on 4 Dec; the cause was not examined, `preflight` reported nothing left out), so the dry run's
+  summary has no `noise:<case>`, `nightW:<case>` or `againstPrevious` against Plan 7's run and the GPU before cells read “not available: new case” (52 on `1-colour.html`).
+- **F17** (mark): `paneNoise` of `example7-panorama` reads **1.075** against `checks.paneNoiseMax` 1.0 (SunFlow's 0.934), the same figure as Plan 7's run; no mark carries `paneNoise`, so the gate page does not show it.
+
+### Crop changes (`plugin/tools/look_crops.json`)
+
+- **Task 9** (`f9d8c40`): EX4's crops `e7-ex4` (Example7 by day) and `mf-ex4` (Modern Flat), BL-007; `p7-pano-horizon` moved to a stretch where a door frame crosses the horizon and a new `p7-pano-seam`, BL-096; the ceiling A/B verdict with its `ceil-*` frames, AC-19-1;
+  whole frames for the 15 rules that have no crop; `notInPack` empty.
+- **Task 13** (`24bc00e`): `a9-walls` moved from [304, 128, 564, 328] (curtains, ceiling light) to [0, 330, 230, 480] (the white wall under the pictures), `rent-A9` dropped from CW4, `a9-full` lost CW4 and EX5 (night rules) and “at night”, because
+  the frozen copy renders by day from another camera; the four new crops checked on the dry run's images; “no crop yet” remains only on TM2 (automatic, not an eye rule).
+- **Task 14** (`fd32695`): the re-asked rules got better evidence: MT5 `e7-table` and `mf-table`; MT9 `a9-curtains` and `ahl-curtains`; LT6 and LT7 `mfn-sconce`, `mfn-full` and the night whole frames.
+
+### Rulings made during execution
+
+Each one line, the coordinator's or the implementer's of the task named; the ledger of the branch's git-ignored workspace has the costs if wrong.
+
+1. **Task 1:** the ledger accepts a dict mark's `darkerShare` only (`skyBehindGlow`); any other field past its own bar fails the mark, so the ledger never hides a fail it did not accept.
+2. **Task 2:** AC-17-1 has no eye rule and no aerial case in the pack, so it gets a question of its own (Pass on its export tests, or a fail for P2-9).
+3. **Task 2:** a mark's question has a third option, “It is a bar question” (answer `bar-question`; the row stays fail with `barQuestion`), which Task 14 Step 4 and spec §6.9 need.
+4. **Task 2:** `roll_up` takes optional `tools` (each check part's JSON, for TH-33's and TH-34's largest figures) and `previous_rollup` (for “changed”); TH-33's and TH-34's status is the `m3-golden` part's.
+5. **Task 2:** a step not run gives its criterion “n/a”; AC-24-1 passes when every step before `page` ended pass, flake or fail-recorded.
+6. **Task 2:** the criteria map to eye rules as AC-12-3 to CW5, CW6, EX2; AC-13-1 to MT6, MT7; AC-13-3 to MT9; AC-14-1 to MT8; AC-15-2 to MT3, MT5 (self-reviewed against `requirements.md` and `look-rules.md`).
+7. **Task 4** was taken before Task 3, so Task 11's Windows references (up to 4 h) started sooner; the two share only the `noSunflow` property.
+8. **Task 4:** `role_text`'s fixture uses the package's real fields (`camera.lens`, `camera.horizontalFov_deg`, `environment.sun.elevation_deg`, `lights.ceiling`, `lights.area`); the plan's `yfov` and `aspect` are not in the schema.
+9. **Task 4:** `freeze` copies to `<copy>.partial` and renames only after the hashes agree; a same-named copy with the same bytes is accepted, so a re-run is safe.
+10. **Task 4:** the Java hash message and `noSunflow` have no WSL test (windowsTest sources run only on Windows; Gradle compiles them); Tasks 11 and 12 exercised them.
+11. **Task 4:** the first suite run had two timing failures while Task 11's Windows run loaded the machine (`test_time_halt_counts_rendering_time_after_start_returns[0.0]`, `test_AC_31_3_white_balance_and_the_meter_cost_a_1024_x_768_preview_little`); both pass alone: never run the suite beside a Windows job.
+12. **Task 11:** `set_role` flags night to day only when the old role says “night”; `rent-A9`'s said “23:00”, so the change (night to day, ceiling light on to off) was logged by hand (F15).
+13. **Task 4:** `test_AC_12_3_window_frames_blend_without_a_halo` is a pre-existing flake (`render-core` unchanged from main; 3 of 4 runs alone failed at 3.0001 against 3): it goes into `config/gate-flakes.json` and the backlog.
+14. **Task 3:** `Execute` takes an optional `stdin` (the preflight's hello needs `{"type":"bye"}`) and `Context` gains `local`, `appdata` and `to_windows`, which the plan's Context could not reach testably.
+15. **Task 3:** `previous\` leaves out a case whose `case.json` `homeSha256` is not among the current declared home hashes (`scenes.json`, `local-scenes.json`), not by a case-to-home table; the same result for `rent-A9`.
+16. **Task 3:** the `marks` step has the parts `summary` and `summary-previous`; the `renders` outputs' `missingReferences` is read from `compare.py`'s stdout JSON.
+17. **Task 3:** `window_frames_blend_without_a_halo` is in `gate-flakes.json` and `$SUITE`'s `-k` leaves it out from then on (the gate's build step still runs it).
+18. **Task 6:** the CLI dark-glow test finds the glow's pixels with the day fixture's globe against the ground (`sky_mask` < 0.01), since the sky picture is itself emission.
+19. **Task 6:** `test_protocol`'s `RENDERER_VERSION` is pinned to 0.8.1 and `docs/protocol-v1.md`'s renderer row says 0.8.1 adds only the tools-only switch: no message, field or note changed.
+20. **Task 6:** three test doubles of `camera_glow_props` in `test_lamp_glow` took five arguments and were widened for `emission_scale`, in a separate commit.
+21. **Task 8:** `test_AC_12_3_a_job_below_the_horizon_paints_and_records_its_twilight_factor` failed once in the full suite (one sky-mask pixel 0.9985 against 1 ± 0.001), 3 of 3 alone, with `render-core` untouched: added to `gate-flakes.json`, to `$FLAKY` and, with the halo flake, to the backlog.
+22. **Task 9:** `test_AC_41_2_every_plan_7_crop_names_a_verdict_and_a_case` pinned Plan 7's eight verdict crops and three verdicts; its constants were extended for the new `p7-pano-seam` and the ceiling verdict (four cases).
+23. **Task 9:** `p7-pano-seam` is [−160, 380, 160, 512], not the brief's [−160, 196, 160, 316]: at the seam the horizon band is bare white wall with no edge to judge, so the crop sits on the wall–floor join (the brief's own alternative).
+24. **Task 9:** `rent-A9` is left out of every `wholeFrames` list and `notInPack` is empty: the dry run renders its frozen copy by day, so Plan 7's night frame cannot stand for it, and each of the 15 rules is shown by another case (MT8 by `tiny-flat-35m2`'s dressing-table mirror).
+25. **Task 13:** `a9-walls` moved and CW4 and EX5 were removed from `rent-A9`'s crops, the frozen copy rendering by day from another camera (CW4 keeps 8 crops, EX5 12).
+26. **Task 14:** the gate saves no tagged panorama of its own (`windows_test.sh` empties `plugin/build/windows-out` on each run and the gate copies only the JUnit results); AC-16-2 was first to be asked on Plan 7's saved panorama, and on his “Old image, want today's” `GpuPhotoWinTest`
+    was run alone on 4 Dec (the panorama test passed; AC_09_1's “killed renderer is gone” failed once, a known exit race, Plan 2 T13) and its `example7-panorama.png` and `.jpg` copied to `GATE\windows\GpuPhotoWinTest\panorama\` (F14).
+27. **Task 14:** the re-asked rules got better evidence in `look_crops.json` (the crop changes above) and `LAMP_NIGHT_RULES` in `test_look_pages.py` gains LT6 and LT7.
+
+### What stays
+
+- **Done here:** the workbook rows to copy (`docs/requirements/review.md`, “To copy into the workbook”: BL-010) and [TH-56]'s rewrite (§14); the workbook itself is Suhayb's.
+- **Not yet:** the checkpoint (each fail and finding into the backlog, P2-8 into done, P2-9 next), the merge question and the merge (Task 17); the whole-branch review (Task 16).
+- **Installed:** the Windows renderer is 0.8.1, the plugin 0.4.0; nothing for Suhayb to install.
+- **Left in place:** the dry run's folders under `compare\` (`gate-dryrun-20261203-153937\`, which holds the gate page and `verdicts.json`, `20261203-160240\` with its look pages, `20261203-161328-calibration\`, `homes\`, and the `rent-A9` references in `sunflow\` and `yafaray\`); nothing was deleted.

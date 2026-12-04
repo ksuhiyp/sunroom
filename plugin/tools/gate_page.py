@@ -339,6 +339,9 @@ def _fails(rollup: dict, run_rel: str) -> list[str]:
     for row in rollup["criteria"]:
         if row["status"] == "fail":
             failed = [ref for ref, status in row["parts"].items() if status == "fail"]
+            details = {f"{step['step']}:{step['part']}": step.get("failed", []) + step.get("missed", [])
+                       for step in rollup.get("steps", []) if step["part"]}
+            failed = [ref + (f" ({', '.join(details[ref])})" if details.get(ref) else "") for ref in failed]
             what = ", ".join(failed) or (f"“{row['words']}”" if row["words"] else "its eye rules")
             if row.get("missing"):
                 what = "missing cases " + ", ".join(row["missing"])
@@ -349,7 +352,8 @@ def _fails(rollup: dict, run_rel: str) -> list[str]:
     with_parts = {row["step"] for row in rollup.get("steps", []) if row["part"]}
     for row in rollup.get("steps", []):
         ref = row["step"] + (f":{row['part']}" if row["part"] else "")
-        if (row["status"] in ("pass", "flake") or ref in named or (row["step"] == "page" and row["status"] == "not run")
+        # marks: each failed mark has its own row, judged against the ledger; page: this roll-up is its run
+        if (row["status"] in ("pass", "flake") or ref in named or row["step"] in ("marks", "page")
                 or (not row["part"] and row["step"] in with_parts and row["status"] != "error")):
             continue
         where = row["step"] + (f":{row['part']}" if row["part"] else "")

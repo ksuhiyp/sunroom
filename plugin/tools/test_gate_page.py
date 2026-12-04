@@ -399,3 +399,19 @@ def test_BL_006_the_previous_column_says_left_out_and_shows_no_figure_for_marks_
     assert marks["noise:example7"]["previous"] == "—"
     assert marks["tm5:rent-A9"]["previous"] == "left out: its home changed"
     assert marks["tm5:example7-dof"]["previous"] == "new case"
+
+
+def test_BL_005_fails_md_carries_a_failed_parts_figures_and_leaves_out_marks_and_the_page_step(tmp_path):
+    """The marks step fail-records whenever a mark fails, which the mark rows judge against the ledger; the page step is
+    `running` while it rolls up; a criterion's failed part carries its misses (the dry run's TH-50 line lacked +8.4 %)."""
+    gate = gate_fixture(**{"marks": "fail-recorded"})
+    gate["steps"]["marks"]["parts"] = {"summary": {"status": "fail-recorded", "log": "logs/marks-summary.log"}}
+    gate["steps"]["page"] = {"status": "running", "parts": {}, "outputs": {}}
+    gate["steps"]["calibration-renders"]["parts"] = {"lamp": {"status": "fail-recorded", "missed": ["bare +8.4 %"]}}
+    criteria = {"criteria": [{"id": "TH-50", "how": "lamp", "steps": ["calibration-renders:lamp"], "rules": [],
+                              "question": None, "extra": True}]}
+    rollup = gate_page.roll_up(gate, SUMMARY, SUMMARY, ledger_before_the_round(), criteria, RULES, LOOK, {})
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert not any(line.startswith("- step marks") or line.startswith("- step page") for line in lines)
+    assert any(line.startswith("- criterion TH-50") and "bare +8.4 %" in line for line in lines)

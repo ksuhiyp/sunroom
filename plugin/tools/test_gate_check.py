@@ -114,7 +114,8 @@ def setup(tmp_path):
     make_plugin(appdata / "eTeks" / "Sweet Home 3D" / "plugins")
     previous = local / "Sunroom" / "compare" / "20261129-231803"
     for case in ("home", "home-night"):
-        (previous / case).mkdir(parents=True)
+        (previous / case / "gpu").mkdir(parents=True)
+        (previous / case / "gpu" / "final.npz").write_bytes(b"npz")
         (previous / case / "case.json").write_text(json.dumps({"id": case, "homeSha256": digest}), encoding="utf-8")
     gate = local / "Sunroom" / "compare" / "gate-test-20261204-010203"
     gate.mkdir(parents=True)
@@ -272,7 +273,8 @@ def test_BL_005_preflight_refuses_a_golden_home_whose_hash_differs(setup):
 
 def test_BL_006_the_previous_run_folder_leaves_out_a_case_whose_home_changed(setup):
     ctx = setup()
-    (ctx.previous / "rent-A9").mkdir()
+    (ctx.previous / "rent-A9" / "gpu").mkdir(parents=True)
+    (ctx.previous / "rent-A9" / "gpu" / "final.npz").write_bytes(b"npz")
     (ctx.previous / "rent-A9" / "case.json").write_text(json.dumps({"id": "rent-A9", "homeSha256": "a" * 64}),
                                                         encoding="utf-8")
     local = ctx.repo / "golden" / "local-scenes.json"
@@ -320,3 +322,32 @@ def test_BL_005_the_newest_gate_folder_with_a_gate_json_is_resumed(tmp_path):
         if record:
             (compare / name / "gate.json").write_text("{}", encoding="utf-8")
     assert gate_check.newest_gate(compare).name == "gate-20261205-010203"
+
+
+def test_BL_006_a_real_previous_run_has_no_case_json_and_its_cases_are_linked_by_their_images(setup):
+    """A comparison run holds no case.json (compare.py copies every package file but it), only <case>/gpu/final.npz
+    and report.json: the cases are linked by their images; a hash in report.json is checked; with no hash recorded, a
+    case of the local homes file (its content changes as Suhayb works) is left out, a golden case (pinned by
+    scenes.json's SHA-256) is linked. Found by the Plan 8 dry run: its previous folder was empty."""
+    ctx = setup()
+    import hashlib
+    import shutil
+    shutil.rmtree(ctx.previous)
+    for case in ("home", "home-night", "rent-A9", "hashed", "hashed-changed"):
+        (ctx.previous / case / "gpu").mkdir(parents=True)
+        (ctx.previous / case / "gpu" / "final.npz").write_bytes(b"npz")
+    (ctx.previous / "look").mkdir()  # the look pages: not a case
+    digest = hashlib.sha256(b"a home").hexdigest()
+    (ctx.previous / "report.json").write_text(json.dumps({"cases": {
+        "home": {"notes": []}, "hashed": {"homeSha256": digest}, "hashed-changed": {"homeSha256": "b" * 64}}}),
+        encoding="utf-8")
+    frozen = ctx.repo / "frozen.sh3d"
+    frozen.write_bytes(b"rent A9 now")
+    (ctx.repo / "golden" / "local-scenes.json").write_text(json.dumps({"scenes": [
+        {"id": "rent-A9", "file": str(frozen), "required": True,
+         "sha256": hashlib.sha256(b"rent A9 now").hexdigest()}]}), encoding="utf-8")
+    assert gate_check.run_gate(ctx, only=("preflight",)) == 0
+    folder = ctx.gate / "previous"
+    assert sorted(p.name for p in folder.iterdir()) == ["hashed", "home", "home-night"]
+    left = gate_check.load_record(ctx.gate)["steps"]["preflight"]["outputs"]["leftOut"]
+    assert left == ["hashed-changed", "rent-A9"]

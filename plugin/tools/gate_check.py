@@ -262,25 +262,37 @@ def _previous_renderer(ctx: Context) -> str | None:
 
 
 def _previous_folder(ctx: Context, hashes: set) -> list[str]:
-    """GATE/previous: a symlink to each case folder of the previous run, leaving out a case whose case.json names a
-    home hash that is no longer any home's (its home changed); returns the ids left out."""
+    """GATE/previous: a symlink to each case folder of the previous run (a folder holding gpu/final.npz; a comparison
+    run holds no case.json, since compare.py copies every package file but it), leaving out a case whose home hash,
+    from its case.json or its report.json entry (`homeSha256`, recorded since Plan 8), is no longer any home's; with
+    no hash recorded, a case of the local homes file is left out (its content changes as Suhayb works on it), a golden
+    case (pinned by scenes.json's SHA-256, which preflight checks) is linked. Returns the ids left out."""
     folder = ctx.gate / "previous"
     if folder.exists():
         for link in folder.iterdir():
             link.unlink()  # symlinks only: never into the previous run
         folder.rmdir()
     folder.mkdir()
+    report = _read_json(Path(ctx.previous) / "report.json").get("cases", {})
+    local_ids = {entry.get("id") for entry in _read_json(ctx.repo / "golden" / "local-scenes.json").get("scenes", [])}
     left_out = []
     for case in sorted(Path(ctx.previous).iterdir()):
-        case_file = case / "case.json"
-        if not case.is_dir() or not case_file.is_file():
+        if not case.is_dir() or not (case / "gpu" / "final.npz").is_file():
             continue
-        home = json.loads(case_file.read_text(encoding="utf-8")).get("homeSha256")
-        if home is not None and home not in hashes:
+        home = (_read_json(case / "case.json").get("homeSha256")
+                or (report.get(case.name) or {}).get("homeSha256"))
+        if (home is not None and home not in hashes) or (home is None and case.name in local_ids):
             left_out.append(case.name)
             continue
         (folder / case.name).symlink_to(case.resolve(), target_is_directory=True)
     return left_out
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def step_preflight(ctx: Context, entry: dict) -> str:

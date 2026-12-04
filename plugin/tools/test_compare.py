@@ -2116,3 +2116,16 @@ def test_BL_089_without_a_dark_glow_render_the_mark_says_which_baseline_it_used(
     summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
     assert summary["skyBehindGlow"][PENDANT]["baseline"] == "glow-off"
     assert f"{PENDANT}: skyBehindGlow measured against the glow-off render (no dark-glow render)" in summary["notes"]
+
+
+def test_BL_006_the_report_records_each_case_home_hash(tmp_path):
+    sunflow = sunflow_image()
+    Image.fromarray(sunflow).save(tmp_path / "sf.png")
+    package = write_package(tmp_path / "in" / "pkg", "pkg")
+    radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+    report = compare.compare_case(compare.Case("example7", package, tmp_path / "sf.png", {"homeSha256": "c" * 64}),
+                                  tmp_path / "run", fake_renderer([], radiance))
+    assert report["homeSha256"] == "c" * 64
+    bare = compare.compare_case(compare.Case("example7", package, tmp_path / "sf.png", {}), tmp_path / "run2",
+                                fake_renderer([], radiance))
+    assert bare["homeSha256"] is None

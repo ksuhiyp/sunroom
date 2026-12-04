@@ -580,7 +580,8 @@ def test_UC_41_the_command_line_takes_the_previous_runs_renderer(tmp_path, monke
 
 # ---- Plan 4 Task 13: the lamp cases' whole frames ----
 
-LAMP_NIGHT_RULES = {"MT10", "CW1", "CW2", "CW4", "EX5", "TM3", "LT1", "MT7", "IQ2"}
+LAMP_NIGHT_RULES = {"MT10", "CW1", "CW2", "CW4", "EX5", "TM3", "LT1", "MT7", "IQ2",
+                    "LT6", "LT7"}  # Plan 8's verdict round: LT6 and LT7 asked again on whole frames
 LAMP_DAY_RULES = {"MT10", "CW1", "CW6", "EX3", "TM3"}
 PLAN_7_LAMP_CASE = "example7-pendant-day"  # Plan 7's: a lamp case with no rule, only a verdict
 # Suhayb, 25 Nov 2026: modern-flat-lamps-night is left out of Plan 4 (its SunFlow reference cannot finish in 10 h), so

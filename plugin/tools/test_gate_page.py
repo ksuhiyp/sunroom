@@ -10,15 +10,25 @@ import gate_page
 BL_094 = ("tm5:example7-dof", "cw1:example7-panorama", "whiteWall:example7-panorama", "cw1:example7-pendant-day")
 
 
+def ledger_before_the_round() -> dict:
+    """The ledger as Plan 8 began it: the 23 marks accepted before, without BL-094's four, which Suhayb accepted in
+    Plan 8's verdict round (4 Dec 2026); the roll-up tests use those four as marks not on the ledger."""
+    real = gate_page.load_ledger()
+    return {**real, "accepted": [entry for entry in real["accepted"] if entry["mark"] not in BL_094]}
+
+
 @pytest.fixture(scope="module")
 def ledger():
-    return gate_page.load_ledger()
+    return ledger_before_the_round()
 
 
-def test_BL_005_the_ledger_holds_the_23_accepted_marks_and_none_of_bl_094s(ledger, tmp_path):
+def test_BL_005_the_ledger_holds_the_23_accepted_marks_and_bl_094s_four_from_the_round(ledger, tmp_path):
+    real = [entry["mark"] for entry in gate_page.load_ledger()["accepted"]]
+    assert len(real) == 27 and len(set(real)) == 27
+    assert set(BL_094) <= set(real)  # accepted in Plan 8's verdict round, 4 Dec 2026
+    assert all(entry["date"] == "2026-12-04" for entry in gate_page.load_ledger()["accepted"] if entry["mark"] in BL_094)
     names = [entry["mark"] for entry in ledger["accepted"]]
     assert len(names) == 23
-    assert len(set(names)) == 23
     assert not set(BL_094) & set(names)
     assert {name.split(":")[0] for name in names} <= set(ledger["tolerances"])
     raw = json.loads(gate_page.LEDGER.read_text(encoding="utf-8"))
@@ -151,7 +161,7 @@ CRITERIA = {"criteria": [
 
 
 def roll(gate=None, verdicts=None, previous=SUMMARY, criteria=CRITERIA, rules=RULES, look=LOOK, ledger=None):
-    return gate_page.roll_up(gate or gate_fixture(), SUMMARY, previous, ledger or gate_page.load_ledger(), criteria,
+    return gate_page.roll_up(gate or gate_fixture(), SUMMARY, previous, ledger or ledger_before_the_round(), criteria,
                              rules, look, verdicts or {})
 
 
@@ -183,7 +193,7 @@ def test_BL_005_every_row_has_a_status():
     assert rows
     assert all(row["status"] in STATUSES for row in rows)
     assert sum(rollup["counts"].values()) == len(rows)
-    real = gate_page.roll_up(gate_fixture(), SUMMARY, None, gate_page.load_ledger(),
+    real = gate_page.roll_up(gate_fixture(), SUMMARY, None, ledger_before_the_round(),
                              json.loads(gate_page.CRITERIA.read_text(encoding="utf-8")),
                              look_pages.parse_rules((REPO / "docs" / "look-rules.md").read_text(encoding="utf-8")),
                              json.loads((REPO / "plugin" / "tools" / "look_crops.json").read_text(encoding="utf-8")),

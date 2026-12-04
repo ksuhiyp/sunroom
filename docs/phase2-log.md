@@ -4226,6 +4226,7 @@ Renderer 0.8.1's `render --dark-glow` drew the lamps with the glow's gain at 0: 
 ### The gate page's counts (4 Dec)
 
 Final roll-up of the 100 rows (30 criteria, 44 eye rules, 26 marks): **pass 59, fail 15, accepted 26, verdict 0**. Eye rules 31 pass, 13 fail; criteria 28 pass, 2 fail; marks 26 accepted.
+After the final review's fixes (4 Dec, below): 102 rows (the TH-50 and `pack` rows added), **pass 60, fail 16, accepted 26**: TH-50 fails (`calib-lamp-bare` ceiling +8.4 %, and +6.6 % in the 3 Dec run, which the page had shown as pass), `pack` passes (all 18 cases rendered).
 The criteria through their rules: AC-12-3 (CW5, CW6, EX2) pass, AC-13-1 (MT6, MT7) **fail**, AC-13-3 (MT9) pass, AC-14-1 (MT8) pass, AC-15-2 (MT3, MT5) **fail**; AC-16-2, AC-19-1 and AC-17-1 were asked as questions of their own.
 TH-33 (largest `load_s` 6.632 s) and TH-34 (largest second first frame 5.726 s) pass.
 
@@ -4297,7 +4298,7 @@ The criteria judged by eye on their own, and the four marks put to him (“Accep
 
 ### The fails, and the kill criterion
 
-- **13 eye rules:** CW1, CW2, CW7, TM6, EX1, MT1, MT3, MT4, MT5, MT6, MT7, LT2, IQ6; **2 criteria through their rules:** AC-13-1 (MT6, MT7) and AC-15-2 (MT3, MT5). `fails.md` in GATE has each with his words and its page anchor.
+- **13 eye rules:** CW1, CW2, CW7, TM6, EX1, MT1, MT3, MT4, MT5, MT6, MT7, LT2, IQ6; **2 criteria through their rules:** AC-13-1 (MT6, MT7) and AC-15-2 (MT3, MT5); **1 threshold** found by the final review's fix: [TH-50] (`calib-lamp-bare`'s ceiling patch, glow on over off, +6.6 % on 3 Dec and +8.4 % on 4 Dec against ±5 %, one seed each; BL-095). `fails.md` in GATE has each with his words and its page anchor.
 - **Kill criterion** (the council's first, roadmap change log: more than 3 of the 44 eye rules failing by 11 Dec 2026 invalidates the budget's verdict and the fix work is sized from the fail list): **13 fails against at most 3, tripped**
   (`rollup.json`: `fails` 13, `max` 3, `by` 2026-12-11, `over` true). **Suhayb's call on 4 Dec: finish Plan 8 as planned** (the checkpoint, then the merge question). The plan's Task 17 slots each fail as a P2 item for P2-9 and
   puts the kill criterion's consequence into the merge question.
@@ -4366,9 +4367,19 @@ Each one line, the coordinator's or the implementer's of the task named; the led
     was run alone on 4 Dec (the panorama test passed; AC_09_1's “killed renderer is gone” failed once, a known exit race, Plan 2 T13) and its `example7-panorama.png` and `.jpg` copied to `GATE\windows\GpuPhotoWinTest\panorama\` (F14).
 27. **Task 14:** the re-asked rules got better evidence in `look_crops.json` (the crop changes above) and `LAMP_NIGHT_RULES` in `test_look_pages.py` gains LT6 and LT7.
 
+### The final review (4 Dec)
+
+A fresh whole-branch review (opus) found 2 Critical and 5 Important issues, all fixed test-first in `90df3d6` and `b10e70f` (suite 1190 then 1191 passed):
+**C1** `calibration-renders` was judged by its exit code, and `compare.py --calibration` exits 0 on a miss, so the dry run's TH-50 miss (+6.6 %) showed AC-11-2, AC-11-3 and AC-19-1 as pass: the step now reads the JSON into parts `ratios` and `lamp`, and TH-50 has its own row;
+**C2** a step no criterion reads (packages, look pages) could fail unseen: the page gains a steps table, `fails.md` lists every failed part no failing criterion names, and a `pack` row checks the run holds the 18 cases of `config/gate-criteria.json`'s `pack`;
+**I1** `--from renders` now rebuilds its packages first; **I2** `--only` drops the records of the steps that read what it reran; **I3** the marks' previous column shows “—” for marks made against the previous run (noise, nightW) and “left out: its home changed” for a left-out case;
+**I4** `freeze_home.py` replaced the worktree's symlinked `golden/local-scenes.json` with a file, so rent-A9's registration was in the worktree only: it now writes through the link, and the main checkout's file takes the entry at teardown;
+**I5** preflight records each home's hash in `gate.json`, and a previous run with no hashes (the dry run's, made before `homeSha256`) takes them from the gate that rendered it, so the real gate compares rent-A9 against the dry run.
+Eight minors are deferred to one backlog item. The dry-run gate was then updated without re-rendering the judged images: `--only preflight` (the homes' hashes) and `--from calibration-packages` (new calibration run `20261204-195102-calibration`, marks, checks, look pages, page; about 18 min), all steps pass but `calibration-renders` (TH-50) and `marks` (recorded, every mark accepted).
+
 ### What stays
 
 - **Done here:** the workbook rows to copy (`docs/requirements/review.md`, “To copy into the workbook”: BL-010) and [TH-56]'s rewrite (§14); the workbook itself is Suhayb's.
-- **Not yet:** the checkpoint (each fail and finding into the backlog, P2-8 into done, P2-9 next), the merge question and the merge (Task 17); the whole-branch review (Task 16).
+- **Not yet:** the checkpoint (each fail and finding into the backlog, P2-8 into done, P2-9 next), the merge question and the merge (Task 17).
 - **Installed:** the Windows renderer is 0.8.1, the plugin 0.4.0; nothing for Suhayb to install.
 - **Left in place:** the dry run's folders under `compare\` (`gate-dryrun-20261203-153937\`, which holds the gate page and `verdicts.json`, `20261203-160240\` with its look pages, `20261203-161328-calibration\`, `homes\`, and the `rent-A9` references in `sunflow\` and `yafaray\`); nothing was deleted.

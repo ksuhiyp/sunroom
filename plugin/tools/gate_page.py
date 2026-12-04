@@ -195,6 +195,10 @@ def _criterion_rows(gate: dict, criteria: dict, eye: list[dict], verdicts: dict,
             verdict = verdicts.get(criterion["id"])
             answer = verdict if verdict and verdict["answer"] in ("pass", "fail") else None
             statuses.append(answer["answer"] if answer else "verdict")
+        missing = None
+        if criterion.get("pack"):
+            missing = (tools.get("pack") or {}).get("missing")
+            statuses.append("n/a" if missing is None else "fail" if missing else "pass")
         figures = []
         for figure in criterion.get("figures", []):
             values = _lookup(tools.get(figure["part"], {}), figure["path"])
@@ -202,11 +206,24 @@ def _criterion_rows(gate: dict, criteria: dict, eye: list[dict], verdicts: dict,
         rows.append({"id": criterion["id"], "how": criterion["how"], "parts": parts, "rules": criterion["rules"],
                      "question": criterion.get("question"), "page": criterion.get("page"), "figures": figures,
                      "words": answer.get("words", "") if answer else "", "extra": criterion.get("extra", False),
-                     "status": _combine(statuses)})
+                     "status": _combine(statuses), **({"missing": missing} if criterion.get("pack") else {})})
     return rows
 
 
-def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdicts: dict) -> list[dict]:
+# Marks made against the previous run itself: their own figure is the comparison, so the column shows none.
+AGAINST_PREVIOUS = ("noise", "nightW")
+
+
+def _previous_figure(name: str, previous: dict, left_out) -> object:
+    kind, _, case = name.partition(":")
+    if kind in AGAINST_PREVIOUS:
+        return "—"
+    if case in left_out:
+        return "left out: its home changed"
+    return previous[name]["value"] if name in previous else "new case"
+
+
+def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdicts: dict, left_out=()) -> list[dict]:
     checks = summary.get("checks", {})
     previous = (previous_summary or {}).get("checks", {})
     rows = []
@@ -215,7 +232,7 @@ def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdi
         status = mark_status(name, check, ledger)
         row = {"id": name, "figure": status["figure"], "value": check.get("value"), "bar": check.get("bar"),
                "status": status["status"], "accepted": status["accepted"], "barQuestion": False, "words": "", "answer": None,
-               "previous": previous[name]["value"] if name in previous else "new case"}
+               "previous": _previous_figure(name, previous, left_out)}
         verdict = verdicts.get(name)
         if row["status"] == "fail" and verdict:
             row["words"], row["answer"] = verdict.get("words", ""), verdict["answer"]
@@ -228,6 +245,26 @@ def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdi
     return rows
 
 
+def _step_rows(gate: dict) -> list[dict]:
+    """Every step and part of gate.json with its status, the gate page's steps table: a step no criterion reads still
+    shows (final review C2). A part's `failed` or `missed` list is carried."""
+    rows = []
+    for step in GATE_STEPS:
+        record = gate.get("steps", {}).get(step)
+        if record is None:
+            rows.append({"step": step, "part": None, "status": "not run"})
+            continue
+        rows.append({"step": step, "part": None, "status": record.get("status"),
+                     **({"error": record["error"]} if record.get("error") else {})})
+        for part, entry in record.get("parts", {}).items():
+            row = {"step": step, "part": part, "status": entry.get("status"), "log": entry.get("log")}
+            for key in ("failed", "missed"):
+                if entry.get(key):
+                    row[key] = entry[key]
+            rows.append(row)
+    return rows
+
+
 def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: dict, criteria: dict, rules: list,
             look: dict, verdicts: dict, tools: dict | None = None, previous_rollup: dict | None = None) -> dict:
     """The gate page's rows (spec §6.3): criteria (from gate.json's step statuses, their eye rules and questions), marks
@@ -235,8 +272,9 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
     (notInPack, the verdict's pass or fail, else verdict; "Can't tell" stays verdict). `tools` holds each check part's
     JSON (`"checks:<part>"`) for a criterion's `figures`; `previous_rollup` the last gate run's roll-up, for `changed`."""
     eye = _eye_rows(rules, look, verdicts)
+    left_out = gate.get("steps", {}).get("preflight", {}).get("outputs", {}).get("leftOut", [])
     rows = {"criteria": _criterion_rows(gate, criteria, eye, verdicts, tools or {}),
-            "marks": _mark_rows(summary, previous_summary, ledger, verdicts), "eye": eye}
+            "marks": _mark_rows(summary, previous_summary, ledger, verdicts, left_out), "eye": eye}
     counts = {}
     for row in rows["criteria"] + rows["marks"] + rows["eye"]:
         counts[row["status"]] = counts.get(row["status"], 0) + 1
@@ -250,7 +288,7 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
                 was = before.get((kind, row["id"]), "absent")
                 if was != row["status"]:
                     changed.append({"kind": kind, "id": row["id"], "was": was, "now": row["status"]})
-    return {**rows, "counts": counts, "eyeFails": eye_fails,
+    return {**rows, "steps": _step_rows(gate), "counts": counts, "eyeFails": eye_fails,
             "killCriterion": {"fails": eye_fails, "max": KILL["max"], "by": KILL["by"], "over": eye_fails > KILL["max"]},
             "missingReferences": list(gate.get("steps", {}).get("renders", {}).get("outputs", {})
                                       .get("missingReferences", [])),
@@ -302,8 +340,21 @@ def _fails(rollup: dict, run_rel: str) -> list[str]:
         if row["status"] == "fail":
             failed = [ref for ref, status in row["parts"].items() if status == "fail"]
             what = ", ".join(failed) or (f"“{row['words']}”" if row["words"] else "its eye rules")
+            if row.get("missing"):
+                what = "missing cases " + ", ".join(row["missing"])
             logs = "gate.json" if failed else (f"{run_rel}/look/{row['page']}" if row.get("page") else "gate.html")
             lines.append(f"- criterion {row['id']}: {what} — {logs}")
+    named = {ref for row in rollup["criteria"] if row["status"] == "fail"
+             for ref, status in row["parts"].items() if status == "fail"}
+    with_parts = {row["step"] for row in rollup.get("steps", []) if row["part"]}
+    for row in rollup.get("steps", []):
+        ref = row["step"] + (f":{row['part']}" if row["part"] else "")
+        if (row["status"] in ("pass", "flake") or ref in named or (row["step"] == "page" and row["status"] == "not run")
+                or (not row["part"] and row["step"] in with_parts and row["status"] != "error")):
+            continue
+        where = row["step"] + (f":{row['part']}" if row["part"] else "")
+        detail = ", ".join(row.get("failed", []) + row.get("missed", [])) or row.get("error", "")
+        lines.append(f"- step {where}: {row['status']}{' — ' + detail if detail else ''} — {row.get('log') or 'gate.json'}")
     for row in rollup["marks"]:
         if row["status"] == "fail":
             tag = " (bar question)" if row["barQuestion"] else ""
@@ -344,6 +395,14 @@ def _eye_tr(row: dict, run_rel: str) -> str:
             f"<td>{E(row['words'])}</td></tr>")
 
 
+def _step_tr(row: dict) -> str:
+    status = row["status"] or ""
+    css = {"fail-recorded": "fail", "error": "fail", "not run": "verdict"}.get(status, status)
+    detail = ", ".join(row.get("failed", []) + row.get("missed", [])) or row.get("error", "")
+    return (f"<tr class={E(css)}><td>{E(row['step'])}</td><td>{E(row['part'] or '')}</td><td>{E(status)}</td>"
+            f"<td>{E(detail)}</td><td>{_link(row.get('log'), 'log') if row.get('log') else ''}</td></tr>")
+
+
 STYLE = ("body{font-family:sans-serif;margin:1.5em}table{border-collapse:collapse}td,th{border:1px solid #ccc;"
          "padding:3px 6px;vertical-align:top}.fail td{background:#fdd}.verdict td{background:#ffd}"
          ".accepted td{background:#eef}.flake td{background:#fed}.figure{font-size:1.2em}")
@@ -372,6 +431,8 @@ def write_gate(folder: Path, rollup: dict, run_rel: str, run_name: str = "") -> 
             + "<th>Evidence</th></tr>" + "".join(_mark_tr(row) for row in rollup["marks"]) + "</table>"
             + "<h2>Eye rules</h2><table><tr><th>Rule</th><th>Cases</th><th>Page</th><th>Status</th><th>His words</th></tr>"
             + "".join(_eye_tr(row, run_rel) for row in rollup["eye"]) + "</table>"
+            + "<h2>Steps</h2><table><tr><th>Step</th><th>Part</th><th>Status</th><th>Failed</th><th>Log</th></tr>"
+            + "".join(_step_tr(row) for row in rollup.get("steps", [])) + "</table>"
             + f"<h2>Changed since the previous gate run</h2>{'<ul>' + changed + '</ul>' if changed else '<p>None.</p>'}"
             + f"<h2>Tolerance calls</h2><ul>{calls}</ul>")
     (folder / "gate.html").write_text(

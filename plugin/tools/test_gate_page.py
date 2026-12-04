@@ -177,7 +177,7 @@ def test_BL_005_every_section_8_criterion_has_one_row():
         for ref in row["steps"]:
             assert ref.partition(":")[0] in GATE_STEPS, (row["id"], ref)
         assert set(row["rules"]) <= eye, row["id"]
-        assert row["rules"] or row["question"] or row["steps"] or row.get("allSteps"), row["id"]
+        assert row["rules"] or row["question"] or row["steps"] or row.get("allSteps") or row.get("pack"), row["id"]
     golden = {"AC-12-3", "AC-13-1", "AC-13-3", "AC-14-1", "AC-15-2", "AC-17-1"}
     for row in criteria:
         if row["id"] in golden:
@@ -327,3 +327,75 @@ def test_BL_005_a_mark_answered_fail_for_p2_9_without_words_is_not_asked_again()
     rollup = roll(verdicts=verdicts)
     assert next(row for row in rollup["marks"] if row["id"] == "tm5:example7-dof")["status"] == "fail"
     assert "tm5:example7-dof" not in [q["id"] for q in gate_page.questions(rollup, LOOK, "../run")]
+
+
+# ---- Plan 8 final review fixes ----
+
+def test_TH_50_the_calibration_criteria_read_their_own_parts():
+    """The ratio table fails AC-11-2, AC-11-3 and AC-19-1; a lamp patch over TH-50 fails its own row (C1)."""
+    criteria = {row["id"]: row for row in json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))["criteria"]}
+    for criterion in ("AC-11-2", "AC-11-3", "AC-19-1"):
+        assert "calibration-renders:ratios" in criteria[criterion]["steps"]
+        assert "calibration-renders" not in criteria[criterion]["steps"]
+    assert criteria["TH-50"]["steps"] == ["calibration-renders:lamp"]
+    gate = gate_fixture()
+    gate["steps"]["calibration-renders"]["parts"] = {"ratios": {"status": "pass"},
+                                                     "lamp": {"status": "fail-recorded", "missed": ["bare +6.6 %"]}}
+    rows = {row["id"]: row for row in gate_page.roll_up(
+        gate, SUMMARY, SUMMARY, ledger_before_the_round(), {"criteria": [criteria["TH-50"], criteria["AC-11-2"]]},
+        RULES, LOOK, {})["criteria"]}
+    assert rows["TH-50"]["status"] == "fail"
+    assert rows["AC-11-2"]["status"] == "pass"
+
+
+def test_BL_005_every_step_part_not_passed_is_on_the_page_and_in_fails_md(tmp_path):
+    """A step no criterion reads (packages, look-pages) still shows: a steps table on the page, a line in fails.md
+    (C2)."""
+    gate = gate_fixture(**{"packages": "fail-recorded", "look-pages": "fail-recorded"})
+    gate["steps"]["packages"]["parts"] = {"ComparisonWinTest": {"status": "fail-recorded",
+                                                                "log": "logs/packages-ComparisonWinTest.log",
+                                                                "failed": ["UC_31_AC_11_3_x"]}}
+    rollup = roll(gate)
+    assert {"step": "packages", "part": "ComparisonWinTest", "status": "fail-recorded",
+            "log": "logs/packages-ComparisonWinTest.log", "failed": ["UC_31_AC_11_3_x"]} in rollup["steps"]
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    page = (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert "<h2>Steps</h2>" in page and "ComparisonWinTest" in page
+    lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("- step packages:ComparisonWinTest") and "UC_31_AC_11_3_x" in line for line in lines)
+    assert any(line.startswith("- step look-pages") for line in lines)
+
+
+def test_BL_005_a_case_missing_from_the_pack_fails_the_pack_row(tmp_path):
+    criteria = {"criteria": CRITERIA["criteria"] + [{"id": "pack", "how": "every case", "steps": [], "rules": [],
+                                                     "extra": True, "pack": True}]}
+    rollup = gate_page.roll_up(gate_fixture(), SUMMARY, SUMMARY, ledger_before_the_round(), criteria, RULES, LOOK, {},
+                               {"pack": {"missing": ["rent-A9"]}})
+    row = next(r for r in rollup["criteria"] if r["id"] == "pack")
+    assert row["status"] == "fail" and row["missing"] == ["rent-A9"]
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    assert any("pack" in line and "rent-A9" in line
+               for line in (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines())
+    fine = gate_page.roll_up(gate_fixture(), SUMMARY, SUMMARY, ledger_before_the_round(), criteria, RULES, LOOK, {},
+                             {"pack": {"missing": []}})
+    assert next(r for r in fine["criteria"] if r["id"] == "pack")["status"] == "pass"
+    config = json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))
+    assert len(config["pack"]) == 18 and "rent-A9" in config["pack"]
+    assert any(row.get("pack") for row in config["criteria"])
+
+
+def test_BL_006_the_previous_column_says_left_out_and_shows_no_figure_for_marks_made_against_the_previous_run():
+    """Noise and night white point marks are themselves against the previous run; a case preflight left out (its home
+    changed) has no previous figure (I3)."""
+    summary = {"checks": {"noise:example7": {"value": {"grain": 1}, "bar": {"grain": 0}, "pass": False},
+                          "tm5:rent-A9": {"value": 30, "bar": [2, 25], "pass": False},
+                          "tm5:example7-dof": {"value": 0.93, "bar": [2, 25], "pass": False}},
+               "failed": ["noise:example7", "tm5:rent-A9", "tm5:example7-dof"]}
+    previous = {"checks": {"tm5:rent-A9": {"value": 20, "bar": [2, 25], "pass": True}}, "failed": []}
+    gate = gate_fixture()
+    gate["steps"]["preflight"]["outputs"] = {"leftOut": ["rent-A9"]}
+    marks = {row["id"]: row for row in gate_page.roll_up(gate, summary, previous, ledger_before_the_round(), CRITERIA,
+                                                         RULES, LOOK, {})["marks"]}
+    assert marks["noise:example7"]["previous"] == "—"
+    assert marks["tm5:rent-A9"]["previous"] == "left out: its home changed"
+    assert marks["tm5:example7-dof"]["previous"] == "new case"

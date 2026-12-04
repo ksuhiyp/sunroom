@@ -274,18 +274,31 @@ def _previous_folder(ctx: Context, hashes: set) -> list[str]:
         folder.rmdir()
     folder.mkdir()
     report = _read_json(Path(ctx.previous) / "report.json").get("cases", {})
+    gate_homes = _previous_gate_homes(ctx)
     local_ids = {entry.get("id") for entry in _read_json(ctx.repo / "golden" / "local-scenes.json").get("scenes", [])}
     left_out = []
     for case in sorted(Path(ctx.previous).iterdir()):
         if not case.is_dir() or not (case / "gpu" / "final.npz").is_file():
             continue
         home = (_read_json(case / "case.json").get("homeSha256")
-                or (report.get(case.name) or {}).get("homeSha256"))
+                or (report.get(case.name) or {}).get("homeSha256") or gate_homes.get(case.name))
         if (home is not None and home not in hashes) or (home is None and case.name in local_ids):
             left_out.append(case.name)
             continue
         (folder / case.name).symlink_to(case.resolve(), target_is_directory=True)
     return left_out
+
+
+def _previous_gate_homes(ctx: Context) -> dict:
+    """The home hashes preflight recorded in the gate whose renders made the previous run ({} when none did): a run
+    made before report.json recorded `homeSha256` (the dry run's) is still checked home by home (final review I5)."""
+    for gate in Path(ctx.previous).parent.glob("gate-*"):
+        if gate == ctx.gate:
+            continue
+        record = _read_json(gate / "gate.json")
+        if record.get("steps", {}).get("renders", {}).get("outputs", {}).get("run") == str(ctx.previous):
+            return record.get("homes", {})
+    return {}
 
 
 def _read_json(path: Path) -> dict:
@@ -317,19 +330,20 @@ def step_preflight(ctx: Context, entry: dict) -> str:
     if plugin != PLUGIN_VERSION:
         raise StepError(f"{files[0]} is plugin {plugin}, the gate judges {PLUGIN_VERSION}: install "
                         f"Sunroom-{PLUGIN_VERSION}.sh3p with Sweet Home 3D closed")
-    hashes = set()
+    hashes, homes = set(), {}
     for home_id, path, declared, fix in _homes(ctx):
         if not path.is_file() or _sha256(path) != declared:
             raise StepError(f"{home_id}: {path} is {'missing' if not path.is_file() else 'not the home its entry names'}"
                             f" (sha256 {declared}): {fix}")
         hashes.add(declared)
+        homes[home_id] = declared
     gpu = run_part(ctx, entry, "gpu", ["nvidia-smi.exe", "--query-gpu=name,driver_version,memory.total",
                                        "--format=csv,noheader"], 60, judge_text)
     commit = run_part(ctx, entry, "commit", ["git", "-C", ctx.repo, "rev-parse", "--short", "HEAD"], 60, judge_text)
     if ctx.previous is None or not Path(ctx.previous).is_dir():
         raise StepError(f"the previous run {ctx.previous} is not a folder: give --previous RUN")
     left_out = _previous_folder(ctx, hashes)
-    ctx.record.update(renderer=version, plugin=plugin, gpu=gpu, commit=commit, previous=str(ctx.previous),
+    ctx.record.update(homes=homes, renderer=version, plugin=plugin, gpu=gpu, commit=commit, previous=str(ctx.previous),
                       previousRenderer=_previous_renderer(ctx))
     entry["outputs"] = {"renderer": version, "plugin": plugin, "gpu": gpu, "previous": str(ctx.previous),
                         "previousFolder": _rel(ctx, ctx.gate / "previous"), "leftOut": left_out}
@@ -440,7 +454,14 @@ def step_renders(ctx: Context, entry: dict) -> str:
 
 
 def step_calibration_renders(ctx: Context, entry: dict) -> str:
+    """compare.py --calibration exits 0 when a ratio or a lamp patch misses its bar (it fails only on a case it could
+    not compare), so its JSON is read (spec §6.1): `ratios` holds the ratio table's misses, `lamp` TH-50's."""
     data = _compare(ctx, entry, ["--calibration"])
+    calibration = data.get("calibration") or {}
+    for part, key in (("ratios", "missed"), ("lamp", "lampMissed")):
+        missed = list(calibration.get(key) or [])
+        entry["parts"][part] = {"status": "fail-recorded" if missed else "pass", "missed": missed,
+                                "log": entry["parts"]["compare"]["log"]}
     entry["outputs"] = {"calibration": data["runFolderWsl"], "calibrationWindows": data.get("runFolder")}
     return _combine(p["status"] for p in entry["parts"].values())
 
@@ -527,10 +548,13 @@ def step_page(ctx: Context, entry: dict) -> str:
     run = ctx.record.get("steps", {}).get("renders", {}).get("outputs", {}).get("run")
     tools = {f"checks:{part}": _read(ctx.gate / f"{part}.json") for part in CHECK_PARTS
              if (ctx.gate / f"{part}.json").is_file()}
+    criteria = _read(gate_page.CRITERIA)
+    rendered = set(_read(Path(run) / "report.json", {}).get("cases", {})) if run else set()
+    tools["pack"] = {"missing": [case for case in criteria.get("pack", []) if case not in rendered]}
     rollup = gate_page.roll_up(
         ctx.record, _read(ctx.gate / "summary.json", {"checks": {}, "failed": []}),
         _read(ctx.gate / "summary-previous.json"), gate_page.load_ledger(),
-        _read(gate_page.CRITERIA), look_pages.parse_rules((REPO / "docs" / "look-rules.md").read_text(encoding="utf-8")),
+        criteria, look_pages.parse_rules((REPO / "docs" / "look-rules.md").read_text(encoding="utf-8")),
         _read(Path(look_pages.__file__).with_name("look_crops.json")), _read(ctx.gate / "verdicts.json", {}),
         tools, _previous_rollup(ctx))
     _save_json(ctx, "rollup.json", rollup)
@@ -547,6 +571,25 @@ STEP_FUNCTIONS = {"preflight": step_preflight, "build": step_build, "windows-tes
                   "marks": step_marks, "checks": step_checks, "look-pages": step_look_pages, "page": step_page}
 
 
+# A render step renders what its packages step left in windows_test.sh's compare folder, which the next
+# ComparisonWinTest overwrites: it never runs without them (final review I1).
+PACKAGES_OF = {"renders": "packages", "calibration-renders": "calibration-packages"}
+# The steps that read a step's output (`--only S` drops their records, so the page never shows figures made from what
+# S replaced; final review I2).
+READERS = {"preflight": ("marks", "look-pages"), "packages": ("renders",), "renders": ("marks", "checks", "look-pages"),
+           "calibration-packages": ("calibration-renders",), "calibration-renders": ("look-pages",)}
+
+
+def _readers(steps) -> set:
+    found, todo = set(), list(steps)
+    while todo:
+        for reader in READERS.get(todo.pop(), ()):
+            if reader not in found:
+                found.add(reader)
+                todo.append(reader)
+    return found
+
+
 def run_gate(ctx: Context, start: str | None = None, only: tuple = ()) -> int:
     """Runs the steps in order from `start` (by default the first step not done), or only `only`; each step starts
     afresh (its earlier record replaced) and so does every step after `start`. Writes gate.json after every step."""
@@ -556,9 +599,15 @@ def run_gate(ctx: Context, start: str | None = None, only: tuple = ()) -> int:
     record.setdefault("noSunflow", list(ctx.no_sunflow))
     steps = record.setdefault("steps", {})
     if only:
+        only = set(only) | {PACKAGES_OF[step] for step in only if step in PACKAGES_OF}
         todo = [step for step in STEPS if step in only]
+        for step in _readers(todo) - set(todo):
+            steps.pop(step, None)
     else:
-        start = start or next((s for s in STEPS if steps.get(s, {}).get("status") not in DONE), None)
+        # an explicit --from a render step rebuilds its packages; resuming a render step that stopped does not, since
+        # nothing ran after its packages
+        start = PACKAGES_OF.get(start, start) if start else next(
+            (s for s in STEPS if steps.get(s, {}).get("status") not in DONE), None)
         if start is None:
             return 0
         todo = list(STEPS[STEPS.index(start):])

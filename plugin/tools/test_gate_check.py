@@ -6,6 +6,7 @@ import json
 import zipfile
 
 import pytest
+from pathlib import Path
 
 import gate_check
 from gate_check import Done
@@ -351,3 +352,112 @@ def test_BL_006_a_real_previous_run_has_no_case_json_and_its_cases_are_linked_by
     assert sorted(p.name for p in folder.iterdir()) == ["hashed", "home", "home-night"]
     left = gate_check.load_record(ctx.gate)["steps"]["preflight"]["outputs"]["leftOut"]
     assert left == ["hashed-changed", "rent-A9"]
+
+
+# ---- Plan 8 final review fixes ----
+
+def calibration_answer(**calibration):
+    def answer(argv):
+        return Done(0, json.dumps({"runFolderWsl": str(CALIB_RUN[0]), "cases": {},
+                                   "calibration": {"missed": [], **calibration}}), 5.0)
+    return answer
+
+
+CALIB_RUN = [None]
+
+
+def test_TH_50_a_calibration_miss_is_recorded_whatever_compare_exits(setup):
+    """compare.py --calibration exits 0 when a ratio or a lamp patch misses its bar: the step reads its JSON (spec
+    §6.1), so a miss is fail-recorded in its own part (final review C1)."""
+    ctx = setup()
+    CALIB_RUN[0] = ctx.local / "calib"
+    CALIB_RUN[0].mkdir()
+    ctx.execute.answers["calibration_renders"] = [calibration_answer(lampMissed=["calib-lamp-bare ceiling: +6.6 %"])]
+    assert gate_check.run_gate(ctx) == 0
+    step = gate_check.load_record(ctx.gate)["steps"]["calibration-renders"]
+    assert step["status"] == "fail-recorded"
+    assert step["parts"]["lamp"]["status"] == "fail-recorded"
+    assert step["parts"]["lamp"]["missed"] == ["calib-lamp-bare ceiling: +6.6 %"]
+    assert step["parts"]["ratios"]["status"] == "pass"
+    ctx = setup()
+    ctx.execute.answers["calibration_renders"] = [calibration_answer(missed=["ceiling sphere a/b wall: 1.3"])]
+    gate_check.run_gate(ctx, only=("calibration-renders",))
+    step = gate_check.load_record(ctx.gate)["steps"]["calibration-renders"]
+    assert step["parts"]["ratios"]["status"] == "fail-recorded"
+    assert step["parts"]["lamp"]["status"] == "pass"
+
+
+def test_BL_005_from_or_only_renders_rebuilds_its_packages_first(setup):
+    """windows_test.sh's compare folder holds whatever the last ComparisonWinTest wrote (the calibration homes after a
+    full run), so a render step is never rerun without its packages (final review I1)."""
+    ctx = setup()
+    gate_check.run_gate(ctx)
+    again = setup()
+    again.record = gate_check.load_record(ctx.gate)
+    gate_check.run_gate(again, "renders")
+    assert keys(again)[:2] == ["ComparisonWinTest", "renders"]
+    again = setup()
+    again.record = gate_check.load_record(ctx.gate)
+    gate_check.run_gate(again, only=("calibration-renders",))
+    assert keys(again) == ["ComparisonWinTest_calibration", "calibration_renders"]
+
+
+def test_BL_005_only_a_step_drops_the_records_of_the_steps_that_read_it(setup):
+    """--only renders leaves marks, checks and look pages made from the old run: their records are dropped, so the page
+    shows them not run instead of the old run's figures (final review I2)."""
+    ctx = setup()
+    gate_check.run_gate(ctx)
+    again = setup()
+    again.record = gate_check.load_record(ctx.gate)
+    gate_check.run_gate(again, only=("renders",))
+    steps = gate_check.load_record(ctx.gate)["steps"]
+    for step in ("marks", "checks", "look-pages"):
+        assert step not in steps
+    for step in ("build", "windows-tests", "calibration-packages", "calibration-renders"):
+        assert steps[step]["status"] == "pass"
+
+
+def test_BL_006_preflight_records_each_home_hash_and_a_later_gate_reads_them_for_a_previous_run_without_any(setup):
+    """The dry run's comparison run predates report.json's homeSha256: the gate whose renders made it holds the homes'
+    hashes, so rent-A9 is compared when its home is the same (final review I5)."""
+    import hashlib
+    import shutil
+    ctx = setup()
+    frozen = ctx.repo / "frozen.sh3d"
+    frozen.write_bytes(b"rent A9 now")
+    digest = hashlib.sha256(b"rent A9 now").hexdigest()
+    (ctx.repo / "golden" / "local-scenes.json").write_text(json.dumps({"scenes": [
+        {"id": "rent-A9", "file": str(frozen), "required": True, "sha256": digest}]}), encoding="utf-8")
+    shutil.rmtree(ctx.previous)
+    for case in ("home", "rent-A9"):
+        (ctx.previous / case / "gpu").mkdir(parents=True)
+        (ctx.previous / case / "gpu" / "final.npz").write_bytes(b"npz")
+    earlier = ctx.gate.parent / "gate-dryrun-20261203-153937"
+    earlier.mkdir()
+    (earlier / "gate.json").write_text(json.dumps({"homes": {"rent-A9": digest}, "steps": {"renders": {
+        "status": "pass", "outputs": {"run": str(ctx.previous)}}}}), encoding="utf-8")
+    assert gate_check.run_gate(ctx, only=("preflight",)) == 0
+    record = gate_check.load_record(ctx.gate)
+    assert record["homes"]["rent-A9"] == digest and record["homes"]["home"] == hashlib.sha256(b"a home").hexdigest()
+    assert sorted(p.name for p in (ctx.gate / "previous").iterdir()) == ["home", "rent-A9"]
+    (earlier / "gate.json").write_text(json.dumps({"homes": {"rent-A9": "c" * 64}, "steps": {"renders": {
+        "status": "pass", "outputs": {"run": str(ctx.previous)}}}}), encoding="utf-8")
+    gate_check.run_gate(ctx, only=("preflight",))
+    assert gate_check.load_record(ctx.gate)["steps"]["preflight"]["outputs"]["leftOut"] == ["rent-A9"]
+
+
+def test_BL_005_the_page_step_checks_the_run_holds_every_case_of_the_pack(setup):
+    """A case ComparisonWinTest did not export has no marks and no crops: the page counts it missing (final review
+    C2)."""
+    ctx = setup()
+    gate_check.run_gate(ctx)
+    run = Path(gate_check.load_record(ctx.gate)["steps"]["renders"]["outputs"]["run"])
+    pack = json.loads(gate_check.gate_page.CRITERIA.read_text(encoding="utf-8"))["pack"]
+    (run / "report.json").write_text(json.dumps({"cases": {case: {} for case in pack if case != "rent-A9"}}),
+                                     encoding="utf-8")
+    again = setup()
+    again.record = gate_check.load_record(ctx.gate)
+    gate_check.run_gate(again, only=("page",))
+    row = next(r for r in json.loads((ctx.gate / "rollup.json").read_text(encoding="utf-8"))["criteria"]
+               if r["id"] == "pack")
+    assert row["status"] == "fail" and row["missing"] == ["rent-A9"]

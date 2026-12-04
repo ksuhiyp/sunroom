@@ -1,5 +1,5 @@
 {
-  "about": "Phase 2 gate criteria (BL-005, spec 2026-12-03 §6.3, §6.6; Phase 2 design §8 plus AC-04-1, AC-06-1, AC-07-1, TH-33, TH-34). steps: <step> or <step>:<part> as gate.json records them; rules: the EYE rules of docs/look-rules.md that judge a 'golden image review' criterion; question: asked in the verdict round. Read by plugin/tools/gate_page.py.",
+  "about": "Phase 2 gate criteria (BL-005, spec 2026-12-03 §6.3, §6.6; Phase 2 design §8 plus AC-04-1, AC-06-1, AC-07-1, TH-33, TH-34). steps: <step> or <step>:<part> as gate.json records them; rules: the EYE rules of docs/look-rules.md that judge a 'golden image review' criterion; question: asked in the verdict round. Read by plugin/tools/gate_page.py. `pack`: the cases of ComparisonCases.all() (18 with rent-A9), which the page checks the run holds (Plan 8 final review).",
   "criteria": [
     {
       "id": "AC-05-2",
@@ -27,6 +27,7 @@
       "how": "Depth of field renders as LuxCore's thin lens: the blur unit test (TH-57) and the example7-dof case",
       "steps": [
         "build:pytest",
+        "packages",
         "renders"
       ],
       "rules": [],
@@ -50,7 +51,7 @@
       "how": "Exporter tests at export level and the calibration homes rendered, the ratio table",
       "steps": [
         "build:gradle",
-        "calibration-renders"
+        "calibration-renders:ratios"
       ],
       "rules": [],
       "question": null,
@@ -61,7 +62,7 @@
       "how": "Exporter tests at export level and the calibration homes rendered, the ratio table",
       "steps": [
         "build:gradle",
-        "calibration-renders"
+        "calibration-renders:ratios"
       ],
       "rules": [],
       "question": null,
@@ -72,12 +73,22 @@
       "how": "Exporter tests, the calibration ratio table (TH-50) and the ceiling light A/B frames of Modern Flat by day and night",
       "steps": [
         "build:gradle",
-        "calibration-renders"
+        "calibration-renders:ratios"
       ],
       "rules": [],
       "question": "look/7-lenses.html#ceiling: Modern Flat with and without the ceiling light, by day and by night. Pass: the ceiling light adds even light from above as SunFlow's does, no visible sphere, nothing else changes.",
       "extra": false,
       "page": "7-lenses.html#ceiling"
+    },
+    {
+      "id": "TH-50",
+      "how": "The lamp calibration homes rendered with and without the glow: each patch's light within TH-50 (compare.py --calibration, lampMissed)",
+      "steps": [
+        "calibration-renders:lamp"
+      ],
+      "rules": [],
+      "extra": true,
+      "question": null
     },
     {
       "id": "AC-12-1",
@@ -125,6 +136,7 @@
       "how": "Golden image review: the sky as background lighting the scene, no seam at the horizon (export tests exist)",
       "steps": [
         "build:gradle",
+        "packages",
         "renders"
       ],
       "rules": [
@@ -140,6 +152,7 @@
       "how": "Golden image review: light passes through windows and glass by transmission (export tests exist)",
       "steps": [
         "build:gradle",
+        "packages",
         "renders"
       ],
       "rules": [
@@ -154,6 +167,7 @@
       "how": "Golden image review: transparent texture areas (plants, curtains) show what is behind them (export tests exist)",
       "steps": [
         "build:gradle",
+        "packages",
         "renders"
       ],
       "rules": [
@@ -167,6 +181,7 @@
       "how": "Golden image review: mirror shapes reflect the room (export tests exist)",
       "steps": [
         "build:gradle",
+        "packages",
         "renders"
       ],
       "rules": [
@@ -180,6 +195,7 @@
       "how": "Golden image review: shiny materials show highlights by their roughness, matte ones none (export tests exist)",
       "steps": [
         "build:gradle",
+        "packages",
         "renders"
       ],
       "rules": [
@@ -343,6 +359,35 @@
           "unit": "s"
         }
       ]
+    },
+    {
+      "id": "pack",
+      "how": "Every case of the gate pack was rendered (the run's report.json against `pack`)",
+      "steps": [],
+      "rules": [],
+      "extra": true,
+      "pack": true,
+      "question": null
     }
+  ],
+  "pack": [
+    "alps-hotel",
+    "alps-hotel-lamps-night",
+    "example7",
+    "example7-dof",
+    "example7-dusk",
+    "example7-lamps-day",
+    "example7-lamps-night",
+    "example7-low-sun",
+    "example7-night",
+    "example7-panorama",
+    "example7-pendant-day",
+    "example7-twilight",
+    "modern-flat",
+    "modern-flat-ceiling-off",
+    "modern-flat-night",
+    "modern-flat-night-ceiling-off",
+    "rent-A9",
+    "tiny-flat-35m2"
   ]
 }

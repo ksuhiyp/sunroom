@@ -51,8 +51,9 @@ def _entry(data: dict, home_id: str) -> dict:
 
 
 def _write(local: Path, data: dict) -> None:
-    """Writes the local scenes file whole or not at all."""
-    local = Path(local)
+    """Writes the local scenes file whole or not at all, through a symlink (a worktree's file is a link to the main
+    checkout's: replacing the link would register the home in the worktree alone; final review I4)."""
+    local = Path(local).resolve()
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=local.parent, delete=False, suffix=".tmp") as file:
         file.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     os.replace(file.name, local)

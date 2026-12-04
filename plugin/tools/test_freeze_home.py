@@ -115,3 +115,16 @@ def test_BL_006_role_reads_lens_fov_day_and_ceiling_from_the_package(home, tmp_p
     path = tmp_path / "rent-A9.sh3d_render.json"
     path.write_text(json.dumps(package()), encoding="utf-8")
     assert freeze_home.main(["role", str(path), "--id", "rent-A9", "--local", str(local)]) == 0
+
+
+def test_BL_006_freeze_writes_through_a_symlinked_local_scenes_file(home):
+    """A worktree's golden/local-scenes.json is a symlink to the main checkout's: the registration lands in the file
+    it points at, and the link stays (final review I4)."""
+    source, local, homes = home
+    real = local.with_name("main-local-scenes.json")
+    local.rename(real)
+    local.symlink_to(real)
+    freeze_home.freeze(source, "rent-A9", homes, local, TODAY, to_windows=fake_windows)
+    assert local.is_symlink()
+    entries = {e["id"]: e for e in json.loads(real.read_text(encoding="utf-8"))["scenes"]}
+    assert entries["rent-A9"]["sha256"] == sha(source)

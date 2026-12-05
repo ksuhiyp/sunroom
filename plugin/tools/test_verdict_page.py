@@ -134,6 +134,12 @@ def test_AC_41_2_the_page_embeds_every_question_and_no_rule_id(tmp_path):
     assert not banned.findall(text) and eye_questions._banned_in(text) == []
     for words in strings(data):  # the strings the view script writes into the page
         assert not banned.findall(words) and eye_questions._banned_in(words) == [], words
+    # the captions a previous run brings (GPU before, with its date) speak as plainly: no curve, no D = 0, no look names
+    _, out_previous, _ = build(tmp_path / "with", previous=previous_run(tmp_path / "with")[0])
+    spoken = list(strings(page_data(out_previous)))
+    assert "GPU before \u00b7 25 Nov" in spoken
+    for words in spoken:
+        assert eye_questions._banned_in(words) == [] and not re.search(r"curve|D =|PBR|AgX|Neutral", words), words
     # a which question carries its choices, the others none; the page never holds an answer or a rule
     assert questions(data)["c1-sun"]["choices"] == ["white", "warm", "cool"]
     assert "choices" not in questions(data)["c1-wall"] and "choices" not in questions(data)["c1-pair"]
@@ -156,7 +162,8 @@ def test_AC_41_2_every_picture_has_its_columns_or_says_why(tmp_path):
     assert frames["c2"]["yafaray"] == {"label": "YafaRay", "na": reason}  # no src: the page shows the reason
     assert frames["c1"]["yafaray"] == {"label": "YafaRay", "src": "img/v-c1-yafaray.png"}
     assert frames["c1"]["noglow"]["na"] == "no glow-off render of this case" and "src" not in frames["c1"]["noglow"]
-    assert frames["c1"]["new"]["label"] == look_pages.LABELS["new"]
+    assert frames["c1"]["new"]["label"] == "GPU new" and frames["c1"]["unbalanced"]["label"] == "Light's own colour"
+    assert frames["c1"]["noglow"]["label"] == "Glow off" and frames["c1"]["sunflow"]["label"] == "SunFlow"
     assert frames["c1"]["unbalanced"]["src"] == "img/v-c1-unbalanced.png"  # a question lists it
     assert "unbalanced" not in frames["c2"] and "noglow" not in frames["c2"]
     sizes = {picture["id"]: (picture["width"], picture["height"]) for picture in page_data(out)["pictures"]}
@@ -165,7 +172,7 @@ def test_AC_41_2_every_picture_has_its_columns_or_says_why(tmp_path):
     # a previous run gives GPU before to the case it holds, named by its date
     _, out2, result2 = build(tmp_path / "again", previous=previous_run(tmp_path / "again")[0])
     before = {p["id"]: p["frames"] for p in page_data(out2)["pictures"]}
-    assert before["c1"]["before"]["src"] == "img/v-c1-before.png" and "25 Nov" in before["c1"]["before"]["label"]
+    assert before["c1"]["before"] == {"label": "GPU before \u00b7 25 Nov", "src": "img/v-c1-before.png"}
     assert {"picture": "c2", "column": "before", "reason": "new case"} in result2["unavailable"]
 
 
@@ -186,6 +193,7 @@ def test_AC_41_2_box_crops_are_written_at_four_times(tmp_path):
     assert data["c2-floor"]["beside"]["boxes"] == [{"label": "B", "rects": [[4, 4, 24, 24]],
                                                     "zoom": "boxes/c2-floor-beside-B.png"}]
     assert data["c1-wall"]["boxes"] == [{"label": "A", "rects": [[2, 2, 30, 20]], "zoom": "boxes/c1-wall-A.png"}]
+    assert (out / "boxes" / "c1-pair-A.png").is_file() and "boxes" not in data["c1-pair"]  # written, never shown
 
 
 def test_AC_41_2_a_wrapped_box_is_cropped_across_the_edge(tmp_path):
@@ -229,18 +237,25 @@ def test_AC_41_2_the_blind_file_holds_no_answer_or_rule(tmp_path):
     assert not re.findall(r"\b[A-Z]{2}\d+\b", raw) and eye_questions._banned_in(raw) == []
     assert '"warm"' in raw and "Which looks more like a real room?" in raw  # a choice and a text are there
     first = blind["pictures"][0]
-    assert first["frames"]["new"] == "img/v-c1-new.png" and "yafaray" in first["frames"]
     wall = first["questions"][0]
-    assert wall == {"id": "c1-wall", "kind": "looks", "text": "The wall in box A: does it look right?",
-                    "boxes": ["A"], "crops": {"A": "boxes/c1-wall-A.png"}}
-    pair = first["questions"][2]
-    assert sorted(pair["images"]["A"]) == ["left", "right"] and "sunflow" not in json.dumps(pair)  # neutral names
+    assert wall == {"id": "c1-wall", "kind": "looks", "text": "The wall in box A: does it look right?", "boxes": ["A"],
+                    "frames": wall["frames"], "crops": {"A": "boxes/c1-wall-A.png"}}
+    assert wall["frames"]["new"] == "img/v-c1-new.png" and "yafaray" in wall["frames"] and "frames" not in first
+    pair = first["questions"][2]  # a pair: its images and nothing a column or a crop is named by
+    assert set(pair) == {"id", "kind", "text", "boxes", "images"} and pair["boxes"] == ["A", "B"]
+    assert set(pair["images"]["A"]) == {"left", "right", "leftZoom", "rightZoom"}
+    listed = {path for entry in first["questions"][:2] for path in [*entry["frames"].values(), *entry["crops"].values()]}
+    for path in (path for sides in pair["images"].values() for path in sides.values()):
+        assert path not in listed and re.fullmatch(r"img/pair-c1-pair-[AB]-(left|right)(-zoom)?\.png", path), path
+        assert not re.search(r"new|sunflow|yafaray|before|c1-wall|v-c1", path.replace("c1-pair", "")), path
     for picture in blind["pictures"]:  # every path it gives exists
-        for path in [*picture["frames"].values(), *(p for q in picture["questions"] for p in q["crops"].values()),
-                     *(p for q in picture["questions"] for side in q.get("images", {}).values() for p in side.values())]:
-            assert (out / path).is_file(), path
-    assert "yafaray" not in blind["pictures"][1]["frames"]  # a missing column is left out, not given as a path
+        for entry in picture["questions"]:
+            for path in [*entry.get("frames", {}).values(), *entry.get("crops", {}).values(),
+                         *(p for sides in entry.get("images", {}).values() for p in sides.values())]:
+                assert (out / path).is_file(), path
+    assert "yafaray" not in blind["pictures"][1]["questions"][0]["frames"]  # a missing column is left out
     assert blind["pictures"][1]["questions"][0]["beside"]["title"] == "The same room by day"
+    assert "beside" not in pair and "frames" not in pair and "crops" not in pair
 
 
 def key_of(out):
@@ -255,20 +270,58 @@ def test_AC_41_2_pair_sides_are_seeded_and_recorded(tmp_path):
     assert all(entry["gpu"] in ("left", "right") and set(entry) == {"gpu"} for entry in key.values())
     _, out2, _ = build(tmp_path / "same", seed=7)
     assert (out2 / "verdicts-key.json").read_bytes() == (out / "verdicts-key.json").read_bytes()
-    keys = [key_of(build(tmp_path / f"s{seed}", seed=seed)[1]) for seed in range(6)]
+    keys = [key_of(build(tmp_path / f"s{seed}", seed=seed)[1]) for seed in range(8)]
     assert len({json.dumps(each, sort_keys=True) for each in keys}) > 1  # the sides do change with the seed
-    assert all({entry["gpu"] for entry in each.values()} == {"left", "right"} for each in keys)  # two pairs: one each way
+    assert {entry["gpu"] for each in keys for entry in each.values()} == {"left", "right"}
     # the left image is the GPU's crop when the key says so, and SunFlow's otherwise
     gpu = look_pages.new_image(LinearImage.load(run / "c1" / "gpu" / "final.npz"), TUNABLES)
     flow = np.asarray(Image.open(run / "c1" / "sunflow.png").convert("RGB"))
-    left = np.asarray(Image.open(out / "img" / "pair-c1-pair-A-left.png"))
-    right = np.asarray(Image.open(out / "img" / "pair-c1-pair-A-right.png"))
-    mine, theirs = (left, right) if key["c1-pair"]["gpu"] == "left" else (right, left)
-    np.testing.assert_array_equal(mine, look_pages.crop(gpu, (0, 0, 20, 16), 2))
-    np.testing.assert_array_equal(theirs, look_pages.crop(flow, (0, 0, 20, 16), 2))
+    side = {name: np.asarray(Image.open(out / "img" / f"pair-c1-pair-A-{name}.png")) for name in ("left", "right")}
+    zoom = {name: np.asarray(Image.open(out / "img" / f"pair-c1-pair-A-{name}-zoom.png")) for name in ("left", "right")}
+    mine, theirs = ("left", "right") if key["c1-pair"]["gpu"] == "left" else ("right", "left")
+    np.testing.assert_array_equal(side[mine], look_pages.crop(gpu, (0, 0, 20, 16), 2))
+    np.testing.assert_array_equal(side[theirs], look_pages.crop(flow, (0, 0, 20, 16), 2))
+    np.testing.assert_array_equal(zoom[mine], look_pages.crop(gpu, (0, 0, 20, 16), 4))  # a side's own zoom, 4x
+    np.testing.assert_array_equal(zoom[theirs], look_pages.crop(flow, (0, 0, 20, 16), 4))
     shown = questions(page_data(out))["c1-pair"]["pair"]["boxes"]
     assert [entry["label"] for entry in shown] == ["A", "B"]
-    assert shown[0] == {"label": "A", "left": "img/pair-c1-pair-A-left.png", "right": "img/pair-c1-pair-A-right.png"}
+    assert shown[0] == {"label": "A", "left": "img/pair-c1-pair-A-left.png", "right": "img/pair-c1-pair-A-right.png",
+                        "leftZoom": "img/pair-c1-pair-A-left-zoom.png", "rightZoom": "img/pair-c1-pair-A-right-zoom.png"}
+
+
+def test_AC_41_2_a_pairs_side_does_not_move_when_other_questions_are_added(tmp_path):
+    _, out, _ = build(tmp_path / "one", seed=11)
+    bank = make_bank()
+    extra = copy.deepcopy(bank["pictures"][0]["questions"][2])
+    extra["id"] = "c1-pair-again"
+    bank["pictures"][0]["questions"].insert(0, extra)  # ahead of the others, in bank order
+    bank["pictures"][1]["questions"].append({**copy.deepcopy(extra), "id": "c2-pair-again"})
+    _, out2, _ = build(tmp_path / "two", bank=bank, seed=11)
+    before, after = key_of(out), key_of(out2)
+    assert set(after) == set(before) | {"c1-pair-again", "c2-pair-again"}
+    assert {name: after[name] for name in before} == before
+
+
+def test_AC_41_2_a_pair_is_blind_in_the_page_data(tmp_path):
+    """While a pair is active the page shows only its pictures; its data gives the view nothing else to show."""
+    _, out, _ = build(tmp_path, seed=3)
+    data = page_data(out)
+    pair = questions(data)["c1-pair"]
+    assert pair["kind"] == "pair" and "boxes" not in pair and "beside" not in pair and "columns" not in pair
+    paths = {path for box in pair["pair"]["boxes"] for name, path in box.items() if name != "label"}
+    assert len(paths) == 8  # a picture and a zoom, for each side of each of two boxes
+    # no picture, frame, box or other question holds a pair's path or its box crop (the GPU's side, the same pixels)
+    for picture in data["pictures"]:
+        rest = {**picture, "questions": [q for q in picture["questions"] if q["kind"] != "pair"]}
+        text = json.dumps(rest)
+        assert not any(path in text for path in paths) and "boxes/c1-pair" not in text and "boxes/c2-before" not in text
+    assert "boxes/c1-pair" not in json.dumps(pair)
+    # the pair's pictures say a side and nothing else: no column, case or crop in their names
+    assert all(re.fullmatch(r"img/pair-c1-pair-[AB]-(left|right)(-zoom)?\.png", path) for path in paths)
+    beside = copy.deepcopy(make_bank())
+    beside["pictures"][0]["questions"][2]["beside"] = beside["pictures"][1]["questions"][0]["beside"]
+    with pytest.raises(ValueError, match="c1-pair.*beside"):
+        build(tmp_path / "beside", bank=beside)
 
 
 def test_AC_41_2_a_pair_whose_other_image_is_missing_says_why(tmp_path):
@@ -318,7 +371,8 @@ def test_AC_41_2_the_page_works_from_a_folder_with_spaces_and_non_ascii(tmp_path
         assert (out / unquote(link)).is_file(), link
     assert data["run"] == "run Ω 1" and "run Ω 1" in text
     assert data["downloads"] == "C:\\Users\\Suhayb\\Downloads"  # the Windows user whose folder holds the page
-    assert verdict_page.downloads_folder("D:\\elsewhere\\verdicts.html") == "%USERPROFILE%\\Downloads"
+    wsl = verdict_page.downloads_folder("\\\\wsl.localhost\\Arch\\home\\x\\run\\look\\verdicts.html")
+    assert wsl == "your Downloads folder (%USERPROFILE%\\Downloads)"
     assert result["page"].endswith("verdicts.html") and result["page"].startswith("C:\\")
 
 
@@ -417,7 +471,7 @@ def test_AC_41_2_main_writes_the_page_and_lists_the_boxes_to_look_at(tmp_path, m
     report = json.loads(seen.out)
     assert report["page"] == "C:\\Sunroom\\verdicts.html" and len(report["build"]) == 12
     assert "boxes/c1-wall-A.png" in seen.err and "look at" in seen.err.lower()
-    assert "written for run 20261203-160240, this is run" in seen.err
+    assert "written for run 20261203-160240, this is run" in seen.err and "carry the folder name run" in seen.err
     assert (run / "look" / "verdicts.html").is_file() and (run / "look" / "verdicts-blind.json").is_file()
     label = next(p for p in page_data(run / "look")["pictures"] if p["id"] == "c1")["frames"]["before"]["label"]
-    assert "0.7.0" in label
+    assert label == "GPU before \u00b7 25 Nov"  # the date, not the renderer or a curve

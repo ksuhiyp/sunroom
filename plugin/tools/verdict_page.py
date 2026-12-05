@@ -11,17 +11,21 @@ Written into `out` (`<run>/look/`):
 - `img/v-<picture>-<column>.png`: the picture's whole frames at 1x, GPU new, SunFlow, YafaRay, GPU before and the extra
   `columns` its questions list; a `beside` case's frames are `img/v-<case>-<column>.png`. A column the case lacks has no
   file: the page shows "not available: <reason>" in its place (`unavailable` in the result lists them);
-- `img/pair-<question>-<label>-left.png` and `-right.png`: a blind pair's two crops of a box (2x), GPU new and the column
-  the question is `against`, the GPU on the side `verdicts-key.json` says; `img/example-<question>-good.png` and `-bad.png`:
-  a question's example pair, the pass and fail of its `example` crop's teach images (2x);
+- `img/pair-<question>-<label>-left.png` and `-right.png` (2x), with `-left-zoom.png` and `-right-zoom.png` (4x): a blind
+  pair's two crops of a box, GPU new and the column the question is `against`, the GPU on the side `verdicts-key.json`
+  says. A pair is blind: while its question is active the page shows only these, not the frame, its boxes, a caption, a
+  swap key or a `beside`, and the page data holds no box crop of a pair question; `img/example-<question>-good.png` and
+  `-bad.png`: a question's example pair, the pass and fail of its `example` crop's teach images (2x);
 - `boxes/<question>-<label>.png`: each box's crop of GPU new at 4x (the zoom a click opens), `boxes/<question>-beside-
-  <label>.png` for a `beside` box (the names `subject_check.check_bank` lists in `toLook`). A box with x0 < 0 wraps round a
-  panorama's edges as `look_pages.crop` does (BL-096): the page draws it as two rectangles and its zoom is the wrapped crop;
-- `verdicts-key.json`: `{question id: {"gpu": "left" | "right"}}` for each pair question, balanced and shuffled by
-  `random.Random(seed)`: what `eye_questions` reads to judge a pair answer;
-- `verdicts-blind.json`: the blind AI pass's input (Task 9): per picture its title, the paths of its whole frames and, per
-  question, its id, kind, text, box labels, `choices` (a `which` question's), the paths of its box crops and of a pair's
-  images, never an expected answer, a rule, `seen`, the pair key or a verdict.
+  <label>.png` for a `beside` box (the names `subject_check.check_bank` lists in `toLook`; also written for a pair's
+  boxes, for Claude's look, and never shown). A box with x0 < 0 wraps round a panorama's edges as `look_pages.crop` does
+  (BL-096): the page draws it as two rectangles and its zoom is the wrapped crop;
+- `verdicts-key.json`: `{question id: {"gpu": "left" | "right"}}` for each pair question, one bit of SHA-256 of
+  "<seed>:<question id>": what `eye_questions` reads to judge a pair answer;
+- `verdicts-blind.json`: the blind AI pass's input (Task 9): per picture its title and, per question, its id, kind, text,
+  box labels and `choices` (a `which` question's); an ordinary question also lists its picture's whole frames (`frames`)
+  and its box crops (`crops`), a pair question only `images` (left, right and their zooms), so the pair's input names
+  neither a column nor a crop. Never an expected answer, a rule, `seen`, the pair key or a verdict.
 
 The `build` id is the first 12 hex digits of SHA-256 of the bank's file bytes (`bank_file`; without it the bank's JSON) plus
 the run folder's name, so an answers file says which bank and run it answers. Usage:
@@ -31,7 +35,6 @@ import argparse
 import hashlib
 import html
 import json
-import random
 import re
 import sys
 from pathlib import Path
@@ -48,9 +51,10 @@ import subject_check  # noqa: E402
 
 STATE_SCRIPT = Path(__file__).with_name("verdict_page.js")
 BASE_COLUMNS = ("new", "sunflow", "yafaray", "before")  # every picture's swap keys; a question may list more
-BUTTONS = {"new": ("G", "GPU new"), "sunflow": ("S", "SunFlow"), "yafaray": ("Y", "YafaRay"),
-           "before": ("B", "GPU before"), "noglow": ("O", "Glow off"), "unbalanced": ("D", "Light's own colour"),
-           "today": ("T", "GPU today"), "other": ("C", look_pages.LABELS["other"])}
+NAMES = {"new": "GPU new", "sunflow": "SunFlow", "yafaray": "YafaRay", "before": "GPU before", "noglow": "Glow off",
+         "unbalanced": "Light's own colour", "today": "GPU today", "other": "Other look"}  # buttons and captions alike
+KEYS = {"new": "G", "sunflow": "S", "yafaray": "Y", "before": "B", "noglow": "O", "unbalanced": "D", "today": "T",
+        "other": "C"}
 BOX_SCALE, PAIR_SCALE, EXAMPLE_SCALE = 4, 2, 2
 DEFAULT_SEED = 1205
 EXAMPLE_LABELS = {"pass": ("good", "looks right"), "fail": ("bad", "looks wrong")}
@@ -61,19 +65,18 @@ def build_id(source: bytes, run_name: str) -> str:
 
 
 def pair_key(bank: dict, seed: int) -> dict:
-    """{question id: {"gpu": side}} for each pair question in bank order: half the sides each way (the odd one by the
-    seed), shuffled by `random.Random(seed)`."""
+    """{question id: {"gpu": side}} for each pair question: one bit of SHA-256 of "<seed>:<question id>", so a question's
+    side depends on the seed and its own id only, never on the other questions (adding one moves no other pair)."""
     ids = [q["id"] for picture in bank["pictures"] for q in picture["questions"] if q["kind"] == "pair"]
-    rng = random.Random(seed)
-    sides = ["left"] * (len(ids) // 2) + ["right"] * (len(ids) // 2) + ([rng.choice(("left", "right"))] if len(ids) % 2 else [])
-    rng.shuffle(sides)
-    return {question: {"gpu": side} for question, side in zip(ids, sides)}
+    return {question: {"gpu": ("left", "right")[hashlib.sha256(f"{seed}:{question}".encode("utf-8")).digest()[0] & 1]}
+            for question in ids}
 
 
 def downloads_folder(page: str) -> str:
-    """The Downloads folder of the Windows user whose profile holds `page` (the browser saves there), else the variable."""
+    """Where the browser saves the answers, as the page says it: the Downloads folder of the Windows user whose profile
+    holds `page`, else (a `\\\\wsl.localhost` page names no user) "your Downloads folder (%USERPROFILE%\\Downloads)"."""
     profile = re.match(r"^([A-Za-z]:\\Users\\[^\\]+)\\", page)
-    return profile.group(1) + "\\Downloads" if profile else "%USERPROFILE%\\Downloads"
+    return profile.group(1) + "\\Downloads" if profile else "your Downloads folder (%USERPROFILE%\\Downloads)"
 
 
 def _rects(box, size: tuple[int, int], where: str) -> list[list[int]]:
@@ -122,6 +125,14 @@ class _Builder:
             self.unavailable.append(note)
         return {"na": reason}
 
+    def caption_of(self, case: look_pages._Case, column: str) -> str:
+        """The caption over `column`'s frame: its name as the swap button says it, GPU before also with its date (the
+        previous run's, as its folder's name gives it) or, for a case the previous run lacks, "lamps not glowing"."""
+        if column == "before" and case.before is not None:
+            return f"{NAMES[column]} · " + ("lamps not glowing" if case.before_note == look_pages.BEFORE_NO_GLOW
+                                            else look_pages.previous_label(self.previous))
+        return NAMES[column]
+
     def frames(self, owner: str, case: look_pages._Case, columns: list[str], picture_id: str) -> dict:
         """The whole frames of `case` at 1x as the page needs them: its size and, per column, its caption and file or the
         reason it has none."""
@@ -130,9 +141,9 @@ class _Builder:
         for column in columns:
             reason = case.unavailable(column)
             if reason:
-                frames[column] = {"label": case.label(column), **self.missing(picture_id, column, reason)}
+                frames[column] = {"label": self.caption_of(case, column), **self.missing(picture_id, column, reason)}
             else:
-                frames[column] = {"label": case.label(column), "src": self.image(
+                frames[column] = {"label": self.caption_of(case, column), "src": self.image(
                     case.column(column, "auto"), f"img/v-{owner}-{column}.png", case.id)}
         return {"width": width, "height": height, "frames": frames}
 
@@ -148,21 +159,24 @@ class _Builder:
         return shown
 
     def pair(self, case: look_pages._Case, question: dict, picture_id: str) -> dict:
-        """A blind pair's crops of each box: GPU new and the `against` column, the GPU on the key's side."""
+        """A blind pair's crops of each box: GPU new and the `against` column, the GPU on the key's side. Per box the
+        picture shown (2x) and its zoom (4x) for each side, under names that say a side and nothing else."""
         against = question["against"]  # `sunflow` or `before`: a column of `case`
         reason = case.unavailable(against)
         if reason:
             return self.missing(picture_id, against, reason)
         new, other = case.column("new", "auto"), case.column(against, "auto")
         if new.shape != other.shape:
-            return self.missing(picture_id, against, f"the {look_pages.LABELS[against]} image is another size")
+            return self.missing(picture_id, against, f"the {NAMES[against]} image is another size")
         gpu_left = self.key[question["id"]]["gpu"] == "left"
         shown = []
         for entry in question["boxes"]:
             sides = {}
             for side, source in zip(("left", "right"), (new, other) if gpu_left else (other, new)):
-                sides[side] = self.image(look_pages.crop(source, entry["box"], PAIR_SCALE),
-                                         f"img/pair-{question['id']}-{entry['label']}-{side}.png", case.id)
+                stem = f"img/pair-{question['id']}-{entry['label']}-{side}"
+                sides[side] = self.image(look_pages.crop(source, entry["box"], PAIR_SCALE), f"{stem}.png", case.id)
+                sides[f"{side}Zoom"] = self.image(look_pages.crop(source, entry["box"], BOX_SCALE), f"{stem}-zoom.png",
+                                                  case.id)
             shown.append({"label": entry["label"], **sides})
         return {"boxes": shown}
 
@@ -189,7 +203,9 @@ class _Builder:
         shown = {"id": question["id"], "kind": question["kind"], "text": question["text"]}
         if question["kind"] == "which":
             shown["choices"] = list(question["choices"])
-        shown["boxes"] = self.boxes(case, question["id"], question["boxes"], "", picture["id"])
+        boxes = self.boxes(case, question["id"], question["boxes"], "", picture["id"])  # also the files Claude looks at
+        if question["kind"] != "pair":  # a pair's boxes are drawn nowhere: their GPU crop would give its side away
+            shown["boxes"] = boxes
         extra = [column for column in question.get("columns", []) if column not in BASE_COLUMNS]
         if extra:
             shown["columns"] = extra
@@ -198,6 +214,8 @@ class _Builder:
         if "example" in question:
             shown["example"] = self.example(question)
         if "beside" in question:
+            if question["kind"] == "pair":
+                raise ValueError(f"{question['id']}: a pair question cannot have a beside picture (it is judged blind)")
             beside = question["beside"]
             other = self.case(beside["case"])
             frames = self.frames(beside["case"], other, [*BASE_COLUMNS, *extra], f"{picture['id']} (beside {other.id})")
@@ -227,7 +245,7 @@ def _bank_cases(bank: dict) -> list[str]:
         question["beside"]["case"] for question in picture["questions"] if "beside" in question)]))
 
 
-URL_FIELDS = ("src", "zoom", "left", "right")  # the data fields that hold an image path
+URL_FIELDS = ("src", "zoom", "left", "right", "leftZoom", "rightZoom")  # the data fields that hold an image path
 
 
 def _urls(value):
@@ -239,7 +257,9 @@ def _urls(value):
 
 
 def _blind(data: dict) -> dict:
-    """The blind pass's input, made from the page data: it holds no answer, rule, `seen` or key to leave out."""
+    """The blind pass's input, made from the page data: it holds no answer, rule, `seen` or key to leave out. Each
+    question carries everything it may be answered from: an ordinary one its picture's whole frames and its box crops, a
+    pair only its images, named by their side, so nothing the question lists can be matched with a pair's side."""
     def paths(frame):
         return {column: found["src"] for column, found in frame["frames"].items() if "src" in found}
 
@@ -250,19 +270,23 @@ def _blind(data: dict) -> dict:
     for picture in data["pictures"]:
         asked = []
         for question in picture["questions"]:
-            entry = {"id": question["id"], "kind": question["kind"], "text": question["text"],
-                     "boxes": [box["label"] for box in question["boxes"]], "crops": crops(question["boxes"])}
+            entry = {"id": question["id"], "kind": question["kind"], "text": question["text"]}
+            if question["kind"] == "pair":
+                pair = question["pair"].get("boxes", [])
+                entry["boxes"] = [box["label"] for box in pair]
+                entry["images"] = {box["label"]: {name: box[name] for name in ("left", "right", "leftZoom", "rightZoom")}
+                                   for box in pair}
+            else:
+                entry["boxes"] = [box["label"] for box in question["boxes"]]
+                entry["frames"], entry["crops"] = paths(picture), crops(question["boxes"])
             if "choices" in question:
                 entry["choices"] = question["choices"]
-            if "boxes" in question.get("pair", {}):
-                entry["images"] = {box["label"]: {"left": box["left"], "right": box["right"]}
-                                   for box in question["pair"]["boxes"]}
-            if "beside" in question:
+            if "beside" in question:  # (never on a pair: `_Builder.question` refuses one)
                 beside = question["beside"]
                 entry["beside"] = {"title": beside["title"], "frames": paths(beside),
                                    "boxes": [box["label"] for box in beside["boxes"]], "crops": crops(beside["boxes"])}
             asked.append(entry)
-        pictures.append({"id": picture["id"], "title": picture["title"], "frames": paths(picture), "questions": asked})
+        pictures.append({"id": picture["id"], "title": picture["title"], "questions": asked})
     return {"run": data["run"], "build": data["build"], "pictures": pictures}
 
 
@@ -284,7 +308,7 @@ def build_verdict_page(run: Path, bank: dict, tunables: dict, out: Path, *, prev
     if crops is None and any("example" in q for p in bank["pictures"] for q in p["questions"]):
         crops = look_pages.load_crops(eye_questions.CROPS)
     previous = None if previous is None else Path(previous)
-    caption = None if previous is None else f"{look_pages.previous_label(previous, previous_renderer)}, today's curve"
+    caption = None if previous is None else look_pages.previous_label(previous, previous_renderer)  # never shown
     source = (Path(bank_file).read_bytes() if bank_file is not None
               else json.dumps(bank, sort_keys=True, ensure_ascii=False).encode("utf-8"))
     build = build_id(source, run.name)
@@ -293,7 +317,7 @@ def build_verdict_page(run: Path, bank: dict, tunables: dict, out: Path, *, prev
     page = out / "verdicts.html"
     shown = windows(page)
     data = {"run": run.name, "build": build, "downloads": downloads_folder(shown),
-            "buttons": {column: {"key": key_, "button": text} for column, (key_, text) in BUTTONS.items()},
+            "buttons": {column: {"key": KEYS[column], "button": text} for column, text in NAMES.items()},
             "pictures": [builder.picture(picture) for picture in bank["pictures"]]}
     key_path = out / "verdicts-key.json"
     key_path.write_text(json.dumps(key, indent=1), encoding="utf-8")
@@ -338,7 +362,7 @@ pointer-events:none}.swaps{display:flex;gap:6px;flex-wrap:wrap;align-items:cente
 .qtext{margin:0 0 8px;font-weight:600}.answers{display:flex;flex-wrap:wrap;gap:6px}
 .how{width:100%;margin-top:8px;font:inherit;padding:5px 8px;background:#1c1c1c;color:var(--fg);border:1px solid #666;border-radius:4px}
 .pairrow,.examples{display:flex;gap:8px;margin:0 0 8px}.pairrow figure,.examples figure{margin:0;flex:1 1 0;min-width:0}
-.pairrow .name{flex:0 0 100%}.pairrow,.examples{flex-wrap:wrap}.pairrow figure img,.examples img{display:block;max-width:100%;
+.pairrow,.examples{flex-wrap:wrap}.compare h3{margin:0 0 6px}.pairrow figure img,.examples img{display:block;max-width:100%;
 height:auto;cursor:zoom-in;image-rendering:pixelated}figcaption{font-size:13px;color:var(--muted);padding:2px 0}
 .miss{border:1px dashed #777;color:var(--muted);padding:12px;font-size:13px;margin:0 0 8px}
 #zoom{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.9);z-index:20;display:flex;flex-direction:column;
@@ -468,7 +492,7 @@ VIEW = r"""(function () {
   }
 
   function boxList(q, qi) {
-    return q.boxes.map(function (box) {
+    return (q.boxes || []).map(function (box) {
       return { label: box.label, rects: box.rects, on: qi === active, pick: function () {
         if (qi !== active) { active = qi; render(); }
         zoom(box.zoom, "Box " + box.label + ", enlarged");
@@ -501,12 +525,22 @@ VIEW = r"""(function () {
     swaps(q);
   }
 
-  function figure(src, label) {
+  function figure(src, label, big) {
     var img = el("img", { src: src, alt: label });
-    img.addEventListener("click", function (event) { event.stopPropagation(); zoom(src, label); });
+    img.addEventListener("click", function (event) { event.stopPropagation(); zoom(big || src, label); });
     return el("figure", {}, [img, el("figcaption", { text: label })]);
   }
   function miss(reason) { return el("div", { "class": "miss", text: "not available: " + reason }); }
+
+  // A pair is judged blind: while its question is active the pictures below are all he sees (no frame, box, caption,
+  // swap button or beside picture), each as large as the frame is and a click away from its own zoom.
+  function compare(q) {
+    if (!q.pair.boxes) { return miss(q.pair.na); }
+    return el("div", { "class": "compare" }, q.pair.boxes.map(function (box) {
+      return el("div", {}, [el("h3", { text: "Box " + box.label }), el("div", { "class": "pairrow" },
+        [figure(box.left, "Left", box.leftZoom), figure(box.right, "Right", box.rightZoom)])]);
+    }));
+  }
 
   function offers(q) {
     var own = [];
@@ -537,11 +571,8 @@ VIEW = r"""(function () {
     var node = el("div", { "class": "q" + (qi === active ? " cur" : "") + (given ? " done" : " open") });
     node.appendChild(el("p", { "class": "qtext", text: (qi + 1) + ". " + q.text }));
     if (q.pair) {
-      var pair = q.pair.boxes ? el("div", {}, q.pair.boxes.map(function (box) {
-        return el("div", { "class": "pairrow" }, [el("div", { "class": "name muted", text: "Box " + box.label }),
-          figure(box.left, "Left"), figure(box.right, "Right")]);
-      })) : miss(q.pair.na);
-      node.appendChild(pair);
+      node.appendChild(q.pair.boxes ? el("div", { "class": "miss",
+        text: qi === active ? "The two pictures are on the left." : "Click to compare two pictures" }) : miss(q.pair.na));
     }
     if (q.example) {
       node.appendChild(el("div", { "class": "examples" }, ["good", "bad"].map(function (name) {
@@ -552,7 +583,10 @@ VIEW = r"""(function () {
     var row = el("div", { "class": "answers" });
     offers(q).forEach(function (offer) {
       var button = el("button", { type: "button", "class": given && given.choice === offer[0] ? "on" : "", text: offer[1] });
-      button.addEventListener("click", function (event) { event.stopPropagation(); choose(pic, qi, offer[0]); });
+      button.addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (qi !== active) { active = qi; render(); } else { choose(pic, qi, offer[0]); }  // the first click opens it
+      });
       row.appendChild(button);
     });
     node.appendChild(row);
@@ -605,12 +639,11 @@ VIEW = r"""(function () {
     $("title").textContent = pic.title;
     var all = [];
     pic.questions.forEach(function (other, qi) { all = all.concat(boxList(other, qi)); });
-    var main = makeView(pic, all);
     clear($("viewer"));
-    $("viewer").appendChild(main.node);
+    $("viewer").appendChild(q.kind === "pair" ? compare(q) : makeView(pic, all).node);
     var beside = $("beside");
     clear(beside);
-    if (q.beside) {
+    if (q.beside && q.kind !== "pair") {
       var other = makeView(q.beside, q.beside.boxes.map(function (box) {
         return { label: box.label, rects: box.rects, on: true, pick: function () {
           zoom(box.zoom, "Box " + box.label + ", enlarged");
@@ -699,7 +732,8 @@ def main(argv=None) -> int:
         print(f"verdict_page: the bank {bank_path} is not valid:\n{error}", file=sys.stderr)
         return 1
     if bank["run"] != run.name:  # the answers file names the run folder, not the bank's run
-        print(f"verdict_page: the bank was written for run {bank['run']}, this is {run.name}", file=sys.stderr)
+        print(f"verdict_page: the bank was written for run {bank['run']}, this is {run.name}: the answers file will "
+              f"carry the folder name {run.name}", file=sys.stderr)
     missing = [case for case in _bank_cases(bank) if not (run / case / "gpu" / "final.npz").is_file()]
     if missing:
         print(f"verdict_page: no gpu/final.npz in {run} for the cases {', '.join(missing)}", file=sys.stderr)

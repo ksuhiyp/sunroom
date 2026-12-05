@@ -302,6 +302,23 @@ def test_AC_41_2_a_pairs_side_does_not_move_when_other_questions_are_added(tmp_p
     assert {name: after[name] for name in before} == before
 
 
+def test_AC_41_2_a_pairs_measured_box_gets_no_crop_for_a_look(tmp_path):
+    bank = make_bank()
+    pair = bank["pictures"][0]["questions"][2]
+    pair["boxes"][1]["subject"] = "wall-white"  # box B is measured: nothing for Claude to look at
+    pair["boxes"].append({"label": "C", "box": [4, 4, 20, 20], "subject": "whole-frame", "seen": None})  # LOOKED
+    bank["pictures"][0]["questions"][0]["boxes"][0]["subject"] = "sun-patch"  # an ordinary box: the page zooms it
+    _, out, _ = build(tmp_path, bank=bank)
+    assert (out / "boxes" / "c1-pair-A.png").is_file() and (out / "boxes" / "c1-pair-C.png").is_file()  # looked at
+    assert not (out / "boxes" / "c1-pair-B.png").exists()  # measured
+    assert (out / "boxes" / "c1-wall-A.png").is_file()
+    assert [box["label"] for box in questions(page_data(out))["c1-pair"]["pair"]["boxes"]] == ["A", "B", "C"]  # still asked
+    assert (out / "img" / "pair-c1-pair-B-left.png").is_file()
+    bank["pictures"][0]["questions"][2]["boxes"][1]["box"] = [30, 20, 90, 40]  # outside the 64 x 48 image
+    with pytest.raises(ValueError, match="c1-pair.*box B"):  # the fit is still checked
+        build(tmp_path / "bad", bank=bank)
+
+
 def test_AC_41_2_a_pair_is_blind_in_the_page_data(tmp_path):
     """While a pair is active the page shows only its pictures; its data gives the view nothing else to show."""
     _, out, _ = build(tmp_path, seed=3)

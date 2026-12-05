@@ -18,7 +18,7 @@ Written into `out` (`<run>/look/`):
   `-bad.png`: a question's example pair, the pass and fail of its `example` crop's teach images (2x);
 - `boxes/<question>-<label>.png`: each box's crop of GPU new at 4x (the zoom a click opens), `boxes/<question>-beside-
   <label>.png` for a `beside` box (the names `subject_check.check_bank` lists in `toLook`; also written for a pair's
-  boxes, for Claude's look, and never shown). A box with x0 < 0 wraps round a panorama's edges as `look_pages.crop` does
+  LOOKED boxes, for Claude's look, and never shown; a pair's MEASURED box needs no look and gets none). A box with x0 < 0 wraps round a panorama's edges as `look_pages.crop` does
   (BL-096): the page draws it as two rectangles and its zoom is the wrapped crop;
 - `verdicts-key.json`: `{question id: {"gpu": "left" | "right"}}` for each pair question, one bit of SHA-256 of
   "<seed>:<question id>": what `eye_questions` reads to judge a pair answer;
@@ -147,12 +147,18 @@ class _Builder:
                     case.column(column, "auto"), f"img/v-{owner}-{column}.png", case.id)}
         return {"width": width, "height": height, "frames": frames}
 
-    def boxes(self, case: look_pages._Case, question: str, boxes: list[dict], stem: str, where: str) -> list[dict]:
+    def boxes(self, case: look_pages._Case, question: str, boxes: list[dict], stem: str, where: str,
+              shown_by_page: bool = True) -> list[dict]:
+        """Each box's rectangles and 4x crop of GPU new. A box that does not fit its image raises ValueError. A pair's
+        boxes (`shown_by_page` False) are never shown, so only a LOOKED one gets its crop (the file Claude looks at, named
+        as `subject_check` lists it); a MEASURED one needs no look and gets none."""
         new = case.column("new", "auto")
         size = (new.shape[1], new.shape[0])
         shown = []
         for entry in boxes:
             rects = _rects(entry["box"], size, f"{where}/{question}: box {entry['label']}")
+            if not shown_by_page and entry["subject"] in subject_check.MEASURED:
+                continue
             name = self.image(look_pages.crop(new, entry["box"], BOX_SCALE),
                               f"boxes/{question}-{stem}{entry['label']}.png", case.id)
             shown.append({"label": entry["label"], "rects": rects, "zoom": name})
@@ -203,7 +209,7 @@ class _Builder:
         shown = {"id": question["id"], "kind": question["kind"], "text": question["text"]}
         if question["kind"] == "which":
             shown["choices"] = list(question["choices"])
-        boxes = self.boxes(case, question["id"], question["boxes"], "", picture["id"])  # also the files Claude looks at
+        boxes = self.boxes(case, question["id"], question["boxes"], "", picture["id"], question["kind"] != "pair")
         if question["kind"] != "pair":  # a pair's boxes are drawn nowhere: their GPU crop would give its side away
             shown["boxes"] = boxes
         extra = [column for column in question.get("columns", []) if column not in BASE_COLUMNS]
@@ -585,7 +591,8 @@ VIEW = r"""(function () {
       var button = el("button", { type: "button", "class": given && given.choice === offer[0] ? "on" : "", text: offer[1] });
       button.addEventListener("click", function (event) {
         event.stopPropagation();
-        if (qi !== active) { active = qi; render(); } else { choose(pic, qi, offer[0]); }  // the first click opens it
+        // an ordinary question is answered by one click; a pair must show its two pictures first, so its first click opens it
+        if (q.kind === "pair" && qi !== active) { active = qi; render(); } else { choose(pic, qi, offer[0]); }
       });
       row.appendChild(button);
     });

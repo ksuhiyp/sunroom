@@ -3,9 +3,18 @@
 validation. The bank holds plain questions about pictures; each names the rules of `docs/look-rules.md` (or the criteria
 of `config/gate-criteria.json`) its answer serves. Validation lists every problem, one line each, naming the picture and
 question: a question's wording stays plain (no rule id, none of `PLAIN_BANNED`, spec §2 anti-goals), every EYE rule is
-asked or declared `notEye`, every criterion with a question is asked, and each box lies inside its image."""
+asked or declared `notEye`, every criterion with a question is asked, and each box lies inside its image.
+
+The answers come back as a file the page downloads (`answers-<run>.json`: `{"run", "build", "answers": {question id:
+{"choice", "words", "at"}}}`), and spec §4.5's small function turns them into `verdicts.json` in today's shape
+(`{id: {"answer", "words", "date"}}`): `outcome` reads one answer, `to_verdicts` decides each rule or criterion,
+`import_answers` merges the verdicts into the gate folder's file (marks are never touched), `agreement` compares the
+blind AI pass with his answers. CLI: `check RUN`, `import ANSWERS --gate GATE --run RUN`, `agree AI HUMAN --run RUN`."""
+import argparse
 import json
+import os
 import re
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -269,3 +278,255 @@ def validate_bank(bank: dict, rules: list[look_pages.Rule], criteria: dict, *, c
             errors.append(f"criterion {criterion_id} has a question to ask but no question serves it")
     if errors:
         raise ValueError("\n".join(errors))
+
+
+# --- answers to rule verdicts (spec §4.5) ---
+
+CANT_SEE, NOT_SURE = "cant-see", "not-sure"
+PAIR_SIDES = ("left", "right")
+PAIR_LOSER = {"sunflow": "SunFlow", "before": "the earlier GPU render"}
+UNDECIDED = ("cant-see", "unsure", "open")  # outcomes that decide nothing: a rule with one stays open
+KEY_FILE = Path("look") / "verdicts-key.json"
+
+
+def _questions(bank: dict) -> dict[str, tuple[dict, dict]]:
+    """Question id -> (its picture, the question), in bank order."""
+    return {question["id"]: (picture, question) for picture in bank.get("pictures") or []
+            for question in picture.get("questions") or []}
+
+
+def outcome(question: dict, answer: dict | None, key: dict) -> str:
+    """`ok`, `off`, `cant-see`, `unsure` or `open` (no answer). What he said about not seeing or not being sure comes
+    first; then `looks` is right or off, `which` is right when it is the expected choice and off for any other of its
+    choices, and `pair` is right when the side he picked is the GPU's in `key` (`{question id: {"gpu": side}}`): a pair
+    with no key entry is `unsure`, the GPU's side being unknown. A choice the question does not offer is `unsure`."""
+    choice = (answer or {}).get("choice")
+    if not choice:
+        return "open"
+    if choice == CANT_SEE:
+        return "cant-see"
+    if choice == NOT_SURE:
+        return "unsure"
+    kind = question["kind"]
+    if kind == "looks":
+        return {"right": "ok", "off": "off"}.get(choice, "unsure")
+    if kind == "which":
+        if choice == question.get("expected"):
+            return "ok"
+        return "off" if choice in (question.get("choices") or []) else "unsure"
+    gpu = (key.get(question["id"]) or {}).get("gpu")
+    if gpu not in PAIR_SIDES or choice not in PAIR_SIDES:
+        return "unsure"
+    return "ok" if choice == gpu else "off"
+
+
+def _detail(question: dict, answer: dict | None, result: str, key: dict) -> str:
+    """What a verdict's words say about one answer: his words, or what the choice meant."""
+    choice = (answer or {}).get("choice")
+    words = str((answer or {}).get("words") or "").strip()
+    if result == "off":
+        if question["kind"] == "which":
+            text = f"said {choice}, expected {question['expected']}"
+        elif question["kind"] == "pair":
+            text = f"picked {PAIR_LOSER[question['against']]}"
+        else:
+            return words or "looks off"
+    elif result == "cant-see":
+        text = "can't see that thing"
+    elif result == "unsure":
+        gpu = (key.get(question["id"]) or {}).get("gpu")
+        no_key = question["kind"] == "pair" and gpu not in PAIR_SIDES
+        text = "no pair key, so the sides are unknown" if no_key else "not sure"
+    else:
+        text = "not answered"
+    return f"{text}; {words}" if words else text
+
+
+def to_verdicts(bank: dict, answers: dict, key: dict, today: str) -> dict:
+    """`{id: {"answer", "words", "date"}}` for every rule and criterion id the bank serves, and a `not-eye` entry
+    (`{"answer", "words": why, "agreed": date or null}`) for each `notEye` rule no question serves. `answers` is the
+    answers file's own mapping, question id -> `{"choice", "words", "at"}`; a question with no answer is `open`.
+    A rule's deciding questions are its non-pair questions, or, when it has none, its pair questions. It `fail`s when
+    any is off, else is `cant-tell` when any is `cant-see`, `unsure` or `open`, else `pass`; words name each question
+    that decided it (picture title, question text, what he said), joined by ` | `."""
+    index = _questions(bank)
+    verdicts = {}
+    for entry in bank.get("notEye") or []:
+        verdicts[entry["rule"]] = {"answer": "not-eye", "words": entry["why"], "agreed": entry.get("agreed")}
+    for rule_id, question_ids in served(bank).items():
+        asked = [index[question_id] for question_id in question_ids if question_id in index]
+        deciding = [(picture, question) for picture, question in asked if question["kind"] != "pair"] \
+            or [(picture, question) for picture, question in asked if question["kind"] == "pair"]
+        results = [(picture, question, outcome(question, answers.get(question["id"]), key))
+                   for picture, question in deciding]
+
+        def said(wanted) -> str:
+            return " | ".join(f"{picture['title']}, {question['text']}: "
+                              f"{_detail(question, answers.get(question['id']), result, key)}"
+                              for picture, question, result in results if result in wanted)
+
+        if any(result == "off" for _, _, result in results):
+            verdicts[rule_id] = {"answer": "fail", "words": said(("off",)), "date": today}
+        elif any(result in UNDECIDED for _, _, result in results):
+            verdicts[rule_id] = {"answer": "cant-tell", "words": said(UNDECIDED), "date": today}
+        else:
+            verdicts[rule_id] = {"answer": "pass", "words": "", "date": today}
+    return verdicts
+
+
+# --- the import into verdicts.json ---
+
+def read_answers(path: Path) -> dict:
+    """The answers file, checked for its shape. Raises ValueError (one line) when it is not one."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"answers file {path}: {error}") from error
+    if not (isinstance(data, dict) and isinstance(data.get("run"), str) and isinstance(data.get("answers"), dict)):
+        raise ValueError(f"answers file {path} is not {{\"run\": ..., \"answers\": {{question id: answer}}}}")
+    return data
+
+
+def _entry_day(entry, fallback: str) -> str:
+    stamp = entry.get("date") if isinstance(entry, dict) else None
+    return stamp if isinstance(stamp, str) and _DATE.fullmatch(stamp) else fallback
+
+
+def _back_up(path: Path, existing: dict, replaced: set[str], today: str) -> None:
+    """Before the first write of a day, copies `verdicts.json` to `verdicts-<yyyymmdd>.json`, the day of the newest
+    verdict about to be replaced (an undated one counts as the file's modified day), unless that file exists. Verdicts
+    written today by an earlier import are not backed up again, and a mark written today does not hide older
+    verdicts."""
+    touched = [existing[key] for key in existing if key in replaced]
+    if not touched:
+        return
+    modified = date.fromtimestamp(path.stat().st_mtime).isoformat()
+    newest = max(_entry_day(entry, modified) for entry in touched)
+    backup = path.with_name(f"verdicts-{newest.replace('-', '')}.json")
+    if newest < today and not backup.exists():
+        backup.write_bytes(path.read_bytes())
+
+
+def import_answers(answers_path: Path, gate: Path, bank: dict, key: dict, today: str, *,
+                   run: str | None = None) -> dict:
+    """Merges the verdicts of an answers file into `<gate>/verdicts.json` (made when missing): only the ids
+    `to_verdicts` returns are replaced, every other entry (the marks) stays as it is, and the file's first write of a
+    day backs the old one up (`_back_up`). Answers for questions the bank does not hold are ignored. `run`, when given,
+    must be the answers' own run, else ValueError and nothing is written. Returns `{"written": n, "unknown": [ids the
+    bank does not hold], "cantSee": [ids of questions he could not see: a page bug to fix before the re-ask]}`."""
+    data = read_answers(answers_path)
+    if run is not None and data["run"] != run:
+        raise ValueError(f"the answers are for run {data['run']}, not {run}: nothing imported")
+    index = _questions(bank)
+    known = {question_id: given for question_id, given in data["answers"].items() if question_id in index}
+    unknown = [question_id for question_id in data["answers"] if question_id not in index]
+    verdicts = to_verdicts(bank, known, key, today)
+    cant_see = [question_id for question_id, (_, asked) in index.items()
+                if outcome(asked, known.get(question_id), key) == "cant-see"]
+    path = Path(gate) / "verdicts.json"
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if not isinstance(existing, dict):
+        raise ValueError(f"{path} is not a JSON object")
+    if existing:
+        _back_up(path, existing, set(verdicts), today)
+    temporary = path.with_name("verdicts.json.new")
+    temporary.write_text(json.dumps({**existing, **verdicts}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+    return {"written": len(verdicts), "unknown": unknown, "cantSee": cant_see}
+
+
+# --- the blind AI pass against Suhayb ---
+
+def agreement(bank: dict, ai: dict, human: dict, key: dict) -> dict:
+    """How far the blind AI pass agrees with Suhayb. `ai` and `human` are answers mappings (question id -> answer).
+    Two answers agree when their `outcome` is equal; a question either left `cant-see`, `unsure` or open is counted in
+    neither `agree` nor `of` (the AI's `cant-see` and `unsure` are listed in `aiNotSure`). A question's subject is its
+    first box's. `disagree` lists each counted question the two answered differently, with both outcomes."""
+    by_subject: dict[str, dict] = {}
+    by_kind: dict[str, dict] = {}
+    ai_not_sure, disagree = [], []
+    for question_id, (_, asked) in _questions(bank).items():
+        theirs = outcome(asked, ai.get(question_id), key)
+        his = outcome(asked, human.get(question_id), key)
+        if theirs in ("cant-see", "unsure"):
+            ai_not_sure.append(question_id)
+        if theirs in UNDECIDED or his in UNDECIDED:
+            continue
+        agreed = theirs == his
+        for tally, name in ((by_subject, asked["boxes"][0]["subject"]), (by_kind, asked["kind"])):
+            counts = tally.setdefault(name, {"agree": 0, "of": 0})
+            counts["of"] += 1
+            counts["agree"] += agreed
+        if not agreed:
+            disagree.append({"question": question_id, "ai": theirs, "human": his})
+    return {"bySubject": by_subject, "byKind": by_kind, "aiNotSure": ai_not_sure, "disagree": disagree}
+
+
+# --- the command line ---
+
+def _folder_of(text: str) -> Path:
+    return compare.wsl_path(text) if ":" in text else Path(text)
+
+
+def _read_key(run: Path) -> dict:
+    """`<run>/look/verdicts-key.json`, or {} (with a note on stderr) when the page has not written one."""
+    path = run / KEY_FILE
+    if not path.is_file():
+        print(f"eye_questions: no {KEY_FILE.as_posix()} in {run}: pair answers will count as not sure", file=sys.stderr)
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _check(run: Path, bank_path: Path) -> int:
+    report = {"errors": [], "failed": [], "toLook": []}
+    if not run.is_dir():
+        report["errors"].append(f"run folder {run} does not exist")
+    else:
+        try:
+            bank = load_bank(bank_path)
+        except ValueError as error:
+            report["errors"] = str(error).splitlines()
+        else:
+            report.update(subject_check.check_bank(bank, run))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 1 if report["errors"] or report["failed"] or report["toLook"] else 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="validate the bank and check each box's subject on the run's renders")
+    check.add_argument("run", help="the comparison run folder (WSL or Windows path)")
+    importing = commands.add_parser("import", help="merge a downloaded answers file into the gate's verdicts.json")
+    importing.add_argument("answers", help="answers-<run>.json (WSL or Windows path)")
+    importing.add_argument("--gate", required=True, help="the gate folder (WSL or Windows path)")
+    importing.add_argument("--run", required=True, help="the comparison run folder the answers must be for")
+    agree = commands.add_parser("agree", help="how far the blind AI answers agree with his")
+    agree.add_argument("ai", help="the AI's answers file")
+    agree.add_argument("human", help="his answers file")
+    agree.add_argument("--run", required=True, help="the comparison run folder (its pair key is read)")
+    for command in (check, importing, agree):
+        command.add_argument("--bank", default=str(BANK), help="the question bank (default: eye_questions.json)")
+    args = parser.parse_args(argv)
+    bank_path = _folder_of(args.bank)
+    run = _folder_of(args.run)
+    if args.command == "check":
+        return _check(run, bank_path)
+    try:
+        bank = load_bank(bank_path)
+        key = _read_key(run)
+        if args.command == "import":
+            result = import_answers(_folder_of(args.answers), _folder_of(args.gate), bank, key,
+                                    date.today().isoformat(), run=run.name)
+        else:
+            result = agreement(bank, read_answers(_folder_of(args.ai))["answers"],
+                               read_answers(_folder_of(args.human))["answers"], key)
+    except ValueError as error:
+        print(f"eye_questions: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

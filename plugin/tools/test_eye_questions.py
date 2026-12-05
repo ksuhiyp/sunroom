@@ -350,3 +350,402 @@ def test_AC_41_2_odd_values_give_error_lines_not_exceptions(name):
     ODD_VALUE_CASES[name](bank)
     assert problems(bank)
     assert isinstance(eye_questions.served(bank), dict)
+
+
+# --- Task 3: answers to rule verdicts, the import into verdicts.json, the agreement, the CLI (AC-41-2, AC-24-1) ---
+
+TODAY = "2026-12-05"
+KEY = {"p1-floor": {"gpu": "left"}}
+
+
+def answer(choice, words=""):
+    return {"choice": choice, "words": words, "at": "2026-12-05T10:00:00"}
+
+
+def two_wall_bank():
+    """make_bank() plus a second CW7 question, on the second picture ("Modern Flat")."""
+    bank = make_bank()
+    bank["pictures"][1]["questions"].append({"id": "p2-wall", "kind": "looks", "text": "Is the white wall in box A white?",
+                                             "boxes": [box()], "rules": ["CW7"]})
+    return bank
+
+
+def verdicts_of(bank, answers, key=KEY):
+    return eye_questions.to_verdicts(bank, answers, key, TODAY)
+
+
+@pytest.mark.parametrize("kind, choice, expected_outcome", [
+    ("looks", "right", "ok"), ("looks", "off", "off"), ("looks", "cant-see", "cant-see"), ("looks", "not-sure", "unsure"),
+    ("looks", "warm", "unsure"), ("looks", "", "open"),
+    ("which", "warm", "ok"), ("which", "cool", "off"), ("which", "cant-see", "cant-see"), ("which", "not-sure", "unsure"),
+    ("which", "left", "unsure"),
+    ("pair", "left", "ok"), ("pair", "right", "off"), ("pair", "cant-see", "cant-see"), ("pair", "not-sure", "unsure"),
+    ("pair", "middle", "unsure")])
+def test_AC_41_2_outcome_of_each_kind_of_answer(kind, choice, expected_outcome):
+    bank = make_bank()
+    asked = {"looks": question(bank, "p1-wall"), "which": question(bank, "p1-sun"), "pair": question(bank, "p1-floor")}[kind]
+    assert eye_questions.outcome(asked, answer(choice) if choice else {"choice": ""}, KEY) == expected_outcome
+
+
+def test_AC_41_2_outcome_without_an_answer_is_open():
+    bank = make_bank()
+    for asked in questions(bank):
+        assert eye_questions.outcome(asked, None, KEY) == "open"
+
+
+def test_AC_41_2_a_pair_answer_with_no_key_entry_is_unsure():
+    asked = question(make_bank(), "p1-floor")
+    assert eye_questions.outcome(asked, answer("left"), {}) == "unsure"
+    assert eye_questions.outcome(asked, answer("right"), {"other": {"gpu": "left"}}) == "unsure"
+    assert eye_questions.outcome(asked, answer("cant-see"), {}) == "cant-see"  # what he said still counts
+
+
+def test_AC_41_2_any_off_fails_the_rule_and_says_where():
+    bank = two_wall_bank()
+    verdict = verdicts_of(bank, {"p1-wall": answer("right"), "p2-wall": answer("off", "bluish")})["CW7"]
+    assert verdict["answer"] == "fail" and verdict["date"] == TODAY
+    assert "Modern Flat" in verdict["words"] and "bluish" in verdict["words"] and "Is the white wall in box A white?" in verdict["words"]
+    assert "Example7 by day" not in verdict["words"]  # only the miss is named
+    both = verdicts_of(bank, {"p1-wall": answer("off", "yellow"), "p2-wall": answer("off", "bluish")})["CW7"]
+    assert both["answer"] == "fail" and both["words"].count(" | ") == 1 and "yellow" in both["words"] and "bluish" in both["words"]
+
+
+def test_AC_41_2_an_off_answer_without_words_still_says_where():
+    verdict = verdicts_of(two_wall_bank(), {"p1-wall": answer("off"), "p2-wall": answer("right")})["CW7"]
+    assert verdict["answer"] == "fail" and "Example7 by day" in verdict["words"]
+
+
+def test_AC_41_2_cant_see_or_not_sure_keeps_the_rule_open():
+    bank = two_wall_bank()
+    verdict = verdicts_of(bank, {"p1-wall": answer("right"), "p2-wall": answer("cant-see")})["CW7"]
+    assert verdict["answer"] == "cant-tell" and verdict["date"] == TODAY
+    assert "Modern Flat" in verdict["words"] and "Example7 by day" not in verdict["words"]
+    assert verdicts_of(bank, {"p1-wall": answer("right"), "p2-wall": answer("not-sure")})["CW7"]["answer"] == "cant-tell"
+    passing = verdicts_of(bank, {"p1-wall": answer("right"), "p2-wall": answer("right")})["CW7"]
+    assert passing == {"answer": "pass", "words": "", "date": TODAY}
+    unanswered = verdicts_of(bank, {"p1-wall": answer("right")})["CW7"]
+    assert unanswered["answer"] == "cant-tell" and "Modern Flat" in unanswered["words"]
+
+
+def test_AC_41_2_off_beats_cant_see_and_only_the_off_is_named():
+    verdict = verdicts_of(two_wall_bank(), {"p1-wall": answer("cant-see"), "p2-wall": answer("off", "bluish")})["CW7"]
+    assert verdict["answer"] == "fail" and "bluish" in verdict["words"] and "Example7 by day" not in verdict["words"]
+
+
+def test_AC_41_2_which_compares_with_the_expected_answer():
+    bank = make_bank()
+    question(bank, "p1-sun")["expected"] = "white"
+    verdict = verdicts_of(bank, {"p1-sun": answer("cool")})["CW5"]
+    assert verdict["answer"] == "fail" and "said cool, expected white" in verdict["words"]
+    assert verdicts_of(bank, {"p1-sun": answer("white")})["CW5"]["answer"] == "pass"
+    assert verdicts_of(bank, {"p1-sun": answer("white")})["CW5"]["words"] == ""
+
+
+def test_AC_41_2_a_pair_decides_only_a_rule_served_by_pairs_alone():
+    bank = make_bank()
+    question(bank, "p1-wall")["rules"] = ["CW7", "MT3"]  # MT3 is now served by a looks question and a pair
+    picked_sunflow = {"p1-wall": answer("right"), "p1-floor": answer("right")}  # the GPU is left in KEY
+    assert verdicts_of(bank, picked_sunflow)["MT3"]["answer"] == "pass"
+    assert verdicts_of(bank, {"p1-wall": answer("off", "flat"), "p1-floor": answer("left")})["MT3"]["answer"] == "fail"
+    only_pair = make_bank()
+    fail = verdicts_of(only_pair, {"p1-floor": answer("right")})["MT3"]
+    assert fail["answer"] == "fail" and "picked SunFlow" in fail["words"] and "Example7 by day" in fail["words"]
+    assert verdicts_of(only_pair, {"p1-floor": answer("left")})["MT3"]["answer"] == "pass"
+    assert verdicts_of(only_pair, {"p1-floor": answer("right")}, {"p1-floor": {"gpu": "right"}})["MT3"]["answer"] == "pass"
+    before = make_bank()
+    question(before, "p1-floor")["against"] = "before"
+    assert "picked SunFlow" not in verdicts_of(before, {"p1-floor": answer("right")})["MT3"]["words"]
+    assert verdicts_of(before, {"p1-floor": answer("right")})["MT3"]["answer"] == "fail"
+
+
+def test_AC_41_2_a_pair_with_no_key_leaves_its_rule_open():
+    verdict = verdicts_of(make_bank(), {"p1-floor": answer("left")}, {})["MT3"]
+    assert verdict["answer"] == "cant-tell"
+
+
+def test_AC_41_2_a_not_eye_rule_is_recorded_as_such():
+    bank = make_bank()
+    bank["pictures"][0]["questions"].remove(question(bank, "p1-floor"))
+    why = "a shine is measured, not looked at"
+    bank["notEye"] = [{"rule": "MT3", "why": why, "agreed": None}, {"rule": "MT9", "why": "a number", "agreed": "2026-12-05"}]
+    verdicts = verdicts_of(bank, {})
+    assert verdicts["MT3"] == {"answer": "not-eye", "words": why, "agreed": None}
+    assert verdicts["MT9"] == {"answer": "not-eye", "words": "a number", "agreed": "2026-12-05"}
+
+
+def test_AC_41_2_a_criterion_a_question_serves_gets_a_verdict_too():
+    bank = make_bank()
+    question(bank, "p2-mirror")["rules"].append("AC-19-1")
+    verdicts = verdicts_of(bank, {"p2-mirror": answer("off", "blurred")})
+    assert verdicts["AC-19-1"]["answer"] == "fail" and verdicts["MT8"]["answer"] == "fail"
+    assert set(verdicts_of(make_bank(), {})) == {"CW7", "CW5", "MT3", "MT8"}  # every served id, answered or not
+
+
+def test_AC_41_2_to_verdicts_does_not_change_its_inputs():
+    bank, answers = two_wall_bank(), {"p1-wall": answer("right"), "p2-wall": answer("off", "bluish")}
+    before = copy.deepcopy((bank, answers, KEY))
+    verdicts_of(bank, answers)
+    assert (bank, answers, KEY) == before
+
+
+# the import
+
+def make_gate(tmp_path, existing=None):
+    gate = tmp_path / "gate"
+    gate.mkdir()
+    if existing is not None:
+        (gate / "verdicts.json").write_text(json.dumps(existing, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    return gate
+
+
+def write_answers(tmp_path, answers, run="20261203-160240", name="answers.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"run": run, "build": "b1", "answers": answers}), encoding="utf-8")
+    return path
+
+
+OLD_VERDICTS = {"window:example7": {"answer": "accept"},
+                "CW7": {"answer": "fail", "words": "old words", "date": "2026-12-03"}}
+
+
+@pytest.fixture
+def fixture_bank(monkeypatch, tmp_path):
+    """The fixture rulebook, criteria and crops stand in for the repo's own, so the CLI loads a fixture bank file."""
+    monkeypatch.setattr(eye_questions, "read_rules", lambda: RULES)
+    monkeypatch.setattr(eye_questions, "read_criteria", lambda: CRITERIA)
+    monkeypatch.setattr(eye_questions, "read_crops", lambda: CROPS)
+    path = tmp_path / "bank.json"
+    path.write_text(json.dumps(two_wall_bank()), encoding="utf-8")
+    return path
+
+
+def make_run(tmp_path, key=KEY, name="20261203-160240"):
+    run = tmp_path / name
+    (run / "look").mkdir(parents=True)
+    if key is not None:
+        (run / "look" / "verdicts-key.json").write_text(json.dumps(key), encoding="utf-8")
+    return run
+
+
+def test_AC_24_1_import_refuses_another_runs_answers(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path)
+    gate = make_gate(tmp_path, OLD_VERDICTS)
+    before = (gate / "verdicts.json").read_bytes()
+    answers = write_answers(tmp_path, {"p1-wall": answer("right")}, run="20261104-000000")
+    code = eye_questions.main(["import", str(answers), "--gate", str(gate), "--run", str(run), "--bank", str(fixture_bank)])
+    assert code == 1
+    assert (gate / "verdicts.json").read_bytes() == before
+    assert sorted(path.name for path in gate.iterdir()) == ["verdicts.json"]  # no backup either
+    assert "20261104-000000" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="20261104-000000"):
+        eye_questions.import_answers(answers, gate, two_wall_bank(), KEY, TODAY, run="20261203-160240")
+    assert (gate / "verdicts.json").read_bytes() == before
+
+
+def test_AC_24_1_import_keeps_marks_and_backs_up_once(tmp_path):
+    gate = make_gate(tmp_path, OLD_VERDICTS)
+    original = (gate / "verdicts.json").read_bytes()
+    answers = write_answers(tmp_path, {"p1-wall": answer("right"), "p2-wall": answer("right"), "p1-sun": answer("warm"),
+                                       "p1-floor": answer("left"), "p2-mirror": answer("right")})
+    result = eye_questions.import_answers(answers, gate, two_wall_bank(), KEY, TODAY)
+    assert result == {"written": 4, "unknown": [], "cantSee": []}
+    merged = json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))
+    assert merged["window:example7"] == {"answer": "accept"}  # the mark stays
+    assert merged["CW7"] == {"answer": "pass", "words": "", "date": TODAY}
+    assert set(merged) == {"window:example7", "CW7", "CW5", "MT3", "MT8"}
+    backup = gate / "verdicts-20261203.json"
+    assert backup.read_bytes() == original
+    # a second import the same day leaves the backup (and every other backup name) alone
+    answers = write_answers(tmp_path, {"p1-wall": answer("off", "yellow")}, name="again.json")
+    eye_questions.import_answers(answers, gate, two_wall_bank(), KEY, TODAY)
+    assert backup.read_bytes() == original
+    assert sorted(path.name for path in gate.iterdir()) == ["verdicts-20261203.json", "verdicts.json"]
+    assert json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))["window:example7"] == {"answer": "accept"}
+
+
+def test_AC_24_1_import_backs_up_the_verdicts_it_replaces_even_when_a_mark_was_written_today(tmp_path):
+    existing = {**OLD_VERDICTS, "tm5:example7-dof": {"answer": "accept", "words": "Accept", "date": TODAY}}
+    gate = make_gate(tmp_path, existing)
+    original = (gate / "verdicts.json").read_bytes()
+    eye_questions.import_answers(write_answers(tmp_path, {}), gate, two_wall_bank(), KEY, TODAY)
+    assert (gate / "verdicts-20261203.json").read_bytes() == original
+    assert json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))["tm5:example7-dof"] == existing["tm5:example7-dof"]
+
+
+def test_AC_24_1_import_does_not_rewrite_an_existing_backup(tmp_path):
+    gate = make_gate(tmp_path, OLD_VERDICTS)
+    (gate / "verdicts-20261203.json").write_text("older backup", encoding="utf-8")
+    eye_questions.import_answers(write_answers(tmp_path, {}), gate, two_wall_bank(), KEY, TODAY)
+    assert (gate / "verdicts-20261203.json").read_text(encoding="utf-8") == "older backup"
+
+
+def test_AC_24_1_import_into_a_gate_with_no_verdicts_makes_the_file_and_no_backup(tmp_path):
+    gate = make_gate(tmp_path)
+    result = eye_questions.import_answers(write_answers(tmp_path, {"p1-wall": answer("off", "bluish")}), gate,
+                                          two_wall_bank(), KEY, TODAY)
+    assert result["written"] == 4
+    merged = json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))
+    assert merged["CW7"]["answer"] == "fail" and merged["CW5"]["answer"] == "cant-tell"
+    assert [path.name for path in gate.iterdir()] == ["verdicts.json"]
+
+
+def test_AC_24_1_import_writes_the_files_own_format(tmp_path):
+    gate = make_gate(tmp_path, {"window:example7": {"answer": "accept", "words": "Accept ° ok", "date": "2026-12-03"}})
+    eye_questions.import_answers(write_answers(tmp_path, {}), gate, two_wall_bank(), KEY, TODAY)
+    text = (gate / "verdicts.json").read_text(encoding="utf-8")
+    assert text.endswith("}\n") and '\n "window:example7": {' in text and "°" in text  # indent 1, no \u escapes
+
+
+def test_AC_24_1_import_lists_unknown_question_ids(tmp_path):
+    gate = make_gate(tmp_path, OLD_VERDICTS)
+    answers = write_answers(tmp_path, {"p1-wall": answer("right"), "p2-wall": answer("right"), "p9-ghost": answer("off", "x")})
+    result = eye_questions.import_answers(answers, gate, two_wall_bank(), KEY, TODAY)
+    assert result["unknown"] == ["p9-ghost"] and result["written"] == 4
+    merged = json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))
+    assert set(merged) == {"window:example7", "CW7", "CW5", "MT3", "MT8"}  # no entry for the ghost
+    assert "p9-ghost" not in json.dumps(merged)
+    assert merged["CW7"]["answer"] == "pass"
+
+
+def test_AC_24_1_import_lists_the_questions_he_could_not_see(tmp_path):
+    gate = make_gate(tmp_path)
+    answers = write_answers(tmp_path, {"p1-wall": answer("cant-see"), "p1-sun": answer("not-sure"), "p2-mirror": answer("cant-see")})
+    result = eye_questions.import_answers(answers, gate, two_wall_bank(), KEY, TODAY)
+    assert result["cantSee"] == ["p1-wall", "p2-mirror"]  # bank order; not-sure is no page bug
+    assert json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))["CW7"]["answer"] == "cant-tell"
+
+
+def test_AC_24_1_import_cli_reads_the_pair_key_of_the_run_and_prints_the_result(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path, key={"p1-floor": {"gpu": "right"}})
+    gate = make_gate(tmp_path, OLD_VERDICTS)
+    answers = write_answers(tmp_path, {"p1-floor": answer("right")})
+    code = eye_questions.main(["import", str(answers), "--gate", str(gate), "--run", str(run), "--bank", str(fixture_bank)])
+    assert code == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed == {"written": 4, "unknown": [], "cantSee": []}
+    assert json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))["MT3"]["answer"] == "pass"  # right is the GPU
+
+
+def test_AC_24_1_import_cli_with_no_key_file_leaves_a_pair_unsure(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path, key=None)
+    gate = make_gate(tmp_path)
+    answers = write_answers(tmp_path, {"p1-floor": answer("left")})
+    code = eye_questions.main(["import", str(answers), "--gate", str(gate), "--run", str(run), "--bank", str(fixture_bank)])
+    assert code == 0
+    assert json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))["MT3"]["answer"] == "cant-tell"
+    assert "verdicts-key.json" in capsys.readouterr().err
+
+
+def test_AC_24_1_import_cli_takes_windows_paths(tmp_path, fixture_bank, monkeypatch):
+    run = make_run(tmp_path)
+    gate = make_gate(tmp_path)
+    answers = write_answers(tmp_path, {"p1-wall": answer("right")})
+    seen = []
+    monkeypatch.setattr(eye_questions.compare, "wsl_path", lambda text: (seen.append(text), Path(text.split("|", 1)[1]))[1])
+    code = eye_questions.main(["import", f"C:|{answers}", "--gate", f"C:|{gate}", "--run", f"C:|{run}",
+                               "--bank", f"C:|{fixture_bank}"])
+    assert code == 0 and len(seen) == 4
+    assert (gate / "verdicts.json").is_file()
+
+
+def test_AC_24_1_import_cli_reports_a_bad_answers_file_in_one_line(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path)
+    gate = make_gate(tmp_path)
+    bad = tmp_path / "bad.json"
+    bad.write_text("[1, 2]", encoding="utf-8")
+    assert eye_questions.main(["import", str(bad), "--gate", str(gate), "--run", str(run), "--bank", str(fixture_bank)]) == 1
+    assert "answers" in capsys.readouterr().err
+    assert not (gate / "verdicts.json").exists()
+
+
+# the agreement of the blind AI pass with Suhayb
+
+def test_AC_41_2_agreement_counts_by_subject_and_kind():
+    bank = make_bank()
+    question(bank, "p2-mirror")["boxes"][0]["subject"] = "lamp-lit"
+    key = {"p1-floor": {"gpu": "left"}}
+    ai = {"p2-mirror": answer("right"), "p1-sun": answer("warm"), "p1-floor": answer("not-sure")}
+    human = {"p2-mirror": answer("right"), "p1-sun": answer("warm"), "p1-floor": answer("left")}
+    result = eye_questions.agreement(bank, ai, human, key)
+    assert result["bySubject"]["lamp-lit"] == {"agree": 1, "of": 1}
+    assert result["bySubject"]["sun-patch"] == {"agree": 1, "of": 1}
+    assert "floor" not in result["bySubject"]  # the AI was not sure: counted in neither
+    assert result["byKind"] == {"looks": {"agree": 1, "of": 1}, "which": {"agree": 1, "of": 1}}
+    assert result["aiNotSure"] == ["p1-floor"] and result["disagree"] == []
+    # a differing answer is listed, and still counts in `of`
+    ai["p2-mirror"] = answer("off", "blurred")
+    result = eye_questions.agreement(bank, ai, human, key)
+    assert result["bySubject"]["lamp-lit"] == {"agree": 0, "of": 1}
+    assert result["byKind"]["looks"] == {"agree": 0, "of": 1}
+    assert result["disagree"] == [{"question": "p2-mirror", "ai": "off", "human": "ok"}]
+
+
+def test_AC_41_2_agreement_uses_outcomes_and_the_first_boxs_subject_and_skips_his_unsure():
+    bank = make_bank()
+    question(bank, "p1-sun")["boxes"] = [box(subject="wall-white"), box(label="B", subject="sun-patch")]
+    ai = {"p1-sun": answer("cool"), "p1-wall": answer("right"), "p2-mirror": answer("off", "x")}
+    human = {"p1-sun": answer("white"), "p1-wall": answer("cant-see"), "p2-mirror": answer("not-sure")}
+    result = eye_questions.agreement(bank, ai, human, KEY)
+    # cool and white are both off for an expected "warm": the outcomes are equal
+    assert result["bySubject"] == {"wall-white": {"agree": 1, "of": 1}}
+    assert result["byKind"] == {"which": {"agree": 1, "of": 1}}
+    assert result["aiNotSure"] == [] and result["disagree"] == []  # his unsure and open count nowhere
+
+
+def test_AC_41_2_agreement_lists_ai_cant_see_as_not_sure_and_leaves_open_ones_out():
+    bank = make_bank()
+    ai = {"p1-wall": answer("cant-see"), "p1-sun": answer("not-sure")}
+    human = {"p1-wall": answer("right"), "p1-sun": answer("warm"), "p2-mirror": answer("right")}
+    result = eye_questions.agreement(bank, ai, human, KEY)
+    assert result["aiNotSure"] == ["p1-wall", "p1-sun"]
+    assert result["bySubject"] == {} and result["byKind"] == {}
+
+
+# the CLI: check and agree
+
+def test_AC_41_2_check_cli_prints_a_clean_report_and_exits_0(tmp_path, fixture_bank, monkeypatch, capsys):
+    run = make_run(tmp_path)
+    calls = []
+    monkeypatch.setattr(eye_questions.subject_check, "check_bank", lambda bank, folder: (calls.append((bank, folder)),
+                                                                                         {"failed": [], "toLook": []})[1])
+    assert eye_questions.main(["check", str(run), "--bank", str(fixture_bank)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"errors": [], "failed": [], "toLook": []}
+    assert calls[0][1] == run and calls[0][0]["run"] == "20261203-160240"
+
+
+@pytest.mark.parametrize("report", [{"failed": [{"question": "p1-wall", "label": "A", "subject": "wall-white", "share": 0.1}],
+                                     "toLook": []},
+                                    {"failed": [], "toLook": [{"question": "p1-sun", "label": "A", "subject": "lamp-lit",
+                                                               "crop": "look/boxes/p1-sun-A.png"}]}])
+def test_AC_41_2_check_cli_exits_1_on_a_failed_or_unseen_box(tmp_path, fixture_bank, monkeypatch, capsys, report):
+    run = make_run(tmp_path)
+    monkeypatch.setattr(eye_questions.subject_check, "check_bank", lambda bank, folder: report)
+    assert eye_questions.main(["check", str(run), "--bank", str(fixture_bank)]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["failed"] == report["failed"] and printed["toLook"] == report["toLook"]
+
+
+def test_AC_41_2_check_cli_exits_1_on_a_validation_error_and_does_not_measure(tmp_path, fixture_bank, monkeypatch, capsys):
+    run = make_run(tmp_path)
+    bank = two_wall_bank()
+    question(bank, "p1-wall")["text"] = "CW1: the wall"
+    fixture_bank.write_text(json.dumps(bank), encoding="utf-8")
+    monkeypatch.setattr(eye_questions.subject_check, "check_bank", lambda bank, folder: pytest.fail("measured an invalid bank"))
+    assert eye_questions.main(["check", str(run), "--bank", str(fixture_bank)]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert len(printed["errors"]) == 1 and "p1-wall" in printed["errors"][0]
+
+
+def test_AC_41_2_check_cli_exits_1_when_the_run_folder_is_missing(tmp_path, fixture_bank, capsys):
+    assert eye_questions.main(["check", str(tmp_path / "no-run"), "--bank", str(fixture_bank)]) == 1
+    assert "no-run" in json.loads(capsys.readouterr().out)["errors"][0]
+
+
+def test_AC_41_2_agree_cli_prints_the_agreement(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path)
+    ai = write_answers(tmp_path, {"p1-wall": answer("right"), "p2-wall": answer("off", "x")}, name="ai.json")
+    human = write_answers(tmp_path, {"p1-wall": answer("right"), "p2-wall": answer("right")}, name="human.json")
+    assert eye_questions.main(["agree", str(ai), str(human), "--run", str(run), "--bank", str(fixture_bank)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["byKind"] == {"looks": {"agree": 1, "of": 2}}
+    assert printed["disagree"] == [{"question": "p2-wall", "ai": "off", "human": "ok"}]

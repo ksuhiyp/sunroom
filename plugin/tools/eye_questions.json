@@ -1678,6 +1678,33 @@
        "seen": "2026-12-05"
       }
      ]
+    },
+    {
+     "id": "a9-frame-edge",
+     "kind": "which",
+     "text": "The side edge of the black frame in box A looks:",
+     "rules": [
+      "MT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        150,
+        240,
+        185,
+        345
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "dark, like the rest of the frame",
+      "a little sheen",
+      "a bright silver shine"
+     ],
+     "expected": "a little sheen"
     }
    ]
   },

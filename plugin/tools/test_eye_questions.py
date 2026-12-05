@@ -163,12 +163,40 @@ def test_AC_41_2_a_question_names_only_known_rules_and_criteria():
                                         ("Is the key light too bright?", "key"), ("Does the white point look off?", "white point"),
                                         ("Is the TONE CURVE soft?", "tone curve"), ("Is the roll-off smooth?", "roll-off"),
                                         ("Is the wall albedo right?", "albedo"), ("Has the eye adaptation settled?", "adaptation"),
-                                        ("Is the luminance even?", "luminance")])
+                                        ("Is the luminance even?", "luminance"),
+                                        # spelling variants and plurals (spaced, hyphenated, any case, with an s)
+                                        ("Is the roll off smooth?", "roll-off"), ("Is the ROLL-OFF kind?", "roll-off"),
+                                        ("Is the White-Point warm?", "white point"),
+                                        ("Does the white  point look off?", "white point"),
+                                        ("Is the tone-curve soft?", "tone curve"), ("Are the tone curves alike?", "tone curve"),
+                                        ("Which keys are lit?", "key"), ("Is the key-light harsh?", "key"),
+                                        # rule ids as written, in prose or in brackets
+                                        ("Does TM5 hold?", "TM5"), ("Is the sofa fine (CW1)?", "CW1")])
 def test_AC_41_2_question_text_has_no_rule_id_or_banned_word(text, word):
     bank = make_bank()
     question(bank, "p1-wall")["text"] = text
     lines = problems(bank)
     assert len(lines) == 1 and "p1-wall" in lines[0] and word.lower() in lines[0].lower()
+
+
+def test_AC_41_2_a_rule_id_is_flagged_only_as_a_whole_word():
+    bank = make_bank()
+    question(bank, "p1-wall")["text"] = "Does the SH3D model look right on a HDR10 screen, in 4K or 8K?"
+    eye_questions.validate_bank(bank, RULES, CRITERIA)
+    question(bank, "p1-wall")["text"] = "On a HDR10 screen, does TM5 or CW1: hold?"
+    lines = problems(bank)
+    assert len(lines) == 2 and "TM5" in lines[0] and "CW1" in lines[1]
+
+
+def test_AC_41_2_picture_and_beside_titles_are_held_to_plain_wording():
+    bank = make_bank()
+    bank["pictures"][0]["title"] = "The Fresnel room"
+    lines = problems(bank)
+    assert len(lines) == 1 and lines[0].startswith("p1: title") and "fresnel" in lines[0]
+    bank["pictures"][0]["title"] = "Example7 by day"
+    question(bank, "p1-wall")["beside"] = {"case": "example7-low-sun", "title": "TM5 at a low sun", "boxes": [box()]}
+    lines = problems(bank)
+    assert len(lines) == 1 and "p1/p1-wall" in lines[0] and "beside title" in lines[0] and "TM5" in lines[0]
 
 
 def test_AC_41_2_plain_words_are_whole_words_and_choices_count():
@@ -202,6 +230,7 @@ KIND_FIELD_CASES = {
                  "p1-wall", "rules"),
     "empty-text": (lambda b: question(b, "p1-wall").update(text=" "), "p1-wall", "text"),
     "seen-not-a-date": (lambda b: question(b, "p1-wall")["boxes"][0].update(seen="yesterday"), "p1-wall", "seen"),
+    "seen-impossible-date": (lambda b: question(b, "p1-wall")["boxes"][0].update(seen="2026-13-45"), "p1-wall", "seen"),
     "beside-box-outside": (lambda b: question(b, "p1-wall").update(
         beside={"case": "example7-low-sun", "title": "Low sun", "boxes": [box(rect=(0, 0, 2000, 10))]}), "p1-wall", "box"),
     "column-unknown": (lambda b: question(b, "p1-wall").update(columns=["sepia"]), "p1-wall", "column"),
@@ -273,3 +302,51 @@ def test_AC_41_2_served_lists_question_ids_in_bank_order():
     assert eye_questions.served(bank) == {"CW7": ["p1-wall", "p2-mirror"], "CW5": ["p1-sun"], "MT3": ["p1-floor"],
                                           "MT8": ["p2-mirror"]}
     assert copy.deepcopy(bank) == bank  # served() reads only
+
+
+def test_AC_41_2_not_eye_may_be_null_or_missing_but_not_something_else():
+    bank = make_bank()
+    bank["notEye"] = None
+    eye_questions.validate_bank(bank, RULES, CRITERIA)
+    del bank["notEye"]
+    eye_questions.validate_bank(bank, RULES, CRITERIA)
+    bank["notEye"] = "MT3"
+    lines = problems(bank)
+    assert len(lines) == 1 and "notEye" in lines[0]
+
+
+def test_AC_41_2_a_criterion_without_an_id_is_a_line_not_a_crash():
+    lines = problems(make_bank(), criteria={"criteria": [{"question": "Look."}, "AC-05-2", {"id": "AC-05-2", "question": None}]})
+    assert len(lines) == 2 and all(line.startswith("criteria:") for line in lines)
+
+
+@pytest.mark.parametrize("bank", [[], "bank", None, 3])
+def test_AC_41_2_a_bank_that_is_not_an_object_is_one_line(bank):
+    lines = problems(bank)
+    assert len(lines) == 1 and "bank" in lines[0]
+
+
+ODD_VALUE_CASES = {
+    "unhashable-rule": lambda b: question(b, "p1-wall").update(rules=[["CW7"]]),
+    "unhashable-question-id": lambda b: question(b, "p1-wall").update(id=["x"]),
+    "unhashable-column": lambda b: question(b, "p1-wall").update(columns=[["new"]]),
+    "example-not-an-object": lambda b: question(b, "p1-wall").update(example=5),
+    "example-crop-unhashable": lambda b: question(b, "p1-wall").update(example={"crop": ["x"], "rule": ["CW7"]}),
+    "not-eye-unhashable": lambda b: b.update(notEye=[{"rule": ["MT3"], "why": "x"}, 7]),
+    "choices-not-a-list": lambda b: question(b, "p1-wall").update(choices=5),
+    "which-choices-not-a-list": lambda b: question(b, "p1-sun").update(choices=5),
+    "boxes-hold-nulls": lambda b: question(b, "p1-wall").update(boxes=[None, 4, {}]),
+    "picture-not-an-object": lambda b: b["pictures"].append(7),
+    "question-not-an-object": lambda b: b["pictures"][0]["questions"].append("q"),
+    "beside-not-an-object": lambda b: question(b, "p1-wall").update(beside="low sun"),
+    "pictures-null": lambda b: b.update(pictures=None),
+    "sub-check-null": lambda b: b.update(subjectCheck=None),
+}
+
+
+@pytest.mark.parametrize("name", ODD_VALUE_CASES)
+def test_AC_41_2_odd_values_give_error_lines_not_exceptions(name):
+    bank = make_bank()
+    ODD_VALUE_CASES[name](bank)
+    assert problems(bank)
+    assert isinstance(eye_questions.served(bank), dict)

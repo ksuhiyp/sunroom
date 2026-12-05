@@ -21,9 +21,8 @@ CROPS = Path(__file__).with_name("look_crops.json")
 
 ANSWER_KINDS = ("looks", "which", "pair")
 PLAIN_BANNED = ("fresnel", "albedo", "key", "roll-off", "adaptation", "luminance", "white point", "tone curve")
-RULE_ID = re.compile(r"[A-Z]{2}\d+")
+RULE_ID = re.compile(r"\b[A-Z]{2}\d+\b")  # "CW1:" and "TM5" count, "SH3D" and "HDR10" do not
 PAIR_AGAINST = ("sunflow", "before")
-SWAP_COLUMNS = frozenset(look_pages.COLUMNS) | {"noglow"}  # extra columns a question's swap may show
 SUBJECT_CHECK_KEYS = ("shareMin", "whiteAlbedoMin", "whiteChromaMax", "sunPatchFactor")
 WRAP_MIN = -compare.LOOK_IMAGE_SIZE[0]  # a panorama's box may wrap round its edge by up to one image width (BL-096)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -59,7 +58,8 @@ def served(bank: dict) -> dict[str, list[str]]:
         for question in (picture.get("questions") or []) if isinstance(picture, dict) else []:
             if isinstance(question, dict) and isinstance(question.get("rules"), list):
                 for rule_id in question["rules"]:
-                    result.setdefault(rule_id, []).append(question.get("id"))
+                    if isinstance(rule_id, str):
+                        result.setdefault(rule_id, []).append(question.get("id"))
     return result
 
 
@@ -72,15 +72,20 @@ def _is_text(value) -> bool:
 
 
 def _banned_in(text: str) -> list[str]:
-    """What a viewer's wording must not hold: rule ids as written, and the banned words (single words as whole words,
-    two-word ones as substrings, any case)."""
+    """What a viewer's wording must not hold: rule ids as written, and the banned words as whole words in any case,
+    with an optional plural s, however spaced or hyphenated ("roll off", "White-Point", "tone  curves")."""
     found = RULE_ID.findall(text)
-    lowered = text.lower()
+    plain = re.sub(r"[\s\-]+", " ", text.lower())
     for word in PLAIN_BANNED:
-        hit = word in lowered if " " in word else re.search(rf"\b{re.escape(word)}\b", lowered)
-        if hit:
+        if re.search(rf"\b{re.escape(word.replace('-', ' '))}s?\b", plain):
             found.append(word)
     return found
+
+
+def _check_wording(where: str, text, errors: list[str]) -> None:
+    if isinstance(text, str):
+        for word in _banned_in(text):
+            errors.append(f"{where}: wording {text!r} holds {word!r}, which a viewer should not meet")
 
 
 def _check_boxes(where: str, boxes, errors: list[str]) -> None:
@@ -117,8 +122,10 @@ def _valid_date(text: str) -> bool:
     return True
 
 
-def _check_example(where: str, example, rule_ids: set[str], crops: dict | None, errors: list[str]) -> None:
-    if not (isinstance(example, dict) and _is_text(example.get("crop")) and example.get("rule") in rule_ids):
+def _check_example(where: str, example, known_ids: set[str], crops: dict | None, errors: list[str]) -> None:
+    crop_id = example.get("crop") if isinstance(example, dict) else None
+    rule_id = example.get("rule") if isinstance(example, dict) else None
+    if not (_is_text(crop_id) and isinstance(rule_id, str) and rule_id in known_ids):
         errors.append(f"{where}: example must be {{\"crop\": a crop id, \"rule\": a rule id}}, not {example!r}")
         return
     if crops is None:
@@ -132,7 +139,7 @@ def _check_example(where: str, example, rule_ids: set[str], crops: dict | None, 
         errors.append(f"{where}: example crop {example['crop']!r} teaches no pass and fail for {example['rule']}")
 
 
-def _check_question(picture_id: str, question, rule_ids: set[str], crops: dict | None, seen_ids: set,
+def _check_question(picture_id: str, question, known_ids: set[str], crops: dict | None, seen_ids: set,
                     errors: list[str]) -> None:
     if not isinstance(question, dict):
         errors.append(f"{picture_id}: a question must be an object")
@@ -143,25 +150,25 @@ def _check_question(picture_id: str, question, rule_ids: set[str], crops: dict |
         errors.append(f"{picture_id}: a question has no id")
     elif question_id in seen_ids:
         errors.append(f"{where}: duplicate question id")
-    seen_ids.add(question_id)
+    else:
+        seen_ids.add(question_id)
     kind = question.get("kind")
     if kind not in ANSWER_KINDS:
         errors.append(f"{where}: kind must be one of {', '.join(ANSWER_KINDS)}, not {kind!r}")
     if not _is_text(question.get("text")):
         errors.append(f"{where}: text is empty")
-    for text in [question.get("text"), *(question.get("choices") or [])]:
-        if isinstance(text, str):
-            for word in _banned_in(text):
-                errors.append(f"{where}: wording {text!r} holds {word!r}, which a viewer should not meet")
+    choices = question.get("choices")
+    for text in [question.get("text"), *(choices if isinstance(choices, list) else [])]:
+        _check_wording(where, text, errors)
     rules = question.get("rules")
     if not (isinstance(rules, list) and rules):
         errors.append(f"{where}: rules must name at least one rule or criterion")
     else:
         for rule_id in rules:
-            if rule_id not in rule_ids:
+            if not isinstance(rule_id, str) or rule_id not in known_ids:
                 errors.append(f"{where}: unknown rule or criterion {rule_id!r}")
     _check_boxes(where, question.get("boxes"), errors)
-    choices, expected = question.get("choices"), question.get("expected")
+    expected = question.get("expected")
     if kind == "which":
         if not (isinstance(choices, list) and len(choices) >= 2 and all(_is_text(choice) for choice in choices)):
             errors.append(f"{where}: a 'which' question needs choices, at least two")
@@ -182,6 +189,7 @@ def _check_question(picture_id: str, question, rule_ids: set[str], crops: dict |
         if not (isinstance(beside, dict) and _is_text(beside.get("case")) and _is_text(beside.get("title"))):
             errors.append(f"{where}: beside needs a case and a title")
         else:
+            _check_wording(f"{where}: beside title", beside["title"], errors)
             _check_boxes(f"{where}: beside", beside.get("boxes"), errors)
     if "columns" in question:
         columns = question["columns"]
@@ -189,29 +197,41 @@ def _check_question(picture_id: str, question, rule_ids: set[str], crops: dict |
             errors.append(f"{where}: columns must be a list")
         else:
             for column in columns:
-                if column not in SWAP_COLUMNS:
+                if not isinstance(column, str) or column not in look_pages.COLUMNS:
                     errors.append(f"{where}: unknown column {column!r}")
     if "example" in question:
-        _check_example(where, question["example"], rule_ids, crops, errors)
+        _check_example(where, question["example"], known_ids, crops, errors)
 
 
 def validate_bank(bank: dict, rules: list[look_pages.Rule], criteria: dict, *, crops: dict | None = None) -> None:
     """Raises ValueError listing every problem of `bank`, one line each (`picture/question: ...`). `crops`, the look
     crops, when given, also checks each `example` against them."""
+    if not isinstance(bank, dict):
+        raise ValueError(f"bank: must be a JSON object, not {type(bank).__name__}")
     errors: list[str] = []
     rule_ids = {rule.id for rule in rules}
-    criterion_ids = {criterion["id"] for criterion in criteria.get("criteria", [])}
-    known = rule_ids | criterion_ids
+    asked_criteria = {}  # criterion id -> True when it has a question to ask
+    for criterion in criteria.get("criteria", []):
+        if isinstance(criterion, dict) and _is_text(criterion.get("id")):
+            asked_criteria[criterion["id"]] = bool(criterion.get("question"))
+        else:
+            errors.append(f"criteria: a criterion has no id: {criterion!r}")
+    known = rule_ids | set(asked_criteria)
     if not _is_text(bank.get("run")):
         errors.append("bank: run is empty")
     settings = bank.get("subjectCheck")
     if not isinstance(settings, dict) or not all(_is_number(settings.get(key)) for key in SUBJECT_CHECK_KEYS):
         errors.append(f"bank: subjectCheck needs numbers for {', '.join(SUBJECT_CHECK_KEYS)}")
-    not_eye = bank.get("notEye", [])
+    not_eye = bank.get("notEye")
+    if not_eye is None:
+        not_eye = []
+    elif not isinstance(not_eye, list):
+        errors.append("notEye: must be a list (or null)")
+        not_eye = []
     not_eye_ids = set()
     for entry in not_eye:
         rule_id = entry.get("rule") if isinstance(entry, dict) else None
-        if rule_id not in rule_ids:
+        if not isinstance(rule_id, str) or rule_id not in rule_ids:
             errors.append(f"notEye: {rule_id!r} is not a rule of the rulebook")
             continue
         not_eye_ids.add(rule_id)
@@ -233,6 +253,7 @@ def validate_bank(bank: dict, rules: list[look_pages.Rule], criteria: dict, *, c
         for name in ("case", "title"):
             if not _is_text(picture.get(name)):
                 errors.append(f"{picture_id}: {name} is empty")
+        _check_wording(f"{picture_id}: title", picture.get("title"), errors)
         asked = picture.get("questions")
         if not (isinstance(asked, list) and asked):
             errors.append(f"{picture_id}: questions must be a non-empty list")
@@ -243,8 +264,8 @@ def validate_bank(bank: dict, rules: list[look_pages.Rule], criteria: dict, *, c
     for rule in rules:
         if rule.eye and rule.id not in asked_for and rule.id not in not_eye_ids:
             errors.append(f"rule {rule.id} ({rule.title}) is neither asked nor in notEye")
-    for criterion in criteria.get("criteria", []):
-        if criterion.get("question") and criterion["id"] not in asked_for:
-            errors.append(f"criterion {criterion['id']} has a question to ask but no question serves it")
+    for criterion_id, has_question in asked_criteria.items():
+        if has_question and criterion_id not in asked_for:
+            errors.append(f"criterion {criterion_id} has a question to ask but no question serves it")
     if errors:
         raise ValueError("\n".join(errors))

@@ -4452,7 +4452,37 @@ BL-136 (this plan's item, in plan, slot P2-9), BL-137 (a camera that shows a she
 (`config/gate-criteria.json`'s AC-17-1 question text says no case uses the aerial camera, but alps-hotel's camera is `top`; P3),
 BL-139 (`verdict_page` leaves stale files in `look/img` and `look/boxes` on rebuild; P3).
 
+### The re-ask (6 Dec 2026)
+
+Suhayb answered the page on the dry run `20261203-160240` (build `afeca38508f8`; saved `answers-20261203-160240.json`, 64 of 65
+answered, `a9-frame` left blank). Three answers had words pointing at another problem than the question's; asked as multiple
+choice, he ruled: `e7-edges` no haze, the frames do not read as metal (a metal finding, into BL-110); `mfn-fill` the plant's far
+side is too bright, not black (LT7 passes; finding BL-145); `tf-chair` looks a normal white chair (pass). The corrected file is
+`<run>/look/answers-suhayb.json`, imported with `eye_questions.py import` into the dry-run gate's `verdicts.json` (backup
+`verdicts-20261203.json`; `unknown` and `cantSee` empty, so Step 4 had nothing to re-ask), and `gate_check.py --only page` rebuilt the
+page.
+
+| | Rules |
+| --- | --- |
+| Fail, held from the dry run (7) | CW1, CW2, CW7, MT3, MT4, MT7, IQ6 |
+| Fail, new (6) | CW6, LT3 (one question, BL-140), EX2 (BL-141), LT1 (BL-142), IQ4 (BL-143), IQ8 (BL-144) |
+| Dry-run fail, now pass (4) | TM6, MT5, MT6, LT2 |
+| Undecided, Not sure (5) | EX1, MT1 (dry-run fails), CW5, CW8, TM3 |
+| Pass | 26 of the 44 EYE rules |
+
+13 eye fails, the same count as the dry run, so the kill criterion (more than 3 by 12 Dec 2026) is still over. The pair
+(`mf-floor-pair`) was answered for SunFlow's floor: evidence under MT3. CW7 now fails on Modern Flat's table top (black, its edges
+grey), not on Example7's bricks, which passed.
+
+**Agreement with the blind AI pass** (`eye_questions.py agree`, against the corrected file): 40 of 57 answers both gave (70 %); by
+kind looks 31 of 45, which 9 of 11, pair 0 of 1. By subject: fabric 6/7, wall 7/9, whole-frame 6/9, glass 5/8, floor 2/5, wood 3/3,
+shade 3/3, wall-white 2/3, sun-patch 2/2, shadow-contact 1/2, plant, mirror, window-view 1/1, brick, ceiling-join, metal 0/1. The
+AI said Not sure on `dof-contact` and `a9-marble`. No subject or kind reaches 90 % on at least 5 questions, so under the plan's
+rule the AI answers nothing at the real gate: every eye verdict stays Suhayb's. The AI was harsher on brightness and light spread
+(`e7-spread`, `e7n-pools`, `l7d-white`, `a9-glare`) and missed what Suhayb saw in materials (`mf-chrome`, `p7-door-shine`,
+`mf-colours`, `tf-stripes`).
+
 ### What stays
 
-- **Not yet:** Suhayb's answers (the page opens with Win+R: `%LOCALAPPDATA%\Sunroom\compare\<run>\look\verdicts.html`), the import,
-  the blind AI pass, the fail list and P2-9's sizing (part 2), the checkpoint and the merge.
+- **Not yet:** P2-9's sizing against the 13 fails (part 2), the checkpoint and the merge. The answers, the import, the blind AI
+  pass and the fail list are done (The re-ask, above).

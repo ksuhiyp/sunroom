@@ -102,20 +102,23 @@ def _whole_frame_share(layers: Layers, box) -> float:
 
 
 def _boxes(question: dict):
-    """(case, box entry) of every box a question holds: its own on the picture's case, those of `beside` on its own."""
+    """(case, box entry, is beside) of every box a question holds: its own on the picture's case (case None), those of
+    `beside` on its own case."""
     for entry in question.get("boxes") or []:
-        yield None, entry
+        yield None, entry, False
     beside = question.get("beside")
     if isinstance(beside, dict):
         for entry in beside.get("boxes") or []:
-            yield beside.get("case"), entry
+            yield beside.get("case"), entry, True
 
 
 def check_bank(bank: dict, run: Path) -> dict:
     """Measures every MEASURED box of `bank` on the layers of its case in the run folder `run`. `failed` lists each box
     whose share is below `subjectCheck.shareMin`, and each `whole-frame` box that is not the whole image (its share is
     how much it overlaps the frame); `toLook` lists every other LOOKED box whose `seen` is null, with the crop
-    `verdict_page.py` writes for it (relative to `run`). A case's layers are read once, and only when a box needs them."""
+    `verdict_page.py` writes for it (relative to `run`: `look/boxes/<question>-<label>.png`, and for a `beside` box
+    `look/boxes/<question>-beside-<label>.png`, so it never meets a box of the question's own with the same label).
+    A case's layers are read once, and only when a box needs them."""
     run = Path(run)
     values = bank["subjectCheck"]
     cache: dict[str, Layers] = {}
@@ -128,7 +131,7 @@ def check_bank(bank: dict, run: Path) -> dict:
     failed, to_look = [], []
     for picture in bank.get("pictures") or []:
         for question in picture.get("questions") or []:
-            for case, entry in _boxes(question):
+            for case, entry, is_beside in _boxes(question):
                 kind, label = entry["subject"], entry["label"]
                 where = {"question": question["id"], "label": label, "subject": kind}
                 if kind in MEASURED:
@@ -140,5 +143,6 @@ def check_bank(bank: dict, run: Path) -> dict:
                     if share < 1.0:
                         failed.append({**where, "share": share})
                 elif entry.get("seen") is None:
-                    to_look.append({**where, "crop": f"{CROP_FOLDER}/{question['id']}-{label}.png"})
+                    stem = f"{question['id']}-beside-{label}" if is_beside else f"{question['id']}-{label}"
+                    to_look.append({**where, "crop": f"{CROP_FOLDER}/{stem}.png"})
     return {"failed": failed, "toLook": to_look}

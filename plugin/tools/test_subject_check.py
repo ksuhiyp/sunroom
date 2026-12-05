@@ -143,3 +143,14 @@ def test_AC_41_2_check_bank_holds_a_whole_frame_box_to_the_whole_image(tmp_path)
     assert [(entry["label"], entry["subject"]) for entry in report["failed"]] == [("whole", "whole-frame")]
     assert report["failed"][0]["share"] == pytest.approx(0.5)  # box and frame overlap on half of their union
     assert report["toLook"] == []
+
+
+def test_AC_41_2_a_beside_box_has_its_own_crop_name(tmp_path):
+    write_case(tmp_path, "kitchen")
+    write_case(tmp_path, "hall")
+    own = [{"label": "left", "box": [0, 0, 32, 48], "subject": "mirror", "seen": None}]
+    beside = {"case": "hall", "title": "Hall", "boxes": [
+        {"label": "left", "box": [0, 0, 32, 48], "subject": "mirror", "seen": None},
+        {"label": "seen", "box": [32, 0, 64, 48], "subject": "mirror", "seen": "2026-12-06"}]}
+    report = subject_check.check_bank(bank_with(own, beside), tmp_path)
+    assert [entry["crop"] for entry in report["toLook"]] == ["look/boxes/q1-left.png", "look/boxes/q1-beside-left.png"]

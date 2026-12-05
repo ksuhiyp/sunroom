@@ -634,3 +634,26 @@ def test_AC_24_1_the_eye_round_points_only_at_a_page_that_exists(setup, bank):
     gone.record = gate_check.load_record(ctx.gate)
     gate_check.run_gate(gone, only=("page",))
     assert gate_check.load_record(ctx.gate)["steps"]["page"]["outputs"]["eyeBank"] == "no verdicts.html"
+
+
+def test_AC_24_1_a_page_in_the_run_folder_counts_though_the_record_names_none(setup, bank):
+    """A gate record whose look-pages step has no `verdicts` output (the page was built by hand, or by an older gate)
+    still points the eye-round at `<run>/look/verdicts.html` when that file exists."""
+    ctx = setup()
+    assert gate_check.run_gate(ctx) == 0
+    record = gate_check.load_record(ctx.gate)
+    run = Path(record["steps"]["renders"]["outputs"]["run"])
+    del record["steps"]["look-pages"]["outputs"]["verdicts"]
+    (run / "look").mkdir(parents=True, exist_ok=True)
+    (run / "look" / "verdicts.html").write_text("<html></html>", encoding="utf-8")
+    again = setup()
+    again.record = record
+    assert gate_check.run_gate(again, only=("page",)) == 0
+    assert gate_check.load_record(ctx.gate)["steps"]["page"]["outputs"]["eyeBank"] == "used"
+    assert [q["id"] for q in json.loads((ctx.gate / "questions.json").read_text(encoding="utf-8"))
+            if q["kind"] in ("eye", "criterion")] == ["eye-round"]
+    (run / "look" / "verdicts.html").unlink()  # neither the record nor the folder has one
+    gone = setup()
+    gone.record = record
+    gate_check.run_gate(gone, only=("page",))
+    assert gate_check.load_record(ctx.gate)["steps"]["page"]["outputs"]["eyeBank"] == "no verdicts.html"

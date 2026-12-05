@@ -355,6 +355,8 @@ def _detail(question: dict, answer: dict | None, result: str, key: dict) -> str:
         gpu = (key.get(question["id"]) or {}).get("gpu")
         no_key = question["kind"] == "pair" and choice in PAIR_SIDES and gpu not in PAIR_SIDES
         text = "no pair key, so the sides are unknown" if no_key else "not sure"
+    elif question["kind"] == "pair" and result == "ok":
+        text = "picked the GPU render"
     else:
         text = "not answered"
     return f"{text}; {words}" if words else text
@@ -366,7 +368,11 @@ def to_verdicts(bank: dict, answers: dict, key: dict, today: str) -> dict:
     answers file's own mapping, question id -> `{"choice", "words", "at"}`; a question with no answer is `open`.
     A rule's deciding questions are its non-pair questions, or, when it has none, its pair questions. It `fail`s when
     any is off, else is `cant-tell` when any is `cant-see`, `unsure` or `open`, else `pass`; words name each question
-    that decided it (picture title, question text, what he said), joined by ` | `."""
+    that decided it (picture title, question text, what he said), joined by ` | `. A rule with deciding non-pair
+    questions that is also served by pair questions adds, whatever its answer, one `evidence: <picture title>, <question
+    text>: picked the GPU render` (or `picked SunFlow`, `picked the earlier GPU render`, `not sure`, ...) for each pair
+    he answered (spec §4.4: the pair is evidence on the gate page and decides nothing there); an unanswered pair adds
+    nothing."""
     index = _questions(bank)
     verdicts = {}
     for entry in bank.get("notEye") or []:
@@ -377,18 +383,24 @@ def to_verdicts(bank: dict, answers: dict, key: dict, today: str) -> dict:
             or [(picture, question) for picture, question in asked if question["kind"] == "pair"]
         results = [(picture, question, outcome(question, answers.get(question["id"]), key))
                    for picture, question in deciding]
+        evidence = [(picture, question, outcome(question, answers.get(question["id"]), key))
+                    for picture, question in asked if question["kind"] == "pair" and (picture, question) not in deciding]
 
         def said(wanted) -> str:
-            return " | ".join(f"{picture['title']}, {question['text']}: "
-                              f"{_detail(question, answers.get(question['id']), result, key)}"
-                              for picture, question, result in results if result in wanted)
+            parts = [f"{picture['title']}, {question['text']}: "
+                     f"{_detail(question, answers.get(question['id']), result, key)}"
+                     for picture, question, result in results if result in wanted]
+            parts += [f"evidence: {picture['title']}, {question['text']}: "
+                      f"{_detail(question, answers.get(question['id']), result, key)}"
+                      for picture, question, result in evidence if result != "open"]
+            return " | ".join(parts)
 
         if any(result == "off" for _, _, result in results):
             verdicts[rule_id] = {"answer": "fail", "words": said(("off",)), "date": today}
         elif any(result in UNDECIDED for _, _, result in results):
             verdicts[rule_id] = {"answer": "cant-tell", "words": said(UNDECIDED), "date": today}
         else:
-            verdicts[rule_id] = {"answer": "pass", "words": "", "date": today}
+            verdicts[rule_id] = {"answer": "pass", "words": said(()), "date": today}
     return verdicts
 
 
@@ -443,7 +455,8 @@ def import_answers(answers_path: Path, gate: Path, bank: dict, key: dict, today:
     day backs the old one up (`_back_up`). Answers for questions the bank does not hold are ignored. `run`, when given,
     must be the answers' own run, and the gate folder must exist, else ValueError and nothing is written. Returns
     `{"written": n, "unknown": [ids the bank does not hold], "cantSee": [ids of questions he could not see: a page bug
-    to fix before the re-ask]}`."""
+    to fix before the re-ask]}`. When the file leaves any of the bank's questions unanswered, one line on stderr says
+    how many ("N of M questions unanswered; their rules become can't-tell"); the import still goes ahead."""
     data = read_answers(answers_path, run)
     if not Path(gate).is_dir():
         raise ValueError(f"gate folder {gate} does not exist")
@@ -453,6 +466,10 @@ def import_answers(answers_path: Path, gate: Path, bank: dict, key: dict, today:
     verdicts = to_verdicts(bank, known, key, today)
     cant_see = [question_id for question_id, (_, asked) in index.items()
                 if outcome(asked, known.get(question_id), key) == "cant-see"]
+    open_count = sum(outcome(asked, known.get(question_id), key) == "open" for question_id, (_, asked) in index.items())
+    if open_count:  # still imported: a rule with an unanswered question is can't-tell, which he may not have meant
+        print(f"eye_questions: {open_count} of {len(index)} questions unanswered; their rules become can't-tell",
+              file=sys.stderr)
     path = Path(gate) / "verdicts.json"
     existing = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if not isinstance(existing, dict):

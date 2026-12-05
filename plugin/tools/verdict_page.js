@@ -32,7 +32,8 @@
     return {};
   }
 
-  // data: the page's embedded JSON {run, build, pictures: [{id, questions: [{id, kind, choices}]}]}.
+  // data: the page's embedded JSON {run, build, pictures: [{id, questions: [{id, kind, choices, sig}]}]}. A question's
+  // `sig` says what it asks (verdict_page.py); an answer is kept with the sig it was given to.
   // storage: getItem/setItem (window.localStorage). now: a clock, for the tests only.
   function create(data, storage, now) {
     var clock = now || function () { return new Date(); };
@@ -47,10 +48,11 @@
     var dropped = 0;
     var kept = stored.answers !== null && typeof stored.answers === "object" && !Array.isArray(stored.answers) ? stored.answers : {};
     Object.keys(kept).forEach(function (id) {
-      // A rebuild keeps an answer while its question is on the page and still offers the choice; the rest is dropped.
+      // A rebuild keeps an answer while its question is on the page, still offers the choice and still asks the same
+      // thing (equal sig, so a reworded question or a moved box starts unanswered); the rest is dropped.
       var question = questions[id];
-      if (question && isEntry(kept[id]) && offered(question).indexOf(kept[id].choice) >= 0) {
-        given[id] = { choice: kept[id].choice, words: typeof kept[id].words === "string" ? kept[id].words : "", at: kept[id].at };
+      if (question && isEntry(kept[id]) && offered(question).indexOf(kept[id].choice) >= 0 && kept[id].sig === question.sig) {
+        given[id] = { choice: kept[id].choice, words: typeof kept[id].words === "string" ? kept[id].words : "", at: kept[id].at, sig: question.sig };
       } else {
         dropped += 1;
       }
@@ -84,7 +86,7 @@
       if (offered(question).indexOf(choice) < 0) {
         throw new Error("question " + questionId + " does not offer " + choice);
       }
-      given[questionId] = { choice: choice, words: words === undefined || words === null ? "" : String(words), at: clock().toISOString() };
+      given[questionId] = { choice: choice, words: words === undefined || words === null ? "" : String(words), at: clock().toISOString(), sig: question.sig };
       save();
     };
 

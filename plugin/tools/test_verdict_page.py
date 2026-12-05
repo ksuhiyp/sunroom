@@ -233,14 +233,16 @@ def test_AC_41_2_the_blind_file_holds_no_answer_or_rule(tmp_path):
             for item in value:
                 yield from keys(item)
 
-    assert not {"expected", "rules", "seen", "gpu", "against", "key"} & set(keys(blind))
+    assert not {"expected", "rules", "seen", "gpu", "against", "key", "sig"} & set(keys(blind))
     assert not re.findall(r"\b[A-Z]{2}\d+\b", raw) and eye_questions._banned_in(raw) == []
     assert '"warm"' in raw and "Which looks more like a real room?" in raw  # a choice and a text are there
     first = blind["pictures"][0]
     wall = first["questions"][0]
     assert wall == {"id": "c1-wall", "kind": "looks", "text": "The wall in box A: does it look right?", "boxes": ["A"],
                     "frames": wall["frames"], "crops": {"A": "boxes/c1-wall-A.png"}}
-    assert wall["frames"]["new"] == "img/v-c1-new.png" and "yafaray" in wall["frames"] and "frames" not in first
+    # the frames are numbered, not named: no column name for a pair's crops to be matched against (the files are the same)
+    assert list(wall["frames"]) == ["frame-1", "frame-2", "frame-3", "frame-4"] and "frames" not in first
+    assert list(wall["frames"].values()) == [f"img/v-c1-{column}.png" for column in ("new", "sunflow", "yafaray", "unbalanced")]
     pair = first["questions"][2]  # a pair: its images and nothing a column or a crop is named by
     assert set(pair) == {"id", "kind", "text", "boxes", "images"} and pair["boxes"] == ["A", "B"]
     assert set(pair["images"]["A"]) == {"left", "right", "leftZoom", "rightZoom"}
@@ -253,9 +255,50 @@ def test_AC_41_2_the_blind_file_holds_no_answer_or_rule(tmp_path):
             for path in [*entry.get("frames", {}).values(), *entry.get("crops", {}).values(),
                          *(p for sides in entry.get("images", {}).values() for p in sides.values())]:
                 assert (out / path).is_file(), path
-    assert "yafaray" not in blind["pictures"][1]["questions"][0]["frames"]  # a missing column is left out
+    assert list(blind["pictures"][1]["questions"][0]["frames"]) == ["frame-1", "frame-2"]  # a missing column is left out
+    columns = {"new", "sunflow", "yafaray", "before", "noglow", "unbalanced", "today", "other"}
+    assert not columns & set(keys(blind))  # no column name as a key anywhere in the blind file
+    beside = blind["pictures"][1]["questions"][0]["beside"]
+    assert list(beside["frames"]) == ["frame-1", "frame-2", "frame-3"]
+    assert blind["pictures"][0]["questions"][1]["frames"] == wall["frames"]  # the picture's frames, numbered the same
     assert blind["pictures"][1]["questions"][0]["beside"]["title"] == "The same room by day"
     assert "beside" not in pair and "frames" not in pair and "crops" not in pair
+
+
+def sigs(tmp_path, bank):
+    return {qid: q["sig"] for qid, q in questions(page_data(build(tmp_path, bank=bank)[1])).items()}
+
+
+def test_AC_41_2_each_question_has_a_sig_of_what_it_asks(tmp_path):
+    """The page keeps an answer only for the question it was given to: `sig`, 12 hex of SHA-256 over what the question
+    asks (text, kind, boxes with their subject, a beside picture's boxes, choices, `against`, `columns`), never the
+    expected answer, the rules or the day a box was seen."""
+    base = sigs(tmp_path / "base", make_bank())
+    assert all(re.fullmatch(r"[0-9a-f]{12}", value) for value in base.values()) and len(set(base.values())) == len(base)
+    assert sigs(tmp_path / "same", make_bank()) == base  # the same bank gives the same sigs
+
+    def changed(edit):
+        bank = make_bank()
+        edit(bank["pictures"][0]["questions"])
+        return sigs(tmp_path / f"c{len(list(tmp_path.iterdir()))}", bank)
+
+    def only_c1(edit):  # the sigs that moved when question list 0 was edited
+        return {qid for qid, value in changed(edit).items() if value != base[qid]}
+
+    assert only_c1(lambda qs: qs[0]["boxes"][0].update(box=[3, 2, 30, 20])) == {"c1-wall"}  # a box moved
+    assert only_c1(lambda qs: qs[0]["boxes"][0].update(subject="floor")) == {"c1-wall"}
+    assert only_c1(lambda qs: qs[0]["boxes"][0].update(label="Z")) == {"c1-wall"}
+    assert only_c1(lambda qs: qs[0].update(text="The wall in box A: is it right?")) == {"c1-wall"}
+    assert only_c1(lambda qs: qs[1].update(choices=["white", "warm", "hot"])) == {"c1-sun"}
+    assert only_c1(lambda qs: qs[1].update(columns=["noglow"])) == {"c1-sun"}
+    assert only_c1(lambda qs: qs[2].update(against="before")) == {"c1-pair"}
+    # what decides an answer, or only dates and files a box, leaves the sig alone
+    assert only_c1(lambda qs: qs[1].update(expected="cool")) == set()  # so the sig never gives the answer away
+    assert only_c1(lambda qs: qs[0].update(rules=["MT3"])) == set()
+    assert only_c1(lambda qs: qs[0]["boxes"][0].update(seen="2026-12-06")) == set()
+    bank = make_bank()
+    bank["pictures"][1]["questions"][0]["beside"]["boxes"][0]["box"] = [5, 4, 24, 24]  # a beside box moved
+    assert {qid for qid, value in sigs(tmp_path / "beside", bank).items() if value != base[qid]} == {"c2-floor"}
 
 
 def key_of(out):

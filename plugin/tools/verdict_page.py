@@ -8,6 +8,7 @@ Written into `out` (`<run>/look/`):
 
 - `verdicts.html`, with its data in `<script type="application/json" id="verdict-data">` (every `<` as `\\u003c`). The
   data holds what the page shows and nothing that decides an answer: no rule, no expected answer, no `seen`, no pair key;
+  each question has a `sig` (`question_sig`) that keeps an answer from carrying over to a question that changed;
 - `img/v-<picture>-<column>.png`: the picture's whole frames at 1x, GPU new, SunFlow, YafaRay, GPU before and the extra
   `columns` its questions list; a `beside` case's frames are `img/v-<case>-<column>.png`. A column the case lacks has no
   file: the page shows "not available: <reason>" in its place (`unavailable` in the result lists them);
@@ -23,9 +24,10 @@ Written into `out` (`<run>/look/`):
 - `verdicts-key.json`: `{question id: {"gpu": "left" | "right"}}` for each pair question, one bit of SHA-256 of
   "<seed>:<question id>": what `eye_questions` reads to judge a pair answer;
 - `verdicts-blind.json`: the blind AI pass's input (Task 9): per picture its title and, per question, its id, kind, text,
-  box labels and `choices` (a `which` question's); an ordinary question also lists its picture's whole frames (`frames`)
-  and its box crops (`crops`), a pair question only `images` (left, right and their zooms), so the pair's input names
-  neither a column nor a crop. Never an expected answer, a rule, `seen`, the pair key or a verdict.
+  box labels and `choices` (a `which` question's); an ordinary question also lists its picture's whole frames (`frames`,
+  keyed `frame-1`, `frame-2`, ... in the page's order, never by column) and its box crops (`crops`), a pair question
+  only `images` (left, right and their zooms), so the pair's input names neither a column nor a crop. Never an expected
+  answer, a rule, `seen`, the pair key, a `sig` or a verdict.
 
 The `build` id is the first 12 hex digits of SHA-256 of the bank's file bytes (`bank_file`; without it the bank's JSON) plus
 the run folder's name, so an answers file says which bank and run it answers. Usage:
@@ -70,6 +72,24 @@ def pair_key(bank: dict, seed: int) -> dict:
     ids = [q["id"] for picture in bank["pictures"] for q in picture["questions"] if q["kind"] == "pair"]
     return {question: {"gpu": ("left", "right")[hashlib.sha256(f"{seed}:{question}".encode("utf-8")).digest()[0] & 1]}
             for question in ids}
+
+
+def question_sig(question: dict) -> str:
+    """The first 12 hex digits of SHA-256 over what `question` asks: its text, kind, boxes (label, rectangle and subject),
+    a `beside` picture's case and boxes, `choices`, `against` and `columns` as the bank gives them. Never the expected
+    answer, the rules or the day a box was seen: the page data holds nothing that decides an answer, and a changed
+    `expected` does not change what the question asks. The page keeps an answer with its question's sig and drops it
+    when a rebuild's sig differs, so an answer never carries over to a question that was reworded or whose box moved."""
+    def boxes(listed):
+        return [{"label": entry["label"], "box": entry["box"], "subject": entry["subject"]} for entry in listed]
+
+    asked = {"text": question["text"], "kind": question["kind"], "boxes": boxes(question["boxes"]),
+             "choices": question.get("choices"), "against": question.get("against"),
+             "columns": question.get("columns")}
+    if "beside" in question:
+        asked["beside"] = {"case": question["beside"]["case"], "boxes": boxes(question["beside"]["boxes"])}
+    canonical = json.dumps(asked, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
 
 def downloads_folder(page: str) -> str:
@@ -206,7 +226,7 @@ class _Builder:
 
     def question(self, picture: dict, question: dict) -> dict:
         case = self.case(picture["case"])
-        shown = {"id": question["id"], "kind": question["kind"], "text": question["text"]}
+        shown = {"id": question["id"], "kind": question["kind"], "text": question["text"], "sig": question_sig(question)}
         if question["kind"] == "which":
             shown["choices"] = list(question["choices"])
         boxes = self.boxes(case, question["id"], question["boxes"], "", picture["id"], question["kind"] != "pair")
@@ -264,10 +284,12 @@ def _urls(value):
 
 def _blind(data: dict) -> dict:
     """The blind pass's input, made from the page data: it holds no answer, rule, `seen` or key to leave out. Each
-    question carries everything it may be answered from: an ordinary one its picture's whole frames and its box crops, a
-    pair only its images, named by their side, so nothing the question lists can be matched with a pair's side."""
-    def paths(frame):
-        return {column: found["src"] for column, found in frame["frames"].items() if "src" in found}
+    question carries everything it may be answered from: an ordinary one its picture's whole frames (`frame-1`, `frame-2`,
+    ... in the page's order, a missing column left out) and its box crops, a pair only its images, named by their side,
+    so nothing the question lists can be matched with a pair's side."""
+    def paths(frame):  # numbered, never named by column: a column name would let a pair's crops be matched to a frame
+        return {f"frame-{number}": found["src"] for number, found in enumerate(
+            (found for found in frame["frames"].values() if "src" in found), 1)}
 
     def crops(boxes):
         return {box["label"]: box["zoom"] for box in boxes}

@@ -580,8 +580,9 @@ def _previous_rollup(ctx: Context) -> dict | None:
 def _eye_bank(ctx: Context, entry: dict) -> dict | None:
     """The question bank the page's questions are built from, or None (recorded in the step's outputs as `eyeBank`:
     `used`; `missing` while the bank is not written; `invalid: <first line>` when it fails its validation, which the
-    look-pages step has recorded too; `no verdicts.html` when that step wrote no page (it failed, or the file is gone),
-    so the eye-round never points at a page that does not exist). The page is still written, its eye questions asked
+    look-pages step has recorded too; `no verdicts.html` when neither the page that step recorded nor
+    `<run>/look/verdicts.html` exists (it failed, or the file is gone), so the eye-round never points at a page that does
+    not exist). The page is still written, its eye questions asked
     one by one as before."""
     import eye_questions
     path = _bank_path()
@@ -593,8 +594,11 @@ def _eye_bank(ctx: Context, entry: dict) -> dict | None:
     except ValueError as error:
         entry["outputs"]["eyeBank"] = f"invalid: {str(error).splitlines()[0] if str(error) else 'no reason given'}"
         return None
-    written = ctx.record.get("steps", {}).get("look-pages", {}).get("outputs", {}).get("verdicts")
-    if not (written and Path(written).is_file()):
+    steps = ctx.record.get("steps", {})
+    written = steps.get("look-pages", {}).get("outputs", {}).get("verdicts")
+    run = steps.get("renders", {}).get("outputs", {}).get("run")
+    in_run = bool(run) and (Path(run) / "look" / "verdicts.html").is_file()  # built by hand or by an older gate
+    if not ((written and Path(written).is_file()) or in_run):
         entry["outputs"]["eyeBank"] = "no verdicts.html"
         return None
     entry["outputs"]["eyeBank"] = "used"

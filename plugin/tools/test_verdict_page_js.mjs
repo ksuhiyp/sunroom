@@ -232,3 +232,39 @@ test("a dropped answer leaves the store with the next answer or move", () => {
   VerdictState.create(data(), byMove).next();
   assert.deepStrictEqual(stored(byMove), ["q1"]);
 });
+
+test("a rebuild drops an answer whose question changed (its sig differs) and keeps one that did not", () => {
+  const VerdictState = load();
+  const storage = memoryStorage();
+  const asked = (sigs) => data({ pictures: [{ id: "p1", questions: [
+    { id: "q1", kind: "looks", sig: sigs.q1 }, { id: "q2", kind: "looks", sig: sigs.q2 }] }] });
+  const first = VerdictState.create(asked({ q1: "aaaaaaaaaaaa", q2: "bbbbbbbbbbbb" }), storage);
+  first.answer("q1", "right", "fine");
+  first.answer("q2", "off", "");
+  assert.strictEqual(JSON.parse(storage.items.get(KEY)).answers.q1.sig, "aaaaaaaaaaaa");
+  const second = VerdictState.create(asked({ q1: "aaaaaaaaaaaa", q2: "cccccccccccc" }), storage);
+  assert.deepStrictEqual(Object.keys(second.answers()), ["q1"]);
+  assert.strictEqual(second.answers().q1.words, "fine");
+  assert.strictEqual(second.dropped, 1);
+  second.next();   // the store loses the dropped answer with the next write
+  assert.deepStrictEqual(Object.keys(JSON.parse(storage.items.get(KEY)).answers), ["q1"]);
+});
+
+test("an answer stored without a sig is dropped when its question has one", () => {
+  const VerdictState = load();
+  const entry = { choice: "right", words: "", at: "2026-12-05T10:00:00.000Z" };
+  const storage = memoryStorage({ [KEY]: JSON.stringify({ answers: { q1: entry } }) });
+  const state = VerdictState.create(
+    data({ pictures: [{ id: "p1", questions: [{ id: "q1", kind: "looks", sig: "aaaaaaaaaaaa" }] }] }), storage);
+  assert.deepStrictEqual(plain(state.answers()), {});
+  assert.strictEqual(state.dropped, 1);
+});
+
+test("the payload's answers carry no sig", () => {
+  const VerdictState = load();
+  const state = VerdictState.create(
+    data({ pictures: [{ id: "p1", questions: [{ id: "q1", kind: "looks", sig: "aaaaaaaaaaaa" }] }] }),
+    memoryStorage(), () => new Date("2026-12-05T10:20:30.000Z"));
+  state.answer("q1", "off", "");
+  assert.deepStrictEqual(plain(state.payload().answers), { q1: { choice: "off", words: "", at: "2026-12-05T10:20:30.000Z" } });
+});

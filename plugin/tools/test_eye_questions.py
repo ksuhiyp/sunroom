@@ -458,6 +458,47 @@ def test_AC_41_2_a_pair_decides_only_a_rule_served_by_pairs_alone():
     assert verdicts_of(before, {"p1-floor": answer("right")})["MT3"]["answer"] == "fail"
 
 
+def mixed_bank(against="sunflow"):
+    """MT3 served by a looks question and a pair (p1-floor, against SunFlow or the earlier GPU render)."""
+    bank = make_bank()
+    question(bank, "p1-wall")["rules"] = ["CW7", "MT3"]
+    question(bank, "p1-floor")["against"] = against
+    return bank
+
+
+PAIR_TEXT = "Example7 by day, Which floor looks more like polished wood?"
+
+
+def test_AC_24_1_a_pair_beside_deciding_questions_is_evidence_in_the_rules_words():
+    """Spec §4.4: a rule judged by a non-pair question also shows what he picked in its pair, as evidence."""
+    bank = mixed_bank()
+    passing = verdicts_of(bank, {"p1-wall": answer("right"), "p1-floor": answer("left", "the wood is deeper")})["MT3"]
+    assert passing["answer"] == "pass"  # a pair never decides beside a non-pair question
+    assert passing["words"] == f"evidence: {PAIR_TEXT}: picked the GPU render; the wood is deeper"
+    losing = verdicts_of(bank, {"p1-wall": answer("off", "flat"), "p1-floor": answer("right")})["MT3"]
+    assert losing["answer"] == "fail"
+    assert losing["words"] == (f"Example7 by day, The white wall in box A: does it look white?: flat"
+                               f" | evidence: {PAIR_TEXT}: picked SunFlow")
+    earlier = verdicts_of(mixed_bank("before"), {"p1-wall": answer("cant-see"), "p1-floor": answer("right")})["MT3"]
+    assert earlier["answer"] == "cant-tell"
+    assert earlier["words"] == (f"Example7 by day, The white wall in box A: does it look white?: can't see that thing"
+                                f" | evidence: {PAIR_TEXT}: picked the earlier GPU render")
+    assert verdicts_of(bank, {"p1-wall": answer("right"), "p1-floor": answer("not-sure")})["MT3"]["words"] \
+        == f"evidence: {PAIR_TEXT}: not sure"
+    assert verdicts_of(bank, {"p1-wall": answer("right"), "p1-floor": answer("left")}, {})["MT3"]["words"] \
+        == f"evidence: {PAIR_TEXT}: no pair key, so the sides are unknown"
+
+
+def test_AC_24_1_an_open_pair_adds_no_evidence_and_a_rule_without_a_pair_none():
+    bank = mixed_bank()
+    assert verdicts_of(bank, {"p1-wall": answer("right")})["MT3"] == {"answer": "pass", "words": "", "date": TODAY}
+    assert verdicts_of(bank, {"p1-wall": answer("off", "flat")})["MT3"]["words"].count("evidence") == 0
+    assert verdicts_of(make_bank(), {"p1-wall": answer("off", "x")})["CW7"]["words"].count("evidence") == 0
+    # a rule judged by its pair alone names the pair as before, not twice
+    alone = verdicts_of(make_bank(), {"p1-floor": answer("right")})["MT3"]
+    assert alone["answer"] == "fail" and "evidence" not in alone["words"] and "picked SunFlow" in alone["words"]
+
+
 def test_AC_41_2_a_pair_with_no_key_leaves_its_rule_open():
     verdict = verdicts_of(make_bank(), {"p1-floor": answer("left")}, {})["MT3"]
     assert verdict["answer"] == "cant-tell"
@@ -624,6 +665,41 @@ def test_AC_24_1_import_cli_reads_the_pair_key_of_the_run_and_prints_the_result(
     printed = json.loads(capsys.readouterr().out)
     assert printed == {"written": 4, "unknown": [], "cantSee": []}
     assert json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))["MT3"]["answer"] == "pass"  # right is the GPU
+
+
+def test_AC_24_1_import_warns_in_one_line_when_questions_are_left_unanswered(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path)
+    warning = ["eye_questions: 4 of 5 questions unanswered; their rules become can't-tell"]
+
+    def run_import(answers, name):
+        folder = tmp_path / name
+        folder.mkdir()
+        gate = make_gate(folder)
+        code = eye_questions.main(["import", str(answers), "--gate", str(gate), "--run", str(run),
+                                   "--bank", str(fixture_bank)])
+        captured = capsys.readouterr()
+        return code, captured.out, [line for line in captured.err.splitlines() if line.strip()], gate
+
+    code, out, err, gate = run_import(write_answers(tmp_path, {"p1-wall": answer("right")}), "one")  # 1 of 5
+    assert code == 0 and err == warning  # still imported
+    assert json.loads(out) == {"written": 4, "unknown": [], "cantSee": []}  # stdout is unchanged
+    assert json.loads((gate / "verdicts.json").read_text(encoding="utf-8"))["CW7"]["answer"] == "cant-tell"
+    # an unknown id is no answer, and an empty choice leaves a question open
+    both = write_answers(tmp_path, {"p1-wall": answer("right"), "p9-ghost": answer("off"), "p1-sun": {"choice": ""}},
+                         name="both.json")
+    code, _, err, _ = run_import(both, "two")
+    assert code == 0 and err == warning
+
+
+def test_AC_24_1_import_says_nothing_when_every_question_is_answered(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path)
+    gate = make_gate(tmp_path)
+    every = {"p1-wall": answer("right"), "p1-sun": answer("warm"), "p1-floor": answer("left"),
+             "p2-mirror": answer("right"), "p2-wall": answer("right")}
+    answers = write_answers(tmp_path, every)
+    assert eye_questions.main(["import", str(answers), "--gate", str(gate), "--run", str(run),
+                               "--bank", str(fixture_bank)]) == 0
+    assert stderr_lines(capsys) == []
 
 
 def test_AC_24_1_import_cli_with_no_key_file_leaves_a_pair_unsure(tmp_path, fixture_bank, capsys):

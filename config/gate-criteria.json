@@ -1,6 +1,6 @@
 {
   "about": "Phase 2 gate criteria (BL-005, spec 2026-12-03 §6.3, §6.6; Phase 2 design §8 plus AC-04-1, AC-06-1, AC-07-1, TH-33, TH-34). steps: <step> or <step>:<part> as gate.json records them; rules: the EYE rules of docs/look-rules.md that judge a 'golden image review' criterion; question: asked in the verdict round. Read by plugin/tools/gate_page.py. `pack`: the cases of ComparisonCases.all() (18 with rent-A9), which the page checks the run holds (Plan 8 final review). `kill`: the kill criterion, more than `max` eye-rule fails by `by`, read by gate_page.roll_up (Plan 9; the date moves when the verdict page is ready).",
-  "kill": {"max": 3, "by": "2026-12-11"},
+  "kill": {"max": 3, "by": "2026-12-12"},
   "criteria": [
     {
       "id": "AC-05-2",

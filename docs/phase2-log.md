@@ -4383,3 +4383,76 @@ Eight minors are deferred to one backlog item. The dry-run gate was then updated
 - **Not yet:** the checkpoint (each fail and finding into the backlog, P2-8 into done, P2-9 next), the merge question and the merge (Task 17).
 - **Installed:** the Windows renderer is 0.8.1, the plugin 0.4.0; nothing for Suhayb to install.
 - **Left in place:** the dry run's folders under `compare\` (`gate-dryrun-20261203-153937\`, which holds the gate page and `verdicts.json`, `20261203-160240\` with its look pages, `20261203-161328-calibration\`, `homes\`, and the `rent-A9` references in `sunflow\` and `yafaray\`); nothing was deleted.
+
+## Plan 9, part 1: the eye verdict page
+
+Spec `docs/superpowers/specs/2026-12-05-eye-verdict-asking-design.md` (Suhayb, 5 Dec 2026), plan
+`docs/superpowers/plans/2026-12-05-phase2-plan9-eye-verdict-page.md`, branch `phase2-plan9-eye-verdicts`, backlog item BL-136
+(P2-9's first task: the dry run's 13 eye fails and 31 passes were answered by a man lost in about 60 % of the 51 questions, so
+P2-9's fixes are sized from verdicts asked again, picture first). The fixes themselves are part 2 and wait for his answers.
+
+### What was built
+
+- `plugin/tools/eye_questions.py` and `eye_questions.json`: the question bank and its validation (a question's wording stays
+  plain: no rule id and none of `PLAIN_BANNED`; every EYE rule is asked or declared `notEye`; every criterion with a question is
+  asked; each box lies inside its image). CLI `check RUN` (the subject check), `import ANSWERS --gate GATE --run RUN` (the answers
+  file from `%USERPROFILE%\Downloads` into the gate folder's `verdicts.json`, marks never touched) and `agree AI HUMAN --run RUN`
+  (the blind AI pass against his answers).
+- `plugin/tools/subject_check.py`: does a box show what its question asks about. A measured kind (`window-view`, `lamp-lit`,
+  `wall-white`, `sun-patch`) is read from the case's own `final.npz`, `measure.npz` and package (the share of the box's pixels
+  that show it must reach `shareMin` 0.5; a frame whose package has the sun off has no sun patch, share 0); a looked kind has no
+  layer, so the check lists the boxes whose `seen` is null for Claude to look at, and `seen` is the day it was done.
+- `plugin/tools/verdict_page.py` and `verdict_page.js`: `RUN/look/verdicts.html` (one picture and one plain question at a time,
+  a one-click answer, an answers file the page downloads), with `verdicts-key.json` (which side of a pair is the GPU), `verdicts-blind.json`
+  (the bank without the key, for the blind AI pass) and `look/boxes/` (each box's crop).
+- `gate_page.py` and `gate_check.py`: a `notEye` status (counts neither pass nor fail); the kill criterion read from
+  `config/gate-criteria.json` `kill` (a file without one keeps the council's); one `eye-round` question pointing at `verdicts.html`
+  when the bank is used and the page exists, in place of the per-rule questions; the `look-pages` step runs `verdict_page.py` as
+  part `verdict_page`, and the `build` step gains part `node` (`node --test plugin/tools/test_verdict_page_js.mjs`).
+
+### The bank
+
+15 pictures, 65 questions: 48 `looks` (does it look right?), 16 `which` (pick one of the choices) and 1 `pair` (two renders side by
+side, which looks better, blind). `notEye` is empty: every EYE rule is asked, and AC-16-2, AC-19-1 and AC-17-1 are served. 74 boxes
+across 16 subject kinds (wall 12, whole-frame 11, glass 9, fabric 8, floor 7, wood 6, sun-patch 5, shade 4, wall-white 3,
+shadow-contact 3, and one each of brick, window-view, ceiling-join, metal, plant, mirror).
+
+### The subject check's figures (run `20261203-160240`)
+
+`eye_questions.py check` exits 0 with `failed` and `toLook` empty: every measured box passed its share bar, every looked box's crop
+was looked at (`seen` 2026-12-05). Example7's sun-patch box shows a patch share of 0.452 over the whole frame against 0.0 for
+`example7-night` (a sun-off frame gives 0, which the first version of the check missed: a night twin would have passed as the day's).
+
+### Rulings
+
+- **Pairs are blind.** Pair-only pictures come first in the bank, with neutral ids, so the frame is not seen on another question
+  before the pair; while a pair is active the page hides the frame and the beside crop and shows only Left and Right; which side the
+  GPU takes is one SHA-256 bit of `seed:qid`, so it is stable across rebuilds (the balance between sides was dropped). The blind file
+  carries no key.
+- **Bank bounds raised** to 10 to 15 pictures and 35 to 65 questions: one thing per question outranked the spec's "about 12 pictures,
+  about 45 questions". `rent-A9` stayed in (15th picture) because the dry run's fails named it (MT1, MT3, MT5, TM6).
+- **The bank was written by an Opus subagent that looked at the images** (the coordinator spot-checked crops: `a9-frame-A`,
+  `mf-chrome-A` show their subjects), not by the coordinator, to keep the coordinator's context small: 44 EYE rules over 18 frames
+  would not have fitted. A fresh wording review (Sonnet) followed and was applied; a `which` question on the frame's shining sides
+  was added so Suhayb's own complaint is still asked.
+- **Kill criterion**: it counts the re-asked verdicts, not the dry run's 13, and its date moved from 11 Dec to 12 Dec 2026 (a week
+  after the page was ready, 5 Dec; `config/gate-criteria.json` `kill.by`; the roadmap's change log).
+
+### Weakly served rules (kept, noted)
+
+- **CW5** (no indoor sun patch at the low sun): asked on the garden paving, the frame's one low-sun surface.
+- **CW6, LT3**: the nearest white surface in the pack is a beige tile, not white paint.
+- Ceiling boxes use subject `wall`: the subject kinds have no ceiling kind.
+- **MT9's sheer-curtain glow** is not in the pack (no camera shows a sheer curtain with daylight behind it): MT9 is asked on the alps
+  hotel's red curtains as cloth only. Backlog BL-137.
+
+### Backlog
+
+BL-136 (this plan's item, in plan, slot P2-9), BL-137 (a camera that shows a sheer curtain with daylight behind it; P2), BL-138
+(`config/gate-criteria.json`'s AC-17-1 question text says no case uses the aerial camera, but alps-hotel's camera is `top`; P3),
+BL-139 (`verdict_page` leaves stale files in `look/img` and `look/boxes` on rebuild; P3).
+
+### What stays
+
+- **Not yet:** Suhayb's answers (the page opens with Win+R: `%LOCALAPPDATA%\Sunroom\compare\<run>\look\verdicts.html`), the import,
+  the blind AI pass, the fail list and P2-9's sizing (part 2), the checkpoint and the merge.

@@ -481,7 +481,7 @@ def test_AC_24_1_the_kill_criterion_comes_from_the_criteria_file():
     assert rollup["killCriterion"] == {"fails": 4, "max": 5, "by": "2026-12-20", "over": False}
     assert roll()["killCriterion"]["by"] == "2026-12-11"  # a criteria file without one keeps the council's
     config = json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))
-    assert config["kill"] == {"max": 3, "by": "2026-12-11"}
+    assert config["kill"] == {"max": 3, "by": "2026-12-12"}
 
 
 def test_AC_24_1_the_page_prints_the_kill_criterion_it_was_given(tmp_path):

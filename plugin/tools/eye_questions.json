@@ -1360,6 +1360,115 @@
    ]
   },
   {
+   "id": "rent-a9",
+   "case": "rent-A9",
+   "title": "The rented flat by day",
+   "questions": [
+    {
+     "id": "a9-windows",
+     "kind": "looks",
+     "text": "The bright windows in boxes A and B: does their brightness ease softly into white, rather than a flat white patch with a hard edge?",
+     "rules": [
+      "TM6"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        385,
+        262,
+        475,
+        355
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      },
+      {
+       "label": "B",
+       "box": [
+        700,
+        258,
+        810,
+        360
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "a9-marble",
+     "kind": "which",
+     "text": "The polished marble floor in box A: its reflections look...",
+     "rules": [
+      "MT3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        560,
+        470,
+        800,
+        700
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "faint, as on real polished stone",
+      "too strong, almost a mirror",
+      "glowing with an orange tint",
+      "not there at all"
+     ],
+     "expected": "faint, as on real polished stone"
+    },
+    {
+     "id": "a9-glare",
+     "kind": "looks",
+     "text": "The bright patch on the marble in box A: is it the size and sharpness you would expect on polished stone, not a large, smeared glare?",
+     "rules": [
+      "MT5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        560,
+        500,
+        720,
+        640
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "a9-frame",
+     "kind": "looks",
+     "text": "The black picture frame in box A: does it look dark all round, with no bright shine along its sides?",
+     "rules": [
+      "MT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        130,
+        215,
+        190,
+        365
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "alps-day",
    "case": "alps-hotel",
    "title": "Alps hotel from above, by day",
@@ -1382,38 +1491,6 @@
        ],
        "subject": "whole-frame",
        "seen": null
-      }
-     ]
-    },
-    {
-     "id": "ah-shutters",
-     "kind": "looks",
-     "text": "The shutters in boxes A and B: are they a clear red, as painted shutters in the sun would be, not orange or pink?",
-     "rules": [
-      "CW7"
-     ],
-     "boxes": [
-      {
-       "label": "A",
-       "box": [
-        85,
-        483,
-        125,
-        570
-       ],
-       "subject": "wood",
-       "seen": "2026-12-05"
-      },
-      {
-       "label": "B",
-       "box": [
-        185,
-        480,
-        222,
-        570
-       ],
-       "subject": "wood",
-       "seen": "2026-12-05"
       }
      ]
     }

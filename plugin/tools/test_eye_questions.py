@@ -749,3 +749,191 @@ def test_AC_41_2_agree_cli_prints_the_agreement(tmp_path, fixture_bank, capsys):
     printed = json.loads(capsys.readouterr().out)
     assert printed["byKind"] == {"looks": {"agree": 1, "of": 2}}
     assert printed["disagree"] == [{"question": "p2-wall", "ai": "off", "human": "ok"}]
+
+
+# --- the answers files, the key, the gate, the check's missing cases and the names are checked before use ---
+
+def stderr_lines(capsys):
+    return [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+
+
+@pytest.mark.parametrize("which", ["ai", "human"])
+def test_AC_41_2_agree_refuses_answers_of_another_run(tmp_path, fixture_bank, capsys, which):
+    run = make_run(tmp_path)
+    same = write_answers(tmp_path, {"p1-wall": answer("right")}, name="same.json")
+    other = write_answers(tmp_path, {"p1-wall": answer("right")}, run="20261104-000000", name="other.json")
+    files = {"ai": same, "human": same}
+    files[which] = other
+    code = eye_questions.main(["agree", str(files["ai"]), str(files["human"]), "--run", str(run), "--bank", str(fixture_bank)])
+    captured = capsys.readouterr()
+    assert code == 1 and captured.out == ""
+    assert "20261104-000000" in captured.err and "other.json" in captured.err and len(captured.err.splitlines()) == 1
+
+
+def test_AC_41_2_read_answers_can_demand_a_run(tmp_path):
+    path = write_answers(tmp_path, {"p1-wall": answer("right")})
+    assert eye_questions.read_answers(path, run="20261203-160240")["run"] == "20261203-160240"
+    with pytest.raises(ValueError, match="20261203-160241"):
+        eye_questions.read_answers(path, run="20261203-160241")
+    assert eye_questions.read_answers(path)["answers"]["p1-wall"]["choice"] == "right"  # no run asked: no run checked
+
+
+BAD_ANSWERS = {
+    "answer-not-an-object": {"p1-wall": "right"},
+    "answer-is-null": {"p1-wall": None},
+    "no-choice": {"p1-wall": {"words": "x"}},
+    "choice-not-text": {"p1-wall": {"choice": 5}},
+    "choice-null": {"p1-wall": {"choice": None}},
+    "words-not-text": {"p1-wall": {"choice": "off", "words": 5}},
+    "words-null": {"p1-wall": {"choice": "off", "words": None}},
+}
+
+
+@pytest.mark.parametrize("name", BAD_ANSWERS)
+def test_AC_24_1_read_answers_names_a_badly_shaped_answer_in_one_line(tmp_path, name):
+    path = write_answers(tmp_path, {"p2-wall": answer("right"), **BAD_ANSWERS[name]})
+    with pytest.raises(ValueError) as error:
+        eye_questions.read_answers(path)
+    assert "\n" not in str(error.value) and "p1-wall" in str(error.value) and "p2-wall" not in str(error.value)
+
+
+@pytest.mark.parametrize("answers", [[], "right", None, 3])
+def test_AC_24_1_read_answers_wants_a_mapping_of_answers(tmp_path, answers):
+    path = tmp_path / "answers.json"
+    path.write_text(json.dumps({"run": "20261203-160240", "answers": answers}), encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        eye_questions.read_answers(path)
+    assert "\n" not in str(error.value) and "answers" in str(error.value)
+
+
+def test_AC_24_1_read_answers_accepts_a_missing_or_empty_words_field(tmp_path):
+    path = write_answers(tmp_path, {"p1-wall": {"choice": "right"}, "p2-wall": {"choice": "off", "words": ""},
+                                    "p1-sun": {"choice": "warm", "words": "yes", "at": "now", "extra": 1}})
+    assert set(eye_questions.read_answers(path)["answers"]) == {"p1-wall", "p2-wall", "p1-sun"}
+
+
+@pytest.mark.parametrize("name", ["answer-not-an-object", "choice-not-text", "words-not-text"])
+def test_AC_24_1_import_cli_refuses_a_badly_shaped_answer_and_writes_nothing(tmp_path, fixture_bank, capsys, name):
+    run = make_run(tmp_path)
+    gate = make_gate(tmp_path, OLD_VERDICTS)
+    before = (gate / "verdicts.json").read_bytes()
+    answers = write_answers(tmp_path, BAD_ANSWERS[name])
+    assert eye_questions.main(["import", str(answers), "--gate", str(gate), "--run", str(run), "--bank", str(fixture_bank)]) == 1
+    assert len(stderr_lines(capsys)) == 1 and (gate / "verdicts.json").read_bytes() == before
+    assert sorted(path.name for path in gate.iterdir()) == ["verdicts.json"]
+
+
+@pytest.mark.parametrize("key_text", ["[1, 2]", '"left"', "null", '{"p1-floor": "left"}', '{"p1-floor": null}', "{not json"])
+@pytest.mark.parametrize("command", ["import", "agree"])
+def test_AC_24_1_a_key_file_that_is_not_a_mapping_of_sides_is_one_line(tmp_path, fixture_bank, capsys, key_text, command):
+    run = make_run(tmp_path, key=None)
+    (run / "look" / "verdicts-key.json").write_text(key_text, encoding="utf-8")
+    gate = make_gate(tmp_path, OLD_VERDICTS)
+    answers = write_answers(tmp_path, {"p1-floor": answer("left")})
+    argv = ["import", str(answers), "--gate", str(gate)] if command == "import" else ["agree", str(answers), str(answers)]
+    assert eye_questions.main([*argv, "--run", str(run), "--bank", str(fixture_bank)]) == 1
+    lines = stderr_lines(capsys)
+    assert len(lines) == 1 and "verdicts-key.json" in lines[0]
+    assert (gate / "verdicts.json").read_text(encoding="utf-8") == json.dumps(OLD_VERDICTS, indent=1) + "\n"
+
+
+def test_AC_24_1_import_into_a_missing_gate_folder_is_one_line(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path)
+    gate = tmp_path / "no-gate"
+    answers = write_answers(tmp_path, {"p1-wall": answer("right")})
+    assert eye_questions.main(["import", str(answers), "--gate", str(gate), "--run", str(run), "--bank", str(fixture_bank)]) == 1
+    lines = stderr_lines(capsys)
+    assert len(lines) == 1 and "no-gate" in lines[0] and not gate.exists()
+    with pytest.raises(ValueError, match="no-gate"):
+        eye_questions.import_answers(answers, gate, two_wall_bank(), KEY, TODAY)
+
+
+def test_AC_41_2_a_pair_with_no_key_says_not_sure_or_cant_see_unless_he_picked_a_side():
+    bank = make_bank()
+    for choice, words in (("not-sure", "not sure"), ("cant-see", "can't see")):
+        verdict = verdicts_of(bank, {"p1-floor": answer(choice)}, {})["MT3"]
+        assert verdict["answer"] == "cant-tell" and words in verdict["words"] and "no pair key" not in verdict["words"]
+    verdict = verdicts_of(bank, {"p1-floor": answer("left")}, {})["MT3"]
+    assert verdict["answer"] == "cant-tell" and "no pair key" in verdict["words"]
+    keyed = verdicts_of(bank, {"p1-floor": answer("not-sure")}, KEY)["MT3"]
+    assert keyed["answer"] == "cant-tell" and "not sure" in keyed["words"] and "no pair key" not in keyed["words"]
+
+
+def test_AC_41_2_check_cli_reports_a_missing_case_folder_in_the_errors(tmp_path, fixture_bank, capsys):
+    run = make_run(tmp_path)  # a run folder with no case folders: the real check_bank finds no layers
+    assert eye_questions.main(["check", str(run), "--bank", str(fixture_bank)]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert len(printed["errors"]) == 1 and "example7" in printed["errors"][0] and printed["failed"] == printed["toLook"] == []
+
+
+@pytest.mark.parametrize("raised", [FileNotFoundError("no *.sh3d_render.json in run/example7/gpu"),
+                                    ValueError("more than one *.sh3d_render.json in run/example7/gpu: a, b")])
+def test_AC_41_2_check_cli_reports_an_unreadable_case_in_the_errors(tmp_path, fixture_bank, monkeypatch, capsys, raised):
+    run = make_run(tmp_path)
+
+    def broken(bank, folder):
+        raise raised
+    monkeypatch.setattr(eye_questions.subject_check, "check_bank", broken)
+    assert eye_questions.main(["check", str(run), "--bank", str(fixture_bank)]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert len(printed["errors"]) == 1 and str(raised) in printed["errors"][0]
+
+
+# names that become file names: look/boxes/<question>-<label>.png
+
+@pytest.mark.parametrize("label", ["A b", "A/B", "..", "é", "A.png", "A\n", "a:b", "", " "])
+def test_AC_41_2_a_box_label_is_letters_digits_dash_and_underscore(label):
+    bank = make_bank()
+    question(bank, "p1-wall")["boxes"][0]["label"] = label
+    lines = problems(bank)
+    assert len(lines) == 1 and "p1/p1-wall" in lines[0] and "label" in lines[0]
+
+
+@pytest.mark.parametrize("label", ["A", "wall_2", "left-wall", "B2", "x"])
+def test_AC_41_2_good_box_labels_pass(label):
+    bank = make_bank()
+    question(bank, "p1-wall")["boxes"][0]["label"] = label
+    eye_questions.validate_bank(bank, RULES, CRITERIA)
+
+
+def test_AC_41_2_box_labels_are_unique_within_a_questions_own_boxes():
+    bank = make_bank()
+    question(bank, "p1-wall")["boxes"] = [box("A"), box("B"), box("A")]
+    lines = problems(bank)
+    assert len(lines) == 1 and "p1-wall" in lines[0] and "duplicate" in lines[0] and "A" in lines[0]
+
+
+def test_AC_41_2_box_labels_are_unique_within_a_questions_beside_boxes_but_may_repeat_the_own_ones():
+    bank = make_bank()
+    wall = question(bank, "p1-wall")
+    wall["beside"] = {"case": "example7-low-sun", "title": "Low sun", "boxes": [box("A"), box("B")]}
+    eye_questions.validate_bank(bank, RULES, CRITERIA)  # the own box A and the beside box A have different crop names
+    wall["beside"]["boxes"] = [box("B"), box("B")]
+    lines = problems(bank)
+    assert len(lines) == 1 and "beside" in lines[0] and "duplicate" in lines[0]
+    wall["beside"]["boxes"] = [box("B"), box("b c")]
+    lines = problems(bank)
+    assert len(lines) == 1 and "beside" in lines[0] and "label" in lines[0]
+
+
+def test_AC_41_2_a_box_with_no_label_is_one_line_not_two():
+    bank = make_bank()
+    del question(bank, "p1-wall")["boxes"][0]["label"]
+    lines = problems(bank)
+    assert len(lines) == 1 and "no label" in lines[0]
+
+
+@pytest.mark.parametrize("question_id", ["p1 wall", "p1/wall", "../x", "é", "p1.wall", "p1\n"])
+def test_AC_41_2_a_question_id_is_letters_digits_dash_and_underscore(question_id):
+    bank = make_bank()
+    question(bank, "p1-wall")["id"] = question_id
+    lines = problems(bank)
+    assert len(lines) == 1 and "id" in lines[0] and "p1" in lines[0]
+
+
+def test_AC_41_2_a_bad_question_id_is_reported_for_each_question_that_has_it():
+    bank = make_bank()
+    question(bank, "p1-wall")["id"] = "a b"
+    question(bank, "p2-mirror")["id"] = "a b"
+    lines = problems(bank)
+    assert len(lines) == 2 and all("id" in line for line in lines)

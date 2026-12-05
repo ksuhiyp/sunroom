@@ -35,6 +35,8 @@ PAIR_AGAINST = ("sunflow", "before")
 SUBJECT_CHECK_KEYS = ("shareMin", "whiteAlbedoMin", "whiteChromaMax", "sunPatchFactor")
 WRAP_MIN = -compare.LOOK_IMAGE_SIZE[0]  # a panorama's box may wrap round its edge by up to one image width (BL-096)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# A question id or a box label: both become file names (look/boxes/<id>-<label>.png).
+_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def read_rules() -> list[look_pages.Rule]:
@@ -97,18 +99,31 @@ def _check_wording(where: str, text, errors: list[str]) -> None:
             errors.append(f"{where}: wording {text!r} holds {word!r}, which a viewer should not meet")
 
 
+def _shown(value):
+    """A label or id as an error line names it: quoted when it is not a plain name, so a stray newline stays in line."""
+    return repr(value) if isinstance(value, str) and not _NAME.fullmatch(value) else value
+
+
 def _check_boxes(where: str, boxes, errors: list[str]) -> None:
     if not isinstance(boxes, list) or not boxes:
         errors.append(f"{where}: boxes must be a non-empty list")
         return
     width, height = compare.LOOK_IMAGE_SIZE
+    labels = set()
     for index, entry in enumerate(boxes):
-        name = f"{where}: box {entry.get('label', index) if isinstance(entry, dict) else index}"
+        name = f"{where}: box {_shown(entry.get('label', index)) if isinstance(entry, dict) else index}"
         if not isinstance(entry, dict):
             errors.append(f"{name} must be an object")
             continue
-        if not _is_text(entry.get("label")):
+        label = entry.get("label")
+        if not _is_text(label):
             errors.append(f"{name} has no label")
+        elif not _NAME.fullmatch(label):
+            errors.append(f"{name} has the label {label!r}: letters, digits, - and _ only (it becomes a file name)")
+        elif label in labels:
+            errors.append(f"{name} has a duplicate label (each box of a question needs its own)")
+        else:
+            labels.add(label)
         if entry.get("subject") not in subject_check.KINDS:
             errors.append(f"{name} has an unknown subject {entry.get('subject')!r}")
         seen = entry.get("seen")
@@ -154,9 +169,12 @@ def _check_question(picture_id: str, question, known_ids: set[str], crops: dict 
         errors.append(f"{picture_id}: a question must be an object")
         return
     question_id = question.get("id")
-    where = f"{picture_id}/{question_id}"
+    where = f"{picture_id}/{_shown(question_id)}"
     if not _is_text(question_id):
         errors.append(f"{picture_id}: a question has no id")
+    elif not _NAME.fullmatch(question_id):
+        errors.append(f"{where}: id {question_id!r} has other characters than letters, digits, - and _ "
+                      f"(it becomes a file name)")
     elif question_id in seen_ids:
         errors.append(f"{where}: duplicate question id")
     else:
@@ -335,7 +353,7 @@ def _detail(question: dict, answer: dict | None, result: str, key: dict) -> str:
         text = "can't see that thing"
     elif result == "unsure":
         gpu = (key.get(question["id"]) or {}).get("gpu")
-        no_key = question["kind"] == "pair" and gpu not in PAIR_SIDES
+        no_key = question["kind"] == "pair" and choice in PAIR_SIDES and gpu not in PAIR_SIDES
         text = "no pair key, so the sides are unknown" if no_key else "not sure"
     else:
         text = "not answered"
@@ -376,14 +394,25 @@ def to_verdicts(bank: dict, answers: dict, key: dict, today: str) -> dict:
 
 # --- the import into verdicts.json ---
 
-def read_answers(path: Path) -> dict:
-    """The answers file, checked for its shape. Raises ValueError (one line) when it is not one."""
+def read_answers(path: Path, run: str | None = None) -> dict:
+    """The answers file, checked for its shape: `{"run": text, "answers": {question id: {"choice": text, "words": text
+    (optional), ...}}}`. Raises ValueError (one line) when it is not one, naming the answers that are not, and, when
+    `run` is given, when the file is for another run."""
+    path = Path(path)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise ValueError(f"answers file {path}: {error}") from error
     if not (isinstance(data, dict) and isinstance(data.get("run"), str) and isinstance(data.get("answers"), dict)):
         raise ValueError(f"answers file {path} is not {{\"run\": ..., \"answers\": {{question id: answer}}}}")
+    bad = [question_id for question_id, given in data["answers"].items()
+           if not (isinstance(given, dict) and isinstance(given.get("choice"), str)
+                   and isinstance(given.get("words", ""), str))]
+    if bad:
+        raise ValueError(f"answers file {path}: the answers of {', '.join(bad)} need a text choice (and, if any, text "
+                         f"words)")
+    if run is not None and data["run"] != run:
+        raise ValueError(f"answers file {path.name} is for run {data['run']}, not {run}")
     return data
 
 
@@ -412,11 +441,12 @@ def import_answers(answers_path: Path, gate: Path, bank: dict, key: dict, today:
     """Merges the verdicts of an answers file into `<gate>/verdicts.json` (made when missing): only the ids
     `to_verdicts` returns are replaced, every other entry (the marks) stays as it is, and the file's first write of a
     day backs the old one up (`_back_up`). Answers for questions the bank does not hold are ignored. `run`, when given,
-    must be the answers' own run, else ValueError and nothing is written. Returns `{"written": n, "unknown": [ids the
-    bank does not hold], "cantSee": [ids of questions he could not see: a page bug to fix before the re-ask]}`."""
-    data = read_answers(answers_path)
-    if run is not None and data["run"] != run:
-        raise ValueError(f"the answers are for run {data['run']}, not {run}: nothing imported")
+    must be the answers' own run, and the gate folder must exist, else ValueError and nothing is written. Returns
+    `{"written": n, "unknown": [ids the bank does not hold], "cantSee": [ids of questions he could not see: a page bug
+    to fix before the re-ask]}`."""
+    data = read_answers(answers_path, run)
+    if not Path(gate).is_dir():
+        raise ValueError(f"gate folder {gate} does not exist")
     index = _questions(bank)
     known = {question_id: given for question_id, given in data["answers"].items() if question_id in index}
     unknown = [question_id for question_id in data["answers"] if question_id not in index]
@@ -474,7 +504,13 @@ def _read_key(run: Path) -> dict:
     if not path.is_file():
         print(f"eye_questions: no {KEY_FILE.as_posix()} in {run}: pair answers will count as not sure", file=sys.stderr)
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        key = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{KEY_FILE.as_posix()} in {run}: {error}") from error
+    if not (isinstance(key, dict) and all(isinstance(entry, dict) for entry in key.values())):
+        raise ValueError(f"{KEY_FILE.as_posix()} in {run} is not {{question id: {{\"gpu\": \"left\" or \"right\"}}}}")
+    return key
 
 
 def _check(run: Path, bank_path: Path) -> int:
@@ -487,7 +523,12 @@ def _check(run: Path, bank_path: Path) -> int:
         except ValueError as error:
             report["errors"] = str(error).splitlines()
         else:
-            report.update(subject_check.check_bank(bank, run))
+            try:
+                report.update(subject_check.check_bank(bank, run))
+            except FileNotFoundError as error:
+                report["errors"].append(f"a case of the run has no layers to measure: {error.filename or error}")
+            except ValueError as error:
+                report["errors"].append(str(error))
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 1 if report["errors"] or report["failed"] or report["toLook"] else 0
 
@@ -519,8 +560,8 @@ def main(argv=None) -> int:
             result = import_answers(_folder_of(args.answers), _folder_of(args.gate), bank, key,
                                     date.today().isoformat(), run=run.name)
         else:
-            result = agreement(bank, read_answers(_folder_of(args.ai))["answers"],
-                               read_answers(_folder_of(args.human))["answers"], key)
+            result = agreement(bank, read_answers(_folder_of(args.ai), run.name)["answers"],
+                               read_answers(_folder_of(args.human), run.name)["answers"], key)
     except ValueError as error:
         print(f"eye_questions: {error}", file=sys.stderr)
         return 1

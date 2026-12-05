@@ -8,6 +8,7 @@ and the writers of `gate.html`, `questions.json` and `fails.md`. `gate_check.py`
 import html
 import json
 import math
+import re
 from datetime import date
 from pathlib import Path
 
@@ -102,11 +103,12 @@ def mark_status(name: str, check: dict, ledger: dict) -> dict:
 CRITERIA = CONFIG / "gate-criteria.json"
 GATE_STEPS = ("preflight", "build", "windows-tests", "packages", "renders", "calibration-packages",
               "calibration-renders", "marks", "checks", "look-pages", "page")  # gate_check.STEPS
-KILL = {"max": 3, "by": "2026-12-11"}  # the council's first kill criterion: more than 3 eye fails by 11 Dec
+KILL = {"max": 3, "by": "2026-12-11"}  # the council's first kill criterion: more than 3 eye fails by 11 Dec; the
+# criteria file's `kill` replaces it (Plan 9: the date moves when the verdict page is ready)
 RAN = ("pass", "flake", "fail-recorded")  # a step that ran to its end; "error" did not
 EYE_OPTIONS = ["Pass", "Fail: say where", "Can't tell"]
 MARK_OPTIONS = ["Accept", "Fail for P2-9", "It is a bar question (P2-9 decides the bar)"]
-ORDER = ("fail", "verdict", "flake", "accepted", "n/a", "notInPack", "pass")  # the verdict figure's order
+ORDER = ("fail", "verdict", "flake", "accepted", "n/a", "notEye", "notInPack", "pass")  # the verdict figure's order
 
 
 def rule_page(rule) -> str:
@@ -150,6 +152,17 @@ def _lookup(data, path: str) -> list:
     return [value for value in values if isinstance(value, (int, float)) and not isinstance(value, bool)]
 
 
+def _is_date(value) -> bool:
+    """A `YYYY-MM-DD` day that exists (a `not-eye` verdict's `agreed`)."""
+    if not (isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _eye_rows(rules, look: dict, verdicts: dict) -> list[dict]:
     not_in_pack = {entry["rule"]: entry for entry in look.get("notInPack", [])}
     whole = {entry["rule"]: entry for entry in look.get("wholeFrames", [])}
@@ -172,6 +185,8 @@ def _eye_rows(rules, look: dict, verdicts: dict) -> list[dict]:
             row.update(status="notInPack", words=f"not in the pack: {entry['why']}; passed on {entry['passed']}")
         elif verdict and verdict["answer"] in ("pass", "fail"):
             row.update(status=verdict["answer"], words=verdict.get("words", ""), date=verdict.get("date"))
+        elif verdict and verdict["answer"] == "not-eye":
+            row.update(status="notEye", words=verdict.get("words", ""))  # judged by no eye: no pass, no fail
         elif verdict:
             row["words"] = verdict.get("words", "")
         rows.append(row)
@@ -189,6 +204,8 @@ def _criterion_rows(gate: dict, criteria: dict, eye: list[dict], verdicts: dict,
             statuses.append("pass" if ran else "fail")
         for rule_id in criterion["rules"]:
             status = eye_status.get(rule_id, "verdict")
+            if status == "notEye":  # a rule no eye judges holds its criterion until Suhayb agrees it is not one
+                status = "pass" if _is_date((verdicts.get(rule_id) or {}).get("agreed")) else "verdict"
             statuses.append({"notInPack": "pass"}.get(status, status))
         answer = None
         if criterion.get("question"):
@@ -261,6 +278,8 @@ def _step_rows(gate: dict) -> list[dict]:
             for key in ("failed", "missed"):
                 if entry.get(key):
                     row[key] = entry[key]
+            if entry.get("note"):  # a part that did not run says why (the verdict page without its bank)
+                row["note"] = entry["note"]
             rows.append(row)
     return rows
 
@@ -269,7 +288,8 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
             look: dict, verdicts: dict, tools: dict | None = None, previous_rollup: dict | None = None) -> dict:
     """The gate page's rows (spec §6.3): criteria (from gate.json's step statuses, their eye rules and questions), marks
     (`summary["failed"]` with `mark_status`, a verdict-round answer and the previous run's figure) and the EYE rules
-    (notInPack, the verdict's pass or fail, else verdict; "Can't tell" stays verdict). `tools` holds each check part's
+    (notInPack, the verdict's pass or fail, `notEye` for a `not-eye` answer, else verdict; "Can't tell" stays
+    verdict). The kill criterion is the criteria file's `kill`, else `KILL`. `tools` holds each check part's
     JSON (`"checks:<part>"`) for a criterion's `figures`; `previous_rollup` the last gate run's roll-up, for `changed`."""
     eye = _eye_rows(rules, look, verdicts)
     left_out = gate.get("steps", {}).get("preflight", {}).get("outputs", {}).get("leftOut", [])
@@ -279,6 +299,7 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
     for row in rows["criteria"] + rows["marks"] + rows["eye"]:
         counts[row["status"]] = counts.get(row["status"], 0) + 1
     eye_fails = sum(row["status"] == "fail" for row in eye)
+    kill = criteria.get("kill", KILL)
     changed = []
     if previous_rollup:
         before = {(kind, row["id"]): row["status"] for kind in ("criteria", "marks", "eye")
@@ -289,7 +310,7 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
                 if was != row["status"]:
                     changed.append({"kind": kind, "id": row["id"], "was": was, "now": row["status"]})
     return {**rows, "steps": _step_rows(gate), "counts": counts, "eyeFails": eye_fails,
-            "killCriterion": {"fails": eye_fails, "max": KILL["max"], "by": KILL["by"], "over": eye_fails > KILL["max"]},
+            "killCriterion": {"fails": eye_fails, "max": kill["max"], "by": kill["by"], "over": eye_fails > kill["max"]},
             "missingReferences": list(gate.get("steps", {}).get("renders", {}).get("outputs", {})
                                       .get("missingReferences", [])),
             "changed": changed, "tolerances": ledger.get("tolerances", {})}
@@ -297,12 +318,28 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
 
 # ---- the questions, the page, fails.md (spec §6.6, §6.9) ----
 
-def questions(rollup: dict, look: dict, run_rel: str) -> list[dict]:
+def questions(rollup: dict, look: dict, run_rel: str, bank: dict | None = None) -> list[dict]:
     """The verdict round's questions: one per eye rule still `verdict`, one per criterion question not answered, one per
-    failed mark not answered. `page` is relative to the gate folder (`run_rel` is the run folder from it)."""
-    asked = []
+    failed mark not answered. `page` is relative to the gate folder (`run_rel` is the run folder from it).
+
+    With a `bank` (the eye-verdict question bank, `eye_questions.load_bank`), the eye rules and criterion questions
+    whose id the bank serves (`eye_questions.served`) are not asked one by one: they become one question, `eye-round`,
+    which points at `look/verdicts.html` and counts those still open. A rule the bank declares `notEye` is settled by
+    the answers' import (it becomes a `not-eye` verdict), so it is neither asked nor counted. The marks are asked as
+    before."""
+    asked, in_round = [], 0
+    served, not_eye = set(), set()
+    if bank is not None:
+        import eye_questions
+        served = set(eye_questions.served(bank))
+        not_eye = {entry["rule"] for entry in bank.get("notEye") or [] if isinstance(entry, dict) and "rule" in entry}
     for row in rollup["eye"]:
         if row["status"] != "verdict":
+            continue
+        if row["id"] in served:
+            in_round += 1
+            continue
+        if row["id"] in not_eye:
             continue
         where = f"; whole frames: {row['look']}" if row.get("look") else ""
         asked.append({"id": row["id"], "kind": "eye",
@@ -310,9 +347,16 @@ def questions(rollup: dict, look: dict, run_rel: str) -> list[dict]:
                       "page": f"{run_rel}/look/{row['page']}", "options": list(EYE_OPTIONS)})
     for row in rollup["criteria"]:
         if row.get("question") and not row["words"] and row["status"] == "verdict":
+            if row["id"] in served:
+                in_round += 1
+                continue
             asked.append({"id": row["id"], "kind": "criterion", "text": f"{row['id']}: {row['question']}",
                           "page": f"{run_rel}/look/{row['page']}" if row.get("page") else None,
                           "options": list(EYE_OPTIONS)})
+    if in_round:
+        open_now = "1 rule or criterion" if in_round == 1 else f"{in_round} rules and criteria"
+        asked.insert(0, {"id": "eye-round", "kind": "eye", "options": [], "page": f"{run_rel}/look/verdicts.html",
+                         "text": f"Answer the open questions on verdicts.html ({open_now} open)"})
     for row in rollup["marks"]:
         if row["status"] == "fail" and row["answer"] is None:
             asked.append({"id": row["id"], "kind": "mark",
@@ -402,19 +446,20 @@ def _eye_tr(row: dict, run_rel: str) -> str:
 def _step_tr(row: dict) -> str:
     status = row["status"] or ""
     css = {"fail-recorded": "fail", "error": "fail", "not run": "verdict"}.get(status, status)
-    detail = ", ".join(row.get("failed", []) + row.get("missed", [])) or row.get("error", "")
+    detail = ", ".join(row.get("failed", []) + row.get("missed", [])) or row.get("error", "") or row.get("note", "")
     return (f"<tr class={E(css)}><td>{E(row['step'])}</td><td>{E(row['part'] or '')}</td><td>{E(status)}</td>"
             f"<td>{E(detail)}</td><td>{_link(row.get('log'), 'log') if row.get('log') else ''}</td></tr>")
 
 
 STYLE = ("body{font-family:sans-serif;margin:1.5em}table{border-collapse:collapse}td,th{border:1px solid #ccc;"
          "padding:3px 6px;vertical-align:top}.fail td{background:#fdd}.verdict td{background:#ffd}"
-         ".accepted td{background:#eef}.flake td{background:#fed}.figure{font-size:1.2em}")
+         ".accepted td{background:#eef}.flake td{background:#fed}.notEye td{background:#eee}.figure{font-size:1.2em}")
 
 
-def write_gate(folder: Path, rollup: dict, run_rel: str, run_name: str = "") -> None:
+def write_gate(folder: Path, rollup: dict, run_rel: str, run_name: str = "", bank: dict | None = None) -> None:
     """Writes `gate.html` (offline: relative links only), `questions.json` and `fails.md` into the gate folder.
-    `run_rel` is the comparison run folder relative to the gate folder (`../<RUN>`)."""
+    `run_rel` is the comparison run folder relative to the gate folder (`../<RUN>`); `bank`, the eye-verdict question
+    bank, turns the eye questions of `questions.json` into one pointer to `verdicts.html` (`questions`)."""
     folder = Path(folder)
     counts = " · ".join(f"{status} {rollup['counts'][status]}" for status in ORDER if status in rollup["counts"])
     kill = rollup["killCriterion"]
@@ -442,7 +487,7 @@ def write_gate(folder: Path, rollup: dict, run_rel: str, run_name: str = "") -> 
     (folder / "gate.html").write_text(
         f"<!DOCTYPE html><html><head><meta charset=utf-8><title>Phase 2 gate {E(run_name)}</title>"
         f"<style>{STYLE}</style></head><body>{body}</body></html>\n", encoding="utf-8")
-    asked = questions(rollup, {}, run_rel)
+    asked = questions(rollup, {}, run_rel, bank)
     (folder / "questions.json").write_text(json.dumps(asked, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     fails = _fails(rollup, run_rel)
     (folder / "fails.md").write_text(f"# Gate fails {run_name} ({date.today().isoformat()})\n\n"

@@ -415,3 +415,119 @@ def test_BL_005_fails_md_carries_a_failed_parts_figures_and_leaves_out_marks_and
     lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
     assert not any(line.startswith("- step marks") or line.startswith("- step page") for line in lines)
     assert any(line.startswith("- criterion TH-50") and "bare +8.4 %" in line for line in lines)
+
+
+# ---- Plan 9 Task 6: the eye-verdict page (spec §4.5, §6) ----
+
+def a_bank(*rule_ids, not_eye=()):
+    """The smallest bank the gate page reads: one picture whose question serves `rule_ids` (`eye_questions.served`),
+    and the rules declared `notEye`."""
+    return {"pictures": [{"id": "p", "questions": [{"id": "q1", "rules": list(rule_ids)}]}],
+            "notEye": [{"rule": rule_id, "why": "w"} for rule_id in not_eye]}
+
+
+def test_AC_24_1_a_not_eye_rule_counts_neither_pass_nor_fail():
+    verdicts = {"MT99": {"answer": "not-eye", "words": "a plain dot is no judgment of the eye", "agreed": None}}
+    rollup = roll(verdicts=verdicts)
+    row = next(row for row in rollup["eye"] if row["id"] == "MT99")
+    assert row["status"] == "notEye" and row["words"] == "a plain dot is no judgment of the eye"
+    assert rollup["eyeFails"] == 0 and rollup["killCriterion"]["fails"] == 0
+    assert rollup["counts"]["notEye"] == 1
+    # a criterion that rests on the rule waits for the agreement: not pass, not fail
+    criteria = {"criteria": [{"id": "AC-13-1", "how": "eye", "steps": [], "rules": ["MT99"], "question": None,
+                              "extra": False}]}
+    waiting = next(r for r in roll(verdicts=verdicts, criteria=criteria)["criteria"] if r["id"] == "AC-13-1")
+    assert waiting["status"] == "verdict"
+    agreed = {"MT99": {"answer": "not-eye", "words": "w", "agreed": "2026-12-12"}}
+    settled = next(r for r in roll(verdicts=agreed, criteria=criteria)["criteria"] if r["id"] == "AC-13-1")
+    assert settled["status"] == "pass"
+    for odd in ("", "soon", "12 Dec 2026", "2026-13-40", 20261212, True):
+        text = {"MT99": {"answer": "not-eye", "words": "w", "agreed": odd}}
+        assert next(r for r in roll(verdicts=text, criteria=criteria)["criteria"]
+                    if r["id"] == "AC-13-1")["status"] == "verdict", odd
+    # a not-eye rule with another rule failing still fails the criterion; with a passing one, it waits
+    two = {"criteria": [{"id": "AC-X", "how": "eye", "steps": [], "rules": ["MT99", "CW9"], "question": None,
+                         "extra": False}]}
+    mixed = {**agreed, "CW9": {"answer": "fail", "words": "w", "date": "2026-12-05"}}
+    assert next(r for r in roll(verdicts=mixed, criteria=two)["criteria"] if r["id"] == "AC-X")["status"] == "fail"
+    mixed = {**verdicts, "CW9": {"answer": "pass", "words": "", "date": "2026-12-05"}}
+    assert next(r for r in roll(verdicts=mixed, criteria=two)["criteria"] if r["id"] == "AC-X")["status"] == "verdict"
+
+
+def test_AC_24_1_notEye_comes_after_n_a_in_the_figure_and_is_neither_a_fail_nor_asked(tmp_path):
+    order = gate_page.ORDER
+    assert order.index("n/a") + 1 == order.index("notEye") < order.index("notInPack")
+    verdicts = {"MT99": {"answer": "not-eye", "words": "w", "agreed": None}}
+    rollup = roll(verdicts=verdicts)
+    assert "MT99" not in [q["id"] for q in gate_page.questions(rollup, LOOK, "../run")]
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    assert "notEye 1" in (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert "MT99" not in (tmp_path / "fails.md").read_text(encoding="utf-8")
+
+
+def test_AC_24_1_a_cant_tell_answer_stays_a_verdict_for_a_rule_and_a_criterion():
+    verdicts = {"CW9": {"answer": "cant-tell", "words": "the sofa is too small", "date": "2026-12-05"},
+                "AC-19-1": {"answer": "cant-tell", "words": "not sure", "date": "2026-12-05"}}
+    rollup = roll(verdicts=verdicts)
+    assert next(row for row in rollup["eye"] if row["id"] == "CW9")["status"] == "verdict"
+    assert next(row for row in rollup["criteria"] if row["id"] == "AC-19-1")["status"] == "verdict"
+
+
+def test_AC_24_1_the_kill_criterion_comes_from_the_criteria_file():
+    criteria = {**CRITERIA, "kill": {"max": 5, "by": "2026-12-20"}}
+    fails = {f"CW{n}": {"answer": "fail", "words": "x", "date": "2026-12-04"} for n in range(1, 5)}
+    rules = [rule(f"CW{n}") for n in range(1, 5)]
+    rollup = roll(criteria=criteria, verdicts=fails, rules=rules, look={"crops": [], "wholeFrames": [], "notInPack": []})
+    assert rollup["killCriterion"] == {"fails": 4, "max": 5, "by": "2026-12-20", "over": False}
+    assert roll()["killCriterion"]["by"] == "2026-12-11"  # a criteria file without one keeps the council's
+    config = json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))
+    assert config["kill"] == {"max": 3, "by": "2026-12-12"}
+
+
+def test_AC_24_1_the_page_prints_the_kill_criterion_it_was_given(tmp_path):
+    rollup = roll(criteria={**CRITERIA, "kill": {"max": 5, "by": "2026-12-20"}})
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    text = (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert "kill criterion's 5 by 2026-12-20" in text
+
+
+def test_AC_24_1_eye_questions_become_one_pointer_to_the_verdict_page():
+    rollup = roll()
+    open_before = [q["id"] for q in gate_page.questions(rollup, LOOK, "../run")]
+    assert open_before == ["CW9", "TM9", "MT99", "AC-19-1", "tm5:example7-dof"]
+    asked = gate_page.questions(rollup, LOOK, "../run", bank=a_bank("CW1", "AC-19-1", "CW9", "TM9", "MT99"))
+    eye = [q for q in asked if q["kind"] in ("eye", "criterion")]
+    assert eye == [{"id": "eye-round", "kind": "eye", "options": [], "page": "../run/look/verdicts.html",
+                    "text": "Answer the open questions on verdicts.html (4 rules and criteria open)"}]
+    assert [q["id"] for q in asked if q["kind"] == "mark"] == ["tm5:example7-dof"]
+    assert asked[-1] == next(q for q in gate_page.questions(rollup, LOOK, "../run") if q["kind"] == "mark")
+
+
+def test_AC_24_1_the_pointer_counts_the_open_rules_and_criteria_the_bank_serves_and_asks_the_rest_as_before():
+    verdicts = {"CW9": {"answer": "pass", "words": "", "date": "2026-12-05"}}
+    rollup = roll(verdicts=verdicts)
+    bank = a_bank("CW9", "AC-19-1", "TM9")  # CW9 is answered; MT99 is not served
+    asked = gate_page.questions(rollup, LOOK, "../run", bank=bank)
+    assert [q["id"] for q in asked] == ["eye-round", "MT99", "tm5:example7-dof"]
+    assert asked[0]["text"] == "Answer the open questions on verdicts.html (2 rules and criteria open)"
+    assert asked[1]["options"] == ["Pass", "Fail: say where", "Can't tell"]
+    # everything the bank serves is answered: no pointer
+    done = {rule_id: {"answer": "pass", "words": "", "date": "2026-12-05"} for rule_id in ("CW9", "TM9", "AC-19-1")}
+    none_open = gate_page.questions(roll(verdicts=done), LOOK, "../run", bank=bank)
+    assert "eye-round" not in [q["id"] for q in none_open]
+    # a rule the bank declares notEye is settled by the import, not asked one by one
+    settled = gate_page.questions(rollup, LOOK, "../run", bank=a_bank("TM9", not_eye=("MT99",)))
+    assert [q["id"] for q in settled] == ["eye-round", "AC-19-1", "tm5:example7-dof"]
+    assert settled[0]["text"] == "Answer the open questions on verdicts.html (1 rule or criterion open)"
+    # no bank: as today
+    assert gate_page.questions(rollup, LOOK, "../run", bank=None) == gate_page.questions(rollup, LOOK, "../run")
+
+
+def test_AC_24_1_questions_json_carries_the_pointer_when_the_page_is_written_with_a_bank(tmp_path):
+    rollup = roll()
+    gate_page.write_gate(tmp_path, rollup, "../run", "test", bank=a_bank("CW9", "TM9", "MT99", "AC-19-1"))
+    asked = json.loads((tmp_path / "questions.json").read_text(encoding="utf-8"))
+    assert [q["id"] for q in asked] == ["eye-round", "tm5:example7-dof"]
+    assert asked[0]["page"] == "../run/look/verdicts.html"
+    gate_page.write_gate(tmp_path, rollup, "../run", "test")
+    assert "eye-round" not in (tmp_path / "questions.json").read_text(encoding="utf-8")

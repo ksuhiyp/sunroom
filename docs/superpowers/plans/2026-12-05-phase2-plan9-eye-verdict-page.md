@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** written 5 Dec 2026 from the approved design; waiting for Suhayb's review of this plan. Execution:
+**Status:** written 5 Dec 2026 from the approved design; approved by Suhayb on 5 Dec 2026 ("yes"); executing. Execution:
 subagent-driven, own branch `phase2-plan9-eye-verdicts` in a worktree (memory: plan execution preference, worktree setup),
 merge into main only on his OK.
 

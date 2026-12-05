@@ -1,0 +1,1740 @@
+{
+ "run": "20261203-160240",
+ "about": "The eye-verdict question bank (AC-41-2; spec 2026-12-05 §4.1): plain questions about the gate pack's frames, each naming the rules or criteria it serves. Boxes are image pixels [x0, y0, x1, y1]; a looked box's `seen` is the day Claude looked at its crop. Validated by eye_questions.py.",
+ "subjectCheck": {
+  "shareMin": 0.5,
+  "whiteAlbedoMin": 0.6,
+  "whiteChromaMax": 0.1,
+  "sunPatchFactor": 4.0
+ },
+ "notEye": [],
+ "pictures": [
+  {
+   "id": "floors",
+   "case": "modern-flat",
+   "title": "Modern Flat by day: two versions side by side",
+   "questions": [
+    {
+     "id": "mf-floor-pair",
+     "kind": "pair",
+     "text": "The floor in box A: which picture looks more natural, with reflections faint close to you and clearer further away?",
+     "rules": [
+      "MT3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        130,
+        470,
+        1000,
+        690
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      }
+     ],
+     "against": "sunflow"
+    }
+   ]
+  },
+  {
+   "id": "example7",
+   "case": "example7",
+   "title": "Example7 by day, the sun high",
+   "questions": [
+    {
+     "id": "e7-bright",
+     "kind": "which",
+     "text": "The whole picture: for a sunny day, how bright does the room look?",
+     "rules": [
+      "EX1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "too dark",
+      "about right",
+      "too bright, parts blown to white",
+      "dull and grey, as if under fog"
+     ],
+     "expected": "about right"
+    },
+    {
+     "id": "e7-spread",
+     "kind": "looks",
+     "text": "The whole picture: are bright areas bright and dark corners dark, rather than everything lit to the same brightness?",
+     "rules": [
+      "TM1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "e7-contrast",
+     "kind": "looks",
+     "text": "The darkest parts, such as the dining table: are they deep and dark with detail still visible, neither foggy grey nor solid black?",
+     "rules": [
+      "TM5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "e7-bricks",
+     "kind": "looks",
+     "text": "The brick fireplace in box A: do the bricks look like real brick, brick-red, not orange-yellow?",
+     "rules": [
+      "CW7",
+      "TM4"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        530,
+        285,
+        722,
+        460
+       ],
+       "subject": "brick",
+       "seen": "2026-12-05"
+      }
+     ],
+     "example": {
+      "crop": "e7-bricks",
+      "rule": "TM4"
+     }
+    },
+    {
+     "id": "e7-view",
+     "kind": "looks",
+     "text": "The sky through the window in box A: does it show colour and detail, rather than a flat white patch?",
+     "rules": [
+      "EX2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        190,
+        0,
+        345,
+        105
+       ],
+       "subject": "window-view",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "e7-edges",
+     "kind": "looks",
+     "text": "The window frames in box A: are they crisp against the view, with no haze or glow spreading round them?",
+     "rules": [
+      "EX2",
+      "TM1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        100,
+        360,
+        330
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "e7-seam",
+     "kind": "looks",
+     "text": "Through the window in box A, where the sky meets the garden: do they meet naturally, with no hard line or step that should not be there?",
+     "rules": [
+      "EX2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        190,
+        170,
+        345,
+        240
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "low-sun",
+   "case": "example7-low-sun",
+   "title": "Example7 by day, the sun low in the sky",
+   "questions": [
+    {
+     "id": "ls-warmth",
+     "kind": "which",
+     "text": "The whole picture with the sun low, against the same room at midday (right): overall it looks...",
+     "rules": [
+      "CW2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "cooler, bluer",
+      "the same",
+      "a little warmer",
+      "much warmer, orange"
+     ],
+     "expected": "a little warmer",
+     "beside": {
+      "case": "example7",
+      "title": "The same room at midday",
+      "boxes": [
+       {
+        "label": "A",
+        "box": [
+         0,
+         0,
+         1024,
+         768
+        ],
+        "subject": "whole-frame",
+        "seen": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "ls-sunlight",
+     "kind": "which",
+     "text": "The sunlit paving outside: box A in this picture (sun low) against box A in the right picture (midday). The low sun's light looks...",
+     "rules": [
+      "CW5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        200,
+        320,
+        350,
+        385
+       ],
+       "subject": "sun-patch",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "whiter or bluer",
+      "the same",
+      "more golden",
+      "much more orange"
+     ],
+     "expected": "more golden",
+     "beside": {
+      "case": "example7",
+      "title": "The same room at midday",
+      "boxes": [
+       {
+        "label": "A",
+        "box": [
+         200,
+         320,
+         350,
+         385
+        ],
+        "subject": "sun-patch",
+        "seen": null
+       }
+      ]
+     },
+     "columns": [
+      "unbalanced"
+     ]
+    },
+    {
+     "id": "ls-wall",
+     "kind": "which",
+     "text": "The white wall in box A, out of the sun: what colour does it look?",
+     "rules": [
+      "CW1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        400,
+        20,
+        540,
+        140
+       ],
+       "subject": "wall-white",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "white or very faintly warm",
+      "clearly warm or cream",
+      "cool, bluish",
+      "green",
+      "pink"
+     ],
+     "expected": "white or very faintly warm"
+    }
+   ]
+  },
+  {
+   "id": "dof",
+   "case": "example7-dof",
+   "title": "Example7 by day, focused on the armchairs",
+   "questions": [
+    {
+     "id": "dof-sharper",
+     "kind": "which",
+     "text": "Which box looks sharper?",
+     "rules": [
+      "AC-16-1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        100,
+        140,
+        400,
+        380
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      },
+      {
+       "label": "B",
+       "box": [
+        380,
+        450,
+        640,
+        700
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "box A",
+      "box B",
+      "about the same"
+     ],
+     "expected": "box A"
+    },
+    {
+     "id": "dof-blur",
+     "kind": "looks",
+     "text": "The blurred table in box B: is the blur smooth, with no hard edges or doubled outlines?",
+     "rules": [
+      "AC-16-1"
+     ],
+     "boxes": [
+      {
+       "label": "B",
+       "box": [
+        380,
+        450,
+        640,
+        700
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "dof-sun",
+     "kind": "looks",
+     "text": "Does the sunlit patch in box A stand out clearly brighter than the floor round it, with sharp edges?",
+     "rules": [
+      "LT2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        330,
+        280,
+        680,
+        410
+       ],
+       "subject": "sun-patch",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "dof-shade",
+     "kind": "which",
+     "text": "The floor in box A is in shade, lit only by the sky. Against the sunlit floor in box B, its colour is...",
+     "rules": [
+      "CW6",
+      "LT3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        560,
+        300,
+        768
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      },
+      {
+       "label": "B",
+       "box": [
+        330,
+        330,
+        480,
+        400
+       ],
+       "subject": "sun-patch",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "the same colour, only darker",
+      "a little bluer",
+      "much bluer",
+      "warmer"
+     ],
+     "expected": "a little bluer"
+    },
+    {
+     "id": "dof-contact",
+     "kind": "looks",
+     "text": "The coffee table's shadow on the floor in box A: is it sharp where the legs touch the floor and softer further away?",
+     "rules": [
+      "LT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        380,
+        300,
+        560,
+        410
+       ],
+       "subject": "shadow-contact",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "dof-glass",
+     "kind": "looks",
+     "text": "The glass top of the coffee table in box A: can you see faint reflections of bright things in it while still seeing through it?",
+     "rules": [
+      "MT6"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        410,
+        235,
+        650,
+        300
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "dof-rug",
+     "kind": "looks",
+     "text": "The rug on the sunlit floor in box A: is it clean, with no dots, stripes or speckled mix of rug and floor?",
+     "rules": [
+      "IQ5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        340,
+        300,
+        500,
+        410
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "night",
+   "case": "example7-night",
+   "title": "Example7 at night",
+   "questions": [
+    {
+     "id": "e7n-pools",
+     "kind": "looks",
+     "text": "The whole picture at night: are there bright pools of light round the lamps, with the far corners and the ceiling darker, neither an even daytime wash nor black?",
+     "rules": [
+      "EX5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "e7n-window",
+     "kind": "looks",
+     "text": "The window glass in box A at night: does it show the room's lights reflected in it, like a dark mirror?",
+     "rules": [
+      "MT7"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        130,
+        350,
+        380
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "e7n-wall",
+     "kind": "looks",
+     "text": "The plain wall in box A, looked at closely: is it smooth, with at most a very fine even grain, and no coarse speckle or coloured dots?",
+     "rules": [
+      "IQ1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        380,
+        10,
+        560,
+        150
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "e7n-dots",
+     "kind": "looks",
+     "text": "The dark armchair in box A: is it free of single bright dots, white or coloured?",
+     "rules": [
+      "IQ2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        440,
+        260,
+        660
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lamps-night",
+   "case": "example7-lamps-night",
+   "title": "Example7 at night, looking at its lamps",
+   "questions": [
+    {
+     "id": "l7n-wall",
+     "kind": "which",
+     "text": "The white wall in box A, near the lamp: what colour does it look?",
+     "rules": [
+      "CW2",
+      "CW3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        210,
+        130,
+        330
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "white or very faintly warm",
+      "creamy warm",
+      "orange",
+      "yellow-green",
+      "pink"
+     ],
+     "expected": "creamy warm"
+    },
+    {
+     "id": "l7n-lit",
+     "kind": "looks",
+     "text": "The hanging lamp in box A: does it look switched on, its glass glowing evenly?",
+     "rules": [
+      "MT10"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        715,
+        355,
+        815,
+        410
+       ],
+       "subject": "shade",
+       "seen": "2026-12-05"
+      }
+     ],
+     "columns": [
+      "noglow"
+     ],
+     "example": {
+      "crop": "l7n-pendant",
+      "rule": "MT10"
+     }
+    },
+    {
+     "id": "l7n-outline",
+     "kind": "looks",
+     "text": "The hanging lamp in box A: is its outline clean, with no halo round it and no bright ball sticking out of it?",
+     "rules": [
+      "MT10"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        715,
+        355,
+        815,
+        410
+       ],
+       "subject": "shade",
+       "seen": "2026-12-05"
+      }
+     ],
+     "columns": [
+      "noglow"
+     ]
+    },
+    {
+     "id": "l7n-fade",
+     "kind": "looks",
+     "text": "The light on the wall round the lamp in box A: does it fade quickly as it gets further from the lamp?",
+     "rules": [
+      "LT6"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        130,
+        200,
+        330
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "l7n-join",
+     "kind": "looks",
+     "text": "Where the wall meets the ceiling in box A: is it a clean dark crease, with no thin bright line along it?",
+     "rules": [
+      "IQ4"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        420,
+        240,
+        740,
+        350
+       ],
+       "subject": "ceiling-join",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "l7n-glow",
+     "kind": "looks",
+     "text": "The soft glow on the ceiling in box A: is it a smooth gradient, with no steps or stripes?",
+     "rules": [
+      "IQ7"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        600,
+        100,
+        900,
+        250
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "l7n-blotch",
+     "kind": "looks",
+     "text": "The darker ceiling in box A: is it smooth, with no soft blotches or cloudy patches?",
+     "rules": [
+      "IQ3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        150,
+        0,
+        650,
+        110
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lamps-day",
+   "case": "example7-lamps-day",
+   "title": "Example7 by day with its lamps on",
+   "questions": [
+    {
+     "id": "l7d-strength",
+     "kind": "which",
+     "text": "Which is brighter: the sunlit wall in box A, or the light the lamp throws on the wall in box B?",
+     "rules": [
+      "EX3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        130,
+        200,
+        250,
+        350
+       ],
+       "subject": "sun-patch",
+       "seen": null
+      },
+      {
+       "label": "B",
+       "box": [
+        912,
+        280,
+        955,
+        440
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "box A",
+      "box B",
+      "about the same"
+     ],
+     "expected": "box A"
+    },
+    {
+     "id": "l7d-white",
+     "kind": "looks",
+     "text": "The sunlit white wall in box A: apart from its very brightest spot, can you still see soft shading on it, rather than a flat patch of pure white?",
+     "rules": [
+      "TM6"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        130,
+        200,
+        250,
+        350
+       ],
+       "subject": "wall-white",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "l7d-table",
+     "kind": "looks",
+     "text": "The dark dining table in box A: does it shine as a varnished table would, a soft sheen with blurred reflections, neither a mirror nor dead matt?",
+     "rules": [
+      "MT5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        490,
+        700,
+        690,
+        760
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pendant",
+   "case": "example7-pendant-day",
+   "title": "Example7's kitchen lamp against the garden door, by day",
+   "questions": [
+    {
+     "id": "p7-shade",
+     "kind": "looks",
+     "text": "The lit glass shade in box A: can you make out the garden behind it, tinted, rather than a flat pale patch?",
+     "rules": [
+      "MT10"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        430,
+        340,
+        600,
+        415
+       ],
+       "subject": "shade",
+       "seen": "2026-12-05"
+      }
+     ],
+     "columns": [
+      "noglow"
+     ]
+    },
+    {
+     "id": "p7-walls",
+     "kind": "which",
+     "text": "The white walls in box A: what colour do they look?",
+     "rules": [
+      "CW1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        270,
+        20,
+        640,
+        320
+       ],
+       "subject": "wall-white",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "white or very faintly warm",
+      "clearly warm or cream",
+      "cool, bluish",
+      "green",
+      "pink"
+     ],
+     "expected": "white or very faintly warm"
+    },
+    {
+     "id": "p7-door",
+     "kind": "looks",
+     "text": "The garden door glass in box A: can you see the garden clearly through it, with at most a faint tint, so it looks like clear glass rather than dull opaque grey?",
+     "rules": [
+      "MT6"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        345,
+        430,
+        500,
+        630
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "p7-door-shine",
+     "kind": "looks",
+     "text": "The garden door glass in box A, by day: is any reflection of the room on it faint, so the garden stays clear?",
+     "rules": [
+      "MT7"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        345,
+        430,
+        500,
+        630
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "panorama",
+   "case": "example7-panorama",
+   "title": "Example7 as a 360-degree panorama",
+   "questions": [
+    {
+     "id": "pano-seam",
+     "kind": "looks",
+     "text": "Box A is where the panorama's left and right edges meet, behind the camera: does it join without a seam or a jump?",
+     "rules": [
+      "AC-16-2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        -120,
+        60,
+        120,
+        460
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "pano-upright",
+     "kind": "looks",
+     "text": "The vertical edges of the far windows in box A: are they straight up and down, not leaning?",
+     "rules": [
+      "AC-16-2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        370,
+        195,
+        490,
+        290
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "modern-flat",
+   "case": "modern-flat",
+   "title": "Modern Flat by day",
+   "questions": [
+    {
+     "id": "mf-colours",
+     "kind": "looks",
+     "text": "Do the main things look the colour they should (white walls white, the plant green, dark things dark), with no tint over the whole picture?",
+     "rules": [
+      "CW7"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "mf-falloff",
+     "kind": "looks",
+     "text": "From the windows on the left towards the back of the room (box A): is it brightest near the windows and steadily darker away from them?",
+     "rules": [
+      "EX4"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        160,
+        1024,
+        560
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "mf-chrome",
+     "kind": "looks",
+     "text": "The chrome lamp shade in box A: does it look like polished metal reflecting the room, not matt grey or plastic?",
+     "rules": [
+      "MT4"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        240,
+        195,
+        385
+       ],
+       "subject": "metal",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "mf-legs",
+     "kind": "looks",
+     "text": "The chair legs in box A: does each leg's shadow start right where it touches the floor, with no gap?",
+     "rules": [
+      "IQ6"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        350,
+        540,
+        600,
+        630
+       ],
+       "subject": "shadow-contact",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "mf-soft",
+     "kind": "looks",
+     "text": "The plant's shadow on the wall in box A, cast by the light from the windows: is it broad and soft?",
+     "rules": [
+      "LT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        860,
+        380,
+        980,
+        560
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "flat-night",
+   "case": "modern-flat-night-ceiling-off",
+   "title": "Modern Flat at night, lamps only",
+   "questions": [
+    {
+     "id": "mfn-ceiling",
+     "kind": "looks",
+     "text": "Left: lamps only. Right: the same room with the ceiling light on. Does the right picture look like the left with some extra even light from above, and no visible bulb, ball or bright spot?",
+     "rules": [
+      "AC-19-1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        250,
+        0,
+        850,
+        230
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ],
+     "beside": {
+      "case": "modern-flat-night",
+      "title": "The same room with the ceiling light on",
+      "boxes": [
+       {
+        "label": "A",
+        "box": [
+         250,
+         0,
+         850,
+         230
+        ],
+        "subject": "wall",
+        "seen": "2026-12-05"
+       }
+      ]
+     }
+    },
+    {
+     "id": "mfn-pale",
+     "kind": "which",
+     "text": "The lamp's light on the wall in box A, from its dim part to its brightest spot: its colour...",
+     "rules": [
+      "CW8"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        760,
+        240,
+        860,
+        340
+       ],
+       "subject": "wall",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "gets paler, towards white",
+      "stays deep orange",
+      "turns flat yellow",
+      "turns green",
+      "turns pink"
+     ],
+     "expected": "gets paler, towards white"
+    },
+    {
+     "id": "mfn-fill",
+     "kind": "looks",
+     "text": "The plant and its pot in box A: dark on the side away from the lamps, but can you still make out their shape and colour, not pitch black?",
+     "rules": [
+      "LT7"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        760,
+        430,
+        880,
+        620
+       ],
+       "subject": "plant",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "mfn-natural",
+     "kind": "looks",
+     "text": "Apart from the lamps themselves, does every surface look lit by the lamps, brighter near them and darker away, with nothing that seems to glow by itself?",
+     "rules": [
+      "MT2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ]
+    },
+    {
+     "id": "mfn-weave",
+     "kind": "looks",
+     "text": "The sofa's woven fabric in box A, looked at closely: is the weave crisp, not waxy or smeared?",
+     "rules": [
+      "IQ3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        350,
+        670,
+        550,
+        768
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alps-night",
+   "case": "alps-hotel-lamps-night",
+   "title": "Alps hotel dining room at night",
+   "questions": [
+    {
+     "id": "ahl-overall",
+     "kind": "which",
+     "text": "The whole picture at night: the lamplight looks...",
+     "rules": [
+      "CW4"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "plain white or cold",
+      "warm, but not orange",
+      "neon orange"
+     ],
+     "expected": "warm, but not orange"
+    },
+    {
+     "id": "ahl-bright",
+     "kind": "looks",
+     "text": "The underside of the big lamp in box A: does its brightest part go to white, with warm colour round the edge, not a flat yellow blob?",
+     "rules": [
+      "TM3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        705,
+        300,
+        935,
+        345
+       ],
+       "subject": "shade",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "ahl-legs",
+     "kind": "looks",
+     "text": "Where the tables and chairs meet the floor in box A: are there dark contact shadows, so they look planted, not floating?",
+     "rules": [
+      "LT4"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        280,
+        600,
+        620,
+        768
+       ],
+       "subject": "shadow-contact",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "ahl-curtains",
+     "kind": "looks",
+     "text": "The red curtains in boxes A and B: do they look like cloth, soft with a gentle sheen at the folds, not plastic?",
+     "rules": [
+      "MT9"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        583,
+        298,
+        632,
+        492
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      },
+      {
+       "label": "B",
+       "box": [
+        720,
+        285,
+        778,
+        502
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "ahl-boards",
+     "kind": "looks",
+     "text": "The wooden wall boards in box A: is the grain a believable size, with no obvious repeating pattern?",
+     "rules": [
+      "MT11"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        290,
+        380,
+        580,
+        500
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tiny-flat",
+   "case": "tiny-flat-35m2",
+   "title": "Tiny flat by day",
+   "questions": [
+    {
+     "id": "tf-cast",
+     "kind": "which",
+     "text": "Is there one colour tint over the whole picture, as if seen through tinted glasses?",
+     "rules": [
+      "CW1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ],
+     "choices": [
+      "no, colours look natural",
+      "orangey",
+      "bluish",
+      "greenish",
+      "pinkish"
+     ],
+     "expected": "no, colours look natural"
+    },
+    {
+     "id": "tf-mirror",
+     "kind": "looks",
+     "text": "The mirror in box A: does it show a clear, sharp reflection of the room in correct perspective, with nothing in it glowing brighter than the real thing?",
+     "rules": [
+      "MT8"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        280,
+        125,
+        420,
+        250
+       ],
+       "subject": "mirror",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "tf-chair",
+     "kind": "looks",
+     "text": "The white chair in box A: is it a light grey-white with soft shading, not a glowing pure white?",
+     "rules": [
+      "MT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        85,
+        290,
+        250,
+        400
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      }
+     ],
+     "example": {
+      "crop": "mf-table",
+      "rule": "MT1"
+     }
+    },
+    {
+     "id": "tf-bleed",
+     "kind": "which",
+     "text": "The white cover in box A, next to the green-blue throw: near the throw, the white shows...",
+     "rules": [
+      "LT5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        600,
+        430,
+        740,
+        590
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "no tint at all",
+      "a faint tint of the throw's colour",
+      "a strong tint"
+     ],
+     "expected": "a faint tint of the throw's colour"
+    },
+    {
+     "id": "tf-stripes",
+     "kind": "looks",
+     "text": "The striped cushions in box A: are the stripes clean, with smooth edges and no false wavy patterns?",
+     "rules": [
+      "IQ8"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        775,
+        365,
+        980,
+        500
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "rent-a9",
+   "case": "rent-A9",
+   "title": "The rented flat by day",
+   "questions": [
+    {
+     "id": "a9-windows",
+     "kind": "looks",
+     "text": "Through the windows in boxes A and B: can you see the outside, rather than a flat white patch?",
+     "rules": [
+      "EX2"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        385,
+        262,
+        475,
+        355
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      },
+      {
+       "label": "B",
+       "box": [
+        700,
+        258,
+        810,
+        360
+       ],
+       "subject": "glass",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "a9-marble",
+     "kind": "which",
+     "text": "The marble floor: comparing the part near you (box A) with the part further away (box B), its reflections are...",
+     "rules": [
+      "MT3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        600,
+        660,
+        800,
+        768
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      },
+      {
+       "label": "B",
+       "box": [
+        590,
+        515,
+        690,
+        565
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "stronger further away",
+      "the same all over",
+      "stronger close to you",
+      "none anywhere"
+     ],
+     "expected": "stronger further away"
+    },
+    {
+     "id": "a9-tint",
+     "kind": "which",
+     "text": "The bright patch on the marble in box A: what colour is it?",
+     "rules": [
+      "MT3"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        560,
+        500,
+        720,
+        640
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "white or very faintly warm",
+      "pale orange",
+      "bluish"
+     ],
+     "expected": "white or very faintly warm"
+    },
+    {
+     "id": "a9-glare",
+     "kind": "looks",
+     "text": "The bright reflection on the marble in box A: is it fairly small with a clear edge, rather than a big soft smear?",
+     "rules": [
+      "MT5"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        560,
+        500,
+        720,
+        640
+       ],
+       "subject": "floor",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "a9-frame",
+     "kind": "looks",
+     "text": "The black frame in box A: is it dark grey with some detail or a little sheen, rather than a flat solid-black cut-out?",
+     "rules": [
+      "MT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        130,
+        215,
+        190,
+        365
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ]
+    },
+    {
+     "id": "a9-frame-edge",
+     "kind": "which",
+     "text": "The side edge of the black frame in box A looks:",
+     "rules": [
+      "MT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        150,
+        240,
+        185,
+        345
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "dark, like the rest of the frame",
+      "a little sheen",
+      "a bright silver shine"
+     ],
+     "expected": "a little sheen"
+    }
+   ]
+  },
+  {
+   "id": "alps-day",
+   "case": "alps-hotel",
+   "title": "Alps hotel from above, by day",
+   "questions": [
+    {
+     "id": "ah-above",
+     "kind": "looks",
+     "text": "Looking down, can you see into the rooms (no ceilings), with no measuring lines or labels drawn over them?",
+     "rules": [
+      "AC-17-1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        0,
+        0,
+        1024,
+        768
+       ],
+       "subject": "whole-frame",
+       "seen": null
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

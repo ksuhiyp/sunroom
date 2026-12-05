@@ -937,3 +937,12 @@ def test_AC_41_2_a_bad_question_id_is_reported_for_each_question_that_has_it():
     question(bank, "p2-mirror")["id"] = "a b"
     lines = problems(bank)
     assert len(lines) == 2 and all("id" in line for line in lines)
+
+
+def test_AC_41_2_the_shipped_bank_covers_the_rulebook():
+    """The checked-in bank loads against the real rulebook, criteria and look crops, at the spec's size (§4.1: about
+    12 pictures, about 45 questions)."""
+    bank = eye_questions.load_bank(eye_questions.BANK)
+    assert bank["run"] == "20261203-160240"
+    assert 10 <= len(bank["pictures"]) <= 14
+    assert 35 <= len(questions(bank)) <= 55

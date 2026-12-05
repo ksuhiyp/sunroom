@@ -21,6 +21,10 @@ a new gate folder is made; with them the newest ``gate-*`` folder holding a ``ga
 ``--from STEP`` (or, with neither, the first step not done) reruns that step afresh and every step after it, reusing the
 outputs of the steps before it; ``--only page`` rebuilds the page after the verdicts. Exit 0 when every step that ran
 ended pass, flake or fail-recorded, else 1.
+
+The eye-verdict page (Plan 9): ``look-pages`` also runs ``verdict_page.py`` (part ``verdict_page``, writing
+``look/verdicts.html``) once ``eye_questions.json`` exists, and ``page`` then asks the eye rules in one question that
+points at it; ``build`` also runs ``node --test plugin/tools/test_verdict_page_js.mjs`` (part ``node``).
 """
 import argparse
 import hashlib
@@ -51,7 +55,9 @@ FLAKES = REPO / "config" / "gate-flakes.json"
 JDK = Path.home() / ".local" / "opt" / "jdk-21.0.13+9"  # Gradle runs on Temurin 21 (CLAUDE.md, Build and test plugin)
 PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/tools/test_look_pages.py",
                 "plugin/tools/test_lamp_views.py", "plugin/tools/test_gate_page.py", "plugin/tools/test_gate_check.py",
-                "plugin/tools/test_freeze_home.py")
+                "plugin/tools/test_freeze_home.py", "plugin/tools/test_eye_questions.py",
+                "plugin/tools/test_subject_check.py", "plugin/tools/test_verdict_page.py")
+NODE_TEST = "plugin/tools/test_verdict_page_js.mjs"  # the verdict page's answer state (`node --test`)
 WINDOWS_CLASSES = ("AlignmentWinTest", "SunShadowWinTest", "GpuPhotoWinTest")
 CHECK_PARTS = ("lens", "denoise", "m3-golden", "win_e2e")
 DONE = ("pass", "flake", "fail-recorded")
@@ -368,7 +374,18 @@ def judge_text(done: Done):
     return "pass", done.stdout.strip(), {}
 
 
+def find_node() -> str:
+    """`node` as `validate_package.py` finds it (PATH, else the newest under ~/.nvm/versions/node/); a StepError naming
+    the problem when there is none."""
+    import validate_package
+    try:
+        return validate_package.find_node()
+    except RuntimeError as error:
+        raise StepError(f"{error} (the build step runs `node --test {NODE_TEST}`)") from error
+
+
 def step_build(ctx: Context, entry: dict) -> str:
+    node = find_node()  # before Gradle's long build
     run_part(ctx, entry, "gradle", ["env", f"JAVA_HOME={JDK}", ctx.repo / "plugin" / "gradlew", "-p",
                                     ctx.repo / "plugin", "build"], 2 * HOUR, judge_exit)
     junit, rerun_xml = ctx.gate / "pytest.xml", ctx.gate / "pytest-rerun.xml"
@@ -398,6 +415,7 @@ def step_build(ctx: Context, entry: dict) -> str:
 
     junit.unlink(missing_ok=True)
     run_part(ctx, entry, "pytest", base + [f"--junitxml={junit}"], 2 * HOUR, judge, rerun=rerun)
+    run_part(ctx, entry, "node", [node, "--test", ctx.repo / NODE_TEST], 600, judge_exit)
     return _combine(p["status"] for p in entry["parts"].values())
 
 
@@ -515,6 +533,12 @@ def step_checks(ctx: Context, entry: dict) -> str:
     return _combine(p["status"] for p in entry["parts"].values())
 
 
+def _bank_path() -> Path:
+    """The eye-verdict question bank's file (`eye_questions.BANK`), read when called so a test can point it elsewhere."""
+    import eye_questions
+    return eye_questions.BANK
+
+
 def step_look_pages(ctx: Context, entry: dict) -> str:
     run = _output(ctx, "renders", "run")
     argv = [ctx.python, ctx.repo / "plugin" / "tools" / "look_pages.py", run, "--previous", ctx.gate / "previous"]
@@ -525,6 +549,16 @@ def step_look_pages(ctx: Context, entry: dict) -> str:
         argv += ["--also", calibration]
     run_part(ctx, entry, "look_pages", argv, HOUR, judge_exit)
     entry["outputs"] = {"look": str(Path(run) / "look")}
+    bank = _bank_path()
+    if bank.is_file():
+        page = [ctx.python, ctx.repo / "plugin" / "tools" / "verdict_page.py", run, "--previous", ctx.gate / "previous"]
+        if ctx.record.get("previousRenderer"):
+            page += ["--previous-renderer", ctx.record["previousRenderer"]]
+        run_part(ctx, entry, "verdict_page", page, HOUR, judge_exit)  # exit 1: an invalid bank or a failed subject box
+        entry["outputs"]["verdicts"] = str(Path(run) / "look" / "verdicts.html")
+    else:
+        entry["parts"]["verdict_page"] = {"status": "pass", "skipped": True,
+                                          "note": f"skipped: {bank.name} does not exist, so no verdicts.html"}
     return _combine(p["status"] for p in entry["parts"].values())
 
 
@@ -543,6 +577,24 @@ def _previous_rollup(ctx: Context) -> dict | None:
     return None
 
 
+def _eye_bank(entry: dict) -> dict | None:
+    """The question bank the page's questions are built from, or None (recorded in the step's outputs as `eyeBank`:
+    `used`, `missing` while the bank is not written, `invalid: <first line>` when it fails its validation, which the
+    look-pages step has recorded too: the page is still written, its eye questions asked one by one as before)."""
+    import eye_questions
+    path = _bank_path()
+    if not path.is_file():
+        entry["outputs"]["eyeBank"] = "missing"
+        return None
+    try:
+        bank = eye_questions.load_bank(path)
+    except ValueError as error:
+        entry["outputs"]["eyeBank"] = f"invalid: {str(error).splitlines()[0] if str(error) else 'no reason given'}"
+        return None
+    entry["outputs"]["eyeBank"] = "used"
+    return bank
+
+
 def step_page(ctx: Context, entry: dict) -> str:
     import look_pages
     run = ctx.record.get("steps", {}).get("renders", {}).get("outputs", {}).get("run")
@@ -559,9 +611,10 @@ def step_page(ctx: Context, entry: dict) -> str:
         tools, _previous_rollup(ctx))
     _save_json(ctx, "rollup.json", rollup)
     run_rel = os.path.relpath(run, ctx.gate).replace(os.sep, "/") if run else "."
-    gate_page.write_gate(ctx.gate, rollup, run_rel, ctx.record.get("run", ctx.gate.name))
-    entry["outputs"] = {"page": "gate.html", "questions": "questions.json", "fails": "fails.md",
-                        "counts": rollup["counts"], "eyeFails": rollup["eyeFails"]}
+    bank = _eye_bank(entry)
+    gate_page.write_gate(ctx.gate, rollup, run_rel, ctx.record.get("run", ctx.gate.name), bank)
+    entry["outputs"].update(page="gate.html", questions="questions.json", fails="fails.md", counts=rollup["counts"],
+                            eyeFails=rollup["eyeFails"])
     return "pass"
 
 

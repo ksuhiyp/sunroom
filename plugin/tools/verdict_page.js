@@ -6,11 +6,12 @@
 
   // The answers every question of a kind offers; a "which" question lists its own. "cant-see" and "not-sure" are on
   // every question and never count as pass or fail (the Python side, eye_questions.outcome, reads them so).
-  var KIND_CHOICES = { looks: ["right", "off"], pair: ["left", "right"], which: [] };
+  var KIND_CHOICES = Object.assign(Object.create(null), { looks: ["right", "off"], pair: ["left", "right"] });
   var ALWAYS = ["cant-see", "not-sure"];
 
+  // Only a "which" question brings its own choices; looks and pair always offer their fixed ones.
   function offered(question) {
-    var own = Array.isArray(question.choices) && question.choices.length ? question.choices : KIND_CHOICES[question.kind] || [];
+    var own = question.kind === "which" ? (Array.isArray(question.choices) ? question.choices : []) : KIND_CHOICES[question.kind] || [];
     return own.concat(ALWAYS);
   }
 
@@ -36,13 +37,13 @@
   function create(data, storage, now) {
     var clock = now || function () { return new Date(); };
     var key = "sunroom-verdicts:" + data.run;
-    var questions = {};
+    var questions = Object.create(null);   // no prototype: "constructor" or "__proto__" is no question
     data.pictures.forEach(function (picture) {
       picture.questions.forEach(function (question) { questions[question.id] = question; });
     });
 
     var stored = read(storage, key);
-    var given = {};
+    var given = Object.create(null);
     var dropped = 0;
     var kept = stored.answers !== null && typeof stored.answers === "object" && !Array.isArray(stored.answers) ? stored.answers : {};
     Object.keys(kept).forEach(function (id) {

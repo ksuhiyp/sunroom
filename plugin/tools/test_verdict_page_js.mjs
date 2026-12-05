@@ -178,3 +178,57 @@ test("a storage that refuses to save does not stop the page", () => {
 test("the script can sit inside a page's <script> element", () => {
   assert.doesNotMatch(source, /<\/|<!--/);
 });
+
+test("an inherited name is no question and no stored answer", () => {
+  const VerdictState = load();
+  const state = VerdictState.create(data(), memoryStorage());
+  for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+    assert.throws(() => state.answer(id, "right", ""), /unknown question/);
+  }
+  assert.deepStrictEqual(plain(state.answers()), {});
+  const entry = { choice: "right", words: "", at: "2026-12-05T10:00:00.000Z" };
+  const stored = `{"answers": {"constructor": ${JSON.stringify(entry)}, "__proto__": ${JSON.stringify(entry)}, ` +
+    `"toString": ${JSON.stringify(entry)}, "q1": ${JSON.stringify(entry)}}}`;
+  const reloaded = VerdictState.create(data(), memoryStorage({ [KEY]: stored }));
+  assert.deepStrictEqual(Object.keys(reloaded.answers()), ["q1"]);
+  assert.strictEqual(reloaded.dropped, 3);
+  assert.strictEqual(reloaded.done(0), false);
+  // a question whose kind is an inherited name offers only "cant-see" and "not-sure"
+  const odd = VerdictState.create(
+    data({ pictures: [{ id: "p1", questions: [{ id: "q1", kind: "constructor" }] }] }), memoryStorage());
+  assert.throws(() => odd.answer("q1", "right", ""));
+  odd.answer("q1", "not-sure", "");
+});
+
+test("only a which question brings its own choices", () => {
+  const VerdictState = load();
+  const state = VerdictState.create(data({ pictures: [{ id: "p1", questions: [
+    { id: "a", kind: "looks", choices: ["warm", "cool"] },
+    { id: "b", kind: "pair", choices: ["warm", "cool"] },
+    { id: "c", kind: "which", choices: ["warm", "cool"] },
+  ] }] }), memoryStorage());
+  assert.throws(() => state.answer("a", "warm", ""));
+  assert.throws(() => state.answer("b", "cool", ""));
+  state.answer("a", "off", "");
+  state.answer("b", "left", "");
+  state.answer("c", "cool", "");
+  assert.throws(() => state.answer("c", "right", ""));
+});
+
+test("a dropped answer leaves the store with the next answer or move", () => {
+  const VerdictState = load();
+  const entry = { choice: "right", words: "", at: "2026-12-05T10:00:00.000Z" };
+  const seed = () => memoryStorage({ [KEY]: JSON.stringify({ answers: { q1: entry, q9: entry }, picture: 0 }) });
+  const stored = (storage) => Object.keys(JSON.parse(storage.items.get(KEY)).answers);
+
+  const byAnswer = seed();
+  const first = VerdictState.create(data(), byAnswer);
+  assert.strictEqual(first.dropped, 1);
+  assert.deepStrictEqual(stored(byAnswer), ["q1", "q9"]);   // reading writes nothing
+  first.answer("q4", "off", "");
+  assert.deepStrictEqual(stored(byAnswer), ["q1", "q4"]);
+
+  const byMove = seed();
+  VerdictState.create(data(), byMove).next();
+  assert.deepStrictEqual(stored(byMove), ["q1"]);
+});

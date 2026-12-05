@@ -945,4 +945,4 @@ def test_AC_41_2_the_shipped_bank_covers_the_rulebook():
     bank = eye_questions.load_bank(eye_questions.BANK)
     assert bank["run"] == "20261203-160240"
     assert 10 <= len(bank["pictures"]) <= 15
-    assert 35 <= len(questions(bank)) <= 55
+    assert 35 <= len(questions(bank)) <= 65

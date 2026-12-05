@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """The subject check: a box's named subject measured on the case's own layers (AC-41-2; Phase 2 Plan 9 spec §4.1)."""
+import json
 from pathlib import Path
 
 import numpy as np
@@ -12,12 +13,12 @@ WIDTH, HEIGHT = 64, 48
 VALUES = {"shareMin": 0.5, "whiteAlbedoMin": 0.6, "whiteChromaMax": 0.1, "sunPatchFactor": 4.0}
 
 
-def layers(sky=None, direct=1.0, albedo=(0.8, 0.8, 0.8), emission=0.0):
+def layers(sky=None, direct=1.0, albedo=(0.8, 0.8, 0.8), emission=0.0, sun=True):
     """Synthetic 64 x 48 layers: `sky` a (48, 64) array or None; the others a number or a colour for the whole frame."""
     def full(value):
         return np.broadcast_to(np.asarray(value, dtype=np.float32), (HEIGHT, WIDTH, 3)).copy()
-    return subject_check.Layers(radiance=full(1.0), sky_mask=sky, direct=full(direct), albedo=full(albedo),
-                                emission=full(emission))
+    return subject_check.Layers(size=(WIDTH, HEIGHT), sky_mask=sky, direct=full(direct), albedo=full(albedo),
+                                emission=full(emission), sun=sun)
 
 
 def left_half_sky():
@@ -76,10 +77,11 @@ def test_AC_41_2_a_looked_kind_is_not_measured():
             subject_check.subject_share(kind, layers(), [0, 0, 8, 8], VALUES)
 
 
-def write_case(run: Path, case: str, sky=None, emission=0.0, size=(WIDTH, HEIGHT)):
+def write_case(run: Path, case: str, sky=None, emission=0.0, size=(WIDTH, HEIGHT), sun=True):
     width, height = size
     folder = run / case / "gpu"
     folder.mkdir(parents=True)
+    (folder / "scene.sh3d_render.json").write_text(json.dumps({"environment": {"sun": {"enabled": sun}}}))
     LinearImage(np.ones((height, width, 3), dtype=np.float32), None, None, "auto", sky_mask=sky).save(folder / "final.npz")
     full = lambda value: np.full((height, width, 3), value, dtype=np.float32)  # noqa: E731
     np.savez(folder / "measure.npz", direct=full(1.0), albedo=full(0.8), emission=full(emission))
@@ -97,11 +99,12 @@ def test_AC_41_2_load_layers_reads_the_cases_final_and_measure_files(tmp_path):
     sky = left_half_sky()
     write_case(tmp_path, "kitchen", sky=sky, emission=2.0)
     loaded = subject_check.load_layers(tmp_path / "kitchen")
-    assert loaded.radiance.shape == (HEIGHT, WIDTH, 3)
+    assert loaded.size == (WIDTH, HEIGHT) and loaded.sun is True
     np.testing.assert_array_equal(loaded.sky_mask, sky)
     assert float(loaded.emission.max()) == 2.0 and float(loaded.albedo.max()) == pytest.approx(0.8)
-    write_case(tmp_path, "hall")
-    assert subject_check.load_layers(tmp_path / "hall").sky_mask is None
+    write_case(tmp_path, "hall", sun=False)
+    hall = subject_check.load_layers(tmp_path / "hall")
+    assert hall.sky_mask is None and hall.sun is False
 
 
 def test_AC_41_2_check_bank_reports_failures_and_boxes_to_look_at(tmp_path):
@@ -112,7 +115,8 @@ def test_AC_41_2_check_bank_reports_failures_and_boxes_to_look_at(tmp_path):
              {"label": "metal", "box": [8, 8, 24, 24], "subject": "metal", "seen": "2026-12-06"},
              {"label": "whole", "box": [0, 0, WIDTH, HEIGHT], "subject": "whole-frame", "seen": None}]
     report = subject_check.check_bank(bank_with(boxes), tmp_path)
-    assert report["failed"] == [{"question": "q1", "label": "window", "subject": "window-view", "share": 0.0}]
+    assert report["failed"] == [{"question": "q1", "label": "window", "subject": "window-view", "share": 0.0,
+                                 "beside": False}]
     assert report["toLook"] == [{"question": "q1", "label": "mirror", "subject": "mirror",
                                  "crop": "look/boxes/q1-mirror.png"}]
 
@@ -127,6 +131,7 @@ def test_AC_41_2_check_bank_measures_a_beside_box_on_its_own_case(tmp_path):
     report = subject_check.check_bank(bank_with(own, beside), tmp_path)
     assert [(entry["label"], entry["share"]) for entry in report["failed"]] == [("window", 0.0), ("far", 0.0)]
     assert report["failed"][0]["question"] == "q1"
+    assert [entry["beside"] for entry in report["failed"]] == [False, True]
 
 
 def test_AC_41_2_check_bank_passes_what_the_layers_show(tmp_path):
@@ -154,3 +159,101 @@ def test_AC_41_2_a_beside_box_has_its_own_crop_name(tmp_path):
         {"label": "seen", "box": [32, 0, 64, 48], "subject": "mirror", "seen": "2026-12-06"}]}
     report = subject_check.check_bank(bank_with(own, beside), tmp_path)
     assert [entry["crop"] for entry in report["toLook"]] == ["look/boxes/q1-left.png", "look/boxes/q1-beside-left.png"]
+
+
+def test_AC_41_2_sun_patch_is_none_in_a_frame_whose_sun_is_off():
+    direct = np.ones((HEIGHT, WIDTH, 3), dtype=np.float32)
+    direct[:HEIGHT // 2, :WIDTH // 2] = 10.0
+    night = layers(sun=False)
+    night.direct = direct  # a night frame's lamps can still make a bright spot in `direct`: it is no sun patch
+    assert subject_check.subject_share("sun-patch", night, [0, 0, 32, 24], VALUES) == 0.0
+    night.sun = True
+    assert subject_check.subject_share("sun-patch", night, [0, 0, 32, 24], VALUES) == 1.0
+
+
+def test_AC_41_2_load_layers_reads_the_packages_sun_flag(tmp_path):
+    write_case(tmp_path, "day", sun=True)
+    write_case(tmp_path, "night", sun=False)
+    assert subject_check.load_layers(tmp_path / "day").sun is True
+    assert subject_check.load_layers(tmp_path / "night").sun is False
+    (tmp_path / "night" / "gpu" / "scene.sh3d_render.json").unlink()
+    with pytest.raises(FileNotFoundError, match="sh3d_render.json"):
+        subject_check.load_layers(tmp_path / "night")
+
+
+def test_AC_41_2_load_layers_needs_the_measure_file(tmp_path):
+    write_case(tmp_path, "kitchen")
+    (tmp_path / "kitchen" / "gpu" / "measure.npz").unlink()
+    with pytest.raises(FileNotFoundError, match="measure.npz"):
+        subject_check.load_layers(tmp_path / "kitchen")
+
+
+def test_AC_41_2_the_sun_patch_median_ignores_nan_pixels():
+    direct = np.ones((HEIGHT, WIDTH, 3), dtype=np.float32)
+    direct[:HEIGHT // 2, :WIDTH // 2] = 10.0
+    direct[HEIGHT // 2:, WIDTH // 2:] = np.nan  # a quarter of the frame has no reading
+    holed = layers()
+    holed.direct = direct
+    assert subject_check.subject_share("sun-patch", holed, [0, 0, 32, 24], VALUES) == 1.0
+    assert subject_check.subject_share("sun-patch", holed, [0, 24, 32, 48], VALUES) == 0.0
+    assert subject_check.subject_share("sun-patch", holed, [32, 24, 64, 48], VALUES) == 0.0  # NaN is no patch
+
+
+def test_AC_41_2_the_sun_patch_median_leaves_the_sky_out():
+    sky = np.zeros((HEIGHT, WIDTH), dtype=np.float32)
+    sky[:, :48] = 1.0  # three quarters of the frame is sky, and very bright in `direct`
+    direct = np.ones((HEIGHT, WIDTH, 3), dtype=np.float32)
+    direct[:, :48] = 100.0
+    direct[:HEIGHT // 2, 48:56] = 10.0  # a patch on a quarter of the wall: well above the wall's own median of 1
+    framed = layers(sky=sky)
+    framed.direct = direct
+    assert subject_check.subject_share("sun-patch", framed, [48, 0, 56, 24], VALUES) == 1.0
+
+
+def test_AC_41_2_a_box_outside_the_real_image_fails_with_its_reason(tmp_path):
+    write_case(tmp_path, "kitchen", sky=np.ones((HEIGHT // 2, WIDTH), dtype=np.float32), size=(WIDTH, HEIGHT // 2))
+    window = "window-view"
+    boxes = [{"label": "tall", "box": [0, 0, WIDTH, HEIGHT], "subject": window, "seen": None},  # y1 > 32
+             {"label": "wide", "box": [0, 0, WIDTH + 8, 16], "subject": window, "seen": None},  # x1 > 64
+             {"label": "far", "box": [-WIDTH - 8, 0, 8, 16], "subject": window, "seen": None},  # x0 < -64
+             {"label": "inside", "box": [0, 0, WIDTH, HEIGHT // 2], "subject": window, "seen": None},
+             {"label": "wrapped", "box": [-8, 0, 8, 16], "subject": window, "seen": None}]
+    report = subject_check.check_bank(bank_with(boxes), tmp_path)
+    assert report["failed"] == [{"question": "q1", "label": label, "subject": window, "share": 0.0,
+                                 "reason": "outside the image", "beside": False} for label in ("tall", "wide", "far")]
+    assert subject_check.subject_share(window, layers(sky=np.ones((HEIGHT, WIDTH), dtype=np.float32)),
+                                       [0, 0, WIDTH, HEIGHT + 8], VALUES) == 0.0
+
+
+def test_AC_41_2_a_too_small_whole_frame_box_fails(tmp_path):
+    write_case(tmp_path, "kitchen")
+    boxes = [{"label": "part", "box": [0, 0, WIDTH // 2, HEIGHT // 2], "subject": "whole-frame", "seen": None}]
+    report = subject_check.check_bank(bank_with(boxes), tmp_path)
+    assert [(entry["label"], entry["subject"], entry["beside"]) for entry in report["failed"]] == [
+        ("part", "whole-frame", False)]
+    assert report["failed"][0]["share"] == pytest.approx(0.25)
+    assert report["toLook"] == []
+
+
+def test_AC_41_2_check_bank_holds_one_case_in_memory_at_a_time(tmp_path, monkeypatch):
+    for case in ("kitchen", "hall"):
+        write_case(tmp_path, case, sky=left_half_sky())
+    own = [{"label": "window", "box": [0, 0, 32, 48], "subject": "window-view", "seen": None}]
+    beside = {"case": "hall", "title": "Hall", "boxes": [
+        {"label": "window", "box": [0, 0, 32, 48], "subject": "window-view", "seen": None}]}
+    bank = bank_with(own, beside)
+    bank["pictures"][0]["questions"].append({"id": "q2", "boxes": own, "beside": beside})
+    loaded, alive = [], []
+    real = subject_check.load_layers
+
+    def counting(folder):
+        import gc
+        gc.collect()
+        alive.append(sum(isinstance(obj, subject_check.Layers) for obj in gc.get_objects()))
+        loaded.append(folder.name)
+        return real(folder)
+
+    monkeypatch.setattr(subject_check, "load_layers", counting)
+    assert subject_check.check_bank(bank, tmp_path) == {"failed": [], "toLook": []}
+    assert sorted(loaded) == ["hall", "kitchen"]  # each case read once, though two questions use both
+    assert alive == [0, 0]  # the first case's layers are gone before the second is read

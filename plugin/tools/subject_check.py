@@ -5,14 +5,15 @@ box's pixels that show it must reach `shareMin`, or the question would ask about
 LOOKED kind has no layer to read: `check_bank` lists those boxes whose `seen` is null, for Claude to look at their crops
 (`toLook`); `whole-frame` is a LOOKED kind that needs no look, only a box that is the whole image.
 
-The layers are a case folder's `gpu/final.npz` (radiance and the sky mask) and `gpu/measure.npz` (the raw film's `direct`,
-`albedo` and `emission`). A box with x0 < 0 wraps round a panorama's edges as `look_pages.crop` does (BL-096)."""
+The layers are a case folder's `gpu/final.npz` (the image's size and the sky mask), `gpu/measure.npz` (the raw film's
+`direct`, `albedo` and `emission`) and its package `gpu/*.sh3d_render.json` (`environment.sun.enabled`: a frame with the
+sun off has no sun patch, whatever its `direct` layer shows). A box with x0 < 0 wraps round a panorama's edges as
+`look_pages.crop` does (BL-096); a box that does not fit the case's real image fails rather than being clipped."""
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-
-from sunroom_render.linear_image import LinearImage
 
 MEASURED = ("window-view", "lamp-lit", "wall-white", "sun-patch")
 LOOKED = ("wall", "floor", "glass", "mirror", "metal", "wood", "fabric", "sheer-curtain", "lamp-unlit", "shade", "plant",
@@ -26,20 +27,33 @@ CROP_FOLDER = "look/boxes"  # where verdict_page.py writes each box's crop, unde
 
 @dataclass
 class Layers:
-    """A case's layers, each (height, width[, 3]) linear float32; `sky_mask` is None for a case with no sky layer."""
-    radiance: np.ndarray
+    """A case's layers: `direct`, `albedo` and `emission` are (height, width, 3) linear float32, `sky_mask` is (height,
+    width) or None for a case with no sky layer, `size` is the image's (width, height) and `sun` the package's
+    `environment.sun.enabled`. The radiance is not kept: nothing here reads it beyond its size."""
+    size: tuple[int, int]
     sky_mask: np.ndarray | None
     direct: np.ndarray
     albedo: np.ndarray
     emission: np.ndarray
+    sun: bool = True
 
 
 def load_layers(case_folder: Path) -> Layers:
-    """The layers of `case_folder` (`<run>/<case>`): `gpu/final.npz` and `gpu/measure.npz`."""
+    """The layers of `case_folder` (`<run>/<case>`): `gpu/final.npz`, `gpu/measure.npz` and the package
+    `gpu/*.sh3d_render.json`. A missing file raises FileNotFoundError; two packages, ValueError."""
     gpu = Path(case_folder) / "gpu"
-    image = LinearImage.load(gpu / "final.npz")
+    with np.load(gpu / "final.npz", allow_pickle=False) as final:
+        height, width = final["radiance"].shape[:2]
+        sky_mask = final["sky_mask"] if "sky_mask" in final.files else None
     with np.load(gpu / "measure.npz", allow_pickle=False) as measure:
-        return Layers(image.radiance, image.sky_mask, measure["direct"], measure["albedo"], measure["emission"])
+        direct, albedo, emission = measure["direct"], measure["albedo"], measure["emission"]
+    packages = sorted(gpu.glob("*.sh3d_render.json"))
+    if not packages:
+        raise FileNotFoundError(f"no *.sh3d_render.json in {gpu}")
+    if len(packages) > 1:
+        raise ValueError(f"more than one *.sh3d_render.json in {gpu}: {', '.join(path.name for path in packages)}")
+    sun = bool(json.loads(packages[0].read_text(encoding="utf-8"))["environment"]["sun"]["enabled"])
+    return Layers((width, height), sky_mask, direct, albedo, emission, sun)
 
 
 def _luma(rgb: np.ndarray) -> np.ndarray:
@@ -61,7 +75,7 @@ def _share(shows: np.ndarray) -> float:
 def _sky(layers: Layers) -> np.ndarray:
     """Where the camera sees the sky, over the whole frame (all False without a sky layer)."""
     if layers.sky_mask is None:
-        return np.zeros(layers.radiance.shape[:2], dtype=bool)
+        return np.zeros(layers.size[::-1], dtype=bool)
     return layers.sky_mask >= SKY
 
 
@@ -72,12 +86,23 @@ def _sun_threshold(layers: Layers, values: dict) -> float:
     return float(values["sunPatchFactor"] * np.median(direct)) if direct.size else float("inf")
 
 
+def _fits(box, size: tuple[int, int]) -> bool:
+    """Whether the box lies inside an image of `size` (width, height): x0 may go left of the edge, down to -width, for a
+    panorama's wrap (BL-096), and the box is not empty."""
+    width, height = size
+    x0, y0, x1, y1 = box
+    return -width <= x0 < x1 <= width and 0 <= y0 < y1 <= height
+
+
 def subject_share(kind: str, layers: Layers, box: list[int], values: dict) -> float:
     """The share of the box's pixels that show `kind`, 0 to 1 (`values` is the bank's `subjectCheck`). Only a MEASURED
-    kind has a measure; a LOOKED one raises ValueError. `sun-patch` also needs some direct light (a frame with none,
-    a night render, has no patch, whatever its median)."""
+    kind has a measure; a LOOKED one raises ValueError. A box that does not fit the image shows nothing (0.0), it is
+    not clipped. `sun-patch` needs the package's sun on and some direct light, so a frame with the sun off has none,
+    whatever its `direct` layer shows."""
     if kind not in MEASURED:
         raise ValueError(f"{kind!r} is not a measured kind ({', '.join(MEASURED)}): it is looked at, not measured")
+    if not _fits(box, layers.size):
+        return 0.0
     sky = _part(_sky(layers), box)
     if kind == "window-view":
         return _share(sky)
@@ -88,61 +113,73 @@ def subject_share(kind: str, layers: Layers, box: list[int], values: dict) -> fl
         white = ((_luma(albedo) >= values["whiteAlbedoMin"])
                  & (albedo.max(axis=-1) - albedo.min(axis=-1) <= values["whiteChromaMax"]))
         return _share(white & ~sky)
+    if not layers.sun:
+        return 0.0
     direct = _luma(_part(layers.direct, box))
     return _share((direct > 0) & (direct >= _sun_threshold(layers, values)))
 
 
 def _whole_frame_share(layers: Layers, box) -> float:
     """How far the box is the whole image: its overlap with the frame over their union (1.0 only for [0, 0, W, H])."""
-    height, width = layers.radiance.shape[:2]
+    width, height = layers.size
     x0, y0, x1, y1 = box
     inside = max(0, min(x1, width) - max(x0, 0)) * max(0, min(y1, height) - max(y0, 0))
     union = width * height + (x1 - x0) * (y1 - y0) - inside
     return inside / union if union > 0 else 0.0
 
 
-def _boxes(question: dict):
-    """(case, box entry, is beside) of every box a question holds: its own on the picture's case (case None), those of
-    `beside` on its own case."""
-    for entry in question.get("boxes") or []:
-        yield None, entry, False
-    beside = question.get("beside")
-    if isinstance(beside, dict):
-        for entry in beside.get("boxes") or []:
-            yield beside.get("case"), entry, True
+def _boxes(picture: dict):
+    """(question id, case, box entry, is beside) of every box of a picture, in bank order: a question's own boxes on the
+    picture's case, then those of its `beside` on the beside case."""
+    for question in picture.get("questions") or []:
+        for entry in question.get("boxes") or []:
+            yield question["id"], picture["case"], entry, False
+        beside = question.get("beside")
+        if isinstance(beside, dict):
+            for entry in beside.get("boxes") or []:
+                yield question["id"], beside["case"], entry, True
 
 
 def check_bank(bank: dict, run: Path) -> dict:
     """Measures every MEASURED box of `bank` on the layers of its case in the run folder `run`. `failed` lists each box
-    whose share is below `subjectCheck.shareMin`, and each `whole-frame` box that is not the whole image (its share is
-    how much it overlaps the frame); `toLook` lists every other LOOKED box whose `seen` is null, with the crop
-    `verdict_page.py` writes for it (relative to `run`: `look/boxes/<question>-<label>.png`, and for a `beside` box
-    `look/boxes/<question>-beside-<label>.png`, so it never meets a box of the question's own with the same label).
-    A case's layers are read once, and only when a box needs them."""
+    whose share is below `subjectCheck.shareMin`, a box that does not fit the case's real image (share 0.0 and
+    `"reason": "outside the image"`), and each `whole-frame` box that is not the whole image (its share is how much it
+    overlaps the frame), each with `beside`, true for a box of a question's `beside`. `toLook` lists every other LOOKED
+    box whose `seen` is null, with the crop `verdict_page.py` writes for it (relative to `run`:
+    `look/boxes/<question>-<label>.png`, and for a `beside` box `look/boxes/<question>-beside-<label>.png`, so it never
+    meets a box of the question's own with the same label). Both lists are in bank order. Boxes are measured case by
+    case: a case's layers are read once, only when a box needs them, and only one case's are in memory at a time."""
     run = Path(run)
     values = bank["subjectCheck"]
-    cache: dict[str, Layers] = {}
-
-    def layers_of(case: str) -> Layers:
-        if case not in cache:
-            cache[case] = load_layers(run / case)
-        return cache[case]
-
+    items = [item for picture in bank.get("pictures") or [] for item in _boxes(picture)]
+    needing: dict[str, list[int]] = {}  # case -> the items that need its layers, by index
+    for index, (_, case, entry, _) in enumerate(items):
+        if entry["subject"] in MEASURED or entry["subject"] == "whole-frame":
+            needing.setdefault(case, []).append(index)
+    outcome: dict[int, dict] = {}  # item index -> the `failed` entry, for a box that fails
+    for case, indices in needing.items():
+        layers = load_layers(run / case)
+        for index in indices:
+            question, _, entry, is_beside = items[index]
+            kind = entry["subject"]
+            where = {"question": question, "label": entry["label"], "subject": kind}
+            fits = _fits(entry["box"], layers.size)
+            if kind == "whole-frame":
+                share = _whole_frame_share(layers, entry["box"])
+                failing = share < 1.0
+            else:
+                share = subject_share(kind, layers, entry["box"], values)
+                failing = share < values["shareMin"]
+            if failing:
+                outcome[index] = {**where, "share": share, **({} if fits else {"reason": "outside the image"}),
+                                  "beside": is_beside}
+        del layers  # before the next case is read
     failed, to_look = [], []
-    for picture in bank.get("pictures") or []:
-        for question in picture.get("questions") or []:
-            for case, entry, is_beside in _boxes(question):
-                kind, label = entry["subject"], entry["label"]
-                where = {"question": question["id"], "label": label, "subject": kind}
-                if kind in MEASURED:
-                    share = subject_share(kind, layers_of(case or picture["case"]), entry["box"], values)
-                    if share < values["shareMin"]:
-                        failed.append({**where, "share": share})
-                elif kind == "whole-frame":
-                    share = _whole_frame_share(layers_of(case or picture["case"]), entry["box"])
-                    if share < 1.0:
-                        failed.append({**where, "share": share})
-                elif entry.get("seen") is None:
-                    stem = f"{question['id']}-beside-{label}" if is_beside else f"{question['id']}-{label}"
-                    to_look.append({**where, "crop": f"{CROP_FOLDER}/{stem}.png"})
+    for index, (question, _, entry, is_beside) in enumerate(items):
+        if index in outcome:
+            failed.append(outcome[index])
+        elif entry["subject"] in LOOKED and entry["subject"] != "whole-frame" and entry.get("seen") is None:
+            stem = f"{question}-beside-{entry['label']}" if is_beside else f"{question}-{entry['label']}"
+            to_look.append({"question": question, "label": entry["label"], "subject": entry["subject"],
+                            "crop": f"{CROP_FOLDER}/{stem}.png"})
     return {"failed": failed, "toLook": to_look}

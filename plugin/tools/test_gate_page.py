@@ -518,7 +518,7 @@ def test_AC_24_1_the_pointer_counts_the_open_rules_and_criteria_the_bank_serves_
     # a rule the bank declares notEye is settled by the import, not asked one by one
     settled = gate_page.questions(rollup, LOOK, "../run", bank=a_bank("TM9", not_eye=("MT99",)))
     assert [q["id"] for q in settled] == ["eye-round", "AC-19-1", "tm5:example7-dof"]
-    assert settled[0]["text"].endswith("(1 rules and criteria open)")
+    assert settled[0]["text"] == "Answer the open questions on verdicts.html (1 rule or criterion open)"
     # no bank: as today
     assert gate_page.questions(rollup, LOOK, "../run", bank=None) == gate_page.questions(rollup, LOOK, "../run")
 

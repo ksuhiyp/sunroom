@@ -75,6 +75,10 @@ def default_answer(key, argv, ctx):
         return Done(0, json.dumps({"ok": True, "checks": {}}), 1.0)
     if key == "pytest":
         junit(argv, [])
+    if key == "verdict_page":  # the page it writes, in the run folder it was given
+        page = Path(argv[2]) / "look" / "verdicts.html"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text("<html></html>", encoding="utf-8")
     return Done(0, "", 1.0)
 
 
@@ -598,3 +602,35 @@ def test_AC_24_1_node_is_found_the_way_validate_package_finds_it(setup, monkeypa
     step = gate_check.load_record(ctx.gate)["steps"]["build"]
     assert step["status"] == "error" and "node not found" in step["error"]
     assert keys(ctx) == []  # checked before Gradle's long build
+
+
+def test_AC_24_1_the_eye_round_points_only_at_a_page_that_exists(setup, bank):
+    """The pointer names `verdicts.html`: when the look-pages step wrote none (it failed, or was skipped), the eye
+    questions are asked one by one as before and the page records why."""
+    def no_page(argv):
+        return Done(1, "", 1.0)  # an invalid bank or a failed subject box: exit 1, no verdicts.html
+
+    ctx = setup(verdict_page=[no_page])
+    assert gate_check.run_gate(ctx) == 0
+    run = Path(gate_check.load_record(ctx.gate)["steps"]["renders"]["outputs"]["run"])
+    assert not (run / "look" / "verdicts.html").exists()
+    assert gate_check.load_record(ctx.gate)["steps"]["page"]["outputs"]["eyeBank"] == "no verdicts.html"
+    questions = json.loads((ctx.gate / "questions.json").read_text(encoding="utf-8"))
+    assert "eye-round" not in [q["id"] for q in questions]
+    assert any(q["kind"] == "eye" and q["id"] != "eye-round" for q in questions)  # the old, one-by-one questions
+    # the page exists: the pointer comes back, with the same bank
+    page = run / "look" / "verdicts.html"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text("<html></html>", encoding="utf-8")
+    again = setup()
+    again.record = gate_check.load_record(ctx.gate)
+    assert gate_check.run_gate(again, only=("page",)) == 0
+    assert gate_check.load_record(ctx.gate)["steps"]["page"]["outputs"]["eyeBank"] == "used"
+    assert [q["id"] for q in json.loads((ctx.gate / "questions.json").read_text(encoding="utf-8"))
+            if q["kind"] in ("eye", "criterion")] == ["eye-round"]
+    # a look-pages record that names a page the disk lacks (the run folder was cleaned) is no page either
+    page.unlink()
+    gone = setup()
+    gone.record = gate_check.load_record(ctx.gate)
+    gate_check.run_gate(gone, only=("page",))
+    assert gate_check.load_record(ctx.gate)["steps"]["page"]["outputs"]["eyeBank"] == "no verdicts.html"

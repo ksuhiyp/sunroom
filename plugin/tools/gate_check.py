@@ -577,10 +577,12 @@ def _previous_rollup(ctx: Context) -> dict | None:
     return None
 
 
-def _eye_bank(entry: dict) -> dict | None:
+def _eye_bank(ctx: Context, entry: dict) -> dict | None:
     """The question bank the page's questions are built from, or None (recorded in the step's outputs as `eyeBank`:
-    `used`, `missing` while the bank is not written, `invalid: <first line>` when it fails its validation, which the
-    look-pages step has recorded too: the page is still written, its eye questions asked one by one as before)."""
+    `used`; `missing` while the bank is not written; `invalid: <first line>` when it fails its validation, which the
+    look-pages step has recorded too; `no verdicts.html` when that step wrote no page (it failed, or the file is gone),
+    so the eye-round never points at a page that does not exist). The page is still written, its eye questions asked
+    one by one as before."""
     import eye_questions
     path = _bank_path()
     if not path.is_file():
@@ -590,6 +592,10 @@ def _eye_bank(entry: dict) -> dict | None:
         bank = eye_questions.load_bank(path)
     except ValueError as error:
         entry["outputs"]["eyeBank"] = f"invalid: {str(error).splitlines()[0] if str(error) else 'no reason given'}"
+        return None
+    written = ctx.record.get("steps", {}).get("look-pages", {}).get("outputs", {}).get("verdicts")
+    if not (written and Path(written).is_file()):
+        entry["outputs"]["eyeBank"] = "no verdicts.html"
         return None
     entry["outputs"]["eyeBank"] = "used"
     return bank
@@ -611,7 +617,7 @@ def step_page(ctx: Context, entry: dict) -> str:
         tools, _previous_rollup(ctx))
     _save_json(ctx, "rollup.json", rollup)
     run_rel = os.path.relpath(run, ctx.gate).replace(os.sep, "/") if run else "."
-    bank = _eye_bank(entry)
+    bank = _eye_bank(ctx, entry)
     gate_page.write_gate(ctx.gate, rollup, run_rel, ctx.record.get("run", ctx.gate.name), bank)
     entry["outputs"].update(page="gate.html", questions="questions.json", fails="fails.md", counts=rollup["counts"],
                             eyeFails=rollup["eyeFails"])

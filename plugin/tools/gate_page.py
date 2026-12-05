@@ -354,8 +354,9 @@ def questions(rollup: dict, look: dict, run_rel: str, bank: dict | None = None) 
                           "page": f"{run_rel}/look/{row['page']}" if row.get("page") else None,
                           "options": list(EYE_OPTIONS)})
     if in_round:
+        open_now = "1 rule or criterion" if in_round == 1 else f"{in_round} rules and criteria"
         asked.insert(0, {"id": "eye-round", "kind": "eye", "options": [], "page": f"{run_rel}/look/verdicts.html",
-                         "text": f"Answer the open questions on verdicts.html ({in_round} rules and criteria open)"})
+                         "text": f"Answer the open questions on verdicts.html ({open_now} open)"})
     for row in rollup["marks"]:
         if row["status"] == "fail" and row["answer"] is None:
             asked.append({"id": row["id"], "kind": "mark",

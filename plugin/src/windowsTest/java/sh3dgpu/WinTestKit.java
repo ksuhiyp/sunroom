@@ -216,10 +216,19 @@ public final class WinTestKit {
    */
   public static ScenePackage export(Home home, Path folder, int width, int height, String preset,
                                     boolean ceilingLights) throws Exception {
+    return export(home, folder, width, height, preset, ceilingLights, CONFIG);
+  }
+
+  /**
+   * As {@link #export(Home, Path, int, int, String, boolean)} with the exporter running on {@code config}
+   * ({@link ExportConfig#withOverrides}: a package with a tunable at another value, BL-135).
+   */
+  public static ScenePackage export(Home home, Path folder, int width, int height, String preset,
+                                    boolean ceilingLights, ExportConfig config) throws Exception {
     HomeSnapshot snapshot = snapshot(home);
     ExportOptions options = new ExportOptions(width, height, preset, "auto", true, 0, ceilingLights, "7.6.1",
         "wintest", Instant.now(), snapshot.homeName());
-    return SceneExporter.export(snapshot, options, folder);
+    return SceneExporter.export(snapshot, options, folder, config);
   }
 
   /** A render request for an exported package, in its folder. */

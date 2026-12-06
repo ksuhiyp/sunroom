@@ -89,6 +89,11 @@ import sh3dgpu.exporter.PackageCheck;
  * ({@code case.json}'s {@code sunflowNote} says so; YafaRay and the package as before): the gate goes on without a
  * reference SunFlow cannot finish (BL-006, Phase 2 Plan 8 spec section 6.5 item 5).
  *
+ * <p>{@code -Dsunroom.compare.exportOverrides=KEY=VALUE[,KEY=VALUE...]} (BL-135, ruling R9) runs the exporter with those
+ * tunables of {@code config/tunables.json} at those values, for packages that show a setting at its default (for
+ * example {@code roughnessFloor=0}, which the exporter applies to every material); {@code case.json} then has
+ * {@code exportOverrides}. An unknown key or a value that is no number fails the run before any export.
+ *
  * <p>With {@code -Dsunroom.compare.review=true} the cases are {@link ComparisonCases#review}: the review homes of Phase 2
  * Plan 9 (BL-135), each by day and by night from its own camera and from the second view ({@link ReviewView}), exported
  * with no SunFlow and no YafaRay render ({@code case.json}'s {@code sunflowNote} and {@code yafarayNote} say
@@ -109,8 +114,22 @@ class ComparisonWinTest {
   /** {@code true}: the review homes (BL-135), exported with no reference render. */
   private static final String REVIEW_PROPERTY = "sunroom.compare.review";
   static final String REVIEW_NOTE = "review home: no reference (sunroom.compare.review)";
+  /**
+   * {@code KEY=VALUE[,KEY=VALUE...]} (ASCII): tunables of {@code config/tunables.json}, such as {@code roughnessFloor=0},
+   * that the exporter runs with at these values instead of the packed ones, for a package that shows a setting at its
+   * default (BL-135, ruling R9: the roughness floor is applied by the exporter, so only a re-export can turn it off).
+   * {@code case.json} records them as {@code exportOverrides}; without the property it has no such field.
+   */
+  private static final String EXPORT_OVERRIDES_PROPERTY = "sunroom.compare.exportOverrides";
+  /**
+   * Tunables {@code LightUnits} and {@code CeilingLights} read once and statically: an overridden config does not reach
+   * them, so naming one would change nothing and look as if it had.
+   */
+  private static final String[] STATIC_TUNABLES = {"lightUnits.", "ceilingLight."};
   /** The {@code view} block of a second-view case's {@code case.json}. */
   private static final String VIEW_BLOCK = "view";
+  /** The field of {@code case.json} that records {@code -Dsunroom.compare.exportOverrides}, when it was given. */
+  static final String EXPORT_OVERRIDES_FIELD = "exportOverrides";
   private static final String PATCHES_FILE = "patches.json";
   /** Relative tolerance on a light's watts and colour in the package (float32 in the exporter). */
   private static final double LIGHT_TOLERANCE = 1e-4;
@@ -136,6 +155,43 @@ class ComparisonWinTest {
   /** Whether this run is of the review homes ({@code -Dsunroom.compare.review=true}): no reference is rendered. */
   static boolean review() {
     return Boolean.getBoolean(REVIEW_PROPERTY);
+  }
+
+  /**
+   * The export overrides {@code spec} names, in its order ({@code KEY=VALUE[,KEY=VALUE...]}; an empty spec names none).
+   * {@link IllegalArgumentException} for a pair without a key or a value, a key named twice or one that static code
+   * reads, and {@link IllegalStateException} naming the key for one that is no tunable or a value that is no number
+   * ({@link ExportConfig#withOverrides}).
+   */
+  static Map<String, String> exportOverrides(String spec) {
+    Map<String, String> overrides = new LinkedHashMap<String, String>();
+    for (String pair : spec.split(",")) {
+      pair = pair.trim();
+      if (pair.isEmpty()) {
+        continue;
+      }
+      int equals = pair.indexOf('=');
+      if (equals <= 0 || equals == pair.length() - 1) {
+        throw new IllegalArgumentException(EXPORT_OVERRIDES_PROPERTY + ": '" + pair + "' is not KEY=VALUE");
+      }
+      String key = pair.substring(0, equals).trim();
+      for (String prefix : STATIC_TUNABLES) {
+        if (key.startsWith(prefix)) {
+          throw new IllegalArgumentException(EXPORT_OVERRIDES_PROPERTY + ": " + key + " is read by static code, which an "
+              + "overridden config does not reach: it cannot be overridden here");
+        }
+      }
+      if (overrides.put(key, pair.substring(equals + 1).trim()) != null) {
+        throw new IllegalArgumentException(EXPORT_OVERRIDES_PROPERTY + ": " + key + " is named twice");
+      }
+    }
+    WinTestKit.CONFIG.withOverrides(overrides);   // an unknown key or a value that is no number fails here, key named
+    return overrides;
+  }
+
+  /** The overrides of {@code -Dsunroom.compare.exportOverrides}; none without it. */
+  static Map<String, String> exportOverrides() {
+    return exportOverrides(System.getProperty(EXPORT_OVERRIDES_PROPERTY, ""));
   }
 
   /** Whether {@code sunroom.compare.noSunflow} names the case: it is exported without a SunFlow reference (BL-006). */
@@ -164,6 +220,7 @@ class ComparisonWinTest {
     if (review() && Boolean.getBoolean(CALIBRATION_PROPERTY)) {
       throw new IllegalStateException(REVIEW_PROPERTY + " and " + CALIBRATION_PROPERTY + " are two other sets of cases");
     }
+    exportOverrides();   // a bad override fails the run now, before any export
     List<Case> all = Boolean.getBoolean(CALIBRATION_PROPERTY)
         ? ComparisonCases.calibration(compareRoot().resolve("calib"), GOLDEN)
         : review() ? ComparisonCases.review(GOLDEN) : ComparisonCases.all(GOLDEN);
@@ -221,6 +278,13 @@ class ComparisonWinTest {
     if (review()) {
       assertTrue(written.path("yafarayPng").isNull(), comparison.id() + ": a review case renders no YafaRay reference");
       assertEquals(REVIEW_NOTE, written.path("yafarayNote").asText(), comparison.id() + ": yafarayNote");
+    }
+    assertEquals(!exportOverrides().isEmpty(), written.has(EXPORT_OVERRIDES_FIELD),
+        comparison.id() + ": case.json records exportOverrides when the run was given some, and only then");
+    for (Map.Entry<String, String> override : exportOverrides().entrySet()) {
+      assertEquals(Double.parseDouble(override.getValue()),
+          written.path(EXPORT_OVERRIDES_FIELD).path(override.getKey()).asDouble(Double.NaN), 0,
+          comparison.id() + ": exportOverrides." + override.getKey());
     }
     assertEquals(comparison.isSecondView(), written.has(VIEW_BLOCK),
         comparison.id() + ": case.json has a view block for a second view and for no other case");
@@ -377,7 +441,9 @@ class ComparisonWinTest {
     double sunflowSeconds = sunflow.seconds;
 
     Path folder = PACKAGES.resolve(comparison.id());
-    WinTestKit.export(clone, folder, shape[0], shape[1], PRESET, shot.ceilingOn);
+    Map<String, String> overrides = exportOverrides();
+    WinTestKit.export(clone, folder, shape[0], shape[1], PRESET, shot.ceilingOn,
+        overrides.isEmpty() ? WinTestKit.CONFIG : WinTestKit.CONFIG.withOverrides(overrides));
     if (comparison.isNight()) {
       assertFalse(PackageCheck.readJson(folder).path("environment").path("sun").path("enabled").asBoolean(true),
           comparison.id() + ": the night package exports sun.enabled false");
@@ -413,6 +479,9 @@ class ComparisonWinTest {
     if (comparison.isSecondView()) {
       written.put(VIEW_BLOCK, viewBlock(shot.applied));
     }
+    if (!overrides.isEmpty()) {
+      written.put(EXPORT_OVERRIDES_FIELD, exportOverridesBlock(overrides));
+    }
     written.put("yafarayPng", yafaray.png == null ? null : yafaray.png.toAbsolutePath().toString());
     written.put("yafarayNote", yafaray.note);
     Files.write(folder.resolve(CASE_FILE), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(written));
@@ -429,6 +498,15 @@ class ComparisonWinTest {
            : yafaray.seconds + " s" + (yafaray.cached ? " (cached)" : "") + ", " + yafaray.png)
         + "; package " + folder);
     return new CaseRun(png, json, cached, folder, shape, shot.lensName(), shot.ceilingOn);
+  }
+
+  /** {@code case.json}'s record of the export overrides: each key with its value as a number. */
+  static Map<String, Object> exportOverridesBlock(Map<String, String> overrides) {
+    Map<String, Object> block = new LinkedHashMap<String, Object>();
+    for (Map.Entry<String, String> override : overrides.entrySet()) {
+      block.put(override.getKey(), Double.valueOf(override.getValue()));
+    }
+    return block;
   }
 
   /**

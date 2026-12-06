@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.util.Collections;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -155,6 +156,23 @@ class MaterialMapperTest {
     assertEquals(sunflowRoughness(500), roughness(map(lit("furniture", 500f, 0f))), EPSILON,
         "above 128 goes on along the formula");
     assertEquals(floor, roughness(map(lit("furniture", 1e6f, 0f))), 0, "a huge shininess stops at the floor");
+  }
+
+  @Test
+  @Tag("AC-15-2")
+  void BL_135_aConfigWithTheFloorOverriddenToItsDefaultTakesTheUnclampedRoughness() throws IOException {
+    float shininess = 1e6f;   // far above 128: the formula's own roughness is below the packed floor
+    double floor = readTunable("roughnessFloor");
+    ExportConfig noFloor = config.withOverrides(Collections.singletonMap("roughnessFloor", "0"));
+
+    double clamped = roughness(written(MaterialMapper.map(lit("furniture", shininess, 0f), MaterialMapper.NO_TEXTURE,
+        false, config)));
+    double unclamped = roughness(written(MaterialMapper.map(lit("furniture", shininess, 0f), MaterialMapper.NO_TEXTURE,
+        false, noFloor)));
+
+    assertEquals(floor, clamped, 0, "the packed floor clamps");
+    assertEquals(sunflowRoughness(shininess), unclamped, EPSILON, "no floor: the formula's roughness");
+    assertTrue(unclamped < floor, "the override changes the exported roughness: " + unclamped + " < " + floor);
   }
 
   @Test

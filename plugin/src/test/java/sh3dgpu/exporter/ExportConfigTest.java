@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
@@ -94,6 +95,36 @@ class ExportConfigTest {
         .getMessage().contains("TH-99"));
     assertTrue(assertThrows(IllegalStateException.class, () -> config.thresholdText("TH-99"))
         .getMessage().contains("TH-99"));
+  }
+
+  @Test
+  void BL_135_withOverridesReplacesTheNamedTunablesInACopyAndLeavesTheRestAndTheOriginal() {
+    ExportConfig config = ExportConfig.load();
+    double floor = config.tunable("roughnessFloor");
+    double gain = config.tunable("sky.textureGain");
+
+    ExportConfig copy = config.withOverrides(Collections.singletonMap("roughnessFloor", "0"));
+
+    assertEquals(0, copy.tunable("roughnessFloor"), 0.0, "the override");
+    assertEquals(gain, copy.tunable("sky.textureGain"), 0.0, "an unnamed tunable is as packed");
+    assertEquals(config.threshold("TH-11"), copy.threshold("TH-11"), 0.0, "the thresholds are as packed");
+    assertEquals(floor, config.tunable("roughnessFloor"), 0.0, "the original is not changed");
+    assertTrue(floor > 0, "the packed floor is the thing the override turns off");
+    assertEquals(floor, config.withOverrides(Collections.emptyMap()).tunable("roughnessFloor"), 0.0, "no override: a plain copy");
+  }
+
+  @Test
+  void BL_135_withOverridesRefusesAnUnknownKeyAThresholdIdAndANonNumber() {
+    ExportConfig config = ExportConfig.load();
+
+    assertTrue(assertThrows(IllegalStateException.class,
+        () -> config.withOverrides(Collections.singletonMap("roughnessFloo", "0"))).getMessage().contains("roughnessFloo"));
+    assertTrue(assertThrows(IllegalStateException.class,
+        () -> config.withOverrides(Collections.singletonMap("TH-11", "0"))).getMessage().contains("TH-11"));
+    IllegalStateException notANumber = assertThrows(IllegalStateException.class,
+        () -> config.withOverrides(Collections.singletonMap("roughnessFloor", "low")));
+    assertTrue(notANumber.getMessage().contains("roughnessFloor") && notANumber.getMessage().contains("low"),
+        notANumber.getMessage());
   }
 
   @Test

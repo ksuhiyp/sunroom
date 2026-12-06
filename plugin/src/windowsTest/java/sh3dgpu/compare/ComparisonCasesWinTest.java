@@ -34,6 +34,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.GregorianCalendar;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -842,6 +843,51 @@ class ComparisonCasesWinTest {
     Compass compass = clone.getCompass();
     long time = Camera.convertTimeToTimeZone(clone.getCamera().getTime(), compass.getTimeZone());
     return Math.toDegrees(compass.getSunElevation(time));
+  }
+
+  /**
+   * {@code -Dsunroom.compare.exportOverrides} (ruling R9): the pairs read in order, spaces ignored, an empty spec naming
+   * none, and {@code case.json}'s block holds each value as a number.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_export_overrides_are_read_in_order() {
+    assertEquals(Collections.emptyMap(), ComparisonWinTest.exportOverrides(""));
+    Map<String, String> read = ComparisonWinTest.exportOverrides(" roughnessFloor = 0 , sky.textureGain=1 ");
+    assertEquals(Arrays.asList("roughnessFloor", "sky.textureGain"), new ArrayList<String>(read.keySet()));
+    assertEquals("0", read.get("roughnessFloor"));
+    Map<String, Object> block = ComparisonWinTest.exportOverridesBlock(read);
+    assertEquals(0.0, ((Double) block.get("roughnessFloor")).doubleValue(), 0);
+    assertEquals(1.0, ((Double) block.get("sky.textureGain")).doubleValue(), 0);
+  }
+
+  /** An unknown key, a value that is no number, a pair that is no KEY=VALUE and a key named twice fail, key named. */
+  @Test
+  @Tag("BL-135")
+  void BL_135_export_overrides_fail_naming_the_key() {
+    String unknown = assertThrows(IllegalStateException.class,
+        () -> ComparisonWinTest.exportOverrides("roughnessFloo=0")).getMessage();
+    assertTrue(unknown.contains("roughnessFloo"), unknown);
+    String notANumber = assertThrows(IllegalStateException.class,
+        () -> ComparisonWinTest.exportOverrides("roughnessFloor=low")).getMessage();
+    assertTrue(notANumber.contains("roughnessFloor") && notANumber.contains("low"), notANumber);
+    String noValue = assertThrows(IllegalArgumentException.class,
+        () -> ComparisonWinTest.exportOverrides("roughnessFloor=")).getMessage();
+    assertTrue(noValue.contains("roughnessFloor="), noValue);
+    String twice = assertThrows(IllegalArgumentException.class,
+        () -> ComparisonWinTest.exportOverrides("roughnessFloor=0,roughnessFloor=1")).getMessage();
+    assertTrue(twice.contains("roughnessFloor") && twice.contains("twice"), twice);
+  }
+
+  /** A tunable that static code reads is refused: an overridden config would not reach it. */
+  @Test
+  @Tag("BL-135")
+  void BL_135_export_overrides_refuse_the_tunables_static_code_reads() {
+    for (String key : new String[] {"lightUnits.kPoint_W", "ceilingLight.radius_m"}) {
+      String message = assertThrows(IllegalArgumentException.class,
+          () -> ComparisonWinTest.exportOverrides(key + "=1")).getMessage();
+      assertTrue(message.contains(key) && message.contains("static"), message);
+    }
   }
 
   private static Case find(List<Case> cases, String id) {

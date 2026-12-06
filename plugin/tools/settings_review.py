@@ -90,12 +90,15 @@ when it is not of the run in `review.json` or was not made with `--previous` the
 group of a home it was not fitted on that is visible and has no pick (`groups_needing_picks`, the very test `decide`
 uses), from the group's case with the largest share (a home's second view adds no pair: its pick counts for the group),
 and, for each `conflict` family, one pair of the largest-share case of each home with a mark defect, unless that
-case's group has a pick already. The pairs are sorted by share, biggest first, and a round holds at most `--max` (40: the
+case's group has a pick already or the case differs by less than `VISIBLE_SHARE` (two near-identical pictures are no
+question: `pairs` lists such a home in its output's `notPaired` as {family, home, reason} and logs it, and the conflict
+is put to Suhayb as a plain question). The pairs are sorted by share, biggest first, and a round holds at most `--max` (40: the
 rest wait for the next round). A round is `F/pairs-<N>/` (N the next free number, or `--round N` for a new one):
 `<family>--<case>/gpu/final.png` (today's render: the run the family was judged against) and
 `<family>--<case>/default/final.png` (the family's own), copies; `bank.json` (`"mode": "settings"`, `"run": "pairs-<N>"`,
 one picture per pair titled "Two versions of one room", one `pair` question `<family>--<case>` against `default`, "Which
-picture looks more like a real room?", one box of the whole frame, subject `frame`); and then
+picture looks more like a real room?", one box of the whole frame, subject `frame`; the bank is validated before any
+file is copied, and a round whose copy or page fails is taken away again, so no half-made `pairs-<N>/` is left); and then
 `verdict_page.py F/pairs-<N> --bank bank.json` builds `F/pairs-<N>/look/verdicts.html` (Win+R, as the page says). The
 page names no family or case (opaque ids) and each side is the render itself, never re-toned. `answers` reads the file
 the page downloaded (`answers-pairs-<N>.json`, for that round) with `pairs-<N>/look/verdicts-key.json` (which side is
@@ -857,12 +860,15 @@ def judge(folder: Path, runner: Runner, ledger: list[dict], shas: dict[str, str]
 
 # ---- pairs and answers: the blind today-or-default pictures ----
 
-def pair_requests(judged: dict) -> list[dict]:
-    """The pairs the judged families ask, biggest share first (ties by family and case): per `needs-picks` family the
-    largest-share case of each group `groups_needing_picks` names, per `conflict` family the largest-share case of each
-    home with a mark defect whose group has no pick yet. A case with no share (a render that could not be read) is not
-    asked. Each is {family, case, kind, home, group, share, against (the run of today's render), run (the family's)}."""
-    asked = []
+def pair_requests(judged: dict) -> tuple[list[dict], list[dict]]:
+    """(the pairs the judged families ask, biggest share first (ties by family and case); the conflicting homes that
+    are not asked): per `needs-picks` family the largest-share case of each group `groups_needing_picks` names, per
+    `conflict` family the largest-share case of each home with a mark defect whose group has no pick yet, when that
+    case differs visibly (`VISIBLE_SHARE`: two near-identical pictures are no question to put to anyone). A case with no
+    share (a render that could not be read) is not asked. Each pair is {family, case, kind, home, group, share, against
+    (the run of today's render), run (the family's)}; a home not asked is {family, home, reason}, the reason "not
+    visible" (its largest share is below `VISIBLE_SHARE`) or "no render to compare"."""
+    asked, not_paired = [], []
     for family, entry in judged.items():
         kind = entry.get("outcome")
         if kind not in ASKED_OUTCOMES:
@@ -877,14 +883,19 @@ def pair_requests(judged: dict) -> list[dict]:
             members = {case: found for case, found in cases.items()
                        if found["home"] == home and (group is None or found["group"] == group)}
             if not members:
+                if kind == "conflict":
+                    not_paired.append({"family": family, "home": home, "reason": "no render to compare"})
                 continue
             case = min(members, key=lambda name: (-members[name]["share"], name))
             picked = (homes[home].get("groups") or {}).get(members[case]["group"], {}).get("pick")
             if kind == "conflict" and picked is not None:
                 continue
+            if members[case]["share"] < VISIBLE_SHARE:
+                not_paired.append({"family": family, "home": home, "reason": "not visible"})
+                continue
             asked.append({"family": family, "case": case, "kind": kind, "home": home, "group": members[case]["group"],
                           "share": members[case]["share"], "against": entry["againstRun"], "run": entry["run"]})
-    return sorted(asked, key=lambda found: (-found["share"], found["family"], found["case"]))
+    return sorted(asked, key=lambda found: (-found["share"], found["family"], found["case"])), not_paired
 
 
 def next_round(folder: Path) -> int:
@@ -896,44 +907,58 @@ def next_round(folder: Path) -> int:
 def pairs(folder: Path, round_n: int | None = None, limit: int = PAIRS_MAX) -> dict:
     """Writes a round of blind pairs into `folder/pairs-<N>/` (module docstring): the render copies and `bank.json`, and
     returns {"round", "folder", "bank", "pairs": [the `pair_requests` asked this round], "notAsked": how many more wait
-    for the next round}; with nothing to ask it writes nothing and returns round None. ReviewError when `judge` has not
-    run, `limit` is below 1, the round's folder exists or a render is missing."""
+    for the next round, "notPaired": the conflicting homes `pair_requests` could not ask}; with nothing to ask it writes
+    nothing and returns round None. The bank is validated before any file is copied, and a copy that fails takes the
+    round's folder away again, so a failure leaves no half-made `pairs-<N>/`. ReviewError when `judge` has not run,
+    `limit` is below 1, the round's folder exists, a render is missing or the bank does not validate."""
     folder = Path(folder)
     judged = load_review(folder).get("judged")
     if not judged:
         raise ReviewError(f"{folder / REVIEW} holds no judged family: run `settings_review.py judge` first")
     if limit < 1:
         raise ReviewError(f"--max {limit}: a round holds at least one pair")
-    requests = pair_requests(judged)
+    requests, not_paired = pair_requests(judged)
     chosen = requests[:limit]
     if not chosen:
-        return {"round": None, "folder": None, "bank": None, "pairs": [], "notAsked": 0}
+        return {"round": None, "folder": None, "bank": None, "pairs": [], "notAsked": 0, "notPaired": not_paired}
     number = next_round(folder) if round_n is None else round_n
     root = folder / f"pairs-{number}"
     if root.exists():
         raise ReviewError(f"{root.name} already exists in {folder}: its answers are read by `answers --round {number}`; "
                           "ask for a round of another number, or none")
+    sources = {}
     for found in chosen:
         for source in (Path(found["against"]), Path(found["run"])):
             if not (source / found["case"] / "gpu" / "final.png").is_file():
                 raise ReviewError(f"{found['family']}: no render {source / found['case'] / 'gpu' / 'final.png'}")
+        sources[found["case"], found["family"]] = (Path(found["against"]) / found["case"] / "gpu" / "final.png",
+                                                   Path(found["run"]) / found["case"] / "gpu" / "final.png")
     pictures = []
     for index, found in enumerate(chosen, 1):
         name = PAIR_ID.format(family=found["family"], case=found["case"])
-        for folder_name, source in (("gpu", found["against"]), ("default", found["run"])):
-            target = root / name / folder_name / "final.png"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(Path(source) / found["case"] / "gpu" / "final.png", target)
-        with Image.open(root / name / "gpu" / "final.png") as image:
+        with Image.open(sources[found["case"], found["family"]][0]) as image:
             width, height = image.size
         pictures.append({"id": f"pair-{index:02d}", "case": name, "title": PAIRS_TITLE, "questions": [
             {"id": name, "kind": "pair", "against": eye_questions.SETTINGS_AGAINST, "text": PAIRS_TEXT,
              "boxes": [{"label": "A", "box": [0, 0, width, height], "subject": eye_questions.FRAME}]}]})
     bank = {"run": root.name, "mode": eye_questions.SETTINGS_MODE, "pictures": pictures}
-    eye_questions.validate_settings_bank(bank)
-    write_json(root / "bank.json", bank)
+    try:
+        eye_questions.validate_settings_bank(bank)
+    except ValueError as error:
+        raise ReviewError(f"the round's bank does not validate:\n{error}") from error
+    try:
+        for found in chosen:
+            name = PAIR_ID.format(family=found["family"], case=found["case"])
+            for folder_name, source in zip(("gpu", "default"), sources[found["case"], found["family"]]):
+                target = root / name / folder_name / "final.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+        write_json(root / "bank.json", bank)
+    except OSError as error:
+        shutil.rmtree(root, ignore_errors=True)
+        raise ReviewError(f"{root.name}: {error}; the round's folder was taken away again") from error
     return {"round": number, "folder": str(root), "bank": str(root / "bank.json"), "pairs": chosen,
-            "notAsked": len(requests) - len(chosen)}
+            "notAsked": len(requests) - len(chosen), "notPaired": not_paired}
 
 
 def _pick_of(choice: str, today_side: str) -> str:
@@ -1248,13 +1273,25 @@ def main(argv=None, runner: Runner = run_compare) -> int:
             return 0
         if args.command == "pairs":
             made = pairs(compare.local_path(args.folder), args.round, args.max)
+            for entry in made["notPaired"]:
+                log(f"{entry['family']}: no pair for the home {entry['home']} ({entry['reason']}): put its conflict to "
+                    "Suhayb as a plain question")
             if not made["pairs"]:
-                log("no pair to ask: no family waits for a pick, and no conflict has a home without one")
+                log("no pair to ask: no family waits for a pick, and no conflict has a home with a visible change "
+                    "and no pick")
                 return 0
             log(f"round {made['round']}: {len(made['pairs'])} pair(s) in {made['folder']}"
                 + (f"; {made['notAsked']} more to ask in a later round" if made["notAsked"] else ""))
             import verdict_page  # here: the page's own imports (numpy, the look pages) are not the other commands'
-            return verdict_page.main([made["folder"], "--bank", made["bank"]])
+            try:
+                code = verdict_page.main([made["folder"], "--bank", made["bank"]])
+            except BaseException:
+                shutil.rmtree(made["folder"], ignore_errors=True)  # no half-made round: a page that was not built
+                raise
+            if code != 0:
+                shutil.rmtree(made["folder"], ignore_errors=True)
+                log(f"the page of round {made['round']} was not built: its folder was taken away again")
+            return code
         if args.command == "answers":
             done = answers(compare.local_path(args.folder), args.round, compare.local_path(args.answers), runner,
                            settings_ledger.load(LEDGER), home_shas(), pack_cases())

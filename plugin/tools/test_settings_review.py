@@ -6,6 +6,7 @@ GPU and no renderer are used.
 Run with render-core/.venv/bin/pytest (NumPy and the renderer's package come from that venv)."""
 import copy
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -1377,6 +1378,103 @@ def test_BL_135_pairs_for_a_conflict_ask_each_conflicting_home_once(tmp_path):
     judged = folder.judge(ledger, ["alpha", "delta"])
     assert judged["adaptation"]["outcome"] == "conflict"
     assert [(e["case"]) for e in settings_review.pairs(folder.folder)["pairs"]] == ["alpha-two"]
+
+
+def conflict_folder(tmp_path, rows):
+    """A judged folder whose family is a conflict: example7 and modern-flat (both fitted on) fail a mark, and the
+    bedroom (not fitted on) is picked already. `rows` are the family's differing rows per case."""
+    cases = {"alpha": ("example7", True), "alpha-two": ("example7", True), "delta": ("modern-flat", True),
+             "beta": ("bedroom", True)}
+    ledger = [fitted_record("tone.adaptation", "adaptation", ["example7", "modern-flat"])]
+    flips = {**marks_all(cases), "tm5:alpha": False, "tm5:delta": False}
+    folder, _ = pairs_folder(tmp_path, cases, {"adaptation": rows}, marks={"adaptation": flips}, ledger=ledger,
+                             pack=["alpha", "delta"])
+    review = read_review_json(folder.folder)
+    review["picks"] = {"adaptation": {"beta": "default"}}
+    settings_review.write_json(folder.folder / "review.json", review)
+    judged = folder.judge(ledger, ["alpha", "delta"])
+    assert judged["adaptation"]["outcome"] == "conflict"
+    return folder
+
+
+def test_BL_135_conflict_below_visible_share_is_not_paired(tmp_path):
+    """A conflicting home whose largest-share case differs by less than a visible share would show two near-identical
+    pictures: it is not asked, and `pairs` says so (the conflict is then put to Suhayb as a plain question)."""
+    folder = conflict_folder(tmp_path, {"alpha": 3, "alpha-two": 6, "beta": 12})  # modern-flat's delta is identical
+    made = settings_review.pairs(folder.folder)
+    assert [(e["family"], e["case"]) for e in made["pairs"]] == [("adaptation", "alpha-two")]
+    assert made["notPaired"] == [{"family": "adaptation", "home": "modern-flat", "reason": "not visible"}]
+    assert not (folder.folder / "pairs-1" / "adaptation--delta").exists()
+    assert [picture["questions"][0]["id"] for picture in read_bank(folder.folder / "pairs-1" / "bank.json")["pictures"]] == [
+        "adaptation--alpha-two"]
+
+    # the bar is VISIBLE_SHARE itself: just under it is not paired, exactly at it is
+    review = read_review_json(folder.folder)
+    cases = review["judged"]["adaptation"]["cases"]
+    cases["delta"]["share"] = settings_review.VISIBLE_SHARE - 0.001
+    settings_review.write_json(folder.folder / "review.json", review)
+    assert [e["case"] for e in settings_review.pairs(folder.folder)["pairs"]] == ["alpha-two"]
+    cases["delta"]["share"] = settings_review.VISIBLE_SHARE
+    settings_review.write_json(folder.folder / "review.json", review)
+    made = settings_review.pairs(folder.folder)
+    assert [e["case"] for e in made["pairs"]] == ["alpha-two", "delta"] and made["notPaired"] == []
+
+    # nothing visible anywhere: no round, and the unpaired homes are listed
+    for case in ("alpha", "alpha-two", "delta"):
+        cases[case]["share"] = 0.0
+    settings_review.write_json(folder.folder / "review.json", review)
+    made = settings_review.pairs(folder.folder)
+    assert made["round"] is None and made["pairs"] == []
+    assert sorted(entry["home"] for entry in made["notPaired"]) == ["example7", "modern-flat"]
+    # a conflicting home whose group has a pick is neither asked nor listed: it was asked already
+    review["picks"]["adaptation"]["delta"] = "same"
+    settings_review.write_json(folder.folder / "review.json", review)
+    folder.judge([fitted_record("tone.adaptation", "adaptation", ["example7", "modern-flat"])], ["alpha", "delta"])
+    made = settings_review.pairs(folder.folder)  # judged again from the renders: delta's share is 0 and its group picked
+    assert [e["case"] for e in made["pairs"]] == ["alpha-two"] and made["notPaired"] == []
+
+
+def test_BL_135_a_failed_bank_or_copy_leaves_no_half_made_round(tmp_path, monkeypatch):
+    folder, _ = pairs_folder(tmp_path, rows={"adaptation": {"beta": 12, "gamma": 6}}, ledger=FAMILIES[:1])
+    monkeypatch.setattr(settings_review, "PAIRS_TEXT", "Is the white point right?")  # a bank that does not validate
+    with pytest.raises(ReviewError, match="white point"):
+        settings_review.pairs(folder.folder)
+    assert not list(folder.folder.glob("pairs-*"))  # validated before any file was copied
+
+    monkeypatch.undo()
+    real, calls = shutil.copyfile, []
+
+    def failing(source, target, **kwargs):
+        calls.append(target)
+        if len(calls) == 3:
+            raise OSError("disk full")
+        return real(source, target, **kwargs)
+
+    monkeypatch.setattr(settings_review.shutil, "copyfile", failing)
+    with pytest.raises(ReviewError, match="disk full"):
+        settings_review.pairs(folder.folder)
+    assert len(calls) == 3 and not list(folder.folder.glob("pairs-*"))  # the copies made were taken away again
+    monkeypatch.undo()
+    assert settings_review.pairs(folder.folder)["round"] == 1  # and the round number is free again
+
+
+def test_BL_135_a_failed_page_build_removes_the_round(tmp_path, monkeypatch, capsys):
+    folder, _ = pairs_folder(tmp_path, rows={"adaptation": {"beta": 12}}, ledger=FAMILIES[:1])
+    monkeypatch.setattr(verdict_page, "main", lambda argv: 1)
+    assert settings_review.main(["pairs", "--folder", str(folder.folder)]) == 1
+    assert not list(folder.folder.glob("pairs-*")) and "page" in capsys.readouterr().err
+
+    def crash(argv):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(verdict_page, "main", crash)
+    with pytest.raises(RuntimeError, match="boom"):
+        settings_review.main(["pairs", "--folder", str(folder.folder)])
+    assert not list(folder.folder.glob("pairs-*"))
+    monkeypatch.undo()
+    monkeypatch.setattr(compare, "windows_path", lambda path: "C:\\Sunroom\\" + path.name)
+    assert settings_review.main(["pairs", "--folder", str(folder.folder)]) == 0  # the same round, built again
+    assert (folder.folder / "pairs-1" / "look" / "verdicts.html").is_file()
 
 
 def test_BL_135_pairs_need_a_judged_review_and_say_when_nothing_is_to_ask(tmp_path):

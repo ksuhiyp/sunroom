@@ -17,7 +17,9 @@ plugin/tools/settings_ledger.py [--ledger F] [--tunables F]`, one problem per li
 import argparse
 import ast
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -54,6 +56,25 @@ def known_homes(repo: Path) -> tuple[set[str], bool]:
     if local.is_file():
         homes |= {scene["id"] for scene in load_json(local)["scenes"]}
     return homes, local.is_file()
+
+
+def dumps(description: str, records: list[dict]) -> str:
+    """The ledger file's text: the description, then one record per line (the file's own format, so a verdict written by
+    the settings review is a one-line diff)."""
+    lines = ",\n".join("    " + json.dumps(rec, ensure_ascii=False) for rec in records)
+    return ('{\n  "description": ' + json.dumps(description, ensure_ascii=False) + ',\n  "records": [\n' + lines
+            + "\n  ]\n}\n")
+
+
+def save(path, records: list[dict], description: str | None = None) -> None:
+    """Writes the ledger `records` to `path` in the file's own format, whole or not at all (a temporary file beside it,
+    then a replace). `description` defaults to the file's own."""
+    path = Path(path)
+    if description is None:
+        description = load_json(path)["description"]
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False, suffix=".tmp") as file:
+        file.write(dumps(description, records))
+    os.replace(file.name, path)
 
 
 def _leaves(tree: dict, path: tuple = ()) -> list[tuple]:

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 import settings_ledger
 import settings_review
@@ -47,14 +48,17 @@ LEDGER = [
 ]
 
 
-def make_case(root: Path, case_id: str, sun: bool = True, texture: bool = True, export_overrides=None) -> Path:
-    """An exported case folder: case.json (with `exportOverrides` when given, as ComparisonWinTest writes it), the
-    package and its glb."""
+def make_case(root: Path, case_id: str, sun: bool = True, texture: bool = True, export_overrides=None,
+              sha: str | None = None) -> Path:
+    """An exported case folder: case.json (with `exportOverrides` when given, as ComparisonWinTest writes it, and the
+    home's `homeSha256` when given), the package and its glb."""
     folder = root / case_id
     folder.mkdir(parents=True)
     info = {"id": case_id, "variant": "day" if sun else "night"}
     if export_overrides is not None:
         info["exportOverrides"] = export_overrides
+    if sha is not None:
+        info["homeSha256"] = sha
     (folder / "case.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     sky = {"mode": "texture", "texture": {"image": 3, "xOffset": 0.0, "gain": 24281.0}} if texture \
         else {"mode": "physical", "groundAlbedo": [0.4, 0.4, 0.4]}
@@ -237,6 +241,14 @@ def test_BL_135_a_complete_run_without_its_summary_is_summarised_not_rerendered(
     assert second.renders() == [] and [option(c, "--summary") for c in second.summaries()] == \
         [result["runs"]["seed"]["run"]]
     assert (review / "runs" / "seed.summary.json").is_file()
+
+
+def test_BL_135_a_summary_records_the_run_it_was_made_against(review, tmp_path):
+    result = run_review(review, FakeCompare(tmp_path / "runs-out"), families=["night-clamp"])
+    held = lambda name: json.loads((review / "runs" / f"{name}.summary.json").read_text(encoding="utf-8"))  # noqa: E731
+    assert held("baseline")["summaryPrevious"] is None  # the baseline has nothing to be compared with
+    assert held("night-clamp")["summaryPrevious"] == result["runs"]["baseline"]["run"]  # `judge` checks this
+    assert held("night-clamp")["summaryRun"] == result["runs"]["night-clamp"]["run"]  # and this
 
 
 def test_BL_135_a_run_whose_compare_printed_no_json_is_incomplete(review, tmp_path):
@@ -610,3 +622,657 @@ def test_BL_135_the_real_runner_calls_compare_py_and_returns_its_stdout(monkeypa
     assert seen["command"][1:] == [str(settings_review.COMPARE), "--summary", "RUN"]
     assert seen["kwargs"]["text"] is True and seen["kwargs"]["stdin"] is not None
     assert "stderr" not in seen["kwargs"]  # compare's progress goes to the console: the run is hours long
+
+
+# ---- judge and apply: rule A (spec §4) ----
+
+SHA = {"example7": "e" * 64, "modern-flat": "f" * 64, "alps-hotel": "a" * 64, "bedroom": "b" * 64,
+       "factory-house": "c" * 64}
+HOMES = {sha: home for home, sha in SHA.items()}  # {sha256: home id}, as `home_shas` reads golden/scenes.json
+GREY, LIGHT = (100, 100, 100), (200, 200, 200)  # a render, and one that differs from it in every pixel
+
+
+def mark(passes):
+    """A mark of `compare.py --summary`: {value, bar, pass}; no value for no verdict."""
+    return {"value": None if passes is None else 1.0, "bar": 1.0, "pass": passes}
+
+
+def checks_of(marks: dict) -> dict:
+    return {"checks": {name: mark(passes) for name, passes in marks.items()}}
+
+
+def home(marks=(), pick=None, incomplete=False, visible=False):
+    """What `decide` is given for a home: its mark defects, its pick, whether it is incomplete (the flat form: one
+    group, `visible` when a case of it differs visibly)."""
+    return {"marks": list(marks), "pick": pick, "incomplete": incomplete, "visible": visible}
+
+
+def fitted(*homes):
+    return {"fittedOn": list(homes) if homes else None}
+
+
+def test_BL_135_mark_flip_pass_to_fail_only():
+    baseline = checks_of({"tm5:a": True, "tm6:a": False, "c:a": True, "wallB:a": None, "ex1:a": True, "cw1:b": True})
+    other = checks_of({"tm5:a": False, "tm6:a": False, "c:a": True, "wallB:a": False, "ex1:a": None, "cw1:b": False,
+                       "tm6:c": False})
+    # pass -> fail: tm5:a and cw1:b. fail -> fail (tm6:a), pass -> pass, no verdict before (wallB:a) or after (ex1:a),
+    # and a mark the baseline lacks (tm6:c) are no defect
+    assert settings_review.mark_defects(baseline, other) == {"a": ["tm5:a"], "b": ["cw1:b"]}
+    assert settings_review.mark_defects(baseline, baseline) == {}
+
+
+def test_BL_135_comparative_noise_mark_counts():
+    """`noise:` and `nightW:` exist only in a summary made with --previous (the family's, against the baseline run), so
+    the baseline's summary lacks them: a failing one is a defect; one the baseline fails too is not."""
+    baseline = checks_of({"tm5:a": True, "noise:lamp": False, "noise:lamp2": True})
+    other = checks_of({"tm5:a": True, "noise:a": False, "noise:b": True, "nightW:n": False, "noise:lamp": False,
+                       "noise:lamp2": False})
+    other["checks"]["noise:nofigures"] = {"value": None, "bar": None, "pass": False}  # its render is missing
+    assert settings_review.mark_defects(baseline, other) == {"a": ["noise:a"], "n": ["nightW:n"],
+                                                             "lamp2": ["noise:lamp2"]}
+
+
+def test_BL_135_home_of_reads_the_hash_of_the_case():
+    assert settings_review.home_of({"id": "example7-night", "homeSha256": SHA["example7"]}, HOMES) == "example7"
+    with pytest.raises(ReviewError, match="x-night.*homeSha256"):
+        settings_review.home_of({"id": "x-night"}, HOMES)
+    with pytest.raises(ReviewError, match="x.*dddddddddddd.*golden/scenes.json"):
+        settings_review.home_of({"id": "x", "homeSha256": "d" * 64}, HOMES)
+
+
+def test_BL_135_home_shas_reads_both_scene_files(tmp_path):
+    (tmp_path / "golden").mkdir()
+    entry = lambda name, sha: {"id": name, "sha256": sha}  # noqa: E731
+    (tmp_path / "golden" / "scenes.json").write_text(json.dumps({"scenes": [entry("one", "1" * 64)]}), encoding="utf-8")
+    assert settings_review.home_shas(tmp_path) == {"1" * 64: "one"}  # no local file: the golden ones
+    (tmp_path / "golden" / "local-scenes.json").write_text(json.dumps({"scenes": [entry("two", "2" * 64)]}),
+                                                           encoding="utf-8")
+    assert settings_review.home_shas(tmp_path) == {"1" * 64: "one", "2" * 64: "two"}
+    (tmp_path / "golden" / "local-scenes.json").write_text(json.dumps({"scenes": [entry("three", "1" * 64)]}),
+                                                           encoding="utf-8")
+    with pytest.raises(ReviewError, match="one.*three|three.*one"):  # one file under two ids: a home is a file
+        settings_review.home_shas(tmp_path)
+
+
+def test_BL_135_kept_needs_two_homes_one_unfitted():
+    pack = {"example7", "modern-flat", "rent-A9"}
+    record = fitted("example7", "modern-flat")
+    decide = lambda homes: settings_review.decide(record, homes, pack)  # noqa: E731
+    assert decide({"example7": home(["tm5:a"]), "bedroom": home(["tm5:b"])}) == "kept"  # two homes, one not fitted on
+    assert decide({"example7": home(["tm5:a"]), "bedroom": home(pick="today")}) == "kept"  # a pick for today's counts
+    assert decide({"bedroom": home(["tm5:b"])}) == "dropped"  # one home is not enough
+    assert decide({"example7": home(["tm5:a"]), "modern-flat": home(["tm5:b"])}) != "kept"  # both fitted on
+    assert decide({"example7": home(["tm5:a"]), "rent-A9": home(["tm5:b"])}) == "kept"  # rent-A9 is not in fittedOn
+    assert decide({"example7": home(), "bedroom": home()}) == "dropped"  # no defect anywhere
+
+
+def test_BL_135_null_fitted_means_every_pack_home():
+    pack = {"example7", "modern-flat", "rent-A9"}
+    record = fitted()  # fittedOn null: the strict reading, fitted on the whole pack
+    two_pack = {"example7": home(["a"]), "modern-flat": home(["b"])}
+    assert settings_review.decide(record, two_pack, pack) == "conflict"  # not kept: both are pack homes
+    one_each = {"example7": home(["a"]), "bedroom": home(["b"])}
+    assert settings_review.decide(record, one_each, pack) == "kept"
+    assert settings_review.decide(record, {"bedroom": home(["a"]), "factory-house": home(["b"])}, pack) == "kept"
+
+
+def test_BL_135_pick_same_or_default_is_no_defect():
+    record, pack = fitted("example7"), {"example7"}
+    for pick in ("same", "default", "none"):
+        homes = {"example7": home(["tm5:a"]), "bedroom": home(pick=pick, visible=True)}
+        assert settings_review.decide(record, homes, pack) == "dropped", pick  # answered, and not for today's
+    homes = {"example7": home(["tm5:a"]), "bedroom": home(pick="today", visible=True)}
+    assert settings_review.decide(record, homes, pack) == "kept"
+
+
+def test_BL_135_conflict_when_only_fitted_homes_fail_marks():
+    record, pack = fitted("example7", "modern-flat"), {"example7", "modern-flat"}
+    homes = {"example7": home(["a"]), "modern-flat": home(["b"]), "bedroom": home(pick="same", visible=True)}
+    assert settings_review.decide(record, homes, pack) == "conflict"
+    assert settings_review.decide(record, {"example7": home(["a"]), "modern-flat": home()}, pack) == "dropped"
+
+
+def test_BL_135_incomplete_home_decides_nothing():
+    record, pack = fitted("example7", "modern-flat"), {"example7", "modern-flat"}
+    homes = {"example7": home(["a"]), "bedroom": home(incomplete=True)}
+    assert settings_review.decide(record, homes, pack) == "incomplete"  # not dropped: the home may show a defect
+    homes["modern-flat"] = home(["b"])
+    assert settings_review.decide(record, homes, pack) == "incomplete"  # nor a conflict: bedroom may make it kept
+    homes["factory-house"] = home(["c"])
+    assert settings_review.decide(record, homes, pack) == "kept"  # evidence enough already: more cannot undo it
+
+
+def test_BL_135_needs_picks_for_a_visible_unpicked_group_of_an_unfitted_home():
+    record, pack = fitted("example7"), {"example7"}
+    decide = lambda homes: settings_review.decide(record, homes, pack)  # noqa: E731
+    assert decide({"example7": home(["a"]), "bedroom": home(visible=True)}) == "needs-picks"
+    assert decide({"example7": home(["a"]), "bedroom": home(visible=False)}) == "dropped"  # nothing to see
+    assert decide({"example7": home(visible=True), "modern-flat": home(["a"], visible=True)}) == "dropped"  # has marks
+    # a fitted home's pair is never asked (a pick on it is not needed for the rule)
+    assert decide({"example7": home(["a"], visible=True), "bedroom": home()}) == "dropped"
+    # a home's views share their (day or night) group's pick: one pick per group
+    groups = lambda day, night: {"marks": [], "incomplete": False, "groups": {  # noqa: E731
+        "day": {"visible": True, "pick": day}, "night": {"visible": True, "pick": night}}}
+    assert decide({"example7": home(["a"]), "bedroom": groups("same", None)}) == "needs-picks"  # night unpicked
+    assert decide({"example7": home(["a"]), "bedroom": groups("same", "none")}) == "dropped"
+    assert decide({"example7": home(["a"]), "bedroom": groups("same", "today")}) == "kept"
+
+
+class Folder:
+    """A review folder `judge` reads: the cases in packages/ (case.json with the home's hash), a baseline run, one run per
+    family with its summary, and review.json. A run's PNGs are grey, or light where the case is in `differs`."""
+
+    def __init__(self, tmp_path, cases: dict, baseline_checks=None):
+        self.folder, self.out = tmp_path / "settings-judge", tmp_path / "runs-out"
+        for case, (home_id, sun) in cases.items():
+            make_case(self.folder / "packages", case, sun=sun, texture=False, sha=SHA[home_id])
+        self.review = {"runs": {}}
+        self.add_run("baseline", list(cases), baseline_checks or {}, previous=None)
+
+    def add_run(self, name, cases, checks, differs=(), previous="baseline", complete=True):
+        run = self.out / f"{len(self.review['runs']) + 1:02d}-{name}"
+        for case in cases:
+            png = run / case / "gpu" / "final.png"
+            png.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (16, 12), LIGHT if case in differs else GREY).save(png)
+        self.review["runs"][name] = {"run": str(run), "status": "complete" if complete else "incomplete",
+                                     "failedCases": [] if complete else [cases[0]], "override": {}, "cases": list(cases)}
+        used = None if previous is None else self.review["runs"][previous]["run"]
+        summary = {"run": str(run), "summaryRun": str(run), "summaryPrevious": used, **checks_of(checks)}
+        settings_review.write_json(self.folder / "runs" / f"{name}.summary.json", summary)
+        self.save()
+        return run
+
+    def save(self, **more):
+        self.review.update(more)
+        settings_review.write_json(self.folder / "review.json", self.review)
+
+    def judge(self, ledger, pack, runner=None, **kwargs):
+        def never(argv):
+            raise AssertionError(f"compare.py was called: {argv}")
+        return settings_review.judge(self.folder, runner or never, ledger, HOMES, pack, **kwargs)
+
+
+def fitted_record(key, family, fitted_on, scope="all"):
+    return dict(record(key, 1, 0, family, scope), fittedOn=fitted_on)
+
+
+def marks_all(cases, name="tm5", passes=True):
+    return {f"{name}:{case}": passes for case in cases}
+
+
+EXAMPLE7 = ["example7", "example7-night", "example7-dusk", "example7-low-sun", "example7-twilight", "example7-lamps-day",
+            "example7-lamps-night", "example7-pendant-day", "example7-dof", "example7-panorama"]
+
+
+def test_BL_135_ten_example7_cases_are_one_home(tmp_path):
+    cases = {**{case: ("example7", "night" not in case) for case in EXAMPLE7}, "modern-flat": ("modern-flat", True),
+             "bedroom": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    flips = {**marks_all(EXAMPLE7, passes=False), "tm5:modern-flat": True, "tm5:bedroom": True}
+    folder.add_run("adaptation", list(cases), flips)
+    ledger = [fitted_record("tone.adaptation", "adaptation", None)]  # fitted on every pack home
+    pack = EXAMPLE7 + ["modern-flat"]  # bedroom is a review home, not in the pack
+
+    judged = folder.judge(ledger, pack)["adaptation"]
+
+    assert sorted(judged["homes"]) == ["bedroom", "example7", "modern-flat"]
+    assert sorted(judged["homes"]["example7"]["marks"]) == sorted(f"tm5:{case}" for case in EXAMPLE7)
+    assert judged["homes"]["modern-flat"]["marks"] == [] and judged["homes"]["bedroom"]["marks"] == []
+    assert judged["outcome"] == "dropped"  # ten flips are one defect home, and one is not enough
+    assert judged["fittedOn"] == ["example7", "modern-flat"]  # null: the pack's homes (bedroom is not in it)
+
+    flips["tm5:bedroom"] = False  # a second home, one the setting was not fitted on
+    folder.add_run("adaptation", list(cases), flips)
+    assert folder.judge(ledger, pack)["adaptation"]["outcome"] == "kept"
+
+
+def test_BL_135_judge_writes_the_judged_shape(tmp_path):
+    cases = {"alpha": ("example7", True), "alpha-night": ("example7", False), "beta": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    run = folder.add_run("adaptation", list(cases), {**marks_all(cases), "tm5:beta": False}, differs=("alpha-night",))
+    ledger = [fitted_record("tone.adaptation", "adaptation", ["example7"])]
+
+    judged = folder.judge(ledger, ["alpha", "alpha-night"])["adaptation"]
+
+    saved = read_review_json(folder.folder)
+    assert saved["judged"] == {"adaptation": judged} and saved["runs"] == folder.review["runs"]  # the rest kept
+    assert judged["against"] == "baseline" and judged["run"] == str(run)
+    assert judged["againstRun"] == folder.review["runs"]["baseline"]["run"]
+    assert judged["threshold"] == 3.0 and judged["fittedOn"] == ["example7"] and judged["outcome"] == "dropped"
+    assert judged["cases"] == {
+        "alpha": {"home": "example7", "group": "day", "share": 0.0, "visible": False, "marks": [], "pick": None,
+                  "incomplete": False},
+        "alpha-night": {"home": "example7", "group": "night", "share": 1.0, "visible": True, "marks": [], "pick": None,
+                        "incomplete": False},
+        "beta": {"home": "bedroom", "group": "day", "share": 0.0, "visible": False, "marks": ["tm5:beta"], "pick": None,
+                 "incomplete": False}}
+    assert judged["homes"] == {
+        "example7": {"marks": [], "incomplete": False,
+                     "groups": {"day": {"visible": False, "pick": None}, "night": {"visible": True, "pick": None}}},
+        "bedroom": {"marks": ["tm5:beta"], "incomplete": False, "groups": {"day": {"visible": False, "pick": None}}}}
+
+
+def test_BL_135_judge_uses_the_threshold_of_review_json_and_the_picks(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True), "beta-view2": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), marks_all(cases), differs=("beta", "beta-view2"))
+    ledger = [fitted_record("tone.adaptation", "adaptation", ["example7"])]
+    pack = ["alpha"]
+
+    assert folder.judge(ledger, pack)["adaptation"]["outcome"] == "needs-picks"  # beta differs everywhere
+
+    folder.save(threshold=50.0)  # the ΔE00 between the two greys is about 34
+    judged = folder.judge(ledger, pack)["adaptation"]
+    assert judged["threshold"] == 50.0 and judged["cases"]["beta"]["share"] == 0.0
+    assert judged["outcome"] == "dropped"
+
+    folder.save(threshold=3.0, picks={"adaptation": {"beta": "today"}})  # the pick of a case counts for its group
+    judged = folder.judge(ledger, pack)["adaptation"]
+    assert judged["cases"]["beta"]["pick"] == "today" and judged["cases"]["beta-view2"]["pick"] == "today"
+    assert judged["homes"]["bedroom"]["groups"] == {"day": {"visible": True, "pick": "today"}}
+    assert judged["outcome"] == "dropped"  # one defect home (bedroom) only
+
+    folder.save(picks={"adaptation": {"beta": "sometimes"}})
+    with pytest.raises(ReviewError, match="beta.*sometimes"):
+        folder.judge(ledger, pack)
+
+
+def test_BL_135_judge_resummarises_a_summary_made_against_another_baseline(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), marks_all(cases))
+    summary_path = folder.folder / "runs" / "adaptation.summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["summaryPrevious"] = "/an/older/baseline"  # the baseline was rendered again since
+    summary["checks"]["tm5:beta"]["pass"] = True
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    ledger = [fitted_record("tone.adaptation", "adaptation", ["example7"])]
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        return 1, json.dumps(checks_of({**marks_all(cases), "tm5:beta": False}))
+
+    judged = folder.judge(ledger, ["alpha"], runner)["adaptation"]
+
+    base_run = folder.review["runs"]["baseline"]["run"]
+    assert calls == [["--summary", folder.review["runs"]["adaptation"]["run"], "--previous", base_run]]
+    assert json.loads(summary_path.read_text(encoding="utf-8"))["summaryPrevious"] == base_run
+    assert judged["homes"]["bedroom"]["marks"] == ["tm5:beta"]  # judged on the new summary, not the stale one
+    assert folder.judge(ledger, ["alpha"])["adaptation"] == judged  # current now: nothing to run again
+
+
+def test_BL_135_judge_resummarises_a_summary_of_an_older_run_of_the_family(tmp_path):
+    cases = {"alpha": ("example7", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), marks_all(cases))
+    path = folder.folder / "runs" / "adaptation.summary.json"
+    held = json.loads(path.read_text(encoding="utf-8"))
+    held["summaryRun"] = "/the/run/before/it/was/rendered/again"  # an incomplete or lost run was rendered again since
+    path.write_text(json.dumps(held), encoding="utf-8")
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        return 0, json.dumps(checks_of(marks_all(cases)))
+
+    folder.judge([fitted_record("tone.adaptation", "adaptation", None)], ["alpha"], runner)
+    assert calls == [["--summary", folder.review["runs"]["adaptation"]["run"], "--previous",
+                      folder.review["runs"]["baseline"]["run"]]]
+
+
+def test_BL_135_judge_an_old_summary_without_its_previous_is_made_again(tmp_path):
+    cases = {"alpha": ("example7", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), marks_all(cases))
+    path = folder.folder / "runs" / "baseline.summary.json"
+    old = json.loads(path.read_text(encoding="utf-8"))
+    del old["summaryPrevious"]  # a summary of Task 7's time: it does not say what it was made against
+    path.write_text(json.dumps(old), encoding="utf-8")
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        return 0, json.dumps(checks_of(marks_all(cases)))
+
+    folder.judge([fitted_record("tone.adaptation", "adaptation", None)], ["alpha"], runner)
+    assert calls == [["--summary", folder.review["runs"]["baseline"]["run"]]]  # the baseline has no --previous
+
+
+def test_BL_135_judge_an_incomplete_family_run_is_incomplete_not_dropped(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", ["alpha", "beta"], {}, complete=False)
+    (folder.folder / "runs" / "adaptation.summary.json").unlink()  # an incomplete run is never summarised
+    ledger = [fitted_record("tone.adaptation", "adaptation", None), fitted_record("render.radianceClampNight",
+                                                                                     "night-clamp", None, "night")]
+    judged = folder.judge(ledger, ["alpha"])
+    assert judged["adaptation"]["outcome"] == "incomplete" and "alpha" in judged["adaptation"]["reason"]
+    assert judged["night-clamp"]["outcome"] == "incomplete" and "not run" in judged["night-clamp"]["reason"]
+
+    folder.review["runs"]["adaptation"]["status"] = "complete"  # the run is whole, but one image is gone
+    folder.add_run("adaptation", ["alpha", "beta"], marks_all(cases))
+    (Path(folder.review["runs"]["adaptation"]["run"]) / "beta" / "gpu" / "final.png").unlink()
+    judged = folder.judge(ledger[:1], ["alpha"])["adaptation"]
+    assert judged["homes"]["bedroom"]["incomplete"] is True and judged["outcome"] == "incomplete"
+    assert judged["cases"]["beta"]["share"] is None and judged["cases"]["beta"]["incomplete"] is True
+
+
+def test_BL_135_judge_refuses_an_incomplete_baseline_and_an_unknown_home(tmp_path):
+    cases = {"alpha": ("example7", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    ledger = [fitted_record("tone.adaptation", "adaptation", None)]
+    folder.review["runs"]["baseline"]["status"] = "incomplete"
+    folder.save()
+    with pytest.raises(ReviewError, match="baseline.*not complete"):
+        folder.judge(ledger, ["alpha"])
+
+    folder.review["runs"]["baseline"]["status"] = "complete"
+    folder.save()
+    info = folder.folder / "packages" / "alpha" / "case.json"
+    info.write_text(json.dumps({"id": "alpha", "homeSha256": "d" * 64}), encoding="utf-8")
+    with pytest.raises(ReviewError, match="alpha.*golden/scenes.json"):
+        folder.judge(ledger, ["alpha"])
+
+
+def test_BL_135_judge_needs_every_pack_case_to_know_the_packs_homes(tmp_path):
+    cases = {"alpha": ("example7", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), marks_all(cases))
+    ledger = [fitted_record("tone.adaptation", "adaptation", None)]
+    with pytest.raises(ReviewError, match="modern-flat.*pack"):
+        folder.judge(ledger, ["alpha", "modern-flat"])  # a pack case that init never copied
+
+
+def test_BL_135_judge_an_interaction_run_against_cap_only(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True), "gamma": ("modern-flat", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("cap-only", list(cases), marks_all(cases))
+    interaction = folder.add_run("interaction", list(cases), {}, differs=("beta",), previous="baseline")
+    (folder.folder / "runs" / "interaction.summary.json").unlink()  # the run's own summary is of the baseline
+    ledger = [dict(fitted_record("tone.adaptation", "adaptation", ["example7"]), verdict="dropped"),
+              dict(fitted_record("render.radianceClampNight", "night-clamp", ["modern-flat"], "night"), verdict="kept")]
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        return 1, json.dumps(checks_of({**marks_all(cases), "tm5:beta": False, "noise:alpha": False}))
+
+    judged = folder.judge(ledger, ["alpha", "gamma"], runner, baseline="cap-only")
+
+    cap_run = folder.review["runs"]["cap-only"]["run"]
+    assert calls == [["--summary", str(interaction), "--previous", cap_run]]  # comparative marks against cap-only
+    assert (folder.folder / "runs" / "interaction.vs-cap-only.summary.json").is_file()
+    entry = judged["interaction"]
+    assert list(judged) == ["interaction"] and entry["against"] == "cap-only" and entry["againstRun"] == cap_run
+    assert entry["fittedOn"] == ["example7"]  # the dropped setting's, not the kept one's
+    assert sorted(entry["homes"]["bedroom"]["marks"]) == ["tm5:beta"]
+    assert entry["homes"]["example7"]["marks"] == ["noise:alpha"]
+    assert entry["cases"]["beta"]["share"] == 1.0 and entry["outcome"] == "kept"  # two homes, one unfitted: a defect
+    assert read_review_json(folder.folder)["judged"]["interaction"] == entry
+
+
+def test_BL_135_judge_an_interaction_run_needs_a_dropped_setting(tmp_path):
+    folder = Folder(tmp_path, {"alpha": ("example7", True)}, {})
+    folder.add_run("cap-only", ["alpha"], {})
+    folder.add_run("interaction", ["alpha"], {})
+    with pytest.raises(ReviewError, match="no dropped"):
+        folder.judge([fitted_record("tone.adaptation", "adaptation", None)], ["alpha"], baseline="cap-only")
+
+
+def test_BL_135_judge_on_the_command_line(tmp_path, monkeypatch, capsys):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), {**marks_all(cases), "tm5:alpha": False, "tm5:beta": False})
+    ledger_path = tmp_path / "ledger.json"
+    settings_ledger.save(ledger_path, [fitted_record("tone.adaptation", "adaptation", ["example7"])],
+                         description="toy")
+    monkeypatch.setattr(settings_review, "LEDGER", ledger_path)
+    monkeypatch.setattr(settings_review, "home_shas", lambda repo=None: HOMES)
+    monkeypatch.setattr(settings_review, "pack_cases", lambda: ["alpha"])
+
+    assert settings_review.main(["judge", "--folder", str(folder.folder)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"adaptation": "kept"}
+
+
+# ---- apply ----
+
+APPLY_TUNABLES = {**TUNABLES, "materials": {"albedoCap": 1.0}, "lamps": {"glow": 1}}
+CAP_RECORD = {"key": "materials.albedoCap", "where": "tunables", "side": "render", "group": 1, "value": 1.0,
+              "default": None, "defaultSource": None, "source": "white paint, 0.8 to 0.9", "fittedOn": None,
+              "test": "none", "verdict": None, "evidence": None}
+
+
+def apply_setup(tmp_path, judged, decisions=None, ledger=None, tunables=None, **review_keys):
+    """A review folder, a ledger file and a tunables file (a toy of each), as `apply` reads them."""
+    folder = tmp_path / "settings-apply"
+    folder.mkdir(parents=True)
+    (folder / "review.json").write_text(json.dumps({"runs": {}, "judged": judged, "decisions": decisions or {},
+                                                    **review_keys}), encoding="utf-8")
+    ledger_path, tunables_path = tmp_path / "ledger.json", tmp_path / "tunables.json"
+    settings_ledger.save(ledger_path, copy.deepcopy(ledger if ledger is not None else LEDGER + [CAP_RECORD]),
+                         description="toy")
+    tunables_path.write_text(json.dumps(tunables or APPLY_TUNABLES, indent=2) + "\n", encoding="utf-8")
+    return folder, ledger_path, tunables_path
+
+
+def outcome(name, what):
+    return {"outcome": what, "run": f"/runs/20261207-{name}"}
+
+
+def records_of(path):
+    return {rec["key"]: rec for rec in settings_ledger.load(path)}
+
+
+def test_BL_135_apply_writes_interaction_overrides(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "kept"),
+              "sky-bounce": outcome("sky-bounce", "conflict"), "sky-texture-gain": outcome("gain", "dropped"),
+              "lamp-glow": outcome("lamp-glow", "dropped")}  # the last is no family of the review: it is ignored
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, decisions={"sky-bounce": "drop"})
+
+    result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+
+    read = lambda name: json.loads((folder / "overrides" / name).read_text(encoding="utf-8"))  # noqa: E731
+    assert read("cap-only.json") == {"materials.albedoCap": 0.85}
+    assert read("interaction.json") == {  # every dropped default (the inert one at its own value) and the cap
+        "tone.adaptation": 1, "tone.skyBounceMoveMax": 0, "tone.skyBounceDuvMax": 0.005, "sky.textureGain": 1,
+        "materials.albedoCap": 0.85}
+    ledger = records_of(ledger_path)
+    assert {key: (ledger[key]["verdict"], ledger[key]["evidence"]) for key in (
+        "tone.adaptation", "render.radianceClampNight", "tone.skyBounceMoveMax", "sky.textureGain")} == {
+        "tone.adaptation": ("dropped", "/runs/20261207-adaptation"),
+        "render.radianceClampNight": ("kept", "/runs/20261207-night-clamp"),
+        "tone.skyBounceMoveMax": ("dropped", "/runs/20261207-sky-bounce"),
+        "sky.textureGain": ("dropped", "/runs/20261207-gain")}
+    assert ledger["tone.adaptation"]["value"] == 0.816  # the values change only with --write-tunables
+    assert json.loads(tunables_path.read_text(encoding="utf-8")) == APPLY_TUNABLES
+    assert result["verdicts"] == {"adaptation": "dropped", "night-clamp": "kept", "sky-bounce": "dropped",
+                                  "sky-texture-gain": "dropped"}
+    assert result["cap"] == 0.85 and read_review_json(folder)["albedoCap"] == 0.85
+    # the keys that --tunables cannot apply in the interaction run (the package's own gain) are said
+    assert any("sky.textureGain" in note and "package" in note for note in result["notes"])
+
+
+def test_BL_135_apply_takes_the_cap_Suhayb_chose(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "dropped")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=[LEDGER[0], CAP_RECORD])
+    settings_review.apply_verdicts(folder, ledger_path, tunables_path, cap=0.8, package_dir=None)
+    assert json.loads((folder / "overrides" / "cap-only.json").read_text(encoding="utf-8")) == \
+        {"materials.albedoCap": 0.8}
+    # the next call (--write-tunables) takes the cap of the first unless one is given again
+    settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
+    assert json.loads(tunables_path.read_text(encoding="utf-8"))["materials"]["albedoCap"] == 0.8
+
+
+def test_BL_135_apply_refuses_while_a_family_is_undecided(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "conflict"),
+              "sky-bounce": outcome("sky-bounce", "needs-picks"), "sky-texture-gain": outcome("gain", "incomplete")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged)  # no decision for the conflict
+    before = ledger_path.read_text(encoding="utf-8")
+    with pytest.raises(ReviewError) as error:
+        settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+    for text in ("night-clamp: conflict", "sky-bounce: needs-picks", "sky-texture-gain: incomplete"):
+        assert text in str(error.value)
+    assert ledger_path.read_text(encoding="utf-8") == before and not (folder / "overrides").exists()  # nothing written
+
+    del judged["night-clamp"]
+    judged["night-clamp"] = outcome("night-clamp", "dropped")
+    (folder / "review.json").write_text(json.dumps({"runs": {}, "judged": judged, "decisions": {"sky-bounce": "maybe"}}),
+                                        encoding="utf-8")
+    with pytest.raises(ReviewError, match="sky-bounce.*maybe|needs-picks"):
+        settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+
+
+def test_BL_135_a_decision_only_settles_a_conflict(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "conflict"),
+              "sky-bounce": outcome("sky-bounce", "kept"), "sky-texture-gain": outcome("gain", "kept")}
+    folder, ledger_path, tunables_path = apply_setup(
+        tmp_path, judged, decisions={"night-clamp": "keep", "adaptation": "keep", "sky-bounce": "drop"})
+    result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+    assert result["verdicts"] == {"adaptation": "dropped", "night-clamp": "kept", "sky-bounce": "kept",
+                                  "sky-texture-gain": "kept"}  # the rule decides but a conflict
+
+
+def test_BL_135_kept_feature_never_dropped(tmp_path):
+    """AC-11-4: a lamp that is on glows; the feature stays whatever a run or a decision says (spec §3)."""
+    glow = next(rec for rec in LEDGER if rec["key"] == "lamps.glow")
+    inconsistent = dict(glow, test="off-run")  # a kept-feature record that is also named for an off-run
+    ledger = [rec for rec in LEDGER if rec["key"] != "lamps.glow"] + [inconsistent, CAP_RECORD]
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "kept"),
+              "sky-bounce": outcome("sky-bounce", "kept"), "sky-texture-gain": outcome("gain", "kept"),
+              "lamp-glow": outcome("lamp-glow", "dropped")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, decisions={"lamp-glow": "drop"}, ledger=ledger)
+
+    result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
+
+    kept = records_of(ledger_path)["lamps.glow"]
+    assert kept["verdict"] == "kept-feature" and kept["value"] == 1 and kept["evidence"] is None
+    assert json.loads(tunables_path.read_text(encoding="utf-8"))["lamps"] == {"glow": 1}
+    assert "lamps.glow" not in json.loads((folder / "overrides" / "interaction.json").read_text(encoding="utf-8"))
+    assert "lamp-glow" not in result["verdicts"]
+
+
+def test_BL_135_apply_write_tunables_sets_the_dropped_defaults(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "kept"),
+              "sky-bounce": outcome("sky-bounce", "dropped"), "sky-texture-gain": outcome("gain", "kept")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged)
+    result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
+
+    tunables = json.loads(tunables_path.read_text(encoding="utf-8"))
+    assert tunables["tone"] == {"adaptation": 1, "skyBounceMoveMax": 0, "skyBounceDuvMax": 0.005}
+    assert tunables["render"] == TUNABLES["render"] and tunables["sky"] == TUNABLES["sky"]  # kept: as they were
+    assert tunables["materials"] == {"albedoCap": 0.85}
+    ledger = records_of(ledger_path)
+    assert (ledger["tone.adaptation"]["value"], ledger["tone.skyBounceMoveMax"]["value"],
+            ledger["materials.albedoCap"]["value"], ledger["sky.textureGain"]["value"]) == (1, 0, 0.85, 24281)
+    assert result["wroteTunables"] is True and result["notes"] == []  # nothing export-side was dropped
+
+
+def test_BL_135_apply_write_tunables_names_a_dropped_export_side_setting(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "kept"), "night-clamp": outcome("night-clamp", "kept"),
+              "sky-bounce": outcome("sky-bounce", "kept"), "sky-texture-gain": outcome("gain", "dropped")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged)
+    result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
+    assert any("sky.textureGain" in note and "plugin" in note for note in result["notes"])  # packed into the plugin
+
+
+def test_BL_135_apply_write_tunables_needs_the_cap_in_both_files(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "dropped")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=[LEDGER[0]])  # no cap record
+    with pytest.raises(ReviewError, match="materials.albedoCap.*ledger"):
+        settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
+    tunables = {k: v for k, v in APPLY_TUNABLES.items() if k != "materials"}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path / "again", judged, ledger=[LEDGER[0], CAP_RECORD],
+                                                     tunables=tunables)
+    with pytest.raises(ReviewError, match="materials.albedoCap"):
+        settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)  # an override key it lacks
+
+
+def test_BL_135_patching_a_leaf_keeps_the_files_own_formatting():
+    text = settings_review.TUNABLES.read_text(encoding="utf-8")
+    patched = settings_review.patch_json_leaves(text, {"render.radianceClampNight": 90000, "sky.textureGain": 1,
+                                                       "tone.adaptation": 1, "roughnessFloor": 0})
+    old, new = json.loads(text), json.loads(patched)
+    assert (new["render"]["radianceClampNight"], new["sky"]["textureGain"], new["tone"]["adaptation"],
+            new["roughnessFloor"]) == (90000, 1, 1, 0)
+    new["render"]["radianceClampNight"], new["sky"]["textureGain"] = 1600, 24281
+    new["tone"]["adaptation"], new["roughnessFloor"] = old["tone"]["adaptation"], old["roughnessFloor"]
+    assert new == old  # nothing else moved
+    changed = [(a, b) for a, b in zip(text.splitlines(), patched.splitlines()) if a != b]
+    assert len(changed) == 4 and len(text.splitlines()) == len(patched.splitlines())  # four lines, none re-wrapped
+    assert '"ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},' in patched  # 0.20 is not 0.2
+    with pytest.raises(ReviewError, match="lamps.nothing"):
+        settings_review.patch_json_leaves(text, {"lamps.nothing": 1})
+    with pytest.raises(ReviewError, match="presets"):  # a branch is no leaf
+        settings_review.patch_json_leaves(text, {"presets": 1})
+
+
+def test_BL_135_patching_leaves_in_a_small_text():
+    text = '{\n  "a": {"b": 1, "c": [1, {"d": 2}], "e": "x,}"},\n  "f": 2.50\n}\n'
+    patched = settings_review.patch_json_leaves(text, {"a.b": 10, "f": 3, "a.e": "y"})
+    assert patched == '{\n  "a": {"b": 10, "c": [1, {"d": 2}], "e": "y"},\n  "f": 3\n}\n'
+
+
+def test_BL_135_the_ledger_is_saved_in_its_own_format():
+    path = settings_review.LEDGER
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert settings_ledger.dumps(doc["description"], doc["records"]) == path.read_text(encoding="utf-8")
+
+
+def test_BL_135_apply_write_tunables_keeps_the_real_ledger_valid(tmp_path):
+    """The brief's own check: after --write-tunables the ledger and the tunables still pass `settings_ledger.problems`."""
+    ledger_doc = json.loads(settings_review.LEDGER.read_text(encoding="utf-8"))
+    ledger = ledger_doc["records"]
+    if not any(rec["key"] == "materials.albedoCap" for rec in ledger):  # Task 10 adds it; the copies need it now
+        ledger.append(dict(CAP_RECORD))
+    text = settings_review.TUNABLES.read_text(encoding="utf-8")
+    if "albedoCap" not in text:
+        text = text.replace('"specularDivisor": 2.0}', '"specularDivisor": 2.0, "albedoCap": 1.0}')
+    families = settings_review.reviewable_families(ledger)
+    names = list(families)
+    judged = {name: outcome(name, "dropped" if i % 2 == 0 else "kept") for i, name in enumerate(names)}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=ledger)
+    tunables_path.write_text(text, encoding="utf-8")
+    homes, complete = settings_ledger.known_homes(settings_ledger.REPO)
+
+    def problems():
+        return settings_ledger.problems(settings_ledger.load(ledger_path), settings_ledger.load_json(tunables_path),
+                                        settings_ledger.PACKAGE, homes=homes, homes_complete=complete)
+
+    assert problems() == []
+    settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True)
+    assert problems() == []
+    dropped = [rec for name in names[::2] for rec in families[name]]
+    tunables = settings_ledger.load_json(tunables_path)
+    now = records_of(ledger_path)
+    for rec in dropped:
+        assert now[rec["key"]]["verdict"] == "dropped" and now[rec["key"]]["value"] == rec["default"]
+    assert tunables["materials"]["albedoCap"] == 0.85 and now["materials.albedoCap"]["value"] == 0.85
+    assert '"ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},' in tunables_path.read_text(encoding="utf-8")
+
+
+def test_BL_135_apply_never_writes_a_ledger_that_fails_the_check(tmp_path):
+    ledger = [dict(rec) for rec in LEDGER + [CAP_RECORD]]
+    ledger[0]["source"] = ""  # a record without its source: the build's check fails
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "kept"),
+              "sky-bounce": outcome("sky-bounce", "kept"), "sky-texture-gain": outcome("gain", "kept")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=ledger)
+    before = (ledger_path.read_text(encoding="utf-8"), tunables_path.read_text(encoding="utf-8"))
+    with pytest.raises(ReviewError, match="tone.adaptation: no `source`"):
+        settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True,
+                                       package_dir=settings_ledger.PACKAGE)
+    assert (ledger_path.read_text(encoding="utf-8"), tunables_path.read_text(encoding="utf-8")) == before
+
+
+def test_BL_135_apply_on_the_command_line(tmp_path, monkeypatch, capsys):
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "kept"),
+              "sky-bounce": outcome("sky-bounce", "kept"), "sky-texture-gain": outcome("gain", "kept")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged)
+    monkeypatch.setattr(settings_review, "LEDGER", ledger_path)
+    monkeypatch.setattr(settings_review, "TUNABLES", tunables_path)
+    monkeypatch.setattr(settings_review, "CHECKED_PACKAGE", None)  # the toy ledger is not the renderer's
+    assert settings_review.main(["apply", "--folder", str(folder), "--cap", "0.9"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["verdicts"]["adaptation"] == "dropped" and printed["cap"] == 0.9
+    assert records_of(ledger_path)["tone.adaptation"]["verdict"] == "dropped"

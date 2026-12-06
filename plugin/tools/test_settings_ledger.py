@@ -175,3 +175,16 @@ def test_BL_135_repo_ledger_is_valid():
     problems = settings_ledger.problems(ledger, tunables, REPO / "render-core" / "sunroom_render", homes=homes,
                                         homes_complete=complete)
     assert problems == []
+
+
+def test_BL_135_save_writes_the_ledger_in_its_own_format(tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps({"description": "d é", "records": []}), encoding="utf-8")
+    records = [{"key": "a", "value": [1, 2], "source": "π"}, {"key": "b", "value": None}]
+    settings_ledger.save(path, records)  # the description is the file's own
+    assert path.read_text(encoding="utf-8") == ('{\n  "description": "d é",\n  "records": [\n'
+                                                '    {"key": "a", "value": [1, 2], "source": "π"},\n'
+                                                '    {"key": "b", "value": null}\n  ]\n}\n')
+    assert settings_ledger.load(path) == records and not list(tmp_path.glob("*.tmp"))
+    settings_ledger.save(path, [], description="new")
+    assert settings_ledger.load_json(path) == {"description": "new", "records": []}

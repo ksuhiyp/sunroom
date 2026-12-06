@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """GPU renders beside SunFlow's (UC-31): the comparison packages rendered on the Windows GPU and laid out side by side.
 
-    render-core/.venv/bin/python plugin/tools/compare.py [--cases ID,...] [--preset standard]
+    render-core/.venv/bin/python plugin/tools/compare.py [--cases ID,...] [--preset standard] [--cases-root DIR]
+        [--tunables FILE] [--seed N] [--tag WORD]
     render-core/.venv/bin/python plugin/tools/compare.py --calibration [--cases ID,...] [--from RUN]
     render-core/.venv/bin/python plugin/tools/compare.py --summary RUN [--no-sky FOLDER] [--previous RUN]
 
@@ -69,6 +70,19 @@ one by more than ``checks.skyBehindGlowDarkerCodes`` codes in a channel, at most
 1024 x 512) have none of the box figures and marks (``window``, ``sky``, ``wall`` and ``wallBox`` are Example7's 1024 x 768
 boxes) and a note that says so; every other mark applies to them.
 
+Plan 9 part 3 (BL-135) lets a run have its own settings. ``--tunables FILE`` (a JSON object of dotted keys of
+``config/tunables.json``, as ``render --tunables`` reads it; checked against the repo's tunables before any render, so a
+misspelt key or a value of the wrong type stops the run, naming it) and ``--seed N`` (LuxCore's seed) go to every render of
+the run, glow on, off and dark, as ``--tunables`` (the Windows path of the run folder's own copy, ``tunables-override.json``)
+and ``--seed``; a plain run's command lines have neither. The run folder always holds ``tunables-override.json`` (the
+overrides, ``{}`` when none) and ``seed.json`` (``{"seed": N}``, null when none), written before the first render, and
+``report.json`` gains ``tunablesOverride`` and ``seed``. ``--tag WORD`` names the folder ``<time>-<tag>`` (after
+``-calibration`` for a calibration run); ``--cases-root DIR`` reads the cases from ``DIR`` (default
+``plugin/build/windows-out/compare``). ``--summary RUN`` measures with the run's own settings: it merges
+``RUN/tunables-override.json``, when there is one, over ``config/tunables.json`` (``tone.key``, the white point and every
+other setting the summary re-tones or checks with) and prints it as ``tunablesOverride`` (``{}`` when absent). The four
+options are for runs that render: ``--summary`` and ``--from`` refuse them.
+
 Luminance is Rec. 709; ``lin()`` is the sRGB decode. Needs NumPy, Pillow and ``sunroom_render``, all in
 ``render-core/.venv``, and, to render, the renderer installed (``render-core/tools/install_windows.sh``). Prints the
 report as one JSON object on stdout (progress on stderr); exit 1 when a case could not be compared or a lamp case's
@@ -78,6 +92,7 @@ import argparse
 import html
 import json
 import math
+import re
 import shutil
 import statistics
 import subprocess
@@ -93,6 +108,7 @@ import numpy as np
 from PIL import Image
 
 from sunroom_render import colorimetry, tone, white_point
+from sunroom_render.config import load_overrides, merge_overrides
 from sunroom_render.linear_image import LinearImage
 
 REPO = Path(__file__).resolve().parents[2]
@@ -124,6 +140,10 @@ LAMP_HOME_PREFIX = "calib-lamp-"  # the lamp calibration homes' ids (Calibration
 NO_GLOW = "gpu-noglow"  # the folder of a case's glow-off render, beside its `gpu` folder
 DARK_GLOW = "gpu-darkglow"  # a day lamp case's render with the glow dark (`--dark-glow`, BL-089): TH-55 and TH-56's baseline
 GLOW_FLAGS = {"on": [], "off": ["--no-glow"], "dark": ["--dark-glow"]}  # renderer_command's `glow`
+OVERRIDE_FILE = "tunables-override.json"  # a run folder's copy of the run's overrides (`render --tunables`), BL-135
+SEED_FILE = "seed.json"  # a run folder's record of the run's seed: {"seed": N}, N null without one
+SEED_MAX = 2 ** 32  # LuxCore's seed is a 32-bit unsigned integer; the renderer's `--seed` takes 0 to this less one
+TAG_PATTERN = re.compile(r"[A-Za-z0-9._-]+")  # a run folder's tag: one safe word, on Windows and in WSL
 LAMP_PATCH_MIN_SHARE = 0.05  # a lamp home's patch counts for [TH-50] when its glow-off light is at least this share of
 # the home's brightest patch's: a dimmer patch's ratio is noise (the uplights' wall patch is about 6 % of their ceiling's)
 _REC709 = np.array([0.2126, 0.7152, 0.0722])
@@ -378,11 +398,13 @@ def _json_safe(value):
     return value
 
 
-def write_report(run: Path, reports: dict, preset: str) -> None:
+def write_report(run: Path, reports: dict, preset: str, overrides: dict | None = None, seed: int | None = None) -> None:
+    """report.json: the run, its preset, the cases, the cases without a reference and the run's own settings
+    (`overrides`: the dotted keys of tunables.json it set, `{}` for none; `seed`: LuxCore's, None for its own)."""
     (run / "report.json").write_text(
-        json.dumps(_json_safe({"run": run.name, "preset": preset, "cases": reports,
-                               "missingReferences": missing_references(reports)}), indent=2, ensure_ascii=False)
-        + "\n", encoding="utf-8")
+        json.dumps(_json_safe({"run": run.name, "preset": preset, "tunablesOverride": overrides or {}, "seed": seed,
+                               "cases": reports, "missingReferences": missing_references(reports)}), indent=2,
+                   ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _number(value, spec):
@@ -781,14 +803,21 @@ MEASURE = "measure.npz"  # the raw light layers the renderer writes with --measu
 COLOUR_CHART_BLOCK = 8  # pixels a side of a ColorChecker patch in the colour chart's image
 
 
-def renderer_command(renderer: str, scene: str, preset: str, glow: str = "on") -> list[str]:
+def renderer_command(renderer: str, scene: str, preset: str, glow: str = "on", tunables: str | None = None,
+                     seed: int | None = None) -> list[str]:
     """The Windows command that renders the package `scene` with the installed renderer's CLI, asking for the measure
     layers (measure.npz) the look checks read. `glow` "off" adds `--no-glow`, which renders the lamps as renderer 0.4.0
     did (the baseline of [TH-50]); "dark" adds `--dark-glow` (renderer 0.8.1): the glowing glass and bulbs as they are
     with their emission at 0, the baseline of [TH-55] and [TH-56] (BL-089). The scene cache does not key on the glow,
-    so either is a run of its own."""
-    command = ["cmd.exe", "/c", "call", renderer, "render", scene, "--preset", preset, "--measure"]
-    return command + GLOW_FLAGS[glow]
+    so either is a run of its own. `tunables` (the Windows path of a JSON object of dotted keys of tunables.json) and
+    `seed` (LuxCore's) add `--tunables` and `--seed`, renderer 0.8.2 (BL-135): each only when given, so a plain run's
+    command is the one renderers before 0.8.2 take."""
+    command = ["cmd.exe", "/c", "call", renderer, "render", scene, "--preset", preset, "--measure"] + GLOW_FLAGS[glow]
+    if tunables is not None:
+        command += ["--tunables", tunables]
+    if seed is not None:
+        command += ["--seed", str(seed)]
+    return command
 
 
 def white_point_sensitivity(direct, albedo, mask, tunables) -> dict:
@@ -1365,17 +1394,18 @@ def kill_windows_processes(marker: str) -> None:
         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", pid], capture_output=True, cwd="/mnt/c")
 
 
-def render_on_windows(source: Path, folder: Path, renderer: str, preset: str, glow: str = "on") -> dict:
+def render_on_windows(source: Path, folder: Path, renderer: str, preset: str, glow: str = "on",
+                      tunables: str | None = None, seed: int | None = None) -> dict:
     """Copies the package of `source` (every file of its folder but case.json) into `folder`, renders it there with the
-    renderer's CLI (`glow` as `renderer_command` takes it) and returns the `done` event; RuntimeError when the render ends
-    in anything else. The renderer's stderr goes to `folder/renderer-stderr.log`."""
+    renderer's CLI (`glow`, `tunables` and `seed` as `renderer_command` takes them) and returns the `done` event;
+    RuntimeError when the render ends in anything else. The renderer's stderr goes to `folder/renderer-stderr.log`."""
     for item in source.parent.iterdir():
         if item.is_file() and item.name != "case.json":
             shutil.copy2(item, folder / item.name)
     scene = windows_path(folder / source.name)
     last, started = None, time.monotonic()
     with (folder / "renderer-stderr.log").open("wb") as stderr:
-        process = subprocess.Popen(renderer_command(renderer, scene, preset, glow), cwd="/mnt/c",
+        process = subprocess.Popen(renderer_command(renderer, scene, preset, glow, tunables, seed), cwd="/mnt/c",
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr)
         try:
             for raw in process.stdout:  # one JSON line per event; the CLI ends with done or error
@@ -1397,10 +1427,61 @@ def render_on_windows(source: Path, folder: Path, renderer: str, preset: str, gl
     return last
 
 
+def local_path(text: str) -> Path:
+    """A path given on the command line as a Windows path (it holds a colon) or a WSL one."""
+    return wsl_path(text) if ":" in text else Path(text)
+
+
+def run_tunables(run: Path) -> tuple[dict, dict]:
+    """The tunables a run folder's figures are measured with (BL-135): config/tunables.json with the run's own
+    `tunables-override.json` merged over it when the folder has one (`sunroom_render.config.merge_overrides`), and those
+    overrides (`{}` without a file). ValueError, naming the file or the key, when the file is not a JSON object or
+    names a key tunables.json has not, or of another type."""
+    tunables = json.loads(TUNABLES.read_text(encoding="utf-8"))
+    path = run / OVERRIDE_FILE
+    if not path.is_file():
+        return tunables, {}
+    overrides = load_overrides(path)
+    try:
+        return merge_overrides(tunables, overrides), overrides
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
+def _seed(text: str) -> int:
+    """`--seed`: a 32-bit unsigned integer, as the renderer's `--seed` takes it."""
+    try:
+        seed = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
+    if not 0 <= seed < SEED_MAX:
+        raise argparse.ArgumentTypeError(f"{seed} is not from 0 to {SEED_MAX - 1}")
+    return seed
+
+
+def _tag(text: str) -> str:
+    """`--tag`: one word of letters, digits, dot, underscore and hyphen: it ends a folder's name."""
+    if not TAG_PATTERN.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not one word of letters, digits, '.', '_' and '-'")
+    return text
+
+
 def main(argv=None) -> int:
     presets = sorted(json.loads(TUNABLES.read_text(encoding="utf-8"))["presets"])
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--cases", help="only these case ids, comma separated (default: every case found)")
+    parser.add_argument("--cases-root", metavar="DIR",
+                        help="read the cases from this folder (WSL or Windows path; default "
+                             "plugin/build/windows-out/compare)")
+    parser.add_argument("--tunables", metavar="FILE",
+                        help="a JSON object of dotted keys of config/tunables.json to set for every render of the run "
+                             "(WSL or Windows path; BL-135): checked first, a misspelt key stops the run; the run "
+                             "folder keeps a copy, tunables-override.json")
+    parser.add_argument("--seed", type=_seed, metavar="N",
+                        help="LuxCore's seed for every render of the run, 0 to 2**32 - 1 (default: LuxCore's own); "
+                             "recorded in the run folder's seed.json")
+    parser.add_argument("--tag", type=_tag, metavar="WORD",
+                        help="name the run folder <time>-<tag> (after -calibration for a calibration run)")
     parser.add_argument("--preset", default=DEFAULT_PRESET, choices=presets, help="renderer preset (default standard)")
     parser.add_argument("--calibration", action="store_true",
                         help="the calibration homes (a patches.json beside the package): render them, measure their "
@@ -1419,15 +1500,24 @@ def main(argv=None) -> int:
                              "case not in it gets a note; each case in both also gets its light against it, "
                              "`againstPrevious` (no mark)")
     args = parser.parse_args(argv)
+    if args.summary or args.from_run:  # these read a run folder and render nothing
+        given = [name for name, value in (("--cases-root", args.cases_root), ("--tunables", args.tunables),
+                                          ("--seed", args.seed), ("--tag", args.tag)) if value is not None]
+        if given:
+            parser.error(f"{', '.join(given)}: for a run that renders, not for --summary or --from (a --summary "
+                         f"measures with the run folder's own {OVERRIDE_FILE})")
     if args.summary:
-        def local(path):
-            return wsl_path(path) if ":" in path else Path(path)
-        previous = local(args.previous) if args.previous else None
+        previous = local_path(args.previous) if args.previous else None
         if previous is not None and not previous.is_dir():
             parser.error(f"--previous {args.previous} is not a folder: a mistyped run gives no noise or night white "
                          "point mark, and the summary would pass without them")
-        tunables = json.loads(TUNABLES.read_text(encoding="utf-8"))
-        summary = look_summary(local(args.summary), tunables, local(args.no_sky) if args.no_sky else None, previous)
+        run = local_path(args.summary)
+        try:
+            tunables, overrides = run_tunables(run)
+        except ValueError as error:
+            parser.error(str(error))
+        summary = look_summary(run, tunables, local_path(args.no_sky) if args.no_sky else None, previous)
+        summary["tunablesOverride"] = overrides
         print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
         return 1 if summary["failed"] else 0
     if args.no_sky:
@@ -1437,7 +1527,7 @@ def main(argv=None) -> int:
     if args.from_run:
         if not args.calibration:
             parser.error("--from needs --calibration")
-        run = wsl_path(args.from_run) if ":" in args.from_run else Path(args.from_run)
+        run = local_path(args.from_run)
         notes = {"notes": []}
         measured, measured_off = {}, {}
         for folder in sorted(run.iterdir()):
@@ -1449,29 +1539,46 @@ def main(argv=None) -> int:
         print(json.dumps(_json_safe(summary), indent=2, ensure_ascii=False))
         return 0 if not notes["notes"] else 1
 
+    overrides = {}
+    if args.tunables is not None:  # before any render: a misspelt key would otherwise cost every case its render
+        try:
+            overrides = load_overrides(local_path(args.tunables))
+            merge_overrides(json.loads(TUNABLES.read_text(encoding="utf-8")), overrides)
+        except ValueError as error:
+            parser.error(f"--tunables: {error}")
     ids = args.cases.split(",") if args.cases else None
-    cases = read_cases(CASES, ids)
+    root = local_path(args.cases_root) if args.cases_root else CASES
+    cases = read_cases(root, ids)
     if args.calibration:
         cases = [case for case in cases if (case.package.parent / PATCHES_FILE).is_file()]
     if not cases or (ids and len(cases) != len(ids)):
-        found = sorted(path.parent.name for path in CASES.glob("*/case.json"))
-        sys.exit(f"compare: no such case in {CASES} for {ids or 'any id'}; found: {', '.join(found) or 'none'}. "
+        found = sorted(path.parent.name for path in root.glob("*/case.json"))
+        sys.exit(f"compare: no such case in {root} for {ids or 'any id'}; found: {', '.join(found) or 'none'}. "
                  "Run plugin/tools/windows_test.sh --select ComparisonWinTest first")
     local = powershell("[Console]::Out.Write($env:LOCALAPPDATA)")
     renderer = local + "\\Sunroom\\renderer\\sunroom-render.cmd"
     if not wsl_path(renderer).is_file():
         sys.exit(f"compare: {renderer} not found: run render-core/tools/install_windows.sh")
     run = wsl_path(local) / "Sunroom" / "compare" / (time.strftime("%Y%m%d-%H%M%S")
-                                                     + ("-calibration" if args.calibration else ""))
+                                                     + ("-calibration" if args.calibration else "")
+                                                     + (f"-{args.tag}" if args.tag else ""))
     run.mkdir(parents=True)
     log(f"run folder {windows_path(run)}")
-
-    render = partial(render_on_windows, renderer=renderer, preset=args.preset)
+    # the run's own settings, recorded before the first render; the renderer is asked for each only when it was given,
+    # so a plain run's command lines are as they were (renderers before 0.8.2 do not know the flags)
+    (run / OVERRIDE_FILE).write_text(json.dumps(overrides, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (run / SEED_FILE).write_text(json.dumps({"seed": args.seed}) + "\n", encoding="utf-8")
+    settings = {}
+    if args.tunables is not None:
+        settings["tunables"] = windows_path(run / OVERRIDE_FILE)
+    if args.seed is not None:
+        settings["seed"] = args.seed
+    render = partial(render_on_windows, renderer=renderer, preset=args.preset, **settings)
     reports, measured, measured_off, rows = {}, {}, {}, []
     for case in cases:
         log(f"{case.id} ({len(reports) + 1} of {len(cases)})")
         reports[case.id] = compare_case(case, run, render)
-        write_report(run, reports, args.preset)
+        write_report(run, reports, args.preset, overrides, args.seed)
         write_index(run, reports)
         log(f"  matched EV {_number(reports[case.id]['matchedEV'], '+.2f')}, notes: {reports[case.id]['notes']}")
         if args.calibration and (run / case.id / "gpu" / "final.npz").is_file():
@@ -1481,8 +1588,9 @@ def main(argv=None) -> int:
                 rows = write_calibration(run, measured, measured_off)
             except OSError as error:
                 reports[case.id]["notes"].append(f"calibration table not written: {type(error).__name__}: {error}")
-            write_report(run, reports, args.preset)
-    summary = {"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset, "cases": reports,
+            write_report(run, reports, args.preset, overrides, args.seed)
+    summary = {"runFolder": windows_path(run), "runFolderWsl": str(run), "preset": args.preset,
+               "tunablesOverride": overrides, "seed": args.seed, "cases": reports,
                "missingReferences": missing_references(reports)}
     if args.calibration:
         summary["calibration"] = _calibration_summary(run, rows, lamp_rows(lamp_homes(measured), measured_off))

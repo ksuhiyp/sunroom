@@ -2129,3 +2129,205 @@ def test_BL_006_the_report_records_each_case_home_hash(tmp_path):
     bare = compare.compare_case(compare.Case("example7", package, tmp_path / "sf.png", {}), tmp_path / "run2",
                                 fake_renderer([], radiance))
     assert bare["homeSha256"] is None
+
+
+# ---- Plan 9 part 3 Task 4: a comparison run with its own settings (BL-135) ----
+
+def test_BL_135_renderer_command_passes_tunables_and_seed():
+    renderer, scene, override = "C:\\renderer\\sunroom-render.cmd", "C:\\run\\scene.sh3d_render.json", "C:\\run\\t.json"
+    plain = compare.renderer_command(renderer, scene, "standard")
+    assert "--tunables" not in plain and "--seed" not in plain  # a plain run's command is as it was
+    both = compare.renderer_command(renderer, scene, "standard", tunables=override, seed=7)
+    assert both[:len(plain)] == plain and both[len(plain):] == ["--tunables", override, "--seed", "7"]
+    assert compare.renderer_command(renderer, scene, "standard", tunables=override)[len(plain):] == ["--tunables", override]
+    assert compare.renderer_command(renderer, scene, "standard", seed=0)[len(plain):] == ["--seed", "0"]  # 0 is a seed
+    for glow in ("off", "dark"):  # the glow flag stays where it was, the settings follow it
+        command = compare.renderer_command(renderer, scene, "standard", glow=glow, tunables=override, seed=7)
+        base = compare.renderer_command(renderer, scene, "standard", glow=glow)
+        assert command == base + ["--tunables", override, "--seed", "7"]
+
+
+def test_BL_135_render_on_windows_asks_the_renderer_with_the_settings(tmp_path, monkeypatch):
+    asked = []
+
+    class Stop(Exception):
+        pass
+
+    def popen(args, **kwargs):
+        asked.append(args)
+        raise Stop
+
+    monkeypatch.setattr(compare.subprocess, "Popen", popen)
+    monkeypatch.setattr(compare, "windows_path", lambda path: "C:\\run\\scene.sh3d_render.json")
+    source = write_package(tmp_path / "source")
+    (tmp_path / "out").mkdir()
+    renderer = "C:\\renderer\\sunroom-render.cmd"
+    with pytest.raises(Stop):
+        compare.render_on_windows(source, tmp_path / "out", renderer, "standard", tunables="C:\\run\\t.json", seed=3)
+    assert asked == [compare.renderer_command(renderer, "C:\\run\\scene.sh3d_render.json", "standard",
+                                              tunables="C:\\run\\t.json", seed=3)]
+
+
+class RunHarness:
+    """compare.py's `main` end to end with a fake renderer: two cases (a day lamp case, which is rendered with the glow
+    on, off and dark, and a plain one) in a cases folder of the test's own."""
+
+    def __init__(self, tmp_path, monkeypatch, capture_settings=True):
+        self.tmp_path = tmp_path
+        self.cases = tmp_path / "cases"
+        sunflow = sunflow_image()
+        self.radiance = np.ascontiguousarray(4 * compare.lin(sunflow), dtype=np.float32)
+        for case_id in ("example7-lamps-day", "example7"):
+            sun_package(self.cases / case_id, case_id, True)
+            Image.fromarray(sunflow).save(tmp_path / f"{case_id}.png")
+            (self.cases / case_id / "case.json").write_text(
+                json.dumps({"id": case_id, "sunflowPng": f"{tmp_path / case_id}.png"}), encoding="utf-8")
+        local = tmp_path / "local"
+        renderer = local / "Sunroom" / "renderer" / "sunroom-render.cmd"
+        renderer.parent.mkdir(parents=True)
+        renderer.write_text("", encoding="utf-8")
+        self.renders = []  # (case, folder name, glow, the settings kwargs the render got, the override file's text then)
+        monkeypatch.setattr(compare, "CASES", tmp_path / "not-the-cases")  # --cases-root must be what is read
+        monkeypatch.setattr(compare, "render_on_windows", self.render)
+        monkeypatch.setattr(compare, "powershell", lambda command: str(local))
+        monkeypatch.setattr(compare, "wsl_path", lambda windows: Path(windows.replace("\\", "/")))
+        monkeypatch.setattr(compare, "windows_path", str)
+        monkeypatch.setattr(compare.time, "strftime", lambda form: "20261207-010203")
+        self.local = local
+
+    def render(self, source, folder, renderer, preset, glow="on", **settings):
+        override = settings.get("tunables")
+        self.renders.append((folder.parent.name, folder.name, glow, settings,
+                             Path(override).read_text(encoding="utf-8") if override else None))
+        fake_renderer([], self.radiance)(source, folder, glow=glow)
+        return {"times": {"render_s": 1.0}, "notes": []}
+
+    def run(self, *args):
+        return compare.main(["--cases-root", str(self.cases), *args])
+
+
+def test_BL_135_run_folder_records_override(tmp_path, monkeypatch, capsys):
+    harness = RunHarness(tmp_path, monkeypatch)
+    overrides = tmp_path / "mine.json"
+    overrides.write_text(json.dumps({"whitePoint.covered": 0.4, "tone.key": 0.09}), encoding="utf-8")
+    assert harness.run("--tunables", str(overrides), "--seed", "7", "--tag", "trial") == 0
+    printed = json.loads(capsys.readouterr().out)
+    run = Path(printed["runFolderWsl"])
+    assert run == harness.local / "Sunroom" / "compare" / "20261207-010203-trial"
+    copy = run / "tunables-override.json"
+    assert json.loads(copy.read_text(encoding="utf-8")) == {"whitePoint.covered": 0.4, "tone.key": 0.09}
+    assert json.loads((run / "seed.json").read_text(encoding="utf-8")) == {"seed": 7}
+    report = json.loads((run / "report.json").read_text(encoding="utf-8"))
+    assert report["tunablesOverride"] == {"whitePoint.covered": 0.4, "tone.key": 0.09} and report["seed"] == 7
+    # every render (glow on, off, dark) got the run's own copy, which was there before the first render, and the seed
+    assert [(case, name, glow) for case, name, glow, *_ in harness.renders] == [  # the cases in id order
+        ("example7", "gpu", "on"), ("example7-lamps-day", "gpu", "on"), ("example7-lamps-day", "gpu-noglow", "off"),
+        ("example7-lamps-day", "gpu-darkglow", "dark")]
+    for *_, settings, text in harness.renders:
+        assert settings == {"tunables": str(copy), "seed": 7}
+        assert json.loads(text) == {"whitePoint.covered": 0.4, "tone.key": 0.09}
+
+
+def test_BL_135_a_plain_run_records_no_override_and_asks_for_none(tmp_path, monkeypatch, capsys):
+    harness = RunHarness(tmp_path, monkeypatch)
+    assert harness.run() == 0
+    run = Path(json.loads(capsys.readouterr().out)["runFolderWsl"])
+    assert run.name == "20261207-010203"  # no tag: the name is as before
+    assert json.loads((run / "tunables-override.json").read_text(encoding="utf-8")) == {}
+    assert json.loads((run / "seed.json").read_text(encoding="utf-8")) == {"seed": None}
+    report = json.loads((run / "report.json").read_text(encoding="utf-8"))
+    assert report["tunablesOverride"] == {} and report["seed"] is None
+    assert [settings for *_, settings, _text in harness.renders] == [{}] * 4  # no --tunables, no --seed: as today
+
+
+def test_BL_135_a_bad_override_stops_the_run_before_any_render(tmp_path, monkeypatch, capsys):
+    harness = RunHarness(tmp_path, monkeypatch)
+    for text, naming in ((json.dumps({"tone.nonsense": 1}), "tone.nonsense"),
+                         (json.dumps({"tone.key": "high"}), "tone.key"),
+                         ("[1, 2]", "mine.json")):
+        (tmp_path / "mine.json").write_text(text, encoding="utf-8")
+        with pytest.raises(SystemExit) as stop:
+            harness.run("--tunables", str(tmp_path / "mine.json"))
+        assert stop.value.code == 2 and naming in capsys.readouterr().err
+    with pytest.raises(SystemExit) as stop:
+        harness.run("--seed", str(2 ** 32))
+    assert stop.value.code == 2 and "seed" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as stop:
+        harness.run("--tag", "no/slash")
+    assert stop.value.code == 2 and "--tag" in capsys.readouterr().err
+    assert harness.renders == [] and not (harness.local / "Sunroom" / "compare").exists()
+
+
+def test_BL_135_the_run_settings_options_are_for_rendering_runs_only(tmp_path, monkeypatch, capsys):
+    harness = RunHarness(tmp_path, monkeypatch)
+    for option, value in (("--tunables", str(tmp_path / "mine.json")), ("--seed", "1"), ("--tag", "x")):
+        for mode in (["--summary", str(tmp_path)], ["--calibration", "--from", str(tmp_path)]):
+            with pytest.raises(SystemExit) as stop:
+                compare.main([*mode, option, value])
+            assert stop.value.code == 2 and option in capsys.readouterr().err
+    assert harness.renders == []
+
+
+def test_BL_135_calibration_runs_take_the_tag_and_keep_their_folder_name(tmp_path, monkeypatch, capsys):
+    harness = RunHarness(tmp_path, monkeypatch)
+    for case_id in ("example7-lamps-day", "example7"):
+        (harness.cases / case_id / compare.PATCHES_FILE).write_text(
+            json.dumps({"lights": [], "room": ROOM, "patches": []}), encoding="utf-8")
+    harness.run("--calibration", "--cases", "example7")
+    assert Path(json.loads(capsys.readouterr().out)["runFolderWsl"]).name == "20261207-010203-calibration"
+    assert [settings for *_, settings, _text in harness.renders] == [{}]
+
+
+def summary_run(tmp_path, override=None):
+    """A run folder with one case, and the `--summary` of it with `look_summary` replaced by a recorder."""
+    run = tmp_path / "run"
+    write_look_case(run, "modern-flat", np.full((*SMALL, 3), 0.4), srgb8(np.full((*SMALL, 3), 0.4)), sun=True)
+    if override is not None:
+        (run / "tunables-override.json").write_text(json.dumps(override), encoding="utf-8")
+    return run
+
+
+def test_BL_135_summary_uses_run_override(tmp_path, monkeypatch, capsys):
+    run = summary_run(tmp_path, {"tone.key": 0.09, "tone.adaptation": 0.5})
+    seen = []
+
+    def look_summary(run_folder, tunables, no_sky=None, previous=None):
+        seen.append(tunables)
+        return {"failed": [], "cases": ["modern-flat"]}
+
+    monkeypatch.setattr(compare, "look_summary", look_summary)
+    assert compare.main(["--summary", str(run)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["tunablesOverride"] == {"tone.key": 0.09, "tone.adaptation": 0.5}
+    assert seen[0]["tone"]["key"] == 0.09 and seen[0]["tone"]["adaptation"] == 0.5
+    assert seen[0]["tone"]["referenceLuminance"] == TUNABLES_FOR_LOOK["tone"]["referenceLuminance"]  # the rest as is
+    assert TUNABLES_FOR_LOOK["tone"]["key"] != 0.09  # the repo's tunables were not changed
+
+
+def test_BL_135_summary_without_override_unchanged(tmp_path, monkeypatch, capsys):
+    run = summary_run(tmp_path)
+    seen = []
+
+    def look_summary(run_folder, tunables, no_sky=None, previous=None):
+        seen.append(tunables)
+        return {"failed": []}
+
+    monkeypatch.setattr(compare, "look_summary", look_summary)
+    assert compare.main(["--summary", str(run)]) == 0
+    assert seen == [TUNABLES_FOR_LOOK]
+    assert json.loads(capsys.readouterr().out)["tunablesOverride"] == {}
+    # the real summary of such a folder reads the same figures with or without an empty override file
+    monkeypatch.undo()
+    plain = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    (run / "tunables-override.json").write_text("{}", encoding="utf-8")
+    assert compare.main(["--summary", str(run)]) == (1 if plain["failed"] else 0)
+    printed = json.loads(capsys.readouterr().out)
+    assert printed.pop("tunablesOverride") == {}
+    assert printed == json.loads(json.dumps(compare._json_safe(plain)))
+
+
+def test_BL_135_summary_with_a_bad_run_override_names_the_key(tmp_path, capsys):
+    run = summary_run(tmp_path, {"tone.nonsense": 1})
+    with pytest.raises(SystemExit) as stop:
+        compare.main(["--summary", str(run)])
+    assert stop.value.code == 2 and "tone.nonsense" in capsys.readouterr().err

@@ -9,21 +9,36 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.eteks.sweethome3d.io.HomeFileRecorder;
 import com.eteks.sweethome3d.model.Camera;
+import com.eteks.sweethome3d.model.CatalogDoorOrWindow;
+import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeDoorOrWindow;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.Level;
+import com.eteks.sweethome3d.model.ObserverCamera;
+import com.eteks.sweethome3d.model.PieceOfFurniture;
+import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.Sash;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import org.junit.jupiter.api.Tag;
@@ -431,6 +446,367 @@ class ComparisonCasesWinTest {
       assertArrayEquals(observerBefore, pose(home.getObserverCamera()), 0f, id + ": the open home's observer camera");
       assertEquals(savedTime, savedWith.getTime(), id + ": and its time");
       assertEquals(sha256, PackageCheck.sha256(lamps.homeFile()), id + ": the home file is untouched");
+    }
+  }
+
+  // ---- the review homes and their second view (BL-135, spec §5.3) ----
+
+  /** The stored camera's field of view in the hand-made homes: not the 63 degrees a new camera has. */
+  private static final float STORED_FOV = 1.2f;
+  private static final String NO_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
+  private static final float STORED_X = 200;
+  private static final float STORED_Y = 150;
+
+  /**
+   * A rectangle as a room, its points in order from (x0, y0) along +x first; {@code reversed} walks the other way
+   * round, so the rule's inward normal must not depend on the winding.
+   */
+  private static Room room(float x0, float y0, float x1, float y1, boolean reversed) {
+    float[][] points = reversed
+        ? new float[][] {{x0, y0}, {x0, y1}, {x1, y1}, {x1, y0}}
+        : new float[][] {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    return new Room(points);
+  }
+
+  /** A home whose stored camera is the observer camera at (200, 150), 170 cm up, with {@link #STORED_FOV}. */
+  private static Home homeWithStoredCamera() {
+    Home home = new Home();
+    ObserverCamera observer = home.getObserverCamera();
+    observer.setX(STORED_X);
+    observer.setY(STORED_Y);
+    observer.setZ(170);
+    observer.setFieldOfView(STORED_FOV);
+    home.setCamera(observer);
+    return home;
+  }
+
+  /** Room A (0,0)-(400,300) holding the stored camera, room B (400,0)-(1000,500) beside it. */
+  private static Home twoRooms(boolean reversed) {
+    Home home = homeWithStoredCamera();
+    home.addRoom(room(0, 0, 400, 300, reversed));
+    home.addRoom(room(400, 0, 1000, 500, reversed));
+    return home;
+  }
+
+  /** A window of 120 x 20 x 120 cm centred at (x, y), 80 cm above the floor. */
+  private static HomeDoorOrWindow window(float x, float y) {
+    HomeDoorOrWindow window = new HomeDoorOrWindow(new CatalogDoorOrWindow("window", "window", null, null,
+        WinTestKit.model("window.obj"), 120, 20, 120, 80, true, 1, 0, new Sash[0], PieceOfFurniture.IDENTITY_ROTATION,
+        null, true, null, null));
+    window.setX(x);
+    window.setY(y);
+    return window;
+  }
+
+  /** A box of the given footprint (width along x, depth along y), height and elevation, centred at (x, y). */
+  private static HomePieceOfFurniture box(float x, float y, float width, float depth, float height, float elevation) {
+    HomePieceOfFurniture box = new HomePieceOfFurniture(new CatalogPieceOfFurniture(null, "box", null, null,
+        WinTestKit.model("box.obj"), width, depth, height, elevation, true, PieceOfFurniture.IDENTITY_ROTATION, null,
+        true, null, null));
+    box.setX(x);
+    box.setY(y);
+    return box;
+  }
+
+  /** The direction a yaw looks along in the plan: SH3D moves the observer by (-sin yaw, +cos yaw) (HomeController3D:1432-1433). */
+  private static double[] planDirection(float yaw) {
+    return new double[] {-Math.sin(yaw), Math.cos(yaw)};
+  }
+
+  private static void assertCamera(Camera camera, double x, double y, double z, double lookX, double lookY, float fov) {
+    assertEquals(x, camera.getX(), 1e-3, "x");
+    assertEquals(y, camera.getY(), 1e-3, "y");
+    assertEquals(z, camera.getZ(), 1e-3, "z");
+    assertEquals(0, camera.getPitch(), 0f, "level");
+    assertEquals(fov, camera.getFieldOfView(), 0f, "the stored camera's field of view");
+    double[] direction = planDirection(camera.getYaw());
+    assertEquals(lookX, direction[0], 1e-6, "looks along x");
+    assertEquals(lookY, direction[1], 1e-6, "looks along y");
+  }
+
+  /**
+   * The rule's own example (spec §5.3): room A holds the stored camera, room B is the largest other room, its south side
+   * has the window, so the camera stands at 0.85 of the room's depth from that side (500 cm: 425 cm, y = 75), 160 cm up,
+   * and looks along +y in the plan (yaw 0 in SH3D's convention) with the stored camera's field of view. The winding of
+   * the polygon makes no difference.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_rule() throws Exception {
+    for (boolean reversed : new boolean[] {false, true}) {
+      Camera camera = WinTestKit.onEdt(() -> {
+        Home home = twoRooms(reversed);
+        home.addPieceOfFurniture(window(700, 500));
+        return ReviewView.camera(home);
+      });
+      assertCamera(camera, 700, 75, 160, 0, 1, STORED_FOV);
+      assertEquals(0, camera.getYaw(), 1e-6, "yaw 0 looks toward +y");
+      assertTrue(camera instanceof ObserverCamera, "an observer camera");
+    }
+  }
+
+  /**
+   * A window counts on the side it is within half its depth plus 20 cm of, with its whole width: two windows on the south
+   * side (240 cm) beat one on the north side (120 cm); a window 60 cm in from a side counts on none; a room under 4 m2
+   * is never a candidate.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_rule_side_with_the_most_window_width() throws Exception {
+    Camera south = WinTestKit.onEdt(() -> {
+      Home home = twoRooms(false);
+      home.addRoom(room(1000, 0, 1150, 150, false));    // 2.25 m2: under the 4 m2 floor
+      home.addPieceOfFurniture(window(700, 0));         // north side of room B: 120 cm
+      home.addPieceOfFurniture(window(500, 495));       // south side, 5 cm off its line ...
+      home.addPieceOfFurniture(window(850, 505));       // ... and another: 240 cm
+      return ReviewView.camera(home);
+    });
+    assertCamera(south, 700, 75, 160, 0, 1, STORED_FOV);
+
+    Camera north = WinTestKit.onEdt(() -> {
+      Home home = twoRooms(false);
+      home.addPieceOfFurniture(window(700, 0));
+      return ReviewView.camera(home);
+    });
+    assertCamera(north, 700, 425, 160, 0, -1, STORED_FOV);
+
+    // a window 60 cm in from the north side (its depth 20: the reach is 30 cm) counts for no side: with the south
+    // window alone the south side wins; counted for the north it would tie at 120 cm and the first longest side, the
+    // north one, would win
+    Camera farWindow = WinTestKit.onEdt(() -> {
+      Home home = twoRooms(false);
+      home.addPieceOfFurniture(window(700, 500));
+      home.addPieceOfFurniture(window(700, 60));
+      return ReviewView.camera(home);
+    });
+    assertCamera(farWindow, 700, 75, 160, 0, 1, STORED_FOV);
+  }
+
+  /** No window, or windows of equal width: the longest side, then the first in point order. */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_rule_without_a_window_takes_the_longest_side() throws Exception {
+    // B's sides are 600 (north), 500, 600 (south), 500: the first of the two longest is the north side
+    Camera none = WinTestKit.onEdt(() -> ReviewView.camera(twoRooms(false)));
+    assertCamera(none, 700, 425, 160, 0, -1, STORED_FOV);
+    // equal windows on the east and west sides, 500 cm each: a tie on width and on length, so the first in point order
+    // is the east side
+    Camera tie = WinTestKit.onEdt(() -> {
+      Home home = twoRooms(false);
+      home.addPieceOfFurniture(window(1000, 250));    // east side
+      home.addPieceOfFurniture(window(400, 250));     // west side (it is also room A's east side)
+      return ReviewView.camera(home);
+    });
+    // east: midpoint (1000,250), inward normal -x, depth 600, camera at x = 1000 - 510 = 490, looking +x
+    assertCamera(tie, 490, 250, 160, 1, 0, STORED_FOV);
+  }
+
+  /** Only one room (the stored camera's), or only a small other one: the camera's own room is used. */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_rule_with_one_room_uses_the_stored_cameras_own() throws Exception {
+    Camera camera = WinTestKit.onEdt(() -> {
+      Home home = homeWithStoredCamera();
+      home.addRoom(room(0, 0, 400, 300, false));
+      home.addRoom(room(1000, 0, 1150, 150, false));    // 2.25 m2: not a candidate
+      return ReviewView.camera(home);
+    });
+    // no window: the longest of A's sides, the first in point order: the north one, 300 deep, 255 cm in
+    assertCamera(camera, 200, 255, 160, 0, -1, STORED_FOV);
+    assertThrows(IllegalStateException.class, () -> WinTestKit.onEdt(() -> {
+      Home home = homeWithStoredCamera();
+      home.addRoom(room(0, 0, 150, 150, false));
+      return ReviewView.camera(home);
+    }), "no room of 4 m2 or more on the level: the rule has nothing to stand in");
+  }
+
+  /**
+   * The depth is to the nearest boundary of the room along the ray, so the camera stays inside a room that is not convex:
+   * an L-shaped room (a 600 x 200 arm and a 200 x 400 arm), whose north side is the longest; the ray from its midpoint
+   * (300, 0) meets the notch at y = 200, so the camera stands 0.85 of 200 cm in, not 0.85 of the room's 600 cm.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_rule_in_a_room_that_is_not_convex() throws Exception {
+    Camera camera = WinTestKit.onEdt(() -> {
+      Home home = homeWithStoredCamera();
+      home.addRoom(new Room(new float[][] {{0, 0}, {600, 0}, {600, 200}, {200, 200}, {200, 600}, {0, 600}}));
+      return ReviewView.camera(home);
+    });
+    assertCamera(camera, 300, 170, 160, 0, -1, STORED_FOV);   // facing the north side, so toward -y
+  }
+
+  /**
+   * A visible piece spanning 160 cm that holds the camera's point moves the camera toward the side in 10 cm steps until
+   * it is clear (a wardrobe 60 x 200 cm, 200 cm tall, over (700, 75): its footprint reaches y = 175, a point on its edge
+   * is still on it, so the first clear step is 185). A low piece, a high shelf and a hidden piece do not.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_rule_steps_off_a_piece_that_spans_160_cm() throws Exception {
+    Camera blocked = WinTestKit.onEdt(() -> {
+      Home home = twoRooms(false);
+      home.addPieceOfFurniture(window(700, 500));
+      home.addPieceOfFurniture(box(700, 75, 60, 200, 200, 0));
+      return ReviewView.camera(home);
+    });
+    assertCamera(blocked, 700, 185, 160, 0, 1, STORED_FOV);
+
+    Camera clear = WinTestKit.onEdt(() -> {
+      Home home = twoRooms(false);
+      home.addPieceOfFurniture(window(700, 500));
+      home.addPieceOfFurniture(box(700, 75, 60, 200, 150, 0));      // 150 cm tall: the eye is above it
+      home.addPieceOfFurniture(box(700, 75, 60, 200, 40, 170));     // a shelf from 170 cm: the eye is under it
+      HomePieceOfFurniture hidden = box(700, 75, 60, 200, 200, 0);
+      hidden.setVisible(false);
+      home.addPieceOfFurniture(hidden);
+      return ReviewView.camera(home);
+    });
+    assertCamera(clear, 700, 75, 160, 0, 1, STORED_FOV);
+  }
+
+  /**
+   * Rooms and the eye height are those of the stored camera's level: an observer camera is on the highest level at or
+   * below its height, a top camera is on the selected level; the camera stands 160 cm above that level's elevation, and
+   * the bigger room of the other level is not a candidate.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_rule_stays_on_the_stored_cameras_level() throws Exception {
+    for (boolean top : new boolean[] {false, true}) {
+      Camera camera = WinTestKit.onEdt(() -> {
+        Home home = homeWithStoredCamera();
+        Level ground = new Level("ground", 0, 12, 250);
+        Level first = new Level("first", 260, 12, 250);
+        home.addLevel(ground);
+        home.addLevel(first);
+        Room big = room(0, 0, 1500, 1000, false);     // 150 m2 on the ground level: not on the camera's level
+        Room here = room(0, 0, 400, 300, false);
+        Room beside = room(400, 0, 800, 300, false);
+        for (Room room : new Room[] {big, here, beside}) {
+          home.addRoom(room);
+        }
+        big.setLevel(ground);
+        here.setLevel(first);
+        beside.setLevel(first);
+        home.getObserverCamera().setZ(260 + 170);
+        if (top) {
+          home.getTopCamera().setX(STORED_X);
+          home.getTopCamera().setY(STORED_Y);
+          home.getTopCamera().setFieldOfView(0.9f);
+          home.setCamera(home.getTopCamera());
+          home.setSelectedLevel(first);
+        }
+        return ReviewView.camera(home);
+      });
+      // beside: no window, the longest side is the north one (400), 300 deep: camera 255 cm in, 260 + 160 up
+      assertCamera(camera, 600, 255, 420, 0, -1, top ? 0.9f : STORED_FOV);
+    }
+  }
+
+  /**
+   * A second-view case puts the observer camera at the rule's camera on the clone, as a lamp case's view does, and says
+   * which room and where ({@code view.room()}): the view {@code applyTo} returns is what the package must show.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_view_case_puts_the_observer_camera_on_the_clone() throws Exception {
+    Case second = Case.withSecondView("x-view2", Paths.get("x.sh3d"), NO_HASH, ComparisonCases.DAY, null);
+    assertTrue(second.isSecondView());
+    assertNull(second.view(), "its view is found on the clone, not fixed");
+    Object[] result = WinTestKit.onEdt(() -> {
+      Home clone = twoRooms(false);
+      clone.addPieceOfFurniture(window(700, 500));
+      View view = second.applyTo(clone);
+      Camera camera = clone.getCamera();
+      return new Object[] {view, camera == clone.getObserverCamera(), pose(camera), camera.getLens()};
+    });
+    View applied = (View) result[0];
+    assertEquals(Boolean.TRUE, result[1], "the observer camera is the home's camera");
+    assertArrayEquals(new float[] {(float) applied.xCm(), (float) applied.yCm(), (float) applied.zCm(), applied.yaw(),
+        applied.pitch(), applied.fieldOfView()}, (float[]) result[2], 1e-3f, "the camera is at the view it returned");
+    assertEquals(STORED_FOV, applied.fieldOfView(), 0f);
+    assertEquals(Camera.Lens.PINHOLE, result[3]);
+    assertEquals(700, applied.xCm(), 1e-3);
+    assertEquals(75, applied.yCm(), 1e-3);
+    assertEquals(160, applied.zCm(), 1e-3);
+    assertEquals("room 2", applied.room(), "the second room of the home, which has no name");
+  }
+
+  /**
+   * {@code review()} is the three off-pack homes of golden/scenes.json (bedroom, factory-house, modern-office) by day and
+   * by night from their own cameras, then by day and by night from the second view, then every {@code "review": true}
+   * entry of the git-ignored local list the same way; none of them is in {@code all()}, which stays the gate's pack.
+   */
+  @Test
+  @Tag("BL-135")
+  void BL_135_review_cases() throws Exception {
+    List<String> homes = new ArrayList<String>(Arrays.asList("bedroom", "factory-house", "modern-office"));
+    List<String> expected = new ArrayList<String>();
+    for (String home : homes) {
+      expected.add(home);
+      expected.add(home + "-night");
+    }
+    for (String home : homes) {
+      expected.add(home + "-view2");
+      expected.add(home + "-view2-night");
+    }
+    List<String> reviewLocal = new ArrayList<String>();
+    int plainLocal = 0;
+    Path local = GOLDEN.resolve(ComparisonCases.LOCAL_LIST);
+    if (Files.isRegularFile(local)) {
+      for (JsonNode entry : new ObjectMapper().readTree(local.toFile()).path("scenes")) {
+        if (entry.path("review").asBoolean(false)) {
+          String id = entry.path("id").asText();
+          reviewLocal.add(id);
+          expected.addAll(Arrays.asList(id, id + "-night", id + "-view2", id + "-view2-night"));
+        } else {
+          plainLocal++;
+        }
+      }
+    }
+
+    List<Case> review = ComparisonCases.review(GOLDEN);
+    List<String> ids = new ArrayList<String>();
+    for (Case comparison : review) {
+      ids.add(comparison.id());
+    }
+    assertEquals(expected, ids, "the review cases, in order");
+
+    Map<String, String> sha = new HashMap<String, String>();
+    for (JsonNode entry : new ObjectMapper().readTree(GOLDEN.resolve(ComparisonCases.SCENE_LIST).toFile()).path("scenes")) {
+      sha.put(entry.path("id").asText(), entry.path("sha256").asText());
+    }
+    for (Case comparison : review) {
+      String home = comparison.id().replaceAll("(-view2)?(-night)?$", "");
+      if (homes.contains(home)) {
+        assertEquals(sha.get(home), comparison.sha256(), comparison.id() + ": the SHA-256 of golden/scenes.json");
+      }
+      boolean night = comparison.id().endsWith("-night");
+      assertEquals(night ? ComparisonCases.NIGHT : ComparisonCases.DAY, comparison.variant(), comparison.id());
+      assertNull(comparison.ceilingLights(), comparison.id() + ": the home's own ceiling setting, as example7-night");
+      assertEquals(comparison.id().contains("-view2"), comparison.isSecondView(), comparison.id());
+      assertNull(comparison.view(), comparison.id() + ": no fixed view");
+      assertNull(comparison.calibration());
+    }
+
+    List<Case> pack = ComparisonCases.all(GOLDEN);
+    Set<String> packIds = new HashSet<String>();
+    for (Case comparison : pack) {
+      packIds.add(comparison.id());
+    }
+    for (String id : ids) {
+      assertFalse(packIds.contains(id), id + " is a review case, not a case of the gate's pack");
+    }
+    for (String id : reviewLocal) {
+      assertFalse(packIds.contains(id), id + ": a local review home is out of all()");
+    }
+    // the required golden homes, the local homes that are not review homes, and the thirteen variants
+    assertEquals(4 + plainLocal + 13, pack.size(), "all() is unchanged: eighteen cases with rent-A9");
+    Set<String> names = new HashSet<String>();
+    for (Case comparison : review) {
+      assertTrue(names.add(comparison.referenceName(ComparisonCases.WIDTH, ComparisonCases.HEIGHT)),
+          comparison.id() + ": its own reference name");
     }
   }
 

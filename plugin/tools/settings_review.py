@@ -63,13 +63,18 @@ pixels differ from the baseline's by more than `threshold` (ΔE00, `review.json`
 
     review.json "judged"[family] = {"against": "baseline", "againstRun": <its run folder>, "run": <the family's>,
         "threshold": 3.0, "fittedOn": [home ids], "outcome": ..., "cases": {case: {"home", "group": "day"|"night",
-        "share": float|None, "visible", "marks": [mark names], "pick": <its group's pick>|None, "incomplete"}},
+        "share": float|None, "visible", "marks": [mark names], "seedNoise": [mark names], "pick": <its group's pick>|None,
+        "incomplete"}},
         "homes": {home: {"marks": [...], "incomplete": bool, "groups": {"day": {"visible", "pick"}, ...}}}}
 
 (`decide` reads `homes` as it stands there) with the outcome `kept`, `incomplete` (a home's run or image is missing),
 `needs-picks` (a home not fitted on has a visible group, no mark defect and no pick: Task 9 asks the pair), `conflict`
 (not kept, at least two homes with mark defects: Suhayb's keep or drop, `decisions[family]`) or `dropped`; an outcome
-`incomplete` of a family not run or run incompletely carries a `reason` instead of cases and homes. Picks are
+`incomplete` of a family not run or run incompletely carries a `reason` instead of cases and homes. Seed noise (R11): a
+mark that passes in the baseline and fails in the `seed` run (the baseline rendered again with --seed 7; a `noise:` or
+`nightW:` mark that fails in its --previous summary) is chance, so a family's defect of that mark on that case is no
+defect: it is listed in the case's `seedNoise` and not in `marks`. Without a complete `seed` run (and baseline) every
+family is `incomplete`, reason "seed run missing". Picks are
 `review.json` "picks"[family][case]; a pick of one case counts for its home's group. A summary is made again before judging
 when it is not of the run in `review.json` or was not made with `--previous` the current baseline run (`summaryRun` and
 `summaryPrevious`, kept in the summary file).
@@ -111,7 +116,8 @@ OVERRIDES = "overrides"
 RUNS = "runs"
 REVIEW = "review.json"
 PACKAGE_KEYS = {"sky.textureGain"}  # ledger keys the exporter writes into the package: applied by `package_copy`
-RESERVED = ("baseline", "seed")  # run names that are not families
+SEED_RUN = "seed"  # the baseline rendered again with --seed 7: the marks that flip on it alone are seed noise
+RESERVED = ("baseline", SEED_RUN)  # run names that are not families
 EXPORT_CLAMPED = {"roughnessFloor"}  # ledger keys the exporter applies too (R9): the family needs a re-exported package
 GATE_CRITERIA = REPO / "config" / "gate-criteria.json"
 CHECKED_PACKAGE = settings_ledger.PACKAGE  # the renderer's package `apply` checks the ledger against (None: not checked)
@@ -618,6 +624,10 @@ def decide(record: dict, homes: dict[str, dict], pack_homes: set[str]) -> str:
       dropped      else.
     The spec's order (§4: the rule is evaluated, then a conflict is put to Suhayb) puts `incomplete` and `needs-picks`
     before `conflict`: while a home can still turn the outcome to `kept`, no question about a conflict is asked."""
+    # Spec §4 (docs/superpowers/specs/2026-12-06-phase2-plan9-settings-review-design.md): a conflict is "a setting that
+    # *fails the rule* but whose default makes a mark fail on two homes", so the rule is evaluated to its end first: an
+    # incomplete home or a pair still to be picked can yet make the setting `kept`, and no question about a conflict is
+    # put to Suhayb meanwhile (R10: kept, incomplete, needs-picks, conflict, dropped).
     fitted = set(pack_homes) if record.get("fittedOn") is None else set(record["fittedOn"])
     defect = {name for name, home in homes.items()
               if home["marks"] or any(group["pick"] == "today" for group in _groups(home))}
@@ -684,13 +694,33 @@ def _incomplete(head: dict, run, reason: str) -> dict:
     return {**head, "run": run, "outcome": "incomplete", "reason": reason}
 
 
+def _seed_noise(folder: Path, runner: Runner, runs: dict) -> tuple[dict[str, list[str]] | None, str]:
+    """(the marks that flip between the baseline and the seed run, per case; why there are none). The seed run is the
+    baseline rendered again with another seed, so a mark that passes in the baseline and fails in the seed run's summary
+    (`mark_defects`: and, for `noise:` and `nightW:`, one the seed run's --previous summary fails) fails by chance, not by
+    a setting. None, with the reason, when the baseline or the seed run is not complete or has no summary."""
+    base, seed = runs.get("baseline"), runs.get(SEED_RUN)
+    if not all(run and run.get("status") == "complete" and run.get("run") for run in (base, seed)):
+        return None, f"seed run missing: the baseline and the {SEED_RUN} run must be complete (`settings_review.py run`)"
+    base_summary = _ensure_summary(folder, runner, "baseline", base["run"], None, "baseline.summary.json")
+    seed_summary = _ensure_summary(folder, runner, SEED_RUN, seed["run"], base["run"], f"{SEED_RUN}.summary.json")
+    if base_summary is None or seed_summary is None:
+        return None, f"seed run missing: --summary of the baseline or the {SEED_RUN} run printed no JSON: run again"
+    return mark_defects(base_summary, seed_summary), ""
+
+
 def _judge_run(folder: Path, runner: Runner, review: dict, name: str, members: list[dict], against: str,
-               cases: dict[str, ReviewCase], case_homes: dict[str, str], pack_homes: set[str], threshold: float) -> dict:
-    """The `judged` entry of the run `name` against the run `against` (module docstring)."""
+               cases: dict[str, ReviewCase], case_homes: dict[str, str], pack_homes: set[str], threshold: float,
+               seed_noise: dict[str, list[str]] | None, seed_reason: str = "") -> dict:
+    """The `judged` entry of the run `name` against the run `against` (module docstring). A mark defect of a case that
+    is also in `seed_noise` (the baseline against the seed run) is no defect: it is kept in the case's `seedNoise`. With
+    no `seed_noise` (None) every family is `incomplete` for `seed_reason`: the noise cannot be told from a defect."""
     runs = review["runs"]
     entry, base = runs.get(name), runs[against]
     head = {"against": against, "againstRun": base["run"], "threshold": threshold,
             "fittedOn": family_fitted_on(members, pack_homes)}
+    if seed_noise is None:
+        return _incomplete(head, (entry or {}).get("run"), seed_reason)
     if entry is None:
         return _incomplete(head, None, f"{name}: not run: `settings_review.py run` first")
     if entry.get("status") != "complete" or not entry.get("run"):
@@ -712,8 +742,10 @@ def _judge_run(folder: Path, runner: Runner, review: dict, name: str, members: l
         if case not in cases:
             raise ReviewError(f"{name}: {case} is in the run but not in {folder / PACKAGES}")
         share = _share(Path(entry["run"]), Path(base["run"]), case, threshold)
+        noise = [mark for mark in defects.get(case, []) if mark in seed_noise.get(case, [])]
         out[case] = {"home": case_homes[case], "group": "day" if cases[case].sun else "night", "share": share,
-                     "visible": share is not None and share >= VISIBLE_SHARE, "marks": defects.get(case, []),
+                     "visible": share is not None and share >= VISIBLE_SHARE,
+                     "marks": [mark for mark in defects.get(case, []) if mark not in noise], "seedNoise": noise,
                      "pick": None, "incomplete": share is None}
     homes: dict[str, dict] = {}
     for case, found in out.items():
@@ -762,11 +794,12 @@ def judge(folder: Path, runner: Runner, ledger: list[dict], shas: dict[str, str]
             raise ReviewError("no dropped setting in the ledger (verdict \"dropped\"): `apply` writes the verdicts first")
         targets = {INTERACTION: dropped}
     threshold = float(review.get("threshold", DELTA_E_THRESHOLD))
+    seed_noise, seed_reason = _seed_noise(folder, runner, review["runs"]) if targets else (None, "")
     judged = review.setdefault("judged", {})
     made = {}
     for name, members in targets.items():
         made[name] = judged[name] = _judge_run(folder, runner, review, name, members, baseline, cases, case_homes,
-                                               pack_homes, threshold)
+                                               pack_homes, threshold, seed_noise, seed_reason)
         log(f"{name}: {made[name]['outcome']}")
     write_json(folder / REVIEW, review)
     return made

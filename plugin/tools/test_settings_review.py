@@ -759,8 +759,9 @@ def test_BL_135_needs_picks_for_a_visible_unpicked_group_of_an_unfitted_home():
 
 
 class Folder:
-    """A review folder `judge` reads: the cases in packages/ (case.json with the home's hash), a baseline run, one run per
-    family with its summary, and review.json. A run's PNGs are grey, or light where the case is in `differs`."""
+    """A review folder `judge` reads: the cases in packages/ (case.json with the home's hash), a baseline run, a seed run
+    (the baseline's marks again, by default), one run per family with its summary, and review.json. A run's PNGs are
+    grey, or light where the case is in `differs`."""
 
     def __init__(self, tmp_path, cases: dict, baseline_checks=None):
         self.folder, self.out = tmp_path / "settings-judge", tmp_path / "runs-out"
@@ -768,6 +769,7 @@ class Folder:
             make_case(self.folder / "packages", case, sun=sun, texture=False, sha=SHA[home_id])
         self.review = {"runs": {}}
         self.add_run("baseline", list(cases), baseline_checks or {}, previous=None)
+        self.add_run("seed", list(cases), baseline_checks or {})
 
     def add_run(self, name, cases, checks, differs=(), previous="baseline", complete=True):
         run = self.out / f"{len(self.review['runs']) + 1:02d}-{name}"
@@ -841,16 +843,97 @@ def test_BL_135_judge_writes_the_judged_shape(tmp_path):
     assert judged["againstRun"] == folder.review["runs"]["baseline"]["run"]
     assert judged["threshold"] == 3.0 and judged["fittedOn"] == ["example7"] and judged["outcome"] == "dropped"
     assert judged["cases"] == {
-        "alpha": {"home": "example7", "group": "day", "share": 0.0, "visible": False, "marks": [], "pick": None,
-                  "incomplete": False},
-        "alpha-night": {"home": "example7", "group": "night", "share": 1.0, "visible": True, "marks": [], "pick": None,
-                        "incomplete": False},
-        "beta": {"home": "bedroom", "group": "day", "share": 0.0, "visible": False, "marks": ["tm5:beta"], "pick": None,
-                 "incomplete": False}}
+        "alpha": {"home": "example7", "group": "day", "share": 0.0, "visible": False, "marks": [], "seedNoise": [],
+                  "pick": None, "incomplete": False},
+        "alpha-night": {"home": "example7", "group": "night", "share": 1.0, "visible": True, "marks": [],
+                        "seedNoise": [], "pick": None, "incomplete": False},
+        "beta": {"home": "bedroom", "group": "day", "share": 0.0, "visible": False, "marks": ["tm5:beta"],
+                 "seedNoise": [], "pick": None, "incomplete": False}}
     assert judged["homes"] == {
         "example7": {"marks": [], "incomplete": False,
                      "groups": {"day": {"visible": False, "pick": None}, "night": {"visible": True, "pick": None}}},
         "bedroom": {"marks": ["tm5:beta"], "incomplete": False, "groups": {"day": {"visible": False, "pick": None}}}}
+
+
+def test_BL_135_a_mark_that_flips_on_the_seed_run_is_no_defect(tmp_path):
+    """R11: the seed run is the baseline rendered again with another seed: a mark that flips there flips by chance."""
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    base = {**marks_all(cases), **marks_all(cases, "tm6"), **marks_all(cases, "cw1")}  # all pass in the baseline
+    folder = Folder(tmp_path, cases, base)
+    folder.add_run("seed", list(cases), {**base, "tm5:alpha": False, "noise:alpha": False})  # chance flips on alpha
+    ledger = [fitted_record("tone.adaptation", "adaptation", ["example7"])]
+    pack = ["alpha"]
+
+    # alpha fails tm5 and a noise mark in the family's run as it did in the seed run: chance; beta fails tm5: a defect
+    folder.add_run("adaptation", list(cases), {**base, "tm5:alpha": False, "noise:alpha": False, "tm5:beta": False,
+                                               "noise:beta": False})
+    judged = folder.judge(ledger, pack)["adaptation"]
+
+    alpha, beta = judged["cases"]["alpha"], judged["cases"]["beta"]
+    assert alpha["marks"] == [] and sorted(alpha["seedNoise"]) == ["noise:alpha", "tm5:alpha"]
+    assert sorted(beta["marks"]) == ["noise:beta", "tm5:beta"] and beta["seedNoise"] == []  # the seed run passed them: defects
+    assert judged["homes"]["example7"]["marks"] == []
+    assert judged["outcome"] == "dropped"  # only bedroom shows a defect: with the chance flips counted it was kept
+
+    # a mark that fails in the family's run but passed in the seed run is a defect all the same
+    folder.add_run("adaptation", list(cases), {**base, "tm5:alpha": False, "cw1:alpha": False, "tm5:beta": False})
+    judged = folder.judge(ledger, pack)["adaptation"]
+    assert judged["cases"]["alpha"]["marks"] == ["cw1:alpha"] and judged["cases"]["alpha"]["seedNoise"] == ["tm5:alpha"]
+    assert judged["outcome"] == "kept"
+
+
+def test_BL_135_a_seed_flip_of_one_case_is_not_noise_for_another(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("seed", list(cases), {"tm5:alpha": False, "tm5:beta": True})
+    folder.add_run("adaptation", list(cases), {"tm5:alpha": True, "tm5:beta": False})
+    judged = folder.judge([fitted_record("tone.adaptation", "adaptation", ["example7"])], ["alpha"])["adaptation"]
+    assert judged["cases"]["beta"]["marks"] == ["tm5:beta"] and judged["cases"]["alpha"]["seedNoise"] == []
+
+
+def test_BL_135_without_the_seed_run_every_family_is_incomplete(tmp_path):
+    cases = {"alpha": ("example7", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), marks_all(cases))
+    ledger = [fitted_record("tone.adaptation", "adaptation", None),
+              fitted_record("render.radianceClampNight", "night-clamp", None, "night")]
+
+    del folder.review["runs"]["seed"]
+    folder.save()
+    judged = folder.judge(ledger, ["alpha"])
+    assert {name: entry["outcome"] for name, entry in judged.items()} == {"adaptation": "incomplete",
+                                                                          "night-clamp": "incomplete"}
+    assert all("seed run missing" in entry["reason"] for entry in judged.values())  # the one run that was made too
+
+    folder.review["runs"]["seed"] = {"run": None, "status": "incomplete", "failedCases": ["alpha"], "override": {},
+                                     "cases": ["alpha"]}  # a seed run cut short
+    folder.save()
+    judged = folder.judge(ledger, ["alpha"])
+    assert all(entry["outcome"] == "incomplete" and "seed run missing" in entry["reason"] for entry in judged.values())
+    assert read_review_json(folder.folder)["judged"]["adaptation"]["outcome"] == "incomplete"
+
+    folder.add_run("seed", list(cases), marks_all(cases))  # rendered again: the families are judged
+    assert folder.judge(ledger[:1], ["alpha"])["adaptation"]["outcome"] == "dropped"
+
+
+def test_BL_135_the_interaction_run_is_judged_with_the_seed_noise_too(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("seed", list(cases), {"tm5:alpha": False, "tm5:beta": True})
+    folder.add_run("cap-only", list(cases), marks_all(cases))
+    folder.add_run("interaction", list(cases), {})
+    (folder.folder / "runs" / "interaction.summary.json").unlink()
+    ledger = [dict(fitted_record("tone.adaptation", "adaptation", ["example7"]), verdict="dropped")]
+
+    def runner(argv):
+        return 1, json.dumps(checks_of({"tm5:alpha": False, "tm5:beta": False}))
+
+    entry = folder.judge(ledger, ["alpha"], runner, baseline="cap-only")["interaction"]
+    assert entry["cases"]["alpha"]["marks"] == [] and entry["cases"]["alpha"]["seedNoise"] == ["tm5:alpha"]
+    assert entry["cases"]["beta"]["marks"] == ["tm5:beta"]
+    del folder.review["runs"]["seed"]
+    folder.save()
+    assert folder.judge(ledger, ["alpha"], runner, baseline="cap-only")["interaction"]["outcome"] == "incomplete"
 
 
 def test_BL_135_judge_uses_the_threshold_of_review_json_and_the_picks(tmp_path):

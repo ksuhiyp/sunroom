@@ -19,7 +19,8 @@ from PIL import Image
 
 import fixturegen
 from sunroom_render import devices, engine, sky_colour, sky_layers, tone
-from sunroom_render.config import Config, load_config
+from sunroom_render.__main__ import main
+from sunroom_render.config import Config, load_config, merge_overrides
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
@@ -1898,13 +1899,14 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
 
 def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False, unlit: bool = False,
                      halts: _Halts = _Halts(samples=16, time_s=None, depth=8),
-                     tunables: dict | None = None, sun: bool = True, sky: bool = False) -> pyluxcore.Properties:
+                     tunables: dict | None = None, sun: bool = True, sky: bool = False,
+                     seed: int | None = None) -> pyluxcore.Properties:
     """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU. `tunables`
-    replaces config/tunables.json; `sun` is the package's environment.sun.enabled."""
+    replaces config/tunables.json; `sun` is the package's environment.sun.enabled; `seed` the request's."""
     cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
     probe = Probe(luxcore=pyluxcore.Version(), devices=cuda, optix=optix, notes=[])
     config = CONFIG if tunables is None else type(CONFIG)(CONFIG.thresholds, tunables)
-    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), config, probe)
+    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json", seed=seed), Events(), config, probe)
     selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
     return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit, sun, sky)
 
@@ -2870,3 +2872,67 @@ def test_BL_089_dark_glow_and_no_glow_together_are_refused(tmp_path):
     run = run_cli(day_lamp(tmp_path / "job"), "--dark-glow", "--no-glow")
     assert run.returncode == 2
     assert "not allowed with argument" in run.stderr
+
+
+# ---- BL-135: `render --tunables FILE` and `--seed N` (renderer 0.8.2, tools only) ----
+
+def test_BL_135_cli_bad_override_exits_2(tmp_path, capsys):
+    pkg = package(tmp_path / "job")
+    files = {"unknown key": '{"lamps.bulbMeshRadiusFactr": 0.5}', "type change": '{"presets.draft": 3}',
+             "not json": "{", "not an object": "[1]"}
+    for what, text in files.items():
+        bad = tmp_path / "bad.json"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(SystemExit) as exit_:
+            main(["render", str(pkg), "--tunables", str(bad)])
+        assert exit_.value.code == 2, what
+        error = capsys.readouterr().err
+        assert {"unknown key": "lamps.bulbMeshRadiusFactr", "type change": "presets.draft", "not json": str(bad),
+                "not an object": str(bad)}[what] in error, (what, error)
+    with pytest.raises(SystemExit) as exit_:
+        main(["render", str(pkg), "--tunables", str(tmp_path / "missing.json")])
+    assert exit_.value.code == 2 and "missing.json" in capsys.readouterr().err
+    assert not (tmp_path / "job" / "renderer.log").exists()  # refused before any job
+    for seed in ("-1", str(2 ** 32), "seven"):
+        with pytest.raises(SystemExit) as exit_:
+            main(["render", str(pkg), "--seed", seed])
+        assert exit_.value.code == 2 and "seed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_BL_135_seed_reaches_render_config(gpu):
+    assert luxcore_settings(gpu=gpu, seed=7).Get("renderengine.seed").GetInt() == 7
+    assert luxcore_settings(gpu=gpu, seed=0).Get("renderengine.seed").GetInt() == 0
+    top = luxcore_settings(gpu=gpu, seed=2 ** 32 - 1)
+    assert top.Get("renderengine.seed").GetUnsignedLongLong() == 2 ** 32 - 1
+    assert not luxcore_settings(gpu=gpu).IsDefined("renderengine.seed")  # no seed asked: LuxCore's own
+
+
+def test_BL_135_override_reaches_the_render(tmp_path):
+    """`render --tunables` changes what the render computes, not only the dict: `whitePoint.topPercentile` (a constant of
+    white_point.py until Task 1 moved it) sets which pixels of the fixture room the white point is read on, so the
+    job's `done.exposure.whitePoint` differs; the job's own renderer.log records the override and the seed."""
+    def white_point_of(folder, *extra):
+        run = run_cli(package(folder), *extra)
+        assert run.returncode == 0, run.stderr[-500:] + run.stdout[-500:]
+        return np.array(json.loads(run.stdout.splitlines()[-1])["exposure"]["whitePoint"])
+
+    overrides = tmp_path / "overrides.json"
+    overrides.write_text('{"whitePoint.topPercentile": 0}', encoding="utf-8")
+    plain = white_point_of(tmp_path / "plain")
+    changed = white_point_of(tmp_path / "changed", "--tunables", str(overrides), "--seed", "7")
+    assert np.abs(plain - changed).max() > 0.05, (plain, changed)
+    log = (tmp_path / "changed" / "renderer.log").read_text(encoding="utf-8")
+    assert 'tunables overrides: {"whitePoint.topPercentile": 0}' in log and "seed: 7" in log
+    plain_log = (tmp_path / "plain" / "renderer.log").read_text(encoding="utf-8")
+    assert "overrides" not in plain_log and "seed" not in plain_log
+
+
+def test_BL_135_the_merged_tunables_are_the_jobs_tunables(probe):
+    """What the CLI hands the engine is `Config.tunables` merged: a job built from it reads the override everywhere."""
+    config = Config(CONFIG.thresholds, merge_overrides(TUNABLES, {"render.sobolBucketSize": 4}),
+                    {"render.sobolBucketSize": 4})
+    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), config, probe)
+    settings = job._settings(Path("job"), 64, 48, _Halts(samples=16, time_s=None, depth=8), None, True, False, True)
+    assert settings.Get("sampler.sobol.bucketsize").GetInt() == 4
+    assert TUNABLES["render"]["sobolBucketSize"] == 1  # the loaded file is untouched

@@ -65,6 +65,7 @@ returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(
 compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image. A package with the
 sun off takes `render.nightSampleFactor` times the preset's samples and time (night_halts; 1 is off).
 """
+import json
 import os
 import threading
 import time
@@ -110,6 +111,7 @@ class RenderRequest:
     preset: str | None = None  # a tunables preset; overrides the JSON's halts and path depth
     denoise: bool | None = None  # None: the JSON's quality.denoise (ruling R19)
     measure: bool = False  # also write measure.npz, the raw light layers, beside final.npz (tools only; CLI --measure)
+    seed: int | None = None  # LuxCore's renderengine.seed, 0 <= seed < 2**32; None: LuxCore's own (tools only; CLI --seed)
 
 
 class JobError(Exception):
@@ -273,6 +275,10 @@ class RenderJob:
 
         with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
                 devices.log_sink(partial(self._log, log)):
+            if self._config.overrides:  # `render --tunables`: a log that says which settings were not the file's (BL-135)
+                self._log(log, "tunables overrides: " + json.dumps(self._config.overrides, sort_keys=True))
+            if self.req.seed is not None:
+                self._log(log, f"seed: {self.req.seed}")
             lux = _Lux()
             vram = vram_peak = first_sample_s = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
@@ -444,6 +450,8 @@ class RenderJob:
             "film.height": height,
             **film_outputs(folder, denoise, unlit, sky, behind_glass),
         }
+        if self.req.seed is not None:  # tools only (`render --seed`): the settings review's repeated renders; the job's otherwise
+            values["renderengine.seed"] = self.req.seed
         clamp = radiance_clamp(self._config.tunables, sun)
         if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
             values["path.clamping.variance.maxvalue"] = clamp

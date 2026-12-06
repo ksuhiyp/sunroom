@@ -69,3 +69,95 @@ def test_BL_135_moved_constants_are_tunables():
     for module, names in REMOVED_NAMES.items():
         for name in names:
             assert not hasattr(module, name), f"{module.__name__}.{name} is still in code"
+
+
+# ---- BL-135: render --tunables, the dotted-key overrides (renderer 0.8.2, tools only) ----
+
+def test_BL_135_merge_overrides_sets_nested_key():
+    tunables = config.load_config().tunables
+    merged = config.merge_overrides(tunables, {"whitePoint.covered": 0.4, "presets.draft.haltSamples": 4})
+    assert merged["whitePoint"]["covered"] == 0.4
+    assert merged["presets"]["draft"]["haltSamples"] == 4
+    assert merged["presets"]["draft"]["haltTime_s"] == tunables["presets"]["draft"]["haltTime_s"]  # the rest stays
+    assert merged["presets"]["standard"] == tunables["presets"]["standard"]
+    assert config.merge_overrides(tunables, {}) == tunables
+
+
+def test_BL_135_merge_overrides_reaches_keys_that_hold_dots():
+    """`sky.elevationFactors` has the rows "0.1" and "7.5": a dotted path may run through them."""
+    tunables = config.load_config().tunables
+    merged = config.merge_overrides(tunables, {"sky.elevationFactors.7.5": 0.5, "sky.elevationFactors.45": 1.1})
+    assert merged["sky"]["elevationFactors"]["7.5"] == 0.5 and merged["sky"]["elevationFactors"]["45"] == 1.1
+    assert merged["sky"]["elevationFactors"]["10"] == tunables["sky"]["elevationFactors"]["10"]
+
+
+def test_BL_135_merge_overrides_rejects_unknown_key():
+    tunables = config.load_config().tunables
+    for key in ("lamps.bulbMeshRadiusFactr", "whitePoint.covered.deeper", "nothing", "", "sky.elevationFactors.7"):
+        try:
+            config.merge_overrides(tunables, {"whitePoint.covered": 0.4, key: 1})
+        except ValueError as error:
+            assert repr(key) in str(error)
+        else:
+            raise AssertionError(f"{key!r} was accepted")
+
+
+def test_BL_135_merge_overrides_rejects_type_change():
+    """int and float are interchangeable; a bool is neither; a dict replaces a dict, a list a list."""
+    tunables = {"n": 1, "x": 0.5, "flag": True, "name": "a", "block": {"k": 1}, "rows": [1, 2], "none": None}
+    for key, value in (("n", True), ("x", False), ("flag", 1), ("flag", 0.0), ("name", 1), ("n", "1"), ("block", 3),
+                       ("block", [1]), ("rows", {"k": 1}), ("rows", 5), ("none", 0), ("n", None)):
+        try:
+            config.merge_overrides(tunables, {key: value})
+        except ValueError as error:
+            assert repr(key) in str(error), error
+        else:
+            raise AssertionError(f"{key!r} = {value!r} was accepted")
+    merged = config.merge_overrides(tunables, {"n": 2.5, "x": 3, "flag": False, "name": "b", "block": {"j": 2},
+                                               "rows": [9], "none": None})
+    assert merged == {"n": 2.5, "x": 3, "flag": False, "name": "b", "block": {"j": 2}, "rows": [9], "none": None}
+    real = config.load_config().tunables
+    try:
+        config.merge_overrides(real, {"presets.draft": 3})
+    except ValueError as error:
+        assert "'presets.draft'" in str(error)
+    else:
+        raise AssertionError("a number replaced a preset")
+    assert config.merge_overrides(real, {"presets.draft": {"haltSamples": 1}})["presets"]["draft"] == {"haltSamples": 1}
+
+
+def test_BL_135_merge_overrides_rejects_a_path_with_two_readings():
+    try:
+        config.merge_overrides({"a": {"b.c": 1, "b": {"c": 2}}}, {"a.b.c": 3})
+    except ValueError as error:
+        assert "'a.b.c'" in str(error) and "more than one" in str(error)
+    else:
+        raise AssertionError("an ambiguous path was accepted")
+
+
+def test_BL_135_merge_leaves_input_unchanged():
+    tunables = config.load_config().tunables
+    before = json.loads(json.dumps(tunables))
+    value = {"haltSamples": 1}
+    merged = config.merge_overrides(tunables, {"whitePoint.covered": 0.4, "presets.draft": value})
+    assert tunables == before
+    assert merged is not tunables and merged["presets"] is not tunables["presets"]
+    value["haltSamples"] = 2
+    assert merged["presets"]["draft"] == {"haltSamples": 1}  # the override's own value is copied, too
+    assert config.merge_overrides(tunables, {}) is not tunables
+
+
+def test_BL_135_load_overrides_reads_one_json_object(tmp_path):
+    good = tmp_path / "good.json"
+    good.write_text('{"whitePoint.covered": 0.4}', encoding="utf-8-sig")  # a BOM, as Windows editors write it
+    assert config.load_overrides(good) == {"whitePoint.covered": 0.4}
+    for name, text in (("missing.json", None), ("broken.json", "{"), ("list.json", "[1]"), ("scalar.json", "3")):
+        path = tmp_path / name
+        if text is not None:
+            path.write_text(text, encoding="utf-8")
+        try:
+            config.load_overrides(path)
+        except ValueError as error:
+            assert str(path) in str(error)
+        else:
+            raise AssertionError(f"{name} was accepted")

@@ -77,6 +77,25 @@ def test_BL_135_every_module_number_has_a_record(tmp_path):
     assert len(problems) == 1 and "mod.X" in problems[0]
 
 
+def test_BL_135_computed_numbers_switches_and_guarded_assignments_need_records(tmp_path):
+    package = empty_package(tmp_path)
+    (package / "mod.py").write_text(
+        "import math\nimport numpy as np\n"
+        "GAIN = 4 * math.pi\nHALF = math.degrees(math.asin(695500 / 149600000))\nWHITE = 255 - 1e-3\n"
+        "SWITCH = False\nM = np.array([[0.4, 0.3], [0.2, 0.7]], dtype=np.float32)\nPI = math.pi\n"
+        "if True:\n    GUARDED = 2\ntry:\n    TRIED = 3\nexcept ImportError:\n    TRIED = 4\n"
+        "OTHER = GAIN * 2\nTEXT = 'a'\nFROM_CALL = len('ab')\n", encoding="utf-8")
+    problems = settings_ledger.problems([], {}, package)
+    named = sorted(p.split(":")[0].rsplit(".", 1)[1] for p in problems)
+    assert named == sorted(["GAIN", "HALF", "WHITE", "SWITCH", "M", "PI", "GUARDED", "TRIED"])
+    # a computed value has no literal to compare; a switch's literal is compared
+    ledger = [code("mod", name, None) for name in ("GAIN", "HALF", "M", "PI")]
+    ledger += [code("mod", "WHITE", None), code("mod", "SWITCH", True), code("mod", "GUARDED", 2),
+               code("mod", "TRIED", 3)]
+    problems = settings_ledger.problems(ledger, {}, package)
+    assert len(problems) == 2 and any("SWITCH" in p for p in problems) and any("TRIED" in p for p in problems)
+
+
 def test_BL_135_code_record_must_exist(tmp_path):
     package = empty_package(tmp_path)
     (package / "mod.py").write_text("X = 3\n", encoding="utf-8")
@@ -114,6 +133,17 @@ def test_BL_135_fitted_on_names_known_homes(tmp_path):
     problems = settings_ledger.problems([rec], tunables, package, homes={"example7"})
     assert len(problems) == 1 and "nowhere" in problems[0]
     assert settings_ledger.problems([rec], tunables, package) == []  # no home list: not checked
+    # without golden/local-scenes.json an id outside scenes.json may be a local home
+    assert settings_ledger.problems([rec], tunables, package, homes={"example7"}, homes_complete=False) == []
+
+
+def test_BL_135_known_homes_reads_scenes_json_always(tmp_path):
+    golden = tmp_path / "golden"
+    golden.mkdir()
+    (golden / "scenes.json").write_text(json.dumps({"scenes": [{"id": "example7"}]}), encoding="utf-8")
+    assert settings_ledger.known_homes(tmp_path) == ({"example7"}, False)
+    (golden / "local-scenes.json").write_text(json.dumps({"scenes": [{"id": "rent-A9"}]}), encoding="utf-8")
+    assert settings_ledger.known_homes(tmp_path) == ({"example7", "rent-A9"}, True)
 
 
 def test_BL_135_every_record_has_a_source(tmp_path):
@@ -141,6 +171,7 @@ def test_BL_135_cli_names_an_uncovered_tunable(tmp_path, capsys):
 def test_BL_135_repo_ledger_is_valid():
     ledger = settings_ledger.load(REPO / "config" / "settings-ledger.json")
     tunables = settings_ledger.load_json(REPO / "config" / "tunables.json")
-    problems = settings_ledger.problems(ledger, tunables, REPO / "render-core" / "sunroom_render",
-                                        homes=settings_ledger.known_homes(REPO))
+    homes, complete = settings_ledger.known_homes(REPO)
+    problems = settings_ledger.problems(ledger, tunables, REPO / "render-core" / "sunroom_render", homes=homes,
+                                        homes_complete=complete)
     assert problems == []

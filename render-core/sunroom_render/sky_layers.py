@@ -57,7 +57,7 @@ SUN_HALF_ANGLE_DEG = math.degrees(math.asin(695500 / 149600000))
 _TINT_EPSILON = 1e-3  # a glass whose channels pass within this of each other is clear: the picture's colour as it is
 # `skyLayers` of config/tunables.json (the painted sky's detection settings), at their values of renderer 0.8.1:
 #   sunMargin_px 2         the pixel filter spreads the sun's disc by up to this many pixels
-#   settleRadius_px 7      a window's transmission is the mean mark over a 15 x 15 box (coverage_and_transmission)
+#   settleRadius_px 7      a window's transmission is the mean mark over a 15 x 15 box (coverage_and_transmission); 0: no settle
 #   settleReach_px 4       a settled pixel has no unmarked pixel within this many pixels (plus the lens's rim_px)
 #   settleFloor 0.05       a mark below this is no sky: a wall, a frame, the pixel filter's tail beside them
 #   settleEdge 0.25        a mark below this share of the window's transmission is a frame, a bar or a wall, not glass
@@ -288,6 +288,8 @@ def coverage_and_transmission(seen: np.ndarray, tunables: dict, rim_px: int = 0)
     if not np.isfinite(seen).all():  # a NaN or infinite mark is no sky; left in, the box sums carry it to every pixel
         seen = np.where(np.isfinite(seen), seen, 0).astype(np.float32)  # within reach (re-review N3)
     largest = _largest(seen)
+    if radius == 0:  # `settleRadius_px` 0, the settle off (BL-135's default): the coverage is the mark, the hue its own
+        return _unsettled(seen, largest)
     marked = largest >= floor
     coverage = np.clip(largest, 0, 1).astype(np.float32)
     transmission = np.ones(seen.shape, dtype=np.float32)
@@ -342,6 +344,17 @@ def coverage_and_transmission(seen: np.ndarray, tunables: dict, rim_px: int = 0)
     passes[estimated] = np.clip(mean[estimated], 0, 1)
     alone = marked & ~estimated  # a slit: its own mark's hue, its coverage the mark itself
     passes[alone] = seen[alone] / np.maximum(largest[alone], np.float32(1e-30))[:, None]
+    return coverage, transmission
+
+
+def _unsettled(seen: np.ndarray, largest: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(coverage, transmission) with no settle (`skyLayers.settleRadius_px` 0): the coverage is each pixel's own mark,
+    clipped to 1, and the transmission its own hue, the mark over its largest channel (1 where nothing marks the pixel),
+    as the slits of `coverage_and_transmission` take it. The settle family's code path off (config/settings-ledger.json)."""
+    coverage = np.clip(largest, 0, 1).astype(np.float32)
+    transmission = np.ones(seen.shape, dtype=np.float32)
+    some = largest > 0
+    transmission[some] = seen[some] / largest[some][:, None]
     return coverage, transmission
 
 

@@ -6,8 +6,8 @@ holds one record per renderer setting, with its group (1 translation, 2 photo st
 - a leaf of `config/tunables.json` no record covers, or two records cover (a record's `key` covers every leaf equal to
   it or under it as a dotted prefix, so `checks` covers all of `checks.*`), a record whose key names no tunable, and a
   tunables record whose `value` is not the tunable's;
-- a module-level number of the renderer (`render-core/sunroom_render`: an assignment at module level whose value is a
-  number, a sign on one, or a tuple or list of them) with no `code:` record, and a `code:` record whose name is gone
+- a module-level number or switch of the renderer (`render-core/sunroom_render`: an assignment at module level, or in a
+  module-level `if` or `try`, whose value is made of numbers only, `_is_number`) with no `code:` record, and a `code:` record whose name is gone
   or whose literal value differs;
 - a record without a source, with a field outside the record's fields or a value outside its field's choices, and a
   group-4 record without its default, the default's source, `fittedOn`, `family` or `scope`, or not rendered off.
@@ -45,14 +45,15 @@ def load(path) -> list[dict]:
     return load_json(path)["records"]
 
 
-def known_homes(repo: Path) -> set[str] | None:
-    """The home ids `fittedOn` may name: golden/scenes.json's and golden/local-scenes.json's. None when the local file
-    is missing (it is git-ignored, so a worktree may lack it): its ids cannot be checked, so none are."""
+def known_homes(repo: Path) -> tuple[set[str], bool]:
+    """(the home ids `fittedOn` may name, whether that list is complete): golden/scenes.json's always, and
+    golden/local-scenes.json's when it is there. It is git-ignored, so a fresh clone or a worktree may lack it: then the
+    list is incomplete, and an id not in scenes.json may be a local home, so it is not reported."""
+    homes = {scene["id"] for scene in load_json(repo / "golden" / "scenes.json")["scenes"]}
     local = repo / "golden" / "local-scenes.json"
-    if not local.is_file():
-        return None
-    return {scene["id"] for name in ("scenes.json", "local-scenes.json")
-            for scene in load_json(repo / "golden" / name)["scenes"]}
+    if local.is_file():
+        homes |= {scene["id"] for scene in load_json(local)["scenes"]}
+    return homes, local.is_file()
 
 
 def _leaves(tree: dict, path: tuple = ()) -> list[tuple]:
@@ -79,14 +80,43 @@ def _subtree(tree: dict, key: str):
     raise KeyError(key)
 
 
+NUMERIC_MODULES = ("math", "np", "numpy")
+
+
 def _is_number(node) -> bool:
+    """A value made of numbers only: a number or a bool (a switch) constant, `math.*` names, arithmetic and signs of
+    those, tuples and lists of them, and `math.*` / `np.*` calls on them (`np.array([...], dtype=np.float32)`)."""
     if isinstance(node, ast.Constant):
-        return isinstance(node.value, (int, float)) and not isinstance(node.value, bool)
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        return isinstance(node.value, (int, float))  # bool is an int: a switch counts
+    if isinstance(node, ast.UnaryOp):
         return _is_number(node.operand)
+    if isinstance(node, ast.BinOp):
+        return _is_number(node.left) and _is_number(node.right)
     if isinstance(node, (ast.Tuple, ast.List)):
         return bool(node.elts) and all(_is_number(element) for element in node.elts)
+    if isinstance(node, ast.Attribute):
+        return isinstance(node.value, ast.Name) and node.value.id == "math"
+    if isinstance(node, ast.Call):
+        func = node.func
+        return (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                and func.value.id in NUMERIC_MODULES and bool(node.args)
+                and all(_is_number(argument) for argument in node.args)
+                and all(keyword.arg == "dtype" or _is_number(keyword.value) for keyword in node.keywords))
     return False
+
+
+def _module_statements(body: list) -> list:
+    """The module-level statements, those inside a module-level `if` or `try` included."""
+    found = []
+    for statement in body:
+        if isinstance(statement, ast.If):
+            found += _module_statements(statement.body + statement.orelse)
+        elif isinstance(statement, ast.Try):
+            found += _module_statements(statement.body + statement.orelse + statement.finalbody
+                                        + [inner for handler in statement.handlers for inner in handler.body])
+        else:
+            found.append(statement)
+    return found
 
 
 def _plain(value):
@@ -104,7 +134,7 @@ def _module_names(package_dir: Path) -> dict[str, dict[str, object]]:
         parts = path.relative_to(package_dir).with_suffix("").parts
         module = ".".join((package_dir.name,) + parts)
         assigned, numbers = {}, set()
-        for statement in ast.parse(path.read_text(encoding="utf-8")).body:
+        for statement in _module_statements(ast.parse(path.read_text(encoding="utf-8")).body):
             if isinstance(statement, ast.Assign):
                 targets, value = statement.targets, statement.value
             elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
@@ -122,7 +152,7 @@ def _module_names(package_dir: Path) -> dict[str, dict[str, object]]:
                 for name, node in pairs:
                     try:
                         assigned[name] = _plain(ast.literal_eval(node))
-                    except ValueError:
+                    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
                         assigned[name] = None  # computed: present, no literal to compare
                     if _is_number(node):
                         numbers.add(name)
@@ -130,7 +160,7 @@ def _module_names(package_dir: Path) -> dict[str, dict[str, object]]:
     return modules
 
 
-def _record_problems(rec: dict, homes: set[str] | None) -> list[str]:
+def _record_problems(rec: dict, homes: set[str] | None, complete: bool) -> list[str]:
     name = rec.get("key", "?")
     found = []
     group = rec.get("group")
@@ -160,7 +190,7 @@ def _record_problems(rec: dict, homes: set[str] | None) -> list[str]:
     if fitted_on is not None:
         if not isinstance(fitted_on, list) or not all(isinstance(home, str) for home in fitted_on):
             found.append(f"{name}: `fittedOn` must be a list of home ids or null")
-        elif homes is not None:
+        elif homes is not None and complete:
             found += [f"{name}: `fittedOn` names {home!r}, not a home of golden/scenes.json or golden/local-scenes.json"
                       for home in fitted_on if home not in homes]
     if group == 4:
@@ -180,12 +210,14 @@ def _record_problems(rec: dict, homes: set[str] | None) -> list[str]:
     return found
 
 
-def problems(ledger: list[dict], tunables: dict, package_dir: Path, homes: set[str] | None = None) -> list[str]:
+def problems(ledger: list[dict], tunables: dict, package_dir: Path, homes: set[str] | None = None,
+             homes_complete: bool = True) -> list[str]:
     """Every problem of the ledger against the tunables and the renderer's package, one line each; empty when valid.
-    `homes`, when given, are the ids `fittedOn` may name."""
+    `homes`, when given, are the ids `fittedOn` may name; when not `homes_complete` (no golden/local-scenes.json) an id
+    outside them is not reported, since it may be a local home."""
     found = []
     for rec in ledger:
-        found += _record_problems(rec, homes)
+        found += _record_problems(rec, homes, homes_complete)
 
     # every tunables leaf covered exactly once; every tunables record names a tunable and holds its value
     covering: dict[tuple, list[str]] = {leaf: [] for leaf in _leaves(tunables)}
@@ -240,7 +272,8 @@ def main(argv=None) -> int:
     parser.add_argument("--ledger", default=str(LEDGER))
     parser.add_argument("--tunables", default=str(TUNABLES))
     args = parser.parse_args(argv)
-    found = problems(load(args.ledger), load_json(args.tunables), PACKAGE, homes=known_homes(REPO))
+    homes, complete = known_homes(REPO)
+    found = problems(load(args.ledger), load_json(args.tunables), PACKAGE, homes=homes, homes_complete=complete)
     for line in found:
         print(line)
     return 1 if found else 0

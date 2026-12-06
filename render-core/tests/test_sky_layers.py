@@ -466,3 +466,27 @@ def test_AC_16_1_the_settle_step_gives_what_it_gave_when_it_kept_every_dilation_
             assert np.array_equal(coverage, golden[f"{name}_rim{rim}_coverage"]), (name, rim)
             assert np.array_equal(transmission, golden[f"{name}_rim{rim}_transmission"]), (name, rim)
     assert not np.array_equal(golden["paned_rim0_coverage"], golden["paned_rim5_coverage"])  # the two cases differ
+
+
+def _synthetic_window():
+    """A 20 x 20 frame holding a window: inner mark 0.8 (glass passing 0.8, bluish), a half-covered edge column at 0.4
+    and a row of the pixel filter's tail at 0.02 below it."""
+    seen = np.zeros((20, 20, 3), dtype=np.float32)
+    seen[4:14, 4:14] = (0.8, 0.8, 0.7)
+    seen[4:14, 14] = (0.4, 0.4, 0.35)
+    seen[14, 4:14] = (0.02, 0.02, 0.0175)
+    return seen
+
+
+def test_BL_135_settle_off_gives_the_mark_as_coverage():
+    seen = _synthetic_window()
+    off = {**TUNABLES, "skyLayers": {**TUNABLES["skyLayers"], "settleRadius_px": 0}}
+    coverage, transmission = sky_layers.coverage_and_transmission(seen, off)
+    largest = seen.max(axis=2)
+    assert np.array_equal(coverage, np.clip(largest, 0, 1))
+    some = largest > 0
+    assert np.allclose(transmission[some], seen[some] / largest[some][:, None])
+    assert np.all(transmission[~some] == 1)
+    # today's settle differs: the faint tail is not painted as full sky
+    today, _ = sky_layers.coverage_and_transmission(seen, TUNABLES)
+    assert today[14, 8] < 0.1 and today[8, 8] == 1

@@ -23,15 +23,15 @@ Shiny (T8, docs/scene-contract.md section 5): SunFlow's `uber` shader for observ
 (or texture) plus a glossy layer of colour `sqrt(specular) / 2` per channel (PR:1323-1325, 1375-1377), and the exporter writes that
 specular colour, linearised like every contract colour, as `KHR_materials_specular`'s `specularColorFactor`. A lit or
 textured material with the extension is `glossy2` whatever its roughness, `ks` = `sqrt(factor) / 2` per channel
-(`SPECULAR_EXPONENT`, `SPECULAR_DIVISOR`) on that linear value, not on SunFlow's raw one, and `kd` the base colour (or
-texture) / (1 - ks) per channel (`_under_the_coat`, ruling R21): glossy2 dims its base by about 1 - ks under the coat,
+(`materials.specularExponent`, `materials.specularDivisor`) on that linear value, not on SunFlow's raw one, and `kd` the
+base colour (or texture) / (1 - ks) per channel (`_under_the_coat`, ruling R21): glossy2 dims its base by about 1 - ks under the coat,
 where SunFlow's uber adds its layer over an unchanged diffuse, so off the highlight the material shows its matte colour
 again (within 5 %); where that would pass 1 in a channel, all three channels are scaled down together (ruling R22), so the
 hue is kept and nothing clips (for a texture, from its brightest texel). Our diffuse is linear too, so with the layers adding up as SunFlow's the specular-to-diffuse
 ratio stays nearer SunFlow's (for a grey Ks and a grey diffuse of 0.5 as stored, ks / kd is 1.08 here, 0.71 in SunFlow
 and 1.65 with the raw Ks over the linear diffuse; without the compensation the diffuse was halved and the ratio about
 twice that). `specularFactor` is not read (the exporter never writes it). A material without the extension is mapped as
-Plan 2's renderer did: `glossy2` at `DIELECTRIC_F0` below roughness 1, else `matte`, its `kd` as given.
+Plan 2's renderer did: `glossy2` at `materials.dielectricF0` below roughness 1, else `matte`, its `kd` as given.
 
 Unlit (docs/scene-contract.md section 5): the surface must show its colour whatever the light, and light nothing. LuxCore
 2.10.1 cannot hide a surface's light from other surfaces (`visibility.indirect.*.enable = false` did not stop a matte panel
@@ -49,9 +49,9 @@ from pathlib import Path
 from PIL import Image
 
 SRGB_GAMMA = 2.2  # imagemap gamma for colour images (glTF: textures are sRGB)
-DIELECTRIC_F0 = 0.04  # reflectance at normal incidence of a dielectric (IOR 1.5): glossy2's `ks`
-SPECULAR_EXPONENT = 0.5  # `ks` = specularColorFactor ** this / SPECULAR_DIVISOR: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377)
-SPECULAR_DIVISOR = 2.0
+# `materials` of config/tunables.json: `dielectricF0` (0.04), the reflectance at normal incidence of a dielectric (IOR 1.5),
+# glossy2's `ks` for a material without the specular extension; `specularExponent` (0.5) and `specularDivisor` (2.0), `ks` =
+# specularColorFactor ** exponent / divisor: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377)
 MAX_KS = 0.999  # the base's compensation, 1 / (1 - ks), is taken at most at this ks (ks 1: a mirror coat, no base left)
 DEFAULT_IOR = 1.5  # KHR_materials_ior default
 UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's unlit outputs are for it
@@ -123,7 +123,8 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
     if layer is not None and not unlit:  # SunFlow's uber: the diffuse colour plus a glossy layer of the specular colour
         props[f"{material}.type"] = "glossy2"
         factor = layer.get("specularColorFactor", [1.0, 1.0, 1.0])  # glTF's default
-        ks = [max(0.0, float(c)) ** SPECULAR_EXPONENT / SPECULAR_DIVISOR for c in factor]
+        settings = tunables["materials"]
+        ks = [max(0.0, float(c)) ** settings["specularExponent"] / settings["specularDivisor"] for c in factor]
         props[f"{material}.ks"] = ks
         props[f"{material}.uroughness"] = props[f"{material}.vroughness"] = roughness ** 2
         if image is None:
@@ -134,7 +135,7 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
         props.update(_under_the_coat(name, props[f"{material}.kd"], ks, peak))
     elif roughness < 1:
         props[f"{material}.type"] = "glossy2"
-        props[f"{material}.ks"] = [DIELECTRIC_F0] * 3
+        props[f"{material}.ks"] = [tunables["materials"]["dielectricF0"]] * 3
         props[f"{material}.uroughness"] = props[f"{material}.vroughness"] = roughness ** 2
     else:
         props[f"{material}.type"] = "matte"

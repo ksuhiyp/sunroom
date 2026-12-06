@@ -86,8 +86,8 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
-from sunroom_render.sky_layers import (REBASE_RADIUS_PX, SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers,
-                                      rebase_on_denoised, sky_film_outputs, sky_view)
+from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
+                                      sky_film_outputs, sky_view)
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
@@ -299,7 +299,7 @@ class RenderJob:
                 if self._sky_picture is not None and not self._stop.is_set():
                     # Once per job, for every preview and the final image (0.2 s at 1024 x 768, about 3 s at 4096 x 3072):
                     # before the session and the last stop check, so a stop meanwhile ends the job unrendered (T3 M2)
-                    self._sky = sky_view(self._sky_picture, render)
+                    self._sky = sky_view(self._sky_picture, render, self._config.tunables)
                     self._sky_paint_factor = sky_factors.paint_factor(
                         sky_factors.sun_elevation_deg(render["environment"]["sun"]), self._config.tunables)
                 if not self._stop.is_set():
@@ -434,8 +434,8 @@ class RenderJob:
             # a grid (gridPeak 0.0101 to 0.24 in 13 of 34 Draft renders of the night fixture on the Windows GPU). With
             # one pixel per bucket: 39 to 46 at a mean of 42, gridPeak 0.0026, at the same speed (Example7 at
             # Standard: 6.3 and 6.4 samples per second). The CPU, one bucket per thread, never showed it; one sampler
-            # setup for both
-            "sampler.sobol.bucketsize": 1,
+            # setup for both (`render.sobolBucketSize`)
+            "sampler.sobol.bucketsize": int(self._config.tunables["render"]["sobolBucketSize"]),
             "path.pathdepth.total": halts.depth,
             "path.pathdepth.diffuse": halts.depth,
             "path.pathdepth.glossy": halts.depth,
@@ -534,7 +534,7 @@ class RenderJob:
         """The film's sky layers (read_sky_layers), or None for a job without a sky picture by day."""
         if self._sky is None:
             return None
-        return read_sky_layers(film, self._sky, None if light is None else light.emission,
+        return read_sky_layers(film, self._sky, self._config.tunables, None if light is None else light.emission,
                                behind_glass=self._sky_behind_glass)
 
     def _metered(self, image: LinearImage, light: "LightLayers | None") -> LinearImage:
@@ -601,7 +601,8 @@ class RenderJob:
             denoised = radiance[::-1]
             if sky.glow is not None:  # the glow is put back over the painted sky: the rebase is of the rest (BL-001)
                 denoised, raw = denoised - sky.glow, raw - sky.glow
-            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, REBASE_RADIUS_PX + self._sky.rim_px)
+            rebase_radius = int(self._config.tunables["skyLayers"]["rebaseRadius_px"])
+            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, rebase_radius + self._sky.rim_px)
         image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note

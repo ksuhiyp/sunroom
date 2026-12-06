@@ -193,7 +193,7 @@ def test_AC_31_1_the_meter_reads_the_white_balanced_light():
 BAR = TUNABLES["checks"]["neutralWhiteDeltaUvMax"]  # [TH-49]'s value: the guard tests' bar
 BAND = TUNABLES["tone"]["skyBounceDuvMax"]
 MOVE = TUNABLES["tone"]["skyBounceMoveMax"]
-FADE = white_point._FADE  # the gain is gone at FADE x BAND off W_d's Duv
+FADE = TUNABLES["whitePoint"]["fade"]  # the gain is gone at FADE x BAND off W_d's Duv
 SUN = colorimetry.white_at(4600, 0.003)
 SKY = colorimetry.white_at(9000, 0.003)
 WHITE_ALBEDO = 0.8

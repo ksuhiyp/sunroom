@@ -122,7 +122,7 @@ def test_AC_11_4_the_detail_class_names_each_fixture_body(tmp_path, body, detail
 
 def test_AC_11_4_a_nearly_closed_shade_is_its_own_detail_class(tmp_path):
     (p,), _ = plan(load(tmp_path, "shade"))
-    assert lamps.detail_class(dataclasses.replace(p, miss=lamps.OPEN_SHADE_MISS_MIN / 2)) == lamps.NEARLY_CLOSED
+    assert lamps.detail_class(dataclasses.replace(p, miss=TUNABLES["lamps"]["openShadeMissMin"] / 2)) == lamps.NEARLY_CLOSED
 
 
 # -- what a cover lets out ----------------------------------------------------------------------------------------------

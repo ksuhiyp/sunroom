@@ -376,9 +376,9 @@ def test_AC_12_3_a_stop_while_the_sky_view_is_worked_out_ends_before_rendering(t
     jobs = []
     real = engine.sky_view
 
-    def view_then_stop(picture, render):
+    def view_then_stop(picture, render, tunables):
         jobs[0].stop()
-        return real(picture, render)
+        return real(picture, render, tunables)
 
     monkeypatch.setattr(engine, "sky_view", view_then_stop)
     folder = tmp_path / "job"
@@ -833,7 +833,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
     session.Stop()
     film = session.GetFilm()
     started = time.perf_counter()
-    view = sky_layers.sky_view(stats.sky_picture, pkg.render)
+    view = sky_layers.sky_view(stats.sky_picture, pkg.render, TUNABLES)
     per_job = time.perf_counter() - started
     radiance = np.empty((768, 1024, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
@@ -844,7 +844,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
         tone.display(plain, 0.0, TUNABLES)
         without = time.perf_counter() - started
         started = time.perf_counter()
-        layers = sky_layers.read_sky_layers(film, view)
+        layers = sky_layers.read_sky_layers(film, view, TUNABLES)
         tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers[:4], sky_glow=layers.glow), 0.0, TUNABLES)
         best_extra = min(best_extra, time.perf_counter() - started - without)
     assert layers[0].max() == pytest.approx(1.0)  # the window's sky is there
@@ -1673,9 +1673,9 @@ def test_BL_008_a_lens_the_sky_code_does_not_know_gets_no_sky_layers_and_a_note(
 
 
 def test_AC_16_1_a_denoised_final_rebases_its_sky_over_the_lens_blur(tmp_path, probe, monkeypatch):
-    """The rebase of a denoised final looks for the wall beside a rim as far as the job's rim is wide: REBASE_RADIUS_PX plus
-    the blur of the thin lens at infinity (a 5 cm lens radius focused at 1 m, 63 degrees across 64 px: 3 px), and plain
-    REBASE_RADIUS_PX for a pinhole."""
+    """The rebase of a denoised final looks for the wall beside a rim as far as the job's rim is wide:
+    `skyLayers.rebaseRadius_px` plus the blur of the thin lens at infinity (a 5 cm lens radius focused at 1 m, 63 degrees
+    across 64 px: 3 px), and plain `skyLayers.rebaseRadius_px` for a pinhole."""
     radii = []
     real = engine.rebase_on_denoised
     monkeypatch.setattr(engine, "rebase_on_denoised", lambda *args: radii.append(args[4]) or real(*args))
@@ -1683,7 +1683,7 @@ def test_AC_16_1_a_denoised_final_rebases_its_sky_over_the_lens_blur(tmp_path, p
         done, _, _ = render(package(tmp_path / name, glass=False, sky_texture=sky_picture(), **extra), probe, device="cpu",
                             denoise=True)
         assert done["type"] == "done", done
-        assert radii.pop() == sky_layers.REBASE_RADIUS_PX + rim, name
+        assert radii.pop() == TUNABLES["skyLayers"]["rebaseRadius_px"] + rim, name
     assert radii == []
 
 

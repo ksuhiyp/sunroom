@@ -29,10 +29,10 @@ from sunroom_render.glb import Gltf, Primitive
 from sunroom_render.materials import STOP_GLASS_ID, decode_image, material_props
 from sunroom_render.scene_loader import (GLOW_GROUP, SKY_MARKER2_GROUP, SKY_MARKER2_LIGHT, SKY_MARKER_GROUP,
                                          SKY_MARKER_LIGHT, SKY_MARKER_RADIANCE, build_scene)
-from sunroom_render.sky_layers import SETTLE_FLOOR
 
 CONFIG = load_config()
 TUNABLES = CONFIG.tunables
+SETTLE_FLOOR = TUNABLES["skyLayers"]["settleFloor"]  # BL-135: was sky_layers.SETTLE_FLOOR
 CHANGE_MAX = TUNABLES["checks"]["lampLightChangeFixtureMax"]
 LAMP_OBJECT = "pieceOfFurniture-lamp-1"
 GLOW_SAMPLES = 64  # what the camera sees of a glow: EMISSION is exact, it needs few samples
@@ -1139,7 +1139,7 @@ def _box(render, x0, x1, z0, z1, y, width, height, grow=0.0):
 def test_BL_001_the_second_marker_reads_the_sky_past_glowing_glass_only(tmp_path):
     """CPU, 64 samples, from `SKY_VIEW`. Where the stop-glass mask is 1 and the glow-off build (the globe as archglass, a window
     to the sky) has its mark at least 0.5, the second marker less the first's is that mark (within 10 %: the sky past the stop-glass,
-    kt 1, as the glow-off build shows it). On open sky the two marks are the same sky, the difference under `SETTLE_FLOOR`.
+    kt 1, as the glow-off build shows it). On open sky the two marks are the same sky, the difference under `skyLayers.settleFloor`.
     The stop-glass mask is 0 on the mirror and on the floor."""
     width, height = DAY_SIZE
     pkg = day_lamp_package(tmp_path, "glass", mirror=True, width=width, height=height, camera=SKY_VIEW)

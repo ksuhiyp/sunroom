@@ -66,11 +66,11 @@ from sunroom_render.materials import DEFAULT_IOR, decode_image, drawn_as_glass
 
 NONE, COVER, BULB = "none", "cover", "bulb"  # what a source becomes: an invisible sphere light, glowing glass, a bulb
 
-# `detail_class`, for tools only: the recon's classes, with its boundaries
+# `detail_class`, for tools only: the recon's classes; their boundaries are `lamps.insideGlassMin` (a cover whose glass share
+# is at least this is inside glass, else glass plus opaque), `lamps.bareMissMin` and `lamps.openShadeMissMin` (a bulb whose
+# miss share is at least this is an open shade or hood, else nearly closed) of config/tunables.json
 INSIDE_GLASS, GLASS_PLUS_OPAQUE, BARE, OPEN_SHADE, NEARLY_CLOSED = (
     "inside glass", "glass plus opaque", "bare", "open shade or hood", "nearly closed")
-INSIDE_GLASS_MIN = 0.50  # a cover whose glass share is at least this is inside glass, else glass plus opaque
-OPEN_SHADE_MISS_MIN = 0.10  # a bulb whose miss share is at least this is an open shade or hood, else nearly closed
 
 STEP_M = 1e-6  # a ray goes on 1 micron past a glass hit: hits closer together than this are one surface (a shared edge)
 _T_MIN = 1e-6  # a surface this close to the source along a ray is not hit (the recon's `tmin`)
@@ -161,17 +161,17 @@ def plan_lamps(pkg: Package, tunables: dict) -> tuple[list[SourcePlan], list[Cov
 
 def detail_class(plan: SourcePlan, tunables: dict | None = None) -> str:
     """The finer class of a source, for tools (reports and the lamp cases; the scene is built from `kind` alone): `INSIDE_GLASS`
-    (a cover with glass >= `INSIDE_GLASS_MIN`), `GLASS_PLUS_OPAQUE` (a cover with less), `BARE` (a bulb with miss >=
-    `lamps.bareMissMin`), `OPEN_SHADE` (a bulb with miss >= `OPEN_SHADE_MISS_MIN`), `NEARLY_CLOSED` (a bulb with less) or `NONE`.
-    `tunables` defaults to the config's."""
+    (a cover with glass >= `lamps.insideGlassMin`), `GLASS_PLUS_OPAQUE` (a cover with less), `BARE` (a bulb with miss >=
+    `lamps.bareMissMin`), `OPEN_SHADE` (a bulb with miss >= `lamps.openShadeMissMin`), `NEARLY_CLOSED` (a bulb with less) or
+    `NONE`. `tunables` defaults to the config's."""
+    settings = (tunables or load_config().tunables)["lamps"]
     if plan.kind == COVER:
-        return INSIDE_GLASS if plan.glass >= INSIDE_GLASS_MIN else GLASS_PLUS_OPAQUE
+        return INSIDE_GLASS if plan.glass >= settings["insideGlassMin"] else GLASS_PLUS_OPAQUE
     if plan.kind != BULB:
         return NONE
-    bare_miss_min = (tunables or load_config().tunables)["lamps"]["bareMissMin"]
-    if plan.miss >= bare_miss_min:
+    if plan.miss >= settings["bareMissMin"]:
         return BARE
-    return OPEN_SHADE if plan.miss >= OPEN_SHADE_MISS_MIN else NEARLY_CLOSED
+    return OPEN_SHADE if plan.miss >= settings["openShadeMissMin"] else NEARLY_CLOSED
 
 
 def plan_glows(pkg: Package, plans: list[SourcePlan], covers: list[Cover], tunables: dict) -> list[Glow]:

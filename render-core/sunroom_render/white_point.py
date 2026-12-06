@@ -27,9 +27,9 @@ import numpy as np
 from sunroom_render.colorimetry import REC709_Y, adapt, cct_duv, delta_uv, white_at
 
 GREY_CARD = 0.18  # the reflectance the meter is calibrated to: a card of it reads the light's luminance x 0.18
-_COVERED = 0.5  # a pixel whose sky or unlit coverage reaches this is a picture, not a lit surface
-_TOP_PERCENTILE = 99  # tone.directLightFloor is a share of this percentile of Y(e)
-_FADE = 2  # the sky bounce's CCT gain fades from full at tone.skyBounceDuvMax off W_d's Duv to none at _FADE times it
+# `whitePoint` of config/tunables.json: `covered` (0.5), a pixel whose sky or unlit coverage reaches this is a picture, not
+# a lit surface; `topPercentile` (99), tone.directLightFloor is a share of this percentile of Y(e); `fade` (2), the sky
+# bounce's CCT gain fades from full at tone.skyBounceDuvMax off W_d's Duv to none at `fade` times it
 _CAP_MIRED_TOLERANCE = 1e-3  # the cap's search along W's path stops when its bracket is this narrow, in mired
 # per-pixel work runs in float32 (a 1024 x 768 preview meters within TH-04/4); only the sums are float64
 _Y32 = REC709_Y.astype(np.float32)
@@ -51,15 +51,16 @@ class Metering:
 def light_mask(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, sky_mask: np.ndarray | None,
                unlit_mask: np.ndarray | None, tunables: dict) -> np.ndarray:
     """(height, width) booleans: the pixels the white point and the meter read. A pixel is kept when S and A are
-    finite, its sky and unlit coverage (whichever masks are given) are below 0.5, every EMISSION channel is exactly 0
-    (no lamp face) and its albedo's lowest channel is above `tone.albedoFloor` (a luminance floor would let a saturated
-    red through, whose blue ratio is noise)."""
+    finite, its sky and unlit coverage (whichever masks are given) are below `whitePoint.covered`, every EMISSION channel is
+    exactly 0 (no lamp face) and its albedo's lowest channel is above `tone.albedoFloor` (a luminance floor would let a
+    saturated red through, whose blue ratio is noise)."""
     floor = tunables["tone"]["albedoFloor"]
+    covered = tunables["whitePoint"]["covered"]
     keep = (albedo[..., 0] > floor) & (albedo[..., 1] > floor) & (albedo[..., 2] > floor)  # NaN is not above it
     keep &= np.isfinite(albedo @ _ONES) & np.isfinite(direct @ _ONES)  # a NaN or infinite channel spoils the sum
     for coverage in (sky_mask, unlit_mask):
         if coverage is not None:
-            keep &= coverage < _COVERED  # a NaN coverage is not below: left out
+            keep &= coverage < covered  # a NaN coverage is not below: left out
     if emission is not None:
         keep &= (emission[..., 0] == 0) & (emission[..., 1] == 0) & (emission[..., 2] == 0)
     return keep
@@ -81,8 +82,8 @@ def _enough(mask: np.ndarray, tunables: dict) -> bool:
 def _lit(light: np.ndarray, albedo: np.ndarray, mask: np.ndarray,
          tunables: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """(e, Y(e), lit) for estimate_white, e = light / albedo on the masked pixels (0 elsewhere) and `lit` the pixels W
-    is weighted over: masked, Y(e) finite and above `tone.directLightFloor` x the 99th percentile of Y(e). None when
-    the mask holds less than `tone.meterMinShare` of the image or no masked pixel is finite."""
+    is weighted over: masked, Y(e) finite and above `tone.directLightFloor` x the `whitePoint.topPercentile` percentile of
+    Y(e). None when the mask holds less than `tone.meterMinShare` of the image or no masked pixel is finite."""
     if not _enough(mask, tunables):
         return None
     with np.errstate(divide="ignore", invalid="ignore"):  # outside the mask: replaced by 0 below
@@ -91,14 +92,14 @@ def _lit(light: np.ndarray, albedo: np.ndarray, mask: np.ndarray,
     measured = mask & np.isfinite(ye)
     if not measured.any():
         return None
-    top = np.percentile(ye[measured], _TOP_PERCENTILE)
+    top = np.percentile(ye[measured], tunables["whitePoint"]["topPercentile"])
     return e, ye, measured & (ye > tunables["tone"]["directLightFloor"] * top)
 
 
 def estimate_white(light: np.ndarray, albedo: np.ndarray, mask: np.ndarray, tunables: dict) -> np.ndarray | None:
     """W, float32 (3,), luminance 1, of `light` (DIRECT_DIFFUSE for W_d, the total light for W_t) over the masked
     pixels (see the module docstring); None when the mask holds less than `tone.meterMinShare` of the image or no pixel
-    has light above `tone.directLightFloor` x the 99th percentile of Y(e)."""
+    has light above `tone.directLightFloor` x the `whitePoint.topPercentile` percentile of Y(e)."""
     found = _lit(light, albedo, mask, tunables)
     if found is None:
         return None
@@ -129,7 +130,8 @@ def total_light_region(direct: np.ndarray, indirect: np.ndarray, albedo: np.ndar
                        sky_mask: np.ndarray | None, unlit_mask: np.ndarray | None, tunables: dict) -> np.ndarray:
     """(height, width) booleans: the pixels W_t is measured on, exactly those `meter` weights: light_mask's pixels
     that are near-neutral (neutral_mask), have a finite INDIRECT_DIFFUSE and are lit, Y(t / A) above
-    `tone.directLightFloor` x its 99th percentile. All False when too few are near-neutral (`tone.meterMinShare`)."""
+    `tone.directLightFloor` x its `whitePoint.topPercentile` percentile. All False when too few are near-neutral
+    (`tone.meterMinShare`)."""
     mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables)
     total, candidates = _total_light(direct, indirect, albedo, mask, tunables)
     found = _lit(total, albedo, candidates, tunables)
@@ -155,7 +157,8 @@ def sky_bounce_white(white_direct: np.ndarray | None, white_total: np.ndarray | 
         return white_direct
     tone = tunables["tone"]
     band = tone["skyBounceDuvMax"]
-    weight = min(1.0, max(0.0, (_FADE * band - abs(duv_t - duv_d)) / ((_FADE - 1) * band)))
+    fade = tunables["whitePoint"]["fade"]
+    weight = min(1.0, max(0.0, (fade * band - abs(duv_t - duv_d)) / ((fade - 1) * band)))
     if weight == 0:
         return white_direct
     start = 1e6 / cct_d

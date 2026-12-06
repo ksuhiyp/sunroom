@@ -1898,7 +1898,8 @@ def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
     sky = sky_layers.SkyLayers(None, None, None, None, None)
     if layers:
-        sky = sky_layers.read_sky_layers(film, sky_layers.sky_view(stats.sky_picture, package.render))
+        sky = sky_layers.read_sky_layers(film, sky_layers.sky_view(stats.sky_picture, package.render, CONFIG.tunables),
+                                         CONFIG.tunables)
     del film, session
     tonemap = package.render.get("imagePipeline", {}).get("tonemap", "auto")
     return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky[:4], sky_glow=sky.glow)
@@ -2357,8 +2358,8 @@ def behind_glass_render(pkg, work, config, samples=BEHIND_SAMPLES, seed=lamp_glo
     for name, value in values.items():
         settings.Set(pyluxcore.Property(name, value))
     film, session = run_session(settings, scene)
-    view = sky_layers.sky_view(stats.sky_picture, pkg.render)
-    layers = sky_layers.read_sky_layers(film, view, behind_glass=stats.sky_behind_glass)
+    view = sky_layers.sky_view(stats.sky_picture, pkg.render, CONFIG.tunables)
+    layers = sky_layers.read_sky_layers(film, view, CONFIG.tunables, behind_glass=stats.sky_behind_glass)
     unlit = engine.read_unlit_layers(film) if stats.unlit else (None, None)
     share = (sky_layers._read(film, pyluxcore.FilmOutputType.OBJECT_ID_MASK, 1) if stats.sky_behind_glass
              else np.zeros((height, width), dtype=np.float32))

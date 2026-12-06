@@ -4486,3 +4486,32 @@ rule the AI answers nothing at the real gate: every eye verdict stays Suhayb's. 
 
 - **Not yet:** P2-9's sizing against the 13 fails (part 2), the checkpoint and the merge. The answers, the import, the blind AI
   pass and the fail list are done (The re-ask, above).
+
+## Plan 9 part 3: the settings review (BL-135), first results (7 Dec 2026)
+
+Review folder `%LOCALAPPDATA%\Sunroom\compare\settings-20261206-211743\` (30 cases: the pack's 18 and the three off-pack
+homes `bedroom`, `factory-house`, `modern-office`, each by day and night, from two views). 17 runs on renderer 0.8.2
+(RTX 3070 Ti, Standard): the baseline, the seed run (`--seed 7`) and 15 families at their defaults, 21:24 to 02:31 with
+a stop at 00:49: C: was full (each run about 8.6 GB). The runs' `scene.glb` copies, `final.exr`, `preview.png` and `lux/`,
+which nothing reads after the render, were deleted to free 58 GB, and the rest ran one family at a time.
+
+**Seed noise.** The plan's check (raise ΔE00 until the seed run differs on under 0.5 % of every case's pixels) could not
+pass: the seed run differs on 0.818 of `bedroom`'s pixels at ΔE00 3, 0.38 at 6, and still 0.66 at 32-pixel blocks (the
+denoiser's blotches move with the seed). And three cases are not repeatable even with the same seed: in every family run
+`rent-A9` differs on about 0.55, `example7-panorama` 0.47 and `modern-office-night` 0.43. Ruling R17 (`docs/decisions.md`,
+7 Dec): ΔE00 3 stays; a case is visible when its share is at least 1 % above its own repeat-noise floor, the median of its
+share over the family runs. Candidate pairs fell from 63 to 11 asked (24 visible, the rest on fitted homes, where no pick
+can keep a setting).
+
+**Outcomes (Rule A, before Suhayb's picks).** Kept on marks: `adaptation`, `sky-texture-gain`, `sky-bounce`,
+`albedo-floor`, `sky-settle`. Dropped: `roughness-floor`, `meter-min-share` (no visible change, no mark), and
+`neutral-albedo-ratio` and `sits-on-glows` (visible only on their own fitted homes). His picks decide `night-clamp`,
+`night-samples`, `direct-light-floor`, `bulb-mesh-radius`, `bulb-fraction` and `lamp-classes`: 11 pairs in
+`pairs-1\look\verdicts.html`.
+
+**Second views.** All three cameras are inside their homes; none moved. `bedroom-view2` is the empty Nappali with three
+windows; `factory-house-view2` a level-2 bedroom with no roof modelled over it, so the sky shows above its gable wall;
+`modern-office-view2` the open office with its glazed wall and pendants.
+
+**Seen on the way:** `bedroom` by day renders with large coloured blotches on its walls at Standard (a dark room, few
+samples per unit of light); backlog.

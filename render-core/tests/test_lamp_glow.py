@@ -864,16 +864,87 @@ def test_AC_11_4_lamp_glass_is_what_the_renderer_draws_as_glass(tmp_path, name, 
     pkg = Package({"lights": {"point": []}, "objects": []}, gltf, None)
     files = {0: tmp_path / "texture.png"} if image is not None and decode_image(image) is not None else {}
     drawn = material_props("m0", mat, files, TUNABLES)["scene.materials.m0.type"] in ("archglass", "glass")
-    assert (lamps._World(pkg).kt(0) is not None) == drawn
+    assert (lamps._World(pkg, TUNABLES).kt(0) is not None) == drawn
     assert drawn == (name in ("plain transmission", "half transmission", "with a volume", "an unreadable texture",
                               "a truncated texture", "unlit"))
+
+
+def with_cap(cap):
+    """The tunables with `materials.albedoCap` set to `cap`."""
+    return {**TUNABLES, "materials": {**TUNABLES["materials"], "albedoCap": cap}}
+
+
+def grey_png(grey: int) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (2, 2), (grey,) * 3).save(out, format="PNG")
+    return out.getvalue()
+
+
+def albedo_world(tunables):
+    """A world of base colours for `albedo`: 0 white, 1 cream, 2 dark, 3 a white mirror, 4 a white unlit one, 5 white under a
+    white texture (peak 1), 6 white under a dark one (peak 0.585), 7 white under an image that does not decode, 8 a factor of
+    1.2 (not a glTF colour, but a file may hold it)."""
+    def mat(colour, texture=None, **fields):
+        pbr = {"baseColorFactor": [*colour, 1.0]} | ({} if texture is None else {"baseColorTexture": {"index": texture}})
+        return {"pbrMetallicRoughness": pbr, **fields}
+    white = (1.0, 1.0, 1.0)
+    materials = [mat(white), mat((1.0, 1.0, 0.855)), mat((0.2, 0.4, 0.6)),
+                 mat(white, extras={"sh3d": {"kind": "mirror"}}), mat(white, extensions={"KHR_materials_unlit": {}}),
+                 mat(white, 0), mat(white, 1), mat(white, 2), mat((1.2, 1.0, 0.5))]
+    images = [grey_png(255), grey_png(200), b"corrupt"]
+    document = {"materials": materials, "textures": [{"source": i} for i in range(3)], "images": [{}] * 3}
+    pkg = Package({"lights": {"point": []}, "objects": []}, Gltf(document, [], images), None)
+    return lamps._World(pkg, tunables), materials
+
+
+def test_BL_135_the_planner_sees_the_capped_colour():
+    """The reflector's albedo is the colour the renderer draws (`materials.capped_base_colour`, the one function): a colour
+    over the cap is scaled with its hue kept, a texture by its brightest texel, a mirror and an unlit material are not
+    scaled, an image that does not decode counts as no texture (as the scene loader drops it), and no material at all is
+    glTF's white. An untextured matte one is exactly the `kd` `material_props` writes."""
+    world, materials = albedo_world(with_cap(0.85))
+    assert world.albedo(0) == pytest.approx([0.85] * 3, abs=1e-12)
+    assert world.albedo(1) == pytest.approx([0.85, 0.85, 0.72675], abs=1e-12)
+    assert list(world.albedo(2)) == [0.2, 0.4, 0.6]
+    assert list(world.albedo(3)) == [1.0] * 3 and list(world.albedo(4)) == [1.0] * 3
+    assert world.albedo(5) == pytest.approx([0.85] * 3, abs=1e-12)
+    assert list(world.albedo(6)) == [1.0] * 3  # peak (200 / 255) ** 2.2 = 0.585, under the cap
+    assert world.albedo(7) == pytest.approx([0.85] * 3, abs=1e-12)
+    assert world.albedo(8) == pytest.approx([0.85, 0.85 / 1.2, 0.85 * 0.5 / 1.2], abs=1e-12)
+    assert world.albedo(None) == pytest.approx([0.85] * 3, abs=1e-12)
+    for k in (0, 1, 2):  # what is drawn
+        drawn = material_props("m", materials[k], {}, with_cap(0.85))["scene.materials.m.kd"]
+        assert list(world.albedo(k)) == drawn
+
+
+def test_BL_135_the_planner_cap_one_is_identity():
+    """At the cap's shipped 1.0 the albedo is the colour factor as the planner read it before the cap, to the bit (so the
+    lamps are planned as in 0.8.1), a factor over 1 and textures included."""
+    world, materials = albedo_world(with_cap(1.0))
+    for k, mat in enumerate(materials):
+        raw = np.asarray(mat["pbrMetallicRoughness"]["baseColorFactor"][:3], dtype=np.float64)
+        assert np.array_equal(world.albedo(k), raw), k
+        assert world.albedo(k).dtype == raw.dtype
+    assert np.array_equal(world.albedo(None), np.ones(3))
+
+
+def test_BL_135_a_white_reflector_glows_dimmer_under_the_cap(tmp_path):
+    """End to end: a lamp whose opaque cap is white sends back 0.85 of the light it gets under the cap, so the glass it
+    sends it through glows a little dimmer, by the planner's own bounce; the watts are the same."""
+    pkg = lamp_package(tmp_path, "glass-opaque")
+    (shade,) = [m for m in pkg.gltf.json["materials"] if m["name"] == "lampshade"]
+    shade["pbrMetallicRoughness"]["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
+    (off,) = glows_of(pkg, with_cap(1.0))[2]
+    (on,) = glows_of(pkg, with_cap(0.85))[2]
+    assert on.power_W == pytest.approx(off.power_W, abs=1e-9)
+    assert max(on.colour) < max(off.colour) - 0.01
 
 
 def test_AC_11_4_the_fast_ray_tests_find_what_the_plain_one_finds(tmp_path):
     """The glow's ray tests that skip most pairs (`_hits_from`, many origins; `_hits_binned`, many rays from one point)
     find exactly the hits of the cone-culled one, on a lamp body of glass and opaque parts."""
     pkg = lamp_package(tmp_path, "glass-opaque-bead")
-    body = lamps._World(pkg).body(LAMP_OBJECT)
+    body = lamps._World(pkg, TUNABLES).body(LAMP_OBJECT)
     rng = np.random.default_rng(4)
     source = np.asarray(fixturegen.LAMP) + rng.normal(0, 0.01, 3)
     dirs = rng.normal(size=(3000, 3))

@@ -62,7 +62,7 @@ import numpy as np
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, area
-from sunroom_render.materials import DEFAULT_IOR, decode_image, drawn_as_glass
+from sunroom_render.materials import DEFAULT_IOR, capped_base_colour, decode_image, drawn_as_glass
 
 NONE, COVER, BULB = "none", "cover", "bulb"  # what a source becomes: an invisible sphere light, glowing glass, a bulb
 
@@ -154,7 +154,7 @@ def plan_lamps(pkg: Package, tunables: dict) -> tuple[list[SourcePlan], list[Cov
     order of their first source. `tunables` is the config's tunables (its `lamps` block); `pkg` is read only."""
     settings = tunables["lamps"]
     lights = pkg.render["lights"].get("point", [])
-    world = _World(pkg)
+    world = _World(pkg, tunables)
     plans = [_plan_source(i, light, world, settings) for i, light in enumerate(lights)]
     return _covers(plans, lights)
 
@@ -182,7 +182,7 @@ def plan_glows(pkg: Package, plans: list[SourcePlan], covers: list[Cover], tunab
     no glow: the scene loader draws it with `icosphere`."""
     settings = tunables["lamps"]
     lights = pkg.render["lights"].get("point", [])
-    world = _World(pkg)
+    world = _World(pkg, tunables)
     glows = _bulb_glows(plans, lights, world)
     taken = {glow.primitive for glow in glows}
     for cover in covers:
@@ -302,9 +302,11 @@ def shadow_factor(tris: np.ndarray, normals: np.ndarray | None, source: np.ndarr
 # -- the world: primitives, materials, objects ---------------------------------------------------------------------------
 
 class _World:
-    """The package read once for all its lamps: primitives by node, which materials are glass, each lamp object's body."""
+    """The package read once for all its lamps: primitives by node, which materials are glass, each lamp object's body.
+    `tunables` is the config's (`materials.albedoCap`, for `albedo`)."""
 
-    def __init__(self, pkg: Package):
+    def __init__(self, pkg: Package, tunables: dict):
+        self.tunables = tunables
         self.gltf: Gltf = pkg.gltf
         self.materials = self.gltf.json.get("materials", [])
         self.objects: dict[str, dict] = {}
@@ -314,7 +316,7 @@ class _World:
         for i, prim in enumerate(self.gltf.primitives):
             self.by_node.setdefault(prim.node, []).append(i)
         self._glass: dict[int | None, tuple[float, float, float] | None] = {}
-        self._readable: dict[int | None, bool] = {}
+        self._peaks: dict[int | None, tuple[float, float, float] | None] = {}
         self._bodies: dict[str, "_Body | None"] = {}
 
     def kt(self, material: int | None) -> tuple[float, float, float] | None:
@@ -338,22 +340,31 @@ class _World:
         return float(mat.get("extensions", {}).get("KHR_materials_ior", {}).get("ior", DEFAULT_IOR))
 
     def albedo(self, material: int | None) -> np.ndarray:
-        """The base colour of a material (RGB, linear; glTF's default white for none): what an opaque part of a lamp
-        sends back of the light that falls on it, for the glow's reflector share."""
+        """The base colour of a material (RGB, linear; glTF's default white for none) as the renderer draws it, the albedo
+        cap included (`materials.capped_base_colour`, the function `material_props` reads it through; a texture counts by its
+        brightest texel, as there): what an opaque part of a lamp sends back of the light that falls on it, for the glow's
+        reflector share. The cap off (1.0) leaves the colour factor as it is."""
         mat = self.materials[material] if material is not None and 0 <= material < len(self.materials) else {}
-        return np.asarray(mat.get("pbrMetallicRoughness", {}).get("baseColorFactor", [1, 1, 1, 1])[:3], dtype=np.float64)
+        index = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture", {}).get("index")
+        return np.asarray(capped_base_colour(mat, self._texture_peak(index), self.tunables), dtype=np.float64)
 
-    def _texture_readable(self, index) -> bool:
-        """The scene loader's test for a texture it can use: its image decodes in full (`materials.decode_image`)."""
-        if index not in self._readable:
-            readable = False
+    def _texture_peak(self, index) -> tuple[float, float, float] | None:
+        """The brightest texel per channel of a texture's image (`materials.decode_image`), None when the scene loader
+        cannot use the image (it does not decode in full) or there is no such texture."""
+        if index not in self._peaks:
+            peak = None
             textures = self.gltf.json.get("textures", [])
             if isinstance(index, int) and 0 <= index < len(textures):
                 source = textures[index].get("source")
                 if isinstance(source, int) and 0 <= source < len(self.gltf.images):
-                    readable = decode_image(self.gltf.images[source]) is not None
-            self._readable[index] = readable
-        return self._readable[index]
+                    decoded = decode_image(self.gltf.images[source])
+                    peak = None if decoded is None else decoded[1]
+            self._peaks[index] = peak
+        return self._peaks[index]
+
+    def _texture_readable(self, index) -> bool:
+        """The scene loader's test for a texture it can use: its image decodes in full (`materials.decode_image`)."""
+        return self._texture_peak(index) is not None
 
     def body(self, object_id: str) -> "_Body | None":
         """The triangles of the primitives of the lamp object's own nodes, or None when it has none (no such object, no

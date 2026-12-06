@@ -478,9 +478,11 @@ def test_BL_135_cap_comes_before_the_coat_compensation(tmp_path):
     assert texture(textured, inner["texture1"])["type"] == "imagemap"
 
 
-def test_BL_135_cap_leaves_glass_mirror_unlit():
-    """Glass (any transmission), a mirror and an unlit material (also a textured one, which the module draws without a
-    specular layer) keep their colour: the cap is for opaque surfaces."""
+def test_BL_135_cap_leaves_glass_mirror_unlit(tmp_path):
+    """Glass (any transmission, untextured), a mirror and an unlit material, a textured one too (which the module draws as a
+    plain diffuse texture with no specular layer), keep their colour: the cap is for opaque surfaces. A textured
+    transmissive material is not glass to the module (`drawn_as_glass`: a texture the renderer uses means no transmission),
+    so it is opaque and is capped like any texture."""
     tunables = capped()
     glass = props_of(material(colour=WHITE, extensions=TRANSMISSIVE), tunables=tunables)
     assert own(glass, "type") == "archglass" and own(glass, "kt") == WHITE[:3]
@@ -491,6 +493,23 @@ def test_BL_135_cap_leaves_glass_mirror_unlit():
     assert own(mirror, "type") == "mirror" and own(mirror, "kr") == WHITE[:3]
     unlit = props_of(material(colour=WHITE, extensions=UNLIT), tunables=tunables)
     assert own(unlit, "kd") == [0.0, 0.0, 0.0] and own(unlit, "emission") == WHITE[:3]  # the colour the surface shows
+    light = png_file(tmp_path / "light", [(255, 255, 255)])
+    textured_unlit = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=UNLIT), {3: light}, tunables)
+    assert own(textured_unlit, "type") == "matte" and PREFIX + "ks" not in textured_unlit
+    assert texture(textured_unlit, own(textured_unlit, "kd"))["type"] == "imagemap"  # the bare texture, no cap scale
+    textured_glass = props_of(material(colour=WHITE, roughness=1, texture=3, extensions=TRANSMISSIVE), {3: light}, tunables)
+    assert own(textured_glass, "type") == "matte" and PREFIX + "kt" not in textured_glass  # opaque, as the module draws it
+    scaled = texture(textured_glass, own(textured_glass, "kd"))
+    assert scaled["type"] == "scale" and scaled["texture2"] == pytest.approx([CAP] * 3, abs=TOLERANCE)  # and capped
+
+
+def test_BL_135_cap_off_returns_every_colour_as_it_is():
+    """A cap of 1 or more is off: a base colour factor over 1 (not a glTF colour, but a file may hold one) is not scaled
+    either, where a cap of 0.85 scales it."""
+    over = material(colour=[1.2, 1.0, 0.5, 1.0], roughness=1)
+    assert own(props_of(over, tunables=capped(1.0)), "kd") == [1.2, 1.0, 0.5]
+    assert own(props_of(over, tunables=capped(0.85)), "kd") == pytest.approx([0.85, 0.85 / 1.2, 0.85 * 0.5 / 1.2],
+                                                                           abs=TOLERANCE)
 
 
 def test_BL_135_cap_one_is_identity(tmp_path):

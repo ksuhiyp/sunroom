@@ -39,7 +39,8 @@ opaque material's colour is scaled by `min(1, materials.albedoCap / m)`, `m` the
 texture's brightest texel times the colour factor, `texel_peak`): a colour brighter than the cap comes down with its hue
 kept, a darker one is untouched, and a texture takes the factor through its `scale` texture. It is worked out before the
 coat's compensation. Glass, mirrors and unlit materials (a textured one too: the module draws it with no specular layer)
-are left as they are. The cap ships at 1.0, which changes nothing; the settings review applies 0.85.
+are left as they are. `capped_base_colour` does it, and the lamp planner reads a lamp's reflector colour through it too.
+The cap ships at 1.0, which changes nothing; the settings review applies 0.85.
 
 Unlit (docs/scene-contract.md section 5): the surface must show its colour whatever the light, and light nothing. LuxCore
 2.10.1 cannot hide a surface's light from other surfaces (`visibility.indirect.*.enable = false` did not stop a matte panel
@@ -112,8 +113,7 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
     texels = None
     if image is not None and not unlit and (layer is not None or tunables["materials"]["albedoCap"] < 1):
         texels = (texture_peaks or {}).get(index) or _peak_of_file(image)  # read only where the cap or the coat needs it
-    if not unlit:  # the cap: opaque only (glass and mirrors returned above), before the coat's compensation
-        colour = _capped(colour, texels, tunables["materials"]["albedoCap"])
+    colour = capped_base_colour(mat, texels, tunables)  # opaque only (glass returned above), before the coat's compensation
 
     props: dict[str, object] = {}
     if image is None and unlit:
@@ -164,12 +164,20 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
     return props
 
 
-def _capped(colour: list[float], texels: Sequence[float] | None, cap: float) -> list[float]:
-    """`colour` (the base colour factor) scaled by min(1, cap / m), `m` its brightest channel, or for a texture (`texels`: its
-    brightest texel per channel) the brightest channel of texel x factor: a colour at or under the cap, black included, and
-    any colour at a cap of 1, is returned as it is (a base colour factor is at most 1)."""
+def capped_base_colour(mat: dict, texels: Sequence[float] | None, tunables: dict) -> list[float]:
+    """The base colour factor of material `mat`, drawn as an opaque surface, as the renderer draws it: scaled by min(1,
+    `materials.albedoCap` / m), `m` its brightest channel, or for a texture (`texels`: its brightest texel per channel,
+    `texel_peak`; None for no usable texture) the brightest channel of texel x factor. So a colour at or under the cap is
+    returned as it is, and at a cap of 1 or more (off) every colour is, whatever its factor. A mirror and an unlit material
+    are returned as they are, the cap being for what paint reflects. The caller has set glass aside (`drawn_as_glass`).
+    `material_props` and the lamp planner (`lamps._World.albedo`) both read the colour through this one function."""
+    pbr = mat.get("pbrMetallicRoughness", {})
+    colour = [float(c) for c in pbr.get("baseColorFactor", [1, 1, 1, 1])[:3]]
+    cap = tunables["materials"]["albedoCap"]
+    if cap >= 1 or _is_mirror(mat) or "KHR_materials_unlit" in mat.get("extensions", {}):
+        return colour
     peaks = (1.0, 1.0, 1.0) if texels is None else texels
-    brightest = max(float(c) * float(t) for c, t in zip(colour, peaks))
+    brightest = max(c * float(t) for c, t in zip(colour, peaks))
     if brightest <= cap:
         return colour
     factor = cap / brightest

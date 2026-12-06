@@ -5,6 +5,10 @@ one recalibration, at the end). Roadmap: P2-9 Gate fixes, a roadmap plan, size L
 `docs/roadmap.html`). Part 1 was the eye verdict page (BL-136, merged `0948ca1`); part 2 sized the fixes with Suhayb
 (`e08ef70`).
 
+Amended 6 Dec 2026 (Suhayb, after approving `b42335e`): each off-pack home is also rendered from a second
+camera chosen by a fixed rule (§5.3, "The second view"), because every check so far has looked through the same
+cameras.
+
 ## 1. Intent
 
 Suhayb, 5 Dec: LuxCore is meant to work with its own defaults; tunings landed from a couple of verdict answers on one
@@ -195,6 +199,16 @@ set, and the result goes to Suhayb before any is restored.
 lamps (the night variant as the pack's `-night` cases build theirs), so the night settings meet homes they were not
 fitted on. None of them joins the gate's pack: they are review homes (`config/gate-criteria.json` unchanged).
 
+**The second view** (Suhayb, 6 Dec). Every case so far is seen through the same camera, so a setting can be fitted to
+a view as much as to a home. Each off-pack home is therefore also rendered, by day and by night, from a second camera
+set by a rule fixed before anything is rendered, never picked by looking at images: in the largest room (by floor
+area, at least 4 m², on the stored camera's level) other than the one the stored camera stands in, facing the room's
+side with the most window width (the longest side when it has no window), from 85 % of the room's depth away from
+that side, at eye height 160 cm, level, with the stored camera's field of view. The pack's cameras do not change: the
+gate compares each case with its previous run, the accepted figures and the crop boxes are measured on those frames,
+and the SunFlow references are cached per case. A second view is the same home for rule A (a home is a home file), so
+it adds evidence on that home, never a new home.
+
 ### 5.4 Shipping the result
 The new defaults ship as renderer 0.9.0 (`MIN_RENDERER` stays "0.8.0" unless the protocol changes; it does not). If
 an export-side value changed (only through §6's recalibration), plugin 0.4.1. CLAUDE.md's rows for the renderer, GPU
@@ -230,7 +244,8 @@ Photo and the tools are updated in the same plan.
 - One round of blind pairs on the verdict page, only pairs above the visible threshold. On the off-pack homes his
   picks are the main evidence: no measured boxes are added for them (Suhayb, 6 Dec, choice A over adding a wall and a
   window box per home). Worst case about 15 setting families × 4 homes, by day and night, 60 to 90 pairs; most tone
-  thresholds are expected below the threshold. Pairs are ordered biggest difference first, at most 40 an evening.
+  thresholds are expected below the threshold. Pairs are ordered biggest difference first, at most 40 an evening. The second views do not
+  add pairs: one pair is asked per setting, home and time of day, from whichever view differs most.
 - Keep-or-drop questions for settings in conflict (§4), one plain question each.
 - The wall-cap value if he wants other than 0.85.
 - The ledger's verdicts are shown to him before the defaults change in `config/tunables.json`.
@@ -274,6 +289,7 @@ setting (about 30 pairs, robust, costs his time); C, marks only (cheap, but some
 - The wall cap scales by the brightest channel (keeps hue), value 0.85, textures included.
 - `ceilingLight.*` reviewed by source only (a re-export per value is costly).
 - Off-pack homes are review homes, not gate cases, and stay out of `referenceLuminance`.
+- Each off-pack home also gets a second camera, set by a fixed rule (amended 6 Dec); the pack's cameras stay.
 - A home is a home file; a setting with no recorded fit is taken as fitted on every pack home.
 - Pairs get a third answer, "They look the same", which counts as no defect.
 - A cap-only run is the interaction run's baseline.

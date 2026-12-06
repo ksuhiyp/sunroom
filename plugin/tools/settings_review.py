@@ -57,8 +57,9 @@ union of the family's records; null means every home of the pack, `config/gate-c
 file, found by the `homeSha256` of its cases' `case.json` in golden/scenes.json and golden/local-scenes.json (Example7's
 ten cases are one home); a home's cases are in a day or a night group by their sun. A defect is a mark of
 `compare.py --summary` that passes in the baseline and fails in the family's run (`mark_defects`; the comparative
-`noise:` and `nightW:` marks, which only a summary made with --previous holds, count when they fail and the baseline
-does not), or Suhayb's blind pick `today` for a pair of that home. A case is visible when at least `VISIBLE_SHARE` of its
+`noise:` and `nightW:` marks, which only a summary made with --previous holds, count whenever the family's summary
+fails them: they measure the family's run against the baseline run, whatever the baseline's own summary says), or
+Suhayb's blind pick `today` for a pair of that home. A case is visible when at least `VISIBLE_SHARE` of its
 pixels differ from the baseline's by more than `threshold` (ΔE00, `review.json` "threshold", else 3.0). `judge` writes
 
     review.json "judged"[family] = {"against": "baseline", "againstRun": <its run folder>, "run": <the family's>,
@@ -75,7 +76,8 @@ mark that passes in the baseline and fails in the `seed` run (the baseline rende
 `nightW:` mark that fails in its --previous summary) is chance, so a family's defect of that mark on that case is no
 defect: it is listed in the case's `seedNoise` and not in `marks`. Without a complete `seed` run (and baseline) every
 family is `incomplete`, reason "seed run missing". Picks are
-`review.json` "picks"[family][case]; a pick of one case counts for its home's group. A summary is made again before judging
+`review.json` "picks"[family][case]; a pick of one case counts for its home's group (picks that disagree inside one
+group are an error). A summary is made again before judging
 when it is not of the run in `review.json` or was not made with `--previous` the current baseline run (`summaryRun` and
 `summaryPrevious`, kept in the summary file).
 `--baseline cap-only` judges the `interaction` run against the cap-only run, with a summary made `--previous` that run
@@ -124,7 +126,7 @@ CHECKED_PACKAGE = settings_ledger.PACKAGE  # the renderer's package `apply` chec
 DELTA_E_THRESHOLD = 3.0  # ΔE00 above which a pixel differs: `review.json` "threshold" replaces it (the seed check, Task 11)
 VISIBLE_SHARE = 0.01  # the spec's 1 % (§4): a case differs visibly when this share of its pixels is above the threshold
 PICKS = ("today", "default", "same", "none")  # Suhayb's blind pick of a pair (Task 9's `answers` writes them)
-COMPARATIVE = ("noise:", "nightW:")  # the marks made against the summary's --previous: the baseline's summary lacks them
+COMPARATIVE = ("noise:", "nightW:")  # the marks made against the summary's --previous run, not against the summary's own
 INTERACTION = "interaction"  # the run of every dropped default together (Task 13), judged against `cap-only`
 CAP_KEY = "materials.albedoCap"  # the wall cap (BL-130, Task 10)
 ALBEDO_CAP = 0.85  # spec §6: the middle of white paint's 0.8 to 0.9; `apply --cap` takes Suhayb's own
@@ -586,20 +588,18 @@ def mark_defects(baseline: dict, other: dict) -> dict[str, list[str]]:
     """Per case, the marks of `other`'s `checks` that are a defect against `baseline`'s (two `compare.py --summary`
     JSONs): a mark that passes in the baseline and fails in `other`. A mark with no verdict (pass None) or missing on
     either side is no defect, and neither is fail -> fail. The comparative marks (`COMPARATIVE`: noise and night white
-    point, made against the summary's --previous, so only `other`, made against the baseline's run, holds them) count
-    when `other` fails them and the baseline does not fail them too. A fail with no figures (no value: a render the mark
-    needed is missing) measured nothing and is no defect. A mark `kind:<case>` belongs to its case."""
+    point, made against the summary's --previous run) all count when `other` fails them, whatever `baseline` says of its
+    own: they compare `other`'s run with the baseline's run, while a baseline summary's own comparative marks (the
+    cap-only run's, made against the plain baseline; a lamp case's against its glow-off render) compare something else,
+    so they cannot excuse them. A fail with no figures (no value: a render the mark needed is missing) measured nothing
+    and is no defect. A mark `kind:<case>` belongs to its case."""
     before, after = baseline.get("checks") or {}, other.get("checks") or {}
     found: dict[str, list[str]] = {}
     for name, mark in after.items():
         if mark.get("pass") is not False or mark.get("value") is None:
             continue
         was = before.get(name)
-        if name.startswith(COMPARATIVE):
-            defect = was is None or was.get("pass") is not False
-        else:
-            defect = was is not None and was.get("pass") is True
-        if defect:
+        if name.startswith(COMPARATIVE) or (was is not None and was.get("pass") is True):
             found.setdefault(name.partition(":")[2] or name, []).append(name)
     return found
 
@@ -759,7 +759,12 @@ def _judge_run(folder: Path, runner: Runner, review: dict, name: str, members: l
             members_of = sorted((case for case, found in out.items()
                                  if found["home"] == home_id and found["group"] == group_id),
                                 key=lambda case: -(out[case]["share"] or 0.0))
-            group["pick"] = next((picks[case] for case in members_of if case in picks), None)
+            given = {case: picks[case] for case in members_of if case in picks}
+            if len(set(given.values())) > 1:
+                raise ReviewError(f"picks[{name}]: the cases of {home_id}'s {group_id} group disagree "
+                                  f"({', '.join(f'{case}: {pick}' for case, pick in given.items())}): "
+                                  "one pick counts for the group, keep one of them")
+            group["pick"] = next(iter(given.values()), None)
             for case in members_of:
                 out[case]["pick"] = group["pick"]
     verdict = decide({"fittedOn": head["fittedOn"]}, homes, pack_homes)
@@ -903,8 +908,9 @@ def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path
                    write_tunables: bool = False, package_dir: Path | None = CHECKED_PACKAGE) -> dict:
     """Module docstring. Nothing is written when a family is undecided, a key is not a tunable, or the new ledger and
     tunables would fail `settings_ledger.problems` against `package_dir` (None: not checked). `cap` defaults to the
-    `albedoCap` an earlier call recorded in review.json, then `ALBEDO_CAP`. Returns {verdicts, dropped, cap, overrides,
-    wroteTunables, notes}."""
+    `albedoCap` an earlier call recorded in review.json, then `ALBEDO_CAP`. Writes in this order: config/tunables.json
+    (with `write_tunables`), the ledger, then the overrides and review.json (`albedoCap`). Returns {verdicts, dropped,
+    cap, overrides, wroteTunables, notes}."""
     folder = Path(folder)
     review = load_review(folder)
     description = settings_ledger.load_json(ledger_path)["description"]
@@ -977,16 +983,18 @@ def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path
             raise ReviewError(f"the ledger would fail its check ({len(found)}):\n  " + "\n  ".join(found[:20])
                               + (f"\n  ... and {len(found) - 20} more" if len(found) > 20 else ""))
 
-    write_json(folder / OVERRIDES / "cap-only.json", {CAP_KEY: cap})
-    write_json(folder / OVERRIDES / "interaction.json", interaction)
-    review["albedoCap"] = cap
-    write_json(folder / REVIEW, review)
+    # the files the build checks first (tunables.json, then the ledger), then the ones only the review reads: a cut
+    # write leaves the checked pair to fix, never overrides and a cap that say more than the ledger does
     if new_text is not None:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=Path(tunables_path).parent, delete=False,
                                          suffix=".tmp") as file:
             file.write(new_text)
         os.replace(file.name, tunables_path)
     settings_ledger.save(ledger_path, new_ledger, description)
+    write_json(folder / OVERRIDES / "cap-only.json", {CAP_KEY: cap})
+    write_json(folder / OVERRIDES / "interaction.json", interaction)
+    review["albedoCap"] = cap
+    write_json(folder / REVIEW, review)
     return {"verdicts": verdicts, "dropped": list(dropped), "cap": cap, "wroteTunables": write_tunables,
             "overrides": {"cap-only": str(folder / OVERRIDES / "cap-only.json"),
                           "interaction": str(folder / OVERRIDES / "interaction.json")}, "notes": notes}

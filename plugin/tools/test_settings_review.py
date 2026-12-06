@@ -662,14 +662,14 @@ def test_BL_135_mark_flip_pass_to_fail_only():
 
 
 def test_BL_135_comparative_noise_mark_counts():
-    """`noise:` and `nightW:` exist only in a summary made with --previous (the family's, against the baseline run), so
-    the baseline's summary lacks them: a failing one is a defect; one the baseline fails too is not."""
+    """`noise:` and `nightW:` compare `other`'s run with the baseline's run: a failing one is a defect whatever the
+    baseline's summary says of its own marks of that name (a lamp case's, against its glow-off render)."""
     baseline = checks_of({"tm5:a": True, "noise:lamp": False, "noise:lamp2": True})
     other = checks_of({"tm5:a": True, "noise:a": False, "noise:b": True, "nightW:n": False, "noise:lamp": False,
                        "noise:lamp2": False})
     other["checks"]["noise:nofigures"] = {"value": None, "bar": None, "pass": False}  # its render is missing
     assert settings_review.mark_defects(baseline, other) == {"a": ["noise:a"], "n": ["nightW:n"],
-                                                             "lamp2": ["noise:lamp2"]}
+                                                             "lamp": ["noise:lamp"], "lamp2": ["noise:lamp2"]}
 
 
 def test_BL_135_home_of_reads_the_hash_of_the_case():
@@ -961,6 +961,23 @@ def test_BL_135_judge_uses_the_threshold_of_review_json_and_the_picks(tmp_path):
         folder.judge(ledger, pack)
 
 
+def test_BL_135_picks_inside_one_group_must_agree(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True), "beta-view2": ("bedroom", True),
+             "beta-night": ("bedroom", False)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    folder.add_run("adaptation", list(cases), marks_all(cases), differs=("beta", "beta-view2", "beta-night"))
+    ledger = [fitted_record("tone.adaptation", "adaptation", ["example7"])]
+    folder.save(picks={"adaptation": {"beta": "today", "beta-view2": "same"}})
+    with pytest.raises(ReviewError, match=r"bedroom.*day.*beta: today.*beta-view2: same"):
+        folder.judge(ledger, ["alpha"])
+    assert "judged" not in read_review_json(folder.folder)  # nothing was written
+
+    folder.save(picks={"adaptation": {"beta": "same", "beta-view2": "same", "beta-night": "today"}})
+    judged = folder.judge(ledger, ["alpha"])["adaptation"]  # agreeing picks, and another group's, are fine
+    assert judged["homes"]["bedroom"]["groups"] == {"day": {"visible": True, "pick": "same"},
+                                                    "night": {"visible": True, "pick": "today"}}
+
+
 def test_BL_135_judge_resummarises_a_summary_made_against_another_baseline(tmp_path):
     cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
     folder = Folder(tmp_path, cases, marks_all(cases))
@@ -1096,6 +1113,23 @@ def test_BL_135_judge_an_interaction_run_against_cap_only(tmp_path):
     assert read_review_json(folder.folder)["judged"]["interaction"] == entry
 
 
+def test_BL_135_cap_onlys_own_noise_mark_does_not_excuse_the_interaction_run(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    # the cap-only summary was made --previous the baseline: its noise:alpha is cap-only against the baseline, and fails
+    folder.add_run("cap-only", list(cases), {**marks_all(cases), "noise:alpha": False})
+    folder.add_run("interaction", list(cases), {})
+    (folder.folder / "runs" / "interaction.summary.json").unlink()
+    ledger = [dict(fitted_record("tone.adaptation", "adaptation", ["example7"]), verdict="dropped")]
+
+    def runner(argv):  # the interaction run against cap-only: its noise:alpha fails too, and beta's tm5
+        return 1, json.dumps(checks_of({**marks_all(cases), "noise:alpha": False, "tm5:beta": False}))
+
+    entry = folder.judge(ledger, ["alpha"], runner, baseline="cap-only")["interaction"]
+    assert entry["cases"]["alpha"]["marks"] == ["noise:alpha"]  # two different comparisons: not masked
+    assert entry["outcome"] == "kept"  # example7 and bedroom (not fitted on) both show a defect
+
+
 def test_BL_135_judge_an_interaction_run_needs_a_dropped_setting(tmp_path):
     folder = Folder(tmp_path, {"alpha": ("example7", True)}, {})
     folder.add_run("cap-only", ["alpha"], {})
@@ -1217,7 +1251,7 @@ def test_BL_135_a_decision_only_settles_a_conflict(tmp_path):
                                   "sky-texture-gain": "kept"}  # the rule decides but a conflict
 
 
-def test_BL_135_kept_feature_never_dropped(tmp_path):
+def test_BL_135_AC_11_4_kept_feature_never_dropped(tmp_path):
     """AC-11-4: a lamp that is on glows; the feature stays whatever a run or a decision says (spec §3)."""
     glow = next(rec for rec in LEDGER if rec["key"] == "lamps.glow")
     inconsistent = dict(glow, test="off-run")  # a kept-feature record that is also named for an off-run
@@ -1234,6 +1268,23 @@ def test_BL_135_kept_feature_never_dropped(tmp_path):
     assert json.loads(tunables_path.read_text(encoding="utf-8"))["lamps"] == {"glow": 1}
     assert "lamps.glow" not in json.loads((folder / "overrides" / "interaction.json").read_text(encoding="utf-8"))
     assert "lamp-glow" not in result["verdicts"]
+
+
+def test_BL_135_apply_writes_the_checked_files_before_the_overrides(tmp_path, monkeypatch):
+    judged = {"adaptation": outcome("adaptation", "dropped"), "night-clamp": outcome("night-clamp", "kept"),
+              "sky-bounce": outcome("sky-bounce", "kept"), "sky-texture-gain": outcome("gain", "kept")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged)
+
+    def cut(path, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(settings_review, "write_json", cut)  # the overrides and review.json cannot be written
+    with pytest.raises(OSError):
+        settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
+    assert json.loads(tunables_path.read_text(encoding="utf-8"))["tone"]["adaptation"] == 1  # the pair was written
+    assert records_of(ledger_path)["tone.adaptation"]["verdict"] == "dropped"
+    assert records_of(ledger_path)["tone.adaptation"]["value"] == 1
+    assert not (folder / "overrides").exists() and "albedoCap" not in read_review_json(folder)
 
 
 def test_BL_135_apply_write_tunables_sets_the_dropped_defaults(tmp_path):

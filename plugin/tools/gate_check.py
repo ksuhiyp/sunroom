@@ -56,7 +56,8 @@ JDK = Path.home() / ".local" / "opt" / "jdk-21.0.13+9"  # Gradle runs on Temurin
 PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/tools/test_look_pages.py",
                 "plugin/tools/test_lamp_views.py", "plugin/tools/test_gate_page.py", "plugin/tools/test_gate_check.py",
                 "plugin/tools/test_freeze_home.py", "plugin/tools/test_eye_questions.py",
-                "plugin/tools/test_subject_check.py", "plugin/tools/test_verdict_page.py")
+                "plugin/tools/test_subject_check.py", "plugin/tools/test_verdict_page.py",
+                "plugin/tools/test_settings_ledger.py")
 NODE_TEST = "plugin/tools/test_verdict_page_js.mjs"  # the verdict page's answer state (`node --test`)
 WINDOWS_CLASSES = ("AlignmentWinTest", "SunShadowWinTest", "GpuPhotoWinTest")
 CHECK_PARTS = ("lens", "denoise", "m3-golden", "win_e2e")

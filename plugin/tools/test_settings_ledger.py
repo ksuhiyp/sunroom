@@ -1,0 +1,146 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""The settings ledger (BL-135; Phase 2 Plan 9 part 3, spec 2026-12-06 §3): one record per renderer setting with its
+group and source, every tunable and every module-level number of the renderer covered."""
+import copy
+import json
+from pathlib import Path
+
+import settings_ledger
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def record(key, value, group=1, **extra):
+    rec = {"key": key, "where": "tunables", "side": "render", "group": group, "value": value, "default": None,
+           "defaultSource": None, "source": "docs/decisions.md, 6 Dec 2026", "fittedOn": None, "test": "none",
+           "verdict": None, "evidence": None}
+    rec.update(extra)
+    return rec
+
+
+def fitted(key, value, **extra):
+    rec = record(key, value, group=4, default=0, defaultSource="the code path off", test="off-run",
+                 family="a-family", scope="all")
+    rec.update(extra)
+    return rec
+
+
+def code(module, name, value, group=5):
+    return record(f"{module}.{name}", value, group, where=f"code:sunroom_render.{module}.{name}")
+
+
+def empty_package(tmp_path):
+    package = tmp_path / "sunroom_render"
+    package.mkdir()
+    return package
+
+
+def test_BL_135_every_tunable_leaf_has_one_record(tmp_path):
+    package = empty_package(tmp_path)
+    tunables = {"tone": {"key": 0.18, "adaptation": 0.816}, "checks": {"a": 1, "b": {"c": 2}},
+                "sky": {"elevationFactors": {"0": 0.08, "0.1": 0.09}}}
+    ledger = [record("tone.key", 0.18), record("checks", tunables["checks"]),
+              record("sky.elevationFactors", tunables["sky"]["elevationFactors"])]
+    problems = settings_ledger.problems(ledger, tunables, package)
+    assert len(problems) == 1 and "tone.adaptation" in problems[0]
+
+    twice = ledger + [record("tone.adaptation", 0.816), record("checks.b", {"c": 2})]
+    problems = settings_ledger.problems(twice, tunables, package)
+    assert len(problems) == 1 and "checks.b.c" in problems[0]
+
+    assert settings_ledger.problems(ledger + [record("tone.adaptation", 0.816)], tunables, package) == []
+
+
+def test_BL_135_a_record_value_matches_its_tunable(tmp_path):
+    package = empty_package(tmp_path)
+    tunables = {"tone": {"key": 0.18}}
+    problems = settings_ledger.problems([record("tone.key", 0.2)], tunables, package)
+    assert len(problems) == 1 and "tone.key" in problems[0]
+    problems = settings_ledger.problems([record("tone.key", 0.18), record("tone.gone", 1)], tunables, package)
+    assert len(problems) == 1 and "tone.gone" in problems[0]
+
+
+def test_BL_135_every_module_number_has_a_record(tmp_path):
+    package = empty_package(tmp_path)
+    (package / "mod.py").write_text(
+        'X = 3\n_Y = -1e-4\nNAME = "text"\nNOTHING = None\nPAIR: tuple = (1, 2.5)\nA, B = 0, 1\n'
+        'def f():\n    INSIDE = 7\n    return INSIDE\n', encoding="utf-8")
+    problems = settings_ledger.problems([], {}, package)
+    assert sorted(problems) == sorted(f"sunroom_render.mod.{name}: a module-level number with no ledger record"
+                                      for name in ("X", "_Y", "PAIR", "A", "B"))
+    ledger = [code("mod", "X", 3), code("mod", "_Y", -1e-4), code("mod", "PAIR", [1, 2.5]), code("mod", "A", 0),
+              code("mod", "B", 1)]
+    assert settings_ledger.problems(ledger, {}, package) == []
+    wrong = copy.deepcopy(ledger)
+    wrong[0]["value"] = 4
+    problems = settings_ledger.problems(wrong, {}, package)
+    assert len(problems) == 1 and "mod.X" in problems[0]
+
+
+def test_BL_135_code_record_must_exist(tmp_path):
+    package = empty_package(tmp_path)
+    (package / "mod.py").write_text("X = 3\n", encoding="utf-8")
+    problems = settings_ledger.problems([code("mod", "X", 3), code("mod", "GONE", 1), code("other", "Z", 1)],
+                                        {}, package)
+    assert len(problems) == 2
+    assert any("mod.GONE" in p for p in problems) and any("other.Z" in p for p in problems)
+
+
+def test_BL_135_group4_needs_default_source_fitted_family_scope(tmp_path):
+    package = empty_package(tmp_path)
+    tunables = {"roughnessFloor": 0.05}
+    assert settings_ledger.problems([fitted("roughnessFloor", 0.05)], tunables, package) == []
+    for field, bad in (("default", None), ("defaultSource", ""), ("family", None), ("scope", "dusk"),
+                       ("test", "none")):
+        rec = fitted("roughnessFloor", 0.05, **{field: bad})
+        problems = settings_ledger.problems([rec], tunables, package)
+        assert problems and all("roughnessFloor" in p for p in problems), field
+        assert any(field in p for p in problems), field
+    rec = fitted("roughnessFloor", 0.05)
+    del rec["fittedOn"]
+    assert any("fittedOn" in p for p in settings_ledger.problems([rec], tunables, package))
+    # a feature a requirement asks for is kept, not rendered off
+    feature = fitted("roughnessFloor", 0.05, test="none", verdict="kept-feature")
+    assert settings_ledger.problems([feature], tunables, package) == []
+    # family and scope belong to group 4 only
+    problems = settings_ledger.problems([record("roughnessFloor", 0.05, family="x")], tunables, package)
+    assert len(problems) == 1 and "family" in problems[0]
+
+
+def test_BL_135_fitted_on_names_known_homes(tmp_path):
+    package = empty_package(tmp_path)
+    tunables = {"roughnessFloor": 0.05}
+    rec = fitted("roughnessFloor", 0.05, fittedOn=["example7", "nowhere"])
+    problems = settings_ledger.problems([rec], tunables, package, homes={"example7"})
+    assert len(problems) == 1 and "nowhere" in problems[0]
+    assert settings_ledger.problems([rec], tunables, package) == []  # no home list: not checked
+
+
+def test_BL_135_every_record_has_a_source(tmp_path):
+    package = empty_package(tmp_path)
+    tunables = {"tone": {"key": 0.18}}
+    for bad in (None, "", "   "):
+        problems = settings_ledger.problems([record("tone.key", 0.18, source=bad)], tunables, package)
+        assert len(problems) == 1 and "source" in problems[0]
+    for field, bad in (("group", 6), ("side", "both"), ("verdict", "maybe"), ("where", "elsewhere")):
+        problems = settings_ledger.problems([record("tone.key", 0.18, **{field: bad})], tunables, package)
+        assert problems and any(field in p for p in problems), field
+    problems = settings_ledger.problems([record("tone.key", 0.18, extra=1)], tunables, package)
+    assert len(problems) == 1 and "extra" in problems[0]
+
+
+def test_BL_135_cli_names_an_uncovered_tunable(tmp_path, capsys):
+    tunables = settings_ledger.load_json(REPO / "config" / "tunables.json")
+    tunables["tone"]["dummyKey"] = 1
+    scratch = tmp_path / "tunables.json"
+    scratch.write_text(json.dumps(tunables), encoding="utf-8")
+    assert settings_ledger.main(["--tunables", str(scratch)]) == 1
+    assert "tone.dummyKey" in capsys.readouterr().out
+
+
+def test_BL_135_repo_ledger_is_valid():
+    ledger = settings_ledger.load(REPO / "config" / "settings-ledger.json")
+    tunables = settings_ledger.load_json(REPO / "config" / "tunables.json")
+    problems = settings_ledger.problems(ledger, tunables, REPO / "render-core" / "sunroom_render",
+                                        homes=settings_ledger.known_homes(REPO))
+    assert problems == []

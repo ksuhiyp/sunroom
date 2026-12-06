@@ -196,6 +196,22 @@ val validateTestPackages = tasks.register<Exec>("validateTestPackages") {
 }
 tasks.check { dependsOn(validateTestPackages) }
 
+// BL-135: every setting of config/tunables.json and every module-level number of the renderer has a record in
+// config/settings-ledger.json with its group and source (tools/settings_ledger.py, standard library only).
+val checkSettingsLedger = tasks.register<Exec>("checkSettingsLedger") {
+    description = "Checks config/settings-ledger.json against config/tunables.json and the renderer's code (BL-135)."
+    group = "verification"
+    workingDir = projectDir
+    doFirst {
+        val python = rootDir.resolve("../.venv/bin/python")
+        require(python.canExecute()) {
+            "No ${python.normalize()}: create the repo's .venv (CLAUDE.md, Commands: Python tools)"
+        }
+        commandLine(python.path, projectDir.resolve("tools/settings_ledger.py").path)
+    }
+}
+tasks.check { dependsOn(checkSettingsLedger) }
+
 // windowsTest: JUnit tests of code that builds Java 3D nodes. Java 3D refuses headless mode, so they
 // cannot run in the WSL `test` task. tools/windows_test.sh runs them in SH3D's own Java on the Windows
 // desktop. `build` does not run them; run `./gradlew windowsTest`.

@@ -2,13 +2,14 @@
 """The settings review: every fitted setting of the ledger rendered at its default beside today's (BL-135; Phase 2
 Plan 9 part 3, spec 2026-12-06 §5.2).
 
-    render-core/.venv/bin/python plugin/tools/settings_review.py init [--folder F] SOURCE
+    render-core/.venv/bin/python plugin/tools/settings_review.py init [--folder F] [--family NAME] SOURCE
     render-core/.venv/bin/python plugin/tools/settings_review.py run --folder F [--families A,B] [--extra NAME=FILE]...
 
 `init` copies every `SOURCE/<case>/` (the package, its `.glb` and `case.json`, as `ComparisonWinTest` leaves them in
 `plugin/build/windows-out/compare`) into `F/packages/<case>/` and prints `F`. `F` is a new
 `%LOCALAPPDATA%\\Sunroom\\compare\\settings-<yyyyMMdd-HHmmss>\\` unless `--folder` names one; a second `init` adds the
-cases of another export (the pack's, then the review homes') and never replaces a case `F` holds.
+cases of another export (the pack's, then the review homes') and never replaces a case `F` holds. With `--family NAME`
+the cases go to `F/packages-<NAME>/` instead: the export for a family the exporter clamps (below).
 
 `run` renders, one `compare.py` run each and in this order, the baseline (today's settings), `seed` (the baseline again
 with `--seed 7`: how far two seeds of the same setting differ), each fitted family of the ledger (`--families` names
@@ -29,8 +30,16 @@ dict value (a leaf only: a dict would replace its branch unchecked) or a family 
 values stops the review with the key or family named. A family whose keys are the package's own (`PACKAGE_KEYS`:
 `sky.textureGain`, the exporter's gain, which the renderer does not read) renders `F/packages-<family>/`, the cases with
 a sky texture copied by `package_copy` with `environment.sky.texture.gain` changed, and gets no `--tunables`. The family
-is applied by its keys, not by the ledger's `side`: `roughnessFloor` has side `export` but the renderer reads it too
-(`materials.py`), so its family is an ordinary `--tunables` run.
+is applied by its keys, not by the ledger's `side`.
+
+A family with a key in `EXPORT_CLAMPED` (`roughnessFloor`, R9) is clamped twice: by the exporter, into the glb's
+roughnessFactor, and by the renderer (`materials.py`). `--tunables` alone cannot undo the exporter's clamp (the
+unclamped value is not in the package), so such a family renders packages exported with the key at its default, in
+`F/packages-<family>/` (and still with its `--tunables`, so the renderer's clamp is off too):
+`windows_test.sh --select ComparisonWinTest -Dsunroom.compare.exportOverrides=roughnessFloor=0` (and again with
+`-Dsunroom.compare.review=true`), each followed by `init --folder F --family roughness-floor
+plugin/build/windows-out/compare`. `init --family` checks every case's `case.json` `exportOverrides`; `run` refuses
+the family, before any render, while `packages-<family>/` is missing or lacks a case of the family's scope.
 
 `F/review.json` is `{"runs": {<name>: {"run": <WSL path of the run folder, null when compare.py printed none>,
 "status": "complete" | "incomplete", "failedCases": [...], "override": {...}, "cases": [...]}}}` (other top-level keys,
@@ -66,6 +75,7 @@ RUNS = "runs"
 REVIEW = "review.json"
 PACKAGE_KEYS = {"sky.textureGain"}  # ledger keys the exporter writes into the package: applied by `package_copy`
 RESERVED = ("baseline", "seed")  # run names that are not families
+EXPORT_CLAMPED = {"roughnessFloor"}  # ledger keys the exporter applies too (R9): the family needs a re-exported package
 
 
 class ReviewError(Exception):
@@ -98,13 +108,53 @@ def write_json(path: Path, data) -> None:
 
 # ---- init ----
 
-def init(source: Path, folder: Path) -> list[str]:
+def needs_reexport(members: list[dict]) -> bool:
+    """Whether a family's run needs packages exported with its keys at their defaults (`EXPORT_CLAMPED`)."""
+    return any(member["key"] in EXPORT_CLAMPED for member in members)
+
+
+def export_flags(members: list[dict]) -> str:
+    """`-Dsunroom.compare.exportOverrides`'s value for a family: `KEY=DEFAULT` for each of its exporter-clamped keys."""
+    return ",".join(f"{member['key']}={json.dumps(member['default'])}" for member in members
+                    if member["key"] in EXPORT_CLAMPED)
+
+
+def reexport_steps(name: str, members: list[dict], folder: Path) -> str:
+    """What to do for a family whose packages are missing."""
+    return (f"export with `plugin/tools/windows_test.sh --select ComparisonWinTest "
+            f"-Dsunroom.compare.exportOverrides={export_flags(members)}` (and again with -Dsunroom.compare.review=true "
+            f"for the review homes), then `settings_review.py init --folder {folder} --family {name} "
+            f"plugin/build/windows-out/compare` after each; or run the other families only, with --families")
+
+
+def _reexport_family(family: str, ledger: list[dict]) -> list[dict]:
+    """The records of a family `init --family` may copy packages for. ReviewError for one that is not a family or whose
+    run needs no re-export."""
+    fitted = fitted_families(ledger)
+    if family not in fitted:
+        raise ReviewError(f"no such family: {family}; the families that need a re-export: "
+                          f"{', '.join(name for name, members in fitted.items() if needs_reexport(members)) or 'none'}")
+    if not needs_reexport(fitted[family]):
+        raise ReviewError(f"{family}: its run needs no re-export (no key of it is in EXPORT_CLAMPED): "
+                          "init copies the pack into packages/")
+    return fitted[family]
+
+
+def init(source: Path, folder: Path, family: str | None = None, ledger: list[dict] | None = None) -> list[str]:
     """Copies every `source/<case>/` that holds a case.json into `folder/packages/<case>/` and returns the case names.
-    ReviewError, with nothing copied, when `source` holds no case or `folder` already holds one of them."""
+    With `family` (a family of `ledger`, default the repo's, that needs a re-export) the cases go to
+    `folder/packages-<family>/`, after each case's `exportOverrides` (case.json) is checked to hold the family's
+    exporter-clamped keys at their defaults. ReviewError, with nothing copied, when `source` holds no case, `folder`
+    already holds one of them, the family cannot take them or a case was exported without the overrides."""
+    members = None
+    if family is not None:
+        members = _reexport_family(family, settings_ledger.load(LEDGER) if ledger is None else ledger)
     cases = sorted(path.parent for path in Path(source).glob("*/case.json"))
     if not cases:
         raise ReviewError(f"no case in {source} (no <case>/case.json): run ComparisonWinTest first")
-    target = Path(folder) / PACKAGES
+    if members is not None:
+        _check_exported_with(cases, family, members)
+    target = Path(folder) / (PACKAGES if family is None else f"{PACKAGES}-{family}")
     held = [case.name for case in cases if (target / case.name).exists()]
     if held:
         raise ReviewError(f"{', '.join(held)} already in {target}: init never replaces a case (delete the folder to "
@@ -116,6 +166,18 @@ def init(source: Path, folder: Path) -> list[str]:
         shutil.copytree(case, staging)
         os.replace(staging, target / case.name)
     return [case.name for case in cases]
+
+
+def _check_exported_with(cases: list[Path], family: str, members: list[dict]) -> None:
+    """Every case's case.json says the exporter ran with the family's exporter-clamped keys at their defaults."""
+    wanted = {member["key"]: member["default"] for member in members if member["key"] in EXPORT_CLAMPED}
+    for case in cases:
+        given = json.loads((case / "case.json").read_text(encoding="utf-8")).get("exportOverrides") or {}
+        for key, default in wanted.items():
+            if given.get(key) != default:
+                raise ReviewError(f"{case.name}: case.json has exportOverrides {given} but {family} needs "
+                                  f"{key}={default}: export with "
+                                  f"-Dsunroom.compare.exportOverrides={export_flags(members)}")
 
 
 def default_folder() -> Path:
@@ -254,6 +316,7 @@ class Spec:
     seed: int | None = None
     members: list[dict] = field(default_factory=list)  # a family's ledger records
     file: Path | None = None  # an extra's override file
+    reexport: bool = False  # renders packages-<name>/, exported with the family's keys at their defaults (R9)
 
     @property
     def ids(self) -> list[str]:
@@ -281,13 +344,15 @@ def build_specs(cases: list[ReviewCase], fitted: dict[str, list[dict]], chosen: 
         if not scoped:
             raise ReviewError(f"{name}: no case in the {members[0]['scope']} scope"
                               + (" with a sky texture" if package else ""))
-        specs.append(Spec(name, "package" if package else "tunables", scoped, members=members))
+        specs.append(Spec(name, "package" if package else "tunables", scoped, members=members,
+                          reexport=needs_reexport(members)))
     specs += [Spec(name, "extra", cases, file=Path(path)) for name, path in extras.items()]
     return specs
 
 
-def resolve_override(spec: Spec, tunables: dict) -> dict:
-    """What a run changes, checked against the tunables (ReviewError, nothing rendered yet, when it cannot apply)."""
+def resolve_override(spec: Spec, tunables: dict, folder: Path) -> dict:
+    """What a run changes, checked against the tunables, and for a family that needs a re-export its packages checked in
+    `folder` (ReviewError, nothing rendered yet, when it cannot apply)."""
     if spec.kind in ("baseline", "seed"):
         return {}
     if spec.kind == "extra":
@@ -296,7 +361,26 @@ def resolve_override(spec: Spec, tunables: dict) -> dict:
     if spec.kind == "package" and not keys <= PACKAGE_KEYS:
         raise ReviewError(f"{spec.name}: holds both package keys ({', '.join(sorted(keys & PACKAGE_KEYS))}) and "
                           f"renderer keys ({', '.join(sorted(keys - PACKAGE_KEYS))}): one run cannot apply both")
-    return family_override(spec.name, spec.members, tunables)
+    override = family_override(spec.name, spec.members, tunables)
+    if spec.reexport:
+        _check_reexported(spec, folder)
+    return override
+
+
+def _check_reexported(spec: Spec, folder: Path) -> None:
+    """`packages-<family>/` holds every case of the family's scope (`init --family` put them there)."""
+    root = folder / f"{PACKAGES}-{spec.name}"
+    steps = reexport_steps(spec.name, spec.members, folder)
+    if not root.is_dir():
+        raise ReviewError(f"{spec.name}: its keys are applied by the exporter, so it renders packages exported with "
+                          f"{export_flags(spec.members)}, and {root} is missing: {steps}")
+    try:
+        held = {case.id for case in compare.read_cases(root, convert=Path)}
+    except RuntimeError as error:
+        raise ReviewError(f"{root}: {error}") from error
+    lacking = [case for case in spec.ids if case not in held]
+    if lacking:
+        raise ReviewError(f"{spec.name}: {root} lacks {', '.join(lacking)}: {steps}")
 
 
 def load_review(folder: Path) -> dict:
@@ -339,7 +423,7 @@ def run_review(folder: Path, runner: Runner, ledger: list[dict], tunables: dict,
     specs = build_specs(cases, fitted, list(fitted) if families is None else families, extras or {})
     review = load_review(folder)
     runs = review["runs"]
-    overrides = {spec.name: resolve_override(spec, tunables)
+    overrides = {spec.name: resolve_override(spec, tunables, folder)
                  for spec in specs if not is_complete(runs.get(spec.name), spec)}
     for spec in specs:
         entry = runs.get(spec.name)
@@ -359,7 +443,7 @@ def run_review(folder: Path, runner: Runner, ledger: list[dict], tunables: dict,
 
 def _render(folder: Path, runner: Runner, spec: Spec, override: dict) -> dict:
     """One compare.py run of `spec`; the review's record of it."""
-    root, tunables_file = folder / PACKAGES, None
+    root, tunables_file = folder / (f"{PACKAGES}-{spec.name}" if spec.reexport else PACKAGES), None
     if spec.kind in ("tunables", "package"):
         tunables_file = folder / OVERRIDES / f"{spec.name}.json"
         write_json(tunables_file, override)
@@ -414,6 +498,10 @@ def main(argv=None, runner: Runner = run_compare) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     init_parser = commands.add_parser("init", help="copy the exported case folders of SOURCE into the review folder")
     init_parser.add_argument("source", metavar="SOURCE", help="a folder of <case>/ folders (WSL or Windows path)")
+    init_parser.add_argument("--family", metavar="NAME",
+                             help="the cases are exports for this family, which the exporter clamps (R9): they go to "
+                                  "packages-NAME/, and each case.json must say it was exported with the family's keys "
+                                  "at their defaults (-Dsunroom.compare.exportOverrides)")
     init_parser.add_argument("--folder", metavar="F", help="the review folder (default: a new settings-<time> folder "
                                                            "under %%LOCALAPPDATA%%\\Sunroom\\compare)")
     run_parser = commands.add_parser("run", help="the baseline, a seed run and one run per fitted family")
@@ -425,7 +513,7 @@ def main(argv=None, runner: Runner = run_compare) -> int:
     try:
         if args.command == "init":
             folder = compare.local_path(args.folder) if args.folder else default_folder()
-            copied = init(compare.local_path(args.source), folder)
+            copied = init(compare.local_path(args.source), folder, args.family)
             log(f"{len(copied)} case(s) copied: {', '.join(copied)}")
             print(folder)
             return 0

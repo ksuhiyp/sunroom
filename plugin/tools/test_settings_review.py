@@ -29,6 +29,9 @@ def record(key, value, default, family, scope="all", side="render"):
             "verdict": None, "evidence": None, "family": family, "scope": scope}
 
 
+ROUGHNESS = record("roughnessFloor", 0.05, 0, "roughness-floor", side="export")  # applied by the exporter too (R9)
+FLOOR_OFF = {"roughnessFloor": 0.0}  # what ComparisonWinTest writes to case.json for -D...exportOverrides=roughnessFloor=0
+
 LEDGER = [
     record("tone.adaptation", 0.816, 1, "adaptation"),
     record("render.radianceClampNight", 1600, 90000, "night-clamp", "night"),
@@ -44,12 +47,15 @@ LEDGER = [
 ]
 
 
-def make_case(root: Path, case_id: str, sun: bool = True, texture: bool = True) -> Path:
-    """An exported case folder: case.json, the package and its glb."""
+def make_case(root: Path, case_id: str, sun: bool = True, texture: bool = True, export_overrides=None) -> Path:
+    """An exported case folder: case.json (with `exportOverrides` when given, as ComparisonWinTest writes it), the
+    package and its glb."""
     folder = root / case_id
     folder.mkdir(parents=True)
-    (folder / "case.json").write_text(json.dumps({"id": case_id, "variant": "day" if sun else "night"}, indent=2),
-                                      encoding="utf-8")
+    info = {"id": case_id, "variant": "day" if sun else "night"}
+    if export_overrides is not None:
+        info["exportOverrides"] = export_overrides
+    (folder / "case.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     sky = {"mode": "texture", "texture": {"image": 3, "xOffset": 0.0, "gain": 24281.0}} if texture \
         else {"mode": "physical", "groundAlbedo": [0.4, 0.4, 0.4]}
     package = {"contractVersion": "0.1.0", "gltf": {"uri": "scene.glb", "sha256": "ab" * 32},
@@ -304,6 +310,8 @@ def test_BL_135_the_real_ledgers_families_all_make_an_override_against_the_real_
     tunables = json.loads(settings_review.TUNABLES.read_text(encoding="utf-8"))
     families = settings_review.fitted_families(ledger)
     assert "sky-texture-gain" in families and "lamp-glow" not in families
+    assert [name for name, members in families.items() if settings_review.needs_reexport(members)] == \
+        ["roughness-floor"]  # R9: the keys the exporter applies into the package (EXPORT_CLAMPED)
     for name, members in families.items():
         override = settings_review.family_override(name, members, tunables)
         assert override, name
@@ -416,6 +424,127 @@ def test_BL_135_a_family_mixing_package_and_renderer_keys_is_an_error(review, tm
     ledger.append(record("render.radianceClamp", 90000, 1000, "sky-texture-gain"))  # a renderer key in that family
     with pytest.raises(ReviewError, match="sky-texture-gain.*both"):
         run_review(review, FakeCompare(tmp_path / "runs-out"), ledger=ledger, families=["sky-texture-gain"])
+
+
+# ---- a family the exporter clamps (R9) ----
+
+def reexport_review(tmp_path, with_packages=True, cases=("alpha", "alpha-night", "beta")):
+    """A review folder holding the pack, and packages-roughness-floor/ holding `cases` exported with the floor off."""
+    folder = tmp_path / "settings-test"
+    make_case(folder / "packages", "alpha")
+    make_case(folder / "packages", "alpha-night", sun=False)
+    make_case(folder / "packages", "beta", texture=False)
+    if with_packages:
+        for case in cases:
+            make_case(folder / "packages-roughness-floor", case, export_overrides=FLOOR_OFF)
+    return folder
+
+
+def test_BL_135_a_family_the_exporter_clamps_refuses_to_run_without_its_reexport(tmp_path):
+    folder = reexport_review(tmp_path, with_packages=False)
+    fake = FakeCompare(tmp_path / "runs-out")
+    with pytest.raises(ReviewError) as error:
+        run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=["roughness-floor"])
+    message = str(error.value)
+    assert "roughness-floor" in message and str(folder / "packages-roughness-floor") in message
+    assert "-Dsunroom.compare.exportOverrides=roughnessFloor=0" in message
+    assert "init" in message and "--family roughness-floor" in message
+    assert fake.calls == [] and not (folder / "review.json").exists()  # not even the baseline rendered
+
+
+def test_BL_135_a_reexported_family_renders_its_own_packages_with_its_override(tmp_path):
+    folder = reexport_review(tmp_path)
+    fake = FakeCompare(tmp_path / "runs-out")
+    result = run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=["roughness-floor"])
+
+    call = [c for c in fake.renders() if option(c, "--tag") == "settings-roughness-floor"][0]
+    assert option(call, "--cases-root") == str(folder / "packages-roughness-floor")
+    assert option(call, "--tunables") == str(folder / "overrides" / "roughness-floor.json")  # the renderer's clamp off too
+    assert json.loads((folder / "overrides" / "roughness-floor.json").read_text()) == {"roughnessFloor": 0}
+    assert option(call, "--cases").split(",") == ["alpha", "alpha-night", "beta"]
+    assert result["runs"]["roughness-floor"]["status"] == "complete"
+    baseline = [c for c in fake.renders() if option(c, "--tag") == "settings-baseline"][0]
+    assert option(baseline, "--cases-root") == str(folder / "packages")  # the baseline is the pack as exported today
+    summary = [c for c in fake.summaries() if "roughness-floor" in option(c, "--summary")][0]
+    assert option(summary, "--previous") == result["runs"]["baseline"]["run"]
+
+
+def test_BL_135_a_reexported_family_needs_every_case_of_its_scope(tmp_path):
+    folder = reexport_review(tmp_path, cases=("alpha", "beta"))  # the night case was not re-exported
+    fake = FakeCompare(tmp_path / "runs-out")
+    with pytest.raises(ReviewError, match="alpha-night") as error:
+        run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=["roughness-floor"])
+    assert "--family roughness-floor" in str(error.value)
+    assert fake.calls == []
+
+
+def test_BL_135_a_complete_reexported_run_is_skipped_without_its_packages(tmp_path):
+    folder = reexport_review(tmp_path)
+    run_review(folder, FakeCompare(tmp_path / "runs-out"), ledger=LEDGER + [ROUGHNESS], families=["roughness-floor"])
+    import shutil
+    shutil.rmtree(folder / "packages-roughness-floor")
+    again = FakeCompare(tmp_path / "runs-again")
+    run_review(folder, again, ledger=LEDGER + [ROUGHNESS], families=["roughness-floor"])
+    assert again.calls == []
+
+
+def test_BL_135_init_family_copies_into_the_familys_own_folder(tmp_path, capsys):
+    source = tmp_path / "windows-out" / "compare"
+    make_case(source, "alpha", export_overrides=FLOOR_OFF)
+    make_case(source, "beta", sun=False, export_overrides=FLOOR_OFF)
+    folder = tmp_path / "settings-x"
+
+    names = settings_review.init(source, folder, family="roughness-floor", ledger=LEDGER + [ROUGHNESS])
+
+    assert names == ["alpha", "beta"]
+    assert sorted(p.name for p in (folder / "packages-roughness-floor").iterdir()) == ["alpha", "beta"]
+    assert not (folder / "packages").exists()  # the pack's own folder is not touched
+    for name in ("case.json", "scene.glb", "scene.sh3d_render.json"):
+        assert (folder / "packages-roughness-floor" / "alpha" / name).read_bytes() == (source / "alpha" / name).read_bytes()
+    # a second export (the review homes) adds to it, and never replaces a case it holds
+    other = tmp_path / "review-export"
+    make_case(other, "bedroom", export_overrides=FLOOR_OFF)
+    settings_review.init(other, folder, family="roughness-floor", ledger=LEDGER + [ROUGHNESS])
+    assert sorted(p.name for p in (folder / "packages-roughness-floor").iterdir()) == ["alpha", "bedroom", "beta"]
+    with pytest.raises(ReviewError, match="alpha.*already"):
+        settings_review.init(source, folder, family="roughness-floor", ledger=LEDGER + [ROUGHNESS])
+
+
+def test_BL_135_init_family_refuses_an_unknown_family_and_one_that_needs_no_reexport(tmp_path):
+    source = tmp_path / "export"
+    make_case(source, "alpha", export_overrides=FLOOR_OFF)
+    ledger = LEDGER + [ROUGHNESS]
+    with pytest.raises(ReviewError, match="no-such-family.*roughness-floor"):
+        settings_review.init(source, tmp_path / "f1", family="no-such-family", ledger=ledger)
+    with pytest.raises(ReviewError, match="night-clamp.*no re-export"):
+        settings_review.init(source, tmp_path / "f2", family="night-clamp", ledger=ledger)
+    assert not (tmp_path / "f1").exists() and not (tmp_path / "f2").exists()
+
+
+def test_BL_135_init_family_refuses_a_source_exported_without_the_override(tmp_path):
+    source = tmp_path / "export"
+    make_case(source, "alpha", export_overrides=FLOOR_OFF)
+    make_case(source, "beta")  # a plain export: its roughness floor is today's
+    make_case(source, "gamma", export_overrides={"roughnessFloor": 0.05})
+    folder = tmp_path / "settings-x"
+    with pytest.raises(ReviewError, match="beta") as error:
+        settings_review.init(source, folder, family="roughness-floor", ledger=LEDGER + [ROUGHNESS])
+    assert "-Dsunroom.compare.exportOverrides=roughnessFloor=0" in str(error.value)
+    assert not (folder / "packages-roughness-floor").exists()  # nothing copied
+    (source / "beta").rename(tmp_path / "beta-aside")
+    with pytest.raises(ReviewError, match="gamma"):
+        settings_review.init(source, folder, family="roughness-floor", ledger=LEDGER + [ROUGHNESS])
+
+
+def test_BL_135_init_family_on_the_command_line_reads_the_real_ledger(tmp_path, capsys):
+    source = tmp_path / "export"
+    make_case(source, "alpha", export_overrides=FLOOR_OFF)
+    folder = tmp_path / "settings-x"
+    assert settings_review.main(["init", "--folder", str(folder), "--family", "roughness-floor", str(source)]) == 0
+    assert capsys.readouterr().out.strip() == str(folder)
+    assert (folder / "packages-roughness-floor" / "alpha" / "case.json").is_file()
+    with pytest.raises(SystemExit, match="no-such-family"):
+        settings_review.main(["init", "--folder", str(folder), "--family", "no-such-family", str(source)])
 
 
 # ---- init ----

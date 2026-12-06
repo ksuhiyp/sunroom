@@ -59,16 +59,30 @@ ten cases are one home); a home's cases are in a day or a night group by their s
 `compare.py --summary` that passes in the baseline and fails in the family's run (`mark_defects`; the comparative
 `noise:` and `nightW:` marks, which only a summary made with --previous holds, count whenever the family's summary
 fails them: they measure the family's run against the baseline run, whatever the baseline's own summary says), or
-Suhayb's blind pick `today` for a pair of that home. A case is visible when at least `VISIBLE_SHARE` of its
-pixels differ from the baseline's by more than `threshold` (ΔE00, `review.json` "threshold", else 3.0). `judge` writes
+Suhayb's blind pick `today` for a pair of that home. A case's **share** is the fraction of its pixels that differ from
+the baseline's by more than `threshold` (ΔE00, `review.json` "threshold", else 3.0, at full resolution); its **floor**
+is its repeat noise (below); it is visible when its **excess**, the share minus the floor, is at least `VISIBLE_SHARE`
+(R17: some cases are not repeatable under one seed on the GPU, and differ from the baseline by up to half their pixels
+whatever a family changes; the seed run is no floor, for another seed decorrelates every light path). `judge` writes
 
     review.json "judged"[family] = {"against": "baseline", "againstRun": <its run folder>, "run": <the family's>,
         "threshold": 3.0, "fittedOn": [home ids], "outcome": ..., "cases": {case: {"home", "group": "day"|"night",
-        "share": float|None, "visible", "marks": [mark names], "seedNoise": [mark names], "pick": <its group's pick>|None,
-        "incomplete"}},
+        "share": float|None, "floor": float, "excess": float|None (share - floor), "visible", "marks": [mark names],
+        "seedNoise": [mark names], "pick": <its group's pick>|None, "incomplete"}},
         "homes": {home: {"marks": [...], "incomplete": bool, "groups": {"day": {"visible", "pick"}, ...}}}}
 
-(`decide` reads `homes` as it stands there) with the outcome `kept`, `incomplete` (a home's run or image is missing),
+(`decide` reads `homes` as it stands there) and, for the floors,
+
+    review.json "noiseFloor" = {"threshold": 3.0, "runs": [the family runs used], "seedShares": {case: the seed run's
+        share against the baseline}, "cases": {case: floor}}
+
+A case's floor is the median, over the family runs, of its share against the `baseline` run; the family runs are the
+complete runs of the ledger's families (`family_runs`: not `baseline`, not the seed run, not an `--extra` or another
+run such as `cap-only` and `interaction`), and a case held by fewer than 3 of them has floor 0.0. Judging against
+another baseline (`cap-only`) uses the same floors. The block is made again when its threshold or run list is not those
+of the judging call, else kept as it is (a run rendered again under its old name does not change the list: delete the
+block then); one call computes each share once, and none is computed while the seed run is missing. The outcome is
+`kept`, `incomplete` (a home's run or image is missing),
 `needs-picks` (a home not fitted on has a visible group, no mark defect and no pick: Task 9 asks the pair), `conflict`
 (not kept, at least two homes with mark defects: Suhayb's keep or drop, `decisions[family]`) or `dropped`; an outcome
 `incomplete` of a family not run or run incompletely carries a `reason` instead of cases and homes. Seed noise (R11): a
@@ -88,12 +102,12 @@ when it is not of the run in `review.json` or was not made with `--previous` the
 
 `pairs` asks Suhayb the pictures `judge` could not settle: one blind pair per `needs-picks` family's (home, day or night)
 group of a home it was not fitted on that is visible and has no pick (`groups_needing_picks`, the very test `decide`
-uses), from the group's case with the largest share (a home's second view adds no pair: its pick counts for the group),
-and, for each `conflict` family, one pair of the largest-share case of each home with a mark defect, unless that
-case's group has a pick already or the case differs by less than `VISIBLE_SHARE` (two near-identical pictures are no
-question: `pairs` lists such a home in its output's `notPaired` as {family, home, reason} and logs it, and the conflict
-is put to Suhayb as a plain question). The pairs are sorted by share, biggest first, and a round holds at most `--max` (40: the
-rest wait for the next round). A round is `F/pairs-<N>/` (N the next free number, or `--round N` for a new one):
+uses), from the group's case with the largest excess (a home's second view adds no pair: its pick counts for the group),
+and, for each `conflict` family, one pair of the largest-excess case of each home with a mark defect, unless that
+case's group has a pick already or its excess is below `VISIBLE_SHARE` (two near-identical pictures, or two that differ
+by the case's own repeat noise, are no question: `pairs` lists such a home in its output's `notPaired` as {family, home,
+reason} and logs it, and the conflict is put to Suhayb as a plain question). The pairs are sorted by excess, biggest
+first, and a round holds at most `--max` (40: the rest wait for the next round). A round is `F/pairs-<N>/` (N the next free number, or `--round N` for a new one):
 `<family>--<case>/gpu/final.png` (today's render: the run the family was judged against) and
 `<family>--<case>/default/final.png` (the family's own), copies; `bank.json` (`"mode": "settings"`, `"run": "pairs-<N>"`,
 one picture per pair titled "Two versions of one room", one `pair` question `<family>--<case>` against `default`, "Which
@@ -119,6 +133,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -139,7 +154,7 @@ REPO = Path(__file__).resolve().parents[2]
 LEDGER = REPO / "config" / "settings-ledger.json"
 TUNABLES = compare.TUNABLES
 COMPARE = Path(__file__).with_name("compare.py")
-SEED = 7  # the seed run's `--seed`: any number but LuxCore's own default; the rule's noise floor is measured with it
+SEED = 7  # the seed run's `--seed`: any number but LuxCore's own default; it measures the seed noise of the marks (R11)
 SCOPES = ("all", "day", "night")
 PACKAGES = "packages"
 OVERRIDES = "overrides"
@@ -151,8 +166,10 @@ RESERVED = ("baseline", SEED_RUN)  # run names that are not families
 EXPORT_CLAMPED = {"roughnessFloor"}  # ledger keys the exporter applies too (R9): the family needs a re-exported package
 GATE_CRITERIA = REPO / "config" / "gate-criteria.json"
 CHECKED_PACKAGE = settings_ledger.PACKAGE  # the renderer's package `apply` checks the ledger against (None: not checked)
-DELTA_E_THRESHOLD = 3.0  # ΔE00 above which a pixel differs: `review.json` "threshold" replaces it (the seed check, Task 11)
-VISIBLE_SHARE = 0.01  # the spec's 1 % (§4): a case differs visibly when this share of its pixels is above the threshold
+DELTA_E_THRESHOLD = 3.0  # ΔE00 above which a pixel differs: `review.json` "threshold" replaces it
+VISIBLE_SHARE = 0.01  # the spec's 1 % (§4): a case differs visibly when this share of its pixels is above its noise floor
+NOISE_FLOOR = "noiseFloor"  # review.json's key for the per-case repeat-noise floors (R17)
+NOISE_FLOOR_MIN_RUNS = 3  # a case held by fewer family runs has no floor (0.0): a median of two is no measure of noise
 PICKS = ("today", "default", "same", "none")  # Suhayb's blind pick of a pair (`answers` writes them)
 COMPARATIVE = ("noise:", "nightW:")  # the marks made against the summary's --previous run, not against the summary's own
 INTERACTION = "interaction"  # the run of every dropped default together (Task 13), judged against `cap-only`
@@ -738,6 +755,58 @@ def _share(run: Path, base: Path, case: str, threshold: float) -> float | None:
         return None
 
 
+class Shares:
+    """The shares of one `judge` call: each (run, against, case) share is computed once (~0.5 s on a 1024 x 768 pair), for
+    the floors and for the judged entries alike."""
+
+    def __init__(self, runs: dict, threshold: float):
+        self.runs, self.threshold, self.held = runs, threshold, {}
+
+    def of(self, name: str, against: str, case: str) -> float | None:
+        key = (name, against, case)
+        if key not in self.held:
+            self.held[key] = _share(Path(self.runs[name]["run"]), Path(self.runs[against]["run"]), case, self.threshold)
+        return self.held[key]
+
+
+def _run_complete(entry: dict | None) -> bool:
+    return bool(entry) and entry.get("status") == "complete" and bool(entry.get("run"))
+
+
+def family_runs(runs: dict, ledger: list[dict]) -> list[str]:
+    """The names of the complete runs of the ledger's families, in the review's order: not `baseline`, not the seed run,
+    not an `--extra` (a name that is no ledger family: `cap-only`, `interaction`...)."""
+    families = fitted_families(ledger)
+    return [name for name, entry in runs.items() if name in families and name not in RESERVED and _run_complete(entry)]
+
+
+def noise_floor(review: dict, ledger: list[dict], threshold: float, shares: Shares) -> dict:
+    """The review's repeat-noise floors (R17), as `review.json` "noiseFloor" holds them: {"threshold", "runs": the family
+    runs used, "seedShares": {case: the seed run's share against the baseline}, "cases": {case: floor}}. A case's floor
+    is the median, over the family runs, of its share against the `baseline` run; with fewer than
+    `NOISE_FLOOR_MIN_RUNS` such shares it is 0.0. The stored block stands while its threshold and run list are those of
+    now (it is then returned as it is); otherwise it is made again. With no complete baseline there is no floor."""
+    runs = review["runs"]
+    base = runs.get("baseline")
+    used = family_runs(runs, ledger) if _run_complete(base) else []
+    stored = review.get(NOISE_FLOOR)
+    if isinstance(stored, dict) and stored.get("threshold") == threshold and isinstance(stored.get("cases"), dict) \
+            and isinstance(stored.get("seedShares"), dict) and sorted(stored.get("runs") or []) == sorted(used):
+        return stored
+    seed = runs.get(SEED_RUN)
+    seed_shares = {case: shares.of(SEED_RUN, "baseline", case) for case in seed["cases"]} \
+        if used and _run_complete(seed) else {}
+    cases = dict.fromkeys(base["cases"], 0.0) if used else {}
+    for name in used:
+        cases.update(dict.fromkeys(runs[name]["cases"], 0.0))
+    for case in cases:
+        held = [share for name in used if case in runs[name]["cases"]
+                if (share := shares.of(name, "baseline", case)) is not None]
+        if len(held) >= NOISE_FLOOR_MIN_RUNS:
+            cases[case] = statistics.median(held)
+    return {"threshold": threshold, "runs": used, "seedShares": seed_shares, "cases": cases}
+
+
 def _incomplete(head: dict, run, reason: str) -> dict:
     return {**head, "run": run, "outcome": "incomplete", "reason": reason}
 
@@ -759,10 +828,15 @@ def _seed_noise(folder: Path, runner: Runner, runs: dict) -> tuple[dict[str, lis
 
 def _judge_run(folder: Path, runner: Runner, review: dict, name: str, members: list[dict], against: str,
                cases: dict[str, ReviewCase], case_homes: dict[str, str], pack_homes: set[str], threshold: float,
-               seed_noise: dict[str, list[str]] | None, seed_reason: str = "") -> dict:
+               seed_noise: dict[str, list[str]] | None, seed_reason: str = "",
+               floors: dict[str, float] | None = None, shares: Shares | None = None) -> dict:
     """The `judged` entry of the run `name` against the run `against` (module docstring). A mark defect of a case that
     is also in `seed_noise` (the baseline against the seed run) is no defect: it is kept in the case's `seedNoise`. With
-    no `seed_noise` (None) every family is `incomplete` for `seed_reason`: the noise cannot be told from a defect."""
+    no `seed_noise` (None) every family is `incomplete` for `seed_reason`: the noise cannot be told from a defect. A case
+    is visible when its share is above its floor (`floors`, {case: floor}; a case with none has 0.0) by `VISIBLE_SHARE`;
+    `shares` is the call's cache of shares."""
+    floors = floors or {}
+    shares = shares or Shares(review["runs"], threshold)
     runs = review["runs"]
     entry, base = runs.get(name), runs[against]
     head = {"against": against, "againstRun": base["run"], "threshold": threshold,
@@ -789,10 +863,12 @@ def _judge_run(folder: Path, runner: Runner, review: dict, name: str, members: l
     for case in entry["cases"]:
         if case not in cases:
             raise ReviewError(f"{name}: {case} is in the run but not in {folder / PACKAGES}")
-        share = _share(Path(entry["run"]), Path(base["run"]), case, threshold)
+        share = shares.of(name, against, case)
+        floor = floors.get(case, 0.0)
+        excess = None if share is None else share - floor
         noise = [mark for mark in defects.get(case, []) if mark in seed_noise.get(case, [])]
         out[case] = {"home": case_homes[case], "group": "day" if cases[case].sun else "night", "share": share,
-                     "visible": share is not None and share >= VISIBLE_SHARE,
+                     "floor": floor, "excess": excess, "visible": excess is not None and excess >= VISIBLE_SHARE,
                      "marks": [mark for mark in defects.get(case, []) if mark not in noise], "seedNoise": noise,
                      "pick": None, "incomplete": share is None}
     homes: dict[str, dict] = {}
@@ -802,11 +878,11 @@ def _judge_run(folder: Path, runner: Runner, review: dict, name: str, members: l
         home["incomplete"] = home["incomplete"] or found["incomplete"]
         group = home["groups"].setdefault(found["group"], {"visible": False, "pick": None})
         group["visible"] = group["visible"] or found["visible"]
-    for home_id, home in homes.items():  # a home's views share their group's pick: the one of its largest-share case
+    for home_id, home in homes.items():  # a home's views share their group's pick: the one of its largest-excess case
         for group_id, group in home["groups"].items():
             members_of = sorted((case for case, found in out.items()
                                  if found["home"] == home_id and found["group"] == group_id),
-                                key=lambda case: -(out[case]["share"] or 0.0))
+                                key=lambda case: -(out[case]["excess"] or 0.0))
             given = {case: picks[case] for case in members_of if case in picks}
             if len(set(given.values())) > 1:
                 raise ReviewError(f"picks[{name}]: the cases of {home_id}'s {group_id} group disagree "
@@ -848,11 +924,16 @@ def judge(folder: Path, runner: Runner, ledger: list[dict], shas: dict[str, str]
         targets = {INTERACTION: dropped}
     threshold = float(review.get("threshold", DELTA_E_THRESHOLD))
     seed_noise, seed_reason = _seed_noise(folder, runner, review["runs"]) if targets else (None, "")
+    shares = Shares(review["runs"], threshold)
+    floors = None
+    if targets and seed_noise is not None:  # the floors are needed only where a family is judged
+        floors = review[NOISE_FLOOR] = noise_floor(review, ledger, threshold, shares)
     judged = review.setdefault("judged", {})
     made = {}
     for name, members in targets.items():
         made[name] = judged[name] = _judge_run(folder, runner, review, name, members, baseline, cases, case_homes,
-                                               pack_homes, threshold, seed_noise, seed_reason)
+                                               pack_homes, threshold, seed_noise, seed_reason,
+                                               floors["cases"] if floors else None, shares)
         log(f"{name}: {made[name]['outcome']}")
     write_json(folder / REVIEW, review)
     return made
@@ -861,13 +942,15 @@ def judge(folder: Path, runner: Runner, ledger: list[dict], shas: dict[str, str]
 # ---- pairs and answers: the blind today-or-default pictures ----
 
 def pair_requests(judged: dict) -> tuple[list[dict], list[dict]]:
-    """(the pairs the judged families ask, biggest share first (ties by family and case); the conflicting homes that
-    are not asked): per `needs-picks` family the largest-share case of each group `groups_needing_picks` names, per
-    `conflict` family the largest-share case of each home with a mark defect whose group has no pick yet, when that
-    case differs visibly (`VISIBLE_SHARE`: two near-identical pictures are no question to put to anyone). A case with no
-    share (a render that could not be read) is not asked. Each pair is {family, case, kind, home, group, share, against
-    (the run of today's render), run (the family's)}; a home not asked is {family, home, reason}, the reason "not
-    visible" (its largest share is below `VISIBLE_SHARE`) or "no render to compare"."""
+    """(the pairs the judged families ask, biggest excess first (ties by family and case); the conflicting homes that
+    are not asked): per `needs-picks` family the largest-excess case of each group `groups_needing_picks` names, per
+    `conflict` family the largest-excess case of each home with a mark defect whose group has no pick yet, when that
+    case differs visibly (its excess, the share above the case's repeat-noise floor, is at least `VISIBLE_SHARE`: two
+    near-identical pictures are no question to put to anyone, and a case that differs from today's by its own noise
+    alone is not one). A case with no share (a render that could not be read) is not asked. Each pair is {family, case,
+    kind, home, group, share, excess, against (the run of today's render), run (the family's)}; a home not asked is
+    {family, home, reason}, the reason "not visible" (its largest excess is below `VISIBLE_SHARE`) or "no render to
+    compare"."""
     asked, not_paired = [], []
     for family, entry in judged.items():
         kind = entry.get("outcome")
@@ -886,16 +969,17 @@ def pair_requests(judged: dict) -> tuple[list[dict], list[dict]]:
                 if kind == "conflict":
                     not_paired.append({"family": family, "home": home, "reason": "no render to compare"})
                 continue
-            case = min(members, key=lambda name: (-members[name]["share"], name))
+            case = min(members, key=lambda name: (-members[name]["excess"], name))
             picked = (homes[home].get("groups") or {}).get(members[case]["group"], {}).get("pick")
             if kind == "conflict" and picked is not None:
                 continue
-            if members[case]["share"] < VISIBLE_SHARE:
+            if members[case]["excess"] < VISIBLE_SHARE:
                 not_paired.append({"family": family, "home": home, "reason": "not visible"})
                 continue
             asked.append({"family": family, "case": case, "kind": kind, "home": home, "group": members[case]["group"],
-                          "share": members[case]["share"], "against": entry["againstRun"], "run": entry["run"]})
-    return sorted(asked, key=lambda found: (-found["share"], found["family"], found["case"])), not_paired
+                          "share": members[case]["share"], "excess": members[case]["excess"],
+                          "against": entry["againstRun"], "run": entry["run"]})
+    return sorted(asked, key=lambda found: (-found["excess"], found["family"], found["case"])), not_paired
 
 
 def next_round(folder: Path) -> int:
@@ -1252,7 +1336,7 @@ def main(argv=None, runner: Runner = run_compare) -> int:
     pairs_parser.add_argument("--folder", required=True, metavar="F", help="the review folder, judged")
     pairs_parser.add_argument("--round", type=int, metavar="N", help="the round's number (default: the next free one)")
     pairs_parser.add_argument("--max", type=int, default=PAIRS_MAX, metavar="N",
-                              help=f"the most pairs of a round, biggest share first (default {PAIRS_MAX})")
+                              help=f"the most pairs of a round, biggest excess first (default {PAIRS_MAX})")
     answers_parser = commands.add_parser("answers", help="read a round's downloaded answers into the picks, judge again")
     answers_parser.add_argument("--folder", required=True, metavar="F", help="the review folder")
     answers_parser.add_argument("--round", type=int, required=True, metavar="N", help="the round the answers are for")

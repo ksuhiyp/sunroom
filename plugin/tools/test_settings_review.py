@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 import compare
+import delta_e
 import eye_questions
 import settings_ledger
 import settings_review
@@ -847,12 +848,12 @@ def test_BL_135_judge_writes_the_judged_shape(tmp_path):
     assert judged["againstRun"] == folder.review["runs"]["baseline"]["run"]
     assert judged["threshold"] == 3.0 and judged["fittedOn"] == ["example7"] and judged["outcome"] == "dropped"
     assert judged["cases"] == {
-        "alpha": {"home": "example7", "group": "day", "share": 0.0, "visible": False, "marks": [], "seedNoise": [],
-                  "pick": None, "incomplete": False},
-        "alpha-night": {"home": "example7", "group": "night", "share": 1.0, "visible": True, "marks": [],
-                        "seedNoise": [], "pick": None, "incomplete": False},
-        "beta": {"home": "bedroom", "group": "day", "share": 0.0, "visible": False, "marks": ["tm5:beta"],
-                 "seedNoise": [], "pick": None, "incomplete": False}}
+        "alpha": {"home": "example7", "group": "day", "share": 0.0, "floor": 0.0, "excess": 0.0, "visible": False,
+                  "marks": [], "seedNoise": [], "pick": None, "incomplete": False},
+        "alpha-night": {"home": "example7", "group": "night", "share": 1.0, "floor": 0.0, "excess": 1.0,
+                        "visible": True, "marks": [], "seedNoise": [], "pick": None, "incomplete": False},
+        "beta": {"home": "bedroom", "group": "day", "share": 0.0, "floor": 0.0, "excess": 0.0, "visible": False,
+                 "marks": ["tm5:beta"], "seedNoise": [], "pick": None, "incomplete": False}}
     assert judged["homes"] == {
         "example7": {"marks": [], "incomplete": False,
                      "groups": {"day": {"visible": False, "pick": None}, "night": {"visible": True, "pick": None}}},
@@ -1255,6 +1256,230 @@ def test_BL_135_second_view_adds_no_pair(tmp_path, monkeypatch):
     assert settings_review.pairs(folder.folder)["pairs"] == []  # both groups are picked: nothing left to ask
 
 
+# ---- the noise floor: visible means above a case's repeat noise (R17, Task 11 fix) ----
+
+FLOOR_FAMILIES = [fitted_record("tone.adaptation", "fam-a", ["example7"]),
+                  fitted_record("tone.skyBounceMoveMax", "fam-b", ["example7"]),
+                  fitted_record("render.radianceClampNight", "fam-c", ["example7"]),
+                  fitted_record("sky.textureGain", "fam-d", ["example7"])]
+
+
+def floor_folder(tmp_path, rows, cases=None, held=None, seed_rows=None, extra_rows=None):
+    """A review folder with a baseline, a seed run, a run per family of `rows` (`rows[family][case]` rows of the 12 differ
+    from the baseline's) and an extra run per `extra_rows`; a run holds the cases of `held[run]` (default: every case).
+    Nothing is judged yet."""
+    cases = cases or PAIRS_CASES
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    for run, shown in {**rows, **(extra_rows or {})}.items():
+        folder.add_run(run, list((held or {}).get(run, cases)), marks_all(cases))
+        for case, count in shown.items():
+            shaded(folder, run, case, count)
+    for case, count in (seed_rows or {}).items():
+        shaded(folder, "seed", case, count)
+    return folder
+
+
+def test_BL_135_noise_floor_is_the_median_over_family_runs_without_baseline_seed_and_extras(tmp_path):
+    folder = floor_folder(tmp_path, {"fam-a": {"beta": 3}, "fam-b": {"beta": 6}, "fam-c": {"beta": 9}},
+                          seed_rows={"beta": 12}, extra_rows={"my-extra": {"beta": 12}, "cap-only": {"beta": 12}})
+
+    judged = folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+
+    block = read_review_json(folder.folder)["noiseFloor"]
+    assert block["threshold"] == 3.0
+    assert block["runs"] == ["fam-a", "fam-b", "fam-c"]  # no baseline, no seed, no extra, in the review's order
+    assert block["cases"]["beta"] == pytest.approx(0.5)  # the median of 0.25, 0.5, 0.75 (the extras would make it 0.75)
+    assert {case: floor for case, floor in block["cases"].items() if case != "beta"} == {
+        "alpha": 0.0, "gamma": 0.0, "delta": 0.0, "epsilon": 0.0}
+    assert block["seedShares"] == {"alpha": 0.0, "beta": 1.0, "gamma": 0.0, "delta": 0.0, "epsilon": 0.0}
+    beta = {family: judged[family]["cases"]["beta"] for family in ("fam-a", "fam-b", "fam-c")}
+    assert [found["floor"] for found in beta.values()] == pytest.approx([0.5, 0.5, 0.5])
+    assert [found["share"] for found in beta.values()] == pytest.approx([0.25, 0.5, 0.75])
+    assert [found["excess"] for found in beta.values()] == pytest.approx([-0.25, 0.0, 0.25])
+    assert [found["visible"] for found in beta.values()] == [False, False, True]
+    assert judged["fam-c"]["cases"]["alpha"]["floor"] == 0.0 and judged["fam-c"]["cases"]["alpha"]["excess"] == 0.0
+
+
+def test_BL_135_a_case_held_by_fewer_than_three_family_runs_has_floor_zero(tmp_path):
+    rows = {"fam-a": {"alpha": 6, "beta": 6}, "fam-b": {"alpha": 6, "beta": 6}, "fam-c": {"alpha": 6}}
+    folder = floor_folder(tmp_path / "three", rows, held={"fam-c": ["alpha"]})  # beta is in two runs, alpha in three
+
+    judged = folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+
+    block = read_review_json(folder.folder)["noiseFloor"]
+    assert block["cases"]["alpha"] == pytest.approx(0.5) and block["cases"]["beta"] == 0.0
+    beta = judged["fam-a"]["cases"]["beta"]
+    assert beta["floor"] == 0.0 and beta["excess"] == pytest.approx(0.5) and beta["visible"] is True
+    assert judged["fam-a"]["cases"]["alpha"]["visible"] is False  # alpha's 0.5 is its floor
+
+    two = floor_folder(tmp_path / "two", {"fam-a": {"alpha": 6, "beta": 6}, "fam-b": {"alpha": 6, "beta": 6}})
+    judged = two.judge(FLOOR_FAMILIES[:2], ["alpha"])
+    assert set(read_review_json(two.folder)["noiseFloor"]["cases"].values()) == {0.0}  # two runs: no floor anywhere
+    assert judged["fam-a"]["cases"]["alpha"]["visible"] is True
+
+
+def test_BL_135_a_case_at_its_floor_in_every_family_is_neither_visible_nor_paired(tmp_path):
+    rows = {family: {"beta": 6} for family in ("fam-a", "fam-b", "fam-c", "fam-d")}  # 0.5 of beta differs every time
+    folder = floor_folder(tmp_path, rows)
+
+    judged = folder.judge(FLOOR_FAMILIES, ["alpha"])
+
+    for family in ("fam-a", "fam-b", "fam-c", "fam-d"):
+        beta = judged[family]["cases"]["beta"]
+        assert beta["share"] == pytest.approx(0.5) and beta["floor"] == pytest.approx(0.5)
+        assert beta["excess"] == pytest.approx(0.0) and beta["visible"] is False
+        assert judged[family]["homes"]["bedroom"]["groups"]["day"]["visible"] is False
+        assert judged[family]["outcome"] == "dropped"  # the old rule: visible, an unfitted home, and so `needs-picks`
+    made = settings_review.pairs(folder.folder)
+    assert made["round"] is None and made["pairs"] == [] and not (folder.folder / "pairs-1").exists()
+
+
+def test_BL_135_a_family_above_a_cases_floor_is_visible_and_paired(tmp_path):
+    rows = {"fam-a": {"beta": 6}, "fam-b": {"beta": 6}, "fam-c": {"beta": 6}, "fam-d": {"beta": 8}}  # fam-d: one row more
+    folder = floor_folder(tmp_path, rows)
+
+    judged = folder.judge(FLOOR_FAMILIES, ["alpha"])
+
+    assert [judged[family]["outcome"] for family in ("fam-a", "fam-b", "fam-c", "fam-d")] == [
+        "dropped", "dropped", "dropped", "needs-picks"]
+    beta = judged["fam-d"]["cases"]["beta"]  # the median of 0.5, 0.5, 0.5 and 0.667 is 0.5
+    assert beta["floor"] == pytest.approx(0.5) and beta["share"] == pytest.approx(8 / 12)
+    assert beta["excess"] == pytest.approx(8 / 12 - 0.5) and beta["visible"] is True
+    made = settings_review.pairs(folder.folder)
+    assert [(entry["family"], entry["case"]) for entry in made["pairs"]] == [("fam-d", "beta")]
+    assert made["pairs"][0]["share"] == pytest.approx(8 / 12) and made["pairs"][0]["excess"] == pytest.approx(1 / 6)
+
+
+def test_BL_135_pair_requests_asks_a_floor_plus_two_per_cent_and_not_a_floor_plus_half_a_per_cent():
+    def case(share, floor):
+        return {"home": "bedroom", "group": "day", "share": share, "floor": floor, "excess": share - floor,
+                "visible": share - floor >= settings_review.VISIBLE_SHARE, "marks": [], "seedNoise": [], "pick": None,
+                "incomplete": False}
+
+    def entry(outcome, cases):
+        homes = {"bedroom": {"marks": [], "incomplete": False,
+                             "groups": {"day": {"visible": any(c["visible"] for c in cases.values()), "pick": None}}}}
+        return {"against": "baseline", "againstRun": "/base", "run": "/run", "fittedOn": ["example7"],
+                "outcome": outcome, "cases": cases, "homes": homes}
+
+    asked, not_paired = settings_review.pair_requests(
+        {"fam": entry("needs-picks", {"beta": case(0.55, 0.53)}), "other": entry("needs-picks", {"beta": case(0.54, 0.535)})})
+    assert [(e["family"], e["case"]) for e in asked] == [("fam", "beta")] and not_paired == []
+    assert asked[0]["share"] == 0.55 and asked[0]["excess"] == pytest.approx(0.02)
+    # a conflicting home whose case is above the floor by less than VISIBLE_SHARE is no question
+    asked, not_paired = settings_review.pair_requests({"fam": dict(
+        entry("conflict", {"beta": case(0.54, 0.535)}),
+        homes={"bedroom": {"marks": ["tm5:beta"], "incomplete": False, "groups": {"day": {"visible": False, "pick": None}}}})})
+    assert asked == [] and not_paired == [{"family": "fam", "home": "bedroom", "reason": "not visible"}]
+
+
+def test_BL_135_pairs_are_ordered_by_excess_and_the_case_of_a_group_is_the_largest_excess(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True), "beta-view2": ("bedroom", True),
+             "gamma": ("factory-house", True)}
+    everyone = list(cases)
+    held = {"fam-a": ["alpha", "beta"], "fam-b": ["alpha", "beta"], "fam-c": ["alpha", "beta"], "fam-d": everyone}
+    rows = {"fam-a": {"beta": 11}, "fam-b": {"beta": 11}, "fam-c": {"beta": 11},  # beta's floor is 11/12
+            "fam-d": {"beta": 12, "beta-view2": 9, "gamma": 6}}  # beta-view2 and gamma are held by fam-d alone: no floor
+    folder = floor_folder(tmp_path, rows, cases, held)
+
+    judged = folder.judge(FLOOR_FAMILIES, ["alpha"])
+
+    assert judged["fam-d"]["cases"]["beta"]["share"] == pytest.approx(1.0)  # the largest share of the bedroom ...
+    assert judged["fam-d"]["cases"]["beta"]["excess"] == pytest.approx(1 / 12)
+    assert judged["fam-d"]["cases"]["beta-view2"]["excess"] == pytest.approx(0.75)  # ... and its largest excess
+    made = settings_review.pairs(folder.folder)
+    # the bedroom's pair is its second view (excess 0.75 against beta's 1/12, though beta's share is the larger)
+    assert [(e["family"], e["case"]) for e in made["pairs"]] == [("fam-d", "beta-view2"), ("fam-d", "gamma")]
+    assert [e["excess"] for e in made["pairs"]] == pytest.approx([0.75, 0.5])
+    assert [e["share"] for e in made["pairs"]] == pytest.approx([0.75, 0.5])
+
+
+def test_BL_135_pairs_go_by_excess_not_by_share(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True), "gamma": ("factory-house", True)}
+    held = {family: ["alpha", "beta"] for family in ("fam-a", "fam-b", "fam-c")}
+    rows = {"fam-a": {"beta": 6}, "fam-b": {"beta": 6}, "fam-c": {"beta": 6},  # beta's floor is 0.5
+            "fam-d": {"beta": 12, "gamma": 9}}  # beta: share 1.0, excess 0.5; gamma: share 0.75, no floor, excess 0.75
+    folder = floor_folder(tmp_path, rows, cases, held)
+    folder.judge(FLOOR_FAMILIES, ["alpha"])
+
+    made = settings_review.pairs(folder.folder)
+
+    assert [(e["case"], round(e["share"], 2), round(e["excess"], 2)) for e in made["pairs"]] == [
+        ("gamma", 0.75, 0.75), ("beta", 1.0, 0.5)]  # the biggest share comes second
+
+
+def test_BL_135_the_stored_noise_floor_is_reused_until_the_runs_or_the_threshold_change(tmp_path, monkeypatch):
+    rows = {family: {"beta": 6} for family in ("fam-a", "fam-b", "fam-c")}
+    folder = floor_folder(tmp_path, rows)
+    counted = []
+    real = settings_review.delta_e.visible_share
+
+    def counting(png_a, png_b, threshold=3.0):
+        counted.append((png_a, threshold))
+        return real(png_a, png_b, threshold)
+
+    monkeypatch.setattr(settings_review.delta_e, "visible_share", counting)
+    cases = len(PAIRS_CASES)
+
+    folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+    assert len(counted) == cases * 4  # three family runs and the seed run, each case's share once (judged ones reused)
+    assert len({png for png, _ in counted}) == len(counted)
+
+    review = read_review_json(folder.folder)
+    review["noiseFloor"]["cases"]["beta"] = 0.25  # a stored block that no render would give
+    settings_review.write_json(folder.folder / "review.json", review)
+    counted.clear()
+    judged = folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+    assert judged["fam-a"]["cases"]["beta"]["floor"] == 0.25  # the same threshold and runs: the block is reused
+    assert len(counted) == cases * 3  # only the judged shares: no floor, no seed share
+
+    folder.add_run("fam-d", list(PAIRS_CASES), marks_all(PAIRS_CASES))  # one more family run: the list changes
+    shaded(folder, "fam-d", "beta", 6)
+    counted.clear()
+    judged = folder.judge(FLOOR_FAMILIES, ["alpha"])
+    block = read_review_json(folder.folder)["noiseFloor"]
+    assert block["runs"] == ["fam-a", "fam-b", "fam-c", "fam-d"] and block["cases"]["beta"] == pytest.approx(0.5)
+    assert judged["fam-a"]["cases"]["beta"]["floor"] == pytest.approx(0.5)
+
+    review = read_review_json(folder.folder)
+    review["noiseFloor"]["cases"]["beta"] = 0.25
+    review["threshold"] = 50.0  # another threshold: the stored shares are of another ΔE
+    settings_review.write_json(folder.folder / "review.json", review)
+    judged = folder.judge(FLOOR_FAMILIES, ["alpha"])
+    assert read_review_json(folder.folder)["noiseFloor"]["threshold"] == 50.0
+    assert judged["fam-a"]["cases"]["beta"]["floor"] == 0.0  # the greys differ by about 34: none above 50
+
+
+def test_BL_135_an_incomplete_family_run_is_no_run_of_the_floor(tmp_path):
+    rows = {"fam-a": {"beta": 6}, "fam-b": {"beta": 6}, "fam-c": {"beta": 6}}
+    folder = floor_folder(tmp_path, rows)
+    folder.review["runs"]["fam-c"]["status"] = "incomplete"
+    folder.save()
+
+    folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+
+    block = read_review_json(folder.folder)["noiseFloor"]
+    assert block["runs"] == ["fam-a", "fam-b"] and set(block["cases"].values()) == {0.0}  # two runs: no floor
+
+
+def test_BL_135_the_interaction_run_is_judged_above_the_same_floors(tmp_path):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True)}
+    folder = floor_folder(tmp_path, {family: {"beta": 6} for family in ("fam-a", "fam-b", "fam-c")}, cases,
+                          extra_rows={"cap-only": {}, "interaction": {"beta": 6}})  # beta: 0.5 against cap-only
+    ledger = [dict(FLOOR_FAMILIES[0], verdict="dropped"), *FLOOR_FAMILIES[1:3]]
+
+    def runner(argv):
+        return 0, json.dumps(checks_of(marks_all(cases)))
+
+    entry = folder.judge(ledger, ["alpha"], runner, baseline="cap-only")["interaction"]
+
+    block = read_review_json(folder.folder)["noiseFloor"]
+    assert block["runs"] == ["fam-a", "fam-b", "fam-c"] and block["cases"]["beta"] == pytest.approx(0.5)  # vs `baseline`
+    beta = entry["cases"]["beta"]
+    assert beta["share"] == pytest.approx(0.5) and beta["floor"] == pytest.approx(0.5)  # the share is against cap-only
+    assert beta["excess"] == pytest.approx(0.0) and beta["visible"] is False
+
+
 def never(argv):
     raise AssertionError(f"compare.py was called: {argv}")
 
@@ -1411,17 +1636,17 @@ def test_BL_135_conflict_below_visible_share_is_not_paired(tmp_path):
     # the bar is VISIBLE_SHARE itself: just under it is not paired, exactly at it is
     review = read_review_json(folder.folder)
     cases = review["judged"]["adaptation"]["cases"]
-    cases["delta"]["share"] = settings_review.VISIBLE_SHARE - 0.001
+    cases["delta"].update(share=settings_review.VISIBLE_SHARE - 0.001, excess=settings_review.VISIBLE_SHARE - 0.001)
     settings_review.write_json(folder.folder / "review.json", review)
     assert [e["case"] for e in settings_review.pairs(folder.folder)["pairs"]] == ["alpha-two"]
-    cases["delta"]["share"] = settings_review.VISIBLE_SHARE
+    cases["delta"].update(share=settings_review.VISIBLE_SHARE, excess=settings_review.VISIBLE_SHARE)
     settings_review.write_json(folder.folder / "review.json", review)
     made = settings_review.pairs(folder.folder)
     assert [e["case"] for e in made["pairs"]] == ["alpha-two", "delta"] and made["notPaired"] == []
 
     # nothing visible anywhere: no round, and the unpaired homes are listed
     for case in ("alpha", "alpha-two", "delta"):
-        cases[case]["share"] = 0.0
+        cases[case].update(share=0.0, excess=0.0)
     settings_review.write_json(folder.folder / "review.json", review)
     made = settings_review.pairs(folder.folder)
     assert made["round"] is None and made["pairs"] == []

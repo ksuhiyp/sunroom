@@ -8,7 +8,7 @@
   "ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},
   "lamps": {"glow": 1, "glowEmission": 1, "rays": 200, "bareMissMin": 0.80, "coverGlassMin": 0.20, "coverPrimitiveShareMin": 0.01, "sitsOnMax_m": 0.005, "sitsOnGlows": 1, "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5, "bulbMinRadius_m": 0.0012, "bulbSubdivisions": 2, "coverBounceRays": 16, "insideGlassMin": 0.50, "openShadeMissMin": 0.10},
   "roughnessFloor": 0.05,
-  "materials": {"dielectricF0": 0.04, "specularExponent": 0.5, "specularDivisor": 2.0},
+  "materials": {"dielectricF0": 0.04, "specularExponent": 0.5, "specularDivisor": 2.0, "albedoCap": 1.0},
   "skyLayers": {"settleRadius_px": 7, "settleReach_px": 4, "settleFloor": 0.05, "settleEdge": 0.25, "settleNear": 0.9, "settleNoise": 0.005, "rebaseRadius_px": 3, "sunMargin_px": 2},
   "whitePoint": {"covered": 0.5, "topPercentile": 99, "fade": 2},
   "sceneLoader": {"reversedCopyOffset_m": 0.0001},

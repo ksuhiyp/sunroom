@@ -1433,6 +1433,7 @@ def test_BL_135_the_stored_noise_floor_is_reused_until_the_runs_or_the_threshold
     assert judged["fam-a"]["cases"]["beta"]["floor"] == 0.25  # the same threshold and runs: the block is reused
     assert len(counted) == cases * 3  # only the judged shares: no floor, no seed share
 
+    folder.save(noiseFloor=read_review_json(folder.folder)["noiseFloor"])  # Folder.save writes its own dict: keep the block
     folder.add_run("fam-d", list(PAIRS_CASES), marks_all(PAIRS_CASES))  # one more family run: the list changes
     shaded(folder, "fam-d", "beta", 6)
     counted.clear()
@@ -1478,6 +1479,86 @@ def test_BL_135_the_interaction_run_is_judged_above_the_same_floors(tmp_path):
     beta = entry["cases"]["beta"]
     assert beta["share"] == pytest.approx(0.5) and beta["floor"] == pytest.approx(0.5)  # the share is against cap-only
     assert beta["excess"] == pytest.approx(0.0) and beta["visible"] is False
+
+
+def test_BL_135_a_run_rendered_again_makes_the_stored_floors_stale(tmp_path):
+    rows = {family: {"beta": 6} for family in ("fam-a", "fam-b", "fam-c")}
+    folder = floor_folder(tmp_path, rows)
+    folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+    stored = read_review_json(folder.folder)["noiseFloor"]
+    runs = folder.review["runs"]
+    assert stored["folders"] == {name: runs[name]["run"] for name in ("baseline", "seed", "fam-a", "fam-b", "fam-c")}
+
+    legacy = {key: value for key, value in stored.items() if key != "folders"}  # a block made before `folders`
+    legacy["cases"] = {**stored["cases"], "beta": 0.25}
+    folder.save(noiseFloor=legacy)
+    judged = folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+    assert judged["fam-a"]["cases"]["beta"]["floor"] == pytest.approx(0.5)  # made again, once
+    assert read_review_json(folder.folder)["noiseFloor"]["folders"] == stored["folders"]
+
+    stored["cases"]["beta"] = 0.25  # a block that no render would give, with the folders of now
+    folder.save(noiseFloor=stored)
+    assert folder.judge(FLOOR_FAMILIES[:3], ["alpha"])["fam-a"]["cases"]["beta"]["floor"] == 0.25  # reused
+
+    again = folder.add_run("fam-a", list(PAIRS_CASES), marks_all(PAIRS_CASES))  # rendered again: a new folder
+    shaded(folder, "fam-a", "beta", 6)
+    assert str(again) != stored["folders"]["fam-a"]
+    judged = folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+    assert judged["fam-a"]["cases"]["beta"]["floor"] == pytest.approx(0.5)  # the same run names, but made again
+    assert read_review_json(folder.folder)["noiseFloor"]["folders"]["fam-a"] == str(again)
+
+
+def test_BL_135_a_baseline_rendered_again_makes_the_stored_floors_stale(tmp_path):
+    rows = {family: {"beta": 6} for family in ("fam-a", "fam-b", "fam-c")}
+    folder = floor_folder(tmp_path, rows)
+    folder.judge(FLOOR_FAMILIES[:3], ["alpha"])
+    stored = read_review_json(folder.folder)["noiseFloor"]
+    stored["cases"]["beta"] = 0.25
+    folder.save(noiseFloor=stored)
+
+    again = folder.add_run("baseline", list(PAIRS_CASES), marks_all(PAIRS_CASES), previous=None)  # only its folder changes
+
+    def runner(argv):  # the summaries of the runs made against the old baseline are made again
+        return 0, json.dumps(checks_of(marks_all(PAIRS_CASES)))
+
+    judged = folder.judge(FLOOR_FAMILIES[:3], ["alpha"], runner)
+    block = read_review_json(folder.folder)["noiseFloor"]
+    assert block["runs"] == stored["runs"] and block["folders"]["baseline"] == str(again)
+    assert judged["fam-a"]["cases"]["beta"]["floor"] == pytest.approx(0.5) and block["cases"]["beta"] == pytest.approx(0.5)
+
+
+def test_BL_135_judge_calls_a_case_visible_at_floor_plus_two_per_cent_and_not_at_half_a_per_cent(tmp_path, monkeypatch):
+    cases = {"alpha": ("example7", True), "beta": ("bedroom", True), "gamma": ("factory-house", True)}
+    folder = floor_folder(tmp_path, {family: {} for family in ("fam-a", "fam-b", "fam-c", "fam-d")}, cases)
+    scripted = {("fam-a", "beta"): 0.5, ("fam-b", "beta"): 0.5, ("fam-c", "beta"): 0.5, ("fam-d", "beta"): 0.52,
+                ("fam-a", "gamma"): 0.3, ("fam-b", "gamma"): 0.3, ("fam-c", "gamma"): 0.3, ("fam-d", "gamma"): 0.305}
+    monkeypatch.setattr(settings_review.Shares, "of", lambda self, name, against, case: scripted.get((name, case), 0.0))
+
+    judged = folder.judge(FLOOR_FAMILIES, ["alpha"])
+
+    beta, gamma = judged["fam-d"]["cases"]["beta"], judged["fam-d"]["cases"]["gamma"]
+    assert beta["floor"] == pytest.approx(0.5) and beta["excess"] == pytest.approx(0.02) and beta["visible"] is True
+    assert gamma["floor"] == pytest.approx(0.3) and gamma["excess"] == pytest.approx(0.005) and gamma["visible"] is False
+    assert judged["fam-d"]["outcome"] == "needs-picks"  # the bedroom's, not the factory house's
+    assert judged["fam-d"]["homes"]["factory-house"]["groups"]["day"]["visible"] is False
+
+
+def test_BL_135_pairs_of_a_review_judged_before_the_noise_floor_say_to_judge_again(tmp_path):
+    folder = floor_folder(tmp_path, {"fam-a": {"beta": 6}})
+    judged = folder.judge(FLOOR_FAMILIES[:1], ["alpha"])
+    assert judged["fam-a"]["outcome"] == "needs-picks"
+    review = read_review_json(folder.folder)
+    for found in review["judged"]["fam-a"]["cases"].values():  # the judged block as judge made it before R17
+        del found["floor"], found["excess"]
+    settings_review.write_json(folder.folder / "review.json", review)
+
+    with pytest.raises(ReviewError, match="fam-a.*`excess`.*run `settings_review.py judge` again"):
+        settings_review.pairs(folder.folder)
+    with pytest.raises(ReviewError, match="judge"):
+        settings_review.pair_requests(review["judged"])
+    assert not (folder.folder / "pairs-1").exists()
+    review["judged"]["fam-a"]["outcome"] = "dropped"  # a family that asks nothing is not read
+    assert settings_review.pair_requests(review["judged"]) == ([], [])
 
 
 def never(argv):

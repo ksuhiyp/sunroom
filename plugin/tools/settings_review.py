@@ -73,15 +73,16 @@ whatever a family changes; the seed run is no floor, for another seed decorrelat
 
 (`decide` reads `homes` as it stands there) and, for the floors,
 
-    review.json "noiseFloor" = {"threshold": 3.0, "runs": [the family runs used], "seedShares": {case: the seed run's
-        share against the baseline}, "cases": {case: floor}}
+    review.json "noiseFloor" = {"threshold": 3.0, "runs": [the family runs used], "folders": {run name: its folder},
+        "seedShares": {case: the seed run's share against the baseline}, "cases": {case: floor}}
 
 A case's floor is the median, over the family runs, of its share against the `baseline` run; the family runs are the
 complete runs of the ledger's families (`family_runs`: not `baseline`, not the seed run, not an `--extra` or another
 run such as `cap-only` and `interaction`), and a case held by fewer than 3 of them has floor 0.0. Judging against
-another baseline (`cap-only`) uses the same floors. The block is made again when its threshold or run list is not those
-of the judging call, else kept as it is (a run rendered again under its old name does not change the list: delete the
-block then); one call computes each share once, and none is computed while the seed run is missing. The outcome is
+another baseline (`cap-only`) uses the same floors. The block is made again when its threshold, run list or run
+folders (`folders`: the baseline's, the seed run's and each family run's; a run rendered again lands in a new folder)
+are not those of the judging call, else kept as it is; one call computes each share once, and none is computed while
+the seed run is missing. The outcome is
 `kept`, `incomplete` (a home's run or image is missing),
 `needs-picks` (a home not fitted on has a visible group, no mark defect and no pick: Task 9 asks the pair), `conflict`
 (not kept, at least two homes with mark defects: Suhayb's keep or drop, `decisions[family]`) or `dropped`; an outcome
@@ -782,18 +783,22 @@ def family_runs(runs: dict, ledger: list[dict]) -> list[str]:
 
 def noise_floor(review: dict, ledger: list[dict], threshold: float, shares: Shares) -> dict:
     """The review's repeat-noise floors (R17), as `review.json` "noiseFloor" holds them: {"threshold", "runs": the family
-    runs used, "seedShares": {case: the seed run's share against the baseline}, "cases": {case: floor}}. A case's floor
-    is the median, over the family runs, of its share against the `baseline` run; with fewer than
-    `NOISE_FLOOR_MIN_RUNS` such shares it is 0.0. The stored block stands while its threshold and run list are those of
-    now (it is then returned as it is); otherwise it is made again. With no complete baseline there is no floor."""
+    runs used, "folders": {run name: its run folder} of the baseline, the seed run (when complete) and those runs,
+    "seedShares": {case: the seed run's share against the baseline}, "cases": {case: floor}}. A case's floor is the
+    median, over the family runs, of its share against the `baseline` run; with fewer than `NOISE_FLOOR_MIN_RUNS` such
+    shares it is 0.0. The stored block stands while its threshold, run list and run folders are those of now (it is then
+    returned as it is: a run rendered again lands in a new folder, so it makes the block stale); otherwise it is made
+    again. With no complete baseline there is no floor."""
     runs = review["runs"]
-    base = runs.get("baseline")
+    base, seed = runs.get("baseline"), runs.get(SEED_RUN)
     used = family_runs(runs, ledger) if _run_complete(base) else []
+    names = ["baseline", *used, *([SEED_RUN] if _run_complete(seed) else [])] if used else []
+    folders = {name: runs[name]["run"] for name in names}
     stored = review.get(NOISE_FLOOR)
     if isinstance(stored, dict) and stored.get("threshold") == threshold and isinstance(stored.get("cases"), dict) \
-            and isinstance(stored.get("seedShares"), dict) and sorted(stored.get("runs") or []) == sorted(used):
+            and isinstance(stored.get("seedShares"), dict) and sorted(stored.get("runs") or []) == sorted(used) \
+            and stored.get("folders") == folders:
         return stored
-    seed = runs.get(SEED_RUN)
     seed_shares = {case: shares.of(SEED_RUN, "baseline", case) for case in seed["cases"]} \
         if used and _run_complete(seed) else {}
     cases = dict.fromkeys(base["cases"], 0.0) if used else {}
@@ -804,7 +809,7 @@ def noise_floor(review: dict, ledger: list[dict], threshold: float, shares: Shar
                 if (share := shares.of(name, "baseline", case)) is not None]
         if len(held) >= NOISE_FLOOR_MIN_RUNS:
             cases[case] = statistics.median(held)
-    return {"threshold": threshold, "runs": used, "seedShares": seed_shares, "cases": cases}
+    return {"threshold": threshold, "runs": used, "folders": folders, "seedShares": seed_shares, "cases": cases}
 
 
 def _incomplete(head: dict, run, reason: str) -> dict:
@@ -950,13 +955,16 @@ def pair_requests(judged: dict) -> tuple[list[dict], list[dict]]:
     alone is not one). A case with no share (a render that could not be read) is not asked. Each pair is {family, case,
     kind, home, group, share, excess, against (the run of today's render), run (the family's)}; a home not asked is
     {family, home, reason}, the reason "not visible" (its largest excess is below `VISIBLE_SHARE`) or "no render to
-    compare"."""
+    compare". ReviewError when an asking family's cases have no `excess` (judged before the noise floor: judge again)."""
     asked, not_paired = [], []
     for family, entry in judged.items():
         kind = entry.get("outcome")
         if kind not in ASKED_OUTCOMES:
             continue
         homes = entry["homes"]
+        if any("excess" not in found for found in entry["cases"].values()):
+            raise ReviewError(f"{family}: the judged cases hold no `excess` (judged before the noise floor, R17): "
+                              "run `settings_review.py judge` again")
         cases = {case: found for case, found in entry["cases"].items() if found["share"] is not None}
         if kind == "needs-picks":
             wanted = groups_needing_picks(homes, set(entry["fittedOn"]))

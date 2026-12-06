@@ -29,6 +29,15 @@ Written into `out` (`<run>/look/`):
   only `images` (left, right and their zooms), so the pair's input names neither a column nor a crop. Never an expected
   answer, a rule, `seen`, the pair key, a `sig` or a verdict.
 
+A bank with `"mode": "settings"` (BL-135: `settings_review.py pairs`' today-or-default pairs, Phase 2 Plan 9 part 3) makes
+a page of the same kind with these differences. Each picture is one blind pair of whole frames: both sides are copies of
+the case folder's `gpu/final.png` (today's) and `default/final.png`, as rendered and never re-toned, at 1x with no zoom
+copy; there is no whole-frame strip, swap button, box crop or `final.npz` read (the presence check is `final.png`'s), and
+no subject check. The page data carries `pairSame: true`, which makes the page offer "They look the same" beside Left and
+Right. A question's id and a picture's id in the page are opaque (`settings_page_id`: 12 hex digits of SHA-256 of
+`<seed>:page:<id>`, `pair-<n>` for a picture), so the page names no family or case, and `verdicts-key.json` maps them:
+`{page id: {"gpu": side, "question": the bank's id}}` (the GPU side is today's).
+
 The `build` id is the first 12 hex digits of SHA-256 of the bank's file bytes (`bank_file`; without it the bank's JSON) plus
 the run folder's name, so an answers file says which bank and run it answers. Usage:
 `verdict_page.py RUN [--bank PATH] [--previous PREV [--previous-renderer V]] [--crops PATH] [--seed N]`; exit 1 when the bank
@@ -38,6 +47,7 @@ import hashlib
 import html
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 from urllib.parse import quote
@@ -72,6 +82,13 @@ def pair_key(bank: dict, seed: int) -> dict:
     ids = [q["id"] for picture in bank["pictures"] for q in picture["questions"] if q["kind"] == "pair"]
     return {question: {"gpu": ("left", "right")[hashlib.sha256(f"{seed}:{question}".encode("utf-8")).digest()[0] & 1]}
             for question in ids}
+
+
+def settings_page_id(seed: int, question_id: str) -> str:
+    """The id a settings page gives a question: 12 hex digits of SHA-256 of "<seed>:page:<question id>". The bank's own id
+    names the setting and the home (`<family>--<case>`), which the page must not say; the same bank and seed give the same
+    id (a rebuild keeps his answers), another seed another one (the sides moved, so an old answer must not carry over)."""
+    return hashlib.sha256(f"{seed}:page:{question_id}".encode("utf-8")).hexdigest()[:12]
 
 
 def question_sig(question: dict) -> str:
@@ -113,9 +130,10 @@ class _Builder:
     """Writes the images and builds the page data picture by picture; only one picture's cases are in memory."""
 
     def __init__(self, run: Path, out: Path, tunables: dict, previous: Path | None, caption: str | None, crops,
-                 key: dict, notes: dict):
+                 key: dict, notes: dict, ids: dict[str, str] | None = None):
         self.run, self.out, self.tunables, self.previous, self.caption = run, out, tunables, previous, caption
         self.crops, self.key, self.notes = crops, key, notes
+        self.ids = ids or {}  # a settings page: question id -> the page's opaque id
         self.cases: dict[str, look_pages._Case] = {}
         self.written: dict[str, str] = {}
         self.fresh: set[str] = set()  # the names this build has written
@@ -249,6 +267,33 @@ class _Builder:
                 other, question["id"], beside["boxes"], "beside-", picture["id"])}
         return shown
 
+    def settings_picture(self, picture: dict, number: int) -> dict:
+        """A settings picture (module docstring): its one pair question's two renders copied byte for byte into `img/`,
+        under names of the page's opaque ids (`build_verdict_page` has checked that both exist). ValueError when the two differ in
+        size: a blind pair needs one."""
+        folder = self.run / picture["case"]
+        sources = {"gpu": folder / "gpu" / "final.png", "default": folder / "default" / "final.png"}
+        with Image.open(sources["gpu"]) as today, Image.open(sources["default"]) as default:
+            if today.size != default.size:
+                raise ValueError(f"{folder.name}: the two renders differ in size ({today.size[0]} x {today.size[1]} and "
+                                 f"{default.size[0]} x {default.size[1]}): a blind pair needs one size")
+        asked = []
+        for question in picture["questions"]:
+            page_id = self.ids[question["id"]]
+            gpu_left = self.key[question["id"]]["gpu"] == "left"
+            shown = []
+            for entry in question["boxes"]:
+                files = {}
+                for side, source in zip(("left", "right"), (sources["gpu"], sources["default"]) if gpu_left
+                                        else (sources["default"], sources["gpu"])):
+                    name = f"img/pair-{page_id}-{entry['label']}-{side}.png"
+                    shutil.copyfile(source, self.out / name)
+                    files[side] = files[f"{side}Zoom"] = name
+                shown.append({"label": entry["label"], **files})
+            asked.append({"id": page_id, "kind": "pair", "text": question["text"], "sig": question_sig(question),
+                          "pair": {"boxes": shown}})
+        return {"id": f"pair-{number}", "title": picture["title"], "questions": asked}
+
     def picture(self, picture: dict) -> dict:
         self.cases = {}  # the previous picture's images are not needed any more
         extras = [column for question in picture["questions"] for column in question.get("columns", [])
@@ -264,6 +309,21 @@ def _notes(run: Path) -> dict:
     report = run / "report.json"
     cases = json.loads(report.read_text(encoding="utf-8")).get("cases", {}) if report.is_file() else {}
     return {case: entry.get("notes", []) for case, entry in cases.items()}
+
+
+def _settings(bank: dict) -> bool:
+    return bank.get("mode") == eye_questions.SETTINGS_MODE
+
+
+def _missing_renders(run: Path, bank: dict) -> str | None:
+    """What the bank's pictures need of `run` and it lacks, as one sentence (None when nothing): a settings pair's two
+    `final.png` (`<case>/gpu/final.png` and `<case>/default/final.png`), an eye picture's `gpu/final.npz` per case."""
+    if _settings(bank):
+        lacking = [f"{picture['case']}/{folder}/final.png" for picture in bank["pictures"]
+                   for folder in ("gpu", "default") if not (run / picture["case"] / folder / "final.png").is_file()]
+        return f"no final.png in {run}: {', '.join(lacking)}" if lacking else None
+    lacking = [case for case in _bank_cases(bank) if not (run / case / "gpu" / "final.npz").is_file()]
+    return f"no gpu/final.npz in {run} for the cases {', '.join(lacking)}" if lacking else None
 
 
 def _bank_cases(bank: dict) -> list[str]:
@@ -330,9 +390,10 @@ def build_verdict_page(run: Path, bank: dict, tunables: dict, out: Path, *, prev
     "reason"}] for each picture's column with no image}. ValueError for a case the run lacks or a box outside its image."""
     run, out = Path(run), Path(out)
     windows = windows or compare.windows_path
-    missing = [case for case in _bank_cases(bank) if not (run / case / "gpu" / "final.npz").is_file()]
+    settings = _settings(bank)
+    missing = _missing_renders(run, bank)
     if missing:
-        raise ValueError(f"no gpu/final.npz in {run} for the cases {', '.join(missing)}")
+        raise ValueError(missing)
     if crops is None and any("example" in q for p in bank["pictures"] for q in p["questions"]):
         crops = look_pages.load_crops(eye_questions.CROPS)
     previous = None if previous is None else Path(previous)
@@ -341,12 +402,21 @@ def build_verdict_page(run: Path, bank: dict, tunables: dict, out: Path, *, prev
               else json.dumps(bank, sort_keys=True, ensure_ascii=False).encode("utf-8"))
     build = build_id(source, run.name)
     key = pair_key(bank, seed)
-    builder = _Builder(run, out, tunables, previous, caption, crops, key, _notes(run))
+    ids = {question: settings_page_id(seed, question) for question in key} if settings else {}
+    if len(set(ids.values())) != len(ids):
+        raise ValueError("two questions of the bank would have one page id: change the seed")
+    builder = _Builder(run, out, tunables, previous, caption, crops, key, _notes(run), ids)
     page = out / "verdicts.html"
     shown = windows(page)
-    data = {"run": run.name, "build": build, "downloads": downloads_folder(shown),
-            "buttons": {column: {"key": KEYS[column], "button": text} for column, text in NAMES.items()},
-            "pictures": [builder.picture(picture) for picture in bank["pictures"]]}
+    if settings:
+        data = {"run": run.name, "build": build, "downloads": downloads_folder(shown), "buttons": {}, "pairSame": True,
+                "pictures": [builder.settings_picture(picture, number)
+                             for number, picture in enumerate(bank["pictures"], 1)]}
+        key = {ids[question]: {**entry, "question": question} for question, entry in key.items()}
+    else:
+        data = {"run": run.name, "build": build, "downloads": downloads_folder(shown),
+                "buttons": {column: {"key": KEYS[column], "button": text} for column, text in NAMES.items()},
+                "pictures": [builder.picture(picture) for picture in bank["pictures"]]}
     key_path = out / "verdicts-key.json"
     key_path.write_text(json.dumps(key, indent=1), encoding="utf-8")
     (out / "verdicts-blind.json").write_text(json.dumps(_blind(data), indent=1, ensure_ascii=False), encoding="utf-8")
@@ -354,7 +424,9 @@ def build_verdict_page(run: Path, bank: dict, tunables: dict, out: Path, *, prev
     for script in (state, VIEW):
         if "</" in script or "<!--" in script:
             raise ValueError("an inline script holds '</' or '<!--': it would end its <script> early")
-    values = {"TITLE": f"Eye check: {run.name}", "PATH": shown, "CSS": CSS, "STATE": state, "VIEW": VIEW,
+    values = {"TITLE": f"{'Picture pairs' if settings else 'Eye check'}: {run.name}", "PATH": shown,
+              "CSS": CSS + (SETTINGS_CSS if settings else ""), "STATE": state, "VIEW": VIEW,
+              "BODYCLASS": ' class="settings"' if settings else "", "INTRO": SETTINGS_INTRO if settings else INTRO,
               "DATA": json.dumps(_urls(data), ensure_ascii=False).replace("<", "\\u003c")}
     escaped = {name: html.escape(text) if name in ("TITLE", "PATH") else text for name, text in values.items()}
     page.write_text(re.sub(r"@@(\w+)@@", lambda found: escaped[found.group(1)], PAGE), encoding="utf-8")
@@ -398,17 +470,27 @@ align-items:center;justify-content:center;cursor:zoom-out;padding:12px}
 #zoom img{max-width:96vw;max-height:88vh;image-rendering:pixelated}
 """
 
+SETTINGS_CSS = """
+.settings .cols{display:block}.settings .left,.settings .right{flex:none;width:100%;min-width:0}
+.settings .pairrow figure{flex:1 1 45%}.settings .pairrow img{image-rendering:auto}
+"""
+
+INTRO = """<p>One picture at a time: look at the boxed areas and answer each question. There are no wrong answers; if you
+cannot see the thing asked about, say so.</p>"""
+SETTINGS_INTRO = """<p>Two pictures at a time, side by side, of one room. Look at each as a whole and say which looks
+more like a real room, or that they look the same. There are no wrong answers; if you cannot tell, say so. Click a
+picture to see it larger.</p>"""
+
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>@@TITLE@@</title><style>@@CSS@@</style></head>
-<body><header><h1>@@TITLE@@</h1><p class="path">@@PATH@@</p><p id="notice" class="warn" hidden></p></header>
+<body@@BODYCLASS@@><header><h1>@@TITLE@@</h1><p class="path">@@PATH@@</p><p id="notice" class="warn" hidden></p></header>
 <section id="conditions"><h2>Before you start</h2>
 <p>Check these four things, so the pictures look on your screen as they are meant to.</p>
 <ol><li><b>Night light is off.</b> In Windows: Settings, System, Display, Night light.</li>
 <li><b>HDR is off.</b> In Windows: Settings, System, Display, HDR.</li>
 <li><b>The monitor is in sRGB mode</b> (its own menu).</li>
 <li><b>The browser is at 100 %.</b> Press Ctrl and 0 together.</li></ol>
-<p>One picture at a time: look at the boxed areas and answer each question. There are no wrong answers; if you
-cannot see the thing asked about, say so.</p><button id="ready" class="on" type="button">Ready</button></section>
+@@INTRO@@<button id="ready" class="on" type="button">Ready</button></section>
 <main id="round" hidden>
 <div class="top"><div id="strip"></div><b id="count"></b><button id="save" type="button">Save answers</button></div>
 <p id="savenote" class="muted"></p>
@@ -532,7 +614,7 @@ VIEW = r"""(function () {
     var row = $("swaps");
     clear(row);
     if (q.kind === "pair") {
-      row.appendChild(say("The other renders are hidden while you judge a blind pair."));
+      if (!data.pairSame) { row.appendChild(say("The other renders are hidden while you judge a blind pair.")); }
       return;
     }
     BASE.concat(q.columns || []).forEach(function (column) {
@@ -565,7 +647,7 @@ VIEW = r"""(function () {
   function compare(q) {
     if (!q.pair.boxes) { return miss(q.pair.na); }
     return el("div", { "class": "compare" }, q.pair.boxes.map(function (box) {
-      return el("div", {}, [el("h3", { text: "Box " + box.label }), el("div", { "class": "pairrow" },
+      return el("div", {}, [data.pairSame ? null : el("h3", { text: "Box " + box.label }), el("div", { "class": "pairrow" },
         [figure(box.left, "Left", box.leftZoom), figure(box.right, "Right", box.rightZoom)])]);
     }));
   }
@@ -574,6 +656,9 @@ VIEW = r"""(function () {
     var own = [];
     if (q.kind === "looks") {
       own = [["right", "Looks right"], ["off", "Looks off — how?"]];
+    } else if (q.kind === "pair" && data.pairSame) {   // two whole renders of one room: no "that thing" to be unable to see
+      return q.pair.boxes ? [["left", "Left"], ["right", "Right"], ["same", "They look the same"],
+        ["not-sure", "Not sure"]] : [];
     } else if (q.kind === "pair") {
       own = q.pair.boxes ? [["left", "Left"], ["right", "Right"]] : [];
     } else {
@@ -600,7 +685,8 @@ VIEW = r"""(function () {
     node.appendChild(el("p", { "class": "qtext", text: (qi + 1) + ". " + q.text }));
     if (q.pair) {
       node.appendChild(q.pair.boxes ? el("div", { "class": "miss",
-        text: qi === active ? "The two pictures are on the left." : "Click to compare two pictures" }) : miss(q.pair.na));
+        text: qi === active ? (data.pairSame ? "The two pictures are above." : "The two pictures are on the left.")
+          : "Click to compare two pictures" }) : miss(q.pair.na));
     }
     if (q.example) {
       node.appendChild(el("div", { "class": "examples" }, ["good", "bad"].map(function (name) {
@@ -763,15 +849,18 @@ def main(argv=None) -> int:
     if bank["run"] != run.name:  # the answers file names the run folder, not the bank's run
         print(f"verdict_page: the bank was written for run {bank['run']}, this is {run.name}: the answers file will "
               f"carry the folder name {run.name}", file=sys.stderr)
-    missing = [case for case in _bank_cases(bank) if not (run / case / "gpu" / "final.npz").is_file()]
+    missing = _missing_renders(run, bank)
     if missing:
-        print(f"verdict_page: no gpu/final.npz in {run} for the cases {', '.join(missing)}", file=sys.stderr)
+        print(f"verdict_page: {missing}", file=sys.stderr)
         return 1
-    try:
-        check = subject_check.check_bank(bank, run)
-    except (FileNotFoundError, ValueError) as error:
-        print(f"verdict_page: the subject check could not read the run: {error}", file=sys.stderr)
-        return 1
+    if _settings(bank):  # a whole frame's subject is the frame: there is nothing to measure or to look at
+        check = {"failed": [], "toLook": []}
+    else:
+        try:
+            check = subject_check.check_bank(bank, run)
+        except (FileNotFoundError, ValueError) as error:
+            print(f"verdict_page: the subject check could not read the run: {error}", file=sys.stderr)
+            return 1
     for failed in check["failed"]:
         where = " (beside)" if failed["beside"] else ""
         print(f"verdict_page: box {failed['label']}{where} of {failed['question']} is not a {failed['subject']}: "

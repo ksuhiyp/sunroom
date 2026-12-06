@@ -83,6 +83,27 @@ when it is not of the run in `review.json` or was not made with `--previous` the
 `--baseline cap-only` judges the `interaction` run against the cap-only run, with a summary made `--previous` that run
 (`runs/interaction.vs-cap-only.summary.json`), the dropped settings' `fittedOn` as its own.
 
+    render-core/.venv/bin/python plugin/tools/settings_review.py pairs --folder F [--round N] [--max 40]
+    render-core/.venv/bin/python plugin/tools/settings_review.py answers --folder F --round N ANSWERS
+
+`pairs` asks Suhayb the pictures `judge` could not settle: one blind pair per `needs-picks` family's (home, day or night)
+group of a home it was not fitted on that is visible and has no pick (`groups_needing_picks`, the very test `decide`
+uses), from the group's case with the largest share (a home's second view adds no pair: its pick counts for the group),
+and, for each `conflict` family, one pair of the largest-share case of each home with a mark defect, unless that
+case's group has a pick already. The pairs are sorted by share, biggest first, and a round holds at most `--max` (40: the
+rest wait for the next round). A round is `F/pairs-<N>/` (N the next free number, or `--round N` for a new one):
+`<family>--<case>/gpu/final.png` (today's render: the run the family was judged against) and
+`<family>--<case>/default/final.png` (the family's own), copies; `bank.json` (`"mode": "settings"`, `"run": "pairs-<N>"`,
+one picture per pair titled "Two versions of one room", one `pair` question `<family>--<case>` against `default`, "Which
+picture looks more like a real room?", one box of the whole frame, subject `frame`); and then
+`verdict_page.py F/pairs-<N> --bank bank.json` builds `F/pairs-<N>/look/verdicts.html` (Win+R, as the page says). The
+page names no family or case (opaque ids) and each side is the render itself, never re-toned. `answers` reads the file
+the page downloaded (`answers-pairs-<N>.json`, for that round) with `pairs-<N>/look/verdicts-key.json` (which side is
+today's): today's side is the pick `today`, the other `default`, "They look the same" `same`, "not sure" or "can't see"
+`none`, written into `review.json` "picks"[family][case] (a pick replaces the group's older pick of another case: one
+pick counts for a group), and then `judge` again (against each baseline the families were judged against: `baseline`, or
+`cap-only` for the interaction run) which prints each family's outcome.
+
 `apply` writes, once every family is decided (a `conflict` by `decisions[family]` "keep" or "drop"; nothing is written
 before), each family's `verdict` and `evidence` (its run folder) into the ledger, `F/overrides/cap-only.json` (the wall
 cap) and `F/overrides/interaction.json` (every dropped default and the cap); `--write-tunables` also writes the dropped
@@ -93,6 +114,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -102,8 +124,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from PIL import Image
+
 import compare
 import delta_e
+import eye_questions
 import settings_ledger
 from sunroom_render.config import load_overrides, merge_overrides
 
@@ -125,10 +150,15 @@ GATE_CRITERIA = REPO / "config" / "gate-criteria.json"
 CHECKED_PACKAGE = settings_ledger.PACKAGE  # the renderer's package `apply` checks the ledger against (None: not checked)
 DELTA_E_THRESHOLD = 3.0  # ΔE00 above which a pixel differs: `review.json` "threshold" replaces it (the seed check, Task 11)
 VISIBLE_SHARE = 0.01  # the spec's 1 % (§4): a case differs visibly when this share of its pixels is above the threshold
-PICKS = ("today", "default", "same", "none")  # Suhayb's blind pick of a pair (Task 9's `answers` writes them)
+PICKS = ("today", "default", "same", "none")  # Suhayb's blind pick of a pair (`answers` writes them)
 COMPARATIVE = ("noise:", "nightW:")  # the marks made against the summary's --previous run, not against the summary's own
 INTERACTION = "interaction"  # the run of every dropped default together (Task 13), judged against `cap-only`
 CAP_KEY = "materials.albedoCap"  # the wall cap (BL-130, Task 10)
+PAIRS_MAX = 40  # the pairs of one round (`pairs --max`): a sitting's worth, the biggest differences first
+PAIRS_TITLE = "Two versions of one room"  # what the page says of every pair: neither the setting nor the home
+PAIRS_TEXT = "Which picture looks more like a real room?"
+PAIR_ID = "{family}--{case}"  # the bank's question id, and the pair's folder in `pairs-<N>/`
+ASKED_OUTCOMES = ("needs-picks", "conflict")  # the outcomes of `judge` that ask a pair
 ALBEDO_CAP = 0.85  # spec §6: the middle of white paint's 0.8 to 0.9; `apply --cap` takes Suhayb's own
 
 
@@ -604,13 +634,31 @@ def mark_defects(baseline: dict, other: dict) -> dict[str, list[str]]:
     return found
 
 
-def _groups(home: dict) -> list[dict]:
-    """A home's (day or night) groups, each {visible, pick}; a home with no `groups` is one group of its own `visible`
-    and `pick`."""
+def _group_items(home: dict) -> list[tuple[str | None, dict]]:
+    """A home's (day or night) groups as (id, {visible, pick}); a home with no `groups` is one group of its own `visible`
+    and `pick`, with the id None."""
     groups = home.get("groups")
     if groups is None:
-        return [{"visible": bool(home.get("visible")), "pick": home.get("pick")}]
-    return list(groups.values())
+        return [(None, {"visible": bool(home.get("visible")), "pick": home.get("pick")})]
+    return list(groups.items())
+
+
+def _groups(home: dict) -> list[dict]:
+    return [group for _, group in _group_items(home)]
+
+
+def defect_homes(homes: dict[str, dict]) -> set[str]:
+    """The homes that show a defect: a mark defect, or Suhayb's pick `today` for one of their groups."""
+    return {name for name, home in homes.items()
+            if home["marks"] or any(group["pick"] == "today" for group in _groups(home))}
+
+
+def groups_needing_picks(homes: dict[str, dict], fitted: set[str]) -> list[tuple[str, str | None]]:
+    """The (home, group id) pairs `decide` calls `needs-picks`, and `pairs` asks: a visible group with no pick of a home
+    the setting was not fitted on (`fitted`) that is no defect home yet. Fitted homes are never asked."""
+    defect = defect_homes(homes)
+    return [(name, group_id) for name, home in homes.items() if name not in fitted and name not in defect
+            for group_id, group in _group_items(home) if group["visible"] and group["pick"] is None]
 
 
 def decide(record: dict, homes: dict[str, dict], pack_homes: set[str]) -> str:
@@ -629,15 +677,12 @@ def decide(record: dict, homes: dict[str, dict], pack_homes: set[str]) -> str:
     # incomplete home or a pair still to be picked can yet make the setting `kept`, and no question about a conflict is
     # put to Suhayb meanwhile (R10: kept, incomplete, needs-picks, conflict, dropped).
     fitted = set(pack_homes) if record.get("fittedOn") is None else set(record["fittedOn"])
-    defect = {name for name, home in homes.items()
-              if home["marks"] or any(group["pick"] == "today" for group in _groups(home))}
+    defect = defect_homes(homes)
     if len(defect) >= 2 and defect - fitted:
         return "kept"
     if any(home.get("incomplete") for home in homes.values()):
         return "incomplete"
-    if any(name not in fitted and name not in defect
-           and any(group["visible"] and group["pick"] is None for group in _groups(home))
-           for name, home in homes.items()):
+    if groups_needing_picks(homes, fitted):
         return "needs-picks"
     if sum(1 for home in homes.values() if home["marks"]) >= 2:
         return "conflict"
@@ -808,6 +853,154 @@ def judge(folder: Path, runner: Runner, ledger: list[dict], shas: dict[str, str]
         log(f"{name}: {made[name]['outcome']}")
     write_json(folder / REVIEW, review)
     return made
+
+
+# ---- pairs and answers: the blind today-or-default pictures ----
+
+def pair_requests(judged: dict) -> list[dict]:
+    """The pairs the judged families ask, biggest share first (ties by family and case): per `needs-picks` family the
+    largest-share case of each group `groups_needing_picks` names, per `conflict` family the largest-share case of each
+    home with a mark defect whose group has no pick yet. A case with no share (a render that could not be read) is not
+    asked. Each is {family, case, kind, home, group, share, against (the run of today's render), run (the family's)}."""
+    asked = []
+    for family, entry in judged.items():
+        kind = entry.get("outcome")
+        if kind not in ASKED_OUTCOMES:
+            continue
+        homes = entry["homes"]
+        cases = {case: found for case, found in entry["cases"].items() if found["share"] is not None}
+        if kind == "needs-picks":
+            wanted = groups_needing_picks(homes, set(entry["fittedOn"]))
+        else:
+            wanted = [(home, None) for home, found in homes.items() if found["marks"]]
+        for home, group in wanted:
+            members = {case: found for case, found in cases.items()
+                       if found["home"] == home and (group is None or found["group"] == group)}
+            if not members:
+                continue
+            case = min(members, key=lambda name: (-members[name]["share"], name))
+            picked = (homes[home].get("groups") or {}).get(members[case]["group"], {}).get("pick")
+            if kind == "conflict" and picked is not None:
+                continue
+            asked.append({"family": family, "case": case, "kind": kind, "home": home, "group": members[case]["group"],
+                          "share": members[case]["share"], "against": entry["againstRun"], "run": entry["run"]})
+    return sorted(asked, key=lambda found: (-found["share"], found["family"], found["case"]))
+
+
+def next_round(folder: Path) -> int:
+    rounds = [int(found.group(1)) for item in Path(folder).glob("pairs-*")
+              if (found := re.fullmatch(r"pairs-(\d+)", item.name))]
+    return max(rounds, default=0) + 1
+
+
+def pairs(folder: Path, round_n: int | None = None, limit: int = PAIRS_MAX) -> dict:
+    """Writes a round of blind pairs into `folder/pairs-<N>/` (module docstring): the render copies and `bank.json`, and
+    returns {"round", "folder", "bank", "pairs": [the `pair_requests` asked this round], "notAsked": how many more wait
+    for the next round}; with nothing to ask it writes nothing and returns round None. ReviewError when `judge` has not
+    run, `limit` is below 1, the round's folder exists or a render is missing."""
+    folder = Path(folder)
+    judged = load_review(folder).get("judged")
+    if not judged:
+        raise ReviewError(f"{folder / REVIEW} holds no judged family: run `settings_review.py judge` first")
+    if limit < 1:
+        raise ReviewError(f"--max {limit}: a round holds at least one pair")
+    requests = pair_requests(judged)
+    chosen = requests[:limit]
+    if not chosen:
+        return {"round": None, "folder": None, "bank": None, "pairs": [], "notAsked": 0}
+    number = next_round(folder) if round_n is None else round_n
+    root = folder / f"pairs-{number}"
+    if root.exists():
+        raise ReviewError(f"{root.name} already exists in {folder}: its answers are read by `answers --round {number}`; "
+                          "ask for a round of another number, or none")
+    for found in chosen:
+        for source in (Path(found["against"]), Path(found["run"])):
+            if not (source / found["case"] / "gpu" / "final.png").is_file():
+                raise ReviewError(f"{found['family']}: no render {source / found['case'] / 'gpu' / 'final.png'}")
+    pictures = []
+    for index, found in enumerate(chosen, 1):
+        name = PAIR_ID.format(family=found["family"], case=found["case"])
+        for folder_name, source in (("gpu", found["against"]), ("default", found["run"])):
+            target = root / name / folder_name / "final.png"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(source) / found["case"] / "gpu" / "final.png", target)
+        with Image.open(root / name / "gpu" / "final.png") as image:
+            width, height = image.size
+        pictures.append({"id": f"pair-{index:02d}", "case": name, "title": PAIRS_TITLE, "questions": [
+            {"id": name, "kind": "pair", "against": eye_questions.SETTINGS_AGAINST, "text": PAIRS_TEXT,
+             "boxes": [{"label": "A", "box": [0, 0, width, height], "subject": eye_questions.FRAME}]}]})
+    bank = {"run": root.name, "mode": eye_questions.SETTINGS_MODE, "pictures": pictures}
+    eye_questions.validate_settings_bank(bank)
+    write_json(root / "bank.json", bank)
+    return {"round": number, "folder": str(root), "bank": str(root / "bank.json"), "pairs": chosen,
+            "notAsked": len(requests) - len(chosen)}
+
+
+def _pick_of(choice: str, today_side: str) -> str:
+    """The pick an answer of a pair is: the side that is today's render is `today`, the other `default`."""
+    if choice in eye_questions.PAIR_SIDES:
+        return "today" if choice == today_side else "default"
+    if choice == "same":
+        return "same"
+    if choice in (eye_questions.CANT_SEE, eye_questions.NOT_SURE):
+        return "none"
+    raise ReviewError(f"the answer {choice!r} is none a pair offers (left, right, same, {eye_questions.CANT_SEE}, "
+                      f"{eye_questions.NOT_SURE})")
+
+
+def _case_of(question: str, judged: dict) -> tuple[str, str] | None:
+    """(family, case) of a bank question id `<family>--<case>` that `judged` holds, else None; the case is looked up in
+    the family's cases, so a `--` inside a name cannot confuse it."""
+    for family, entry in judged.items():
+        head = PAIR_ID.format(family=family, case="")
+        if question.startswith(head) and question[len(head):] in (entry.get("cases") or {}):
+            return family, question[len(head):]
+    return None
+
+
+def answers(folder: Path, round_n: int, answers_file: Path, runner: Runner, ledger: list[dict], shas: dict[str, str],
+            pack: list[str]) -> dict:
+    """Reads the answers of round `round_n` (the file the page downloaded) into `review.json` "picks" and judges again.
+    A page id the round's key does not know is listed in `unknown`; an answer a pair does not offer is a ReviewError
+    and nothing is written. Returns {"picks": review.json's picks, "unknown": [...], "judged": the entries judge made,
+    "outcomes": {family: outcome}}."""
+    folder = Path(folder)
+    name = f"pairs-{round_n}"
+    try:
+        data = eye_questions.read_answers(answers_file, name)
+    except ValueError as error:
+        raise ReviewError(str(error)) from error
+    key_path = folder / name / "look" / "verdicts-key.json"
+    try:
+        key = json.loads(key_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ReviewError(f"{key_path}: {error} (it says which side of each pair is today's)") from error
+    review = load_review(folder)
+    judged = review.get("judged") or {}
+    given: dict[tuple[str, str], str] = {}
+    unknown = []
+    for page_id, answer in data["answers"].items():
+        entry = key.get(page_id) if isinstance(key, dict) else None
+        found = _case_of(entry["question"], judged) if isinstance(entry, dict) and isinstance(
+            entry.get("question"), str) else None
+        if found is None or (entry or {}).get("gpu") not in eye_questions.PAIR_SIDES:
+            unknown.append(page_id)
+            continue
+        given[found] = _pick_of(answer["choice"], entry["gpu"])
+    picks = review.setdefault("picks", {})
+    for (family, case), pick in given.items():
+        mine, cases, asked = picks.setdefault(family, {}), judged[family]["cases"], judged[family]["cases"][case]
+        for other, found in cases.items():  # one pick counts for a group: this answer is the newer
+            if other != case and (found["home"], found["group"]) == (asked["home"], asked["group"]):
+                mine.pop(other, None)
+        mine[case] = pick
+    made: dict = {}
+    if given:
+        write_json(folder / REVIEW, review)
+        for against in sorted({judged[family]["against"] for family, _ in given}):
+            made.update(judge(folder, runner, ledger, shas, pack, against))
+    return {"picks": picks, "unknown": unknown, "judged": made,
+            "outcomes": {family: entry["outcome"] for family, entry in made.items()}}
 
 
 # ---- apply ----
@@ -1030,6 +1223,15 @@ def main(argv=None, runner: Runner = run_compare) -> int:
     judge_parser.add_argument("--baseline", default="baseline", metavar="NAME",
                               help="the run to judge against: `baseline` (the families) or, say, `cap-only` (the "
                                    "interaction run)")
+    pairs_parser = commands.add_parser("pairs", help="a round of blind today-or-default pairs, and the page that asks them")
+    pairs_parser.add_argument("--folder", required=True, metavar="F", help="the review folder, judged")
+    pairs_parser.add_argument("--round", type=int, metavar="N", help="the round's number (default: the next free one)")
+    pairs_parser.add_argument("--max", type=int, default=PAIRS_MAX, metavar="N",
+                              help=f"the most pairs of a round, biggest share first (default {PAIRS_MAX})")
+    answers_parser = commands.add_parser("answers", help="read a round's downloaded answers into the picks, judge again")
+    answers_parser.add_argument("--folder", required=True, metavar="F", help="the review folder")
+    answers_parser.add_argument("--round", type=int, required=True, metavar="N", help="the round the answers are for")
+    answers_parser.add_argument("answers", metavar="ANSWERS", help="answers-pairs-N.json (WSL or Windows path)")
     apply_parser = commands.add_parser("apply", help="write the verdicts into the ledger and the interaction overrides")
     apply_parser.add_argument("--folder", required=True, metavar="F", help="the review folder")
     apply_parser.add_argument("--cap", type=float, metavar="V",
@@ -1043,6 +1245,22 @@ def main(argv=None, runner: Runner = run_compare) -> int:
             judged = judge(compare.local_path(args.folder), runner, settings_ledger.load(LEDGER), home_shas(),
                            pack_cases(), args.baseline)
             print(json.dumps({name: entry["outcome"] for name, entry in judged.items()}, indent=2))
+            return 0
+        if args.command == "pairs":
+            made = pairs(compare.local_path(args.folder), args.round, args.max)
+            if not made["pairs"]:
+                log("no pair to ask: no family waits for a pick, and no conflict has a home without one")
+                return 0
+            log(f"round {made['round']}: {len(made['pairs'])} pair(s) in {made['folder']}"
+                + (f"; {made['notAsked']} more to ask in a later round" if made["notAsked"] else ""))
+            import verdict_page  # here: the page's own imports (numpy, the look pages) are not the other commands'
+            return verdict_page.main([made["folder"], "--bank", made["bank"]])
+        if args.command == "answers":
+            done = answers(compare.local_path(args.folder), args.round, compare.local_path(args.answers), runner,
+                           settings_ledger.load(LEDGER), home_shas(), pack_cases())
+            if done["unknown"]:
+                log(f"{len(done['unknown'])} answer(s) of no pair of this round, left out: {', '.join(done['unknown'])}")
+            print(json.dumps({"picks": done["picks"], "outcomes": done["outcomes"], "unknown": done["unknown"]}, indent=2))
             return 0
         if args.command == "apply":
             result = apply_verdicts(compare.local_path(args.folder), LEDGER, TUNABLES, args.cap, args.write_tunables,

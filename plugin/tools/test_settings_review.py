@@ -11,8 +11,11 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+import compare
+import eye_questions
 import settings_ledger
 import settings_review
+import verdict_page
 from settings_review import ReviewError
 
 GLB = b"glTF fake binary \x00\x01\x02"
@@ -1151,6 +1154,281 @@ def test_BL_135_judge_on_the_command_line(tmp_path, monkeypatch, capsys):
 
     assert settings_review.main(["judge", "--folder", str(folder.folder)]) == 0
     assert json.loads(capsys.readouterr().out) == {"adaptation": "kept"}
+
+
+# ---- pairs and answers: the blind today-or-default pairs (Task 9) ----
+
+PAIRS_CASES = {"alpha": ("example7", True), "beta": ("bedroom", True), "gamma": ("factory-house", True),
+               "delta": ("modern-flat", True), "epsilon": ("alps-hotel", True)}
+FAMILIES = [fitted_record("tone.adaptation", "adaptation", ["example7"]),
+            fitted_record("tone.skyBounceMoveMax", "sky-bounce", ["example7"], "day")]
+
+
+def shaded(folder, run, case, rows):
+    """Case `case` of run `run` as its render: the top `rows` of its 12 rows light, the rest grey (share rows / 12)."""
+    png = Path(folder.review["runs"][run]["run"]) / case / "gpu" / "final.png"
+    image = Image.new("RGB", (16, 12), GREY)
+    image.paste(LIGHT, (0, 0, 16, rows))
+    image.save(png)
+
+
+def pairs_folder(tmp_path, cases=None, rows=None, marks=None, ledger=FAMILIES, pack=("alpha",)):
+    """A judged review folder: `rows[family][case]` rows of the family's render differ from the baseline's; `marks`
+    are the family's mark flips (none: every mark passes)."""
+    cases = cases or PAIRS_CASES
+    folder = Folder(tmp_path, cases, marks_all(cases))
+    for family, shown in (rows or {}).items():
+        folder.add_run(family, list(cases), (marks or {}).get(family, marks_all(cases)))
+        for case, count in shown.items():
+            shaded(folder, family, case, count)
+    judged = folder.judge(ledger, list(pack))
+    return folder, judged
+
+
+def read_bank(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_BL_135_pairs_order_and_max(tmp_path):
+    folder, judged = pairs_folder(tmp_path, rows={
+        "adaptation": {"alpha": 12, "beta": 12, "gamma": 6, "delta": 1},  # alpha is fitted on: never asked
+        "sky-bounce": {"beta": 3}})
+    assert judged["adaptation"]["outcome"] == "needs-picks" and judged["sky-bounce"]["outcome"] == "needs-picks"
+
+    made = settings_review.pairs(folder.folder)
+
+    assert made["round"] == 1 and made["folder"] == str(folder.folder / "pairs-1")
+    assert [(entry["family"], entry["case"]) for entry in made["pairs"]] == [
+        ("adaptation", "beta"), ("adaptation", "gamma"), ("sky-bounce", "beta"), ("adaptation", "delta")]
+    assert [entry["share"] for entry in made["pairs"]] == pytest.approx([1.0, 0.5, 0.25, 1 / 12])  # biggest first
+    assert made["notAsked"] == 0
+    bank = read_bank(folder.folder / "pairs-1" / "bank.json")
+    assert bank["mode"] == "settings" and bank["run"] == "pairs-1"
+    assert [picture["questions"][0]["id"] for picture in bank["pictures"]] == [
+        "adaptation--beta", "adaptation--gamma", "sky-bounce--beta", "adaptation--delta"]
+    first = bank["pictures"][0]
+    assert first["title"] == "Two versions of one room" and first["case"] == "adaptation--beta"
+    assert first["questions"] == [{"id": "adaptation--beta", "kind": "pair", "against": "default",
+                                   "text": "Which picture looks more like a real room?",
+                                   "boxes": [{"label": "A", "box": [0, 0, 16, 12], "subject": "frame"}]}]
+    eye_questions.validate_settings_bank(bank)
+    # today's render and the default's, copied
+    today = Path(folder.review["runs"]["baseline"]["run"]) / "beta" / "gpu" / "final.png"
+    default = Path(folder.review["runs"]["adaptation"]["run"]) / "beta" / "gpu" / "final.png"
+    base = folder.folder / "pairs-1" / "adaptation--beta"
+    assert (base / "gpu" / "final.png").read_bytes() == today.read_bytes()
+    assert (base / "default" / "final.png").read_bytes() == default.read_bytes()
+    assert not (folder.folder / "pairs-1" / "adaptation--alpha").exists()
+
+    limited = settings_review.pairs(folder.folder, limit=2)  # a round of at most 2: the biggest two
+    assert limited["round"] == 2 and [(e["family"], e["case"]) for e in limited["pairs"]] == [
+        ("adaptation", "beta"), ("adaptation", "gamma")]
+    assert limited["notAsked"] == 2
+    assert sorted(path.name for path in (folder.folder / "pairs-2").iterdir() if path.is_dir()) == [
+        "adaptation--beta", "adaptation--gamma"]
+    with pytest.raises(ReviewError, match="pairs-1 already"):
+        settings_review.pairs(folder.folder, round_n=1)
+    assert settings_review.pairs(folder.folder, round_n=7)["round"] == 7
+
+
+def test_BL_135_second_view_adds_no_pair(tmp_path, monkeypatch):
+    """A home's second view is in its group already: the pair comes from the view with the larger share, and its pick
+    decides both."""
+    cases = {"alpha": ("example7", True), "bedroom": ("bedroom", True), "bedroom-view2": ("bedroom", True),
+             "bedroom-night": ("bedroom", False)}
+    folder, judged = pairs_folder(tmp_path, cases, {"adaptation": {"alpha": 12, "bedroom": 4, "bedroom-view2": 9,
+                                                                    "bedroom-night": 2}}, ledger=FAMILIES[:1])
+    made = page_of(monkeypatch, folder)
+    # one pair for the bedroom's day group (the second view: the larger share) and one for its night group
+    assert [(e["case"], e["group"]) for e in made["pairs"]] == [("bedroom-view2", "day"), ("bedroom-night", "night")]
+    assert not (folder.folder / "pairs-1" / "adaptation--bedroom").exists()
+
+    answered = answer_file(folder.folder, 1, {"adaptation--bedroom-view2": "today", "adaptation--bedroom-night": "same"})
+    result = settings_review.answers(folder.folder, 1, answered, never, FAMILIES[:1], HOMES, ["alpha"])
+    adaptation = result["judged"]["adaptation"]
+    assert adaptation["cases"]["bedroom"]["pick"] == "today" and adaptation["cases"]["bedroom-view2"]["pick"] == "today"
+    assert adaptation["cases"]["bedroom-night"]["pick"] == "same"
+    assert read_review_json(folder.folder)["picks"] == {"adaptation": {"bedroom-view2": "today",
+                                                                       "bedroom-night": "same"}}
+    assert adaptation["outcome"] == "dropped"  # one defect home (the bedroom's pick) is not enough
+    assert settings_review.pairs(folder.folder)["pairs"] == []  # both groups are picked: nothing left to ask
+
+
+def never(argv):
+    raise AssertionError(f"compare.py was called: {argv}")
+
+
+def answer_file(folder, round_n, choices, run=None):
+    """The answers file the page downloads, written as the page does: its ids are the page's opaque ones, found through
+    the key; `choices` is {bank question id: "today" | "default" | "same" | "cant-see" | "not-sure"} (today and default
+    are named by the side the key says)."""
+    key = json.loads((folder / f"pairs-{round_n}" / "look" / "verdicts-key.json").read_text(encoding="utf-8"))
+    by_question = {entry["question"]: (page_id, entry["gpu"]) for page_id, entry in key.items()}
+    answers = {}
+    for question, wanted in choices.items():
+        page_id, gpu = by_question[question]
+        choice = {"today": gpu, "default": "right" if gpu == "left" else "left"}.get(wanted, wanted)
+        answers[page_id] = {"choice": choice, "words": "", "at": "2026-12-06T10:00:00.000Z"}
+    path = folder / f"answers-{run or f'pairs-{round_n}'}.json"
+    path.write_text(json.dumps({"run": run or f"pairs-{round_n}", "build": "b", "answers": answers}), encoding="utf-8")
+    return path
+
+
+def page_of(monkeypatch, folder, **kwargs):
+    """`pairs` then the page, as the command line does it (the page's Windows path stands in for wslpath)."""
+    monkeypatch.setattr(compare, "windows_path", lambda path: "C:\\Sunroom\\" + path.name)
+    made = settings_review.pairs(folder.folder, **kwargs)
+    bank = folder.folder / f"pairs-{made['round']}" / "bank.json"
+    assert verdict_page.main([str(bank.parent), "--bank", str(bank)]) == 0
+    return made
+
+
+def test_BL_135_answers_map_sides_to_today_default_same(tmp_path, monkeypatch, capsys):
+    folder, judged = pairs_folder(tmp_path, rows={
+        "adaptation": {"beta": 12, "gamma": 10, "delta": 8, "epsilon": 6}, "sky-bounce": {"beta": 4}})
+    page_of(monkeypatch, folder)
+    capsys.readouterr()
+    choices = {"adaptation--beta": "today", "adaptation--gamma": "default", "adaptation--delta": "same",
+               "adaptation--epsilon": "cant-see", "sky-bounce--beta": "not-sure"}
+    answered = answer_file(folder.folder, 1, choices)
+    # a page id the key does not know is listed, never guessed at
+    data = json.loads(answered.read_text(encoding="utf-8"))
+    data["answers"]["feedfacecafe"] = {"choice": "left", "words": ""}
+    answered.write_text(json.dumps(data), encoding="utf-8")
+
+    result = settings_review.answers(folder.folder, 1, answered, never, FAMILIES, HOMES, ["alpha"])
+
+    assert read_review_json(folder.folder)["picks"] == {
+        "adaptation": {"beta": "today", "gamma": "default", "delta": "same", "epsilon": "none"},
+        "sky-bounce": {"beta": "none"}}
+    assert result["unknown"] == ["feedfacecafe"]
+    assert result["picks"] == read_review_json(folder.folder)["picks"]
+    assert {name: entry["outcome"] for name, entry in result["judged"].items()} == {
+        "adaptation": "dropped", "sky-bounce": "dropped"}  # judged again with the picks: nothing is left to ask
+    cases = read_review_json(folder.folder)["judged"]["adaptation"]["cases"]
+    assert [cases[case]["pick"] for case in ("beta", "gamma", "delta", "epsilon")] == ["today", "default", "same", "none"]
+
+
+def test_BL_135_a_pick_of_today_on_an_unfitted_home_counts_as_its_defect(tmp_path, monkeypatch):
+    folder, _ = pairs_folder(tmp_path, rows={"adaptation": {"beta": 12, "gamma": 12}}, ledger=FAMILIES[:1],
+                             marks={"adaptation": {**marks_all(PAIRS_CASES), "tm5:alpha": False}})
+    assert read_review_json(folder.folder)["judged"]["adaptation"]["outcome"] == "needs-picks"  # example7's mark: 1 home
+    page_of(monkeypatch, folder)
+    answered = answer_file(folder.folder, 1, {"adaptation--beta": "today", "adaptation--gamma": "today"})
+    result = settings_review.answers(folder.folder, 1, answered, never, FAMILIES[:1], HOMES, ["alpha"])
+    assert result["judged"]["adaptation"]["outcome"] == "kept"  # three defect homes, two of them not fitted on
+
+
+def test_BL_135_answers_refuse_another_round_a_bad_choice_and_a_missing_key(tmp_path, monkeypatch):
+    folder, _ = pairs_folder(tmp_path, rows={"adaptation": {"beta": 12}}, ledger=FAMILIES[:1])
+    page_of(monkeypatch, folder)
+    wrong_run = answer_file(folder.folder, 1, {"adaptation--beta": "today"}, run="pairs-2")
+    with pytest.raises(ReviewError, match="pairs-2.*pairs-1"):
+        settings_review.answers(folder.folder, 1, wrong_run, never, FAMILIES[:1], HOMES, ["alpha"])
+    odd = answer_file(folder.folder, 1, {"adaptation--beta": "maybe"})
+    with pytest.raises(ReviewError, match="maybe"):
+        settings_review.answers(folder.folder, 1, odd, never, FAMILIES[:1], HOMES, ["alpha"])
+    assert "picks" not in read_review_json(folder.folder)  # nothing written
+    good = answer_file(folder.folder, 1, {"adaptation--beta": "today"})
+    (folder.folder / "pairs-1" / "look" / "verdicts-key.json").unlink()
+    with pytest.raises(ReviewError, match="verdicts-key.json"):
+        settings_review.answers(folder.folder, 1, good, never, FAMILIES[:1], HOMES, ["alpha"])
+    with pytest.raises(ReviewError, match="answers"):
+        settings_review.answers(folder.folder, 1, folder.folder / "nothing.json", never, FAMILIES[:1], HOMES, ["alpha"])
+
+
+def test_BL_135_an_answer_replaces_an_older_pick_of_its_group(tmp_path, monkeypatch):
+    cases = {"alpha": ("example7", True), "bedroom": ("bedroom", True), "bedroom-view2": ("bedroom", True)}
+    folder, _ = pairs_folder(tmp_path, cases, {"adaptation": {"alpha": 12, "bedroom": 4, "bedroom-view2": 9}},
+                             ledger=FAMILIES[:1])
+    page_of(monkeypatch, folder)
+    review = read_review_json(folder.folder)
+    review["picks"] = {"adaptation": {"bedroom": "today"}, "sky-bounce": {"bedroom": "same"}}  # an old pick, by hand
+    settings_review.write_json(folder.folder / "review.json", review)
+    answered = answer_file(folder.folder, 1, {"adaptation--bedroom-view2": "default"})
+    settings_review.answers(folder.folder, 1, answered, never, FAMILIES[:1], HOMES, ["alpha"])
+    # the group's older pick gives way to the newer answer (the same group in another family is not touched)
+    assert read_review_json(folder.folder)["picks"] == {"adaptation": {"bedroom-view2": "default"},
+                                                         "sky-bounce": {"bedroom": "same"}}
+
+
+def test_BL_135_pairs_for_a_conflict_ask_each_conflicting_home_once(tmp_path):
+    cases = {"alpha": ("example7", True), "alpha-two": ("example7", True), "delta": ("modern-flat", True),
+             "beta": ("bedroom", True)}
+    ledger = [fitted_record("tone.adaptation", "adaptation", ["example7", "modern-flat"])]
+    flips = {**marks_all(cases), "tm5:alpha": False, "tm5:delta": False}  # two fitted homes fail a mark: a conflict
+    folder, judged = pairs_folder(tmp_path, cases, {"adaptation": {"alpha": 3, "alpha-two": 6, "delta": 9, "beta": 12}},
+                                  marks={"adaptation": flips}, ledger=ledger, pack=["alpha", "delta"])
+    assert judged["adaptation"]["outcome"] == "needs-picks"  # the bedroom's visible change comes first
+    review = read_review_json(folder.folder)
+    review["picks"] = {"adaptation": {"beta": "default"}}
+    settings_review.write_json(folder.folder / "review.json", review)
+    judged = folder.judge(ledger, ["alpha", "delta"])
+    assert judged["adaptation"]["outcome"] == "conflict"
+
+    made = settings_review.pairs(folder.folder)
+
+    # the largest-share case of each conflicting home (alpha-two, not alpha); the bedroom has its pick and no mark
+    assert [(e["family"], e["case"], e["kind"]) for e in made["pairs"]] == [
+        ("adaptation", "delta", "conflict"), ("adaptation", "alpha-two", "conflict")]
+    # a conflicting home whose group holds a pick is not asked again
+    review["picks"]["adaptation"]["delta"] = "same"
+    settings_review.write_json(folder.folder / "review.json", review)
+    judged = folder.judge(ledger, ["alpha", "delta"])
+    assert judged["adaptation"]["outcome"] == "conflict"
+    assert [(e["case"]) for e in settings_review.pairs(folder.folder)["pairs"]] == ["alpha-two"]
+
+
+def test_BL_135_pairs_need_a_judged_review_and_say_when_nothing_is_to_ask(tmp_path):
+    folder = Folder(tmp_path, PAIRS_CASES, marks_all(PAIRS_CASES))
+    with pytest.raises(ReviewError, match="judge"):
+        settings_review.pairs(folder.folder)
+    folder.add_run("adaptation", list(PAIRS_CASES), marks_all(PAIRS_CASES))  # nothing differs: nothing is visible
+    folder.judge(FAMILIES[:1], ["alpha"])
+    made = settings_review.pairs(folder.folder)
+    assert made["round"] is None and made["pairs"] == [] and not (folder.folder / "pairs-1").exists()
+
+
+def test_BL_135_only_needs_picks_and_conflicts_are_asked_and_a_case_without_a_share_is_skipped(tmp_path):
+    folder, _ = pairs_folder(tmp_path, rows={"adaptation": {"beta": 12, "gamma": 6}}, ledger=FAMILIES[:1])
+    review = read_review_json(folder.folder)
+    for outcome in ("kept", "dropped", "incomplete"):  # a visible, unpicked case in a family that is not asking
+        review["judged"]["adaptation"]["outcome"] = outcome
+        settings_review.write_json(folder.folder / "review.json", review)
+        assert settings_review.pairs(folder.folder)["pairs"] == [], outcome
+    review["judged"]["adaptation"]["outcome"] = "needs-picks"
+    review["judged"]["adaptation"]["cases"]["beta"]["share"] = None  # a render that could not be read: not asked
+    settings_review.write_json(folder.folder / "review.json", review)
+    assert [entry["case"] for entry in settings_review.pairs(folder.folder)["pairs"]] == ["gamma"]
+
+
+def test_BL_135_pairs_on_the_command_line_builds_the_page(tmp_path, monkeypatch, capsys):
+    folder, _ = pairs_folder(tmp_path, rows={"adaptation": {"beta": 12, "gamma": 6}}, ledger=FAMILIES[:1])
+    monkeypatch.setattr(compare, "windows_path", lambda path: "C:\\Sunroom\\" + path.name)
+    assert settings_review.main(["pairs", "--folder", str(folder.folder), "--max", "1"]) == 0
+    seen = capsys.readouterr()
+    assert json.loads(seen.out)["page"] == "C:\\Sunroom\\verdicts.html"
+    assert "1 pair" in seen.err and "1 more" in seen.err
+    page = folder.folder / "pairs-1" / "look" / "verdicts.html"
+    assert page.is_file() and (folder.folder / "pairs-1" / "look" / "verdicts-key.json").is_file()
+    assert "adaptation" not in page.read_text(encoding="utf-8")
+
+
+def test_BL_135_answers_on_the_command_line(tmp_path, monkeypatch, capsys):
+    folder, _ = pairs_folder(tmp_path, rows={"adaptation": {"beta": 12}}, ledger=FAMILIES[:1])
+    ledger_path = tmp_path / "ledger.json"
+    settings_ledger.save(ledger_path, FAMILIES[:1], description="toy")
+    monkeypatch.setattr(settings_review, "LEDGER", ledger_path)
+    monkeypatch.setattr(settings_review, "home_shas", lambda repo=None: HOMES)
+    monkeypatch.setattr(settings_review, "pack_cases", lambda: ["alpha"])
+    page_of(monkeypatch, folder)
+    capsys.readouterr()
+    answered = answer_file(folder.folder, 1, {"adaptation--beta": "same"})
+    assert settings_review.main(["answers", "--folder", str(folder.folder), "--round", "1", str(answered)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["picks"] == {"adaptation": {"beta": "same"}} and printed["outcomes"] == {"adaptation": "dropped"}
+    with pytest.raises(SystemExit, match="settings_review: .*pairs-1"):
+        settings_review.main(["answers", "--folder", str(folder.folder), "--round", "2", str(answered)])
 
 
 # ---- apply ----

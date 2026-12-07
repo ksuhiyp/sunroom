@@ -10,7 +10,9 @@ holds one record per renderer setting, with its group (1 translation, 2 photo st
   module-level `if` or `try`, whose value is made of numbers only, `_is_number`) with no `code:` record, and a `code:` record whose name is gone
   or whose literal value differs;
 - a record without a source, with a field outside the record's fields or a value outside its field's choices, and a
-  group-4 record without its default, the default's source, `fittedOn`, `family` or `scope`, or not rendered off.
+  group-4 record without its default, the default's source, `fittedOn`, `family` or `scope`, or not rendered off, and a
+  group-4 record whose verdict is "dropped" and whose `value` is not its `default` (the tunable's own value is held to
+  `value` by the first check, so it is the default too).
 
 Standard library only (`json`, `ast`, `pathlib`), so the build runs it with the repo's .venv. CLI: `python
 plugin/tools/settings_ledger.py [--ledger F] [--tunables F]`, one problem per line and exit 1, or exit 0 silently."""
@@ -223,6 +225,9 @@ def _record_problems(rec: dict, homes: set[str] | None, complete: bool) -> list[
             found.append(f"{name}: a group-4 record needs its `family`")
         if rec.get("scope") not in SCOPES:
             found.append(f"{name}: a group-4 record's `scope` must be one of {SCOPES}, not {rec.get('scope')!r}")
+        if rec.get("verdict") == "dropped" and "default" in rec and rec.get("value") != rec["default"]:
+            found.append(f"{name}: dropped, so its value must be its default {rec['default']!r}, not "
+                         f"{rec.get('value')!r}")
         if rec.get("verdict") != "kept-feature" and rec.get("test") != "off-run":
             found.append(f"{name}: a group-4 record is rendered off (`test` \"off-run\") unless its verdict is "
                          f"\"kept-feature\"")

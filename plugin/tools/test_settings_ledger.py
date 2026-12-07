@@ -126,6 +126,24 @@ def test_BL_135_group4_needs_default_source_fitted_family_scope(tmp_path):
     assert len(problems) == 1 and "family" in problems[0]
 
 
+def test_BL_135_a_dropped_record_holds_its_default(tmp_path):
+    package = empty_package(tmp_path)
+    tunables = {"roughnessFloor": 0}
+    dropped = fitted("roughnessFloor", 0, verdict="dropped")
+    assert settings_ledger.problems([dropped], tunables, package) == []
+    # dropped means the default ships: a record still holding another value is reported, whatever the tunable says
+    for value in (0.05, 1):
+        tunables = {"roughnessFloor": value}
+        problems = settings_ledger.problems([fitted("roughnessFloor", value, verdict="dropped")], tunables, package)
+        assert problems == [f"roughnessFloor: dropped, so its value must be its default 0, not {value}"]
+    # the tunable itself must hold the default too: the record's value matching the default is not enough
+    problems = settings_ledger.problems([dropped], {"roughnessFloor": 0.05}, package)
+    assert len(problems) == 1 and "roughnessFloor" in problems[0] and "tunable" in problems[0]
+    # a kept record may differ from its default
+    assert settings_ledger.problems([fitted("roughnessFloor", 0.05, verdict="kept")], {"roughnessFloor": 0.05},
+                                    package) == []
+
+
 def test_BL_135_fitted_on_names_known_homes(tmp_path):
     package = empty_package(tmp_path)
     tunables = {"roughnessFloor": 0.05}

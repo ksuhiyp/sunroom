@@ -540,7 +540,7 @@ def test_AC_41_2_main_writes_the_page_and_lists_the_boxes_to_look_at(tmp_path, m
 # --- the settings mode (BL-135, Phase 2 Plan 9 part 3): today-or-default pairs of whole rendered frames ---
 
 LEDGER = json.loads((Path(__file__).resolve().parents[2] / "config" / "settings-ledger.json").read_text(encoding="utf-8"))
-WINDOWS = lambda path: "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\" + "\\".join(path.parts[-3:])  # noqa: E731
+WINDOWS = lambda path: "C:\\Users\\tester\\AppData\\Local\\Sunroom\\" + "\\".join(path.parts[-3:])  # noqa: E731
 
 
 def ledger_names():

@@ -398,7 +398,8 @@ def family_override(name: str, members: list[dict], tunables: dict) -> dict:
 
 def extra_override(name: str, path: Path, tunables: dict) -> dict:
     """An `--extra` run's override file, checked as a family's is: it is used as it stands (no key is left out), and an
-    empty file is allowed (the base run of Task 14) while a file that changes nothing is not."""
+    empty file is allowed (the base run of Task 14) while a file that changes nothing is not, unless every key it holds is
+    in `EXPORT_CLAMPED` (such a key selects the re-exported packages the run renders, so it differs from one on `packages/`)."""
     try:
         override = load_overrides(path)
     except ValueError as error:
@@ -409,7 +410,7 @@ def extra_override(name: str, path: Path, tunables: dict) -> dict:
         differs = _differs(tunables, override)
     except ValueError as error:
         raise ReviewError(f"{name}: {path}: {error}") from error
-    if override and not differs:
+    if override and not differs and not all(key in EXPORT_CLAMPED for key in override):
         raise ReviewError(f"{name}: default equals today: nothing to test")
     return override
 

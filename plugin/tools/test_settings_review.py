@@ -538,6 +538,51 @@ def test_BL_135_an_extra_with_the_exporter_clamped_key_renders_the_reexported_pa
     assert option(baseline, "--cases-root") == str(folder / "packages")  # only the extra moves to the re-export
 
 
+FLOOR_OFF_TUNABLES = {**TUNABLES, "roughnessFloor": 0}  # the shipped tunables once the floor is dropped (its default)
+
+
+def base_spec(folder, extra):
+    cases = [settings_review.ReviewCase(case, folder / "packages" / case, sun, texture)
+             for case, sun, texture in (("alpha", True, True), ("alpha-night", False, True), ("beta", True, False))]
+    return settings_review.Spec("base", "extra", cases, file=extra)
+
+
+def test_BL_135_a_no_op_extra_of_exporter_clamped_keys_selects_the_re_exported_packages(tmp_path):
+    """The base run of Task 14: roughnessFloor is at its default in today's tunables, so `{"roughnessFloor": 0}` changes
+    no tunable, but it selects packages-roughness-floor/ (exported with the shipped plugin's floor), not packages/."""
+    folder = reexport_review(tmp_path)
+    extra = extra_file(tmp_path, {"roughnessFloor": 0}, "base.json")
+    fitted = settings_review.fitted_families(LEDGER + [ROUGHNESS])
+    spec = base_spec(folder, extra)
+
+    override = settings_review.resolve_override(spec, FLOOR_OFF_TUNABLES, folder, fitted)
+
+    assert override == {"roughnessFloor": 0}
+    assert spec.packages_of == "roughness-floor" and spec.reexport is True
+
+    fake = FakeCompare(tmp_path / "runs-out")
+    result = run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], tunables=FLOOR_OFF_TUNABLES, families=[],
+                        extras={"base": extra})
+    call = [c for c in fake.renders() if option(c, "--tag") == "settings-base"][0]
+    assert option(call, "--cases-root") == str(folder / "packages-roughness-floor")
+    assert result["runs"]["base"]["status"] == "complete" and result["runs"]["base"]["override"] == {"roughnessFloor": 0}
+
+
+def test_BL_135_a_no_op_extra_mixing_a_clamped_key_with_another_key_is_still_refused(tmp_path):
+    folder = reexport_review(tmp_path)
+    fitted = settings_review.fitted_families(LEDGER + [ROUGHNESS])
+    for override in ({"roughnessFloor": 0, "tone.adaptation": 0.816},  # a clamped key and a no-op tunable
+                     {"tone.adaptation": 0.816}):  # no clamped key at all
+        extra = extra_file(tmp_path, override, "mixed.json")
+        with pytest.raises(ReviewError, match="base: default equals today: nothing to test"):
+            settings_review.resolve_override(base_spec(folder, extra), FLOOR_OFF_TUNABLES, folder, fitted)
+        fake = FakeCompare(tmp_path / "runs-out")
+        with pytest.raises(ReviewError, match="nothing to test"):
+            run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], tunables=FLOOR_OFF_TUNABLES, families=[],
+                       extras={"mixed": extra})
+        assert fake.calls == []
+
+
 def test_BL_135_an_extra_without_an_exporter_clamped_key_renders_the_pack(tmp_path):
     folder = reexport_review(tmp_path)  # the re-exported packages are there and are not used
     extra = extra_file(tmp_path, {"tone.adaptation": 1}, "cap-only.json")

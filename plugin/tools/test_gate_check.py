@@ -12,7 +12,7 @@ import eye_questions
 import gate_check
 from gate_check import Done
 
-HELLO = {"type": "hello", "protocol": 1, "renderer": "0.8.1", "luxcore": "2.10.1", "devices": [], "notes": []}
+HELLO = {"type": "hello", "protocol": 1, "renderer": "0.9.0", "luxcore": "2.10.1", "devices": [], "notes": []}
 
 
 class Fake:
@@ -271,6 +271,15 @@ def test_BL_005_preflight_refuses_an_old_renderer_and_two_plugin_files(setup):
     assert step["status"] == "error"
     assert "0.8.0" in step["error"] and "install_windows.sh" in step["error"]
     assert keys(ctx).count("gradlew") == 0
+
+
+def test_BL_135_preflight_refuses_a_renderer_older_than_the_accepted_figures(setup):
+    """The accepted marks of config/gate-accepted.json were re-measured on renderer 0.9.0 (7 Dec 2026): 0.8.2 is refused."""
+    old = dict(HELLO, renderer="0.8.2")
+    ctx = setup(sunroom_render_cmd=[Done(0, json.dumps(old) + "\n", 1.0)])
+    assert gate_check.run_gate(ctx) == 1
+    step = gate_check.load_record(ctx.gate)["steps"]["preflight"]
+    assert step["status"] == "error" and "0.8.2" in step["error"] and "0.9.0" in step["error"]
 
     twice = setup()
     make_plugin(twice.appdata / "eTeks" / "Sweet Home 3D" / "plugins", "Sunroom-0.3.0.sh3p", "0.3.0")

@@ -90,14 +90,14 @@ def _leaves(tree: dict, path: tuple = ()) -> list[tuple]:
     return found
 
 
-def _subtree(tree: dict, key: str):
+def subtree(tree: dict, key: str):
     """The tunable a dotted key names (keys with dots inside matched whole), or KeyError."""
     if key in tree:
         return tree[key]
     for name, value in tree.items():
         if isinstance(value, dict) and key.startswith(name + "."):
             try:
-                return _subtree(value, key[len(name) + 1:])
+                return subtree(value, key[len(name) + 1:])
             except KeyError:
                 continue
     raise KeyError(key)
@@ -252,7 +252,7 @@ def problems(ledger: list[dict], tunables: dict, package_dir: Path, homes: set[s
             continue
         key = rec["key"]
         try:
-            value = _subtree(tunables, key)
+            value = subtree(tunables, key)
         except KeyError:
             found.append(f"{key}: names no tunable of config/tunables.json")
             continue

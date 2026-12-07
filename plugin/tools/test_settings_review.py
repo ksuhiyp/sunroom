@@ -1976,6 +1976,7 @@ def test_BL_135_answers_on_the_command_line(tmp_path, monkeypatch, capsys):
 # ---- apply ----
 
 APPLY_TUNABLES = {**TUNABLES, "materials": {"albedoCap": 1.0}, "lamps": {"glow": 1}}
+TUNABLE_CAP = APPLY_TUNABLES["materials"]["albedoCap"]  # `apply` without --cap takes the tunables' own cap
 CAP_RECORD = {"key": "materials.albedoCap", "where": "tunables", "side": "render", "group": 1, "value": 1.0,
               "default": None, "defaultSource": None, "source": "white paint, 0.8 to 0.9", "fittedOn": None,
               "test": "none", "verdict": None, "evidence": None}
@@ -2011,10 +2012,10 @@ def test_BL_135_apply_writes_interaction_overrides(tmp_path):
     result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
 
     read = lambda name: json.loads((folder / "overrides" / name).read_text(encoding="utf-8"))  # noqa: E731
-    assert read("cap-only.json") == {"materials.albedoCap": 0.85}
+    assert read("cap-only.json") == {"materials.albedoCap": TUNABLE_CAP}
     assert read("interaction.json") == {  # every dropped default (the inert one at its own value) and the cap
         "tone.adaptation": 1, "tone.skyBounceMoveMax": 0, "tone.skyBounceDuvMax": 0.005, "sky.textureGain": 1,
-        "materials.albedoCap": 0.85}
+        "materials.albedoCap": TUNABLE_CAP}
     ledger = records_of(ledger_path)
     assert {key: (ledger[key]["verdict"], ledger[key]["evidence"]) for key in (
         "tone.adaptation", "render.radianceClampNight", "tone.skyBounceMoveMax", "sky.textureGain")} == {
@@ -2026,7 +2027,7 @@ def test_BL_135_apply_writes_interaction_overrides(tmp_path):
     assert json.loads(tunables_path.read_text(encoding="utf-8")) == APPLY_TUNABLES
     assert result["verdicts"] == {"adaptation": "dropped", "night-clamp": "kept", "sky-bounce": "dropped",
                                   "sky-texture-gain": "dropped"}
-    assert result["cap"] == 0.85 and read_review_json(folder)["albedoCap"] == 0.85
+    assert result["cap"] == TUNABLE_CAP and read_review_json(folder)["albedoCap"] == TUNABLE_CAP
     # the keys that --tunables cannot apply in the interaction run (the package's own gain) are said
     assert any("sky.textureGain" in note and "package" in note for note in result["notes"])
 
@@ -2038,7 +2039,7 @@ def test_BL_135_apply_says_the_interaction_run_renders_the_reexported_packages(t
     result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
 
     assert json.loads((folder / "overrides" / "interaction.json").read_text(encoding="utf-8")) == \
-        {"roughnessFloor": 0, "materials.albedoCap": 0.85}
+        {"roughnessFloor": 0, "materials.albedoCap": TUNABLE_CAP}
     notes = [note for note in result["notes"] if "roughnessFloor" in note]
     assert len(notes) == 1 and "packages-roughness-floor/" in notes[0] and "interaction run renders" in notes[0]
     assert "cannot apply" not in notes[0]
@@ -2053,6 +2054,24 @@ def test_BL_135_apply_takes_the_cap_Suhayb_chose(tmp_path):
     # the next call (--write-tunables) takes the cap of the first unless one is given again
     settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
     assert json.loads(tunables_path.read_text(encoding="utf-8"))["materials"]["albedoCap"] == 0.8
+
+
+def test_BL_135_apply_without_a_cap_takes_the_tunables_cap(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "kept")}
+    tunables = {**APPLY_TUNABLES, "materials": {"albedoCap": 0.9}}  # neither 1.0 nor the 0.85 the code once copied
+    ledger = [LEDGER[0], dict(CAP_RECORD, value=0.9)]
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=ledger, tunables=tunables)
+    result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+    assert result["cap"] == 0.9 and read_review_json(folder)["albedoCap"] == 0.9
+    assert json.loads((folder / "overrides" / "cap-only.json").read_text(encoding="utf-8")) == \
+        {"materials.albedoCap": 0.9}
+    # a cap an earlier call recorded in review.json comes before the tunables', and --cap before both
+    again = settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+    assert again["cap"] == 0.9
+    tunables_path.write_text(json.dumps({**APPLY_TUNABLES, "materials": {"albedoCap": 0.8}}), encoding="utf-8")
+    assert settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)["cap"] == 0.9
+    assert settings_review.apply_verdicts(folder, ledger_path, tunables_path, cap=0.7, package_dir=None)["cap"] == 0.7
+    assert not hasattr(settings_review, "ALBEDO_CAP")  # the number lives in config/tunables.json only
 
 
 def test_BL_135_apply_refuses_while_a_family_is_undecided(tmp_path):
@@ -2129,10 +2148,10 @@ def test_BL_135_apply_write_tunables_sets_the_dropped_defaults(tmp_path):
     tunables = json.loads(tunables_path.read_text(encoding="utf-8"))
     assert tunables["tone"] == {"adaptation": 1, "skyBounceMoveMax": 0, "skyBounceDuvMax": 0.005}
     assert tunables["render"] == TUNABLES["render"] and tunables["sky"] == TUNABLES["sky"]  # kept: as they were
-    assert tunables["materials"] == {"albedoCap": 0.85}
+    assert tunables["materials"] == {"albedoCap": TUNABLE_CAP}
     ledger = records_of(ledger_path)
     assert (ledger["tone.adaptation"]["value"], ledger["tone.skyBounceMoveMax"]["value"],
-            ledger["materials.albedoCap"]["value"], ledger["sky.textureGain"]["value"]) == (1, 0, 0.85, 24281)
+            ledger["materials.albedoCap"]["value"], ledger["sky.textureGain"]["value"]) == (1, 0, TUNABLE_CAP, 24281)
     assert result["wroteTunables"] is True and result["notes"] == []  # nothing export-side was dropped
 
 
@@ -2205,6 +2224,7 @@ def test_BL_135_apply_write_tunables_keeps_the_real_ledger_valid(tmp_path):
     judged = {name: outcome(name, "dropped" if i % 2 == 0 else "kept") for i, name in enumerate(names)}
     folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=ledger)
     tunables_path.write_text(text, encoding="utf-8")
+    real_cap = settings_ledger.load_json(tunables_path)["materials"]["albedoCap"]  # the default cap is the file's own
     homes, complete = settings_ledger.known_homes(settings_ledger.REPO)
 
     def problems():
@@ -2219,8 +2239,32 @@ def test_BL_135_apply_write_tunables_keeps_the_real_ledger_valid(tmp_path):
     now = records_of(ledger_path)
     for rec in dropped:
         assert now[rec["key"]]["verdict"] == "dropped" and now[rec["key"]]["value"] == rec["default"]
-    assert tunables["materials"]["albedoCap"] == 0.85 and now["materials.albedoCap"]["value"] == 0.85
+    assert tunables["materials"]["albedoCap"] == real_cap and now["materials.albedoCap"]["value"] == real_cap
     assert '"ceilingLight": {"radius_m": 0.20, "belowCeiling_m": 0.25},' in tunables_path.read_text(encoding="utf-8")
+
+
+def test_BL_135_apply_checks_the_dropped_values_only_once_it_writes_them(tmp_path):
+    """Without --write-tunables a dropped verdict stands over the value as it was (the next call writes it); the check
+    that a dropped record holds its default (settings_ledger) applies to the written pair."""
+    night_factor = record("sky.textureNightFactor", 0.0001, 0.0001, "sky-texture-gain", side="export")
+    ledger = LEDGER + [CAP_RECORD, ROUGHNESS, night_factor]
+    tunables = {**APPLY_TUNABLES}
+    judged = {name: outcome(name, "kept") for name in
+              ("night-clamp", "sky-bounce", "sky-texture-gain", "roughness-floor")}
+    judged["adaptation"] = outcome("adaptation", "dropped")
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=ledger, tunables=tunables)
+    package = tmp_path / "sunroom_render"
+    package.mkdir()
+
+    settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=package)
+    now = records_of(ledger_path)
+    assert now["tone.adaptation"]["verdict"] == "dropped" and now["tone.adaptation"]["value"] == 0.816
+    assert settings_ledger.problems(settings_ledger.load(ledger_path), settings_ledger.load_json(tunables_path),
+                                    package) == ["tone.adaptation: dropped, so its value must be its default 1, "
+                                                 "not 0.816"]  # the build's own check says so until it is written
+    settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=package)
+    assert settings_ledger.problems(settings_ledger.load(ledger_path), settings_ledger.load_json(tunables_path),
+                                    package) == []
 
 
 def test_BL_135_apply_never_writes_a_ledger_that_fails_the_check(tmp_path):

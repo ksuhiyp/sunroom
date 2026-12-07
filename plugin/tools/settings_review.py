@@ -129,8 +129,9 @@ pick counts for a group), and then `judge` again (against each baseline the fami
 before), each family's `verdict` and `evidence` (its run folder) into the ledger, `F/overrides/cap-only.json` (the wall
 cap) and `F/overrides/interaction.json` (every dropped default and the cap); `--write-tunables` also writes the dropped
 defaults and the cap into config/tunables.json (the file's own formatting: only the values change) and the ledger's
-`value`s, after checking that the pair still passes `settings_ledger.problems`. A `kept-feature` record is never
-changed."""
+`value`s, after checking that the pair still passes `settings_ledger.problems`. Without `--write-tunables` the ledger
+holds the dropped verdicts over the values as they were, which `settings_ledger.py` reports (a dropped record must hold its
+default) until the call with it writes them. A `kept-feature` record is never changed."""
 import argparse
 import copy
 import json
@@ -183,7 +184,6 @@ PAIRS_TITLE = "Two versions of one room"  # what the page says of every pair: ne
 PAIRS_TEXT = "Which picture looks more like a real room?"
 PAIR_ID = "{family}--{case}"  # the bank's question id, and the pair's folder in `pairs-<N>/`
 ASKED_OUTCOMES = ("needs-picks", "conflict")  # the outcomes of `judge` that ask a pair
-ALBEDO_CAP = 0.85  # spec §6: the middle of white paint's 0.8 to 0.9; `apply --cap` takes Suhayb's own
 
 
 class ReviewError(Exception):
@@ -1259,7 +1259,7 @@ def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path
                    write_tunables: bool = False, package_dir: Path | None = CHECKED_PACKAGE) -> dict:
     """Module docstring. Nothing is written when a family is undecided, a key is not a tunable, or the new ledger and
     tunables would fail `settings_ledger.problems` against `package_dir` (None: not checked). `cap` defaults to the
-    `albedoCap` an earlier call recorded in review.json, then `ALBEDO_CAP`. Writes in this order: config/tunables.json
+    `albedoCap` an earlier call recorded in review.json, then the tunables' own `materials.albedoCap`. Writes in this order: config/tunables.json
     (with `write_tunables`), the ledger, then the overrides and review.json (`albedoCap`). Returns {verdicts, dropped,
     cap, overrides, wroteTunables, notes}."""
     folder = Path(folder)
@@ -1281,7 +1281,14 @@ def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path
     if undecided:
         raise ReviewError("a family is not decided yet (judge it, ask its pairs and its conflicts first): "
                           + "; ".join(undecided))
-    cap = float(cap if cap is not None else review.get("albedoCap", ALBEDO_CAP))
+    if cap is None:
+        cap = review.get("albedoCap")
+    if cap is None:
+        try:
+            cap = settings_ledger.subtree(tunables, CAP_KEY)
+        except KeyError:
+            raise ReviewError(f"{CAP_KEY} is not in {tunables_path}: give the wall cap with --cap") from None
+    cap = float(cap)
     dropped = {name: members for name, members in families.items() if verdicts[name] == "dropped"}
     interaction = {}
     for name, members in dropped.items():
@@ -1332,7 +1339,11 @@ def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path
             raise ReviewError("the patched tunables.json is not the tunables with the new values (a bug of the patch)")
     if package_dir is not None:
         known, complete = settings_ledger.known_homes(settings_ledger.REPO)
-        found = settings_ledger.problems(new_ledger, tunables, Path(package_dir), homes=known, homes_complete=complete)
+        # without --write-tunables a dropped verdict stands over the value as it was, which the next call writes: it is
+        # checked as pending then (settings_ledger reports a dropped record not at its default, as the build does)
+        checked = new_ledger if write_tunables else [dict(rec, verdict="kept") if rec.get("verdict") == "dropped"
+                                                     else rec for rec in new_ledger]
+        found = settings_ledger.problems(checked, tunables, Path(package_dir), homes=known, homes_complete=complete)
         if found:
             raise ReviewError(f"the ledger would fail its check ({len(found)}):\n  " + "\n  ".join(found[:20])
                               + (f"\n  ... and {len(found) - 20} more" if len(found) > 20 else ""))
@@ -1396,7 +1407,8 @@ def main(argv=None, runner: Runner = run_compare) -> int:
     apply_parser = commands.add_parser("apply", help="write the verdicts into the ledger and the interaction overrides")
     apply_parser.add_argument("--folder", required=True, metavar="F", help="the review folder")
     apply_parser.add_argument("--cap", type=float, metavar="V",
-                              help=f"the wall cap (default: the one of an earlier apply, else {ALBEDO_CAP})")
+                              help=f"the wall cap (default: the one of an earlier apply, else {CAP_KEY} of "
+                                   "config/tunables.json)")
     apply_parser.add_argument("--write-tunables", action="store_true",
                               help="also write the dropped defaults and the cap into config/tunables.json and the "
                                    "ledger's values")

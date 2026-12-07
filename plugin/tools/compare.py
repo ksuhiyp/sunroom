@@ -72,7 +72,9 @@ boxes) and a note that says so; every other mark applies to them.
 
 Plan 9 part 3 (BL-135) lets a run have its own settings. ``--tunables FILE`` (a JSON object of dotted keys of
 ``config/tunables.json``, as ``render --tunables`` reads it; checked against the repo's tunables before any render, so a
-misspelt key or a value of the wrong type stops the run, naming it) and ``--seed N`` (LuxCore's seed) go to every render of
+misspelt key or a value of the wrong type stops the run, naming it; that check is against the repo's
+``config/tunables.json``, so the installed renderer must come from the same commit (``render-core/tools/install_windows.sh``),
+else every case may fail) and ``--seed N`` (LuxCore's seed) go to every render of
 the run, glow on, off and dark, as ``--tunables`` (the Windows path of the run folder's own copy, ``tunables-override.json``)
 and ``--seed``; a plain run's command lines have neither. The run folder always holds ``tunables-override.json`` (the
 overrides, ``{}`` when none) and ``seed.json`` (``{"seed": N}``, null when none), written before the first render, and
@@ -1475,7 +1477,9 @@ def main(argv=None) -> int:
                              "plugin/build/windows-out/compare)")
     parser.add_argument("--tunables", metavar="FILE",
                         help="a JSON object of dotted keys of config/tunables.json to set for every render of the run "
-                             "(WSL or Windows path; BL-135): checked first, a misspelt key stops the run; the run "
+                             "(WSL or Windows path; BL-135): checked first against the repo's config/tunables.json, "
+                             "so a misspelt key stops the run and the installed renderer must come from the same "
+                             "commit (render-core/tools/install_windows.sh), else every case may fail; the run "
                              "folder keeps a copy, tunables-override.json")
     parser.add_argument("--seed", type=_seed, metavar="N",
                         help="LuxCore's seed for every render of the run, 0 to 2**32 - 1 (default: LuxCore's own); "

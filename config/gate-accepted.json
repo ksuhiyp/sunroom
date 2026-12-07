@@ -59,13 +59,13 @@
     {
       "mark": "b:example7-night",
       "field": null,
-      "figure": 0.335,
+      "figure": 0.316,
       "bar": [
         0.35,
         0.7
       ],
-      "date": "2026-11-25",
-      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.335 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
     },
     {
       "mark": "b:modern-flat-night",
@@ -92,24 +92,24 @@
     {
       "mark": "tm5:example7-night",
       "field": null,
-      "figure": 0.93,
+      "figure": 0.213,
       "bar": [
         2,
         25
       ],
-      "date": "2026-11-25",
-      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.93 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
     },
     {
       "mark": "tm5:example7-lamps-night",
       "field": null,
-      "figure": 1.35,
+      "figure": 1.14,
       "bar": [
         2,
         25
       ],
-      "date": "2026-11-25",
-      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier 1.35 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
     },
     {
       "mark": "cw1:alps-hotel",
@@ -181,12 +181,12 @@
     {
       "mark": "wallB:example7-dusk",
       "field": null,
-      "figure": -9.6,
+      "figure": -10.66,
       "bar": {
         "min": -8
       },
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier -9.6 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
     },
     {
       "mark": "tm5:example7-twilight",
@@ -202,13 +202,13 @@
     {
       "mark": "whiteWall:example7-twilight",
       "field": null,
-      "figure": 163.5,
+      "figure": 150.9,
       "bar": [
         180,
         225
       ],
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier 163.5 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
     },
     {
       "mark": "cw1:example7-twilight",
@@ -229,12 +229,12 @@
     {
       "mark": "wallB:example7-twilight",
       "field": null,
-      "figure": -8.65,
+      "figure": -9.86,
       "bar": {
         "min": -8
       },
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier -8.65 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
     },
     {
       "mark": "skyBehindGlow:example7-pendant-day",
@@ -272,13 +272,13 @@
     {
       "mark": "tm5:example7-dof",
       "field": null,
-      "figure": 0.9318,
+      "figure": 0.86,
       "bar": [
         2,
         25
       ],
-      "date": "2026-12-04",
-      "source": "docs/phase2-log.md, Plan 8, Verdicts (Task 14, 4 Dec), “Accept”"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.9318 (2026-12-04: docs/phase2-log.md, Plan 8, Verdicts (Task 14, 4 Dec), “Accept”)"
     },
     {
       "mark": "whiteWall:example7-panorama",
@@ -306,6 +306,91 @@
       "bar": 0.25,
       "date": "2026-12-04",
       "source": "docs/phase2-log.md, Plan 8, Verdicts (Task 14, 4 Dec), “Accept”"
+    },
+    {
+      "mark": "whiteWall:example7",
+      "field": null,
+      "figure": 170.3,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”"
+    },
+    {
+      "mark": "whiteWall:example7-dusk",
+      "field": null,
+      "figure": 178.1,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”"
+    },
+    {
+      "mark": "whiteWall:example7-low-sun",
+      "field": null,
+      "figure": 167.3,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”"
+    },
+    {
+      "mark": "whiteWall:modern-flat",
+      "field": null,
+      "figure": 175.9,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”"
+    },
+    {
+      "mark": "whiteWall:modern-flat-ceiling-off",
+      "field": null,
+      "figure": 172.4,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”"
+    },
+    {
+      "mark": "whiteWall:modern-office",
+      "field": null,
+      "figure": 175.4,
+      "bar": [
+        180,
+        225
+      ],
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”"
+    },
+    {
+      "mark": "tm5:modern-office-view2-night",
+      "field": null,
+      "figure": 1.638,
+      "bar": [
+        2,
+        25
+      ],
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the shipped night clamp and night samples defaults (BL-135), reproduced by the interaction run; Suhayb 7 Dec, “Accept both”"
+    },
+    {
+      "mark": "cw1:rent-A9",
+      "field": null,
+      "figure": 0.259,
+      "bar": 0.25,
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): within the home's seed noise (0.09 to 0.18 between seeds); Suhayb 7 Dec, “Accept both”"
     }
   ]
 }

@@ -4581,3 +4581,27 @@ message for overrides. Recorded in the decisions row of 6 Dec.
   `neutral-albedo-ratio` was dropped; dropped the same day, Suhayb accepted the eight), BL-152 (no test for the unowned exporter-clamped key message) and BL-153 (the settings
   review tools' parked review notes); BL-095 gains 1.152.
 - **Not yet:** the rest of P2-9 (white balance, bounced light, window and sky, the small items), the checkpoint and the merge.
+
+## Plan 9, the white balance group: re-asked on 0.9.0, the redesign withdrawn (7 Dec 2026)
+
+A design for a fixed daylight white blended toward the lamps (`docs/superpowers/specs/2026-12-07-phase2-plan9-white-balance-design.md`)
+was drafted from the 6 Dec fails and reviewed by a council, whose first check (does today's failing picture fail the new
+sun-patch mark?) showed the premise had moved at 0.9.0. Re-asked on the base run's images (a seven-question subset page,
+`compare\20261207-155642-settings-base\look\verdicts.html`, bank `wb-bank-20261207.json`, answers
+`answers-wb-reask-20261207.json`):
+
+| Question | 6 Dec (0.8.x) | 7 Dec (0.9.0) | Expected |
+| --- | --- | --- | --- |
+| Low sun, the wall out of the sun (ls-wall) | cream | white | white or very faintly warm |
+| Low sun against midday (ls-warmth) | cooler, bluer | cooler, bluer | a little warmer |
+| Pendant by day, the walls (p7-walls) | cream | cream | white or very faintly warm |
+| Tiny Flat, a tint over the picture (tf-cast) | greenish | greenish | natural |
+| Rent-A9, the marble patch (a9-tint) | pale orange | not sure | white or very faintly warm |
+| Shade against the sunlit floor (dof-shade) | the same, darker | the same, darker | a little bluer |
+| Night, the wall by the lamp (l7n-wall) | creamy warm | white | creamy warm |
+
+White points (CCT, Duv) 0.8.x → 0.9.0: example7 4,861 → 5,073 K; low sun 7,454 → 6,757 K; pendant by day 5,171 K
++0.0118 → 5,523 K +0.0099; Tiny Flat 6,148 K +0.0065 → 6,786 K +0.0056; lamps at night 4,670 → 4,684 K. Outcome and
+next steps: `docs/decisions.md`, 7 Dec 2026 (white balance kept). The subset page was built with a scratch wrapper that
+skips the bank's coverage checks; its first build reused the dry run's run name, so the page loaded the 6 Dec answers
+from the browser's storage (BL-156).

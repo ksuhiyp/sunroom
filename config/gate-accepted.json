@@ -122,26 +122,26 @@
     {
       "mark": "cw1:example7-dusk",
       "field": null,
-      "figure": 0.562,
+      "figure": 0.606,
       "bar": 0.25,
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.400, re-accepted at its 27 Nov figure"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.562 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.400, re-accepted at its 27 Nov figure)"
     },
     {
       "mark": "cw1:example7-low-sun",
       "field": null,
-      "figure": 0.364,
+      "figure": 0.706,
       "bar": 0.25,
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.300, re-accepted at its 27 Nov figure"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.364 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.300, re-accepted at its 27 Nov figure)"
     },
     {
       "mark": "cw1:modern-flat",
       "field": null,
-      "figure": 1.66,
+      "figure": 2.275,
       "bar": 0.25,
-      "date": "2026-11-25",
-      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 1.66 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
     },
     {
       "mark": "cw1:modern-flat-ceiling-off",
@@ -154,18 +154,18 @@
     {
       "mark": "cw1:tiny-flat-35m2",
       "field": null,
-      "figure": 0.71,
+      "figure": 0.984,
       "bar": 0.25,
-      "date": "2026-11-25",
-      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.71 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
     },
     {
       "mark": "cw1:example7-lamps-day",
       "field": null,
-      "figure": 0.252,
+      "figure": 0.317,
       "bar": 0.25,
-      "date": "2026-11-25",
-      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.252 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
     },
     {
       "mark": "tm5:example7-dusk",
@@ -213,10 +213,10 @@
     {
       "mark": "cw1:example7-twilight",
       "field": null,
-      "figure": 0.513,
+      "figure": 0.652,
       "bar": 0.25,
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.513 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
     },
     {
       "mark": "ex1:example7-twilight",
@@ -391,6 +391,22 @@
       "bar": 0.25,
       "date": "2026-12-07",
       "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): within the home's seed noise (0.09 to 0.18 between seeds); Suhayb 7 Dec, “Accept both”"
+    },
+    {
+      "mark": "cw1:example7",
+      "field": null,
+      "figure": 0.44,
+      "bar": 0.25,
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”"
+    },
+    {
+      "mark": "cw1:example7-dof",
+      "field": null,
+      "figure": 0.557,
+      "bar": 0.25,
+      "date": "2026-12-07",
+      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”"
     }
   ]
 }

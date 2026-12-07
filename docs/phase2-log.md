@@ -4560,13 +4560,7 @@ as of the commit before the acceptances, 37 were not accepted; Suhayb accepted 1
 `example7-dusk`, `example7-low-sun`, `modern-flat`, `modern-flat-ceiling-off` and `modern-office`, TM5 on
 `modern-office-view2-night` at 1.64 and `cw1:rent-A9` at 0.259; 7 re-accepted at today's figures: the white wall on
 `example7-twilight`, `wallB` on `example7-dusk` and `-twilight`, TM5 on `example7-night`, `-lamps-night` and `-dof`, band b on
-`example7-night`), leaving 22 by the gate page's rule (`gate_page.mark_status`), against 16 on the baseline under the same
-ledger. Eight of the 22 are `cw1` marks the baseline passed or had accepted at lower figures, and none of the 15 covers them:
-`example7` 0.440 and `example7-dof` 0.557 (baseline 0.217 and 0.208, bar 0.25), and past their accepted figures `example7-dusk`
-0.606 (0.562), `example7-low-sun` 0.706 (0.364), `example7-twilight` 0.652 (0.513), `example7-lamps-day` 0.317 (0.252),
-`modern-flat` 2.275 (1.66) and `tiny-flat-35m2` 0.984 (0.71). The cap-only run gives `cw1` 0.204 and 0.203 on the first two,
-so dropping `neutral-albedo-ratio` (rule A: its only mark was on Example7, the home it was fitted on) accounts for them; it is
-in the backlog with the white-balance work (BL-103).
+`example7-night`), leaving 22 by the gate page's rule (`gate_page.mark_status`). Eight of the 22 are `cw1` marks that the coordinator's first comparison missed: it summarised the baseline with today's settings, and `--summary` measures `cw1` on the white point's own pixels, which `tone.neutralAlbedoRatioMax` picks. Measured at the settings it was rendered with (its run folder given the 14 old values as `tunables-override.json`), the baseline has 17 fails. The eight: `example7` 0.440 and `example7-dof` 0.557 (baseline 0.217 and 0.208, bar 0.25), and past their accepted figures `example7-dusk` 0.606 (baseline 0.571), `example7-low-sun` 0.706 (0.364), `example7-twilight` 0.652 (0.516), `example7-lamps-day` 0.317 (0.255), `modern-flat` 2.275 (1.641) and `tiny-flat-35m2` 0.984 (0.713). The cap-only run gives 0.204 and 0.203 on the first two, so dropping `neutral-albedo-ratio` (rule A: its only mark was on Example7, the home it was fitted on) accounts for them, and the wall cap adds to some. Suhayb accepted the eight at today's figures too (7 Dec, “Accept at today's figures”), so the ledger holds 37 marks and the base run has 14 fails, all fails of the baseline at its own settings: 13 on the off-pack homes (`bedroom`, `factory-house`, `modern-office`) and `tm5:example7-pendant-day`. BL-151, which the records task opened for the eight, is dropped; the by-day white point on coloured surfaces stays with the white-balance work (BL-103, BL-132).
 
 **Tests (Task 14, before the base run).** The renderer suite and the gate's pytest set: 1659 passed, 2 failed: one known
 flake (`sky_colour_image_matches_the_rendered_sky[96-64-forward0-up0]`, 3 of 3 alone) and

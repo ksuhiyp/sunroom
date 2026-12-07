@@ -117,7 +117,7 @@ public final class SceneExporter {
   private final HomeSnapshot snapshot;
   private final Home home;
   private final GlbWriter glb;
-  private final ExportConfig config = ExportConfig.load();
+  private final ExportConfig config;
   private final ExportReport report = new ExportReport();
   private final List<Object> rootChildren = new ArrayList<Object>();
   /** One glTF texture per Java 3D texture object; null for a texture that holds no image. */
@@ -138,7 +138,8 @@ public final class SceneExporter {
     }
   }
 
-  private SceneExporter(HomeSnapshot snapshot, GlbWriter glb) {
+  private SceneExporter(HomeSnapshot snapshot, GlbWriter glb, ExportConfig config) {
+    this.config = config;
     this.snapshot = snapshot;
     this.home = snapshot.home();
     this.glb = glb;
@@ -155,6 +156,16 @@ public final class SceneExporter {
    * @throws IOException if a file cannot be written; then neither file is left
    */
   public static ScenePackage export(HomeSnapshot snapshot, ExportOptions options, Path folder) throws IOException {
+    return export(snapshot, options, folder, ExportConfig.load());
+  }
+
+  /**
+   * As {@link #export(HomeSnapshot, ExportOptions, Path)} with the given config in place of the packed one: a tool that
+   * exports a package with a tunable at another value passes {@link ExportConfig#withOverrides}. Plugin code does not
+   * call this; only the tunables the config object reaches change ({@link ExportConfig#withOverrides}).
+   */
+  public static ScenePackage export(HomeSnapshot snapshot, ExportOptions options, Path folder, ExportConfig config)
+      throws IOException {
     if (EventQueue.isDispatchThread()) {
       throw new IllegalStateException("SceneExporter.export builds Java 3D nodes and loads models: "
           + "call it off the Swing event thread");
@@ -164,7 +175,7 @@ public final class SceneExporter {
     Path jsonFile = folder.resolve(RenderJsonWriter.JSON_NAME);
     boolean written = false;
     try (GlbWriter glb = new GlbWriter(folder)) {
-      ScenePackage exported = new SceneExporter(snapshot, glb).write(options, glbFile, jsonFile);
+      ScenePackage exported = new SceneExporter(snapshot, glb, config).write(options, glbFile, jsonFile);
       written = true;
       return exported;
     } finally {

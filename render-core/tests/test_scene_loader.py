@@ -28,6 +28,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import lens_check  # noqa: E402  (its horizon scene: the Spherical lens's known picture)
 
 CONFIG = load_config()
+# The shipped albedo cap is 0.85 (BL-135, BL-130), which dims a white texel; a test of where a texel lands reads it at its
+# own colour, with the cap off.
+UNCAPPED = type(CONFIG)(CONFIG.thresholds, {**CONFIG.tunables, "materials": {**CONFIG.tunables["materials"], "albedoCap": 1.0}})
 TOLERANCE = 1e-6
 FLOAT32_TOLERANCE = 1e-4  # LuxCore keeps the field of view as a float32
 
@@ -308,12 +311,12 @@ def wall_package(half_width, half_height, width, height, texture=None, colour=(1
     return Package(render, Gltf(document, [wall], [texture] if texture else []), None)
 
 
-def render_rgb(package, work, white_sky=True, scene=None, samples=SAMPLES):
+def render_rgb(package, work, white_sky=True, scene=None, samples=SAMPLES, config=CONFIG):
     """Linear RGB, shape (height, width, 3), top row first, of `package`, under a white constant sky unless
     `white_sky` is off. `scene` is a ready scene of `package` (say, after `apply_camera`) to render instead of
     building one. LuxCore's float buffers are bottom-up (checked against its own saved PNG), so rows are flipped."""
     if scene is None:
-        scene, _ = build_scene(package, work, CONFIG)
+        scene, _ = build_scene(package, work, config)
     if white_sky:
         sky = pyluxcore.Properties()
         sky.Set(pyluxcore.Property("scene.lights.sky.type", "constantinfinite"))
@@ -573,7 +576,7 @@ def test_texture_is_upright(tmp_path):
     encoded = io.BytesIO()
     Image.fromarray(quadrants).save(encoded, format="PNG")
     reach = DISTANCE_M * math.tan(math.radians(fixturegen.HORIZONTAL_FOV_DEG) / 2)
-    image = render_rgb(wall_package(1.3 * reach, 1.3 * reach, 64, 64, encoded.getvalue()), tmp_path)
+    image = render_rgb(wall_package(1.3 * reach, 1.3 * reach, 64, 64, encoded.getvalue()), tmp_path, config=UNCAPPED)
     near, far = 10, 54  # pixels well inside the corners
     corners = {"top-left": image[near, near], "top-right": image[near, far],
                "bottom-left": image[far, near], "bottom-right": image[far, far]}
@@ -1898,7 +1901,8 @@ def render_with_sky_layers(package, work, samples=WINDOW_SAMPLES, layers=True):
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
     sky = sky_layers.SkyLayers(None, None, None, None, None)
     if layers:
-        sky = sky_layers.read_sky_layers(film, sky_layers.sky_view(stats.sky_picture, package.render))
+        sky = sky_layers.read_sky_layers(film, sky_layers.sky_view(stats.sky_picture, package.render, CONFIG.tunables),
+                                         CONFIG.tunables)
     del film, session
     tonemap = package.render.get("imagePipeline", {}).get("tonemap", "auto")
     return LinearImage(np.ascontiguousarray(radiance[::-1]), None, None, tonemap, *sky[:4], sky_glow=sky.glow)
@@ -2357,8 +2361,8 @@ def behind_glass_render(pkg, work, config, samples=BEHIND_SAMPLES, seed=lamp_glo
     for name, value in values.items():
         settings.Set(pyluxcore.Property(name, value))
     film, session = run_session(settings, scene)
-    view = sky_layers.sky_view(stats.sky_picture, pkg.render)
-    layers = sky_layers.read_sky_layers(film, view, behind_glass=stats.sky_behind_glass)
+    view = sky_layers.sky_view(stats.sky_picture, pkg.render, CONFIG.tunables)
+    layers = sky_layers.read_sky_layers(film, view, CONFIG.tunables, behind_glass=stats.sky_behind_glass)
     unlit = engine.read_unlit_layers(film) if stats.unlit else (None, None)
     share = (sky_layers._read(film, pyluxcore.FilmOutputType.OBJECT_ID_MASK, 1) if stats.sky_behind_glass
              else np.zeros((height, width), dtype=np.float32))

@@ -52,16 +52,18 @@ from sunroom_render.sky_colour import camera_rays, picture_along
 
 # The sun's disc is not sky (design section 6.3): LuxCore 2.10.1's `sun` at relsize 1 has the angular radius asin(sun
 # radius / mean distance) = asin(695500 / 149600000) (its source's two constants, in km); the pixel filter spreads the disc
-# by up to SUN_MARGIN_PX pixels (test_AC_12_3_the_sun_seen_directly_is_not_sky measures it)
+# by up to `skyLayers.sunMargin_px` pixels (test_AC_12_3_the_sun_seen_directly_is_not_sky measures it)
 SUN_HALF_ANGLE_DEG = math.degrees(math.asin(695500 / 149600000))
-SUN_MARGIN_PX = 2
 _TINT_EPSILON = 1e-3  # a glass whose channels pass within this of each other is clear: the picture's colour as it is
-SETTLE_RADIUS_PX = 7  # a window's transmission is the mean mark over a 15 x 15 box (coverage_and_transmission)
-SETTLE_FLOOR = 0.05  # a mark below this is no sky: a wall, a frame, the pixel filter's tail beside them
-SETTLE_EDGE = 0.25  # a mark below this share of the window's transmission is a frame, a bar or a wall, not glass
-SETTLE_NEAR = 0.9  # through glass, a mark this close to the window's transmission is a pixel the sky covers fully
-SETTLE_NOISE = 0.005  # marks that vary by more than this share of their mean are seen through glass; an open window's do not
-REBASE_RADIUS_PX = 3  # a rim pixel of a denoised image takes its background from the pixels beside it within this
+# `skyLayers` of config/tunables.json (the painted sky's detection settings), at their values of renderer 0.8.1:
+#   sunMargin_px 2         the pixel filter spreads the sun's disc by up to this many pixels
+#   settleRadius_px 7      a window's transmission is the mean mark over a 15 x 15 box (coverage_and_transmission); 0: no settle
+#   settleReach_px 4       a settled pixel has no unmarked pixel within this many pixels (plus the lens's rim_px)
+#   settleFloor 0.05       a mark below this is no sky: a wall, a frame, the pixel filter's tail beside them
+#   settleEdge 0.25        a mark below this share of the window's transmission is a frame, a bar or a wall, not glass
+#   settleNear 0.9         through glass, a mark this close to the window's transmission is a pixel the sky covers fully
+#   settleNoise 0.005      marks that vary by more than this share of their mean are seen through glass; an open window's do not
+#   rebaseRadius_px 3      a rim pixel of a denoised image takes its background from the pixels beside it within this
 
 
 def sky_film_outputs(first: int, folder: Path) -> dict[str, object]:
@@ -105,12 +107,13 @@ class SkyView:
     rim_px: int = 0  # how far the job's lens blurs an edge at infinity, in pixels (lenses.blur_at_infinity_px; 0: no blur)
 
 
-def sky_view(picture: bytes, render: dict) -> SkyView:
+def sky_view(picture: bytes, render: dict, tunables: dict) -> SkyView:
     """The SkyView of the sky picture `picture` (encoded image bytes, SceneStats.sky_picture) for the package's camera and
     image size (sky_colour: the job's lens, one of sky_colour.MAPPED_LENSES). By day, the pixels whose ray passes within the
-    sun's angular radius plus SUN_MARGIN_PX pixels of `environment.sun.direction` are the sun's, not the sky's. A pixel is
-    `lenses.pixel_angle_rad` (the field of view over the width, the whole turn over it for the panorama; the largest, at
-    the centre of a perspective image), and the margin grows by `rim_px`, the blur of the job's thin lens at infinity."""
+    sun's angular radius plus `skyLayers.sunMargin_px` pixels of `environment.sun.direction` are the sun's, not the sky's.
+    A pixel is `lenses.pixel_angle_rad` (the field of view over the width, the whole turn over it for the panorama; the
+    largest, at the centre of a perspective image), and the margin grows by `rim_px`, the blur of the job's thin lens at
+    infinity."""
     with Image.open(io.BytesIO(picture)) as image:
         pixels = np.asarray(image.convert("RGB"))
     camera, size = render["camera"], render["image"]
@@ -121,7 +124,8 @@ def sky_view(picture: bytes, render: dict) -> SkyView:
     if sun["enabled"]:
         towards = np.asarray(sun["direction"], dtype=np.float64)
         pixel = lenses.pixel_angle_rad(camera, size)
-        limit = math.cos(math.radians(SUN_HALF_ANGLE_DEG) + (SUN_MARGIN_PX + rim_px) * pixel)
+        margin_px = tunables["skyLayers"]["sunMargin_px"]
+        limit = math.cos(math.radians(SUN_HALF_ANGLE_DEG) + (margin_px + rim_px) * pixel)
         beside_sun[rays @ (towards / np.linalg.norm(towards)) >= limit] = 0
     return SkyView(picture_along(pixels, rays), beside_sun, rim_px)
 
@@ -136,7 +140,8 @@ class SkyLayers(NamedTuple):
     glow: np.ndarray | None
 
 
-def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, behind_glass: bool = False) -> SkyLayers:
+def read_sky_layers(film, view: SkyView, tunables: dict, emission: np.ndarray | None = None,
+                    behind_glass: bool = False) -> SkyLayers:
     """The sky layers of a film that has `sky_film_outputs` and an EMISSION output (and `behind_glass_film_outputs` and RGB
     when `behind_glass`). `emission` is that EMISSION already read, top row first (engine.read_light_layers), or None to read
     it here. The marks are settled with `view.rim_px`, the blur of the job's lens at infinity (`coverage_and_transmission`).
@@ -167,7 +172,7 @@ def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, beh
     if behind_glass:
         seen2 = _read(film, pyluxcore.FilmOutputType.RADIANCE_GROUP, 3, SKY_MARKER2_GROUP) / np.float32(SKY_MARKER_RADIANCE)
         stop = stop_glass_mark(seen, seen2, _read(film, pyluxcore.FilmOutputType.OBJECT_ID_MASK, 1))
-    coverage, transmission, past = settle_marks(seen, stop, view.rim_px)
+    coverage, transmission, past = settle_marks(seen, tunables, stop, view.rim_px)
     mask = coverage * view.beside_sun
     sky = mask > 0
     radiance = np.zeros((height, width, 3), dtype=np.float32)
@@ -180,7 +185,8 @@ def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, beh
         radiance[behind] = np.maximum(rgb[behind] - glowing[behind], 0)
         glow = np.zeros((height, width, 3), dtype=np.float32)
         glow[behind] = glowing[behind]
-        _rebase_rims_behind_glass(mask, radiance, rgb - glow, behind, REBASE_RADIUS_PX + view.rim_px)
+        _rebase_rims_behind_glass(mask, radiance, rgb - glow, behind,
+                                  int(tunables["skyLayers"]["rebaseRadius_px"]) + view.rim_px)
     clearest = _largest(transmission)
     glass = np.where(sky, clearest, 0).astype(np.float32)
     tint = transmission / np.maximum(clearest, np.float32(1e-30))[..., None]
@@ -189,12 +195,13 @@ def read_sky_layers(film, view: SkyView, emission: np.ndarray | None = None, beh
 
 
 def _rebase_rims_behind_glass(mask: np.ndarray, radiance: np.ndarray, rest: np.ndarray, behind: np.ndarray,
-                              radius: int = REBASE_RADIUS_PX) -> None:
+                              radius: int) -> None:
     """Changes `radiance` (S, in place) at the pixels behind stop-glass the sky covers in part (`behind`, mask below 1) to
     what `rebase_on_denoised(mask, S, rest, rest, radius)` gives them, `rest` the film's RGB less the glow: their background is
     the sky-free pixels beside them within `radius`, the same reach as the denoised final's (the job's lens grows it, as it
-    grows the rim: read_sky_layers passes REBASE_RADIUS_PX + `SkyView.rim_px`). Worked on the rectangle round those pixels
-    only (a lamp is a small part of an image), and no other pixel changes, so a window's layers stay as they were."""
+    grows the rim: read_sky_layers passes `skyLayers.rebaseRadius_px` + `SkyView.rim_px`). Worked on the rectangle round
+    those pixels only (a lamp is a small part of an image), and no other pixel changes, so a window's layers stay as they
+    were."""
     rim = behind & (mask < 1)
     if not rim.any():
         return
@@ -216,17 +223,17 @@ def _read(film, kind, channels: int, index: int = 0) -> np.ndarray:
     return np.ascontiguousarray(layer[::-1])  # LuxCore's rows run bottom-up
 
 
-def settle_marks(seen: np.ndarray, stop: np.ndarray | None = None,
+def settle_marks(seen: np.ndarray, tunables: dict, stop: np.ndarray | None = None,
                  rim_px: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
     """(coverage (height, width), transmission (height, width, 3), the stop-glass's coverage or None) of the window's mark
     `seen` and the stop-glass mark `stop` (`stop_glass_mark`; None: a scene without it, whose coverage and transmission are
-    `coverage_and_transmission(seen)`'s). The two marks are settled apart, each by `coverage_and_transmission` (a lamp's
+    `coverage_and_transmission(seen, tunables)`'s). The two marks are settled apart, each by `coverage_and_transmission` (a lamp's
     kt x T and the window's T beside it are not averaged in one box), each with the job's `rim_px`, and merged: the coverage
     is their sum, clipped to 1, the transmission their coverage-weighted mean, per channel (1 where neither covers the pixel)."""
-    coverage, transmission = coverage_and_transmission(seen, rim_px)
+    coverage, transmission = coverage_and_transmission(seen, tunables, rim_px)
     if stop is None:
         return coverage, transmission, None
-    past, through = coverage_and_transmission(stop, rim_px)
+    past, through = coverage_and_transmission(stop, tunables, rim_px)
     both = coverage + past
     some = both > 0
     merged = np.ones(transmission.shape, dtype=np.float32)
@@ -243,7 +250,7 @@ def stop_glass_mark(seen: np.ndarray, seen2: np.ndarray, share: np.ndarray) -> n
     return np.where((share > 0)[..., None], part, 0).astype(np.float32)
 
 
-def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.ndarray, np.ndarray]:
+def coverage_and_transmission(seen: np.ndarray, tunables: dict, rim_px: int = 0) -> tuple[np.ndarray, np.ndarray]:
     """(coverage (height, width), transmission (height, width, 3)) from the mark `seen` (height, width, 3, not clipped):
     the mark is the coverage x the glass's transmission per channel, and noisy through glass. `rim_px` is how far the job's
     lens blurs an edge at infinity (SkyView.rim_px: a thin lens spreads a window's edge over that many pixels more); 0
@@ -256,33 +263,40 @@ def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.nda
     mark has none: the ray reaches the sky or not. So:
 
     - The transmission T is the window's mean mark, per channel: over the window's settled pixels (marked, at least
-      SETTLE_FLOOR, with no unmarked pixel within 4 + `rim_px` pixels: the pixel filter spreads an edge over two or three,
-      a thin lens over `rim_px` more, and a mean taken there came out 1 % low at a window's corners) in the (2 SETTLE_RADIUS_PX + 1)^2 box round a pixel; for a pane
-      too small to hold one (under 9 px, between mullions), over its marked pixels with no unmarked pixel next to them.
+      `skyLayers.settleFloor`, with no unmarked pixel within `skyLayers.settleReach_px` (4) + `rim_px` pixels: the pixel
+      filter spreads an edge over two or three, a thin lens over `rim_px` more, and a mean taken there came out 1 % low at
+      a window's corners) in the (2 `skyLayers.settleRadius_px` + 1)^2 box round a pixel; for a pane too small to hold one
+      (under 9 px, between mullions), over its marked pixels with no unmarked pixel next to them.
       A marked pixel with neither in reach (a slit) keeps its own mark as the coverage and the mark's hue as its tint, as
       before the split.
     - The coverage is the mark's largest channel over T's, clipped to [0, 1], also at an unmarked pixel (the pixel
       filter spreads the sky's samples a pixel or two over a frame or a bar: their faint share of the sky's radiance has
       to come out of them as it does elsewhere).
-    - Through glass (the marks the mean is taken over vary by more than SETTLE_NOISE of it), a pixel with no edge pixel
-      next to it (unmarked, or marked below SETTLE_EDGE x T: a frame, a bar, a wall), or whose mark is at least
-      SETTLE_NEAR x T, is fully covered (1): the sky covers it, whatever the glass passes, and no noise is left there. The
-      pixels at an edge keep their part coverage, with the noise of the mark: a rim a pixel or two wide. An open window's
-      coverage is its mark, exactly.
+    - Through glass (the marks the mean is taken over vary by more than `skyLayers.settleNoise` of it), a pixel with no edge
+      pixel next to it (unmarked, or marked below `skyLayers.settleEdge` x T: a frame, a bar, a wall), or whose mark is at
+      least `skyLayers.settleNear` x T, is fully covered (1): the sky covers it, whatever the glass passes, and no noise is
+      left there. The pixels at an edge keep their part coverage, with the noise of the mark: a rim a pixel or two wide. An
+      open window's coverage is its mark, exactly.
 
     Windows of different glass within the box's reach are averaged together. A mark that is not finite counts as no
     sky. Only the rectangle round the marked pixels is worked on (a window is a small part of most images)."""
+    settings = tunables["skyLayers"]
+    floor, edge_share = settings["settleFloor"], settings["settleEdge"]
+    near_share, noisy = settings["settleNear"], settings["settleNoise"]
+    radius = int(settings["settleRadius_px"])
+    reach = int(settings["settleReach_px"]) + rim_px  # a settled pixel has no unmarked pixel within this
     if not np.isfinite(seen).all():  # a NaN or infinite mark is no sky; left in, the box sums carry it to every pixel
         seen = np.where(np.isfinite(seen), seen, 0).astype(np.float32)  # within reach (re-review N3)
     largest = _largest(seen)
-    marked = largest >= SETTLE_FLOOR
+    if radius == 0:  # `settleRadius_px` 0, the settle off (BL-135's default): the coverage is the mark, the hue its own
+        return _unsettled(seen, largest)
+    marked = largest >= floor
     coverage = np.clip(largest, 0, 1).astype(np.float32)
     transmission = np.ones(seen.shape, dtype=np.float32)
     if not marked.any():
         return coverage, transmission
     rows, columns = np.flatnonzero(marked.any(axis=1)), np.flatnonzero(marked.any(axis=0))
-    reach = 4 + rim_px  # a settled pixel has no unmarked pixel within this
-    margin = SETTLE_RADIUS_PX + reach  # pixels round the rectangle, where the image has them, for the distances and the box
+    margin = radius + reach  # pixels round the rectangle, where the image has them, for the distances and the box
     part = (slice(max(rows[0] - margin, 0), rows[-1] + margin + 1),
             slice(max(columns[0] - margin, 0), columns[-1] + margin + 1))
     seen, largest, marked = seen[part], largest[part], marked[part]
@@ -298,13 +312,13 @@ def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.nda
 
     def window_mean(wanted, weight):  # T and its noise at the `wanted` pixels with a `weight` pixel in the box
         weight = weight.astype(np.float64)
-        count = _box_sum(weight, SETTLE_RADIUS_PX)
+        count = _box_sum(weight, radius)
         found = wanted & (count > 0)
         for channel in range(3):
-            mean[..., channel][found] = (_box_sum(seen[..., channel] * weight, SETTLE_RADIUS_PX)[found]
+            mean[..., channel][found] = (_box_sum(seen[..., channel] * weight, radius)[found]
                                          / count[found])
-        average = _box_sum(largest * weight, SETTLE_RADIUS_PX)[found] / count[found]
-        squares = _box_sum(np.square(largest, dtype=np.float64) * weight, SETTLE_RADIUS_PX)[found] / count[found]
+        average = _box_sum(largest * weight, radius)[found] / count[found]
+        squares = _box_sum(np.square(largest, dtype=np.float64) * weight, radius)[found] / count[found]
         noise[found] = np.sqrt(np.maximum(squares - average ** 2, 0)) / np.maximum(average, 1e-30)
         return found
 
@@ -313,7 +327,7 @@ def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.nda
     small = some & np.isnan(mean[..., 0])
     if small.any():  # panes under 9 px: their pixels with no unmarked pixel next to them, then with no dim one
         found = window_mean(small, (near_one == 0) & marked)
-        if found.any():  # a bar's blurred pixels are often above SETTLE_FLOOR: leave out the pixels next to any pixel
+        if found.any():  # a bar's blurred pixels are often above settleFloor: leave out the pixels next to any pixel
             first = np.where(found, _largest(mean), 0)  # marked under half the first estimate as well
             dim = ~marked | (largest < 0.5 * first)
             window_mean(found, (_spread(dim.astype(np.float32), np.maximum) == 0) & marked)
@@ -322,14 +336,25 @@ def coverage_and_transmission(seen: np.ndarray, rim_px: int = 0) -> tuple[np.nda
     clear = np.where(estimated, _largest(mean), 1.0)
     own = coverage[part]
     own[estimated] = np.clip(largest[estimated] / clear[estimated], 0, 1)
-    edge = ~marked | (known & (largest < SETTLE_EDGE * clear))
-    full = known & (noise > SETTLE_NOISE) & ((_spread(edge.astype(np.float32), np.maximum) == 0)
-                                             | (largest >= SETTLE_NEAR * clear))
+    edge = ~marked | (known & (largest < edge_share * clear))
+    full = known & (noise > noisy) & ((_spread(edge.astype(np.float32), np.maximum) == 0)
+                                      | (largest >= near_share * clear))
     own[full] = 1.0
     passes = transmission[part]
     passes[estimated] = np.clip(mean[estimated], 0, 1)
     alone = marked & ~estimated  # a slit: its own mark's hue, its coverage the mark itself
     passes[alone] = seen[alone] / np.maximum(largest[alone], np.float32(1e-30))[:, None]
+    return coverage, transmission
+
+
+def _unsettled(seen: np.ndarray, largest: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(coverage, transmission) with no settle (`skyLayers.settleRadius_px` 0): the coverage is each pixel's own mark,
+    clipped to 1, and the transmission its own hue, the mark over its largest channel (1 where nothing marks the pixel),
+    as the slits of `coverage_and_transmission` take it. The settle family's code path off (config/settings-ledger.json)."""
+    coverage = np.clip(largest, 0, 1).astype(np.float32)
+    transmission = np.ones(seen.shape, dtype=np.float32)
+    some = largest > 0
+    transmission[some] = seen[some] / largest[some][:, None]
     return coverage, transmission
 
 
@@ -376,12 +401,12 @@ def _through_glass(colour: np.ndarray, tint: np.ndarray, sky: np.ndarray) -> np.
 
 
 def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.ndarray, raw: np.ndarray,
-                       radius: int = REBASE_RADIUS_PX) -> None:
+                       radius: int) -> None:
     """For a denoised final image: changes `sky_radiance` (in place, at the pixels the sky covers) so that the denoised
     radiance minus it is the background tone.display puts back (it un-weights that by 1 - the coverage and blends it in
     at 1 - the coverage). `mask` is the coverage; `denoised` and `raw` are top row first. `radius` is how far a rim pixel
-    looks for the pixels beside it (REBASE_RADIUS_PX; the engine grows it by the job's `SkyView.rim_px`: a thin lens's
-    rim is that many pixels wider).
+    looks for the pixels beside it (`skyLayers.rebaseRadius_px`; the engine grows it by the job's `SkyView.rim_px`: a thin
+    lens's rim is that many pixels wider).
 
     - A pixel the sky covers fully (coverage 1) has no background: the radiance minus the sky's share is 0 there. Through
       glass the raw film's remainder there is the glass's reflection of the room, undenoised and noisy (the denoiser

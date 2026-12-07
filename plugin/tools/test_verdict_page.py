@@ -535,3 +535,151 @@ def test_AC_41_2_main_writes_the_page_and_lists_the_boxes_to_look_at(tmp_path, m
     assert (run / "look" / "verdicts.html").is_file() and (run / "look" / "verdicts-blind.json").is_file()
     label = next(p for p in page_data(run / "look")["pictures"] if p["id"] == "c1")["frames"]["before"]["label"]
     assert label == "GPU before \u00b7 25 Nov"  # the date, not the renderer or a curve
+
+
+# --- the settings mode (BL-135, Phase 2 Plan 9 part 3): today-or-default pairs of whole rendered frames ---
+
+LEDGER = json.loads((Path(__file__).resolve().parents[2] / "config" / "settings-ledger.json").read_text(encoding="utf-8"))
+WINDOWS = lambda path: "C:\\Users\\tester\\AppData\\Local\\Sunroom\\" + "\\".join(path.parts[-3:])  # noqa: E731
+
+
+def ledger_names():
+    """Every family and every key of the real ledger, and the last word of each fitted key: what the page must never say."""
+    records = LEDGER["records"]
+    names = {record["family"] for record in records if record.get("family")}
+    names |= {record["key"] for record in records}
+    names |= {record["key"].rpartition(".")[2] for record in records if record.get("group") == 4}
+    return sorted(names)
+
+
+def settings_bank(cases=(("adaptation", "c1"), ("night-clamp", "c2"), ("sky-texture-gain", "c1")), run="pairs-1"):
+    return {"run": run, "mode": "settings", "pictures": [
+        {"id": f"pair-{number:02d}", "case": f"{family}--{case}", "title": "Two versions of one room", "questions": [
+            {"id": f"{family}--{case}", "kind": "pair", "against": "default",
+             "text": "Which picture looks more like a real room?",
+             "boxes": [{"label": "A", "box": [0, 0, 64, 48], "subject": "frame"}]}]}
+        for number, (family, case) in enumerate(cases, 1)]}
+
+
+def settings_run(tmp_path, bank=None, name="pairs-1"):
+    """A pairs folder: per picture the two renders `settings_review.py pairs` copies (`gpu/final.png`, today's, and
+    `default/final.png`), noisy so that no two files are alike, and no `final.npz` anywhere."""
+    run = tmp_path / name
+    rng = np.random.default_rng(3)
+    for picture in (bank or settings_bank())["pictures"]:
+        for folder, colour in (("gpu", (200, 60, 60)), ("default", (60, 60, 200))):
+            target = run / picture["case"] / folder / "final.png"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            noise = rng.integers(0, 20, (48, 64, 3), dtype=np.uint8)
+            Image.fromarray((np.uint8(colour) + noise).astype(np.uint8)).save(target)
+    return run
+
+
+def build_settings(tmp_path, bank=None, seed=1205, name="pairs-1"):
+    bank = bank or settings_bank()
+    run = settings_run(tmp_path, bank, name)
+    result = verdict_page.build_verdict_page(run, bank, TUNABLES, run / "look", seed=seed, windows=WINDOWS)
+    return bank, run, run / "look", result
+
+
+def test_AC_41_2_settings_pair_sides_are_rendered_pngs(tmp_path):
+    bank, run, out, result = build_settings(tmp_path)  # no final.npz in the fixture: it is never read
+    assert not list(run.rglob("*.npz"))
+    data, key = page_data(out), json.loads((out / "verdicts-key.json").read_text(encoding="utf-8"))
+    assert data["pairSame"] is True and result["unavailable"] == []
+    asked = {q["id"]: q for picture in data["pictures"] for q in picture["questions"]}
+    assert len(asked) == len(bank["pictures"]) == len(key)
+    for picture in bank["pictures"]:
+        question = picture["questions"][0]
+        page_id = next(identifier for identifier, entry in key.items() if entry["question"] == question["id"])
+        wanted = verdict_page.pair_key(bank, 1205)[question["id"]]["gpu"]
+        assert key[page_id] == {"gpu": wanted, "question": question["id"]}
+        (shown,) = asked[page_id]["pair"]["boxes"]
+        files = {side: (out / unquote(shown[side])).read_bytes() for side in ("left", "right")}
+        today = (run / picture["case"] / "gpu" / "final.png").read_bytes()
+        default = (run / picture["case"] / "default" / "final.png").read_bytes()
+        other = "right" if wanted == "left" else "left"
+        assert files[wanted] == today and files[other] == default and today != default  # copies, never re-toned
+        assert shown[f"{wanted}Zoom"] == shown[wanted] and shown[f"{other}Zoom"] == shown[other]  # no 4x zoom
+    for picture in data["pictures"]:  # no frames, boxes, columns or swap keys: the pair is all the page shows
+        assert set(picture) == {"id", "title", "questions"} and picture["title"] == "Two versions of one room"
+        assert all(set(q) == {"id", "kind", "text", "sig", "pair"} for q in picture["questions"])
+    assert data["buttons"] == {}
+    assert not list((out / "boxes").iterdir())  # no crop of a frame is written for a look
+
+
+def test_AC_41_2_settings_page_asks_for_final_png_not_npz(tmp_path):
+    bank = settings_bank()
+    run = settings_run(tmp_path, bank)
+    (run / bank["pictures"][1]["case"] / "default" / "final.png").unlink()
+    with pytest.raises(ValueError, match=r"night-clamp--c2.*default/final\.png|default/final\.png.*night-clamp--c2"):
+        verdict_page.build_verdict_page(run, bank, TUNABLES, run / "look", windows=WINDOWS)
+    (run / bank["pictures"][1]["case"] / "default").rmdir()
+    (run / bank["pictures"][0]["case"] / "gpu" / "final.png").unlink()
+    with pytest.raises(ValueError, match=r"gpu/final\.png"):
+        verdict_page.build_verdict_page(run, bank, TUNABLES, run / "look", windows=WINDOWS)
+    # two renders of two sizes cannot be a blind pair: the size would give a side away
+    run = settings_run(tmp_path / "again", bank)
+    Image.new("RGB", (32, 24)).save(run / bank["pictures"][0]["case"] / "default" / "final.png")
+    with pytest.raises(ValueError, match="size"):
+        verdict_page.build_verdict_page(run, bank, TUNABLES, run / "look", windows=WINDOWS)
+
+
+def test_AC_41_2_pair_text_is_plain(tmp_path):
+    bank, run, out, _ = build_settings(tmp_path)
+    data = page_data(out)
+    names = ledger_names()
+    assert len(names) > 30
+    page = (out / "verdicts.html").read_text(encoding="utf-8")
+    spoken = [*strings(data), visible_text(out)]
+    for words in spoken:
+        assert eye_questions._banned_in(words) == [], words
+        assert not re.search(r"\b[A-Z]{2}\d+\b", words), words
+    for name in names:  # no setting key, no family: not in the page data, the visible text or any file name it links
+        assert name not in page, name
+        assert name not in (out / "verdicts-blind.json").read_text(encoding="utf-8"), name
+        assert not [path for path in out.rglob("*") if name in path.name], name
+    # the ids of the page are opaque: a question's id in the bank names its family, the page's does not
+    page_ids = list(questions(data))
+    assert not set(page_ids) & {q["id"] for p in bank["pictures"] for q in p["questions"]}
+    assert all(re.fullmatch(r"[0-9a-f]{12}", identifier) for identifier in page_ids)
+    assert all(not re.search(r"\b(adaptation|clamp|texture|gain)\b|--", text) for text in spoken)
+    # the same bank and seed give the same ids (a rebuild keeps his answers in the browser), another seed other ones
+    again = build_settings(tmp_path / "again")
+    assert list(questions(page_data(again[2]))) == page_ids
+    assert list(questions(page_data(build_settings(tmp_path / "other", seed=7)[2]))) != page_ids
+    assert "Check these four things" in visible_text(out) and "boxed" not in visible_text(out)
+    assert "Eye check" not in page
+
+
+def test_AC_41_2_an_eye_page_has_no_pair_same_and_still_asks_for_npz(tmp_path):
+    _, out, _ = build(tmp_path)
+    data = page_data(out)
+    assert "pairSame" not in data and data["buttons"]
+    run = make_run(tmp_path / "again")
+    (run / "c1" / "gpu" / "final.npz").unlink()
+    with pytest.raises(ValueError, match=r"final\.npz"):
+        verdict_page.build_verdict_page(run, make_bank(), TUNABLES, run / "look", crops=CROPS, windows=WINDOWS)
+    assert "Eye check" in (out / "verdicts.html").read_text(encoding="utf-8")
+
+
+def test_AC_41_2_main_builds_a_settings_page_without_the_subject_check(tmp_path, monkeypatch, capsys):
+    bank = settings_bank()
+    run = settings_run(tmp_path, bank)
+    path = tmp_path / "bank.json"
+    path.write_text(json.dumps(bank), encoding="utf-8")
+    monkeypatch.setattr(compare, "windows_path", lambda folder: "C:\\Sunroom\\" + folder.name)
+
+    def never(*args, **kwargs):
+        raise AssertionError("the subject check ran on a settings bank")
+
+    monkeypatch.setattr(subject_check, "check_bank", never)
+    assert verdict_page.main([str(run), "--bank", str(path)]) == 0
+    seen = capsys.readouterr()
+    report = json.loads(seen.out)
+    assert report["page"] == "C:\\Sunroom\\verdicts.html" and report["toLook"] == [] and seen.err == ""
+    assert page_data(run / "look")["run"] == "pairs-1"
+    # a pair whose render is missing exits 1 with the file named
+    (run / bank["pictures"][0]["case"] / "default" / "final.png").unlink()
+    assert verdict_page.main([str(run), "--bank", str(path)]) == 1
+    assert "default/final.png" in capsys.readouterr().err

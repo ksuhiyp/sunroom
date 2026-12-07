@@ -23,15 +23,24 @@ Shiny (T8, docs/scene-contract.md section 5): SunFlow's `uber` shader for observ
 (or texture) plus a glossy layer of colour `sqrt(specular) / 2` per channel (PR:1323-1325, 1375-1377), and the exporter writes that
 specular colour, linearised like every contract colour, as `KHR_materials_specular`'s `specularColorFactor`. A lit or
 textured material with the extension is `glossy2` whatever its roughness, `ks` = `sqrt(factor) / 2` per channel
-(`SPECULAR_EXPONENT`, `SPECULAR_DIVISOR`) on that linear value, not on SunFlow's raw one, and `kd` the base colour (or
-texture) / (1 - ks) per channel (`_under_the_coat`, ruling R21): glossy2 dims its base by about 1 - ks under the coat,
+(`materials.specularExponent`, `materials.specularDivisor`) on that linear value, not on SunFlow's raw one, and `kd` the
+base colour (or texture) / (1 - ks) per channel (`_under_the_coat`, ruling R21): glossy2 dims its base by about 1 - ks under the coat,
 where SunFlow's uber adds its layer over an unchanged diffuse, so off the highlight the material shows its matte colour
 again (within 5 %); where that would pass 1 in a channel, all three channels are scaled down together (ruling R22), so the
 hue is kept and nothing clips (for a texture, from its brightest texel). Our diffuse is linear too, so with the layers adding up as SunFlow's the specular-to-diffuse
 ratio stays nearer SunFlow's (for a grey Ks and a grey diffuse of 0.5 as stored, ks / kd is 1.08 here, 0.71 in SunFlow
 and 1.65 with the raw Ks over the linear diffuse; without the compensation the diffuse was halved and the ratio about
 twice that). `specularFactor` is not read (the exporter never writes it). A material without the extension is mapped as
-Plan 2's renderer did: `glossy2` at `DIELECTRIC_F0` below roughness 1, else `matte`, its `kd` as given.
+Plan 2's renderer did: `glossy2` at `materials.dielectricF0` below roughness 1, else `matte`, its `kd` as given.
+
+The albedo cap (BL-130, BL-135; docs/superpowers/specs/2026-12-06-phase2-plan9-settings-review-design.md section 6): SH3D's
+white (1, 1, 1) loses no light per bounce, where white interior paint reflects 0.8 to 0.9 (its light reflectance value). An
+opaque material's colour is scaled by `min(1, materials.albedoCap / m)`, `m` the brightest channel of its base colour (of a
+texture's brightest texel times the colour factor, `texel_peak`): a colour brighter than the cap comes down with its hue
+kept, a darker one is untouched, and a texture takes the factor through its `scale` texture. It is worked out before the
+coat's compensation. Glass, mirrors and unlit materials (a textured one too: the module draws it with no specular layer)
+are left as they are. `capped_base_colour` does it, and the lamp planner reads a lamp's reflector colour through it too.
+The cap is 0.85 since renderer 0.9.0 (1.0, off, in 0.8.2 and before; a cap of 1 or more changes nothing).
 
 Unlit (docs/scene-contract.md section 5): the surface must show its colour whatever the light, and light nothing. LuxCore
 2.10.1 cannot hide a surface's light from other surfaces (`visibility.indirect.*.enable = false` did not stop a matte panel
@@ -49,9 +58,10 @@ from pathlib import Path
 from PIL import Image
 
 SRGB_GAMMA = 2.2  # imagemap gamma for colour images (glTF: textures are sRGB)
-DIELECTRIC_F0 = 0.04  # reflectance at normal incidence of a dielectric (IOR 1.5): glossy2's `ks`
-SPECULAR_EXPONENT = 0.5  # `ks` = specularColorFactor ** this / SPECULAR_DIVISOR: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377)
-SPECULAR_DIVISOR = 2.0
+# `materials` of config/tunables.json: `dielectricF0` (0.04), the reflectance at normal incidence of a dielectric (IOR 1.5),
+# glossy2's `ks` for a material without the specular extension; `specularExponent` (0.5) and `specularDivisor` (2.0), `ks` =
+# specularColorFactor ** exponent / divisor: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377); `albedoCap` (0.85; 1.0 is off),
+# the brightest an opaque material's colour may be (see the albedo cap above)
 MAX_KS = 0.999  # the base's compensation, 1 / (1 - ks), is taken at most at this ks (ks 1: a mirror coat, no base left)
 DEFAULT_IOR = 1.5  # KHR_materials_ior default
 UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's unlit outputs are for it
@@ -98,8 +108,15 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
             f"{material}.interiorior": float(extensions.get("KHR_materials_ior", {}).get("ior", DEFAULT_IOR)),
         }
 
+    unlit = "KHR_materials_unlit" in extensions
+    layer = extensions.get("KHR_materials_specular")
+    texels = None
+    if image is not None and not unlit and (layer is not None or tunables["materials"]["albedoCap"] < 1):
+        texels = (texture_peaks or {}).get(index) or _peak_of_file(image)  # read only where the cap or the coat needs it
+    colour = capped_base_colour(mat, texels, tunables)  # opaque only (glass returned above), before the coat's compensation
+
     props: dict[str, object] = {}
-    if image is None and "KHR_materials_unlit" in extensions:
+    if image is None and unlit:
         props[f"{material}.kd"] = [0.0, 0.0, 0.0]
         props[f"{material}.emission"] = colour
         props[f"{material}.emission.gain"] = [UNLIT_GAIN] * 3  # LuxCore's gain is a colour: one value per channel
@@ -116,25 +133,23 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
             props[f"{material}.kd"] = f"{name}_kd"
 
     roughness = 1.0  # unlit materials stay matte
-    unlit = "KHR_materials_unlit" in extensions
     if not unlit:
         roughness = min(1.0, max(tunables["roughnessFloor"], float(pbr.get("roughnessFactor", 1))))
-    layer = extensions.get("KHR_materials_specular")
     if layer is not None and not unlit:  # SunFlow's uber: the diffuse colour plus a glossy layer of the specular colour
         props[f"{material}.type"] = "glossy2"
         factor = layer.get("specularColorFactor", [1.0, 1.0, 1.0])  # glTF's default
-        ks = [max(0.0, float(c)) ** SPECULAR_EXPONENT / SPECULAR_DIVISOR for c in factor]
+        settings = tunables["materials"]
+        ks = [max(0.0, float(c)) ** settings["specularExponent"] / settings["specularDivisor"] for c in factor]
         props[f"{material}.ks"] = ks
         props[f"{material}.uroughness"] = props[f"{material}.vroughness"] = roughness ** 2
-        if image is None:
+        if texels is None:
             peak = colour
-        else:  # the texture's brightest texel per channel times the base colour factor
-            texels = (texture_peaks or {}).get(index) or _peak_of_file(image)
+        else:  # the texture's brightest texel per channel times the (capped) base colour factor
             peak = [t * c for t, c in zip(texels, colour)]
         props.update(_under_the_coat(name, props[f"{material}.kd"], ks, peak))
     elif roughness < 1:
         props[f"{material}.type"] = "glossy2"
-        props[f"{material}.ks"] = [DIELECTRIC_F0] * 3
+        props[f"{material}.ks"] = [tunables["materials"]["dielectricF0"]] * 3
         props[f"{material}.uroughness"] = props[f"{material}.vroughness"] = roughness ** 2
     else:
         props[f"{material}.type"] = "matte"
@@ -147,6 +162,26 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
         elif alpha < 1:
             props[f"{material}.transparency"] = float(alpha)
     return props
+
+
+def capped_base_colour(mat: dict, texels: Sequence[float] | None, tunables: dict) -> list[float]:
+    """The base colour factor of material `mat`, drawn as an opaque surface, as the renderer draws it: scaled by min(1,
+    `materials.albedoCap` / m), `m` its brightest channel, or for a texture (`texels`: its brightest texel per channel,
+    `texel_peak`; None for no usable texture) the brightest channel of texel x factor. So a colour at or under the cap is
+    returned as it is, and at a cap of 1 or more (off) every colour is, whatever its factor. A mirror and an unlit material
+    are returned as they are, the cap being for what paint reflects. The caller has set glass aside (`drawn_as_glass`).
+    `material_props` and the lamp planner (`lamps._World.albedo`) both read the colour through this one function."""
+    pbr = mat.get("pbrMetallicRoughness", {})
+    colour = [float(c) for c in pbr.get("baseColorFactor", [1, 1, 1, 1])[:3]]
+    cap = tunables["materials"]["albedoCap"]
+    if cap >= 1 or _is_mirror(mat) or "KHR_materials_unlit" in mat.get("extensions", {}):
+        return colour
+    peaks = (1.0, 1.0, 1.0) if texels is None else texels
+    brightest = max(c * float(t) for c, t in zip(colour, peaks))
+    if brightest <= cap:
+        return colour
+    factor = cap / brightest
+    return [c * factor for c in colour]
 
 
 def drawn_as_glass(mat: dict, textured: bool) -> bool:

@@ -9,9 +9,13 @@
   var KIND_CHOICES = Object.assign(Object.create(null), { looks: ["right", "off"], pair: ["left", "right"] });
   var ALWAYS = ["cant-see", "not-sure"];
 
-  // Only a "which" question brings its own choices; looks and pair always offer their fixed ones.
-  function offered(question) {
+  // Only a "which" question brings its own choices; looks and pair always offer their fixed ones. A settings page (data
+  // `pairSame` true, BL-135: today's render against the default) also lets a pair be "same": the two look alike.
+  function offered(question, pairSame) {
     var own = question.kind === "which" ? (Array.isArray(question.choices) ? question.choices : []) : KIND_CHOICES[question.kind] || [];
+    if (pairSame && question.kind === "pair") {
+      own = own.concat(["same"]);
+    }
     return own.concat(ALWAYS);
   }
 
@@ -32,12 +36,13 @@
     return {};
   }
 
-  // data: the page's embedded JSON {run, build, pictures: [{id, questions: [{id, kind, choices, sig}]}]}. A question's
-  // `sig` says what it asks (verdict_page.py); an answer is kept with the sig it was given to.
+  // data: the page's embedded JSON {run, build, pairSame, pictures: [{id, questions: [{id, kind, choices, sig}]}]}.
+  // A question's `sig` says what it asks (verdict_page.py); an answer is kept with the sig it was given to.
   // storage: getItem/setItem (window.localStorage). now: a clock, for the tests only.
   function create(data, storage, now) {
     var clock = now || function () { return new Date(); };
     var key = "sunroom-verdicts:" + data.run;
+    var pairSame = data.pairSame === true;   // anything but the boolean true is the eye page's pair: left or right
     var questions = Object.create(null);   // no prototype: "constructor" or "__proto__" is no question
     data.pictures.forEach(function (picture) {
       picture.questions.forEach(function (question) { questions[question.id] = question; });
@@ -51,7 +56,7 @@
       // A rebuild keeps an answer while its question is on the page, still offers the choice and still asks the same
       // thing (equal sig, so a reworded question or a moved box starts unanswered); the rest is dropped.
       var question = questions[id];
-      if (question && isEntry(kept[id]) && offered(question).indexOf(kept[id].choice) >= 0 && kept[id].sig === question.sig) {
+      if (question && isEntry(kept[id]) && offered(question, pairSame).indexOf(kept[id].choice) >= 0 && kept[id].sig === question.sig) {
         given[id] = { choice: kept[id].choice, words: typeof kept[id].words === "string" ? kept[id].words : "", at: kept[id].at, sig: question.sig };
       } else {
         dropped += 1;
@@ -83,7 +88,7 @@
       if (!question) {
         throw new Error("unknown question " + questionId);
       }
-      if (offered(question).indexOf(choice) < 0) {
+      if (offered(question, pairSame).indexOf(choice) < 0) {
         throw new Error("question " + questionId + " does not offer " + choice);
       }
       given[questionId] = { choice: choice, words: words === undefined || words === null ? "" : String(words), at: clock().toISOString(), sig: question.sig };

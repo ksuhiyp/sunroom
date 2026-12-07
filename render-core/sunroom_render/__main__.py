@@ -4,13 +4,18 @@
 `python -m sunroom_render` without arguments serves protocol v1 on stdin and stdout (sunroom_render.protocol): the
 mode the SH3D plugin starts.
 
-`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise] [--measure] [--no-glow]`
+`python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise] [--measure] [--no-glow]
+[--tunables FILE] [--seed N]`
 renders one scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's
 shapes, ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and
 denoising come from the JSON's quality block unless an option overrides them (ruling R19). `--measure` also writes measure.npz,
 the raw light layers (DIRECT_DIFFUSE, ALBEDO, EMISSION, INDIRECT_DIFFUSE) the white point is measured on, for tools; the protocol never
 writes it. `--no-glow` renders this run's lamps as renderer 0.4.0 did (`lamps.glow` 0, AC-11-4), for the tools' baseline;
-the protocol has no such option.
+the protocol has no such option. `--tunables FILE` (renderer 0.8.2, BL-135) reads a JSON object of dotted keys, such as
+{"whitePoint.covered": 0.4}, and sets those keys of config/tunables.json for this run (config.merge_overrides: a key must
+exist and keep its type, else exit code 2 naming it); `--seed N` sets LuxCore's `renderengine.seed` (0 <= N < 2**32). Both are
+for the tools' one-setting renders (the settings review): this process only, the protocol cannot ask for them, and `render`
+builds one job per process, so the scene cache never holds scenes of two sets of tunables. renderer.log records them.
 
 `python -m sunroom_render fingerprint JSON` prints one JSON line, `{"fingerprint": ..., "parts": {...}}`: the scene
 fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
@@ -27,7 +32,7 @@ from pathlib import Path
 from typing import TextIO
 
 from sunroom_render import devices, protocol
-from sunroom_render.config import load_config
+from sunroom_render.config import load_config, load_overrides, merge_overrides
 from sunroom_render.contract import BAD_SCENE, ContractError, read_package
 from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
 from sunroom_render.scene_cache import fingerprint_parts, scene_fingerprint
@@ -40,6 +45,17 @@ def protocol_stdout() -> TextIO:
     stream = open(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
     return stream
+
+
+def _seed(text: str) -> int:
+    """`--seed`: a 32-bit unsigned integer (LuxCore's seed type)."""
+    try:
+        seed = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
+    if not 0 <= seed < 2 ** 32:
+        raise argparse.ArgumentTypeError(f"{seed} is not from 0 to {2 ** 32 - 1}")
+    return seed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -65,6 +81,10 @@ def main(argv: list[str] | None = None) -> int:
     glow.add_argument("--dark-glow", action="store_true",
                       help="renders the lamps' glass and bulbs as with the glow, the glow's emission at 0, for this run "
                            "only (BL-089)")
+    render.add_argument("--tunables", type=Path, metavar="FILE",
+                        help="a JSON object of dotted keys of tunables.json to set for this run (tools only)")
+    render.add_argument("--seed", type=_seed, metavar="N",
+                        help="LuxCore's renderengine.seed, 0 to 2**32 - 1 (tools only; default: LuxCore's own)")
     fingerprint = commands.add_parser("fingerprint", help="print the scene fingerprint of a package, as a JSON line")
     render.add_argument("--measure", action="store_true",
                         help="also write measure.npz, the raw light layers, beside final.npz (for tools)")
@@ -72,6 +92,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "fingerprint":
         return _fingerprint(args.json)
+    if args.tunables is not None:
+        try:
+            overrides = load_overrides(args.tunables)
+            config = replace(config, tunables=merge_overrides(config.tunables, overrides), overrides=overrides)
+        except ValueError as error:
+            render.error(str(error))
     if args.no_glow:  # this process only: the scene cache does not key on lamps.glow, so it must not share a process
         config = replace(config, tunables={**config.tunables, "lamps": {**config.tunables["lamps"], "glow": 0}})
     if args.dark_glow:  # likewise: lamps.glowEmission is not in the scene cache's key either
@@ -84,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         out.write(json.dumps(event) + "\n")
         out.flush()
 
-    job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure), emit, config, devices.probe())
+    job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure, args.seed), emit, config, devices.probe())
     signal.signal(signal.SIGINT, lambda signum, frame: job.stop())
     result = job.run()
     emit(result)

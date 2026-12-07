@@ -193,7 +193,12 @@ def test_AC_31_1_the_meter_reads_the_white_balanced_light():
 BAR = TUNABLES["checks"]["neutralWhiteDeltaUvMax"]  # [TH-49]'s value: the guard tests' bar
 BAND = TUNABLES["tone"]["skyBounceDuvMax"]
 MOVE = TUNABLES["tone"]["skyBounceMoveMax"]
-FADE = white_point._FADE  # the gain is gone at FADE x BAND off W_d's Duv
+# The reviewed defaults (BL-135) switch three guards off that stay in the code: the lit floor (`tone.directLightFloor` 0),
+# the least share of the image the meter's mask must hold (`tone.meterMinShare` 0) and the near-neutral filter
+# (`tone.neutralAlbedoRatioMax` 1e9). The tests below that exercise them pass the values they were fitted to.
+FITTED = {**TUNABLES, "tone": {**TUNABLES["tone"], "directLightFloor": 0.001, "meterMinShare": 0.01,
+                               "neutralAlbedoRatioMax": 1.1}}
+FADE = TUNABLES["whitePoint"]["fade"]  # the gain is gone at FADE x BAND off W_d's Duv
 SUN = colorimetry.white_at(4600, 0.003)
 SKY = colorimetry.white_at(9000, 0.003)
 WHITE_ALBEDO = 0.8
@@ -225,7 +230,7 @@ def coloured_room(colour, light, share):
 
 def metered(direct, albedo, indirect, daylight, radiance=None, sky=None):
     radiance = direct + indirect if radiance is None else radiance
-    return white_point.meter(direct, albedo, no_emission(), radiance, sky, None, TUNABLES, indirect=indirect,
+    return white_point.meter(direct, albedo, no_emission(), radiance, sky, None, FITTED, indirect=indirect,
                              daylight=daylight)
 
 
@@ -277,9 +282,9 @@ def sky_lit_room(sky=20):
 def sky_whites(sky):
     """(metering, W_t) of sky_lit_room(sky) by day."""
     direct, albedo, indirect = sky_lit_room(sky)
-    region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, TUNABLES)
+    region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, FITTED)
     return (metered(direct, albedo, indirect, daylight=True),
-            white_point.estimate_white(direct + indirect, albedo, region, TUNABLES))
+            white_point.estimate_white(direct + indirect, albedo, region, FITTED))
 
 
 def test_AC_31_5_white_walls_lit_by_skylight_bounce_move_w_toward_the_sky():
@@ -349,7 +354,7 @@ def test_AC_31_5_a_cooler_but_tinted_bounce_within_the_band_counts_only_its_cool
     _, duv_d = colorimetry.cct_duv(SUN)
     assert colorimetry.delta_uv(colorimetry.white_at(WITHIN_CAP_K, duv_d), SUN) < MOVE
     white_total = colorimetry.white_at(WITHIN_CAP_K, duv_d + offset * BAND)
-    w = white_point.sky_bounce_white(SUN.astype(np.float32), white_total.astype(np.float32), TUNABLES)
+    w = white_point.sky_bounce_white(SUN.astype(np.float32), white_total.astype(np.float32), FITTED)
     cct, duv = colorimetry.cct_duv(w)
     assert cct == pytest.approx(WITHIN_CAP_K, rel=0.01)
     assert duv == pytest.approx(duv_d, abs=1e-4)
@@ -360,7 +365,7 @@ def test_AC_31_5_a_cooler_but_magenta_bounce_counts_only_its_cooler_part():
     """The brief's case: W_t cooler with Duv −0.01. W keeps W_d's Duv and gains at most W_t's CCT (past FADE x
     BAND none: the fade test)."""
     _, duv_d = colorimetry.cct_duv(SUN)
-    w = white_point.sky_bounce_white(SUN.astype(np.float32), colorimetry.white_at(7000, -0.01), TUNABLES)
+    w = white_point.sky_bounce_white(SUN.astype(np.float32), colorimetry.white_at(7000, -0.01), FITTED)
     cct, duv = colorimetry.cct_duv(w)
     assert duv == pytest.approx(duv_d, abs=1e-4)
     assert cct <= 7000
@@ -372,12 +377,12 @@ def test_AC_31_5_a_bounce_tinted_past_the_band_counts_less_and_past_the_fade_not
     cct_d, duv_d = colorimetry.cct_duv(SUN)
     sun = SUN.astype(np.float32)
     middle = (FADE + 1) / 2  # half way through the fade: half the gain
-    half = white_point.sky_bounce_white(sun, colorimetry.white_at(WITHIN_CAP_K, duv_d + middle * BAND), TUNABLES)
+    half = white_point.sky_bounce_white(sun, colorimetry.white_at(WITHIN_CAP_K, duv_d + middle * BAND), FITTED)
     expected_mired = (1e6 / cct_d + 1e6 / WITHIN_CAP_K) / 2
     assert 1e6 / colorimetry.cct_duv(half)[0] == pytest.approx(expected_mired, abs=0.5)
     for tint in (-1, 1):
         past = white_point.sky_bounce_white(sun, colorimetry.white_at(7000, duv_d + tint * 1.01 * FADE * BAND),
-                                            TUNABLES)
+                                            FITTED)
         np.testing.assert_array_equal(past, sun)
 
 
@@ -386,7 +391,7 @@ def test_AC_31_5_a_black_total_white_leaves_the_direct_white():
     sun = SUN.astype(np.float32)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        np.testing.assert_array_equal(white_point.sky_bounce_white(sun, np.zeros(3, np.float32), TUNABLES), sun)
+        np.testing.assert_array_equal(white_point.sky_bounce_white(sun, np.zeros(3, np.float32), FITTED), sun)
 
 
 def test_AC_31_5_a_warmer_bounce_by_day_leaves_w_alone():
@@ -396,12 +401,12 @@ def test_AC_31_5_a_warmer_bounce_by_day_leaves_w_alone():
     metering = metered(direct, albedo, indirect, daylight=True)
     np.testing.assert_array_equal(metering.white, metering.white_direct)
     sun = SUN.astype(np.float32)
-    np.testing.assert_array_equal(white_point.sky_bounce_white(sun, unit_y(WARM), TUNABLES), sun)
+    np.testing.assert_array_equal(white_point.sky_bounce_white(sun, unit_y(WARM), FITTED), sun)
 
 
 def test_AC_31_5_too_few_neutral_pixels_leave_the_direct_white():
     albedo = field(GREEN)
-    few = int(TUNABLES["tone"]["meterMinShare"] * N * N) // 2  # half of what W_t needs
+    few = int(FITTED["tone"]["meterMinShare"] * N * N) // 2  # half of what W_t needs
     neutral = np.zeros(N * N, dtype=bool)
     neutral[:few] = True
     neutral = neutral.reshape(N, N)
@@ -411,7 +416,7 @@ def test_AC_31_5_too_few_neutral_pixels_leave_the_direct_white():
     metering = metered(direct, albedo, indirect, daylight=True)
     assert metering.white_direct is not None
     np.testing.assert_array_equal(metering.white, metering.white_direct)
-    assert not white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, TUNABLES).any()
+    assert not white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, FITTED).any()
 
 
 def test_AC_31_5_a_non_finite_indirect_pixel_is_left_out():
@@ -421,10 +426,10 @@ def test_AC_31_5_a_non_finite_indirect_pixel_is_left_out():
     corrupt = indirect.copy()
     corrupt[bad & (np.arange(N)[None, :] % 2 == 0)] = np.nan
     corrupt[bad & (np.arange(N)[None, :] % 2 == 1)] = (np.inf, 0, 0)
-    w_d = white_point.estimate_white(direct, albedo, np.ones((N, N), dtype=bool), TUNABLES)
-    clean = white_point.neutral_mask(albedo, ~bad, TUNABLES)
-    without = white_point.sky_bounce_white(w_d, white_point.estimate_white(direct + indirect, albedo, clean, TUNABLES),
-                                           TUNABLES)
+    w_d = white_point.estimate_white(direct, albedo, np.ones((N, N), dtype=bool), FITTED)
+    clean = white_point.neutral_mask(albedo, ~bad, FITTED)
+    without = white_point.sky_bounce_white(w_d, white_point.estimate_white(direct + indirect, albedo, clean, FITTED),
+                                           FITTED)
     got = metered(direct, albedo, corrupt, daylight=True, radiance=direct + indirect).white
     assert np.all(np.isfinite(got))
     assert colorimetry.delta_uv(without, w_d) > BAR  # the bounce moved W: the pixels left out mattered
@@ -436,7 +441,7 @@ def test_AC_31_5_the_meter_reads_with_the_final_white():
     radiance = (direct + indirect) * 1.3
     metering = metered(direct, albedo, indirect, daylight=True, radiance=radiance)
     assert colorimetry.delta_uv(metering.white, metering.white_direct) > BAR  # W moved
-    w_d = white_point.estimate_white(direct, albedo, np.ones((N, N), dtype=bool), TUNABLES)
+    w_d = white_point.estimate_white(direct, albedo, np.ones((N, N), dtype=bool), FITTED)
     np.testing.assert_array_equal(metering.white_direct, w_d)
     expected = white_point.GREY_CARD * np.exp(np.mean(np.log(
         colorimetry.REC709_Y @ colorimetry.adapt(radiance.reshape(-1, 3), metering.white, D).T
@@ -456,28 +461,47 @@ def test_AC_31_5_w_t_is_the_white_estimator_over_the_total_light_region():
     albedo[(rows >= 6) & (rows < 12)] = (0.8, 0.8, 0.6)  # not near-neutral
     indirect[(rows >= 12) & (rows < 15)] = np.nan
     indirect[(rows >= 15) & (rows < 18)] *= 1e-7  # under the lit floor
-    region = white_point.total_light_region(direct, indirect, albedo, emission, sky, None, TUNABLES)
-    tone_ = TUNABLES["tone"]
+    region = white_point.total_light_region(direct, indirect, albedo, emission, sky, None, FITTED)
+    tone_ = FITTED["tone"]
     t = (direct + indirect) / albedo @ colorimetry.REC709_Y
     low, high = albedo.min(axis=-1), albedo.max(axis=-1)
     expected = (rows[:, None] >= 6) & (high <= tone_["neutralAlbedoRatioMax"] * low) & np.isfinite(t)
     expected &= t > tone_["directLightFloor"] * np.percentile(t[expected], 99)
     np.testing.assert_array_equal(region, expected)
     assert region.sum() > 0.5 * N * N
-    metering = white_point.meter(direct, albedo, emission, direct + indirect, sky, None, TUNABLES, indirect=indirect,
+    metering = white_point.meter(direct, albedo, emission, direct + indirect, sky, None, FITTED, indirect=indirect,
                                  daylight=True)
-    w_t = white_point.estimate_white(direct + indirect, albedo, region, TUNABLES)
-    np.testing.assert_allclose(metering.white, white_point.sky_bounce_white(metering.white_direct, w_t, TUNABLES),
+    w_t = white_point.estimate_white(direct + indirect, albedo, region, FITTED)
+    np.testing.assert_allclose(metering.white, white_point.sky_bounce_white(metering.white_direct, w_t, FITTED),
                                atol=1e-6)
 
 
 def test_AC_31_5_near_neutral_is_the_highest_albedo_channel_over_the_lowest_at_most_the_tunable():
-    ratio = TUNABLES["tone"]["neutralAlbedoRatioMax"]
+    ratio = FITTED["tone"]["neutralAlbedoRatioMax"]
     albedo = np.float32([[[0.5, 0.5, 0.5], [0.5, 0.5 * ratio * 0.99, 0.5], [0.5, 0.5, 0.5 * ratio * 1.01],
                           [0.0, 0.0, 0.0], [np.nan, 0.5, 0.5], [0.5, 0.5, 0.5]]])
     mask = np.array([[True, True, True, True, True, False]])
-    np.testing.assert_array_equal(white_point.neutral_mask(albedo, mask, TUNABLES),
+    np.testing.assert_array_equal(white_point.neutral_mask(albedo, mask, FITTED),
                                   [[True, True, False, False, False, False]])
+
+
+def test_BL_135_the_shipped_defaults_switch_the_lit_floor_the_least_share_and_the_neutral_filter_off():
+    """The settings review's defaults: a lit pixel of any brightness counts (`tone.directLightFloor` 0), one masked pixel is
+    enough to meter (`tone.meterMinShare` 0), and every albedo is near-neutral (`tone.neutralAlbedoRatioMax` 1e9)."""
+    tone_ = TUNABLES["tone"]
+    assert (tone_["directLightFloor"], tone_["meterMinShare"]) == (0, 0) and tone_["neutralAlbedoRatioMax"] >= 1e9
+    albedo = field(GREEN)
+    assert white_point.neutral_mask(albedo, np.ones((N, N), dtype=bool), TUNABLES).all()  # a saturated green counts
+    one = np.zeros((N, N), dtype=bool)
+    one[0, 0] = True
+    direct = albedo * ramp()
+    assert white_point.estimate_white(direct, albedo, one, TUNABLES) is not None  # one pixel is enough
+    assert white_point.estimate_white(direct, albedo, one, FITTED) is None  # 0.01 of the image is not
+    dim = direct.copy()
+    dim[1:] *= 1e-7  # far under 0.001 x the brightest
+    both = np.ones((N, N), dtype=bool)
+    assert white_point._lit(dim, albedo, both, TUNABLES)[2].all()
+    assert not white_point._lit(dim, albedo, both, FITTED)[2][1:].any()
 
 
 def test_BL_001_the_measures_read_the_sky_behind_glowing_glass_as_sky(tmp_path):

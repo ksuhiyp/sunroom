@@ -123,7 +123,9 @@ HPF3D:994), `t` = Java 3D transparency (0–1), `d` = diffuse colour.
 
 Roughness mapping (T8; SunFlow's, since the look fixes, 20 Nov 2026, plugin 0.3.0): SunFlow's glossiness
 `g = 10^(−ln s / ln 5)` (PR:1326, 1378), the Phong exponent `n = 1 / g`, the Beckmann width `α = √(2 / (n + 2))` and
-`roughnessFactor = √α`, clamped to `[0.05, 1]` (`roughnessFloor`, `config/tunables.json`); matte (`s ≤ 1`) → 1. The
+`roughnessFactor = √α`, clamped to `[roughnessFloor, 1]` (`config/tunables.json`: 0.05 until renderer 0.8.2 and plugin 0.4.0, **0** since
+renderer 0.9.0 and plugin 0.4.1, BL-135: the settings review rendered the pack with the floor at 0 and no case showed a
+difference, `docs/decisions.md`, 7 Dec 2026); matte (`s ≤ 1`) → 1. The
 renderer squares the factor, so LuxCore's `glossy2` roughness is `α`. `s` = 2, 16, 64, 128 give 0.808, 0.437, 0.268,
 0.2096; SH3D's “shiny” 0.25 (`s` = 32) 0.343. This replaces Phase 2 Plan 2's proposal `r(s) = clamp(1 − ln(s) / ln(128),
 0.05, 1)` (`s` = 32 → 0.29, `s` = 128 → the floor), which had no SunFlow basis and no specular colour. The function takes
@@ -174,6 +176,25 @@ Other viewers: `KHR_materials_specular`'s `specularColorFactor` scales the diele
 metallic-roughness model, so a viewer that implements it shows these materials with an ordinary dielectric glint (white
 `Ks`: F0 × 1) of their roughness, not SunFlow's `uber` layer; only this renderer reads it as the layer's colour. A viewer
 without it ignores the extension (§2).
+
+**The albedo cap** (BL-130, BL-135; renderer 0.9.0, `materials.albedoCap` 0.85 in `config/tunables.json`, Suhayb, 7 Dec
+2026). SH3D's white (1, 1, 1) reflects all its light, where white interior paint reflects 0.8 to 0.9 (its light
+reflectance value, LRV: BS 8493:2008+A1:2010 defines it and gives no value for white; the range is a trade guide's, and
+the value 0.85, its middle, the design's judgement, `config/settings-ledger.json`). The renderer scales an **opaque**
+material's base colour by min(1, cap ÷ m), m the brightest channel of the base colour (of a texture, the brightest
+texel per channel, read as the coat's compensation reads it, times the colour factor): a colour above the cap comes
+down with its hue kept (cream (1, 1, 0.855) becomes (0.85, 0.85, 0.727); a cap on each channel would turn it grey), a
+darker colour is untouched, and a texture takes the factor through its `scale` texture. It is worked out before the
+coat's compensation above, so a wall with a strong coat (`ks` of about 0.15 or more), whose base the compensation
+already scales down, is not darkened by it. **Not capped:** glass (drawn as `archglass` or `glass`), a mirror, and an
+unlit material (a textured one too: the module draws it with no specular layer). The lamp planner reads a lamp's
+reflector colour through the same function (`materials.capped_base_colour`), so the planning rays see the walls the
+render has. A cap of 1 or more is off (the colours as SH3D gives them, renderer 0.8.1). The cap is the renderer's: the
+package holds SH3D's own colours, and `roughnessFloor` 0, the one value of this part that is also the exporter's, is in
+the plugin's export config. It changes no light unit (§8): `kPoint_W` is a real bulb's strength, and `kCeilingFactor`
+is a ratio of two lights that meet the same capped walls: the calibration run `20261207-143044` on renderer 0.9.0 gave
+ceiling over point 0.6560 on the floor and 0.6563 on the wall, against 0.6561 on 4 Dec (`20261204-195102`), within
+0.03 % of the 1 % bar, so no constant moved.
 
 Renderer requirement for unlit: the surface shows its colour unchanged by lights and does not
 light other surfaces (AC-15-3). As built (Phase 2 Plan 2, renderer 0.2.0), because LuxCore 2.10.1 cannot hide a
@@ -513,9 +534,9 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
   No lens is unmapped today (the Fisheye is drawn as Default): the guard is for the next one, so that no lens is ever
   painted through the wrong rays.
 - **A thin lens widens the rims.** `SkyView.rim_px` is the blur at infinity in pixels (§6, `lenses.blur_at_infinity_px`; 0 for
-  every other lens). The sun's margin (`SUN_MARGIN_PX`, 2, in the lens's pixel angle: the field of view over the width, 360°
-  over it for the panorama) grows by it, the settle reach of `coverage_and_transmission` from 4 to 4 + `rim_px` pixels and
-  the rebase's radius (`REBASE_RADIUS_PX`, 3) to 3 + `rim_px`, in both its callers, so a blurred window edge is still found
+  every other lens). The sun's margin (`skyLayers.sunMargin_px`, 2, in the lens's pixel angle: the field of view over the width, 360°
+  over it for the panorama) grows by it, the settle reach of `coverage_and_transmission` (`skyLayers.settleReach_px`) from 4 to 4 + `rim_px` pixels and
+  the rebase's radius (`skyLayers.rebaseRadius_px`, 3) to 3 + `rim_px`, in both its callers, so a blurred window edge is still found
   and its rim takes the wall beside it, not 0. At `rim_px` 0 every value is 0.7.0's. Measured on the CPU (a window wall
   through a thin lens, 96 × 72, 128 samples; `test_AC_16_1_a_blurred_window_keeps_full_coverage_inside_and_paints_no_wall`):
   at 3 px of blur the pixels more than `rim_px` + 2 inside a window are fully covered and an open window's transmission is 1,
@@ -568,7 +589,7 @@ put back on top (§13).
   past the glass is not in it. `sky_glow` is G there and 0 elsewhere. G also holds the glow of the inner lamps seen through
   the glass, which is why S is what is left. A pixel the glass covers in part (a rim over a wall, a frame, the lamp's metal)
   holds more than sky in RGB − G, so its S is rebased as a denoised final's is (`rebase_on_denoised`): the rest of the pixel
-  is the sky-free pixels beside it within `REBASE_RADIUS_PX` + `rim_px`, not 0, **on previews and undenoised finals too**
+  is the sky-free pixels beside it within `skyLayers.rebaseRadius_px` + `rim_px`, not 0, **on previews and undenoised finals too**
   (`_rebase_rims_behind_glass`, at those pixels only: a window's layers stay as they were); for a denoised final the
   denoised and the raw radiance less G go to the rebase.
 - **The tint behind a closed globe is kt² × T, not kt × T**: the camera ray crosses the globe's glass twice. With window
@@ -576,7 +597,7 @@ put back on top (§13).
   kt² × T exactly (kt × T would give (1, 1, 0.972)); the raw mark m2 − m1 is kt² × T × 0.974.
 - **Measured** (CPU, 64 samples, the day fixture of `test_scene_loader.py`): over the 40 pixels the stop-glass mask covers
   entirely (m2 − m1) / the glow-off build's mark is 1.075 (the bar 0.9 to 1.1; the spike's pendant 1.072), m1 there 0, and on
-  564 open-sky pixels m2 − m1 is 0.0000 (under `SETTLE_FLOOR`); the mean |`sky_mask` on − off| over the globe's 77–78 pixels
+  564 open-sky pixels m2 − m1 is 0.0000 (under `skyLayers.settleFloor`); the mean |`sky_mask` on − off| over the globe's 77–78 pixels
   is 0.0000 ([TH-55] `checks.skyBehindGlowMaskMax`, 0.05; it is 1.0 with the loader's addition left out, which is 0.7.0).
 - **Measured on the GPU** (comparison run `20261129-231803`, renderer 0.8.0, `example7-pendant-day`: Example7's kitchen pendant against the garden
   door by day, Standard, 1024 × 768; `compare.py --summary`, the mark `skyBehindGlow:example7-pendant-day`): over the **3,635** pixels (of 8,244 where the
@@ -671,11 +692,12 @@ What gets written:
     and the first hit says what surrounds the light: a miss, glass, or anything else. **Glass** is what the renderer draws
     as glass (§5): `KHR_materials_transmission` above 0, no readable base-colour texture, not a mirror. A primitive the
     source sits on (its nearest triangle closer than `lamps.sitsOnMax_m`, 5 mm: a bulb or a socket) is left out of the
-    casting. The **kind**: rays that miss are at least `lamps.bareMissMin` (0.80) → a *bulb*; else glass first hits at
-    least `lamps.coverGlassMin` (0.20) → a *cover*; else a source with a body → a *bulb*; a source with no body (no object
+    casting. The **kind**: rays that miss are at least `lamps.bareMissMin` (0.5; 0.80 before renderer 0.9.0) → a *bulb*; else glass first hits at
+    least `lamps.coverGlassMin` (0.5; 0.20 before 0.9.0) → a *cover*; else a source with a body → a *bulb*; a source with no body (no object
     or no triangles) → *none*, the sphere light only, as before; a source at 0 W or black → nothing at all. A cover's
-    glass is every primitive that at least `lamps.coverPrimitiveShareMin` (0.01) of the rays hit first, and any glass the
-    source sits on; a lamp object has one cover. For the tools only, `lamps.detail_class` splits the kinds as the recon
+    glass is every primitive that at least `lamps.coverPrimitiveShareMin` (0, any ray; 0.01 before 0.9.0) of the rays hit first, and any glass the
+    source sits on; a lamp object has one cover. At 0.9.0's defaults a lamp with under half of its rays through glass (the
+    glass-and-opaque one, 0.45) is a bulb behind its shade, with no glowing cover: a known gap (BL-148). For the tools only, `lamps.detail_class` splits the kinds as the recon
     did: inside glass (glass first hits at least 0.50), glass plus opaque, bare, open shade or hood (misses at least
     0.10), nearly closed. The kinds per golden home are in `docs/phase2-log.md`, “Plan 4”.
   - **Glowing covers.** The glass keeps the package's winding, vertex normals and UVs (the share f of a shadow ray it lets
@@ -727,13 +749,17 @@ What gets written:
     tests; the GPU lamp cases' figures are Plan 6's comparison run's).
   - **Bulbs.** A bulb-kind source: the mesh it sits on, glass or opaque, glows, all of it, with the source's watts
     (`lamps.sitsOnGlows` 1; no sphere is added) when it is bulb-sized, its bounding radius (half the diagonal of the
-    box round its triangles) at most `lamps.bulbMeshRadiusFactor` (3.5) × the light's `radius_m`; with `sitsOnGlows` 0, or
-    for a larger mesh (a shade, a globe), it stays as drawn. When none of the meshes the source sits on is the bulb, the
+    box round its triangles) at most `lamps.bulbMeshRadiusFactor` × the light's `radius_m`; with `sitsOnGlows` 0, or
+    for a larger mesh (a shade, a globe), it stays as drawn. **Since renderer 0.9.0 `sitsOnGlows` is 0** (1 before) and
+    `bulbMeshRadiusFactor` 1e9 (3.5 before), so at the defaults a mesh a source sits on is drawn as it is and glows nothing, and the
+    source's own bulb is the sphere below (BL-135). When none of the meshes the source sits on is the bulb, the
     sphere bulb has the radius `lamps.bulbMinRadius_m` (1.2 mm) only; when one is, no sphere is added, and a larger mesh
     the source also sits on stays as drawn. Without a mesh it sits on, the bulb is a sphere `b<k>` (k the index in
     `lights.point`) at the source, an icosphere of `lamps.bulbSubdivisions` (2: 320 triangles), of radius
-    max(`bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` (0.5) × d)), d the distance to the nearest triangle of the
-    body: the fraction keeps it inside the body, the floor keeps it about a pixel at 1024 × 768 from 2 m. How each is drawn
+    max(`bulbMinRadius_m`, min(`radius_m`, `lamps.bulbFraction` × d)), d the distance to the nearest triangle of the
+    body: the fraction (0.5 before renderer 0.9.0) keeps it inside the body, the floor keeps it about a pixel at 1024 × 768
+    from 2 m. Since 0.9.0 `bulbFraction` is 1e9, so the sphere takes the light's own `radius_m` (SH3D's, 3.25 cm) and can
+    poke past a thin stick: a known gap (AC-11-4, BL-147). How each is drawn
     (Plan 6; `materials.bulb_props`, `scene_loader._add_lamps`), always with the camera-only emission at the source's full
     `power_W` and colour:
     - a **sphere bulb** is stop-glass passing everything: `kt` 1, `kr` black, both IORs 1, `transparency.shadow` 1. Every
@@ -753,7 +779,7 @@ What gets written:
     its lamp (a bulb inside a glowing shade) would show dark. Such a glow is **inner**: `visibility.indirect.specular.enable`
     true, so a camera ray that has passed the outer glass sees it (diffuse and glossy stay false, so no bounced path sees it).
     The rule works on the planning rays: for each source of a cover, the glows its rays leave through, a glow counting for a
-    source only when that source alone sends it at least `lamps.coverPrimitiveShareMin` (0.01) of the cover's watts (the share
+    source only when that source alone sends it at least `lamps.coverPrimitiveShareMin` (0.01 before 0.9.0; 0 now) of the cover's watts (the share
     that makes a glass glow at all, so the few rays one globe of two sends through the other do not count); where a source has
     two or more, every one but the largest by glowing area (its exit triangles) is inner, and a glow that is inner for any
     source is inner. A bulb mesh is never inner. The rule finds the hanging light's bulb, which the camera sees along lines
@@ -795,8 +821,8 @@ What gets written:
     design spike, bounded by TH-50). **Mirrors keep the raw physical sky**, as before.
   - **The night clamp caps a glow whatever its drawing.** The night clamp (`render.radianceClampNight`, §13) is LuxCore's
     variance clamp, which caps any emitter pixel at about `radianceClampNight` × (1 + ln n) at n samples, whether the emitter
-    is stop-glass, archglass or an opaque mesh (at the clamp's 1600: 5,409 at 16 samples, 8,480 at 64, measured on a black
-    stop-glass mesh). A bulb or glow planned above that therefore shows below its plan on any drawing; the TH-54 tests set a
+    is stop-glass, archglass or an opaque mesh (at the clamp's 1600, the night clamp until renderer 0.9.0: 5,409 at 16 samples,
+    8,480 at 64, measured on a black stop-glass mesh; the night clamp is now the day clamp, 90000, 56 times as high). A bulb or glow planned above that therefore shows below its plan on any drawing; the TH-54 tests set a
     fixture lamp's watts for a planned radiance under that reach, and the GPU lamp cases are measured in Plan 6's run.
   - **What stays a sphere light:** every source, at its full watts, whatever it became (cover, bulb or none). Nothing
     replaces a sphere light.
@@ -996,7 +1022,7 @@ sets them:
 | `custom` | the package's, × the night factor at night | the package's, × the night factor at night | the package's | as given |
 
 Rendering stops at whichever halt comes first. A package whose sun is off takes `render.nightSampleFactor` times the
-halt samples and the halt time, whatever its preset, `custom` included (§13, "Night grain"; 2.0 at present); the path
+halt samples and the halt time, whatever its preset, `custom` included (§13, "Night grain"; 1 since renderer 0.9.0, 2.0 before); the path
 depth stays the preset's. `quality.device` is `auto` (GPU, then CPU
 fallback), `gpu` or `cpu`. The renderer uses `quality.device` and `quality.denoise` unless the render
 request overrides them (`docs/protocol-v1.md`).
@@ -1132,17 +1158,17 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   (`EMISSION` 0) and whose albedo's lowest channel is above `tone.albedoFloor` (0.05).
   - **W**, the white point, is the colour of the light the scene's sources send straight to the visible surfaces: per
     pixel e = S / A (the surface's colour divided out), and W the mean of the chromaticities e / Y(e) weighted by
-    Y(A) × √Y(e) over the mask's pixels with Y(e) above `tone.directLightFloor` (0.001) × the 99th percentile of Y(e),
+    Y(A) × √Y(e) over the mask's pixels with Y(e) above `tone.directLightFloor` (0 since renderer 0.9.0, 0.001 before) × the 99th percentile of Y(e),
     scaled to luminance 1. Never Σ S / Σ A: a shaded wall's colour would enter the denominator only. W_d leaves bounced
     light out on purpose, so a coloured room does not tint the image; by day the sky's bounce may move it (next item,
-    renderer 0.5.0). With fewer than `tone.meterMinShare` (1 %) of the image in the mask there is no W
+    renderer 0.5.0). With fewer than `tone.meterMinShare` (1 % before renderer 0.9.0; 0 since, so any pixel in the mask counts) of the image in the mask there is no W
     and no reading: the image is toned unbalanced with the reflected meter and the note “white balance off: nothing in view
     to measure the light on” (once; not when the film has no light at all).
   - **By day W also counts the sky's bounced light** (Plan 4, renderer 0.5.0; AC-31-5; `white_point.meter`,
     `sky_bounce_white`, `total_light_region`; `docs/decisions.md`, 24 Nov). The W above is W_d, the direct light's. W_t is
     the same weighted mean over the **near-neutral** surfaces of the *total* light, t = (`DIRECT_DIFFUSE` +
     `INDIRECT_DIFFUSE`) / A: pixels of the light mask whose albedo has its highest channel at most
-    `tone.neutralAlbedoRatioMax` (1.1) times its lowest, with a finite `INDIRECT_DIFFUSE` and Y(t / A) above
+    `tone.neutralAlbedoRatioMax` (1.1 before renderer 0.9.0; 1e9 since, so every surface of the mask counts) times its lowest, with a finite `INDIRECT_DIFFUSE` and Y(t / A) above
     `tone.directLightFloor` × its 99th percentile; with fewer than `tone.meterMinShare` of the image there, W = W_d. W moves
     from W_d **toward a higher correlated colour temperature only** (the sky's side): W = W_d when CCT(W_t) is not above
     CCT(W_d), CCT and Duv being Krystek's locus in CIE 1960 uv (`colorimetry.cct_duv`, Plan 4's one definition). Otherwise
@@ -1333,7 +1359,10 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   L̄ is now the incident reading in grey-card units (`white_point.meter`: 0.18 × the log-average of Y(white-balanced
   radiance) / Y(albedo) over the light mask; the reflected L̄ of the white-balanced image only when nothing could be
   metered, and for files before 0.4.0), `key` **0.18** (photographic middle grey: AgX reads it at code 127, PBR Neutral, the product curve, at 105),
-  `referenceLuminance` **159.71**, the median incident reading of the four golden day homes in the run
+  `referenceLuminance` **159.71** (**124.09** since renderer 0.9.0: the same method re-measured on 7 Dec 2026 on the
+  settings review's new base, the cap and the dropped defaults, in the run `...\compare\20261207-123746-settings-interaction`:
+  Example7 213.646, Modern Flat 13.942, Tiny Flat 34.541, Alps Hotel 1858.829; `docs/decisions.md`), the median incident
+  reading of the four golden day homes in the run
   `...\compare\20261123-005036` (Example7 276.421, Modern Flat 16.286, Tiny Flat 43.001, Alps Hotel 1877.810; none
   metered reflected), and `adaptation` **0.816** under PBR Neutral, the product curve since Suhayb's curve round
   (23 Nov 2026: PBR Neutral 5 pairs, AgX 0, can't tell 2; 0.763 was derived first under AgX). Band (a) is gone (spec §5.3); bands (b) 35–70 % and (c) ≤ 1 % are
@@ -1430,7 +1459,7 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   `path.clamping.variance.maxvalue`, in LuxCore's radiance units, from `render` in `config/tunables.json`:
   `radianceClamp` (**90000** since the fix wave's second round; 80000 from look fixes Task 6; 24158.1 in Plan 2) when
   the package's `environment.sun.enabled` is
-  true, `radianceClampNight` (1600) when it is false; 0 is off (`engine.radiance_clamp`). It limits each sample, not a light: lamps keep their power. A clamp
+  true, `radianceClampNight` (**90000** since renderer 0.9.0, the day clamp: 1600 before, BL-135) when it is false; 0 is off (`engine.radiance_clamp`). It limits each sample, not a light: lamps keep their power. A clamp
   chosen on day scenes sits at sun and sky radiance, hundreds of times above a lamp-lit night's fireflies (luminance 5
   to 41 in the night renders), which the night's automatic exposure then brightens; the sun flag tells the two light
   scales apart, so a lamp-lit scene with the sun on keeps the day clamp.
@@ -1494,8 +1523,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   off: `example7-night`, `modern-flat-night`, `modern-flat-night-ceiling-off` since Task 6, `rent-A9`) at most 1.0
   times the largest of the day homes (the five day cases), in one run with one set of renderer settings. What the renderer does: a package whose `environment.sun.enabled` is false takes
   `render.nightSampleFactor` times the preset's samples and time halt (`engine.night_halts`; 1 is off, 2 the most the
-  design allows; **2.0**, so Standard's 64 samples and 120 s are 128 samples and 240 s at night; the sun on: the
-  preset's own). **LuxCore's light strategy stays its default, `LOG_POWER`**: `render.dlsCache.*` and any
+  design allows; **1** since renderer 0.9.0 (BL-135: Suhayb dropped it, 7 Dec 2026), so a night render takes the preset's own halts; it was **2.0**, so
+  Standard's 64 samples and 120 s were 128 samples and 240 s at night; the sun on: the preset's own). **LuxCore's light strategy stays its default, `LOG_POWER`**: `render.dlsCache.*` and any
   `lightstrategy.*` setting do not exist. Its direct-light sampling cache (`lightstrategy.type` `DLS_CACHE`) was tried
   first and dropped: at its defaults it builds without bound (the fixture room on the CPU: 111 s and 21.7 GB; a bounded
   `lightstrategy.maxsamplescount` 100 builds in 1 s there; on the Windows GPU a package passed 9.7 GB in 38 s and was
@@ -1526,8 +1555,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   clamp and tone values (`...\compare\20261121-013738`) gave 1.67 (night maximum 2.151e-3, the same night; day
   maximum 1.285e-3): the figure came down because the day clamp 80000 leaves more grain in the day images, not because
   the nights got cleaner; renders of other copies of the same packages gave 0.997. The new pair's night, lamps only, is
-  the grainiest. `render.nightSampleFactor` is at the design's 2.0 cap (ruling R17): recorded for Suhayb, nothing
-  changed. Render time at Standard in that run: by day 5.7 s (Alps Hotel) to 10.7 s; at night 18.9 s
+  the grainiest. `render.nightSampleFactor` was at the design's 2.0 cap (ruling R17): recorded for Suhayb, nothing
+  changed (it ships at 1 since renderer 0.9.0). Render time at Standard in that run: by day 5.7 s (Alps Hotel) to 10.7 s; at night 18.9 s
   (`example7-night`), 20.4 s (`modern-flat-night`), 20.3 s (`modern-flat-night-ceiling-off`) and 20.9 s (`rent-A9`).
   **After the fix wave's second round** (final run `...\compare\20261121-122319`, day clamp 90000): night over day
   **1.119**, `modern-flat-night-ceiling-off` 2.318e-3 over the day maximum 2.072e-3 (`example7-night` 1.866e-3,

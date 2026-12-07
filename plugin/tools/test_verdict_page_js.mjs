@@ -268,3 +268,39 @@ test("the payload's answers carry no sig", () => {
   state.answer("q1", "off", "");
   assert.deepStrictEqual(plain(state.payload().answers), { q1: { choice: "off", words: "", at: "2026-12-05T10:20:30.000Z" } });
 });
+
+test("pair offers same when pairSame", () => {
+  const VerdictState = load();
+  const storage = memoryStorage();
+  const state = VerdictState.create(data({ pairSame: true }), storage);
+  state.answer("q3", "same", "");
+  assert.strictEqual(state.answers().q3.choice, "same");
+  state.answer("q3", "left", "");
+  state.answer("q3", "right", "");
+  state.answer("q3", "cant-see", "");
+  state.answer("q3", "not-sure", "");
+  state.answer("q3", "same", "");
+  // an answer of "same" survives a reload of the same page
+  const again = VerdictState.create(data({ pairSame: true }), storage);
+  assert.strictEqual(again.answers().q3.choice, "same");
+  assert.strictEqual(again.dropped, 0);
+  assert.strictEqual(again.payload().answers.q3.choice, "same");
+  // only a pair offers it, whatever the page says: a looks or which question never does
+  assert.throws(() => state.answer("q1", "same", ""));
+  assert.throws(() => state.answer("q2", "same", ""));
+});
+
+test("same refused without pairSame", () => {
+  const VerdictState = load();
+  for (const flag of [{}, { pairSame: false }, { pairSame: "yes" }, { pairSame: 1 }]) {
+    const state = VerdictState.create(data(flag), memoryStorage());
+    assert.throws(() => state.answer("q3", "same", ""), /does not offer same/);
+    state.answer("q3", "left", "");   // the eye page's pair is unchanged
+  }
+  // an answer stored for a page that offered it is dropped by one that does not
+  const entry = { choice: "same", words: "", at: "2026-12-06T10:00:00.000Z" };
+  const storage = memoryStorage({ [KEY]: JSON.stringify({ answers: { q3: entry }, picture: 0 }) });
+  const state = VerdictState.create(data(), storage);
+  assert.deepStrictEqual(plain(state.answers()), {});
+  assert.strictEqual(state.dropped, 1);
+});

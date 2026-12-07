@@ -84,6 +84,8 @@ public final class ComparisonCases {
   /** golden/scenes.json and golden/local-scenes.json, which tools/windows_test.sh stages into sunroom.golden. */
   static final String SCENE_LIST = "scenes.json";
   static final String LOCAL_LIST = "local-scenes.json";
+  /** The off-pack golden homes of {@link #review}, in the order of its cases. */
+  private static final List<String> REVIEW_HOMES = Arrays.asList("bedroom", "factory-house", "modern-office");
   /** The golden homes the variants are made of. */
   private static final String EXAMPLE7 = "example7";
   private static final String MODERN_FLAT = "modern-flat";
@@ -154,6 +156,7 @@ public final class ComparisonCases {
     private final Boolean ceilingLights;
     private final CalibrationCase calibration;
     private final View view;
+    private final boolean secondView;
 
     /**
      * @param id the case's id, unique among the cases: a home's id, or the home's id and the variant
@@ -184,8 +187,21 @@ public final class ComparisonCases {
       this(id, homeFile, sha256, variant, ceilingLights, calibration, null);
     }
 
+    /**
+     * A review case from the second view: as {@link #Case(String, Path, String, String, Boolean)}, with the camera of
+     * {@link ReviewView}'s rule, found on the clone when the case is applied ({@link #applyTo}).
+     */
+    public static Case withSecondView(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights) {
+      return new Case(id, homeFile, sha256, variant, ceilingLights, null, null, true);
+    }
+
     private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
                  CalibrationCase calibration, View view) {
+      this(id, homeFile, sha256, variant, ceilingLights, calibration, view, false);
+    }
+
+    private Case(String id, Path homeFile, String sha256, String variant, Boolean ceilingLights,
+                 CalibrationCase calibration, View view, boolean secondView) {
       if (!Arrays.asList(DAY, NIGHT, LOW_SUN, DUSK, TWILIGHT).contains(variant)) {
         throw new IllegalArgumentException("Variant '" + variant + "' of " + id
             + " is not day, night, lowsun, dusk or twilight");
@@ -200,6 +216,7 @@ public final class ComparisonCases {
       this.ceilingLights = ceilingLights;
       this.calibration = calibration;
       this.view = view;
+      this.secondView = secondView;
     }
 
     public String id() {
@@ -237,6 +254,11 @@ public final class ComparisonCases {
       return view;
     }
 
+    /** Whether the camera is the review's second view ({@link ReviewView}), which only the clone can say where. */
+    public boolean isSecondView() {
+      return secondView;
+    }
+
     /** The ceiling setting as a word: {@code on}, {@code off}, or {@code home} for the home's own. */
     public String ceiling() {
       return ceilingLights == null ? "home" : ceilingLights ? "on" : "off";
@@ -259,24 +281,29 @@ public final class ComparisonCases {
      * View: first, so that the variant's time lands on the camera the home will use: the observer camera, which takes
      * the view's position, angles and lens (a pinhole for the lamp views, which lamp_views.py measures; Depth of field or
      * Spherical for the lens cases) and the date and time of the camera the home was saved with (Alps Hotel is saved from
-     * its top camera, whose time the observer camera does not share), and becomes the home's camera. Night:
+     * its top camera, whose time the observer camera does not share), and becomes the home's camera. A second-view
+     * case ({@link #isSecondView}) takes its view from {@link ReviewView#view} on the clone as saved, before its camera
+     * moves. Night:
      * the clone's camera, the one SunFlow and the exporter render, is set to {@link #NIGHT_HOUR}:00 on its own date.
      * SH3D stores a camera time as the compass zone's wall clock read in a UTC calendar ({@code Camera.getTime},
      * converted with {@code Camera.convertTimeToTimeZone}, model/Camera.java:291-303), so the hour is set in UTC.
      * Low sun, dusk and twilight: the time {@link #timeForElevation} gives for their elevation. Ceiling: the clone's ceiling light
      * colour as the photo panel's checkbox sets it (swing/PhotoPanel.java:449).
+     *
+     * @return the view the camera was put at, or null when the case has none (the home's own camera)
      */
-    public void applyTo(Home clone) {
-      if (view != null) {
+    public View applyTo(Home clone) {
+      View applied = secondView ? ReviewView.view(clone) : view;
+      if (applied != null) {
         ObserverCamera observer = clone.getObserverCamera();
         observer.setTime(clone.getCamera().getTime());
-        observer.setLens(view.lens());
-        observer.setX((float) view.xCm());
-        observer.setY((float) view.yCm());
-        observer.setZ((float) view.zCm());
-        observer.setYaw(view.yaw());
-        observer.setPitch(view.pitch());
-        observer.setFieldOfView(view.fieldOfView());
+        observer.setLens(applied.lens());
+        observer.setX((float) applied.xCm());
+        observer.setY((float) applied.yCm());
+        observer.setZ((float) applied.zCm());
+        observer.setYaw(applied.yaw());
+        observer.setPitch(applied.pitch());
+        observer.setFieldOfView(applied.fieldOfView());
         clone.setCamera(observer);
       }
       if (LOW_SUN.equals(variant) || DUSK.equals(variant) || TWILIGHT.equals(variant)) {
@@ -296,6 +323,7 @@ public final class ComparisonCases {
       if (ceilingLights != null) {
         clone.getEnvironment().setCeillingLightColor(ceilingLights ? CEILING_LIGHT_ON : 0);
       }
+      return applied;
     }
 
     @Override
@@ -322,6 +350,7 @@ public final class ComparisonCases {
     private final float pitch;
     private final float fieldOfView;
     private final Camera.Lens lens;
+    private final String room;
 
     /** A view through the Default lens ({@link Camera.Lens#PINHOLE}). */
     public View(double xCm, double yCm, double zCm, float yaw, float pitch, float fieldOfView) {
@@ -329,6 +358,15 @@ public final class ComparisonCases {
     }
 
     public View(double xCm, double yCm, double zCm, float yaw, float pitch, float fieldOfView, Camera.Lens lens) {
+      this(xCm, yCm, zCm, yaw, pitch, fieldOfView, lens, null);
+    }
+
+    /**
+     * A view that says which room it stands in (the review's second view, {@link ReviewView}): {@code room} is not part
+     * of the view's identity ({@link #digest}, {@link #equals}).
+     */
+    public View(double xCm, double yCm, double zCm, float yaw, float pitch, float fieldOfView, Camera.Lens lens,
+                String room) {
       if (!(fieldOfView > 0 && fieldOfView < Math.PI)) {
         throw new IllegalArgumentException("Field of view " + fieldOfView + " rad is outside (0, pi)");
       }
@@ -339,6 +377,7 @@ public final class ComparisonCases {
       this.pitch = pitch;
       this.fieldOfView = fieldOfView;
       this.lens = Objects.requireNonNull(lens, "lens");
+      this.room = room;
     }
 
     public double xCm() {
@@ -368,6 +407,11 @@ public final class ComparisonCases {
     /** The lens the camera is drawn through: {@code PINHOLE} (Default), {@code NORMAL} (Depth of field), {@code SPHERICAL}. */
     public Camera.Lens lens() {
       return lens;
+    }
+
+    /** The room a second view stands in, as {@link ReviewView} names it, or null for a view that does not say. */
+    public String room() {
+      return room;
     }
 
     /** The camera's position in the package's frame, metres, as the exporter writes {@code camera.position}. */
@@ -466,7 +510,8 @@ public final class ComparisonCases {
    * since Plan 7, {@code example7-pendant-day} (the kitchen pendant by day, for the sky behind glowing glass); then the
    * two lens cases, by day with the home's own ceiling setting: {@code example7-dof} (Depth of field) and
    * {@code example7-panorama} (Spherical). That is eighteen cases with {@code rent-A9}.
-   * {@code modern-flat-lamps-night} is not among them ({@link #MODERN_FLAT_LAMPS}).
+   * {@code modern-flat-lamps-night} is not among them ({@link #MODERN_FLAT_LAMPS}). A local entry with
+   * {@code "review": true} is a review home and is left out ({@link #review}).
    *
    * @param goldenDir sunroom.golden: the golden homes, {@code scenes.json} and, if there is one,
    *     {@code local-scenes.json}; a relative {@code file} is resolved against it, an absolute one kept
@@ -483,7 +528,9 @@ public final class ComparisonCases {
     Path local = goldenDir.resolve(LOCAL_LIST);
     if (Files.isRegularFile(local)) {
       for (JsonNode entry : entries(local)) {
-        cases.add(day(goldenDir, entry));
+        if (!isReview(entry)) {
+          cases.add(day(goldenDir, entry));
+        }
       }
     }
     Case example7 = day(goldenDir, entry(golden, EXAMPLE7));
@@ -513,6 +560,69 @@ public final class ComparisonCases {
       }
     }
     return cases;
+  }
+
+  /**
+   * The review homes of Phase 2 Plan 9 (BL-135; spec §5.3): {@code bedroom}, {@code factory-house} and
+   * {@code modern-office} of {@code scenes.json} (not required, so not cases of {@link #all}: fetched with
+   * {@code golden/fetch.py --all}), each with its own camera by day and by night ({@code -night}: the night hour, the
+   * home's own ceiling setting, as {@code example7-night}); then each by day and by night from the second view
+   * ({@code -view2}, {@code -view2-night}: {@link ReviewView}'s rule on the clone); then every entry of
+   * {@code local-scenes.json} with {@code "review": true} the same four ways. None of them has a reference render
+   * (ComparisonWinTest, {@code -Dsunroom.compare.review=true}) and none joins the gate's pack.
+   *
+   * @param goldenDir sunroom.golden, as for {@link #all}
+   * @throws IllegalStateException if a list is malformed, an id repeats, or a review home is not listed
+   */
+  public static List<Case> review(Path goldenDir) throws IOException {
+    List<JsonNode> golden = entries(goldenDir.resolve(SCENE_LIST));
+    List<Case> homes = new ArrayList<Case>();
+    for (String id : REVIEW_HOMES) {
+      homes.add(day(goldenDir, entry(golden, id)));
+    }
+    Path local = goldenDir.resolve(LOCAL_LIST);
+    if (Files.isRegularFile(local)) {
+      for (JsonNode entry : entries(local)) {
+        if (isReview(entry)) {
+          homes.add(day(goldenDir, entry));
+        }
+      }
+    }
+    List<Case> cases = new ArrayList<Case>();
+    // the builtin homes by their own cameras, then by the second view; a local review home follows, the four ways
+    for (int i = 0; i < REVIEW_HOMES.size(); i++) {
+      cases.addAll(ownCamera(homes.get(i)));
+    }
+    for (int i = 0; i < REVIEW_HOMES.size(); i++) {
+      cases.addAll(secondView(homes.get(i)));
+    }
+    for (Case home : homes.subList(REVIEW_HOMES.size(), homes.size())) {
+      cases.addAll(ownCamera(home));
+      cases.addAll(secondView(home));
+    }
+    Set<String> ids = new HashSet<String>();
+    for (Case comparison : cases) {
+      if (!ids.add(comparison.id())) {
+        throw new IllegalStateException("Review case " + comparison.id() + " is listed twice");
+      }
+    }
+    return cases;
+  }
+
+  private static List<Case> ownCamera(Case home) {
+    return Arrays.asList(home,
+        new Case(home.id() + "-night", home.homeFile(), home.sha256(), NIGHT, null));
+  }
+
+  private static List<Case> secondView(Case home) {
+    return Arrays.asList(
+        Case.withSecondView(home.id() + "-view2", home.homeFile(), home.sha256(), DAY, null),
+        Case.withSecondView(home.id() + "-view2-night", home.homeFile(), home.sha256(), NIGHT, null));
+  }
+
+  /** Whether a list entry is a review home ({@code "review": true}), which {@link #all} leaves out. */
+  private static boolean isReview(JsonNode entry) {
+    return entry.path("review").asBoolean(false);
   }
 
   /**

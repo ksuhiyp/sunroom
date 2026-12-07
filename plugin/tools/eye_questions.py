@@ -9,7 +9,12 @@ The answers come back as a file the page downloads (`answers-<run>.json`: `{"run
 {"choice", "words", "at"}}}`), and spec §4.5's small function turns them into `verdicts.json` in today's shape
 (`{id: {"answer", "words", "date"}}`): `outcome` reads one answer, `to_verdicts` decides each rule or criterion,
 `import_answers` merges the verdicts into the gate folder's file (marks are never touched), `agreement` compares the
-blind AI pass with his answers. CLI: `check RUN`, `import ANSWERS --gate GATE --run RUN`, `agree AI HUMAN --run RUN`."""
+blind AI pass with his answers. CLI: `check RUN`, `import ANSWERS --gate GATE --run RUN`, `agree AI HUMAN --run RUN`.
+
+A bank with `"mode": "settings"` (BL-135, the settings review's today-or-default pairs, `settings_review.py pairs`) is
+validated by `validate_settings_bank` instead: every question a blind `pair` against `default` over the whole frame
+(one box of subject `frame`, which only this mode allows), no rule or criterion behind it, so none of the eye bank's
+coverage rules applies; its answers are read by `settings_review.py answers`, not by `to_verdicts`."""
 import argparse
 import json
 import os
@@ -32,6 +37,9 @@ ANSWER_KINDS = ("looks", "which", "pair")
 PLAIN_BANNED = ("fresnel", "albedo", "key", "roll-off", "adaptation", "luminance", "white point", "tone curve")
 RULE_ID = re.compile(r"\b[A-Z]{2}\d+\b")  # "CW1:" and "TM5" count, "SH3D" and "HDR10" do not
 PAIR_AGAINST = ("sunflow", "before")
+SETTINGS_MODE = "settings"  # a bank of today-or-default pairs (BL-135): see `validate_settings_bank`
+SETTINGS_AGAINST = "default"  # the column a settings pair puts against today's render
+FRAME = "frame"  # the subject of a settings pair's one box: the whole picture
 SUBJECT_CHECK_KEYS = ("shareMin", "whiteAlbedoMin", "whiteChromaMax", "sunPatchFactor")
 WRAP_MIN = -compare.LOOK_IMAGE_SIZE[0]  # a panorama's box may wrap round its edge by up to one image width (BL-096)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -104,7 +112,7 @@ def _shown(value):
     return repr(value) if isinstance(value, str) and not _NAME.fullmatch(value) else value
 
 
-def _check_boxes(where: str, boxes, errors: list[str]) -> None:
+def _check_boxes(where: str, boxes, errors: list[str], subjects=subject_check.KINDS) -> None:
     if not isinstance(boxes, list) or not boxes:
         errors.append(f"{where}: boxes must be a non-empty list")
         return
@@ -124,7 +132,7 @@ def _check_boxes(where: str, boxes, errors: list[str]) -> None:
             errors.append(f"{name} has a duplicate label (each box of a question needs its own)")
         else:
             labels.add(label)
-        if entry.get("subject") not in subject_check.KINDS:
+        if entry.get("subject") not in subjects:
             errors.append(f"{name} has an unknown subject {entry.get('subject')!r}")
         seen = entry.get("seen")
         if seen is not None and not (isinstance(seen, str) and _DATE.fullmatch(seen) and _valid_date(seen)):
@@ -230,11 +238,78 @@ def _check_question(picture_id: str, question, known_ids: set[str], crops: dict 
         _check_example(where, question["example"], known_ids, crops, errors)
 
 
+def _check_settings_question(picture_id: str, question, seen_ids: set, errors: list[str]) -> None:
+    """One question of a settings bank: a blind pair against `default` over one `frame` box, nothing else."""
+    if not isinstance(question, dict):
+        errors.append(f"{picture_id}: a question must be an object")
+        return
+    question_id = question.get("id")
+    where = f"{picture_id}/{_shown(question_id)}"
+    if not _is_text(question_id):
+        errors.append(f"{picture_id}: a question has no id")
+    elif not _NAME.fullmatch(question_id):
+        errors.append(f"{where}: id {question_id!r} has other characters than letters, digits, - and _ "
+                      f"(it becomes a file name)")
+    elif question_id in seen_ids:
+        errors.append(f"{where}: duplicate question id")
+    else:
+        seen_ids.add(question_id)
+    if question.get("kind") != "pair":
+        errors.append(f"{where}: a settings question must be a 'pair', not {question.get('kind')!r}")
+    if question.get("against") != SETTINGS_AGAINST:
+        errors.append(f"{where}: a settings pair is against: {SETTINGS_AGAINST}, not {question.get('against')!r}")
+    if not _is_text(question.get("text")):
+        errors.append(f"{where}: text is empty")
+    _check_wording(where, question.get("text"), errors)
+    for name in ("rules", "choices", "expected", "beside", "columns", "example"):
+        if name in question:
+            errors.append(f"{where}: {name} does not belong to a settings pair (no rule stands behind it)")
+    _check_boxes(where, question.get("boxes"), errors, (FRAME,))
+
+
+def validate_settings_bank(bank: dict) -> None:
+    """Raises ValueError listing every problem of a `"mode": "settings"` bank, one line each: it needs a `run`, pictures
+    with a case, a plain title and questions, and each question is a `pair` against `default` with one box of subject
+    `frame` inside the image, a plain text, an id of its own and nothing that serves a rule (`rules`, `choices`,
+    `expected`, `beside`, `columns`, `example`). There is no `subjectCheck` and no rule or criterion coverage."""
+    errors: list[str] = []
+    if not _is_text(bank.get("run")):
+        errors.append("bank: run is empty")
+    pictures = bank.get("pictures")
+    if not (isinstance(pictures, list) and pictures):
+        errors.append("bank: pictures must be a non-empty list")
+        pictures = []
+    picture_ids, question_ids = set(), set()
+    for picture in pictures:
+        picture_id = picture.get("id") if isinstance(picture, dict) else None
+        if not isinstance(picture, dict) or not _is_text(picture_id):
+            errors.append("bank: a picture has no id")
+            continue
+        if picture_id in picture_ids:
+            errors.append(f"{picture_id}: duplicate picture id")
+        picture_ids.add(picture_id)
+        for name in ("case", "title"):
+            if not _is_text(picture.get(name)):
+                errors.append(f"{picture_id}: {name} is empty")
+        _check_wording(f"{picture_id}: title", picture.get("title"), errors)
+        asked = picture.get("questions")
+        if not (isinstance(asked, list) and asked):
+            errors.append(f"{picture_id}: questions must be a non-empty list")
+            continue
+        for question in asked:
+            _check_settings_question(picture_id, question, question_ids, errors)
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
 def validate_bank(bank: dict, rules: list[look_pages.Rule], criteria: dict, *, crops: dict | None = None) -> None:
     """Raises ValueError listing every problem of `bank`, one line each (`picture/question: ...`). `crops`, the look
-    crops, when given, also checks each `example` against them."""
+    crops, when given, also checks each `example` against them. A bank with `"mode": "settings"` is validated by
+    `validate_settings_bank` alone (no rule coverage, no subject check)."""
     if not isinstance(bank, dict):
         raise ValueError(f"bank: must be a JSON object, not {type(bank).__name__}")
+    if bank.get("mode") == SETTINGS_MODE:
+        return validate_settings_bank(bank)
     errors: list[str] = []
     rule_ids = {rule.id for rule in rules}
     asked_criteria = {}  # criterion id -> True when it has a question to ask
@@ -541,7 +616,8 @@ def _check(run: Path, bank_path: Path) -> int:
             report["errors"] = str(error).splitlines()
         else:
             try:
-                report.update(subject_check.check_bank(bank, run))
+                if bank.get("mode") != SETTINGS_MODE:  # a settings bank's boxes are whole frames: nothing to measure
+                    report.update(subject_check.check_bank(bank, run))
             except FileNotFoundError as error:
                 report["errors"].append(f"a case of the run has no layers to measure: {error.filename or error}")
             except ValueError as error:

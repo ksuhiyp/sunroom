@@ -8,13 +8,24 @@ import pytest
 import gate_page
 
 BL_094 = ("tm5:example7-dof", "cw1:example7-panorama", "whiteWall:example7-panorama", "cw1:example7-pendant-day")
+# accepted, or re-accepted at renderer 0.9.0's figures, on 7 Dec 2026 (BL-135, BL-130: the settings review's base run)
+BL_135 = ("whiteWall:example7", "whiteWall:example7-dusk", "whiteWall:example7-low-sun", "whiteWall:example7-twilight",
+          "whiteWall:modern-flat", "whiteWall:modern-flat-ceiling-off", "whiteWall:modern-office", "wallB:example7-dusk",
+          "wallB:example7-twilight", "tm5:example7-night", "tm5:example7-lamps-night", "tm5:example7-dof",
+          "b:example7-night", "tm5:modern-office-view2-night", "cw1:rent-A9",
+          # the second round: cw1 after the dropped neutral-albedo-ratio default
+          "cw1:example7", "cw1:example7-dof", "cw1:example7-dusk", "cw1:example7-lamps-day", "cw1:example7-low-sun",
+          "cw1:example7-twilight", "cw1:modern-flat", "cw1:tiny-flat-35m2")
+# the 10 first accepted on 7 Dec (the other 13 had earlier figures)
+BL_135_NEW = BL_135[:3] + BL_135[4:7] + BL_135[13:17]
 
 
 def ledger_before_the_round() -> dict:
     """The ledger as Plan 8 began it: the 23 marks accepted before, without BL-094's four, which Suhayb accepted in
-    Plan 8's verdict round (4 Dec 2026); the roll-up tests use those four as marks not on the ledger."""
+    Plan 8's verdict round (4 Dec 2026), and without BL-135's 10 new marks (7 Dec 2026); the roll-up tests use BL-094's
+    four as marks not on the ledger. BL-135's 13 re-accepted marks stay, at their 7 Dec figures."""
     real = gate_page.load_ledger()
-    return {**real, "accepted": [entry for entry in real["accepted"] if entry["mark"] not in BL_094]}
+    return {**real, "accepted": [entry for entry in real["accepted"] if entry["mark"] not in BL_094 + BL_135_NEW]}
 
 
 @pytest.fixture(scope="module")
@@ -24,9 +35,14 @@ def ledger():
 
 def test_BL_005_the_ledger_holds_the_23_accepted_marks_and_bl_094s_four_from_the_round(ledger, tmp_path):
     real = [entry["mark"] for entry in gate_page.load_ledger()["accepted"]]
-    assert len(real) == 27 and len(set(real)) == 27
+    assert len(real) == 37 and len(set(real)) == 37
     assert set(BL_094) <= set(real)  # accepted in Plan 8's verdict round, 4 Dec 2026
-    assert all(entry["date"] == "2026-12-04" for entry in gate_page.load_ledger()["accepted"] if entry["mark"] in BL_094)
+    assert set(BL_135) <= set(real)  # BL-135: 10 new and 13 re-accepted at renderer 0.9.0's figures, 7 Dec 2026
+    for entry in gate_page.load_ledger()["accepted"]:
+        if entry["mark"] in BL_135:
+            assert entry["date"] == "2026-12-07"
+        elif entry["mark"] in BL_094:
+            assert entry["date"] == "2026-12-04"
     names = [entry["mark"] for entry in ledger["accepted"]]
     assert len(names) == 23
     assert not set(BL_094) & set(names)

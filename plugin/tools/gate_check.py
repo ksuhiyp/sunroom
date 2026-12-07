@@ -47,8 +47,8 @@ import gate_page
 
 REPO = Path(__file__).resolve().parents[2]
 STEPS = gate_page.GATE_STEPS
-MIN_RENDERER = "0.8.1"  # step 4 renders --dark-glow (BL-089)
-PLUGIN_VERSION = "0.4.0"
+MIN_RENDERER = "0.9.0"  # the accepted figures are 0.9.0's (BL-135, 7 Dec 2026); 0.8.1 brought --dark-glow (BL-089)
+PLUGIN_VERSION = "0.4.1"
 DEFAULT_PREVIOUS = "20261129-231803"  # Plan 7's comparison run (renderer 0.8.0, 18 cases; spec §9 item 7)
 DEFAULT_PREVIOUS_RENDERER = "0.8.0"
 FLAKES = REPO / "config" / "gate-flakes.json"
@@ -56,7 +56,9 @@ JDK = Path.home() / ".local" / "opt" / "jdk-21.0.13+9"  # Gradle runs on Temurin
 PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/tools/test_look_pages.py",
                 "plugin/tools/test_lamp_views.py", "plugin/tools/test_gate_page.py", "plugin/tools/test_gate_check.py",
                 "plugin/tools/test_freeze_home.py", "plugin/tools/test_eye_questions.py",
-                "plugin/tools/test_subject_check.py", "plugin/tools/test_verdict_page.py")
+                "plugin/tools/test_subject_check.py", "plugin/tools/test_verdict_page.py",
+                "plugin/tools/test_settings_ledger.py", "plugin/tools/test_delta_e.py",
+                "plugin/tools/test_settings_review.py")
 NODE_TEST = "plugin/tools/test_verdict_page_js.mjs"  # the verdict page's answer state (`node --test`)
 WINDOWS_CLASSES = ("AlignmentWinTest", "SunShadowWinTest", "GpuPhotoWinTest")
 CHECK_PARTS = ("lens", "denoise", "m3-golden", "win_e2e")

@@ -1022,3 +1022,80 @@ def test_AC_41_2_the_shipped_bank_covers_the_rulebook():
     assert bank["run"] == "20261203-160240"
     assert 10 <= len(bank["pictures"]) <= 15
     assert 35 <= len(questions(bank)) <= 65
+
+
+# --- the settings bank (BL-135, Phase 2 Plan 9 part 3): today-or-default pairs, no rule behind any question ---
+
+def frame_box(width=1024, height=768):
+    return {"label": "A", "box": [0, 0, width, height], "subject": "frame"}
+
+
+def make_settings_bank(count=2):
+    """`count` pictures of one blind pair each, as `settings_review.py pairs` writes them: no rules, no subjectCheck."""
+    return {"run": "pairs-1", "mode": "settings", "pictures": [
+        {"id": f"pair-{index:02d}", "case": f"adaptation--c{index}", "title": "Two versions of one room", "questions": [
+            {"id": f"adaptation--c{index}", "kind": "pair", "against": "default",
+             "text": "Which picture looks more like a real room?", "boxes": [frame_box()]}]}
+        for index in range(1, count + 1)]}
+
+
+def test_AC_41_2_settings_bank_validates_without_rule_coverage():
+    bank = make_settings_bank()
+    # no rule or criterion is asked, no notEye, no subjectCheck: the eye bank's coverage rules do not apply
+    assert eye_questions.validate_bank(bank, RULES, CRITERIA_ASKED, crops=CROPS) is None
+    assert eye_questions.served(bank) == {}
+
+
+def test_AC_41_2_eye_bank_still_needs_coverage():
+    bank = make_bank()
+    bank["pictures"][1]["questions"] = []  # MT8 is no longer asked
+    assert any("MT8" in line for line in problems(bank))
+    no_mode = make_bank()
+    del no_mode["subjectCheck"]
+    assert any("subjectCheck" in line for line in problems(no_mode))
+    # the frame subject belongs to the settings mode only
+    framed = make_bank()
+    question(framed, "p1-wall")["boxes"] = [frame_box()]
+    lines = problems(framed)
+    assert len(lines) == 1 and "subject" in lines[0] and "frame" in lines[0]
+    # a mode the validator does not know leaves the eye rules in force
+    other = make_bank()
+    other["mode"] = "eye"
+    assert eye_questions.validate_bank(other, RULES, CRITERIA) is None
+
+
+def test_AC_41_2_settings_bank_lists_what_a_pair_may_not_be():
+    bank = make_settings_bank(1)
+    ask = question(bank, "adaptation--c1")
+    ask.update({"kind": "looks", "rules": ["CW7"], "choices": ["a", "b"], "columns": ["new"], "against": "sunflow"})
+    ask["boxes"] = [box()]
+    text = "\n".join(problems(bank))
+    for needle in ("pair", "against", "rules", "subject", "choices", "columns"):
+        assert needle in text, (needle, text)
+    plain = make_settings_bank(1)
+    question(plain, "adaptation--c1")["text"] = "Is the white point right?"
+    assert any("white point" in line for line in problems(plain))
+    again = make_settings_bank(2)
+    again["pictures"][1]["questions"][0]["id"] = "adaptation--c1"
+    assert any("duplicate" in line for line in problems(again))
+    rough = make_settings_bank(1)
+    question(rough, "adaptation--c1")["boxes"] = [{"label": "A", "box": [0, 0, 2000, 768], "subject": "frame"}]
+    assert any("outside" in line for line in problems(rough))
+    empty = make_settings_bank(1)
+    empty["pictures"] = []
+    assert any("pictures" in line for line in problems(empty))
+    unnamed = make_settings_bank(1)
+    unnamed["run"] = ""
+    assert any("run" in line for line in problems(unnamed))
+
+
+def test_AC_41_2_check_cli_skips_the_subject_check_for_a_settings_bank(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "bank.json"
+    path.write_text(json.dumps(make_settings_bank()), encoding="utf-8")
+
+    def never(*args):
+        raise AssertionError("the subject check ran on a settings bank")
+
+    monkeypatch.setattr(eye_questions.subject_check, "check_bank", never)
+    assert eye_questions.main(["check", str(tmp_path), "--bank", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"errors": [], "failed": [], "toLook": []}

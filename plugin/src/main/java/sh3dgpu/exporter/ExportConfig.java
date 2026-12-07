@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
@@ -47,6 +48,25 @@ public final class ExportConfig {
     } catch (IOException e) {
       throw new IllegalStateException("Cannot read " + RESOURCE, e);
     }
+  }
+
+  /**
+   * A copy of this config with the given tunables set to the given values (BL-135, the settings review: a tool exports
+   * a package with a setting at its default). Every key must be a tunable of this config and every value a number;
+   * {@link IllegalStateException} naming the key otherwise. This instance is not changed, and nothing is read from the
+   * environment: the caller says what to override. Only code that is handed the returned config sees the new values:
+   * {@code LightUnits} and {@code CeilingLights} read their tunables once, from {@link #load()}, so
+   * {@code lightUnits.*} and {@code ceilingLight.*} are not overridden this way.
+   */
+  public ExportConfig withOverrides(Map<String, String> overrides) {
+    Properties copy = new Properties();
+    copy.putAll(values);
+    for (Map.Entry<String, String> override : overrides.entrySet()) {
+      tunable(override.getKey());   // an unknown key, or a threshold id, throws here with the key named
+      parse(override.getKey(), override.getValue());   // a value that is no number throws here with the key named
+      copy.setProperty(override.getKey(), override.getValue());
+    }
+    return new ExportConfig(copy);
   }
 
   /** A numeric threshold. A threshold whose value is text (TH-01, TH-25) throws: use {@link #thresholdText}. */

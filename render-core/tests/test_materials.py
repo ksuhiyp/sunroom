@@ -12,6 +12,10 @@ from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, emission_props, mater
 
 TOLERANCE = 1e-6
 TUNABLES = load_config().tunables
+# The mapping rows below are about the mapping, with the albedo cap off as renderer 0.8.1 drew them: the shipped cap is 0.85
+# since the settings review (BL-135, BL-130), and the cap's own tests (BL-135) pass `capped()` explicitly.
+NO_CAP = {**TUNABLES, "materials": {**TUNABLES["materials"], "albedoCap": 1.0}}
+FITTED_FLOOR = 0.05  # the roughness floor before the settings review dropped it to 0 (BL-135); the clamp stays in the code
 IMAGE = Path("textures") / "floor.png"
 NAME = "m"
 PREFIX = f"scene.materials.{NAME}."
@@ -32,8 +36,13 @@ def material(*, colour=COLOUR, roughness=None, texture=None, extensions=None, **
     return result
 
 
-def props_of(mat, texture_files=None):
-    return material_props(NAME, mat, {} if texture_files is None else texture_files, TUNABLES)
+def props_of(mat, texture_files=None, tunables=None):
+    return material_props(NAME, mat, {} if texture_files is None else texture_files, tunables or NO_CAP)
+
+
+def floored(floor=FITTED_FLOOR):
+    """The cap-off tunables with the roughness floor set to `floor`."""
+    return {**NO_CAP, "roughnessFloor": floor}
 
 
 def own(props, key):
@@ -104,6 +113,8 @@ def test_gltf_defaults_apply_to_an_empty_material():
     assert own(props, "type") == "matte"
     assert own(props, "kd") == [1.0, 1.0, 1.0]
     assert PREFIX + "transparency" not in props
+    shipped = props_of({}, tunables=TUNABLES)  # BL-135: under the shipped cap the white is the paint's 0.85
+    assert own(shipped, "kd") == pytest.approx([TUNABLES["materials"]["albedoCap"]] * 3, abs=TOLERANCE)
 
 
 def test_shiny_is_glossy2_with_squared_roughness():
@@ -206,8 +217,10 @@ def test_T8_R22_an_image_pillow_cannot_read_counts_as_white_at_its_brightest(tmp
 
 
 def test_T8_the_specular_layer_follows_the_roughness_floor_and_a_missing_colour_is_white():
-    floor = props_of(material(roughness=0.001, extensions=specular([1.0, 1.0, 1.0])))
-    assert own(floor, "uroughness") == pytest.approx(TUNABLES["roughnessFloor"] ** 2, abs=TOLERANCE)
+    floor = props_of(material(roughness=0.001, extensions=specular([1.0, 1.0, 1.0])), tunables=floored())
+    assert own(floor, "uroughness") == pytest.approx(FITTED_FLOOR ** 2, abs=TOLERANCE)
+    unfloored = props_of(material(roughness=0.1, extensions=specular([1.0, 1.0, 1.0])))  # the shipped floor is 0
+    assert own(unfloored, "uroughness") == pytest.approx(0.1 ** 2, abs=TOLERANCE)
     default = props_of(material(roughness=0.3, extensions={"KHR_materials_specular": {}}))  # glTF: specularColorFactor 1
     assert own(default, "ks") == pytest.approx([0.5] * 3, abs=TOLERANCE)
     rough = props_of(material(roughness=1, extensions=specular([1.0, 1.0, 1.0])))
@@ -240,10 +253,18 @@ def test_T8_the_specular_layer_never_reaches_glass_mirror_or_unlit():
 
 
 def test_roughness_floor():
-    props = props_of(material(roughness=0.01))
+    """The clamp is in the code, passed in here: roughness is clamped up to `roughnessFloor` (0.05 was the fitted value)."""
+    props = props_of(material(roughness=0.01), tunables=floored())
     assert own(props, "type") == "glossy2"
-    assert own(props, "uroughness") == pytest.approx(TUNABLES["roughnessFloor"] ** 2, abs=TOLERANCE)
+    assert own(props, "uroughness") == pytest.approx(FITTED_FLOOR ** 2, abs=TOLERANCE)
     assert own(props, "vroughness") == own(props, "uroughness")
+
+
+def test_BL_135_the_roughness_floor_ships_at_0_and_passes_the_roughness_through():
+    """The review dropped the floor to its default: no clamp, a shininess-1-to-128 glint keeps its own roughness."""
+    assert TUNABLES["roughnessFloor"] == 0
+    props = props_of(material(roughness=0.01), tunables=TUNABLES)
+    assert own(props, "uroughness") == pytest.approx(0.01 ** 2, abs=TOLERANCE)
 
 
 def test_textured_blend_has_alpha_texture_times_factor():
@@ -397,3 +418,149 @@ def test_fixture_materials(tmp_path):
     glass = material_props("glass", by_name["glass"], {}, TUNABLES)
     assert glass["scene.materials.glass.type"] == "archglass"
     assert glass["scene.materials.glass.interiorior"] == load_config().thresholds["TH-12"]["value"]
+
+
+# BL-135 / BL-130: the opaque albedo cap, `materials.albedoCap` (spec 2026-12-06 section 6). 1.0 is off (renderer 0.8.2); the
+# review applies 0.85, the light reflectance value of white interior paint (0.8 to 0.9).
+CAP = 0.85
+
+
+def capped(cap=CAP):
+    """The tunables with the albedo cap set to `cap`."""
+    return {**TUNABLES, "materials": {**TUNABLES["materials"], "albedoCap": cap}}
+
+
+def test_BL_135_the_cap_ships_at_0_85():
+    """The settings review turned the cap on (BL-130): 0.85, the light reflectance value of white interior paint."""
+    assert TUNABLES["materials"]["albedoCap"] == CAP
+
+
+def test_BL_135_cap_scales_white_and_keeps_cream_hue():
+    """A colour brighter than the cap is scaled by cap / its brightest channel, so white is 0.85 in each channel and cream
+    (1, 1, 0.855) keeps its hue, (0.85, 0.85, 0.72675): a per-channel clamp would have made it a grey (0.85, 0.85, 0.85)."""
+    white = props_of(material(colour=WHITE, roughness=1), tunables=capped())
+    assert own(white, "kd") == pytest.approx([CAP] * 3, abs=TOLERANCE)
+    cream = props_of(material(colour=[1.0, 1.0, 0.855, 1.0], roughness=1), tunables=capped())
+    assert own(cream, "kd") == pytest.approx([0.85, 0.85, 0.72675], abs=TOLERANCE)
+    over = props_of(material(colour=[0.5, 0.9, 0.6, 1.0], roughness=1), tunables=capped())
+    brightest = 0.9  # the factor is cap / the brightest channel
+    assert own(over, "kd") == pytest.approx([c * CAP / brightest for c in (0.5, 0.9, 0.6)], abs=TOLERANCE)
+
+
+def test_BL_135_cap_leaves_dark_colours():
+    """Colours at or under the cap are not touched, whatever the cap's own value (the factor is at most 1)."""
+    for colour in ([0.2, 0.4, 0.6], [0.85, 0.5, 0.1], [0.0, 0.0, 0.0]):
+        props = props_of(material(colour=[*colour, 1.0], roughness=1), tunables=capped())
+        assert own(props, "kd") == colour
+    props = props_of(material(colour=COLOUR, roughness=0.29), tunables=capped())  # a shiny one too
+    assert own(props, "kd") == COLOUR[:3]
+
+
+def test_BL_135_cap_scales_textures_by_peak(tmp_path):
+    """A texture's factor is cap / the brightest channel of (its brightest texel x the base colour factor): a texture whose
+    peak is 1 under a white factor gets a `scale` texture of 0.85; one whose peak is 245 / 255 decoded (0.916) is scaled by
+    0.85 / 0.916; one under the cap stays bare; the factor's own colour is kept (hue)."""
+    white = png_file(tmp_path / "white", [(255, 255, 255), (120, 90, 60)])
+    props = props_of(material(colour=WHITE, roughness=1, texture=3), {3: white}, capped())
+    scaled = texture(props, own(props, "kd"))
+    assert scaled["type"] == "scale" and scaled["texture2"] == pytest.approx([CAP] * 3, abs=TOLERANCE)
+    assert texture(props, scaled["texture1"])["type"] == "imagemap"
+    near = png_file(tmp_path / "near", [(245, 245, 245), (10, 10, 10)])
+    peak = (245 / 255) ** 2.2
+    props = props_of(material(colour=WHITE, roughness=1, texture=3), {3: near}, capped())
+    assert texture(props, own(props, "kd"))["texture2"] == pytest.approx([CAP / peak] * 3, abs=TOLERANCE)
+    dark = png_file(tmp_path / "dark", [(200, 150, 100)])
+    props = props_of(material(colour=WHITE, roughness=1, texture=3), {3: dark}, capped())
+    assert texture(props, own(props, "kd"))["type"] == "imagemap"  # peak 0.585: nothing to cap
+    cream = props_of(material(colour=[1.0, 1.0, 0.855, 1.0], roughness=1, texture=3), {3: white}, capped())
+    assert texture(cream, own(cream, "kd"))["texture2"] == pytest.approx([0.85, 0.85, 0.72675], abs=TOLERANCE)
+    grey = props_of(material(colour=[0.5, 0.5, 0.5, 1.0], roughness=1, texture=3), {3: white}, capped())
+    assert texture(grey, own(grey, "kd"))["texture2"] == [0.5] * 3  # 0.5 x peak 1 is under the cap
+    assert not any(key.endswith("_opacity.type") for key in props)
+
+
+def test_BL_135_cap_comes_before_the_coat_compensation(tmp_path):
+    """The cap is worked out first and the coat's compensation (ruling R21) on the capped colour. A white wall under a
+    weak coat (specular colour 0.01, ks 0.05): the compensation makes kd 0.85 / 0.95 and what the coat leaves, kd x (1 -
+    ks), is the capped 0.85 (capping after the compensation would have left kd 0.85 and 0.8075 visible). Under a coat
+    from ks 0.15 up, R22 already limits a white base to 1 - ks, so the cap changes nothing there."""
+    weak = props_of(material(colour=WHITE, roughness=0.3, extensions=specular([0.01] * 3)), tunables=capped())
+    assert own(weak, "ks") == pytest.approx([0.05] * 3, abs=TOLERANCE)
+    assert own(weak, "kd") == pytest.approx([CAP / 0.95] * 3, abs=TOLERANCE)
+    assert [k * (1 - 0.05) for k in own(weak, "kd")] == pytest.approx([CAP] * 3, abs=TOLERANCE)
+    strong = props_of(material(colour=WHITE, roughness=0.3, extensions=specular([1.0] * 3)), tunables=capped())
+    assert own(strong, "kd") == pytest.approx([1.0] * 3, abs=TOLERANCE)  # as with cap 1.0
+    light = png_file(tmp_path / "light", [(255, 255, 255)])
+    textured = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=specular([0.01] * 3)), {3: light},
+                        capped())
+    coat = texture(textured, own(textured, "kd"))
+    assert coat["type"] == "scale" and coat["texture2"] == pytest.approx([1 / 0.95] * 3, abs=TOLERANCE)  # the coat's scale
+    inner = texture(textured, coat["texture1"])  # over the cap's
+    assert inner["type"] == "scale" and inner["texture2"] == pytest.approx([CAP] * 3, abs=TOLERANCE)
+    assert texture(textured, inner["texture1"])["type"] == "imagemap"
+
+
+def test_BL_135_cap_leaves_glass_mirror_unlit(tmp_path):
+    """Glass (any transmission, untextured), a mirror and an unlit material, a textured one too (which the module draws as a
+    plain diffuse texture with no specular layer), keep their colour: the cap is for opaque surfaces. A textured
+    transmissive material is not glass to the module (`drawn_as_glass`: a texture the renderer uses means no transmission),
+    so it is opaque and is capped like any texture."""
+    tunables = capped()
+    glass = props_of(material(colour=WHITE, extensions=TRANSMISSIVE), tunables=tunables)
+    assert own(glass, "type") == "archglass" and own(glass, "kt") == WHITE[:3]
+    solid = props_of(material(colour=WHITE, extensions={**TRANSMISSIVE, "KHR_materials_volume": {"thicknessFactor": 0}}),
+                     tunables=tunables)
+    assert own(solid, "type") == "glass" and own(solid, "kt") == WHITE[:3]
+    mirror = props_of(material(colour=WHITE, roughness=0, extras={"sh3d": {"kind": "mirror"}}), tunables=tunables)
+    assert own(mirror, "type") == "mirror" and own(mirror, "kr") == WHITE[:3]
+    unlit = props_of(material(colour=WHITE, extensions=UNLIT), tunables=tunables)
+    assert own(unlit, "kd") == [0.0, 0.0, 0.0] and own(unlit, "emission") == WHITE[:3]  # the colour the surface shows
+    light = png_file(tmp_path / "light", [(255, 255, 255)])
+    textured_unlit = props_of(material(colour=WHITE, roughness=0.3, texture=3, extensions=UNLIT), {3: light}, tunables)
+    assert own(textured_unlit, "type") == "matte" and PREFIX + "ks" not in textured_unlit
+    assert texture(textured_unlit, own(textured_unlit, "kd"))["type"] == "imagemap"  # the bare texture, no cap scale
+    textured_glass = props_of(material(colour=WHITE, roughness=1, texture=3, extensions=TRANSMISSIVE), {3: light}, tunables)
+    assert own(textured_glass, "type") == "matte" and PREFIX + "kt" not in textured_glass  # opaque, as the module draws it
+    scaled = texture(textured_glass, own(textured_glass, "kd"))
+    assert scaled["type"] == "scale" and scaled["texture2"] == pytest.approx([CAP] * 3, abs=TOLERANCE)  # and capped
+
+
+def test_BL_135_cap_off_returns_every_colour_as_it_is():
+    """A cap of 1 or more is off: a base colour factor over 1 (not a glTF colour, but a file may hold one) is not scaled
+    either, where a cap of 0.85 scales it."""
+    over = material(colour=[1.2, 1.0, 0.5, 1.0], roughness=1)
+    assert own(props_of(over, tunables=capped(1.0)), "kd") == [1.2, 1.0, 0.5]
+    assert own(props_of(over, tunables=capped(0.85)), "kd") == pytest.approx([0.85, 0.85 / 1.2, 0.85 * 0.5 / 1.2],
+                                                                           abs=TOLERANCE)
+
+
+def test_BL_135_cap_one_is_identity(tmp_path):
+    """The cap at 1.0 (renderer 0.8.2) gives the properties the code before the cap gave, to the bit, so no image
+    changes: the literals are what that code returned for these materials."""
+    tunables = capped(1.0)
+    expected = {
+        "white": ({"colour": WHITE, "roughness": 1}, {"kd": [1.0, 1.0, 1.0], "type": "matte"}),
+        "cream": ({"colour": [1.0, 1.0, 0.855, 1.0], "roughness": 1}, {"kd": [1.0, 1.0, 0.855], "type": "matte"}),
+        "dark": ({"colour": [0.2, 0.4, 0.6, 1.0], "roughness": 1}, {"kd": [0.2, 0.4, 0.6], "type": "matte"}),
+        "white shiny": ({"colour": WHITE, "roughness": 0.3, "extensions": specular([1.0] * 3)},
+                        {"kd": [1.0, 1.0, 1.0], "ks": [0.5] * 3, "type": "glossy2", "uroughness": 0.09, "vroughness": 0.09}),
+        "cream shiny": ({"colour": [1.0, 1.0, 0.855, 1.0], "roughness": 0.3, "extensions": specular([1.0] * 3)},
+                        {"kd": [1.0, 1.0, 0.855], "ks": [0.5] * 3, "type": "glossy2", "uroughness": 0.09,
+                         "vroughness": 0.09}),
+        "white dielectric": ({"colour": WHITE, "roughness": 0.29},
+                             {"kd": [1.0, 1.0, 1.0], "ks": [0.04] * 3, "type": "glossy2", "uroughness": 0.0841,
+                              "vroughness": 0.0841}),
+    }
+    for label, (fields, props) in expected.items():
+        got = props_of(material(**fields), tunables=tunables)
+        assert got == {PREFIX + key: value for key, value in props.items()}, label
+    light = png_file(tmp_path / "light", [(255, 255, 255)])
+    bare = props_of(material(colour=WHITE, roughness=1, texture=3), {3: light}, tunables)  # no scale texture is added
+    assert own(bare, "kd") == f"{NAME}_tex"
+    assert {key.split(".")[2] for key in bare if key.startswith("scene.textures.")} == {f"{NAME}_tex"}
+    package = load_package(fixturegen.make_package(tmp_path / "package", texture=b"png"))
+    by_name = {m["name"]: m for m in package.gltf.json["materials"]}
+    paint = material_props("paint", by_name["paint"], {}, tunables)
+    assert paint == {"scene.materials.paint.type": "matte", "scene.materials.paint.kd": [0.8, 0.8, 0.8]}
+    floor = material_props("floor", by_name["floor"], {0: light}, tunables)
+    assert texture(floor, floor["scene.materials.floor.kd"])["texture2"] == [0.5, 0.5, 0.5]

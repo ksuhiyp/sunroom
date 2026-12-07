@@ -65,6 +65,7 @@ returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(
 compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image. A package with the
 sun off takes `render.nightSampleFactor` times the preset's samples and time (night_halts; 1 is off).
 """
+import json
 import os
 import threading
 import time
@@ -86,8 +87,8 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
-from sunroom_render.sky_layers import (REBASE_RADIUS_PX, SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers,
-                                      rebase_on_denoised, sky_film_outputs, sky_view)
+from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
+                                      sky_film_outputs, sky_view)
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
@@ -110,6 +111,7 @@ class RenderRequest:
     preset: str | None = None  # a tunables preset; overrides the JSON's halts and path depth
     denoise: bool | None = None  # None: the JSON's quality.denoise (ruling R19)
     measure: bool = False  # also write measure.npz, the raw light layers, beside final.npz (tools only; CLI --measure)
+    seed: int | None = None  # LuxCore's renderengine.seed, 0 <= seed < 2**32; None: LuxCore's own (tools only; CLI --seed)
 
 
 class JobError(Exception):
@@ -273,6 +275,10 @@ class RenderJob:
 
         with open(folder / "renderer.log", "w", encoding="utf-8", buffering=1) as log, \
                 devices.log_sink(partial(self._log, log)):
+            if self._config.overrides:  # `render --tunables`: a log that says which settings were not the file's (BL-135)
+                self._log(log, "tunables overrides: " + json.dumps(self._config.overrides, sort_keys=True))
+            if self.req.seed is not None:
+                self._log(log, f"seed: {self.req.seed}")
             lux = _Lux()
             vram = vram_peak = first_sample_s = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
@@ -299,7 +305,7 @@ class RenderJob:
                 if self._sky_picture is not None and not self._stop.is_set():
                     # Once per job, for every preview and the final image (0.2 s at 1024 x 768, about 3 s at 4096 x 3072):
                     # before the session and the last stop check, so a stop meanwhile ends the job unrendered (T3 M2)
-                    self._sky = sky_view(self._sky_picture, render)
+                    self._sky = sky_view(self._sky_picture, render, self._config.tunables)
                     self._sky_paint_factor = sky_factors.paint_factor(
                         sky_factors.sun_elevation_deg(render["environment"]["sun"]), self._config.tunables)
                 if not self._stop.is_set():
@@ -434,8 +440,8 @@ class RenderJob:
             # a grid (gridPeak 0.0101 to 0.24 in 13 of 34 Draft renders of the night fixture on the Windows GPU). With
             # one pixel per bucket: 39 to 46 at a mean of 42, gridPeak 0.0026, at the same speed (Example7 at
             # Standard: 6.3 and 6.4 samples per second). The CPU, one bucket per thread, never showed it; one sampler
-            # setup for both
-            "sampler.sobol.bucketsize": 1,
+            # setup for both (`render.sobolBucketSize`)
+            "sampler.sobol.bucketsize": int(self._config.tunables["render"]["sobolBucketSize"]),
             "path.pathdepth.total": halts.depth,
             "path.pathdepth.diffuse": halts.depth,
             "path.pathdepth.glossy": halts.depth,
@@ -444,6 +450,8 @@ class RenderJob:
             "film.height": height,
             **film_outputs(folder, denoise, unlit, sky, behind_glass),
         }
+        if self.req.seed is not None:  # tools only (`render --seed`): the settings review's repeated renders; the job's otherwise
+            values["renderengine.seed"] = self.req.seed
         clamp = radiance_clamp(self._config.tunables, sun)
         if clamp > 0:  # fireflies (UC-20): LuxCore's variance clamp; 0 is off
             values["path.clamping.variance.maxvalue"] = clamp
@@ -534,7 +542,7 @@ class RenderJob:
         """The film's sky layers (read_sky_layers), or None for a job without a sky picture by day."""
         if self._sky is None:
             return None
-        return read_sky_layers(film, self._sky, None if light is None else light.emission,
+        return read_sky_layers(film, self._sky, self._config.tunables, None if light is None else light.emission,
                                behind_glass=self._sky_behind_glass)
 
     def _metered(self, image: LinearImage, light: "LightLayers | None") -> LinearImage:
@@ -601,7 +609,8 @@ class RenderJob:
             denoised = radiance[::-1]
             if sky.glow is not None:  # the glow is put back over the painted sky: the rebase is of the rest (BL-001)
                 denoised, raw = denoised - sky.glow, raw - sky.glow
-            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, REBASE_RADIUS_PX + self._sky.rim_px)
+            rebase_radius = int(self._config.tunables["skyLayers"]["rebaseRadius_px"])
+            rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, rebase_radius + self._sky.rim_px)
         image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note

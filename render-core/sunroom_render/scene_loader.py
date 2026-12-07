@@ -30,11 +30,11 @@ from sunroom_render.materials import (STOP_GLASS_ID, UNLIT_ID, bulb_props, camer
                                       emission_props, material_props, stop_glass_props)
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
-# How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`). A tie-break, not
-# a look: 0.1 mm is 26 float32 steps at 50 m from the origin and invisible in a photo of a home. Measured on the CPU, from
-# 2 to 3 m: at 1 micron every pixel came out right; a coplanar copy was wrong for half the pixels in one scene and for the
-# whole back face in another (the first object in the scene wins every tie).
-REVERSED_COPY_OFFSET_M = 1e-4
+# How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`):
+# `sceneLoader.reversedCopyOffset_m` of config/tunables.json, 1e-4. A tie-break, not a look: 0.1 mm is 26 float32 steps at
+# 50 m from the origin and invisible in a photo of a home. Measured on the CPU, from 2 to 3 m: at 1 micron every pixel came
+# out right; a coplanar copy was wrong for half the pixels in one scene and for the whole back face in another (the first
+# object in the scene wins every tie).
 # The uniform emission map that makes a lamp's glow two-sided (`materials.camera_glow_props`): a white image, written under
 # `<work>/lux/` when a scene has lamps that glow (any size gives the same radiance, measured)
 GLOW_MAP_FILE = "glow-both-sides.png"
@@ -191,7 +191,7 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
         if material in unlit_materials:
             unlit = True
             if materials[prim.material].get("doubleSided", False):
-                _add_reversed_copy(scene, props, index, prim, material)
+                _add_reversed_copy(scene, props, index, prim, material, tunables)
     return triangles, unlit
 
 
@@ -386,18 +386,19 @@ def _glow_mesh(prim: Primitive, triangles: np.ndarray) -> tuple[np.ndarray, np.n
 
 
 def _add_reversed_copy(scene: pyluxcore.Scene, props: pyluxcore.Properties, index: int, prim: Primitive,
-                       material: str) -> None:
+                       material: str, tunables: dict) -> None:
     """Mesh `s<index>r` and object `o<index>r`: primitive `index` turned inside out (winding and normals reversed), with
     the same material, for a double-sided unlit primitive.
 
     LuxCore emits light from the front side of a surface only (measured: an unlit panel is black seen from behind), so
     one face would show its colour and the other would be black; the copy shows the other face. It sits
-    `REVERSED_COPY_OFFSET_M` behind the face, on the far side from the camera that sees the face: two coplanar faces tie in
-    the ray tracer, and the wrong one can win every pixel (the constant's comment has the measurements). The copy is moved
+    `sceneLoader.reversedCopyOffset_m` behind the face, on the far side from the camera that sees the face: two coplanar faces
+    tie in the ray tracer, and the wrong one can win every pixel (the comment above has the measurements). The copy is moved
     along its own normal (the face's reversed), so from the face's side the face is hit first and from the other side the
     copy is. Vertex normals are the primitive's, or the area-weighted face normals when it has none."""
     normals = _vertex_normals(prim) if prim.normals is None else prim.normals
-    positions = prim.positions - np.float32(REVERSED_COPY_OFFSET_M) * normals  # along the copy's own normal, -normals
+    offset_m = tunables["sceneLoader"]["reversedCopyOffset_m"]
+    positions = prim.positions - np.float32(offset_m) * normals  # along the copy's own normal, -normals
     scene.DefineMesh(f"s{index}r", _rows(positions), _rows(prim.indices[:, [0, 2, 1]]),
                      None if prim.normals is None else _rows(-prim.normals),
                      None if prim.uvs is None else _rows(prim.uvs), None, None)

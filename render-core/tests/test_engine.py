@@ -19,7 +19,8 @@ from PIL import Image
 
 import fixturegen
 from sunroom_render import devices, engine, sky_colour, sky_layers, tone
-from sunroom_render.config import Config, load_config
+from sunroom_render.__main__ import main
+from sunroom_render.config import Config, load_config, merge_overrides
 from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
 from sunroom_render.glb import split_chunks
@@ -376,9 +377,9 @@ def test_AC_12_3_a_stop_while_the_sky_view_is_worked_out_ends_before_rendering(t
     jobs = []
     real = engine.sky_view
 
-    def view_then_stop(picture, render):
+    def view_then_stop(picture, render, tunables):
         jobs[0].stop()
-        return real(picture, render)
+        return real(picture, render, tunables)
 
     monkeypatch.setattr(engine, "sky_view", view_then_stop)
     folder = tmp_path / "job"
@@ -833,7 +834,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
     session.Stop()
     film = session.GetFilm()
     started = time.perf_counter()
-    view = sky_layers.sky_view(stats.sky_picture, pkg.render)
+    view = sky_layers.sky_view(stats.sky_picture, pkg.render, TUNABLES)
     per_job = time.perf_counter() - started
     radiance = np.empty((768, 1024, 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
@@ -844,7 +845,7 @@ def test_AC_12_3_the_sky_layers_cost_a_1024_x_768_preview_little(tmp_path, probe
         tone.display(plain, 0.0, TUNABLES)
         without = time.perf_counter() - started
         started = time.perf_counter()
-        layers = sky_layers.read_sky_layers(film, view)
+        layers = sky_layers.read_sky_layers(film, view, TUNABLES)
         tone.display(LinearImage(radiance[::-1], None, None, "auto", *layers[:4], sky_glow=layers.glow), 0.0, TUNABLES)
         best_extra = min(best_extra, time.perf_counter() - started - without)
     assert layers[0].max() == pytest.approx(1.0)  # the window's sky is there
@@ -1673,9 +1674,9 @@ def test_BL_008_a_lens_the_sky_code_does_not_know_gets_no_sky_layers_and_a_note(
 
 
 def test_AC_16_1_a_denoised_final_rebases_its_sky_over_the_lens_blur(tmp_path, probe, monkeypatch):
-    """The rebase of a denoised final looks for the wall beside a rim as far as the job's rim is wide: REBASE_RADIUS_PX plus
-    the blur of the thin lens at infinity (a 5 cm lens radius focused at 1 m, 63 degrees across 64 px: 3 px), and plain
-    REBASE_RADIUS_PX for a pinhole."""
+    """The rebase of a denoised final looks for the wall beside a rim as far as the job's rim is wide:
+    `skyLayers.rebaseRadius_px` plus the blur of the thin lens at infinity (a 5 cm lens radius focused at 1 m, 63 degrees
+    across 64 px: 3 px), and plain `skyLayers.rebaseRadius_px` for a pinhole."""
     radii = []
     real = engine.rebase_on_denoised
     monkeypatch.setattr(engine, "rebase_on_denoised", lambda *args: radii.append(args[4]) or real(*args))
@@ -1683,7 +1684,7 @@ def test_AC_16_1_a_denoised_final_rebases_its_sky_over_the_lens_blur(tmp_path, p
         done, _, _ = render(package(tmp_path / name, glass=False, sky_texture=sky_picture(), **extra), probe, device="cpu",
                             denoise=True)
         assert done["type"] == "done", done
-        assert radii.pop() == sky_layers.REBASE_RADIUS_PX + rim, name
+        assert radii.pop() == TUNABLES["skyLayers"]["rebaseRadius_px"] + rim, name
     assert radii == []
 
 
@@ -1898,13 +1899,14 @@ def test_cuda_selection_uses_the_first_cuda_entry_only():
 
 def luxcore_settings(*, gpu: bool, denoise: bool = True, optix: bool = False, unlit: bool = False,
                      halts: _Halts = _Halts(samples=16, time_s=None, depth=8),
-                     tunables: dict | None = None, sun: bool = True, sky: bool = False) -> pyluxcore.Properties:
+                     tunables: dict | None = None, sun: bool = True, sky: bool = False,
+                     seed: int | None = None) -> pyluxcore.Properties:
     """The LuxCore settings of a job, with no render: a probe with (or without) an OptiX-capable CUDA GPU. `tunables`
-    replaces config/tunables.json; `sun` is the package's environment.sun.enabled."""
+    replaces config/tunables.json; `sun` is the package's environment.sun.enabled; `seed` the request's."""
     cuda = [DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 8191, "560.94")]
     probe = Probe(luxcore=pyluxcore.Version(), devices=cuda, optix=optix, notes=[])
     config = CONFIG if tunables is None else type(CONFIG)(CONFIG.thresholds, tunables)
-    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), config, probe)
+    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json", seed=seed), Events(), config, probe)
     selection = devices.cuda_selection(WINDOWS_DEVICE_LIST) if gpu else None
     return job._settings(Path("job"), 64, 48, halts, selection, denoise, unlit, sun, sky)
 
@@ -1939,19 +1941,26 @@ def test_UC_20_a_package_without_sun_takes_the_night_clamp(gpu):
     """UC-20, the night twin of the test above: a package whose environment.sun.enabled is false (a night, lamps only)
     is clamped at render.radianceClampNight, chosen with tools/clean_check.py on the golden night renders; the day
     clamp sits at sun and sky radiance, far above a lamp-lit night's fireflies. 0 leaves the clamp unset, and the night
-    value never reaches a package with the sun on."""
-    night, day = TUNABLES["render"]["radianceClampNight"], TUNABLES["render"]["radianceClamp"]
+    value never reaches a package with the sun on. The shipped night clamp is the day clamp (BL-135: the 1600 was
+    fitted to the golden night homes), so the night path is tested with the old 1600 passed in."""
+    day = TUNABLES["render"]["radianceClamp"]
+    assert TUNABLES["render"]["radianceClampNight"] == day  # the reviewed default: no separate night clamp
+    night = 1600
+    fitted = TUNABLES | {"render": TUNABLES["render"] | {"radianceClampNight": night}}
     assert 0 < night < day
-    settings = luxcore_settings(gpu=gpu, sun=False)
+    settings = luxcore_settings(gpu=gpu, sun=False, tunables=fitted)
     assert settings.IsDefined("path.clamping.variance.maxvalue")
     assert settings.Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(night)
+    assert luxcore_settings(gpu=gpu, sun=False).Get(
+        "path.clamping.variance.maxvalue").GetFloat() == pytest.approx(day)
     off = luxcore_settings(gpu=gpu, sun=False,
                            tunables=TUNABLES | {"render": TUNABLES["render"] | {"radianceClampNight": 0}})
     assert not off.IsDefined("path.clamping.variance.maxvalue")
-    day_only_off = TUNABLES | {"render": TUNABLES["render"] | {"radianceClamp": 0}}
+    day_only_off = fitted | {"render": fitted["render"] | {"radianceClamp": 0}}
     assert luxcore_settings(gpu=gpu, sun=False, tunables=day_only_off).Get(
         "path.clamping.variance.maxvalue").GetFloat() == pytest.approx(night)
-    assert luxcore_settings(gpu=gpu, sun=True).Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(day)
+    assert luxcore_settings(gpu=gpu, sun=True, tunables=fitted).Get(
+        "path.clamping.variance.maxvalue").GetFloat() == pytest.approx(day)
 
 
 @pytest.mark.parametrize("sun", [True, False])
@@ -1968,10 +1977,11 @@ def test_UC_20_a_job_takes_the_clamp_its_package_sun_calls_for(tmp_path, probe, 
 
     monkeypatch.setattr(RenderJob, "_settings", settings)
     path = package(tmp_path, quality={"haltSamples": 1}, sun=sun, width=32, height=24)
-    result, _, _ = render(path, probe, device="cpu")
+    # the shipped night clamp is the day clamp (BL-135), so a night clamp of its own is passed in to tell the two apart
+    fitted = type(CONFIG)(CONFIG.thresholds, TUNABLES | {"render": TUNABLES["render"] | {"radianceClampNight": 1600}})
+    result = RenderJob(RenderRequest(path, device="cpu"), Events(), fitted, probe).run()
     assert result["type"] == "done", result
-    expected = TUNABLES["render"]["radianceClamp" if sun else "radianceClampNight"]
-    assert seen == [pytest.approx(expected)]
+    assert seen == [pytest.approx(TUNABLES["render"]["radianceClamp"] if sun else 1600)]
 
 
 @pytest.mark.parametrize("gpu", [True, False])
@@ -2870,3 +2880,68 @@ def test_BL_089_dark_glow_and_no_glow_together_are_refused(tmp_path):
     run = run_cli(day_lamp(tmp_path / "job"), "--dark-glow", "--no-glow")
     assert run.returncode == 2
     assert "not allowed with argument" in run.stderr
+
+
+# ---- BL-135: `render --tunables FILE` and `--seed N` (renderer 0.8.2, tools only) ----
+
+def test_BL_135_cli_bad_override_exits_2(tmp_path, capsys):
+    pkg = package(tmp_path / "job")
+    files = {"unknown key": '{"lamps.bulbMeshRadiusFactr": 0.5}', "type change": '{"presets.draft": 3}',
+             "not json": "{", "not an object": "[1]"}
+    for what, text in files.items():
+        bad = tmp_path / "bad.json"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(SystemExit) as exit_:
+            main(["render", str(pkg), "--tunables", str(bad)])
+        assert exit_.value.code == 2, what
+        error = capsys.readouterr().err
+        assert {"unknown key": "lamps.bulbMeshRadiusFactr", "type change": "presets.draft", "not json": str(bad),
+                "not an object": str(bad)}[what] in error, (what, error)
+    with pytest.raises(SystemExit) as exit_:
+        main(["render", str(pkg), "--tunables", str(tmp_path / "missing.json")])
+    assert exit_.value.code == 2 and "missing.json" in capsys.readouterr().err
+    assert not (tmp_path / "job" / "renderer.log").exists()  # refused before any job
+    for seed in ("-1", str(2 ** 32), "seven"):
+        with pytest.raises(SystemExit) as exit_:
+            main(["render", str(pkg), "--seed", seed])
+        assert exit_.value.code == 2 and "seed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_BL_135_seed_reaches_render_config(gpu):
+    assert luxcore_settings(gpu=gpu, seed=7).Get("renderengine.seed").GetInt() == 7
+    assert luxcore_settings(gpu=gpu, seed=0).Get("renderengine.seed").GetInt() == 0
+    top = luxcore_settings(gpu=gpu, seed=2 ** 32 - 1)
+    assert top.Get("renderengine.seed").GetUnsignedLongLong() == 2 ** 32 - 1
+    assert not luxcore_settings(gpu=gpu).IsDefined("renderengine.seed")  # no seed asked: LuxCore's own
+
+
+def test_BL_135_override_reaches_the_render(tmp_path):
+    """`render --tunables` changes what the render computes, not only the dict: `tone.directLightFloor` (a constant of
+    white_point.py until Task 1 moved it; 0 now it ships at its default, BL-135, and 0.001 was the fitted value) sets
+    which pixels of the fixture room the white point is read on, so the job's `done.exposure.whitePoint` differs; the
+    job's own renderer.log records the override and the seed."""
+    def white_point_of(folder, *extra):
+        run = run_cli(package(folder), *extra)
+        assert run.returncode == 0, run.stderr[-500:] + run.stdout[-500:]
+        return np.array(json.loads(run.stdout.splitlines()[-1])["exposure"]["whitePoint"])
+
+    overrides = tmp_path / "overrides.json"
+    overrides.write_text('{"tone.directLightFloor": 0.001}', encoding="utf-8")
+    plain = white_point_of(tmp_path / "plain")
+    changed = white_point_of(tmp_path / "changed", "--tunables", str(overrides), "--seed", "7")
+    assert np.abs(plain - changed).max() > 0.05, (plain, changed)
+    log = (tmp_path / "changed" / "renderer.log").read_text(encoding="utf-8")
+    assert 'tunables overrides: {"tone.directLightFloor": 0.001}' in log and "seed: 7" in log
+    plain_log = (tmp_path / "plain" / "renderer.log").read_text(encoding="utf-8")
+    assert "overrides" not in plain_log and "seed" not in plain_log
+
+
+def test_BL_135_the_merged_tunables_are_the_jobs_tunables(probe):
+    """What the CLI hands the engine is `Config.tunables` merged: a job built from it reads the override everywhere."""
+    config = Config(CONFIG.thresholds, merge_overrides(TUNABLES, {"render.sobolBucketSize": 4}),
+                    {"render.sobolBucketSize": 4})
+    job = RenderJob(RenderRequest(Path("job") / "room.sh3d_render.json"), Events(), config, probe)
+    settings = job._settings(Path("job"), 64, 48, _Halts(samples=16, time_s=None, depth=8), None, True, False, True)
+    assert settings.Get("sampler.sobol.bucketsize").GetInt() == 4
+    assert TUNABLES["render"]["sobolBucketSize"] == 1  # the loaded file is untouched

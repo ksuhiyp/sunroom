@@ -1025,7 +1025,9 @@ def test_BL_001_a_0_7_0_final_npz_retones_as_before(tmp_path):
     with open(folder / "final.npz", "wb") as file:
         np.savez(file, **v070_layers())
     assert LinearImage.load(folder / "final.npz").sky_glow is None
+    config = load_config()  # 0.7.0's referenceLuminance (BL-135: renderer 0.9.0 ships 124.09, re-measured)
+    config = replace(config, tunables={**config.tunables, "tone": {**config.tunables["tone"], "referenceLuminance": 159.71}})
     for exposure, digest in V070_TONED.items():
-        assert engine.retone(folder, exposure, load_config())["image"] == str(folder / "final.png")
+        assert engine.retone(folder, exposure, config)["image"] == str(folder / "final.png")
         with Image.open(folder / "final.png") as png:
             assert hashlib.sha256(np.asarray(png.convert("RGB")).tobytes()).hexdigest() == digest, exposure

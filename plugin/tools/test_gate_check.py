@@ -12,7 +12,7 @@ import eye_questions
 import gate_check
 from gate_check import Done
 
-HELLO = {"type": "hello", "protocol": 1, "renderer": "0.8.1", "luxcore": "2.10.1", "devices": [], "notes": []}
+HELLO = {"type": "hello", "protocol": 1, "renderer": "0.9.0", "luxcore": "2.10.1", "devices": [], "notes": []}
 
 
 class Fake:
@@ -110,7 +110,7 @@ def no_bank_and_a_fake_node(tmp_path, monkeypatch):
     monkeypatch.setattr(gate_check, "find_node", lambda: "node")
 
 
-def make_plugin(plugins, name="Sunroom-0.4.0.sh3p", version="0.4.0"):
+def make_plugin(plugins, name="Sunroom-0.4.1.sh3p", version="0.4.1"):
     plugins.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(plugins / name, "w") as sh3p:
         sh3p.writestr("ApplicationPlugin.properties", f"id=Sunroom\nversion={version}\n")
@@ -272,11 +272,20 @@ def test_BL_005_preflight_refuses_an_old_renderer_and_two_plugin_files(setup):
     assert "0.8.0" in step["error"] and "install_windows.sh" in step["error"]
     assert keys(ctx).count("gradlew") == 0
 
+
+def test_BL_135_preflight_refuses_a_renderer_older_than_the_accepted_figures(setup):
+    """The accepted marks of config/gate-accepted.json were re-measured on renderer 0.9.0 (7 Dec 2026): 0.8.2 is refused."""
+    old = dict(HELLO, renderer="0.8.2")
+    ctx = setup(sunroom_render_cmd=[Done(0, json.dumps(old) + "\n", 1.0)])
+    assert gate_check.run_gate(ctx) == 1
+    step = gate_check.load_record(ctx.gate)["steps"]["preflight"]
+    assert step["status"] == "error" and "0.8.2" in step["error"] and "0.9.0" in step["error"]
+
     twice = setup()
     make_plugin(twice.appdata / "eTeks" / "Sweet Home 3D" / "plugins", "Sunroom-0.3.0.sh3p", "0.3.0")
     assert gate_check.run_gate(twice) == 1
     error = gate_check.load_record(twice.gate)["steps"]["preflight"]["error"]
-    assert "Sunroom-0.3.0.sh3p" in error and "Sunroom-0.4.0.sh3p" in error and "remove" in error.lower()
+    assert "Sunroom-0.3.0.sh3p" in error and "Sunroom-0.4.1.sh3p" in error and "remove" in error.lower()
 
 
 def test_BL_005_preflight_refuses_a_golden_home_whose_hash_differs(setup):

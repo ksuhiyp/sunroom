@@ -1941,19 +1941,26 @@ def test_UC_20_a_package_without_sun_takes_the_night_clamp(gpu):
     """UC-20, the night twin of the test above: a package whose environment.sun.enabled is false (a night, lamps only)
     is clamped at render.radianceClampNight, chosen with tools/clean_check.py on the golden night renders; the day
     clamp sits at sun and sky radiance, far above a lamp-lit night's fireflies. 0 leaves the clamp unset, and the night
-    value never reaches a package with the sun on."""
-    night, day = TUNABLES["render"]["radianceClampNight"], TUNABLES["render"]["radianceClamp"]
+    value never reaches a package with the sun on. The shipped night clamp is the day clamp (BL-135: the 1600 was
+    fitted to the golden night homes), so the night path is tested with the old 1600 passed in."""
+    day = TUNABLES["render"]["radianceClamp"]
+    assert TUNABLES["render"]["radianceClampNight"] == day  # the reviewed default: no separate night clamp
+    night = 1600
+    fitted = TUNABLES | {"render": TUNABLES["render"] | {"radianceClampNight": night}}
     assert 0 < night < day
-    settings = luxcore_settings(gpu=gpu, sun=False)
+    settings = luxcore_settings(gpu=gpu, sun=False, tunables=fitted)
     assert settings.IsDefined("path.clamping.variance.maxvalue")
     assert settings.Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(night)
+    assert luxcore_settings(gpu=gpu, sun=False).Get(
+        "path.clamping.variance.maxvalue").GetFloat() == pytest.approx(day)
     off = luxcore_settings(gpu=gpu, sun=False,
                            tunables=TUNABLES | {"render": TUNABLES["render"] | {"radianceClampNight": 0}})
     assert not off.IsDefined("path.clamping.variance.maxvalue")
-    day_only_off = TUNABLES | {"render": TUNABLES["render"] | {"radianceClamp": 0}}
+    day_only_off = fitted | {"render": fitted["render"] | {"radianceClamp": 0}}
     assert luxcore_settings(gpu=gpu, sun=False, tunables=day_only_off).Get(
         "path.clamping.variance.maxvalue").GetFloat() == pytest.approx(night)
-    assert luxcore_settings(gpu=gpu, sun=True).Get("path.clamping.variance.maxvalue").GetFloat() == pytest.approx(day)
+    assert luxcore_settings(gpu=gpu, sun=True, tunables=fitted).Get(
+        "path.clamping.variance.maxvalue").GetFloat() == pytest.approx(day)
 
 
 @pytest.mark.parametrize("sun", [True, False])
@@ -1970,10 +1977,11 @@ def test_UC_20_a_job_takes_the_clamp_its_package_sun_calls_for(tmp_path, probe, 
 
     monkeypatch.setattr(RenderJob, "_settings", settings)
     path = package(tmp_path, quality={"haltSamples": 1}, sun=sun, width=32, height=24)
-    result, _, _ = render(path, probe, device="cpu")
+    # the shipped night clamp is the day clamp (BL-135), so a night clamp of its own is passed in to tell the two apart
+    fitted = type(CONFIG)(CONFIG.thresholds, TUNABLES | {"render": TUNABLES["render"] | {"radianceClampNight": 1600}})
+    result = RenderJob(RenderRequest(path, device="cpu"), Events(), fitted, probe).run()
     assert result["type"] == "done", result
-    expected = TUNABLES["render"]["radianceClamp" if sun else "radianceClampNight"]
-    assert seen == [pytest.approx(expected)]
+    assert seen == [pytest.approx(TUNABLES["render"]["radianceClamp"] if sun else 1600)]
 
 
 @pytest.mark.parametrize("gpu", [True, False])
@@ -2909,21 +2917,22 @@ def test_BL_135_seed_reaches_render_config(gpu):
 
 
 def test_BL_135_override_reaches_the_render(tmp_path):
-    """`render --tunables` changes what the render computes, not only the dict: `whitePoint.topPercentile` (a constant of
-    white_point.py until Task 1 moved it) sets which pixels of the fixture room the white point is read on, so the
-    job's `done.exposure.whitePoint` differs; the job's own renderer.log records the override and the seed."""
+    """`render --tunables` changes what the render computes, not only the dict: `tone.directLightFloor` (a constant of
+    white_point.py until Task 1 moved it; 0 now it ships at its default, BL-135, and 0.001 was the fitted value) sets
+    which pixels of the fixture room the white point is read on, so the job's `done.exposure.whitePoint` differs; the
+    job's own renderer.log records the override and the seed."""
     def white_point_of(folder, *extra):
         run = run_cli(package(folder), *extra)
         assert run.returncode == 0, run.stderr[-500:] + run.stdout[-500:]
         return np.array(json.loads(run.stdout.splitlines()[-1])["exposure"]["whitePoint"])
 
     overrides = tmp_path / "overrides.json"
-    overrides.write_text('{"whitePoint.topPercentile": 0}', encoding="utf-8")
+    overrides.write_text('{"tone.directLightFloor": 0.001}', encoding="utf-8")
     plain = white_point_of(tmp_path / "plain")
     changed = white_point_of(tmp_path / "changed", "--tunables", str(overrides), "--seed", "7")
     assert np.abs(plain - changed).max() > 0.05, (plain, changed)
     log = (tmp_path / "changed" / "renderer.log").read_text(encoding="utf-8")
-    assert 'tunables overrides: {"whitePoint.topPercentile": 0}' in log and "seed: 7" in log
+    assert 'tunables overrides: {"tone.directLightFloor": 0.001}' in log and "seed: 7" in log
     plain_log = (tmp_path / "plain" / "renderer.log").read_text(encoding="utf-8")
     assert "overrides" not in plain_log and "seed" not in plain_log
 

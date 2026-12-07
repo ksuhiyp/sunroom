@@ -1197,8 +1197,12 @@ def test_AC_11_4_the_calibration_keeps_lamp_rows_apart_from_the_sunflow_rows(tmp
 def test_AC_31_5_cw1_is_measured_on_the_pixels_w_is_measured_on(tmp_path):
     """Grey walls (albedo 0.25, neutral) lit only by the sky's bounce, and a sunlit coloured floor that gives the direct
     light: the old region, neutral pixels of albedo 0.3 or more among the brightest direct, is empty (null). W counts
-    the walls now (total light, `white_point.meter`), so CW1 reads them, and passes the bar at that W."""
+    the walls now (total light, `white_point.meter`), so CW1 reads them, and passes the bar at that W. The near-neutral
+    filter, which keeps the coloured floor out of W_t, is passed in with the value it was fitted to
+    (`tone.neutralAlbedoRatioMax` 1.1, the lit floor and the least share too): the reviewed defaults switch all three off
+    (BL-135)."""
     height, width = SMALL
+    fitted = tunables_with(tone__neutralAlbedoRatioMax=1.1, tone__directLightFloor=0.001, tone__meterMinShare=0.01)
     sun = colorimetry.white_at(4658, 0.0015).astype(np.float32)
     sky = colorimetry.white_at(4865, 0.0001).astype(np.float32)
     albedo = np.full((height, width, 3), 0.25, dtype=np.float32)
@@ -1209,16 +1213,16 @@ def test_AC_31_5_cw1_is_measured_on_the_pixels_w_is_measured_on(tmp_path):
     indirect[:10, :20] = 0.0
     emission = np.zeros_like(albedo)
     radiance = direct + indirect
-    metering = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES_FOR_LOOK, indirect=indirect,
+    metering = white_point.meter(direct, albedo, emission, radiance, None, None, fitted, indirect=indirect,
                                  daylight=True)
     assert colorimetry.cct_duv(metering.white)[0] > colorimetry.cct_duv(metering.white_direct)[0]  # the bounce moved W
     run = tmp_path / "run"
     write_case(run, "room", radiance, metering.white, metered=metering.luminance,
                layers=(direct, albedo, emission, indirect))
 
-    summary = compare.look_summary(run, TUNABLES_FOR_LOOK)
+    summary = compare.look_summary(run, fitted)
 
-    region = white_point.total_light_region(direct, indirect, albedo, emission, None, None, TUNABLES_FOR_LOOK)
+    region = white_point.total_light_region(direct, indirect, albedo, emission, None, None, fitted)
     assert region.sum() > 0.8 * region.size and not region[:10, :20].any()  # the walls, not the floor
     image = LinearImage.load(run / "room" / "gpu" / "final.npz")
     plain = tunables_with(tone__whiteBalanceDegree=0.0)
@@ -1228,9 +1232,9 @@ def test_AC_31_5_cw1_is_measured_on_the_pixels_w_is_measured_on(tmp_path):
         return colorimetry.chroma_hue(colorimetry.lab_from_rgb(mean))[0]
 
     assert chroma(plain) >= compare.CW1_CHROMA_MIN
-    assert summary["cw1"]["room"] == pytest.approx(chroma(TUNABLES_FOR_LOOK) / chroma(plain), rel=1e-6)
+    assert summary["cw1"]["room"] == pytest.approx(chroma(fitted) / chroma(plain), rel=1e-6)
     mark = summary["checks"]["cw1:room"]
-    degree = TUNABLES_FOR_LOOK["tone"]["whiteBalanceDegree"]
+    degree = fitted["tone"]["whiteBalanceDegree"]
     assert mark["bar"] == pytest.approx(1 - degree + CHECKS["neutralChromaSlack"]) and mark["pass"] is True
     assert not [note for note in summary["notes"] if "indirect" in note]  # the layer is there: no note
     assert "CW1_ALBEDO_Y_MIN" not in dir(compare)  # the albedo cut went with the old region

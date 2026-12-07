@@ -102,14 +102,15 @@ class ExportConfigTest {
     ExportConfig config = ExportConfig.load();
     double floor = config.tunable("roughnessFloor");
     double gain = config.tunable("sky.textureGain");
+    double fitted = 0.05;   // the floor before the settings review dropped it to 0 (BL-135)
 
-    ExportConfig copy = config.withOverrides(Collections.singletonMap("roughnessFloor", "0"));
+    ExportConfig copy = config.withOverrides(Collections.singletonMap("roughnessFloor", "0.05"));
 
-    assertEquals(0, copy.tunable("roughnessFloor"), 0.0, "the override");
+    assertEquals(fitted, copy.tunable("roughnessFloor"), 0.0, "the override");
     assertEquals(gain, copy.tunable("sky.textureGain"), 0.0, "an unnamed tunable is as packed");
     assertEquals(config.threshold("TH-11"), copy.threshold("TH-11"), 0.0, "the thresholds are as packed");
     assertEquals(floor, config.tunable("roughnessFloor"), 0.0, "the original is not changed");
-    assertTrue(floor > 0, "the packed floor is the thing the override turns off");
+    assertTrue(floor != fitted, "the override changes the packed floor, which is " + floor);
     assertEquals(floor, config.withOverrides(Collections.emptyMap()).tunable("roughnessFloor"), 0.0, "no override: a plain copy");
   }
 

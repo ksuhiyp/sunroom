@@ -34,7 +34,14 @@ class MaterialMapperTest {
   private static final boolean ALPHA_IMAGE = true;
   private static final int TEXTURE_INDEX = 3;
 
+  /**
+   * The roughness floor before the settings review dropped it to 0 (BL-135: the shipped default is no clamp); the clamp
+   * stays in the mapper, so the tests of it pass this value in.
+   */
+  private static final String FITTED_FLOOR = "0.05";
+
   private final ExportConfig config = ExportConfig.load();
+  private final ExportConfig floored = config.withOverrides(Collections.singletonMap("roughnessFloor", FITTED_FLOOR));
 
   // ---- helpers ----
 
@@ -91,6 +98,11 @@ class MaterialMapperTest {
     return written(MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config));
   }
 
+  /** Mapped with no embedded image, under the roughness floor of {@link #FITTED_FLOOR}. */
+  private JsonNode mapFloored(MaterialInput input) throws IOException {
+    return written(MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, floored));
+  }
+
   private static void assertColor(double[] expectedRgb, double expectedAlpha, JsonNode material, String what) {
     JsonNode factor = material.get("pbrMetallicRoughness").get("baseColorFactor");
     assertEquals(4, factor.size(), what + ": baseColorFactor is r, g, b, a");
@@ -125,7 +137,7 @@ class MaterialMapperTest {
 
   @Test
   @Tag("AC-15-2")
-  void AC_15_2_roughnessFollowsSunflowsFormulaWithTheTunedFloor() throws IOException {
+  void AC_15_2_roughnessFollowsSunflowsFormulaWithTheConfiguredFloor() throws IOException {
     double floor = readTunable("roughnessFloor");
     for (float shininess : new float[] {1.5f, 32f, 128f}) {
       JsonNode material = map(lit("furniture", shininess, 0f));
@@ -155,23 +167,26 @@ class MaterialMapperTest {
     assertEquals(1, roughness(map(lit("furniture", Float.NaN, 0f))), 0, "NaN reads as matte");
     assertEquals(sunflowRoughness(500), roughness(map(lit("furniture", 500f, 0f))), EPSILON,
         "above 128 goes on along the formula");
-    assertEquals(floor, roughness(map(lit("furniture", 1e6f, 0f))), 0, "a huge shininess stops at the floor");
+    assertEquals(sunflowRoughness(1e6f), roughness(map(lit("furniture", 1e6f, 0f))), EPSILON,
+        "the shipped floor is " + floor + ": a huge shininess keeps the formula's roughness");
+    assertEquals(0, floor, 0, "the reviewed default is no floor (BL-135)");
+    assertEquals(Double.parseDouble(FITTED_FLOOR), roughness(mapFloored(lit("furniture", 1e6f, 0f))), 0,
+        "a huge shininess stops at a floor that is set");
   }
 
   @Test
   @Tag("AC-15-2")
-  void BL_135_aConfigWithTheFloorOverriddenToItsDefaultTakesTheUnclampedRoughness() throws IOException {
-    float shininess = 1e6f;   // far above 128: the formula's own roughness is below the packed floor
-    double floor = readTunable("roughnessFloor");
-    ExportConfig noFloor = config.withOverrides(Collections.singletonMap("roughnessFloor", "0"));
+  void BL_135_theShippedConfigTakesTheUnclampedRoughnessAndAFloorOverrideClampsIt() throws IOException {
+    float shininess = 1e6f;   // far above 128: the formula's own roughness is below the fitted floor
+    double floor = Double.parseDouble(FITTED_FLOOR);
 
-    double clamped = roughness(written(MaterialMapper.map(lit("furniture", shininess, 0f), MaterialMapper.NO_TEXTURE,
-        false, config)));
     double unclamped = roughness(written(MaterialMapper.map(lit("furniture", shininess, 0f), MaterialMapper.NO_TEXTURE,
-        false, noFloor)));
+        false, config)));
+    double clamped = roughness(written(MaterialMapper.map(lit("furniture", shininess, 0f), MaterialMapper.NO_TEXTURE,
+        false, floored)));
 
-    assertEquals(floor, clamped, 0, "the packed floor clamps");
-    assertEquals(sunflowRoughness(shininess), unclamped, EPSILON, "no floor: the formula's roughness");
+    assertEquals(floor, clamped, 0, "the overridden floor clamps");
+    assertEquals(sunflowRoughness(shininess), unclamped, EPSILON, "the shipped config has no floor: the formula's roughness");
     assertTrue(unclamped < floor, "the override changes the exported roughness: " + unclamped + " < " + floor);
   }
 
@@ -181,7 +196,7 @@ class MaterialMapperTest {
     // Checked by hand from PR:1326 (g = 10^(-ln s / ln 5)): s 2 -> g 0.371, n 2.69, alpha 0.653, roughness 0.808;
     // s 16 -> g 0.0189, n 52.8, alpha 0.191, roughness 0.437; s 128 -> g 9.7e-4, n 1035, alpha 0.0439, roughness 0.2096.
     double[][] cases = {{2, 0.808}, {16, 0.437}, {128, 0.2096}};
-    double floor = readTunable("roughnessFloor");
+    double floor = Double.parseDouble(FITTED_FLOOR);
     for (double[] c : cases) {
       float shininess = (float) c[0];
 

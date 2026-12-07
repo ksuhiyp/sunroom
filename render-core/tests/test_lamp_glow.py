@@ -30,8 +30,16 @@ from sunroom_render.materials import STOP_GLASS_ID, decode_image, material_props
 from sunroom_render.scene_loader import (GLOW_GROUP, SKY_MARKER2_GROUP, SKY_MARKER2_LIGHT, SKY_MARKER_GROUP,
                                          SKY_MARKER_LIGHT, SKY_MARKER_RADIANCE, build_scene)
 
-CONFIG = load_config()
-TUNABLES = CONFIG.tunables
+SHIPPED_CONFIG = load_config()
+SHIPPED = SHIPPED_CONFIG.tunables
+# The reviewed defaults (BL-135) switch off the rules the lamp glow was fitted with, which stay in the code: the lamp
+# planner's bars and bulb sizing (`lamps.*` below) and the night firefly clamp (`render.radianceClampNight` 1600, the day
+# clamp since). The tests below read `TUNABLES`, the shipped tunables with the values the rules were fitted to, so each rule
+# stays covered (the night clamp is what [TH-54] and `INNER_POWER_W` are about); a test of what ships names `SHIPPED`.
+FITTED_LAMPS = {"bareMissMin": 0.8, "coverGlassMin": 0.2, "coverPrimitiveShareMin": 0.01, "sitsOnGlows": 1,
+                "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5}
+TUNABLES = {**SHIPPED, "lamps": {**SHIPPED["lamps"], **FITTED_LAMPS}, "render": {**SHIPPED["render"], "radianceClampNight": 1600}}
+CONFIG = dataclasses.replace(SHIPPED_CONFIG, tunables=TUNABLES)
 SETTLE_FLOOR = TUNABLES["skyLayers"]["settleFloor"]  # BL-135: was sky_layers.SETTLE_FLOOR
 CHANGE_MAX = TUNABLES["checks"]["lampLightChangeFixtureMax"]
 LAMP_OBJECT = "pieceOfFurniture-lamp-1"
@@ -918,7 +926,7 @@ def test_BL_135_the_planner_sees_the_capped_colour():
 
 
 def test_BL_135_the_planner_cap_one_is_identity():
-    """At the cap's shipped 1.0 the albedo is the colour factor as the planner read it before the cap, to the bit (so the
+    """At cap 1.0 (off: the value before the settings review turned it on, BL-135) the albedo is the colour factor as the planner read it before the cap, to the bit (so the
     lamps are planned as in 0.8.1), a factor over 1 and textures included."""
     world, materials = albedo_world(with_cap(1.0))
     for k, mat in enumerate(materials):
@@ -938,6 +946,17 @@ def test_BL_135_a_white_reflector_glows_dimmer_under_the_cap(tmp_path):
     (on,) = glows_of(pkg, with_cap(0.85))[2]
     assert on.power_W == pytest.approx(off.power_W, abs=1e-9)
     assert max(on.colour) < max(off.colour) - 0.01
+
+
+def test_BL_135_the_shipped_defaults_glow_the_plainest_lamps_under_one_clamp(tmp_path):
+    """What ships (BL-135): a lamp whose glass takes under half of the rays (the glass-and-opaque one, 0.45) is a bulb behind
+    its shade and glows no glass; a mesh a source sits on stays as drawn and glows nothing; and the night clamp is the day
+    clamp, so a night render is clamped as a day one is."""
+    _, covers, glows = glows_of(lamp_package(tmp_path / "half", "glass-opaque"), SHIPPED)
+    assert covers == [] and glows == []
+    plans, covers, glows = glows_of(lamp_package(tmp_path / "sits", "sits-on"), SHIPPED)
+    assert [p.bulb_mesh for p in plans] == [()] and covers == [] and glows == []
+    assert engine.radiance_clamp(SHIPPED, False) == engine.radiance_clamp(SHIPPED, True) > 0
 
 
 def test_AC_11_4_the_fast_ray_tests_find_what_the_plain_one_finds(tmp_path):

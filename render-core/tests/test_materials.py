@@ -12,6 +12,10 @@ from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, emission_props, mater
 
 TOLERANCE = 1e-6
 TUNABLES = load_config().tunables
+# The mapping rows below are about the mapping, with the albedo cap off as renderer 0.8.1 drew them: the shipped cap is 0.85
+# since the settings review (BL-135, BL-130), and the cap's own tests (BL-135) pass `capped()` explicitly.
+NO_CAP = {**TUNABLES, "materials": {**TUNABLES["materials"], "albedoCap": 1.0}}
+FITTED_FLOOR = 0.05  # the roughness floor before the settings review dropped it to 0 (BL-135); the clamp stays in the code
 IMAGE = Path("textures") / "floor.png"
 NAME = "m"
 PREFIX = f"scene.materials.{NAME}."
@@ -33,7 +37,12 @@ def material(*, colour=COLOUR, roughness=None, texture=None, extensions=None, **
 
 
 def props_of(mat, texture_files=None, tunables=None):
-    return material_props(NAME, mat, {} if texture_files is None else texture_files, tunables or TUNABLES)
+    return material_props(NAME, mat, {} if texture_files is None else texture_files, tunables or NO_CAP)
+
+
+def floored(floor=FITTED_FLOOR):
+    """The cap-off tunables with the roughness floor set to `floor`."""
+    return {**NO_CAP, "roughnessFloor": floor}
 
 
 def own(props, key):
@@ -104,6 +113,8 @@ def test_gltf_defaults_apply_to_an_empty_material():
     assert own(props, "type") == "matte"
     assert own(props, "kd") == [1.0, 1.0, 1.0]
     assert PREFIX + "transparency" not in props
+    shipped = props_of({}, tunables=TUNABLES)  # BL-135: under the shipped cap the white is the paint's 0.85
+    assert own(shipped, "kd") == pytest.approx([TUNABLES["materials"]["albedoCap"]] * 3, abs=TOLERANCE)
 
 
 def test_shiny_is_glossy2_with_squared_roughness():
@@ -206,8 +217,10 @@ def test_T8_R22_an_image_pillow_cannot_read_counts_as_white_at_its_brightest(tmp
 
 
 def test_T8_the_specular_layer_follows_the_roughness_floor_and_a_missing_colour_is_white():
-    floor = props_of(material(roughness=0.001, extensions=specular([1.0, 1.0, 1.0])))
-    assert own(floor, "uroughness") == pytest.approx(TUNABLES["roughnessFloor"] ** 2, abs=TOLERANCE)
+    floor = props_of(material(roughness=0.001, extensions=specular([1.0, 1.0, 1.0])), tunables=floored())
+    assert own(floor, "uroughness") == pytest.approx(FITTED_FLOOR ** 2, abs=TOLERANCE)
+    unfloored = props_of(material(roughness=0.1, extensions=specular([1.0, 1.0, 1.0])))  # the shipped floor is 0
+    assert own(unfloored, "uroughness") == pytest.approx(0.1 ** 2, abs=TOLERANCE)
     default = props_of(material(roughness=0.3, extensions={"KHR_materials_specular": {}}))  # glTF: specularColorFactor 1
     assert own(default, "ks") == pytest.approx([0.5] * 3, abs=TOLERANCE)
     rough = props_of(material(roughness=1, extensions=specular([1.0, 1.0, 1.0])))
@@ -240,10 +253,18 @@ def test_T8_the_specular_layer_never_reaches_glass_mirror_or_unlit():
 
 
 def test_roughness_floor():
-    props = props_of(material(roughness=0.01))
+    """The clamp is in the code, passed in here: roughness is clamped up to `roughnessFloor` (0.05 was the fitted value)."""
+    props = props_of(material(roughness=0.01), tunables=floored())
     assert own(props, "type") == "glossy2"
-    assert own(props, "uroughness") == pytest.approx(TUNABLES["roughnessFloor"] ** 2, abs=TOLERANCE)
+    assert own(props, "uroughness") == pytest.approx(FITTED_FLOOR ** 2, abs=TOLERANCE)
     assert own(props, "vroughness") == own(props, "uroughness")
+
+
+def test_BL_135_the_roughness_floor_ships_at_0_and_passes_the_roughness_through():
+    """The review dropped the floor to its default: no clamp, a shininess-1-to-128 glint keeps its own roughness."""
+    assert TUNABLES["roughnessFloor"] == 0
+    props = props_of(material(roughness=0.01), tunables=TUNABLES)
+    assert own(props, "uroughness") == pytest.approx(0.01 ** 2, abs=TOLERANCE)
 
 
 def test_textured_blend_has_alpha_texture_times_factor():
@@ -409,8 +430,9 @@ def capped(cap=CAP):
     return {**TUNABLES, "materials": {**TUNABLES["materials"], "albedoCap": cap}}
 
 
-def test_BL_135_the_cap_ships_off():
-    assert TUNABLES["materials"]["albedoCap"] == 1.0
+def test_BL_135_the_cap_ships_at_0_85():
+    """The settings review turned the cap on (BL-130): 0.85, the light reflectance value of white interior paint."""
+    assert TUNABLES["materials"]["albedoCap"] == CAP
 
 
 def test_BL_135_cap_scales_white_and_keeps_cream_hue():

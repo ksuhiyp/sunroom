@@ -17,8 +17,16 @@ from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
 from sunroom_render.glb import Primitive
 
-TUNABLES = load_config().tunables
-SETTINGS = TUNABLES["lamps"]
+SHIPPED = load_config().tunables
+# The reviewed defaults (BL-135) switch off the lamp planner's fitted rules, which stay in the code: the bulb sizing
+# (`bulbMeshRadiusFactor`, `bulbFraction`), the sitting-on rule (`sitsOnGlows`), the cover's primitive share and the kind
+# bars (`bareMissMin`, `coverGlassMin`). The planner tests below read `FITTED`, the shipped tunables with the values the
+# rules were fitted to (the file's defaults before the review), so each rule stays covered; the tests of what ships use
+# `SHIPPED` and say so.
+FITTED_LAMPS = {"bareMissMin": 0.8, "coverGlassMin": 0.2, "coverPrimitiveShareMin": 0.01, "sitsOnGlows": 1,
+                "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5}
+FITTED = {**SHIPPED, "lamps": {**SHIPPED["lamps"], **FITTED_LAMPS}}
+SETTINGS = FITTED["lamps"]
 LAMP_OBJECT = "pieceOfFurniture-lamp-1"
 KT = (0.9, 0.8, 0.7)  # a glass that passes this per channel
 POWER_W = 40.0
@@ -36,12 +44,12 @@ def lamp_primitives(pkg):
     return [i for i, p in enumerate(pkg.gltf.primitives) if p.node in obj["nodes"]]
 
 
-def plan(pkg, tunables=TUNABLES):
+def plan(pkg, tunables=FITTED):
     return lamps.plan_lamps(pkg, tunables)
 
 
 def tunables_with(**changes):
-    copied = copy.deepcopy(TUNABLES)
+    copied = copy.deepcopy(FITTED)
     copied["lamps"].update(changes)
     return copied
 
@@ -112,6 +120,29 @@ def test_AC_11_4_a_cover_holds_the_glass_primitives_the_rays_hit_first_and_not_t
     assert cover.object_id == LAMP_OBJECT and cover.sources == (0,)
 
 
+def test_BL_135_the_shipped_defaults_plan_the_plainest_lamps(tmp_path):
+    """The settings review's lamp defaults (BL-135): a cover needs half of the rays on glass (`coverGlassMin` 0.5, the
+    glass-and-opaque lamp, 0.45 glass, is a bulb behind its shade), every glass primitive a ray leaves through glows
+    (`coverPrimitiveShareMin` 0), a bulb is the sphere at SH3D's own light radius (`bulbFraction` off: it is not cut to
+    fit the nearest triangle), and a mesh a source sits on stays as drawn (`sitsOnGlows` 0, `bulbMeshRadiusFactor` off)."""
+    lamps_ = SHIPPED["lamps"]
+    assert (lamps_["bareMissMin"], lamps_["coverGlassMin"], lamps_["coverPrimitiveShareMin"], lamps_["sitsOnGlows"]) == (
+        0.5, 0.5, 0, 0)
+    assert lamps_["bulbMeshRadiusFactor"] >= 1e9 and lamps_["bulbFraction"] >= 1e9
+    (glass_p,), (cover,) = plan(load(tmp_path / "glass", "glass"), SHIPPED)
+    assert glass_p.kind == lamps.COVER and cover.primitives == glass_p.cover
+    (half_glass,), covers = plan(load(tmp_path / "half", "glass-opaque"), SHIPPED)
+    assert half_glass.glass < lamps_["coverGlassMin"] and half_glass.kind == lamps.BULB and not covers
+    pkg = load(tmp_path / "bare", "bare")
+    (bare,), _ = plan(pkg, SHIPPED)
+    (light,) = pkg.render["lights"]["point"]
+    assert bare.kind == lamps.BULB and bare.bulb_radius_m == pytest.approx(light["radius_m"])
+    pkg = load(tmp_path / "sits", "sits-on")
+    (ball,) = lamp_primitives(pkg)
+    (sits,), _ = plan(pkg, SHIPPED)
+    assert sits.sits_on == (ball,) and sits.bulb_mesh == () and sits.bulb_radius_m == lamps_["bulbMinRadius_m"]
+
+
 @pytest.mark.parametrize("body, detail", [("glass", lamps.INSIDE_GLASS), ("glass-opaque", lamps.GLASS_PLUS_OPAQUE),
                                           ("shade", lamps.OPEN_SHADE), ("bare", lamps.BARE), ("sits-on", lamps.BARE),
                                           (None, lamps.NONE)])
@@ -122,7 +153,7 @@ def test_AC_11_4_the_detail_class_names_each_fixture_body(tmp_path, body, detail
 
 def test_AC_11_4_a_nearly_closed_shade_is_its_own_detail_class(tmp_path):
     (p,), _ = plan(load(tmp_path, "shade"))
-    assert lamps.detail_class(dataclasses.replace(p, miss=TUNABLES["lamps"]["openShadeMissMin"] / 2)) == lamps.NEARLY_CLOSED
+    assert lamps.detail_class(dataclasses.replace(p, miss=FITTED["lamps"]["openShadeMissMin"] / 2)) == lamps.NEARLY_CLOSED
 
 
 # -- what a cover lets out ----------------------------------------------------------------------------------------------
@@ -432,7 +463,7 @@ def test_AC_11_4_a_package_without_point_lights_plans_nothing(tmp_path):
 
 def glows(pkg):
     plans, covers = plan(pkg)
-    return plans, covers, lamps.plan_glows(pkg, plans, covers, TUNABLES)
+    return plans, covers, lamps.plan_glows(pkg, plans, covers, FITTED)
 
 
 @pytest.mark.parametrize("body", ["glass", "glass-opaque", "two-globes"])
@@ -584,7 +615,7 @@ def test_AC_11_4_planning_a_large_lamp_takes_a_small_share_of_the_load_bar(tmp_p
         best = min(best, time.process_time() - start)
     assert [p.kind for p in plans] == [lamps.COVER] * 3 and covers[0].sources == (0, 1, 2)
     assert plans[0].glass >= 0.95
-    assert best <= TUNABLES["checks"]["sceneLoadMax_s"] / 10
+    assert best <= FITTED["checks"]["sceneLoadMax_s"] / 10
 
 
 def test_AC_11_4_the_rays_are_the_recons_fibonacci_sphere():
@@ -612,7 +643,7 @@ def test_AC_11_4_archglass_passes_all_from_the_front_and_0_911_from_the_back():
 def glow_f(pkg):
     """The shadow factor of the one glow the fixture's glass globe gives (`Glow.shadow_factor`)."""
     plans, covers = plan(pkg)
-    (glow,) = lamps.plan_glows(pkg, plans, covers, TUNABLES)
+    (glow,) = lamps.plan_glows(pkg, plans, covers, FITTED)
     return glow.shadow_factor
 
 
@@ -634,7 +665,7 @@ def test_AC_11_4_a_glow_that_is_not_a_cover_glow_has_f_1(tmp_path):
     """A mesh a bulb-kind source sits on (a bulb) has no side to weigh: f stays its default, 1."""
     pkg = load(tmp_path, "sits-on")
     plans, covers = plan(pkg)
-    (glow,) = lamps.plan_glows(pkg, plans, covers, TUNABLES)
+    (glow,) = lamps.plan_glows(pkg, plans, covers, FITTED)
     assert glow.bulb and glow.shadow_factor == 1.0
 
 
@@ -684,7 +715,7 @@ def test_AC_11_4_f_uses_the_winding_without_normals_and_is_1_with_no_solid_angle
 
 
 def test_AC_11_4_the_planned_radiance_of_a_glow_is_its_colour_times_watts_times_efficacy_over_pi_area():
-    efficacy = TUNABLES["lightUnits"]["luminousEfficacy_lm_per_W"]
+    efficacy = FITTED["lightUnits"]["luminousEfficacy_lm_per_W"]
     got = lamps.planned_radiance((1.0, 0.5, 0.25), 40.0, 0.2, efficacy)
     assert isinstance(got, np.ndarray)
     assert got == pytest.approx(np.array([1.0, 0.5, 0.25]) * 40.0 * efficacy / (np.pi * 0.2))

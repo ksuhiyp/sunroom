@@ -322,17 +322,26 @@ def test_BL_135_families_are_the_off_run_records_of_group_4():
     assert [r["key"] for r in families["sky-bounce"]] == ["tone.skyBounceMoveMax", "tone.skyBounceDuvMax"]
 
 
-def test_BL_135_the_real_ledgers_families_all_make_an_override_against_the_real_tunables():
+def test_BL_135_the_real_ledgers_families_against_the_real_tunables():
+    """The review's verdicts are applied (BL-135): a family that was kept is still at its fitted value, so it makes an
+    override (a leaf each) against the real tunables; one that was dropped is at its default, so its override is empty and
+    `family_override` says there is nothing to test."""
     ledger = settings_ledger.load(settings_review.LEDGER)
     tunables = json.loads(settings_review.TUNABLES.read_text(encoding="utf-8"))
     families = settings_review.fitted_families(ledger)
     assert "sky-texture-gain" in families and "lamp-glow" not in families
     assert [name for name, members in families.items() if settings_review.needs_reexport(members)] == \
         ["roughness-floor"]  # R9: the keys the exporter applies into the package (EXPORT_CLAMPED)
-    for name, members in families.items():
-        override = settings_review.family_override(name, members, tunables)
+    dropped = [name for name, members in families.items() if all(m.get("verdict") == "dropped" for m in members)]
+    kept = [name for name in families if name not in dropped]
+    assert "roughness-floor" in dropped and "sky-texture-gain" in kept
+    for name in kept:
+        override = settings_review.family_override(name, families[name], tunables)
         assert override, name
         assert all(not isinstance(v, dict) for v in override.values()), name
+    for name in dropped:
+        with pytest.raises(ReviewError, match=f"{name}: default equals today: nothing to test"):
+            settings_review.family_override(name, families[name], tunables)
 
 
 # ---- extras ----
@@ -2104,12 +2113,16 @@ def test_BL_135_apply_write_tunables_needs_the_cap_in_both_files(tmp_path):
 
 def test_BL_135_patching_a_leaf_keeps_the_files_own_formatting():
     text = settings_review.TUNABLES.read_text(encoding="utf-8")
-    patched = settings_review.patch_json_leaves(text, {"render.radianceClampNight": 90000, "sky.textureGain": 1,
-                                                       "tone.adaptation": 1, "roughnessFloor": 0})
-    old, new = json.loads(text), json.loads(patched)
+    old = json.loads(text)
+    leaves = {"render.radianceClampNight": 1600, "sky.textureGain": 1, "tone.adaptation": 1, "roughnessFloor": 0.05}
+    assert (old["render"]["radianceClampNight"], old["sky"]["textureGain"], old["tone"]["adaptation"],
+            old["roughnessFloor"]) != tuple(leaves.values())  # each patch moves a line, whichever review the file is at
+    patched = settings_review.patch_json_leaves(text, leaves)
+    new = json.loads(patched)
     assert (new["render"]["radianceClampNight"], new["sky"]["textureGain"], new["tone"]["adaptation"],
-            new["roughnessFloor"]) == (90000, 1, 1, 0)
-    new["render"]["radianceClampNight"], new["sky"]["textureGain"] = 1600, 24281
+            new["roughnessFloor"]) == tuple(leaves.values())
+    new["render"]["radianceClampNight"], new["sky"]["textureGain"] = old["render"]["radianceClampNight"], \
+        old["sky"]["textureGain"]
     new["tone"]["adaptation"], new["roughnessFloor"] = old["tone"]["adaptation"], old["roughnessFloor"]
     assert new == old  # nothing else moved
     changed = [(a, b) for a, b in zip(text.splitlines(), patched.splitlines()) if a != b]

@@ -951,8 +951,9 @@ def test_BL_135_the_shipped_defaults_glow_the_plainest_lamps_under_one_clamp(tmp
     """What ships (BL-135): a lamp whose glass takes under half of the rays (the glass-and-opaque one, 0.45) is a bulb behind
     its shade and glows no glass; a mesh a source sits on stays as drawn and glows nothing; and the night clamp is the day
     clamp, so a night render is clamped as a day one is."""
-    # Suhayb's BL-135 verdict (7 Dec 2026): at coverGlassMin 0.5 the 0.45-glass lamp plans as a bulb behind its shade, with no
-    # glowing cover; the fitted 0.2 made it a cover (the glow tests above run on FITTED).
+    # Known gap, Suhayb's BL-135 verdict (7 Dec 2026): at coverGlassMin 0.5 the 0.45-glass lamp plans as a bulb behind its
+    # shade, with no glowing cover, so "the glass the light leaves through glows" no longer holds for it at the shipped
+    # defaults; the fitted 0.2 made it a cover (the glow tests above run on FITTED). Backlog.
     _, covers, glows = glows_of(lamp_package(tmp_path / "half", "glass-opaque"), SHIPPED)
     assert covers == [] and glows == []
     plans, covers, glows = glows_of(lamp_package(tmp_path / "sits", "sits-on"), SHIPPED)

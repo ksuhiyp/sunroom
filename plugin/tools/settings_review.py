@@ -126,10 +126,10 @@ pick counts for a group), and then `judge` again (against each baseline the fami
 `cap-only` for the interaction run) which prints each family's outcome.
 
 `apply` writes, once every family is decided (a `conflict` by `decisions[family]` "keep" or "drop"; nothing is written
-before), each family's `verdict` and `evidence` (its run folder) into the ledger, `F/overrides/cap-only.json` (the wall
-cap) and `F/overrides/interaction.json` (every dropped default and the cap); `--write-tunables` also writes the dropped
-defaults and the cap into config/tunables.json (the file's own formatting: only the values change) and the ledger's
-`value`s, after checking that the pair still passes `settings_ledger.problems`. Without `--write-tunables` the ledger
+before), each family's `verdict` and `evidence` (its run folder as `compare\\<folder>`, never an absolute path) into the
+ledger, `F/overrides/cap-only.json` (the wall cap) and `F/overrides/interaction.json` (every dropped default and the cap);
+`--write-tunables` also writes the dropped defaults and the cap into config/tunables.json (the file's own formatting: only
+the values change) and the ledger's `value`s, after checking that the pair still passes `settings_ledger.problems`. Without `--write-tunables` the ledger
 holds the dropped verdicts over the values as they were, which `settings_ledger.py` reports (a dropped record must hold its
 default) until the call with it writes them. A `kept-feature` record is never changed."""
 import argparse
@@ -1255,6 +1255,16 @@ def _verdict(name: str, outcome: str | None, decisions: dict) -> str | None:
     return None
 
 
+def compare_evidence(run: str | None) -> str | None:
+    """A run folder as the ledger's `evidence`: its name under the compare folder, `compare\\<folder>`, in the Windows
+    form the other records' text uses, never the absolute path of the home it was made on (WSL or Windows form in,
+    a trailing separator allowed). None when no run is recorded."""
+    if not run:
+        return None
+    name = re.split(r"[\\/]+", str(run).rstrip("\\/"))[-1]
+    return f"compare\\{name}"
+
+
 def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path = TUNABLES, cap: float | None = None,
                    write_tunables: bool = False, package_dir: Path | None = CHECKED_PACKAGE) -> dict:
     """Module docstring. Nothing is written when a family is undecided, a key is not a tunable, or the new ledger and
@@ -1319,7 +1329,7 @@ def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path
     new_ledger = copy.deepcopy(ledger)
     by_key = {rec["key"]: rec for rec in new_ledger}
     for name, members in families.items():
-        evidence = (judged[name].get("run") or (review["runs"].get(name) or {}).get("run"))
+        evidence = compare_evidence(judged[name].get("run") or (review["runs"].get(name) or {}).get("run"))
         for member in members:
             by_key[member["key"]]["verdict"], by_key[member["key"]]["evidence"] = verdicts[name], evidence
     new_text = None

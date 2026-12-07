@@ -2019,10 +2019,10 @@ def test_BL_135_apply_writes_interaction_overrides(tmp_path):
     ledger = records_of(ledger_path)
     assert {key: (ledger[key]["verdict"], ledger[key]["evidence"]) for key in (
         "tone.adaptation", "render.radianceClampNight", "tone.skyBounceMoveMax", "sky.textureGain")} == {
-        "tone.adaptation": ("dropped", "/runs/20261207-adaptation"),
-        "render.radianceClampNight": ("kept", "/runs/20261207-night-clamp"),
-        "tone.skyBounceMoveMax": ("dropped", "/runs/20261207-sky-bounce"),
-        "sky.textureGain": ("dropped", "/runs/20261207-gain")}
+        "tone.adaptation": ("dropped", "compare\\20261207-adaptation"),  # the run folder under the compare folder,
+        "render.radianceClampNight": ("kept", "compare\\20261207-night-clamp"),  # never the home's absolute path
+        "tone.skyBounceMoveMax": ("dropped", "compare\\20261207-sky-bounce"),
+        "sky.textureGain": ("dropped", "compare\\20261207-gain")}
     assert ledger["tone.adaptation"]["value"] == 0.816  # the values change only with --write-tunables
     assert json.loads(tunables_path.read_text(encoding="utf-8")) == APPLY_TUNABLES
     assert result["verdicts"] == {"adaptation": "dropped", "night-clamp": "kept", "sky-bounce": "dropped",
@@ -2054,6 +2054,25 @@ def test_BL_135_apply_takes_the_cap_Suhayb_chose(tmp_path):
     # the next call (--write-tunables) takes the cap of the first unless one is given again
     settings_review.apply_verdicts(folder, ledger_path, tunables_path, write_tunables=True, package_dir=None)
     assert json.loads(tunables_path.read_text(encoding="utf-8"))["materials"]["albedoCap"] == 0.8
+
+
+def test_BL_135_apply_writes_the_evidence_relative_to_the_compare_folder(tmp_path):
+    for n, (run, written) in enumerate((("/mnt/c/Users/someone/AppData/Local/Sunroom/compare/20261206-230038-settings-adaptation",
+                          "compare\\20261206-230038-settings-adaptation"),
+                         ("C:\\Users\\someone\\AppData\\Local\\Sunroom\\compare\\20261206-230038-settings-adaptation\\",
+                          "compare\\20261206-230038-settings-adaptation"),
+                         (None, None))):
+        where = tmp_path / str(n)
+        judged = {"adaptation": {"outcome": "kept", "run": run}}
+        folder, ledger_path, tunables_path = apply_setup(where, judged, ledger=[LEDGER[0], CAP_RECORD])
+        settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+        assert records_of(ledger_path)["tone.adaptation"]["evidence"] == written
+    # a run only review.json's "runs" holds (judged names none) is written the same way
+    folder, ledger_path, tunables_path = apply_setup(tmp_path / "runs", {"adaptation": {"outcome": "kept"}},
+                                                     ledger=[LEDGER[0], CAP_RECORD], runs={"adaptation": {
+                                                         "run": "/mnt/c/x/compare/20261206-1-settings-adaptation"}})
+    settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+    assert records_of(ledger_path)["tone.adaptation"]["evidence"] == "compare\\20261206-1-settings-adaptation"
 
 
 def test_BL_135_apply_without_a_cap_takes_the_tunables_cap(tmp_path):

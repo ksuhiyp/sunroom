@@ -127,7 +127,7 @@ def column_image(image: LinearImage, tunables: dict, column: str) -> np.ndarray:
     """`column` of `image` at its own automatic exposure. For `before`, `image` is the previous run's (or the glow-off
     render's), and for `noglow` the glow-off render, toned as `new` is: its stored white point and meter reading, with today's curve and tone block, not the
     curve and reference luminance in its own tone_record (AgX and 208.13 on 23 Nov; PBR Neutral and 159.71 shipped
-    after the curve round). So a difference from GPU new is the render's, not the curve's."""
+    after the curve round; 124.09 from renderer 0.9.0). So a difference from GPU new is the render's, not the curve's."""
     if column in ("new", "before", "noglow"):
         return new_image(image, tunables)
     if column == "today":

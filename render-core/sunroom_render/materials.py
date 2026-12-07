@@ -40,7 +40,7 @@ texture's brightest texel times the colour factor, `texel_peak`): a colour brigh
 kept, a darker one is untouched, and a texture takes the factor through its `scale` texture. It is worked out before the
 coat's compensation. Glass, mirrors and unlit materials (a textured one too: the module draws it with no specular layer)
 are left as they are. `capped_base_colour` does it, and the lamp planner reads a lamp's reflector colour through it too.
-The cap ships at 1.0, which changes nothing; the settings review applies 0.85.
+The cap is 0.85 since renderer 0.9.0 (1.0, off, in 0.8.2 and before; a cap of 1 or more changes nothing).
 
 Unlit (docs/scene-contract.md section 5): the surface must show its colour whatever the light, and light nothing. LuxCore
 2.10.1 cannot hide a surface's light from other surfaces (`visibility.indirect.*.enable = false` did not stop a matte panel
@@ -60,7 +60,7 @@ from PIL import Image
 SRGB_GAMMA = 2.2  # imagemap gamma for colour images (glTF: textures are sRGB)
 # `materials` of config/tunables.json: `dielectricF0` (0.04), the reflectance at normal incidence of a dielectric (IOR 1.5),
 # glossy2's `ks` for a material without the specular extension; `specularExponent` (0.5) and `specularDivisor` (2.0), `ks` =
-# specularColorFactor ** exponent / divisor: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377); `albedoCap` (1.0, off),
+# specularColorFactor ** exponent / divisor: SunFlow's uber, sqrt(Ks) / 2 (PR:1323-1325, 1375-1377); `albedoCap` (0.85; 1.0 is off),
 # the brightest an opaque material's colour may be (see the albedo cap above)
 MAX_KS = 0.999  # the base's compensation, 1 / (1 - ks), is taken at most at this ks (ks 1: a mirror coat, no base left)
 DEFAULT_IOR = 1.5  # KHR_materials_ior default

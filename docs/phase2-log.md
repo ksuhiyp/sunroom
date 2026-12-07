@@ -4536,7 +4536,7 @@ review keeps three off-pack homes. “Drop both” for the night clamp and the n
 **The cap and the interaction check.** Cap-only `20261207-122222` (the cap 0.85 on the 0.8.2 baseline), then the interaction
 run `20261207-123746` (every dropped default and the cap), judged against it. Marks: `cw1` on `example7`, `example7-dof`
 and `example7-lamps-day` (0.440, 0.555, 0.311 against 0.204, 0.203, 0.242 cap-only), `cw1:rent-A9` 0.257, `b:modern-flat-night`
-0.701 and `tm5:modern-office-view2-night` 1.566 (2.778 cap-only). Halves: `half-night` `20261207-125412` (the two night
+0.701 and `tm5:modern-office-view2-night` 1.566 (2.706 cap-only). Halves: `half-night` `20261207-125412` (the two night
 settings and the cap) reproduces the TM5 (1.566), `half-rest` `20261207-130815` (the other eight and the cap) the three
 Example7 `cw1` marks; so the TM5 is the night pair together on one home, the Example7 `cw1` marks are
 `neutral-albedo-ratio`'s own effect on its fitted home, and `cw1:rent-A9` and `b:modern-flat-night` are noise. The tunables were
@@ -4578,6 +4578,6 @@ message for overrides. Recorded in the decisions row of 6 Dec.
 - **Suhayb's steps:** install `Sunroom-0.4.1.sh3p` (CLAUDE.md, Install plugin locally); the renderer 0.9.0 is already installed.
 - **Backlog from this part:** BL-147 (the bare bulb's sphere past its stick, AC-11-4), BL-148 (the glass-opaque lamp has no
   glowing cover), BL-149 (`bedroom` by day: blotches at Standard), BL-150 (the albedo cap's LRV reference), BL-151 (`cw1` after
-  `neutral-albedo-ratio` was dropped), BL-152 (no test for the unowned exporter-clamped key message) and BL-153 (the settings
+  `neutral-albedo-ratio` was dropped; dropped the same day, Suhayb accepted the eight), BL-152 (no test for the unowned exporter-clamped key message) and BL-153 (the settings
   review tools' parked review notes); BL-095 gains 1.152.
 - **Not yet:** the rest of P2-9 (white balance, bounced light, window and sky, the small items), the checkpoint and the merge.

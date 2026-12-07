@@ -39,7 +39,10 @@ unclamped value is not in the package), so such a family renders packages export
 `windows_test.sh --select ComparisonWinTest -Dsunroom.compare.exportOverrides=roughnessFloor=0` (and again with
 `-Dsunroom.compare.review=true`), each followed by `init --folder F --family roughness-floor
 plugin/build/windows-out/compare`. `init --family` checks every case's `case.json` `exportOverrides`; `run` refuses
-the family, before any render, while `packages-<family>/` is missing or lacks a case of the family's scope.
+the family, before any render, while `packages-<family>/` is missing or lacks a case of the family's scope. An `--extra`
+whose override holds such a key (the interaction run, once `roughnessFloor` is dropped) renders the `packages-<family>/`
+of the family that owns it, checked as a family run's are, with the key at that family's default and its `--tunables`
+file unchanged.
 
 `F/review.json` is `{"runs": {<name>: {"run": <WSL path of the run folder, null when compare.py printed none>,
 "status": "complete" | "incomplete", "failedCases": [...], "override": {...}, "cases": [...]}}}` (other top-level keys,
@@ -421,7 +424,8 @@ class Spec:
     seed: int | None = None
     members: list[dict] = field(default_factory=list)  # a family's ledger records
     file: Path | None = None  # an extra's override file
-    reexport: bool = False  # renders packages-<name>/, exported with the family's keys at their defaults (R9)
+    reexport: bool = False  # renders packages-<packages_of or name>/, exported with the family's keys at their defaults (R9)
+    packages_of: str | None = None  # an extra's family: the one whose re-exported packages its override needs (R9)
 
     @property
     def ids(self) -> list[str]:
@@ -455,13 +459,47 @@ def build_specs(cases: list[ReviewCase], fitted: dict[str, list[dict]], chosen: 
     return specs
 
 
-def resolve_override(spec: Spec, tunables: dict, folder: Path) -> dict:
+def extra_family(name: str, override: dict, fitted: dict[str, list[dict]]) -> str | None:
+    """The fitted family whose re-exported packages an extra's override needs: the one that owns its `EXPORT_CLAMPED`
+    keys (None when it holds none). ReviewError for a clamped key no family owns, clamped keys of two families (one run
+    renders one set of packages) or one not at its family's `default` (the re-exported packages hold the default only)."""
+    clamped = [key for key in override if key in EXPORT_CLAMPED]
+    owners: dict[str, list[str]] = {}
+    for key in clamped:
+        owner = next((family for family, members in fitted.items() if any(m["key"] == key for m in members)), None)
+        if owner is None:
+            raise ReviewError(f"{name}: {key} is applied by the exporter, and no fitted family of the ledger owns it: "
+                              "which re-exported packages it needs is not known")
+        owners.setdefault(owner, []).append(key)
+    if len(owners) > 1:
+        raise ReviewError(f"{name}: its override holds exporter-clamped keys of {' and '.join(owners)}: one run renders "
+                          "one set of re-exported packages")
+    if not owners:
+        return None
+    family = next(iter(owners))
+    defaults = {member["key"]: member["default"] for member in fitted[family]}
+    for key in clamped:
+        if override[key] != defaults[key]:
+            raise ReviewError(f"{name}: {key} is {override[key]!r}, but {PACKAGES}-{family}/ is exported with it at its "
+                              f"default, {defaults[key]!r}, and holds that value only")
+    return family
+
+
+def resolve_override(spec: Spec, tunables: dict, folder: Path, fitted: dict[str, list[dict]] | None = None) -> dict:
     """What a run changes, checked against the tunables, and for a family that needs a re-export its packages checked in
-    `folder` (ReviewError, nothing rendered yet, when it cannot apply)."""
+    `folder` (ReviewError, nothing rendered yet, when it cannot apply). An `--extra` whose override holds a key of
+    `EXPORT_CLAMPED` (R9: the exporter clamps it into the glb, `--tunables` cannot undo that) renders the packages of the
+    `fitted` family that owns the key: this sets the spec's `packages_of`, `members` and `reexport`, and checks them as
+    a family run's are."""
     if spec.kind in ("baseline", "seed"):
         return {}
     if spec.kind == "extra":
-        return extra_override(spec.name, spec.file, tunables)
+        override = extra_override(spec.name, spec.file, tunables)
+        family = extra_family(spec.name, override, fitted or {})
+        if family is not None:
+            spec.packages_of, spec.members, spec.reexport = family, fitted[family], True
+            _check_reexported(spec, folder)
+        return override
     keys = {member["key"] for member in spec.members}
     if spec.kind == "package" and not keys <= PACKAGE_KEYS:
         raise ReviewError(f"{spec.name}: holds both package keys ({', '.join(sorted(keys & PACKAGE_KEYS))}) and "
@@ -473,9 +511,11 @@ def resolve_override(spec: Spec, tunables: dict, folder: Path) -> dict:
 
 
 def _check_reexported(spec: Spec, folder: Path) -> None:
-    """`packages-<family>/` holds every case of the family's scope (`init --family` put them there)."""
-    root = folder / f"{PACKAGES}-{spec.name}"
-    steps = reexport_steps(spec.name, spec.members, folder)
+    """`packages-<family>/` holds every case the run renders (`init --family` put them there): the family of a family run
+    is its own name, an extra's is its `packages_of`."""
+    family = spec.packages_of or spec.name
+    root = folder / f"{PACKAGES}-{family}"
+    steps = reexport_steps(family, spec.members, folder)
     if not root.is_dir():
         raise ReviewError(f"{spec.name}: its keys are applied by the exporter, so it renders packages exported with "
                           f"{export_flags(spec.members)}, and {root} is missing: {steps}")
@@ -528,7 +568,7 @@ def run_review(folder: Path, runner: Runner, ledger: list[dict], tunables: dict,
     specs = build_specs(cases, fitted, list(fitted) if families is None else families, extras or {})
     review = load_review(folder)
     runs = review["runs"]
-    overrides = {spec.name: resolve_override(spec, tunables, folder)
+    overrides = {spec.name: resolve_override(spec, tunables, folder, fitted)
                  for spec in specs if not is_complete(runs.get(spec.name), spec)}
     for spec in specs:
         entry = runs.get(spec.name)
@@ -548,7 +588,7 @@ def run_review(folder: Path, runner: Runner, ledger: list[dict], tunables: dict,
 
 def _render(folder: Path, runner: Runner, spec: Spec, override: dict) -> dict:
     """One compare.py run of `spec`; the review's record of it."""
-    root, tunables_file = folder / (f"{PACKAGES}-{spec.name}" if spec.reexport else PACKAGES), None
+    root, tunables_file = folder / (f"{PACKAGES}-{spec.packages_of or spec.name}" if spec.reexport else PACKAGES), None
     if spec.kind in ("tunables", "package"):
         tunables_file = folder / OVERRIDES / f"{spec.name}.json"
         write_json(tunables_file, override)
@@ -1257,10 +1297,13 @@ def apply_verdicts(folder: Path, ledger_path: Path = LEDGER, tunables_path: Path
     for members in dropped.values():
         for member in members:
             key = member["key"]
-            if key in PACKAGE_KEYS or key in EXPORT_CLAMPED:
-                how = "the package's own value" if key in PACKAGE_KEYS else "clamped by the exporter into the glb"
-                notes.append(f"{key}: --tunables cannot apply it in the interaction run ({how}): render packages "
-                             "with it at its default")
+            if key in EXPORT_CLAMPED:
+                notes.append(f"{key}: clamped by the exporter into the glb, so the interaction run renders "
+                             f"{PACKAGES}-{member['family']}/ (exported with it at its default, R9); --tunables passes "
+                             "it all the same")
+            elif key in PACKAGE_KEYS:
+                notes.append(f"{key}: --tunables cannot apply it in the interaction run (the package's own value): "
+                             "render packages with it at its default")
             if write_tunables and member.get("side") == "export":
                 notes.append(f"{key}: an export-side setting, packed into the plugin (generateExportConfig): the plugin "
                              "needs a new version (0.4.1)")

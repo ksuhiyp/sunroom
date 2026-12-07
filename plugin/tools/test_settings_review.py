@@ -505,6 +505,90 @@ def test_BL_135_a_complete_reexported_run_is_skipped_without_its_packages(tmp_pa
     assert again.calls == []
 
 
+def extra_file(tmp_path, override, name="interaction.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(override), encoding="utf-8")
+    return path
+
+
+def test_BL_135_an_extra_with_the_exporter_clamped_key_renders_the_reexported_packages(tmp_path):
+    folder = reexport_review(tmp_path)
+    override = {"tone.adaptation": 1, "roughnessFloor": 0}  # the interaction run: a dropped default of each kind
+    extra = extra_file(tmp_path, override)
+    fake = FakeCompare(tmp_path / "runs-out")
+
+    result = run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=[], extras={"interaction": extra})
+
+    call = [c for c in fake.renders() if option(c, "--tag") == "settings-interaction"][0]
+    assert option(call, "--cases-root") == str(folder / "packages-roughness-floor")
+    assert option(call, "--tunables") == str(extra)  # the file as it is: the renderer's own clamp at 0 is a no-op
+    assert json.loads(extra.read_text(encoding="utf-8")) == override
+    assert option(call, "--cases").split(",") == ["alpha", "alpha-night", "beta"]
+    assert result["runs"]["interaction"]["status"] == "complete" and result["runs"]["interaction"]["override"] == override
+    baseline = [c for c in fake.renders() if option(c, "--tag") == "settings-baseline"][0]
+    assert option(baseline, "--cases-root") == str(folder / "packages")  # only the extra moves to the re-export
+
+
+def test_BL_135_an_extra_without_an_exporter_clamped_key_renders_the_pack(tmp_path):
+    folder = reexport_review(tmp_path)  # the re-exported packages are there and are not used
+    extra = extra_file(tmp_path, {"tone.adaptation": 1}, "cap-only.json")
+    fake = FakeCompare(tmp_path / "runs-out")
+
+    run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=[], extras={"cap-only": extra})
+
+    call = [c for c in fake.renders() if option(c, "--tag") == "settings-cap-only"][0]
+    assert option(call, "--cases-root") == str(folder / "packages")
+    assert option(call, "--tunables") == str(extra)
+
+
+def test_BL_135_an_extra_needs_the_reexport_a_family_run_needs(tmp_path):
+    folder = reexport_review(tmp_path, with_packages=False)
+    fake = FakeCompare(tmp_path / "runs-out")
+    extra = extra_file(tmp_path, {"roughnessFloor": 0})
+    with pytest.raises(ReviewError) as error:
+        run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=[], extras={"interaction": extra})
+    message = str(error.value)
+    assert "roughness-floor" in message and str(folder / "packages-roughness-floor") in message
+    assert "-Dsunroom.compare.exportOverrides=roughnessFloor=0" in message
+    assert "init" in message and "--family roughness-floor" in message
+    assert fake.calls == [] and not (folder / "review.json").exists()  # not even the baseline rendered
+
+    partial = reexport_review(tmp_path / "partial", cases=("alpha", "beta"))  # the night case was not re-exported
+    with pytest.raises(ReviewError, match="alpha-night") as error:
+        run_review(partial, fake, ledger=LEDGER + [ROUGHNESS], families=[], extras={"interaction": extra})
+    assert "--family roughness-floor" in str(error.value) and fake.calls == []
+
+
+def test_BL_135_an_extra_holds_the_exporter_clamped_key_at_its_default_only(tmp_path):
+    folder = reexport_review(tmp_path)
+    fake = FakeCompare(tmp_path / "runs-out")
+    extra = extra_file(tmp_path, {"roughnessFloor": 0.02})  # the re-exported packages hold the default, not 0.02
+    with pytest.raises(ReviewError, match="roughnessFloor.*0.02.*default 0|roughnessFloor.*default"):
+        run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=[], extras={"interaction": extra})
+    assert fake.calls == [] and not (folder / "review.json").exists()
+
+
+def test_BL_135_an_extra_with_clamped_keys_of_two_families_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings_review, "EXPORT_CLAMPED", {"roughnessFloor", "render.radianceClampNight"})
+    folder = reexport_review(tmp_path)
+    fake = FakeCompare(tmp_path / "runs-out")
+    extra = extra_file(tmp_path, {"roughnessFloor": 0, "render.radianceClampNight": 90000})
+    with pytest.raises(ReviewError, match="roughness-floor.*night-clamp|night-clamp.*roughness-floor"):
+        run_review(folder, fake, ledger=LEDGER + [ROUGHNESS], families=[], extras={"interaction": extra})
+    assert fake.calls == []
+
+
+def test_BL_135_a_complete_extra_is_skipped_without_the_reexported_packages(tmp_path):
+    folder = reexport_review(tmp_path)
+    extra = extra_file(tmp_path, {"roughnessFloor": 0})
+    run_review(folder, FakeCompare(tmp_path / "runs-out"), ledger=LEDGER + [ROUGHNESS], families=[],
+               extras={"interaction": extra})
+    shutil.rmtree(folder / "packages-roughness-floor")
+    again = FakeCompare(tmp_path / "runs-again")
+    run_review(folder, again, ledger=LEDGER + [ROUGHNESS], families=[], extras={"interaction": extra})
+    assert again.calls == []
+
+
 def test_BL_135_init_family_copies_into_the_familys_own_folder(tmp_path, capsys):
     source = tmp_path / "windows-out" / "compare"
     make_case(source, "alpha", export_overrides=FLOOR_OFF)
@@ -1891,6 +1975,19 @@ def test_BL_135_apply_writes_interaction_overrides(tmp_path):
     assert result["cap"] == 0.85 and read_review_json(folder)["albedoCap"] == 0.85
     # the keys that --tunables cannot apply in the interaction run (the package's own gain) are said
     assert any("sky.textureGain" in note and "package" in note for note in result["notes"])
+
+
+def test_BL_135_apply_says_the_interaction_run_renders_the_reexported_packages(tmp_path):
+    judged = {"adaptation": outcome("adaptation", "kept"), "roughness-floor": outcome("roughness-floor", "dropped")}
+    folder, ledger_path, tunables_path = apply_setup(tmp_path, judged, ledger=[LEDGER[0], ROUGHNESS, CAP_RECORD])
+
+    result = settings_review.apply_verdicts(folder, ledger_path, tunables_path, package_dir=None)
+
+    assert json.loads((folder / "overrides" / "interaction.json").read_text(encoding="utf-8")) == \
+        {"roughnessFloor": 0, "materials.albedoCap": 0.85}
+    notes = [note for note in result["notes"] if "roughnessFloor" in note]
+    assert len(notes) == 1 and "packages-roughness-floor/" in notes[0] and "interaction run renders" in notes[0]
+    assert "cannot apply" not in notes[0]
 
 
 def test_BL_135_apply_takes_the_cap_Suhayb_chose(tmp_path):

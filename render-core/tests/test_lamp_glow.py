@@ -34,14 +34,13 @@ SHIPPED_CONFIG = load_config()
 SHIPPED = SHIPPED_CONFIG.tunables
 # The reviewed defaults (BL-135) switch off the rules the lamp glow was fitted with, which stay in the code: the lamp
 # planner's bars and bulb sizing (`lamps.*` below) and the night firefly clamp (`render.radianceClampNight` 1600, the day
-# clamp since). The tests below read `TUNABLES`, the shipped tunables with the values the rules were fitted to, so each rule
+# clamp since). The tests below read `FITTED`, the shipped tunables with the values the rules were fitted to, so each rule
 # stays covered (the night clamp is what [TH-54] and `INNER_POWER_W` are about); a test of what ships names `SHIPPED`.
-FITTED_LAMPS = {"bareMissMin": 0.8, "coverGlassMin": 0.2, "coverPrimitiveShareMin": 0.01, "sitsOnGlows": 1,
-                "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5}
-TUNABLES = {**SHIPPED, "lamps": {**SHIPPED["lamps"], **FITTED_LAMPS}, "render": {**SHIPPED["render"], "radianceClampNight": 1600}}
-CONFIG = dataclasses.replace(SHIPPED_CONFIG, tunables=TUNABLES)
-SETTLE_FLOOR = TUNABLES["skyLayers"]["settleFloor"]  # BL-135: was sky_layers.SETTLE_FLOOR
-CHANGE_MAX = TUNABLES["checks"]["lampLightChangeFixtureMax"]
+FITTED = {**SHIPPED, "lamps": {**SHIPPED["lamps"], **fixturegen.FITTED_LAMPS},
+          "render": {**SHIPPED["render"], "radianceClampNight": 1600}}
+CONFIG = dataclasses.replace(SHIPPED_CONFIG, tunables=FITTED)
+SETTLE_FLOOR = FITTED["skyLayers"]["settleFloor"]  # BL-135: was sky_layers.SETTLE_FLOOR
+CHANGE_MAX = FITTED["checks"]["lampLightChangeFixtureMax"]
 LAMP_OBJECT = "pieceOfFurniture-lamp-1"
 GLOW_SAMPLES = 64  # what the camera sees of a glow: EMISSION is exact, it needs few samples
 ROOM_SAMPLES = 1024  # the room's light at 64 x 48 (Task 7 Step 1: `checks.lampLightChangeFixtureMax` holds at this)
@@ -67,12 +66,12 @@ INNER_POWER_W = 8.0
 # A camera under the shade, looking up at the source through the open bottom: the source is the middle pixel
 UP_CAMERA = {"position": (2.0, 2.6, 1.6), "forward": (0.0, -0.6, 0.7), "fov_deg": 40.0}
 RED_GLASS = (0.9, 0.2, 0.1)  # Review Focus 5: a glass that passes this per channel
-CHECKS = TUNABLES["checks"]
+CHECKS = FITTED["checks"]
 SAME_RADIANCE_REL = 0.03  # a ball's radiance seen two ways (measured within 1.6 %: its flat triangles)
 
 
 def with_glow(glow: int, **lamps_changes):
-    tunables = copy.deepcopy(TUNABLES)
+    tunables = copy.deepcopy(FITTED)
     tunables["lamps"].update(glow=glow, **lamps_changes)
     return dataclasses.replace(CONFIG, tunables=tunables)
 
@@ -180,7 +179,7 @@ def room_ratios(tmp_path, pkg):
     return {"floor": on[FLOOR_PATCH].mean() / off[FLOOR_PATCH].mean(), "wall": on[WALL_PATCH].mean() / off[WALL_PATCH].mean()}
 
 
-def glows_of(pkg, tunables=TUNABLES):
+def glows_of(pkg, tunables=FITTED):
     plans, covers = lamps.plan_lamps(pkg, tunables)
     return plans, covers, lamps.plan_glows(pkg, plans, covers, tunables)
 
@@ -252,7 +251,7 @@ def test_AC_11_4_a_glow_shows_its_planned_radiance_from_either_side(tmp_path, mo
     """The two-sided glow (a white emission map, `materials.GLOW_MAP_GAIN`) shows the radiance LuxCore gives the same
     watts one-sided, seen from its front, and the same from its back: an opaque ball glowing, without the firefly clamp
     (which caps radiance a sample at a time), modelled as made and inside out."""
-    tunables = copy.deepcopy(TUNABLES)
+    tunables = copy.deepcopy(FITTED)
     tunables["render"]["radianceClampNight"] = 0
     unclamped = dataclasses.replace(GLOW_ON, tunables=tunables)
     seen = {}
@@ -337,9 +336,9 @@ def test_AC_11_4_TH_54_glowing_glass_shows_its_planned_radiance_with_the_night_c
     prim = pkg.gltf.primitives[glow.primitive]
     corners = prim.positions[prim.indices[glow.triangles]].astype(np.float64)
     glow_area = 0.5 * np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1).sum()
-    efficacy = float(TUNABLES["lightUnits"]["luminousEfficacy_lm_per_W"])
+    efficacy = float(FITTED["lightUnits"]["luminousEfficacy_lm_per_W"])
     planned = luminance(lamps.planned_radiance(glow.colour, glow.power_W, glow_area, efficacy))
-    assert engine.radiance_clamp(TUNABLES, False) > 0  # the night clamp is on
+    assert engine.radiance_clamp(FITTED, False) > 0  # the night clamp is on
     emission = luminance(render_layers(pkg, tmp_path, GLOW_ON, GLOW_SAMPLES)["EMISSION"])
     box = TH_54_BOXES[body]
     assert emission[box].min() > 0  # the box is inside the glow
@@ -381,8 +380,8 @@ def test_AC_11_4_a_bulb_glows_inside_its_shade_and_never_touches_it(tmp_path):
     assert plan.kind == lamps.BULB and not plan.bulb_mesh and not glows
     assert plan.bulb_radius_m < plan.nearest_m  # r < d: it fits inside its body
     light = pkg.render["lights"]["point"][0]
-    positions, indices = lamps.icosphere(light["position"], plan.bulb_radius_m, TUNABLES["lamps"]["bulbSubdivisions"])
-    assert len(indices) == 20 * 4 ** TUNABLES["lamps"]["bulbSubdivisions"]
+    positions, indices = lamps.icosphere(light["position"], plan.bulb_radius_m, FITTED["lamps"]["bulbSubdivisions"])
+    assert len(indices) == 20 * 4 ** FITTED["lamps"]["bulbSubdivisions"]
     assert np.linalg.norm(positions - np.asarray(light["position"]), axis=1) == pytest.approx(plan.bulb_radius_m, rel=1e-5)
     props, stats = properties(pkg, tmp_path, GLOW_ON)
     bulb = "scene.materials.b0"
@@ -488,7 +487,7 @@ def planned_luminance_and_power(pkg):
     """(the planned luminance of the glow or sphere bulb of `pkg`'s one source, that source's watts): `lamps.planned_radiance`
     over its glowing mesh's area, or a sphere of the bulb's radius (4 pi r^2)."""
     plans, _, glows = glows_of(pkg)
-    efficacy = float(TUNABLES["lightUnits"]["luminousEfficacy_lm_per_W"])
+    efficacy = float(FITTED["lightUnits"]["luminousEfficacy_lm_per_W"])
     if glows:
         (glow,) = glows
         prim = pkg.gltf.primitives[glow.primitive]
@@ -511,7 +510,7 @@ def test_AC_11_4_TH_54_bulbs_show_their_planned_radiance_with_the_night_clamp(tm
     reach only about `render.radianceClampNight` x (1 + ln n) at n samples (5409 at 16 and 8480 at 64 for 1600) whatever its
     material (Plan 6 Task 2 Step 1, decisions.md), so the lamp's watts are set for a planned luminance of 2 x the night
     clamp, under that reach, and the test judges the drawing, not the clamp."""
-    clamp = engine.radiance_clamp(TUNABLES, False)
+    clamp = engine.radiance_clamp(FITTED, False)
     assert clamp > 0  # the night clamp is on
     pkg = lamp_package(tmp_path / "default", body, camera=BULB_CAMERA[body])
     planned, power_W = planned_luminance_and_power(pkg)
@@ -534,7 +533,7 @@ def test_AC_11_4_a_shade_sized_mesh_a_source_sits_on_does_not_glow(tmp_path, bod
     """A source on the bottom of a mesh far larger than its bulb (a shade or a globe it stands on): the mesh keeps its look and
     only a mesh of the bulb's size glows."""
     pkg = lamp_package(tmp_path, body, camera=GLOW_CAMERA)
-    radius = (TUNABLES["lamps"]["bulbMeshRadiusFactor"] + 1) * fixturegen.LAMP_RADIUS_M
+    radius = (FITTED["lamps"]["bulbMeshRadiusFactor"] + 1) * fixturegen.LAMP_RADIUS_M
     positions, indices, _ = fixturegen._icosphere(np.array(fixturegen.LAMP) + (0, 0, radius), radius, 2)
     node = pkg.gltf.primitives[lamp_primitives(pkg)[0]].node
     pkg.gltf.primitives.append(Primitive(np.asarray(positions, dtype=np.float32), None, None,
@@ -724,14 +723,14 @@ def test_AC_11_4_a_red_glass_globe_glows_red_and_lights_the_room_as_before(tmp_p
     on = render_layers(pkg, tmp_path, GLOW_ON, ROOM_SAMPLES)["RGB"][WALL_PATCH].mean(axis=0)
     off = render_layers(pkg, tmp_path, GLOW_OFF, ROOM_SAMPLES, seed=SEED + 1)["RGB"][WALL_PATCH].mean(axis=0)
     print(f"red glass: wall {on} glow on, {off} off, delta uv {delta_uv(on, off):.5f}")
-    assert on[0] > 2 * on[1] and delta_uv(on, off) <= TUNABLES["checks"]["neutralWhiteDeltaUvMax"]
+    assert on[0] > 2 * on[1] and delta_uv(on, off) <= FITTED["checks"]["neutralWhiteDeltaUvMax"]
 
 
 # -- the meter -------------------------------------------------------------------------------------------------------------
 
 def metering(layers):
     return white_point.meter(layers["DIRECT_DIFFUSE"], layers["ALBEDO"], layers["EMISSION"], layers["RGB"], None, None,
-                             TUNABLES)
+                             FITTED)
 
 
 def test_AC_11_4_a_glow_moves_neither_the_white_point_nor_the_exposure(tmp_path):
@@ -742,11 +741,11 @@ def test_AC_11_4_a_glow_moves_neither_the_white_point_nor_the_exposure(tmp_path)
     off = render_layers(pkg, tmp_path, GLOW_OFF, ROOM_SAMPLES, seed=SEED + 1)
     glowing = luminance(on["EMISSION"]) > 0
     assert glowing.any() and not np.any(white_point.light_mask(on["DIRECT_DIFFUSE"], on["ALBEDO"], on["EMISSION"], None,
-                                                               None, TUNABLES)[glowing])
+                                                               None, FITTED)[glowing])
     lit, dark = metering(on), metering(off)
     print(f"glow: reading on / off {lit.luminance / dark.luminance:.4f}, W delta uv {delta_uv(lit.white, dark.white):.5f}")
     assert abs(lit.luminance / dark.luminance - 1) <= CHANGE_MAX
-    assert delta_uv(lit.white, dark.white) <= TUNABLES["checks"]["neutralWhiteDeltaUvMax"]
+    assert delta_uv(lit.white, dark.white) <= FITTED["checks"]["neutralWhiteDeltaUvMax"]
 
 
 def test_AC_11_4_glowing_glass_seen_in_a_mirror_moves_neither_the_meter_nor_w(tmp_path):
@@ -764,7 +763,7 @@ def test_AC_11_4_glowing_glass_seen_in_a_mirror_moves_neither_the_meter_nor_w(tm
     lit, dark = metering(on), metering(off)
     print(f"mirror: reading on / off {lit.luminance / dark.luminance:.4f}, W delta uv {delta_uv(lit.white, dark.white):.5f}")
     assert abs(lit.luminance / dark.luminance - 1) <= CHANGE_MAX
-    assert delta_uv(lit.white, dark.white) <= TUNABLES["checks"]["neutralWhiteDeltaUvMax"]
+    assert delta_uv(lit.white, dark.white) <= FITTED["checks"]["neutralWhiteDeltaUvMax"]
 
 
 def _mirror_view(fov_deg):
@@ -871,15 +870,15 @@ def test_AC_11_4_lamp_glass_is_what_the_renderer_draws_as_glass(tmp_path, name, 
     gltf = Gltf(document, [], [image] if image is not None else [])
     pkg = Package({"lights": {"point": []}, "objects": []}, gltf, None)
     files = {0: tmp_path / "texture.png"} if image is not None and decode_image(image) is not None else {}
-    drawn = material_props("m0", mat, files, TUNABLES)["scene.materials.m0.type"] in ("archglass", "glass")
-    assert (lamps._World(pkg, TUNABLES).kt(0) is not None) == drawn
+    drawn = material_props("m0", mat, files, FITTED)["scene.materials.m0.type"] in ("archglass", "glass")
+    assert (lamps._World(pkg, FITTED).kt(0) is not None) == drawn
     assert drawn == (name in ("plain transmission", "half transmission", "with a volume", "an unreadable texture",
                               "a truncated texture", "unlit"))
 
 
 def with_cap(cap):
     """The tunables with `materials.albedoCap` set to `cap`."""
-    return {**TUNABLES, "materials": {**TUNABLES["materials"], "albedoCap": cap}}
+    return {**FITTED, "materials": {**FITTED["materials"], "albedoCap": cap}}
 
 
 def grey_png(grey: int) -> bytes:
@@ -952,6 +951,8 @@ def test_BL_135_the_shipped_defaults_glow_the_plainest_lamps_under_one_clamp(tmp
     """What ships (BL-135): a lamp whose glass takes under half of the rays (the glass-and-opaque one, 0.45) is a bulb behind
     its shade and glows no glass; a mesh a source sits on stays as drawn and glows nothing; and the night clamp is the day
     clamp, so a night render is clamped as a day one is."""
+    # Suhayb's BL-135 verdict (7 Dec 2026): at coverGlassMin 0.5 the 0.45-glass lamp plans as a bulb behind its shade, with no
+    # glowing cover; the fitted 0.2 made it a cover (the glow tests above run on FITTED).
     _, covers, glows = glows_of(lamp_package(tmp_path / "half", "glass-opaque"), SHIPPED)
     assert covers == [] and glows == []
     plans, covers, glows = glows_of(lamp_package(tmp_path / "sits", "sits-on"), SHIPPED)
@@ -963,7 +964,7 @@ def test_AC_11_4_the_fast_ray_tests_find_what_the_plain_one_finds(tmp_path):
     """The glow's ray tests that skip most pairs (`_hits_from`, many origins; `_hits_binned`, many rays from one point)
     find exactly the hits of the cone-culled one, on a lamp body of glass and opaque parts."""
     pkg = lamp_package(tmp_path, "glass-opaque-bead")
-    body = lamps._World(pkg, TUNABLES).body(LAMP_OBJECT)
+    body = lamps._World(pkg, FITTED).body(LAMP_OBJECT)
     rng = np.random.default_rng(4)
     source = np.asarray(fixturegen.LAMP) + rng.normal(0, 0.01, 3)
     dirs = rng.normal(size=(3000, 3))
@@ -1010,7 +1011,7 @@ def test_AC_11_4_planning_the_glow_of_a_large_lamp_takes_a_small_share_of_the_lo
         _, _, glows = glows_of(pkg)
         best = min(best, time.process_time() - start)
     assert [g.primitive for g in glows] == [globe] and len(glows[0].triangles) == len(faces)
-    assert best <= TUNABLES["checks"]["sceneLoadMax_s"] / 10
+    assert best <= FITTED["checks"]["sceneLoadMax_s"] / 10
 
 
 # -- the sky behind glowing glass (BL-001): by day, with a sky picture ------------------------------------------------------
@@ -1274,7 +1275,7 @@ def test_BL_089_dark_glow_changes_only_the_glow_gain(tmp_path):
     same, but each glowing material's `emission.gain`, which is 0 (the gain, not the colour: LuxCore normalises a
     power-given emission by its colour, the gain multiplies after). Stop-glass, its id, the glow's light group and the
     second sky marker are there in both."""
-    assert TUNABLES["lamps"]["glowEmission"] == 1
+    assert FITTED["lamps"]["glowEmission"] == 1
     pkg = day_lamp_package(tmp_path, "glass")
     work = tmp_path / "work"
     on, _ = properties(pkg, work, GLOW_ON)

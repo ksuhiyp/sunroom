@@ -28,6 +28,11 @@ ROOM = (4.0, 4.0, 2.5)  # X, Y, Z extents in metres
 WINDOW = (1.0, 3.0, 0.9, 2.0)  # opening in the south wall: x0, x1, z0, z1
 LAMP = (2.0, 2.0, 2.3)
 LAMP_RADIUS_M = 0.0325  # SH3D's default light radius (docs/scene-contract.md section 8)
+# The lamp planner's rules as they were fitted, before the settings review (BL-135) put `lamps.*` back at their defaults: the
+# kind bars, the cover's primitive share, the sitting-on rule and the bulb sizing stay in the code, and the lamp tests
+# (test_lamps, test_lamp_glow) read the shipped tunables with these values laid over them, so each rule stays covered.
+FITTED_LAMPS = {"bareMissMin": 0.8, "coverGlassMin": 0.2, "coverPrimitiveShareMin": 0.01, "sitsOnGlows": 1,
+                "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5}
 SH3D_POWER = 0.5  # SH3D's default light power
 CAMERA = (2.0, 3.5, 1.5)  # looks south, along -Y, at the window wall
 HORIZONTAL_FOV_DEG = 63.0

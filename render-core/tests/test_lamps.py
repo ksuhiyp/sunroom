@@ -22,10 +22,8 @@ SHIPPED = load_config().tunables
 # (`bulbMeshRadiusFactor`, `bulbFraction`), the sitting-on rule (`sitsOnGlows`), the cover's primitive share and the kind
 # bars (`bareMissMin`, `coverGlassMin`). The planner tests below read `FITTED`, the shipped tunables with the values the
 # rules were fitted to (the file's defaults before the review), so each rule stays covered; the tests of what ships use
-# `SHIPPED` and say so.
-FITTED_LAMPS = {"bareMissMin": 0.8, "coverGlassMin": 0.2, "coverPrimitiveShareMin": 0.01, "sitsOnGlows": 1,
-                "bulbMeshRadiusFactor": 3.5, "bulbFraction": 0.5}
-FITTED = {**SHIPPED, "lamps": {**SHIPPED["lamps"], **FITTED_LAMPS}}
+# `SHIPPED` and say so. `fixturegen.FITTED_LAMPS` holds the fitted values (one copy for both lamp test files).
+FITTED = {**SHIPPED, "lamps": {**SHIPPED["lamps"], **fixturegen.FITTED_LAMPS}}
 SETTINGS = FITTED["lamps"]
 LAMP_OBJECT = "pieceOfFurniture-lamp-1"
 KT = (0.9, 0.8, 0.7)  # a glass that passes this per channel
@@ -137,6 +135,10 @@ def test_BL_135_the_shipped_defaults_plan_the_plainest_lamps(tmp_path):
     (bare,), _ = plan(pkg, SHIPPED)
     (light,) = pkg.render["lights"]["point"]
     assert bare.kind == lamps.BULB and bare.bulb_radius_m == pytest.approx(light["radius_m"])
+    # Known gap, Suhayb's BL-135 verdict (7 Dec 2026): AC-11-4's "a bulb fits inside its body" holds only with
+    # lamps.bulbFraction set (the fitted 0.5, see test_AC_11_4_a_bulb_fits_inside_its_body); at the shipped default the
+    # sphere at the light's radius reaches past the nearest triangle of a bare lamp's stick. In the backlog.
+    assert bare.bulb_radius_m > bare.nearest_m
     pkg = load(tmp_path / "sits", "sits-on")
     (ball,) = lamp_primitives(pkg)
     (sits,), _ = plan(pkg, SHIPPED)

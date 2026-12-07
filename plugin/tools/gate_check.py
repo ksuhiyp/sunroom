@@ -48,7 +48,7 @@ import gate_page
 REPO = Path(__file__).resolve().parents[2]
 STEPS = gate_page.GATE_STEPS
 MIN_RENDERER = "0.8.1"  # step 4 renders --dark-glow (BL-089)
-PLUGIN_VERSION = "0.4.0"
+PLUGIN_VERSION = "0.4.1"
 DEFAULT_PREVIOUS = "20261129-231803"  # Plan 7's comparison run (renderer 0.8.0, 18 cases; spec §9 item 7)
 DEFAULT_PREVIOUS_RENDERER = "0.8.0"
 FLAKES = REPO / "config" / "gate-flakes.json"

@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "sh3dgpu"
-version = "0.4.0"
+version = "0.4.1"
 
 // Compile and test with JDK 11; emit Java 8 bytecode because stock Linux SH3D bundles
 // JRE 8u202 (build.xml:58). Decided 16 Nov 2026, docs/decisions.md.

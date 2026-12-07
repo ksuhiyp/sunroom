@@ -4515,3 +4515,75 @@ windows; `factory-house-view2` a level-2 bedroom with no roof modelled over it, 
 
 **Seen on the way:** `bedroom` by day renders with large coloured blotches on its walls at Standard (a dark room, few
 samples per unit of light); backlog.
+
+### Plan 9 part 3: picks, the cap, the interaction check and renderer 0.9.0 (7 Dec 2026)
+
+Run folders are under `%LOCALAPPDATA%\Sunroom\compare\settings-20261206-211743\` (`review.json`, `runs\`, `pairs-1\`,
+`overrides\`); each run is a `compare.py --tag settings-<name>` folder next to it. Decisions: `docs/decisions.md`, the rows
+of 7 Dec (the outcome, the cap, Small-flat, the interaction check, the known gaps, the extra runs, 0.9.0, the reference
+luminance and the base run's misses).
+
+**His answers (7 Dec).** `pairs-1` (11 pairs, 12:12): 4 the default's picture, 3 “look the same”, 4 not sure, none today's.
+The cap is 0.85. `Small-flat-35mq` is the pack's `tiny-flat-35m2` (“yes same home”; the two exports are 8 bytes apart), so the
+review keeps three off-pack homes. “Drop both” for the night clamp and the night samples. The four questions on the base run
+(the white walls, the night darks, the two others and TH-50's bare lamp) were each answered with the recommended accept.
+
+**Outcome (rule A, after his picks).** Kept at their fitted values: `adaptation`, `sky-texture-gain`, `sky-bounce`,
+`albedo-floor`, `sky-settle`. Shipped at their ledger defaults: `roughness-floor`, `night-clamp`, `night-samples`,
+`direct-light-floor`, `meter-min-share`, `neutral-albedo-ratio`, `bulb-mesh-radius`, `sits-on-glows`, `bulb-fraction`,
+`lamp-classes`. Evidence per setting: `config/settings-ledger.json` (`verdict`, `evidence`) and the decisions row.
+
+**The cap and the interaction check.** Cap-only `20261207-122222` (the cap 0.85 on the 0.8.2 baseline), then the interaction
+run `20261207-123746` (every dropped default and the cap), judged against it. Marks: `cw1` on `example7`, `example7-dof`
+and `example7-lamps-day` (0.440, 0.555, 0.311 against 0.204, 0.203, 0.242 cap-only), `cw1:rent-A9` 0.257, `b:modern-flat-night`
+0.701 and `tm5:modern-office-view2-night` 1.566 (2.778 cap-only). Halves: `half-night` `20261207-125412` (the two night
+settings and the cap) reproduces the TM5 (1.566), `half-rest` `20261207-130815` (the other eight and the cap) the three
+Example7 `cw1` marks; so the TM5 is the night pair together on one home, the Example7 `cw1` marks are
+`neutral-albedo-ratio`'s own effect on its fitted home, and `cw1:rent-A9` and `b:modern-flat-night` are noise. The tunables were
+written at 13:51.
+
+**Renderer 0.9.0 and plugin 0.4.1.** The defaults of the ten dropped settings and the cap are in `config/tunables.json`;
+`roughnessFloor` 0 is packed into the plugin's export config, so the plugin goes to 0.4.1 (`Sunroom-0.4.1.sh3p`; Suhayb installs
+it, CLAUDE.md, Install plugin locally); the protocol is unchanged, so `MIN_RENDERER` stays 0.8.0. The renderer was installed
+on Windows (0.9.0, with its tunables checked). Calibration `20261207-143044` on 0.9.0 against 4 Dec's `20261204-195102` (no 6 Dec calibration run
+exists): ceiling over point 0.6560 on the floor and 0.6563 on the wall (4 Dec 0.6561), so `kCeilingFactor` and the plugin's
+light constants stay; every ratio row within its bar; TH-50's `calib-lamp-bare` ceiling 1.1519 (4 Dec 1.084), outside the
+5 % bar, accepted by Suhayb on 7 Dec and recorded in BL-095 (the larger bare-bulb sphere of the `bulb-fraction` default is the
+likely cause). `tone.referenceLuminance` is 124.09 (213.646, 13.942, 34.541 and 1858.829 on the interaction run, median 124.09; the
+method gives 159.74 on the baseline run against Plan 3's 159.71).
+
+**The base run** `20261207-155642-settings-base` (renderer 0.9.0 as installed, the shipped export, the 30 cases, 14 minutes).
+`compare.py --summary` against the baseline `20261206-212412-settings-baseline`: 47 marks outside their bars, the interaction
+run's 47 (the new reference luminance changes none). Fixed against the baseline: `skyBehindGlow:example7-pendant-day`,
+`tm5:example7-panorama`, `whiteWall:example7-panorama` and `tm6:factory-house-night`. Under the ledger `config/gate-accepted.json`
+as of the commit before the acceptances, 37 were not accepted; Suhayb accepted 15 (8 new: the white wall on `example7`,
+`example7-dusk`, `example7-low-sun`, `modern-flat`, `modern-flat-ceiling-off` and `modern-office`, TM5 on
+`modern-office-view2-night` at 1.64 and `cw1:rent-A9` at 0.259; 7 re-accepted at today's figures: the white wall on
+`example7-twilight`, `wallB` on `example7-dusk` and `-twilight`, TM5 on `example7-night`, `-lamps-night` and `-dof`, band b on
+`example7-night`), leaving 22 by the gate page's rule (`gate_page.mark_status`), against 16 on the baseline under the same
+ledger. Eight of the 22 are `cw1` marks the baseline passed or had accepted at lower figures, and none of the 15 covers them:
+`example7` 0.440 and `example7-dof` 0.557 (baseline 0.217 and 0.208, bar 0.25), and past their accepted figures `example7-dusk`
+0.606 (0.562), `example7-low-sun` 0.706 (0.364), `example7-twilight` 0.652 (0.513), `example7-lamps-day` 0.317 (0.252),
+`modern-flat` 2.275 (1.66) and `tiny-flat-35m2` 0.984 (0.71). The cap-only run gives `cw1` 0.204 and 0.203 on the first two,
+so dropping `neutral-albedo-ratio` (rule A: its only mark was on Example7, the home it was fitted on) accounts for them; it is
+in the backlog with the white-balance work (BL-103).
+
+**Tests (Task 14, before the base run).** The renderer suite and the gate's pytest set: 1659 passed, 2 failed: one known
+flake (`sky_colour_image_matches_the_rendered_sky[96-64-forward0-up0]`, 3 of 3 alone) and
+`test_BL_001_a_0_7_0_final_npz_retones_as_before`, which pinned the shipped reference luminance and now passes 0.7.0's 159.71
+explicitly (fixed). `./gradlew test` and `checkSettingsLedger` pass (the plugin's tests 453 at Task 13). Review rule learnt: run
+nothing else on the machine during a review run (a render that shared the CPU with the pytest suite got 2 samples in its
+time halt and read as an outlier).
+
+**The fingerprint.** `render --tunables` does not extend the scene cache's fingerprint (spec §5.1 asked for it): the CLI builds
+one scene in one process, so a scene built under one set of overrides is never reused under another; the protocol has no
+message for overrides. Recorded in the decisions row of 6 Dec.
+
+### What stays (part 3)
+
+- **Suhayb's steps:** install `Sunroom-0.4.1.sh3p` (CLAUDE.md, Install plugin locally); the renderer 0.9.0 is already installed.
+- **Backlog from this part:** BL-147 (the bare bulb's sphere past its stick, AC-11-4), BL-148 (the glass-opaque lamp has no
+  glowing cover), BL-149 (`bedroom` by day: blotches at Standard), BL-150 (the albedo cap's LRV reference), BL-151 (`cw1` after
+  `neutral-albedo-ratio` was dropped), BL-152 (no test for the unowned exporter-clamped key message) and BL-153 (the settings
+  review tools' parked review notes); BL-095 gains 1.152.
+- **Not yet:** the rest of P2-9 (white balance, bounced light, window and sky, the small items), the checkpoint and the merge.

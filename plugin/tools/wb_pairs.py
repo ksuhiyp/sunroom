@@ -116,11 +116,11 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
-            bank = build(compare.wsl_path(args.today), compare.wsl_path(args.new), args.cases.split(","),
-                         compare.wsl_path(args.out), args.seed)
+            bank = build(compare.local_path(args.today), compare.local_path(args.new), args.cases.split(","),
+                         compare.local_path(args.out), args.seed)
             print(json.dumps({"bank": str(bank), "page": compare.windows_path(bank.parent / "look" / "verdicts.html")}))
         else:
-            print(json.dumps(answers(compare.wsl_path(args.file), compare.wsl_path(args.out))))
+            print(json.dumps(answers(compare.local_path(args.file), compare.local_path(args.out))))
     except PairsError as error:
         print(f"wb_pairs: {error}", file=sys.stderr)
         return 1

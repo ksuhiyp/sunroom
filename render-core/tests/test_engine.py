@@ -2923,8 +2923,9 @@ def test_BL_135_seed_reaches_render_config(gpu):
 def test_BL_135_override_reaches_the_render(tmp_path):
     """`render --tunables` changes what the render computes, not only the dict: `tone.directLightFloor` (a constant of
     white_point.py until Task 1 moved it; 0 now it ships at its default, BL-135, and 0.001 was the fitted value) sets
-    which pixels of the fixture room the white point is read on, under the 24 Nov rule (`whitePoint.dayFollowsTotal`
-    false: by day W_t, the default since renderer 0.10.0, barely moves with the floor), so the job's
+    which pixels of the fixture room the white point is read on, on renderer 0.9.0's path (`whitePoint.dayFollowsTotal`
+    and `whitePoint.maskGlass` false: by day W_t, the default since 0.10.0, barely moves with the floor, and the glass
+    layer, partial at the fixture's samples, adds noise of about 0.02), so the job's
     `done.exposure.whitePoint` differs; the job's own renderer.log records the override and the seed."""
     def white_point_of(folder, *extra):
         run = run_cli(package(folder), *extra)
@@ -2932,15 +2933,16 @@ def test_BL_135_override_reaches_the_render(tmp_path):
         return np.array(json.loads(run.stdout.splitlines()[-1])["exposure"]["whitePoint"])
 
     overrides = tmp_path / "overrides.json"
-    overrides.write_text('{"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false}', encoding="utf-8")
+    overrides.write_text('{"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false, '
+                         '"whitePoint.maskGlass": false}', encoding="utf-8")
     old_rule = tmp_path / "old-rule.json"
-    old_rule.write_text('{"whitePoint.dayFollowsTotal": false}', encoding="utf-8")
+    old_rule.write_text('{"whitePoint.dayFollowsTotal": false, "whitePoint.maskGlass": false}', encoding="utf-8")
     plain = white_point_of(tmp_path / "plain", "--tunables", str(old_rule))
     changed = white_point_of(tmp_path / "changed", "--tunables", str(overrides), "--seed", "7")
-    # 0.037 measured (renderer 0.10.0, the window's glass left out); the seed alone moves W by under 0.004
-    assert np.abs(plain - changed).max() > 0.02, (plain, changed)
+    assert np.abs(plain - changed).max() > 0.05, (plain, changed)
     log = (tmp_path / "changed" / "renderer.log").read_text(encoding="utf-8")
-    assert 'tunables overrides: {"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false}' in log
+    assert ('tunables overrides: {"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false, '
+            '"whitePoint.maskGlass": false}') in log
     assert "seed: 7" in log
     plain_log = (tmp_path / "plain" / "renderer.log").read_text(encoding="utf-8")
     assert "seed" not in plain_log

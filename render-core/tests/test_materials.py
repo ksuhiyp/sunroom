@@ -8,7 +8,7 @@ import pytest
 import fixturegen
 from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
-from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID, emission_props, material_props, stop_glass_props
+from sunroom_render.materials import GLASS_ID, UNLIT_GAIN, UNLIT_ID, emission_props, material_props, stop_glass_props
 
 TOLERANCE = 1e-6
 TUNABLES = load_config().tunables
@@ -349,12 +349,14 @@ def test_unlit_with_opacity_keeps_its_transparency():
 
 
 def test_only_unlit_materials_carry_the_unlit_id():
-    """The mask of the unlit materials must not catch a lit, glass or mirror material."""
+    """The mask of the unlit materials must not catch a lit, glass or mirror material (glass carries its own id,
+    GLASS_ID, for the glass layer: BL-157)."""
     glass = props_of(material(extensions=TRANSMISSIVE))
     mirror = props_of(material(extras={"sh3d": {"kind": "mirror"}}))
     lit = props_of(material(roughness=0.29))
-    for props in (glass, mirror, lit):
+    for props in (mirror, lit):
         assert PREFIX + "id" not in props and PREFIX + "emission" not in props
+    assert glass[PREFIX + "id"] == GLASS_ID != UNLIT_ID and PREFIX + "emission" not in glass
 
 
 def test_unlit_never_overrides_the_earlier_cases():
@@ -365,7 +367,7 @@ def test_unlit_never_overrides_the_earlier_cases():
     assert PREFIX + "id" not in textured
     assert texture(textured, own(textured, "kd"))["type"] == "imagemap"
     glass = props_of(material(extensions={**UNLIT, **TRANSMISSIVE}))
-    assert own(glass, "type") == "archglass" and PREFIX + "id" not in glass
+    assert own(glass, "type") == "archglass" and glass[PREFIX + "id"] == GLASS_ID
 
 
 def test_AC_11_2_an_emissive_material_keeps_its_own_look():

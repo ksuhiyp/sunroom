@@ -84,7 +84,7 @@ from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
 from sunroom_render.linear_image import LinearImage
-from sunroom_render.materials import UNLIT_GAIN, UNLIT_ID
+from sunroom_render.materials import GLASS_ID, UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
 from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
@@ -209,6 +209,8 @@ class RenderJob:
         # the scene has a lamp's glowing glass before the sky picture (SceneStats.sky_behind_glass): the film reads the
         # stop-glass outputs and the images carry the glow (BL-001)
         self._sky_behind_glass = False
+        # the scene draws glass (SceneStats.glass): the film reads the glass layer, which the white point leaves out (BL-157)
+        self._glass = False
         # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image with sky layers, the
         # previews and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
         self._sky_paint_factor: float | None = None
@@ -292,6 +294,7 @@ class RenderJob:
                         self._daylight = stats.sun
                         self._sky_picture = stats.sky_picture
                         self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
+                        self._glass = stats.glass  # as `unlit`
                         lens = self._lens
                         if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
                             # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
@@ -310,7 +313,7 @@ class RenderJob:
                         sky_factors.sun_elevation_deg(render["environment"]["sun"]), self._config.tunables)
                 if not self._stop.is_set():
                     settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun,
-                                              self._sky_picture is not None, self._sky_behind_glass)
+                                              self._sky_picture is not None, self._sky_behind_glass, glass=self._glass)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
                         preparing = not lux.config.HasCachedKernels()
@@ -425,10 +428,11 @@ class RenderJob:
 
     def _settings(self, folder: Path, width: int, height: int, halts: _Halts, gpu: tuple[str, str] | None,
                   denoise: bool, unlit: bool, sun: bool, sky: bool = False,
-                  behind_glass: bool = False) -> pyluxcore.Properties:
+                  behind_glass: bool = False, *, glass: bool = False) -> pyluxcore.Properties:
         """The job's LuxCore settings; `sun` is the package's `environment.sun.enabled` (the firefly clamp's
         choice, radiance_clamp); `sky` that the scene draws its sky picture by day (the sky layers' outputs);
-        `behind_glass` that it also has a lamp's glowing glass (SceneStats.sky_behind_glass: the stop-glass outputs)."""
+        `behind_glass` that it also has a lamp's glowing glass (SceneStats.sky_behind_glass: the stop-glass outputs);
+        `glass` that it draws glass (SceneStats.glass: the glass layer's output)."""
         # Output file names are never written by LuxCore (no film.Save()): the engine writes final.* itself.
         values = {
             "renderengine.type": "PATHOCL" if gpu else "PATHCPU",
@@ -448,7 +452,7 @@ class RenderJob:
             "path.pathdepth.specular": halts.depth,
             "film.width": width,
             "film.height": height,
-            **film_outputs(folder, denoise, unlit, sky, behind_glass),
+            **film_outputs(folder, denoise, unlit, sky, behind_glass, glass=glass),
         }
         if self.req.seed is not None:  # tools only (`render --seed`): the settings review's repeated renders; the job's otherwise
             values["renderengine.seed"] = self.req.seed
@@ -530,7 +534,7 @@ class RenderJob:
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
         exposure_ev = self._exposure()
-        light = read_light_layers(film) if tonemap == "auto" else None
+        light = read_light_layers(film, glass=self._glass) if tonemap == "auto" else None
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = self._sky_layers(film, light)
         image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
@@ -554,7 +558,7 @@ class RenderJob:
             return image
         metering = white_point.meter(light.direct, light.albedo, light.emission, image.radiance, image.sky_mask,
                                      image.unlit_mask, self._config.tunables, indirect=light.indirect,
-                                     daylight=self._daylight)
+                                     daylight=self._daylight, glass_mask=light.glass)
         image.white_point, image.metered_luminance = metering.white, metering.luminance
         return image
 
@@ -598,7 +602,8 @@ class RenderJob:
                     radiance = np.ascontiguousarray(wrapped[::-1])
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
-        light = read_light_layers(film) if tonemap == "auto" or self.req.measure else None  # raw: never denoised
+        # raw: never denoised
+        light = read_light_layers(film, glass=self._glass) if tonemap == "auto" or self.req.measure else None
         if self.req.measure:
             _save_measure(folder / "measure.npz", light)
         if tonemap != "auto":
@@ -772,7 +777,8 @@ def _sky_fields(sky: SkyLayers | None) -> dict[str, np.ndarray | None]:
             "sky_transmission": sky.transmission, "sky_glow": sky.glow}
 
 
-def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False) -> dict[str, object]:
+def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False, *,
+                 glass: bool = False) -> dict[str, object]:
     """The job's LuxCore film outputs, the one place that numbers them, 0 to n - 1 in this order: RGB_IMAGEPIPELINE (the
     PREVIEW pipeline), RGB, ALBEDO, DIRECT_DIFFUSE, EMISSION and INDIRECT_DIFFUSE (always: the white point and the
     incident meter read them, read_light_layers; OIDN's albedo guide is the same ALBEDO), AVG_SHADING_NORMAL when
@@ -780,7 +786,9 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_gla
     (unlit_film_outputs), the sky's RADIANCE_GROUP (sky_layers.sky_film_outputs; it reads EMISSION too) and, with
     `behind_glass` (a scene whose SceneStats.sky_behind_glass is set, BL-001), the three stop-glass outputs right after the
     sky's (sky_layers.behind_glass_film_outputs: the second marker's RADIANCE_GROUP, the stop-glass OBJECT_ID_MASK, the
-    glow's RADIANCE_GROUP; read_sky_layers reads RGB too). Without it the outputs are renderer 0.7.0's. LuxCore
+    glow's RADIANCE_GROUP; read_sky_layers reads RGB too). Without it the outputs are renderer 0.7.0's. With `glass` (a
+    scene whose SceneStats.glass is set, BL-157) the glass layer's MATERIAL_ID comes last (glass_film_outputs); without
+    it the outputs are renderer 0.9.0's. LuxCore
     writes none of these files (the engine saves its own images), but each output needs a name in a format it could
     write."""
     folder = Path(folder)
@@ -799,23 +807,38 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_gla
         values |= sky_film_outputs(len(kinds) + 2 * unlit, folder)
     if behind_glass:
         values |= behind_glass_film_outputs(len(kinds) + 2 * unlit + int(sky), folder)
+    if glass:
+        values |= glass_film_outputs(len(kinds) + 2 * unlit + int(sky) + 3 * int(behind_glass), folder)
     return values
 
 
+def glass_film_outputs(first: int, folder: Path) -> dict[str, object]:
+    """LuxCore film output `film.outputs.<first>`, MATERIAL_ID: each pixel's id of its nearest hit over its samples, a
+    UINT image, so a pixel reads `materials.GLASS_ID` once one of its samples stopped on glass (read_light_layers reads it
+    as the 0/1 glass layer; about 0.83 of the glass at 16 samples a pixel, 0.99 to 1 at 64, spike D1). `first` must be
+    above the numbers of the outputs the job already has. Never written; LuxCore wants a file name in a format it could
+    write an id image in, which is not HDR: `.png`."""
+    return {f"film.outputs.{first}.type": "MATERIAL_ID", f"film.outputs.{first}.filename": str(Path(folder) / "glass-id.png")}
+
+
 class LightLayers(NamedTuple):
-    """The raw light layers of a film, each (height, width, 3) float32, top row first (read_light_layers)."""
+    """The raw light layers of a film, each (height, width, 3) float32, top row first (read_light_layers); `glass`
+    (height, width) float32, 1 where the pixel is seen through glass and 0 elsewhere, or None for a film without the
+    glass layer."""
     direct: np.ndarray
     albedo: np.ndarray
     emission: np.ndarray
     indirect: np.ndarray
+    glass: np.ndarray | None = None
 
 
-def read_light_layers(film) -> LightLayers:
+def read_light_layers(film, glass: bool = False) -> LightLayers:
     """The raw light layers of a film that has film_outputs, read by type (never by output number: the number of
     INDIRECT_DIFFUSE follows the job's flags). DIRECT_DIFFUSE is the light that reached each pixel's surface straight
     from a source, times the surface's colour; ALBEDO that colour; EMISSION the radiance of the lights the camera sees
     (lamp faces, the sky); INDIRECT_DIFFUSE the light that reached it after at least one bounce, times the surface's
-    colour (the sky's bounce, by day, in a room: AC-31-5)."""
+    colour (the sky's bounce, by day, in a room: AC-31-5). With `glass` (a film with glass_film_outputs) also the glass
+    layer, MATERIAL_ID == materials.GLASS_ID as 0 or 1 (BL-157)."""
     height, width = film.GetHeight(), film.GetWidth()
     layers = []
     for kind in (pyluxcore.FilmOutputType.DIRECT_DIFFUSE, pyluxcore.FilmOutputType.ALBEDO,
@@ -823,6 +846,10 @@ def read_light_layers(film) -> LightLayers:
         layer = np.empty((height, width, 3), dtype=np.float32)
         film.GetOutputFloat(kind, layer)
         layers.append(np.ascontiguousarray(layer[::-1]))  # LuxCore's rows run bottom-up
+    if glass:
+        ids = np.empty((height, width), dtype=np.uint32)
+        film.GetOutputUInt(pyluxcore.FilmOutputType.MATERIAL_ID, ids)
+        layers.append(np.ascontiguousarray((ids[::-1] == GLASS_ID).astype(np.float32)))
     return LightLayers(*layers)
 
 
@@ -904,13 +931,14 @@ def _poll(session) -> tuple[int, bool]:
 
 def _save_measure(path: Path, light: LightLayers) -> None:
     """measure.npz: the raw film's light layers `direct`, `albedo`, `emission` and `indirect` (INDIRECT_DIFFUSE, since
-    renderer 0.5.0; (height, width, 3) float32, top row first), uncompressed and without pickle, written to a
+    renderer 0.5.0; (height, width, 3) float32, top row first) and, for a job whose scene draws glass, `glass` (since
+    renderer 0.10.0; (height, width) float32, 1 seen through glass), uncompressed and without pickle, written to a
     temporary file and moved over `path` in one step; for tools that re-estimate the white point
     (plugin/tools/compare.py), never on the protocol path."""
     temporary = path.with_name(path.name + ".tmp")
     try:
         with open(temporary, "wb") as file:  # a file object: np.savez would append ".npz" to a name
-            np.savez(file, **light._asdict())
+            np.savez(file, **{name: layer for name, layer in light._asdict().items() if layer is not None})
         os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)

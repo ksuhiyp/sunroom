@@ -2396,10 +2396,11 @@ def test_AC_31_5_a_night_job_measures_the_direct_white_point(tmp_path):
     run = run_cli(path, "--measure")
     assert run.returncode == 0, run.stdout[-500:]
     with np.load(tmp_path / "job" / "measure.npz", allow_pickle=False) as layers:
-        direct, albedo, emission = layers["direct"], layers["albedo"], layers["emission"]
+        direct, albedo, emission, glass = layers["direct"], layers["albedo"], layers["emission"], layers["glass"]
     w = LinearImage.load(tmp_path / "job" / "final.npz").white_point
     assert w is not None
-    mask = white_point.light_mask(direct, albedo, emission, None, None, TUNABLES)
+    # the fixture's window is glass: the white point leaves what is seen through it out, by night too (BL-157)
+    mask = white_point.light_mask(direct, albedo, emission, None, None, TUNABLES, glass_mask=glass)
     assert np.array_equal(white_point.estimate_white(direct, albedo, mask, TUNABLES), w)
 
 
@@ -2633,7 +2634,8 @@ def run_cli(json_path, *extra):
 def test_UC_41_and_AC_31_5_measure_writes_the_four_light_layers_only_when_asked(tmp_path):
     """Tools (compare.py --summary) re-estimate the white point from the raw light layers: `render ... --measure` writes
     measure.npz beside final.npz, uncompressed and without pickle, with `indirect` (INDIRECT_DIFFUSE, AC-31-5) beside
-    `direct`, `albedo` and `emission`; without the flag there is none."""
+    `direct`, `albedo` and `emission`, and `glass` (the fixture has a window: renderer 0.10.0, BL-157); without the flag
+    there is none."""
     plain = package(tmp_path / "plain")
     assert run_cli(plain).returncode == 0
     assert not (tmp_path / "plain" / "measure.npz").exists()
@@ -2644,16 +2646,18 @@ def test_UC_41_and_AC_31_5_measure_writes_the_four_light_layers_only_when_asked(
     with zipfile.ZipFile(file) as archive:
         assert all(entry.compress_type == zipfile.ZIP_STORED for entry in archive.infolist())
     with np.load(file, allow_pickle=False) as layers:
-        assert set(layers.files) == set(MEASURE_LAYERS)
+        assert set(layers.files) == set(MEASURE_LAYERS) | {"glass"}
         for name in MEASURE_LAYERS:
             assert layers[name].shape == (fixturegen.HEIGHT, fixturegen.WIDTH, 3)
             assert layers[name].dtype == np.float32
         direct, albedo, emission, indirect = (layers[name] for name in MEASURE_LAYERS)
+        glass = layers["glass"]
+    assert glass.shape == (fixturegen.HEIGHT, fixturegen.WIDTH) and glass.dtype == np.float32 and glass.max() == 1
     assert direct.max() > 0 and 0 < albedo.max() <= 1.0001
     assert np.isfinite(indirect).all() and indirect.max() > 0  # the room's bounce: the fixture's floor lights its walls
     final = LinearImage.load(tmp_path / "measured" / "final.npz")  # a day job: the white point counts the sky's bounce
     metering = white_point.meter(direct, albedo, emission, final.radiance, None, None, TUNABLES, indirect=indirect,
-                                 daylight=True)
+                                 daylight=True, glass_mask=glass)
     assert np.array_equal(metering.white, final.white_point)
 
 
@@ -2933,7 +2937,8 @@ def test_BL_135_override_reaches_the_render(tmp_path):
     old_rule.write_text('{"whitePoint.dayFollowsTotal": false}', encoding="utf-8")
     plain = white_point_of(tmp_path / "plain", "--tunables", str(old_rule))
     changed = white_point_of(tmp_path / "changed", "--tunables", str(overrides), "--seed", "7")
-    assert np.abs(plain - changed).max() > 0.05, (plain, changed)
+    # 0.037 measured (renderer 0.10.0, the window's glass left out); the seed alone moves W by under 0.004
+    assert np.abs(plain - changed).max() > 0.02, (plain, changed)
     log = (tmp_path / "changed" / "renderer.log").read_text(encoding="utf-8")
     assert 'tunables overrides: {"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false}' in log
     assert "seed: 7" in log
@@ -2949,3 +2954,44 @@ def test_BL_135_the_merged_tunables_are_the_jobs_tunables(probe):
     settings = job._settings(Path("job"), 64, 48, _Halts(samples=16, time_s=None, depth=8), None, True, False, True)
     assert settings.Get("sampler.sobol.bucketsize").GetInt() == 4
     assert TUNABLES["render"]["sobolBucketSize"] == 1  # the loaded file is untouched
+
+
+# ---- Plan 9 (8 Dec 2026, BL-157): the glass layer, a MATERIAL_ID output (glass-mask spike D1) ----
+
+@pytest.mark.parametrize("denoise, unlit, sky, behind_glass", [(d, u, s, b) for d, u, s, b in
+                                                                product([False, True], repeat=4) if s or not b])
+def test_AC_13_1_the_film_has_the_glass_output_when_the_scene_has_glass(tmp_path, denoise, unlit, sky, behind_glass):
+    """MATERIAL_ID (a UINT id image: its file name is a PNG, LuxCore refuses EXR for it) comes after every other output,
+    the numbers still run 0 to n - 1; without `glass` the outputs are 0.9.0's exactly."""
+    outputs = engine.film_outputs(tmp_path, denoise, unlit, sky, behind_glass, glass=True)
+    numbers = sorted({int(name.split(".")[2]) for name in outputs})
+    assert numbers == list(range(len(numbers)))
+    last = numbers[-1]
+    assert outputs[f"film.outputs.{last}.type"] == "MATERIAL_ID"
+    assert outputs[f"film.outputs.{last}.filename"].endswith(".png")
+    plain = engine.film_outputs(tmp_path, denoise, unlit, sky, behind_glass)
+    assert plain == engine.film_outputs(tmp_path, denoise, unlit, sky, behind_glass, glass=False)
+    assert "MATERIAL_ID" not in plain.values()
+    assert {k: v for k, v in outputs.items() if not k.startswith(f"film.outputs.{last}.")} == plain
+
+
+def test_AC_13_1_glass_materials_carry_the_glass_id():
+    from sunroom_render import materials
+    glass = {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1.0}}}
+    assert materials.material_props("g", glass, {}, CONFIG.tunables)["scene.materials.g.id"] == materials.GLASS_ID
+    volume = {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1.0}, "KHR_materials_volume": {}}}
+    assert materials.material_props("v", volume, {}, CONFIG.tunables)["scene.materials.v.id"] == materials.GLASS_ID
+    assert "scene.materials.m.id" not in materials.material_props("m", {}, {}, CONFIG.tunables)
+    assert len({materials.GLASS_ID, materials.UNLIT_ID, materials.STOP_GLASS_ID}) == 3
+
+
+def test_measure_npz_holds_glass_only_when_read(tmp_path):
+    layers = [np.full((2, 3, 3), v, dtype=np.float32) for v in (1, 2, 3, 4)]
+    engine._save_measure(tmp_path / "old.npz", engine.LightLayers(*layers))
+    with np.load(tmp_path / "old.npz", allow_pickle=False) as old:
+        assert sorted(old.files) == ["albedo", "direct", "emission", "indirect"]
+    glass = np.array([[0, 1, 1], [0, 0, 1]], dtype=np.float32)
+    engine._save_measure(tmp_path / "new.npz", engine.LightLayers(*layers, glass=glass))
+    with np.load(tmp_path / "new.npz", allow_pickle=False) as new:
+        assert sorted(new.files) == ["albedo", "direct", "emission", "glass", "indirect"]
+        np.testing.assert_array_equal(new["glass"], glass)

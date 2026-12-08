@@ -25,7 +25,7 @@ from sunroom_render.config import load_config
 from sunroom_render.linear_image import LinearImage
 
 CONFIG = load_config()
-RENDERER_VERSION = "0.9.0"  # 0.9.0: the settings review's defaults and the wall cap (BL-135, BL-130); 0.8.2: render --tunables and --seed, tools only; 0.8.1: render --dark-glow (BL-089); 0.8.0: Plan 7's lenses
+RENDERER_VERSION = "0.10.0"  # 0.10.0: by day W follows the total light, glass left out (BL-157, BL-158); 0.9.0: the settings review's defaults and the wall cap (BL-135, BL-130); 0.8.2: render --tunables and --seed, tools only; 0.8.1: render --dark-glow (BL-089); 0.8.0: Plan 7's lenses
 TH02 = CONFIG.thresholds["TH-02"]["value"]  # hello time limit, s
 TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
 READ_TIMEOUT_S = 60  # test slack: longest wait for any one line (the longest quiet period is a CPU render's start)

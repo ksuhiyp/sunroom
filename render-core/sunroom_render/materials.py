@@ -69,6 +69,12 @@ UNLIT_ID = 4242  # the material id of every unlit material (`id`); the film's un
 # An object id, not a material id: PATHOCL takes one MATERIAL_ID_MASK per film and the unlit layers' is that one (measured,
 # docs/audit/lenses/gpu-spike/report.md, D3); the film's OBJECT_ID_MASK output for it reads the glass's share of each pixel.
 STOP_GLASS_ID = 4243
+# The material id of every material drawn as glass (`drawn_as_glass`; BL-157). The film's MATERIAL_ID output (a UINT id image,
+# engine.glass_film_outputs) marks a pixel as glass once one of its samples' nearest hit is glass: the white point leaves those
+# pixels out, because LuxCore's ALBEDO there blends what is behind the glass with the room reflected in it. A material id, not
+# an object id: PATHOCL takes one OBJECT_ID_MASK per film and the stop-glass's is that one, and a mask would read only the
+# quarter of the samples that stop on pass-through archglass (docs/audit/white-point/glass-spike/report.md, D1).
+GLASS_ID = 4244
 UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
 # A camera-only glow is emitted from both sides of its triangles (`camera_glow_props`) through a uniform emission map: LuxCore
 # 2.10.1 emits from the front only otherwise (its `emission.theta` stops at 90 degrees), and with a map it skips that test
@@ -106,6 +112,7 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
             f"{material}.kt": colour,
             f"{material}.kr": [1.0, 1.0, 1.0],
             f"{material}.interiorior": float(extensions.get("KHR_materials_ior", {}).get("ior", DEFAULT_IOR)),
+            f"{material}.id": GLASS_ID,
         }
 
     unlit = "KHR_materials_unlit" in extensions

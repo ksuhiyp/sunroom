@@ -2919,22 +2919,26 @@ def test_BL_135_seed_reaches_render_config(gpu):
 def test_BL_135_override_reaches_the_render(tmp_path):
     """`render --tunables` changes what the render computes, not only the dict: `tone.directLightFloor` (a constant of
     white_point.py until Task 1 moved it; 0 now it ships at its default, BL-135, and 0.001 was the fitted value) sets
-    which pixels of the fixture room the white point is read on, so the job's `done.exposure.whitePoint` differs; the
-    job's own renderer.log records the override and the seed."""
+    which pixels of the fixture room the white point is read on, under the 24 Nov rule (`whitePoint.dayFollowsTotal`
+    false: by day W_t, the default since renderer 0.10.0, barely moves with the floor), so the job's
+    `done.exposure.whitePoint` differs; the job's own renderer.log records the override and the seed."""
     def white_point_of(folder, *extra):
         run = run_cli(package(folder), *extra)
         assert run.returncode == 0, run.stderr[-500:] + run.stdout[-500:]
         return np.array(json.loads(run.stdout.splitlines()[-1])["exposure"]["whitePoint"])
 
     overrides = tmp_path / "overrides.json"
-    overrides.write_text('{"tone.directLightFloor": 0.001}', encoding="utf-8")
-    plain = white_point_of(tmp_path / "plain")
+    overrides.write_text('{"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false}', encoding="utf-8")
+    old_rule = tmp_path / "old-rule.json"
+    old_rule.write_text('{"whitePoint.dayFollowsTotal": false}', encoding="utf-8")
+    plain = white_point_of(tmp_path / "plain", "--tunables", str(old_rule))
     changed = white_point_of(tmp_path / "changed", "--tunables", str(overrides), "--seed", "7")
     assert np.abs(plain - changed).max() > 0.05, (plain, changed)
     log = (tmp_path / "changed" / "renderer.log").read_text(encoding="utf-8")
-    assert 'tunables overrides: {"tone.directLightFloor": 0.001}' in log and "seed: 7" in log
+    assert 'tunables overrides: {"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false}' in log
+    assert "seed: 7" in log
     plain_log = (tmp_path / "plain" / "renderer.log").read_text(encoding="utf-8")
-    assert "overrides" not in plain_log and "seed" not in plain_log
+    assert "seed" not in plain_log
 
 
 def test_BL_135_the_merged_tunables_are_the_jobs_tunables(probe):

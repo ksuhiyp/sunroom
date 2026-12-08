@@ -228,9 +228,15 @@ def coloured_room(colour, light, share):
     return direct, albedo, bounce_onto(albedo, light, colour, share, everywhere)
 
 
+# The 24 Nov rule (W = sky_bounce_white(W_d, W_t) by day), kept behind `whitePoint.dayFollowsTotal` false until Suhayb's
+# verdict on W = W_t (plan 2026-12-08 Task 8): the tests of Plan 4 Task 4 pin that rule, so they run with the switch off
+OLD_RULE = {**FITTED, "whitePoint": {**FITTED["whitePoint"], "dayFollowsTotal": False}}
+
+
 def metered(direct, albedo, indirect, daylight, radiance=None, sky=None):
+    """The meter under the 24 Nov rule (OLD_RULE)."""
     radiance = direct + indirect if radiance is None else radiance
-    return white_point.meter(direct, albedo, no_emission(), radiance, sky, None, FITTED, indirect=indirect,
+    return white_point.meter(direct, albedo, no_emission(), radiance, sky, None, OLD_RULE, indirect=indirect,
                              daylight=daylight)
 
 
@@ -469,7 +475,7 @@ def test_AC_31_5_w_t_is_the_white_estimator_over_the_total_light_region():
     expected &= t > tone_["directLightFloor"] * np.percentile(t[expected], 99)
     np.testing.assert_array_equal(region, expected)
     assert region.sum() > 0.5 * N * N
-    metering = white_point.meter(direct, albedo, emission, direct + indirect, sky, None, FITTED, indirect=indirect,
+    metering = white_point.meter(direct, albedo, emission, direct + indirect, sky, None, OLD_RULE, indirect=indirect,
                                  daylight=True)
     w_t = white_point.estimate_white(direct + indirect, albedo, region, FITTED)
     np.testing.assert_allclose(metering.white, white_point.sky_bounce_white(metering.white_direct, w_t, FITTED),
@@ -527,3 +533,73 @@ def test_BL_001_the_measures_read_the_sky_behind_glowing_glass_as_sky(tmp_path):
     assert not measured[globe].any()
     out = tone.left_out(seen.image)
     assert (out[globe] >= 0.5).all() and (out[window] >= 0.5).all()
+
+
+# ---- Plan 9 (8 Dec 2026, BL-158): by day W is the white point of the total light, W_t (spec "The design", step 2) ----
+
+def half_lit_room():
+    """White walls: a 4,600 K sun on the top half only (direct), a cooler sky bounce of another colour on every pixel
+    (indirect). Returns (direct, albedo, indirect)."""
+    albedo = field(WHITE_ALBEDO)
+    direct = albedo * SUN.astype(np.float32) * 3 * ramp()
+    direct[N // 2:] = 0
+    indirect = albedo * SKY.astype(np.float32) * 2 * ramp()
+    return direct, albedo, indirect
+
+
+def by_default(direct, albedo, indirect, daylight, tunables=TUNABLES):
+    return white_point.meter(direct, albedo, no_emission(), direct + indirect, None, None, tunables, indirect=indirect,
+                             daylight=daylight)
+
+
+def total_white(direct, albedo, indirect, tunables=TUNABLES):
+    mask = white_point.light_mask(direct, albedo, no_emission(), None, None, tunables)
+    return white_point.estimate_white(direct + indirect, albedo, mask, tunables)
+
+
+def test_AC_31_5_by_day_the_white_point_is_the_total_lights():
+    direct, albedo, indirect = half_lit_room()
+    metering = by_default(direct, albedo, indirect, daylight=True)
+    expected = total_white(direct, albedo, indirect)
+    np.testing.assert_allclose(metering.white, expected, atol=1e-6)
+    assert colorimetry.delta_uv(metering.white, metering.white_direct) > BAR  # not W_d: the bounce counts in full
+
+
+def test_AC_31_5_a_view_lit_only_by_bounce_is_balanced():
+    """Review Focus 1: a room lit only by bounced light by day has no W_d, and still gets W = W_t, never None."""
+    albedo = field(WHITE_ALBEDO)
+    direct = np.zeros((N, N, 3), dtype=np.float32)
+    indirect = albedo * np.float32([0.98, 1.0, 1.03]) * 2 * ramp()
+    metering = by_default(direct, albedo, indirect, daylight=True)
+    assert metering.white_direct is None
+    assert metering.white is not None
+    np.testing.assert_allclose(metering.white, total_white(direct, albedo, indirect), atol=1e-6)
+
+
+def test_AC_31_5_at_night_the_white_point_is_the_direct_lights():
+    direct, albedo, indirect = half_lit_room()
+    metering = by_default(direct, albedo, indirect, daylight=False)
+    mask = white_point.light_mask(direct, albedo, no_emission(), None, None, TUNABLES)
+    np.testing.assert_array_equal(metering.white, white_point.estimate_white(direct, albedo, mask, TUNABLES))
+
+
+def test_AC_31_5_with_no_total_light_the_direct_white_is_kept():
+    direct, albedo, indirect = half_lit_room()
+    indirect[:] = np.nan
+    metering = by_default(direct, albedo, indirect, daylight=True)
+    assert metering.white_direct is not None
+    np.testing.assert_array_equal(metering.white, metering.white_direct)
+
+
+def test_AC_31_5_the_switch_off_gives_the_24_Nov_rule():
+    """Review Focus 5: `whitePoint.dayFollowsTotal` false is renderer 0.9.0's W exactly."""
+    off = {**TUNABLES, "whitePoint": {**TUNABLES["whitePoint"], "dayFollowsTotal": False}}
+    direct, albedo, indirect = half_lit_room()
+    metering = by_default(direct, albedo, indirect, daylight=True, tunables=off)
+    mask = white_point.light_mask(direct, albedo, no_emission(), None, None, off)
+    total, candidates = white_point._total_light(direct, indirect, albedo, mask, off)
+    w_d = white_point.estimate_white(direct, albedo, mask, off)
+    expected = white_point.sky_bounce_white(w_d, white_point.estimate_white(total, albedo, candidates, off), off)
+    np.testing.assert_array_equal(metering.white, expected)
+    bounce_only = by_default(np.zeros_like(direct), albedo, indirect, daylight=True, tunables=off)
+    assert bounce_only.white is None  # 0.9.0: no direct light, no balance

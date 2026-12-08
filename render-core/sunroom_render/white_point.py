@@ -9,12 +9,15 @@ sun patch counts more without deciding alone (never sum(S) / sum(A), which puts 
 denominator only). Only pixels that are not sky-seen, not unlit, not a lamp face and whose albedo's lowest channel is
 above `tone.albedoFloor` count (`light_mask`).
 
-By day W also counts the sky's bounced light (`sky_bounce_white`): W_t is the same weighted mean of
-t = (DIRECT_DIFFUSE + INDIRECT_DIFFUSE) / A over the near-neutral pixels (`neutral_mask`; `total_light_region`), and W
-moves from W_d only toward a higher correlated colour temperature, keeping W_d's Duv, only while W_t's Duv is near
-W_d's, and at most `tone.skyBounceMoveMax` in CIE 1960 uv: a warm bounce (wood, lamps) or a tinted one (a green or
-magenta room) leaves W = W_d, and a blue room's bounce, which has the sky's chromaticity, moves W no further than the
-cap. At night there is no sky to bounce, so W = W_d exactly.
+By day the picture is balanced to the light that lights the room (Suhayb, 8 Dec 2026; BL-158): W = W_t, the same
+weighted mean of t = (DIRECT_DIFFUSE + INDIRECT_DIFFUSE) / A over the near-neutral pixels (`neutral_mask`;
+`total_light_region`), the white point of all the light on the visible surfaces, direct and bounced. It is computed
+whether or not there is direct light to measure W_d on, so a room lit only by bounce is balanced too; W_d is the
+fallback when W_t cannot be measured. This is adaptation, not a correction of the light: a green lawn's bounce is
+balanced away by the degree D, not removed. With `whitePoint.dayFollowsTotal` false the 24 Nov rule applies instead
+(`sky_bounce_white`): W moves from W_d only toward a higher correlated colour temperature, keeping W_d's Duv, only
+while W_t's Duv is near W_d's, and at most `tone.skyBounceMoveMax` in CIE 1960 uv. At night W = W_d exactly: the
+lamps keep their author's colour.
 
 The meter reads the light falling on those surfaces: the log-average of Y(white-balanced radiance) / Y(albedo) over the
 same mask, white-balanced to the final W, times GREY_CARD, so it is in grey-card units: an 18 % card under the measured
@@ -184,15 +187,20 @@ def meter(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, r
     """The white point and the incident reading of one image. W_d is estimate_white of `direct` over light_mask. When
     `daylight` (the scene's sun is on) and `indirect` (INDIRECT_DIFFUSE) is given, W_t is estimate_white of the total
     light over the near-neutral pixels with a finite indirect light, so it is weighted over exactly
-    total_light_region's pixels, and W = sky_bounce_white(W_d, W_t); otherwise W = W_d. The reading is
+    total_light_region's pixels, whether or not W_d exists, and W = W_t (`whitePoint.dayFollowsTotal`; W_d when W_t is
+    None), or sky_bounce_white(W_d, W_t) with the switch off; otherwise W = W_d. The reading is
     GREY_CARD x exp(mean(log(max(Y(adapt(radiance, W, D)) / Y(albedo), tone.luminanceFloor)))) over the light mask,
     D = `tone.whiteBalanceDegree` (no white point: unadapted), where the radiance is finite; None when the mask holds
     less than `tone.meterMinShare` of the image."""
     mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables)
     white_direct = white = estimate_white(direct, albedo, mask, tunables)
-    if daylight and indirect is not None and white_direct is not None:
+    if daylight and indirect is not None:
         total, candidates = _total_light(direct, indirect, albedo, mask, tunables)
-        white = sky_bounce_white(white_direct, estimate_white(total, albedo, candidates, tunables), tunables)
+        white_total = estimate_white(total, albedo, candidates, tunables)  # on its own: a bounce-lit view has no W_d
+        if tunables["whitePoint"]["dayFollowsTotal"]:
+            white = white_direct if white_total is None else white_total
+        else:  # the 24 Nov rule (renderer 0.9.0), kept for the comparison runs until the verdict on W_t
+            white = sky_bounce_white(white_direct, white_total, tunables)
     pixels = int(np.count_nonzero(mask))
     if not _enough(mask, tunables):
         return Metering(white, None, pixels, white_direct)

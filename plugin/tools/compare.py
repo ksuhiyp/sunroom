@@ -887,14 +887,16 @@ def _mark(value, bar, absolute=False) -> dict:
 
 
 def _measure_layers(folder: Path):
-    """(direct, albedo, emission, indirect) of a case's gpu/measure.npz, or None when it has none. `indirect` is None
-    in a measure.npz of renderer 0.4.0, which has no such layer."""
+    """(direct, albedo, emission, indirect, glass) of a case's gpu/measure.npz, or None when it has none. `indirect` is
+    None in a measure.npz of renderer 0.4.0, which has no such layer; `glass` (the pixels seen through glass, BL-157) is
+    None in one before renderer 0.10.0 or of a scene that draws no glass, which is then measured as before."""
     path = folder / "gpu" / MEASURE
     if not path.is_file():
         return None
     with np.load(path, allow_pickle=False) as layers:
         return (layers["direct"], layers["albedo"], layers["emission"],
-                layers["indirect"] if "indirect" in layers.files else None)
+                layers["indirect"] if "indirect" in layers.files else None,
+                layers["glass"] if "glass" in layers.files else None)
 
 
 def dot_figures(rgb8, albedo=None) -> dict:
@@ -1192,12 +1194,13 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
             if sun.get(case):
                 summary["cw1"][case] = None
             continue
-        direct, albedo, emission, indirect = layers
+        direct, albedo, emission, indirect, glass = layers
         daylight = bool(sun.get(case))
         if daylight and indirect is None:
             summary["notes"].append(f"{case}: {MEASURE} has no indirect layer (renderer before 0.5.0): CW1 and the "
                                     "measured white point use the direct light only")
-        mask = white_point.light_mask(direct, albedo, emission, image.sky_mask, image.unlit_mask, tunables)
+        mask = white_point.light_mask(direct, albedo, emission, image.sky_mask, image.unlit_mask, tunables,
+                                      glass_mask=white_point.white_glass(glass, tunables))
         y_direct = direct @ colorimetry.REC709_Y
         median = float(np.median(y_direct[mask])) if mask.any() else math.inf
         excluded = (emission > 0).any(axis=-1) | (y_direct > SUN_PATCH_FACTOR * median)
@@ -1213,13 +1216,13 @@ def _look_checks(summary: dict, run: Path, tunables: dict, gpu: dict, images: di
             summary["whitePoint"][case]["sensitivity"] = white_point_sensitivity(direct, albedo, mask, tunables)
             summary["whitePoint"][case]["measured"] = _measured_white(
                 white_point.meter(direct, albedo, emission, image.radiance, image.sky_mask, image.unlit_mask, tunables,
-                                  indirect=indirect, daylight=daylight), indirect is not None)
+                                  indirect=indirect, daylight=daylight, glass_mask=glass), indirect is not None)
         if daylight:
             # CW1 is read where the white point is: the near-neutral pixels W is measured on under the total light
             # (white_point.total_light_region); with no indirect layer, under the direct light alone
             region = white_point.total_light_region(
                 direct, np.zeros_like(direct) if indirect is None else indirect, albedo, emission, image.sky_mask,
-                image.unlit_mask, tunables)
+                image.unlit_mask, tunables, glass_mask=glass)
             value = None
             if w is not None and region.any():
                 without = _chroma_of_mean(tone.display(image, 0.0, unbalanced)[0], region)

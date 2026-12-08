@@ -337,9 +337,10 @@ class _Case:
         if self.image.white_point is not None and measure.is_file():
             with np.load(measure, allow_pickle=False) as layers:
                 direct, albedo, emission = layers["direct"], layers["albedo"], layers["emission"]
+                glass = layers["glass"] if "glass" in layers.files else None  # renderer 0.10.0 (BL-157)
             from sunroom_render import white_point
             mask = white_point.light_mask(direct, albedo, emission, self.image.sky_mask, self.image.unlit_mask,
-                                          tunables)
+                                          tunables, glass_mask=white_point.white_glass(glass, tunables))
             self.sensitivity = compare.white_point_sensitivity(direct, albedo, mask, tunables)
 
     def _matched(self, image: LinearImage) -> float | None:

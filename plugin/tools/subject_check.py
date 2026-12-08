@@ -21,6 +21,7 @@ LOOKED = ("wall", "floor", "glass", "mirror", "metal", "wood", "fabric", "sheer-
 KINDS = MEASURED + LOOKED
 
 SKY = 0.5  # a pixel with sky_mask at least this shows the sky (the same line the look checks draw)
+GLASS = 0.5  # a pixel with the glass layer at least this is seen through glass (whitePoint.covered's line, BL-157)
 REC709 = np.array([0.2126, 0.7152, 0.0722])  # Rec. 709 luminance weights
 CROP_FOLDER = "look/boxes"  # where verdict_page.py writes each box's crop, under the run folder
 
@@ -29,13 +30,15 @@ CROP_FOLDER = "look/boxes"  # where verdict_page.py writes each box's crop, unde
 class Layers:
     """A case's layers: `direct`, `albedo` and `emission` are (height, width, 3) linear float32, `sky_mask` is (height,
     width) or None for a case with no sky layer, `size` is the image's (width, height) and `sun` the package's
-    `environment.sun.enabled`. The radiance is not kept: nothing here reads it beyond its size."""
+    `environment.sun.enabled`; `glass` (height, width) is measure.npz's glass layer (renderer 0.10.0, BL-157) or None.
+    The radiance is not kept: nothing here reads it beyond its size."""
     size: tuple[int, int]
     sky_mask: np.ndarray | None
     direct: np.ndarray
     albedo: np.ndarray
     emission: np.ndarray
     sun: bool = True
+    glass: np.ndarray | None = None
 
 
 def load_layers(case_folder: Path) -> Layers:
@@ -47,13 +50,14 @@ def load_layers(case_folder: Path) -> Layers:
         sky_mask = final["sky_mask"] if "sky_mask" in final.files else None
     with np.load(gpu / "measure.npz", allow_pickle=False) as measure:
         direct, albedo, emission = measure["direct"], measure["albedo"], measure["emission"]
+        glass = measure["glass"] if "glass" in measure.files else None
     packages = sorted(gpu.glob("*.sh3d_render.json"))
     if not packages:
         raise FileNotFoundError(f"no *.sh3d_render.json in {gpu}")
     if len(packages) > 1:
         raise ValueError(f"more than one *.sh3d_render.json in {gpu}: {', '.join(path.name for path in packages)}")
     sun = bool(json.loads(packages[0].read_text(encoding="utf-8"))["environment"]["sun"]["enabled"])
-    return Layers((width, height), sky_mask, direct, albedo, emission, sun)
+    return Layers((width, height), sky_mask, direct, albedo, emission, sun, glass)
 
 
 def _luma(rgb: np.ndarray) -> np.ndarray:
@@ -79,10 +83,19 @@ def _sky(layers: Layers) -> np.ndarray:
     return layers.sky_mask >= SKY
 
 
+def _glass(layers: Layers) -> np.ndarray:
+    """Where the camera sees through glass, over the whole frame (all False without a glass layer): what lies behind
+    the glass is not the room's (its sunlit lawn is no sun patch, its white walls no white wall of the room)."""
+    if layers.glass is None:
+        return np.zeros(layers.size[::-1], dtype=bool)
+    return layers.glass >= GLASS
+
+
 def _sun_threshold(layers: Layers, values: dict) -> float:
-    """`sunPatchFactor` times the median direct light over the frame's non-sky pixels (inf when there are none)."""
+    """`sunPatchFactor` times the median direct light over the frame's pixels seen neither as sky nor through glass
+    (inf when there are none)."""
     direct = _luma(layers.direct)
-    direct = direct[~_sky(layers) & np.isfinite(direct)]
+    direct = direct[~_sky(layers) & ~_glass(layers) & np.isfinite(direct)]
     return float(values["sunPatchFactor"] * np.median(direct)) if direct.size else float("inf")
 
 
@@ -112,11 +125,11 @@ def subject_share(kind: str, layers: Layers, box: list[int], values: dict) -> fl
         albedo = _part(layers.albedo, box)
         white = ((_luma(albedo) >= values["whiteAlbedoMin"])
                  & (albedo.max(axis=-1) - albedo.min(axis=-1) <= values["whiteChromaMax"]))
-        return _share(white & ~sky)
+        return _share(white & ~sky & ~_part(_glass(layers), box))
     if not layers.sun:
         return 0.0
     direct = _luma(_part(layers.direct, box))
-    return _share((direct > 0) & (direct >= _sun_threshold(layers, values)))
+    return _share((direct > 0) & (direct >= _sun_threshold(layers, values)) & ~_part(_glass(layers), box))
 
 
 def _whole_frame_share(layers: Layers, box) -> float:

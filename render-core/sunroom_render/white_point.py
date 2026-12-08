@@ -139,13 +139,13 @@ def total_light_region(direct: np.ndarray, indirect: np.ndarray, albedo: np.ndar
     a finite INDIRECT_DIFFUSE and are lit, Y(t / A) above `tone.directLightFloor` x its `whitePoint.topPercentile`
     percentile. All False when too few are near-neutral (`tone.meterMinShare`)."""
     mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables,
-                      glass_mask=_white_glass(glass_mask, tunables))
+                      glass_mask=white_glass(glass_mask, tunables))
     total, candidates = _total_light(direct, indirect, albedo, mask, tunables)
     found = _lit(total, albedo, candidates, tunables)
     return np.zeros(mask.shape, dtype=bool) if found is None else found[2]
 
 
-def _white_glass(glass_mask: np.ndarray | None, tunables: dict) -> np.ndarray | None:
+def white_glass(glass_mask: np.ndarray | None, tunables: dict) -> np.ndarray | None:
     """The glass coverage the white point leaves out: `glass_mask` when `whitePoint.maskGlass`, else None."""
     return glass_mask if tunables["whitePoint"]["maskGlass"] else None
 
@@ -206,7 +206,7 @@ def meter(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, r
     `tone.meterMasksGlass` (two switches: the reading's calibration, `tone.referenceLuminance`, was measured without it).
     `pixels` counts the meter's mask."""
     mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables,
-                      glass_mask=_white_glass(glass_mask, tunables))
+                      glass_mask=white_glass(glass_mask, tunables))
     white_direct = white = estimate_white(direct, albedo, mask, tunables)
     if daylight and indirect is not None:
         total, candidates = _total_light(direct, indirect, albedo, mask, tunables)

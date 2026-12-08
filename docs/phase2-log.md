@@ -4638,3 +4638,90 @@ luminance, the sky picture replaced by its own luminance). Scratch scripts, not 
 Also seen: some off-pack review views have very cool white points, 9,268 to 11,863 K, with direct light 0.3 % to 7 % of
 the measured light (BL-159, open). Next: a short design for BL-157 and BL-158; BL-132 waits for why SunFlow's bounce is
 less green.
+
+## Plan 9: the white point by day follows the bounced light (BL-157, BL-158) (9 Dec 2026)
+
+Renderer 0.10.0 (plan `docs/superpowers/plans/2026-12-08-phase2-plan9-white-point-bounce.md`, Task 7). Every run on the
+installed renderer, RTX 3070 Ti, Standard, 1024 × 768, the 30 packages of `compare\settings-20261206-211743\packages\`
+(`--cases-root`), against the 0.9.0 base `compare\20261207-155642-settings-base`. Runs (slimmed): control
+**`20261209-010800-wp-control`** (`whitePoint.dayFollowsTotal` and `whitePoint.maskGlass` false), new **`20261209-012312-wp-total`**
+(the defaults: W = W_t by day, glass left out of W, the meter unmasked), exposure **`20261209-013535-wp-meter`**
+(`tone.meterMasksGlass` true), **`20261209-014755-wp-draft`** and **`20261209-014914-wp-high`** (three cases).
+
+A first control run, `20261209-000557-wp-control`, was thrown away: a game was running on the GPU (60 % use), the
+renders took 3 to 12 times as long, twelve cases stopped on their time halt with fewer samples, and W moved up to
+0.0041 Δuv from the base, nights included. Rendered again on an idle GPU (the chain watched for the game every 30 s).
+
+**Control (step 2).** Every case's W within 0.00014 Δuv of the base (bar 0.0005), the EV within 0.031, the render
+times equal (reading the glass layer costs nothing measurable); `--summary --previous` base: no mark flips, every
+`nightW` and `noise` mark passes. The switches off reproduce 0.9.0.
+
+**The new run (step 3).** W per case, base → new (Krystek CCT and Duv), the Δuv between them and the EV change
+(`metered_luminance`, stops):
+
+| Case | Before K / Duv | After K / Duv | Δuv | EV |
+| --- | --- | --- | --- | --- |
+| alps-hotel | 4,641 / +0.0011 | 5,524 / +0.0008 | 0.0125 | +0.001 |
+| bedroom-view2 | 6,370 / +0.0008 | 7,927 / +0.0027 | 0.0117 | -0.000 |
+| example7-low-sun | 6,757 / +0.0045 | 8,357 / +0.0070 | 0.0113 | -0.000 |
+| factory-house-view2 | 11,863 / +0.0016 | 8,995 / -0.0031 | 0.0109 | +0.000 |
+| modern-flat-ceiling-off | 6,057 / +0.0023 | 7,073 / +0.0055 | 0.0096 | -0.002 |
+| example7-dusk | 7,542 / +0.0035 | 8,917 / +0.0080 | 0.0091 | +0.001 |
+| example7-pendant-day | 5,523 / +0.0099 | 5,357 / +0.0012 | 0.0090 | -0.000 |
+| factory-house | 5,396 / +0.0010 | 6,059 / +0.0015 | 0.0075 | -0.000 |
+| tiny-flat-35m2 | 6,786 / +0.0056 | 7,198 / +0.0122 | 0.0074 | +0.000 |
+| bedroom | 5,782 / +0.0060 | 5,921 / +0.0018 | 0.0046 | +0.024 |
+| example7-twilight | 6,966 / +0.0036 | 7,456 / +0.0056 | 0.0042 | +0.000 |
+| modern-office | 6,023 / +0.0006 | 6,405 / +0.0016 | 0.0038 | +0.001 |
+| example7-dof | 5,117 / +0.0027 | 5,035 / -0.0001 | 0.0031 | -0.002 |
+| modern-flat | 6,956 / +0.0026 | 6,945 / +0.0051 | 0.0025 | -0.001 |
+| example7-panorama | 5,555 / +0.0029 | 5,553 / +0.0011 | 0.0018 | -0.000 |
+| modern-office-view2 | 5,680 / +0.0007 | 5,833 / +0.0008 | 0.0017 | +0.001 |
+| example7 | 5,073 / +0.0016 | 5,006 / +0.0003 | 0.0016 | -0.000 |
+| modern-office-view2-night | 9,296 / +0.0050 | 8,996 / +0.0050 | 0.0014 | +0.009 |
+| rent-A9 | 4,928 / +0.0012 | 4,851 / +0.0012 | 0.0012 | -0.010 |
+| example7-lamps-day | 4,802 / +0.0010 | 4,798 / -0.0001 | 0.0011 | +0.000 |
+| modern-office-night | 9,429 / +0.0055 | 9,326 / +0.0057 | 0.0005 | +0.029 |
+| bedroom-view2-night | 9,268 / +0.0052 | 9,245 / +0.0055 | 0.0003 | +0.001 |
+| example7-lamps-night | 4,684 / +0.0058 | 4,677 / +0.0058 | 0.0001 | +0.035 |
+| example7-night | 4,833 / +0.0054 | 4,827 / +0.0054 | 0.0001 | +0.001 |
+| bedroom-night | 5,022 / +0.0064 | 5,023 / +0.0063 | 0.0000 | +0.001 |
+| modern-flat-night-ceiling-off | 5,778 / +0.0037 | 5,777 / +0.0037 | 0.0000 | -0.000 |
+| modern-flat-night | 6,419 / +0.0032 | 6,420 / +0.0032 | 0.0000 | +0.000 |
+| alps-hotel-lamps-night | 4,297 / +0.0074 | 4,297 / +0.0074 | 0.0000 | -0.003 |
+| factory-house-night | 4,312 / +0.0077 | 4,312 / +0.0077 | 0.0000 | -0.009 |
+| factory-house-view2-night | 11,610 / +0.0017 | 11,609 / +0.0017 | 0.0000 | -0.000 |
+
+Night cases move at most 0.0014 (`modern-office-view2-night`: glass is left out of W at night too); the day cases move
+up to 0.0125 (`alps-hotel`, 4,641 → 5,524 K). The marks that flip against the base (`--summary --previous` base, today's
+tunables for both): `wallB:example7-dusk` now passes (−10.66 → −6.61, bar −8); `wallB:example7-twilight` still fails
+(−9.86 → −8.005); `wallB:example7-low-sun` −7.06 → −0.22 (passes both). TM5 fails on `example7-low-sun` (2.72 → 1.72,
+bar 2 to 25; accepted on 30 Nov at 1.93), `tiny-flat-35m2` (2.93 → 1.93) and `example7-panorama` (24.41 → 25.08): the
+black point moves with the white balance. CW1 (reported, not evidence: it is measured on the region W is now taken from):
+`bedroom-view2`, `factory-house-view2` and `rent-A9` now pass, `modern-office-view2` now fails (0.10 → 0.55, bar 0.25).
+Of the marks `tone.skyBounceMoveMax` was kept for (evidence `compare\20261206-235630-settings-sky-bounce`):
+`whiteWall:example7-low-sun` fails before and after, `wallB:example7-low-sun` passes, `cw1:rent-A9` now passes and
+`cw1:modern-office-view2` now fails: that flip goes to Suhayb. Every `nightW` and `noise` mark passes.
+
+**Exposure (step 4).** The median incident reading of the golden day cases (example7, modern-flat, tiny-flat-35m2,
+alps-hotel): base 124.14, new 124.11, with the meter's glass masked **107.95**, 0.20 EV under `tone.referenceLuminance`
+124.09: outside the plan's 0.1 EV. Masking the glass lowers the day readings (example7 −0.24 EV, the pendant −0.36,
+modern-office-view2 −0.41) and raises the night ones (+0.03 to +0.11), so with the reference re-measured to 107.95 the
+day exposure stays on the median and the nights come out 0.2 to 0.3 EV darker: `b:example7-night` (0.31, under its band
+0.35 to 0.70) would fall further, `b:modern-flat-night` (0.704, just over) would come back inside. The switch's W is
+unchanged (0.00019 Δuv). Left false pending Suhayb's choice.
+
+**Twilight (step 5).** W along example7 → low sun → dusk → twilight → night, base: 5,073 → 6,757 → 7,542 → 6,966 →
+4,833 K (Δuv between neighbours 0.0186, 0.0060, 0.0042, 0.0241); new: 5,006 → 8,357 → 8,917 → 7,456 → 4,827 K (0.0309,
+0.0031, 0.0090, 0.0280). Alps Hotel by day against its lamps at night: 0.0090 base, 0.0203 new.
+
+**Draft against High (step 5).** Δuv of W between the presets: example7 0.0023, tiny-flat-35m2 0.0031,
+example7-pendant-day 0.0054 (5,634 K Draft, 5,215 K High): at Draft's 16 samples the glass layer reads 0.83 to 0.89 on
+glass (Task 1), so a tenth of the glass pixels stay in W, the cost the D1 ruling named.
+
+**The hue sweep (Task 6, `plugin/tools/hue_sweep.py`).** W of a near-neutral room (albedo 0.8) under three lights
+(4,600 K, D65, 6,500 K) with a bounce of 16 hues carrying 2 to 90 % of its light, 240 rows. Under the 24 Nov rule no
+row moves W more than 0.010 from its light (the cap). Under W = W_t 154 rows do, up to 0.218 (navy, 90 %): navy from a
+2 % bounce; blue, magenta and red from 10 %; pale blue, cyan, teal, mint, purple, green, olive, yellow-green, pink, wood
+and yellow from 30 %; sage from 60 %. W = W_t follows a coloured room as far as its bounce goes: whether that looks
+right is Suhayb's blind pick (Task 8).

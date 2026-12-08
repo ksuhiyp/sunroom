@@ -4605,3 +4605,36 @@ White points (CCT, Duv) 0.8.x → 0.9.0: example7 4,861 → 5,073 K; low sun 7,4
 next steps: `docs/decisions.md`, 7 Dec 2026 (white balance kept). The subset page was built with a scratch wrapper that
 skips the bank's coverage checks; its first build reused the dry run's run name, so the page loaded the 6 Dec answers
 from the browser's storage (BL-156).
+
+## Plan 9: the off-locus white points diagnosed (8 Dec 2026)
+
+Why Example7's pendant view by day (W 5,523 K, Duv +0.0099) and Tiny Flat (6,786 K, +0.0056) sit off the locus. Read
+from the settings review's base run `compare\20261207-155642-settings-base` (renderer 0.9.0; `final.npz`,
+`measure.npz`, the packages), with `white_point.py`'s own functions; then three Tiny Flat renders at `--seed 7`
+in `compare\diag-wp-20261208-184932\` (the package as exported, the ground texture replaced by a grey of its mean
+luminance, the sky picture replaced by its own luminance). Scratch scripts, not kept.
+
+1. **Through glass (BL-157).** Behind window glass LuxCore's `ALBEDO` blends the outdoor surface with the room
+   reflected in the glass (Tiny Flat's window shows the reflected paintings), while `DIRECT_DIFFUSE` carries the
+   sunlit surface, so DIRECT / ALBEDO keeps the grass's green: Duv +0.02 to +0.05 there. The pendant view's door
+   glass covers about 8 % of the pixels and 22 % of W_d's weight; leaving the door out moves W_d from +0.0099 to
+   +0.0057. The same sun seen with no glass reads +0.001. The window and door glass is neutral grey (0.82), so it is
+   not a tint.
+2. **Scant direct light (BL-158).** On the pendant view's walls and ceiling direct light is about 0.1 % of the light
+   (Y 0.4 against 350); what direct there is comes mostly from the lamps' SH3D colours (Duv +0.006 to +0.010). The
+   bounce is 5,316 K, +0.001, and the sky-bounce rule only moves W toward a higher CCT, so W stays at W_d (6,301 K,
+   +0.0057 without the door). The walls come out at Duv −0.006 (warm, faintly pink), SunFlow's and YafaRay's at +0.005.
+3. **The lawn (BL-132).** Tiny Flat's ground texture is saturated grass (linear mean 0.078, 0.135, 0.011):
+
+   | Variant | W_d | Bounce on the back wall (indirect / A) | Back wall in `final.png` |
+   | --- | --- | --- | --- |
+   | as exported | 6,295 K +0.0056 | 7,130 K +0.0101 | 6,224 K +0.0117 |
+   | ground grey | 5,865 K +0.0017 | 7,444 K +0.0048 | 6,257 K +0.0095 |
+   | sky picture neutral | 6,221 K +0.0056 | 5,550 K +0.0077 | 5,338 K +0.0094 |
+
+   SunFlow and YafaRay: the back wall +0.0049 (sRGB white is +0.0033). The rest of the green with a grey ground is
+   partly the cream paint (albedo 0.84, 0.83, 0.71) and partly the 24 Nov rule (W does not follow a tinted bounce).
+
+Also seen: some off-pack review views have very cool white points, 9,268 to 11,863 K, with direct light 0.3 % to 7 % of
+the measured light (BL-159, open). Next: a short design for BL-157 and BL-158; BL-132 waits for why SunFlow's bounce is
+less green.

@@ -52,16 +52,18 @@ class Metering:
 
 
 def light_mask(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, sky_mask: np.ndarray | None,
-               unlit_mask: np.ndarray | None, tunables: dict) -> np.ndarray:
+               unlit_mask: np.ndarray | None, tunables: dict, *, glass_mask: np.ndarray | None = None) -> np.ndarray:
     """(height, width) booleans: the pixels the white point and the meter read. A pixel is kept when S and A are
-    finite, its sky and unlit coverage (whichever masks are given) are below `whitePoint.covered`, every EMISSION channel is
-    exactly 0 (no lamp face) and its albedo's lowest channel is above `tone.albedoFloor` (a luminance floor would let a
-    saturated red through, whose blue ratio is noise)."""
+    finite, its sky, unlit and glass coverage (whichever masks are given) are below `whitePoint.covered`, every EMISSION
+    channel is exactly 0 (no lamp face) and its albedo's lowest channel is above `tone.albedoFloor` (a luminance floor
+    would let a saturated red through, whose blue ratio is noise). A surface seen through glass (`glass_mask`, BL-157)
+    is left out because LuxCore's ALBEDO there blends it with the room reflected in the glass, so S / A is not the
+    light's colour; whether the caller passes it is the caller's switch (`meter`)."""
     floor = tunables["tone"]["albedoFloor"]
     covered = tunables["whitePoint"]["covered"]
     keep = (albedo[..., 0] > floor) & (albedo[..., 1] > floor) & (albedo[..., 2] > floor)  # NaN is not above it
     keep &= np.isfinite(albedo @ _ONES) & np.isfinite(direct @ _ONES)  # a NaN or infinite channel spoils the sum
-    for coverage in (sky_mask, unlit_mask):
+    for coverage in (sky_mask, unlit_mask, glass_mask):
         if coverage is not None:
             keep &= coverage < covered  # a NaN coverage is not below: left out
     if emission is not None:
@@ -130,15 +132,22 @@ def _total_light(direct: np.ndarray, indirect: np.ndarray, albedo: np.ndarray, m
 
 
 def total_light_region(direct: np.ndarray, indirect: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None,
-                       sky_mask: np.ndarray | None, unlit_mask: np.ndarray | None, tunables: dict) -> np.ndarray:
+                       sky_mask: np.ndarray | None, unlit_mask: np.ndarray | None, tunables: dict, *,
+                       glass_mask: np.ndarray | None = None) -> np.ndarray:
     """(height, width) booleans: the pixels W_t is measured on, exactly those `meter` weights: light_mask's pixels
-    that are near-neutral (neutral_mask), have a finite INDIRECT_DIFFUSE and are lit, Y(t / A) above
-    `tone.directLightFloor` x its `whitePoint.topPercentile` percentile. All False when too few are near-neutral
-    (`tone.meterMinShare`)."""
-    mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables)
+    (the glass left out when `whitePoint.maskGlass`, as for the white point) that are near-neutral (neutral_mask), have
+    a finite INDIRECT_DIFFUSE and are lit, Y(t / A) above `tone.directLightFloor` x its `whitePoint.topPercentile`
+    percentile. All False when too few are near-neutral (`tone.meterMinShare`)."""
+    mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables,
+                      glass_mask=_white_glass(glass_mask, tunables))
     total, candidates = _total_light(direct, indirect, albedo, mask, tunables)
     found = _lit(total, albedo, candidates, tunables)
     return np.zeros(mask.shape, dtype=bool) if found is None else found[2]
+
+
+def _white_glass(glass_mask: np.ndarray | None, tunables: dict) -> np.ndarray | None:
+    """The glass coverage the white point leaves out: `glass_mask` when `whitePoint.maskGlass`, else None."""
+    return glass_mask if tunables["whitePoint"]["maskGlass"] else None
 
 
 def sky_bounce_white(white_direct: np.ndarray | None, white_total: np.ndarray | None,
@@ -183,7 +192,8 @@ def sky_bounce_white(white_direct: np.ndarray | None, white_total: np.ndarray | 
 
 def meter(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, radiance: np.ndarray,
           sky_mask: np.ndarray | None, unlit_mask: np.ndarray | None, tunables: dict, *,
-          indirect: np.ndarray | None = None, daylight: bool = False) -> Metering:
+          indirect: np.ndarray | None = None, daylight: bool = False,
+          glass_mask: np.ndarray | None = None) -> Metering:
     """The white point and the incident reading of one image. W_d is estimate_white of `direct` over light_mask. When
     `daylight` (the scene's sun is on) and `indirect` (INDIRECT_DIFFUSE) is given, W_t is estimate_white of the total
     light over the near-neutral pixels with a finite indirect light, so it is weighted over exactly
@@ -191,8 +201,12 @@ def meter(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, r
     None), or sky_bounce_white(W_d, W_t) with the switch off; otherwise W = W_d. The reading is
     GREY_CARD x exp(mean(log(max(Y(adapt(radiance, W, D)) / Y(albedo), tone.luminanceFloor)))) over the light mask,
     D = `tone.whiteBalanceDegree` (no white point: unadapted), where the radiance is finite; None when the mask holds
-    less than `tone.meterMinShare` of the image."""
-    mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables)
+    less than `tone.meterMinShare` of the image. `glass_mask` (height, width), the share of each pixel seen through
+    glass, or None: the white point's mask leaves those pixels out when `whitePoint.maskGlass`, the meter's when
+    `tone.meterMasksGlass` (two switches: the reading's calibration, `tone.referenceLuminance`, was measured without it).
+    `pixels` counts the meter's mask."""
+    mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables,
+                      glass_mask=_white_glass(glass_mask, tunables))
     white_direct = white = estimate_white(direct, albedo, mask, tunables)
     if daylight and indirect is not None:
         total, candidates = _total_light(direct, indirect, albedo, mask, tunables)
@@ -201,6 +215,9 @@ def meter(direct: np.ndarray, albedo: np.ndarray, emission: np.ndarray | None, r
             white = white_direct if white_total is None else white_total
         else:  # the 24 Nov rule (renderer 0.9.0), kept for the comparison runs until the verdict on W_t
             white = sky_bounce_white(white_direct, white_total, tunables)
+    if glass_mask is not None and tunables["whitePoint"]["maskGlass"] != tunables["tone"]["meterMasksGlass"]:
+        mask = light_mask(direct, albedo, emission, sky_mask, unlit_mask, tunables,
+                          glass_mask=glass_mask if tunables["tone"]["meterMasksGlass"] else None)
     pixels = int(np.count_nonzero(mask))
     if not _enough(mask, tunables):
         return Metering(white, None, pixels, white_direct)

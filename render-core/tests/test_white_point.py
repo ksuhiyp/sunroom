@@ -603,3 +603,118 @@ def test_AC_31_5_the_switch_off_gives_the_24_Nov_rule():
     np.testing.assert_array_equal(metering.white, expected)
     bounce_only = by_default(np.zeros_like(direct), albedo, indirect, daylight=True, tunables=off)
     assert bounce_only.white is None  # 0.9.0: no direct light, no balance
+
+
+# ---- Plan 9 (8 Dec 2026, BL-157): pixels seen through glass are left out (spec "The glass mask, two switches") ----
+
+def glazed_room():
+    """half_lit_room with a block (rows 8 to 23, columns 8 to 39) whose DIRECT/ALBEDO is green: the lawn seen through a
+    window, as LuxCore's blended ALBEDO gives it. Returns (direct, albedo, indirect, block)."""
+    direct, albedo, indirect = half_lit_room()
+    block = np.zeros((N, N), dtype=bool)
+    block[8:24, 8:40] = True
+    albedo[block] = (0.10, 0.14, 0.08)  # above `tone.albedoFloor`, so only the glass mask can leave it out
+    direct[block] = np.float32([500, 840, 60]) * ramp()[block]
+    return direct, albedo, indirect, block
+
+
+def switches(mask_glass, meter_masks_glass, base=TUNABLES):
+    return {**base, "whitePoint": {**base["whitePoint"], "maskGlass": mask_glass},
+            "tone": {**base["tone"], "meterMasksGlass": meter_masks_glass}}
+
+
+def glazed_meter(direct, albedo, indirect, glass, tunables, daylight=True, radiance=None):
+    radiance = direct + indirect if radiance is None else radiance
+    return white_point.meter(direct, albedo, no_emission(), radiance, None, None, tunables, indirect=indirect,
+                             daylight=daylight, glass_mask=glass)
+
+
+def test_AC_13_1_a_pixel_seen_through_glass_is_left_out():
+    direct, albedo, indirect, block = glazed_room()
+    on = switches(True, False)
+    for daylight in (False, True):
+        expected_mask = white_point.light_mask(direct, albedo, no_emission(), None, None, on) & ~block
+        if daylight:
+            total, candidates = white_point._total_light(direct, indirect, albedo, expected_mask, on)
+            expected = white_point.estimate_white(total, albedo, candidates, on)
+        else:
+            expected = white_point.estimate_white(direct, albedo, expected_mask, on)
+        glass = np.where(block, np.float32(0.6), np.float32(0))
+        np.testing.assert_allclose(glazed_meter(direct, albedo, indirect, glass, on, daylight).white, expected,
+                                   atol=1e-6)
+        thin = np.where(block, np.float32(0.4), np.float32(0))  # under `whitePoint.covered`: it counts
+        counted = glazed_meter(direct, albedo, indirect, None, on, daylight).white
+        np.testing.assert_array_equal(glazed_meter(direct, albedo, indirect, thin, on, daylight).white, counted)
+        assert colorimetry.delta_uv(counted, expected) > BAR  # the green block mattered
+
+
+def test_AC_13_1_junk_under_the_glass_changes_nothing():
+    """Metamorphic: whatever the layers hold under a glass-covered pixel, W and the reading are the same."""
+    direct, albedo, indirect, block = glazed_room()
+    glass = np.where(block, np.float32(1), np.float32(0))
+    both = switches(True, True)
+    results = []
+    for seed in (1, 2):
+        rng = np.random.default_rng(seed)
+        layers = [layer.copy() for layer in (direct, albedo, indirect, direct + indirect)]
+        for layer in layers:
+            layer[block] = rng.uniform(0, 1000, (block.sum(), 3)).astype(np.float32)
+        d, a, i, r = layers
+        results.append(glazed_meter(d, a, i, glass, both, radiance=r))
+    np.testing.assert_array_equal(results[0].white, results[1].white)
+    assert results[0].luminance == results[1].luminance and results[0].luminance is not None
+
+
+def test_AC_13_1_the_meter_switch_is_separate():
+    direct, albedo, indirect, block = glazed_room()
+    glass = np.where(block, np.float32(1), np.float32(0))
+    white_only = glazed_meter(direct, albedo, indirect, glass, switches(True, False))
+    meter_only = glazed_meter(direct, albedo, indirect, glass, switches(False, True))
+    neither = glazed_meter(direct, albedo, indirect, glass, switches(False, False))
+    both = glazed_meter(direct, albedo, indirect, glass, switches(True, True))
+    np.testing.assert_array_equal(white_only.white, both.white)  # the white point leaves the block out
+    np.testing.assert_array_equal(meter_only.white, neither.white)  # ... only with its own switch
+    assert colorimetry.delta_uv(white_only.white, neither.white) > BAR
+    # the reading, with the same W, follows only the meter's switch
+    light = colorimetry.adapt((direct + indirect).reshape(-1, 3), white_only.white, D) @ colorimetry.REC709_Y
+    ratio = np.maximum(light / (albedo.reshape(-1, 3) @ colorimetry.REC709_Y), TUNABLES["tone"]["luminanceFloor"])
+    masked = white_point.GREY_CARD * np.exp(np.log(ratio[~block.ravel()]).mean())
+    unmasked = white_point.GREY_CARD * np.exp(np.log(ratio).mean())
+    assert both.luminance == pytest.approx(masked, rel=1e-5)
+    assert white_only.luminance == pytest.approx(unmasked, rel=1e-5)
+    assert both.pixels == N * N - block.sum() and white_only.pixels == N * N
+    assert masked != pytest.approx(unmasked, rel=1e-3)
+
+
+def test_AC_13_1_all_glass_gives_no_white_and_no_reading():
+    """Review Focus 2: a view that is all glass gives no W and no reading, not a W from a few noisy pixels."""
+    direct, albedo, indirect, _ = glazed_room()
+    glass = np.ones((N, N), dtype=np.float32)
+    metering = glazed_meter(direct, albedo, indirect, glass, switches(True, True))
+    assert metering.white is None and metering.luminance is None and metering.white_direct is None
+
+
+def test_AC_13_1_no_glass_layer_measures_as_before():
+    """Review Focus 3: no glass layer (every job and run before renderer 0.10.0) measures exactly as without the keyword."""
+    direct, albedo, indirect, _ = glazed_room()
+    both = switches(True, True)
+    for daylight in (False, True):
+        old = white_point.meter(direct, albedo, no_emission(), direct + indirect, None, None, both, indirect=indirect,
+                                daylight=daylight)
+        new = glazed_meter(direct, albedo, indirect, None, both, daylight)
+        np.testing.assert_array_equal(new.white, old.white)
+        assert new.luminance == old.luminance and new.pixels == old.pixels
+    region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, both)
+    np.testing.assert_array_equal(
+        white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, both, glass_mask=None), region)
+
+
+def test_AC_13_1_the_total_light_region_follows_the_white_points_switch():
+    direct, albedo, indirect, block = glazed_room()
+    glass = np.where(block, np.float32(1), np.float32(0))
+    region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, switches(True, False),
+                                            glass_mask=glass)
+    assert not region[block].any()
+    kept = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, switches(False, True),
+                                          glass_mask=glass)
+    assert kept[block].all()

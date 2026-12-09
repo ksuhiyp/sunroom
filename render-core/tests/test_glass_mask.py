@@ -138,3 +138,23 @@ def test_AC_13_1_the_glass_layer_takes_the_lawns_green_out_of_w_d(glazed):
     masked, unmasked = colorimetry.cct_duv(direct_white(light.glass))[1], colorimetry.cct_duv(direct_white(None))[1]
     assert masked < 0.002
     assert unmasked > masked + 0.0015  # the blend: green through the glass
+
+
+def test_AC_13_1_a_sample_starved_glass_layer_is_closed():
+    """Final review, Important 1: at a few samples MATERIAL_ID misses 11 to 42 % of the glass pixels (spike D1), and a
+    missed pixel would stay in W at full weight, so in a mostly-glass view the leaks decide W. The layer is closed with
+    a 3 x 3 maximum: every glass pixel of a thinned region is masked again, and nothing beyond a one-pixel rim."""
+    import numpy as np
+    from sunroom_render.engine import close_glass_layer
+
+    rng = np.random.default_rng(7)
+    truth = np.zeros((48, 64), dtype=np.float32)
+    truth[10:40, 8:56] = 1
+    thinned = truth * (rng.random(truth.shape) > 0.15)
+    closed = close_glass_layer(thinned)
+    assert closed.dtype == np.float32 and closed.shape == truth.shape
+    assert closed[truth == 1].min() == 1
+    rim = np.zeros_like(truth, dtype=bool)
+    rim[9:41, 7:57] = True
+    assert not closed[~rim].any()
+    np.testing.assert_array_equal(close_glass_layer(np.zeros((4, 5), np.float32)), np.zeros((4, 5), np.float32))

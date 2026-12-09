@@ -849,8 +849,20 @@ def read_light_layers(film, glass: bool = False) -> LightLayers:
     if glass:
         ids = np.empty((height, width), dtype=np.uint32)
         film.GetOutputUInt(pyluxcore.FilmOutputType.MATERIAL_ID, ids)
-        layers.append(np.ascontiguousarray((ids[::-1] == GLASS_ID).astype(np.float32)))
+        layers.append(close_glass_layer((ids[::-1] == GLASS_ID).astype(np.float32)))
     return LightLayers(*layers)
+
+
+def close_glass_layer(layer: np.ndarray) -> np.ndarray:
+    """The glass layer (height, width, 0 or 1) closed with a 3 x 3 maximum. MATERIAL_ID holds one hit's id per pixel,
+    and at a few samples it misses part of the glass (spike D1: 0.58 of the glass at 4 samples, 0.83 to 0.89 at 16,
+    readings, not a documented rule); a missed pixel would stay in the white point at full weight, so in a view that is
+    mostly glass the leaks would decide W. Closed, a glass pixel is missed only when it and its 8 neighbours all are
+    (about 1e-8 at 0.85), at the cost of a one-pixel rim round each pane (its frame). float32, contiguous."""
+    padded = np.pad(layer, 1)
+    height, width = layer.shape
+    closed = np.max([padded[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)], axis=0)
+    return np.ascontiguousarray(closed, dtype=np.float32)
 
 
 def unlit_film_outputs(first: int, folder: Path) -> dict[str, object]:

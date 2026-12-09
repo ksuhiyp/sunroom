@@ -155,6 +155,25 @@ Added 9 Dec 2026 by Suhayb's ruling (“yes”, fix 1) after Task 4. On the GPU,
 
 ---
 
+### Task 5a: The contact shadow measured with and without the furniture
+
+Added 9 Dec 2026 after Task 5's review: a dip read between two image-space boxes carries the floor's own gradient (±15 to 25 %), so Task 5's totals are not a measurement; its compact-source dips (0.09 to 0.27) stand.
+
+**Files:**
+- Modify: `plugin/tools/light_groups.py` (a `strip` command), `plugin/tools/contact_boxes.json`, `plugin/tools/test_light_groups_report.py`, `docs/phase2-log.md`, `docs/decisions.md`
+
+**Interfaces:**
+- `light_groups.py strip PACKAGE --node NAME[,NAME...] --out DIR` writes a copy of the package without those glb nodes (their meshes no longer drawn), with `gltf.sha256` updated; nothing else changes. `contact_boxes.json` gains per case `"strip": [node names]` (the piece over the under box) and `"seen"`.
+- `report` gains `--without FOLDER`: per case and group, `shade` = (light ÷ albedo with the piece) ÷ (without), over the under box's pixels, mean over seeds with SE across seeds; plus the old two-box dip as before.
+
+- [ ] **Step 1: Review fixes of Task 5:** the log and decisions wording (only the compact-source dips are measured; the totals are not; the boxes were moved after a first report, both the under and open boxes of modern-office; the floors are brown wood, not grey); example7-night re-boxed at the table's shadow centre; an albedo-ratio guard (refuse boxes whose mean albedo differs by more than 25 %); the pooling test with a non-grey channel; an exact SE case; a clear error for a `measure.npz` without `indirect`; the SE's note under fireflies.
+- [ ] **Step 2: Tests first** for `strip` (the node is gone, the rest byte-equal in geometry, the hash right) and for `shade` (synthetic arrays: half the light with the piece gives 0.5; SE across seeds).
+- [ ] **Step 3: Render** with and without the piece, the same camera, 4 seeds each (`--seed 1,7,11,17`), Standard, `--measure --light-groups --no-denoise`, on modern-flat (the left front chair), tiny-flat-35m2 (the chair), modern-office (the right-hand desk) and example7-night (the dining table; High if Standard's SE across seeds is above 0.1), into `compare\contact-<yyyyMMdd-HHmmss>\`. Keep `measure.npz` and one `final.png` per arm; slim the rest.
+- [ ] **Step 4: Report** `shade` per case and group (sun, sky, lamps, ceiling, total; direct and indirect totals) in the log under Task 5's section, with no verdict.
+- [ ] **Step 5: Commit** the tool and boxes, then the records.
+
+---
+
 ### Task 6: Decide, and ask Suhayb
 
 **Files:**

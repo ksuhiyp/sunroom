@@ -44,7 +44,6 @@ MOVED_CONSTANTS = {
     ("skyLayers", "sunMargin_px"): 2,
     ("whitePoint", "covered"): 0.5,
     ("whitePoint", "topPercentile"): 99,
-    ("whitePoint", "fade"): 2,
     ("sceneLoader", "reversedCopyOffset_m"): 1e-4,
     ("lamps", "insideGlassMin"): 0.50,
     ("lamps", "openShadeMissMin"): 0.10,

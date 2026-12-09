@@ -695,8 +695,8 @@ def warm(y=1.0):
 def write_case(run: Path, case: str, radiance, white_point=None, metered=None, auto_ev=0.0, sun=True, layers=None,
                sky_mask=None, tonemap="auto"):
     """A Plan 3 case folder: sunflow.png, gpu/final.npz (with the white point, the reading and a tone record), the
-    package's JSON (its sun setting) and, with `layers` (direct, albedo, emission and, from renderer 0.5.0, indirect),
-    gpu/measure.npz."""
+    package's JSON (its sun setting) and, with `layers` (direct, albedo, emission and, from renderer 0.5.0, indirect,
+    from 0.10.0 glass), gpu/measure.npz."""
     folder = run / case / "gpu"
     folder.mkdir(parents=True)
     (folder / "scene.sh3d_render.json").write_text(json.dumps({"environment": {"sun": {"enabled": sun}}}),
@@ -709,7 +709,7 @@ def write_case(run: Path, case: str, radiance, white_point=None, metered=None, a
     LinearImage(radiance, None, None, tonemap, sky_mask, sky_colour, None if sky_mask is None else radiance * 0,
                 white_point=white_point, metered_luminance=metered, tone_record=record).save(folder / "final.npz")
     if layers is not None:
-        named = dict(zip(("direct", "albedo", "emission", "indirect"),
+        named = dict(zip(("direct", "albedo", "emission", "indirect", "glass"),
                          (np.ascontiguousarray(layer, dtype=np.float32) for layer in layers)))
         with open(folder / "measure.npz", "wb") as file:
             np.savez(file, **named)
@@ -2335,3 +2335,43 @@ def test_BL_135_summary_with_a_bad_run_override_names_the_key(tmp_path, capsys):
     with pytest.raises(SystemExit) as stop:
         compare.main(["--summary", str(run)])
     assert stop.value.code == 2 and "tone.nonsense" in capsys.readouterr().err
+
+
+
+# ---- Plan 9 (8 Dec 2026, BL-157): the glass layer of measure.npz, when there is one ----
+
+def glazed_case(green_block=True):
+    """A white room under a near-neutral sun with a block (top-left quarter) whose DIRECT/ALBEDO is green: the lawn seen
+    through a window. Returns (radiance, direct, albedo, emission, indirect, glass) with the glass covering the block."""
+    sun = colorimetry.white_at(5600, 0.001).astype(np.float32)
+    radiance, (direct, albedo, emission) = lit_room(albedo=(0.7, 0.7, 0.7), light=sun)
+    glass = np.zeros(SMALL, dtype=np.float32)
+    glass[: SMALL[0] // 2, : SMALL[1] // 2] = 1.0
+    if green_block:
+        block = glass > 0
+        albedo[block] = (0.10, 0.14, 0.08)
+        direct[block] = np.float32([0.10, 0.20, 0.03]) * np.float32(400.0)
+    indirect = albedo * sun * np.float32(5.0)
+    return radiance, direct, albedo, emission, indirect, glass
+
+
+def test_AC_13_1_the_summary_reads_the_glass_layer(tmp_path):
+    radiance, direct, albedo, emission, indirect, glass = glazed_case()
+    write_case(tmp_path, "room", radiance, warm(), metered=40.0, layers=(direct, albedo, emission, indirect, glass))
+    measured = compare.look_summary(tmp_path, TUNABLES_FOR_LOOK)["whitePoint"]["room"]["measured"]
+    expected = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES_FOR_LOOK, indirect=indirect,
+                                 daylight=True, glass_mask=glass)
+    unmasked = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES_FOR_LOOK, indirect=indirect,
+                                 daylight=True)
+    assert measured["rgb"] == pytest.approx(expected.white.tolist(), abs=1e-6)
+    assert colorimetry.delta_uv(expected.white, unmasked.white) > 0.005  # the block left out
+
+
+def test_AC_13_1_an_old_measure_npz_is_measured_as_before(tmp_path):
+    """Review Focus 3: a measure.npz without `glass` (every run before renderer 0.10.0) gives the 0.9.0 computation."""
+    radiance, direct, albedo, emission, indirect, _ = glazed_case()
+    write_case(tmp_path, "room", radiance, warm(), metered=40.0, layers=(direct, albedo, emission, indirect))
+    measured = compare.look_summary(tmp_path, TUNABLES_FOR_LOOK)["whitePoint"]["room"]["measured"]
+    expected = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES_FOR_LOOK, indirect=indirect,
+                                 daylight=True)
+    assert measured["rgb"] == pytest.approx(expected.white.tolist(), abs=1e-6)

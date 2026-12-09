@@ -26,7 +26,7 @@ from sunroom_render import lamps, lenses, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
-from sunroom_render.materials import (STOP_GLASS_ID, UNLIT_ID, bulb_props, camera_glow_props, decode_image,
+from sunroom_render.materials import (GLASS_ID, STOP_GLASS_ID, UNLIT_ID, bulb_props, camera_glow_props, decode_image,
                                       emission_props, material_props, stop_glass_props)
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
@@ -66,6 +66,8 @@ class SceneStats:
     # The scene draws a sky picture by day and has glowing stop-glass: it carries the second sky marker, the stop-glass id
     # and the glow's light group (`_add_sky_behind_glass`), and the job reads their film outputs (BL-001)
     sky_behind_glass: bool = False
+    # A drawn primitive's material is glass (`materials.GLASS_ID`): the job reads the glass layer from the film (BL-157)
+    glass: bool = False
 
 
 def build_scene(pkg: Package, work: Path, config: Config,
@@ -88,8 +90,8 @@ def build_scene(pkg: Package, work: Path, config: Config,
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files, texture_peaks,
                                              config.tunables, notes)
     drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
-    triangles, unlit = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables, should_stop,
-                                     emitters, drawn.remainders)
+    triangles, unlit, glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables,
+                                            should_stop, emitters, drawn.remainders)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
     if sky_behind_glass:
@@ -103,7 +105,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
     scene.Parse(props)
     apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
-                             ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass)
+                             ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass, glass)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -146,10 +148,10 @@ def _image_suffix(data: bytes) -> str | None:
 
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
                   texture_peaks: dict[int, tuple[float, float, float]], tunables: dict, should_stop: Callable[[], bool],
-                  emitters: dict[int, str], remainders: dict[int, np.ndarray]) -> tuple[int, bool]:
+                  emitters: dict[int, str], remainders: dict[int, np.ndarray]) -> tuple[int, bool, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
-    (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit). A
-    primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
+    (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit, whether one
+    is glass). A primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
     own, instead of `m<j>`. A primitive in `remainders` (primitive index -> triangles, from `_add_lamps`) is drawn with
     those triangles only, none when there are none: `_add_lamps` drew the rest, the ones that glow. A double-sided unlit
     primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
@@ -162,8 +164,9 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     materials = gltf.json.get("materials", [])
     defined: set[str] = set()
     unlit_materials: set[str] = set()
+    glass_materials: set[str] = set()
     triangles = 0
-    unlit = False
+    unlit = glass = False
     for index, prim in enumerate(gltf.primitives):
         if should_stop():
             raise LoadStopped
@@ -184,15 +187,18 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
                 defined.add(material)
                 if values.get(f"scene.materials.{material}.id") == UNLIT_ID:
                     unlit_materials.add(material)
+                elif values.get(f"scene.materials.{material}.id") == GLASS_ID:
+                    glass_materials.add(material)
         scene.DefineMesh(f"s{index}", _rows(prim.positions), _rows(prim.indices),
                          None if prim.normals is None else _rows(prim.normals),
                          None if prim.uvs is None else _rows(prim.uvs), None, None)
         _set(props, {f"scene.objects.o{index}.shape": f"s{index}", f"scene.objects.o{index}.material": material})
+        glass |= material in glass_materials
         if material in unlit_materials:
             unlit = True
             if materials[prim.material].get("doubleSided", False):
                 _add_reversed_copy(scene, props, index, prim, material, tunables)
-    return triangles, unlit
+    return triangles, unlit, glass
 
 
 def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict], texture_files: dict[int, Path],

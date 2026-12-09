@@ -257,3 +257,24 @@ def test_AC_41_2_check_bank_holds_one_case_in_memory_at_a_time(tmp_path, monkeyp
     assert subject_check.check_bank(bank, tmp_path) == {"failed": [], "toLook": []}
     assert sorted(loaded) == ["hall", "kitchen"]  # each case read once, though two questions use both
     assert alive == [0, 0]  # the first case's layers are gone before the second is read
+
+
+
+def test_the_glass_layer_is_passed_on(tmp_path):
+    """BL-157: a pixel seen through glass is no white wall and no sun patch of the room (the sunlit lawn outside is not
+    a patch on the floor); load_layers reads measure.npz's `glass` when it is there, None when not."""
+    glazed = layers(albedo=(0.8, 0.8, 0.8))
+    glazed.glass = np.zeros((HEIGHT, WIDTH), dtype=np.float32)
+    glazed.glass[:, : WIDTH // 2] = 1.0
+    box = [0, 0, 64, 48]
+    assert subject_check.subject_share("wall-white", glazed, box, VALUES) == pytest.approx(0.5)
+    direct = np.ones((HEIGHT, WIDTH, 3), dtype=np.float32)
+    direct[:, : WIDTH // 4] = 10.0  # the lawn, sunlit, through the glass
+    glazed.direct = direct
+    assert subject_check.subject_share("sun-patch", glazed, [0, 0, 16, 48], VALUES) == 0.0
+    write_case(tmp_path, "kitchen")
+    assert subject_check.load_layers(tmp_path / "kitchen").glass is None
+    with np.load(tmp_path / "kitchen" / "gpu" / "measure.npz") as old:
+        kept = dict(old)
+    np.savez(tmp_path / "kitchen" / "gpu" / "measure.npz", **kept, glass=glazed.glass)
+    np.testing.assert_array_equal(subject_check.load_layers(tmp_path / "kitchen").glass, glazed.glass)

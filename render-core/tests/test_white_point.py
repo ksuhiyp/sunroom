@@ -1,7 +1,6 @@
 """The white point from the direct light over the albedo, and the incident meter (spec §5.2, §5.3; Plan 3 Task 4):
 W is the colour of the light the sources send straight to the visible surfaces, never the surfaces' own colour; the
 meter reads the light falling on the surfaces in grey-card units, never how much they reflect."""
-import warnings
 
 import numpy as np
 import pytest
@@ -191,21 +190,14 @@ def test_AC_31_1_the_meter_reads_the_white_balanced_light():
 # ---- Plan 4 Task 4: the white point counts the sky's bounce (spec §5.5; pre-flight F1, F17) ----
 
 BAR = TUNABLES["checks"]["neutralWhiteDeltaUvMax"]  # [TH-49]'s value: the guard tests' bar
-BAND = TUNABLES["tone"]["skyBounceDuvMax"]
-MOVE = TUNABLES["tone"]["skyBounceMoveMax"]
 # The reviewed defaults (BL-135) switch three guards off that stay in the code: the lit floor (`tone.directLightFloor` 0),
 # the least share of the image the meter's mask must hold (`tone.meterMinShare` 0) and the near-neutral filter
 # (`tone.neutralAlbedoRatioMax` 1e9). The tests below that exercise them pass the values they were fitted to.
 FITTED = {**TUNABLES, "tone": {**TUNABLES["tone"], "directLightFloor": 0.001, "meterMinShare": 0.01,
                                "neutralAlbedoRatioMax": 1.1}}
-FADE = TUNABLES["whitePoint"]["fade"]  # the gain is gone at FADE x BAND off W_d's Duv
 SUN = colorimetry.white_at(4600, 0.003)
 SKY = colorimetry.white_at(9000, 0.003)
 WHITE_ALBEDO = 0.8
-MAGENTA = (0.5, 0.1, 0.5)
-SHARES = (0.1, 0.3, 0.6)  # the bounce's share of a white surface's light, by luminance; F1: at least 30 % covered
-BLUE = (0.1, 0.2, 0.6)
-WITHIN_CAP_K = 5100  # a W_t this cool moves W from SUN by less than MOVE (each test that uses it checks so)
 
 
 def bounce_onto(albedo, light, colour, share, where):
@@ -217,53 +209,11 @@ def bounce_onto(albedo, light, colour, share, where):
     return indirect
 
 
-def coloured_room(colour, light, share):
-    """A white ceiling (the top quarter) over walls of `colour`, all in `light`; the walls bounce `share` of the
-    ceiling's light onto it, and their own bounce onto each other. Returns (direct, albedo, indirect)."""
-    albedo = field(colour)
-    rows = np.arange(N)[:, None] < N // 4
-    albedo[rows[:, 0]] = WHITE_ALBEDO
-    direct = albedo * np.asarray(light, dtype=np.float32) * 3 * ramp()
-    everywhere = np.ones((N, N), dtype=bool)
-    return direct, albedo, bounce_onto(albedo, light, colour, share, everywhere)
-
-
 def metered(direct, albedo, indirect, daylight, radiance=None, sky=None):
+    """The meter at the shipped defaults with the guards at their fitted values (FITTED)."""
     radiance = direct + indirect if radiance is None else radiance
     return white_point.meter(direct, albedo, no_emission(), radiance, sky, None, FITTED, indirect=indirect,
                              daylight=daylight)
-
-
-def assert_keeps_the_direct_white(metering, light):
-    assert colorimetry.delta_uv(metering.white_direct, light) <= 1e-4
-    assert colorimetry.delta_uv(metering.white, metering.white_direct) <= BAR
-
-
-@pytest.mark.parametrize("share", SHARES)
-@pytest.mark.parametrize("colour", [GREEN, MAGENTA], ids=["green", "magenta"])
-def test_AC_31_5_a_white_ceiling_in_a_green_room_keeps_the_direct_white_under_white_light(colour, share):
-    """Spec §3 goal 4, F1: a green or magenta bounce is tinted off the curves, so it leaves W = W_d (the magenta one
-    raises CCT(W_t) under white light)."""
-    assert_keeps_the_direct_white(metered(*coloured_room(colour, NEUTRAL, share), daylight=True), NEUTRAL)
-
-
-@pytest.mark.parametrize("share", SHARES)
-@pytest.mark.parametrize("colour", [GREEN, MAGENTA], ids=["green", "magenta"])
-def test_AC_31_5_a_white_ceiling_in_a_green_room_keeps_the_direct_white_under_the_sun(colour, share):
-    """F1: under a 4,600 K sun a green bounce raises CCT(W_t) (isotemperature lines slope), so only the Duv band
-    keeps W at W_d."""
-    assert_keeps_the_direct_white(metered(*coloured_room(colour, SUN, share), daylight=True), SUN)
-
-
-@pytest.mark.parametrize("share", SHARES)
-@pytest.mark.parametrize("light", [NEUTRAL, SUN], ids=["white light", "sun"])
-def test_AC_31_5_white_walls_over_a_large_wood_floor_keep_the_direct_white(light, share):
-    albedo = field(WHITE_ALBEDO)
-    floor = np.arange(N) >= N // 2  # the bottom half
-    albedo[floor] = WOOD
-    direct = albedo * np.asarray(light, dtype=np.float32) * 3 * ramp()
-    indirect = bounce_onto(albedo, light, WOOD, share, ~floor[:, None] & np.ones((N, N), dtype=bool))
-    assert_keeps_the_direct_white(metered(direct, albedo, indirect, daylight=True), light)
 
 
 def sky_lit_room(sky=20):
@@ -285,43 +235,6 @@ def sky_whites(sky):
     region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, FITTED)
     return (metered(direct, albedo, indirect, daylight=True),
             white_point.estimate_white(direct + indirect, albedo, region, FITTED))
-
-
-def test_AC_31_5_white_walls_lit_by_skylight_bounce_move_w_toward_the_sky():
-    metering, white_total = sky_whites(3.5)
-    cct_d, duv_d = colorimetry.cct_duv(metering.white_direct)
-    cct_t, _ = colorimetry.cct_duv(white_total)
-    cct, duv = colorimetry.cct_duv(metering.white)
-    assert colorimetry.delta_uv(metering.white_direct, SUN) <= 1e-4
-    assert colorimetry.delta_uv(colorimetry.white_at(cct_t, duv_d), metering.white_direct) < MOVE  # within the cap
-    assert cct == pytest.approx(cct_t, rel=0.01)
-    assert cct >= cct_d + 500
-    assert duv == pytest.approx(duv_d, abs=1e-4)
-
-
-def test_AC_31_5_a_strong_sky_bounce_moves_w_only_as_far_as_the_cap():
-    """Review fix round 1: W moves from W_d along the rule's own path (W_d's Duv, toward W_t's CCT) by at most
-    `tone.skyBounceMoveMax` in CIE 1960 uv."""
-    metering, white_total = sky_whites(20)
-    cct_d, duv_d = colorimetry.cct_duv(metering.white_direct)
-    cct, duv = colorimetry.cct_duv(metering.white)
-    assert colorimetry.delta_uv(colorimetry.white_at(colorimetry.cct_duv(white_total)[0], duv_d),
-                                metering.white_direct) > MOVE  # uncapped, W would move further
-    assert colorimetry.delta_uv(metering.white, metering.white_direct) == pytest.approx(MOVE, abs=1e-5)
-    assert cct_d < cct < colorimetry.cct_duv(white_total)[0]
-    assert duv == pytest.approx(duv_d, abs=1e-4)
-
-
-@pytest.mark.parametrize("share", (0.3, 0.6, 0.9))
-@pytest.mark.parametrize("light", [NEUTRAL, SUN], ids=["white light", "sun"])
-def test_AC_31_5_a_blue_room_by_day_moves_w_at_most_the_cap(light, share):
-    """Review fix round 1: a blue room's bounce has the sky's chromaticity (cooler, on W_d's Duv), so the band cannot
-    stop it; the cap bounds it. Uncapped, a saturated blue room under the sun moved W to the 15,000 K clamp."""
-    metering = metered(*coloured_room(BLUE, light, share), daylight=True)
-    _, duv_d = colorimetry.cct_duv(metering.white_direct)
-    assert colorimetry.delta_uv(metering.white_direct, light) <= 1e-4
-    assert colorimetry.delta_uv(metering.white, metering.white_direct) <= MOVE + 1e-6
-    assert colorimetry.cct_duv(metering.white)[1] == pytest.approx(duv_d, abs=1e-4)
 
 
 def test_AC_31_5_a_night_room_of_warm_lamps_over_wood_keeps_the_direct_white():
@@ -348,62 +261,6 @@ def test_AC_31_5_a_night_room_whose_bounce_reads_cooler_keeps_the_direct_white()
     assert colorimetry.cct_duv(day.white)[0] > colorimetry.cct_duv(day.white_direct)[0] + 100
 
 
-@pytest.mark.parametrize("offset", [-0.5, 0.5])
-def test_AC_31_5_a_cooler_but_tinted_bounce_within_the_band_counts_only_its_cooler_part(offset):
-    """W_t cooler and a little off W_d's Duv (within `tone.skyBounceDuvMax`): W takes W_t's CCT and keeps W_d's Duv."""
-    _, duv_d = colorimetry.cct_duv(SUN)
-    assert colorimetry.delta_uv(colorimetry.white_at(WITHIN_CAP_K, duv_d), SUN) < MOVE
-    white_total = colorimetry.white_at(WITHIN_CAP_K, duv_d + offset * BAND)
-    w = white_point.sky_bounce_white(SUN.astype(np.float32), white_total.astype(np.float32), FITTED)
-    cct, duv = colorimetry.cct_duv(w)
-    assert cct == pytest.approx(WITHIN_CAP_K, rel=0.01)
-    assert duv == pytest.approx(duv_d, abs=1e-4)
-    assert colorimetry.REC709_Y @ w == pytest.approx(1, abs=1e-5) and w.dtype == np.float32
-
-
-def test_AC_31_5_a_cooler_but_magenta_bounce_counts_only_its_cooler_part():
-    """The brief's case: W_t cooler with Duv −0.01. W keeps W_d's Duv and gains at most W_t's CCT (past FADE x
-    BAND none: the fade test)."""
-    _, duv_d = colorimetry.cct_duv(SUN)
-    w = white_point.sky_bounce_white(SUN.astype(np.float32), colorimetry.white_at(7000, -0.01), FITTED)
-    cct, duv = colorimetry.cct_duv(w)
-    assert duv == pytest.approx(duv_d, abs=1e-4)
-    assert cct <= 7000
-
-
-def test_AC_31_5_a_bounce_tinted_past_the_band_counts_less_and_past_the_fade_nothing():
-    """F1: the CCT gain fades from full at `tone.skyBounceDuvMax` off W_d's Duv to none at FADE times it, linearly
-    in mired, so W never jumps as a preview's noise crosses the band's edge."""
-    cct_d, duv_d = colorimetry.cct_duv(SUN)
-    sun = SUN.astype(np.float32)
-    middle = (FADE + 1) / 2  # half way through the fade: half the gain
-    half = white_point.sky_bounce_white(sun, colorimetry.white_at(WITHIN_CAP_K, duv_d + middle * BAND), FITTED)
-    expected_mired = (1e6 / cct_d + 1e6 / WITHIN_CAP_K) / 2
-    assert 1e6 / colorimetry.cct_duv(half)[0] == pytest.approx(expected_mired, abs=0.5)
-    for tint in (-1, 1):
-        past = white_point.sky_bounce_white(sun, colorimetry.white_at(7000, duv_d + tint * 1.01 * FADE * BAND),
-                                            FITTED)
-        np.testing.assert_array_equal(past, sun)
-
-
-def test_AC_31_5_a_black_total_white_leaves_the_direct_white():
-    """Review minor 2: a black W_t has no chromaticity (cct_duv gives Duv nan), so it is ignored, with no warning."""
-    sun = SUN.astype(np.float32)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        np.testing.assert_array_equal(white_point.sky_bounce_white(sun, np.zeros(3, np.float32), FITTED), sun)
-
-
-def test_AC_31_5_a_warmer_bounce_by_day_leaves_w_alone():
-    albedo = field(WHITE_ALBEDO)
-    direct = albedo * SUN.astype(np.float32) * 3 * ramp()
-    indirect = albedo * WARM.astype(np.float32) * 3 * ramp()
-    metering = metered(direct, albedo, indirect, daylight=True)
-    np.testing.assert_array_equal(metering.white, metering.white_direct)
-    sun = SUN.astype(np.float32)
-    np.testing.assert_array_equal(white_point.sky_bounce_white(sun, unit_y(WARM), FITTED), sun)
-
-
 def test_AC_31_5_too_few_neutral_pixels_leave_the_direct_white():
     albedo = field(GREEN)
     few = int(FITTED["tone"]["meterMinShare"] * N * N) // 2  # half of what W_t needs
@@ -428,8 +285,7 @@ def test_AC_31_5_a_non_finite_indirect_pixel_is_left_out():
     corrupt[bad & (np.arange(N)[None, :] % 2 == 1)] = (np.inf, 0, 0)
     w_d = white_point.estimate_white(direct, albedo, np.ones((N, N), dtype=bool), FITTED)
     clean = white_point.neutral_mask(albedo, ~bad, FITTED)
-    without = white_point.sky_bounce_white(w_d, white_point.estimate_white(direct + indirect, albedo, clean, FITTED),
-                                           FITTED)
+    without = white_point.estimate_white(direct + indirect, albedo, clean, FITTED)
     got = metered(direct, albedo, corrupt, daylight=True, radiance=direct + indirect).white
     assert np.all(np.isfinite(got))
     assert colorimetry.delta_uv(without, w_d) > BAR  # the bounce moved W: the pixels left out mattered
@@ -472,8 +328,7 @@ def test_AC_31_5_w_t_is_the_white_estimator_over_the_total_light_region():
     metering = white_point.meter(direct, albedo, emission, direct + indirect, sky, None, FITTED, indirect=indirect,
                                  daylight=True)
     w_t = white_point.estimate_white(direct + indirect, albedo, region, FITTED)
-    np.testing.assert_allclose(metering.white, white_point.sky_bounce_white(metering.white_direct, w_t, FITTED),
-                               atol=1e-6)
+    np.testing.assert_allclose(metering.white, w_t, atol=1e-6)
 
 
 def test_AC_31_5_near_neutral_is_the_highest_albedo_channel_over_the_lowest_at_most_the_tunable():
@@ -527,3 +382,174 @@ def test_BL_001_the_measures_read_the_sky_behind_glowing_glass_as_sky(tmp_path):
     assert not measured[globe].any()
     out = tone.left_out(seen.image)
     assert (out[globe] >= 0.5).all() and (out[window] >= 0.5).all()
+
+
+# ---- Plan 9 (8 Dec 2026, BL-158): by day W is the white point of the total light, W_t (spec "The design", step 2) ----
+
+def half_lit_room():
+    """White walls: a 4,600 K sun on the top half only (direct), a cooler sky bounce of another colour on every pixel
+    (indirect). Returns (direct, albedo, indirect)."""
+    albedo = field(WHITE_ALBEDO)
+    direct = albedo * SUN.astype(np.float32) * 3 * ramp()
+    direct[N // 2:] = 0
+    indirect = albedo * SKY.astype(np.float32) * 2 * ramp()
+    return direct, albedo, indirect
+
+
+def by_default(direct, albedo, indirect, daylight, tunables=TUNABLES):
+    return white_point.meter(direct, albedo, no_emission(), direct + indirect, None, None, tunables, indirect=indirect,
+                             daylight=daylight)
+
+
+def total_white(direct, albedo, indirect, tunables=TUNABLES):
+    mask = white_point.light_mask(direct, albedo, no_emission(), None, None, tunables)
+    return white_point.estimate_white(direct + indirect, albedo, mask, tunables)
+
+
+def test_AC_31_5_by_day_the_white_point_is_the_total_lights():
+    direct, albedo, indirect = half_lit_room()
+    metering = by_default(direct, albedo, indirect, daylight=True)
+    expected = total_white(direct, albedo, indirect)
+    np.testing.assert_allclose(metering.white, expected, atol=1e-6)
+    assert colorimetry.delta_uv(metering.white, metering.white_direct) > BAR  # not W_d: the bounce counts in full
+
+
+def test_AC_31_5_a_view_lit_only_by_bounce_is_balanced():
+    """Review Focus 1: a room lit only by bounced light by day has no W_d, and still gets W = W_t, never None."""
+    albedo = field(WHITE_ALBEDO)
+    direct = np.zeros((N, N, 3), dtype=np.float32)
+    indirect = albedo * np.float32([0.98, 1.0, 1.03]) * 2 * ramp()
+    metering = by_default(direct, albedo, indirect, daylight=True)
+    assert metering.white_direct is None
+    assert metering.white is not None
+    np.testing.assert_allclose(metering.white, total_white(direct, albedo, indirect), atol=1e-6)
+
+
+def test_AC_31_5_at_night_the_white_point_is_the_direct_lights():
+    direct, albedo, indirect = half_lit_room()
+    metering = by_default(direct, albedo, indirect, daylight=False)
+    mask = white_point.light_mask(direct, albedo, no_emission(), None, None, TUNABLES)
+    np.testing.assert_array_equal(metering.white, white_point.estimate_white(direct, albedo, mask, TUNABLES))
+
+
+def test_AC_31_5_with_no_total_light_the_direct_white_is_kept():
+    direct, albedo, indirect = half_lit_room()
+    indirect[:] = np.nan
+    metering = by_default(direct, albedo, indirect, daylight=True)
+    assert metering.white_direct is not None
+    np.testing.assert_array_equal(metering.white, metering.white_direct)
+
+
+# ---- Plan 9 (8 Dec 2026, BL-157): pixels seen through glass are left out (spec "The glass mask, two switches") ----
+
+def glazed_room():
+    """half_lit_room with a block (rows 8 to 23, columns 8 to 39) whose DIRECT/ALBEDO is green: the lawn seen through a
+    window, as LuxCore's blended ALBEDO gives it. Returns (direct, albedo, indirect, block)."""
+    direct, albedo, indirect = half_lit_room()
+    block = np.zeros((N, N), dtype=bool)
+    block[8:24, 8:40] = True
+    albedo[block] = (0.10, 0.14, 0.08)  # above `tone.albedoFloor`, so only the glass mask can leave it out
+    direct[block] = np.float32([500, 840, 60]) * ramp()[block]
+    return direct, albedo, indirect, block
+
+
+def switches(mask_glass, meter_masks_glass, base=TUNABLES):
+    return {**base, "whitePoint": {**base["whitePoint"], "maskGlass": mask_glass},
+            "tone": {**base["tone"], "meterMasksGlass": meter_masks_glass}}
+
+
+def glazed_meter(direct, albedo, indirect, glass, tunables, daylight=True, radiance=None):
+    radiance = direct + indirect if radiance is None else radiance
+    return white_point.meter(direct, albedo, no_emission(), radiance, None, None, tunables, indirect=indirect,
+                             daylight=daylight, glass_mask=glass)
+
+
+def test_AC_13_1_a_pixel_seen_through_glass_is_left_out():
+    direct, albedo, indirect, block = glazed_room()
+    on = switches(True, False)
+    for daylight in (False, True):
+        expected_mask = white_point.light_mask(direct, albedo, no_emission(), None, None, on) & ~block
+        if daylight:
+            total, candidates = white_point._total_light(direct, indirect, albedo, expected_mask, on)
+            expected = white_point.estimate_white(total, albedo, candidates, on)
+        else:
+            expected = white_point.estimate_white(direct, albedo, expected_mask, on)
+        glass = np.where(block, np.float32(0.6), np.float32(0))
+        np.testing.assert_allclose(glazed_meter(direct, albedo, indirect, glass, on, daylight).white, expected,
+                                   atol=1e-6)
+        thin = np.where(block, np.float32(0.4), np.float32(0))  # under `whitePoint.covered`: it counts
+        counted = glazed_meter(direct, albedo, indirect, None, on, daylight).white
+        np.testing.assert_array_equal(glazed_meter(direct, albedo, indirect, thin, on, daylight).white, counted)
+        assert colorimetry.delta_uv(counted, expected) > BAR  # the green block mattered
+
+
+def test_AC_13_1_junk_under_the_glass_changes_nothing():
+    """Metamorphic: whatever the layers hold under a glass-covered pixel, W and the reading are the same."""
+    direct, albedo, indirect, block = glazed_room()
+    glass = np.where(block, np.float32(1), np.float32(0))
+    both = switches(True, True)
+    results = []
+    for seed in (1, 2):
+        rng = np.random.default_rng(seed)
+        layers = [layer.copy() for layer in (direct, albedo, indirect, direct + indirect)]
+        for layer in layers:
+            layer[block] = rng.uniform(0, 1000, (block.sum(), 3)).astype(np.float32)
+        d, a, i, r = layers
+        results.append(glazed_meter(d, a, i, glass, both, radiance=r))
+    np.testing.assert_array_equal(results[0].white, results[1].white)
+    assert results[0].luminance == results[1].luminance and results[0].luminance is not None
+
+
+def test_AC_13_1_the_meter_switch_is_separate():
+    direct, albedo, indirect, block = glazed_room()
+    glass = np.where(block, np.float32(1), np.float32(0))
+    white_only = glazed_meter(direct, albedo, indirect, glass, switches(True, False))
+    meter_only = glazed_meter(direct, albedo, indirect, glass, switches(False, True))
+    neither = glazed_meter(direct, albedo, indirect, glass, switches(False, False))
+    both = glazed_meter(direct, albedo, indirect, glass, switches(True, True))
+    np.testing.assert_array_equal(white_only.white, both.white)  # the white point leaves the block out
+    np.testing.assert_array_equal(meter_only.white, neither.white)  # ... only with its own switch
+    assert colorimetry.delta_uv(white_only.white, neither.white) > BAR
+    # the reading, with the same W, follows only the meter's switch
+    light = colorimetry.adapt((direct + indirect).reshape(-1, 3), white_only.white, D) @ colorimetry.REC709_Y
+    ratio = np.maximum(light / (albedo.reshape(-1, 3) @ colorimetry.REC709_Y), TUNABLES["tone"]["luminanceFloor"])
+    masked = white_point.GREY_CARD * np.exp(np.log(ratio[~block.ravel()]).mean())
+    unmasked = white_point.GREY_CARD * np.exp(np.log(ratio).mean())
+    assert both.luminance == pytest.approx(masked, rel=1e-5)
+    assert white_only.luminance == pytest.approx(unmasked, rel=1e-5)
+    assert both.pixels == N * N - block.sum() and white_only.pixels == N * N
+    assert masked != pytest.approx(unmasked, rel=1e-3)
+
+
+def test_AC_13_1_all_glass_gives_no_white_and_no_reading():
+    """Review Focus 2: a view that is all glass gives no W and no reading, not a W from a few noisy pixels."""
+    direct, albedo, indirect, _ = glazed_room()
+    glass = np.ones((N, N), dtype=np.float32)
+    metering = glazed_meter(direct, albedo, indirect, glass, switches(True, True))
+    assert metering.white is None and metering.luminance is None and metering.white_direct is None
+
+
+def test_AC_13_1_no_glass_layer_measures_as_before():
+    """Review Focus 3: no glass layer (every job and run before renderer 0.10.0) measures exactly as without the keyword."""
+    direct, albedo, indirect, _ = glazed_room()
+    both = switches(True, True)
+    for daylight in (False, True):
+        old = white_point.meter(direct, albedo, no_emission(), direct + indirect, None, None, both, indirect=indirect,
+                                daylight=daylight)
+        new = glazed_meter(direct, albedo, indirect, None, both, daylight)
+        np.testing.assert_array_equal(new.white, old.white)
+        assert new.luminance == old.luminance and new.pixels == old.pixels
+    region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, both)
+    np.testing.assert_array_equal(
+        white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, both, glass_mask=None), region)
+
+
+def test_AC_13_1_the_total_light_region_follows_the_white_points_switch():
+    direct, albedo, indirect, block = glazed_room()
+    glass = np.where(block, np.float32(1), np.float32(0))
+    region = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, switches(True, False),
+                                            glass_mask=glass)
+    assert not region[block].any()
+    kept = white_point.total_light_region(direct, indirect, albedo, no_emission(), None, None, switches(False, True),
+                                          glass_mask=glass)
+    assert kept[block].all()

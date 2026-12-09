@@ -4725,3 +4725,12 @@ row moves W more than 0.010 from its light (the cap). Under W = W_t 154 rows do,
 2 % bounce; blue, magenta and red from 10 %; pale blue, cyan, teal, mint, purple, green, olive, yellow-green, pink, wood
 and yellow from 30 %; sage from 60 %. W = W_t follows a coloured room as far as its bounce goes: whether that looks
 right is Suhayb's blind pick (Task 8).
+
+**The blind pairs (Task 8).** `compare\wb-pairs-20261209` (seed 9), 0.9.0's base against the new run, sides hidden,
+“Which picture looks more natural?”. Suhayb's picks (9 Dec): new on `alps-hotel`, `bedroom-view2`,
+`modern-flat-ceiling-off`, `example7-pendant-day` and `tiny-flat-35m2`; 0.9.0's on `example7-low-sun`; not sure on
+`factory-house-view2`; the same on the controls `example7-night` and `example7-lamps-day`. Of the five largest movers
+three new, one 0.9.0's, one not sure; the pendant new; no room read washed out. By the spec's rule W = W_t is kept.
+His answers to the run's questions (9 Dec, all (a)): the meter keeps the glass (`tone.meterMasksGlass` false, the
+reference stays 124.09); TM5's new figures accepted (`example7-low-sun` 1.72, `tiny-flat-35m2` 1.93,
+`example7-panorama` 25.08); `cw1:modern-office-view2` 0.55 accepted.

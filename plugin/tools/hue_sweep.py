@@ -4,7 +4,7 @@
 A synthetic sunlit room, 64 x 64: near-neutral walls (albedo 0.8) lit by a light L as direct light (a shading ramp), and a
 bounce off surfaces of a hue H added as indirect light, carrying `share` of the walls' light by luminance (the bounce is
 share / (1 - share) times the direct light, in L x H's chromaticity). `white_point.meter` measures W by day with the given
-tunables: with `whitePoint.dayFollowsTotal` true, W = W_t (renderer 0.10.0), false the 24 Nov rule. Per hue, share and
+tunables (W = W_t since renderer 0.10.0; the 24 Nov rule's cap, 0.010, was dropped on 9 Dec 2026). Per hue, share and
 light it reports W's CCT and Duv (Krystek's locus, `colorimetry.cct_duv`) and `duv_moved`, W's CIE 1960 uv distance from
 the light. The 24 Nov sweep (docs/phase2-log.md, Plan 4 Task 4) used the same hues by name; its colours were not kept, so
 these are taken from the X-Rite ColorChecker (`colorimetry.COLORCHECKER_SRGB8`) and, where it has no such patch, the CSS

@@ -2921,28 +2921,23 @@ def test_BL_135_seed_reaches_render_config(gpu):
 
 
 def test_BL_135_override_reaches_the_render(tmp_path):
-    """`render --tunables` changes what the render computes, not only the dict: `tone.directLightFloor` (a constant of
-    white_point.py until Task 1 moved it; 0 now it ships at its default, BL-135, and 0.001 was the fitted value) sets
-    which pixels of the fixture room the white point is read on, on renderer 0.9.0's path (`whitePoint.dayFollowsTotal`
-    and `whitePoint.maskGlass` false: by day W_t, the default since 0.10.0, barely moves with the floor, and the glass
-    layer, partial at the fixture's samples, adds noise of about 0.02), so the job's
-    `done.exposure.whitePoint` differs; the job's own renderer.log records the override and the seed."""
+    """`render --tunables` changes what the render computes, not only the dict: `tone.albedoFloor` 0.95 (0.05 shipped)
+    leaves no pixel of the fixture room light enough to read the white point on, so the job's
+    `done.exposure.whitePoint` is null where the plain job's is measured; the job's own renderer.log records the
+    override and the seed. (Until renderer 0.10.0 this test moved `tone.directLightFloor` under the 24 Nov rule; by day
+    W = W_t barely moves with that floor.)"""
     def white_point_of(folder, *extra):
         run = run_cli(package(folder), *extra)
         assert run.returncode == 0, run.stderr[-500:] + run.stdout[-500:]
-        return np.array(json.loads(run.stdout.splitlines()[-1])["exposure"]["whitePoint"])
+        return json.loads(run.stdout.splitlines()[-1])["exposure"]["whitePoint"]
 
     overrides = tmp_path / "overrides.json"
-    overrides.write_text('{"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false, '
-                         '"whitePoint.maskGlass": false}', encoding="utf-8")
-    old_rule = tmp_path / "old-rule.json"
-    old_rule.write_text('{"whitePoint.dayFollowsTotal": false, "whitePoint.maskGlass": false}', encoding="utf-8")
-    plain = white_point_of(tmp_path / "plain", "--tunables", str(old_rule))
+    overrides.write_text('{"tone.albedoFloor": 0.95}', encoding="utf-8")
+    plain = white_point_of(tmp_path / "plain")
     changed = white_point_of(tmp_path / "changed", "--tunables", str(overrides), "--seed", "7")
-    assert np.abs(plain - changed).max() > 0.05, (plain, changed)
+    assert plain is not None and changed is None, (plain, changed)
     log = (tmp_path / "changed" / "renderer.log").read_text(encoding="utf-8")
-    assert ('tunables overrides: {"tone.directLightFloor": 0.001, "whitePoint.dayFollowsTotal": false, '
-            '"whitePoint.maskGlass": false}') in log
+    assert 'tunables overrides: {"tone.albedoFloor": 0.95}' in log
     assert "seed: 7" in log
     plain_log = (tmp_path / "plain" / "renderer.log").read_text(encoding="utf-8")
     assert "seed" not in plain_log

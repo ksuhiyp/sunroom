@@ -5163,3 +5163,109 @@ and the renders of the five `bounce-room-gap-*` runs were deleted (their `report
 - *Checks:* the full suite (`render-core/tests`, `plugin/tools`): 1,765 passed and one failure, `test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it`
   (a CPU sky render's noise, 1.064 against 1 ± 0.05; it passes alone, and the fixture's ground is tiled as before); `settings_ledger.py` silent;
   `check_pages.py` says `pages: ok`.
+
+
+## Plan 9: bounced light, light groups on the real homes (Task 5, 9 Dec 2026)
+
+BL-115, Task 5 of `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md`: which kind of light reaches the floor under
+the furniture, and how much of it, against open floor nearby. Tool: `plugin/tools/light_groups.py` (`render`, `report`, `check`),
+boxes: `plugin/tools/contact_boxes.json`, tests `plugin/tools/test_light_groups_report.py` (22, in `gate_check.PYTEST_FILES`; red
+first with `ModuleNotFoundError`, a swapped dip fails 6 of them). Renderer **0.10.3** reinstalled from the branch head (the installed
+`sunroom_render` equals `render-core/sunroom_render` file for file; hello says `0.10.3`; RTX 3070 Ti, driver 621.47, LuxCore 2.10.1),
+the GPU under 20 % busy before each render (`nvidia-smi.exe`, 0 to 8 %). Run folder `%LOCALAPPDATA%\Sunroom\compare\light-groups-20261209-193146\`
+(`report.json` in it; packages from `settings-20261206-211743\packages`, Standard, `--measure --light-groups --no-denoise`, 64 to 82
+samples, 10 to 13 s each, every one `done` on the GPU).
+
+**The arithmetic.** Per pixel the irradiance is the group's radiance (summed over the channels) over the film's `ALBEDO` (summed over
+the channels), the mean over the box. The albedo is pooled over the channels, not divided channel by channel as `bounce_room.probe_ratios`
+does it: a floor with a blue albedo of 0.01 would read a blue irradiance 60 times its red one from the same light. A pixel whose pooled
+albedo is at most `ALBEDO_EPSILON` (1e-4: the sky, an emitter, a hole) is left out and counted (`dropped`: 0 in every box here), and a box
+that is more than half such pixels is refused as not floor. `shareOpen` and `shareUnder` are the group's irradiance over the sum of all
+six groups' on that box; `dip` is under over open; `dipSE` is its standard error from the pixels' spread (noise and the floor's own
+gradient inside a box, pixels counted as independent: it does **not** include that the two boxes lie in different places). The groups
+cannot be split into direct and indirect (each `RADIANCE_GROUP` holds a kind's direct and bounced light together), so the direct and
+indirect split is of the total, from the `DIRECT_DIFFUSE` and `INDIRECT_DIFFUSE` layers: on these floors their sum is the groups' sum
+(modern-flat open: 104.05 both ways).
+
+**The boxes** (pixels of the 1024 × 768 frame, chosen by looking at the 0.10.0 frames of `20261209-012312-wp-total` and, as a guide to
+where the shade is, SunFlow's; `seen` 2026-12-09; each box is bare floor, no furniture, no sun patch edge):
+- `modern-flat`: under `[386, 584, 416, 604]`, the floor under the left front chair's seat, inside the dark patch SunFlow draws there,
+  between the chair's legs; open `[395, 634, 475, 650]`, the floor in front of the chairs, same wood.
+- `tiny-flat-35m2`: under `[168, 422, 230, 448]`, the floor under the chair's seat, inside SunFlow's shadow; open `[110, 447, 138, 463]`,
+  floor left of the front leg, below the skirting.
+- `example7-night`: under `[388, 722, 430, 758]`, the tile between the dining table's two front legs; open `[282, 646, 306, 680]`, tile
+  between the armchair and the table's leg.
+- `modern-office` (the off-pack day home with furniture on the floor; the bedroom's frames are a night room and an empty room): under
+  `[786, 585, 824, 600]`, floor under the right-hand desk, between the drawer unit and the chair's post; open `[790, 652, 836, 668]`,
+  the aisle in front of it. That side of the room has no sun patch.
+The open boxes were moved once, after the first report: with `tiny-flat-35m2`'s open box at `[182, 483, 258, 497]` the total dip read 0.37,
+but the floor's irradiance there rises 2.5 times from the chair's row (y 430) to y 490 (coarse map of the total, 20 px cells: 75 to 100 at
+y 420 to 440, 135 at 460, 200 to 250 at 480), so most of it was position; at y 447 to 463 it reads 0.74. `modern-office`'s open box moved
+from `[690, 640, 760, 667]` (total dip 0.64; its floor falls 15 to 28 % from x 720 to x 800) to the row beside the under box (0.57).
+**Every dip below carries the position of its two boxes**: a box 6 px narrower moved `modern-office`'s under irradiance from 450 to 335.
+
+| case | group | share open % | share under % | dip (± SE) |
+| --- | --- | --- | --- | --- |
+| modern-flat | sun | 3.9 | 0.3 | 0.09 ± 0.07 |
+| | sky | 84.4 | 97.7 | 1.29 ± 0.04 |
+| | lamps | 2.6 | 0.6 | 0.27 ± 0.08 |
+| | ceiling | 9.2 | 1.3 | 0.16 ± 0.02 |
+| | **total** | 100 | 100 | **1.11 ± 0.04** |
+| | layers: direct / indirect | 4.5 / 95.5 | 0.2 / 99.8 | 0.05 ± 0.01 / 1.16 ± 0.04 |
+| tiny-flat-35m2 | sun | 13.4 | 10.2 | 0.56 ± 0.12 |
+| | sky | 85.0 | 88.5 | 0.77 ± 0.05 |
+| | lamps | 1.6 | 1.4 | 0.64 ± 0.03 |
+| | **total** | 100 | 100 | **0.74 ± 0.05** |
+| | layers: direct / indirect | 0.5 / 99.5 | 0.2 / 99.8 | 0.28 ± 0.02 / 0.74 ± 0.05 |
+| example7-night | sky | 9.6 | 7.6 | 1.02 ± 0.02 |
+| | lamps | 90.4 | 92.3 | 1.32 ± 0.26 |
+| | **total** | 100 | 100 | **1.29 ± 0.23** |
+| | layers: direct / indirect | 8.4 / 91.6 | 17.0 / 83.0 | 2.61 ± 0.05 / 1.17 ± 0.25 |
+| modern-office | sun | 19.6 | 15.5 | 0.45 ± 0.02 |
+| | sky | 79.4 | 84.1 | 0.61 ± 0.01 |
+| | lamps | 1.0 | 0.4 | 0.22 ± 0.07 |
+| | **total** | 100 | 100 | **0.57 ± 0.01** |
+| | layers: direct / indirect | 5.1 / 94.9 | 5.2 / 94.8 | 0.58 ± 0.05 / 0.57 ± 0.01 |
+
+`room` (group 0) and `glow` (group 3) are 0 on every floor box, and the groups a home lacks (modern-flat has no sky picture; none of the
+others has ceiling lights but modern-flat) are 0. `sky` is LuxCore's physical sky (`sky2`) in `modern-flat` and the sky picture's
+`infinite` light in the others (night: the picture at its night factor).
+
+**What the figures say.** The floor's light is one wide, soft group in all four homes: the sky, 79 to 85 % of the open floor's light in
+the three day homes (84 to 98 % under the furniture), the 26 point lights in `example7-night` (90 %). The compact sources are the ones
+that shade the floor under a chair, and they do, hard: in `modern-flat` the ceiling lights' light under the chair is 0.16 of the open
+floor's, the sun's 0.09, the lamps' 0.27 (`modern-office`: sun 0.45, lamps 0.22). But together they are 16 % of the open floor's light in
+`modern-flat` (ceiling 9 %, sun 4 %, lamps 3 %) and 2 % of the light under the chair, so the total does not fall: 1.11, the floor under
+the chair slightly brighter than in front of it (the sky group reads 1.29: the position of the boxes, not light added by the chair).
+In the direct and indirect layers the same: direct light is 4.5 % of `modern-flat`'s open floor (0.5 % in `tiny-flat-35m2`, 5 % in
+`modern-office`) and dips to 0.05; the bounced 95 % does not dip (1.16). In `tiny-flat-35m2` and `modern-office` the sky group itself
+dips (0.77, 0.61), the ambient shade of a seat or a desk, and the total with it (0.74, 0.57): a fainter dip than the compact sources
+give alone, as Suhayb sees it in `tiny-flat-35m2` (“the chair seems to hover”). `example7-night` is noise-limited (the open floor's
+irradiance is 0.49 against 0.4 to 10 in a 20 px cell; the lamps' dip reads 1.32 ± 0.26): no dip is measured there. The reference
+pictures' contact shadows follow from their light: SunFlow's and YafaRay's rooms are lit mostly by the ceiling light (Task 4's diagnosis),
+which here is 9 % of `modern-flat`'s floor.
+
+**The 8-group check on the GPU** (the deferred part of Task 3). `scene_loader.build_scene(..., light_groups=True)` on the packages (CPU,
+`scene.ToProperties()`) gives the groups each scene occupies: `modern-flat` 0, 3, 4, 5, 6, 7 (the highest id 7: eight radiance groups);
+`tiny-flat-35m2` 0 to 6; `example7-pendant-day` 0 to 6. No scene has all eight ids occupied, so one was made: `tiny-flat-35m2` with
+one entry added to `lights.ceiling` (a 62.3 W sphere at (3.0, -3.4, 2.3), written to `sources\tiny-flat-35m2-8groups\` of the run folder;
+the package, the glb and the code are otherwise unchanged): a sky picture (markers 1 and 2), glowing stop-glass (3), the sun (4), the
+sky (5), point lights (6) and the ceiling light (7). It renders `done` on the GPU, 65 samples, 3,391 MB VRAM, with 17 film outputs. Every
+group array is present, finite and not negative (`minimum` 0.0) in all seven renders and in a denoised one (`modern-flat`, `--denoise`,
+82 samples, 1.4 s of OIDN, the Standard path of the plugin: `check` ok). `ceiling` is 1.4 (mean) there; `room` and `glow` are 0 in that
+frame (no glowing bulb is seen); `glow` is not 0 in `modern-flat` (0.022) or `example7-pendant-day` (0.65).
+- *Two group-3 outputs:* yes, in every home whose scene draws a sky picture and glowing stop-glass (`renderer.log`: `film.outputs.9` and
+  `film.outputs.12` are both `RADIANCE_GROUP` with `id = 3`, the glow's output of `behind_glass_film_outputs` and the light groups'). LuxCore
+  accepts it and `GetOutputFloat(..., 3)` reads by id, so the two are one image: on `example7-pendant-day` (a glow seen against the painted
+  sky) the sky layers' `sky_glow` is exactly `group_glow` over its 5,958 pixels (ratio 1.0), `sky_mask`, `sky_glow`, `sky_radiance` and the
+  radiance of the render with `--light-groups` (74 samples) are within 0.4 %, 1.0 %, 0.1 % and 0.01 % (`sky_transmission` 2.2 %) of a render without it (65
+  samples; the sample counts differ, so these are noise, not a bound).
+- *Light in group 0 (`room`):* none. Every light and every emitting material of the four homes carries an id (`ToProperties` shows no
+  light at 0 and no emitting material at 0), and the `room` array is 0 in all renders.
+- *The sum:* the six groups' sum equals the film's `RGB` (`final.npz`'s `radiance` of a job that did not denoise) to float32 rounding:
+  the largest relative difference of any pixel is 1.7e-7, the largest absolute 0.0011 (at a film maximum of 18,886; 0.0005 to 0.0011 in
+  every render), the mean signed difference −3e-9 (a light no group claims would make it negative), so the sky markers' 1e-4 is below
+  what float32 shows here. `direct + indirect + emission` is 72 to 83 % of the film over the whole frame (the rest is glossy and
+  specular light), and equals the groups' sum on the matte floor boxes.
+- Slimmed afterwards (the scene copies, EXRs, `preview.png`, `lux\`); `measure.npz` and `final.npz` kept: the run folder is 1.0 GB, C: has
+  6.0 GB free.

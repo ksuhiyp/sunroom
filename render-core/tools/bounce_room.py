@@ -23,12 +23,28 @@ Sun off, sky none, no point light, in both. The mesh lights are not seen by the 
 A probe is a square of the floor, not a thing: `probe_boxes` says which pixels of the render show it, by projecting its
 corners through the package's camera (the pinhole LuxCore draws, `scene_loader.apply_camera`); the pixels returned lie wholly
 inside the square's image.
+
+    python render-core/tools/bounce_room.py run --out FOLDER [--device gpu|cpu] [--seeds 4]
+
+renders both lightings at the `standard` and `high` presets, each with the shipped firefly clamp and with the clamp off, one
+render per seed, with `--measure --no-denoise`, and compares each probe ratio (under the table over the open floor, of the
+floor's irradiance) with the estimate of `bounce_estimate.py`; it writes `FOLDER/report.json` (`run`). The irradiance is
+(direct + indirect) / albedo of the render's own layers, in both lightings: LuxCore files the hits of an area light that
+the BSDF's sampling finds under INDIRECT_DIFFUSE, so direct alone would miss part of the ceiling light's own light. The
+direct-only ratio is recorded beside it, for information. The GPU runs through the installed renderer's
+`sunroom-render.cmd` (as `plugin/tools/compare.renderer_command` builds its command), the CPU through the Python that runs
+this tool (`render-core/.venv`).
 """
+import argparse
 import hashlib
 import json
 import math
+import re
+import shutil
+import subprocess
 import sys
-from dataclasses import dataclass
+import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
@@ -58,7 +74,8 @@ class Room:
     top: tuple = ((1.5, 1.5), (2.5, 2.5), 0.75)  # the table top: x0 y0, x1 y1, height of its upper face
     cove: tuple = ((0.2, 0.1), (3.8, 0.3), 2.3)  # the emitting strip, facing +Z, along the south wall: x0 y0, x1 y1, height
     ledge: tuple = ((0.0, 0.0), (4.0, 0.4), 2.25, 2.28)  # a box under the strip that hides it from the floor: x0 y0, x1 y1, z0, z1
-    reflectance: float = 0.85  # linear albedo of every surface of the bounce room
+    reflectance: float = 0.85  # linear albedo of every surface of the bounce room; equals `materials.albedoCap` (a lower cap
+    # set through `--tunables` would darken the room's surfaces below it and break the estimate's match)
     under: tuple = (2.0, 2.0)  # a probe's centre on the floor, under the table
     open: tuple = (3.2, 2.0)  # a probe's centre on the floor, in the open
     probe: float = 0.1  # a probe square's side
@@ -195,3 +212,293 @@ def probe_boxes(package: Path, room: Room = Room()) -> dict[str, tuple[int, int,
         columns, rows = np.sort(corners[:, 0]), np.sort(corners[:, 1])
         boxes[name] = (math.ceil(columns[1]), math.ceil(rows[1]), math.floor(columns[2]), math.floor(rows[2]))
     return boxes
+
+
+# --- the run: render, read the probes, compare with the estimate ---------------------------------------------------------
+
+PRESETS = ("standard", "high")
+CLAMPS = ("shipped", "off")  # the shipped `render.radianceClamp*` (no override), and both at 0 through `--tunables`
+ESTIMATE_PATHS = 2_000_000
+ESTIMATE_SEED = 1
+SIGMAS = 2.0  # a verdict agrees when the means differ by at most this many standard errors of their difference
+GPU_IDLE_PERCENT = 20  # the GPU runs a render only while nvidia-smi says it is busy for less than this
+GPU_WAIT_LIMIT_S = 1800
+GPU_POLL_S = 10
+DONE_FIELDS = ("type", "device", "deviceName", "samples", "times", "vramPeakMB", "notes", "stopped")
+SLIM_GLOBS = ("*.glb", "*.exr", "preview.png")  # what a render folder does not keep: the scene copy and the big images
+SLIM_FOLDERS = ("lux",)
+
+
+def compare_ratios(renders: list[float], expected: float, expected_se: float) -> dict:
+    """The verdict on the ratios of several renders (one per seed) against an estimate `expected` with standard error
+    `expected_se` (0 for an exact one): `agree` when the mean differs from `expected` by at most `bar` = 2 x
+    sqrt(SD^2 / n + expected_se^2), else `differs`; `gap` is |mean - expected| in units of the bar (1 or less agrees).
+    The SD is the renders' sample SD (n - 1)."""
+    values = np.asarray(renders, dtype=np.float64)
+    if values.size < 2:
+        raise ValueError(f"{values.size} render(s): a verdict needs at least two, for their spread")
+    if not np.isfinite(values).all() or not math.isfinite(expected) or not math.isfinite(expected_se):
+        raise ValueError(f"a ratio is not a finite number: {renders}, {expected}, {expected_se}")
+    mean, sd = float(values.mean()), float(values.std(ddof=1))
+    bar = SIGMAS * math.sqrt(sd * sd / values.size + expected_se * expected_se)
+    difference = mean - expected
+    gap = abs(difference) / bar if bar > 0 else (0.0 if difference == 0 else math.inf)
+    return {"n": int(values.size), "mean": mean, "sd": sd, "expected": float(expected), "expectedSE": float(expected_se),
+            "difference": difference, "bar": bar, "gap": gap, "verdict": "agree" if gap <= 1 else "differs"}
+
+
+def probe_ratios(layers: dict, boxes: dict) -> dict:
+    """What one render says of the floor: for each probe box (pixels, `probe_boxes`), the irradiance (direct + indirect) /
+    albedo of the `measure.npz` layers, per pixel, the mean over the box and the channels, and `ratio` = under / open;
+    `directUnder`, `directOpen` and `directRatio` the same for the direct layer alone (`directRatio` None when the open
+    probe has no direct light: the bounce lighting's strip is hidden from the floor). ValueError for a box with a pixel
+    whose albedo is not above 0 (it is not the floor), or an open probe with no light at all."""
+    albedo = np.asarray(layers["albedo"], dtype=np.float64)
+    direct = np.asarray(layers["direct"], dtype=np.float64)
+    total = direct + np.asarray(layers["indirect"], dtype=np.float64)
+    seen = {}
+    for name, (x0, y0, x1, y1) in boxes.items():
+        floor = albedo[y0:y1, x0:x1]
+        if floor.size == 0 or not (floor > 0).all():
+            raise ValueError(f"the {name} probe's box {(x0, y0, x1, y1)} holds a pixel with no albedo: it is not the floor")
+        seen[name] = (float((total[y0:y1, x0:x1] / floor).mean()), float((direct[y0:y1, x0:x1] / floor).mean()))
+    if not seen["open"][0] > 0:
+        raise ValueError("the open probe has no light in the render")
+    return {"under": seen["under"][0], "open": seen["open"][0], "ratio": seen["under"][0] / seen["open"][0],
+            "directUnder": seen["under"][1], "directOpen": seen["open"][1],
+            "directRatio": seen["under"][1] / seen["open"][1] if seen["open"][1] > 0 else None}
+
+
+def clamp_off_tunables() -> dict:
+    """The `--tunables` object of the clamp-off renders: both firefly clamps (`engine.radiance_clamp` takes the day one
+    for a package whose sun is on, the night one for one whose sun is off, the test room's) at 0, which is off."""
+    return {"render.radianceClamp": 0, "render.radianceClampNight": 0}
+
+
+def local_path(path: str) -> Path:
+    """A path given as a Windows one (`C:\\...`) as WSL opens it; any other as it is."""
+    if re.match(r"^[A-Za-z]:[\\/]", path):
+        return Path(subprocess.run(["wslpath", "-u", path], capture_output=True, check=True, text=True).stdout.strip())
+    return Path(path)
+
+
+def windows_path(path: Path) -> str:
+    return subprocess.run(["wslpath", "-w", str(path)], capture_output=True, check=True, text=True).stdout.strip()
+
+
+def installed_renderer() -> str:
+    """The Windows path of the installed renderer's `sunroom-render.cmd`; SystemExit when it is not there."""
+    local = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                            "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; "
+                            "[Console]::Out.Write($env:LOCALAPPDATA)"],
+                           capture_output=True, check=True, stdin=subprocess.DEVNULL, cwd="/mnt/c").stdout.decode("utf-8")
+    renderer = local + "\\Sunroom\\renderer\\sunroom-render.cmd"
+    if not local_path(renderer).is_file():
+        sys.exit(f"bounce_room: {renderer} not found: run render-core/tools/install_windows.sh")
+    return renderer
+
+
+def wait_for_idle_gpu() -> None:
+    """Returns when `nvidia-smi.exe` says the GPU is busy for less than `GPU_IDLE_PERCENT` %; checks every `GPU_POLL_S`
+    seconds for up to `GPU_WAIT_LIMIT_S` and then raises RuntimeError (another program on the GPU spoils a timed render)."""
+    waited = 0.0
+    while True:
+        busy = int(subprocess.run(["nvidia-smi.exe", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                                  capture_output=True, check=True, text=True, stdin=subprocess.DEVNULL,
+                                  cwd="/mnt/c").stdout.split()[0])
+        if busy < GPU_IDLE_PERCENT:
+            return
+        if waited >= GPU_WAIT_LIMIT_S:
+            raise RuntimeError(f"the GPU stayed busy ({busy} %) for {GPU_WAIT_LIMIT_S} s")
+        log(f"the GPU is {busy} % busy: waiting")
+        time.sleep(GPU_POLL_S)
+        waited += GPU_POLL_S
+
+
+def log(message: str) -> None:
+    print(f"bounce_room: {message}", file=sys.stderr, flush=True)
+
+
+def render_command(device: str, renderer: str | None, scene: Path, preset: str, seed: int, tunables: Path | None) -> list:
+    """The command of one render: `--measure --no-denoise` at `preset` and `seed` (and `--tunables`, the clamp off). The
+    GPU's is `compare.renderer_command`'s, through the installed `sunroom-render.cmd` with Windows paths; the CPU's the
+    renderer of this checkout, run by the Python that runs this tool."""
+    if device == "gpu":
+        command = ["cmd.exe", "/c", "call", renderer, "render", windows_path(scene), "--device", "gpu"]
+    else:
+        command = [sys.executable, "-m", "sunroom_render", "render", str(scene), "--device", "cpu"]
+    command += ["--preset", preset, "--measure", "--no-denoise", "--seed", str(seed)]
+    if tunables is not None:
+        command += ["--tunables", windows_path(tunables) if device == "gpu" else str(tunables)]
+    return command
+
+
+def render_one(command: list, folder: Path, device: str) -> dict:
+    """Runs `command`, its events one JSON line each, stderr into `folder/renderer-stderr.log`; returns the `done` event
+    cut to `DONE_FIELDS` and the wall time. RuntimeError for anything but `done` on `device`."""
+    last, began = None, time.monotonic()
+    with (folder / "renderer-stderr.log").open("wb") as stderr:
+        process = subprocess.Popen(command, cwd="/mnt/c" if device == "gpu" else None, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=stderr)
+        for raw in process.stdout:
+            try:
+                last = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                continue
+        process.wait()
+    wall_s = time.monotonic() - began
+    if not last or last.get("type") != "done":
+        raise RuntimeError(f"{folder}: the render did not end done: {last}")
+    if last.get("device") != device:
+        raise RuntimeError(f"{folder}: rendered on {last.get('device')}, not {device}: {last.get('notes')}")
+    return {"done": {key: last[key] for key in DONE_FIELDS if key in last}, "wall_s": round(wall_s, 2)}
+
+
+def slim(folder: Path) -> None:
+    """Deletes what a render folder does not keep: the package's scene copy, the EXR and preview, LuxCore's `lux` folder."""
+    for pattern in SLIM_GLOBS:
+        for item in folder.glob(pattern):
+            item.unlink()
+    for name in SLIM_FOLDERS:
+        shutil.rmtree(folder / name, ignore_errors=True)
+
+
+def estimates_for(room: Room, depths: list, paths: int, seed: int, cache: Path | None) -> dict:
+    """The estimates the verdicts use, from `bounce_estimate`: for each lighting, `estimate` at each depth in `depths`
+    (None: uncapped) and, for the ceiling, `analytic_ceiling_ratio`. Read from `cache` (a JSON this function wrote) when
+    it holds the same paths and seed. Keys: "analytic", then "<lighting>@<depth>" ("@none" uncapped)."""
+    import bounce_estimate  # here, not at the top: it imports this module
+    if cache is not None and cache.is_file():
+        stored = json.loads(cache.read_text(encoding="utf-8"))
+        wanted = {f"{lighting}@{depth if depth is not None else 'none'}" for lighting in LIGHTINGS for depth in depths}
+        if stored["paths"] == paths and stored["seed"] == seed and stored["room"] == asdict(room) \
+                and wanted <= set(stored["estimates"]):
+            log(f"estimates from {cache}")
+            return stored
+    result = {"paths": paths, "seed": seed, "room": asdict(room), "analytic": bounce_estimate.analytic_ceiling_ratio(room),
+              "estimates": {}}
+    for lighting in LIGHTINGS:
+        for depth in depths:
+            began = time.monotonic()
+            found = bounce_estimate.estimate(room, lighting, depth=depth, paths=paths, seed=seed)
+            found["seconds"] = round(time.monotonic() - began, 1)
+            result["estimates"][f"{lighting}@{depth if depth is not None else 'none'}"] = found
+            log(f"estimate {lighting} depth {depth}: ratio {found['ratio']:.4f} +- {found['ratioSE']:.4f} ({found['seconds']} s)")
+    return result
+
+
+def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int = 640, height: int = 480,
+        paths: int = ESTIMATE_PATHS, room: Room = Room(), estimates_from: Path | None = None, keep_all: bool = False) -> dict:
+    """Renders the test room (`render_command`: both lightings x `presets` x the shipped clamp and clamp off x seeds 1 to
+    `seeds`) into `out`, compares each combination's probe ratios with the estimates (`compare_ratios`) and writes
+    `out/report.json`, which it returns:
+    - `rows`: one per render: lighting, preset, clamp, seed, its folder, `ratio` (`probe_ratios`), the `done` event's
+      fields and the wall time;
+    - `summary`: one per lighting, preset and clamp: the ratios, their mean and SD, and `comparisons`: the ceiling
+      lighting against the analytic ratio ("analytic", the verdict) and the path-traced estimate at the preset's
+      `maxPathDepth` ("capped") and with no cap ("uncapped"); the bounce lighting against the estimate at the preset's
+      `maxPathDepth` ("capped", the verdict) and with no cap ("uncapped"); `verdict`, `gap` and `against` copy the
+      verdict's;
+    - `estimates`, `boxes`, the room, the size.
+    A render folder that already holds its `result.json` is not rendered again (a run that stopped goes on). Each render
+    folder is slimmed unless `keep_all`."""
+    config = load_config()
+    depth = {preset: int(config.tunables["presets"][preset]["maxPathDepth"]) for preset in presets}
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    renderer = installed_renderer() if device == "gpu" else None
+    if device == "gpu" and not windows_path(out).startswith(tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ")):
+        raise ValueError(f"{out} is not on a Windows drive: the Windows renderer cannot write there")
+    packages = {lighting: make_room(out / "packages", lighting, room, width, height) for lighting in LIGHTINGS}
+    boxes = probe_boxes(packages["ceiling"], room)
+    assert boxes == probe_boxes(packages["bounce"], room)  # one camera, one view: the same pixels in both lightings
+    tunables_file = out / "tunables-clamp-off.json"
+    tunables_file.write_text(json.dumps(clamp_off_tunables()), encoding="utf-8")
+    estimates = estimates_for(room, sorted(set(depth.values())) + [None], paths, ESTIMATE_SEED,
+                              estimates_from or out / "estimates.json")
+    (out / "estimates.json").write_text(json.dumps(estimates, indent=2), encoding="utf-8")
+
+    rows = []
+    for lighting in LIGHTINGS:
+        for preset in presets:
+            for clamp in CLAMPS:
+                for seed in range(1, seeds + 1):
+                    folder = out / lighting / f"{preset}-{clamp}-seed{seed}"
+                    record = folder / "result.json"
+                    if not record.is_file():
+                        folder.mkdir(parents=True, exist_ok=True)
+                        for item in packages[lighting].parent.glob(f"{lighting}.*"):
+                            shutil.copy2(item, folder / item.name)
+                        if device == "gpu":
+                            wait_for_idle_gpu()
+                        log(f"{lighting} {preset} clamp {clamp} seed {seed} ({len(rows) + 1})")
+                        result = render_one(render_command(device, renderer, folder / packages[lighting].name, preset, seed,
+                                                           tunables_file if clamp == "off" else None), folder, device)
+                        record.write_text(json.dumps(result), encoding="utf-8")
+                        if not keep_all:
+                            slim(folder)
+                    result = json.loads(record.read_text(encoding="utf-8"))
+                    with np.load(folder / "measure.npz") as layers:
+                        seen = probe_ratios({name: layers[name] for name in ("direct", "indirect", "albedo")}, boxes)
+                    rows.append({"lighting": lighting, "preset": preset, "clamp": clamp, "seed": seed,
+                                 "folder": folder.relative_to(out).as_posix(), **seen, **result})
+
+    summary = []
+    for lighting in LIGHTINGS:
+        for preset in presets:
+            for clamp in CLAMPS:
+                mine = [r for r in rows if (r["lighting"], r["preset"], r["clamp"]) == (lighting, preset, clamp)]
+                ratios = [r["ratio"] for r in mine]
+                capped = estimates["estimates"][f"{lighting}@{depth[preset]}"]
+                uncapped = estimates["estimates"][f"{lighting}@none"]
+                comparisons = {"capped": compare_ratios(ratios, capped["ratio"], capped["ratioSE"]),
+                               "uncapped": compare_ratios(ratios, uncapped["ratio"], uncapped["ratioSE"])}
+                if lighting == "ceiling":
+                    comparisons = {"analytic": compare_ratios(ratios, estimates["analytic"], 0.0), **comparisons}
+                against = "analytic" if lighting == "ceiling" else "estimate"
+                chosen = comparisons["analytic" if lighting == "ceiling" else "capped"]
+                direct = [r["directRatio"] for r in mine if r["directRatio"] is not None]
+                summary.append({"lighting": lighting, "preset": preset, "clamp": clamp, "maxPathDepth": depth[preset],
+                                "ratios": ratios, "mean": chosen["mean"], "sd": chosen["sd"], "against": against,
+                                "verdict": chosen["verdict"], "gap": chosen["gap"], "comparisons": comparisons,
+                                "directRatios": direct, "directMean": float(np.mean(direct)) if direct else None,
+                                "directSD": float(np.std(direct, ddof=1)) if len(direct) > 1 else None,
+                                "directUnderMean": float(np.mean([r["directUnder"] for r in mine])),
+                                "directOpenMean": float(np.mean([r["directOpen"] for r in mine])),
+                                "wallMean_s": float(np.mean([r["wall_s"] for r in mine])),
+                                "samplesMean": float(np.mean([r["done"]["samples"] for r in mine]))})
+    report = {"device": device, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "size": [width, height], "seeds": seeds,
+              "room": asdict(room), "boxes": boxes, "estimates": estimates, "rows": rows, "summary": summary}
+    (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    runner = commands.add_parser("run", help="render the test room and compare it with its estimate (report.json)")
+    runner.add_argument("--out", required=True, help="the run folder (WSL or Windows path; on a Windows drive for the GPU)")
+    runner.add_argument("--device", choices=("gpu", "cpu"), default="gpu")
+    runner.add_argument("--seeds", type=int, default=4, help="renders per lighting, preset and clamp (seeds 1 to N)")
+    runner.add_argument("--presets", default=",".join(PRESETS))
+    runner.add_argument("--width", type=int, default=640)
+    runner.add_argument("--height", type=int, default=480)
+    runner.add_argument("--paths", type=int, default=ESTIMATE_PATHS, help="paths of each estimate")
+    runner.add_argument("--estimates", type=Path, help="an estimates.json of an earlier run to reuse (same room, paths, seed)")
+    runner.add_argument("--keep-all", action="store_true", help="do not delete the render folders' glb, exr, preview, lux")
+    args = parser.parse_args(argv)
+    if args.seeds < 2:
+        parser.error("--seeds: a verdict needs at least 2")
+    report = run(local_path(args.out), args.device, args.seeds, presets=tuple(args.presets.split(",")), width=args.width,
+                 height=args.height, paths=args.paths, estimates_from=args.estimates, keep_all=args.keep_all)
+    for entry in report["summary"]:
+        print(f"{entry['lighting']:8s} {entry['preset']:8s} clamp {entry['clamp']:8s} mean {entry['mean']:.4f} "
+              f"sd {entry['sd']:.4f}  {entry['against']:8s} {entry['comparisons'][next(iter(entry['comparisons']))]['expected']:.4f}"
+              f"  {entry['verdict']} (gap {entry['gap']:.2f})")
+    return 0
+
+
+if __name__ == "__main__":
+    import bounce_room as _module  # not this file as `__main__`: bounce_estimate imports bounce_room, a second copy of it
+
+    sys.exit(_module.main())

@@ -1,7 +1,8 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """tools/bounce_room.py (BL-115): the test room of the bounced-light checks is a valid contract package with one mesh
-light and no point light, its two floor probes lie in the image and apart, and the camera sees the floor in them.
-CPU renders of 320 x 240 at the draft preset."""
+light and no point light, its two floor probes lie in the image and apart, and the camera sees the floor in them
+(CPU renders of 320 x 240 at the draft preset); the verdict on a set of ratios against an estimate, the ratio read from
+a render's layers, and `run` end to end on the CPU at two seeds."""
 import json
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import bounce_room  # noqa: E402
 from sunroom_render.config import load_config  # noqa: E402
-from sunroom_render.contract import load_package, read_package  # noqa: E402
+from sunroom_render.contract import load_package  # noqa: E402
 from sunroom_render.devices import Probe  # noqa: E402
 from sunroom_render.engine import RenderJob, RenderRequest  # noqa: E402
 from sunroom_render.scene_loader import build_scene  # noqa: E402
@@ -134,3 +135,102 @@ def test_probes_see_the_floor(rendered, lighting):
         box = albedo[y0:y1, x0:x1]
         on_floor = np.all(np.abs(box - FLOOR_ALBEDO[lighting]) <= ALBEDO_TOLERANCE, axis=-1)
         assert on_floor.mean() >= PROBE_SHARE_MIN, (lighting, name, on_floor.mean(), box.reshape(-1, 3)[:3])
+
+
+# --- the run: ratios from layers, the verdict, the whole command ---------------------------------------------------------
+
+def test_compare_ratios():
+    """Four renders' ratios against an estimate: within twice their combined standard error it agrees; far from it the
+    verdict is `differs`, with the gap in units of that bar (above 1 means outside it)."""
+    agree = bounce_room.compare_ratios([0.70, 0.72, 0.71, 0.69], 0.705, 0.004)
+    assert agree["verdict"] == "agree" and agree["gap"] < 1
+    assert agree["mean"] == pytest.approx(0.705) and agree["n"] == 4
+    assert agree["sd"] == pytest.approx(0.012910, abs=1e-6)
+    assert agree["bar"] == pytest.approx(2 * (0.012910 ** 2 / 4 + 0.004 ** 2) ** 0.5, abs=1e-6)
+    far = bounce_room.compare_ratios([0.70, 0.72, 0.71, 0.69], 0.80, 0.004)
+    assert far["verdict"] == "differs" and far["gap"] > 2
+    # the edge: |mean - expected| exactly at the bar agrees, just beyond it does not
+    edge = bounce_room.compare_ratios([0.70, 0.72], 0.71 + 2 * (0.0141421356 ** 2 / 2 + 0.01 ** 2) ** 0.5 - 1e-6, 0.01)
+    assert edge["verdict"] == "agree"
+    assert bounce_room.compare_ratios([0.70, 0.72], 0.71 + 2 * (0.0141421356 ** 2 / 2 + 0.01 ** 2) ** 0.5 + 1e-3,
+                                      0.01)["verdict"] == "differs"
+
+
+def test_compare_ratios_needs_two_renders_and_a_number():
+    with pytest.raises(ValueError):
+        bounce_room.compare_ratios([0.7], 0.7, 0.01)
+    with pytest.raises(ValueError):
+        bounce_room.compare_ratios([0.7, float("nan")], 0.7, 0.01)
+
+
+def test_probe_ratio_divides_by_the_albedo_and_counts_direct_and_indirect():
+    """The ratio is (direct + indirect) / albedo, the mean over each probe box, under over open; the direct-only ratio is
+    given beside it."""
+    height, width = 20, 30
+    direct, indirect = np.zeros((height, width, 3), np.float32), np.zeros((height, width, 3), np.float32)
+    albedo = np.full((height, width, 3), 0.5, np.float32)
+    boxes = {"under": (2, 3, 6, 8), "open": (20, 10, 26, 15)}
+    direct[3:8, 2:6], direct[10:15, 20:26] = 0.1, 0.4      # under 0.1, open 0.4 (direct)
+    indirect[3:8, 2:6], indirect[10:15, 20:26] = 0.3, 0.2  # under 0.3, open 0.2 (indirect)
+    direct[0, 0] = 9.0                                      # outside both boxes: ignored
+    ratios = bounce_room.probe_ratios({"direct": direct, "indirect": indirect, "albedo": albedo}, boxes)
+    assert ratios["under"] == pytest.approx((0.1 + 0.3) / 0.5) and ratios["open"] == pytest.approx((0.4 + 0.2) / 0.5)
+    assert ratios["ratio"] == pytest.approx(0.4 / 0.6)
+    assert ratios["directRatio"] == pytest.approx(0.1 / 0.4)
+    albedo[3:8, 2:6] = 0.25  # a different albedo under the table: the division is per pixel
+    again = bounce_room.probe_ratios({"direct": direct, "indirect": indirect, "albedo": albedo}, boxes)
+    assert again["under"] == pytest.approx(0.4 / 0.25)
+
+
+def test_probe_ratio_has_no_direct_ratio_without_direct_light():
+    """The bounce room's strip is hidden from the floor: no direct light on the open probe is a null ratio, not a division
+    by zero; no light at all on it is an error."""
+    layers = {name: np.zeros((10, 10, 3), np.float32) for name in ("direct", "indirect")}
+    layers["albedo"] = np.full((10, 10, 3), 0.5, np.float32)
+    layers["indirect"][1:4, 1:4], layers["indirect"][6:9, 6:9] = 0.1, 0.2
+    ratios = bounce_room.probe_ratios(layers, {"under": (1, 1, 4, 4), "open": (6, 6, 9, 9)})
+    assert ratios["directRatio"] is None and ratios["ratio"] == pytest.approx(0.5)
+    layers["indirect"][6:9, 6:9] = 0.0
+    with pytest.raises(ValueError):
+        bounce_room.probe_ratios(layers, {"under": (1, 1, 4, 4), "open": (6, 6, 9, 9)})
+
+
+def test_probe_ratio_refuses_a_box_off_the_floor():
+    """A probe box with a pixel whose albedo is 0 (not the floor) is an error, not a quiet infinity."""
+    layers = {name: np.ones((10, 10, 3), np.float32) for name in ("direct", "indirect", "albedo")}
+    layers["albedo"][2, 2] = 0.0
+    with pytest.raises(ValueError):
+        bounce_room.probe_ratios(layers, {"under": (1, 1, 4, 4), "open": (6, 6, 9, 9)})
+
+
+def test_the_zero_clamp_overrides_both_clamps():
+    """`--tunables`' file of the clamp-off renders: both firefly clamps (day and night) at 0, so the package's sun state
+    does not matter; the tunables file must accept it (a key that exists, a number)."""
+    overrides = bounce_room.clamp_off_tunables()
+    assert overrides == {"render.radianceClamp": 0, "render.radianceClampNight": 0}
+    for key in overrides:
+        _, name = key.split(".")
+        assert name in CONFIG.tunables["render"]
+
+
+def test_run_end_to_end_on_the_cpu(tmp_path):
+    """`run` on the CPU, two seeds, the Standard preset, small estimates: a report with a row per render (2 lightings x 2
+    clamps x 2 seeds), the estimates, a verdict per lighting, preset and clamp, and the folders slimmed to the records."""
+    out = tmp_path / "run"
+    report = bounce_room.run(out, "cpu", seeds=2, presets=("standard",), width=320, height=240, paths=20_000)
+    assert report["device"] == "cpu" and report["size"] == [320, 240]
+    assert len(report["rows"]) == 8 and len(report["summary"]) == 4
+    assert {(r["lighting"], r["clamp"]) for r in report["rows"]} == {(l, c) for l in LIGHTINGS for c in ("shipped", "off")}
+    assert (out / "report.json").is_file() and json.loads((out / "report.json").read_text())["rows"] == report["rows"]
+    assert {r["seed"] for r in report["rows"]} == {1, 2}
+    for row in report["rows"]:
+        assert row["done"]["type"] == "done" and row["done"]["device"] == "cpu" and row["done"]["samples"] > 0
+        assert 0 < row["ratio"] < 1.5
+        assert (row["directRatio"] is None) == (row["lighting"] == "bounce")  # the strip is hidden from the floor
+        folder = out / row["folder"]
+        assert (folder / "measure.npz").is_file() and (folder / "final.npz").is_file()
+        assert not list(folder.glob("*.exr")) and not list(folder.glob("*.glb")) and not (folder / "preview.png").exists()
+        assert not (folder / "lux").exists()
+    for entry in report["summary"]:
+        assert entry["verdict"] in ("agree", "differs") and entry["against"] in ("analytic", "estimate")
+        assert (entry["against"] == "analytic") == (entry["lighting"] == "ceiling")

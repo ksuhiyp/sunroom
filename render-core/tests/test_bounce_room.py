@@ -368,3 +368,96 @@ def test_a_kept_render_of_another_package_is_refused(tmp_path):
     bounce_room.render_cached(folder, first, boxes, (320, 240), "cpu", None, "standard", 1, None, False)
     with pytest.raises(ValueError, match="another package"):
         bounce_room.render_cached(folder, second, boxes, (320, 240), "cpu", None, "standard", 1, None, False)
+
+
+class _Stopped(Exception):
+    """Raised by a stub to end `run` once the part under test has happened."""
+
+
+def test_the_extra_tunables_are_merged_into_the_clamp_off_file(tmp_path, monkeypatch):
+    """`run`'s `extra_tunables` go into both tunables files: alone in `tunables-extra.json` (the shipped-clamp renders)
+    and over the two clamp overrides in `tunables-clamp-off.json` (the clamp-off ones, which must not lose them), and
+    `render_cached` is told the extras, which it stores with each render."""
+    calls = []
+
+    def render_cached(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise _Stopped
+
+    monkeypatch.setattr(bounce_room, "estimates_for", lambda *a, **k: {"estimates": {}, "analytic": 0.0})
+    monkeypatch.setattr(bounce_room, "render_cached", render_cached)
+    extra = {"geometry.groundTile_m": 0, "tone.key": 0.2}
+    with pytest.raises(_Stopped):
+        bounce_room.run(tmp_path / "with", "cpu", seeds=2, width=320, height=240, extra_tunables=extra)
+    folder = tmp_path / "with"
+    assert json.loads((folder / "tunables-extra.json").read_text()) == extra
+    assert json.loads((folder / "tunables-clamp-off.json").read_text()) == {**bounce_room.clamp_off_tunables(), **extra}
+    assert calls[0][1]["extras"] == extra
+    with pytest.raises(_Stopped):
+        bounce_room.run(tmp_path / "without", "cpu", seeds=2, width=320, height=240)
+    folder = tmp_path / "without"
+    assert not (folder / "tunables-extra.json").exists()
+    assert json.loads((folder / "tunables-clamp-off.json").read_text()) == bounce_room.clamp_off_tunables()
+    assert calls[1][1]["extras"] == {}
+
+
+def _fake_renders(monkeypatch):
+    """`render_one` stubbed: writes a small `measure.npz` and returns a `done` record; the list says how often it ran."""
+    ran = []
+
+    def render_one(command, folder, device):
+        ran.append(command)
+        np.savez(folder / "measure.npz", **{name: np.ones((240, 320, 3), np.float32) for name in ("direct", "indirect", "albedo")})
+        return {"done": {"type": "done", "device": device, "samples": 1}, "wall_s": 0.1}
+
+    monkeypatch.setattr(bounce_room, "render_one", render_one)
+    return ran
+
+
+BOXES = {"under": (10, 10, 20, 20), "open": (30, 30, 40, 40)}
+
+
+def test_a_kept_render_stores_its_extras_and_is_reused_for_the_same(tmp_path, monkeypatch):
+    ran = _fake_renders(monkeypatch)
+    package = bounce_room.make_room(tmp_path / "p", "bounce")
+    folder = tmp_path / "bounce" / "standard-shipped-seed1"
+    extras = {"geometry.groundTile_m": 0}
+    result, _ = bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False,
+                                          extras=extras)
+    assert json.loads((folder / "result.json").read_text())["extras"] == extras and result["extras"] == extras
+    bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False, extras=extras)
+    assert len(ran) == 1  # the second read the kept render
+
+
+def test_a_kept_render_made_with_other_tunables_is_refused(tmp_path, monkeypatch):
+    """The same run folder reused with another `--tunables` (a render of the A arm kept in the B arm's folder) is an error,
+    as another package's is, not a quiet reuse of the old render."""
+    ran = _fake_renders(monkeypatch)
+    package = bounce_room.make_room(tmp_path / "p", "bounce")
+    folder = tmp_path / "bounce" / "standard-shipped-seed1"
+    bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False,
+                              extras={"geometry.groundTile_m": 0})
+    for other in ({}, {"geometry.groundTile_m": 8}, {"geometry.groundTile_m": 0, "tone.key": 0.2}):
+        with pytest.raises(ValueError, match="--tunables"):
+            bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False,
+                                      extras=other)
+    with pytest.raises(ValueError, match="--tunables"):  # none given is {}
+        bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False)
+    assert len(ran) == 1
+
+
+def test_an_old_record_without_extras_counts_as_none(tmp_path, monkeypatch):
+    """A `result.json` from before the extras were stored has none: it is the run with no extras (`{}`), reused for that
+    and refused for a run that has some."""
+    ran = _fake_renders(monkeypatch)
+    package = bounce_room.make_room(tmp_path / "p", "bounce")
+    folder = tmp_path / "bounce" / "standard-shipped-seed1"
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"done": {}, "wall_s": 0}), encoding="utf-8")
+    np.savez(folder / "measure.npz", **{name: np.ones((240, 320, 3), np.float32) for name in ("direct", "indirect", "albedo")})
+    bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False)
+    bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False, extras={})
+    with pytest.raises(ValueError, match="--tunables"):
+        bounce_room.render_cached(folder, package, BOXES, (320, 240), "cpu", None, "standard", 1, None, False,
+                                  extras={"geometry.groundTile_m": 0})
+    assert not ran

@@ -42,6 +42,8 @@ GLOW_MAP_FILE = "glow-both-sides.png"
 GLOW_MAP_SIZE = (4, 2)
 # The note when lamp planning raises (`_add_lamps`): the scene is built as `lamps.glow` 0 builds it, and says so
 LAMP_PLANNING_FAILED = "lamps: planning failed ({error}); the lamps are drawn without their glow"
+GROUND_COARSE_NOTE = ("ground: the scene is {width:.0f} x {depth:.0f} m, so the ground near it is cut in cells of {cell:g} m, "
+                      "coarser than the {asked:g} m that geometry.groundTile_m asks (at most {cap} cells, to keep the load short)")
 
 
 class LoadStopped(Exception):
@@ -97,7 +99,7 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
                                              config.tunables, notes)
     drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
     triangles, unlit, glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables,
-                                            should_stop, emitters, drawn.remainders, _ground_nodes(pkg))
+                                            should_stop, emitters, drawn.remainders, _ground_nodes(pkg), notes)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
     if sky_behind_glass:
@@ -157,7 +159,7 @@ def _image_suffix(data: bytes) -> str | None:
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
                   texture_peaks: dict[int, tuple[float, float, float]], tunables: dict, should_stop: Callable[[], bool],
                   emitters: dict[int, str], remainders: dict[int, np.ndarray],
-                  ground_nodes: frozenset[int] = frozenset()) -> tuple[int, bool, bool]:
+                  ground_nodes: frozenset[int] = frozenset(), notes: list[str] | None = None) -> tuple[int, bool, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
     (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit, whether one
     is glass). A primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
@@ -166,7 +168,8 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
     counted are the package's, copies left out. A primitive of a node in `ground_nodes` is drawn cut into tiles near the
     scene (`_tile_ground`, renderer 0.10.3) and lowered by `_lower_ground` (renderer 0.10.2): the only primitives whose
-    geometry is not the package's.
+    geometry is not the package's; a note goes in `notes` when a scene so big that the tiling would cost too much
+    has its ground cut coarser than `geometry.groundTile_m` asks (`_tile_ground`).
 
     UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as glTF's
     v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a `1 - v` turned
@@ -178,7 +181,8 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     glass_materials: set[str] = set()
     triangles = 0
     unlit = glass = False
-    tiles = _tile_ground(gltf, ground_nodes, tunables["geometry"]["groundTile_m"])
+    tiles = _tile_ground(gltf, ground_nodes, tunables["geometry"]["groundTile_m"], should_stop,
+                         [] if notes is None else notes)
     for index, prim in enumerate(gltf.primitives):
         if should_stop():
             raise LoadStopped
@@ -226,23 +230,39 @@ def _ground_nodes(pkg: Package) -> frozenset[int]:
     return frozenset(nodes)
 
 
-def _tile_ground(gltf: Gltf, ground_nodes: frozenset[int], tile_m: float) -> dict[int, Primitive]:
+def _tile_ground(gltf: Gltf, ground_nodes: frozenset[int], tile_m: float, should_stop: Callable[[], bool],
+                 notes: list[str]) -> dict[int, Primitive]:
     """The ground's primitives (primitive index -> primitive) cut into tiles by `ground_tiles.tile_ground`, the cell
     `tile_m` / 2, over the box of everything that is not the ground: no edge of a ground triangle within the scene is longer
     than `tile_m`. Empty when `tile_m` is 0 or less (the setting is off: the ground as the package has it), when there is no
     ground, or when nothing else is in the scene.
 
-    The contract's ground is a square of 1E5 m, and the GPU's float32 triangle test on one that size is coarse by about 6 mm,
-    more than the 1 mm it lies under the floor (G3): a ray at the floor can hit it, and the floor's `ALBEDO` and bounced
-    light came out wrong (BL-115, Plan 9 Task 4). Small triangles there keep the error far under that millimetre
-    (`geometry.groundTile_m`, `docs/decisions.md`, 9 Dec 2026); the ground's top and outline are the package's."""
+    The contract's ground is a square of 1E5 m, and the GPU's float32 triangle test on one that size is coarse by about 12 mm
+    (a hit's error is about the operand's size, the edge plus the ray's length, times 2^-23), more than the 1 mm it lies
+    under the floor (G3): a ray at the floor can hit it, and the floor's `ALBEDO` and bounced light came out wrong (BL-115,
+    Plan 9 Task 4). Small triangles there keep the error far under that millimetre (`geometry.groundTile_m`,
+    `docs/decisions.md`, 9 Dec 2026); the ground's top and outline are the package's.
+
+    A scene so big that the grid would pass `ground_tiles.MAX_NEAR_CELLS` cells gets bigger cells (the cost of the
+    tiling is quadratic in the box), and a note says so. `should_stop()` is asked for every face; yes ends the load with
+    `LoadStopped`."""
     if tile_m <= 0 or not ground_nodes:
         return {}
     ground = {index: prim for index, prim in enumerate(gltf.primitives) if prim.node in ground_nodes and len(prim.indices)}
     box = ground_tiles.scene_box(gltf.primitives, ground_nodes)
     if not ground or box is None:
         return {}
-    return ground_tiles.tile_ground(ground, box, tile_m)
+
+    def check() -> None:
+        if should_stop():
+            raise LoadStopped
+
+    tiles, cell = ground_tiles.tile_ground(ground, box, tile_m, check)
+    if cell > tile_m / 2:
+        width, depth = box[1] - box[0]
+        notes.append(GROUND_COARSE_NOTE.format(width=width, depth=depth, cell=cell, asked=tile_m / 2,
+                                               cap=ground_tiles.MAX_NEAR_CELLS))
+    return tiles
 
 
 def _lower_ground(prim: Primitive, gap_m: float) -> Primitive:

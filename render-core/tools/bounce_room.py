@@ -411,19 +411,29 @@ def estimates_for(room: Room, depths: list, paths: int, seed: int, cache: Path |
 
 
 def render_cached(folder: Path, package: Path, boxes: dict, size: tuple, device: str, renderer: str | None, preset: str,
-                  seed: int, tunables: Path | None, keep_all: bool, allow_dark: bool = False) -> tuple[dict, dict]:
+                  seed: int, tunables: Path | None, keep_all: bool, allow_dark: bool = False,
+                  extras: dict | None = None) -> tuple[dict, dict]:
     """One render of `package` (its JSON, with its .glb beside it) in its own `folder`: the `result.json` of a render that
     is already there is read, not rendered again (a run that stopped goes on); otherwise the package is copied in, the GPU
     waited for (`wait_for_idle_gpu`), `render_command` run and the folder slimmed (unless `keep_all`). Returns the record
     (`render_one`'s) and the probes' figures from the folder's `measure.npz` (`probe_ratios` on `boxes`, `allow_dark` as it takes it).
     `size` is the run's (width, height): a stored `measure.npz` of another size, or a folder whose kept package JSON has
-    another `.glb` hash (an earlier run at another size or ground gap), is a ValueError, never read."""
+    another `.glb` hash (an earlier run at another size or ground gap), is a ValueError, never read.
+    `extras` is the run's own `--tunables` (dotted keys, `{}` for none: not the clamp override, which `tunables` adds for
+    the clamp-off renders): it is stored in the `result.json`, and a kept render made with other extras is a ValueError
+    too, as another package is (a record from before they were stored has none, which is `{}`)."""
     record = folder / "result.json"
     kept = folder / package.name
+    wanted = dict(extras or {})
     if record.is_file() and kept.is_file() and package.is_file() and \
             json.loads(kept.read_text(encoding="utf-8"))["gltf"]["sha256"] != \
             json.loads(package.read_text(encoding="utf-8"))["gltf"]["sha256"]:
         raise ValueError(f"{folder} holds a render of another package (another .glb): use a new --out folder")
+    if record.is_file():
+        stored = json.loads(record.read_text(encoding="utf-8")).get("extras", {})
+        if stored != wanted:
+            raise ValueError(f"{folder} holds a render made with other --tunables ({stored}) than the run's ({wanted}): "
+                             "use a new --out folder")
     if not record.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         stem = package.name.removesuffix(".sh3d_render.json")
@@ -432,7 +442,7 @@ def render_cached(folder: Path, package: Path, boxes: dict, size: tuple, device:
         if device == "gpu":
             wait_for_idle_gpu()
         result = render_one(render_command(device, renderer, folder / package.name, preset, seed, tunables), folder, device)
-        record.write_text(json.dumps(result), encoding="utf-8")
+        record.write_text(json.dumps({**result, "extras": wanted}), encoding="utf-8")
         if not keep_all:
             slim(folder)
     width, height = size
@@ -460,8 +470,10 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
     - `estimates`, `boxes`, the room, the size, `groundGap_m`, `tunables` (`extra_tunables`).
     `ground_gap` is `make_room`'s (metres from the floor to the ground plane; the default is contract G3's 1 mm).
     `extra_tunables` (dotted keys, as `render --tunables` takes them, e.g. {"geometry.groundTile_m": 0}) is set for every
-    render of the run, the clamp-off ones too: an A/B of one setting on the installed renderer.
-    A render folder that already holds its `result.json` is not rendered again (a run that stopped goes on). Each render
+    render of the run, the clamp-off ones too: an A/B of one setting on the installed renderer; each render's `result.json`
+    keeps them as `extras`.
+    A render folder that already holds its `result.json` is not rendered again (a run that stopped goes on), unless it was
+    made with other extras or another package: that is a ValueError (`render_cached`). Each render
     folder is slimmed unless `keep_all`."""
     config = load_config()
     depth = {preset: int(config.tunables["presets"][preset]["maxPathDepth"]) for preset in presets}
@@ -494,7 +506,7 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
                     folder = out / lighting / f"{preset}-{clamp}-seed{seed}"
                     log(f"{lighting} {preset} clamp {clamp} seed {seed} ({len(rows) + 1})")
                     result, seen = render_cached(folder, packages[lighting], boxes, (width, height), device, renderer, preset, seed,
-                                                 tunables_file if clamp == "off" else extra_file, keep_all)
+                                                 tunables_file if clamp == "off" else extra_file, keep_all, extras=extra)
                     rows.append({"lighting": lighting, "preset": preset, "clamp": clamp, "seed": seed,
                                  "folder": folder.relative_to(out).as_posix(), **seen, **result})
 

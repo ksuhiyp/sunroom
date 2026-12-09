@@ -48,13 +48,13 @@
     {
       "mark": "whiteWall:alps-hotel",
       "field": null,
-      "figure": 231.6,
+      "figure": 239.9591,
       "bar": [
         180,
         225
       ],
-      "date": "2026-11-25",
-      "source": "docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 231.6 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
     },
     {
       "mark": "b:example7-night",
@@ -130,10 +130,10 @@
     {
       "mark": "cw1:example7-low-sun",
       "field": null,
-      "figure": 0.706,
+      "figure": 1.0703,
       "bar": 0.25,
-      "date": "2026-12-07",
-      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.364 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.300, re-accepted at its 27 Nov figure)"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 0.706 (2026-12-07: docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.364 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”); accepted 25 Nov at 0.300, re-accepted at its 27 Nov figure))"
     },
     {
       "mark": "cw1:modern-flat",
@@ -162,21 +162,21 @@
     {
       "mark": "cw1:example7-lamps-day",
       "field": null,
-      "figure": 0.317,
+      "figure": 0.3352,
       "bar": 0.25,
-      "date": "2026-12-07",
-      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.252 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses))"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 0.317 (2026-12-07: docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.252 (2026-11-25: docs/phase2-log.md, Plan 4, For Suhayb's judgement (25 Nov, “Accept the 7 misses”; the accepted misses)))"
     },
     {
       "mark": "tm5:example7-dusk",
       "field": null,
-      "figure": 1.856,
+      "figure": 1.1404,
       "bar": [
         2,
         25
       ],
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 1.856 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
     },
     {
       "mark": "wallB:example7-dusk",
@@ -191,32 +191,32 @@
     {
       "mark": "tm5:example7-twilight",
       "field": null,
-      "figure": 0.787,
+      "figure": 0.2126,
       "bar": [
         2,
         25
       ],
-      "date": "2026-11-27",
-      "source": "docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 0.787 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
     },
     {
       "mark": "whiteWall:example7-twilight",
       "field": null,
-      "figure": 150.9,
+      "figure": 148.4986,
       "bar": [
         180,
         225
       ],
-      "date": "2026-12-07",
-      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier 163.5 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 150.9 (2026-12-07: docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the wall cap 0.85 (BL-130), reproduced by the cap-only run; Suhayb 7 Dec, “Accept at today's figures”; earlier 163.5 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)))"
     },
     {
       "mark": "cw1:example7-twilight",
       "field": null,
-      "figure": 0.652,
+      "figure": 1.2993,
       "bar": 0.25,
-      "date": "2026-12-07",
-      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.513 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”))"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 0.652 (2026-12-07: docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”; earlier 0.513 (2026-11-27: docs/phase2-log.md, Plan 6, For Suhayb's judgement (27 Nov, “Accept the nine”)))"
     },
     {
       "mark": "ex1:example7-twilight",
@@ -395,18 +395,18 @@
     {
       "mark": "cw1:example7",
       "field": null,
-      "figure": 0.44,
+      "figure": 0.4523,
       "bar": 0.25,
-      "date": "2026-12-07",
-      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 0.44 (2026-12-07: docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”)"
     },
     {
       "mark": "cw1:example7-dof",
       "field": null,
-      "figure": 0.557,
+      "figure": 0.6222,
       "bar": 0.25,
-      "date": "2026-12-07",
-      "source": "docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”"
+      "date": "2026-12-09",
+      "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, Records (Task 9): the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec) moved it past its accepted figure plus tolerance (BL-162); Suhayb 9 Dec, (a) “accept all nine”; earlier 0.557 (2026-12-07: docs/phase2-log.md, Plan 9 part 3, the base run 20261207-155642-settings-base (renderer 0.9.0, 7 Dec): the dropped tone.neutralAlbedoRatioMax default (BL-135, Rule A), against the baseline measured at its own settings; Suhayb 7 Dec, “Accept at today's figures”)"
     },
     {
       "mark": "tm5:tiny-flat-35m2",

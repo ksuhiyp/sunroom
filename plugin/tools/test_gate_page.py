@@ -20,6 +20,9 @@ BL_135 = ("whiteWall:example7", "whiteWall:example7-dusk", "whiteWall:example7-l
 BL_135_NEW = BL_135[:3] + BL_135[4:7] + BL_135[13:17]
 # BL-158: accepted at renderer 0.10.0's figures, 9 Dec 2026 (the white point by day; tm5:example7-low-sun re-accepted)
 BL_158 = ("tm5:example7-low-sun", "tm5:tiny-flat-35m2", "tm5:example7-panorama", "cw1:modern-office-view2")
+# BL-162: accepted marks re-accepted at renderer 0.10.0's figures, 9 Dec 2026 (past their tolerance after BL-158)
+BL_162 = ("tm5:example7-dusk", "tm5:example7-twilight", "cw1:example7", "cw1:example7-dof", "cw1:example7-lamps-day",
+          "cw1:example7-low-sun", "cw1:example7-twilight", "whiteWall:alps-hotel", "whiteWall:example7-twilight")
 
 
 def ledger_before_the_round() -> dict:
@@ -44,7 +47,7 @@ def test_BL_005_the_ledger_holds_the_23_accepted_marks_and_bl_094s_four_from_the
     assert set(BL_094) <= set(real)  # accepted in Plan 8's verdict round, 4 Dec 2026
     assert set(BL_135) <= set(real)  # BL-135: 10 new and 13 re-accepted at renderer 0.9.0's figures, 7 Dec 2026
     for entry in gate_page.load_ledger()["accepted"]:
-        if entry["mark"] in BL_158:
+        if entry["mark"] in BL_158 + BL_162:
             assert entry["date"] == "2026-12-09"
         elif entry["mark"] in BL_135:
             assert entry["date"] == "2026-12-07"

@@ -4746,3 +4746,5 @@ marks that already failed on 0.9.0 are now past their figure plus tolerance (BL-
 `tm5:example7-twilight` 0.787 → 0.213, `cw1:example7` 0.439 → 0.452, `cw1:example7-dof` 0.555 → 0.622,
 `cw1:example7-lamps-day` 0.317 → 0.335, `cw1:example7-low-sun` 0.715 → 1.07, `cw1:example7-twilight` 0.655 → 1.30,
 `whiteWall:alps-hotel` 231.7 → 240.0, `whiteWall:example7-twilight` 150.8 → 148.5.
+Suhayb re-accepted all nine at 0.10.0's figures (9 Dec, (a)), so `config/gate-accepted.json` holds every failed pack
+mark of the new run within its tolerance.

@@ -97,7 +97,7 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
                                              config.tunables, notes)
     drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
     triangles, unlit, glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables,
-                                            should_stop, emitters, drawn.remainders)
+                                            should_stop, emitters, drawn.remainders, _ground_nodes(pkg))
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
     if sky_behind_glass:
@@ -156,14 +156,16 @@ def _image_suffix(data: bytes) -> str | None:
 
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
                   texture_peaks: dict[int, tuple[float, float, float]], tunables: dict, should_stop: Callable[[], bool],
-                  emitters: dict[int, str], remainders: dict[int, np.ndarray]) -> tuple[int, bool, bool]:
+                  emitters: dict[int, str], remainders: dict[int, np.ndarray],
+                  ground_nodes: frozenset[int] = frozenset()) -> tuple[int, bool, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
     (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit, whether one
     is glass). A primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
     own, instead of `m<j>`. A primitive in `remainders` (primitive index -> triangles, from `_add_lamps`) is drawn with
     those triangles only, none when there are none: `_add_lamps` drew the rest, the ones that glow. A double-sided unlit
     primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
-    counted are the package's, copies left out.
+    counted are the package's, copies left out. A primitive of a node in `ground_nodes` is drawn lowered by
+    `_lower_ground` (renderer 0.10.2, the one primitive whose geometry is not the package's).
 
     UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as glTF's
     v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a `1 - v` turned
@@ -181,6 +183,8 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
         if len(prim.indices) == 0:
             continue
         triangles += len(prim.indices)
+        if prim.node in ground_nodes:
+            prim = _lower_ground(prim, tunables["geometry"]["groundGap_m"])
         if index in remainders:  # a lamp's glowing triangles are drawn apart (`_add_lamps`); the package is not changed
             prim = replace(prim, indices=remainders[index])
             if len(prim.indices) == 0:
@@ -207,6 +211,35 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
             if materials[prim.material].get("doubleSided", False):
                 _add_reversed_copy(scene, props, index, prim, material, tunables)
     return triangles, unlit, glass
+
+
+def _ground_nodes(pkg: Package) -> frozenset[int]:
+    """The glTF nodes that are the ground (contract G3): every node marked `extras.sh3d.type = "ground"`, as the exporter
+    marks it, and the node `environment.ground.node` names (a package that has either one)."""
+    nodes = {index for index, node in enumerate(pkg.gltf.json.get("nodes", []))
+             if node.get("extras", {}).get("sh3d", {}).get("type") == "ground"}
+    named = pkg.render.get("environment", {}).get("ground", {}).get("node")
+    if isinstance(named, int):
+        nodes.add(named)
+    return frozenset(nodes)
+
+
+def _lower_ground(prim: Primitive, gap_m: float) -> Primitive:
+    """`prim` (the ground) moved down along Z of frame C so that its highest vertex is at -`gap_m`, nothing else changed.
+    One already at or below that is returned as it is, as is one with no vertex.
+
+    The contract puts the ground's top 1 mm under the floor (G3) and the GPU's float32 triangle test, on a square of
+    1E5 m, cannot tell a ray's hit on the floor from one on the ground that close: the floor's `ALBEDO` and bounced light
+    came out wrong (BL-115, Plan 9 Task 4, `docs/decisions.md`). `geometry.groundGap_m` is where the ground goes instead;
+    the package, which the exporter writes, is not changed."""
+    if len(prim.positions) == 0:
+        return prim
+    top = float(prim.positions[:, 2].max())
+    if top <= -gap_m:
+        return prim
+    positions = prim.positions.copy()
+    positions[:, 2] = (prim.positions[:, 2].astype(np.float64) - (top + gap_m)).astype(np.float32)
+    return replace(prim, positions=positions)
 
 
 def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict], texture_files: dict[int, Path],

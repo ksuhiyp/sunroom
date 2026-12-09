@@ -44,7 +44,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -247,12 +247,13 @@ def compare_ratios(renders: list[float], expected: float, expected_se: float) ->
             "difference": difference, "bar": bar, "gap": gap, "verdict": "agree" if gap <= 1 else "differs"}
 
 
-def probe_ratios(layers: dict, boxes: dict) -> dict:
+def probe_ratios(layers: dict, boxes: dict, *, allow_dark: bool = False) -> dict:
     """What one render says of the floor: for each probe box (pixels, `probe_boxes`), the irradiance (direct + indirect) /
     albedo of the `measure.npz` layers, per pixel, the mean over the box and the channels, and `ratio` = under / open;
     `directUnder`, `directOpen` and `directRatio` the same for the direct layer alone (`directRatio` None when the open
     probe has no direct light: the bounce lighting's strip is hidden from the floor). ValueError for a box with a pixel
-    whose albedo is not above 0 (it is not the floor), or an open probe with no light at all."""
+    whose albedo is not above 0 (it is not the floor), or an open probe with no light at all (`ratio` None instead, with
+    `allow_dark`: a render at a path depth at which no light has reached the floor yet)."""
     albedo = np.asarray(layers["albedo"], dtype=np.float64)
     direct = np.asarray(layers["direct"], dtype=np.float64)
     total = direct + np.asarray(layers["indirect"], dtype=np.float64)
@@ -262,11 +263,20 @@ def probe_ratios(layers: dict, boxes: dict) -> dict:
         if floor.size == 0 or not (floor > 0).all():
             raise ValueError(f"the {name} probe's box {(x0, y0, x1, y1)} holds a pixel with no albedo: it is not the floor")
         seen[name] = (float((total[y0:y1, x0:x1] / floor).mean()), float((direct[y0:y1, x0:x1] / floor).mean()))
-    if not seen["open"][0] > 0:
+    if not seen["open"][0] > 0 and not allow_dark:
         raise ValueError("the open probe has no light in the render")
-    return {"under": seen["under"][0], "open": seen["open"][0], "ratio": seen["under"][0] / seen["open"][0],
+    return {"under": seen["under"][0], "open": seen["open"][0],
+            "ratio": seen["under"][0] / seen["open"][0] if seen["open"][0] > 0 else None,
             "directUnder": seen["under"][1], "directOpen": seen["open"][1],
             "directRatio": seen["under"][1] / seen["open"][1] if seen["open"][1] > 0 else None}
+
+
+def check_boxes(boxes: dict, width: int, height: int) -> None:
+    """ValueError for a probe box that is empty or leaves the `width` x `height` image: it would be read from the few
+    pixels of it that lie inside (a numpy slice past the edge is not an error)."""
+    for name, (x0, y0, x1, y1) in boxes.items():
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+            raise ValueError(f"the {name} probe's box {(x0, y0, x1, y1)} is empty or outside the {width} x {height} image")
 
 
 def clamp_off_tunables() -> dict:
@@ -371,8 +381,8 @@ def estimates_for(room: Room, depths: list, paths: int, seed: int, cache: Path |
     if cache is not None and cache.is_file():
         stored = json.loads(cache.read_text(encoding="utf-8"))
         wanted = {f"{lighting}@{depth if depth is not None else 'none'}" for lighting in LIGHTINGS for depth in depths}
-        if stored["paths"] == paths and stored["seed"] == seed and stored["room"] == asdict(room) \
-                and wanted <= set(stored["estimates"]):
+        same_room = stored["room"] == json.loads(json.dumps(asdict(room)))  # JSON has made the room's tuples lists
+        if stored["paths"] == paths and stored["seed"] == seed and same_room and wanted <= set(stored["estimates"]):
             log(f"estimates from {cache}")
             return stored
     result = {"paths": paths, "seed": seed, "room": asdict(room), "analytic": bounce_estimate.analytic_ceiling_ratio(room),
@@ -385,6 +395,29 @@ def estimates_for(room: Room, depths: list, paths: int, seed: int, cache: Path |
             result["estimates"][f"{lighting}@{depth if depth is not None else 'none'}"] = found
             log(f"estimate {lighting} depth {depth}: ratio {found['ratio']:.4f} +- {found['ratioSE']:.4f} ({found['seconds']} s)")
     return result
+
+
+def render_cached(folder: Path, package: Path, boxes: dict, device: str, renderer: str | None, preset: str, seed: int,
+                  tunables: Path | None, keep_all: bool, allow_dark: bool = False) -> tuple[dict, dict]:
+    """One render of `package` (its JSON, with its .glb beside it) in its own `folder`: the `result.json` of a render that
+    is already there is read, not rendered again (a run that stopped goes on); otherwise the package is copied in, the GPU
+    waited for (`wait_for_idle_gpu`), `render_command` run and the folder slimmed (unless `keep_all`). Returns the record
+    (`render_one`'s) and the probes' figures from the folder's `measure.npz` (`probe_ratios` on `boxes`, `allow_dark` as it takes it)."""
+    record = folder / "result.json"
+    if not record.is_file():
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = package.name.removesuffix(".sh3d_render.json")
+        for item in package.parent.glob(f"{stem}.*"):
+            shutil.copy2(item, folder / item.name)
+        if device == "gpu":
+            wait_for_idle_gpu()
+        result = render_one(render_command(device, renderer, folder / package.name, preset, seed, tunables), folder, device)
+        record.write_text(json.dumps(result), encoding="utf-8")
+        if not keep_all:
+            slim(folder)
+    with np.load(folder / "measure.npz") as layers:
+        seen = probe_ratios({name: layers[name] for name in ("direct", "indirect", "albedo")}, boxes, allow_dark=allow_dark)
+    return json.loads(record.read_text(encoding="utf-8")), seen
 
 
 def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int = 640, height: int = 480,
@@ -412,6 +445,7 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
     packages = {lighting: make_room(out / "packages", lighting, room, width, height) for lighting in LIGHTINGS}
     boxes = probe_boxes(packages["ceiling"], room)
     assert boxes == probe_boxes(packages["bounce"], room)  # one camera, one view: the same pixels in both lightings
+    check_boxes(boxes, width, height)
     tunables_file = out / "tunables-clamp-off.json"
     tunables_file.write_text(json.dumps(clamp_off_tunables()), encoding="utf-8")
     estimates = estimates_for(room, sorted(set(depth.values())) + [None], paths, ESTIMATE_SEED,
@@ -424,22 +458,9 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
             for clamp in CLAMPS:
                 for seed in range(1, seeds + 1):
                     folder = out / lighting / f"{preset}-{clamp}-seed{seed}"
-                    record = folder / "result.json"
-                    if not record.is_file():
-                        folder.mkdir(parents=True, exist_ok=True)
-                        for item in packages[lighting].parent.glob(f"{lighting}.*"):
-                            shutil.copy2(item, folder / item.name)
-                        if device == "gpu":
-                            wait_for_idle_gpu()
-                        log(f"{lighting} {preset} clamp {clamp} seed {seed} ({len(rows) + 1})")
-                        result = render_one(render_command(device, renderer, folder / packages[lighting].name, preset, seed,
-                                                           tunables_file if clamp == "off" else None), folder, device)
-                        record.write_text(json.dumps(result), encoding="utf-8")
-                        if not keep_all:
-                            slim(folder)
-                    result = json.loads(record.read_text(encoding="utf-8"))
-                    with np.load(folder / "measure.npz") as layers:
-                        seen = probe_ratios({name: layers[name] for name in ("direct", "indirect", "albedo")}, boxes)
+                    log(f"{lighting} {preset} clamp {clamp} seed {seed} ({len(rows) + 1})")
+                    result, seen = render_cached(folder, packages[lighting], boxes, device, renderer, preset, seed,
+                                                 tunables_file if clamp == "off" else None, keep_all)
                     rows.append({"lighting": lighting, "preset": preset, "clamp": clamp, "seed": seed,
                                  "folder": folder.relative_to(out).as_posix(), **seen, **result})
 
@@ -473,6 +494,67 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
     return report
 
 
+def sweep(out: Path, device: str, depths: list, seeds: int = 4, *, preset: str = "standard", width: int = 640,
+          height: int = 480, paths: int = 500_000, room: Room = Room(), keep_all: bool = False) -> dict:
+    """The bounce lighting rendered at each path depth of `depths` (2 or more: at depth 1 neither the render nor the
+    estimate has light on the floor) and compared with `bounce_estimate.estimate` at the same depth: which depths agree.
+    The depth is the preset's `maxPathDepth`, set for the render through `--tunables` (`presets.<preset>.maxPathDepth`),
+    the shipped clamp, `seeds` renders each. Writes `out/sweep.json` (returned): per depth the renders' ratios, mean and
+    SD, the estimate, `compare_ratios`' verdict, and `scale` = the render's mean irradiance (direct + indirect over
+    albedo, `under` and `open`) over the estimate's (radiance 1): the same number at every depth and under and open
+    when only the depth differs."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    renderer = installed_renderer() if device == "gpu" else None
+    package = make_room(out / "packages", "bounce", room, width, height)
+    boxes = probe_boxes(package, room)
+    check_boxes(boxes, width, height)
+    estimates = estimates_for(room, list(depths), paths, ESTIMATE_SEED, out / "estimates.json")
+    (out / "estimates.json").write_text(json.dumps(estimates, indent=2), encoding="utf-8")
+    rows, summary = [], []
+    for depth in depths:
+        tunables = out / f"tunables-depth{depth}.json"
+        tunables.write_text(json.dumps({f"presets.{preset}.maxPathDepth": depth}), encoding="utf-8")
+        mine = []
+        for seed in range(1, seeds + 1):
+            folder = out / "bounce" / f"depth{depth}-seed{seed}"
+            log(f"bounce depth {depth} seed {seed}")
+            result, seen = render_cached(folder, package, boxes, device, renderer, preset, seed, tunables, keep_all,
+                                         allow_dark=True)
+            mine.append({"depth": depth, "seed": seed, "folder": folder.relative_to(out).as_posix(), **seen, **result})
+        rows += mine
+        found = estimates["estimates"][f"bounce@{depth}"]
+        ratios = [r["ratio"] for r in mine]
+        # a render with no light on the open probe has no ratio: "dark" (the estimate has light there at this depth)
+        verdict = (compare_ratios(ratios, found["ratio"], found["ratioSE"]) if None not in ratios
+                   else {"verdict": "dark", "n": len(mine), "mean": None, "sd": None, "expected": found["ratio"],
+                         "expectedSE": found["ratioSE"], "gap": None})
+        summary.append({"depth": depth, "ratios": ratios, **verdict,
+                        "underScale": float(np.mean([r["under"] for r in mine])) / found["under"],
+                        "openScale": float(np.mean([r["open"] for r in mine])) / found["open"],
+                        "samplesMean": float(np.mean([r["done"]["samples"] for r in mine]))})
+    report = {"device": device, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "preset": preset, "size": [width, height],
+              "seeds": seeds, "boxes": boxes, "estimates": estimates, "rows": rows, "summary": summary}
+    (out / "sweep.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
+def _room_options(command) -> None:
+    command.add_argument("--under", type=_point, help="the under probe's centre on the floor, X,Y metres (default: the room's)")
+    command.add_argument("--open", dest="open_", type=_point, help="the open probe's centre, X,Y metres (default: the room's)")
+
+
+def _point(text: str) -> tuple:
+    x, y = (float(v) for v in text.split(","))
+    return (x, y)
+
+
+def _room_of(args) -> Room:
+    """The default room with the probes `--under` and `--open` moved, if given."""
+    room = Room()
+    return replace(room, under=args.under or room.under, open=args.open_ or room.open)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -486,11 +568,36 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument("--paths", type=int, default=ESTIMATE_PATHS, help="paths of each estimate")
     runner.add_argument("--estimates", type=Path, help="an estimates.json of an earlier run to reuse (same room, paths, seed)")
     runner.add_argument("--keep-all", action="store_true", help="do not delete the render folders' glb, exr, preview, lux")
+    for command in (runner,):
+        _room_options(command)
+    swept = commands.add_parser("sweep", help="render the bounce lighting at several path depths (sweep.json)")
+    swept.add_argument("--out", required=True)
+    swept.add_argument("--device", choices=("gpu", "cpu"), default="gpu")
+    swept.add_argument("--depths", default="2,3,4,6,8,12,16,24,48", help="path depths, 2 or more")
+    swept.add_argument("--seeds", type=int, default=4)
+    swept.add_argument("--preset", default="standard")
+    swept.add_argument("--width", type=int, default=640)
+    swept.add_argument("--height", type=int, default=480)
+    swept.add_argument("--paths", type=int, default=500_000, help="paths of each estimate")
+    swept.add_argument("--keep-all", action="store_true")
+    _room_options(swept)
     args = parser.parse_args(argv)
     if args.seeds < 2:
         parser.error("--seeds: a verdict needs at least 2")
+    if args.command == "sweep":
+        depths = [int(d) for d in args.depths.split(",")]
+        if min(depths) < 2:
+            parser.error("--depths: 2 or more")
+        report = sweep(local_path(args.out), args.device, depths, args.seeds, preset=args.preset, width=args.width,
+                       height=args.height, paths=args.paths, room=_room_of(args), keep_all=args.keep_all)
+        for entry in report["summary"]:
+            print(f"depth {entry['depth']:3d} mean {entry['mean'] or 0:.4f} sd {entry['sd'] or 0:.4f} estimate "
+                  f"{entry['expected']:.4f} {entry['verdict']} (gap {entry['gap'] or 0:.2f}) scale under "
+                  f"{entry['underScale']:.3f} open {entry['openScale']:.3f}")
+        return 0
     report = run(local_path(args.out), args.device, args.seeds, presets=tuple(args.presets.split(",")), width=args.width,
-                 height=args.height, paths=args.paths, estimates_from=args.estimates, keep_all=args.keep_all)
+                 height=args.height, paths=args.paths, room=_room_of(args), estimates_from=args.estimates,
+                 keep_all=args.keep_all)
     for entry in report["summary"]:
         print(f"{entry['lighting']:8s} {entry['preset']:8s} clamp {entry['clamp']:8s} mean {entry['mean']:.4f} "
               f"sd {entry['sd']:.4f}  {entry['against']:8s} {entry['comparisons'][next(iter(entry['comparisons']))]['expected']:.4f}"

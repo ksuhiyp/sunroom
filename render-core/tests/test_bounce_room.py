@@ -195,6 +195,14 @@ def test_probe_ratio_has_no_direct_ratio_without_direct_light():
         bounce_room.probe_ratios(layers, {"under": (1, 1, 4, 4), "open": (6, 6, 9, 9)})
 
 
+def test_probe_ratio_allows_a_dark_open_probe_when_asked():
+    layers = {name: np.zeros((10, 10, 3), np.float32) for name in ("direct", "indirect")}
+    layers["albedo"] = np.full((10, 10, 3), 0.5, np.float32)
+    layers["indirect"][1:4, 1:4] = 0.1
+    ratios = bounce_room.probe_ratios(layers, {"under": (1, 1, 4, 4), "open": (6, 6, 9, 9)}, allow_dark=True)
+    assert ratios["ratio"] is None and ratios["open"] == 0 and ratios["under"] == pytest.approx(0.2)
+
+
 def test_probe_ratio_refuses_a_box_off_the_floor():
     """A probe box with a pixel whose albedo is 0 (not the floor) is an error, not a quiet infinity."""
     layers = {name: np.ones((10, 10, 3), np.float32) for name in ("direct", "indirect", "albedo")}
@@ -234,3 +242,46 @@ def test_run_end_to_end_on_the_cpu(tmp_path):
     for entry in report["summary"]:
         assert entry["verdict"] in ("agree", "differs") and entry["against"] in ("analytic", "estimate")
         assert (entry["against"] == "analytic") == (entry["lighting"] == "ceiling")
+
+
+def test_estimates_are_read_back_from_their_cache(tmp_path, monkeypatch):
+    """A second `estimates_for` with the same room, paths and seed reads the file the first wrote (the CPU run reuses the
+    GPU run's estimates): no estimate is made, whatever the JSON did to the room's tuples."""
+    import bounce_estimate
+    cache = tmp_path / "estimates.json"
+    first = bounce_room.estimates_for(bounce_room.Room(), [2, None], 2_000, 1, cache)
+    cache.write_text(json.dumps(first), encoding="utf-8")
+    monkeypatch.setattr(bounce_estimate, "estimate", lambda *a, **k: pytest.fail("estimated again"))
+    again = bounce_room.estimates_for(bounce_room.Room(), [2, None], 2_000, 1, cache)
+    assert again["estimates"] == first["estimates"] and again["analytic"] == first["analytic"]
+    other_seed = {**first, "seed": 2}
+    cache.write_text(json.dumps(other_seed), encoding="utf-8")
+    with pytest.raises(pytest.fail.Exception):
+        bounce_room.estimates_for(bounce_room.Room(), [2, None], 2_000, 1, cache)  # a different seed is not reused
+
+
+def test_sweep_end_to_end_on_the_cpu(tmp_path):
+    """`sweep` on the CPU: the bounce lighting at two depths, each against the estimate at the same depth; the render and
+    the estimate share one scale (irradiance of radiance 1), so each depth has an `underScale` and an `openScale`."""
+    report = bounce_room.sweep(tmp_path / "sweep", "cpu", [2, 4], seeds=2, width=320, height=240, paths=20_000)
+    assert [e["depth"] for e in report["summary"]] == [2, 4] and len(report["rows"]) == 4
+    assert (tmp_path / "sweep" / "sweep.json").is_file()
+    for entry in report["summary"]:
+        assert entry["verdict"] in ("agree", "differs", "dark") and entry["n"] == 2
+        assert entry["underScale"] >= 0 and entry["openScale"] >= 0
+    assert report["summary"][1]["verdict"] != "dark" and report["summary"][1]["openScale"] > 0
+
+
+def test_room_options_move_the_probes():
+    import argparse
+    room = bounce_room._room_of(argparse.Namespace(under=(2.0, 2.3), open_=None))
+    assert room.under == (2.0, 2.3) and room.open == bounce_room.Room().open
+    assert bounce_room._room_of(argparse.Namespace(under=None, open_=None)) == bounce_room.Room()
+
+
+def test_a_probe_box_outside_the_image_is_refused():
+    """A probe whose box leaves the image (a probe moved off the camera's view) would be read from a few rows of it."""
+    bounce_room.check_boxes({"under": (10, 10, 20, 20), "open": (30, 30, 40, 40)}, 64, 48)
+    for bad in ((-1, 10, 20, 20), (10, 10, 20, 49), (10, 10, 65, 20), (10, 10, 10, 20)):
+        with pytest.raises(ValueError):
+            bounce_room.check_boxes({"under": bad, "open": (30, 30, 40, 40)}, 64, 48)

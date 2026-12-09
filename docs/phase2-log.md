@@ -5037,3 +5037,92 @@ Run folders (`%LOCALAPPDATA%\Sunroom\compare\`): `bounce-room-gap-0.001-20261209
 `...-0.03-163438`, `...-0.1-163557` (each with `report.json`, the Standard and High renders' `final.npz` and `measure.npz`),
 `bounce-room-0102-20261209-165946`, `20261209-170321-ground-gap`, `gg-bedroom-20261209-172010` (the bedroom's gap and sun renders;
 slimmed). The 16M-path estimate's figures are in this section only (scratch, not kept as a file).
+
+### Task 4a, the ground tiled instead of lowered (renderer 0.10.3, 9 Dec 2026)
+
+Suhayb's ruling after the bedroom finding above: try tiling first, keep the ground's top at the contract's −0.001 m, and if the GPU floor
+is not clean at 1 mm, pick no gap and bring the figures back. It was clean. **0.10.2's gap of 3 cm leaked the bedroom** (+1.73 stops by
+day, W 5,921 → 6,490 K): sunlight reached the room through a seam under its floor that the ground 1 mm down had been sealing. Renderer
+**0.10.3** puts the ground back at −0.001 m (`geometry.groundGap_m` 0.001; the key and `_lower_ground` stay as a fallback) and re-meshes
+it at load instead.
+
+**The tiling** (`render-core/sunroom_render/ground_tiles.py`, called by `scene_loader._tile_ground`). The float32 triangle test is
+coarse by about a triangle's edge (or its vertex's distance from the ray) × 2⁻²³: 6 mm for the 1E5 m ground, which is why it failed a
+1 mm gap and passed 10 mm. For the error to stay under 1 % of the 1 mm gap an edge may be at most 0.01 × 0.001 m × 2²³ = 84 m.
+`geometry.groundTile_m` is the longest edge allowed near the scene, **32 m**, a power of two (the lines are exact in float32), 2.6 times
+under the bound, which leaves room for a vertex being farther from the ray than its triangle is wide (0 is off: the ground as exported).
+The cell is T/2 = 16 m, so a cell's diagonal, the longest edge a triangle in it can have, is 22.6 m. The grid: lines every 16 m on its
+multiples over the scene's box (everything that is not the ground) and one cell beyond it, then rings that double (16, 32, 64, ... m
+wide) out to the ground's edge, so the square's extent, top, outline, material, UVs and normals are the package's. Every primitive of
+the ground node is cut by the same lines, in 3D by the planes x = c and y = c, so a primitive with vertical faces (the walls of a hole)
+stays closed. Each crossing is worked out from the edge it lies on, its end points ordered, never from the triangle, so two triangles
+that share an edge get the same new vertices on it: no T-junction crack. Vertices that are the same are one; a piece that float32
+rounding collapses to an edge is dropped; a polygon is fanned from the corner that leaves the smallest triangle the largest. SH3D's
+real ground is not one square (see below): on the 30 review packages the ground goes from 16 to 157 triangles to 1,984 to 2,721, in 36
+to 90 ms, with no crack (every edge in one triangle lies on an original boundary), none in more than two but a few slivers 32 km out
+in `tiny-flat-35m2` (float32 spacing there is 4 mm), and the area kept to 10⁻¹⁵ relative.
+
+**Tests first** (`render-core/tests/test_ground_tiles.py`, 20 tests; written before `ground_tiles.py` existed, so the module did not
+import): the tiled ground's top is at −0.001; the corners and the extent stay; the area is conserved; no triangle that meets the scene
+box has an edge longer than T (and T × 2⁻²³ is under 1 % of the gap); every edge is in two triangles or on the outline, on the fixture
+and on a frame with its filler and a frame with its hole, across primitives; the winding stays up; UVs follow the cuts; a closed box of
+vertical faces stays closed; the tile is the tunable (T = 8 gives finer); `groundTile_m` 0 leaves the two triangles; no other
+primitive moves; a package with no other geometry keeps its ground. The crack test is sensitive: cutting a frame and its filler with
+different cells fails it (a T-junction). `test_ground_gap.py` now runs with a 3 cm gap and the tiling off, so it tests the gap alone.
+`bounce_room.py run` takes `--tunables FILE` for the A/B (`report.json` records it). Full suite: 1,751 passed and one known flaky
+(`test_AC_12_3_sky_colour_image_matches_the_rendered_sky[64-96-forward1-up1]`, passes alone); `plugin`: `./gradlew build` passes;
+`settings_ledger.py` is silent (`geometry.groundGap_m` and `geometry.groundTile_m`, group 1); `check_pages.py` says `pages: ok`.
+
+**The test room on the installed 0.10.3** (GPU, `bounce_room.py run --presets standard,high --seeds 4 --ground-gap 0.001
+--estimates ...\bounce-room-20261209-145651\estimates.json`; tiled is the default, off is `--tunables {"geometry.groundTile_m": 0}`; the
+test room's ground is its one 1E5 m quad; folders `bounce-room-tiles-20261209-175357` and `bounce-room-tiles-off-20261209-175710`).
+`ALBEDO` SD is the largest over the 64 renders and both probes, in float64:
+
+| ground | ALBEDO SD | ceiling Std shipped / off | ceiling High shipped / off | bounce Std shipped / off | bounce High shipped / off |
+| --- | --- | --- | --- | --- | --- |
+| tiled (0.10.3) | 2.3e-07 (floors exactly 0.5 and 0.85) | 0.1443, 0.31 agree / 0.1443, 0.31 agree | 0.1444, 1.86 differs / 0.1444, 0.58 agree | 0.7602, 1.06 differs / 0.7602, 1.06 differs | 0.7870, 0.06 agree / 0.7870, 0.09 agree |
+| off (the 1 mm ground as exported) | 5.3e-02 (floors read 0.4716 and 0.7907 under the table) | 0.1443, 0.23 / 0.1444, 0.76 agree | 0.1444, 0.96 / 0.1444, 0.96 agree | 0.6865, 7.41 / 0.6838, 10.38 differs | 0.7093, 7.90 / 0.7075, 7.94 differs |
+
+The tiled High rows agree as the 30 mm gap's did (0.7874, 0.14 and 0.7867, 0.06 on 0.10.2). The Standard rows are the known +1 % against
+the estimate (0.7602 against 0.7530 ± 0.0032, 0.7525 ± 0.0012 at 16M paths; not the ground, as before). The tiled ceiling High shipped row's
+1.86 is the 0.0001-level noise against 0.14427 that moves between agree and differs at every gap and in the 1 mm runs (2.23 on 0.10.2).
+
+**The bedroom by day** (Standard, `--measure`, `compare\gg-tiles-bedroom-20261209-180114`; meter = `final.npz`'s `metered_luminance`):
+
+| arm | meter (seeds 1, 7, 11) | W |
+| --- | --- | --- |
+| tiled 0.10.3 | 0.0678, 0.0684, 0.0681 | 5,922, 5,909, 5,917 K |
+| off (ground as exported, 1 mm) | 0.0679, 0.0692 (1, 7) | 5,922, 5,915 K |
+| 0.10.2's gap (3 cm, tile off) | 0.2250 (1) | 6,503 K |
+
+So it is back at the 1 mm seal (0.067; 0.10.0's W was 5,921 K), and the tiling does not change it. The bedroom's floor `ALBEDO` is the same in
+every arm: on the pixels where three tiled seeds agree to 1e-4 (50.5 %), the tiled, off and 3 cm renders each differ from the CPU's
+render (`cpu-tiled`, `cpu-off`: meters 0.0805 and 0.0803, W 6,071 and 6,070 K) on the same 0.40 % of pixels (1,591 to 1,610 above 1e-3,
+max 0.79: the GPU against the CPU, not the ground), and the CPU's tiled and off agree to 1e-4 on those pixels. Example7 (`gg-tiles-example7-20261209-180610`),
+whose floors have ground triangles over them, the same: meters 213.31 to 213.50 and W 4,993 to 5,010 K in every arm, and 0.16 to 0.17 %
+of the stable pixels differ from the CPU in each arm. **What this says about the real homes:** SH3D's ground is not one 1E5 m quad.
+It is an outer frame (eight triangles from ±5E4 m in to about ±55 m) and an inner piece with holes under the rooms (edges up to 126 m,
+some hundreds of vertices), so a floor never met a 1E5 m triangle; the float32 error was the test room's (its ground is a single 1E5 m
+quad under a floor), and on the 30 homes the tiled and the exported ground render alike. The 3 cm gap of 0.10.2 was not needed for them
+and cost the bedroom its seal; the tiling is the guard for a ground that is one big triangle under a floor, as the test room's, and for
+the frame's triangles if a home reaches past 50 m.
+
+**The 30 homes** (`compare.py --cases-root ...\settings-20261206-211743\packages --tag ground-tiles`, `compare\20261209-180957-ground-tiles`,
+Standard, no seed, 8.7 GB before the slimming, 2.3 GB after; C: had 13 GB free before it, and filled while the pendant renders below ran with
+the run not yet slimmed), against 0.10.0's `20261209-012312-wp-total`: **W Δuv at most 0.0004** (`example7-pendant-day`; 0.0003
+`example7-panorama`, 0.0002 `rent-A9` and `tiny-flat-35m2`, 0.0001 or less for the other 26); **the meter within 0.034 stops**
+(`example7-lamps-night` −0.034, `alps-hotel-lamps-night` −0.020, `factory-house-night` +0.011, the others within 0.002 or less). The
+bedroom is where 0.10.0 had it (5,921 K, −0.001 stops), where 0.10.2 moved it by +1.73. `compare.py --summary` against 0.10.0's
+(today's tunables for both): 47 marks fail in both, none newly but `skyBehindGlow:example7-pendant-day` (the sky-behind-glow darker
+share 0.0111, the bar 0.01; 0.0034 in 0.10.0) and `tm5:example7-panorama` passes now (24.95; the bar 25) as it did on 0.10.2; with
+`--previous`, every `noise` and `nightW` mark passes. Nothing accepted. Two things moved that look like change and are not:
+`skyBehindGlow:example7-pendant-day`'s darker share is noise on the seed: in 12 renders of the case, six seeds (3, 5, 7, 11, 13, 17) in
+each arm, 0.0000 to 0.0186 tiled and 0.0007 to 0.0128 off, one fail in each arm (tiled seed 11 at 0.0186, off seed 17 at 0.0128); and
+`factory-house-night`'s mean luminance is +4.35 % against 0.10.0, but in nine renders of it (seeds 1, 7 and 11, tiled, off and the
+3 cm gap) the mean radiance runs 0.00435 to 0.00453 whatever the arm (tiled 0.00437 to 0.00447, off 0.00440 to 0.00453, 3 cm 0.00435
+to 0.00452): sample counts 66 to 99 in a dark, firefly-dominated image.
+
+Run folders (`%LOCALAPPDATA%\Sunroom\compare\`, slimmed): `bounce-room-tiles-20261209-175357`, `bounce-room-tiles-off-20261209-175710`,
+`gg-tiles-bedroom-20261209-180114` (with the CPU renders), `gg-tiles-example7-20261209-180610`, `gg-tiles-factorynight-20261209-184328`,
+`20261209-180957-ground-tiles`, the `*-pendant-tiled-s<N>` and `*-pendant-off-s<N>` runs. To make room the earlier `gg-bedroom-20261209-172010`
+and the renders of the five `bounce-room-gap-*` runs were deleted (their `report.json` kept).

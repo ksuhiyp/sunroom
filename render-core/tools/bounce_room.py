@@ -51,7 +51,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))  # fixturegen: the fixture room it builds on
 import fixturegen  # noqa: E402
-from sunroom_render.config import load_config  # noqa: E402
+from sunroom_render.config import load_config, load_overrides  # noqa: E402
 
 LIGHTINGS = ("ceiling", "bounce")
 CEILING_FLOOR_ALBEDO = 0.5  # the floor's linear albedo under the ceiling light, whose other surfaces are black
@@ -446,7 +446,7 @@ def render_cached(folder: Path, package: Path, boxes: dict, size: tuple, device:
 
 def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int = 640, height: int = 480,
         paths: int = ESTIMATE_PATHS, room: Room = Room(), estimates_from: Path | None = None, keep_all: bool = False,
-        ground_gap: float = GROUND_GAP_M) -> dict:
+        ground_gap: float = GROUND_GAP_M, extra_tunables: dict | None = None) -> dict:
     """Renders the test room (`render_command`: both lightings x `presets` x the shipped clamp and clamp off x seeds 1 to
     `seeds`) into `out`, compares each combination's probe ratios with the estimates (`compare_ratios`) and writes
     `out/report.json`, which it returns:
@@ -457,8 +457,10 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
       `maxPathDepth` ("capped") and with no cap ("uncapped"); the bounce lighting against the estimate at the preset's
       `maxPathDepth` ("capped", the verdict) and with no cap ("uncapped"); `verdict`, `gap` and `against` copy the
       verdict's;
-    - `estimates`, `boxes`, the room, the size, `groundGap_m`.
+    - `estimates`, `boxes`, the room, the size, `groundGap_m`, `tunables` (`extra_tunables`).
     `ground_gap` is `make_room`'s (metres from the floor to the ground plane; the default is contract G3's 1 mm).
+    `extra_tunables` (dotted keys, as `render --tunables` takes them, e.g. {"geometry.groundTile_m": 0}) is set for every
+    render of the run, the clamp-off ones too: an A/B of one setting on the installed renderer.
     A render folder that already holds its `result.json` is not rendered again (a run that stopped goes on). Each render
     folder is slimmed unless `keep_all`."""
     config = load_config()
@@ -473,8 +475,13 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
     boxes = probe_boxes(packages["ceiling"], room)
     assert boxes == probe_boxes(packages["bounce"], room)  # one camera, one view: the same pixels in both lightings
     check_boxes(boxes, width, height)
+    extra = dict(extra_tunables or {})
     tunables_file = out / "tunables-clamp-off.json"
-    tunables_file.write_text(json.dumps(clamp_off_tunables()), encoding="utf-8")
+    tunables_file.write_text(json.dumps({**clamp_off_tunables(), **extra}), encoding="utf-8")
+    extra_file = None
+    if extra:
+        extra_file = out / "tunables-extra.json"
+        extra_file.write_text(json.dumps(extra), encoding="utf-8")
     estimates = estimates_for(room, sorted(set(depth.values())) + [None], paths, ESTIMATE_SEED,
                               estimates_from or out / "estimates.json")
     (out / "estimates.json").write_text(json.dumps(estimates, indent=2), encoding="utf-8")
@@ -487,7 +494,7 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
                     folder = out / lighting / f"{preset}-{clamp}-seed{seed}"
                     log(f"{lighting} {preset} clamp {clamp} seed {seed} ({len(rows) + 1})")
                     result, seen = render_cached(folder, packages[lighting], boxes, (width, height), device, renderer, preset, seed,
-                                                 tunables_file if clamp == "off" else None, keep_all)
+                                                 tunables_file if clamp == "off" else extra_file, keep_all)
                     rows.append({"lighting": lighting, "preset": preset, "clamp": clamp, "seed": seed,
                                  "folder": folder.relative_to(out).as_posix(), **seen, **result})
 
@@ -516,8 +523,8 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
                                 "wallMean_s": float(np.mean([r["wall_s"] for r in mine])),
                                 "samplesMean": float(np.mean([r["done"]["samples"] for r in mine]))})
     report = {"device": device, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "size": [width, height], "seeds": seeds,
-              "room": asdict(room), "groundGap_m": ground_gap, "boxes": boxes, "estimates": estimates, "rows": rows,
-              "summary": summary}
+              "room": asdict(room), "groundGap_m": ground_gap, "tunables": extra, "boxes": boxes, "estimates": estimates,
+              "rows": rows, "summary": summary}
     (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
@@ -603,6 +610,8 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument("--paths", type=int, default=ESTIMATE_PATHS, help="paths of each estimate")
     runner.add_argument("--estimates", type=Path, help="an estimates.json of an earlier run to reuse (same room, paths, seed)")
     runner.add_argument("--keep-all", action="store_true", help="do not delete the render folders' glb, exr, preview, lux")
+    runner.add_argument("--tunables", type=Path, help="a JSON object of dotted keys (render --tunables) set for every render of "
+                                                      "the run, e.g. {\"geometry.groundTile_m\": 0}: an A/B on the installed renderer")
     for command in (runner,):
         _room_options(command)
     swept = commands.add_parser("sweep", help="render the bounce lighting at several path depths (sweep.json)")
@@ -633,7 +642,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     report = run(local_path(args.out), args.device, args.seeds, presets=tuple(args.presets.split(",")), width=args.width,
                  height=args.height, paths=args.paths, room=_room_of(args), estimates_from=args.estimates,
-                 keep_all=args.keep_all, ground_gap=args.ground_gap)
+                 keep_all=args.keep_all, ground_gap=args.ground_gap,
+                 extra_tunables=load_overrides(local_path(str(args.tunables))) if args.tunables else None)
     for entry in report["summary"]:
         print(f"{entry['lighting']:8s} {entry['preset']:8s} clamp {entry['clamp']:8s} mean {entry['mean']:.4f} "
               f"sd {entry['sd']:.4f}  {entry['against']:8s} {entry['comparisons'][next(iter(entry['comparisons']))]['expected']:.4f}"

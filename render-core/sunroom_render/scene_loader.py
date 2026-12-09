@@ -23,7 +23,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import lamps, lenses, polygons, sky_factors
+from sunroom_render import ground_tiles, lamps, lenses, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
@@ -164,8 +164,9 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     own, instead of `m<j>`. A primitive in `remainders` (primitive index -> triangles, from `_add_lamps`) is drawn with
     those triangles only, none when there are none: `_add_lamps` drew the rest, the ones that glow. A double-sided unlit
     primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
-    counted are the package's, copies left out. A primitive of a node in `ground_nodes` is drawn lowered by
-    `_lower_ground` (renderer 0.10.2, the one primitive whose geometry is not the package's).
+    counted are the package's, copies left out. A primitive of a node in `ground_nodes` is drawn cut into tiles near the
+    scene (`_tile_ground`, renderer 0.10.3) and lowered by `_lower_ground` (renderer 0.10.2): the only primitives whose
+    geometry is not the package's.
 
     UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as glTF's
     v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a `1 - v` turned
@@ -177,6 +178,7 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     glass_materials: set[str] = set()
     triangles = 0
     unlit = glass = False
+    tiles = _tile_ground(gltf, ground_nodes, tunables["geometry"]["groundTile_m"])
     for index, prim in enumerate(gltf.primitives):
         if should_stop():
             raise LoadStopped
@@ -184,7 +186,7 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
             continue
         triangles += len(prim.indices)
         if prim.node in ground_nodes:
-            prim = _lower_ground(prim, tunables["geometry"]["groundGap_m"])
+            prim = _lower_ground(tiles.get(index, prim), tunables["geometry"]["groundGap_m"])
         if index in remainders:  # a lamp's glowing triangles are drawn apart (`_add_lamps`); the package is not changed
             prim = replace(prim, indices=remainders[index])
             if len(prim.indices) == 0:
@@ -224,14 +226,34 @@ def _ground_nodes(pkg: Package) -> frozenset[int]:
     return frozenset(nodes)
 
 
+def _tile_ground(gltf: Gltf, ground_nodes: frozenset[int], tile_m: float) -> dict[int, Primitive]:
+    """The ground's primitives (primitive index -> primitive) cut into tiles by `ground_tiles.tile_ground`, the cell
+    `tile_m` / 2, over the box of everything that is not the ground: no edge of a ground triangle within the scene is longer
+    than `tile_m`. Empty when `tile_m` is 0 or less (the setting is off: the ground as the package has it), when there is no
+    ground, or when nothing else is in the scene.
+
+    The contract's ground is a square of 1E5 m, and the GPU's float32 triangle test on one that size is coarse by about 6 mm,
+    more than the 1 mm it lies under the floor (G3): a ray at the floor can hit it, and the floor's `ALBEDO` and bounced
+    light came out wrong (BL-115, Plan 9 Task 4). Small triangles there keep the error far under that millimetre
+    (`geometry.groundTile_m`, `docs/decisions.md`, 9 Dec 2026); the ground's top and outline are the package's."""
+    if tile_m <= 0 or not ground_nodes:
+        return {}
+    ground = {index: prim for index, prim in enumerate(gltf.primitives) if prim.node in ground_nodes and len(prim.indices)}
+    box = ground_tiles.scene_box(gltf.primitives, ground_nodes)
+    if not ground or box is None:
+        return {}
+    return ground_tiles.tile_ground(ground, box, tile_m)
+
+
 def _lower_ground(prim: Primitive, gap_m: float) -> Primitive:
     """`prim` (the ground) moved down along Z of frame C so that its highest vertex is at -`gap_m`, nothing else changed.
     One already at or below that is returned as it is, as is one with no vertex.
 
-    The contract puts the ground's top 1 mm under the floor (G3) and the GPU's float32 triangle test, on a square of
-    1E5 m, cannot tell a ray's hit on the floor from one on the ground that close: the floor's `ALBEDO` and bounced light
-    came out wrong (BL-115, Plan 9 Task 4, `docs/decisions.md`). `geometry.groundGap_m` is where the ground goes instead;
-    the package, which the exporter writes, is not changed."""
+    `geometry.groundGap_m` is where the ground's top goes: 1 mm, the contract's (G3), so that this changes nothing, since
+    renderer 0.10.3 (the ground is tiled, `_tile_ground`). Renderer 0.10.2 drew it 3 cm down, because the float32 triangle
+    test on a ground of 1E5 m cannot tell a hit on the floor from one on a ground 1 mm under it; that moved the seal under
+    some homes' floors away (the bedroom came out 1.7 stops brighter by day, `docs/phase2-log.md`, Plan 9 Task 4a). The key
+    and this code stay for a fallback; the package, which the exporter writes, is not changed."""
     if len(prim.positions) == 0:
         return prim
     top = float(prim.positions[:, 2].max())

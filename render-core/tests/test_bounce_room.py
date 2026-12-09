@@ -316,6 +316,19 @@ def test_the_ground_gap_option_reaches_the_room(tmp_path):
     assert parser.parse_args(["--ground-gap", "1"]).ground_gap == 1.0
 
 
+def test_the_tunables_option_reaches_the_run(tmp_path, monkeypatch):
+    """`run --tunables FILE` (dotted keys, as `render --tunables`) goes to `run` as `extra_tunables`: an A/B of one setting."""
+    seen = {}
+    monkeypatch.setattr(bounce_room, "run", lambda *args, **kwargs: seen.update(kwargs) or {"summary": []})
+    file = tmp_path / "t.json"
+    file.write_text('{"geometry.groundTile_m": 0}', encoding="utf-8")
+    assert bounce_room.main(["run", "--out", str(tmp_path / "o"), "--device", "cpu", "--tunables", str(file)]) == 0
+    assert seen["extra_tunables"] == {"geometry.groundTile_m": 0}
+    seen.clear()
+    assert bounce_room.main(["run", "--out", str(tmp_path / "o"), "--device", "cpu"]) == 0
+    assert seen["extra_tunables"] is None
+
+
 def test_a_kept_render_of_another_size_is_refused(tmp_path):
     """`render_cached` reads the stored layers of a render folder it finds: layers of another size than the run's are an
     error, not stale arrays."""

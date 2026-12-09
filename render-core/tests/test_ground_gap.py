@@ -3,8 +3,10 @@
 
 The scene contract's ground (G3) is a square of 1E5 m whose top is 1 mm below the floor. On the GPU a ray at the floor
 sometimes hits the ground instead (float32 over a 1E5 m triangle), so the floor's `ALBEDO` and bounced light were wrong
-(Plan 9 Task 4); the renderer draws the ground `groundGap_m` lower, whatever the package says. These tests read the
-meshes back from the built LuxCore scene (`Scene.SaveMesh`), so they check what the engine is given."""
+(Plan 9 Task 4); renderer 0.10.2 drew the ground `groundGap_m` lower (3 cm), whatever the package says. Since 0.10.3 the
+default gap is the contract's 1 mm again and the ground is tiled instead (`test_ground_tiles.py`), but the key and its code
+stay as a fallback: these tests run with a gap of 3 cm and the tiling off (`GAP_CONFIG`), so they check the gap alone. They
+read the meshes back from the built LuxCore scene (`Scene.SaveMesh`), so they check what the engine is given."""
 import dataclasses
 from pathlib import Path
 
@@ -17,7 +19,9 @@ from sunroom_render.contract import load_package
 from sunroom_render.scene_loader import build_scene
 
 CONFIG = load_config()
-GAP = CONFIG.tunables["geometry"]["groundGap_m"]
+GAP = 0.03  # a gap of 3 cm, the value 0.10.2 shipped; the default is 1 mm now
+GAP_CONFIG = type(CONFIG)(CONFIG.thresholds, {**CONFIG.tunables, "geometry": {**CONFIG.tunables["geometry"],
+                                                                          "groundGap_m": GAP, "groundTile_m": 0}})
 TOLERANCE = 1e-6
 
 
@@ -50,7 +54,7 @@ def drawn(scene, index: int, folder: Path) -> np.ndarray:
     return read_ply_vertices(path)
 
 
-def build(tmp_path, edit=None, config=CONFIG):
+def build(tmp_path, edit=None, config=GAP_CONFIG):
     """The fixture package, `edit(package)` applied to the loaded package, built into a scene."""
     package = load_package(fixturegen.make_package(tmp_path / "package"))
     if edit is not None:
@@ -85,7 +89,7 @@ def test_the_ground_top_is_at_the_gap(tmp_path):
 
 def test_the_gap_is_the_tunable(tmp_path):
     """The distance is `geometry.groundGap_m`, not a number of the code: 0.5 m asked for is 0.5 m drawn."""
-    config = type(CONFIG)(CONFIG.thresholds, {**CONFIG.tunables, "geometry": {**CONFIG.tunables["geometry"], "groundGap_m": 0.5}})
+    config = type(CONFIG)(CONFIG.thresholds, {**CONFIG.tunables, "geometry": {**GAP_CONFIG.tunables["geometry"], "groundGap_m": 0.5}})
     package, scene, _ = build(tmp_path, config=config)
     assert drawn(scene, ground_index(package), tmp_path)[:, 2].max() == pytest.approx(-0.5, abs=TOLERANCE)
 

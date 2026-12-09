@@ -5193,16 +5193,13 @@ where the shade is, SunFlow's; `seen` 2026-12-09; each box is bare floor, no fur
   between the chair's legs; open `[395, 634, 475, 650]`, the floor in front of the chairs, same wood.
 - `tiny-flat-35m2`: under `[168, 422, 230, 448]`, the floor under the chair's seat, inside SunFlow's shadow; open `[110, 447, 138, 463]`,
   floor left of the front leg, below the skirting.
-- `example7-night`: under `[388, 722, 430, 758]`, the tile between the dining table's two front legs; open `[282, 646, 306, 680]`, tile
-  between the armchair and the table's leg.
+- `example7-night` (these first boxes were found invalid in Task 5's review and are replaced in Task 5a below; its rows and figures in the table are retracted): under `[388, 722, 430, 758]`, the tile between the dining table's corner leg and a chair's leg, which is 0.35 m beyond the table's edge, not under it, and lit directly through the gap (its direct light was 2.6 times the open box's, and fireflies carried 27 % of its light); open `[282, 646, 306, 680]`, tile between the armchair and the table's leg, abutting the armchair's shadow.
 - `modern-office` (the off-pack day home with furniture on the floor; the bedroom's frames are a night room and an empty room): under
   `[786, 585, 824, 600]`, floor under the right-hand desk, between the drawer unit and the chair's post; open `[790, 652, 836, 668]`,
   the aisle in front of it. That side of the room has no sun patch.
-The open boxes were moved once, after the first report: with `tiny-flat-35m2`'s open box at `[182, 483, 258, 497]` the total dip read 0.37,
-but the floor's irradiance there rises 2.5 times from the chair's row (y 430) to y 490 (coarse map of the total, 20 px cells: 75 to 100 at
-y 420 to 440, 135 at 460, 200 to 250 at 480), so most of it was position; at y 447 to 463 it reads 0.74. `modern-office`'s open box moved
-from `[690, 640, 760, 667]` (total dip 0.64; its floor falls 15 to 28 % from x 720 to x 800) to the row beside the under box (0.57).
-**Every dip below carries the position of its two boxes**: a box 6 px narrower moved `modern-office`'s under irradiance from 450 to 335.
+The boxes were moved after the first report, once its figures had been seen, so they are not independent of them: the open boxes of `tiny-flat-35m2` and `modern-office`, and `modern-office`'s under box (6 px narrower; the 450 to 335 below is that change). With `tiny-flat-35m2`'s open box at `[182, 483, 258, 497]` the total dip read 0.37, but the floor's irradiance there rises 2.5 times from the chair's row (y 430) to y 490 (coarse map of the total, 20 px cells: 75 to 100 at y 420 to 440, 135 at 460, 200 to 250 at 480), so most of it was position; at y 447 to 463 it reads 0.74. `modern-office`'s open box moved from `[690, 640, 760, 667]` (total dip 0.64; its floor falls 15 to 28 % from x 720 to x 800) to the row beside the under box (0.57). The open boxes of `modern-flat` and `modern-office` are in columns that overlap their under boxes', 50 and 67 px lower in the frame: not in the same row. **Every dip below carries the position of its two boxes**: a box 6 px narrower moved `modern-office`'s under irradiance from 450 to 335.
+
+**Reading the table (Task 5's review, 9 Dec).** Only the dips of the compact-source groups are measured: `modern-flat`'s sun 0.09, ceiling light 0.16 and lamps 0.27, and `modern-office`'s lamps 0.22, far below the floor's own brightness gradient between two boxes (15 to 25 %, which `dipSE` does not count). (Task 5a's four seeds: the ceiling light's 0.17 to 0.21 and the lamps' 0.36 to 0.37 in `modern-flat` repeat, `modern-office`'s lamps read 0.31 to 0.45, and the sun's 0.09 did not: 0.27 to 0.88, the sun being 0.8 % of that box's light.) The totals' dips, the sky's, and every dip near 1 are **not measured**: they are the shadow and the gradient together. The `example7-night` rows are retracted (invalid boxes).
 
 | case | group | share open % | share under % | dip (± SE) |
 | --- | --- | --- | --- | --- |
@@ -5238,9 +5235,7 @@ floor's, the sun's 0.09, the lamps' 0.27 (`modern-office`: sun 0.45, lamps 0.22)
 `modern-flat` (ceiling 9 %, sun 4 %, lamps 3 %) and 2 % of the light under the chair, so the total does not fall: 1.11, the floor under
 the chair slightly brighter than in front of it (the sky group reads 1.29: the position of the boxes, not light added by the chair).
 In the direct and indirect layers the same: direct light is 4.5 % of `modern-flat`'s open floor (0.5 % in `tiny-flat-35m2`, 5 % in
-`modern-office`) and dips to 0.05; the bounced 95 % does not dip (1.16). In `tiny-flat-35m2` and `modern-office` the sky group itself
-dips (0.77, 0.61), the ambient shade of a seat or a desk, and the total with it (0.74, 0.57): a fainter dip than the compact sources
-give alone, as Suhayb sees it in `tiny-flat-35m2` (“the chair seems to hover”). `example7-night` is noise-limited (the open floor's
+`modern-office`) and dips to 0.05; the bounced 95 % does not dip (1.16). In `tiny-flat-35m2` and `modern-office` the sky group and the total dip too (sky 0.77 and 0.61, total 0.74 and 0.57), but these are **not measured**: between two boxes the floor's own gradient is 15 to 25 % and a dip of 0.6 to 0.8 may be the floor and not the furniture. They are not read as the ambient shade of a seat or a desk, and not linked to the contact shadow Suhayb sees in `tiny-flat-35m2` (“the chair seems to hover”): Task 5a measures the shade with and without the piece. `example7-night` is noise-limited and its boxes were invalid (Task 5a) (the open floor's
 irradiance is 0.49 against 0.4 to 10 in a 20 px cell; the lamps' dip reads 1.32 ± 0.26): no dip is measured there. The reference
 pictures' contact shadows follow from their light: SunFlow's and YafaRay's rooms are lit mostly by the ceiling light (Task 4's diagnosis),
 which here is 9 % of `modern-flat`'s floor.
@@ -5269,3 +5264,93 @@ frame (no glowing bulb is seen); `glow` is not 0 in `modern-flat` (0.022) or `ex
   specular light), and equals the groups' sum on the matte floor boxes.
 - Slimmed afterwards (the scene copies, EXRs, `preview.png`, `lux\`); `measure.npz` and `final.npz` kept: the run folder is 1.0 GB, C: has
   6.0 GB free.
+
+### Task 5a, the contact shadow measured with and without the piece (9 Dec 2026)
+
+BL-115, Task 5a of `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md`. Task 5's review (9 Dec) found that a dip read between
+two image-space boxes carries the floor's own brightness gradient (15 to 25 %), so Task 5's totals are not a measurement, and that
+`example7-night`'s boxes were invalid. This task renders each case twice, with the piece of furniture over the `under` box and without it,
+and reads the same pixels in both: the difference is the piece's.
+
+**Review fixes** (`plugin/tools/light_groups.py`, `test_light_groups_report.py`, `contact_boxes.json`; the wording of Task 5's section above and
+of `docs/decisions.md`, 9 Dec, corrected): (1) the report refuses two boxes whose mean albedos differ by more than `MAX_ALBEDO_DIFFERENCE`
+25 % (larger over smaller, less 1; Task 5's four boxes differ by 10, 15, 1 and 1 %, so all pass); (2) the pooling test now has a blue channel with light of its
+own (`radiance[..., 2] += 0.01`: pooled 3.01, channel by channel 6.33), which the old test, whose light was white, did not tell apart; (3) one
+exact SE case (pixels 1 and 3 under, 4 in the open: dip 0.5, `dipSE` 0.0625); (4) a `measure.npz` without `indirect` raises a `ValueError`
+naming the file and renderer 0.5.0 where it raised `KeyError`; (5) the `dipSE` docstring says a standard deviation under fireflies is not a
+bound; (6) `example7-night` re-boxed (below); (7) Task 5's wording: the totals are not measured, the boxes were moved after the first figures
+(the open boxes of `tiny-flat-35m2` and `modern-office` and `modern-office`'s under box), the open boxes of `modern-flat` and `modern-office`
+are 50 and 67 px lower in overlapping columns, the floors are brown wood (albedo about 0.30, 0.20, 0.13) and not grey (`modern-flat`'s total
+dip channel by channel 1.00, 1.14, 1.25), and the sky dips are not linked to the contact shadow Suhayb sees.
+
+**Tool.** `light_groups.py strip PACKAGE --node NAME[,NAME...] --out DIR` writes a copy of the package whose glb no longer draws those nodes: each is taken
+out of its parent's `children` (the node, its mesh and what hangs below it are then not reached from the root; the binary chunk, every index
+and the rest of the glTF document are byte for byte as they were, checked on the four real packages: the JSON chunk differs in one child
+list, the package JSON in `gltf.sha256` alone, and each loads through `contract.load_package`). `render --seeds 1,7,11,17` renders every case once per
+seed into `<case>/seed-<N>/` (first seed keeps `final.png` and `final.npz`; each `measure.npz` is written compressed, 30 to 45 MB for 97). `report FOLDER
+--boxes ... --without FOLDER2` adds `shade` per case: for the `under` box the irradiance (radiance over the pooled albedo, as the dips) in the
+render with the piece over the one without it, per group, for the total, and for the direct and indirect layers; each seed's ratio, the mean of
+the four and its SE across them (sample SD over the square root of four), and `shadeOfMeans`, the ratio of the means. The box must be the same
+floor in both renders (mean albedo within 25 %, else `shadeError`). The two-box dips are as before, on the mean of the four seeds' arrays. Tests: 37, red first (15
+failed before the code, 22 passed), green after; the full suite below.
+
+**Run.** `%LOCALAPPDATA%\Sunroom\compare\contact-20261209-200545\` (`report.json`, `with\`, `without\`, `stripped\` the stripped packages' JSON; their glbs
+deleted after the run): renderer 0.10.3 on the RTX 3070 Ti, Standard, `--measure --light-groups --no-denoise`, the same camera and 1024 × 768, the GPU
+under 20 % before each render (0 to 19 %), 32 renders, every one `done` on the GPU, 64 to 88 samples (Standard halts on time, so the sample count differs between renders). The
+packages are the settings review's (`settings-20261206-211743\packages`), copied into the run, never written. Each group's six arrays add up to the film (`sum`
+mean relative difference 2e-8 on the first seed of every case, `check` ok).
+
+**What was stripped, and the boxes.** The piece is the one over the `under` box, found by projecting the box to the floor with the package's camera and reading each
+furniture object's bounds in frame C; each is one glb node (no children: its legs are in its own mesh).
+- `modern-flat`: `Light Gray Chair`, node `pieceOfFurniture-b8a60f4b-d112-4a97-b27a-409ee45c1c72`; under `[386, 584, 416, 604]`, open `[395, 634, 475, 650]`. The dining table
+  (x 10.21 to 11.21 m) overhangs the box and is not stripped: the shade is the chair's beyond the table's.
+- `tiny-flat-35m2`: `Salmon Soft Chair`, `pieceOfFurniture-214dc233-4462-45a4-876c-15809ce9fc31`; under `[168, 422, 230, 448]`, open `[110, 447, 138, 463]`.
+- `modern-office`: `Office desk classic wood`, `pieceOfFurniture-7604e084-7bb1-48a5-91df-c628af524e95`; under `[786, 585, 824, 600]`, open `[790, 652, 836, 668]`. The laptop, mouse,
+  document box and vase that stand on the desk are separate pieces and stay (the stripped frame shows the laptop in the air).
+- `example7-night`: `Black table` (the dining table), `pieceOfFurniture-bfefdc84-f0b6-44f9-811f-1df556a0ce80`. Re-boxed after the review: the old under box was 0.35 m beyond the table's far edge,
+  not under it. From this camera (1.64 m up, 0.7 m from the table's near edge) the floor under the table is visible only as a small triangle at the bottom right of the frame
+  (the pixels whose floor point is inside the table's footprint and whose ray misses the tabletop's slab, minus chair legs and seats: about 3,800 floor-coloured pixels).
+  Under is now `[765, 751, 789, 767]` (24 × 16 px), the darkest place of that triangle in the `DIRECT_DIFFUSE` layer that is floor-coloured (pooled albedo within 25 % of the floor's) and 6 px or more from any
+  pixel with direct light above 0.02 (a 30 × 20 box did not fit even with 4 px, a 24 × 16 one fits with 6 px and not with 8); open is `[394, 726, 424, 746]`, the lit floor
+  between the table's corner leg and the chair's leg (the old under box's place), so that it is not beside the armchair's shadow. By looking: the stripped frames show the floor where each piece was
+  (the table is gone and its floor lit, the chairs under it stay); in the frame with the table the red box sits at the lower edge of a lit patch of floor
+  (brightened 3 times) with a speckle of bright pixels, so the frame shows light there that the direct and indirect diffuse layers (0 in the box) do not hold.
+
+**`shade`: the box's irradiance with the piece over without it (mean of four seeds ± SE across seeds; 1 is no shadow).** The share column is the group's share of the light in the box
+without the piece.
+
+| case | group | share without % | shade (± SE) |
+| --- | --- | --- | --- |
+| modern-flat | sun | 0.8 | 0.92 ± 0.05 |
+|  | sky | 93.1 | 0.93 ± 0.01 |
+|  | lamps | 1.0 | 0.53 ± 0.01 |
+|  | ceiling | 5.1 | 0.25 ± 0.01 |
+| | **total** | 100 | **0.89 ± 0.01** |
+| | layers: direct / indirect | 2.5 / 97.5 | 0.10 ± 0.00 / 0.91 ± 0.01 |
+| tiny-flat-35m2 | sun | 11.3 | 0.49 ± 0.02 |
+|  | sky | 86.9 | 0.54 ± 0.00 |
+|  | lamps | 1.8 | 0.42 ± 0.01 |
+| | **total** | 100 | **0.53 ± 0.01** |
+| | layers: direct / indirect | 0.8 / 99.2 | 0.12 ± 0.00 / 0.53 ± 0.01 |
+| modern-office | sun | 17.3 | 0.52 ± 0.01 |
+|  | sky | 82.2 | 0.59 ± 0.00 |
+|  | lamps | 0.4 | 0.69 ± 0.06 |
+| | **total** | 100 | **0.58 ± 0.00** |
+| | layers: direct / indirect | 5.8 / 94.2 | 0.54 ± 0.01 / 0.58 ± 0.00 |
+| example7-night | sky | 3.1 | 0.38 ± 0.00 |
+|  | lamps | 96.3 | 0.30 ± 0.07 |
+|  | glow | 0.5 | 0.00 ± 0.00 |
+| | **total** | 100 | **0.30 ± 0.07** |
+| | layers: direct / indirect | 0.0 / 0.0 | n/a / n/a |
+
+`room` and, but for `example7-night`'s `glow`, `glow` are 0 in every box; `modern-flat` is the only home with ceiling lights. `shadeOfMeans` (the ratio of the four seeds' means) is within 0.01 of the mean of the
+ratios in every row but `example7-night`'s lamps and total (0.24 against 0.30). `example7-night`: the direct and indirect diffuse layers are 0 in the
+box in both renders, so the light there is the glossy and specular paths and fireflies; the four seeds' total ratios are 0.37, 0.31, 0.11 and 0.41, the 0.11 being a seed whose render without the table
+holds a firefly (its irradiance 2.73 against 0.86 to 1.17 in the other three). Standard's SE across seeds on its total is 0.07, under the 0.1 the brief set for a High render, so it was not re-rendered at High.
+Per-seed totals in the other cases agree to within 0.03.
+
+**The two-box dips again, on the four-seed mean arrays** (the old render's single seed in brackets): `modern-flat` total 1.17 ± 0.02 (1.11), sun 0.55 (0.09), sky 1.30 (1.29), lamps 0.37 (0.27), ceiling 0.19 (0.16);
+`tiny-flat-35m2` total 0.80 ± 0.02 (0.74), sun 0.83 (0.56), sky 0.80 (0.77), lamps 0.65 (0.64); `modern-office` total 0.58 ± 0.01 (0.57), sun 0.45 (0.45), sky 0.62 (0.61), lamps 0.38 (0.22);
+`example7-night`, new boxes, total 0.50 ± 0.11, sky 0.37, lamps 0.51. Over the four seeds, `modern-flat`'s sun reads 0.53, 0.27, 0.47 and 0.88, its ceiling light 0.17 to 0.21, its lamps 0.36 to 0.37;
+`modern-office`'s lamps 0.31 to 0.45; `tiny-flat-35m2`'s sun 0.68 to 1.11 and total 0.75 to 0.84. Side by side with `shade`, the totals read 1.17 against 0.89 (`modern-flat`), 0.80 against 0.53 (`tiny-flat-35m2`),
+0.58 against 0.58 (`modern-office`) and 0.50 against 0.30 (`example7-night`). No verdict is drawn here.

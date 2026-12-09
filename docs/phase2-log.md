@@ -4754,3 +4754,146 @@ samples `MATERIAL_ID` misses part of the glass (0.58 at 4 samples, 0.83 to 0.89 
 the missed pixels would decide W. The plan's runs and Suhayb's pairs predate it; at Standard the raw flag already read
 about 1.0 on the GPU, so their figures stand within the Draft-against-High spread above. The contract and CLAUDE.md
 named the output `MATERIAL_ID_MASK`: it is `MATERIAL_ID` (UINT), the mask being the unlit layer's.
+
+
+## Plan 9: bounced light, the test room (9 Dec 2026)
+
+BL-115, Tasks 1 to 4 of the plan `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md`: does LuxCore draw the contact
+shadow under a table, as an independent estimate of the same room says it should be drawn. Tool: `render-core/tools/bounce_room.py`
+(`run`, `sweep`), estimate: `render-core/tools/bounce_estimate.py`. Renderer 0.10.1, installed on Windows on 9 Dec with
+`install_windows.sh` (its `hello` says `0.10.1`; RTX 3070 Ti, driver 621.47, LuxCore 2.10.1; the GPU under 20 % busy before each
+render, `nvidia-smi`); the CPU runs are from `render-core/.venv` (WSL).
+
+**The room.** A closed box 4 × 4 × 2.6 m, a table in the middle (top 1 × 1 m, 3 cm thick, upper face at 0.75 m, no legs), two
+floor probes of 10 × 10 cm: one under the table at (2.0, 2.0), one in the open at (3.2, 2.0). Camera at (0.6, 2.0, 0.35), 14°
+wide, pitched at the floor between the probes. Two lightings of the same 400 W: `ceiling` (the whole ceiling is one mesh light
+facing down; walls and table black, floor albedo 0.5: only direct light reaches the floor) and `bounce` (a 3.6 × 0.2 m strip
+facing up behind a ledge that hides it from the floor; every surface, the floor too, albedo 0.85 = `materials.albedoCap`: all
+light reaches the floor after one or more bounces). Sun off, no sky, no point light. 640 × 480 (ruling R3: at 320 × 240 the open
+probe is 5 px tall); the probe boxes are `probe_boxes` of the package, under (233, 406, 407, 450), open (272, 131, 368, 143) (x0, y0, x1, y1).
+
+**What is compared.** The probe's irradiance is (direct + indirect) ÷ albedo, per pixel, the mean over the box (ruling R2: LuxCore
+files the BSDF-sampled hits of an area light under `INDIRECT_DIFFUSE`, so `direct` alone misses part of the ceiling light's own
+light; the direct-only ratio is in the tables for information, 0.166 against 0.144 under the ceiling light). The ratio is under ÷
+open. Each row of a table is 4 renders (seeds 1 to 4) with `--measure --no-denoise` at the preset's halts: Standard
+(`maxPathDepth` 12) or High (16), the shipped `render.radianceClamp`/`radianceClampNight` (90000) or both at 0 (`--tunables`). The
+estimates: the ceiling lighting against `analytic_ceiling_ratio` (0.14427; the exact value, its standard error 0) and, in the last
+column, the path-traced `estimate` (2,000,000 paths per probe, seed 1); the bounce lighting against `estimate` at the preset's depth
+(the verdict) and, in the last column, uncapped. The path-traced ceiling ratio is 0.1441 ± 0.0002 at every depth (walls and table
+are black, so nothing returns); the bounce estimate is 0.7530 ± 0.0032 at depth 12, 0.7861 ± 0.0027 at depth 16 and 0.8039 ±
+0.0032 uncapped. A verdict is `agree` when |mean − estimate| is at most 2 × √(SD²/n + SE²), else `differs`; `gap` is
+|mean − estimate| in units of that bar (1 or less agrees). The analytic shadow uses the convex hull of all 8 corners of the table
+box projected onto the ceiling plane (the 3 cm thick top's side faces shade the open probe; verified by quadrature in Task 2's
+review). With the pixel centres' floor points of the two boxes in place of the squares, the analytic ratio is 0.14424 against
+0.14427: the box's footprint is not a source of the differences below.
+
+**Run folders** (`%LOCALAPPDATA%\Sunroom\compare\`): `bounce-room-20261209-145651` (GPU) and `bounce-room-20261209-145651-cpu`
+(CPU), each with `report.json` (32 renders, 8 summary rows, the estimates), `estimates.json`, the packages and, per render,
+`result.json`, `renderer.log`, `final.npz` and `measure.npz` (`.exr`, preview, `lux` and the scene copy deleted afterwards).
+The diagnostics below: `bounce-room-sweep-20261209-151029` and `...-cpu` (`sweep.json`), `bounce-room-offdiag-20261209-153012` and
+`bounce-room-deepground-20261209-153530` (`report.json`; their `.npz` and `final.png` deleted afterwards, C: had 12 GB free).
+
+### GPU (OptiX), 32 renders
+
+| lighting | preset | clamp | LuxCore mean ± SD | against | estimate | gap (bars) | verdict | other estimate: gap, verdict | direct only | samples | s/render |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.1443 ± 0.0003 | analytic | analytic 0.1443 | 0.30 | **agree** | path-traced 0.1441 ± 0.0002: 0.54, agree | 0.1665 ± 0.0003 | 86 | 3.5 |
+| ceiling | standard | off | 0.1444 ± 0.0002 | analytic | analytic 0.1443 | 0.68 | **agree** | path-traced 0.1441 ± 0.0002: 0.67, agree | 0.1665 ± 0.0003 | 97 | 3.4 |
+| ceiling | high | shipped | 0.1444 ± 0.0003 | analytic | analytic 0.1443 | 0.45 | **agree** | path-traced 0.1441 ± 0.0002: 0.62, agree | 0.1665 ± 0.0003 | 158 | 4.4 |
+| ceiling | high | off | 0.1444 ± 0.0002 | analytic | analytic 0.1443 | 0.56 | **agree** | path-traced 0.1441 ± 0.0002: 0.65, agree | 0.1666 ± 0.0002 | 158 | 4.4 |
+| bounce | standard | shipped | 0.6824 ± 0.0027 | estimate | depth 12: 0.7530 ± 0.0032 | 10.13 | **differs** | uncapped 0.8039 ± 0.0032: 17.23, differs | none (strip hidden) | 74 | 5.4 |
+| bounce | standard | off | 0.6837 ± 0.0018 | estimate | depth 12: 0.7530 ± 0.0032 | 10.41 | **differs** | uncapped 0.8039 ± 0.0032: 17.84, differs | none (strip hidden) | 68 | 5.1 |
+| bounce | high | shipped | 0.7097 ± 0.0089 | estimate | depth 16: 0.7861 ± 0.0027 | 7.36 | **differs** | uncapped 0.8039 ± 0.0032: 8.54, differs | none (strip hidden) | 128 | 8.6 |
+| bounce | high | off | 0.7075 ± 0.0074 | estimate | depth 16: 0.7861 ± 0.0027 | 8.64 | **differs** | uncapped 0.8039 ± 0.0032: 9.81, differs | none (strip hidden) | 133 | 8.8 |
+
+### CPU (PATHCPU), 32 renders
+
+| lighting | preset | clamp | LuxCore mean ± SD | against | estimate | gap (bars) | verdict | other estimate: gap, verdict | direct only | samples | s/render |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.1441 ± 0.0001 | analytic | analytic 0.1443 | 1.27 | **differs** | path-traced 0.1441 ± 0.0002: 0.04, agree | 0.1660 ± 0.0002 | 68 | 5.9 |
+| ceiling | standard | off | 0.1440 ± 0.0001 | analytic | analytic 0.1443 | 1.76 | **differs** | path-traced 0.1441 ± 0.0002: 0.03, agree | 0.1659 ± 0.0001 | 67 | 5.6 |
+| ceiling | high | shipped | 0.1441 ± 0.0002 | analytic | analytic 0.1443 | 1.00 | **agree** | path-traced 0.1441 ± 0.0002: 0.07, agree | 0.1660 ± 0.0002 | 130 | 10.8 |
+| ceiling | high | off | 0.1441 ± 0.0001 | analytic | analytic 0.1443 | 1.36 | **differs** | path-traced 0.1441 ± 0.0002: 0.12, agree | 0.1660 ± 0.0001 | 131 | 10.7 |
+| bounce | standard | shipped | 0.7628 ± 0.0122 | estimate | depth 12: 0.7530 ± 0.0032 | 0.71 | **agree** | uncapped 0.8039 ± 0.0032: 2.99, differs | none (strip hidden) | 65 | 11.5 |
+| bounce | standard | off | 0.7601 ± 0.0143 | estimate | depth 12: 0.7530 ± 0.0032 | 0.45 | **agree** | uncapped 0.8039 ± 0.0032: 2.78, differs | none (strip hidden) | 64 | 11.4 |
+| bounce | high | shipped | 0.7834 ± 0.0104 | estimate | depth 16: 0.7861 ± 0.0027 | 0.24 | **agree** | uncapped 0.8039 ± 0.0032: 1.67, differs | none (strip hidden) | 128 | 24.1 |
+| bounce | high | off | 0.7832 ± 0.0110 | estimate | depth 16: 0.7861 ± 0.0027 | 0.24 | **agree** | uncapped 0.8039 ± 0.0032: 1.62, differs | none (strip hidden) | 128 | 22.7 |
+
+**Verdicts.** Ceiling lighting: GPU, all 4 rows agree (gaps 0.30 to 0.68); CPU, 1 of 4 agrees (High with the shipped clamp, gap
+1.00) and 3 differ (gaps 1.27, 1.76 and 1.36), by 0.0002 to 0.0003 of a ratio of 0.1443 (0.15 to 0.2 %), against a spread of the 4
+seeds of 0.0001 to 0.0002; each CPU row agrees with the path-traced estimate (gaps 0.03 to 0.12). Bounce lighting: CPU, all 4 rows
+agree at the preset's depth (gaps 0.24 to 0.71); against the uncapped estimate the CPU's Standard rows differ (2.99, 2.78) and its
+High rows differ (1.67, 1.62). GPU, all 4 rows differ at the preset's depth: the render's ratio is 0.07 to 0.08 below the estimate
+(gaps 7.36 to 10.41; 0.682 against 0.753 at Standard, 0.710 against 0.786 at High, about 9 % low). The clamp at 0 and the shipped
+clamp read alike on both devices (the largest difference of two means is 0.003 on the CPU and 0.002 on the GPU, inside the spread
+of the seeds). The direct-only ratio is not used by a verdict; under the bounce lighting the direct layer is 0 on both probes.
+Times (the command's wall time, process start included): GPU 3.4 to 3.5 s (Standard) and 4.4 s (High) per render under the
+ceiling light, 5.1 to 5.4 s and 8.6 to 8.8 s under the bounce lighting, 68 to 158 samples; CPU 5.6 to 5.9 s and 10.7 to 10.8 s,
+11.4 to 11.5 s and 22.7 to 24.1 s, 64 to 131 samples.
+
+### Diagnostics after the GPU rows differed
+
+*The path depth.* `bounce_room.py sweep`: the bounce lighting at the Standard preset with `presets.standard.maxPathDepth` set from
+2 to 48 (`--tunables`), 4 seeds each, against the estimate at the same depth (500,000 paths; the last two columns are the
+render's mean irradiance, direct + indirect ÷ albedo, over the estimate's irradiance for an emitter of radiance 1, under and open).
+At depth 2 neither device puts any light on the open probe, which the estimate does: the two depth conventions differ at the low
+end (the estimate's depth counts the diffuse vertices from the emitter, depth 1 being the light straight onto the floor). The sweep's estimates are separate from
+the main runs' (500,000 paths against 2,000,000: depth 12 reads 0.7459 ± 0.0059 here, 0.7530 ± 0.0032 above).
+
+| path depth | estimate (500,000 paths) | GPU mean ± SD | GPU gap, verdict | CPU mean ± SD | CPU gap, verdict | GPU irradiance / estimate (under, open) | CPU irradiance / estimate (under, open) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | 0.1919 ± 0.0070 | no light on the open probe | dark | no light on the open probe | dark | 0, 0 | 0, 0 |
+| 3 | 0.3909 ± 0.0096 | 0.1858 ± 0.0062 | 10.12, differs | 0.1808 ± 0.0087 | 9.92, differs | 248, 522 | 246, 532 |
+| 4 | 0.5056 ± 0.0097 | 0.3579 ± 0.0119 | 6.47, differs | 0.3982 ± 0.0153 | 4.33, differs | 352, 497 | 408, 519 |
+| 5 | 0.5610 ± 0.0075 | 0.4568 ± 0.0048 | 6.60, differs | 0.5041 ± 0.0081 | 3.33, differs | 506, 622 | 592, 659 |
+| 6 | 0.6235 ± 0.0081 | 0.5276 ± 0.0049 | 5.67, differs | 0.5835 ± 0.0088 | 2.17, differs | 539, 637 | 648, 693 |
+| 8 | 0.6847 ± 0.0063 | 0.6091 ± 0.0053 | 5.56, differs | 0.6790 ± 0.0091 | 0.37, agree | 611, 687 | 757, 764 |
+| 12 | 0.7459 ± 0.0059 | 0.6836 ± 0.0017 | 5.20, differs | 0.7613 ± 0.0111 | 0.95, agree | 648, 707 | 840, 823 |
+| 16 | 0.7727 ± 0.0045 | 0.7073 ± 0.0015 | 7.11, differs | 0.7900 ± 0.0113 | 1.20, differs | 648, 708 | 870, 851 |
+| 24 | 0.7944 ± 0.0050 | 0.7229 ± 0.0052 | 6.34, differs | 0.8132 ± 0.0123 | 1.19, differs | 638, 702 | 890, 869 |
+| 48 | 0.7933 ± 0.0059 | 0.7289 ± 0.0109 | 4.02, differs | 0.8197 ± 0.0106 | 1.67, differs | 631, 687 | 896, 868 |
+
+*The ground.* The scene contract's ground (G3) is a square of 1E5 m whose top is 1 mm below the floor. In the GPU renders the
+`ALBEDO` layer over the probe boxes is not the floor's (seed 1, Standard, shipped clamp): the box under the table reads a mean of
+0.4716 (SD 0.0265) for a floor of 0.5, and 0.7908 (SD 0.0474) for 0.85 in the bounce room, the open box 0.4994 and 0.8486; the CPU
+reads 0.5 and 0.85 in both boxes (SD 0). The same 32 renders on the GPU with the ground plane 1 m below the floor instead of 1 mm (a scratch change of the room's
+package, outside the contract; the estimates reused; `bounce-room-deepground-20261209-153530`): the albedo layer is exactly 0.5
+and 0.85 over both boxes, the bounce room's mean irradiance (Standard, shipped clamp; open, under) is 78.9 and 60.0 against the
+CPU's 79.7 and 60.8 and the 1 mm ground's 68.8 and 46.9, and the verdicts are:
+
+| lighting | preset | clamp | GPU mean ± SD | against | gap, verdict |
+| --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.1443 ± 0.0002 | 0.1443 | 0.31, agree |
+| ceiling | standard | off | 0.1444 ± 0.0002 | 0.1443 | 0.50, agree |
+| ceiling | high | shipped | 0.1443 ± 0.0002 | 0.1443 | 0.31, agree |
+| ceiling | high | off | 0.1445 ± 0.0001 | 0.1443 | 1.54, differs |
+| bounce | standard | shipped | 0.7606 ± 0.0024 | 0.7530 | 1.11, differs |
+| bounce | standard | off | 0.7602 ± 0.0023 | 0.7530 | 1.06, differs |
+| bounce | high | shipped | 0.7878 ± 0.0106 | 0.7861 | 0.14, agree |
+| bounce | high | off | 0.7889 ± 0.0082 | 0.7861 | 0.28, agree |
+
+*The diagonal.* The under probe at (2, 2) lies on the diagonal of the floor's two triangles. The probes moved to (2.0, 2.25) and
+(3.2, 2.25) (`--under 2.0,2.25 --open 3.2,2.25`; GPU, 1 mm ground; `bounce-room-offdiag-20261209-153012`; the analytic ceiling
+ratio is 0.2883 there) leave the GPU's bounce rows differing, and the under box's albedo still reads a mean of 0.4729 (SD 0.0250)
+under the ceiling light:
+
+| lighting | preset | clamp | GPU mean ± SD | against | gap, verdict |
+| --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.2872 ± 0.0005 | 0.2883 | 2.32, differs |
+| ceiling | standard | off | 0.2873 ± 0.0005 | 0.2883 | 1.87, differs |
+| ceiling | high | shipped | 0.2873 ± 0.0004 | 0.2883 | 2.35, differs |
+| ceiling | high | off | 0.2873 ± 0.0003 | 0.2883 | 3.16, differs |
+| bounce | standard | shipped | 0.6388 ± 0.0146 | 0.7307 | 5.79, differs |
+| bounce | standard | off | 0.6388 ± 0.0146 | 0.7307 | 5.79, differs |
+| bounce | high | shipped | 0.6779 ± 0.0140 | 0.7619 | 5.51, differs |
+| bounce | high | off | 0.6779 ± 0.0115 | 0.7619 | 6.44, differs |
+
+Two earlier attempts, with the under probe at (2.0, 2.3) and at (1.8, 2.0), had probe boxes outside the 640 × 480 image (the camera
+aims at the midpoint of the probes) and were deleted; `check_boxes` now refuses such a box.
+
+*Absolute irradiance.* At the Standard preset the bounce room's mean irradiance (direct + indirect ÷ albedo; under, open) is, for the
+same light: CPU 60.8, 79.7; GPU with the 1 mm ground 46.9, 68.8; GPU with the ground 1 m down 60.0, 78.9. The estimate, scaled by the
+ceiling-lit room's 33.7 (CPU) to 34.0 (GPU) and by the two emitters' areas (16 m² ÷ 0.72 m²), gives 55 to 56 and 73 to 74 at depth 12:
+the CPU is 9 to 11 % above that, the deep-ground GPU run 7 to 8 % above, the 1 mm GPU run 6 to 15 % below. In the sweep the CPU's
+irradiance over the estimate's rises with the depth (757 and 764 at depth 8, 896 and 868 at depth 48): the CPU and the estimate
+agree on the ratio at depths 8 and 12, not on the level.

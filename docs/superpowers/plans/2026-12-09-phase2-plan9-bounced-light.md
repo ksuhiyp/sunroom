@@ -115,6 +115,28 @@
 
 ---
 
+### Task 4a: The ground below the floor (renderer 0.10.2)
+
+Added 9 Dec 2026 by Suhayb's ruling (“yes”, fix 1) after Task 4. On the GPU, the bounce room's ratio is about 9 % low. The cause is the ground plane of contract G3 (a 1E5 m square whose top is 1 mm under the floor, `docs/scene-contract.md` §G3): the GPU's `ALBEDO` over the floor probes reads 0.4716 ± 0.0265 for a floor of 0.5. With the ground 1 m down, the GPU agrees with the estimate (`docs/phase2-log.md`, “Plan 9: bounced light, the test room”). The renderer lowers the ground at load, by a gap measured here. The exporter and the contract's package stay as they are (no plugin change).
+
+**Files:**
+- Modify: `render-core/sunroom_render/scene_loader.py` (the ground node, found by `extras.sh3d.type == "ground"`, is moved down at load so that its top is at −`geometry.groundGap_m`), `config/tunables.json` (new key `geometry.groundGap_m`), `config/settings-ledger.json` (its record: group 1, a translation fix; the source is this task's sweep), `render-core/sunroom_render/__init__.py` and `render-core/pyproject.toml` (0.10.2), `render-core/tests/test_protocol.py` (the version), `docs/scene-contract.md` §G3 (one sentence: the renderer draws the ground's top at −`geometry.groundGap_m`, and why), `docs/phase2-log.md`, `docs/decisions.md` (a row dated the day of the sweep).
+- Test: `render-core/tests/test_ground_gap.py`
+
+**Interfaces:**
+- Consumes: `bounce_room.py run --ground-gap` (Task 4, fix round 1); `fixturegen.GROUND_TOP_M`.
+- Produces: `geometry.groundGap_m` in `config/tunables.json`; `build_scene` draws the ground node's vertices shifted by `GROUND_TOP_M_IN_PACKAGE − (−groundGap_m)` along Z of contract frame C, so the top is at −`groundGap_m` and nothing else moves. A package whose ground top is already at or below −`groundGap_m`, or one with no ground node, is drawn as it is.
+
+- [ ] **Step 1: The sweep (GPU, the installed 0.10.1).** `bounce_room.py run --device gpu --presets standard --seeds 4 --ground-gap G` for G in 0.001, 0.003, 0.01, 0.03, 0.1 (m), each into its own `compare\bounce-room-gap-<G>-<time>\`, with the estimates file of Task 4's run. Record the bounce verdict and gap, the ceiling verdict, and the SD of `ALBEDO` over each probe box, per G. Check the GPU is idle before each run.
+- [ ] **Step 2: Choose the gap.** The onset is the smallest G from which every larger swept G also gives the bounce `agree` and probe-albedo SD under 0.001. `groundGap_m` is the next swept value above the onset (one step of margin). Also record the float32 bound for comparison: the ground's half-size (5E4 m) × 2⁻²³ ≈ 6 mm, the precision of a vertex coordinate of that size. If no swept G agrees, stop and report: the coordinator takes it back to Suhayb.
+- [ ] **Step 3: Write the failing tests** (`test_ground_gap.py`): `test_the_ground_top_is_at_the_gap` (a `fixturegen.make_package` room: after `build_scene`, the ground object's highest vertex Z is −`groundGap_m` within 1e-6, read from the LuxCore scene's mesh, and the floor's unchanged); `test_a_ground_already_lower_stays` (a package whose ground top is at −1 m is not moved); `test_a_package_with_no_ground_renders` (a package without the ground node: no error, no note); `test_the_room_renders_as_before_above_the_floor` (every non-ground vertex is unchanged).
+- [ ] **Step 4: Run them.** Expected: FAIL. **Step 5: Implement** (in `scene_loader`, where the ground primitive's positions are handed to LuxCore; no other geometry touched). **Step 6: Run them, then the full suite** (`render-core/tests plugin/tools`, known flakes as in Task 3) and `python3 plugin/tools/settings_ledger.py` silent.
+- [ ] **Step 7: Install 0.10.2** (`render-core/tools/install_windows.sh`), then `bounce_room.py run --device gpu` with the default package (ground at −0.001 in the package: the renderer moves it) into `compare\bounce-room-0102-<time>\`. Expected: bounce `agree` on all four rows, ceiling `agree`.
+- [ ] **Step 8: The real homes.** A comparison run on the 30 review packages (`compare.py --cases-root %LOCALAPPDATA%\Sunroom\compare\settings-20261206-211743\packages --tag ground-gap`), then `compare.py --summary RUN --previous` the 0.10.0 run `compare\20261209-012312-wp-total`. Record in the log, per case, W's Δuv and the EV change against the previous run, and every mark that flips. Accept nothing: marks that move go to Suhayb in Task 6. Slim the run.
+- [ ] **Step 9: Commit** the code and tests (“Renderer 0.10.2: the ground drawn `groundGap_m` under the floor (BL-115)”), then the log, decisions and contract (“Records: the ground gap”).
+
+---
+
 ### Task 5: Light groups on the real homes
 
 **Files:**

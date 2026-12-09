@@ -4911,6 +4911,8 @@ agree on the ratio at depths 8 and 12, not on the level.
 
 ## Plan 9: bounced light, the ground below the floor (Task 4a, 9 Dec 2026)
 
+*This section's 3 cm gap (renderer 0.10.2) is superseded by the tiling of renderer 0.10.3, below: the ground is back at 1 mm.*
+
 BL-115, Task 4a of `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md` (Suhayb's ruling, 9 Dec 2026, “yes”, fix 1). On the
 GPU the floor's `ALBEDO` and bounced light are wrong because of the contract's ground (G3: 1E5 m square, top 1 mm under the floor). The
 renderer now draws the ground `geometry.groundGap_m` under the floor (renderer **0.10.2**; the exporter and the package are unchanged).
@@ -4939,7 +4941,8 @@ less). The albedo SD is the largest, over the 32 renders and both probes, of the
 *Reading it.* The albedo layer is exact from 3 mm. The probe ratio is not: at 3 mm it is still 2.3 % under its plateau (Standard 0.7435 and
 0.7412 against 0.7604 to 0.7613), and from 10 mm up it is the same number, to its noise, at every gap to 1 m: the plateau. So the
 ground disturbs the light of the floor a little farther than its albedo, which is why the albedo SD alone would pick 3 mm. The
-float32 bound for comparison: the ground's half-size, 5E4 m, times 2⁻²³ is 6 mm.
+float32 bound for comparison: a hit's error is about (the operand's size: the edge plus the ray's length, or the distance from
+the origin) × 2⁻²³, which for the ground's 1E5 m is 1E5 × 2⁻²³ ≈ 12 mm; 6 mm is its half-size, 5E4 m.
 
 *The verdicts, and why the High rows decide.* The Standard bounce rows (depth 12, estimate 0.7530 ± 0.0032, 2M paths) never agree
 at any gap, 1 m included (1.06 to 1.20 bars from 10 mm on, but for the shipped row at 30 mm, 0.99, and at 100 mm, 0.76): the GPU sits 1.0 %
@@ -5046,12 +5049,15 @@ day, W 5,921 → 6,490 K): sunlight reached the room through a seam under its fl
 **0.10.3** puts the ground back at −0.001 m (`geometry.groundGap_m` 0.001; the key and `_lower_ground` stay as a fallback) and re-meshes
 it at load instead.
 
-**The tiling** (`render-core/sunroom_render/ground_tiles.py`, called by `scene_loader._tile_ground`). The float32 triangle test is
-coarse by about a triangle's edge (or its vertex's distance from the ray) × 2⁻²³: 6 mm for the 1E5 m ground, which is why it failed a
-1 mm gap and passed 10 mm. For the error to stay under 1 % of the 1 mm gap an edge may be at most 0.01 × 0.001 m × 2²³ = 84 m.
-`geometry.groundTile_m` is the longest edge allowed near the scene, **32 m**, a power of two (the lines are exact in float32), 2.6 times
-under the bound, which leaves room for a vertex being farther from the ray than its triangle is wide (0 is off: the ground as exported).
-The cell is T/2 = 16 m, so a cell's diagonal, the longest edge a triangle in it can have, is 22.6 m. The grid: lines every 16 m on its
+**The tiling** (`render-core/sunroom_render/ground_tiles.py`, called by `scene_loader._tile_ground`). A float32 hit's error is
+about (the operand's size: the edge plus the ray's length, or the distance from the origin) × 2⁻²³: 1E5 × 2⁻²³ ≈ 12 mm for the 1E5 m
+ground (6 mm is its half-size, 5E4 m), which is why it failed a 1 mm gap and passed 10 mm. For the error to stay under 1 % of the 1 mm
+gap the operand may be at most 0.01 × 0.001 m × 2²³ = 84 m; the 1 % is a margin, not the failure point, which needs about 1 mm, about
+8 km of operand. `geometry.groundTile_m` is the longest edge allowed near the scene, **32 m**, a power of two (the lines on the
+multiples of its half are exact in float32; the pieces meet because the same float64 line rounds the same on both sides of a cut
+edge, not because of that), which leaves room for the ray's length or a vertex's distance from the origin being the scene's size and
+more (0 is off: the ground as exported). The cell is T/2 = 16 m, so a cell's diagonal, the longest edge a triangle in it can have,
+is 22.6 m: the near-field maximum edge, 3.7 times under the 84 m. The grid: lines every 16 m on its
 multiples over the scene's box (everything that is not the ground) and one cell beyond it, then rings that double (16, 32, 64, ... m
 wide) out to the ground's edge, so the square's extent, top, outline, material, UVs and normals are the package's. Every primitive of
 the ground node is cut by the same lines, in 3D by the planes x = c and y = c, so a primitive with vertical faces (the walls of a hole)
@@ -5064,7 +5070,7 @@ in `tiny-flat-35m2` (float32 spacing there is 4 mm), and the area kept to 10⁻�
 
 **Tests first** (`render-core/tests/test_ground_tiles.py`, 20 tests; written before `ground_tiles.py` existed, so the module did not
 import): the tiled ground's top is at −0.001; the corners and the extent stay; the area is conserved; no triangle that meets the scene
-box has an edge longer than T (and T × 2⁻²³ is under 1 % of the gap); every edge is in two triangles or on the outline, on the fixture
+box has an edge longer than T (and the cell's diagonal, 22.6 m, × 2⁻²³ is under 1 % of the gap); every edge is in two triangles or on the outline, on the fixture
 and on a frame with its filler and a frame with its hole, across primitives; the winding stays up; UVs follow the cuts; a closed box of
 vertical faces stays closed; the tile is the tunable (T = 8 gives finer); `groundTile_m` 0 leaves the two triangles; no other
 primitive moves; a package with no other geometry keeps its ground. The crack test is sensitive: cutting a frame and its filler with
@@ -5126,3 +5132,34 @@ Run folders (`%LOCALAPPDATA%\Sunroom\compare\`, slimmed): `bounce-room-tiles-202
 `gg-tiles-bedroom-20261209-180114` (with the CPU renders), `gg-tiles-example7-20261209-180610`, `gg-tiles-factorynight-20261209-184328`,
 `20261209-180957-ground-tiles`, the `*-pendant-tiled-s<N>` and `*-pendant-off-s<N>` runs. To make room the earlier `gg-bedroom-20261209-172010`
 and the renders of the five `bounce-room-gap-*` runs were deleted (their `report.json` kept).
+
+**Review follow-up, minor findings (9 Dec 2026, renderer still 0.10.3, no reinstall, no GPU).**
+- *The cost cap.* The near grid is quadratic in the scene's box: a ±10 km box was 3.3 million triangles in 44 s (48.6 s in the new test
+  on the old code), and nothing could stop it. `ground_tiles.MAX_NEAR_CELLS` is **16,384** cells (128 × 128: 2 km at the 16 m cell); the
+  cell doubles until the grid fits (`near_cell`), and `scene_loader` adds the note `ground: the scene is … m, so the ground near it is cut
+  in cells of … m, coarser than the 16 m that geometry.groundTile_m asks (at most 16384 cells, to keep the load short)` to `done.notes`.
+  The constant is derived from cost: `tile` takes 10 to 12.5 µs per output triangle on the CPU (a 4,000 m box: 553,352 triangles in
+  7.1 s) and the ground has 2.8 triangles per cell all in (16,384 cells: 46,208 triangles), so a grid at the cap is 0.5 to 0.6 s, a sixteenth
+  of `checks.sceneLoadMax_s` (10 s, the whole load); the ±10 km box is 6,724 cells of 256 m, 19,208 triangles, 0.19 s. The box is cut down to
+  the ground's own extent first (a vertex 1E9 m out makes no line and no cell), and the tiling polls `should_stop` for every face (a stop
+  is `LoadStopped`, as at the next primitive). The cap is ledger record `ground_tiles.MAX_NEAR_CELLS`, group 5. **Real homes do not change**:
+  the old and the new `tile_ground` give the same positions and indices, to the array, on all 30 packages of the settings review
+  (`settings-20261206-211743\packages`: 1,984 to 2,721 triangles, boxes of 6 to 34 m), at the cell of 16 m.
+- *The bound's wording* (decisions, the two ledger records, G3, this log, the module and test docstrings): a float32 hit's error is about
+  (the operand's size: the edge plus the ray's length, or the distance from the origin) × 2⁻²³; 1E5 × 2⁻²³ ≈ 12 mm, and the 6 mm figure
+  is the half-size, 5E4 m. "Under the bound" is one comparison: the near-field maximum edge, the 22.6 m diagonal of the 16 m cell, against
+  84 m (3.7 times under; the test measures the longest edge in the scene's box against it). The 1 % is a margin: a failure needs about
+  1 mm, an operand of about 8 km. G3 now says the failure was seen on a single-quad ground (the test room) and that SH3D's own exports (a
+  frame plus an inner ±50 m piece with holes) tile to the same render, so the tiling guards the contract's ground as specified.
+- *Tests* (`test_ground_tiles.py`, 10 added, 30 in all): a ±10 km scene stays under `checks.sceneLoadMax_s` with at most 4 × the cap in
+  triangles and a note (red: 48.6 s against 10 s), the near cell doubles to the first that fits, `tile_ground` on a huge box, a box far outside
+  the ground, an empty (zero-size) box, a stop in the tiling (pure and through `build_scene`), a ground node with a translation (the top
+  still at −0.001 in frame C, the near tiles small and covering the scene box), and a ground found by `extras.sh3d.type` alone with the
+  tiling on. `grid_lines`' docstring no longer says the lines are exact in float32 whatever the cell: the pieces meet because the same float64
+  line rounds the same on both sides.
+- *`bounce_room.py`*: each kept `result.json` stores the run's `--tunables` as `extras`, and `render_cached` refuses (ValueError, “use a new
+  --out folder”) to read a render made with other extras, as it does for another `.glb`; a record with none counts as `{}`. Three tests, and one
+  that the extras reach both tunables files (`tunables-extra.json` alone, `tunables-clamp-off.json` over the two clamp overrides).
+- *Checks:* the full suite (`render-core/tests`, `plugin/tools`): 1,765 passed and one failure, `test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it`
+  (a CPU sky render's noise, 1.064 against 1 ± 0.05; it passes alone, and the fixture's ground is tiled as before); `settings_ledger.py` silent;
+  `check_pages.py` says `pages: ok`.

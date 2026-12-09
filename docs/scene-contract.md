@@ -1160,25 +1160,37 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
     pixel e = S / A (the surface's colour divided out), and W the mean of the chromaticities e / Y(e) weighted by
     Y(A) × √Y(e) over the mask's pixels with Y(e) above `tone.directLightFloor` (0 since renderer 0.9.0, 0.001 before) × the 99th percentile of Y(e),
     scaled to luminance 1. Never Σ S / Σ A: a shaded wall's colour would enter the denominator only. W_d leaves bounced
-    light out on purpose, so a coloured room does not tint the image; by day the sky's bounce may move it (next item,
-    renderer 0.5.0). With fewer than `tone.meterMinShare` (1 % before renderer 0.9.0; 0 since, so any pixel in the mask counts) of the image in the mask there is no W
+    light out; by day W is the total light's instead (next item, renderer 0.10.0; 0.5.0 to 0.9.0 let only the sky's
+    bounce move it). With fewer than `tone.meterMinShare` (1 % before renderer 0.9.0; 0 since, so any pixel in the mask counts) of the image in the mask there is no W
     and no reading: the image is toned unbalanced with the reflected meter and the note “white balance off: nothing in view
     to measure the light on” (once; not when the film has no light at all).
-  - **By day W also counts the sky's bounced light** (Plan 4, renderer 0.5.0; AC-31-5; `white_point.meter`,
-    `sky_bounce_white`, `total_light_region`; `docs/decisions.md`, 24 Nov). The W above is W_d, the direct light's. W_t is
-    the same weighted mean over the **near-neutral** surfaces of the *total* light, t = (`DIRECT_DIFFUSE` +
-    `INDIRECT_DIFFUSE`) / A: pixels of the light mask whose albedo has its highest channel at most
-    `tone.neutralAlbedoRatioMax` (1.1 before renderer 0.9.0; 1e9 since, so every surface of the mask counts) times its lowest, with a finite `INDIRECT_DIFFUSE` and Y(t / A) above
-    `tone.directLightFloor` × its 99th percentile; with fewer than `tone.meterMinShare` of the image there, W = W_d. W moves
-    from W_d **toward a higher correlated colour temperature only** (the sky's side): W = W_d when CCT(W_t) is not above
-    CCT(W_d), CCT and Duv being Krystek's locus in CIE 1960 uv (`colorimetry.cct_duv`, Plan 4's one definition). Otherwise
-    W is the point at W_d's Duv whose CCT, in mired, goes from W_d's toward W_t's by a weight: 1 while |Duv(W_t) −
-    Duv(W_d)| is at most `tone.skyBounceDuvMax` (0.005), falling linearly to 0 at twice it, so a green or magenta room's
-    bounce, which is tinted off the curves, leaves W_d and W does not jump as a preview's noise crosses the edge. W
-    stops at Δuv `tone.skyBounceMoveMax` (0.010, kept by Suhayb on 24 Nov) from W_d along that path: a blue room's bounce
-    has the sky's chromaticity, so no band stops it, and the cap bounds what it can do. A warm bounce (a wood floor, a
-    lamp's) never moves W. **Day only**: it runs when the scene's sun is on; with the sun off W = W_d exactly (stricter
-    than spec §5.5's “the same code”, with the same outcome: the only bounce is the lamps'). The meter is read with the
+  - **By day W is the white point of the total light** (renderer 0.10.0, Plan 9, BL-158; AC-31-5; `white_point.meter`,
+    `total_light_region`; `docs/decisions.md`, 9 Dec 2026). The W above is W_d, the direct light's. W_t is the same
+    weighted mean over the **near-neutral** surfaces of the *total* light, t = (`DIRECT_DIFFUSE` + `INDIRECT_DIFFUSE`) / A:
+    pixels of the light mask whose albedo has its highest channel at most `tone.neutralAlbedoRatioMax` (1.1 before
+    renderer 0.9.0; 1e9 since, so every surface of the mask counts) times its lowest, with a finite `INDIRECT_DIFFUSE` and
+    Y(t / A) above `tone.directLightFloor` × its 99th percentile. **By day W = W_t**, computed whether or not W_d exists,
+    so a room lit only by bounce is balanced too; W = W_d only when W_t cannot be measured (no such pixel). It is
+    adaptation, not a correction of the light: a coloured room's bounce moves W toward its colour and D = 0.85 balances
+    part of it away, as the eye adapting to the room does. Renderers 0.5.0 to 0.9.0 moved W from W_d only toward a higher
+    correlated colour temperature, keeping W_d's Duv, only while |Duv(W_t) − Duv(W_d)| was at most 0.005 (fading to none
+    at 0.010) and at most Δuv 0.010 from W_d (`tone.skyBounceDuvMax`, `whitePoint.fade`, `tone.skyBounceMoveMax`, removed
+    in 0.10.0 after Suhayb's blind picks of 9 Dec 2026: 5 of 9 pairs for W_t, 1 for the old rule). **Day only**: it runs
+    when the scene's sun is on; with the sun off W = W_d exactly (the lamps keep their author's colour).
+  - **Pixels seen through glass are left out** (renderer 0.10.0, BL-157; AC-13-1). A day render reads LuxCore's
+    `MATERIAL_ID_MASK` for the glass material id 4244 (`materials.GLASS_ID`, set on every material drawn as glass) as the
+    glass coverage g of each pixel, and `measure.npz` stores it as `glass` (height, width; absent when the scene has no
+    window glass, and in every file before 0.10.0). With `whitePoint.maskGlass` 1 (on) a pixel with g ≥
+    `whitePoint.covered` (0.5) leaves the light mask, so the garden or street behind a window does not decide W, by day
+    or by night; the meter's mask leaves it out only with `tone.meterMasksGlass` 1 (0, off: `tone.referenceLuminance` was
+    measured with those pixels in; with them out the golden day homes' median reading is 107.95, 0.20 EV lower, and
+    Suhayb kept the switch off on 9 Dec 2026). A view that is all glass has no W and no reading. A lamp's own glowing glass
+    is not marked (its own stop-glass). At Draft's 16 samples the layer reads 0.83 to 0.89 on glass, so about a tenth of
+    the glass pixels stay in W (Draft and High's W differ by Δuv 0.0023 to 0.0054). Both masks, the unlit one and the
+    glass one, are read in one job on the GPU. Measured (run `20261209-012312-wp-total`, `docs/phase2-log.md`, Plan 9):
+    day cases move by up to Δuv 0.0125 against 0.9.0 (Alps Hotel 4,641 K → 5,524 K), night cases by at most 0.0014;
+    Example7's wall box b* at dusk −10.66 → −6.61 ([TH-51] at least −8), at twilight −8.005.
+    The meter is read with the
     final W, the previews measure W as the final does ([TH-48]: last preview against final, Δuv 0.003), and a glow's pixels
     (`EMISSION` above 0) are outside the mask, so the glow's own pixels do not enter W or the reading (the lamp cases' incident readings, glow on over off, are 0.9915 to
     1.0006, probably render noise; their W moves by Δuv 0.00002 at most). `INDIRECT_DIFFUSE` is a
@@ -1288,7 +1300,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   curve change can reproduce a job's look. `done.exposure` carries `whitePoint` and `meter` (`docs/protocol-v1.md` §3.4). A
   renderer 0.4.0 run with `--measure` (tools only: `compare.py` passes it) also writes `measure.npz` beside it: the raw
   film's `direct`, `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`), (height, width, 3)
-  float32, uncompressed, never on the protocol path: what a tool needs to measure W_d and W_t again.
+  float32, uncompressed, never on the protocol path: what a tool needs to measure W_d and W_t again; since renderer 0.10.0
+  also `glass` (height, width, float32: the glass coverage of each pixel, `MATERIAL_ID_MASK` of id 4244) when the scene has
+  window glass. A tool reads a file without `glass` (every run before 0.10.0) exactly as before: no pixel is masked.
 - **`final.npz` since 0.7.0** adds one optional entry beside those: `sky_paint_factor` (a 0-d float64), the factor the painted
   sky is dimmed by in linear light where the windows show it: t(e) below the horizon, 1 above it (§7). The engine writes it
   for every image with sky layers, so a day job with a sky picture has it; it is absent for a night job, a day job with no sky

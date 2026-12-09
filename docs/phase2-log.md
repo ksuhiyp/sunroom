@@ -4731,6 +4731,18 @@ right is Suhayb's blind pick (Task 8).
 `modern-flat-ceiling-off`, `example7-pendant-day` and `tiny-flat-35m2`; 0.9.0's on `example7-low-sun`; not sure on
 `factory-house-view2`; the same on the controls `example7-night` and `example7-lamps-day`. Of the five largest movers
 three new, one 0.9.0's, one not sure; the pendant new; no room read washed out. By the spec's rule W = W_t is kept.
-His answers to the run's questions (9 Dec, all (a)): the meter keeps the glass (`tone.meterMasksGlass` false, the
+His answers to the run's questions (9 Dec, all (a)): the meter keeps the glass (`tone.meterMasksGlass` 0, the
 reference stays 124.09); TM5's new figures accepted (`example7-low-sun` 1.72, `tiny-flat-35m2` 1.93,
 `example7-panorama` 25.08); `cw1:modern-office-view2` 0.55 accepted.
+
+**Records (Task 9).** W = W_t kept: `sky_bounce_white`, `tone.skyBounceDuvMax`, `tone.skyBounceMoveMax`,
+`whitePoint.fade`, `whitePoint.dayFollowsTotal` and `_CAP_MIRED_TOLERANCE` removed with their ledger records. The two
+glass switches ship as numbers, `whitePoint.maskGlass` 1 and `tone.meterMasksGlass` 0: every tunable is a number in the
+plugin's packed config (`generateExportConfig`, `ExportConfigTest`), as `lamps.glow` is. Since the old rule is gone,
+`compare.py --summary` re-measures any earlier run with W = W_t, and this plan's control, meter and Draft/High runs, whose
+`tunables-override.json` names the removed switch, are refused: their 0.9.0-rule figures are those above (or come from
+the commit before `5a2dc60`). Measured against `config/gate-accepted.json` (`gate_page.mark_status`), nine accepted pack
+marks that already failed on 0.9.0 are now past their figure plus tolerance (BL-162): `tm5:example7-dusk` 1.86 → 1.14,
+`tm5:example7-twilight` 0.787 → 0.213, `cw1:example7` 0.439 → 0.452, `cw1:example7-dof` 0.555 → 0.622,
+`cw1:example7-lamps-day` 0.317 → 0.335, `cw1:example7-low-sun` 0.715 → 1.07, `cw1:example7-twilight` 0.655 → 1.30,
+`whiteWall:alps-hotel` 231.7 → 240.0, `whiteWall:example7-twilight` 150.8 → 148.5.

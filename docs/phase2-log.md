@@ -4730,7 +4730,7 @@ right is Suhayb's blind pick (Task 8).
 “Which picture looks more natural?”. Suhayb's picks (9 Dec): new on `alps-hotel`, `bedroom-view2`,
 `modern-flat-ceiling-off`, `example7-pendant-day` and `tiny-flat-35m2`; 0.9.0's on `example7-low-sun`; not sure on
 `factory-house-view2`; the same on the controls `example7-night` and `example7-lamps-day`. Of the five largest movers
-three new, one 0.9.0's, one not sure; the pendant new; no room read washed out. By the spec's rule W = W_t is kept.
+three new, one 0.9.0's, one not sure; the pendant new; no room read washed out (but none of the nine was a strongly coloured room: BL-163). By the spec's rule W = W_t is kept.
 His answers to the run's questions (9 Dec, all (a)): the meter keeps the glass (`tone.meterMasksGlass` 0, the
 reference stays 124.09); TM5's new figures accepted (`example7-low-sun` 1.72, `tiny-flat-35m2` 1.93,
 `example7-panorama` 25.08); `cw1:modern-office-view2` 0.55 accepted.
@@ -4748,3 +4748,9 @@ marks that already failed on 0.9.0 are now past their figure plus tolerance (BL-
 `whiteWall:alps-hotel` 231.7 → 240.0, `whiteWall:example7-twilight` 150.8 → 148.5.
 Suhayb re-accepted all nine at 0.10.0's figures (9 Dec, (a)), so `config/gate-accepted.json` holds every failed pack
 mark of the new run within its tolerance.
+
+**Final review (9 Dec).** The glass flag is now closed with a 3 × 3 maximum (`engine.close_glass_layer`): at a few
+samples `MATERIAL_ID` misses part of the glass (0.58 at 4 samples, 0.83 to 0.89 at 16), and in a view that is mostly glass
+the missed pixels would decide W. The plan's runs and Suhayb's pairs predate it; at Standard the raw flag already read
+about 1.0 on the GPU, so their figures stand within the Draft-against-High spread above. The contract and CLAUDE.md
+named the output `MATERIAL_ID_MASK`: it is `MATERIAL_ID` (UINT), the mask being the unlit layer's.

@@ -1177,16 +1177,19 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
     at 0.010) and at most Δuv 0.010 from W_d (`tone.skyBounceDuvMax`, `whitePoint.fade`, `tone.skyBounceMoveMax`, removed
     in 0.10.0 after Suhayb's blind picks of 9 Dec 2026: 5 of 9 pairs for W_t, 1 for the old rule). **Day only**: it runs
     when the scene's sun is on; with the sun off W = W_d exactly (the lamps keep their author's colour).
-  - **Pixels seen through glass are left out** (renderer 0.10.0, BL-157; AC-13-1). A day render reads LuxCore's
-    `MATERIAL_ID_MASK` for the glass material id 4244 (`materials.GLASS_ID`, set on every material drawn as glass) as the
-    glass coverage g of each pixel, and `measure.npz` stores it as `glass` (height, width; absent when the scene has no
+  - **Pixels seen through glass are left out** (renderer 0.10.0, BL-157; AC-13-1). A job whose scene has window glass, by day or by night, reads LuxCore's
+    `MATERIAL_ID` output (UINT: the id of the material a pixel's hit found; not `MATERIAL_ID_MASK`, which PATHOCL takes
+    once and the unlit layer holds) and flags the pixels whose id is the glass material id 4244 (`materials.GLASS_ID`, set
+    on every material drawn as glass) as g = 1, 0 elsewhere, the flag closed with a 3 × 3 maximum (a pixel the few
+    samples missed is filled from a glass neighbour, at the cost of a one-pixel rim round each pane), and `measure.npz` stores it as `glass` (height, width; absent when the scene has no
     window glass, and in every file before 0.10.0). With `whitePoint.maskGlass` 1 (on) a pixel with g ≥
     `whitePoint.covered` (0.5) leaves the light mask, so the garden or street behind a window does not decide W, by day
     or by night; the meter's mask leaves it out only with `tone.meterMasksGlass` 1 (0, off: `tone.referenceLuminance` was
     measured with those pixels in; with them out the golden day homes' median reading is 107.95, 0.20 EV lower, and
-    Suhayb kept the switch off on 9 Dec 2026). A view that is all glass has no W and no reading. A lamp's own glowing glass
-    is not marked (its own stop-glass). At Draft's 16 samples the layer reads 0.83 to 0.89 on glass, so about a tenth of
-    the glass pixels stay in W (Draft and High's W differ by Δuv 0.0023 to 0.0054). Both masks, the unlit one and the
+    Suhayb kept the switch off on 9 Dec 2026). A view that is all glass has no W (the meter still reads it while `tone.meterMasksGlass` is 0). A lamp's own glowing glass
+    is not marked (its own stop-glass). At Draft's 16 samples the raw flag reads 0.83 to 0.89 on glass (0.58 at 4), so
+    before the closing about a tenth of the glass pixels stayed in W (Draft and High's W differed by Δuv 0.0023 to 0.0054
+    in the plan's runs, which predate the closing). Both masks, the unlit one and the
     glass one, are read in one job on the GPU. Measured (run `20261209-012312-wp-total`, `docs/phase2-log.md`, Plan 9):
     day cases move by up to Δuv 0.0125 against 0.9.0 (Alps Hotel 4,641 K → 5,524 K), night cases by at most 0.0014;
     Example7's wall box b* at dusk −10.66 → −6.61 ([TH-51] at least −8), at twilight −8.005.
@@ -1301,7 +1304,7 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   renderer 0.4.0 run with `--measure` (tools only: `compare.py` passes it) also writes `measure.npz` beside it: the raw
   film's `direct`, `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`), (height, width, 3)
   float32, uncompressed, never on the protocol path: what a tool needs to measure W_d and W_t again; since renderer 0.10.0
-  also `glass` (height, width, float32: the glass coverage of each pixel, `MATERIAL_ID_MASK` of id 4244) when the scene has
+  also `glass` (height, width, float32: 1 where the pixel shows glass, the `MATERIAL_ID` output equal to id 4244, closed with a 3 × 3 maximum; 0 elsewhere) when the scene has
   window glass. A tool reads a file without `glass` (every run before 0.10.0) exactly as before: no pixel is masked.
 - **`final.npz` since 0.7.0** adds one optional entry beside those: `sky_paint_factor` (a 0-d float64), the factor the painted
   sky is dimmed by in linear light where the windows show it: t(e) below the horizon, 1 above it (§7). The engine writes it

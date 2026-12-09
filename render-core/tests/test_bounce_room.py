@@ -285,3 +285,73 @@ def test_a_probe_box_outside_the_image_is_refused():
     for bad in ((-1, 10, 20, 20), (10, 10, 20, 49), (10, 10, 65, 20), (10, 10, 10, 20)):
         with pytest.raises(ValueError):
             bounce_room.check_boxes({"under": bad, "open": (30, 30, 40, 40)}, 64, 48)
+
+
+def ground_top(package) -> float:
+    """The highest point of the package's ground node (its upper face), metres."""
+    node = package.render["environment"]["ground"]["node"]
+    (prim,) = [p for p in package.gltf.primitives if p.node == node]
+    return float(prim.positions[:, 2].max())
+
+
+def test_ground_gap_is_the_ground_s_depth_below_the_floor(tmp_path):
+    """`ground_gap` is the distance from the floor's top to the ground's top: contract G3's 1 mm by default, any other
+    value moves the ground node (the package's JSON keeps `topElevation_m` -0.001, the schema's constant)."""
+    assert bounce_room.GROUND_GAP_M == 0.001
+    for gap in (None, 0.001, 1.0, 0.25):
+        kwargs = {} if gap is None else {"ground_gap": gap}
+        package = load_package(bounce_room.make_room(tmp_path / f"gap-{gap}", "bounce", **kwargs))
+        assert ground_top(package) == pytest.approx(-(0.001 if gap is None else gap), abs=1e-6)
+        assert package.render["environment"]["ground"]["topElevation_m"] == -0.001
+    for bad in (0.0, -0.5):
+        with pytest.raises(ValueError):
+            bounce_room.make_room(tmp_path / "bad", "bounce", ground_gap=bad)
+
+
+def test_the_ground_gap_option_reaches_the_room(tmp_path):
+    import argparse
+    parser = argparse.ArgumentParser()
+    bounce_room._room_options(parser)
+    assert parser.parse_args([]).ground_gap == bounce_room.GROUND_GAP_M
+    assert parser.parse_args(["--ground-gap", "1"]).ground_gap == 1.0
+
+
+def test_a_kept_render_of_another_size_is_refused(tmp_path):
+    """`render_cached` reads the stored layers of a render folder it finds: layers of another size than the run's are an
+    error, not stale arrays."""
+    folder = tmp_path / "bounce" / "standard-shipped-seed1"
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"done": {}, "wall_s": 0}), encoding="utf-8")
+    np.savez(folder / "measure.npz", **{name: np.ones((48, 64, 3), np.float32) for name in ("direct", "indirect", "albedo")})
+    package = tmp_path / "bounce.sh3d_render.json"
+    boxes = {"under": (10, 10, 20, 20), "open": (30, 30, 40, 40)}
+    result, seen = bounce_room.render_cached(folder, package, boxes, (64, 48), "cpu", None, "standard", 1, None, False)
+    assert seen["ratio"] == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="64 x 48|640 x 480"):
+        bounce_room.render_cached(folder, package, boxes, (640, 480), "cpu", None, "standard", 1, None, False)
+
+
+def test_sweep_refuses_a_gpu_folder_off_the_windows_drives(tmp_path, monkeypatch):
+    """The Windows renderer cannot write to a WSL folder: `run` and `sweep` both say so before rendering anything."""
+    monkeypatch.setattr(bounce_room, "installed_renderer", lambda: "renderer.cmd")
+    monkeypatch.setattr(bounce_room, "windows_path", lambda path: "\\\\wsl.localhost\\Arch" + str(path))
+    with pytest.raises(ValueError, match="Windows drive"):
+        bounce_room.sweep(tmp_path / "s", "gpu", [3], seeds=2)
+    with pytest.raises(ValueError, match="Windows drive"):
+        bounce_room.run(tmp_path / "r", "gpu", 2)
+
+
+def test_a_kept_render_of_another_package_is_refused(tmp_path):
+    """A render folder keeps its package's JSON; one that holds a render of a package with another `.glb` (the same run
+    folder reused with another `--ground-gap`) is an error, not a quiet reuse of the old render."""
+    first = bounce_room.make_room(tmp_path / "a", "bounce")
+    second = bounce_room.make_room(tmp_path / "b", "bounce", ground_gap=1.0)
+    folder = tmp_path / "bounce" / "standard-shipped-seed1"
+    folder.mkdir(parents=True)
+    (folder / first.name).write_bytes(first.read_bytes())
+    (folder / "result.json").write_text(json.dumps({"done": {}, "wall_s": 0}), encoding="utf-8")
+    np.savez(folder / "measure.npz", **{name: np.ones((240, 320, 3), np.float32) for name in ("direct", "indirect", "albedo")})
+    boxes = {"under": (10, 10, 20, 20), "open": (30, 30, 40, 40)}
+    bounce_room.render_cached(folder, first, boxes, (320, 240), "cpu", None, "standard", 1, None, False)
+    with pytest.raises(ValueError, match="another package"):
+        bounce_room.render_cached(folder, second, boxes, (320, 240), "cpu", None, "standard", 1, None, False)

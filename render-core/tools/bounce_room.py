@@ -55,6 +55,7 @@ from sunroom_render.config import load_config  # noqa: E402
 
 LIGHTINGS = ("ceiling", "bounce")
 CEILING_FLOOR_ALBEDO = 0.5  # the floor's linear albedo under the ceiling light, whose other surfaces are black
+GROUND_GAP_M = -fixturegen.GROUND_TOP_M  # from the floor's top to the ground's top: 1 mm, the scene contract's G3
 # Both lightings emit this many watts (a mesh light's `power_W`; lm = W x `lightUnits.luminousEfficacy_lm_per_W`, 13.3):
 # 400 W is 5320 lm, about 330 lm/m2 spread over the 16 m2 floor, a lit room. Only the ratio of two layers of one render
 # is measured on it, so the value sets the noise, not the answer.
@@ -103,13 +104,18 @@ def _view(room: Room) -> dict:
 
 
 def make_room(folder: Path, lighting: str, room: Room = Room(), width: int = 320, height: int = 240, *,
-              floor_albedo: float | None = None) -> Path:
+              floor_albedo: float | None = None, ground_gap: float = GROUND_GAP_M) -> Path:
     """Writes `<lighting>.glb` and `<lighting>.sh3d_render.json` into `folder` (created if missing); returns the JSON's path.
 
     `lighting` is "ceiling" or "bounce" (the module's docstring). `floor_albedo` (linear, None: the lighting's own,
-    `CEILING_FLOOR_ALBEDO` under the ceiling light, `room.reflectance` in the bounce room) overrides the floor's."""
+    `CEILING_FLOOR_ALBEDO` under the ceiling light, `room.reflectance` in the bounce room) overrides the floor's.
+    `ground_gap` (metres, above 0) is the distance from the floor's top to the ground plane's top: `GROUND_GAP_M`, 1 mm,
+    is contract G3's; any other value moves the ground node of the `.glb` only (the JSON's `topElevation_m` stays the
+    schema's constant -0.001), a package for diagnostics outside the contract (the GPU's floor, BL-115)."""
     if lighting not in LIGHTINGS:
         raise ValueError(f"unknown lighting {lighting!r}, not one of {LIGHTINGS}")
+    if not ground_gap > 0:
+        raise ValueError(f"ground_gap {ground_gap} is not above 0: the ground lies below the floor")
     config = load_config()
     units, draft = config.tunables["lightUnits"], config.tunables["presets"]["draft"]
     width_m, depth_m, height_m = room.size
@@ -124,7 +130,8 @@ def make_room(folder: Path, lighting: str, room: Room = Room(), width: int = 320
     material["ground"] = gltf.add("materials", fixturegen._material("ground", fixturegen.GROUND_COLOR + [1]))
 
     nodes = {
-        "ground": gltf.part("ground", fixturegen._PARTS["ground"], material["ground"]),
+        "ground": gltf.part("ground", [[(x, y, -ground_gap) for x, y, _ in quad] for quad in fixturegen._PARTS["ground"]],
+                            material["ground"]),
         "floor": gltf.part("floor", [_quad_up((0, 0), (width_m, depth_m), 0.0)], material["floor"]),
         "ceiling": gltf.part("ceiling", [[(0, 0, height_m), (0, depth_m, height_m), (width_m, depth_m, height_m),
                                           (width_m, 0, height_m)]], material["paint"]),
@@ -296,6 +303,12 @@ def windows_path(path: Path) -> str:
     return subprocess.run(["wslpath", "-w", str(path)], capture_output=True, check=True, text=True).stdout.strip()
 
 
+def require_windows_drive(out: Path) -> None:
+    """ValueError when the GPU's folder `out` is not on a Windows drive: the Windows renderer cannot write to a WSL one."""
+    if not windows_path(out).startswith(tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ")):
+        raise ValueError(f"{out} is not on a Windows drive: the Windows renderer cannot write there")
+
+
 def installed_renderer() -> str:
     """The Windows path of the installed renderer's `sunroom-render.cmd`; SystemExit when it is not there."""
     local = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
@@ -397,13 +410,20 @@ def estimates_for(room: Room, depths: list, paths: int, seed: int, cache: Path |
     return result
 
 
-def render_cached(folder: Path, package: Path, boxes: dict, device: str, renderer: str | None, preset: str, seed: int,
-                  tunables: Path | None, keep_all: bool, allow_dark: bool = False) -> tuple[dict, dict]:
+def render_cached(folder: Path, package: Path, boxes: dict, size: tuple, device: str, renderer: str | None, preset: str,
+                  seed: int, tunables: Path | None, keep_all: bool, allow_dark: bool = False) -> tuple[dict, dict]:
     """One render of `package` (its JSON, with its .glb beside it) in its own `folder`: the `result.json` of a render that
     is already there is read, not rendered again (a run that stopped goes on); otherwise the package is copied in, the GPU
     waited for (`wait_for_idle_gpu`), `render_command` run and the folder slimmed (unless `keep_all`). Returns the record
-    (`render_one`'s) and the probes' figures from the folder's `measure.npz` (`probe_ratios` on `boxes`, `allow_dark` as it takes it)."""
+    (`render_one`'s) and the probes' figures from the folder's `measure.npz` (`probe_ratios` on `boxes`, `allow_dark` as it takes it).
+    `size` is the run's (width, height): a stored `measure.npz` of another size, or a folder whose kept package JSON has
+    another `.glb` hash (an earlier run at another size or ground gap), is a ValueError, never read."""
     record = folder / "result.json"
+    kept = folder / package.name
+    if record.is_file() and kept.is_file() and package.is_file() and \
+            json.loads(kept.read_text(encoding="utf-8"))["gltf"]["sha256"] != \
+            json.loads(package.read_text(encoding="utf-8"))["gltf"]["sha256"]:
+        raise ValueError(f"{folder} holds a render of another package (another .glb): use a new --out folder")
     if not record.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         stem = package.name.removesuffix(".sh3d_render.json")
@@ -415,13 +435,18 @@ def render_cached(folder: Path, package: Path, boxes: dict, device: str, rendere
         record.write_text(json.dumps(result), encoding="utf-8")
         if not keep_all:
             slim(folder)
+    width, height = size
     with np.load(folder / "measure.npz") as layers:
+        if layers["albedo"].shape != (height, width, 3):
+            raise ValueError(f"{folder / 'measure.npz'} holds a {layers['albedo'].shape[1]} x {layers['albedo'].shape[0]} "
+                             f"render, the run is {width} x {height}: use a new --out folder")
         seen = probe_ratios({name: layers[name] for name in ("direct", "indirect", "albedo")}, boxes, allow_dark=allow_dark)
     return json.loads(record.read_text(encoding="utf-8")), seen
 
 
 def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int = 640, height: int = 480,
-        paths: int = ESTIMATE_PATHS, room: Room = Room(), estimates_from: Path | None = None, keep_all: bool = False) -> dict:
+        paths: int = ESTIMATE_PATHS, room: Room = Room(), estimates_from: Path | None = None, keep_all: bool = False,
+        ground_gap: float = GROUND_GAP_M) -> dict:
     """Renders the test room (`render_command`: both lightings x `presets` x the shipped clamp and clamp off x seeds 1 to
     `seeds`) into `out`, compares each combination's probe ratios with the estimates (`compare_ratios`) and writes
     `out/report.json`, which it returns:
@@ -432,7 +457,8 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
       `maxPathDepth` ("capped") and with no cap ("uncapped"); the bounce lighting against the estimate at the preset's
       `maxPathDepth` ("capped", the verdict) and with no cap ("uncapped"); `verdict`, `gap` and `against` copy the
       verdict's;
-    - `estimates`, `boxes`, the room, the size.
+    - `estimates`, `boxes`, the room, the size, `groundGap_m`.
+    `ground_gap` is `make_room`'s (metres from the floor to the ground plane; the default is contract G3's 1 mm).
     A render folder that already holds its `result.json` is not rendered again (a run that stopped goes on). Each render
     folder is slimmed unless `keep_all`."""
     config = load_config()
@@ -440,9 +466,10 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     renderer = installed_renderer() if device == "gpu" else None
-    if device == "gpu" and not windows_path(out).startswith(tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ")):
-        raise ValueError(f"{out} is not on a Windows drive: the Windows renderer cannot write there")
-    packages = {lighting: make_room(out / "packages", lighting, room, width, height) for lighting in LIGHTINGS}
+    if device == "gpu":
+        require_windows_drive(out)
+    packages = {lighting: make_room(out / "packages", lighting, room, width, height, ground_gap=ground_gap)
+                for lighting in LIGHTINGS}
     boxes = probe_boxes(packages["ceiling"], room)
     assert boxes == probe_boxes(packages["bounce"], room)  # one camera, one view: the same pixels in both lightings
     check_boxes(boxes, width, height)
@@ -459,7 +486,7 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
                 for seed in range(1, seeds + 1):
                     folder = out / lighting / f"{preset}-{clamp}-seed{seed}"
                     log(f"{lighting} {preset} clamp {clamp} seed {seed} ({len(rows) + 1})")
-                    result, seen = render_cached(folder, packages[lighting], boxes, device, renderer, preset, seed,
+                    result, seen = render_cached(folder, packages[lighting], boxes, (width, height), device, renderer, preset, seed,
                                                  tunables_file if clamp == "off" else None, keep_all)
                     rows.append({"lighting": lighting, "preset": preset, "clamp": clamp, "seed": seed,
                                  "folder": folder.relative_to(out).as_posix(), **seen, **result})
@@ -489,24 +516,28 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
                                 "wallMean_s": float(np.mean([r["wall_s"] for r in mine])),
                                 "samplesMean": float(np.mean([r["done"]["samples"] for r in mine]))})
     report = {"device": device, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "size": [width, height], "seeds": seeds,
-              "room": asdict(room), "boxes": boxes, "estimates": estimates, "rows": rows, "summary": summary}
+              "room": asdict(room), "groundGap_m": ground_gap, "boxes": boxes, "estimates": estimates, "rows": rows,
+              "summary": summary}
     (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
 
 def sweep(out: Path, device: str, depths: list, seeds: int = 4, *, preset: str = "standard", width: int = 640,
-          height: int = 480, paths: int = 500_000, room: Room = Room(), keep_all: bool = False) -> dict:
+          height: int = 480, paths: int = 500_000, room: Room = Room(), keep_all: bool = False,
+          ground_gap: float = GROUND_GAP_M) -> dict:
     """The bounce lighting rendered at each path depth of `depths` (2 or more: at depth 1 neither the render nor the
     estimate has light on the floor) and compared with `bounce_estimate.estimate` at the same depth: which depths agree.
     The depth is the preset's `maxPathDepth`, set for the render through `--tunables` (`presets.<preset>.maxPathDepth`),
     the shipped clamp, `seeds` renders each. Writes `out/sweep.json` (returned): per depth the renders' ratios, mean and
     SD, the estimate, `compare_ratios`' verdict, and `scale` = the render's mean irradiance (direct + indirect over
     albedo, `under` and `open`) over the estimate's (radiance 1): the same number at every depth and under and open
-    when only the depth differs."""
+    when only the depth differs. `ground_gap` is `make_room`'s."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     renderer = installed_renderer() if device == "gpu" else None
-    package = make_room(out / "packages", "bounce", room, width, height)
+    if device == "gpu":
+        require_windows_drive(out)
+    package = make_room(out / "packages", "bounce", room, width, height, ground_gap=ground_gap)
     boxes = probe_boxes(package, room)
     check_boxes(boxes, width, height)
     estimates = estimates_for(room, list(depths), paths, ESTIMATE_SEED, out / "estimates.json")
@@ -519,8 +550,8 @@ def sweep(out: Path, device: str, depths: list, seeds: int = 4, *, preset: str =
         for seed in range(1, seeds + 1):
             folder = out / "bounce" / f"depth{depth}-seed{seed}"
             log(f"bounce depth {depth} seed {seed}")
-            result, seen = render_cached(folder, package, boxes, device, renderer, preset, seed, tunables, keep_all,
-                                         allow_dark=True)
+            result, seen = render_cached(folder, package, boxes, (width, height), device, renderer, preset, seed,
+                                         tunables, keep_all, allow_dark=True)
             mine.append({"depth": depth, "seed": seed, "folder": folder.relative_to(out).as_posix(), **seen, **result})
         rows += mine
         found = estimates["estimates"][f"bounce@{depth}"]
@@ -534,7 +565,8 @@ def sweep(out: Path, device: str, depths: list, seeds: int = 4, *, preset: str =
                         "openScale": float(np.mean([r["open"] for r in mine])) / found["open"],
                         "samplesMean": float(np.mean([r["done"]["samples"] for r in mine]))})
     report = {"device": device, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "preset": preset, "size": [width, height],
-              "seeds": seeds, "boxes": boxes, "estimates": estimates, "rows": rows, "summary": summary}
+              "seeds": seeds, "groundGap_m": ground_gap, "boxes": boxes, "estimates": estimates, "rows": rows,
+              "summary": summary}
     (out / "sweep.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
@@ -542,6 +574,9 @@ def sweep(out: Path, device: str, depths: list, seeds: int = 4, *, preset: str =
 def _room_options(command) -> None:
     command.add_argument("--under", type=_point, help="the under probe's centre on the floor, X,Y metres (default: the room's)")
     command.add_argument("--open", dest="open_", type=_point, help="the open probe's centre, X,Y metres (default: the room's)")
+    command.add_argument("--ground-gap", type=float, default=GROUND_GAP_M,
+                         help="metres from the floor to the ground plane below it (default 0.001, contract G3; a diagnostic "
+                              "package otherwise)")
 
 
 def _point(text: str) -> tuple:
@@ -589,7 +624,8 @@ def main(argv: list[str] | None = None) -> int:
         if min(depths) < 2:
             parser.error("--depths: 2 or more")
         report = sweep(local_path(args.out), args.device, depths, args.seeds, preset=args.preset, width=args.width,
-                       height=args.height, paths=args.paths, room=_room_of(args), keep_all=args.keep_all)
+                       height=args.height, paths=args.paths, room=_room_of(args), keep_all=args.keep_all,
+                       ground_gap=args.ground_gap)
         for entry in report["summary"]:
             print(f"depth {entry['depth']:3d} mean {entry['mean'] or 0:.4f} sd {entry['sd'] or 0:.4f} estimate "
                   f"{entry['expected']:.4f} {entry['verdict']} (gap {entry['gap'] or 0:.2f}) scale under "
@@ -597,7 +633,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     report = run(local_path(args.out), args.device, args.seeds, presets=tuple(args.presets.split(",")), width=args.width,
                  height=args.height, paths=args.paths, room=_room_of(args), estimates_from=args.estimates,
-                 keep_all=args.keep_all)
+                 keep_all=args.keep_all, ground_gap=args.ground_gap)
     for entry in report["summary"]:
         print(f"{entry['lighting']:8s} {entry['preset']:8s} clamp {entry['clamp']:8s} mean {entry['mean']:.4f} "
               f"sd {entry['sd']:.4f}  {entry['against']:8s} {entry['comparisons'][next(iter(entry['comparisons']))]['expected']:.4f}"

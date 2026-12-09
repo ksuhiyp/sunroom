@@ -4821,12 +4821,18 @@ The diagnostics below: `bounce-room-sweep-20261209-151029` and `...-cpu` (`sweep
 
 **Verdicts.** Ceiling lighting: GPU, all 4 rows agree (gaps 0.30 to 0.68); CPU, 1 of 4 agrees (High with the shipped clamp, gap
 1.00) and 3 differ (gaps 1.27, 1.76 and 1.36), by 0.0002 to 0.0003 of a ratio of 0.1443 (0.15 to 0.2 %), against a spread of the 4
-seeds of 0.0001 to 0.0002; each CPU row agrees with the path-traced estimate (gaps 0.03 to 0.12). Bounce lighting: CPU, all 4 rows
-agree at the preset's depth (gaps 0.24 to 0.71); against the uncapped estimate the CPU's Standard rows differ (2.99, 2.78) and its
+seeds of 0.0001 to 0.0002; each CPU row agrees with the path-traced estimate (gaps 0.03 to 0.12). Coordinator ruling R5: the ceiling
+lighting's check passes. GPU 4 of 4 agree; the CPU's 0.15 to 0.2 % offsets are against a bar made only of the seeds' SD (about 0.0001),
+the analytic estimate's SE being 0, and the pixel footprint alone moves the analytic ratio from 0.14427 to 0.14424; every CPU row agrees
+with the path-traced estimate. Bounce lighting: CPU, all 4 rows agree at the preset's depth (gaps 0.24 to 0.71), on the ratio (its
+absolute level is 9 to 11 % above the estimate's, unexplained); against the uncapped estimate the CPU's Standard rows differ (2.99, 2.78) and its
 High rows differ (1.67, 1.62). GPU, all 4 rows differ at the preset's depth: the render's ratio is 0.07 to 0.08 below the estimate
 (gaps 7.36 to 10.41; 0.682 against 0.753 at Standard, 0.710 against 0.786 at High, about 9 % low). The clamp at 0 and the shipped
 clamp read alike on both devices (the largest difference of two means is 0.003 on the CPU and 0.002 on the GPU, inside the spread
-of the seeds). The direct-only ratio is not used by a verdict; under the bounce lighting the direct layer is 0 on both probes.
+of the seeds), and the comparison says nothing about the clamp: it did not act in this room. The largest pixel of any stored
+`measure.npz` is 17.8 (ceiling lighting, `direct`, GPU; 17.0 CPU) and 359.6 (bounce lighting, `indirect`, GPU; 436.3 CPU), against
+the clamp's 90000; a pixel is the mean of 64 to 158 samples, so one sample at the clamp would have added at least 570 to its pixel.
+Nothing here tells how the clamp acts in a real home. The direct-only ratio is not used by a verdict; under the bounce lighting the direct layer is 0 on both probes.
 Times (the command's wall time, process start included): GPU 3.4 to 3.5 s (Standard) and 4.4 s (High) per render under the
 ceiling light, 5.1 to 5.4 s and 8.6 to 8.8 s under the bounce lighting, 68 to 158 samples; CPU 5.6 to 5.9 s and 10.7 to 10.8 s,
 11.4 to 11.5 s and 22.7 to 24.1 s, 64 to 131 samples.
@@ -4856,8 +4862,12 @@ the main runs' (500,000 paths against 2,000,000: depth 12 reads 0.7459 ± 0.0059
 *The ground.* The scene contract's ground (G3) is a square of 1E5 m whose top is 1 mm below the floor. In the GPU renders the
 `ALBEDO` layer over the probe boxes is not the floor's (seed 1, Standard, shipped clamp): the box under the table reads a mean of
 0.4716 (SD 0.0265) for a floor of 0.5, and 0.7908 (SD 0.0474) for 0.85 in the bounce room, the open box 0.4994 and 0.8486; the CPU
-reads 0.5 and 0.85 in both boxes (SD 0). The same 32 renders on the GPU with the ground plane 1 m below the floor instead of 1 mm (a scratch change of the room's
-package, outside the contract; the estimates reused; `bounce-room-deepground-20261209-153530`): the albedo layer is exactly 0.5
+reads 0.5 and 0.85 in both boxes (SD 0). The same 32 renders on the GPU with the ground plane 1 m below the floor instead of 1 mm (a package outside the contract; the
+estimates reused; `bounce-room-deepground-20261209-153530`; made then by a scratch script that moved the ground quad of the `.glb`,
+and repeatable with the committed tool as `bounce_room.py run --out FOLDER --device gpu --estimates ESTIMATES.json --ground-gap 1.0`,
+`make_room(..., ground_gap=1.0)`; `ground_gap` is the metres from the floor's top to the ground's top, default 0.001, contract G3's, and
+moves the `.glb`'s ground node only, the JSON keeping the schema's `topElevation_m` -0.001; a render folder holding a render of another
+`.glb` is refused, so a run with another gap takes a new `--out`): the albedo layer is exactly 0.5
 and 0.85 over both boxes, the bounce room's mean irradiance (Standard, shipped clamp; open, under) is 78.9 and 60.0 against the
 CPU's 79.7 and 60.8 and the 1 mm ground's 68.8 and 46.9, and the verdicts are:
 

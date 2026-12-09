@@ -4907,3 +4907,133 @@ ceiling-lit room's 33.7 (CPU) to 34.0 (GPU) and by the two emitters' areas (16 m
 the CPU is 9 to 11 % above that, the deep-ground GPU run 7 to 8 % above, the 1 mm GPU run 6 to 15 % below. In the sweep the CPU's
 irradiance over the estimate's rises with the depth (757 and 764 at depth 8, 896 and 868 at depth 48): the CPU and the estimate
 agree on the ratio at depths 8 and 12, not on the level.
+
+
+## Plan 9: bounced light, the ground below the floor (Task 4a, 9 Dec 2026)
+
+BL-115, Task 4a of `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md` (Suhayb's ruling, 9 Dec 2026, “yes”, fix 1). On the
+GPU the floor's `ALBEDO` and bounced light are wrong because of the contract's ground (G3: 1E5 m square, top 1 mm under the floor). The
+renderer now draws the ground `geometry.groundGap_m` under the floor (renderer **0.10.2**; the exporter and the package are unchanged).
+
+**The cause, measured.** `ALBEDO` over the two probe boxes with the 1 mm ground (Standard, 8 renders per lighting, shipped clamp and
+off): under the table 0.4904 (SD 0.0070, lowest pixel 0.4497) for the ceiling room's floor of 0.5 and 0.8096 (SD 0.0302, lowest 0.6335)
+for the bounce room's 0.85; in the open 0.4998 (SD 0.0006) and 0.8491 (SD 0.0029). With the ground 3 mm or more below, every pixel is the
+floor's, to float noise (SD at most 3 × 10⁻⁷).
+
+**The sweep (step 1; GPU, the installed 0.10.1).** `bounce_room.py run --device gpu --presets standard --seeds 4 --ground-gap G
+--estimates ...\bounce-room-20261209-145651\estimates.json` for G = 1, 3, 10, 30, 100 mm, one folder each
+(`compare\bounce-room-gap-<G>-20261209-163051` to `-163557`; the GPU under 6 % busy before each render); then the same folders again with
+`--presets standard,high` (the High rows added, the Standard ones read from `result.json`). The 1 m row is Task 4's deep-ground run
+(`bounce-room-deepground-20261209-153530`). Each cell is the 4-seed mean, then the gap in bars and the verdict (`agree` is a gap of 1 or
+less). The albedo SD is the largest, over the 32 renders and both probes, of the SD of `ALBEDO` over the box.
+
+| ground gap | ALBEDO SD | bounce Standard shipped | bounce Standard off | bounce High shipped | bounce High off | ceiling Standard shipped | ceiling Standard off | ceiling High shipped | ceiling High off |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 mm | 3.0e-02 | 0.6832, 10.08 differs | 0.6836, 10.44 differs | 0.7078, 7.12 differs | 0.7081, 6.84 differs | 0.1443, 0.26 agree | 0.1443, 0.19 agree | 0.1444, 0.52 agree | 0.1444, 0.42 agree |
+| 3 mm | 3.0e-07 | 0.7435, 1.40 differs | 0.7412, 1.39 differs | 0.7675, 2.21 differs | 0.7697, 1.34 differs | 0.1444, 0.93 agree | 0.1445, 1.54 differs | 0.1444, 0.54 agree | 0.1446, 5.28 differs |
+| 10 mm | 2.6e-07 | 0.7610, 1.20 differs | 0.7602, 1.06 differs | 0.7875, 0.13 agree | 0.7899, 0.36 agree | 0.1444, 0.72 agree | 0.1444, 1.01 differs | 0.1444, 0.60 agree | 0.1444, 1.08 differs |
+| 30 mm | 2.3e-07 | 0.7604, 0.99 agree | 0.7613, 1.14 differs | 0.7883, 0.18 agree | 0.7884, 0.23 agree | 0.1444, 0.89 agree | 0.1443, 0.31 agree | 0.1444, 0.35 agree | 0.1444, 0.49 agree |
+| 100 mm | 2.0e-07 | 0.7607, 0.76 agree | 0.7610, 1.17 differs | 0.7880, 0.19 agree | 0.7869, 0.07 agree | 0.1444, 0.69 agree | 0.1444, 0.69 agree | 0.1445, 1.39 differs | 0.1443, 0.17 agree |
+| 1 m (Task 4) | not kept | 0.7606, 1.11 differs | 0.7602, 1.06 differs | 0.7878, 0.14 agree | 0.7889, 0.28 agree | 0.1443, 0.31 agree | 0.1444, 0.50 agree | 0.1443, 0.31 agree | 0.1445, 1.54 differs |
+
+*Reading it.* The albedo layer is exact from 3 mm. The probe ratio is not: at 3 mm it is still 2.3 % under its plateau (Standard 0.7435 and
+0.7412 against 0.7604 to 0.7613), and from 10 mm up it is the same number, to its noise, at every gap to 1 m: the plateau. So the
+ground disturbs the light of the floor a little farther than its albedo, which is why the albedo SD alone would pick 3 mm. The
+float32 bound for comparison: the ground's half-size, 5E4 m, times 2⁻²³ is 6 mm.
+
+*The verdicts, and why the High rows decide.* The Standard bounce rows (depth 12, estimate 0.7530 ± 0.0032, 2M paths) never agree
+at any gap, 1 m included (1.06 to 1.20 bars from 10 mm on, but for the shipped row at 30 mm, 0.99, and at 100 mm, 0.76): the GPU sits 1.0 %
+above the estimate at depth 12 at every gap from 10 mm to 1 m, and the CPU's Standard ratio does too (0.7613 ± 0.0111, Task 4's sweep).
+That is not the ground. A second estimate of 16M paths (four seeds of 4M, seeds 11 to 14: bounce depth 12 gives **0.7525 ± 0.0012**,
+ceiling 0.14444 ± 0.00008) has the same mean, so the offset is real and the estimate's own error is not the cause; against it the
+Standard rows from 10 mm on are 1.8 to 2.8 bars away, but for the shipped row at 100 mm (0.99, SD 0.0079). At depth 16 (High) the estimate and the GPU agree at 1 m (0.7878 and 0.7889
+against 0.7861), and so they do from 10 mm: 0.7875 and 0.7899 at 10 mm, gaps 0.13 and 0.36; 0.7883 and 0.7884 at 30 mm; 0.7880 and
+0.7869 at 100 mm. At 3 mm they do not (2.21 and 1.34). **The onset is read on the High rows: 10 mm; the next swept value above it is
+30 mm**, 5 times the float32 bound. (Read on the Standard shipped row alone, which agrees from 30 mm, the rule gives 30 mm as the
+onset and 100 mm as the gap; the Standard `off` row has no onset at all.) The ceiling verdicts move between `agree` and `differs` by
+0.0001 on a mean of 0.1444 (SD 0.0001): the analytic ratio is 0.14427 and every ceiling mean from 1 mm to 1 m is 0.1443 to 0.1446:
+noise against a bar of about 0.0001, not a function of the gap. **`geometry.groundGap_m` is 0.03.** The Standard residual (+1 % at depth
+12) is open: it belongs with the estimator and LuxCore's depth counting, not with this task.
+
+**Implementation (steps 3 to 6).** `scene_loader._add_geometry` hands every primitive of a ground node to `_lower_ground` before it
+goes to `DefineMesh`; the ground nodes are `_ground_nodes(pkg)`: every glTF node with `extras.sh3d.type = "ground"` (as the exporter
+marks it) and the node `environment.ground.node` names (the fixtures, and `bounce_room`, have only that). A ground whose highest
+vertex is above −`groundGap_m` has its Z (frame C: the glb's vertices are already composed to it) lowered so that it is at −`groundGap_m`;
+one at or below it, or none, is drawn as it is; nothing else moves. Tests `render-core/tests/test_ground_gap.py` read the meshes back
+from the LuxCore scene (`Scene.SaveMesh`): `test_the_ground_top_is_at_the_gap`, `test_the_gap_is_the_tunable`,
+`test_the_ground_is_found_by_its_extras`, `test_a_ground_already_lower_stays`, `test_a_package_with_no_ground_renders`,
+`test_the_room_renders_as_before_above_the_floor`. Before the change three of the six failed (the ground top read −0.001 for −0.03);
+after, all pass. Full suite (`render-core/tests plugin/tools`): 1731 passed. `plugin`: `./gradlew test` passes with the new tunable
+packed (`generateExportConfig`); `python3 plugin/tools/settings_ledger.py` is silent (the ledger's record: group 1, the sweep its source).
+
+**The test room on 0.10.2 (step 7).** The renderer installed (`install_windows.sh`, `hello` 0.10.2); `bounce_room.py run --device gpu`,
+default package (ground at −0.001 in it; the renderer lowers it), `compare\bounce-room-0102-20261209-165946`: `ALBEDO` exactly 0.5 and
+0.85 in both boxes (SD 2 × 10⁻⁷). Verdicts (the mean, the gap in bars): ceiling Standard 0.1444, 1.03 differs (shipped) and 0.1443, 0.13
+agree (off); ceiling High 0.1444, 2.23 differs and 0.1444, 1.73 differs (noise at the 0.0001 level, as at every gap); bounce Standard
+0.7603, 1.07 differs and 0.7602, 1.06 differs (the 1 m ground's were 1.11 and 1.06); bounce High 0.7874, 0.14 agree and 0.7867, 0.06
+agree. The plan expected `agree` on all four bounce rows and the ceiling: the two Standard bounce rows and three ceiling rows do not,
+by the margins they did not agree by at 1 m or at any gap from 10 mm.
+
+**The real homes (step 8).** `compare.py --cases-root ...\settings-20261206-211743\packages --tag ground-gap` on the installed 0.10.2,
+RTX 3070 Ti, Standard, 30 cases, `compare\20261209-170321-ground-gap` (slimmed to 2.3 GB; C: had 14 GB free before it and 10 GB after),
+against 0.10.0's `20261209-012312-wp-total` (the same packages, the same hashes). W per case, then the Δuv between them and the change
+of the meter's reading in stops (`log2(new / previous)` of `final.npz`'s `metered_luminance`; the exposure moves by the opposite,
+pulled by `tone.adaptation`):
+
+| Case | Before K / Duv | After K / Duv | Δuv | EV |
+| --- | --- | --- | --- | --- |
+| bedroom | 5,921 / +0.0018 | 6,490 / +0.0021 | 0.0055 | +1.727 |
+| bedroom-view2-night | 9,245 / +0.0055 | 9,432 / +0.0060 | 0.0010 | -0.003 |
+| rent-A9 | 4,851 / +0.0012 | 4,831 / +0.0012 | 0.0003 | +0.014 |
+| modern-office-view2-night | 8,996 / +0.0050 | 8,945 / +0.0049 | 0.0002 | +0.034 |
+| modern-flat-ceiling-off | 7,073 / +0.0055 | 7,055 / +0.0055 | 0.0001 | +0.004 |
+| factory-house-view2-night | 11,609 / +0.0017 | 11,560 / +0.0017 | 0.0001 | -0.001 |
+| example7-dof | 5,035 / -0.0001 | 5,027 / -0.0002 | 0.0001 | +0.001 |
+| modern-flat | 6,945 / +0.0051 | 6,932 / +0.0051 | 0.0001 | +0.003 |
+| bedroom-view2 | 7,927 / +0.0027 | 7,943 / +0.0028 | 0.0001 | -0.002 |
+| example7-pendant-day | 5,357 / +0.0012 | 5,351 / +0.0011 | 0.0001 | +0.001 |
+| example7 | 5,006 / +0.0003 | 5,002 / +0.0003 | 0.0001 | +0.001 |
+| example7-lamps-night | 4,677 / +0.0058 | 4,681 / +0.0058 | 0.0001 | -0.016 |
+| example7-dusk | 8,917 / +0.0080 | 8,907 / +0.0080 | 0.0001 | -0.001 |
+| tiny-flat-35m2 | 7,198 / +0.0122 | 7,203 / +0.0122 | 0.0001 | +0.003 |
+| modern-office-view2 | 5,833 / +0.0008 | 5,829 / +0.0008 | 0.0000 | +0.001 |
+| example7-twilight | 7,456 / +0.0056 | 7,450 / +0.0056 | 0.0000 | +0.001 |
+| modern-office | 6,405 / +0.0016 | 6,410 / +0.0016 | 0.0000 | +0.001 |
+| factory-house-view2 | 8,995 / -0.0031 | 9,003 / -0.0031 | 0.0000 | +0.000 |
+| alps-hotel | 5,524 / +0.0008 | 5,521 / +0.0008 | 0.0000 | +0.000 |
+| modern-office-night | 9,326 / +0.0057 | 9,321 / +0.0057 | 0.0000 | -0.009 |
+| example7-low-sun | 8,357 / +0.0070 | 8,355 / +0.0070 | 0.0000 | +0.001 |
+| example7-panorama | 5,553 / +0.0011 | 5,554 / +0.0011 | 0.0000 | +0.001 |
+| modern-flat-night-ceiling-off | 5,777 / +0.0037 | 5,775 / +0.0037 | 0.0000 | -0.000 |
+| example7-lamps-day | 4,798 / -0.0001 | 4,799 / -0.0001 | 0.0000 | +0.000 |
+| bedroom-night | 5,023 / +0.0063 | 5,024 / +0.0063 | 0.0000 | +0.001 |
+| example7-night | 4,827 / +0.0054 | 4,827 / +0.0054 | 0.0000 | -0.001 |
+| factory-house-night | 4,312 / +0.0077 | 4,312 / +0.0077 | 0.0000 | +0.001 |
+| alps-hotel-lamps-night | 4,297 / +0.0074 | 4,297 / +0.0074 | 0.0000 | -0.020 |
+| modern-flat-night | 6,420 / +0.0032 | 6,420 / +0.0032 | 0.0000 | +0.000 |
+| factory-house | 6,059 / +0.0015 | 6,059 / +0.0015 | 0.0000 | -0.000 |
+
+Twenty-nine cases are where 0.10.0 had them: Δuv at most 0.0010 and the meter within 0.034 stops (most 0.001), nights included.
+**`bedroom` moves: +1.73 stops at the meter (0.067 → 0.222), W 5,921 → 6,490 K, the picture's mean 76 → 89 of 255.** Marks
+(`compare.py --summary`, today's tunables for both, 132 marks): none newly fails; `tm5:example7-panorama` passes now (25.08 → 24.98, the
+bar 25); 46 marks fail where 47 did (the raw marks, before the accepted ledger). The failing marks that move: `whiteWall:bedroom`
+100.4 → 123.6 (bar 180 to 225), `tm5:bedroom` 1.93 → 1.43 (bar 2 to 25), `ex1:bedroom` −2.00 → −1.68 (bar 0.75), `cw1:bedroom` 1.25 →
+0.96 (bar 0.25); no other moves by more than 0.3 in its own unit. With `--previous`: every `noise` and `nightW` mark passes (largest
+nightW Δuv 0.0010); `skyBehindGlow:example7-lamps-day` fails as in 0.10.0. Nothing accepted; the moves go to Suhayb in Task 6.
+
+*Why the bedroom moves, and why it matters for the gap.* It is a sunlight leak. The same package rendered by the installed 0.10.2 with
+`--tunables` for the gap (`compare\gg-bedroom-20261209-172010`, Standard, `--measure`): the meter reads 0.067 at 1 mm (0.10.0's reading
+again; 0.069 and 0.069 at seeds 7 and 11), 0.079 at 3 mm, 0.119 at 10 mm, 0.223 at 30 mm (0.227 and 0.228 at seeds 7 and 11), 0.484 at
+100 mm and 1.443 at 1 m: it goes on rising with the gap, and the indirect layer's mean with it (0.28 at 1 mm, 0.76 at 30 mm, 4.32 at
+1 m; the median pixel does not move, a few per cent of the pixels carry the rise). With the sun off (the sky picture on) the reading is
+0.022 at 1 mm and at 1 m, exactly; with the sky off and the sun on it is 0.028 at 1 mm and 0.715 at 1 m; `bedroom-night` does not move.
+So the 1 mm ground was also sealing the underside of the building: sunlight reaches the room through a seam of the home's own
+geometry that opens as the ground goes down (walls and floors float at z = 0; the seam itself is not found). The other 29 cases show no
+such leak at the meter. The leak grows with the gap: the gap that gives the floor its light (10 mm) and the one the sweep's rule gives
+(30 mm) cost this home +0.83 and +1.73 stops at its meter. An alternative that keeps the seal and removes the float32 error at its
+source is a ground cut into tiles (the error scales with a triangle's size, 1E5 m here): not tried.
+
+Run folders (`%LOCALAPPDATA%\Sunroom\compare\`): `bounce-room-gap-0.001-20261209-163051`, `...-0.003-163207`, `...-0.01-163322`,
+`...-0.03-163438`, `...-0.1-163557` (each with `report.json`, the Standard and High renders' `final.npz` and `measure.npz`),
+`bounce-room-0102-20261209-165946`, `20261209-170321-ground-gap`, `gg-bedroom-20261209-172010` (the bedroom's gap and sun renders;
+slimmed). The 16M-path estimate's figures are in this section only (scratch, not kept as a file).

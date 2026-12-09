@@ -88,7 +88,7 @@ own copy of `PhotoObject3DFactory` (CLAUDE.md rule 2).
 | --- | --- | --- |
 | G1 | Walls and rooms built with `subpartSizeUnderLight = 0` on the snapshot clone; no subdivision triangles | AC-10-2 |
 | G2 | Aerial (top) camera: rooms built with `ignoreCeilingPart = true`; no dimension-line nodes; drawing mode off | AC-17-1 |
-| G3 | Node `sh3d:ground`: square of side 1E5 m centred on the origin, top face at Z = −0.001 m; `extras.sh3d.type = "ground"` | AC-10-2 |
+| G3 | Node `sh3d:ground`: square of side 1E5 m centred on the origin, top face at Z = −0.001 m; `extras.sh3d.type = "ground"`. The package keeps −0.001 m; the renderer (0.10.2) draws the ground's top at −`geometry.groundGap_m` (0.03 m) instead, because on the GPU a ray at the floor can hit a 1E5 m triangle 1 mm below it (float32: the ground's half-size × 2⁻²³ is 6 mm) and the floor's albedo and bounced light came out wrong; a ground already lower is drawn as it is (`docs/decisions.md`, 9 Dec 2026) | AC-10-2 |
 | G4 | Wall, room and ground materials are always `OPAQUE`, never transmissive, whatever SH3D transparency says | AC-13-2 |
 | G5 | Shapes with `RenderingAttributes.visible = false` are not written; shapes with transparency exactly 1 are not written unless they are light sources | AC-10-2 |
 | G6 | Within each Java 3D geometry array, identical and reversed triangles are written once, compared in the written metres (two corners one float apart in centimetres can be one float in metres); the material gets `doubleSided = true` when a reversed duplicate was removed | AC-10-2 |

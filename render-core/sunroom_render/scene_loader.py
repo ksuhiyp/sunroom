@@ -13,7 +13,8 @@ non-ASCII paths on Windows (ruling R13's working-directory switch, needed only f
 files, is gone). Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 from pathlib import Path
@@ -70,10 +71,15 @@ class SceneStats:
     glass: bool = False
 
 
-def build_scene(pkg: Package, work: Path, config: Config,
-                should_stop: Callable[[], bool] = lambda: False) -> tuple[pyluxcore.Scene, SceneStats]:
+def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
+                light_groups: bool = False) -> tuple[pyluxcore.Scene, SceneStats]:
     """The LuxCore scene of `pkg`; its textures go under `<work>/lux/`. Raises nothing for a broken texture: the
     material keeps its base colour and a note says so.
+
+    `light_groups` (tools only: `render --light-groups`, renderer 0.10.1, BL-115) gives each light its kind's light group
+    (`_add_light_groups`), so that the film's RADIANCE_GROUP outputs read each kind's light apart. It only adds `id`
+    properties: the scene is otherwise the one built without it, and without it no light and no material gets an id that
+    renderer 0.10.0 did not give it.
 
     `should_stop()` is asked before each texture, between the steps of the lamps' planning and before each glow and bulb
     they define (`_add_lamps`), before each primitive and before the scene is parsed; when it answers yes the build ends
@@ -99,6 +105,8 @@ def build_scene(pkg: Package, work: Path, config: Config,
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
     ceiling_lights = _add_ceiling_lights(props, pkg.render["lights"].get("ceiling", []), config.tunables, notes)
     area_lights = _add_area_lights(scene, props, pkg.render["lights"]["area"], config.tunables, notes)
+    if light_groups:
+        _add_light_groups(props, emitters.values(), drawn.glows)
 
     if should_stop():
         raise LoadStopped
@@ -517,6 +525,16 @@ SKY_MARKER_RADIANCE = 1e-4
 SKY_MARKER2_LIGHT = "skymark2"
 SKY_MARKER2_GROUP = 2
 GLOW_GROUP = 3
+# The light groups of `render --light-groups` (`_add_light_groups`, BL-115; tools only), after the three above: the film's
+# RADIANCE_GROUP output of each is that kind's light alone, so the six outputs (`LIGHT_GROUPS`) add up to the film's RGB, less
+# the two sky markers' 1e-4 where they are. 0, LuxCore's default group, keeps what no kind claims (an unlit panel's faint
+# emission). Eight groups in all, LuxCore's most (FILM_MAX_RADIANCE_GROUP_COUNT, 2.10).
+SUN_GROUP = 4
+SKY_GROUP = 5
+LAMP_GROUP = 6
+CEILING_GROUP = 7
+LIGHT_GROUPS = {"room": 0, "glow": GLOW_GROUP, "sun": SUN_GROUP, "sky": SKY_GROUP, "lamps": LAMP_GROUP,
+                "ceiling": CEILING_GROUP}
 
 
 def _add_sky_texture(props: pyluxcore.Properties, texture: dict, elevation: float | None, gltf: Gltf, lux: Path,
@@ -581,6 +599,36 @@ def _add_sky_behind_glass(props: pyluxcore.Properties, stop_glass: Sequence[str]
         if props.IsDefined(f"{obj}.material") and props.Get(f"{obj}.material").GetString() in glass:
             _set(props, {f"{obj}.id": STOP_GLASS_ID})
     _set(props, {f"scene.materials.{name}.emission.id": GLOW_GROUP for name in glows})
+
+
+def _add_light_groups(props: pyluxcore.Properties, mesh_lights: Iterable[str], glows: Iterable[str]) -> None:
+    """The light group of each kind of light (`render --light-groups`; BL-115), added to `props` after the loader has
+    declared every light, and only `id` properties of the lights and of the emitting materials:
+
+    - the sun (`sun`): `SUN_GROUP`; the physical sky (`sky`, LuxCore's `sky2`) and the sky picture's light
+      (`SKY_TEXTURE_LIGHT`): `SKY_GROUP`; the sky markers keep their own, `SKY_MARKER_GROUP` and `SKY_MARKER2_GROUP`;
+    - the point lights `p<i>` and the materials of the mesh lights `e<n>_<i>` (`mesh_lights`, `emission.id`): `LAMP_GROUP`;
+    - the ceiling lights, the spheres `c<i>` and, in a package of renderer 0.2.0, the polygons' materials `c<i>`:
+      `CEILING_GROUP`;
+    - the lamps' glows `g<p>` and `b<k>` (`glows`, `emission.id`): `GLOW_GROUP`, which `_add_sky_behind_glass` sets as well, to
+      the same value, where the sky behind the glass is read."""
+    for light in props.GetAllUniqueSubNames("scene.lights"):
+        name = light.rsplit(".", 1)[1]
+        if name == "sun":
+            group = SUN_GROUP
+        elif name in ("sky", SKY_TEXTURE_LIGHT):
+            group = SKY_GROUP
+        elif re.fullmatch(r"p\d+", name):
+            group = LAMP_GROUP
+        elif re.fullmatch(r"c\d+", name):
+            group = CEILING_GROUP
+        else:  # the sky markers
+            continue
+        _set(props, {f"{light}.id": group})
+    emitting = {name: LAMP_GROUP for name in mesh_lights} | {name: GLOW_GROUP for name in glows}
+    emitting |= {name.rsplit(".", 1)[1]: CEILING_GROUP for name in props.GetAllUniqueSubNames("scene.materials")
+                 if re.fullmatch(r"c\d+", name.rsplit(".", 1)[1])}
+    _set(props, {f"scene.materials.{name}.emission.id": group for name, group in emitting.items()})
 
 
 def _add_point_lights(props: pyluxcore.Properties, lights: list[dict], tunables: dict) -> int:

@@ -86,7 +86,7 @@ from sunroom_render.devices import Probe
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import GLASS_ID, UNLIT_GAIN, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
-from sunroom_render.scene_loader import LoadStopped, SceneStats, apply_camera, build_scene
+from sunroom_render.scene_loader import LIGHT_GROUPS, LoadStopped, SceneStats, apply_camera, build_scene
 from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
                                       sky_film_outputs, sky_view)
 
@@ -112,6 +112,10 @@ class RenderRequest:
     denoise: bool | None = None  # None: the JSON's quality.denoise (ruling R19)
     measure: bool = False  # also write measure.npz, the raw light layers, beside final.npz (tools only; CLI --measure)
     seed: int | None = None  # LuxCore's renderengine.seed, 0 <= seed < 2**32; None: LuxCore's own (tools only; CLI --seed)
+    # the lights of each kind in a light group of their own, and the film's RADIANCE_GROUP output of each in measure.npz as
+    # `group_<kind>` (tools only; CLI --light-groups, which needs --measure; BL-115). The scene cache does not key on it: the
+    # CLI builds one scene in one process
+    light_groups: bool = False
 
 
 class JobError(Exception):
@@ -281,6 +285,8 @@ class RenderJob:
                 self._log(log, "tunables overrides: " + json.dumps(self._config.overrides, sort_keys=True))
             if self.req.seed is not None:
                 self._log(log, f"seed: {self.req.seed}")
+            if self.req.light_groups:
+                self._log(log, "light groups: on")
             lux = _Lux()
             vram = vram_peak = first_sample_s = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
@@ -396,7 +402,8 @@ class RenderJob:
             pkg = parse_package(raw)
             if self._stop.is_set():  # parse_package cannot be interrupted: a stop that came meanwhile is seen here
                 raise LoadStopped
-            lux.scene, stats = build_scene(pkg, raw.folder, self._config, should_stop=self._stop.is_set)
+            lux.scene, stats = build_scene(pkg, raw.folder, self._config, should_stop=self._stop.is_set,
+                                           light_groups=self.req.light_groups)
         except LoadStopped:
             return None, False
         except ContractError as error:
@@ -452,7 +459,7 @@ class RenderJob:
             "path.pathdepth.specular": halts.depth,
             "film.width": width,
             "film.height": height,
-            **film_outputs(folder, denoise, unlit, sky, behind_glass, glass=glass),
+            **film_outputs(folder, denoise, unlit, sky, behind_glass, glass=glass, light_groups=self.req.light_groups),
         }
         if self.req.seed is not None:  # tools only (`render --seed`): the settings review's repeated renders; the job's otherwise
             values["renderengine.seed"] = self.req.seed
@@ -603,7 +610,8 @@ class RenderJob:
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         # raw: never denoised
-        light = read_light_layers(film, glass=self._glass) if tonemap == "auto" or self.req.measure else None
+        light = (read_light_layers(film, glass=self._glass, groups=self.req.light_groups)
+                 if tonemap == "auto" or self.req.measure else None)
         if self.req.measure:
             _save_measure(folder / "measure.npz", light)
         if tonemap != "auto":
@@ -778,7 +786,7 @@ def _sky_fields(sky: SkyLayers | None) -> dict[str, np.ndarray | None]:
 
 
 def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False, *,
-                 glass: bool = False) -> dict[str, object]:
+                 glass: bool = False, light_groups: bool = False) -> dict[str, object]:
     """The job's LuxCore film outputs, the one place that numbers them, 0 to n - 1 in this order: RGB_IMAGEPIPELINE (the
     PREVIEW pipeline), RGB, ALBEDO, DIRECT_DIFFUSE, EMISSION and INDIRECT_DIFFUSE (always: the white point and the
     incident meter read them, read_light_layers; OIDN's albedo guide is the same ALBEDO), AVG_SHADING_NORMAL when
@@ -787,8 +795,9 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_gla
     `behind_glass` (a scene whose SceneStats.sky_behind_glass is set, BL-001), the three stop-glass outputs right after the
     sky's (sky_layers.behind_glass_film_outputs: the second marker's RADIANCE_GROUP, the stop-glass OBJECT_ID_MASK, the
     glow's RADIANCE_GROUP; read_sky_layers reads RGB too). Without it the outputs are renderer 0.7.0's. With `glass` (a
-    scene whose SceneStats.glass is set, BL-157) the glass layer's MATERIAL_ID comes last (glass_film_outputs); without
-    it the outputs are renderer 0.9.0's. LuxCore
+    scene whose SceneStats.glass is set, BL-157) the glass layer's MATERIAL_ID comes next (glass_film_outputs); without
+    it the outputs are renderer 0.9.0's. With `light_groups` (tools only, BL-115) the six light-group RADIANCE_GROUP outputs
+    come last (light_group_film_outputs); without it the outputs are renderer 0.10.0's. LuxCore
     writes none of these files (the engine saves its own images), but each output needs a name in a format it could
     write."""
     folder = Path(folder)
@@ -809,6 +818,8 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_gla
         values |= behind_glass_film_outputs(len(kinds) + 2 * unlit + int(sky), folder)
     if glass:
         values |= glass_film_outputs(len(kinds) + 2 * unlit + int(sky) + 3 * int(behind_glass), folder)
+    if light_groups:
+        values |= light_group_film_outputs(len(kinds) + 2 * unlit + int(sky) + 3 * int(behind_glass) + int(glass), folder)
     return values
 
 
@@ -821,24 +832,41 @@ def glass_film_outputs(first: int, folder: Path) -> dict[str, object]:
     return {f"film.outputs.{first}.type": "MATERIAL_ID", f"film.outputs.{first}.filename": str(Path(folder) / "glass-id.png")}
 
 
+def light_group_film_outputs(first: int, folder: Path) -> dict[str, object]:
+    """LuxCore film outputs `film.outputs.<first>` to `<first + 5>`, one RADIANCE_GROUP per kind of `LIGHT_GROUPS` in its order
+    (room, glow, sun, sky, lamps, ceiling), each of the light group `LIGHT_GROUPS[kind]`: the radiance that kind's lights put
+    on each pixel, seen directly or bounced (`render --light-groups`, BL-115; `read_light_layers(..., groups=True)` reads them
+    by type and id). `first` must be above the numbers of the outputs the job already has. Never written; LuxCore wants a
+    file name in a format it could write: `.exr`."""
+    values: dict[str, object] = {}
+    for number, (kind, group) in enumerate(LIGHT_GROUPS.items(), first):
+        values |= {f"film.outputs.{number}.type": "RADIANCE_GROUP", f"film.outputs.{number}.id": group,
+                   f"film.outputs.{number}.filename": str(Path(folder) / f"group-{kind}.exr")}
+    return values
+
+
 class LightLayers(NamedTuple):
     """The raw light layers of a film, each (height, width, 3) float32, top row first (read_light_layers); `glass`
     (height, width) float32, 1 where the pixel is seen through glass and 0 elsewhere, or None for a film without the
-    glass layer."""
+    glass layer; `groups` (a film with light_group_film_outputs) the radiance of each kind of light, by the names of
+    `LIGHT_GROUPS`, or None."""
     direct: np.ndarray
     albedo: np.ndarray
     emission: np.ndarray
     indirect: np.ndarray
     glass: np.ndarray | None = None
+    groups: dict[str, np.ndarray] | None = None
 
 
-def read_light_layers(film, glass: bool = False) -> LightLayers:
+def read_light_layers(film, glass: bool = False, groups: bool = False) -> LightLayers:
     """The raw light layers of a film that has film_outputs, read by type (never by output number: the number of
     INDIRECT_DIFFUSE follows the job's flags). DIRECT_DIFFUSE is the light that reached each pixel's surface straight
     from a source, times the surface's colour; ALBEDO that colour; EMISSION the radiance of the lights the camera sees
     (lamp faces, the sky); INDIRECT_DIFFUSE the light that reached it after at least one bounce, times the surface's
     colour (the sky's bounce, by day, in a room: AC-31-5). With `glass` (a film with glass_film_outputs) also the glass
-    layer, MATERIAL_ID == materials.GLASS_ID as 0 or 1 (BL-157)."""
+    layer, MATERIAL_ID == materials.GLASS_ID as 0 or 1 (BL-157). With `groups` (a film with light_group_film_outputs) also
+    each kind of light's radiance, the RADIANCE_GROUP of its id in `LIGHT_GROUPS` (zeros for a kind the scene has no light
+    of: LuxCore answers an id no light has with a zero image), (height, width, 3) float32, top row first."""
     height, width = film.GetHeight(), film.GetWidth()
     layers = []
     for kind in (pyluxcore.FilmOutputType.DIRECT_DIFFUSE, pyluxcore.FilmOutputType.ALBEDO,
@@ -846,11 +874,20 @@ def read_light_layers(film, glass: bool = False) -> LightLayers:
         layer = np.empty((height, width, 3), dtype=np.float32)
         film.GetOutputFloat(kind, layer)
         layers.append(np.ascontiguousarray(layer[::-1]))  # LuxCore's rows run bottom-up
+    closed = None
     if glass:
         ids = np.empty((height, width), dtype=np.uint32)
         film.GetOutputUInt(pyluxcore.FilmOutputType.MATERIAL_ID, ids)
-        layers.append(close_glass_layer((ids[::-1] == GLASS_ID).astype(np.float32)))
-    return LightLayers(*layers)
+        closed = close_glass_layer((ids[::-1] == GLASS_ID).astype(np.float32))
+    kinds = {kind: _read_group(film, group) for kind, group in LIGHT_GROUPS.items()} if groups else None
+    return LightLayers(*layers, glass=closed, groups=kinds)
+
+
+def _read_group(film, group: int) -> np.ndarray:
+    """The RADIANCE_GROUP output of light group `group`, (height, width, 3) float32, top row first."""
+    layer = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
+    film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, layer, group)
+    return np.ascontiguousarray(layer[::-1])  # LuxCore's rows run bottom-up
 
 
 def close_glass_layer(layer: np.ndarray) -> np.ndarray:
@@ -944,13 +981,16 @@ def _poll(session) -> tuple[int, bool]:
 def _save_measure(path: Path, light: LightLayers) -> None:
     """measure.npz: the raw film's light layers `direct`, `albedo`, `emission` and `indirect` (INDIRECT_DIFFUSE, since
     renderer 0.5.0; (height, width, 3) float32, top row first) and, for a job whose scene draws glass, `glass` (since
-    renderer 0.10.0; (height, width) float32, 1 seen through glass), uncompressed and without pickle, written to a
-    temporary file and moved over `path` in one step; for tools that re-estimate the white point
-    (plugin/tools/compare.py), never on the protocol path."""
+    renderer 0.10.0; (height, width) float32, 1 seen through glass) and, for a job with `light_groups`, `group_<kind>` of every
+    kind of `LIGHT_GROUPS` (since renderer 0.10.1; (height, width, 3) float32, top row first: that kind's radiance),
+    uncompressed and without pickle, written to a temporary file and moved over `path` in one step; for tools that
+    re-estimate the white point (plugin/tools/compare.py), never on the protocol path."""
     temporary = path.with_name(path.name + ".tmp")
     try:
         with open(temporary, "wb") as file:  # a file object: np.savez would append ".npz" to a name
-            np.savez(file, **{name: layer for name, layer in light._asdict().items() if layer is not None})
+            layers = {name: layer for name, layer in light._asdict().items() if layer is not None and name != "groups"}
+            layers |= {f"group_{kind}": layer for kind, layer in (light.groups or {}).items()}
+            np.savez(file, **layers)
         os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)

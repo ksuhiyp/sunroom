@@ -5355,6 +5355,25 @@ Per-seed totals in the other cases agree to within 0.03.
 `modern-office`'s lamps 0.31 to 0.45; `tiny-flat-35m2`'s sun 0.68 to 1.11 and total 0.75 to 0.84. Side by side with `shade`, the totals read 1.17 against 0.89 (`modern-flat`), 0.80 against 0.53 (`tiny-flat-35m2`),
 0.58 against 0.58 (`modern-office`) and 0.50 against 0.30 (`example7-night`). No verdict is drawn here.
 
+## Plan 9: bounced light, Suhayb's blind answers on the contact shadow (Task 6, 9 Dec 2026)
+
+Step 1: Task 4's verdict is `agree` on the GPU (High, the ground tiled, renderer 0.10.3) and on the CPU, so the bounce is not a renderer fault; Standard's +1 % against the estimate (both devices, depth 12) is not the ground and is too small to fade a shadow, so it goes to the backlog, not into a fix task here.
+
+Step 2: a subset bank of six questions (`%LOCALAPPDATA%\Sunroom\compare\20261209-210000-light-ask\light-ask-bank.json`, seed 20261209; its case folders copied from `20261209-012312-wp-total`, renderer 0.10.0, which 0.10.3 renders alike on these homes; built with `verdict_page.py`'s main with only the bank's rule and criterion coverage skipped; subject check clean). Pairs are GPU against SunFlow, sides hidden; the GPU-alone questions came first.
+
+| question | GPU side | his pick |
+| --- | --- | --- |
+| `mf-light`: the room's light overall looks… (GPU alone) | – | soft and even, as on an overcast day |
+| `tf-light`: the same, Tiny Flat | – | soft and even, as on an overcast day |
+| `mf-day-pair`: which light looks more like a real sunny day | right | right: **GPU** |
+| `mf-under-pair`: the floor under the chairs and table, box [340,470,600,630] | left | right: **SunFlow** |
+| `tf-day-pair`: the same, Tiny Flat | left | left: **GPU** |
+| `tf-under-pair`: the floor under the chair, box [80,280,300,490] | right | left: **SunFlow** |
+
+Answers: `answers-20261209-210000-light-ask.json` (copied into the run folder).
+
+Step 3 (`docs/decisions.md`, 9 Dec): IQ6 stays a fail by eye. The light transport is right (Tasks 4 and 4a), the shadows are there (Task 5a: 0.53 to 0.58 of the floor's light kept under a chair or desk), and the room is evened by the sky's light (79 to 85 % of the floor's by day). No change to the renderer and no hand-made darkening; whether the sky is too bright against the sun is a new backlog item with a source (measured clear-sky diffuse against direct illuminance), not tuned here.
+
 ## Plan 9: bounced light, BL-131 and BL-164 (Task 7, 9 Dec 2026)
 
 Renderer 0.10.3 (the installed one), RTX 3070 Ti, `tone` as `config/tunables.json` has it today for every figure. The runs were made on 12 Dec 2026 by the

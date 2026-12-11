@@ -5354,3 +5354,85 @@ Per-seed totals in the other cases agree to within 0.03.
 `example7-night`, new boxes, total 0.50 ± 0.11, sky 0.37, lamps 0.51. Over the four seeds, `modern-flat`'s sun reads 0.53, 0.27, 0.47 and 0.88, its ceiling light 0.17 to 0.21, its lamps 0.36 to 0.37;
 `modern-office`'s lamps 0.31 to 0.45; `tiny-flat-35m2`'s sun 0.68 to 1.11 and total 0.75 to 0.84. Side by side with `shade`, the totals read 1.17 against 0.89 (`modern-flat`), 0.80 against 0.53 (`tiny-flat-35m2`),
 0.58 against 0.58 (`modern-office`) and 0.50 against 0.30 (`example7-night`). No verdict is drawn here.
+
+## Plan 9: bounced light, BL-131 and BL-164 (Task 7, 9 Dec 2026)
+
+Renderer 0.10.3 (the installed one), RTX 3070 Ti, `tone` as `config/tunables.json` has it today for every figure. The runs were made on 12 Dec 2026 by the
+calendar (a first session ended unfinished); the run folders carry that date. The GPU was under 20 % busy before each render
+(`light_groups.wait_for_idle_gpu`); runs slimmed (glb, exr, preview and `lux\` deleted; `final.npz`, `final.png`, `measure.npz`, `done.json` and
+`renderer.log` kept). Measuring scripts are scratch, not kept; no fix is made here.
+
+**BL-131: High on Tiny Flat** (`compare\bl131-20261212-000204\`). `tiny-flat-35m2` of `settings-20261206-211743\packages\` (its
+`scene.sh3d_render.json` is byte-identical to the Standard run's), `render --device gpu --preset high --measure`, denoise as the package says (on).
+
+| Render | Samples | `grain` (frame / wall box) | speckles | `lightFlat16` dots | Lab plane residual, wall `[185, 5, 255, 140]` (ab / L) |
+| --- | --- | --- | --- | --- | --- |
+| High 0.10.3 (`tiny-flat-35m2\gpu`) | 139 | 0.0 / 0.0 | 0 | 97 | 0.61 / 0.76 |
+| Standard 0.10.3, a control on the same renderer (`tiny-flat-35m2-standard\gpu`) | 64 | 0.0 / 0.0 | 0 | 120 | 0.93 / 0.62 |
+| Standard 0.10.0, the 9 Dec run (`20261209-012312-wp-total\tiny-flat-35m2\gpu`) | 64 | 0.0 / 0.0 | 0 | 117 | 0.96 / 0.58 |
+
+`grain` is `clean_check.grain` on the toned `final.npz` (`compare._toned`, as `--summary` calls it); the wall box is `[180, 0, 265, 230]`. The plane
+residual is mine: the toned crop in CIELAB, the best plane over the box removed, the standard deviation of the 8 × 8 block means of what is left
+(the full wall box holds the roses, so the figure is of its rose-free top). High took 23.1 s to render and 1.8 s to denoise.
+
+**`grain` cannot judge BL-131.** It counts bright dots in flat areas and reads 0.0 on every render here, including Suhayb's own 4 Dec High render
+(job `Small-flat-35mq-20261204-231718`, `diag-smallflat-20261204\a-orig`, renderer 0.8.x, 128 samples) that he called blotchy: the blotches are
+low-frequency colour patches the denoiser leaves, not dots. The eye is the evidence. The comparison frame (the bedroom) shows no fridge, so the
+same package was also rendered through the camera and size of that 4 Dec job (960 × 540, copied from `a-orig\scene.sh3d_render.json`; the 6 Dec
+export of the same home, the 4 Dec glb was slimmed away and the exporter has changed since): High 136 samples, Standard 71 (`tiny-flat-35m2-kitchen`
+and `-kitchen-standard`). Lab plane residual (ab), the 4 Dec render / High / Standard: wall `[650, 100, 790, 290]` 1.56 / 1.70 / 1.80, fridge door
+`[60, 70, 250, 300]` 4.92 / 4.58 / 4.54, table top `[380, 380, 760, 500]` 2.08 / 2.19 / 2.25; `lightFlat16` 239 / 204 / 123 (its proposed bar,
+TH-53, is 100 and is not in `checks`; the 4 Dec render toned with today's curve reads 204).
+
+**Claude's look** (crops 2 to 3 times up, then again with the deviation from the crop's mean multiplied by 4 or 5, in `scratchpad\t7`, not
+kept). *Wall box `[180, 0, 265, 230]`*: High, Standard 0.10.3 and Standard 0.10.0 side by side are three smooth cream walls with the same soft
+light fall-off; at 4 times contrast all three show the same faint, wide mottling, High's the least. Smooth. *Dressing table* (this frame's table,
+`[210, 235, 440, 330]`): smooth wood, the drawers and top clean, no colour patches in either render. *The larger back wall* `[440, 40, 550, 240]`:
+smooth in the plain view; High is smoother than Standard at 4 times contrast (Standard shows pinker patches). *Kitchen view, wall right of the
+cabinet, fridge door and table top*: High and Standard are smooth and alike; the 4 Dec render's wall has faint green-yellow patches, which the new
+High lacks. The fridge door now reads pale lavender, a cool tint, not green (a white-balance matter, not BL-131).
+
+**BL-131 closes** on this: at High (139 samples, denoised) the bounce-lit walls, the fridge and the table are smooth by eye and no blotchier than
+Standard's, which Suhayb judged smooth on the 9 Dec re-ask. The 4 Dec blotches were of renderer 0.8.x; since then the settings review (0.9.0: BL-130's
+shorter paths) and the white point (0.10.0) have changed the picture. The caveat is that nothing measured separates the two, only the look.
+
+**BL-164: where the wall's green comes from** (`compare\bl164-20261212-000618\`). The 8 Dec diagnosis (above, "the off-locus white points
+diagnosed") rendered its variants in `diag-wp-20261208-184932\`: `base` (the package as exported; its glb is the settings review's) and
+`ground-grey` (the ground texture replaced by a grey of its mean luminance; `scene.glb` differs, the JSON only in its glb hash). Both rendered
+again with `light_groups.py render --seeds 7 --preset standard`: `--measure --light-groups --seed 7 --no-denoise`, 66 and 65 samples; the six
+groups add up to the film within 0.001 (`sum_check`). **The back wall box of that diagnosis was not written down** (its scratch scripts were not
+kept). It was recovered by searching boxes in 10 px steps for those that give all six of its figures at once (the back wall in `final.png` and
+`indirect / albedo` for the three variants): many boxes between the dressing-table mirror and the paintings (x 450 to 700, y 40 to 250) agree within
+about 50 K and 0.0004 Duv, so the figures hold for the wall there. The box used is `[460, 40, 550, 240]` of the 1024 × 768 frame (clear of the
+paintings, x from 553, and the shelf, y from about 243). It reproduces the 8 Dec bounce figures on the new renders: `indirect / A` 7,121 K +0.0103
+(8 Dec 7,130 K +0.0101) as exported, 7,444 K +0.0048 (7,444 K +0.0048) ground grey.
+
+Each group's light on the box is the sum of its radiance over the box's pixels over the sum of the albedo, per channel (the irradiance the wall
+received from that group, with the albedo divided out); the share is its luminance share of the total; CCT and Duv are `colorimetry.cct_duv` (the
+Krystek locus, Duv positive above it, greenish). The groups are the light of the kind with its bounces: the sun's group is the sun's light after
+it reached the wall by any path (the sunlit floor patch, the sunlit lawn seen through the window, the ceiling), the sky's the sky picture's.
+
+| Group | As exported: share | CCT, Duv | Ground grey: share | CCT, Duv |
+| --- | --- | --- | --- | --- |
+| sun | 8.7 % | 4,365 K, +0.0467 | 9.9 % | 4,404 K, +0.0008 |
+| sky | 90.5 % | 7,642 K, +0.0080 | 89.2 % | 7,991 K, +0.0058 |
+| lamps | 0.9 % | 5,437 K, +0.0033 | 0.9 % | 5,436 K, +0.0033 |
+| room, glow, ceiling | 0 | none | 0 | none |
+| **total** | 100 % | **7,119 K, +0.0102** | 100 % | **7,441 K, +0.0047** |
+| direct / indirect layers | 0.4 / 99.6 % | 6,667 K +0.0032 / 7,121 K +0.0103 | 0.4 / 99.6 % | 6,667 K +0.0032 / 7,444 K +0.0048 |
+
+The sun's light on the wall is almost wholly bounced (the direct layer is 0.4 % of the wall's light), and as exported it is a saturated
+yellow-green: its red, green and blue are 0.78 : 1 : 0.05, the lawn's own colour (0.078, 0.135, 0.011) after one bounce. With a grey ground it is
+neutral (+0.0008). The cream paint (albedo 0.85, 0.85, 0.727, Duv +0.0068 on its own) makes the wall's reflected colour 6,470 K +0.0138 as exported
+and 6,651 K +0.0083 with a grey ground.
+
+How much of the lawn's green goes through each group: the as-exported total with one group's light taken from the ground-grey render. Total Duv
++0.0102 becomes **+0.0068 with the sun group's light** from the grey-ground render (−0.0034), **+0.0081 with the sky's** (−0.0021) and +0.0047 with
+both (−0.0055, the whole difference; the lamps' and every other group's replacement changes nothing).
+
+**Finding (no fix):** the lawn adds +0.0055 Duv to the light on Tiny Flat's back wall. **About 62 % of it (0.0034) comes through the sun's light**,
+which is only 8.7 % of the wall's light but at Duv +0.047 (the sunlit lawn's bounce, in at the window), and **about 38 % (0.0021) through the
+sky's**, which is 90 % of the light (the sky-lit lawn's bounce moves the sky group from +0.0058 to +0.0080). What stays with a grey ground,
++0.0047 on the light and +0.0083 on the wall, is the cream paint and the sky picture's own tint, not the lawn. BL-164's design starts here: the sun
+group's bounce is where the lawn's colour is strongest per unit of light, the sky group's is where most of the light is. One seed (7), Standard,
+about 18,000 pixels in the box; the 8 Dec figures, on renderer 0.9.0 at the same seed, agree within 0.0002 Duv.

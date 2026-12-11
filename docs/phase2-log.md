@@ -4825,7 +4825,7 @@ seeds of 0.0001 to 0.0002; each CPU row agrees with the path-traced estimate (ga
 lighting's check passes. GPU 4 of 4 agree; the CPU's 0.15 to 0.2 % offsets are against a bar made only of the seeds' SD (about 0.0001),
 the analytic estimate's SE being 0, and the pixel footprint alone moves the analytic ratio from 0.14427 to 0.14424; every CPU row agrees
 with the path-traced estimate. Bounce lighting: CPU, all 4 rows agree at the preset's depth (gaps 0.24 to 0.71), on the ratio (its
-absolute level is 9 to 11 % above the estimate's, unexplained); against the uncapped estimate the CPU's Standard rows differ (2.99, 2.78) and its
+absolute level is 9 to 11 % above the estimate's, unexplained, BL-170); against the uncapped estimate the CPU's Standard rows differ (2.99, 2.78) and its
 High rows differ (1.67, 1.62). GPU, all 4 rows differ at the preset's depth: the render's ratio is 0.07 to 0.08 below the estimate
 (gaps 7.36 to 10.41; 0.682 against 0.753 at Standard, 0.710 against 0.786 at High, about 9 % low). The clamp at 0 and the shipped
 clamp read alike on both devices (the largest difference of two means is 0.003 on the CPU and 0.002 on the GPU, inside the spread
@@ -4906,7 +4906,7 @@ same light: CPU 60.8, 79.7; GPU with the 1 mm ground 46.9, 68.8; GPU with the gr
 ceiling-lit room's 33.7 (CPU) to 34.0 (GPU) and by the two emitters' areas (16 m² ÷ 0.72 m²), gives 55 to 56 and 73 to 74 at depth 12:
 the CPU is 9 to 11 % above that, the deep-ground GPU run 7 to 8 % above, the 1 mm GPU run 6 to 15 % below. In the sweep the CPU's
 irradiance over the estimate's rises with the depth (757 and 764 at depth 8, 896 and 868 at depth 48): the CPU and the estimate
-agree on the ratio at depths 8 and 12, not on the level.
+agree on the ratio at depths 8 and 12, not on the level (backlog: BL-170).
 
 
 ## Plan 9: bounced light, the ground below the floor (Task 4a, 9 Dec 2026)
@@ -5357,7 +5357,7 @@ Per-seed totals in the other cases agree to within 0.03.
 
 ## Plan 9: bounced light, Suhayb's blind answers on the contact shadow (Task 6, 9 Dec 2026)
 
-Step 1: Task 4's verdict is `agree` on the GPU (High, the ground tiled, renderer 0.10.3) and on the CPU, so the bounce is not a renderer fault; Standard's +1 % against the estimate (both devices, depth 12) is not the ground and is too small to fade a shadow, so it goes to the backlog, not into a fix task here.
+Step 1: Task 4's verdict is `agree` on the GPU at High (the ground tiled, renderer 0.10.3) and on the CPU's ratio, so the light transport agrees with the estimate at High and the bounce is not a renderer fault; Standard reads +1 % over it (BL-166), and the absolute level is 7 to 11 % above the estimate's on the CPU and with the ground far down, unexplained (BL-170). Standard's +1 % against the estimate (both devices, depth 12) is not the ground and is too small to fade a shadow, so it goes to the backlog, not into a fix task here.
 
 Step 2: a subset bank of six questions (`%LOCALAPPDATA%\Sunroom\compare\20261209-210000-light-ask\light-ask-bank.json`, seed 20261209; its case folders copied from `20261209-012312-wp-total`, renderer 0.10.0, which 0.10.3 renders alike on these homes; built with `verdict_page.py`'s main with only the bank's rule and criterion coverage skipped; subject check clean). Pairs are GPU against SunFlow, sides hidden; the GPU-alone questions came first.
 
@@ -5372,7 +5372,7 @@ Step 2: a subset bank of six questions (`%LOCALAPPDATA%\Sunroom\compare\20261209
 
 Answers: `answers-20261209-210000-light-ask.json` (copied into the run folder).
 
-Step 3 (`docs/decisions.md`, 9 Dec): IQ6 stays a fail by eye. The light transport is right (Tasks 4 and 4a), the shadows are there (Task 5a: 0.53 to 0.58 of the floor's light kept under a chair or desk), and the room is evened by the sky's light (79 to 85 % of the floor's by day). No change to the renderer and no hand-made darkening; whether the sky is too bright against the sun is a new backlog item with a source (measured clear-sky diffuse against direct illuminance), not tuned here.
+Step 3 (`docs/decisions.md`, 9 Dec): IQ6 stays a fail by eye. The light transport agrees with the independent estimate at High, Standard +1 % (BL-166; Tasks 4 and 4a), the shadows are there where they could be measured (Task 5a: 0.53 of the floor's light kept under Tiny Flat's chair and 0.58 under the office's desk; Modern Flat's chair could not be separated from the table's shade, 0.89 in a box the table also shades), and the room is evened by the sky's light (79 to 85 % of the floor's by day), the likely cause, still to be tested (BL-165). No change to the renderer and no hand-made darkening; whether the sky is too bright against the sun is a new backlog item with a source (measured clear-sky diffuse against direct illuminance), not tuned here.
 
 ## Plan 9: bounced light, BL-131 and BL-164 (Task 7, 9 Dec 2026)
 
@@ -5411,8 +5411,8 @@ smooth in the plain view; High is smoother than Standard at 4 times contrast (St
 cabinet, fridge door and table top*: High and Standard are smooth and alike; the 4 Dec render's wall has faint green-yellow patches, which the new
 High lacks. The fridge door now reads pale lavender, a cool tint, not green (a white-balance matter, not BL-131).
 
-**BL-131 closes** on this: at High (139 samples, denoised) the bounce-lit walls, the fridge and the table are smooth by eye and no blotchier than
-Standard's, which Suhayb judged smooth on the 9 Dec re-ask. The 4 Dec blotches were of renderer 0.8.x; since then the settings review (0.9.0: BL-130's
+**BL-131 closes** on this, on Claude's look at the crops: at High (139 samples, denoised) the bounce-lit walls, the fridge and the table are smooth and no blotchier than
+Standard's. Suhayb judged only Standard (smooth, the 9 Dec re-ask), not this High render. The 4 Dec blotches were of renderer 0.8.x; since then the settings review (0.9.0: BL-130's
 shorter paths) and the white point (0.10.0) have changed the picture. The caveat is that nothing measured separates the two, only the look.
 
 **BL-164: where the wall's green comes from** (`compare\bl164-20261212-000618\`). The 8 Dec diagnosis (above, "the off-locus white points
@@ -5461,8 +5461,8 @@ about 18,000 pixels in the box; the 8 Dec figures, on renderer 0.9.0 at the same
 Backlog (`docs/backlog.html`, written with `write_page_data`): **BL-132 done** (its fault, the white point ignoring a green or warm bounce, was fixed by BL-158; the
 green that is left is BL-164). **BL-164 new** (open, P2, M): the lawn adds +0.0055 Duv to Tiny Flat's back wall light, 62 % through the sun's light and 38 % through the
 sky's (Task 7's figures above); diagnosis only. **BL-107 and BL-130** name the 9 Dec re-ask (EX1 reads “about right” on three day homes, the walls show gentle shading) and
-stay in plan until P2-9's checkpoint; **BL-115** carries the outcome (the transport agrees with the independent estimate, the shadows are there, IQ6 stays a fail by eye,
-the open cause the sky's share of the floor's light) and stays in plan; **BL-131** carries Task 7's look (smooth at High; `grain` cannot judge colour blotches) and closes
+stay in plan until P2-9's checkpoint; **BL-115** carries the outcome (the transport agrees with the independent estimate at High, Standard +1 % (BL-166), the shadows are there where they could be measured, IQ6 stays a fail by eye,
+the likely cause the sky's share of the floor's light, BL-165 to test it) and stays in plan; **BL-131** carries Task 7's look (smooth at High by Claude's look, Suhayb judged only Standard; `grain` cannot judge colour blotches) and closes
 at the checkpoint. BL-107 and BL-115 were `planned` and are now `in plan`, as the plan ran. BL-131 stays `open` with no slot: it is not in P2-9's list on the roadmap, and
 the checkpoint marks it done. New, all open: **BL-165** (the sky's brightness against the sun's, against measured clear-sky daylight; P2, M; kind `records`, the page has no
 `check` kind), **BL-166** (Standard +1 % over the estimate; P3, S), **BL-167** (the bedroom floor's seam; P3, S), **BL-168** (an unknown light name falls into light

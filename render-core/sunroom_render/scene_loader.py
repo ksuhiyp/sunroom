@@ -13,7 +13,8 @@ non-ASCII paths on Windows (ruling R13's working-directory switch, needed only f
 files, is gone). Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 from pathlib import Path
@@ -22,7 +23,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import lamps, lenses, polygons, sky_factors
+from sunroom_render import ground_tiles, lamps, lenses, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
@@ -41,6 +42,8 @@ GLOW_MAP_FILE = "glow-both-sides.png"
 GLOW_MAP_SIZE = (4, 2)
 # The note when lamp planning raises (`_add_lamps`): the scene is built as `lamps.glow` 0 builds it, and says so
 LAMP_PLANNING_FAILED = "lamps: planning failed ({error}); the lamps are drawn without their glow"
+GROUND_COARSE_NOTE = ("ground: the scene is {width:.0f} x {depth:.0f} m, so the ground near it is cut in cells of {cell:g} m, "
+                      "coarser than the {asked:g} m that geometry.groundTile_m asks (at most {cap} cells, to keep the load short)")
 
 
 class LoadStopped(Exception):
@@ -70,10 +73,15 @@ class SceneStats:
     glass: bool = False
 
 
-def build_scene(pkg: Package, work: Path, config: Config,
-                should_stop: Callable[[], bool] = lambda: False) -> tuple[pyluxcore.Scene, SceneStats]:
+def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
+                light_groups: bool = False) -> tuple[pyluxcore.Scene, SceneStats]:
     """The LuxCore scene of `pkg`; its textures go under `<work>/lux/`. Raises nothing for a broken texture: the
     material keeps its base colour and a note says so.
+
+    `light_groups` (tools only: `render --light-groups`, renderer 0.10.1, BL-115) gives each light its kind's light group
+    (`_add_light_groups`), so that the film's RADIANCE_GROUP outputs read each kind's light apart. It only adds `id`
+    properties: the scene is otherwise the one built without it, and without it no light and no material gets an id that
+    renderer 0.10.0 did not give it.
 
     `should_stop()` is asked before each texture, between the steps of the lamps' planning and before each glow and bulb
     they define (`_add_lamps`), before each primitive and before the scene is parsed; when it answers yes the build ends
@@ -91,7 +99,7 @@ def build_scene(pkg: Package, work: Path, config: Config,
                                              config.tunables, notes)
     drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
     triangles, unlit, glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables,
-                                            should_stop, emitters, drawn.remainders)
+                                            should_stop, emitters, drawn.remainders, _ground_nodes(pkg), notes)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
     sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
     if sky_behind_glass:
@@ -99,6 +107,8 @@ def build_scene(pkg: Package, work: Path, config: Config,
     point_lights = _add_point_lights(props, pkg.render["lights"]["point"], config.tunables)
     ceiling_lights = _add_ceiling_lights(props, pkg.render["lights"].get("ceiling", []), config.tunables, notes)
     area_lights = _add_area_lights(scene, props, pkg.render["lights"]["area"], config.tunables, notes)
+    if light_groups:
+        _add_light_groups(props, emitters.values(), drawn.glows)
 
     if should_stop():
         raise LoadStopped
@@ -148,14 +158,18 @@ def _image_suffix(data: bytes) -> str | None:
 
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
                   texture_peaks: dict[int, tuple[float, float, float]], tunables: dict, should_stop: Callable[[], bool],
-                  emitters: dict[int, str], remainders: dict[int, np.ndarray]) -> tuple[int, bool, bool]:
+                  emitters: dict[int, str], remainders: dict[int, np.ndarray],
+                  ground_nodes: frozenset[int] = frozenset(), notes: list[str] | None = None) -> tuple[int, bool, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
     (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit, whether one
     is glass). A primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
     own, instead of `m<j>`. A primitive in `remainders` (primitive index -> triangles, from `_add_lamps`) is drawn with
     those triangles only, none when there are none: `_add_lamps` drew the rest, the ones that glow. A double-sided unlit
     primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
-    counted are the package's, copies left out.
+    counted are the package's, copies left out. A primitive of a node in `ground_nodes` is drawn cut into tiles near the
+    scene (`_tile_ground`, renderer 0.10.3) and lowered by `_lower_ground` (renderer 0.10.2): the only primitives whose
+    geometry is not the package's; a note goes in `notes` when a scene so big that the tiling would cost too much
+    has its ground cut coarser than `geometry.groundTile_m` asks (`_tile_ground`).
 
     UVs go in as glTF has them, v unflipped: LuxCore's image maps put t = 0 at the top row of the image file, as glTF's
     v = 0 is (measured: the quadrant texture of test_texture_is_upright lands upright only this way; a `1 - v` turned
@@ -167,12 +181,16 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     glass_materials: set[str] = set()
     triangles = 0
     unlit = glass = False
+    tiles = _tile_ground(gltf, ground_nodes, tunables["geometry"]["groundTile_m"], should_stop,
+                         [] if notes is None else notes)
     for index, prim in enumerate(gltf.primitives):
         if should_stop():
             raise LoadStopped
         if len(prim.indices) == 0:
             continue
         triangles += len(prim.indices)
+        if prim.node in ground_nodes:
+            prim = _lower_ground(tiles.get(index, prim), tunables["geometry"]["groundGap_m"])
         if index in remainders:  # a lamp's glowing triangles are drawn apart (`_add_lamps`); the package is not changed
             prim = replace(prim, indices=remainders[index])
             if len(prim.indices) == 0:
@@ -199,6 +217,71 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
             if materials[prim.material].get("doubleSided", False):
                 _add_reversed_copy(scene, props, index, prim, material, tunables)
     return triangles, unlit, glass
+
+
+def _ground_nodes(pkg: Package) -> frozenset[int]:
+    """The glTF nodes that are the ground (contract G3): every node marked `extras.sh3d.type = "ground"`, as the exporter
+    marks it, and the node `environment.ground.node` names (a package that has either one)."""
+    nodes = {index for index, node in enumerate(pkg.gltf.json.get("nodes", []))
+             if node.get("extras", {}).get("sh3d", {}).get("type") == "ground"}
+    named = pkg.render.get("environment", {}).get("ground", {}).get("node")
+    if isinstance(named, int):
+        nodes.add(named)
+    return frozenset(nodes)
+
+
+def _tile_ground(gltf: Gltf, ground_nodes: frozenset[int], tile_m: float, should_stop: Callable[[], bool],
+                 notes: list[str]) -> dict[int, Primitive]:
+    """The ground's primitives (primitive index -> primitive) cut into tiles by `ground_tiles.tile_ground`, the cell
+    `tile_m` / 2, over the box of everything that is not the ground: no edge of a ground triangle within the scene is longer
+    than `tile_m`. Empty when `tile_m` is 0 or less (the setting is off: the ground as the package has it), when there is no
+    ground, or when nothing else is in the scene.
+
+    The contract's ground is a square of 1E5 m, and the GPU's float32 triangle test on one that size is coarse by about 12 mm
+    (a hit's error is about the operand's size, the edge plus the ray's length, times 2^-23), more than the 1 mm it lies
+    under the floor (G3): a ray at the floor can hit it, and the floor's `ALBEDO` and bounced light came out wrong (BL-115,
+    Plan 9 Task 4). Small triangles there keep the error far under that millimetre (`geometry.groundTile_m`,
+    `docs/decisions.md`, 9 Dec 2026); the ground's top and outline are the package's.
+
+    A scene so big that the grid would pass `ground_tiles.MAX_NEAR_CELLS` cells gets bigger cells (the cost of the
+    tiling is quadratic in the box), and a note says so. `should_stop()` is asked for every face; yes ends the load with
+    `LoadStopped`."""
+    if tile_m <= 0 or not ground_nodes:
+        return {}
+    ground = {index: prim for index, prim in enumerate(gltf.primitives) if prim.node in ground_nodes and len(prim.indices)}
+    box = ground_tiles.scene_box(gltf.primitives, ground_nodes)
+    if not ground or box is None:
+        return {}
+
+    def check() -> None:
+        if should_stop():
+            raise LoadStopped
+
+    tiles, cell = ground_tiles.tile_ground(ground, box, tile_m, check)
+    if cell > tile_m / 2:
+        width, depth = box[1] - box[0]
+        notes.append(GROUND_COARSE_NOTE.format(width=width, depth=depth, cell=cell, asked=tile_m / 2,
+                                               cap=ground_tiles.MAX_NEAR_CELLS))
+    return tiles
+
+
+def _lower_ground(prim: Primitive, gap_m: float) -> Primitive:
+    """`prim` (the ground) moved down along Z of frame C so that its highest vertex is at -`gap_m`, nothing else changed.
+    One already at or below that is returned as it is, as is one with no vertex.
+
+    `geometry.groundGap_m` is where the ground's top goes: 1 mm, the contract's (G3), so that this changes nothing, since
+    renderer 0.10.3 (the ground is tiled, `_tile_ground`). Renderer 0.10.2 drew it 3 cm down, because the float32 triangle
+    test on a ground of 1E5 m cannot tell a hit on the floor from one on a ground 1 mm under it; that moved the seal under
+    some homes' floors away (the bedroom came out 1.7 stops brighter by day, `docs/phase2-log.md`, Plan 9 Task 4a). The key
+    and this code stay for a fallback; the package, which the exporter writes, is not changed."""
+    if len(prim.positions) == 0:
+        return prim
+    top = float(prim.positions[:, 2].max())
+    if top <= -gap_m:
+        return prim
+    positions = prim.positions.copy()
+    positions[:, 2] = (prim.positions[:, 2].astype(np.float64) - (top + gap_m)).astype(np.float32)
+    return replace(prim, positions=positions)
 
 
 def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict], texture_files: dict[int, Path],
@@ -517,6 +600,16 @@ SKY_MARKER_RADIANCE = 1e-4
 SKY_MARKER2_LIGHT = "skymark2"
 SKY_MARKER2_GROUP = 2
 GLOW_GROUP = 3
+# The light groups of `render --light-groups` (`_add_light_groups`, BL-115; tools only), after the three above: the film's
+# RADIANCE_GROUP output of each is that kind's light alone, so the six outputs (`LIGHT_GROUPS`) add up to the film's RGB, less
+# the two sky markers' 1e-4 where they are. 0, LuxCore's default group, keeps what no kind claims (an unlit panel's faint
+# emission). Eight groups in all, LuxCore's most (FILM_MAX_RADIANCE_GROUP_COUNT, 2.10).
+SUN_GROUP = 4
+SKY_GROUP = 5
+LAMP_GROUP = 6
+CEILING_GROUP = 7
+LIGHT_GROUPS = {"room": 0, "glow": GLOW_GROUP, "sun": SUN_GROUP, "sky": SKY_GROUP, "lamps": LAMP_GROUP,
+                "ceiling": CEILING_GROUP}
 
 
 def _add_sky_texture(props: pyluxcore.Properties, texture: dict, elevation: float | None, gltf: Gltf, lux: Path,
@@ -581,6 +674,36 @@ def _add_sky_behind_glass(props: pyluxcore.Properties, stop_glass: Sequence[str]
         if props.IsDefined(f"{obj}.material") and props.Get(f"{obj}.material").GetString() in glass:
             _set(props, {f"{obj}.id": STOP_GLASS_ID})
     _set(props, {f"scene.materials.{name}.emission.id": GLOW_GROUP for name in glows})
+
+
+def _add_light_groups(props: pyluxcore.Properties, mesh_lights: Iterable[str], glows: Iterable[str]) -> None:
+    """The light group of each kind of light (`render --light-groups`; BL-115), added to `props` after the loader has
+    declared every light, and only `id` properties of the lights and of the emitting materials:
+
+    - the sun (`sun`): `SUN_GROUP`; the physical sky (`sky`, LuxCore's `sky2`) and the sky picture's light
+      (`SKY_TEXTURE_LIGHT`): `SKY_GROUP`; the sky markers keep their own, `SKY_MARKER_GROUP` and `SKY_MARKER2_GROUP`;
+    - the point lights `p<i>` and the materials of the mesh lights `e<n>_<i>` (`mesh_lights`, `emission.id`): `LAMP_GROUP`;
+    - the ceiling lights, the spheres `c<i>` and, in a package of renderer 0.2.0, the polygons' materials `c<i>`:
+      `CEILING_GROUP`;
+    - the lamps' glows `g<p>` and `b<k>` (`glows`, `emission.id`): `GLOW_GROUP`, which `_add_sky_behind_glass` sets as well, to
+      the same value, where the sky behind the glass is read."""
+    for light in props.GetAllUniqueSubNames("scene.lights"):
+        name = light.rsplit(".", 1)[1]
+        if name == "sun":
+            group = SUN_GROUP
+        elif name in ("sky", SKY_TEXTURE_LIGHT):
+            group = SKY_GROUP
+        elif re.fullmatch(r"p\d+", name):
+            group = LAMP_GROUP
+        elif re.fullmatch(r"c\d+", name):
+            group = CEILING_GROUP
+        else:  # the sky markers
+            continue
+        _set(props, {f"{light}.id": group})
+    emitting = {name: LAMP_GROUP for name in mesh_lights} | {name: GLOW_GROUP for name in glows}
+    emitting |= {name.rsplit(".", 1)[1]: CEILING_GROUP for name in props.GetAllUniqueSubNames("scene.materials")
+                 if re.fullmatch(r"c\d+", name.rsplit(".", 1)[1])}
+    _set(props, {f"scene.materials.{name}.emission.id": group for name, group in emitting.items()})
 
 
 def _add_point_lights(props: pyluxcore.Properties, lights: list[dict], tunables: dict) -> int:

@@ -4754,3 +4754,721 @@ samples `MATERIAL_ID` misses part of the glass (0.58 at 4 samples, 0.83 to 0.89 
 the missed pixels would decide W. The plan's runs and Suhayb's pairs predate it; at Standard the raw flag already read
 about 1.0 on the GPU, so their figures stand within the Draft-against-High spread above. The contract and CLAUDE.md
 named the output `MATERIAL_ID_MASK`: it is `MATERIAL_ID` (UINT), the mask being the unlit layer's.
+
+
+## Plan 9: bounced light, the test room (9 Dec 2026)
+
+BL-115, Tasks 1 to 4 of the plan `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md`: does LuxCore draw the contact
+shadow under a table, as an independent estimate of the same room says it should be drawn. Tool: `render-core/tools/bounce_room.py`
+(`run`, `sweep`), estimate: `render-core/tools/bounce_estimate.py`. Renderer 0.10.1, installed on Windows on 9 Dec with
+`install_windows.sh` (its `hello` says `0.10.1`; RTX 3070 Ti, driver 621.47, LuxCore 2.10.1; the GPU under 20 % busy before each
+render, `nvidia-smi`); the CPU runs are from `render-core/.venv` (WSL).
+
+**The room.** A closed box 4 × 4 × 2.6 m, a table in the middle (top 1 × 1 m, 3 cm thick, upper face at 0.75 m, no legs), two
+floor probes of 10 × 10 cm: one under the table at (2.0, 2.0), one in the open at (3.2, 2.0). Camera at (0.6, 2.0, 0.35), 14°
+wide, pitched at the floor between the probes. Two lightings of the same 400 W: `ceiling` (the whole ceiling is one mesh light
+facing down; walls and table black, floor albedo 0.5: only direct light reaches the floor) and `bounce` (a 3.6 × 0.2 m strip
+facing up behind a ledge that hides it from the floor; every surface, the floor too, albedo 0.85 = `materials.albedoCap`: all
+light reaches the floor after one or more bounces). Sun off, no sky, no point light. 640 × 480 (ruling R3: at 320 × 240 the open
+probe is 5 px tall); the probe boxes are `probe_boxes` of the package, under (233, 406, 407, 450), open (272, 131, 368, 143) (x0, y0, x1, y1).
+
+**What is compared.** The probe's irradiance is (direct + indirect) ÷ albedo, per pixel, the mean over the box (ruling R2: LuxCore
+files the BSDF-sampled hits of an area light under `INDIRECT_DIFFUSE`, so `direct` alone misses part of the ceiling light's own
+light; the direct-only ratio is in the tables for information, 0.166 against 0.144 under the ceiling light). The ratio is under ÷
+open. Each row of a table is 4 renders (seeds 1 to 4) with `--measure --no-denoise` at the preset's halts: Standard
+(`maxPathDepth` 12) or High (16), the shipped `render.radianceClamp`/`radianceClampNight` (90000) or both at 0 (`--tunables`). The
+estimates: the ceiling lighting against `analytic_ceiling_ratio` (0.14427; the exact value, its standard error 0) and, in the last
+column, the path-traced `estimate` (2,000,000 paths per probe, seed 1); the bounce lighting against `estimate` at the preset's depth
+(the verdict) and, in the last column, uncapped. The path-traced ceiling ratio is 0.1441 ± 0.0002 at every depth (walls and table
+are black, so nothing returns); the bounce estimate is 0.7530 ± 0.0032 at depth 12, 0.7861 ± 0.0027 at depth 16 and 0.8039 ±
+0.0032 uncapped. A verdict is `agree` when |mean − estimate| is at most 2 × √(SD²/n + SE²), else `differs`; `gap` is
+|mean − estimate| in units of that bar (1 or less agrees). The analytic shadow uses the convex hull of all 8 corners of the table
+box projected onto the ceiling plane (the 3 cm thick top's side faces shade the open probe; verified by quadrature in Task 2's
+review). With the pixel centres' floor points of the two boxes in place of the squares, the analytic ratio is 0.14424 against
+0.14427: the box's footprint is not a source of the differences below.
+
+**Run folders** (`%LOCALAPPDATA%\Sunroom\compare\`): `bounce-room-20261209-145651` (GPU) and `bounce-room-20261209-145651-cpu`
+(CPU), each with `report.json` (32 renders, 8 summary rows, the estimates), `estimates.json`, the packages and, per render,
+`result.json`, `renderer.log`, `final.npz` and `measure.npz` (`.exr`, preview, `lux` and the scene copy deleted afterwards).
+The diagnostics below: `bounce-room-sweep-20261209-151029` and `...-cpu` (`sweep.json`), `bounce-room-offdiag-20261209-153012` and
+`bounce-room-deepground-20261209-153530` (`report.json`; their `.npz` and `final.png` deleted afterwards, C: had 12 GB free).
+
+### GPU (OptiX), 32 renders
+
+| lighting | preset | clamp | LuxCore mean ± SD | against | estimate | gap (bars) | verdict | other estimate: gap, verdict | direct only | samples | s/render |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.1443 ± 0.0003 | analytic | analytic 0.1443 | 0.30 | **agree** | path-traced 0.1441 ± 0.0002: 0.54, agree | 0.1665 ± 0.0003 | 86 | 3.5 |
+| ceiling | standard | off | 0.1444 ± 0.0002 | analytic | analytic 0.1443 | 0.68 | **agree** | path-traced 0.1441 ± 0.0002: 0.67, agree | 0.1665 ± 0.0003 | 97 | 3.4 |
+| ceiling | high | shipped | 0.1444 ± 0.0003 | analytic | analytic 0.1443 | 0.45 | **agree** | path-traced 0.1441 ± 0.0002: 0.62, agree | 0.1665 ± 0.0003 | 158 | 4.4 |
+| ceiling | high | off | 0.1444 ± 0.0002 | analytic | analytic 0.1443 | 0.56 | **agree** | path-traced 0.1441 ± 0.0002: 0.65, agree | 0.1666 ± 0.0002 | 158 | 4.4 |
+| bounce | standard | shipped | 0.6824 ± 0.0027 | estimate | depth 12: 0.7530 ± 0.0032 | 10.13 | **differs** | uncapped 0.8039 ± 0.0032: 17.23, differs | none (strip hidden) | 74 | 5.4 |
+| bounce | standard | off | 0.6837 ± 0.0018 | estimate | depth 12: 0.7530 ± 0.0032 | 10.41 | **differs** | uncapped 0.8039 ± 0.0032: 17.84, differs | none (strip hidden) | 68 | 5.1 |
+| bounce | high | shipped | 0.7097 ± 0.0089 | estimate | depth 16: 0.7861 ± 0.0027 | 7.36 | **differs** | uncapped 0.8039 ± 0.0032: 8.54, differs | none (strip hidden) | 128 | 8.6 |
+| bounce | high | off | 0.7075 ± 0.0074 | estimate | depth 16: 0.7861 ± 0.0027 | 8.64 | **differs** | uncapped 0.8039 ± 0.0032: 9.81, differs | none (strip hidden) | 133 | 8.8 |
+
+### CPU (PATHCPU), 32 renders
+
+| lighting | preset | clamp | LuxCore mean ± SD | against | estimate | gap (bars) | verdict | other estimate: gap, verdict | direct only | samples | s/render |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.1441 ± 0.0001 | analytic | analytic 0.1443 | 1.27 | **differs** | path-traced 0.1441 ± 0.0002: 0.04, agree | 0.1660 ± 0.0002 | 68 | 5.9 |
+| ceiling | standard | off | 0.1440 ± 0.0001 | analytic | analytic 0.1443 | 1.76 | **differs** | path-traced 0.1441 ± 0.0002: 0.03, agree | 0.1659 ± 0.0001 | 67 | 5.6 |
+| ceiling | high | shipped | 0.1441 ± 0.0002 | analytic | analytic 0.1443 | 1.00 | **agree** | path-traced 0.1441 ± 0.0002: 0.07, agree | 0.1660 ± 0.0002 | 130 | 10.8 |
+| ceiling | high | off | 0.1441 ± 0.0001 | analytic | analytic 0.1443 | 1.36 | **differs** | path-traced 0.1441 ± 0.0002: 0.12, agree | 0.1660 ± 0.0001 | 131 | 10.7 |
+| bounce | standard | shipped | 0.7628 ± 0.0122 | estimate | depth 12: 0.7530 ± 0.0032 | 0.71 | **agree** | uncapped 0.8039 ± 0.0032: 2.99, differs | none (strip hidden) | 65 | 11.5 |
+| bounce | standard | off | 0.7601 ± 0.0143 | estimate | depth 12: 0.7530 ± 0.0032 | 0.45 | **agree** | uncapped 0.8039 ± 0.0032: 2.78, differs | none (strip hidden) | 64 | 11.4 |
+| bounce | high | shipped | 0.7834 ± 0.0104 | estimate | depth 16: 0.7861 ± 0.0027 | 0.24 | **agree** | uncapped 0.8039 ± 0.0032: 1.67, differs | none (strip hidden) | 128 | 24.1 |
+| bounce | high | off | 0.7832 ± 0.0110 | estimate | depth 16: 0.7861 ± 0.0027 | 0.24 | **agree** | uncapped 0.8039 ± 0.0032: 1.62, differs | none (strip hidden) | 128 | 22.7 |
+
+**Verdicts.** Ceiling lighting: GPU, all 4 rows agree (gaps 0.30 to 0.68); CPU, 1 of 4 agrees (High with the shipped clamp, gap
+1.00) and 3 differ (gaps 1.27, 1.76 and 1.36), by 0.0002 to 0.0003 of a ratio of 0.1443 (0.15 to 0.2 %), against a spread of the 4
+seeds of 0.0001 to 0.0002; each CPU row agrees with the path-traced estimate (gaps 0.03 to 0.12). Coordinator ruling R5: the ceiling
+lighting's check passes. GPU 4 of 4 agree; the CPU's 0.15 to 0.2 % offsets are against a bar made only of the seeds' SD (about 0.0001),
+the analytic estimate's SE being 0, and the pixel footprint alone moves the analytic ratio from 0.14427 to 0.14424; every CPU row agrees
+with the path-traced estimate. Bounce lighting: CPU, all 4 rows agree at the preset's depth (gaps 0.24 to 0.71), on the ratio (its
+absolute level is 9 to 11 % above the estimate's, unexplained, BL-170); against the uncapped estimate the CPU's Standard rows differ (2.99, 2.78) and its
+High rows differ (1.67, 1.62). GPU, all 4 rows differ at the preset's depth: the render's ratio is 0.07 to 0.08 below the estimate
+(gaps 7.36 to 10.41; 0.682 against 0.753 at Standard, 0.710 against 0.786 at High, about 9 % low). The clamp at 0 and the shipped
+clamp read alike on both devices (the largest difference of two means is 0.003 on the CPU and 0.002 on the GPU, inside the spread
+of the seeds), and the comparison says nothing about the clamp: it did not act in this room. The largest pixel of any stored
+`measure.npz` is 17.8 (ceiling lighting, `direct`, GPU; 17.0 CPU) and 359.6 (bounce lighting, `indirect`, GPU; 436.3 CPU), against
+the clamp's 90000; a pixel is the mean of 64 to 158 samples, so one sample at the clamp would have added at least 570 to its pixel.
+Nothing here tells how the clamp acts in a real home. The direct-only ratio is not used by a verdict; under the bounce lighting the direct layer is 0 on both probes.
+Times (the command's wall time, process start included): GPU 3.4 to 3.5 s (Standard) and 4.4 s (High) per render under the
+ceiling light, 5.1 to 5.4 s and 8.6 to 8.8 s under the bounce lighting, 68 to 158 samples; CPU 5.6 to 5.9 s and 10.7 to 10.8 s,
+11.4 to 11.5 s and 22.7 to 24.1 s, 64 to 131 samples.
+
+### Diagnostics after the GPU rows differed
+
+*The path depth.* `bounce_room.py sweep`: the bounce lighting at the Standard preset with `presets.standard.maxPathDepth` set from
+2 to 48 (`--tunables`), 4 seeds each, against the estimate at the same depth (500,000 paths; the last two columns are the
+render's mean irradiance, direct + indirect ÷ albedo, over the estimate's irradiance for an emitter of radiance 1, under and open).
+At depth 2 neither device puts any light on the open probe, which the estimate does: the two depth conventions differ at the low
+end (the estimate's depth counts the diffuse vertices from the emitter, depth 1 being the light straight onto the floor). The sweep's estimates are separate from
+the main runs' (500,000 paths against 2,000,000: depth 12 reads 0.7459 ± 0.0059 here, 0.7530 ± 0.0032 above).
+
+| path depth | estimate (500,000 paths) | GPU mean ± SD | GPU gap, verdict | CPU mean ± SD | CPU gap, verdict | GPU irradiance / estimate (under, open) | CPU irradiance / estimate (under, open) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | 0.1919 ± 0.0070 | no light on the open probe | dark | no light on the open probe | dark | 0, 0 | 0, 0 |
+| 3 | 0.3909 ± 0.0096 | 0.1858 ± 0.0062 | 10.12, differs | 0.1808 ± 0.0087 | 9.92, differs | 248, 522 | 246, 532 |
+| 4 | 0.5056 ± 0.0097 | 0.3579 ± 0.0119 | 6.47, differs | 0.3982 ± 0.0153 | 4.33, differs | 352, 497 | 408, 519 |
+| 5 | 0.5610 ± 0.0075 | 0.4568 ± 0.0048 | 6.60, differs | 0.5041 ± 0.0081 | 3.33, differs | 506, 622 | 592, 659 |
+| 6 | 0.6235 ± 0.0081 | 0.5276 ± 0.0049 | 5.67, differs | 0.5835 ± 0.0088 | 2.17, differs | 539, 637 | 648, 693 |
+| 8 | 0.6847 ± 0.0063 | 0.6091 ± 0.0053 | 5.56, differs | 0.6790 ± 0.0091 | 0.37, agree | 611, 687 | 757, 764 |
+| 12 | 0.7459 ± 0.0059 | 0.6836 ± 0.0017 | 5.20, differs | 0.7613 ± 0.0111 | 0.95, agree | 648, 707 | 840, 823 |
+| 16 | 0.7727 ± 0.0045 | 0.7073 ± 0.0015 | 7.11, differs | 0.7900 ± 0.0113 | 1.20, differs | 648, 708 | 870, 851 |
+| 24 | 0.7944 ± 0.0050 | 0.7229 ± 0.0052 | 6.34, differs | 0.8132 ± 0.0123 | 1.19, differs | 638, 702 | 890, 869 |
+| 48 | 0.7933 ± 0.0059 | 0.7289 ± 0.0109 | 4.02, differs | 0.8197 ± 0.0106 | 1.67, differs | 631, 687 | 896, 868 |
+
+*The ground.* The scene contract's ground (G3) is a square of 1E5 m whose top is 1 mm below the floor. In the GPU renders the
+`ALBEDO` layer over the probe boxes is not the floor's (seed 1, Standard, shipped clamp): the box under the table reads a mean of
+0.4716 (SD 0.0265) for a floor of 0.5, and 0.7908 (SD 0.0474) for 0.85 in the bounce room, the open box 0.4994 and 0.8486; the CPU
+reads 0.5 and 0.85 in both boxes (SD 0). The same 32 renders on the GPU with the ground plane 1 m below the floor instead of 1 mm (a package outside the contract; the
+estimates reused; `bounce-room-deepground-20261209-153530`; made then by a scratch script that moved the ground quad of the `.glb`,
+and repeatable with the committed tool as `bounce_room.py run --out FOLDER --device gpu --estimates ESTIMATES.json --ground-gap 1.0`,
+`make_room(..., ground_gap=1.0)`; `ground_gap` is the metres from the floor's top to the ground's top, default 0.001, contract G3's, and
+moves the `.glb`'s ground node only, the JSON keeping the schema's `topElevation_m` -0.001; a render folder holding a render of another
+`.glb` is refused, so a run with another gap takes a new `--out`): the albedo layer is exactly 0.5
+and 0.85 over both boxes, the bounce room's mean irradiance (Standard, shipped clamp; open, under) is 78.9 and 60.0 against the
+CPU's 79.7 and 60.8 and the 1 mm ground's 68.8 and 46.9, and the verdicts are:
+
+| lighting | preset | clamp | GPU mean ± SD | against | gap, verdict |
+| --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.1443 ± 0.0002 | 0.1443 | 0.31, agree |
+| ceiling | standard | off | 0.1444 ± 0.0002 | 0.1443 | 0.50, agree |
+| ceiling | high | shipped | 0.1443 ± 0.0002 | 0.1443 | 0.31, agree |
+| ceiling | high | off | 0.1445 ± 0.0001 | 0.1443 | 1.54, differs |
+| bounce | standard | shipped | 0.7606 ± 0.0024 | 0.7530 | 1.11, differs |
+| bounce | standard | off | 0.7602 ± 0.0023 | 0.7530 | 1.06, differs |
+| bounce | high | shipped | 0.7878 ± 0.0106 | 0.7861 | 0.14, agree |
+| bounce | high | off | 0.7889 ± 0.0082 | 0.7861 | 0.28, agree |
+
+*The diagonal.* The under probe at (2, 2) lies on the diagonal of the floor's two triangles. The probes moved to (2.0, 2.25) and
+(3.2, 2.25) (`--under 2.0,2.25 --open 3.2,2.25`; GPU, 1 mm ground; `bounce-room-offdiag-20261209-153012`; the analytic ceiling
+ratio is 0.2883 there) leave the GPU's bounce rows differing, and the under box's albedo still reads a mean of 0.4729 (SD 0.0250)
+under the ceiling light:
+
+| lighting | preset | clamp | GPU mean ± SD | against | gap, verdict |
+| --- | --- | --- | --- | --- | --- |
+| ceiling | standard | shipped | 0.2872 ± 0.0005 | 0.2883 | 2.32, differs |
+| ceiling | standard | off | 0.2873 ± 0.0005 | 0.2883 | 1.87, differs |
+| ceiling | high | shipped | 0.2873 ± 0.0004 | 0.2883 | 2.35, differs |
+| ceiling | high | off | 0.2873 ± 0.0003 | 0.2883 | 3.16, differs |
+| bounce | standard | shipped | 0.6388 ± 0.0146 | 0.7307 | 5.79, differs |
+| bounce | standard | off | 0.6388 ± 0.0146 | 0.7307 | 5.79, differs |
+| bounce | high | shipped | 0.6779 ± 0.0140 | 0.7619 | 5.51, differs |
+| bounce | high | off | 0.6779 ± 0.0115 | 0.7619 | 6.44, differs |
+
+Two earlier attempts, with the under probe at (2.0, 2.3) and at (1.8, 2.0), had probe boxes outside the 640 × 480 image (the camera
+aims at the midpoint of the probes) and were deleted; `check_boxes` now refuses such a box.
+
+*Absolute irradiance.* At the Standard preset the bounce room's mean irradiance (direct + indirect ÷ albedo; under, open) is, for the
+same light: CPU 60.8, 79.7; GPU with the 1 mm ground 46.9, 68.8; GPU with the ground 1 m down 60.0, 78.9. The estimate, scaled by the
+ceiling-lit room's 33.7 (CPU) to 34.0 (GPU) and by the two emitters' areas (16 m² ÷ 0.72 m²), gives 55 to 56 and 73 to 74 at depth 12:
+the CPU is 9 to 11 % above that, the deep-ground GPU run 7 to 8 % above, the 1 mm GPU run 6 to 15 % below. In the sweep the CPU's
+irradiance over the estimate's rises with the depth (757 and 764 at depth 8, 896 and 868 at depth 48): the CPU and the estimate
+agree on the ratio at depths 8 and 12, not on the level (backlog: BL-170).
+
+
+## Plan 9: bounced light, the ground below the floor (Task 4a, 9 Dec 2026)
+
+*This section's 3 cm gap (renderer 0.10.2) is superseded by the tiling of renderer 0.10.3, below: the ground is back at 1 mm.*
+
+BL-115, Task 4a of `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md` (Suhayb's ruling, 9 Dec 2026, “yes”, fix 1). On the
+GPU the floor's `ALBEDO` and bounced light are wrong because of the contract's ground (G3: 1E5 m square, top 1 mm under the floor). The
+renderer now draws the ground `geometry.groundGap_m` under the floor (renderer **0.10.2**; the exporter and the package are unchanged).
+
+**The cause, measured.** `ALBEDO` over the two probe boxes with the 1 mm ground (Standard, 8 renders per lighting, shipped clamp and
+off): under the table 0.4904 (SD 0.0070, lowest pixel 0.4497) for the ceiling room's floor of 0.5 and 0.8096 (SD 0.0302, lowest 0.6335)
+for the bounce room's 0.85; in the open 0.4998 (SD 0.0006) and 0.8491 (SD 0.0029). With the ground 3 mm or more below, every pixel is the
+floor's, to float noise (SD at most 3 × 10⁻⁷).
+
+**The sweep (step 1; GPU, the installed 0.10.1).** `bounce_room.py run --device gpu --presets standard --seeds 4 --ground-gap G
+--estimates ...\bounce-room-20261209-145651\estimates.json` for G = 1, 3, 10, 30, 100 mm, one folder each
+(`compare\bounce-room-gap-<G>-20261209-163051` to `-163557`; the GPU under 6 % busy before each render); then the same folders again with
+`--presets standard,high` (the High rows added, the Standard ones read from `result.json`). The 1 m row is Task 4's deep-ground run
+(`bounce-room-deepground-20261209-153530`). Each cell is the 4-seed mean, then the gap in bars and the verdict (`agree` is a gap of 1 or
+less). The albedo SD is the largest, over the 32 renders and both probes, of the SD of `ALBEDO` over the box.
+
+| ground gap | ALBEDO SD | bounce Standard shipped | bounce Standard off | bounce High shipped | bounce High off | ceiling Standard shipped | ceiling Standard off | ceiling High shipped | ceiling High off |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 mm | 3.0e-02 | 0.6832, 10.08 differs | 0.6836, 10.44 differs | 0.7078, 7.12 differs | 0.7081, 6.84 differs | 0.1443, 0.26 agree | 0.1443, 0.19 agree | 0.1444, 0.52 agree | 0.1444, 0.42 agree |
+| 3 mm | 3.0e-07 | 0.7435, 1.40 differs | 0.7412, 1.39 differs | 0.7675, 2.21 differs | 0.7697, 1.34 differs | 0.1444, 0.93 agree | 0.1445, 1.54 differs | 0.1444, 0.54 agree | 0.1446, 5.28 differs |
+| 10 mm | 2.6e-07 | 0.7610, 1.20 differs | 0.7602, 1.06 differs | 0.7875, 0.13 agree | 0.7899, 0.36 agree | 0.1444, 0.72 agree | 0.1444, 1.01 differs | 0.1444, 0.60 agree | 0.1444, 1.08 differs |
+| 30 mm | 2.3e-07 | 0.7604, 0.99 agree | 0.7613, 1.14 differs | 0.7883, 0.18 agree | 0.7884, 0.23 agree | 0.1444, 0.89 agree | 0.1443, 0.31 agree | 0.1444, 0.35 agree | 0.1444, 0.49 agree |
+| 100 mm | 2.0e-07 | 0.7607, 0.76 agree | 0.7610, 1.17 differs | 0.7880, 0.19 agree | 0.7869, 0.07 agree | 0.1444, 0.69 agree | 0.1444, 0.69 agree | 0.1445, 1.39 differs | 0.1443, 0.17 agree |
+| 1 m (Task 4) | not kept | 0.7606, 1.11 differs | 0.7602, 1.06 differs | 0.7878, 0.14 agree | 0.7889, 0.28 agree | 0.1443, 0.31 agree | 0.1444, 0.50 agree | 0.1443, 0.31 agree | 0.1445, 1.54 differs |
+
+*Reading it.* The albedo layer is exact from 3 mm. The probe ratio is not: at 3 mm it is still 2.3 % under its plateau (Standard 0.7435 and
+0.7412 against 0.7604 to 0.7613), and from 10 mm up it is the same number, to its noise, at every gap to 1 m: the plateau. So the
+ground disturbs the light of the floor a little farther than its albedo, which is why the albedo SD alone would pick 3 mm. The
+float32 bound for comparison: a hit's error is about (the operand's size: the edge plus the ray's length, or the distance from
+the origin) × 2⁻²³, which for the ground's 1E5 m is 1E5 × 2⁻²³ ≈ 12 mm; 6 mm is its half-size, 5E4 m.
+
+*The verdicts, and why the High rows decide.* The Standard bounce rows (depth 12, estimate 0.7530 ± 0.0032, 2M paths) never agree
+at any gap, 1 m included (1.06 to 1.20 bars from 10 mm on, but for the shipped row at 30 mm, 0.99, and at 100 mm, 0.76): the GPU sits 1.0 %
+above the estimate at depth 12 at every gap from 10 mm to 1 m, and the CPU's Standard ratio does too (0.7613 ± 0.0111, Task 4's sweep).
+That is not the ground. A second estimate of 16M paths (four seeds of 4M, seeds 11 to 14: bounce depth 12 gives **0.7525 ± 0.0012**,
+ceiling 0.14444 ± 0.00008) has the same mean, so the offset is real and the estimate's own error is not the cause; against it the
+Standard rows from 10 mm on are 1.8 to 2.8 bars away, but for the shipped row at 100 mm (0.99, SD 0.0079). At depth 16 (High) the estimate and the GPU agree at 1 m (0.7878 and 0.7889
+against 0.7861), and so they do from 10 mm: 0.7875 and 0.7899 at 10 mm, gaps 0.13 and 0.36; 0.7883 and 0.7884 at 30 mm; 0.7880 and
+0.7869 at 100 mm. At 3 mm they do not (2.21 and 1.34). **The onset is read on the High rows: 10 mm; the next swept value above it is
+30 mm**, 5 times the float32 bound. (Read on the Standard shipped row alone, which agrees from 30 mm, the rule gives 30 mm as the
+onset and 100 mm as the gap; the Standard `off` row has no onset at all.) The ceiling verdicts move between `agree` and `differs` by
+0.0001 on a mean of 0.1444 (SD 0.0001): the analytic ratio is 0.14427 and every ceiling mean from 1 mm to 1 m is 0.1443 to 0.1446:
+noise against a bar of about 0.0001, not a function of the gap. **`geometry.groundGap_m` is 0.03.** The Standard residual (+1 % at depth
+12) is open: it belongs with the estimator and LuxCore's depth counting, not with this task.
+
+**Implementation (steps 3 to 6).** `scene_loader._add_geometry` hands every primitive of a ground node to `_lower_ground` before it
+goes to `DefineMesh`; the ground nodes are `_ground_nodes(pkg)`: every glTF node with `extras.sh3d.type = "ground"` (as the exporter
+marks it) and the node `environment.ground.node` names (the fixtures, and `bounce_room`, have only that). A ground whose highest
+vertex is above −`groundGap_m` has its Z (frame C: the glb's vertices are already composed to it) lowered so that it is at −`groundGap_m`;
+one at or below it, or none, is drawn as it is; nothing else moves. Tests `render-core/tests/test_ground_gap.py` read the meshes back
+from the LuxCore scene (`Scene.SaveMesh`): `test_the_ground_top_is_at_the_gap`, `test_the_gap_is_the_tunable`,
+`test_the_ground_is_found_by_its_extras`, `test_a_ground_already_lower_stays`, `test_a_package_with_no_ground_renders`,
+`test_the_room_renders_as_before_above_the_floor`. Before the change three of the six failed (the ground top read −0.001 for −0.03);
+after, all pass. Full suite (`render-core/tests plugin/tools`): 1731 passed. `plugin`: `./gradlew test` passes with the new tunable
+packed (`generateExportConfig`); `python3 plugin/tools/settings_ledger.py` is silent (the ledger's record: group 1, the sweep its source).
+
+**The test room on 0.10.2 (step 7).** The renderer installed (`install_windows.sh`, `hello` 0.10.2); `bounce_room.py run --device gpu`,
+default package (ground at −0.001 in it; the renderer lowers it), `compare\bounce-room-0102-20261209-165946`: `ALBEDO` exactly 0.5 and
+0.85 in both boxes (SD 2 × 10⁻⁷). Verdicts (the mean, the gap in bars): ceiling Standard 0.1444, 1.03 differs (shipped) and 0.1443, 0.13
+agree (off); ceiling High 0.1444, 2.23 differs and 0.1444, 1.73 differs (noise at the 0.0001 level, as at every gap); bounce Standard
+0.7603, 1.07 differs and 0.7602, 1.06 differs (the 1 m ground's were 1.11 and 1.06); bounce High 0.7874, 0.14 agree and 0.7867, 0.06
+agree. The plan expected `agree` on all four bounce rows and the ceiling: the two Standard bounce rows and three ceiling rows do not,
+by the margins they did not agree by at 1 m or at any gap from 10 mm.
+
+**The real homes (step 8).** `compare.py --cases-root ...\settings-20261206-211743\packages --tag ground-gap` on the installed 0.10.2,
+RTX 3070 Ti, Standard, 30 cases, `compare\20261209-170321-ground-gap` (slimmed to 2.3 GB; C: had 14 GB free before it and 10 GB after),
+against 0.10.0's `20261209-012312-wp-total` (the same packages, the same hashes). W per case, then the Δuv between them and the change
+of the meter's reading in stops (`log2(new / previous)` of `final.npz`'s `metered_luminance`; the exposure moves by the opposite,
+pulled by `tone.adaptation`):
+
+| Case | Before K / Duv | After K / Duv | Δuv | EV |
+| --- | --- | --- | --- | --- |
+| bedroom | 5,921 / +0.0018 | 6,490 / +0.0021 | 0.0055 | +1.727 |
+| bedroom-view2-night | 9,245 / +0.0055 | 9,432 / +0.0060 | 0.0010 | -0.003 |
+| rent-A9 | 4,851 / +0.0012 | 4,831 / +0.0012 | 0.0003 | +0.014 |
+| modern-office-view2-night | 8,996 / +0.0050 | 8,945 / +0.0049 | 0.0002 | +0.034 |
+| modern-flat-ceiling-off | 7,073 / +0.0055 | 7,055 / +0.0055 | 0.0001 | +0.004 |
+| factory-house-view2-night | 11,609 / +0.0017 | 11,560 / +0.0017 | 0.0001 | -0.001 |
+| example7-dof | 5,035 / -0.0001 | 5,027 / -0.0002 | 0.0001 | +0.001 |
+| modern-flat | 6,945 / +0.0051 | 6,932 / +0.0051 | 0.0001 | +0.003 |
+| bedroom-view2 | 7,927 / +0.0027 | 7,943 / +0.0028 | 0.0001 | -0.002 |
+| example7-pendant-day | 5,357 / +0.0012 | 5,351 / +0.0011 | 0.0001 | +0.001 |
+| example7 | 5,006 / +0.0003 | 5,002 / +0.0003 | 0.0001 | +0.001 |
+| example7-lamps-night | 4,677 / +0.0058 | 4,681 / +0.0058 | 0.0001 | -0.016 |
+| example7-dusk | 8,917 / +0.0080 | 8,907 / +0.0080 | 0.0001 | -0.001 |
+| tiny-flat-35m2 | 7,198 / +0.0122 | 7,203 / +0.0122 | 0.0001 | +0.003 |
+| modern-office-view2 | 5,833 / +0.0008 | 5,829 / +0.0008 | 0.0000 | +0.001 |
+| example7-twilight | 7,456 / +0.0056 | 7,450 / +0.0056 | 0.0000 | +0.001 |
+| modern-office | 6,405 / +0.0016 | 6,410 / +0.0016 | 0.0000 | +0.001 |
+| factory-house-view2 | 8,995 / -0.0031 | 9,003 / -0.0031 | 0.0000 | +0.000 |
+| alps-hotel | 5,524 / +0.0008 | 5,521 / +0.0008 | 0.0000 | +0.000 |
+| modern-office-night | 9,326 / +0.0057 | 9,321 / +0.0057 | 0.0000 | -0.009 |
+| example7-low-sun | 8,357 / +0.0070 | 8,355 / +0.0070 | 0.0000 | +0.001 |
+| example7-panorama | 5,553 / +0.0011 | 5,554 / +0.0011 | 0.0000 | +0.001 |
+| modern-flat-night-ceiling-off | 5,777 / +0.0037 | 5,775 / +0.0037 | 0.0000 | -0.000 |
+| example7-lamps-day | 4,798 / -0.0001 | 4,799 / -0.0001 | 0.0000 | +0.000 |
+| bedroom-night | 5,023 / +0.0063 | 5,024 / +0.0063 | 0.0000 | +0.001 |
+| example7-night | 4,827 / +0.0054 | 4,827 / +0.0054 | 0.0000 | -0.001 |
+| factory-house-night | 4,312 / +0.0077 | 4,312 / +0.0077 | 0.0000 | +0.001 |
+| alps-hotel-lamps-night | 4,297 / +0.0074 | 4,297 / +0.0074 | 0.0000 | -0.020 |
+| modern-flat-night | 6,420 / +0.0032 | 6,420 / +0.0032 | 0.0000 | +0.000 |
+| factory-house | 6,059 / +0.0015 | 6,059 / +0.0015 | 0.0000 | -0.000 |
+
+Twenty-nine cases are where 0.10.0 had them: Δuv at most 0.0010 and the meter within 0.034 stops (most 0.001), nights included.
+**`bedroom` moves: +1.73 stops at the meter (0.067 → 0.222), W 5,921 → 6,490 K, the picture's mean 76 → 89 of 255.** Marks
+(`compare.py --summary`, today's tunables for both, 132 marks): none newly fails; `tm5:example7-panorama` passes now (25.08 → 24.98, the
+bar 25); 46 marks fail where 47 did (the raw marks, before the accepted ledger). The failing marks that move: `whiteWall:bedroom`
+100.4 → 123.6 (bar 180 to 225), `tm5:bedroom` 1.93 → 1.43 (bar 2 to 25), `ex1:bedroom` −2.00 → −1.68 (bar 0.75), `cw1:bedroom` 1.25 →
+0.96 (bar 0.25); no other moves by more than 0.3 in its own unit. With `--previous`: every `noise` and `nightW` mark passes (largest
+nightW Δuv 0.0010); `skyBehindGlow:example7-lamps-day` fails as in 0.10.0. Nothing accepted; the moves go to Suhayb in Task 6.
+
+*Why the bedroom moves, and why it matters for the gap.* It is a sunlight leak. The same package rendered by the installed 0.10.2 with
+`--tunables` for the gap (`compare\gg-bedroom-20261209-172010`, Standard, `--measure`): the meter reads 0.067 at 1 mm (0.10.0's reading
+again; 0.069 and 0.069 at seeds 7 and 11), 0.079 at 3 mm, 0.119 at 10 mm, 0.223 at 30 mm (0.227 and 0.228 at seeds 7 and 11), 0.484 at
+100 mm and 1.443 at 1 m: it goes on rising with the gap, and the indirect layer's mean with it (0.28 at 1 mm, 0.76 at 30 mm, 4.32 at
+1 m; the median pixel does not move, a few per cent of the pixels carry the rise). With the sun off (the sky picture on) the reading is
+0.022 at 1 mm and at 1 m, exactly; with the sky off and the sun on it is 0.028 at 1 mm and 0.715 at 1 m; `bedroom-night` does not move.
+So the 1 mm ground was also sealing the underside of the building: sunlight reaches the room through a seam of the home's own
+geometry that opens as the ground goes down (walls and floors float at z = 0; the seam itself is not found). The other 29 cases show no
+such leak at the meter. The leak grows with the gap: the gap that gives the floor its light (10 mm) and the one the sweep's rule gives
+(30 mm) cost this home +0.83 and +1.73 stops at its meter. An alternative that keeps the seal and removes the float32 error at its
+source is a ground cut into tiles (the error scales with a triangle's size, 1E5 m here): not tried.
+
+Run folders (`%LOCALAPPDATA%\Sunroom\compare\`): `bounce-room-gap-0.001-20261209-163051`, `...-0.003-163207`, `...-0.01-163322`,
+`...-0.03-163438`, `...-0.1-163557` (each with `report.json`, the Standard and High renders' `final.npz` and `measure.npz`),
+`bounce-room-0102-20261209-165946`, `20261209-170321-ground-gap`, `gg-bedroom-20261209-172010` (the bedroom's gap and sun renders;
+slimmed). The 16M-path estimate's figures are in this section only (scratch, not kept as a file).
+
+### Task 4a, the ground tiled instead of lowered (renderer 0.10.3, 9 Dec 2026)
+
+Suhayb's ruling after the bedroom finding above: try tiling first, keep the ground's top at the contract's −0.001 m, and if the GPU floor
+is not clean at 1 mm, pick no gap and bring the figures back. It was clean. **0.10.2's gap of 3 cm leaked the bedroom** (+1.73 stops by
+day, W 5,921 → 6,490 K): sunlight reached the room through a seam under its floor that the ground 1 mm down had been sealing. Renderer
+**0.10.3** puts the ground back at −0.001 m (`geometry.groundGap_m` 0.001; the key and `_lower_ground` stay as a fallback) and re-meshes
+it at load instead.
+
+**The tiling** (`render-core/sunroom_render/ground_tiles.py`, called by `scene_loader._tile_ground`). A float32 hit's error is
+about (the operand's size: the edge plus the ray's length, or the distance from the origin) × 2⁻²³: 1E5 × 2⁻²³ ≈ 12 mm for the 1E5 m
+ground (6 mm is its half-size, 5E4 m), which is why it failed a 1 mm gap and passed 10 mm. For the error to stay under 1 % of the 1 mm
+gap the operand may be at most 0.01 × 0.001 m × 2²³ = 84 m; the 1 % is a margin, not the failure point, which needs about 1 mm, about
+8 km of operand. `geometry.groundTile_m` is the longest edge allowed near the scene, **32 m**, a power of two (the lines on the
+multiples of its half are exact in float32; the pieces meet because the same float64 line rounds the same on both sides of a cut
+edge, not because of that), which leaves room for the ray's length or a vertex's distance from the origin being the scene's size and
+more (0 is off: the ground as exported). The cell is T/2 = 16 m, so a cell's diagonal, the longest edge a triangle in it can have,
+is 22.6 m: the near-field maximum edge, 3.7 times under the 84 m. The grid: lines every 16 m on its
+multiples over the scene's box (everything that is not the ground) and one cell beyond it, then rings that double (16, 32, 64, ... m
+wide) out to the ground's edge, so the square's extent, top, outline, material, UVs and normals are the package's. Every primitive of
+the ground node is cut by the same lines, in 3D by the planes x = c and y = c, so a primitive with vertical faces (the walls of a hole)
+stays closed. Each crossing is worked out from the edge it lies on, its end points ordered, never from the triangle, so two triangles
+that share an edge get the same new vertices on it: no T-junction crack. Vertices that are the same are one; a piece that float32
+rounding collapses to an edge is dropped; a polygon is fanned from the corner that leaves the smallest triangle the largest. SH3D's
+real ground is not one square (see below): on the 30 review packages the ground goes from 16 to 157 triangles to 1,984 to 2,721, in 36
+to 90 ms, with no crack (every edge in one triangle lies on an original boundary), none in more than two but a few slivers 32 km out
+in `tiny-flat-35m2` (float32 spacing there is 4 mm), and the area kept to 10⁻¹⁵ relative.
+
+**Tests first** (`render-core/tests/test_ground_tiles.py`, 20 tests; written before `ground_tiles.py` existed, so the module did not
+import): the tiled ground's top is at −0.001; the corners and the extent stay; the area is conserved; no triangle that meets the scene
+box has an edge longer than T (and the cell's diagonal, 22.6 m, × 2⁻²³ is under 1 % of the gap); every edge is in two triangles or on the outline, on the fixture
+and on a frame with its filler and a frame with its hole, across primitives; the winding stays up; UVs follow the cuts; a closed box of
+vertical faces stays closed; the tile is the tunable (T = 8 gives finer); `groundTile_m` 0 leaves the two triangles; no other
+primitive moves; a package with no other geometry keeps its ground. The crack test is sensitive: cutting a frame and its filler with
+different cells fails it (a T-junction). `test_ground_gap.py` now runs with a 3 cm gap and the tiling off, so it tests the gap alone.
+`bounce_room.py run` takes `--tunables FILE` for the A/B (`report.json` records it). Full suite: 1,751 passed and one known flaky
+(`test_AC_12_3_sky_colour_image_matches_the_rendered_sky[64-96-forward1-up1]`, passes alone); `plugin`: `./gradlew build` passes;
+`settings_ledger.py` is silent (`geometry.groundGap_m` and `geometry.groundTile_m`, group 1); `check_pages.py` says `pages: ok`.
+
+**The test room on the installed 0.10.3** (GPU, `bounce_room.py run --presets standard,high --seeds 4 --ground-gap 0.001
+--estimates ...\bounce-room-20261209-145651\estimates.json`; tiled is the default, off is `--tunables {"geometry.groundTile_m": 0}`; the
+test room's ground is its one 1E5 m quad; folders `bounce-room-tiles-20261209-175357` and `bounce-room-tiles-off-20261209-175710`).
+`ALBEDO` SD is the largest over the 64 renders and both probes, in float64:
+
+| ground | ALBEDO SD | ceiling Std shipped / off | ceiling High shipped / off | bounce Std shipped / off | bounce High shipped / off |
+| --- | --- | --- | --- | --- | --- |
+| tiled (0.10.3) | 2.3e-07 (floors exactly 0.5 and 0.85) | 0.1443, 0.31 agree / 0.1443, 0.31 agree | 0.1444, 1.86 differs / 0.1444, 0.58 agree | 0.7602, 1.06 differs / 0.7602, 1.06 differs | 0.7870, 0.06 agree / 0.7870, 0.09 agree |
+| off (the 1 mm ground as exported) | 5.3e-02 (floors read 0.4716 and 0.7907 under the table) | 0.1443, 0.23 / 0.1444, 0.76 agree | 0.1444, 0.96 / 0.1444, 0.96 agree | 0.6865, 7.41 / 0.6838, 10.38 differs | 0.7093, 7.90 / 0.7075, 7.94 differs |
+
+The tiled High rows agree as the 30 mm gap's did (0.7874, 0.14 and 0.7867, 0.06 on 0.10.2). The Standard rows are the known +1 % against
+the estimate (0.7602 against 0.7530 ± 0.0032, 0.7525 ± 0.0012 at 16M paths; not the ground, as before). The tiled ceiling High shipped row's
+1.86 is the 0.0001-level noise against 0.14427 that moves between agree and differs at every gap and in the 1 mm runs (2.23 on 0.10.2).
+
+**The bedroom by day** (Standard, `--measure`, `compare\gg-tiles-bedroom-20261209-180114`; meter = `final.npz`'s `metered_luminance`):
+
+| arm | meter (seeds 1, 7, 11) | W |
+| --- | --- | --- |
+| tiled 0.10.3 | 0.0678, 0.0684, 0.0681 | 5,922, 5,909, 5,917 K |
+| off (ground as exported, 1 mm) | 0.0679, 0.0692 (1, 7) | 5,922, 5,915 K |
+| 0.10.2's gap (3 cm, tile off) | 0.2250 (1) | 6,503 K |
+
+So it is back at the 1 mm seal (0.067; 0.10.0's W was 5,921 K), and the tiling does not change it. The bedroom's floor `ALBEDO` is the same in
+every arm: on the pixels where three tiled seeds agree to 1e-4 (50.5 %), the tiled, off and 3 cm renders each differ from the CPU's
+render (`cpu-tiled`, `cpu-off`: meters 0.0805 and 0.0803, W 6,071 and 6,070 K) on the same 0.40 % of pixels (1,591 to 1,610 above 1e-3,
+max 0.79: the GPU against the CPU, not the ground), and the CPU's tiled and off agree to 1e-4 on those pixels. Example7 (`gg-tiles-example7-20261209-180610`),
+whose floors have ground triangles over them, the same: meters 213.31 to 213.50 and W 4,993 to 5,010 K in every arm, and 0.16 to 0.17 %
+of the stable pixels differ from the CPU in each arm. **What this says about the real homes:** SH3D's ground is not one 1E5 m quad.
+It is an outer frame (eight triangles from ±5E4 m in to about ±55 m) and an inner piece with holes under the rooms (edges up to 126 m,
+some hundreds of vertices), so a floor never met a 1E5 m triangle; the float32 error was the test room's (its ground is a single 1E5 m
+quad under a floor), and on the 30 homes the tiled and the exported ground render alike. The 3 cm gap of 0.10.2 was not needed for them
+and cost the bedroom its seal; the tiling is the guard for a ground that is one big triangle under a floor, as the test room's, and for
+the frame's triangles if a home reaches past 50 m.
+
+**The 30 homes** (`compare.py --cases-root ...\settings-20261206-211743\packages --tag ground-tiles`, `compare\20261209-180957-ground-tiles`,
+Standard, no seed, 8.7 GB before the slimming, 2.3 GB after; C: had 13 GB free before it, and filled while the pendant renders below ran with
+the run not yet slimmed), against 0.10.0's `20261209-012312-wp-total`: **W Δuv at most 0.0004** (`example7-pendant-day`; 0.0003
+`example7-panorama`, 0.0002 `rent-A9` and `tiny-flat-35m2`, 0.0001 or less for the other 26); **the meter within 0.034 stops**
+(`example7-lamps-night` −0.034, `alps-hotel-lamps-night` −0.020, `factory-house-night` +0.011, the others within 0.002 or less). The
+bedroom is where 0.10.0 had it (5,921 K, −0.001 stops), where 0.10.2 moved it by +1.73. `compare.py --summary` against 0.10.0's
+(today's tunables for both): 47 marks fail in both, none newly but `skyBehindGlow:example7-pendant-day` (the sky-behind-glow darker
+share 0.0111, the bar 0.01; 0.0034 in 0.10.0) and `tm5:example7-panorama` passes now (24.95; the bar 25) as it did on 0.10.2; with
+`--previous`, every `noise` and `nightW` mark passes. Nothing accepted. Two things moved that look like change and are not:
+`skyBehindGlow:example7-pendant-day`'s darker share is noise on the seed: in 12 renders of the case, six seeds (3, 5, 7, 11, 13, 17) in
+each arm, 0.0000 to 0.0186 tiled and 0.0007 to 0.0128 off, one fail in each arm (tiled seed 11 at 0.0186, off seed 17 at 0.0128); and
+`factory-house-night`'s mean luminance is +4.35 % against 0.10.0, but in nine renders of it (seeds 1, 7 and 11, tiled, off and the
+3 cm gap) the mean radiance runs 0.00435 to 0.00453 whatever the arm (tiled 0.00437 to 0.00447, off 0.00440 to 0.00453, 3 cm 0.00435
+to 0.00452): sample counts 66 to 99 in a dark, firefly-dominated image.
+
+Run folders (`%LOCALAPPDATA%\Sunroom\compare\`, slimmed): `bounce-room-tiles-20261209-175357`, `bounce-room-tiles-off-20261209-175710`,
+`gg-tiles-bedroom-20261209-180114` (with the CPU renders), `gg-tiles-example7-20261209-180610`, `gg-tiles-factorynight-20261209-184328`,
+`20261209-180957-ground-tiles`, the `*-pendant-tiled-s<N>` and `*-pendant-off-s<N>` runs. To make room the earlier `gg-bedroom-20261209-172010`
+and the renders of the five `bounce-room-gap-*` runs were deleted (their `report.json` kept).
+
+**Review follow-up, minor findings (9 Dec 2026, renderer still 0.10.3, no reinstall, no GPU).**
+- *The cost cap.* The near grid is quadratic in the scene's box: a ±10 km box was 3.3 million triangles in 44 s (48.6 s in the new test
+  on the old code), and nothing could stop it. `ground_tiles.MAX_NEAR_CELLS` is **16,384** cells (128 × 128: 2 km at the 16 m cell); the
+  cell doubles until the grid fits (`near_cell`), and `scene_loader` adds the note `ground: the scene is … m, so the ground near it is cut
+  in cells of … m, coarser than the 16 m that geometry.groundTile_m asks (at most 16384 cells, to keep the load short)` to `done.notes`.
+  The constant is derived from cost: `tile` takes 10 to 12.5 µs per output triangle on the CPU (a 4,000 m box: 553,352 triangles in
+  7.1 s) and the ground has 2.8 triangles per cell all in (16,384 cells: 46,208 triangles), so a grid at the cap is 0.5 to 0.6 s, a sixteenth
+  of `checks.sceneLoadMax_s` (10 s, the whole load); the ±10 km box is 6,724 cells of 256 m, 19,208 triangles, 0.19 s. The box is cut down to
+  the ground's own extent first (a vertex 1E9 m out makes no line and no cell), and the tiling polls `should_stop` for every face (a stop
+  is `LoadStopped`, as at the next primitive). The cap is ledger record `ground_tiles.MAX_NEAR_CELLS`, group 5. **Real homes do not change**:
+  the old and the new `tile_ground` give the same positions and indices, to the array, on all 30 packages of the settings review
+  (`settings-20261206-211743\packages`: 1,984 to 2,721 triangles, boxes of 6 to 34 m), at the cell of 16 m.
+- *The bound's wording* (decisions, the two ledger records, G3, this log, the module and test docstrings): a float32 hit's error is about
+  (the operand's size: the edge plus the ray's length, or the distance from the origin) × 2⁻²³; 1E5 × 2⁻²³ ≈ 12 mm, and the 6 mm figure
+  is the half-size, 5E4 m. "Under the bound" is one comparison: the near-field maximum edge, the 22.6 m diagonal of the 16 m cell, against
+  84 m (3.7 times under; the test measures the longest edge in the scene's box against it). The 1 % is a margin: a failure needs about
+  1 mm, an operand of about 8 km. G3 now says the failure was seen on a single-quad ground (the test room) and that SH3D's own exports (a
+  frame plus an inner ±50 m piece with holes) tile to the same render, so the tiling guards the contract's ground as specified.
+- *Tests* (`test_ground_tiles.py`, 10 added, 30 in all): a ±10 km scene stays under `checks.sceneLoadMax_s` with at most 4 × the cap in
+  triangles and a note (red: 48.6 s against 10 s), the near cell doubles to the first that fits, `tile_ground` on a huge box, a box far outside
+  the ground, an empty (zero-size) box, a stop in the tiling (pure and through `build_scene`), a ground node with a translation (the top
+  still at −0.001 in frame C, the near tiles small and covering the scene box), and a ground found by `extras.sh3d.type` alone with the
+  tiling on. `grid_lines`' docstring no longer says the lines are exact in float32 whatever the cell: the pieces meet because the same float64
+  line rounds the same on both sides.
+- *`bounce_room.py`*: each kept `result.json` stores the run's `--tunables` as `extras`, and `render_cached` refuses (ValueError, “use a new
+  --out folder”) to read a render made with other extras, as it does for another `.glb`; a record with none counts as `{}`. Three tests, and one
+  that the extras reach both tunables files (`tunables-extra.json` alone, `tunables-clamp-off.json` over the two clamp overrides).
+- *Checks:* the full suite (`render-core/tests`, `plugin/tools`): 1,765 passed and one failure, `test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it`
+  (a CPU sky render's noise, 1.064 against 1 ± 0.05; it passes alone, and the fixture's ground is tiled as before); `settings_ledger.py` silent;
+  `check_pages.py` says `pages: ok`.
+
+
+## Plan 9: bounced light, light groups on the real homes (Task 5, 9 Dec 2026)
+
+BL-115, Task 5 of `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md`: which kind of light reaches the floor under
+the furniture, and how much of it, against open floor nearby. Tool: `plugin/tools/light_groups.py` (`render`, `report`, `check`),
+boxes: `plugin/tools/contact_boxes.json`, tests `plugin/tools/test_light_groups_report.py` (22, in `gate_check.PYTEST_FILES`; red
+first with `ModuleNotFoundError`, a swapped dip fails 6 of them). Renderer **0.10.3** reinstalled from the branch head (the installed
+`sunroom_render` equals `render-core/sunroom_render` file for file; hello says `0.10.3`; RTX 3070 Ti, driver 621.47, LuxCore 2.10.1),
+the GPU under 20 % busy before each render (`nvidia-smi.exe`, 0 to 8 %). Run folder `%LOCALAPPDATA%\Sunroom\compare\light-groups-20261209-193146\`
+(`report.json` in it; packages from `settings-20261206-211743\packages`, Standard, `--measure --light-groups --no-denoise`, 64 to 82
+samples, 10 to 13 s each, every one `done` on the GPU).
+
+**The arithmetic.** Per pixel the irradiance is the group's radiance (summed over the channels) over the film's `ALBEDO` (summed over
+the channels), the mean over the box. The albedo is pooled over the channels, not divided channel by channel as `bounce_room.probe_ratios`
+does it: a floor with a blue albedo of 0.01 would read a blue irradiance 60 times its red one from the same light. A pixel whose pooled
+albedo is at most `ALBEDO_EPSILON` (1e-4: the sky, an emitter, a hole) is left out and counted (`dropped`: 0 in every box here), and a box
+that is more than half such pixels is refused as not floor. `shareOpen` and `shareUnder` are the group's irradiance over the sum of all
+six groups' on that box; `dip` is under over open; `dipSE` is its standard error from the pixels' spread (noise and the floor's own
+gradient inside a box, pixels counted as independent: it does **not** include that the two boxes lie in different places). The groups
+cannot be split into direct and indirect (each `RADIANCE_GROUP` holds a kind's direct and bounced light together), so the direct and
+indirect split is of the total, from the `DIRECT_DIFFUSE` and `INDIRECT_DIFFUSE` layers: on these floors their sum is the groups' sum
+(modern-flat open: 104.05 both ways).
+
+**The boxes** (pixels of the 1024 × 768 frame, chosen by looking at the 0.10.0 frames of `20261209-012312-wp-total` and, as a guide to
+where the shade is, SunFlow's; `seen` 2026-12-09; each box is bare floor, no furniture, no sun patch edge):
+- `modern-flat`: under `[386, 584, 416, 604]`, the floor under the left front chair's seat, inside the dark patch SunFlow draws there,
+  between the chair's legs; open `[395, 634, 475, 650]`, the floor in front of the chairs, same wood.
+- `tiny-flat-35m2`: under `[168, 422, 230, 448]`, the floor under the chair's seat, inside SunFlow's shadow; open `[110, 447, 138, 463]`,
+  floor left of the front leg, below the skirting.
+- `example7-night` (these first boxes were found invalid in Task 5's review and are replaced in Task 5a below; its rows and figures in the table are retracted): under `[388, 722, 430, 758]`, the tile between the dining table's corner leg and a chair's leg, which is 0.35 m beyond the table's edge, not under it, and lit directly through the gap (its direct light was 2.6 times the open box's, and fireflies carried 27 % of its light); open `[282, 646, 306, 680]`, tile between the armchair and the table's leg, abutting the armchair's shadow.
+- `modern-office` (the off-pack day home with furniture on the floor; the bedroom's frames are a night room and an empty room): under
+  `[786, 585, 824, 600]`, floor under the right-hand desk, between the drawer unit and the chair's post; open `[790, 652, 836, 668]`,
+  the aisle in front of it. That side of the room has no sun patch.
+The boxes were moved after the first report, once its figures had been seen, so they are not independent of them: the open boxes of `tiny-flat-35m2` and `modern-office`, and `modern-office`'s under box (6 px narrower; the 450 to 335 below is that change). With `tiny-flat-35m2`'s open box at `[182, 483, 258, 497]` the total dip read 0.37, but the floor's irradiance there rises 2.5 times from the chair's row (y 430) to y 490 (coarse map of the total, 20 px cells: 75 to 100 at y 420 to 440, 135 at 460, 200 to 250 at 480), so most of it was position; at y 447 to 463 it reads 0.74. `modern-office`'s open box moved from `[690, 640, 760, 667]` (total dip 0.64; its floor falls 15 to 28 % from x 720 to x 800) to the row beside the under box (0.57). The open boxes of `modern-flat` and `modern-office` are in columns that overlap their under boxes', 50 and 67 px lower in the frame: not in the same row. **Every dip below carries the position of its two boxes**: a box 6 px narrower moved `modern-office`'s under irradiance from 450 to 335.
+
+**Reading the table (Task 5's review, 9 Dec).** Only the dips of the compact-source groups are measured: `modern-flat`'s sun 0.09, ceiling light 0.16 and lamps 0.27, and `modern-office`'s lamps 0.22, far below the floor's own brightness gradient between two boxes (15 to 25 %, which `dipSE` does not count). (Task 5a's four seeds: the ceiling light's 0.17 to 0.21 and the lamps' 0.36 to 0.37 in `modern-flat` repeat, `modern-office`'s lamps read 0.31 to 0.45, and the sun's 0.09 did not: 0.27 to 0.88, the sun being 0.8 % of that box's light.) The totals' dips, the sky's, and every dip near 1 are **not measured**: they are the shadow and the gradient together. The `example7-night` rows are retracted (invalid boxes).
+
+| case | group | share open % | share under % | dip (± SE) |
+| --- | --- | --- | --- | --- |
+| modern-flat | sun | 3.9 | 0.3 | 0.09 ± 0.07 |
+| | sky | 84.4 | 97.7 | 1.29 ± 0.04 |
+| | lamps | 2.6 | 0.6 | 0.27 ± 0.08 |
+| | ceiling | 9.2 | 1.3 | 0.16 ± 0.02 |
+| | **total** | 100 | 100 | **1.11 ± 0.04** |
+| | layers: direct / indirect | 4.5 / 95.5 | 0.2 / 99.8 | 0.05 ± 0.01 / 1.16 ± 0.04 |
+| tiny-flat-35m2 | sun | 13.4 | 10.2 | 0.56 ± 0.12 |
+| | sky | 85.0 | 88.5 | 0.77 ± 0.05 |
+| | lamps | 1.6 | 1.4 | 0.64 ± 0.03 |
+| | **total** | 100 | 100 | **0.74 ± 0.05** |
+| | layers: direct / indirect | 0.5 / 99.5 | 0.2 / 99.8 | 0.28 ± 0.02 / 0.74 ± 0.05 |
+| example7-night | sky | 9.6 | 7.6 | 1.02 ± 0.02 |
+| | lamps | 90.4 | 92.3 | 1.32 ± 0.26 |
+| | **total** | 100 | 100 | **1.29 ± 0.23** |
+| | layers: direct / indirect | 8.4 / 91.6 | 17.0 / 83.0 | 2.61 ± 0.05 / 1.17 ± 0.25 |
+| modern-office | sun | 19.6 | 15.5 | 0.45 ± 0.02 |
+| | sky | 79.4 | 84.1 | 0.61 ± 0.01 |
+| | lamps | 1.0 | 0.4 | 0.22 ± 0.07 |
+| | **total** | 100 | 100 | **0.57 ± 0.01** |
+| | layers: direct / indirect | 5.1 / 94.9 | 5.2 / 94.8 | 0.58 ± 0.05 / 0.57 ± 0.01 |
+
+`room` (group 0) and `glow` (group 3) are 0 on every floor box, and the groups a home lacks (modern-flat has no sky picture; none of the
+others has ceiling lights but modern-flat) are 0. `sky` is LuxCore's physical sky (`sky2`) in `modern-flat` and the sky picture's
+`infinite` light in the others (night: the picture at its night factor).
+
+**What the figures say.** The floor's light is one wide, soft group in all four homes: the sky, 79 to 85 % of the open floor's light in
+the three day homes (84 to 98 % under the furniture), the 26 point lights in `example7-night` (90 %). The compact sources are the ones
+that shade the floor under a chair, and they do, hard: in `modern-flat` the ceiling lights' light under the chair is 0.16 of the open
+floor's, the sun's 0.09, the lamps' 0.27 (`modern-office`: sun 0.45, lamps 0.22). But together they are 16 % of the open floor's light in
+`modern-flat` (ceiling 9 %, sun 4 %, lamps 3 %) and 2 % of the light under the chair, so the total does not fall: 1.11, the floor under
+the chair slightly brighter than in front of it (the sky group reads 1.29: the position of the boxes, not light added by the chair).
+In the direct and indirect layers the same: direct light is 4.5 % of `modern-flat`'s open floor (0.5 % in `tiny-flat-35m2`, 5 % in
+`modern-office`) and dips to 0.05; the bounced 95 % does not dip (1.16). In `tiny-flat-35m2` and `modern-office` the sky group and the total dip too (sky 0.77 and 0.61, total 0.74 and 0.57), but these are **not measured**: between two boxes the floor's own gradient is 15 to 25 % and a dip of 0.6 to 0.8 may be the floor and not the furniture. They are not read as the ambient shade of a seat or a desk, and not linked to the contact shadow Suhayb sees in `tiny-flat-35m2` (“the chair seems to hover”): Task 5a measures the shade with and without the piece. `example7-night` is noise-limited and its boxes were invalid (Task 5a) (the open floor's
+irradiance is 0.49 against 0.4 to 10 in a 20 px cell; the lamps' dip reads 1.32 ± 0.26): no dip is measured there. The reference
+pictures' contact shadows follow from their light: SunFlow's and YafaRay's rooms are lit mostly by the ceiling light (Task 4's diagnosis),
+which here is 9 % of `modern-flat`'s floor.
+
+**The 8-group check on the GPU** (the deferred part of Task 3). `scene_loader.build_scene(..., light_groups=True)` on the packages (CPU,
+`scene.ToProperties()`) gives the groups each scene occupies: `modern-flat` 0, 3, 4, 5, 6, 7 (the highest id 7: eight radiance groups);
+`tiny-flat-35m2` 0 to 6; `example7-pendant-day` 0 to 6. No scene has all eight ids occupied, so one was made: `tiny-flat-35m2` with
+one entry added to `lights.ceiling` (a 62.3 W sphere at (3.0, -3.4, 2.3), written to `sources\tiny-flat-35m2-8groups\` of the run folder;
+the package, the glb and the code are otherwise unchanged): a sky picture (markers 1 and 2), glowing stop-glass (3), the sun (4), the
+sky (5), point lights (6) and the ceiling light (7). It renders `done` on the GPU, 65 samples, 3,391 MB VRAM, with 17 film outputs. Every
+group array is present, finite and not negative (`minimum` 0.0) in all seven renders and in a denoised one (`modern-flat`, `--denoise`,
+82 samples, 1.4 s of OIDN, the Standard path of the plugin: `check` ok). `ceiling` is 1.4 (mean) there; `room` and `glow` are 0 in that
+frame (no glowing bulb is seen); `glow` is not 0 in `modern-flat` (0.022) or `example7-pendant-day` (0.65).
+- *Two group-3 outputs:* yes, in every home whose scene draws a sky picture and glowing stop-glass (`renderer.log`: `film.outputs.9` and
+  `film.outputs.12` are both `RADIANCE_GROUP` with `id = 3`, the glow's output of `behind_glass_film_outputs` and the light groups'). LuxCore
+  accepts it and `GetOutputFloat(..., 3)` reads by id, so the two are one image: on `example7-pendant-day` (a glow seen against the painted
+  sky) the sky layers' `sky_glow` is exactly `group_glow` over its 5,958 pixels (ratio 1.0), `sky_mask`, `sky_glow`, `sky_radiance` and the
+  radiance of the render with `--light-groups` (74 samples) are within 0.4 %, 1.0 %, 0.1 % and 0.01 % (`sky_transmission` 2.2 %) of a render without it (65
+  samples; the sample counts differ, so these are noise, not a bound).
+- *Light in group 0 (`room`):* none. Every light and every emitting material of the four homes carries an id (`ToProperties` shows no
+  light at 0 and no emitting material at 0), and the `room` array is 0 in all renders.
+- *The sum:* the six groups' sum equals the film's `RGB` (`final.npz`'s `radiance` of a job that did not denoise) to float32 rounding:
+  the largest relative difference of any pixel is 1.7e-7, the largest absolute 0.0011 (at a film maximum of 18,886; 0.0005 to 0.0011 in
+  every render), the mean signed difference −3e-9 (a light no group claims would make it negative), so the sky markers' 1e-4 is below
+  what float32 shows here. `direct + indirect + emission` is 72 to 83 % of the film over the whole frame (the rest is glossy and
+  specular light), and equals the groups' sum on the matte floor boxes.
+- Slimmed afterwards (the scene copies, EXRs, `preview.png`, `lux\`); `measure.npz` and `final.npz` kept: the run folder is 1.0 GB, C: has
+  6.0 GB free.
+
+### Task 5a, the contact shadow measured with and without the piece (9 Dec 2026)
+
+BL-115, Task 5a of `docs/superpowers/plans/2026-12-09-phase2-plan9-bounced-light.md`. Task 5's review (9 Dec) found that a dip read between
+two image-space boxes carries the floor's own brightness gradient (15 to 25 %), so Task 5's totals are not a measurement, and that
+`example7-night`'s boxes were invalid. This task renders each case twice, with the piece of furniture over the `under` box and without it,
+and reads the same pixels in both: the difference is the piece's.
+
+**Review fixes** (`plugin/tools/light_groups.py`, `test_light_groups_report.py`, `contact_boxes.json`; the wording of Task 5's section above and
+of `docs/decisions.md`, 9 Dec, corrected): (1) the report refuses two boxes whose mean albedos differ by more than `MAX_ALBEDO_DIFFERENCE`
+25 % (larger over smaller, less 1; Task 5's four boxes differ by 10, 15, 1 and 1 %, so all pass); (2) the pooling test now has a blue channel with light of its
+own (`radiance[..., 2] += 0.01`: pooled 3.01, channel by channel 6.33), which the old test, whose light was white, did not tell apart; (3) one
+exact SE case (pixels 1 and 3 under, 4 in the open: dip 0.5, `dipSE` 0.0625); (4) a `measure.npz` without `indirect` raises a `ValueError`
+naming the file and renderer 0.5.0 where it raised `KeyError`; (5) the `dipSE` docstring says a standard deviation under fireflies is not a
+bound; (6) `example7-night` re-boxed (below); (7) Task 5's wording: the totals are not measured, the boxes were moved after the first figures
+(the open boxes of `tiny-flat-35m2` and `modern-office` and `modern-office`'s under box), the open boxes of `modern-flat` and `modern-office`
+are 50 and 67 px lower in overlapping columns, the floors are brown wood (albedo about 0.30, 0.20, 0.13) and not grey (`modern-flat`'s total
+dip channel by channel 1.00, 1.14, 1.25), and the sky dips are not linked to the contact shadow Suhayb sees.
+
+**Tool.** `light_groups.py strip PACKAGE --node NAME[,NAME...] --out DIR` writes a copy of the package whose glb no longer draws those nodes: each is taken
+out of its parent's `children` (the node, its mesh and what hangs below it are then not reached from the root; the binary chunk, every index
+and the rest of the glTF document are byte for byte as they were, checked on the four real packages: the JSON chunk differs in one child
+list, the package JSON in `gltf.sha256` alone, and each loads through `contract.load_package`). `render --seeds 1,7,11,17` renders every case once per
+seed into `<case>/seed-<N>/` (first seed keeps `final.png` and `final.npz`; each `measure.npz` is written compressed, 30 to 45 MB for 97). `report FOLDER
+--boxes ... --without FOLDER2` adds `shade` per case: for the `under` box the irradiance (radiance over the pooled albedo, as the dips) in the
+render with the piece over the one without it, per group, for the total, and for the direct and indirect layers; each seed's ratio, the mean of
+the four and its SE across them (sample SD over the square root of four), and `shadeOfMeans`, the ratio of the means. The box must be the same
+floor in both renders (mean albedo within 25 %, else `shadeError`). The two-box dips are as before, on the mean of the four seeds' arrays. Tests: 37, red first (15
+failed before the code, 22 passed), green after; the full suite below.
+
+**Run.** `%LOCALAPPDATA%\Sunroom\compare\contact-20261209-200545\` (`report.json`, `with\`, `without\`, `stripped\` the stripped packages' JSON; their glbs
+deleted after the run): renderer 0.10.3 on the RTX 3070 Ti, Standard, `--measure --light-groups --no-denoise`, the same camera and 1024 × 768, the GPU
+under 20 % before each render (0 to 19 %), 32 renders, every one `done` on the GPU, 64 to 88 samples (Standard halts on time, so the sample count differs between renders). The
+packages are the settings review's (`settings-20261206-211743\packages`), copied into the run, never written. Each group's six arrays add up to the film (`sum`
+mean relative difference 2e-8 on the first seed of every case, `check` ok).
+
+**What was stripped, and the boxes.** The piece is the one over the `under` box, found by projecting the box to the floor with the package's camera and reading each
+furniture object's bounds in frame C; each is one glb node (no children: its legs are in its own mesh).
+- `modern-flat`: `Light Gray Chair`, node `pieceOfFurniture-b8a60f4b-d112-4a97-b27a-409ee45c1c72`; under `[386, 584, 416, 604]`, open `[395, 634, 475, 650]`. The dining table
+  (x 10.21 to 11.21 m) overhangs the box and is not stripped: the shade is the chair's beyond the table's.
+- `tiny-flat-35m2`: `Salmon Soft Chair`, `pieceOfFurniture-214dc233-4462-45a4-876c-15809ce9fc31`; under `[168, 422, 230, 448]`, open `[110, 447, 138, 463]`.
+- `modern-office`: `Office desk classic wood`, `pieceOfFurniture-7604e084-7bb1-48a5-91df-c628af524e95`; under `[786, 585, 824, 600]`, open `[790, 652, 836, 668]`. The laptop, mouse,
+  document box and vase that stand on the desk are separate pieces and stay (the stripped frame shows the laptop in the air).
+- `example7-night`: `Black table` (the dining table), `pieceOfFurniture-bfefdc84-f0b6-44f9-811f-1df556a0ce80`. Re-boxed after the review: the old under box was 0.35 m beyond the table's far edge,
+  not under it. From this camera (1.64 m up, 0.7 m from the table's near edge) the floor under the table is visible only as a small triangle at the bottom right of the frame
+  (the pixels whose floor point is inside the table's footprint and whose ray misses the tabletop's slab, minus chair legs and seats: about 3,800 floor-coloured pixels).
+  Under is now `[765, 751, 789, 767]` (24 × 16 px), the darkest place of that triangle in the `DIRECT_DIFFUSE` layer that is floor-coloured (pooled albedo within 25 % of the floor's) and 6 px or more from any
+  pixel with direct light above 0.02 (a 30 × 20 box did not fit even with 4 px, a 24 × 16 one fits with 6 px and not with 8); open is `[394, 726, 424, 746]`, the lit floor
+  between the table's corner leg and the chair's leg (the old under box's place), so that it is not beside the armchair's shadow. By looking: the stripped frames show the floor where each piece was
+  (the table is gone and its floor lit, the chairs under it stay); in the frame with the table the red box sits at the lower edge of a lit patch of floor
+  (brightened 3 times) with a speckle of bright pixels, so the frame shows light there that the direct and indirect diffuse layers (0 in the box) do not hold.
+
+**`shade`: the box's irradiance with the piece over without it (mean of four seeds ± SE across seeds; 1 is no shadow).** The share column is the group's share of the light in the box
+without the piece.
+
+| case | group | share without % | shade (± SE) |
+| --- | --- | --- | --- |
+| modern-flat | sun | 0.8 | 0.92 ± 0.05 |
+|  | sky | 93.1 | 0.93 ± 0.01 |
+|  | lamps | 1.0 | 0.53 ± 0.01 |
+|  | ceiling | 5.1 | 0.25 ± 0.01 |
+| | **total** | 100 | **0.89 ± 0.01** |
+| | layers: direct / indirect | 2.5 / 97.5 | 0.10 ± 0.00 / 0.91 ± 0.01 |
+| tiny-flat-35m2 | sun | 11.3 | 0.49 ± 0.02 |
+|  | sky | 86.9 | 0.54 ± 0.00 |
+|  | lamps | 1.8 | 0.42 ± 0.01 |
+| | **total** | 100 | **0.53 ± 0.01** |
+| | layers: direct / indirect | 0.8 / 99.2 | 0.12 ± 0.00 / 0.53 ± 0.01 |
+| modern-office | sun | 17.3 | 0.52 ± 0.01 |
+|  | sky | 82.2 | 0.59 ± 0.00 |
+|  | lamps | 0.4 | 0.69 ± 0.06 |
+| | **total** | 100 | **0.58 ± 0.00** |
+| | layers: direct / indirect | 5.8 / 94.2 | 0.54 ± 0.01 / 0.58 ± 0.00 |
+| example7-night | sky | 3.1 | 0.38 ± 0.00 |
+|  | lamps | 96.3 | 0.30 ± 0.07 |
+|  | glow | 0.5 | 0.00 ± 0.00 |
+| | **total** | 100 | **0.30 ± 0.07** |
+| | layers: direct / indirect | 0.0 / 0.0 | n/a / n/a |
+
+`room` and, but for `example7-night`'s `glow`, `glow` are 0 in every box; `modern-flat` is the only home with ceiling lights. `shadeOfMeans` (the ratio of the four seeds' means) is within 0.01 of the mean of the
+ratios in every row but `example7-night`'s lamps and total (0.24 against 0.30). `example7-night`: the direct and indirect diffuse layers are 0 in the
+box in both renders, so the light there is the glossy and specular paths and fireflies; the four seeds' total ratios are 0.37, 0.31, 0.11 and 0.41, the 0.11 being a seed whose render without the table
+holds a firefly (its irradiance 2.73 against 0.86 to 1.17 in the other three). Standard's SE across seeds on its total is 0.07, under the 0.1 the brief set for a High render, so it was not re-rendered at High.
+Per-seed totals in the other cases agree to within 0.03.
+
+**The two-box dips again, on the four-seed mean arrays** (the old render's single seed in brackets): `modern-flat` total 1.17 ± 0.02 (1.11), sun 0.55 (0.09), sky 1.30 (1.29), lamps 0.37 (0.27), ceiling 0.19 (0.16);
+`tiny-flat-35m2` total 0.80 ± 0.02 (0.74), sun 0.83 (0.56), sky 0.80 (0.77), lamps 0.65 (0.64); `modern-office` total 0.58 ± 0.01 (0.57), sun 0.45 (0.45), sky 0.62 (0.61), lamps 0.38 (0.22);
+`example7-night`, new boxes, total 0.50 ± 0.11, sky 0.37, lamps 0.51. Over the four seeds, `modern-flat`'s sun reads 0.53, 0.27, 0.47 and 0.88, its ceiling light 0.17 to 0.21, its lamps 0.36 to 0.37;
+`modern-office`'s lamps 0.31 to 0.45; `tiny-flat-35m2`'s sun 0.68 to 1.11 and total 0.75 to 0.84. Side by side with `shade`, the totals read 1.17 against 0.89 (`modern-flat`), 0.80 against 0.53 (`tiny-flat-35m2`),
+0.58 against 0.58 (`modern-office`) and 0.50 against 0.30 (`example7-night`). No verdict is drawn here.
+
+## Plan 9: bounced light, Suhayb's blind answers on the contact shadow (Task 6, 9 Dec 2026)
+
+Step 1: Task 4's verdict is `agree` on the GPU at High (the ground tiled, renderer 0.10.3) and on the CPU's ratio, so the light transport agrees with the estimate at High and the bounce is not a renderer fault; Standard reads +1 % over it (BL-166), and the absolute level is 7 to 11 % above the estimate's on the CPU and with the ground far down, unexplained (BL-170). Standard's +1 % against the estimate (both devices, depth 12) is not the ground and is too small to fade a shadow, so it goes to the backlog, not into a fix task here.
+
+Step 2: a subset bank of six questions (`%LOCALAPPDATA%\Sunroom\compare\20261209-210000-light-ask\light-ask-bank.json`, seed 20261209; its case folders copied from `20261209-012312-wp-total`, renderer 0.10.0, which 0.10.3 renders alike on these homes; built with `verdict_page.py`'s main with only the bank's rule and criterion coverage skipped; subject check clean). Pairs are GPU against SunFlow, sides hidden; the GPU-alone questions came first.
+
+| question | GPU side | his pick |
+| --- | --- | --- |
+| `mf-light`: the room's light overall looks… (GPU alone) | – | soft and even, as on an overcast day |
+| `tf-light`: the same, Tiny Flat | – | soft and even, as on an overcast day |
+| `mf-day-pair`: which light looks more like a real sunny day | right | right: **GPU** |
+| `mf-under-pair`: the floor under the chairs and table, box [340,470,600,630] | left | right: **SunFlow** |
+| `tf-day-pair`: the same, Tiny Flat | left | left: **GPU** |
+| `tf-under-pair`: the floor under the chair, box [80,280,300,490] | right | left: **SunFlow** |
+
+Answers: `answers-20261209-210000-light-ask.json` (copied into the run folder).
+
+Step 3 (`docs/decisions.md`, 9 Dec): IQ6 stays a fail by eye. The light transport agrees with the independent estimate at High, Standard +1 % (BL-166; Tasks 4 and 4a), the shadows are there where they could be measured (Task 5a: 0.53 of the floor's light kept under Tiny Flat's chair and 0.58 under the office's desk; Modern Flat's chair could not be separated from the table's shade, 0.89 in a box the table also shades), and the room is evened by the sky's light (79 to 85 % of the floor's by day), the likely cause, still to be tested (BL-165). No change to the renderer and no hand-made darkening; whether the sky is too bright against the sun is a new backlog item with a source (measured clear-sky diffuse against direct illuminance), not tuned here.
+
+## Plan 9: bounced light, BL-131 and BL-164 (Task 7, 9 Dec 2026)
+
+Renderer 0.10.3 (the installed one), RTX 3070 Ti, `tone` as `config/tunables.json` has it today for every figure. The runs were made on 12 Dec 2026 by the
+calendar (a first session ended unfinished); the run folders carry that date. The GPU was under 20 % busy before each render
+(`light_groups.wait_for_idle_gpu`); runs slimmed (glb, exr, preview and `lux\` deleted; `final.npz`, `final.png`, `measure.npz`, `done.json` and
+`renderer.log` kept). Measuring scripts are scratch, not kept; no fix is made here.
+
+**BL-131: High on Tiny Flat** (`compare\bl131-20261212-000204\`). `tiny-flat-35m2` of `settings-20261206-211743\packages\` (its
+`scene.sh3d_render.json` is byte-identical to the Standard run's), `render --device gpu --preset high --measure`, denoise as the package says (on).
+
+| Render | Samples | `grain` (frame / wall box) | speckles | `lightFlat16` dots | Lab plane residual, wall `[185, 5, 255, 140]` (ab / L) |
+| --- | --- | --- | --- | --- | --- |
+| High 0.10.3 (`tiny-flat-35m2\gpu`) | 139 | 0.0 / 0.0 | 0 | 97 | 0.61 / 0.76 |
+| Standard 0.10.3, a control on the same renderer (`tiny-flat-35m2-standard\gpu`) | 64 | 0.0 / 0.0 | 0 | 120 | 0.93 / 0.62 |
+| Standard 0.10.0, the 9 Dec run (`20261209-012312-wp-total\tiny-flat-35m2\gpu`) | 64 | 0.0 / 0.0 | 0 | 117 | 0.96 / 0.58 |
+
+`grain` is `clean_check.grain` on the toned `final.npz` (`compare._toned`, as `--summary` calls it); the wall box is `[180, 0, 265, 230]`. The plane
+residual is mine: the toned crop in CIELAB, the best plane over the box removed, the standard deviation of the 8 × 8 block means of what is left
+(the full wall box holds the roses, so the figure is of its rose-free top). High took 23.1 s to render and 1.8 s to denoise.
+
+**`grain` cannot judge BL-131.** It counts bright dots in flat areas and reads 0.0 on every render here, including Suhayb's own 4 Dec High render
+(job `Small-flat-35mq-20261204-231718`, `diag-smallflat-20261204\a-orig`, renderer 0.8.x, 128 samples) that he called blotchy: the blotches are
+low-frequency colour patches the denoiser leaves, not dots. The eye is the evidence. The comparison frame (the bedroom) shows no fridge, so the
+same package was also rendered through the camera and size of that 4 Dec job (960 × 540, copied from `a-orig\scene.sh3d_render.json`; the 6 Dec
+export of the same home, the 4 Dec glb was slimmed away and the exporter has changed since): High 136 samples, Standard 71 (`tiny-flat-35m2-kitchen`
+and `-kitchen-standard`). Lab plane residual (ab), the 4 Dec render / High / Standard: wall `[650, 100, 790, 290]` 1.56 / 1.70 / 1.80, fridge door
+`[60, 70, 250, 300]` 4.92 / 4.58 / 4.54, table top `[380, 380, 760, 500]` 2.08 / 2.19 / 2.25; `lightFlat16` 239 / 204 / 123 (its proposed bar,
+TH-53, is 100 and is not in `checks`; the 4 Dec render toned with today's curve reads 204).
+
+**Claude's look** (crops 2 to 3 times up, then again with the deviation from the crop's mean multiplied by 4 or 5, in `scratchpad\t7`, not
+kept). *Wall box `[180, 0, 265, 230]`*: High, Standard 0.10.3 and Standard 0.10.0 side by side are three smooth cream walls with the same soft
+light fall-off; at 4 times contrast all three show the same faint, wide mottling, High's the least. Smooth. *Dressing table* (this frame's table,
+`[210, 235, 440, 330]`): smooth wood, the drawers and top clean, no colour patches in either render. *The larger back wall* `[440, 40, 550, 240]`:
+smooth in the plain view; High is smoother than Standard at 4 times contrast (Standard shows pinker patches). *Kitchen view, wall right of the
+cabinet, fridge door and table top*: High and Standard are smooth and alike; the 4 Dec render's wall has faint green-yellow patches, which the new
+High lacks. The fridge door now reads pale lavender, a cool tint, not green (a white-balance matter, not BL-131).
+
+**BL-131 closes** on this, on Claude's look at the crops: at High (139 samples, denoised) the bounce-lit walls, the fridge and the table are smooth and no blotchier than
+Standard's. Suhayb judged only Standard (smooth, the 9 Dec re-ask), not this High render. The 4 Dec blotches were of renderer 0.8.x; since then the settings review (0.9.0: BL-130's
+shorter paths) and the white point (0.10.0) have changed the picture. The caveat is that nothing measured separates the two, only the look.
+
+**BL-164: where the wall's green comes from** (`compare\bl164-20261212-000618\`). The 8 Dec diagnosis (above, "the off-locus white points
+diagnosed") rendered its variants in `diag-wp-20261208-184932\`: `base` (the package as exported; its glb is the settings review's) and
+`ground-grey` (the ground texture replaced by a grey of its mean luminance; `scene.glb` differs, the JSON only in its glb hash). Both rendered
+again with `light_groups.py render --seeds 7 --preset standard`: `--measure --light-groups --seed 7 --no-denoise`, 66 and 65 samples; the six
+groups add up to the film within 0.001 (`sum_check`). **The back wall box of that diagnosis was not written down** (its scratch scripts were not
+kept). It was recovered by searching boxes in 10 px steps for those that give all six of its figures at once (the back wall in `final.png` and
+`indirect / albedo` for the three variants): many boxes between the dressing-table mirror and the paintings (x 450 to 700, y 40 to 250) agree within
+about 50 K and 0.0004 Duv, so the figures hold for the wall there. The box used is `[460, 40, 550, 240]` of the 1024 × 768 frame (clear of the
+paintings, x from 553, and the shelf, y from about 243). It reproduces the 8 Dec bounce figures on the new renders: `indirect / A` 7,121 K +0.0103
+(8 Dec 7,130 K +0.0101) as exported, 7,444 K +0.0048 (7,444 K +0.0048) ground grey.
+
+Each group's light on the box is the sum of its radiance over the box's pixels over the sum of the albedo, per channel (the irradiance the wall
+received from that group, with the albedo divided out); the share is its luminance share of the total; CCT and Duv are `colorimetry.cct_duv` (the
+Krystek locus, Duv positive above it, greenish). The groups are the light of the kind with its bounces: the sun's group is the sun's light after
+it reached the wall by any path (the sunlit floor patch, the sunlit lawn seen through the window, the ceiling), the sky's the sky picture's.
+
+| Group | As exported: share | CCT, Duv | Ground grey: share | CCT, Duv |
+| --- | --- | --- | --- | --- |
+| sun | 8.7 % | 4,365 K, +0.0467 | 9.9 % | 4,404 K, +0.0008 |
+| sky | 90.5 % | 7,642 K, +0.0080 | 89.2 % | 7,991 K, +0.0058 |
+| lamps | 0.9 % | 5,437 K, +0.0033 | 0.9 % | 5,436 K, +0.0033 |
+| room, glow, ceiling | 0 | none | 0 | none |
+| **total** | 100 % | **7,119 K, +0.0102** | 100 % | **7,441 K, +0.0047** |
+| direct / indirect layers | 0.4 / 99.6 % | 6,667 K +0.0032 / 7,121 K +0.0103 | 0.4 / 99.6 % | 6,667 K +0.0032 / 7,444 K +0.0048 |
+
+The sun's light on the wall is almost wholly bounced (the direct layer is 0.4 % of the wall's light), and as exported it is a saturated
+yellow-green: its red, green and blue are 0.78 : 1 : 0.05, the lawn's own colour (0.078, 0.135, 0.011) after one bounce. With a grey ground it is
+neutral (+0.0008). The cream paint (albedo 0.85, 0.85, 0.727, Duv +0.0068 on its own) makes the wall's reflected colour 6,470 K +0.0138 as exported
+and 6,651 K +0.0083 with a grey ground.
+
+How much of the lawn's green goes through each group: the as-exported total with one group's light taken from the ground-grey render. Total Duv
++0.0102 becomes **+0.0068 with the sun group's light** from the grey-ground render (−0.0034), **+0.0081 with the sky's** (−0.0021) and +0.0047 with
+both (−0.0055, the whole difference; the lamps' and every other group's replacement changes nothing).
+
+**Finding (no fix):** the lawn adds +0.0055 Duv to the light on Tiny Flat's back wall. **About 62 % of it (0.0034) comes through the sun's light**,
+which is only 8.7 % of the wall's light but at Duv +0.047 (the sunlit lawn's bounce, in at the window), and **about 38 % (0.0021) through the
+sky's**, which is 90 % of the light (the sky-lit lawn's bounce moves the sky group from +0.0058 to +0.0080). What stays with a grey ground,
++0.0047 on the light and +0.0083 on the wall, is the cream paint and the sky picture's own tint, not the lawn. BL-164's design starts here: the sun
+group's bounce is where the lawn's colour is strongest per unit of light, the sky group's is where most of the light is. One seed (7), Standard,
+about 18,000 pixels in the box; the 8 Dec figures, on renderer 0.9.0 at the same seed, agree within 0.0002 Duv.
+
+## Plan 9: bounced light, records (Task 8, 12 Dec 2026)
+
+Backlog (`docs/backlog.html`, written with `write_page_data`): **BL-132 done** (its fault, the white point ignoring a green or warm bounce, was fixed by BL-158; the
+green that is left is BL-164). **BL-164 new** (open, P2, M): the lawn adds +0.0055 Duv to Tiny Flat's back wall light, 62 % through the sun's light and 38 % through the
+sky's (Task 7's figures above); diagnosis only. **BL-107 and BL-130** name the 9 Dec re-ask (EX1 reads “about right” on three day homes, the walls show gentle shading) and
+stay in plan until P2-9's checkpoint; **BL-115** carries the outcome (the transport agrees with the independent estimate at High, Standard +1 % (BL-166), the shadows are there where they could be measured, IQ6 stays a fail by eye,
+the likely cause the sky's share of the floor's light, BL-165 to test it) and stays in plan; **BL-131** carries Task 7's look (smooth at High by Claude's look, Suhayb judged only Standard; `grain` cannot judge colour blotches) and closes
+at the checkpoint. BL-107 and BL-115 were `planned` and are now `in plan`, as the plan ran. BL-131 stays `open` with no slot: it is not in P2-9's list on the roadmap, and
+the checkpoint marks it done. New, all open: **BL-165** (the sky's brightness against the sun's, against measured clear-sky daylight; P2, M; kind `records`, the page has no
+`check` kind), **BL-166** (Standard +1 % over the estimate; P3, S), **BL-167** (the bedroom floor's seam; P3, S), **BL-168** (an unknown light name falls into light
+group 0; P3, S), **BL-169** (`test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it` flaked once; P3, S; also in `CLAUDE.md`'s known-flaky list, not yet in
+`config/gate-flakes.json`).
+
+`CLAUDE.md`: the renderer is 0.10.3 (0.10.1 `--light-groups`, 0.10.2 superseded, 0.10.3 the tiled ground); the CLI row gains `--light-groups`; a row “Bounced-light tools
+(Plan 9, BL-115)” names `bounce_room.py`, `bounce_estimate.py` and `light_groups.py`; `test_light_groups_report.py` joins the `PYTEST_FILES` sentence. No constant moved,
+so `render-core/tests/test_config.py` is unchanged.

@@ -5,7 +5,7 @@
 mode the SH3D plugin starts.
 
 `python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise] [--measure] [--no-glow]
-[--tunables FILE] [--seed N]`
+[--tunables FILE] [--seed N] [--light-groups]`
 renders one scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's
 shapes, ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and
 denoising come from the JSON's quality block unless an option overrides them (ruling R19). `--measure` also writes measure.npz,
@@ -16,6 +16,10 @@ the protocol has no such option. `--tunables FILE` (renderer 0.8.2, BL-135) read
 exist and keep its type, else exit code 2 naming it); `--seed N` sets LuxCore's `renderengine.seed` (0 <= N < 2**32). Both are
 for the tools' one-setting renders (the settings review): this process only, the protocol cannot ask for them, and `render`
 builds one job per process, so the scene cache never holds scenes of two sets of tunables. renderer.log records them.
+`--light-groups` (renderer 0.10.1, BL-115; needs `--measure`, else exit code 2) puts each kind of light in a light group of its own
+(scene_loader.LIGHT_GROUPS) and writes each kind's radiance into measure.npz as `group_room`, `group_glow`, `group_sun`,
+`group_sky`, `group_lamps` and `group_ceiling`, which add up to the film's raw RGB: for the tools that ask what lights a
+surface. The protocol cannot ask for it; it changes no image.
 
 `python -m sunroom_render fingerprint JSON` prints one JSON line, `{"fingerprint": ..., "parts": {...}}`: the scene
 fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
@@ -88,10 +92,15 @@ def main(argv: list[str] | None = None) -> int:
     fingerprint = commands.add_parser("fingerprint", help="print the scene fingerprint of a package, as a JSON line")
     render.add_argument("--measure", action="store_true",
                         help="also write measure.npz, the raw light layers, beside final.npz (for tools)")
+    render.add_argument("--light-groups", action="store_true",
+                        help="also write each kind of light's radiance into measure.npz as group_<kind> (tools only; "
+                             "needs --measure)")
     fingerprint.add_argument("json", type=Path, help="the SH3D_render JSON")
     args = parser.parse_args(argv)
     if args.command == "fingerprint":
         return _fingerprint(args.json)
+    if args.light_groups and not args.measure:  # the groups go into measure.npz: with no --measure they would go nowhere
+        render.error("--light-groups needs --measure: the light groups are written into measure.npz")
     if args.tunables is not None:
         try:
             overrides = load_overrides(args.tunables)
@@ -110,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
         out.write(json.dumps(event) + "\n")
         out.flush()
 
-    job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure, args.seed), emit, config, devices.probe())
+    job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure, args.seed,
+                                    args.light_groups), emit, config, devices.probe())
     signal.signal(signal.SIGINT, lambda signum, frame: job.stop())
     result = job.run()
     emit(result)

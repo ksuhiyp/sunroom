@@ -1,0 +1,6 @@
+{
+ "modern-flat": {"under": [386, 584, 416, 604], "open": [395, 634, 475, 650], "strip": ["pieceOfFurniture-b8a60f4b-d112-4a97-b27a-409ee45c1c72"], "seen": "2026-12-09"},
+ "tiny-flat-35m2": {"under": [168, 422, 230, 448], "open": [110, 447, 138, 463], "strip": ["pieceOfFurniture-214dc233-4462-45a4-876c-15809ce9fc31"], "seen": "2026-12-09"},
+ "example7-night": {"under": [765, 751, 789, 767], "open": [394, 726, 424, 746], "strip": ["pieceOfFurniture-bfefdc84-f0b6-44f9-811f-1df556a0ce80"], "seen": "2026-12-09"},
+ "modern-office": {"under": [786, 585, 824, 600], "open": [790, 652, 836, 668], "strip": ["pieceOfFurniture-7604e084-7bb1-48a5-91df-c628af524e95"], "seen": "2026-12-09"}
+}

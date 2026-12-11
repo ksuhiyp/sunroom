@@ -5455,3 +5455,20 @@ sky's**, which is 90 % of the light (the sky-lit lawn's bounce moves the sky gro
 +0.0047 on the light and +0.0083 on the wall, is the cream paint and the sky picture's own tint, not the lawn. BL-164's design starts here: the sun
 group's bounce is where the lawn's colour is strongest per unit of light, the sky group's is where most of the light is. One seed (7), Standard,
 about 18,000 pixels in the box; the 8 Dec figures, on renderer 0.9.0 at the same seed, agree within 0.0002 Duv.
+
+## Plan 9: bounced light, records (Task 8, 12 Dec 2026)
+
+Backlog (`docs/backlog.html`, written with `write_page_data`): **BL-132 done** (its fault, the white point ignoring a green or warm bounce, was fixed by BL-158; the
+green that is left is BL-164). **BL-164 new** (open, P2, M): the lawn adds +0.0055 Duv to Tiny Flat's back wall light, 62 % through the sun's light and 38 % through the
+sky's (Task 7's figures above); diagnosis only. **BL-107 and BL-130** name the 9 Dec re-ask (EX1 reads “about right” on three day homes, the walls show gentle shading) and
+stay in plan until P2-9's checkpoint; **BL-115** carries the outcome (the transport agrees with the independent estimate, the shadows are there, IQ6 stays a fail by eye,
+the open cause the sky's share of the floor's light) and stays in plan; **BL-131** carries Task 7's look (smooth at High; `grain` cannot judge colour blotches) and closes
+at the checkpoint. BL-107 and BL-115 were `planned` and are now `in plan`, as the plan ran. BL-131 stays `open` with no slot: it is not in P2-9's list on the roadmap, and
+the checkpoint marks it done. New, all open: **BL-165** (the sky's brightness against the sun's, against measured clear-sky daylight; P2, M; kind `records`, the page has no
+`check` kind), **BL-166** (Standard +1 % over the estimate; P3, S), **BL-167** (the bedroom floor's seam; P3, S), **BL-168** (an unknown light name falls into light
+group 0; P3, S), **BL-169** (`test_AC_12_3_the_sky_image_faces_where_sunflow_puts_it` flaked once; P3, S; also in `CLAUDE.md`'s known-flaky list, not yet in
+`config/gate-flakes.json`).
+
+`CLAUDE.md`: the renderer is 0.10.3 (0.10.1 `--light-groups`, 0.10.2 superseded, 0.10.3 the tiled ground); the CLI row gains `--light-groups`; a row “Bounced-light tools
+(Plan 9, BL-115)” names `bounce_room.py`, `bounce_estimate.py` and `light_groups.py`; `test_light_groups_report.py` joins the `PYTEST_FILES` sentence. No constant moved,
+so `render-core/tests/test_config.py` is unchanged.

@@ -389,17 +389,21 @@ def slim(folder: Path) -> None:
 def estimates_for(room: Room, depths: list, paths: int, seed: int, cache: Path | None) -> dict:
     """The estimates the verdicts use, from `bounce_estimate`: for each lighting, `estimate` at each depth in `depths`
     (None: uncapped) and, for the ceiling, `analytic_ceiling_ratio`. Read from `cache` (a JSON this function wrote) when
-    it holds the same paths and seed. Keys: "analytic", then "<lighting>@<depth>" ("@none" uncapped)."""
+    it holds the same paths, seed and room and was made by the same `bounce_estimate.py` (its SHA-256 is stored as
+    `estimator`; a cache without one, or made by another file, is made again). Keys: "analytic", then
+    "<lighting>@<depth>" ("@none" uncapped)."""
     import bounce_estimate  # here, not at the top: it imports this module
+    estimator = hashlib.sha256(Path(bounce_estimate.__file__).read_bytes()).hexdigest()
     if cache is not None and cache.is_file():
         stored = json.loads(cache.read_text(encoding="utf-8"))
         wanted = {f"{lighting}@{depth if depth is not None else 'none'}" for lighting in LIGHTINGS for depth in depths}
         same_room = stored["room"] == json.loads(json.dumps(asdict(room)))  # JSON has made the room's tuples lists
-        if stored["paths"] == paths and stored["seed"] == seed and same_room and wanted <= set(stored["estimates"]):
+        if (stored["paths"] == paths and stored["seed"] == seed and same_room and stored.get("estimator") == estimator
+                and wanted <= set(stored["estimates"])):
             log(f"estimates from {cache}")
             return stored
-    result = {"paths": paths, "seed": seed, "room": asdict(room), "analytic": bounce_estimate.analytic_ceiling_ratio(room),
-              "estimates": {}}
+    result = {"paths": paths, "seed": seed, "estimator": estimator, "room": asdict(room),
+              "analytic": bounce_estimate.analytic_ceiling_ratio(room), "estimates": {}}
     for lighting in LIGHTINGS:
         for depth in depths:
             began = time.monotonic()
@@ -478,10 +482,10 @@ def run(out: Path, device: str, seeds: int = 4, *, presets=PRESETS, width: int =
     config = load_config()
     depth = {preset: int(config.tunables["presets"][preset]["maxPathDepth"]) for preset in presets}
     out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
     renderer = installed_renderer() if device == "gpu" else None
     if device == "gpu":
-        require_windows_drive(out)
+        require_windows_drive(out)  # before the folder is made: a refused run leaves nothing behind
+    out.mkdir(parents=True, exist_ok=True)
     packages = {lighting: make_room(out / "packages", lighting, room, width, height, ground_gap=ground_gap)
                 for lighting in LIGHTINGS}
     boxes = probe_boxes(packages["ceiling"], room)
@@ -552,10 +556,10 @@ def sweep(out: Path, device: str, depths: list, seeds: int = 4, *, preset: str =
     albedo, `under` and `open`) over the estimate's (radiance 1): the same number at every depth and under and open
     when only the depth differs. `ground_gap` is `make_room`'s."""
     out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
     renderer = installed_renderer() if device == "gpu" else None
     if device == "gpu":
-        require_windows_drive(out)
+        require_windows_drive(out)  # before the folder is made: a refused run leaves nothing behind
+    out.mkdir(parents=True, exist_ok=True)
     package = make_room(out / "packages", "bounce", room, width, height, ground_gap=ground_gap)
     boxes = probe_boxes(package, room)
     check_boxes(boxes, width, height)

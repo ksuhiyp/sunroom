@@ -260,6 +260,23 @@ def test_estimates_are_read_back_from_their_cache(tmp_path, monkeypatch):
         bounce_room.estimates_for(bounce_room.Room(), [2, None], 2_000, 1, cache)  # a different seed is not reused
 
 
+def test_estimates_are_made_again_when_the_estimator_changed(tmp_path, monkeypatch):
+    """The cache is keyed on `bounce_estimate.py` too (its SHA-256, `estimator`): a cache made by another version of the
+    file, or by one that stored none (an older cache), is not read."""
+    import bounce_estimate
+    cache = tmp_path / "estimates.json"
+    first = bounce_room.estimates_for(bounce_room.Room(), [2], 2_000, 1, cache)
+    assert len(first["estimator"]) == 64
+    made = []
+    real = bounce_estimate.estimate
+    monkeypatch.setattr(bounce_estimate, "estimate", lambda *a, **k: made.append(1) or real(*a, **k))
+    for stale in ({**first, "estimator": "0" * 64}, {key: value for key, value in first.items() if key != "estimator"}):
+        made.clear()
+        cache.write_text(json.dumps(stale), encoding="utf-8")
+        again = bounce_room.estimates_for(bounce_room.Room(), [2], 2_000, 1, cache)
+        assert len(made) == len(LIGHTINGS) and again["estimator"] == first["estimator"]
+
+
 def test_sweep_end_to_end_on_the_cpu(tmp_path):
     """`sweep` on the CPU: the bounce lighting at two depths, each against the estimate at the same depth; the render and
     the estimate share one scale (irradiance of radiance 1), so each depth has an `underScale` and an `openScale`."""
@@ -352,6 +369,7 @@ def test_sweep_refuses_a_gpu_folder_off_the_windows_drives(tmp_path, monkeypatch
         bounce_room.sweep(tmp_path / "s", "gpu", [3], seeds=2)
     with pytest.raises(ValueError, match="Windows drive"):
         bounce_room.run(tmp_path / "r", "gpu", 2)
+    assert not (tmp_path / "s").exists() and not (tmp_path / "r").exists()  # the refusal leaves no folder behind
 
 
 def test_a_kept_render_of_another_package_is_refused(tmp_path):

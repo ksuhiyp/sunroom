@@ -7,6 +7,7 @@ package sh3dgpu.exporter;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Elevatable;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeDoorOrWindow;
 import com.eteks.sweethome3d.model.HomeEnvironment;
 import com.eteks.sweethome3d.model.HomeLight;
 import com.eteks.sweethome3d.model.HomeObject;
@@ -212,7 +213,7 @@ public final class SceneExporter {
     requireNode(RenderJsonWriter.ROOT_NODE, glb.addNode(map("name", "SH3D_world",
         "rotation", AxisConvention.ROOT_ROTATION, "children", rootChildren)));
     requireNode(RenderJsonWriter.CAMERA_NODE, addChild(cameraNode(pose)));
-    int groundMesh = mesh(GroundBuilder.build(home), "ground", true, null, null);
+    int groundMesh = mesh(GroundBuilder.build(home), "ground", true, null, null, false);
     requireNode(GROUND_NODE, addChild(itemNode(GROUND_ID, "ground", groundMesh)));
 
     List<Selectable> items = snapshot.items();
@@ -293,8 +294,9 @@ public final class SceneExporter {
     List<Integer> nodes = new ArrayList<Integer>();
     Object object3D = factory.createObject3D(home, item, true);
     if (object3D instanceof Node) {
+      // EX2: the glass of a door or window is flagged; HomeSnapshot has flattened groups, so item is one piece.
       int mesh = mesh((Node) object3D, wallOrRoom ? type : "furniture", wallOrRoom, lightSourceMaterialNames,
-          emitters);
+          emitters, item instanceof HomeDoorOrWindow);
       if (mesh != NO_MESH) {
         int node = addChild(itemNode(((HomeObject) item).getId(), type, mesh));
         nodes.add(node);
@@ -339,20 +341,23 @@ public final class SceneExporter {
    *
    * @param lightSourceMaterialNames the names of a lamp that is on, or null
    * @param emitters receives the light-source primitives by glTF material; not null when names are given
+   * @param windowGlass whether the item is a door or window, whose glass is flagged (EX2)
    */
   private int mesh(Node node, String itemKind, boolean ignoreTransparency, String[] lightSourceMaterialNames,
-                   Map<Integer, Emitter> emitters) {
+                   Map<Integer, Emitter> emitters, boolean windowGlass) {
     final List<Map<String, Object>> primitives = new ArrayList<Map<String, Object>>();
     SceneGraphWalker.walk(node, itemKind, ignoreTransparency, lightSourceMaterialNames,
-        primitive -> primitives.add(primitive(primitive, emitters)), report);
+        primitive -> primitives.add(primitive(primitive, emitters, windowGlass)), report);
     return primitives.isEmpty() ? NO_MESH : glb.addMesh(primitives);
   }
 
   /**
    * One glTF primitive: its accessors, written now, and its material; a light-source primitive's material is emissive
-   * and the primitive is added to {@code emitters} under its glTF material.
+   * and the primitive is added to {@code emitters} under its glTF material. The glass of a door or window
+   * ({@code windowGlass}) is flagged on its own copy of the material (EX2, docs/scene-contract.md section 5).
    */
-  private Map<String, Object> primitive(ExtractedPrimitive primitive, Map<Integer, Emitter> emitters) {
+  private Map<String, Object> primitive(ExtractedPrimitive primitive, Map<Integer, Emitter> emitters,
+                                        boolean windowGlass) {
     MaterialInput input = primitive.material();
     // A mirror's material has no texture, and a texture cannot be mapped without UVs (G8).
     EmbeddedTexture texture = input.texture() != null && primitive.uvs() != null && !input.mirror()
@@ -373,6 +378,9 @@ public final class SceneExporter {
     }
     if (texture != null) {
       attributes.put("TEXCOORD_0", glb.uvs(primitive.uvs()));
+    }
+    if (windowGlass) {
+      MaterialMapper.markWindowGlass(material);
     }
     int materialIndex = glb.addMaterial(material);
     if (lightColor != null) {

@@ -10,7 +10,10 @@ this checks, and prints one JSON report line for:
   errors must not exceed TH-14 (``config/thresholds.json``); the line counts its errors and warnings per
   code (``validatorErrorCodes``, ``validatorWarningCodes``) and lists the first few;
 * the JSON against ``schema/sh3d_render.schema.json`` (Draft 2020-12);
-* ``gltf.sha256`` equals the SHA-256 of the ``.glb`` file.
+* ``gltf.sha256`` equals the SHA-256 of the ``.glb`` file;
+* a material flagged ``extras.sh3d.windowGlass`` (the glass of a door or window, EX2) has ``extras.sh3d.kind``
+  ``"glass"``; the line counts the flagged materials (``windowGlass``). The schema has no glTF material part, so
+  this check lives here (Plan 9, decision D1; docs/scene-contract.md sections 2 and 5).
 
 Exit 0 when every package passes, 1 when any fails (or cannot be checked), 2 on a usage error.
 Setup: ``npm ci --prefix plugin/tools/gltf-validator`` and ``.venv`` with ``jsonschema``
@@ -19,6 +22,7 @@ Setup: ``npm ci --prefix plugin/tools/gltf-validator`` and ``.venv`` with ``json
 import hashlib
 import json
 import re
+import struct
 import shutil
 import subprocess
 import sys
@@ -80,6 +84,33 @@ def run_gltf_validator(node, glb):
     return json.loads(lines[0])
 
 
+GLB_MAGIC, GLB_JSON_CHUNK = 0x46546C67, 0x4E4F534A
+
+
+def glb_json(glb):
+    """The JSON chunk of a .glb, parsed."""
+    data = glb.read_bytes()
+    magic, _version, _length = struct.unpack_from("<III", data, 0)
+    chunk_length, chunk_type = struct.unpack_from("<II", data, 12)
+    if magic != GLB_MAGIC or chunk_type != GLB_JSON_CHUNK:
+        raise ValueError("%s is not a .glb with a JSON chunk first" % glb.name)
+    return json.loads(data[20:20 + chunk_length].decode("utf-8"))
+
+
+def window_glass_problems(gltf):
+    """(how many materials carry ``extras.sh3d.windowGlass``, a problem for each that is not glass)."""
+    count, problems = 0, []
+    for index, material in enumerate(gltf.get("materials", [])):
+        sh3d = ((material or {}).get("extras") or {}).get("sh3d") or {}
+        if not isinstance(sh3d, dict) or "windowGlass" not in sh3d:
+            continue
+        count += 1
+        if sh3d.get("kind") != "glass" or sh3d.get("windowGlass") is not True:
+            problems.append("material %d: windowGlass %r on kind %r; only glass may be flagged, with true"
+                            % (index, sh3d.get("windowGlass"), sh3d.get("kind")))
+    return count, problems
+
+
 def check_schema(document, schema_validator):
     errors = sorted(schema_validator.iter_errors(document), key=lambda e: [str(p) for p in e.absolute_path])
     return [
@@ -125,6 +156,9 @@ def check_package(directory, node, schema_validator, allowed_errors):
         result["hashOk"] = actual == gltf.get("sha256")
         if not result["hashOk"]:
             problems.append("gltf.sha256 is %s, the file's is %s" % (gltf.get("sha256"), actual))
+
+        result["windowGlass"], glass_problems = window_glass_problems(glb_json(glb))
+        problems.extend(glass_problems)
 
         report = run_gltf_validator(node, glb)
         issues = report["issues"]

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
@@ -598,5 +599,32 @@ class MaterialMapperTest {
         () -> MaterialMapper.map(broken, MaterialMapper.NO_TEXTURE, false, config));
 
     assertTrue(e.getMessage().contains("diffuse"), e.getMessage());
+  }
+  // ---- EX2: the glass of a door or window is flagged (Plan 9, D1) ----
+
+  @Test
+  void markWindowGlassFlagsGlassOnly() throws IOException {
+    MaterialInput glass = new MaterialInput("furniture", false, true, true, DIFFUSE, 1f, 0.6f, null, null, null);
+    Map<String, Object> flagged = MaterialMapper.map(glass, MaterialMapper.NO_TEXTURE, false, config);
+    MaterialMapper.markWindowGlass(flagged);
+    JsonNode written = written(flagged);
+    assertEquals("glass", kind(written));
+    assertTrue(written.path("extras").path("sh3d").path("windowGlass").asBoolean(false), "glass gains the flag");
+    assertEquals(2, written.path("extras").path("sh3d").size(), "kind and windowGlass only");
+    assertEquals(((ObjectNode) map(glass)).without("extras"), ((ObjectNode) written).without("extras"),
+        "the flag is all that changes");
+
+    float[] white = {1f, 1f, 1f};
+    MaterialInput[] others = {
+      lit("furniture", 1f, 0f),
+      new MaterialInput("furniture", false, true, false, DIFFUSE, 64f, white, 0f, null, null, null, false),
+      new MaterialInput("furniture", true, true, true, DIFFUSE, 64f, white, 0f, null, null, null, false),
+    };
+    for (MaterialInput input : others) {
+      Map<String, Object> material = MaterialMapper.map(input, MaterialMapper.NO_TEXTURE, false, config);
+      JsonNode before = written(material);
+      MaterialMapper.markWindowGlass(material);
+      assertEquals(before, written(material), "unchanged: " + kind(before));
+    }
   }
 }

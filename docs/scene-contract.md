@@ -44,7 +44,7 @@ values computed with the formulas below; sun values made up). Validation command
 | `KHR_materials_specular` | Lit or textured materials with Java 3D shininess `s > 1` and a specular colour that is not black (T8) | Added 20 Nov 2026 (look fixes; Suhayb). Only `specularColorFactor` = the Java 3D `Material`'s specular colour, **linearised like every colour of this contract**; `specularFactor` stays at its default 1. Never on a mirror, glass or unlit material. Renderer 0.3.0 draws SunFlow's `uber` layer from it (§5) |
 | `KHR_lights_punctual` (`point`) | Furniture light sources (T1) | `intensity` in candela = `power_W` × η / 4π; radius in `SH3D_render` |
 | `KHR_texture_transform` | Allowed, **not emitted in v1** | v1 bakes texture transforms into `TEXCOORD_0`, as PR does (APR:353–366). See flags |
-| Node and material `extras.sh3d` | SH3D id and material kind, for tests and debugging | `SH3D_render.objects` is the authoritative id map |
+| Node and material `extras.sh3d` | SH3D id and material kind, for tests and debugging; a glass material's `windowGlass: true` (the glass of a door or window, §5) is **read for rendering** | `SH3D_render.objects` is the authoritative id map. `windowGlass` added 12 Dec 2026 (plugin 0.4.2, Plan 9 decision D1); `plugin/tools/validate_package.py` checks it, since the schema has no glTF material part |
 
 `extensionsUsed` lists exactly the KHR extensions present; `extensionsRequired` stays empty,
 because every extension above degrades gracefully in a viewer that lacks it (glass shows opaque, a shiny sofa matte).
@@ -120,6 +120,14 @@ HPF3D:994), `t` = Java 3D transparency (0–1), `d` = diffuse colour.
 | Untextured, `t > 0`, not wall/room/ground | Glass: `baseColor = t + (1 − t)·lin(d)` (SunFlow's tint, PR:1360–1363), `transmission 1`, `ior` per T9, `roughness 0` | T9 | AC-13-1 |
 | Lighting enabled | `baseColor = lin(d)`, `metallic 0`, `roughness = r(s)`; with `s > 1` and a specular colour that is not black also `KHR_materials_specular` with `specularColorFactor = lin(specular colour)` | T8 | AC-15-2, T8 |
 | Lighting disabled, or no `Material` | `baseColor = lin(colour)` (black when there is no colour, PR:1392–1401), `KHR_materials_unlit`, `extras.sh3d.kind = "unlit"` | T11 | AC-15-3 |
+
+Window flag (EX2, plugin 0.4.2, Plan 9 decision D1, 12 Dec 2026). The glass of a door or window (a `HomeDoorOrWindow`;
+the snapshot flattens furniture groups, so a window inside a group counts) gets `extras.sh3d.windowGlass: true` beside
+`kind = "glass"`. The flag is set per node, on the piece's own copy of the glass material, so a glass table or vase with
+the same glass values keeps the unflagged material and a different material index; only a glass material is ever
+flagged (the frame of a window, its mirror or an unlit shape is not). It is additive: an older renderer ignores it and
+draws the glass as before. An open doorway has no glass and so nothing flagged. The renderer reads it to give window
+glass its own material id and the view through it its own exposure.
 
 Roughness mapping (T8; SunFlow's, since the look fixes, 20 Nov 2026, plugin 0.3.0): SunFlow's glossiness
 `g = 10^(−ln s / ln 5)` (PR:1326, 1378), the Phong exponent `n = 1 / g`, the Beckmann width `α = √(2 / (n + 2))` and

@@ -5,6 +5,7 @@ package sh3dgpu.exporter;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,6 +19,7 @@ import com.eteks.sweethome3d.model.CatalogTexture;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeDoorOrWindow;
+import com.eteks.sweethome3d.model.HomeFurnitureGroup;
 import com.eteks.sweethome3d.model.HomeLight;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.HomeTexture;
@@ -358,6 +360,64 @@ class SceneExporterWinTest {
     assertEquals(render.get("exportReport").toString(),
         new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(exported.report()).toString(),
         "the package's report is the JSON's");
+  }
+
+  /** The glTF materials of the glass primitives of the item with SH3D id {@code id}, by index. */
+  private static Set<Integer> glassMaterialsOf(JsonNode gltf, JsonNode render, String id) {
+    Set<Integer> glass = new LinkedHashSet<Integer>();
+    for (JsonNode primitive : primitivesOfNode(gltf, onlyNodeOf(render, id))) {
+      int index = primitive.get("material").asInt();
+      if ("glass".equals(gltf.get("materials").get(index).path("extras").path("sh3d").path("kind").asText())) {
+        glass.add(index);
+      }
+    }
+    return glass;
+  }
+
+  /**
+   * EX2 (Plan 9, D1): the glass of a door or window carries {@code extras.sh3d.windowGlass}, per node, on its own copy
+   * of the glass material, also inside a furniture group (Review Focus 2); a glass table with the same glass values
+   * keeps the unflagged material.
+   */
+  @Test
+  void windowGlassIsFlaggedPerNode() throws Exception {
+    Home home = twoRoomHome();
+    HomeDoorOrWindow window = (HomeDoorOrWindow) home.getFurniture().get(0);
+    HomePieceOfFurniture table = box("window.obj", 600, 100, 60);   // the window's model: the same glass values
+    home.addPieceOfFurniture(table);
+    HomeDoorOrWindow groupedWindow = window(600);
+    HomePieceOfFurniture groupedBox = box(500, 300, 30);
+    home.addPieceOfFurniture(new HomeFurnitureGroup(
+        new ArrayList<HomePieceOfFurniture>(Arrays.asList(groupedWindow, groupedBox)), "grouped window"));
+
+    ScenePackage exported = export(home, "window-glass");
+
+    JsonNode gltf = gltf(exported);
+    JsonNode render = PackageCheck.readJson(exported.json().getParent());
+    Set<Integer> windowGlass = glassMaterialsOf(gltf, render, window.getId());
+    Set<Integer> groupedGlass = glassMaterialsOf(gltf, render, groupedWindow.getId());
+    Set<Integer> tableGlass = glassMaterialsOf(gltf, render, table.getId());
+    assertEquals(1, windowGlass.size(), "the window has one glass material");
+    assertEquals(windowGlass, groupedGlass, "the grouped window's glass is the same flagged material");
+    assertEquals(1, tableGlass.size(), "the table has one glass material");
+    int flagged = windowGlass.iterator().next();
+    int plain = tableGlass.iterator().next();
+    assertNotEquals(flagged, plain, "the window's glass and the table's are apart");
+    JsonNode flaggedMaterial = gltf.get("materials").get(flagged);
+    JsonNode plainMaterial = gltf.get("materials").get(plain);
+    assertTrue(flaggedMaterial.path("extras").path("sh3d").path("windowGlass").asBoolean(false), "window flagged");
+    assertFalse(plainMaterial.path("extras").path("sh3d").has("windowGlass"), "the table is not flagged");
+    JsonNode unflagged = flaggedMaterial.deepCopy();
+    ((com.fasterxml.jackson.databind.node.ObjectNode) unflagged.get("extras").get("sh3d")).remove("windowGlass");
+    assertEquals(plainMaterial, unflagged, "the two materials are equal apart from the flag");
+    int flaggedCount = 0;
+    for (JsonNode material : gltf.get("materials")) {
+      if (material.path("extras").path("sh3d").has("windowGlass")) {
+        flaggedCount++;
+        assertEquals("glass", material.path("extras").path("sh3d").path("kind").asText(), "only glass is flagged");
+      }
+    }
+    assertEquals(1, flaggedCount, "one flagged material: the window frames and the box are not flagged");
   }
 
   @Test

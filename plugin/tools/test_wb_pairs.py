@@ -53,6 +53,22 @@ def test_the_pairs_are_blind_and_read_back(tmp_path, monkeypatch):
     assert json.loads((out / "picks.json").read_text(encoding="utf-8")) == picks
 
 
+def test_build_takes_a_question_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(compare, "windows_path", lambda path: "C:\\Sunroom\\" + path.name)
+    today, new = fake_run(tmp_path, "base", 100), fake_run(tmp_path, "wp-total", 140)
+    asked = "Which picture shows the view through the windows more naturally?"
+    wb_pairs.build(today, new, list(CASES), tmp_path / "asked", seed=3, text=asked)
+    wb_pairs.build(today, new, list(CASES), tmp_path / "default", seed=3)
+
+    def texts(folder):
+        bank = json.loads((folder / "bank.json").read_text(encoding="utf-8"))
+        return {p["questions"][0]["text"] for p in bank["pictures"]}
+
+    assert texts(tmp_path / "asked") == {asked}
+    assert texts(tmp_path / "default") == {wb_pairs.TEXT}
+    assert asked in (tmp_path / "asked" / "look" / "verdicts.html").read_text(encoding="utf-8")
+
+
 def test_a_missing_render_stops_the_build(tmp_path):
     today, new = fake_run(tmp_path, "base", 100), fake_run(tmp_path, "wp-total", 140)
     (new / "example7" / "gpu" / "final.png").unlink()

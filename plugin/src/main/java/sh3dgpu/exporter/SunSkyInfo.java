@@ -98,7 +98,7 @@ public final class SunSkyInfo {
     return azimuthDeg;
   }
 
-  /** The sky's turbidity, SunFlow's 6. */
+  /** The sun's and sky's turbidity: {@code sky.sunTurbidity} of config/tunables.json, the cited clear sky's 2.8. */
   public double turbidity() {
     return turbidity;
   }

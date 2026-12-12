@@ -334,7 +334,7 @@ drawn (`rendered_lens`), none of them the contract's name for it.
 | `sun.enabled` | `sin(elevation) > TH-11` | G12 | AC-12-2 |
 | `sun.azimuth_deg` | SH3D `Compass.getSunAzimuth(time)` in degrees: clockwise from true north, before `northDirection` is applied. Informational; the renderer uses `sun.direction` (decided 17 Nov 2026, R12) | G12 | AC-12-1 |
 | `sun.tint` | `lin(lightColor) / lin(0xD0)` per channel (1 at SH3D's default 0xD0D0D0) | T4 | AC-12-1 |
-| `sun.turbidity` | 6 (SunFlow's value, PR:531) until golden review | T5 | AC-17-1 |
+| `sun.turbidity` | `sky.sunTurbidity` of `config/tunables.json`: **2.8** since plugin 0.4.3, the cited clear sky's, Preetham's T that LuxCore's `sun` and `sky2` take (source: Bird and Riordan's SPCTRAL2, SERI/TR-215-2436, 1984, doi:10.2172/5986936, evaluated for the CIBSE clear sky, Linke turbidity 3.5, Ångström β 0.083, 2 cm of water, which as T is 2.8 by Preetham, Shirley and Smits, SIGGRAPH 99, appendix A.1; range 2.8 to 3.5, `render-core/tools/daylight_source.json`; `docs/decisions.md` 12 Dec 2026, BL-165). It was SunFlow's 6 (PR:531) until plugin 0.4.2: an aerosol optical depth of 0.51 at 500 nm, a turbid sky, which the source does not support as a clear one. The schema allows 1 to 20 | T5 | AC-17-1 |
 | `sky.mode` | `"texture"` for observer camera with a sky texture, by day and at night (PR:218, 268); else `"physical"` by day, `"none"` at night | G11, T5 | AC-12-2, AC-12-3, AC-17-1 |
 | `sky.texture` | `image`: glTF image index of the built equirectangular map (PNG, used by no texture); `xOffset`: SH3D's X offset, already applied to the map (for traceability); `mirroredBelowHorizon`: true; `gain`: `sky.textureGain` of `config/tunables.json` | G11 | AC-12-3 |
 | `ground` | Ground node index, `lin(groundColor)` or textured, top at −0.001 m | G3 | AC-10-2 |
@@ -395,7 +395,8 @@ switched the sun off. Now by day the sky's light follows the sun's elevation e.
   90°, chosen so that linear interpolation is within 1 % of a measurement at every midpoint (at most 0.5 % past the first
   interval, below). Above 45° the sky is brighter than at 45° (LuxCore's own curve, 1.08 at the zenith). `sky2` is flat
   below the horizon, so k is k(0) at and below 0°, and the top row above 90°. It is measured at turbidity
-  `sky.elevationFactorsTurbidity` (6, the constant the exporter writes: `SunSky.TURBIDITY`).
+  `sky.elevationFactorsTurbidity` (6, SunFlow's, the constant the exporter wrote until plugin 0.4.2; since 0.4.3 the exporter
+  writes `sky.sunTurbidity`, 2.8).
 - **t(e)**, `sky.twilightFactors`: from 0° down to −6°, the illuminance of the Sun and sky together on a horizontal surface in
   a clear sky, by the Sun's geometric altitude, over its value at 0° (the U.S. Naval Observatory's, Janiczek and DeYoung,
   *Computer programs for sun and moon illuminance*, USNO Circular 171, 1987, DTIC ADA182110: its Appendix B formula, which
@@ -415,7 +416,10 @@ switched the sun off. Now by day the sky's light follows the sun's elevation e.
   picture the renderer cannot read falls back to. At night there is no `sky2`.
 - **Another turbidity.** The tables are for one turbidity. A day package with a sky picture whose `sun.turbidity` is not
   `sky.elevationFactorsTurbidity` gets the note `sky: the elevation factors are for turbidity 6; the package's is <T>`; the
-  factors still apply. A physical sky has no k to be wrong and gets no note.
+  factors still apply. A physical sky has no k to be wrong and gets no note. Since plugin 0.4.3 every day package with a sky
+  picture carries the note with `<T>` 2.8, and means it: the picture's own light does not depend on the turbidity (its gain is
+  `sky.textureGain` × k(e) × t(e), calibrated against `sky2` at turbidity 6), so there only the sun's light, LuxCore's `sun`
+  at turbidity 2.8, changes; a physical sky's `sun` and `sky2` both take 2.8.
 - **The step at TH-11** is much smaller than before: just above it the picture's gain is `sky.texture.gain` × k(0) ×
   t(−4.301°) (0.08355 × 0.02363 = 0.001974), just below it × `sky.textureNightFactor` (0.0001). The step on the image of a
   home with a sky picture is measured by Plan 6's comparison run, not here.

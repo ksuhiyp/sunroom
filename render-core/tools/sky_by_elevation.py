@@ -8,7 +8,7 @@
 Per row, a scene of a white matte plane (kd 1) seen from 1 m above, lit by `sky2` alone (no sun light) at the sun
 elevation, rendered by PATHCPU (pathdepth 2: the sky's direct light on the plane; WSL CPU, no GPU needed). Y is the Rec. 709
 luminance of the mean linear colour of the film; k is Y over the same at 45 degrees. `--turbidity` is `sky2`'s (6, the one
-the exporter writes, `SunSky.TURBIDITY`); `--rows` a comma-separated list of elevations in degrees (default: DEFAULT_ROWS);
+the exporter wrote until plugin 0.4.2 and `sky.elevationFactors` was measured at; since 0.4.3 it writes `sky.sunTurbidity`, 2.8); `--rows` a comma-separated list of elevations in degrees (default: DEFAULT_ROWS);
 `--samples` the samples per pixel; `--seed` LuxCore's `renderengine.seed` (the noise check renders again at another).
 
 Prints one JSON object: `{"turbidity": 6, "samples": 512, "seed": 1, "elevationFactors": {"0": k, ..., "90": k},

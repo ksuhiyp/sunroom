@@ -85,6 +85,24 @@ class ExportConfigTest {
     }
   }
 
+  /**
+   * BL-165, step L2': the sun's turbidity is the cited clear sky's, so it lies in the source's range
+   * (render-core/tools/daylight_source.json, {@code turbidity.range}), and in the schema's (1 to 20).
+   */
+  @Test
+  void sunTurbidityIsInTheCitedSourcesRange() throws IOException {
+    JsonNode range = JSON.readTree(new File(System.getProperty("sunroom.repoRoot"),
+        "render-core/tools/daylight_source.json")).get("turbidity").get("range");
+    JsonNode schema = JSON.readTree(new File(System.getProperty("sunroom.repoRoot"), "schema/sh3d_render.schema.json"))
+        .at("/properties/environment/properties/sun/properties/turbidity");
+    double turbidity = ExportConfig.load().tunable("sky.sunTurbidity");
+
+    assertTrue(turbidity >= range.get(0).asDouble() && turbidity <= range.get(1).asDouble(),
+        "sky.sunTurbidity " + turbidity + " is outside the source's range " + range);
+    assertTrue(turbidity >= schema.get("minimum").asDouble() && turbidity <= schema.get("maximum").asDouble(),
+        "sky.sunTurbidity " + turbidity + " is outside the schema's range " + schema);
+  }
+
   @Test
   void anUnknownKeyThrowsAndNamesTheKey() {
     ExportConfig config = ExportConfig.load();

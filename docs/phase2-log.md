@@ -5896,3 +5896,40 @@ window glass); it is empty (0 view pixels) in `bedroom`, `bedroom-night`, `examp
 
 **The reference luminance:** the median `metered_luminance` of the golden day cases (`example7` 213.54, `modern-flat` 13.94,
 `tiny-flat-35m2` 34.56, `alps-hotel` 1,859.54) is **124.05** against 124.09 (−0.0005 EV; ground-tiles run 124.07).
+
+**Fix after the first run** (Task 13-fix, commit ed1b0c0; renderer still 0.11.0, reinstalled, `hello` 0.11.0). Two defects
+of the run above. (1) Pane noise: the painted sky was dimmed by 1 − w + w f, and w is below 1 on parts of the pane (holes in
+the window layer, sky seen through other glass such as the pendant's stop glass), so those pixels stayed bright. Now the
+painted sky is dimmed by f evenly wherever glass is in front of it (`tone.glass_in_front`: the sky covers the pixel and
+`sky_transmission` is below 1 − 10⁻³, or `sky_glow` is above 0, or w is above 0), whatever w is; painted sky with no glass in
+front (an open doorway) keeps the room's exposure; the 3D view keeps the w blend. Every layer it reads is in the preview, the
+final and `final.npz`: no new layer. An open window's T is 1 to float32 rounding (0.9999992 on `factory-house-view2`); the
+pack's glass passes at most 0.93. (2) Night: a job whose sun is off records no `window_mask` (`engine.window_mask_of`), so
+its previews, final and re-tones tone as before (`viewFactor` None, as for a home without window glass); the first run had f
+0.051 on `bedroom-view2-night` and 0.513 on `factory-house-night`. Re-toned first (no render), the three cases' pane noise
+came within the bar: `bedroom-view2` 0.514, `example7-pendant-day` 0.818, `modern-office` 0.496.
+
+**The run again** `compare\20261212-203403-window-view-2` (the same 30 exports, Standard, no seed; 8.9 GB, 2.6 GB slimmed).
+`compare.py --summary`: 46 marks fail against the ground-tiles run's 47; none that passed there fails;
+`skyBehindGlow:example7-pendant-day` passes, as in the first run; the failed list is the first run's exactly. `paneNoise`
+(GPU, ground-tiles run in brackets): `bedroom-view2` **0.508** (0.269), `example7-pendant-day` **0.811** (0.425),
+`modern-office` **0.499** (0.202), `example7-panorama` 1.091 (1.077, above the bar before), `example7-dof` 0.464 (0.225),
+`example7-low-sun` 0.418 (0.194), `example7-dusk` 0.356 (0.194), `example7` 0.285 (0.194), `example7-twilight` 0.277 (0.146),
+`tiny-flat-35m2` 0.264 (0.071), `factory-house-view2` 0.241 (0.241), `modern-office-view2` 0.193 (0.189). Every night case has
+no window mask and `viewFactor` None; the night figures are the ground-tiles run's within 2 % (`tm5:bedroom-view2-night` back
+from 2.20 to within 2 % of 2.49), but `b` (night over day: the day images changed) is +6 % on `example7-night`,
+`modern-flat-night` and `modern-flat-night-ceiling-off`, as in the first run. f by day: `alps-hotel`, `bedroom`,
+`example7-lamps-day`, `factory-house`, `factory-house-view2` 1.0, `bedroom-view2` 0.059, `example7` 0.540, `example7-dof`
+0.588, `example7-dusk` 0.398, `example7-low-sun` 0.352, `example7-panorama` 0.819, `example7-pendant-day` 0.218,
+`example7-twilight` 0.632, `modern-flat` 0.061, `modern-flat-ceiling-off` 0.054, `modern-office` 0.231, `modern-office-view2`
+0.342, `rent-A9` 0.018, `tiny-flat-35m2` 0.062. Window figures (`window_figures.py`, against the ground-tiles run; share at
+250+, contrast, reflection share) are the first run's within rounding: `example7` 0.0005, 49.3, 0.0074; `example7-pendant-day`
+0.0, 57.1, 0.0011; `rent-A9` 0.052, 70.9, 0; `modern-office-view2` 0.0, 39.9, 0.0051; `modern-office` 0.004, 52.6, 0.032.
+
+**New finding: `noise:bedroom-view2` fails with `--previous`** (speckles 19 against 0, limit 10; grain 0). It is the tone, not
+the render: re-toning this run's `final.npz` with Task 11's rule gives 0 speckles, and the first run's `final.npz` with this
+rule gives 19. The dots are frame pixels at the pane's rim (s 0 and w 0, at the room's exposure) whose neighbours are rim
+pixels of the painted sky (s 0.04 to 0.6, w 0 to 0.33, glass in front), which Task 11 left near the room's exposure and which
+are now 4 stops darker (f 0.059): the frame's bright pixels stand alone. Re-toned with the even dimming only where s ≥ 0.5 and
+Task 11's w blend on the rim below it, `bedroom-view2` has 1 speckle and the pane noise is unchanged (0.508, 0.811, 0.499);
+not applied: it departs from the ruling (weight 1 at every pixel with s > 0 and glass in front), so it waits for a decision.

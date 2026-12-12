@@ -5795,3 +5795,104 @@ The change dims the whole painted sky: the mean luma over the 36,391 pixels the 
 after (about a stop in linear light), against 168.4 for the 3D view and 117.6 for the room. So the painted sky is now darker
 than the 3D view below it and about 16 codes above the room, which narrows D5's "brighter than the room" for the sky. This
 is for Suhayb's verdict at Task 13.
+
+### Part W measured (renderer 0.11.0)
+
+Task 13, 12 Dec 2026. Renderer 0.11.0 (commit 0e9840b) installed on Windows: `hello` says `"renderer": "0.11.0"`, LuxCore
+2.10.1, RTX 3070 Ti, OptiX; the kernels were cached (pre-warm 0.89 s). Plugin 0.4.2 built (`Sunroom-0.4.2.sh3p`), not
+installed (Suhayb's step). `pytest` 1905 passed, 1 skipped (no known flake failed); `./gradlew build` passed.
+
+**Exports** (plugin 0.4.2, `windows_test.sh --select ComparisonWinTest`, then with `-Dsunroom.calibration=true`, then with
+`-Dsunroom.compare.review=true`), copied out to `%LOCALAPPDATA%\Sunroom\compare\window-export-20261212-195653\`: `all\` (the
+18 pack cases and the 12 review cases, the same 30 cases as the ground-tiles run; 4.9 GB) and `calib\` (20 calibration
+homes). `validate_package.py` on all 50: valid, 0 validator errors. `windowGlass` materials: Example7's ten cases 3,
+`alps-hotel` 2, `rent-A9` 2, `modern-flat` and `tiny-flat-35m2` 1, `bedroom` 3, `factory-house` 8, `modern-office` 2, the
+calibration homes 0.
+
+**The scene check** (spec §5): `scene_props.py dump` of the five night packages (`example7-night`, `modern-flat-night`,
+`modern-flat-night-ceiling-off`, `example7-lamps-night`, `alps-hotel-lamps-night`; `rent-A9` is a day home) and the 20
+calibration packages, with main's code (renderer 0.10.3) and this branch's, then `scene_props.py diff --allow
+'scene\.materials\.[^.]+\.id'`: exit 0, **10 differences, all allowed, 0 not allowed**, each old "4244" new "4245" on a
+material whose glTF material carries `windowGlass` (kind glass): `example7-night` and `example7-lamps-night` m34, m36, m51;
+`modern-flat-night` and `modern-flat-night-ceiling-off` m11; `alps-hotel-lamps-night` m164, m213. The calibration homes: no
+difference. The calibration renders were not run: `compare.py --summary` of a normal run does not read them, and their
+scenes are identical.
+
+**The comparison run** `compare\20261212-200348-window-view` (`compare.py --cases-root ...\window-export-20261212-195653\all
+--tag window-view`, Standard, no seed, 30 cases, 12.7 min, every case compared; 8.9 GB, 2.6 GB after the glb, exr, preview
+and lux copies were deleted). `compare.py --summary` of it, alone and with `--previous ...\20261209-180957-ground-tiles`, and of
+the ground-tiles run alone (today's tunables for both): 46 marks fail now against 47 then; **no mark that passed fails**; one
+passes now, `skyBehindGlow:example7-pendant-day` (darker share 0.0111 → 0.0042, mask difference 0.0183 → 0.0069; the bar
+0.01; 0.0186 to 0.0128 was the seed noise measured on 9 Dec). With `--previous` no `noise` or `nightW` mark fails. Marks whose
+figure moved by more than 2 % (pass unchanged in each): `tm5:example7-pendant-day` 133.4 → 65.7 (bar 2 to 25, fails both),
+`tm5:modern-office-night` 4.34 → 3.63, `tm5:bedroom-view2` 12.16 → 11.23, `tm5:bedroom-view2-night` 2.49 → 2.20,
+`tm5:modern-flat-ceiling-off` 3.99 → 3.86, `tm5:modern-office-view2-night` 1.57 → 1.50 (fails both), `b:example7-night` 0.314 →
+0.332 (fails both), `b:modern-flat-night` 0.705 → 0.739 (fails both), `b:modern-flat-night-ceiling-off` 0.406 → 0.427,
+`cw1:bedroom` 1.246 → 1.192, `cw1:modern-office` 0.834 → 0.809, `cw1:example7-pendant-day` 0.300 → 0.311, `cw1:example7-panorama`
+0.413 → 0.427, `cw1:rent-A9` 0.200 → 0.193, `c:tiny-flat-35m2` 0.0016 → 0.0001, `wallB:example7-low-sun` −0.28 → −0.24.
+
+**Pane noise (the stop).** `paneNoise` of the GPU image, now against the ground-tiles run (bar `checks.paneNoiseMax` 1.0):
+`bedroom-view2` **1.571** (0.269), `example7-pendant-day` **1.477** (0.425), `modern-office` **1.142** (0.202),
+`example7-panorama` 1.260 (1.077, above the bar before too), `example7-dof` 0.561 (0.225), `example7-low-sun` 0.517 (0.194),
+`modern-office-view2` 0.446 (0.189), `example7-dusk` 0.444 (0.194), `example7` 0.349 (0.194), `example7-twilight` 0.304 (0.146),
+`tiny-flat-35m2` 0.267 (0.071), `factory-house-view2` 0.241 (0.241); `bedroom` and `example7-lamps-day` none (no pane region).
+Three cases that were within the bar are now above it, so Review Focus 1 fails and the task stopped here for a decision; no
+code was changed. Re-toning each `final.npz` with a layer taken out (`tone.display`, the job's own EV) splits the rise:
+
+| case | as rendered | without R | without the view factor | without both |
+| --- | --- | --- | --- | --- |
+| bedroom-view2 (f 0.059) | 1.571 | 1.300 | 0.307 | 0.269 |
+| example7-pendant-day (f 0.218) | 1.477 | 1.014 | 0.669 | 0.438 |
+| modern-office (f 0.232) | 1.142 | 1.035 | 0.376 | 0.202 |
+| example7-panorama (f 0.817) | 1.260 | 1.101 | 1.232 | 1.076 |
+| example7 (f 0.537) | 0.349 | 0.236 | 0.271 | 0.194 |
+| tiny-flat-35m2 (f 0.062) | 0.267 | 0.032 | 0.159 | 0.071 |
+
+Most of it is the view factor on the painted sky, not the reflection: inside the pane region (`clean_check.pane_region`) the
+window coverage w is not 1 everywhere, and where it is lower the painted sky is dimmed less (1 − w + w f), so at a small f each
+such pixel is a bright dot. Share of the pane region with w below 1: `bedroom-view2` 0.6 % (w = 0 on 0.17 %), `modern-office`
+3.2 % (0.5 %), `example7-pendant-day` 36.6 % (w = 0 on 32.4 %: sky seen through glass that is not a window's), `example7` 0.1 %.
+The reflection R adds the rest (example7 0.194 → 0.236 without the view factor's share, tiny-flat 0.071 → 0.159).
+
+**Window figures** (`window_figures.py --new ...\20261212-200348-window-view --old ...\20261209-180957-ground-tiles`; over the
+new `window_mask`, w ≥ 0.5; old → new). The off-pack home is `modern-office-view2`, the review day case with the most
+window-mask pixels in the new run (193,701; `final.npz`'s `window_mask` counted, every review day case read).
+
+| case | view pixels | share at 250+ | contrast (luma sd) | reflection share | f |
+| --- | --- | --- | --- | --- | --- |
+| example7 | 103,541 | 0.0014 → 0.0004 | 41.0 → 49.3 | 0 → 0.0073 | 0.537 |
+| example7-pendant-day | 112,911 | 0.0002 → 0.0 | 32.9 → 57.1 | 0 → 0.0011 | 0.218 |
+| rent-A9 | 5,155 | 0.318 → 0.052 | 3.7 → 70.9 | 0 → 0 | 0.018 |
+| modern-office-view2 | 193,701 | 0.0 → 0.0 | 36.1 → 39.7 | 0 → 0.0051 | 0.342 |
+| modern-office | 100,224 | 0.083 → 0.004 | 39.8 → 52.0 | 0 → 0.032 | 0.232 |
+| modern-flat | 24,093 | 0.148 → 0.001 | 29.8 → 63.0 | 0 → 0 | 0.061 |
+| bedroom-view2 | 36,855 | 0.0012 → 0.0 | 59.8 → 87.7 | 0 → 0.0010 | 0.059 |
+| tiny-flat-35m2 | 24,447 | 0.0001 → 0.0 | 39.9 → 48.7 | 0 → 0.0007 | 0.062 |
+
+**(a) The reflection on `p7-door-shine`** (`example7-pendant-day`, box x 345 to 500, y 430 to 630; luminance means over the
+pixels the sky covers fully, S `final.npz`'s `sky_radiance`, which at full cover is the denoised radiance): 78 pixels, R
+168.6 (90th percentile 483.9) against S 4,591.9, **R / S 0.037**; RGB R (152.1, 179.0, 113.9), S (3,908.9, 4,663.6,
+5,892.0): R is not in S's blue hue. The rest of that pane band (rows 430 to 630, columns 500 to 648, inside the window mask,
+2,831 pixels): R 16.7 against S 5,952.8, **R / S 0.0028**, under the 5 % stop.
+
+**(b) Pane noise:** the table above; above the bar now: `bedroom-view2`, `example7-pendant-day`, `modern-office` (new) and
+`example7-panorama` (as before).
+
+**(c) The horizon step on `e7-seam`** (the new `example7`, Standard, GPU, f 0.537; Task 11's method): 89 columns have the row
+where `sky_mask` falls below 0.5, 49 of them at rows 212 to 216 (Task 11: 47). Step (3 rows below − 3 above, luma codes):
+hedge edge median **+18.1** [−2.4, +26.1] (Task 11, Draft, after the change: +16.7 [−33.1, 28.8]); all columns median +17.6
+[−82.1, 108.4] (Task 11: +16.2 [−61.5, 112.4]). Mean luma: the painted sky (fully covered pixels) **136.9**, the 3D view
+(w ≥ 0.5, sky below 0.5) 168.3, the room (w < 0.5, no sky) 118.8 (Task 11: 133.4, 168.4, 117.6).
+
+**(d) The view factor per case** (`tone_record.viewFactor`). Every one of the 30 cases has a `window_mask` (every home has
+window glass); it is empty (0 view pixels) in `bedroom`, `bedroom-night`, `example7-lamps-day`, `example7-lamps-night`,
+`factory-house-view2` and `factory-house-view2-night`. Day: `alps-hotel` 1.0, `bedroom-view2` 0.059, `example7` 0.537,
+`example7-dof` 0.589, `example7-dusk` 0.397, `example7-low-sun` 0.352, `example7-panorama` 0.817, `example7-pendant-day` 0.218,
+`example7-twilight` 0.634, `factory-house` 1.0, `modern-flat` 0.061, `modern-flat-ceiling-off` 0.054, `modern-office` 0.232,
+`modern-office-view2` 0.342, `rent-A9` 0.018, `tiny-flat-35m2` 0.062; `bedroom`, `example7-lamps-day`, `factory-house-view2` 1.0
+(no view). **Night jobs get a factor too** (the tone stage does not ask for the sun): `bedroom-view2-night` 0.051 and
+`factory-house-night` 0.513; the other night cases 1.0. `sky_reflection` is written by the day cases with sky layers only
+(`alps-hotel`, `factory-house`, `modern-flat`, `modern-flat-ceiling-off` and `rent-A9` have none).
+
+**The reference luminance:** the median `metered_luminance` of the golden day cases (`example7` 213.54, `modern-flat` 13.94,
+`tiny-flat-35m2` 34.56, `alps-hotel` 1,859.54) is **124.05** against 124.09 (−0.0005 EV; ground-tiles run 124.07).

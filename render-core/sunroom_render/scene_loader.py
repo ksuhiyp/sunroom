@@ -13,6 +13,7 @@ non-ASCII paths on Windows (ruling R13's working-directory switch, needed only f
 files, is gone). Building needs no GPU and no `pyluxcore.Init`.
 """
 import io
+import math
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -75,6 +76,9 @@ class SceneStats:
     # A drawn primitive's material is a door's or window's glass (`materials.WINDOW_GLASS_ID`, Plan 9 spec section 3.2): the
     # images carry the window layer (engine.window_coverage). Implies `glass`
     window_glass: bool = False
+    # Lines for renderer.log only, which `notes` would show the user in `done.notes` (GPU Photo's dialog): the sky's turbidity
+    # note for the cited sun (`SKY_TURBIDITY_NOTE`, `_add_sky`). The engine writes them to each job's log, a reused scene's too
+    log_notes: tuple[str, ...] = ()
 
 
 def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
@@ -104,6 +108,7 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     lux = Path(work).absolute() / "lux"
     lux.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
+    log_notes: list[str] = []
     props = pyluxcore.Properties()
     scene = pyluxcore.Scene()
 
@@ -114,7 +119,8 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     triangles, unlit, glass, window_glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks,
                                                           config.tunables, should_stop, emitters, drawn.remainders,
                                                           _ground_nodes(pkg), notes)
-    sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes, sky_light)
+    sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes, sky_light,
+                                log_notes)
     sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
     if sky_behind_glass:
         _add_sky_behind_glass(props, drawn.stop_glass, drawn.glows)
@@ -129,7 +135,8 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     scene.Parse(props)
     apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
-                             ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass, glass, window_glass)
+                             ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass, glass, window_glass,
+                             tuple(log_notes))
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -545,7 +552,8 @@ def apply_camera(scene: pyluxcore.Scene, render: dict) -> None:
 
 
 def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Path, tunables: dict,
-             notes: list[str], sky_light: str = "picture") -> tuple[bool, bytes | None]:
+             notes: list[str], sky_light: str = "picture",
+             log_notes: list[str] | None = None) -> tuple[bool, bytes | None]:
     """LuxCore `sun` and `sky2`, or the sky texture, from `environment`; returns whether the sun is on, and the sky
     picture's bytes when the scene draws it by day (SceneStats.sky_picture), else None.
 
@@ -562,7 +570,12 @@ def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Pa
     With `sky_light` "physical" (tools only, `build_scene`) a sky picture's home is lit by day by the sun and `sky2`, as a
     physical home is, `sky2` fading by t(e) below the horizon; the picture's light is left out (`_add_sky_texture`), its
     marker and its bytes stay, and there is no turbidity note, as the elevation factors k(e) are not used. At night the
-    picture's light is as it is without the flag."""
+    picture's light is as it is without the flag.
+
+    A day sky picture's elevation factors are for one turbidity (`SKY_TURBIDITY_NOTE`). When the package's is not the
+    factors' and not the cited sun's either (`sky.sunTurbidity`, what the exporter writes since plugin 0.4.3) the note goes
+    in `notes`; when it is the cited one, which every package of the plugin has, it goes in `log_notes` only: renderer.log
+    keeps it, GPU Photo's dialog does not show it (Suhayb, 13 Dec 2026; renderer 0.11.1). `log_notes` None: dropped."""
     sun, sky = environment["sun"], environment["sky"]
     day = bool(sun["enabled"])
     by_physical_sky = day and sky_light == "physical"
@@ -583,8 +596,13 @@ def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Pa
     if "sky" in lights and elevation < 0:  # the physical sky, a picture that could not be read included
         _set(props, {"scene.lights.sky.gain": [sky_factors.twilight_factor(elevation, tunables)] * 3})
     table_turbidity = tunables["sky"]["elevationFactorsTurbidity"]
-    if picture_lit and float(sun["turbidity"]) != float(table_turbidity):  # k is for one turbidity; it still applies
-        notes.append(SKY_TURBIDITY_NOTE.format(table=table_turbidity, turbidity=float(sun["turbidity"])))
+    turbidity = float(sun["turbidity"])
+    if picture_lit and turbidity != float(table_turbidity):  # k is for one turbidity; it still applies
+        note = SKY_TURBIDITY_NOTE.format(table=table_turbidity, turbidity=turbidity)
+        if not math.isclose(turbidity, float(tunables["sky"]["sunTurbidity"])):  # not the exporter's own value, read back
+            notes.append(note)
+        elif log_notes is not None:
+            log_notes.append(note)
     return True, (gltf.images[sky["texture"]["image"]] if textured else None)
 
 

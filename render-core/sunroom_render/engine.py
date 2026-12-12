@@ -320,6 +320,8 @@ class RenderJob:
                             # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
                             self._sky_picture, self._sky_behind_glass = None, False
                             notes.append(SKY_LENS_NOTE.format(lens=lens))
+                        for line in stats.log_notes:  # notes the dialog does not show (renderer 0.11.1)
+                            self._log(log, f"note: {line}")
                         self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
                                        f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore

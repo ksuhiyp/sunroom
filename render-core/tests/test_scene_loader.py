@@ -1676,10 +1676,51 @@ def test_AC_12_3_a_turbidity_other_than_the_tables_is_a_note(tmp_path):
     assert stats.notes == (scene_loader.SKY_TURBIDITY_NOTE.format(table=table, turbidity=other),)
     assert picture_gain(scene) == pytest.approx([SKY_GAIN * sky_factor(15)] * 3, rel=1e-6)
 
+    assert stats.log_notes == ()  # a note for the user is not also a log line
     package.render["environment"]["sun"]["turbidity"] = table
-    assert build_scene(package, tmp_path / "same", CONFIG)[1].notes == ()
+    same = build_scene(package, tmp_path / "same", CONFIG)[1]
+    assert same.notes == () and same.log_notes == ()
     package.render["environment"]["sun"].update(turbidity=other, enabled=False)
-    assert build_scene(package, tmp_path / "night", CONFIG)[1].notes == ()
+    night = build_scene(package, tmp_path / "night", CONFIG)[1]
+    assert night.notes == () and night.log_notes == ()
+
+
+@pytest.mark.parametrize("turbidity, shown", [
+    (None, False),  # the cited value, `sky.sunTurbidity`: logged, not shown (Suhayb, 13 Dec 2026, renderer 0.11.1)
+    (4.3, True),  # any other turbidity that is not the table's is still a note for the user
+    (6, False),  # the table's own: nothing to say
+])
+def test_BL_165_the_cited_suns_turbidity_note_goes_to_the_log_only(tmp_path, turbidity, shown):
+    """Plugin 0.4.3 exports `sky.sunTurbidity` (2.8), not the table's 6, so every day package with a sky picture would
+    carry `SKY_TURBIDITY_NOTE` in `done.notes`, which GPU Photo shows. At the cited value the note is kept for
+    renderer.log (`SceneStats.log_notes`) and left out of `notes`; at another turbidity that differs from the table's it
+    stays in `notes`, as before; at the table's there is none. The images do not change: the picture's gain is the same."""
+    cited = CONFIG.tunables["sky"]["sunTurbidity"]
+    table = CONFIG.tunables["sky"]["elevationFactorsTurbidity"]
+    assert cited != table  # else the cited value is the table's and this test says nothing
+    turbidity = cited if turbidity is None else turbidity
+    package = sky_package(sky_map())
+    fixturegen.sun_at(package.render, 15)
+    package.render["environment"]["sun"]["turbidity"] = turbidity
+    scene, stats = build_scene(package, tmp_path / "work", CONFIG)
+    note = scene_loader.SKY_TURBIDITY_NOTE.format(table=table, turbidity=float(turbidity))
+    if turbidity == table:
+        assert stats.notes == () and stats.log_notes == ()
+    elif shown:
+        assert stats.notes == (note,) and stats.log_notes == ()
+    else:
+        assert stats.notes == () and stats.log_notes == (note,)
+    assert picture_gain(scene) == pytest.approx([SKY_GAIN * sky_factor(15)] * 3, rel=1e-6)
+
+
+def test_BL_165_a_rounded_cited_turbidity_still_counts_as_cited(tmp_path):
+    """The package's turbidity is read back from JSON: a last-digit difference from the tunable is not another turbidity."""
+    cited = CONFIG.tunables["sky"]["sunTurbidity"]
+    package = sky_package(sky_map())
+    fixturegen.sun_at(package.render, 15)
+    package.render["environment"]["sun"]["turbidity"] = cited * (1 + 1e-12)
+    stats = build_scene(package, tmp_path / "work", CONFIG)[1]
+    assert stats.notes == () and len(stats.log_notes) == 1
 
 
 def test_AC_12_3_a_physical_sky_gets_no_turbidity_note_whatever_its_turbidity(tmp_path):

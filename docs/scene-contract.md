@@ -417,9 +417,13 @@ switched the sun off. Now by day the sky's light follows the sun's elevation e.
 - **Another turbidity.** The tables are for one turbidity. A day package with a sky picture whose `sun.turbidity` is not
   `sky.elevationFactorsTurbidity` gets the note `sky: the elevation factors are for turbidity 6; the package's is <T>`; the
   factors still apply. A physical sky has no k to be wrong and gets no note. Since plugin 0.4.3 every day package with a sky
-  picture carries the note with `<T>` 2.8, and means it: the picture's own light does not depend on the turbidity (its gain is
-  `sky.textureGain` × k(e) × t(e), calibrated against `sky2` at turbidity 6), so there only the sun's light, LuxCore's `sun`
-  at turbidity 2.8, changes; a physical sky's `sun` and `sky2` both take 2.8.
+  picture has `<T>` 2.8 (`sky.sunTurbidity`), and means it: the picture's own light does not depend on the turbidity (its gain
+  is `sky.textureGain` × k(e) × t(e), calibrated against `sky2` at turbidity 6), so there only the sun's light, LuxCore's `sun`
+  at turbidity 2.8, changes; a physical sky's `sun` and `sky2` both take 2.8. Since renderer 0.11.1 (Suhayb, 13 Dec 2026) that
+  note is not in `done.notes` for a package whose turbidity is `sky.sunTurbidity` (the renderer reads it from its own
+  `tunables.json`, compared with `math.isclose`), so GPU Photo's dialog does not show it for every home; the renderer writes it
+  to `renderer.log` as `note: sky: the elevation factors are for turbidity 6; the package's is 2.8`. A day sky-picture package
+  at any other turbidity that is not the factors' still gets the note in `done.notes`. No image changes.
 - **The step at TH-11** is much smaller than before: just above it the picture's gain is `sky.texture.gain` × k(0) ×
   t(−4.301°) (0.08355 × 0.02363 = 0.001974), just below it × `sky.textureNightFactor` (0.0001). The step on the image of a
   home with a sky picture is measured by Plan 6's comparison run, not here.

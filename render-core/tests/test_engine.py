@@ -1658,6 +1658,53 @@ def sky_layer_fields(image):
     return {name: getattr(image, name) for name in ("sky_mask", "sky_colour", "sky_radiance", "sky_transmission", "sky_glow")}
 
 
+def picture_package_at_turbidity(folder, turbidity):
+    """A day package with a sky picture whose sun's turbidity is `turbidity` (fixturegen writes 6)."""
+    path = package(folder, glass=False, sky_texture=sky_picture())
+    render = json.loads(path.read_text(encoding="utf-8"))
+    render["environment"]["sun"]["turbidity"] = turbidity
+    path.write_text(json.dumps(render), encoding="utf-8")
+    return path
+
+
+def test_BL_165_the_cited_suns_turbidity_note_is_in_renderer_log_not_in_done_notes(tmp_path, probe):
+    """Renderer 0.11.1 (Suhayb, 13 Dec 2026): a day job with a sky picture whose sun's turbidity is `sky.sunTurbidity`, the
+    cited value plugin 0.4.3 exports, says nothing in `done.notes` (GPU Photo shows them) and puts the elevation factors'
+    turbidity note in renderer.log; a turbidity that is neither the cited value nor the factors' (6) still gets the note in
+    `done.notes`; the factors' own turbidity gets none. A second job of the kept scene logs the note again (its log is its
+    own)."""
+    cited = TUNABLES["sky"]["sunTurbidity"]
+    table = TUNABLES["sky"]["elevationFactorsTurbidity"]
+    other = 4.3
+    assert other not in (cited, table)
+    note = scene_loader.SKY_TURBIDITY_NOTE
+
+    def logged(folder, text):
+        return any(text in line for line in log_lines(folder))
+
+    cache = SceneCache()
+    folder = tmp_path / "cited"
+    done, _, _ = render(picture_package_at_turbidity(folder, cited), probe, cache=cache, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == []
+    assert logged(folder, note.format(table=table, turbidity=cited))
+    again, _, _ = render(folder / "room.sh3d_render.json", probe, cache=cache, device="cpu", denoise=False)
+    assert again["type"] == "done" and again["notes"] == [], again
+    assert logged(folder, note.format(table=table, turbidity=cited))  # the kept scene's job, its log written anew
+
+    folder = tmp_path / "other"
+    done, _, _ = render(picture_package_at_turbidity(folder, other), probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == [note.format(table=table, turbidity=other)]
+    assert not logged(folder, note.format(table=table, turbidity=other))
+
+    folder = tmp_path / "table"
+    done, _, _ = render(picture_package_at_turbidity(folder, table), probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == []
+    assert not logged(folder, "sky: the elevation factors")
+
+
 def test_BL_008_a_lens_the_sky_code_does_not_know_gets_no_sky_layers_and_a_note(tmp_path, probe, monkeypatch):
     """A day job with a sky picture whose rendered lens is not one the sky code maps (sky_colour.MAPPED_LENSES; here the
     Spherical lens taken out of it) gets no sky view, no sky outputs, no sky layers in final.npz and previews, and one note

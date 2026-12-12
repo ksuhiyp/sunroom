@@ -5472,3 +5472,134 @@ group 0; P3, S), **BL-169** (`test_AC_12_3_the_sky_image_faces_where_sunflow_put
 `CLAUDE.md`: the renderer is 0.10.3 (0.10.1 `--light-groups`, 0.10.2 superseded, 0.10.3 the tiled ground); the CLI row gains `--light-groups`; a row “Bounced-light tools
 (Plan 9, BL-115)” names `bounce_room.py`, `bounce_estimate.py` and `light_groups.py`; `test_light_groups_report.py` joins the `PYTEST_FILES` sentence. No constant moved,
 so `render-core/tests/test_config.py` is unchanged.
+
+## Plan 9: window and sky
+
+### The daylight check (BL-165)
+
+Step L1 of spec `docs/superpowers/specs/2026-12-12-phase2-plan9-window-sky-design.md` §4.1, Task 2 of the plan: does LuxCore's
+`sky2` with its `sun` agree with a cited clear sky, in brightness (the diffuse share) and in colour, by sun elevation and
+turbidity. Tool: `render-core/tools/daylight_check.py`; source: `render-core/tools/daylight_source.json` (Bird and Riordan's
+SPCTRAL2 for CIBSE's standard reference clear sky, Linke turbidity 3.5; read as Preetham's T it is 2.8 by the Ångström β, 3.5
+taking T = TL; band ±25 % on the share and Δuv 0.005 on each colour, written before the run; Task 1, commits `002eaf6`,
+`4d5dd61`). Each light alone on a horizontal white matte patch (kd 1) seen from above, PATHCPU at path depth 2 on the WSL CPU
+(`render-core/.venv`, LuxCore 2.10.1): the irradiance is π × the film's mean radiance; E is its Rec. 709 luminance, the share
+E_diff / (E_dir + E_diff), the colours CIE xy, CCT and Duv (`colorimetry.cct_duv`, clamped at 15000 K) of the sun's (direct),
+the sky's (diffuse) and their sum (global). `sky2` below the horizon takes t(e), as the renderer does; the sky picture takes
+`texture.gain` × k(e) × t(e). Turbidities 6 (the packages'), 2.8 and 3.5 (both ends of the source's range); elevations those of
+every day package of the comparison run `20261209-180957-ground-tiles` and of the settings review's `packages` folder (the same
+cases, 11 elevations), plus 10, 30, 45 and 60°. The source's row between two of its rows is interpolated linearly in elevation
+(`*` in the table); below its first row (4°) there is no source.
+
+**Run.** `%LOCALAPPDATA%\Sunroom\compare\daylight-20261212-143607\report.json` (and `stderr.log`), 12 Dec 2026: 45 rows, 14 picture
+rows, `--samples 512 --seed 1`, 37 s in all (a render takes about 0.1 s). Noise: seeds 1 and 2 differ by at most 0.012 % in
+E_diff and 0.013 % in E_dir at 512 samples (0.035 % at 128), at 4° and 30°, far under 1 %. The ground-tiles run's folders hold
+no `.glb` (slimmed), so their picture rows come from the review's packages, which are the same homes. Command:
+
+    C=/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare
+    render-core/.venv/bin/python render-core/tools/daylight_check.py --packages $C/20261209-180957-ground-tiles \
+        --packages $C/settings-20261206-211743/packages --turbidities 6,2.8,3.5 --extra 10,30,45,60 --samples 512 --seed 1 \
+        --out $C/daylight-20261212-143607/report.json
+
+The cases by elevation: −2.04° example7-twilight; 3.87° example7-dusk; 14.99° example7-low-sun; 15.46° modern-flat (both);
+26.20° alps-hotel; 29.43° rent-A9; 34.36° factory-house (both views); 42.85° example7 (day, dof, lamps-day, panorama,
+pendant-day); 45.65° modern-office (both views); 51.45° tiny-flat-35m2; 60.14° bedroom (both views). Every row from 10° up is
+inside the source's tested range (zenith ≤ 80°); no rendered row lies between 4° and 10°.
+
+Share: measured (source; measured / source − 1). Each colour: measured CCT (the source's) and the uv distance to the source's xy.
+
+| elevation (°) | T | share (source; off) | direct CCT K (source) Δuv | diffuse CCT K (source) Δuv | global CCT K (source) Δuv | agree: share, direct, diffuse, global |
+| --- | --- | --- | --- | --- | --- | --- |
+| -2.0449 | 2.8 | 1.000 (no source) | – | 5475 | 5475 | –, –, –, – |
+| -2.0449 | 3.5 | 1.000 (no source) | – | 5430 | 5430 | –, –, –, – |
+| -2.0449 | 6 | 1.000 (no source) | – | 5652 | 5652 | –, –, –, – |
+| 3.8682 | 2.8 | 0.967 (no source) | 2260 | 7554 | 7181 | –, –, –, – |
+| 3.8682 | 3.5 | 0.986 (no source) | 2033 | 7134 | 6977 | –, –, –, – |
+| 3.8682 | 6 | 0.999 (no source) | 1478 | 6348 | 6340 | –, –, –, – |
+| 10 | 2.8 | 0.683 (0.599; +0.141) | 3528 (3642) 0.0039 | 9940 (8477) 0.0095 | 6721 (5716) 0.0102 | yes, yes, **no**, **no** |
+| 10 | 3.5 | 0.775 (0.599; +0.294) | 3294 (3642) 0.0106 | 8785 (8477) 0.0057 | 6742 (5716) 0.0104 | **no**, **no**, **no**, **no** |
+| 10 | 6 | 0.942 (0.599; +0.573) | 2653 (3642) 0.0358 | 7083 (8477) 0.0096 | 6610 (5716) 0.0099 | **no**, **no**, **no**, **no** |
+| 14.9852 | 2.8 | 0.501 (0.465*; +0.079) | 4081 (4135) 0.0022 | 11282 (8458) 0.0129 | 6326 (5540) 0.0083 | yes, yes, **no**, **no** |
+| 14.9852 | 3.5 | 0.592 (0.465*; +0.274) | 3867 (4135) 0.0064 | 9675 (8458) 0.0073 | 6295 (5540) 0.0080 | **no**, **no**, **no**, **no** |
+| 14.9852 | 6 | 0.824 (0.465*; +0.773) | 3249 (4135) 0.0236 | 7411 (8458) 0.0069 | 6254 (5540) 0.0077 | **no**, **no**, **no**, **no** |
+| 15.4577 | 2.8 | 0.488 (0.457*; +0.067) | 4121 (4163) 0.0020 | 11392 (8472) 0.0131 | 6300 (5542) 0.0081 | yes, yes, **no**, **no** |
+| 15.4577 | 3.5 | 0.577 (0.457*; +0.263) | 3909 (4163) 0.0060 | 9745 (8472) 0.0074 | 6264 (5542) 0.0077 | **no**, **no**, **no**, **no** |
+| 15.4577 | 6 | 0.811 (0.457*; +0.775) | 3295 (4163) 0.0227 | 7438 (8472) 0.0067 | 6218 (5542) 0.0073 | **no**, **no**, **no**, **no** |
+| 26.2009 | 2.8 | 0.310 (0.325*; -0.047) | 4750 (4702) 0.0016 | 13548 (8824) 0.0159 | 6152 (5618) 0.0057 | yes, yes, **no**, **no** |
+| 26.2009 | 3.5 | 0.372 (0.325*; +0.145) | 4575 (4702) 0.0026 | 11163 (8824) 0.0097 | 6052 (5618) 0.0048 | yes, yes, **no**, yes |
+| 26.2009 | 6 | 0.585 (0.325*; +0.799) | 4040 (4702) 0.0128 | 8021 (8824) 0.0046 | 5853 (5618) 0.0027 | **no**, **no**, yes, yes |
+| 29.4338 | 2.8 | 0.280 (0.302*; -0.071) | 4870 (4803) 0.0017 | 14161 (8925) 0.0165 | 6154 (5651) 0.0054 | yes, yes, **no**, **no** |
+| 29.4338 | 3.5 | 0.337 (0.302*; +0.116) | 4702 (4803) 0.0022 | 11576 (8925) 0.0103 | 6051 (5651) 0.0044 | yes, yes, **no**, yes |
+| 29.4338 | 6 | 0.538 (0.302*; +0.782) | 4189 (4803) 0.0112 | 8213 (8925) 0.0040 | 5837 (5651) 0.0022 | **no**, **no**, yes, yes |
+| 30 | 2.8 | 0.276 (0.298; -0.072) | 4888 (4822) 0.0016 | 14271 (8944) 0.0166 | 6158 (5656) 0.0054 | yes, yes, **no**, **no** |
+| 30 | 3.5 | 0.332 (0.298; +0.115) | 4723 (4822) 0.0021 | 11650 (8944) 0.0104 | 6054 (5656) 0.0044 | yes, yes, **no**, yes |
+| 30 | 6 | 0.531 (0.298; +0.784) | 4212 (4822) 0.0110 | 8248 (8944) 0.0039 | 5838 (5656) 0.0022 | **no**, **no**, yes, yes |
+| 34.3641 | 2.8 | 0.245 (0.274*; -0.107) | 5015 (4922) 0.0018 | 15000 (9063) 0.0174 | 6165 (5693) 0.0051 | yes, yes, **no**, **no** |
+| 34.3641 | 3.5 | 0.295 (0.274*; +0.074) | 4860 (4922) 0.0016 | 12257 (9063) 0.0113 | 6063 (5693) 0.0041 | yes, yes, **no**, yes |
+| 34.3641 | 6 | 0.479 (0.274*; +0.746) | 4375 (4922) 0.0094 | 8528 (9063) 0.0029 | 5844 (5693) 0.0020 | **no**, **no**, yes, yes |
+| 42.8527 | 2.8 | 0.203 (0.242*; -0.158) | 5195 (5068) 0.0021 | 15000 (9265) 0.0191 | 6196 (5747) 0.0048 | yes, yes, **no**, yes |
+| 42.8527 | 3.5 | 0.245 (0.242*; +0.013) | 5055 (5068) 0.0012 | 13567 (9265) 0.0131 | 6104 (5747) 0.0040 | yes, yes, **no**, yes |
+| 42.8527 | 6 | 0.407 (0.242*; +0.685) | 4612 (5068) 0.0073 | 9106 (9265) 0.0012 | 5895 (5747) 0.0020 | **no**, **no**, yes, yes |
+| 45 | 2.8 | 0.195 (0.235; -0.168) | 5230 (5098) 0.0021 | 15000 (9311) 0.0195 | 6203 (5759) 0.0048 | yes, yes, **no**, yes |
+| 45 | 3.5 | 0.235 (0.235; +0.002) | 5094 (5098) 0.0012 | 13914 (9311) 0.0135 | 6114 (5759) 0.0040 | yes, yes, **no**, yes |
+| 45 | 6 | 0.393 (0.235; +0.672) | 4659 (5098) 0.0069 | 9256 (9311) 0.0010 | 5909 (5759) 0.0020 | **no**, **no**, yes, yes |
+| 45.6492 | 2.8 | 0.193 (0.233*; -0.171) | 5240 (5106) 0.0022 | 15000 (9321) 0.0196 | 6206 (5762) 0.0047 | yes, yes, **no**, yes |
+| 45.6492 | 3.5 | 0.233 (0.233*; -0.002) | 5104 (5106) 0.0012 | 14027 (9321) 0.0137 | 6117 (5762) 0.0040 | yes, yes, **no**, yes |
+| 45.6492 | 6 | 0.389 (0.233*; +0.667) | 4672 (5106) 0.0068 | 9299 (9321) 0.0009 | 5914 (5762) 0.0020 | **no**, **no**, yes, yes |
+| 51.451 | 2.8 | 0.176 (0.219*; -0.198) | 5318 (5167) 0.0023 | 15000 (9410) 0.0206 | 6222 (5784) 0.0047 | yes, yes, **no**, yes |
+| 51.451 | 3.5 | 0.212 (0.219*; -0.033) | 5190 (5167) 0.0012 | 14919 (9410) 0.0148 | 6141 (5784) 0.0040 | yes, yes, **no**, yes |
+| 51.451 | 6 | 0.357 (0.219*; +0.626) | 4778 (5167) 0.0059 | 9680 (9410) 0.0014 | 5948 (5784) 0.0022 | **no**, **no**, yes, yes |
+| 60 | 2.8 | 0.158 (0.204; -0.227) | 5401 (5234) 0.0024 | 15000 (9530) 0.0214 | 6230 (5813) 0.0045 | yes, yes, **no**, yes |
+| 60 | 3.5 | 0.191 (0.204; -0.066) | 5281 (5234) 0.0012 | 15000 (9530) 0.0157 | 6157 (5813) 0.0039 | yes, yes, **no**, yes |
+| 60 | 6 | 0.320 (0.204; +0.570) | 4892 (5234) 0.0050 | 10158 (9530) 0.0026 | 5977 (5813) 0.0022 | **no**, **no**, yes, yes |
+| 60.1428 | 2.8 | 0.158 (0.204*; -0.227) | 5402 (5235) 0.0024 | 15000 (9531) 0.0214 | 6231 (5813) 0.0045 | yes, yes, **no**, yes |
+| 60.1428 | 3.5 | 0.190 (0.204*; -0.066) | 5282 (5235) 0.0012 | 15000 (9531) 0.0157 | 6158 (5813) 0.0039 | yes, yes, **no**, yes |
+| 60.1428 | 6 | 0.320 (0.204*; +0.570) | 4894 (5235) 0.0050 | 10165 (9531) 0.0026 | 5978 (5813) 0.0022 | **no**, **no**, yes, yes |
+
+**The sky picture** (the `texture` day packages; its light alone, at `texture.gain` 24281 × k(e) × t(e), beside `sky2`'s at
+turbidity 6). Every home but one draws the same picture (SHA-256 `4ddad8c2…`); factory-house-view2 draws another.
+
+| case | elevation (°) | k(e) × t(e) | picture E_diff | over sky2's (T 6) | picture CCT K, Duv | Δuv to sky2's diffuse (T 6) |
+| --- | --- | --- | --- | --- | --- | --- |
+| bedroom | 60.1428 | 1.0409 | 25361 | 0.999 | 12961, +0.0077 | 0.0090 |
+| bedroom-view2 | 60.1428 | 1.0409 | 25360 | 0.999 | 12962, +0.0077 | 0.0090 |
+| example7 | 42.8527 | 0.9851 | 24013 | 0.998 | 12956, +0.0077 | 0.0131 |
+| example7-dof | 42.8527 | 0.9851 | 24001 | 0.998 | 12961, +0.0077 | 0.0131 |
+| example7-dusk | 3.8682 | 0.2703 | 6585 | 0.998 | 12961, +0.0077 | 0.0314 |
+| example7-lamps-day | 42.8527 | 0.9851 | 24001 | 0.998 | 12961, +0.0077 | 0.0131 |
+| example7-low-sun | 14.9852 | 0.6043 | 14723 | 0.999 | 12960, +0.0077 | 0.0226 |
+| example7-panorama | 42.8527 | 0.9851 | 24002 | 0.998 | 12961, +0.0077 | 0.0131 |
+| example7-pendant-day | 42.8527 | 0.9851 | 24003 | 0.998 | 12959, +0.0077 | 0.0131 |
+| example7-twilight | -2.0449 | 0.0179 | 436 | 1.004 | 12962, +0.0077 | 0.0386 |
+| factory-house-view2 | 34.3641 | 0.9113 | 10929 | 0.491 | 15000, +0.0008 | 0.0192 |
+| modern-office | 45.6492 | 1.0030 | 24437 | 0.999 | 12960, +0.0077 | 0.0123 |
+| modern-office-view2 | 45.6492 | 1.0030 | 24447 | 0.999 | 12954, +0.0077 | 0.0122 |
+| tiny-flat-35m2 | 51.451 | 1.0256 | 24987 | 0.997 | 12961, +0.0077 | 0.0107 |
+
+The picture's light is `sky2`'s at turbidity 6 in brightness, within 0.4 % (k(e) does what it was measured for), except
+factory-house-view2's picture (0.49). Its colour is one colour at every elevation, 12960 K at Duv +0.0077, 0.009 to 0.039 in uv
+from `sky2`'s diffuse light at 6 and 0.012 to 0.017 from the source's diffuse light (outside the band at every source row).
+
+**The answer to BL-165.**
+- **Brightness (the share).** At turbidity 6 `sky2` gives the patch far more of its light than the source's clear sky: the share
+  is 0.57 to 0.80 above the source's at every row from 10° to 60° (0.53 against 0.30 at 30°). At 2.8 the share is within the band
+  at every row from 10° to 60° (+0.14 at 10°, −0.23 at 60°), and at 3.5 from 26° up (+0.26 to +0.29 from 10° to 15.5°).
+- **Colour.** The direct light agrees at 2.8 at every row and at 3.5 from 26° up; at 6 it misses at every row (the sun is
+  warmer than the source's, by 0.005 to 0.036 in uv). The diffuse light misses at 2.8 and 3.5 at every row: `sky2`'s sky is
+  bluer than the source's at every row (8800 K to past 15000 K against 8500 to 9500 K, Δuv 0.006 to 0.021); at 6 it agrees from 26° up.
+  The global light agrees at 6 from 26° up, at 3.5 from 26° up and at 2.8 from 43° up; below 26° it misses at every turbidity.
+- **No turbidity agrees in everything.** 6 agrees in the colours of the diffuse and the global light from 26° up and misses
+  the share by more than half at every row and the direct colour at every row; 2.8 and 3.5 agree in the share (2.8 at every row,
+  3.5 from 26° up) and in the direct colour (2.8 at every row, 3.5 from 26° up) and miss the diffuse colour at every row. Every one of the 39 rows with a source has at
+  least one miss (`bandMisses`; the 6 rows at −2.04° and 3.87° have no source).
+- **Turbidity 6 is not supported** by the source: its share misses the band at every row with a source, and the source's
+  `turbidity.note` reads 6 as an aerosol depth of 0.51 at 500 nm, Bird and Riordan's turbid case, not a clear sky.
+
+STOP: the figures go to Suhayb (spec §4.2, last row: `sky2` misses the source's band). What to do about LuxCore's own sky is
+his choice, not a tuning. Turbidity is reported here, never selected.
+
+**Tool notes.** The brief's test that the sun's irradiance follows sin e (30° over 60° within 2 %) cannot hold: LuxCore's sun
+dims through the air mass (0.343 against 0.577 at turbidity 6), so the test checks the sine through Beer-Lambert (one optical
+depth from two disjoint elevation pairs, 0.618 and 0.612 at 6, 0.307 and 0.299 at 2.8). Ruling R1: `twilight_factor` is never 0
+(held at 0.003955 below −6°), so “nothing else lights the patch” is tested at −5° with the sky's gain at 0 and with the sun
+below the horizon, both exactly 0. The band on the share is relative to the source (|share / source − 1| ≤ 0.25).

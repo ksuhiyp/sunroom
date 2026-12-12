@@ -235,7 +235,7 @@ def _speckled_pane(seed=5, share=0.1, **layers):
 
 
 def test_painted_sky_dims_evenly_behind_any_glass():
-    """Pane noise (Task 13's fix): the painted sky seen through glass is dimmed by f wherever w is, so a pane whose window
+    """Pane noise (Task 13's fix): the painted sky seen through glass, s 1, is dimmed by f wherever w is, so a pane whose window
     layer has holes (w < 1 on 10 % of it) shows the same codes as one with w = 1 everywhere: no bright dots."""
     image, speckled = _speckled_pane()
     assert speckled.sum() >= 5 and (image.window_mask[speckled] == 0).any()
@@ -289,3 +289,48 @@ def test_painted_sky_behind_glass_at_f_1_is_unchanged():
     rgb, _ = tone.display(image, 0.0, TUNABLES)
     today, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
     np.testing.assert_array_equal(rgb, today)
+
+
+def test_the_panes_rim_keeps_the_window_blend():
+    """The rim (s below tone.EVEN_DIMMING_SKY_MIN, 0.5): the painted sky there keeps Task 11's 1 - w + w f, so a frame
+    pixel at the room's exposure beside rim sky pixels (s 0.3, w 0, glass in front) at f 0.06 is not left an isolated
+    dot (67 codes above its brightest neighbour; 112, over clean_check.SPECKLE_STEP 96, with the rim dimmed by f)
+    (bedroom-view2, Task 13: 19 speckles when the rim was dimmed by f as well)."""
+    assert tone.EVEN_DIMMING_SKY_MIN == 0.5
+    size = 16
+    window = np.zeros((size, size), dtype=np.float32)
+    window[:, size // 2:] = 1
+    sky = np.zeros_like(window)
+    sky[:size // 2, size // 2 + 2:] = 1  # the pane's painted sky
+    sky[:size // 2, size // 2 - 3:size // 2 - 1] = 0.3  # its rim, beyond the window layer (w 0)
+    sky[:size // 2, size // 2:size // 2 + 2] = 0.3
+    window[:size // 2, size // 2:size // 2 + 2] = 0  # w 0 there too
+    sky[:size // 2, size // 2 - 1] = 0.3
+    frame = (slice(4, 5), slice(size // 2 - 1, size // 2))  # a frame pixel among the rim pixels, s 0 and w 0
+    sky[frame] = 0
+    radiance = np.full((size, size, 3), ROOM, dtype=np.float32)
+    radiance[size // 2:, size // 2:] = 2 ** N_D * ROOM / 0.06  # the view: f = 0.06
+    radiance[sky > 0] = VIEW
+    radiance[frame] = 1.5 * ROOM  # a light frame: an isolated dot were its rim neighbours dimmed by f
+    image = LinearImage(radiance, None, None, "auto", metered_luminance=ROOM, window_mask=window, sky_mask=sky,
+                        sky_colour=np.where(sky[..., None] > 0, np.float32(0.8), np.float32(0)),
+                        sky_radiance=np.where(sky[..., None] > 0, np.float32(VIEW), np.float32(0)),
+                        sky_transmission=np.where(sky > 0, np.float32(0.6), np.float32(0)))
+    f = _f(image)
+    assert math.isclose(f, 0.06, rel_tol=1e-3)
+    assert tone.glass_in_front(image)[sky > 0].all()
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    rim = (sky > 0) & (sky < 0.5)
+    # the frame pixel is not an isolated dot: a rim neighbour is within clean_check's SPECKLE_STEP (96) of it
+    y, x = 4, size // 2 - 1
+    luma = rgb.astype(float) @ np.array([0.2126, 0.7152, 0.0722])
+    neighbours = np.delete(luma[y - 1:y + 2, x - 1:x + 2].ravel(), 4)
+    assert luma[y, x] - neighbours.max() <= 96
+    # the rim's codes are Task 11's: 1 - w + w f with w 0 there is 1, the painted sky at the room's exposure
+    no_view, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb[rim], no_view[rim])
+    # and the pane's inside (s 1) is dimmed by f evenly
+    inside = sky >= 1
+    dimmed = tone.srgb_encode(np.float32(f) * tone.srgb_decode(np.float32(0.8))) * 255
+    assert np.abs(rgb[inside].astype(float) - dimmed).max() <= 1
+

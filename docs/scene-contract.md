@@ -1306,11 +1306,13 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   brighter than the room's grey card by more than N_d stops lands N_d stops above it, a dimmer one is never brightened, and
   with no view pixel f = 1. The painted sky D seen through glass is dimmed with the view in linear light,
   srgb(f × lin(D)), after the paint factor, so it meets the view below it at one exposure (Plan 9 Task 11: on Example7 the
-  line where they met was the view's exposure's). It is dimmed evenly wherever glass is in front of it, whatever w is
-  there (`tone.glass_in_front`: the sky covers the pixel and `sky_transmission` is below 1 − 10⁻³, or `sky_glow` is above
+  line where they met was the view's exposure's). It is dimmed evenly wherever glass is in front of it and the sky covers
+  at least half the pixel (`tone.EVEN_DIMMING_SKY_MIN` 0.5), whatever w is there (`tone.glass_in_front`: the sky covers the pixel and `sky_transmission` is below 1 − 10⁻³, or `sky_glow` is above
   0, or w is above 0; the same layers in a preview, a final and a re-tone): weighted by w, as Task 11 first did, the holes
   of the window layer and the sky seen through other glass (a lamp's) stayed bright, pane noise above its bar on three
-  cases (Task 13's fix). Painted sky with no glass in front (an open doorway) keeps the room's exposure, a known gap. A
+  cases (Task 13's fix). On the pane's rim (the sky below half the pixel) it keeps Task 11's srgb((1 − w + w f) × lin(D)):
+  dimmed by f there too, the frame's pixels beside the rim were left as isolated dots (19 on `bedroom-view2` at f 0.059;
+  controller ruling of 12 Dec 2026). Painted sky with no glass in front (an open doorway) keeps the room's exposure, a known gap. A
   job whose sun is off records no window layer (`engine.window_mask_of`): the view's exposure is the daytime view's
   (D5), so a night image tones as before. The tone record gains `viewFactor` (f; null for an image
   without a window mask, or whose tonemap is not `auto`); `done.exposure` does not carry it. An image without

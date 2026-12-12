@@ -75,12 +75,15 @@ more than N_d stops (`tone.windowViewStops`) lands N_d stops above it, and a dim
 no view pixel, f = 1. The painted sky D seen through glass is dimmed with the view in linear light, srgb(f x lin(D))
 (after the paint factor), so it meets the view below it at one exposure (Plan 9 Task 11: on Example7 the line where they
 met was the view's exposure's, not the picture's). It is dimmed by f evenly wherever glass is in front of it
-(glass_in_front: a window's, any other glass, a lamp's glowing glass), whatever w is there: weighted by w, as Task 11
-first did, the pixels where the window layer has holes or the sky is seen through other glass (w below 1 on 0.6 to
-36.6 % of the pane on the pack) stayed bright, dots and patches of pane noise (Task 13's fix). Painted sky with no glass in
-front (an open doorway) keeps the room's exposure (the spec's known gap). The reflection R is added last at the room's
-exposure. An image without `window_mask` (every file of 0.10.x and before, a scene with no window glass, a job whose sun
-is off: the window view's exposure is the daytime view's, spec D5) tones as before, byte for byte.
+(glass_in_front: a window's, any other glass, a lamp's glowing glass) where the sky covers at least half the pixel
+(EVEN_DIMMING_SKY_MIN), whatever w is there: weighted by w, as Task 11 first did, the pixels where the window layer has
+holes or the sky is seen through other glass (w below 1 on 0.6 to 36.6 % of the pane on the pack) stayed bright, dots
+and patches of pane noise (Task 13's fix). On the pane's rim (the sky below half the pixel) it keeps Task 11's
+srgb((1 - w + w f) x lin(D)): dimmed by f there too, the frame's pixels beside the rim were left as isolated dots. Painted sky
+with no glass in front (an open doorway) keeps the room's exposure (the spec's known gap). The reflection R is added
+last at the room's exposure. An image without `window_mask` (every file of 0.10.x and before, a scene with no window
+glass, a job whose sun is off: the window view's exposure is the daytime view's, spec D5) tones as before, byte for
+byte.
 """
 import math
 
@@ -125,6 +128,12 @@ _WHITE_CODE = 255 - 1e-3  # a clipped white: float32 sRGB of 1.0 x 255 is 254.99
 # on factory-house-view2's open view); every glass of the pack passes 0.93 or less (Task 13: the 30 cases of renderer
 # 0.11.0, none between 0.93 and 0.9999). Below this T the sky has glass in front (glass_in_front)
 _OPEN_SKY_TRANSMISSION = 1 - 1e-3
+# The painted sky is dimmed by the view factor f evenly where glass is in front and the sky covers at least this share of the
+# pixel; on the pane's rim, below it, it keeps Plan 9 Task 11's 1 - w + w f. Controller ruling of 12 Dec 2026 (Task 13-fix),
+# from the rim analysis on bedroom-view2: dimmed by f on the rim too, the frame's pixels beside it (at the room's exposure)
+# were left as 19 isolated dots at f 0.059 (noise:bedroom-view2 failed); with the rim on Task 11's blend, 1 dot, the pane
+# noise unchanged
+EVEN_DIMMING_SKY_MIN = 0.5
 _u = np.random.default_rng(_DITHER_SEED).random((2, _DITHER_TILE_SIZE, _DITHER_TILE_SIZE))
 _DITHER_TILE = (_u[0] + _u[1] - 1).astype(np.float32)  # triangular noise in (-1, +1) code: unbiased rounding
 del _u
@@ -405,13 +414,14 @@ def _sky_colour(image: LinearImage, view_factor: float | None = None) -> np.ndar
     glass's hue), or with GLASS_DIMS_THE_SKY that colour dimmed by the glass's transmission in linear light; then, when
     the image carries a paint factor p below 1 (`sky_paint_factor`: the sun is below the horizon, AC-12-3), srgb(p x
     lin(colour)), the picture dimmed by the twilight in linear light; then, when `view_factor` f (display's view_factor)
-    is below 1 and the image carries `window_mask`, srgb(f x lin(colour)) where glass is in front of the sky
-    (glass_in_front, whatever w is there), the painted sky dimmed with the window view it is seen beside (EX2, the
-    horizon line: Plan 9 Task 11 measured on Example7 that the line where the painted sky meets the view came from the
-    view's exposure, not from the picture); with no glass in front it keeps the room's exposure. Without a factor below
-    1 nothing changes. The factors are worked out only where the sky covers the pixel (the other pixels stay zero and
-    are never read), so a preview computes on the window, not on the frame (it still allocates frame-sized arrays, and
-    glass_in_front reads the frame); a colour that is NaN or infinite stays black."""
+    is below 1 and the image carries `window_mask` w, srgb(f x lin(colour)) where glass is in front of the sky
+    (glass_in_front, whatever w is there) and the sky covers at least EVEN_DIMMING_SKY_MIN of the pixel, and
+    srgb((1 - w + w f) x lin(colour)) on the pane's rim below it (Task 11's blend), the painted sky dimmed with the
+    window view it is seen beside (EX2, the horizon line: Plan 9 Task 11 measured on Example7 that the line where the painted sky meets
+    the view came from the view's exposure, not from the picture); with no glass in front it keeps the room's exposure.
+    Without a factor below 1 nothing changes. The factors are worked out only where the sky covers the pixel (the other
+    pixels stay zero and are never read), so a preview computes on the window, not on the frame (it still allocates
+    frame-sized arrays, and glass_in_front reads the frame); a colour that is NaN or infinite stays black."""
     colour = image.sky_colour
     if GLASS_DIMS_THE_SKY and image.sky_transmission is not None:
         passes = np.clip(np.nan_to_num(image.sky_transmission, nan=1.0), 0, 1)[..., None]
@@ -424,7 +434,9 @@ def _sky_colour(image: LinearImage, view_factor: float | None = None) -> np.ndar
     seen = np.nan_to_num(image.sky_mask, nan=0.0) > 0
     dimming = np.ones(int(seen.sum()), dtype=np.float32) if paint is None else np.full(int(seen.sum()), paint, np.float32)
     if view:
-        dimming[glass_in_front(image)[seen]] *= np.float32(view_factor)
+        weight = np.clip(np.nan_to_num(image.window_mask[seen], nan=0.0), 0, 1).astype(np.float32)
+        weight[glass_in_front(image)[seen] & (np.nan_to_num(image.sky_mask[seen], nan=0.0) >= EVEN_DIMMING_SKY_MIN)] = 1
+        dimming *= 1 - weight + weight * np.float32(view_factor)
     dimmed = np.zeros(colour.shape, dtype=np.float32)
     clean = np.clip(np.nan_to_num(colour[seen], nan=0.0, posinf=0.0, neginf=0.0), 0, 1)
     dimmed[seen] = srgb_encode(dimming[:, None] * srgb_decode(clean))

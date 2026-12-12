@@ -1304,9 +1304,15 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   w ≥ 0.5 and a sky coverage below 0.5: the painted sky is not the view) and N_d `tone.windowViewStops` (1.25: the middle of
   the 1 to 1.5 stops a photographer of interiors gives the view, `config/settings-ledger.json` has the source). So a view
   brighter than the room's grey card by more than N_d stops lands N_d stops above it, a dimmer one is never brightened, and
-  with no view pixel f = 1. The painted sky D seen through window glass is dimmed with the view in linear light,
-  srgb((1 − w + w f) × lin(D)), after the paint factor, so it meets the view below it at one exposure (Plan 9 Task 11: on
-  Example7 the line where they met was the view's exposure's). The tone record gains `viewFactor` (f; null for an image
+  with no view pixel f = 1. The painted sky D seen through glass is dimmed with the view in linear light,
+  srgb(f × lin(D)), after the paint factor, so it meets the view below it at one exposure (Plan 9 Task 11: on Example7 the
+  line where they met was the view's exposure's). It is dimmed evenly wherever glass is in front of it, whatever w is
+  there (`tone.glass_in_front`: the sky covers the pixel and `sky_transmission` is below 1 − 10⁻³, or `sky_glow` is above
+  0, or w is above 0; the same layers in a preview, a final and a re-tone): weighted by w, as Task 11 first did, the holes
+  of the window layer and the sky seen through other glass (a lamp's) stayed bright, pane noise above its bar on three
+  cases (Task 13's fix). Painted sky with no glass in front (an open doorway) keeps the room's exposure, a known gap. A
+  job whose sun is off records no window layer (`engine.window_mask_of`): the view's exposure is the daytime view's
+  (D5), so a night image tones as before. The tone record gains `viewFactor` (f; null for an image
   without a window mask, or whose tonemap is not `auto`); `done.exposure` does not carry it. An image without
   `window_mask` (a scene with no window glass, every file of 0.10.x and before) is toned exactly as before.
 - **The glass's reflection over the painted sky** (MT7; renderer 0.11.0, Plan 9; `sky_layers.sky_reflection`,
@@ -1362,8 +1368,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   `test_tone.py`); a re-tone (Brightness moved) shows the glow as the job did. `LinearImage.load` reads the entry as None when
   absent, and the field is the dataclass's last, after `sky_paint_factor`.
 - **`final.npz` since 0.11.0** adds two optional entries beside those: `window_mask` ((height, width) float32, 0 to 1, the
-  window coverage w of the bullet on the view's exposure; written by a job whose scene draws window glass and whose tonemap
-  is `auto`) and `sky_reflection` ((height, width, 3) float32, R of the bullet on the reflection; written by a job with sky
+  window coverage w of the bullet on the view's exposure; written by a job whose scene draws window glass, whose sun is on
+  and whose tonemap is `auto`) and `sky_reflection` ((height, width, 3) float32, R of the bullet on the reflection; written by a job with sky
   layers). Both are absent in every other file, and in every file of 0.10.x and before, which load them as None and re-tone
   as before; a re-tone (Brightness moved) gives the view and the reflection as the job did. `LinearImage.load` reads them as
   None when absent, and they are the dataclass's last fields, after `sky_glow`.

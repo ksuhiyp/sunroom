@@ -36,7 +36,8 @@ image and in every file of 0.7.0 and before, which load it as None and tone as t
 Since Plan 9 (window and sky, spec section 3.2; after renderer 0.10.4) a job whose scene draws the glass of a door or window
 (`extras.sh3d.windowGlass`, materials.WINDOW_GLASS_ID) records `window_mask` (height, width) float32, optional: how much of
 each pixel that glass covers, 0 to 1 (engine.window_coverage: the closed window layer through a 3 x 3 box mean). It is
-None, and left out of the file, for a scene without window glass, for a job whose tonemap is not `auto`, and in every file
+None, and left out of the file, for a scene without window glass, for a job whose tonemap is not `auto`, for a job whose
+sun is off (engine.window_mask_of: the window view's exposure is the daytime view's), and in every file
 of 0.10.x and before, which load it as None and tone as they did.
 
 Since Plan 9 (window and sky, spec section 3.1, look rule MT7) a job with sky layers records `sky_reflection` (height,

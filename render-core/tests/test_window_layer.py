@@ -112,3 +112,28 @@ def test_unflagged_package_has_no_window_mask(tmp_path):
     with np.load(folder / "final.npz") as archive:
         assert "window_mask" not in archive.files
     assert LinearImage.load(folder / "final.npz").window_mask is None
+
+
+def test_a_night_job_has_no_view_exposure(tmp_path):
+    """Spec D5 and section 3.2 are the daytime view: a job whose sun is off (`environment.sun.enabled` false) records no
+    window_mask, so its final.png, its previews and any re-tone of its final.npz tone as an image without window glass
+    does, byte for byte (`viewFactor` None, as for a scene without window glass)."""
+    folder = run_cli(fixturegen.make_package(tmp_path / "night", sun=False, window_glass=True))
+    with np.load(folder / "final.npz") as archive:
+        assert "window_mask" not in archive.files
+    image = LinearImage.load(folder / "final.npz")
+    assert image.tone_record["viewFactor"] is None
+    from PIL import Image
+    from sunroom_render import tone
+    rgb, _ = tone.display(image, image.tone_record["exposureEV"], CONFIG.tunables)
+    np.testing.assert_array_equal(rgb, np.asarray(Image.open(folder / "final.png").convert("RGB")))
+
+
+def test_engine_keeps_the_window_layer_by_day_only():
+    from sunroom_render.engine import LightLayers, window_mask_of
+    window = np.ones((2, 2), dtype=np.float32)
+    zeros = np.zeros((2, 2, 3), dtype=np.float32)
+    light = LightLayers(zeros, zeros, zeros, zeros, window=window)
+    assert window_mask_of(light, daylight=True) is window
+    assert window_mask_of(light, daylight=False) is None
+    assert window_mask_of(None, daylight=True) is None

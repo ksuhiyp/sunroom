@@ -201,9 +201,91 @@ def test_painted_sky_follows_the_view_exposure():
     rgb, _ = tone.display(dim_view, 0.0, TUNABLES)
     today, _ = tone.display(dataclasses.replace(dim_view, window_mask=None), 0.0, TUNABLES)
     np.testing.assert_array_equal(rgb, today)
-    # a pane half covered by window glass dims D by 1 - w + w f in linear light, as the view's radiance
+    # a pane half covered by window glass: the 3D view is blended by 1 - w + w f, the painted sky behind the glass is
+    # dimmed by f all the same (Task 13's fix: the painted sky dims evenly behind any glass)
     half = _half_painted(window_value=0.5)
     f_half = _f(half)
     rgb, _ = tone.display(half, 0.0, TUNABLES)
-    blended = tone.srgb_encode(np.float32(0.5 + 0.5 * f_half) * tone.srgb_decode(np.float32(0.6)))
-    assert np.abs(rgb[painted].astype(float) - blended * 255).max() <= 1
+    dimmed = tone.srgb_encode(np.float32(f_half) * tone.srgb_decode(np.float32(0.6)))
+    assert np.abs(rgb[painted].astype(float) - dimmed * 255).max() <= 1
+
+
+def _speckled_pane(seed=5, share=0.1, **layers):
+    """A 16 x 16 room whose right half is a window (w = 1): its top half painted sky (s = 1, D 0.6, seen through glass that
+    passes 0.6, `sky_transmission`), its bottom half the 3D view, bright enough for f = 0.1. On `share` of the painted
+    pixels, at random, w is below 1 (half of them 0): sky seen through glass that is not a window's, or a hole in the
+    window layer."""
+    size = 16
+    window = np.zeros((size, size), dtype=np.float32)
+    window[:, size // 2:] = 1
+    sky = np.zeros_like(window)
+    sky[:size // 2, size // 2:] = 1
+    rng = np.random.default_rng(seed)
+    speckled = (sky > 0) & (rng.random(sky.shape) < share)
+    window[speckled] = np.where(rng.random(int(speckled.sum())) < 0.5, 0.0, 0.4)
+    radiance = np.full((size, size, 3), ROOM, dtype=np.float32)
+    radiance[size // 2:, size // 2:] = 2 ** N_D * ROOM / 0.1  # the view: f = 0.1
+    radiance[sky > 0] = VIEW
+    fields = {"sky_mask": sky, "sky_colour": np.where(sky[..., None] > 0, np.float32(0.6), np.float32(0)),
+              "sky_radiance": np.where(sky[..., None] > 0, np.float32(VIEW), np.float32(0)),
+              "sky_transmission": np.where(sky > 0, np.float32(0.6), np.float32(0))}
+    fields.update(layers)
+    image = LinearImage(radiance, None, None, "auto", metered_luminance=ROOM, window_mask=window, **fields)
+    return image, speckled
+
+
+def test_painted_sky_dims_evenly_behind_any_glass():
+    """Pane noise (Task 13's fix): the painted sky seen through glass is dimmed by f wherever w is, so a pane whose window
+    layer has holes (w < 1 on 10 % of it) shows the same codes as one with w = 1 everywhere: no bright dots."""
+    image, speckled = _speckled_pane()
+    assert speckled.sum() >= 5 and (image.window_mask[speckled] == 0).any()
+    f = _f(image)
+    assert math.isclose(f, 0.1, rel_tol=1e-3)
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    whole = image.window_mask.copy()
+    whole[image.sky_mask > 0] = 1
+    even, _ = tone.display(dataclasses.replace(image, window_mask=whole), 0.0, TUNABLES)
+    painted = image.sky_mask > 0
+    np.testing.assert_array_equal(rgb[painted], even[painted])
+    dimmed = tone.srgb_encode(np.float32(f) * tone.srgb_decode(np.float32(0.6))) * 255
+    assert np.abs(rgb[painted].astype(float) - dimmed).max() <= 1  # the dither's step, no more
+    assert rgb[painted].astype(float).std() <= 0.6  # the triangular dither's own spread (about 0.41 code)
+
+
+def test_glass_in_front_is_any_glass_the_sky_is_seen_through():
+    """The painted sky has glass in front where the glass passes less than all (`sky_transmission` below 1: window glass,
+    other glass), where a lamp's glowing glass is before it (`sky_glow` above 0, whatever it passes), or where the window
+    layer covers it; an open doorway (passes all, no glow, w 0) has none."""
+    image, _ = _speckled_pane()
+    sky = image.sky_mask > 0
+    np.testing.assert_array_equal(tone.glass_in_front(image), sky)
+    open_sky = dataclasses.replace(image, sky_transmission=np.where(sky, np.float32(1), np.float32(0)),
+                                   window_mask=np.zeros_like(image.window_mask))
+    assert not tone.glass_in_front(open_sky).any()
+    glow = np.zeros(image.radiance.shape, dtype=np.float32)
+    glow[:2, 8:10] = 5.0  # a lamp's glass before the sky: passes all here, w 0
+    stop = dataclasses.replace(open_sky, sky_glow=glow)
+    np.testing.assert_array_equal(tone.glass_in_front(stop), glow.max(axis=-1) > 0)
+    window_only = dataclasses.replace(open_sky, window_mask=image.window_mask, sky_transmission=None)
+    np.testing.assert_array_equal(tone.glass_in_front(window_only), sky & (image.window_mask > 0))
+
+
+def test_painted_sky_with_no_glass_in_front_keeps_the_room_exposure():
+    """An open doorway's painted sky (no glass in front) is not dimmed at f < 1: the spec's known gap."""
+    image, _ = _speckled_pane()
+    sky = image.sky_mask > 0
+    doorway = dataclasses.replace(image, sky_transmission=np.where(sky, np.float32(1), np.float32(0)))
+    doorway.window_mask[sky] = 0
+    assert _f(doorway) < 1
+    rgb, _ = tone.display(doorway, 0.0, TUNABLES)
+    today, _ = tone.display(dataclasses.replace(doorway, window_mask=None), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb[sky], today[sky])
+
+
+def test_painted_sky_behind_glass_at_f_1_is_unchanged():
+    image, _ = _speckled_pane()
+    image.radiance[8:, 8:] = 10.0  # a view dimmer than the room: f = 1
+    assert _f(image) == 1.0
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    today, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb, today)

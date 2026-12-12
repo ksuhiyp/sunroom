@@ -561,7 +561,7 @@ class RenderJob:
         sky = self._sky_layers(film, light)
         image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor,
-                                          window_mask=None if light is None else light.window,
+                                          window_mask=window_mask_of(light, self._daylight),
                                           sky_reflection=_reflection(sky, radiance[::-1], radiance[::-1])), light)
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
@@ -644,7 +644,7 @@ class RenderJob:
             rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, rebase_radius + self._sky.rim_px)
         image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor,
-                                          window_mask=None if light is None else light.window,
+                                          window_mask=window_mask_of(light, self._daylight),
                                           sky_reflection=reflection), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note
             notes.append(WHITE_POINT_NOTE)
@@ -932,6 +932,18 @@ def _read_group(film, group: int) -> np.ndarray:
     layer = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, layer, group)
     return np.ascontiguousarray(layer[::-1])  # LuxCore's rows run bottom-up
+
+
+def window_mask_of(light: "LightLayers | None", daylight: bool) -> np.ndarray | None:
+    """LinearImage's `window_mask` of a job: the window layer of `light` (read_light_layers' `window`) when the scene's
+    sun is on (`daylight`, SceneStats.sun: the package's `environment.sun.enabled`), else None. The window view's own
+    exposure is the daytime view's (spec D5 and section 3.2): a night job records no window layer, so its previews, its
+    final.png and any re-tone of its final.npz tone as an image without window glass, byte for byte (`viewFactor` None).
+    Measured on renderer 0.11.0's first run, the night jobs had f below 1 (bedroom-view2-night 0.051, factory-house-night
+    0.513) because the tone stage never asked whether the sun was on (Task 13's fix)."""
+    if light is None or not daylight:
+        return None
+    return light.window
 
 
 def close_glass_layer(layer: np.ndarray) -> np.ndarray:

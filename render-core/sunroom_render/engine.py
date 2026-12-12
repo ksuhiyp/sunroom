@@ -948,13 +948,17 @@ def close_glass_layer(layer: np.ndarray) -> np.ndarray:
 
 def window_coverage(layer: np.ndarray) -> np.ndarray:
     """The window coverage of a window layer (height, width, 0 or 1: MATERIAL_ID == materials.WINDOW_GLASS_ID): the layer
-    closed (close_glass_layer, which fills the pixels a few samples missed, as a preview's are) and then a 3 x 3 box mean,
-    so the coverage runs from 1 inside the pane to 0 two pixels outside it instead of stepping at the frame (Plan 9 decision
-    D6). The mean pads the image's edge with its own values, so a pane that runs off the frame stays covered to the edge.
-    (height, width) float32, 0 to 1, contiguous."""
-    closed = close_glass_layer(layer)
+    closed by a true closing (a 3 x 3 maximum, which fills the pixels a few samples missed, as a preview's are, then a 3 x 3
+    minimum, so the pane does not grow) and then a 3 x 3 box mean, so the coverage runs from 1 two pixels inside the pane
+    to 0 one pixel outside it instead of stepping at the frame (Plan 9 decision D6); the frame's first pixel gets at most
+    3/9, so the view's exposure leaves no dark ring on the room round the pane (D5: no halo or seam). close_glass_layer
+    alone (the white point's mask) grows the pane by a pixel on purpose; this does not. The minimum and the mean pad the
+    image's edge with its own values, so a pane that runs off the frame stays covered to the edge. (height, width) float32,
+    0 to 1, contiguous."""
+    height, width = layer.shape
+    dilated = np.pad(close_glass_layer(layer), 1, mode="edge")
+    closed = np.min([dilated[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)], axis=0)
     padded = np.pad(closed, 1, mode="edge")
-    height, width = closed.shape
     total = np.sum([padded[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)], axis=0)
     return np.ascontiguousarray(np.clip(total / 9, 0, 1), dtype=np.float32)
 

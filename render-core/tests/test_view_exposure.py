@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from sunroom_render import tone
+from sunroom_render.engine import window_coverage
 from sunroom_render.config import load_config
 from sunroom_render.linear_image import LinearImage
 
@@ -99,12 +100,15 @@ def test_all_painted_window_has_no_view_exposure():
     np.testing.assert_array_equal(rgb, today)
 
 
-def test_old_npz_retones_byte_for_byte():
+def test_old_npz_retones_byte_for_byte(tmp_path):
     """Review Focus 4: a file of 0.10.3 has no window_mask. The pinned file is 0.10.4's code (6d4094b, which renders as
     0.10.3 does by default); without its window_mask it is a 0.10.3 file, and re-tones to its own final.png."""
     expected = np.asarray(Image.open(BEFORE / "final.png").convert("RGB"))
     image = LinearImage.load(BEFORE / "final.npz")
     image.window_mask = None
+    image.save(tmp_path / "final.npz")  # written with no window_mask key, as 0.10.3 wrote it, and read back
+    image = LinearImage.load(tmp_path / "final.npz")
+    assert image.window_mask is None
     info = {}
     rgb, _ = tone.display(image, image.tone_record["exposureEV"], TUNABLES, info=info)
     np.testing.assert_array_equal(rgb, expected)
@@ -144,3 +148,23 @@ def test_reflection_keeps_the_room_exposure():
     painted = sky > 0
     np.testing.assert_array_equal(with_view[painted], without_view[painted])
     assert not np.array_equal(with_view[painted], no_reflection[painted])
+
+
+def test_frame_rim_keeps_the_room_exposure():
+    """D5, no halo or seam: the window coverage of a pane (window_coverage, as a job makes it) does not grow the pane, so at
+    f = 0.1 the room 2 px or more outside it tones as today, and the frame's first pixel is darkened by at most a third
+    of what the view is."""
+    size = 16
+    pane = np.zeros((size, size), dtype=np.float32)
+    pane[:, size // 2:] = 1  # the pane from column 8 to the frame's right edge
+    window = window_coverage(pane)
+    radiance = np.full((size, size, 3), ROOM, dtype=np.float32)
+    radiance[:, size // 2:] = 2 ** N_D * ROOM / 0.1  # so f = 0.1
+    image = LinearImage(radiance, None, None, "auto", metered_luminance=ROOM, window_mask=window)
+    f = _f(image)
+    assert math.isclose(f, 0.1, rel_tol=1e-4)
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    today, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb[:, :size // 2 - 1], today[:, :size // 2 - 1])  # 2 px and more outside
+    rim = window[:, size // 2 - 1]
+    assert (1 - rim + rim * f).min() >= 1 - (1 - f) / 3 - 1e-6

@@ -161,10 +161,12 @@ def test_a_reflection_the_image_shows_keeps_its_edge():
 
 def test_no_reflection_tones_byte_for_byte():
     """An image of renderer 0.10.x (no `sky_reflection`), and the same with an all-zero one, tone to the final.png the
-    code before this task wrote for it."""
+    code before this task wrote for it. That code had no view exposure (EX2, a later step), so the file's window_mask
+    is dropped: a view exposed apart is not what this test is about (test_view_exposure)."""
     expected = png_rgb(BEFORE / "final.png")
     image = LinearImage.load(BEFORE / "final.npz")
     assert image.sky_reflection is None and image.sky_mask is not None and image.window_mask is not None
+    image.window_mask = None
     rgb, _ = tone.display(image, image.tone_record["exposureEV"], CONFIG.tunables)
     np.testing.assert_array_equal(rgb, expected)
     image.sky_reflection = np.zeros_like(image.radiance)

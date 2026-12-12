@@ -672,8 +672,10 @@ class RenderJob:
         path and `done.exposure`, how final.png was toned. The npz comes first, so a re-tone can still mend a
         final.png that was held open."""
         exposure_ev = self._exposure()
-        rgb, auto_ev = tone.display(image, exposure_ev, self._config.tunables)
-        image.tone_record = tone.record(image, auto_ev, exposure_ev, self._config.tunables)
+        info = {}
+        rgb, auto_ev = tone.display(image, exposure_ev, self._config.tunables, info=info)
+        image.tone_record = tone.record(image, auto_ev, exposure_ev, self._config.tunables,
+                                        view_factor=info["viewFactor"])
         image.save(folder / "final.npz")
         png = folder / "final.png"
         if not _save_png(rgb, png):

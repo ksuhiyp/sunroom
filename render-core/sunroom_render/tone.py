@@ -61,6 +61,20 @@ the room, which the painted sky would otherwise hide. R is white-balanced with t
 `scale`, and added after the window pixel is toned (the painted sky, then the glow), by the glow's formula with R for G
 (_add_the_reflection). Only the pixels where R is above 0 are touched: an image without R, or with R 0 everywhere, tones
 as before, byte for byte.
+
+The window view gets its own exposure (Plan 9, spec section 3.2, look rule EX2; decision D5 of 22 Nov 2026: the daytime view
+through a window is a separately exposed backdrop, brighter than the room). Where the image carries `window_mask` w (the
+coverage of the glass of SH3D's doors and windows, closed, so a preview's holes do not dot the pane), the exposed
+radiance, after the sky take-out and the un-weighting and before the curve, is multiplied by 1 - w + w f, with
+
+    f = min(1, 2^N_d · L̄ / L_v)    (view_factor)
+
+L̄ the room's meter reading that exposure_for was given and L_v the log-average luminance of the view: the pixels with
+w >= 0.5 and a sky coverage below 0.5 (the painted sky is not the view). So a view brighter than the room's grey card by
+more than N_d stops (`tone.windowViewStops`) lands N_d stops above it, and a dimmer view is never brightened (f <= 1). With
+no view pixel, f = 1. The painted sky D is shown as it is, and the reflection R is added last at the room's exposure: only
+the view's own radiance is re-exposed. An image without `window_mask` (every file of 0.10.x and before, a scene with no
+window glass) tones as before, byte for byte.
 """
 import math
 
@@ -228,13 +242,34 @@ def dither_quantise(codes: np.ndarray, pictures: np.ndarray | None = None) -> np
     return np.clip(np.floor(codes + noise[..., None] + 0.5), 0, 255).astype(np.uint8)
 
 
+def view_factor(scaled: np.ndarray, window: np.ndarray, sky_coverage: np.ndarray | None, scale: float,
+                room_average: float, tunables: dict) -> float:
+    """The window view's exposure factor f = min(1, 2^N_d x room_average / L_v) (module docstring): `scaled` the exposed
+    radiance (height, width, 3), `window` the window glass's coverage w, `sky_coverage` the sky's s (None without sky
+    layers), `scale` the room's exposure scale and `room_average` the L̄ exposure_for was given. L_v is the log-average
+    luminance of scaled / scale over the pixels with w >= 0.5 and s < 0.5. 1.0 when there is no such pixel, or when L_v
+    or the result is not a finite number."""
+    view = np.nan_to_num(np.asarray(window), nan=0.0) >= 0.5
+    if sky_coverage is not None:
+        view &= ~(np.nan_to_num(np.asarray(sky_coverage), nan=0.0) >= 0.5)
+    if not view.any() or not scale or not math.isfinite(room_average):
+        return 1.0
+    view_average = log_average_luminance(scaled[view] / np.float32(scale), tunables)
+    if not math.isfinite(view_average) or view_average <= 0:
+        return 1.0
+    f = 2.0 ** tunables["tone"]["windowViewStops"] * room_average / view_average
+    return min(1.0, f) if math.isfinite(f) else 1.0
+
+
 def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
-            curve: str | None = None) -> tuple[np.ndarray, float]:
+            curve: str | None = None, info: dict | None = None) -> tuple[np.ndarray, float]:
     """`image` toned for display: (8-bit sRGB, (height, width, 3), top row first; the automatic EV used, 0.0 unless
     the tonemap is `auto`). `exposure_ev` is the brightness offset on top of the automatic exposure for `auto`, and
     the whole exposure for `filmic` and `linear`. `curve` picks `auto`'s curve (CURVES; PRODUCT_CURVE when None); an
     unknown one raises ValueError. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit values are always
-    defined. The order of the steps, and how unlit pixels and the sky are put back, is the module docstring's."""
+    defined. The order of the steps, and how unlit pixels and the sky are put back, is the module docstring's. When
+    `info` is a dict, display sets its "viewFactor" to the window view's f (view_factor; None when the image has no
+    window mask or its tonemap is not `auto`), which record takes."""
     if image.tonemap not in TONEMAPS:
         raise ValueError(f"unknown tonemap {image.tonemap!r}")
     if curve is not None and curve not in CURVES:
@@ -265,6 +300,8 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
         average = image.metered_luminance
         if average is None:
             average = log_average_luminance(np.maximum(radiance, 0), tunables, left_out(image))
+        if average is None or not math.isfinite(average):
+            average = tunables["tone"]["referenceLuminance"]  # what exposure_for counts a missing reading as
         auto = exposure_for(average, tunables)
     scale = np.float32(2.0 ** (auto + exposure_ev))
     scaled = radiance * scale
@@ -280,6 +317,15 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     if coverage is not None:
         _unweight_background(scaled, coverage)
     np.maximum(scaled, 0, out=scaled)  # what white balance took out of the gamut is black (colorimetry.adapt)
+    factor = None
+    if image.tonemap == "auto" and image.window_mask is not None:
+        window = np.clip(np.nan_to_num(image.window_mask, nan=0.0), 0, 1)
+        factor = view_factor(scaled, window, sky_coverage if sky else None, float(scale), average, tunables)
+        if factor < 1:
+            seen_through = window > 0
+            scaled[seen_through] *= (1 - window[seen_through] + window[seen_through] * np.float32(factor))[:, None]
+    if info is not None:
+        info["viewFactor"] = factor
     encoded = _curve(scaled, image.tonemap, curve) * 255
     if sky:
         seen = sky_coverage > 0
@@ -295,11 +341,13 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     return dither_quantise(encoded, coverage), auto
 
 
-def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dict, curve: str | None = None) -> dict:
+def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dict, curve: str | None = None,
+           view_factor: float | None = None) -> dict:
     """How `image` was toned (final.npz's `tone_record`), so a re-tone or the page tool can reproduce a job's look:
     the curve, the tone values, the white balance's degree, the meter and its reading, the white point (unadapted), the
     two EVs and, since renderer 0.7.0, `skyPaintFactor` (the factor the painted sky was dimmed by below the horizon,
-    `image.sky_paint_factor`; None for an image without one, which is the picture as it is)."""
+    `image.sky_paint_factor`; None for an image without one, which is the picture as it is) and, since Plan 9 (window
+    and sky), `viewFactor`, the window view's exposure factor f display gave (its `info`; None without a window mask)."""
     tone = tunables["tone"]
     auto = image.tonemap == "auto"
     metered = None if image.metered_luminance is None else float(image.metered_luminance)
@@ -309,7 +357,8 @@ def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dic
             "meter": "incident" if auto and metered is not None else "reflected",
             "whitePoint": None if image.white_point is None else [float(c) for c in image.white_point],
             "autoEV": auto_ev, "exposureEV": exposure_ev,
-            "skyPaintFactor": None if image.sky_paint_factor is None else float(image.sky_paint_factor)}
+            "skyPaintFactor": None if image.sky_paint_factor is None else float(image.sky_paint_factor),
+            "viewFactor": None if view_factor is None else float(view_factor)}
 
 
 def _degree(image: LinearImage, tunables: dict) -> float:

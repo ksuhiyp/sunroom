@@ -1,0 +1,146 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""The window view's own exposure (Plan 9, spec section 3.2, look rule EX2): the pixels seen through flagged window glass
+get f = min(1, 2^N_d x L̄ / L_v), so a too-bright view lands N_d stops above the room's grey card, never brighter than
+the room's own exposure would show it."""
+import dataclasses
+import math
+import warnings
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from sunroom_render import tone
+from sunroom_render.config import load_config
+from sunroom_render.linear_image import LinearImage
+
+CONFIG = load_config()
+TUNABLES = CONFIG.tunables
+N_D = TUNABLES["tone"]["windowViewStops"]
+# The final.npz and final.png of renderer 0.10.4's code (6d4094b, which renders as 0.10.3 does by default), kept for
+# Task 9's byte-for-byte test: reused here, its window_mask dropped as a 0.10.3 file has none
+BEFORE = Path(__file__).parent / "data" / "sky_reflection_before"
+ROOM, VIEW = 100.0, 10000.0
+SIZE = 8
+
+
+def _image(view=VIEW, window=None, **layers):
+    """An 8 x 8 grey room at radiance ROOM metered at L̄ ROOM (incident), its right half a window of radiance `view`
+    (w = 1 there unless `window` is given; no mask when `window` is False)."""
+    radiance = np.full((SIZE, SIZE, 3), ROOM, dtype=np.float32)
+    radiance[:, SIZE // 2:] = view
+    if window is None:
+        window = np.zeros((SIZE, SIZE), dtype=np.float32)
+        window[:, SIZE // 2:] = 1
+    return LinearImage(radiance, None, None, "auto", metered_luminance=ROOM,
+                       window_mask=None if window is False else window, **layers)
+
+
+def _scale(image):
+    return np.float32(2.0 ** tone.exposure_for(image.metered_luminance, TUNABLES))
+
+
+def _f(image):
+    scale = _scale(image)
+    sky = None if image.sky_mask is None else np.clip(image.sky_mask, 0, 1)
+    return tone.view_factor(image.radiance * scale, image.window_mask, sky, float(scale), image.metered_luminance,
+                            TUNABLES)
+
+
+def test_view_lands_N_d_above_the_room():
+    image = _image()
+    f = _f(image)
+    assert f < 1
+    scale = float(_scale(image))
+    exposed = f * scale * tone.log_average_luminance(image.radiance, TUNABLES, exclude=1 - image.window_mask)
+    assert math.isclose(exposed, 2 ** N_D * scale * ROOM, rel_tol=1e-4)
+    # display exposes the view by f: as the same image without a mask whose view is f x VIEW
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    plain, _ = tone.display(_image(view=VIEW * f, window=False), 0.0, TUNABLES)
+    assert np.abs(rgb.astype(int) - plain.astype(int)).max() <= 1
+    info = {}
+    tone.display(image, 0.0, TUNABLES, info=info)
+    assert info["viewFactor"] == f
+    assert tone.record(image, 0.0, 0.0, TUNABLES, view_factor=f)["viewFactor"] == f
+    assert tone.record(_image(window=False), 0.0, 0.0, TUNABLES)["viewFactor"] is None
+
+
+def test_view_is_never_brighter_than_the_room_exposure():
+    """Review Focus 5: a view dimmer than the room is not brightened."""
+    image = _image(view=10.0)
+    assert _f(image) == 1.0
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    plain, _ = tone.display(_image(view=10.0, window=False), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb, plain)
+
+
+def test_room_pixels_keep_one_exposure():
+    image = _image()
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    today, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    room = image.window_mask == 0
+    np.testing.assert_array_equal(rgb[room], today[room])
+    assert not np.array_equal(rgb[~room], today[~room])  # the view did change
+
+
+def test_all_painted_window_has_no_view_exposure():
+    """Review Focus 4: every window pixel painted sky, so no view pixel: f = 1, no NaN, the image as today's."""
+    window = np.zeros((SIZE, SIZE), dtype=np.float32)
+    window[:, SIZE // 2:] = 1
+    colour = np.full((SIZE, SIZE, 3), 0.6, dtype=np.float32)
+    image = _image(window=window, sky_mask=window.copy(), sky_colour=colour,
+                   sky_radiance=np.where(window[..., None] > 0, np.float32(VIEW), np.float32(0)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        f = _f(image)
+        rgb, _ = tone.display(image, 0.0, TUNABLES)
+    assert f == 1.0
+    today, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb, today)
+
+
+def test_old_npz_retones_byte_for_byte():
+    """Review Focus 4: a file of 0.10.3 has no window_mask. The pinned file is 0.10.4's code (6d4094b, which renders as
+    0.10.3 does by default); without its window_mask it is a 0.10.3 file, and re-tones to its own final.png."""
+    expected = np.asarray(Image.open(BEFORE / "final.png").convert("RGB"))
+    image = LinearImage.load(BEFORE / "final.npz")
+    image.window_mask = None
+    info = {}
+    rgb, _ = tone.display(image, image.tone_record["exposureEV"], TUNABLES, info=info)
+    np.testing.assert_array_equal(rgb, expected)
+    assert info["viewFactor"] is None
+
+
+def test_partial_window_pixels_blend():
+    window = np.zeros((SIZE, SIZE), dtype=np.float32)
+    window[:, SIZE // 2:] = 1
+    window[:, SIZE // 2] = 0.5  # the frame's edge: half covered, still in the meter (w >= 0.5)
+    image = _image(window=window)
+    f = _f(image)
+    assert f < 1
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    expected = _image(view=VIEW * f, window=False)
+    expected.radiance[:, SIZE // 2] = VIEW * (1 + f) / 2
+    plain, _ = tone.display(expected, 0.0, TUNABLES)
+    assert np.abs(rgb.astype(int) - plain.astype(int)).max() <= 1
+
+
+def test_reflection_keeps_the_room_exposure():
+    """R is added last at the room's scale: where the sky covers the pane fully the codes with R are the same with and
+    without the view exposure (and R does show there)."""
+    window = np.zeros((SIZE, SIZE), dtype=np.float32)
+    window[:, SIZE // 2:] = 1
+    sky = np.zeros_like(window)
+    sky[:SIZE // 2, SIZE // 2:] = 1  # the pane's top half painted sky, the bottom half the 3D view (f < 1)
+    colour = np.full((SIZE, SIZE, 3), 0.4, dtype=np.float32)
+    reflection = np.zeros((SIZE, SIZE, 3), dtype=np.float32)
+    reflection[sky > 0] = 30.0
+    image = _image(window=window, sky_mask=sky, sky_colour=colour,
+                   sky_radiance=np.where(sky[..., None] > 0, np.float32(VIEW), np.float32(0)), sky_reflection=reflection)
+    assert _f(image) < 1
+    with_view, _ = tone.display(image, 0.0, TUNABLES)
+    without_view, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    no_reflection, _ = tone.display(dataclasses.replace(image, sky_reflection=None), 0.0, TUNABLES)
+    painted = sky > 0
+    np.testing.assert_array_equal(with_view[painted], without_view[painted])
+    assert not np.array_equal(with_view[painted], no_reflection[painted])

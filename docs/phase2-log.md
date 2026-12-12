@@ -5926,10 +5926,21 @@ from 2.20 to within 2 % of 2.49), but `b` (night over day: the day images change
 250+, contrast, reflection share) are the first run's within rounding: `example7` 0.0005, 49.3, 0.0074; `example7-pendant-day`
 0.0, 57.1, 0.0011; `rent-A9` 0.052, 70.9, 0; `modern-office-view2` 0.0, 39.9, 0.0051; `modern-office` 0.004, 52.6, 0.032.
 
-**New finding: `noise:bedroom-view2` fails with `--previous`** (speckles 19 against 0, limit 10; grain 0). It is the tone, not
+**A finding of the second run: `noise:bedroom-view2` failed with `--previous`** (speckles 19 against 0, limit 10; grain 0). It is the tone, not
 the render: re-toning this run's `final.npz` with Task 11's rule gives 0 speckles, and the first run's `final.npz` with this
 rule gives 19. The dots are frame pixels at the pane's rim (s 0 and w 0, at the room's exposure) whose neighbours are rim
 pixels of the painted sky (s 0.04 to 0.6, w 0 to 0.33, glass in front), which Task 11 left near the room's exposure and which
 are now 4 stops darker (f 0.059): the frame's bright pixels stand alone. Re-toned with the even dimming only where s ≥ 0.5 and
 Task 11's w blend on the rim below it, `bedroom-view2` has 1 speckle and the pane noise is unchanged (0.508, 0.811, 0.499);
-not applied: it departs from the ruling (weight 1 at every pixel with s > 0 and glass in front), so it waits for a decision.
+applied by the controller's ruling of 12 Dec 2026 (commit 3e1ac83, `tone.EVEN_DIMMING_SKY_MIN` 0.5, a group-5 ledger record;
+test `test_the_panes_rim_keeps_the_window_blend`).
+
+**The third run** `compare\20261212-210121-window-view-3` (the same 30 exports; renderer 0.11.0 reinstalled, `hello` 0.11.0;
+2.6 GB slimmed; the first two runs are kept, slimmed, as evidence). `compare.py --summary`: 46 marks fail against the
+ground-tiles run's 47, none that passed there fails, `skyBehindGlow:example7-pendant-day` passes; with `--previous` no `noise`
+or `nightW` mark fails: `noise:bedroom-view2` passes, speckles **2** (limit 10; 19 in the second run). `paneNoise` (GPU,
+ground-tiles run in brackets; bar 1.0): `bedroom-view2` **0.509** (0.269), `example7-pendant-day` **0.811** (0.425),
+`modern-office` **0.497** (0.202), `example7-panorama` 1.170 (1.077, above the bar before; 1.091 in the second run: render
+noise), `example7-dof` 0.469 (0.225), `example7-low-sun` 0.414 (0.194), `example7-dusk` 0.361 (0.194), `example7-twilight`
+0.294 (0.146), `example7` 0.289 (0.194), `tiny-flat-35m2` 0.270 (0.071), `factory-house-view2` 0.242 (0.241),
+`modern-office-view2` 0.192 (0.189).

@@ -1287,14 +1287,48 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   where G is above 0 are touched, so an image whose G is 0 everywhere, or None, is toned byte for byte as before; a G that is
   NaN or infinite is no glow. On the GPU's `example7-pendant-day` (29 Nov) the toned glow-on shade is as bright as the glow-off one or brighter in 72.1 % of its
   pixels in all three channels, and its blue is brighter by a median 9 codes; §7 has the figures of the pixels that are darker.
+- **The window view's own exposure** (EX2, decision D5 of 22 Nov 2026; renderer 0.11.0, Plan 9; `tone.view_factor`,
+  `tone.display`, `engine.window_coverage`). By day the view through a window is exposed as a backdrop of its own, brighter
+  than the room but never brighter than the room's exposure shows it. The glass of a door or window (the glTF material's
+  `extras.sh3d.windowGlass`, §5) gets material id 4245 (`materials.WINDOW_GLASS_ID`; other glass keeps 4244, and every
+  reader of the glass id counts both, `materials.GLASS_IDS`), so the `MATERIAL_ID` output the white point already reads
+  also gives the window layer, with no film output of its own. Its coverage w is that layer closed by a true closing (a
+  3 × 3 maximum, then a 3 × 3 minimum, so a preview's holes are filled and the pane does not grow) and then a 3 × 3 box
+  mean (decision D6): 1 two pixels inside the pane, at most 3/9 on the frame's first pixel, 0 one pixel outside, so the
+  view's exposure leaves no dark ring round the pane. In `display` for `auto`, after the sky take-out and the
+  un-weighting and before the curve, the exposed radiance is multiplied by 1 − w + w f, with
+
+      f = min(1, 2^N_d · L̄ / L_v)
+
+  L̄ the room's meter reading the automatic exposure was given, L_v the log-average luminance of the view (the pixels with
+  w ≥ 0.5 and a sky coverage below 0.5: the painted sky is not the view) and N_d `tone.windowViewStops` (1.25: the middle of
+  the 1 to 1.5 stops a photographer of interiors gives the view, `config/settings-ledger.json` has the source). So a view
+  brighter than the room's grey card by more than N_d stops lands N_d stops above it, a dimmer one is never brightened, and
+  with no view pixel f = 1. The painted sky D seen through window glass is dimmed with the view in linear light,
+  srgb((1 − w + w f) × lin(D)), after the paint factor, so it meets the view below it at one exposure (Plan 9 Task 11: on
+  Example7 the line where they met was the view's exposure's). The tone record gains `viewFactor` (f; null for an image
+  without a window mask, or whose tonemap is not `auto`); `done.exposure` does not carry it. An image without
+  `window_mask` (a scene with no window glass, every file of 0.10.x and before) is toned exactly as before.
+- **The glass's reflection over the painted sky** (MT7; renderer 0.11.0, Plan 9; `sky_layers.sky_reflection`,
+  `sky_layers.smooth_reflection`, `tone._add_the_reflection`). Where the camera sees the sky picture through glass, the
+  painted sky (the bullet above it) would hide what the glass reflects of the room. The engine keeps it as R = max(raw film
+  − S, 0) at the pixels the sky covers fully (s = 1), 0 elsewhere, both from the raw film (the denoised radiance less the
+  raw S would be S's own noise, which reads as grain in every pane), smoothed by a guided filter (He, Sun and Tang 2010)
+  over those pixels, within `sky_layers.REFLECTION_RADIUS_PX` 5 (11 × 11 pixels), its guide the image's luminance divided
+  by the painted sky's (so the picture's own pattern is not stamped onto R), with eps = (`REFLECTION_EDGE_SHARE` 0.1 × the
+  guide's median)²; both values were measured on the test fixture only (`docs/phase2-log.md`, Plan 9, "The reflection").
+  `display` white-balances R with the radiance, exposes it with the room's scale (not the view's) and adds it **last**,
+  after the painted sky and the glow, by the glow's formula with R for G. Only the pixels where R is above 0 are touched:
+  an image without R tones byte for byte as before.
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
   `tone.key`, 0.1275), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
 - **The product curve, the encode and the dither** (AC-31-4; Plan 3; `tone.py`). The order of `display` for `auto` is:
-  white balance → exposure scale → the glow taken out (renderer 0.8.0) → sky take-out and background un-weighting → curve →
-  unlit and sky pictures put back in display space → the glow added back (0.8.0) → dither and quantise. The curve is **PBR Neutral** (`tone.PRODUCT_CURVE`, Khronos' formula, a 4 %
+  white balance → exposure scale → the glow taken out (renderer 0.8.0) → sky take-out and background un-weighting → the
+  window view's factor (0.11.0) → curve → unlit and sky pictures put back in display space → the glow added back (0.8.0) →
+  the glass's reflection added (0.11.0) → dither and quantise. The curve is **PBR Neutral** (`tone.PRODUCT_CURVE`, Khronos' formula, a 4 %
   specular offset and a highlight compression, in float32 on the bright pixels only), then the sRGB encoding: 18 % grey
   reads 105 and +3 stops reads 248. Suhayb picked it over **AgX** on 23 Nov (7 pairs of crops, unlabelled, in random order,
   Neutral exposed to AgX's mid-grey: Neutral 5, AgX 0, can't tell 2). AgX stays in `tone.py` as the pages' comparison
@@ -1327,6 +1361,12 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   file of 0.7.0 and before, which load it as None and re-tone byte for byte as before (digests taken with 0.7.0's code,
   `test_tone.py`); a re-tone (Brightness moved) shows the glow as the job did. `LinearImage.load` reads the entry as None when
   absent, and the field is the dataclass's last, after `sky_paint_factor`.
+- **`final.npz` since 0.11.0** adds two optional entries beside those: `window_mask` ((height, width) float32, 0 to 1, the
+  window coverage w of the bullet on the view's exposure; written by a job whose scene draws window glass and whose tonemap
+  is `auto`) and `sky_reflection` ((height, width, 3) float32, R of the bullet on the reflection; written by a job with sky
+  layers). Both are absent in every other file, and in every file of 0.10.x and before, which load them as None and re-tone
+  as before; a re-tone (Brightness moved) gives the view and the reflection as the job did. `LinearImage.load` reads them as
+  None when absent, and they are the dataclass's last fields, after `sky_glow`.
 - **A Spherical job's final image is denoised with its left and right edges wrapped** (AC-16-2; renderer 0.8.0; Plan 7
   Task 6, spec §6.3; `engine.wrapped_denoise`, `RenderJob._write_final`, `render.panoramaDenoisePad_px` 16 in
   `config/tunables.json`; spike D6, chosen by Suhayb on 29 Nov 2026). LuxCore's OIDN runs inside the film's pipeline, which

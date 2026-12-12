@@ -75,6 +75,12 @@ STOP_GLASS_ID = 4243
 # an object id: PATHOCL takes one OBJECT_ID_MASK per film and the stop-glass's is that one, and a mask would read only the
 # quarter of the samples that stop on pass-through archglass (docs/audit/white-point/glass-spike/report.md, D1).
 GLASS_ID = 4244
+# The material id of every material drawn as glass that is the glass of a door or window (`extras.sh3d.windowGlass`, plugin
+# 0.4.2, EX2; Plan 9 spec section 3.2): the film's MATERIAL_ID marks its pixels as GLASS_ID's, and the job reads them apart as
+# the window layer (engine.window_coverage). Every reader of GLASS_ID counts both ids (GLASS_IDS), so a scene whose only
+# glass is window glass is masked out of the white point as before. Open doorways with no glass are not in it.
+WINDOW_GLASS_ID = 4245
+GLASS_IDS = frozenset({GLASS_ID, WINDOW_GLASS_ID})  # every material drawn as glass carries one of them
 UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
 # A camera-only glow is emitted from both sides of its triangles (`camera_glow_props`) through a uniform emission map: LuxCore
 # 2.10.1 emits from the front only otherwise (its `emission.theta` stops at 90 degrees), and with a map it skips that test
@@ -112,7 +118,7 @@ def material_props(name: str, mat: dict, texture_files: dict[int, Path], tunable
             f"{material}.kt": colour,
             f"{material}.kr": [1.0, 1.0, 1.0],
             f"{material}.interiorior": float(extensions.get("KHR_materials_ior", {}).get("ior", DEFAULT_IOR)),
-            f"{material}.id": GLASS_ID,
+            f"{material}.id": WINDOW_GLASS_ID if is_window_glass(mat) else GLASS_ID,
         }
 
     unlit = "KHR_materials_unlit" in extensions
@@ -198,6 +204,13 @@ def drawn_as_glass(mat: dict, textured: bool) -> bool:
     channel (`kt`). The lamp planner asks the same (lamps.py), so the glass that glows is the glass that is drawn."""
     transmission = mat.get("extensions", {}).get("KHR_materials_transmission", {}).get("transmissionFactor", 0)
     return not _is_mirror(mat) and not textured and transmission > 0
+
+
+def is_window_glass(mat: dict) -> bool:
+    """Whether glTF material `mat` is flagged as the glass of a door or window (`extras.sh3d.windowGlass` true, which the
+    exporter writes on glass materials only; older packages lack it). `material_props` gives such a material, when it draws
+    it as glass, WINDOW_GLASS_ID."""
+    return mat.get("extras", {}).get("sh3d", {}).get("windowGlass") is True
 
 
 def _is_mirror(mat: dict) -> bool:

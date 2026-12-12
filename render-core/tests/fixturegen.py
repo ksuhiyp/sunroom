@@ -444,7 +444,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
                  width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
                  mullions=None, lamp_body=None, lamp_glass_colour=(1, 1, 1), lamp_power_W=None, lamp_sources=1,
                  camera=None, mirror=False, lamp_at=None, lens="pinhole", lens_radius_m=0.01,
-                 focus_distance_m=2.5) -> Path:
+                 focus_distance_m=2.5, window_glass=False) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -470,7 +470,8 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     package as it always was. `lens` (the contract's `camera.lens`: "pinhole", "normal", "fisheye" or "spherical") is
     written as it is, and `camera.dof` with `lens_radius_m` and `focus_distance_m` for "normal" only (the schema's rule);
     the image shape is `width` x `height` whatever the lens: a Spherical package is 2:1 when the caller says so
-    (`width=64, height=32`, TH-25).
+    (`width=64, height=32`, TH-25). `window_glass` flags the window's glass as the exporter flags the glass of a door or
+    window (`extras.sh3d` `kind` "glass", `windowGlass` true; plugin 0.4.2, EX2); False writes the package as it always was.
     """
     if lamp_body is not None and lamp_body not in LAMP_BODIES:
         raise ValueError(f"unknown lamp body {lamp_body!r}, not one of {sorted(LAMP_BODIES)}")
@@ -493,6 +494,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
             **_material("glass", [*map(float, glass_colour), 1], roughnessFactor=0),
             "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1},
                            "KHR_materials_ior": {"ior": config.thresholds["TH-12"]["value"]}},
+            **({"extras": {"sh3d": {"kind": "glass", "windowGlass": True}}} if window_glass else {}),
         })
 
     which = {"floor": "floor", "ceiling": "paint", "walls": "paint", "glass": "glass", "ground": "ground"}

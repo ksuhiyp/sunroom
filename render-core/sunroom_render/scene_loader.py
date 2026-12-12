@@ -27,8 +27,8 @@ from sunroom_render import ground_tiles, lamps, lenses, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
-from sunroom_render.materials import (GLASS_ID, STOP_GLASS_ID, UNLIT_ID, bulb_props, camera_glow_props, decode_image,
-                                      emission_props, material_props, stop_glass_props)
+from sunroom_render.materials import (GLASS_IDS, STOP_GLASS_ID, UNLIT_ID, WINDOW_GLASS_ID, bulb_props, camera_glow_props,
+                                      decode_image, emission_props, material_props, stop_glass_props)
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
 # How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`):
@@ -69,8 +69,12 @@ class SceneStats:
     # The scene draws a sky picture by day and has glowing stop-glass: it carries the second sky marker, the stop-glass id
     # and the glow's light group (`_add_sky_behind_glass`), and the job reads their film outputs (BL-001)
     sky_behind_glass: bool = False
-    # A drawn primitive's material is glass (`materials.GLASS_ID`): the job reads the glass layer from the film (BL-157)
+    # A drawn primitive's material is glass (`materials.GLASS_ID` or `WINDOW_GLASS_ID`): the job reads the glass layer from
+    # the film (BL-157)
     glass: bool = False
+    # A drawn primitive's material is a door's or window's glass (`materials.WINDOW_GLASS_ID`, Plan 9 spec section 3.2): the
+    # images carry the window layer (engine.window_coverage). Implies `glass`
+    window_glass: bool = False
 
 
 def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
@@ -107,8 +111,9 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files, texture_peaks,
                                              config.tunables, notes)
     drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
-    triangles, unlit, glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables,
-                                            should_stop, emitters, drawn.remainders, _ground_nodes(pkg), notes)
+    triangles, unlit, glass, window_glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks,
+                                                          config.tunables, should_stop, emitters, drawn.remainders,
+                                                          _ground_nodes(pkg), notes)
     sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes, sky_light)
     sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
     if sky_behind_glass:
@@ -124,7 +129,7 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     scene.Parse(props)
     apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
-                             ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass, glass)
+                             ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass, glass, window_glass)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -168,10 +173,10 @@ def _image_suffix(data: bytes) -> str | None:
 def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Gltf, texture_files: dict[int, Path],
                   texture_peaks: dict[int, tuple[float, float, float]], tunables: dict, should_stop: Callable[[], bool],
                   emitters: dict[int, str], remainders: dict[int, np.ndarray],
-                  ground_nodes: frozenset[int] = frozenset(), notes: list[str] | None = None) -> tuple[int, bool, bool]:
+                  ground_nodes: frozenset[int] = frozenset(), notes: list[str] | None = None) -> tuple[int, bool, bool, bool]:
     """Meshes `s<i>` (defined on `scene` now), objects `o<i>` for primitive i and materials `m<j>` for glTF material j
     (declared in `props`, for the caller to parse); returns (triangles, whether a drawn primitive is unlit, whether one
-    is glass). A primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
+    is glass, whether one is a door's or window's glass). A primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
     own, instead of `m<j>`. A primitive in `remainders` (primitive index -> triangles, from `_add_lamps`) is drawn with
     those triangles only, none when there are none: `_add_lamps` drew the rest, the ones that glow. A double-sided unlit
     primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
@@ -188,8 +193,9 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     defined: set[str] = set()
     unlit_materials: set[str] = set()
     glass_materials: set[str] = set()
+    window_materials: set[str] = set()
     triangles = 0
-    unlit = glass = False
+    unlit = glass = window_glass = False
     tiles = _tile_ground(gltf, ground_nodes, tunables["geometry"]["groundTile_m"], should_stop,
                          [] if notes is None else notes)
     for index, prim in enumerate(gltf.primitives):
@@ -214,18 +220,21 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
                 defined.add(material)
                 if values.get(f"scene.materials.{material}.id") == UNLIT_ID:
                     unlit_materials.add(material)
-                elif values.get(f"scene.materials.{material}.id") == GLASS_ID:
+                elif values.get(f"scene.materials.{material}.id") in GLASS_IDS:
                     glass_materials.add(material)
+                    if values[f"scene.materials.{material}.id"] == WINDOW_GLASS_ID:
+                        window_materials.add(material)
         scene.DefineMesh(f"s{index}", _rows(prim.positions), _rows(prim.indices),
                          None if prim.normals is None else _rows(prim.normals),
                          None if prim.uvs is None else _rows(prim.uvs), None, None)
         _set(props, {f"scene.objects.o{index}.shape": f"s{index}", f"scene.objects.o{index}.material": material})
         glass |= material in glass_materials
+        window_glass |= material in window_materials
         if material in unlit_materials:
             unlit = True
             if materials[prim.material].get("doubleSided", False):
                 _add_reversed_copy(scene, props, index, prim, material, tunables)
-    return triangles, unlit, glass
+    return triangles, unlit, glass, window_glass
 
 
 def _ground_nodes(pkg: Package) -> frozenset[int]:

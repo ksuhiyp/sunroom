@@ -40,6 +40,7 @@ from sunroom_render.config import load_config, load_overrides, merge_overrides
 from sunroom_render.contract import BAD_SCENE, ContractError, read_package
 from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
 from sunroom_render.scene_cache import fingerprint_parts, scene_fingerprint
+from sunroom_render.scene_loader import SKY_LIGHTS
 
 
 def protocol_stdout() -> TextIO:
@@ -95,6 +96,10 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--light-groups", action="store_true",
                         help="also write each kind of light's radiance into measure.npz as group_<kind> (tools only; "
                              "needs --measure)")
+    render.add_argument("--sky-light", choices=SKY_LIGHTS, default="picture",
+                        help="what lights a day home whose sky is a picture: its own light (picture, the default) or "
+                             "LuxCore's sun and sky2 behind the picture's marker, the painted view kept (physical) "
+                             "(tools only; BL-165)")
     fingerprint.add_argument("json", type=Path, help="the SH3D_render JSON")
     args = parser.parse_args(argv)
     if args.command == "fingerprint":
@@ -120,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         out.flush()
 
     job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure, args.seed,
-                                    args.light_groups), emit, config, devices.probe())
+                                    args.light_groups, args.sky_light), emit, config, devices.probe())
     signal.signal(signal.SIGINT, lambda signum, frame: job.stop())
     result = job.run()
     emit(result)

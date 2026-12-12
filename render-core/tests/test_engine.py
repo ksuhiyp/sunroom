@@ -300,7 +300,7 @@ def test_a_stop_between_textures_ends_loading(tmp_path, probe, monkeypatch):
     run_cpu(package(tmp_path / "other", sun=False), probe, cache)
     real = engine.build_scene
 
-    def build_scene(pkg, work, config, should_stop, light_groups=False):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
         def stop_at_a_texture():
             checks.append(None)
             if len(checks) == STOP_AT_TEXTURE:
@@ -1212,7 +1212,7 @@ def test_unwritable_lux_folder_is_internal_not_bad_scene(tmp_path, probe):
     (ValueError("negative dimensions"), "bad-scene"),
 ])
 def test_build_scene_failures_map_to_their_error_code(tmp_path, probe, monkeypatch, failure, code):
-    def build_scene(pkg, work, config, should_stop, light_groups=False):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
         raise failure
 
     monkeypatch.setattr(engine, "build_scene", build_scene)
@@ -1434,7 +1434,7 @@ def test_a_failed_build_leaves_the_shared_cache_empty(tmp_path, probe, monkeypat
     run_cpu(package(tmp_path / "kept"), probe, cache)
     assert cache.fingerprint is not None
 
-    def build_scene(pkg, work, config, should_stop, light_groups=False):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
         raise RuntimeError("Wrong triangle count")
 
     monkeypatch.setattr(engine, "build_scene", build_scene)

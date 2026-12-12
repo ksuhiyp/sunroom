@@ -74,7 +74,7 @@ class SceneStats:
 
 
 def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
-                light_groups: bool = False) -> tuple[pyluxcore.Scene, SceneStats]:
+                light_groups: bool = False, sky_light: str = "picture") -> tuple[pyluxcore.Scene, SceneStats]:
     """The LuxCore scene of `pkg`; its textures go under `<work>/lux/`. Raises nothing for a broken texture: the
     material keeps its base colour and a note says so.
 
@@ -83,11 +83,20 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     properties: the scene is otherwise the one built without it, and without it no light and no material gets an id that
     renderer 0.10.0 did not give it.
 
+    `sky_light` (tools only: `render --sky-light`, renderer 0.10.4, BL-165) is one of `SKY_LIGHTS`. "picture" is the
+    contract's: a home whose sky is a picture is lit by the picture's `infinite` light. "physical" lights such a home by
+    day with LuxCore's `sun` and `sky2`, as a home with a physical sky is (`_add_sky`), while the sky marker and the
+    picture's bytes (`SceneStats.sky_picture`) stay, so the window view, the painted sky layers, is the picture's; at night,
+    or when the picture cannot be read, it changes nothing. Like `light_groups`, the protocol cannot ask for it and the
+    scene cache does not key on it: a CLI render builds one scene in one process. Another value raises ValueError.
+
     `should_stop()` is asked before each texture, between the steps of the lamps' planning and before each glow and bulb
     they define (`_add_lamps`), before each primitive and before the scene is parsed; when it answers yes the build ends
     with `LoadStopped` (a stop asked while a big home loads is then seen within one texture or one primitive, not at the
     end). LuxCore's `Parse` of the whole scene cannot be interrupted, nor can one step of the lamps' planning.
     """
+    if sky_light not in SKY_LIGHTS:
+        raise ValueError(f"sky_light must be one of {', '.join(SKY_LIGHTS)}, not {sky_light!r}")
     lux = Path(work).absolute() / "lux"
     lux.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
@@ -100,7 +109,7 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
     triangles, unlit, glass = _add_geometry(scene, props, pkg.gltf, texture_files, texture_peaks, config.tunables,
                                             should_stop, emitters, drawn.remainders, _ground_nodes(pkg), notes)
-    sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes)
+    sun, sky_picture = _add_sky(props, pkg.render["environment"], pkg.gltf, lux, config.tunables, notes, sky_light)
     sky_behind_glass = sky_picture is not None and bool(drawn.stop_glass)
     if sky_behind_glass:
         _add_sky_behind_glass(props, drawn.stop_glass, drawn.glows)
@@ -527,7 +536,7 @@ def apply_camera(scene: pyluxcore.Scene, render: dict) -> None:
 
 
 def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Path, tunables: dict,
-             notes: list[str]) -> tuple[bool, bytes | None]:
+             notes: list[str], sky_light: str = "picture") -> tuple[bool, bytes | None]:
     """LuxCore `sun` and `sky2`, or the sky texture, from `environment`; returns whether the sun is on, and the sky
     picture's bytes when the scene draws it by day (SceneStats.sky_picture), else None.
 
@@ -539,17 +548,25 @@ def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Pa
     day the sun's elevation, from its direction (`sky_factors.sun_elevation_deg`), sets the sky's light (design section
     6.5): the sky picture dims by k(e) x t(e) (`_add_sky_texture`), and `sky2` is left as the model it is above the horizon
     and fades below it by t(e), through LuxCore's `gain` property of the light, the one every light has, set only then.
-    A picture or `sky2` whose sun is off has neither factor."""
+    A picture or `sky2` whose sun is off has neither factor.
+
+    With `sky_light` "physical" (tools only, `build_scene`) a sky picture's home is lit by day by the sun and `sky2`, as a
+    physical home is, `sky2` fading by t(e) below the horizon; the picture's light is left out (`_add_sky_texture`), its
+    marker and its bytes stay, and there is no turbidity note, as the elevation factors k(e) are not used. At night the
+    picture's light is as it is without the flag."""
     sun, sky = environment["sun"], environment["sky"]
     day = bool(sun["enabled"])
+    by_physical_sky = day and sky_light == "physical"
     elevation = sky_factors.sun_elevation_deg(sun) if day else None
     if day:  # a table broken in config fails here, at load, not only when a sun below the horizon is evaluated
         for evaluate in (sky_factors.elevation_factor, sky_factors.twilight_factor):
             evaluate(-1.0, tunables)
-    textured = sky["mode"] == "texture" and _add_sky_texture(props, sky["texture"], elevation, gltf, lux, tunables, notes)
+    textured = sky["mode"] == "texture" and _add_sky_texture(props, sky["texture"], elevation, gltf, lux, tunables, notes,
+                                                             picture_light=not by_physical_sky)
     if not day:
         return False, None
-    lights = {"sun": "sun"} if sky["mode"] == "none" or textured else {"sun": "sun", "sky": "sky2"}
+    picture_lit = textured and not by_physical_sky  # the picture's own light is the sky's light
+    lights = {"sun": "sun"} if sky["mode"] == "none" or picture_lit else {"sun": "sun", "sky": "sky2"}
     for name, kind in lights.items():
         _set(props, {f"scene.lights.{name}.type": kind,
                      f"scene.lights.{name}.dir": [float(x) for x in sun["direction"]],
@@ -557,10 +574,14 @@ def _add_sky(props: pyluxcore.Properties, environment: dict, gltf: Gltf, lux: Pa
     if "sky" in lights and elevation < 0:  # the physical sky, a picture that could not be read included
         _set(props, {"scene.lights.sky.gain": [sky_factors.twilight_factor(elevation, tunables)] * 3})
     table_turbidity = tunables["sky"]["elevationFactorsTurbidity"]
-    if textured and float(sun["turbidity"]) != float(table_turbidity):  # k is for one turbidity; it still applies
+    if picture_lit and float(sun["turbidity"]) != float(table_turbidity):  # k is for one turbidity; it still applies
         notes.append(SKY_TURBIDITY_NOTE.format(table=table_turbidity, turbidity=float(sun["turbidity"])))
     return True, (gltf.images[sky["texture"]["image"]] if textured else None)
 
+
+# What lights a day home whose sky is a picture (`build_scene(sky_light=)`, `render --sky-light`; tools only, BL-165): the
+# picture's own `infinite` light, as the contract says, or LuxCore's `sun` and `sky2` behind the picture's marker
+SKY_LIGHTS = ("picture", "physical")
 
 # The note when a day package's sun turbidity is not the one the sky factors were measured at
 # (`sky.elevationFactorsTurbidity`, the exporter's constant); the factors still apply. Only a sky picture takes k(e): the
@@ -613,13 +634,14 @@ LIGHT_GROUPS = {"room": 0, "glow": GLOW_GROUP, "sun": SUN_GROUP, "sky": SKY_GROU
 
 
 def _add_sky_texture(props: pyluxcore.Properties, texture: dict, elevation: float | None, gltf: Gltf, lux: Path,
-                     tunables: dict, notes: list[str]) -> bool:
+                     tunables: dict, notes: list[str], picture_light: bool = True) -> bool:
     """The sky map (glTF image `texture.image`, written to `<lux>/sky.<ext>`) as an `infinite` light facing as SunFlow's
     does, at gain `texture.gain` times k(e) x t(e) of the sun's `elevation` in degrees by day (`sky_factors.sky_factor`:
     the picture dims as LuxCore's physical sky does as the sun gets low, then fades through twilight, design section 6.5),
     and times `sky.textureNightFactor` at night (`elevation` None: the sun is off), as LuxCore's three-component gain (R4);
     by day the sky marker joins it. The map already holds SH3D's X offset and its mirror below the horizon. Returns False,
-    with a note, when the image is missing or cannot be decoded."""
+    with a note, when the image is missing or cannot be decoded. With `picture_light` False (`render --sky-light physical`
+    by day) the picture is still checked and the marker still added, but the `infinite` light is not."""
     day = elevation is not None
     index = texture["image"]
     data = gltf.images[index] if 0 <= index < len(gltf.images) else b""
@@ -627,16 +649,17 @@ def _add_sky_texture(props: pyluxcore.Properties, texture: dict, elevation: floa
     if suffix is None:
         notes.append("sky texture unreadable: " + ("a physical sky is rendered" if day else "no sky is rendered"))
         return False
-    path = lux / f"sky{suffix}"
-    path.write_bytes(data)
-    gain = float(texture["gain"]) * (sky_factors.sky_factor(elevation, tunables) if day
-                                     else float(tunables["sky"]["textureNightFactor"]))
-    light = f"scene.lights.{SKY_TEXTURE_LIGHT}"
-    _set(props, {f"{light}.type": "infinite",
-                 f"{light}.file": str(path),
-                 f"{light}.gamma": SKY_TEXTURE_GAMMA,
-                 f"{light}.gain": [gain] * 3,
-                 f"{light}.transformation": SKY_TEXTURE_TRANSFORMATION})
+    if picture_light:
+        path = lux / f"sky{suffix}"
+        path.write_bytes(data)
+        gain = float(texture["gain"]) * (sky_factors.sky_factor(elevation, tunables) if day
+                                         else float(tunables["sky"]["textureNightFactor"]))
+        light = f"scene.lights.{SKY_TEXTURE_LIGHT}"
+        _set(props, {f"{light}.type": "infinite",
+                     f"{light}.file": str(path),
+                     f"{light}.gamma": SKY_TEXTURE_GAMMA,
+                     f"{light}.gain": [gain] * 3,
+                     f"{light}.transformation": SKY_TEXTURE_TRANSFORMATION})
     if day:
         marker = f"scene.lights.{SKY_MARKER_LIGHT}"
         _set(props, {f"{marker}.type": "constantinfinite",

@@ -116,6 +116,10 @@ class RenderRequest:
     # `group_<kind>` (tools only; CLI --light-groups, which needs --measure; BL-115). The scene cache does not key on it: the
     # CLI builds one scene in one process
     light_groups: bool = False
+    # what lights a day home whose sky is a picture: "picture" (the contract's) or "physical", LuxCore's sun and sky2 behind
+    # the picture's marker (`scene_loader.SKY_LIGHTS`; tools only; CLI --sky-light, BL-165). The scene cache does not key on
+    # it either: the CLI builds one scene in one process
+    sky_light: str = "picture"
 
 
 class JobError(Exception):
@@ -287,6 +291,8 @@ class RenderJob:
                 self._log(log, f"seed: {self.req.seed}")
             if self.req.light_groups:
                 self._log(log, "light groups: on")
+            if self.req.sky_light != "picture":
+                self._log(log, f"sky light: {self.req.sky_light}")
             lux = _Lux()
             vram = vram_peak = first_sample_s = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
@@ -403,7 +409,7 @@ class RenderJob:
             if self._stop.is_set():  # parse_package cannot be interrupted: a stop that came meanwhile is seen here
                 raise LoadStopped
             lux.scene, stats = build_scene(pkg, raw.folder, self._config, should_stop=self._stop.is_set,
-                                           light_groups=self.req.light_groups)
+                                           light_groups=self.req.light_groups, sky_light=self.req.sky_light)
         except LoadStopped:
             return None, False
         except ContractError as error:

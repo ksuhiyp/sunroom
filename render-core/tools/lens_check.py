@@ -4,9 +4,10 @@ or the GPU, through the scene loader's own camera (`scene_loader.apply_camera`).
 
     render-core/.venv/bin/python render-core/tools/lens_check.py [--device cpu|gpu] [--width W]
 
-WSL: `render-core/.venv` (the CPU; the GPU needs a CUDA LuxCore, which WSL's has not). Windows: the installed renderer's
-Python, `"$R/python/python.exe" "$(wslpath -w render-core/tools/lens_check.py)" --device gpu`, which imports the installed
-`sunroom_render`. The default device is the CPU, the default width 1024 (the image is W x W/2, as a panorama's is, TH-25).
+WSL: `render-core/.venv` (its LuxCore sees the CUDA GPU too, so `--device gpu` renders on it there; checked 12 Dec 2026).
+Windows: the installed renderer's Python, `"$R/python/python.exe" "$(wslpath -w render-core/tools/lens_check.py)" --device
+gpu`, which imports the installed `sunroom_render`. The default device is the CPU, the default width 1024 (the image is
+W x W/2, as a panorama's is, TH-25).
 
 The scene: a sphere of radius 50 m round the camera, black below its equator and white above (the white half is an emitter:
 a closed sphere cannot be lit from outside), seen by a Spherical lens (360 degrees, forward +Y, up +Z). Prints one JSON line,

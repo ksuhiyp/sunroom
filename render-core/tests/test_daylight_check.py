@@ -6,6 +6,9 @@ agreement, written before any render (spec `docs/superpowers/specs/2026-12-12-ph
 §4.1)."""
 import json
 import pathlib
+import sys
+
+import pytest
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / "tools" / "daylight_source.json"
 
@@ -34,3 +37,20 @@ def test_daylight_source_is_complete():
         assert 0 < row["diffuseShare"] < 1, row
         for part in ("direct", "diffuse", "global"):
             assert _xy_ok(row[part]), row
+
+
+def test_daylight_source_rebuilds():
+    """The rows are what `daylight_source_build.py` computes from the cited inputs (tools-only dependencies)."""
+    pytest.importorskip("pvlib")
+    pytest.importorskip("colour")
+    sys.path.insert(0, str(SOURCE.parent))
+    import daylight_source_build
+
+    stored = json.loads(SOURCE.read_text(encoding="utf-8"))["rows"]
+    rebuilt = [daylight_source_build.row(row["elevation"]) for row in stored]
+    assert [r["elevation"] for r in rebuilt] == list(daylight_source_build.ELEVATIONS)
+    for old, new in zip(stored, rebuilt):
+        assert abs(old["diffuseShare"] - new["diffuseShare"]) <= 1e-4, (old, new)
+        for part in ("direct", "diffuse", "global"):
+            for k in ("x", "y"):
+                assert abs(old[part][k] - new[part][k]) <= 1e-4, (part, old, new)

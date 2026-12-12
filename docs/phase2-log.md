@@ -5716,13 +5716,17 @@ the panel's halo, was up to 17 % higher on the dark squares than on the light on
 within the halo 10 to 15 % on every seed. The guide is now the image's luminance divided by the painted sky's (the sky layers'
 colour, linear, floored at 1e-3): beyond the halo the two means differ by −4.8 to +8.5 % over seeds 1 to 8, of both signs, as
 the unsmoothed R's do (−11.9 to +6.7 %): noise, not the pattern (bar in the test: 12 %); within the halo the dark squares are
-still lifted more. The checker pane's noise, dominated by the picture's own edges, is 28.48 with R and 29.23 without (bar:
+still lifted more. A render's light/dark gap is within the CPU film's run-to-run noise (seed 7 is not reproducible on the
+multithreaded film), so the test that discriminates is synthetic (`test_a_textured_view_is_not_stamped_onto_the_reflection`,
+seeds 11 to 13): far from a bright reflection the gap is +0.0 to +0.9 % and the grain inside a square 1.2 to 1.3 against the
+raw 69.7 to 74.2; within its halo the old guide stamps the pattern (light squares 86 to 95 % above dark), the new one 20 to 26 %
+the other way. The checker pane's noise, dominated by the picture's own edges, is 28.48 with R and 29.23 without (bar:
 without + 1.0). Over eight seeds of each flat-sky glass the pane noise is at most 0.25, 0.29 and 0.42 at −1, 0 and +1 EV (two runs).
 
 **Cost.** The filter runs on the bounding box of the fully covered pixels grown by its radius (the same result as over the
 whole frame, `test_smoothing_the_window_alone_equals_the_whole_frame`): one call on synthetic arrays with a window of 15 % of
 the frame takes 22 ms at 1024 × 768 and 320 ms at 3840 × 2160 (Ryzen 9 5900X, one thread of NumPy), once per preview and once
-for the final.
+for the final. Two windows at opposite corners make the box the whole frame: about 2.9 s per preview call at 4K.
 
 **Evidence.** (a) On the panel fixture (128 × 96, High, seed 7, undenoised), none of the 759 fully covered pane pixels has raw
 RGB − S below 0 in any channel before the clamp (smallest 10.4; S about 6,420): the subtraction is sample for sample. (b) With

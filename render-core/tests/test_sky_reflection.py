@@ -208,7 +208,9 @@ def test_bright_object_reflects_in_the_pane(panel_job, tmp_path):
 @pytest.mark.parametrize("job", ["panel_job", "checker_job"], ids=["flat sky", "checker sky"])
 def test_reflection_adds_no_pane_grain(job, request):
     """Review Focus 1: the pane with nothing in front of it is no grainier with R than without (High, denoised), with the
-    flat test picture and with a checker (whose own edges dominate its pane noise: about 29 levels either way)."""
+    flat test picture and with a checker. The checker's case does not discriminate (its own edges dominate its pane noise,
+    about 29 levels either way, and it passes with the raw R too); the synthetic test_a_textured_view_... measures the
+    grain inside the squares."""
     image = LinearImage.load(request.getfixturevalue(job) / "final.npz")
     _, empty = boxes(image)
     columns = np.flatnonzero(empty.any(axis=0))
@@ -223,22 +225,55 @@ def test_reflection_adds_no_pane_grain(job, request):
     assert grain_with <= grain_without + 1.0
 
 
-def test_the_view_is_not_stamped_onto_the_reflection(checker_job):
-    """The smoothing is guided by the image with the painted sky's own pattern divided out, so R in the empty pane does not
-    follow the checker: its means on the light squares and on the dark ones differ by less than 12 % of their mean
-    (measured on seeds 1 to 8: -4.8 to +8.5 %, of both signs, which is noise: the raw, unsmoothed R gave -11.9 to +6.7 %;
-    guided by the image's luminance alone, up to 17 %, the dark squares higher). Only pixels beyond the smoothing's reach
-    of the panel's reflection (two windows, 10 px, and 2 more) count: within it the halo lifts the dark squares more."""
-    image = LinearImage.load(checker_job / "final.npz")
-    _, empty = boxes(image)
-    edge = _column(_in_glass(fixturegen.LIGHT_PANEL[1], 0)[0])
-    far = empty & (np.arange(WIDTH)[None, :] + 0.5 < edge - 2 * sky_layers.REFLECTION_RADIUS_PX - 2)
-    painted = luminance(image.sky_colour)
-    light, dark = far & (painted > np.median(painted[far])), far & (painted <= np.median(painted[far]))
-    assert light.sum() >= 100 and dark.sum() >= 100
-    on_light, on_dark = luminance(image.sky_reflection[light]).mean(), luminance(image.sky_reflection[dark]).mean()
-    print(f"R on the light squares {on_light:.1f}, on the dark {on_dark:.1f}")
-    assert abs(on_light - on_dark) < 0.12 * (on_light + on_dark) / 2
+def _square_gap_and_grain(reflection, cells, region, size):
+    """(the dark squares' mean R over the light squares' less 1, as a share of their mean; the mean standard deviation of R
+    inside each square) over the `region` pixels, R's luminance."""
+    y = luminance(reflection)
+    light, dark = region & cells, region & ~cells
+    gap = (y[dark].mean() - y[light].mean()) / ((y[dark].mean() + y[light].mean()) / 2)
+    rows, columns = np.indices(cells.shape) // size
+    squares = [region & (rows == i) & (columns == j) for i in range(rows.max() + 1) for j in range(columns.max() + 1)]
+    return gap, float(np.mean([y[square].std() for square in squares if square.sum() > 1]))
+
+
+@pytest.mark.parametrize("seed", [11, 12, 13])
+def test_a_textured_view_is_not_stamped_onto_the_reflection(seed):
+    """Deterministic, on synthetic arrays: a checker painted sky (squares 8 px, the sky about 7000 on the light squares), a
+    reflection of 150 on the left two thirds and of a bright object, 4000, on the right third, the raw R that reflection
+    with 50 % grain, and the image (the guide) the sky plus the reflection with 2 % denoiser noise. Measured on seeds 11 to
+    13, inside the squares (2 px from their edges):
+    - far from the bright object (more than 24 px), the smoothed R's light and dark squares differ by +0.0 to +0.9 % with
+      the painted sky divided out (bar 3 %); its grain inside a square is 1.2 to 1.3 against the raw 69.7 to 74.2 (bar: a
+      tenth of the raw);
+    - within 16 px of the bright object (its halo), the old guide (the image's luminance alone, colour None) stamps the
+      pattern: the light squares 86 to 95 % above the dark ones; the new guide 20 to 26 % the other way (bars: old above
+      60 %, new under 35 %). The render-level check is test_reflection_adds_no_pane_grain (pane grain only): a render's
+      light/dark gap is within the CPU film's run-to-run noise, so this test is the discriminating one."""
+    rng = np.random.default_rng(seed)
+    height, width, size = 64, 96, 8
+    rows, columns = np.indices((height, width))
+    cells = ((rows // size + columns // size) % 2) == 1
+    colour = np.where(cells[..., None], np.array([0.92, 0.92, 0.96]), np.array([0.16, 0.24, 0.47])).astype(np.float32)
+    painted = tone.luminance(tone.srgb_decode(colour).astype(np.float64))
+    truth = np.where(columns >= 64, 4000.0, 150.0)
+    image = (7000 * painted / painted.max() + truth) * (1 + 0.02 * rng.standard_normal((height, width)))
+    guide = (image[..., None] * np.ones(3)).astype(np.float32)
+    raw = (np.maximum(truth * (1 + 0.5 * rng.standard_normal((height, width))), 0)[..., None] * np.ones(3)).astype(np.float32)
+    mask = np.ones((height, width), dtype=np.float32)
+    inside = ((rows % size >= 2) & (rows % size < size - 2) & (columns % size >= 2) & (columns % size < size - 2)
+              & (rows >= size) & (rows < height - size))
+    far, near = inside & (columns < 40), inside & (columns >= 48) & (columns < 64)
+    new = sky_layers.smooth_reflection(raw, mask, guide, colour)
+    old = sky_layers.smooth_reflection(raw, mask, guide, None)
+    gap_new, grain_new = _square_gap_and_grain(new, cells, far, size)
+    _, grain_raw = _square_gap_and_grain(raw, cells, far, size)
+    halo_new, _ = _square_gap_and_grain(new, cells, near, size)
+    halo_old, _ = _square_gap_and_grain(old, cells, near, size)
+    print(f"far: gap {gap_new:+.3f}, grain {grain_new:.2f} (raw {grain_raw:.2f}); halo gap new {halo_new:+.3f}, "
+          f"old {halo_old:+.3f}")
+    assert abs(gap_new) < 0.03
+    assert grain_new < 0.1 * grain_raw
+    assert abs(halo_old) > 0.60 and abs(halo_new) < 0.35
 
 
 def test_smoothing_the_window_alone_equals_the_whole_frame():

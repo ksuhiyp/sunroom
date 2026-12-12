@@ -435,6 +435,10 @@ def _sky_colour(image: LinearImage, view_factor: float | None = None) -> np.ndar
     dimming = np.ones(int(seen.sum()), dtype=np.float32) if paint is None else np.full(int(seen.sum()), paint, np.float32)
     if view:
         weight = np.clip(np.nan_to_num(image.window_mask[seen], nan=0.0), 0, 1).astype(np.float32)
+        # The raw sky_mask on purpose, not display's _sky_coverage (s less the unlit surface): this function sees the
+        # image alone, its `seen` (s > 0) holds every pixel the composite reads, and the two differ only where an unlit
+        # layer also covers the pixel (s + u > 1); none of the 30 cases of the window-view-3 run (renderer 0.11.0)
+        # holds both an unlit and a sky layer, so there the two tests are the same
         weight[glass_in_front(image)[seen] & (np.nan_to_num(image.sky_mask[seen], nan=0.0) >= EVEN_DIMMING_SKY_MIN)] = 1
         dimming *= 1 - weight + weight * np.float32(view_factor)
     dimmed = np.zeros(colour.shape, dtype=np.float32)

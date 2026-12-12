@@ -8,11 +8,19 @@ from pathlib import Path
 
 import pytest
 
+import pyluxcore
+
 import fixturegen
 from sunroom_render import materials
+from sunroom_render.config import load_config
+from sunroom_render.devices import Probe
+from sunroom_render.engine import RenderJob, RenderRequest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import scene_props  # noqa: E402
+
+
+NO_GPU = Probe(luxcore=pyluxcore.Version(), devices=[], optix=False, notes=[])
 
 
 @pytest.fixture
@@ -137,3 +145,63 @@ def test_portable_paths_are_by_file_name(path, name):
     """POSIX and Windows absolute paths alike: a dump made on Windows compares with one made in WSL."""
     assert scene_props._portable(path) == f"<work>/{name}"
     assert scene_props._portable([path, "0.5"]) == [f"<work>/{name}", "0.5"]
+
+
+# fixture options and the count of film outputs the job has: the variants are not one job (a sky picture, a lamp's glow
+# before it, an unlit panel each add outputs), so the test below does not hold the same keys five times
+JOB_VARIANTS = {
+    "day": ({}, 8),
+    "night-glass": ({"sun": False, "lamp_body": "glass"}, 8),
+    "day-sky-picture": ({"sky_texture": fixturegen._png()}, 9),
+    "day-sky-picture-lamp-glass": ({"sky_texture": fixturegen._png(), "lamp_body": "glass"}, 12),
+    "unlit-panel": ({"unlit_panel": True}, 10),
+}
+
+
+@pytest.mark.parametrize("variant", JOB_VARIANTS)
+def test_dump_config_is_what_a_real_job_hands_luxcore(variant, tmp_path, monkeypatch):
+    """The dump's config keys are the ones `RenderJob.run()` gives `pyluxcore.RenderConfig` for the same package, draft,
+    CPU: the dump derives `_settings`' arguments by hand, and this ties that derivation to the engine's (a new argument
+    of `_settings`, or another way `_run` works out one, changes the job's properties and so fails here). No key is
+    allowed to differ: nothing in the config is job-specific (no seed, no GPU; the folder is normalised away)."""
+    fixture, outputs = JOB_VARIANTS[variant]
+    path = fixturegen.make_package(tmp_path / "package", **fixture)
+    handed = []
+    real = pyluxcore.RenderConfig
+
+    def spy(settings, scene):
+        handed.append(scene_props._strings(settings))
+        return real(settings, scene)
+
+    monkeypatch.setattr(pyluxcore, "RenderConfig", spy)
+    job = RenderJob(RenderRequest(path, device="cpu", preset="draft"), lambda event: None, load_config(), NO_GPU)
+    result = job.run()
+    assert result["type"] == "done", result
+    assert len(handed) == 1
+    in_job = {key: scene_props._portable(value, path.parent) for key, value in sorted(handed[0].items())}
+    in_dump = {key: value for key, value in scene_props.dump(path, "draft").items() if not key.startswith("scene.")}
+    assert in_dump == in_job
+    assert sum(key.startswith("film.outputs.") and key.endswith(".type") for key in in_dump) == outputs
+
+
+def test_diff_fails_when_an_explicit_id_becomes_auto(tmp_path, capsys):
+    """A material that loses the id the loader set reads `"4244"` to `"<auto>"`: a difference, until it is allowed."""
+    key = "scene.materials.m3.id"
+    old = write_dump(tmp_path / "old.json", {key: str(materials.GLASS_ID)})
+    new = write_dump(tmp_path / "new.json", {key: scene_props.AUTO})
+    assert scene_props.main(["diff", str(old), str(new)]) == 1
+    out = capsys.readouterr().out
+    assert '"4244"' in out and '"<auto>"' in out
+    assert scene_props.main(["diff", str(old), str(new), "--allow", r"scene\.materials\.m3\.id"]) == 0
+
+
+def test_two_builds_that_differ_at_a_key_that_is_not_an_id_fail():
+    """Only an `id` may vary from build to build; anything else makes the dump untrustworthy, so it raises."""
+    first = {"scene.materials.m0.id": "11", "scene.materials.m0.kd": "0.5 0.5 0.5"}
+    again = {"scene.materials.m0.id": "99", "scene.materials.m0.kd": "0.6 0.6 0.6"}
+    with pytest.raises(ValueError, match=r"scene\.materials\.m0\.kd"):
+        scene_props._without_auto_ids(first, again)
+    with pytest.raises(ValueError, match="different properties"):
+        scene_props._without_auto_ids(first, {"scene.materials.m0.id": "11"})
+    assert scene_props._without_auto_ids(first, {**first, "scene.materials.m0.id": "99"}) == {
+        "scene.materials.m0.id": scene_props.AUTO, "scene.materials.m0.kd": "0.5 0.5 0.5"}

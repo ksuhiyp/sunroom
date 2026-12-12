@@ -148,11 +148,15 @@ def test_place_boxes_puts_the_shade_on_the_same_floor_nearest_the_sun(tmp_path):
 
 
 def figures(**arms) -> dict:
-    """A report's cases: `arms` maps `case_arm` to whether that arm's figure is visible."""
+    """A report's cases: `arms` maps `case_arm` (`lowsun`, `noon`, `dof`, `flat` for the real case ids) to whether that
+    arm's figure is visible; every case's base has its figure and a sun box that passes the sun-patch check."""
+    ids = {"lowsun": "example7-low-sun", "noon": "example7", "dof": "example7-dof", "flat": "modern-flat"}
     cases: dict = {}
     for key, visible in arms.items():
         case, arm = key.rsplit("_", 1)
-        cases.setdefault(case, {"arms": {"base": {}}})["arms"][arm] = {"figure": {"visible": visible}}
+        entry = cases.setdefault(ids[case], {"arms": {"base": {"figure": {"visible": False},
+                                                               "sunPatch": {"share": 0.9, "shareMin": 0.5, "ok": True}}}})
+        entry["arms"][arm] = {"figure": {"visible": visible}}
     return cases
 
 
@@ -162,10 +166,38 @@ def figures(**arms) -> dict:
     ({"lowsun_S": False, "lowsun_T": True}, "L2prime"),
     ({"lowsun_S": False, "lowsun_T": False}, "none"),
     ({"lowsun_S": False, "lowsun_T": False, "noon_S": True}, "L2"),
+    ({"lowsun_S": False, "lowsun_T": False, "dof_T": True}, "L2prime"),
+    ({"lowsun_S": False, "lowsun_T": False, "flat_T": True}, "none"),  # Modern Flat is the IQ6 case: reported, not read
 ])
 def test_decision_table(arms, expected):
     assert sky_arms.decision(figures(**arms), band_misses=[]) == expected
     assert sky_arms.decision(figures(**arms), band_misses=[{"elevation": 15, "missed": ["diffuseShare"]}]) == "stop"
+
+
+def _broken(change) -> dict:
+    cases = figures(lowsun_S=True, lowsun_T=False)
+    change(cases["example7-low-sun"])
+    return cases
+
+
+@pytest.mark.parametrize("change, said", [
+    (lambda e: e["arms"].__setitem__("T", {"error": "not rendered: no measure.npz"}), "example7-low-sun/T: no figure"),
+    (lambda e: (e.clear(), e.update({"error": "no boxes for example7-low-sun"})), "no boxes"),
+    (lambda e: e["arms"]["base"]["sunPatch"].update({"share": 0.2, "ok": False}), "not a sun patch"),
+    (lambda e: e["arms"]["base"].pop("sunPatch"), "sun-patch check did not run"),
+    (lambda e: e["arms"]["S"].update({"sharesError": "the boxes' mean albedos differ"}), "mean albedos differ"),
+])
+def test_a_cw6_case_that_cannot_be_read_makes_the_decision_incomplete(change, said):
+    cases = _broken(change)
+    assert sky_arms.decision(cases, band_misses=[]) == "incomplete"
+    assert any(said in reason for reason in sky_arms.incomplete_reasons(cases))
+    assert sky_arms.decision(cases, band_misses=[{"elevation": 4}]) == "stop"  # a band miss still stops
+
+
+def test_an_iq6_case_that_cannot_be_read_leaves_the_decision_alone():
+    cases = figures(lowsun_S=True, flat_T=False)
+    cases["modern-flat"]["arms"]["T"] = {"error": "not rendered"}
+    assert sky_arms.decision(cases, band_misses=[]) == "L2"
 
 
 def test_decision_reads_the_daylight_reports_band_misses(tmp_path):
@@ -196,6 +228,8 @@ def _render(folder: Path, shade_rgb, seed: int) -> None:
 
 def test_report_folder_gives_each_arm_its_figure_shares_and_bounce(tmp_path):
     case = tmp_path / "example7"
+    (tmp_path / "modern-flat").mkdir()
+    (tmp_path / "modern-flat" / "arms.json").write_text(json.dumps({"arms": ["base"]}), encoding="utf-8")
     case.mkdir()
     (case / "arms.json").write_text(json.dumps({"arms": ["base", "S"], "skipped": {"T": "the package's own"},
                                                 "turbidity": 6, "packageTurbidity": 6}), encoding="utf-8")
@@ -214,4 +248,8 @@ def test_report_folder_gives_each_arm_its_figure_shares_and_bounce(tmp_path):
     assert entry["arms"]["base"]["bounceShareShade"] == pytest.approx(0.3 / 0.5)
     sun_patch = entry["arms"]["base"]["sunPatch"]  # half the frame sunlit: below 4 x the median direct light, so no patch
     assert sun_patch == {"share": 0.0, "shareMin": 0.5, "ok": False}
-    assert result["decision"] == "L2" and result["incomplete"] == []
+    assert result["decision"] == "incomplete"  # the synthetic sun box fails the sun-patch check
+    assert result["incomplete"] == ["example7: the sun box is not a sun patch (share 0.0, under 0.5)"]
+    assert result["unseen"] == ["example7"]
+    assert entry["cw6"] is True and entry["iq6"] is False
+    assert result["cases"]["modern-flat"]["iq6"] is True and "no boxes" in result["cases"]["modern-flat"]["error"]

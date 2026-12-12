@@ -28,8 +28,10 @@ of `FOLDER` that has none, from its first `base` seed; a case already in the fil
 the baseline less the baseline's seed noise, `figure`), `shares` (each light group's share of the irradiance on the shade box
 and on the sun box, `light_groups.report` with the shade box as `under` and the sun box as `open`, over the mean of the seeds),
 `bounceShareShade` (INDIRECT_DIFFUSE over DIRECT_DIFFUSE + INDIRECT_DIFFUSE on the shade box) and, on `base`, `sunPatch`
-(`subject_check`'s `sun-patch` share of the sun box). `decision` reads spec §4.2 mechanically (`decision`); with `--daylight`
-(`render-core/tools/daylight_check.py`'s report) a sky2 band miss there makes it `stop`, whatever the arms say.
+(`subject_check`'s `sun-patch` share of the sun box). `decision` reads spec §4.2 mechanically on the CW6 cases (`decision`; Modern Flat is reported as the IQ6
+case, `iq6`, and not read); with `--daylight` (`render-core/tools/daylight_check.py`'s report) a sky2 band miss there makes it
+`stop`, whatever the arms say, and a CW6 case that cannot be read makes it `incomplete` (`incomplete` lists why). `unseen`
+lists the cases whose boxes no one has looked at (`seen` null); it does not change the decision.
 """
 import argparse
 import itertools
@@ -61,6 +63,8 @@ BOX_STRIDE = 4  # px between the positions `place_boxes` tries
 SUN_SHARE_MIN = 0.5  # a sun box's pixels each get at least this share of their light from the sun group
 SHADE_SHARE_MAX = 0.05  # a shade box's pixels each get at most this share from the sun group
 ALBEDO_MATCH = 0.02  # the shade box's mean albedo is within this of the sun box's, per channel (the same floor)
+CW6_CASES = ("example7-dof", "example7-low-sun", "example7")  # the cases the decision reads (spec §4.1, D4)
+IQ6_CASES = ("modern-flat",)  # reported beside them (sky2 already; spec §4.1 "the IQ6 case"), not read by the decision
 BANK = Path(__file__).resolve().parent / "eye_questions.json"  # `subjectCheck`: the sun-patch measure's values
 
 
@@ -239,16 +243,47 @@ def band_misses(daylight: Path) -> list:
     return report["bandMisses"]
 
 
+def incomplete_reasons(cases: dict) -> list[str]:
+    """Why the CW6 cases of a report (`CW6_CASES`, those present) cannot be decided on: a case with no boxes, an arm with no
+    figure (not rendered, or an error), a base whose sun box fails the `sun-patch` subject check (D4) or has none, and an
+    arm whose shares were refused (`sharesError`: the shade and sun boxes are not one material). `[]` when none."""
+    reasons = []
+    for case in CW6_CASES:
+        entry = cases.get(case)
+        if entry is None:
+            continue
+        if "error" in entry:
+            reasons.append(f"{case}: {entry['error']}")
+            continue
+        arms = entry.get("arms") or {}
+        for arm, result in arms.items():
+            if "figure" not in result:
+                reasons.append(f"{case}/{arm}: no figure ({result.get('error', 'no base render to compare with')})")
+            if "sharesError" in result:
+                reasons.append(f"{case}/{arm}: {result['sharesError']}")
+        sun_patch = (arms.get("base") or {}).get("sunPatch")
+        if sun_patch is None:
+            why = (arms.get("base") or {}).get("sunPatchError", "no base render")
+            reasons.append(f"{case}: the sun box's sun-patch check did not run ({why})")
+        elif not sun_patch.get("ok"):
+            reasons.append(f"{case}: the sun box is not a sun patch (share {sun_patch.get('share')}, under "
+                           f"{sun_patch.get('shareMin')})")
+    return reasons
+
+
 def decision(cases: dict, band_misses: list) -> str:
     """Spec §4.2 read mechanically from `cases` (`{case: {"arms": {arm: {"figure": {"visible": bool}}}}}`): `stop` when the
-    daylight check has a sky2 band miss, whatever the arms say; else, an arm moving CW6's figure when it reaches the floor
-    on any case that has it, `L2` (S moves it), `L2+T` (S and T), `L2prime` (T only) or `none` (neither)."""
+    daylight check has a sky2 band miss, whatever the arms say; else `incomplete` when a CW6 case cannot be read
+    (`incomplete_reasons`); else, an arm moving CW6's figure when it reaches the floor on any of `CW6_CASES` (Modern Flat,
+    the IQ6 case, is reported and not read), `L2` (S moves it), `L2+T` (S and T), `L2prime` (T only) or `none` (neither)."""
     if band_misses:
         return "stop"
+    if incomplete_reasons(cases):
+        return "incomplete"
 
     def moves(arm: str) -> bool:
-        return any(bool(((entry.get("arms") or {}).get(arm) or {}).get("figure", {}).get("visible"))
-                   for entry in cases.values())
+        return any(bool(((cases[case].get("arms") or {}).get(arm) or {}).get("figure", {}).get("visible"))
+                   for case in CW6_CASES if case in cases)
 
     s, t = moves("S"), moves("T")
     if s:
@@ -321,16 +356,17 @@ def report_folder(folder: Path, boxes_path: Path, daylight: Path | None = None) 
     folder = Path(folder)
     boxes = json.loads(Path(boxes_path).read_text(encoding="utf-8"))
     cases: dict = {}
-    incomplete = []
+    errors = []
     for arms_file in sorted(folder.glob("*/arms.json")):
         case = arms_file.parent.name
         arms = json.loads(arms_file.read_text(encoding="utf-8"))
         entry: dict = {"turbidity": arms.get("turbidity"), "packageTurbidity": arms.get("packageTurbidity"),
-                       "skipped": arms.get("skipped", {}), "arms": {}}
+                       "skipped": arms.get("skipped", {}), "arms": {}, "iq6": case in IQ6_CASES,
+                       "cw6": case in CW6_CASES}
         cases[case] = entry
         if case not in boxes:
             entry["error"] = f"no boxes for {case} in {boxes_path}: run `sky_arms.py place` first"
-            incomplete.append(case)
+            errors.append(case)
             continue
         entry["boxes"] = boxes[case]
         colours: dict = {}
@@ -339,7 +375,7 @@ def report_folder(folder: Path, boxes_path: Path, daylight: Path | None = None) 
                 entry["arms"][arm], colours[arm] = _arm(folder / case / arm, boxes[case])
             except (ValueError, OSError, KeyError) as error:
                 entry["arms"][arm] = {"error": str(error)}
-                incomplete.append(f"{case}/{arm}")
+                errors.append(f"{case}/{arm}")
         if "base" not in colours:
             continue
         for arm, seeds in colours.items():
@@ -350,9 +386,11 @@ def report_folder(folder: Path, boxes_path: Path, daylight: Path | None = None) 
         except (ValueError, OSError, KeyError) as error:
             entry["arms"]["base"]["sunPatchError"] = str(error)
     misses = band_misses(daylight) if daylight is not None else []
+    unseen = sorted(case for case, entry in boxes.items() if case in cases and entry.get("seen") is None)
     return {"tool": "plugin/tools/sky_arms.py", "bl": "BL-165", "floorDE00": FLOOR_DE00, "cases": cases,
             "daylight": str(daylight) if daylight is not None else None, "bandMisses": misses,
-            "decision": decision(cases, misses), "incomplete": incomplete}
+            "decision": decision(cases, misses), "incomplete": incomplete_reasons(cases), "errors": errors,
+            "unseen": unseen}
 
 
 def place_folder(folder: Path, boxes_path: Path) -> dict:

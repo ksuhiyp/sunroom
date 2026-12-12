@@ -5581,8 +5581,8 @@ factory-house-view2's picture (0.49). Its colour is one colour at every elevatio
 from `sky2`'s diffuse light at 6 and 0.012 to 0.017 from the source's diffuse light (outside the band at every source row).
 
 **The answer to BL-165.**
-- **Brightness (the share).** At turbidity 6 `sky2` gives the patch far more of its light than the source's clear sky: the share
-  is 0.57 to 0.80 above the source's at every row from 10° to 60° (0.53 against 0.30 at 30°). At 2.8 the share is within the band
+- **Brightness (the share).** At turbidity 6 the sky's share of the light is 0.57 to 0.80 above the source's (relative) at every
+  row from 10° to 60° (0.53 against 0.30 at 30°); the share alone cannot tell a too-bright sky from a too-dim sun. At 2.8 the share is within the band
   at every row from 10° to 60° (+0.14 at 10°, −0.23 at 60°), and at 3.5 from 26° up (+0.26 to +0.29 from 10° to 15.5°).
 - **Colour.** The direct light agrees at 2.8 at every row and at 3.5 from 26° up; at 6 it misses at every row (the sun is
   warmer than the source's, by 0.005 to 0.036 in uv). The diffuse light misses at 2.8 and 3.5 at every row: `sky2`'s sky is
@@ -5603,3 +5603,58 @@ dims through the air mass (0.343 against 0.577 at turbidity 6), so the test chec
 depth from two disjoint elevation pairs, 0.618 and 0.612 at 6, 0.307 and 0.299 at 2.8). Ruling R1: `twilight_factor` is never 0
 (held at 0.003955 below −6°), so “nothing else lights the patch” is tested at −5° with the sky's gain at 0 and with the sun
 below the horizon, both exactly 0. The band on the share is relative to the source (|share / source − 1| ≤ 0.25).
+
+### The two arms (CW6)
+
+Step L1's two-arm measurement (spec §4.1, §4.2; Task 5 of the plan; tool `plugin/tools/sky_arms.py`, commits `b179184`,
+`da064f0`), on renderer 0.10.4 (installed 12 Dec 2026, `hello` 0.10.4, LuxCore 2.10.1, RTX 3070 Ti, OptiX). Packages: the
+settings review's `settings-20261206-211743\packages` (exported by plugin 0.4.1; read only). Arm T at turbidity 2.8, the cited
+source's preferred reading (`daylight_source.json` `turbidity.value`, range 2.8 to 3.5; the packages' 6 is not supported, so T
+ran); arm S with `--sky-light physical`. Seeds 1, 7, 11, 17, preset standard, denoised.
+
+**Run.** `%LOCALAPPDATA%\Sunroom\compare\sky-arms-20261212-151443\` (`report.json`; the commands below), 44 renders,
+all `done` on the GPU, 18 min 23 s (64 to 76 samples each, the standard time halt). Modern Flat got no S (its sky is `physical`
+already). The T jobs carry the note `sky: the elevation factors are for turbidity 6; the package's is 2.8`. Slimmed: the arms'
+`.glb` copies deleted (3.2 GB left: each seed's `final.png`, `final.npz`, `measure.npz`, which the report reads).
+
+    C=/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare
+    render-core/.venv/bin/python plugin/tools/sky_arms.py run --cases-root $C/settings-20261206-211743/packages \
+        --cases example7-dof,example7-low-sun,example7,modern-flat --out $C/sky-arms-20261212-151443 --turbidity 2.8
+    render-core/.venv/bin/python plugin/tools/sky_arms.py report $C/sky-arms-20261212-151443 \
+        --boxes plugin/tools/cw6_boxes.json --daylight $C/daylight-20261212-143607/report.json
+
+**Boxes.** `place` found no box pair on any of the three rule-placed cases (base, seed 1; 48 px, the rule's `SUN_SHARE_MIN`
+0.5 and `SHADE_SHARE_MAX` 0.05 on every pixel). `example7`: no box in shade (no square of 16 to 48 px off glass and sky has every
+pixel's sun share at most 0.05; the sun group is 0.76 of the frame's light). `example7-low-sun` and `modern-flat`: no sun box
+(10,475 and 10,412 pixels have a sun share of 0.5 or more, the sun group 0.08 and 0.03 of the frame's light, and no 4 × 4
+square has it on every pixel). The per-pixel group shares are noisy at 64 samples: in the bank's `example7-dof` shade box a
+pixel's sun share runs from 0.00 (5th percentile) to 0.87 (95th), median 0.45. No box was moved by eye; `cw6_boxes.json` is
+unchanged. `example7-dof` keeps the bank's boxes. Its crops (base, seed 1): the shade box [0, 560, 300, 768] shows the tiled
+floor in shade (a sofa foot at its top edge); the sun box [330, 330, 480, 400] shows the rug by the coffee table, a different
+material from the tiles, with sun streaks and the table's shadow across it. The report's `sunPatch` passes it (0.827 of its
+pixels, over 0.5), but the shares are refused: the boxes' mean albedos are 0.443 (shade, tiles) and 0.230 (sun, rug), 93 %
+apart, over the 25 % limit, so they are not one floor. Its `seen` stays the bank's “2026-12-05”.
+
+**Figures** (CW6's relative colour, ΔE00 against the base less the base's seed noise; visible at net ≥ 3):
+
+| case | arm | dE | noise | net | visible |
+| --- | --- | --- | --- | --- | --- |
+| example7-dof | T (2.8) | 3.711 | 0.147 | 3.564 | yes |
+| example7-dof | S (sky2) | 1.755 | 0.147 | 1.608 | no |
+| example7-low-sun | T, S | – | – | – | no boxes |
+| example7 | T, S | – | – | – | no boxes |
+| modern-flat (IQ6) | T | – | – | – | no boxes (S not run: sky2 already) |
+
+**Light on `example7-dof`'s boxes** (each group's share of the box's summed radiance, the mean of the four seeds; read from
+`measure.npz` directly, because the report's `shares` are refused for the albedo mismatch). Shade box: base sun 0.506, sky 0.493;
+T sun 0.613, sky 0.387; S sun 0.410, sky 0.589; lamps 0.001 in each. Sun box: base sun 0.833, sky 0.167; T 0.886, 0.113; S 0.721,
+0.278. `bounceShareShade` (INDIRECT over DIRECT + INDIRECT diffuse on the shade box): 0.998 base, 0.999 T, 0.992 S: the shade is
+bounce-dominated, its sun share being the sun's bounced light.
+
+**Modern Flat (the IQ6 case).** Rendered (base and T, four seeds each), but no figure: no sun box could be placed (above).
+
+**Decision: `stop`.** The daylight check (`daylight-20261212-143607`) has 39 `bandMisses` (sky2 misses the cited band at every
+row with a source), so spec §4.2 stops, whatever the arms say. The arms alone would have read `incomplete`: two of the three CW6
+cases have no boxes, and `example7-dof`'s shares are refused. On `example7-dof` alone, T moves the figure past the floor
+(net 3.56) and S does not (net 1.61), which would read `L2prime` were the other cases readable. The figures go to Suhayb with the
+stop.

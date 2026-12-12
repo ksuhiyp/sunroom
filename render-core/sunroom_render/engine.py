@@ -55,6 +55,10 @@ glowing glass (SceneStats.sky_behind_glass, BL-001) reads three more outputs (sk
 is painted behind that glass as behind a window's, and every image carries the glow, `sky_glow`, which tone.display adds
 back on top; final.npz records it for `retone`. When denoising, the denoised and the raw radiance less the glow are what the
 sky's radiance is rebased on (rebase_on_denoised).
+Every image with sky layers also carries the glass's reflection R, `sky_reflection` (Plan 9, MT7): the raw film less the
+sky's radiance where the sky covers the pixel fully (sky_layers.sky_reflection, before the rebase; smoothed by
+sky_layers.smooth_reflection, the image guiding it), which tone.display adds
+back over the painted sky; final.npz records it for `retone`.
 The sky is painted along the job's own lens (sky_colour.camera_rays; BL-008, AC-16-1, AC-16-2): a Spherical job's rays are the
 environment camera's, and a thin lens (Depth of field) widens the rim settings by its blur at infinity (SkyView.rim_px: the
 sun's margin, the settle reach and the rebase's radius). A job whose lens the sky code does not map
@@ -88,7 +92,7 @@ from sunroom_render.materials import GLASS_IDS, UNLIT_GAIN, UNLIT_ID, WINDOW_GLA
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LIGHT_GROUPS, LoadStopped, SceneStats, apply_camera, build_scene
 from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
-                                      sky_film_outputs, sky_view)
+                                      sky_film_outputs, sky_reflection, sky_view, smooth_reflection)
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
@@ -557,7 +561,8 @@ class RenderJob:
         sky = self._sky_layers(film, light)
         image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor,
-                                          window_mask=None if light is None else light.window), light)
+                                          window_mask=None if light is None else light.window,
+                                          sky_reflection=_reflection(sky, radiance[::-1], radiance[::-1])), light)
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
 
@@ -630,6 +635,7 @@ class RenderJob:
             light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = self._sky_layers(film, light)
+        reflection = _reflection(sky, radiance[::-1] if raw is None else raw, radiance[::-1])  # before the rebase
         if raw is not None:
             denoised = radiance[::-1]
             if sky.glow is not None:  # the glow is put back over the painted sky: the rebase is of the rest (BL-001)
@@ -638,7 +644,8 @@ class RenderJob:
             rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, rebase_radius + self._sky.rim_px)
         image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor,
-                                          window_mask=None if light is None else light.window), light)
+                                          window_mask=None if light is None else light.window,
+                                          sky_reflection=reflection), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note
             notes.append(WHITE_POINT_NOTE)
         png, exposure = self._write_toned(image, folder)
@@ -796,6 +803,19 @@ def _sky_fields(sky: SkyLayers | None) -> dict[str, np.ndarray | None]:
         return {}
     return {"sky_mask": sky.mask, "sky_colour": sky.colour, "sky_radiance": sky.radiance,
             "sky_transmission": sky.transmission, "sky_glow": sky.glow}
+
+
+def _reflection(sky: SkyLayers | None, raw: np.ndarray, image: np.ndarray) -> np.ndarray | None:
+    """LinearImage's `sky_reflection` (sky_layers.sky_reflection, averaged by sky_layers.smooth_reflection; None without sky
+    layers) of the raw film `raw` (top row first, never denoised: a preview's or a final's RGB) and `sky`'s S as
+    read_sky_layers read it, before any rebase; `image` (the image's radiance, denoised when the final is) guides the
+    smoothing. Where
+    a lamp's glowing glass is before the sky the radiance is RGB - G, as the rebase's is (BL-001): S there is that already,
+    so R is 0 there."""
+    if sky is None:
+        return None
+    return smooth_reflection(sky_reflection(sky.mask, sky.radiance, raw if sky.glow is None else raw - sky.glow, None),
+                             sky.mask, image)
 
 
 def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False, *,

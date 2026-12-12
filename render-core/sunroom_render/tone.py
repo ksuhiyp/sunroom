@@ -54,6 +54,13 @@ same curve and added in display-linear light, clipped at 1:
 
 so the glass is never darker than the painted sky alone, the glow still shows on it, and only the pixels where G is above
 0 are touched (an image whose G is 0 everywhere, or None, tones as before, byte for byte).
+
+The glass's own reflection (Plan 9, spec section 3.1, look rule MT7) is put back the same way, last: where the camera sees
+the sky picture through glass the image carries R (`sky_reflection`, sky_layers.sky_reflection), what the glass reflects of
+the room, which the painted sky would otherwise hide. R is white-balanced with the radiance (M) and exposed with the room's
+`scale`, and added after the window pixel is toned (the painted sky, then the glow), by the glow's formula with R for G
+(_add_the_reflection). Only the pixels where R is above 0 are touched: an image without R, or with R 0 everywhere, tones
+as before, byte for byte.
 """
 import math
 
@@ -241,6 +248,7 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
         glow = np.nan_to_num(glow, nan=0.0, posinf=0.0, neginf=0.0)  # a G that is NaN or infinite is no glow
         glowing = glow.max(axis=-1) > 0
         glow = glow[glowing] if glowing.any() else None  # only those pixels are touched: the rest tone as without it
+    reflection, reflecting = _touched(image.sky_reflection if sky else None)
     if image.tonemap == "auto":
         degree = _degree(image, tunables)
         if degree:
@@ -252,6 +260,8 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
                 sky_radiance = sky_radiance @ m
             if glow is not None:
                 glow = glow @ m
+            if reflection is not None:
+                reflection = reflection @ m
         average = image.metered_luminance
         if average is None:
             average = log_average_luminance(np.maximum(radiance, 0), tunables, left_out(image))
@@ -280,6 +290,8 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
         _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image))
     if glow is not None:
         _add_the_glow(encoded, glowing, glow, image.tonemap, curve)
+    if reflection is not None:
+        _add_the_reflection(encoded, reflecting, reflection * scale, image.tonemap, curve)
     return dither_quantise(encoded, coverage), auto
 
 
@@ -388,13 +400,39 @@ def _put_back_sky(encoded: np.ndarray, seen: np.ndarray, sky_coverage: np.ndarra
     encoded[seen] += weight * (own - background)
 
 
+def _touched(layer: np.ndarray | None) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """(the values of `layer` (height, width, 3) at the pixels where it is above 0 in some channel, those pixels as
+    booleans (height, width)); (None, None) when `layer` is None or above 0 nowhere. A value that is NaN or infinite is
+    0."""
+    if layer is None:
+        return None, None
+    layer = np.nan_to_num(layer, nan=0.0, posinf=0.0, neginf=0.0)
+    where = layer.max(axis=-1) > 0
+    return (layer[where], where) if where.any() else (None, None)
+
+
 def _add_the_glow(encoded: np.ndarray, glowing: np.ndarray, glow: np.ndarray, tonemap: str, curve: str | None) -> None:
     """Adds the glow of a lamp's glass back over the painted sky (BL-001, module docstring): at the `glowing` pixels of
     `encoded` (sRGB x 255, float, changed in place), c = 255 srgb(min(1, lin(c / 255) + lin(curve(glow)))), `glow` the
     exposed, white-balanced glow of those pixels (scale x M x G), toned by the image's own curve."""
-    toned = srgb_decode(_curve(np.maximum(glow, 0), tonemap, curve))
-    here = srgb_decode(np.clip(encoded[glowing] / 255, 0, 1))
-    encoded[glowing] = srgb_encode(np.minimum(1, here + toned)) * 255
+    _add_in_display_light(encoded, glowing, glow, tonemap, curve)
+
+
+def _add_the_reflection(encoded: np.ndarray, reflecting: np.ndarray, reflection: np.ndarray, tonemap: str,
+                        curve: str | None) -> None:
+    """Adds the glass's reflection over the toned window pixel (MT7, module docstring), the last step before the
+    quantisation: at the `reflecting` pixels of `encoded` (sRGB x 255, float, changed in place), the glow's formula with
+    `reflection`, the exposed, white-balanced R of those pixels (scale x M x R), for G."""
+    _add_in_display_light(encoded, reflecting, reflection, tonemap, curve)
+
+
+def _add_in_display_light(encoded: np.ndarray, where: np.ndarray, light: np.ndarray, tonemap: str,
+                          curve: str | None) -> None:
+    """c = 255 srgb(min(1, lin(c / 255) + lin(curve(light)))) at the `where` pixels of `encoded`, `light` exposed linear
+    radiance of those pixels toned by the image's own curve."""
+    toned = srgb_decode(_curve(np.maximum(light, 0), tonemap, curve))
+    here = srgb_decode(np.clip(encoded[where] / 255, 0, 1))
+    encoded[where] = srgb_encode(np.minimum(1, here + toned)) * 255
 
 
 def _unweight_background(scaled: np.ndarray, coverage: np.ndarray) -> None:

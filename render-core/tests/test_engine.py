@@ -704,7 +704,9 @@ def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_p
     level (`checks.paneNoiseMax`; measured 0.17). Before the fix the coverage was the glass's 0.6, and the composite put
     the glass's undenoised reflection back at weight 0.4: 4.3 levels of grain, the pane at 62 % of the picture's levels.
     The coverage inside the pane is 1 and the transmission layer holds the glass's; the physical variant
-    (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D))."""
+    (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D)). Since Plan 9 (MT7) the glass's reflection R is added over the painted
+    sky: the colour is checked on the image without it, the grain on the image with it (measured over eight seeds for each
+    glass: at most 0.22, 0.28 and 0.42 at -1, 0 and +1 EV)."""
     folder = tmp_path / "job"
     path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
                    glass_colour=glass)
@@ -717,10 +719,16 @@ def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_p
     assert image.sky_mask[pane].min() == 1.0  # the coverage, not the glass's transmission
     assert image.sky_transmission[pane] == pytest.approx(max(glass), abs=0.05)
     picture = picture_seen(path)[pane]
+    reflection = image.sky_reflection
+    assert reflection is not None
     for exposure in (-1.0, 0.0, 1.0):
         rgb = tone.display(image, exposure, TUNABLES)[0]
-        assert np.abs(rgb[pane] - through_glass(glass, picture)).max() <= 2, exposure
         assert clean_check.pane_noise(rgb, image.sky_mask) <= TUNABLES["checks"]["paneNoiseMax"], exposure
+        image.sky_reflection = None
+        rgb = tone.display(image, exposure, TUNABLES)[0]
+        image.sky_reflection = reflection
+        assert np.abs(rgb[pane] - through_glass(glass, picture)).max() <= 2, exposure
+    image.sky_reflection = None
     monkeypatch.setattr(tone, "GLASS_DIMS_THE_SKY", True)
     rgb = tone.display(image, 0.0, TUNABLES)[0]
     passes = image.sky_transmission[pane][:, None] * np.asarray(glass) / max(glass)
@@ -734,13 +742,16 @@ def test_AC_12_3_small_panes_between_mullions_show_the_picture_without_grain(tmp
     and every pane pixel kept the raw, noisy mark as its coverage (0.4 to 0.7 for a coverage of 1). Now the pixels with
     no bar beside them are fully covered and show the picture's colour within 2 levels at -1, 0 and +1 EV; the rim
     pixels the sky covers in part lie between the bar beside them and the picture's colour (no halo, no dark speck),
-    within 3 levels."""
+    within 3 levels. Since Plan 9 (MT7) the glass's reflection is added over the painted sky; these are checked without it
+    (test_sky_reflection checks it)."""
     folder = tmp_path / "job"
     path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
                    glass_colour=(0.6, 0.6, 0.6), mullions=(8, 4))
     done, _, _ = render(path, probe, device="cpu", denoise=True)
     assert done["type"] == "done", done
     image = LinearImage.load(folder / "final.npz")
+    assert image.sky_reflection is not None
+    image.sky_reflection = None
     full = image.sky_mask == 1
     assert full.sum() >= 100, int(full.sum())
     picture = picture_seen(path)[full]

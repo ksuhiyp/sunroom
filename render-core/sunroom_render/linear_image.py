@@ -39,6 +39,13 @@ each pixel that glass covers, 0 to 1 (engine.window_coverage: the closed window 
 None, and left out of the file, for a scene without window glass, for a job whose tonemap is not `auto`, and in every file
 of 0.10.x and before, which load it as None and tone as they did.
 
+Since Plan 9 (window and sky, spec section 3.1, look rule MT7) a job with sky layers records `sky_reflection` (height,
+width, 3) float32, optional: R, what the glass reflects where the camera sees the sky picture through it, the raw film's
+radiance less the sky's at the pixels the sky covers fully, smoothed by a guided filter, 0 elsewhere
+(sky_layers.sky_reflection, sky_layers.smooth_reflection). tone.display adds it over the painted sky, so a re-tone shows
+the reflection as the job did. It is None, and left out of the file, for an image
+without sky layers and in every file of 0.10.x and before, which load it as None and tone as they did.
+
 The file is a plain NumPy archive, uncompressed (reading it back at 1024 x 768 takes 4 ms, compressing would cost far
 more than it saves) and without pickled objects. A layer that is None is left out of it, and loads as None.
 """
@@ -50,7 +57,7 @@ from pathlib import Path
 import numpy as np
 
 _LAYERS = ("unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance", "sky_transmission",
-           "sky_glow", "window_mask")  # optional
+           "sky_glow", "window_mask", "sky_reflection")  # optional
 
 
 @dataclass
@@ -69,6 +76,7 @@ class LinearImage:
     sky_paint_factor: float | None = None  # after the others, so callers that pass the fields in order keep working
     sky_glow: np.ndarray | None = None  # since 0.8.0, after sky_paint_factor for the same reason
     window_mask: np.ndarray | None = None  # since Plan 9 (window and sky), after sky_glow for the same reason
+    sky_reflection: np.ndarray | None = None  # since Plan 9 (window and sky, MT7), after window_mask for the same reason
 
     def save(self, path: Path) -> None:
         """Writes the archive next to `path` and moves it over `path` in one step, so a reader sees the old file or the

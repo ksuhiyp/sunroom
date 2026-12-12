@@ -5682,3 +5682,43 @@ boxes and `example7-dof`'s shares are refused (the tile and the rug). On the two
 (net 3.56 and 3.49) and S does not (1.61 and 0.58), which would read `L2prime` were the others readable; but neither case's
 boxes show one floor in shade and in sun alone (`example7-dof`: two materials; `example7`: not seen, half table leg). The
 figures go to Suhayb with the stop.
+
+### The reflection (MT7, Task 9)
+
+Spec §3.1: the glass's reflection R is kept as `sky_reflection` in `final.npz` and added over the painted sky, after the glow,
+with the glow's formula (`tone._add_the_reflection`). Fixture: the test room by day with a sky picture, window glass and a
+20 kW white light panel behind the camera near the north wall (`fixturegen.make_package(light_panel=20000)`), whose mirror
+image falls in the pane's right part; the left part reflects only the room. CPU, High, seed 7, 128 × 96
+(`render-core/tests/test_sky_reflection.py`; boxes: the panel's reflection, 2 px in, and the empty pane, 6 px away).
+
+**R from the raw film, not the denoised one.** The spec's R at a pixel the sky covers fully is radiance − S. Taken from the
+denoised radiance less the raw S (EMISSION), it is S's own noise: archglass passes a camera ray at random, so the raw S of the
+empty pane varies by about 460 (sd, luminance) round a mean of 6,500 and the denoised radiance does not; clipped at 0, that
+noise reads as grain in the whole pane (64 × 48 prototype: `clean_check.pane_noise` of the empty pane 6.49 levels against 1.02
+without R; bar: without + 1.0, Review Focus 1). From the raw film, raw RGB − S is the reflected samples' radiance sample for
+sample (the pass-through noise cancels), so the engine takes R from the raw film for previews and finals alike, with
+`background` None: raw − S where the sky covers the pixel fully, 0 at its rims (their remainder is their background, as
+before). `rebase_on_denoised` returns its background ((1 − s) × background, 0 at full coverage) for
+`sky_layers.sky_reflection`'s other form; the engine does not use it. Behind a lamp's glowing glass S is RGB − G already, so
+R is 0 there.
+
+**Smoothing.** The raw R is grainy (few reflected samples): on the 0.6 glass of `test_engine`'s pane test (128 × 96, 64
+samples, denoised) the pane noise at +1 EV was 5.37 levels with raw R (0.17 without R; `checks.paneNoiseMax` 1.0). A plain box
+mean over the fully covered pixels gave 1.61, 1.15 and 0.86 at radius 1, 2, 3 on one seed, but up to 1.29 (3) and 1.10 (5)
+over eight seeds of each glass, and it blurs a bright reflection into the pane beside it. So R is smoothed by a guided filter
+(He, Sun and Tang 2010) over the fully covered pixels, its guide the image's luminance (denoised for a denoised final), radius
+5, eps (0.1 × the pane's median luminance)² (`sky_layers.smooth_reflection`, `REFLECTION_RADIUS_PX`,
+`REFLECTION_EDGE_SHARE`; ledger group 3). Over eight seeds of each glass the pane noise is at most 0.22, 0.28 and 0.42 at −1, 0
+and +1 EV. A reflection the image shows keeps its edge (within a pixel), with a soft halo on its dim side within 10 px.
+
+**The panel and the split where the glass tints S** (spec §3.1, step 5; luminance means, High, seed 7, denoised):
+
+| glass | R, empty pane | R, panel's reflection | S, empty pane (raw) | R / S, empty pane | pane noise, empty pane, with / without R | toned panel box, with / without R |
+| --- | --- | --- | --- | --- | --- | --- |
+| clear (1, 1, 1) | 149.8 | 4,159.8 | 6,388.1 | 0.023 | 0.21 / 0.17 | 253.2 / 135.1 |
+| tinted (0.7, 0.85, 0.8) | 140.5 | 4,316.2 | 5,282.5 | 0.027 | 0.21 / 0.17 | 254.2 / 133.0 |
+
+The empty pane's R is the room's reflection, the same with and without the tint (the tinted glass's is 6 % lower, and not in
+the tint's hue: RGB 155.6, 136.0, 140.1 against the clear glass's 174.6, 142.4, 150.1), so the tint did not leak into R; it is
+under the 5 % of S that would have stopped the task. The panel's reflection is 28 times the empty pane's (bar: 10). The GPU
+figure for `example7-pendant-day`'s `p7-door-shine` box is deferred to Task 13, after the renderer is installed.

@@ -5784,3 +5784,14 @@ the paint factor (`tone._sky_colour`; `test_painted_sky_follows_the_view_exposur
 sky and the hedge are then toned at one exposure and the edge keeps the sign it has without the view exposure (the hedge
 brighter, +16.7 against +26.6); what remains is the edge between two objects, not a step of the picture. Whether the line
 still reads as wrong is for the eye question `e7-seam` at Task 13, on the GPU install.
+
+The rule alone did not separate the cause here. The picture's step is flat by construction at row 215 (at most 6.7 codes
+over all 89 columns), and the render without the view exposure (+26.6) fails the 3-code test too. What ties the step to the
+view exposure is the sign swing: −19.0 with it against +26.6 without. The change flips the step back to +16.7; it does not
+remove it (|step| 19.0 → 16.7). This is one Draft render, with no repeat and no seed, so the noise floor against a 3-code
+criterion is unknown; it is measured again at Standard on the GPU at Task 13.
+
+The change dims the whole painted sky: the mean luma over the 36,391 pixels the sky covers fully is 175.9 before and 133.4
+after (about a stop in linear light), against 168.4 for the 3D view and 117.6 for the room. So the painted sky is now darker
+than the 3D view below it and about 16 codes above the room, which narrows D5's "brighter than the room" for the sky. This
+is for Suhayb's verdict at Task 13.

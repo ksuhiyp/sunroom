@@ -5623,38 +5623,61 @@ already). The T jobs carry the note `sky: the elevation factors are for turbidit
     render-core/.venv/bin/python plugin/tools/sky_arms.py report $C/sky-arms-20261212-151443 \
         --boxes plugin/tools/cw6_boxes.json --daylight $C/daylight-20261212-143607/report.json
 
-**Boxes.** `place` found no box pair on any of the three rule-placed cases (base, seed 1; 48 px, the rule's `SUN_SHARE_MIN`
-0.5 and `SHADE_SHARE_MAX` 0.05 on every pixel). `example7`: no box in shade (no square of 16 to 48 px off glass and sky has every
-pixel's sun share at most 0.05; the sun group is 0.76 of the frame's light). `example7-low-sun` and `modern-flat`: no sun box
-(10,475 and 10,412 pixels have a sun share of 0.5 or more, the sun group 0.08 and 0.03 of the frame's light, and no 4 × 4
-square has it on every pixel). The per-pixel group shares are noisy at 64 samples: in the bank's `example7-dof` shade box a
-pixel's sun share runs from 0.00 (5th percentile) to 0.87 (95th), median 0.45. No box was moved by eye; `cw6_boxes.json` is
-unchanged. `example7-dof` keeps the bank's boxes. Its crops (base, seed 1): the shade box [0, 560, 300, 768] shows the tiled
-floor in shade (a sofa foot at its top edge); the sun box [330, 330, 480, 400] shows the rug by the coffee table, a different
-material from the tiles, with sun streaks and the table's shadow across it. The report's `sunPatch` passes it (0.827 of its
-pixels, over 0.5), but the shares are refused: the boxes' mean albedos are 0.443 (shade, tiles) and 0.230 (sun, rug), 93 %
-apart, over the 25 % limit, so they are not one floor. Its `seen` stays the bank's “2026-12-05”.
+**Boxes, first rule (withdrawn).** Task 4's `place_boxes` asked every pixel of a 48 px box for a sun-group share of at least
+0.5 (sun) or at most 0.05 (shade), and placed nothing on any of the three cases. The rule was wrong twice: the sun group
+counts the sun's bounced light too, so a floor in shade lit by bounce reads about half “sun” (`example7-dof`'s bank shade box:
+0.42 on average) and never 0.05; and a pixel's share at 64 samples is noise (in that box 0.00 at the 5th percentile, 0.87 at
+the 95th), so no square passes a test on every pixel.
+
+**Boxes, fixed rule** (12 Dec 2026, ruling of the plan's controller; `place_boxes`, `test_sky_arms.py`). A box is judged by its
+means over its pixels, the base's four seeds' `measure.npz` averaged: shade, a direct share (`direct` over `direct` +
+`indirect`, the channels summed) of at most 0.05; sun, a sun-group share and a direct share both of at least 0.5. Unchanged:
+no pixel of glass or sky, the shade's mean albedo within 0.02 per channel of the sun's, the nearest such shade box, the order.
+No new renders. Placed again on the run:
+- `example7`: shade [300, 720, 348, 768], sun [428, 720, 476, 768]. Crops (base, seed 1) looked at: neither shows its subject
+  alone. The shade box is half the tiled floor in shade and half the dining table's black leg; the sun box is sunlit tiles
+  with a black chair leg and the table's dark edge across it. `seen` stays null (the report lists it in `unseen`).
+- `example7-low-sun` and `modern-flat`: no sun box. No 48 px box off glass and sky gets half its light from the sun: the
+  largest mean sun-group share is 0.25 (`example7-low-sun`) and 0.26 (`modern-flat`), 0.28 and 0.30 at 24 px; their sun
+  patches are narrow (about 10,400 pixels each with a pixel share of 0.5 or more). Stopped there; no threshold loosened.
+- `example7-dof` keeps the bank's boxes. Its sun box [330, 330, 480, 400] is the rug by the coffee table, a different material
+  from the tiled floor of its shade box [0, 560, 300, 768] (mean albedos 0.230 and 0.443, 93 % apart): its figure compares tile
+  in shade with rug in sun. The crops (base, seed 1): the shade box is tiles in shade (a sofa foot at its top edge); the sun box
+  is the rug with sun streaks and the table's shadow across it. The report's `sunPatch` passes it (0.827, over 0.5); the shares
+  are refused for the albedo gap. Its `seen` stays the bank's “2026-12-05”.
 
 **Figures** (CW6's relative colour, ΔE00 against the base less the base's seed noise; visible at net ≥ 3):
 
 | case | arm | dE | noise | net | visible |
 | --- | --- | --- | --- | --- | --- |
-| example7-dof | T (2.8) | 3.711 | 0.147 | 3.564 | yes |
-| example7-dof | S (sky2) | 1.755 | 0.147 | 1.608 | no |
-| example7-low-sun | T, S | – | – | – | no boxes |
-| example7 | T, S | – | – | – | no boxes |
-| modern-flat (IQ6) | T | – | – | – | no boxes (S not run: sky2 already) |
+| example7-dof (bank boxes: tile vs rug) | T (2.8) | 3.711 | 0.147 | 3.564 | yes |
+| example7-dof (bank boxes: tile vs rug) | S (sky2) | 1.755 | 0.147 | 1.608 | no |
+| example7 (boxes not seen: half table leg) | T (2.8) | 3.692 | 0.200 | 3.492 | yes |
+| example7 (boxes not seen: half table leg) | S (sky2) | 0.784 | 0.200 | 0.583 | no |
+| example7-low-sun | T, S | – | – | – | no sun box |
+| modern-flat (IQ6) | T | – | – | – | no sun box (S not run: sky2 already) |
 
-**Light on `example7-dof`'s boxes** (each group's share of the box's summed radiance, the mean of the four seeds; read from
-`measure.npz` directly, because the report's `shares` are refused for the albedo mismatch). Shade box: base sun 0.506, sky 0.493;
-T sun 0.613, sky 0.387; S sun 0.410, sky 0.589; lamps 0.001 in each. Sun box: base sun 0.833, sky 0.167; T 0.886, 0.113; S 0.721,
-0.278. `bounceShareShade` (INDIRECT over DIRECT + INDIRECT diffuse on the shade box): 0.998 base, 0.999 T, 0.992 S: the shade is
-bounce-dominated, its sun share being the sun's bounced light.
+**Light on the shade box** (each group's share, the mean of the four seeds; sun / sky, lamps 0.001) and `bounceShareShade`
+(INDIRECT over DIRECT + INDIRECT diffuse on the shade box):
 
-**Modern Flat (the IQ6 case).** Rendered (base and T, four seeds each), but no figure: no sun box could be placed (above).
+| case | arm | shade: sun / sky | sun box: sun / sky | bounceShareShade |
+| --- | --- | --- | --- | --- |
+| example7 | base | 0.474 / 0.525 | 0.938 / 0.062 | 0.997 |
+| example7 | T | 0.582 / 0.417 | 0.959 / 0.041 | 0.998 |
+| example7 | S | 0.398 / 0.602 | 0.892 / 0.108 | 0.996 |
+| example7-dof | base | 0.506 / 0.493 | 0.833 / 0.167 | 0.998 |
+| example7-dof | T | 0.613 / 0.387 | 0.886 / 0.113 | 0.999 |
+| example7-dof | S | 0.410 / 0.589 | 0.721 / 0.278 | 0.992 |
+
+`example7-dof`'s shares are read from `measure.npz` directly (the report refuses them for the albedo gap); `example7`'s are the
+report's. The shade is bounce-dominated in both (over 99 % indirect): its sun share is the sun's bounced light, and T raises
+it, S lowers it.
+
+**Modern Flat (the IQ6 case).** Rendered (base and T, four seeds each), but no figure: no sun box (above).
 
 **Decision: `stop`.** The daylight check (`daylight-20261212-143607`) has 39 `bandMisses` (sky2 misses the cited band at every
-row with a source), so spec §4.2 stops, whatever the arms say. The arms alone would have read `incomplete`: two of the three CW6
-cases have no boxes, and `example7-dof`'s shares are refused. On `example7-dof` alone, T moves the figure past the floor
-(net 3.56) and S does not (net 1.61), which would read `L2prime` were the other cases readable. The figures go to Suhayb with the
-stop.
+row with a source), so spec §4.2 stops, whatever the arms say. The arms alone read `incomplete`: `example7-low-sun` has no
+boxes and `example7-dof`'s shares are refused (the tile and the rug). On the two cases with a figure, T moves it past the floor
+(net 3.56 and 3.49) and S does not (1.61 and 0.58), which would read `L2prime` were the others readable; but neither case's
+boxes show one floor in shade and in sun alone (`example7-dof`: two materials; `example7`: not seen, half table leg). The
+figures go to Suhayb with the stop.

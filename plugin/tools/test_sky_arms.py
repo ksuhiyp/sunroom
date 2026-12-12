@@ -109,8 +109,9 @@ def test_figure_subtracts_the_seed_noise():
     assert sky_arms.figure(base, [grey])["net"] == 0.0  # never below 0
 
 
-def _measure(path: Path, groups: dict, albedo, **extra) -> Path:
-    np.savez(path, albedo=albedo, direct=np.zeros_like(albedo), indirect=np.zeros_like(albedo),
+def _measure(path: Path, groups: dict, albedo, direct=None, indirect=None, **extra) -> Path:
+    np.savez(path, albedo=albedo, direct=np.zeros_like(albedo) if direct is None else direct,
+             indirect=np.zeros_like(albedo) if indirect is None else indirect,
              **{f"group_{kind}": value for kind, value in groups.items()}, **extra)
     return path
 
@@ -134,7 +135,7 @@ def test_place_boxes_puts_the_shade_on_the_same_floor_nearest_the_sun(tmp_path):
     sky = np.full(shape, 0.1, dtype=np.float32)
     glass = np.zeros(shape[:2], np.float32)
     glass[:, :10] = 1.0  # a window on the left
-    measure = _measure(tmp_path / "measure.npz", {"sun": sun, "sky": sky}, albedo, glass=glass)
+    measure = _measure(tmp_path / "measure.npz", {"sun": sun, "sky": sky}, albedo, direct=sun, indirect=sky, glass=glass)
     np.savez(tmp_path / "final.npz", radiance=np.zeros(shape, np.float32), sky_mask=np.zeros(shape[:2], np.float32))
     boxes = sky_arms.place_boxes(measure, tmp_path / "final.png", size=8)
     x0, y0, x1, y1 = boxes["sun"]
@@ -143,8 +144,52 @@ def test_place_boxes_puts_the_shade_on_the_same_floor_nearest_the_sun(tmp_path):
     assert (sx1 - sx0, sy1 - sy0) == (8, 8)
     shade_share = sun[sy0:sy1, sx0:sx1].sum()
     assert shade_share == 0 and sx0 >= 10 and sx1 <= 100
-    # nearest: the shade box touches the patch's edge (no box nearer than one that abuts it)
-    assert sx1 == 40 or sx0 == 70 or sy1 == 20 or sy0 == 40
+
+
+def test_place_boxes_finds_a_shade_lit_by_the_suns_bounce(tmp_path):
+    """The sun group counts bounced sun: a shaded floor gets half its light from it, but none of it direct."""
+    shape = (40, 80, 3)
+    albedo = np.full(shape, 0.5, dtype=np.float32)
+    sun = np.full(shape, 1.0, dtype=np.float32)  # the sun's bounce everywhere: half the shade's light
+    sky = np.full(shape, 1.0, dtype=np.float32)
+    sun[10:30, 50:75] = 9.0  # the sun patch
+    direct = np.zeros(shape, np.float32)
+    direct[10:30, 50:75] = 8.0
+    indirect = np.full(shape, 2.0, dtype=np.float32)
+    measure = _measure(tmp_path / "measure.npz", {"sun": sun, "sky": sky}, albedo, direct=direct, indirect=indirect)
+    boxes = sky_arms.place_boxes(measure, tmp_path / "final.png", size=8)
+    sx0, sy0, sx1, sy1 = boxes["shade"]
+    assert direct[sy0:sy1, sx0:sx1].sum() == 0
+    assert sun[sy0:sy1, sx0:sx1].sum() / (sun + sky)[sy0:sy1, sx0:sx1].sum() == pytest.approx(0.5)
+    x0, y0, x1, y1 = boxes["sun"]
+    assert 50 <= x0 and x1 <= 75 and 10 <= y0 and y1 <= 30
+
+
+def test_place_boxes_judges_noisy_pixels_by_their_means(tmp_path):
+    """At 64 samples a pixel's share is noise: no square passes on every pixel; the means place both boxes, seeds averaged."""
+    shape = (40, 80, 3)
+    rng = np.random.default_rng(3)
+    albedo = np.full(shape, 0.5, dtype=np.float32)
+    sun_patch = np.zeros(shape, bool)
+    sun_patch[10:30, 50:75] = True
+    paths = []
+    for seed in range(2):
+        dark = rng.random(shape[:2]) < 0.2  # a fifth of the sun patch's pixels get no sun ray this seed
+        direct = np.where(sun_patch & ~dark[..., None], 8.0, 0.0).astype(np.float32)
+        bounce = rng.uniform(0.0, 9.0, shape).astype(np.float32)  # the sun's bounce: a pixel's share 0 to 0.9
+        sun = (direct + bounce).astype(np.float32)
+        sky = np.full(shape, 1.0, dtype=np.float32)
+        indirect = (bounce + sky).astype(np.float32)
+        assert (np.where(sun_patch, sun / (sun + sky), 1.0) < sky_arms.SUN_SHARE_MIN).any()  # no all-pixel sun square
+        paths.append(_measure(tmp_path / f"measure-{seed}.npz", {"sun": sun, "sky": sky}, albedo, direct=direct,
+                              indirect=indirect))
+    boxes = sky_arms.place_boxes(paths, tmp_path / "final.png", size=8)
+    x0, y0, x1, y1 = boxes["sun"]
+    assert 50 <= x0 and x1 <= 75 and 10 <= y0 and y1 <= 30
+    sx0, sy0, sx1, sy1 = boxes["shade"]
+    assert not sun_patch[sy0:sy1, sx0:sx1].any()
+    # nearest: the shade box sits at the patch's edge, on the 4 px grid (y 0..8 above, 32..40 below, x 40..48 left)
+    assert sy1 == 8 or sy0 == 32 or sx1 == 48
 
 
 def figures(**arms) -> dict:

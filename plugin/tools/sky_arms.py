@@ -22,7 +22,8 @@ package says (the plugin's image: CW6 is about what the eye sees); every seed ke
 compressed `measure.npz`.
 
 `place` writes into the boxes file a `shade` and a `sun` box (`place_boxes`, `placedBy` "rule", `seen` null) for every case
-of `FOLDER` that has none, from its first `base` seed; a case already in the file (the bank's `example7-dof`) is kept.
+of `FOLDER` that has none, from its `base` seeds' `measure.npz` averaged and its first seed's sky mask; a case already in the
+file (the bank's `example7-dof`) is kept.
 
 `report` writes `FOLDER/report.json`: per case and arm `figure` (D3: CW6's relative colour, `relative_colour`, its ΔE00 against
 the baseline less the baseline's seed noise, `figure`), `shares` (each light group's share of the irradiance on the shade box
@@ -60,8 +61,8 @@ REC709 = subject_check.REC709  # Rec. 709 luminance weights: Y of linear Rec. 70
 decode = compare.lin  # the sRGB decode of 8-bit values
 BOX_SIZE = 48  # px, each placed box's side
 BOX_STRIDE = 4  # px between the positions `place_boxes` tries
-SUN_SHARE_MIN = 0.5  # a sun box's pixels each get at least this share of their light from the sun group
-SHADE_SHARE_MAX = 0.05  # a shade box's pixels each get at most this share from the sun group
+SUN_SHARE_MIN = 0.5  # a sun box gets at least this share of its light from the sun group, and at least this direct share
+SHADE_SHARE_MAX = 0.05  # a shade box gets at most this direct share (DIRECT_DIFFUSE over DIRECT + INDIRECT_DIFFUSE)
 ALBEDO_MATCH = 0.02  # the shade box's mean albedo is within this of the sun box's, per channel (the same floor)
 CW6_CASES = ("example7-dof", "example7-low-sun", "example7")  # the cases the decision reads (spec §4.1, D4)
 IQ6_CASES = ("modern-flat",)  # reported beside them (sky2 already; spec §4.1 "the IQ6 case"), not read by the decision
@@ -178,44 +179,72 @@ def _window_sums(array: np.ndarray, size: int) -> np.ndarray:
     return padded[size:, size:] - padded[:-size, size:] - padded[size:, :-size] + padded[:-size, :-size]
 
 
-def place_boxes(measure: Path, final_png: Path, size: int = BOX_SIZE) -> dict:
-    """CW6's two boxes by a fixed rule, never by looking: squares of `size` px on pixels that are neither glass
-    (`measure.npz` `glass` 0) nor sky (`final.npz` beside `final_png`, `sky_mask` 0; either layer may be absent). `sun`: every
-    pixel gets at least `SUN_SHARE_MIN` of its light from the sun group (`group_sun` over the sum of the groups, the channels
-    summed). `shade`: every pixel at most `SHADE_SHARE_MAX`, its mean `albedo` within `ALBEDO_MATCH` per channel of the sun
-    box's, nearest to it (centre to centre). The sun box is the one with the highest mean sun share that has such a shade box
-    (ties: top first, then left). Returns `{"shade": [x0, y0, x1, y1], "sun": [...]}`; ValueError naming what is missing."""
-    with np.load(measure) as layers:
-        groups = {name[len("group_"):]: np.asarray(layers[name], dtype=np.float64).sum(axis=2)
-                  for name in layers.files if name.startswith("group_")}
-        albedo = np.asarray(layers["albedo"], dtype=np.float64)
-        glass = layers["glass"] if "glass" in layers.files else None
+def place_boxes(measure, final_png: Path, size: int = BOX_SIZE) -> dict:
+    """CW6's two boxes by a fixed rule, never by looking: squares of `size` px whose every pixel is neither glass
+    (`measure.npz` `glass` 0) nor sky (`final.npz` beside `final_png`, `sky_mask` 0; either layer may be absent), judged by
+    their means over the box, the channels summed. `measure` is one `measure.npz` or a list of them (the seeds of one
+    render), whose layers are averaged. A box's direct share is its `direct` over its `direct` + `indirect`; its sun share
+    its `group_sun` over the sum of the groups. `sun`: sun share and direct share both at least `SUN_SHARE_MIN`. `shade`:
+    direct share at most `SHADE_SHARE_MAX`, its mean `albedo` within `ALBEDO_MATCH` per channel of the sun box's, nearest
+    to it (centre to centre). The sun box is the one with the highest sun share that has such a shade box (ties: top first,
+    then left). Why means and the direct share: the sun group counts the sun's bounced light too, so a floor in shade lit
+    by bounce reads about half "sun" and never 0.05; and a pixel's share at 64 samples is noise (0.00 to 0.87 across one
+    shaded box of `example7-dof`), so no square passes a test on every pixel (12 Dec 2026, the first run).
+    Returns `{"shade": [x0, y0, x1, y1], "sun": [...]}`; ValueError naming what is missing."""
+    paths = [Path(m) for m in measure] if isinstance(measure, (list, tuple)) else [Path(measure)]
+    groups: dict = {}
+    sums: dict = {}
+    glass = None
+    for path in paths:
+        with np.load(path) as layers:
+            for name in layers.files:
+                if name.startswith("group_"):
+                    key = name[len("group_"):]
+                    groups[key] = groups.get(key, 0.0) + np.asarray(layers[name], dtype=np.float64).sum(axis=2)
+            for name in ("albedo", "direct", "indirect"):
+                if name in layers.files:
+                    sums[name] = sums.get(name, 0.0) + np.asarray(layers[name], dtype=np.float64)
+            if "glass" in layers.files:
+                g = np.asarray(layers["glass"]) != 0
+                glass = g if glass is None else glass | g
     if "sun" not in groups:
-        raise ValueError(f"{measure} has no group_sun: no sun box can be placed (render with --light-groups, sun on)")
+        raise ValueError(f"{paths[0]} has no group_sun: no sun box can be placed (render with --light-groups, sun on)")
+    count = len(paths)
+    albedo = sums["albedo"] / count
+    direct = sums["direct"].sum(axis=2) / count
+    indirect = sums["indirect"].sum(axis=2) / count
+    sun = groups["sun"] / count
+    total = sum(groups.values()) / count
     height, width = albedo.shape[:2]
     clear = np.ones((height, width), dtype=bool)
     if glass is not None:
-        clear &= np.asarray(glass) == 0
+        clear &= ~glass
     final = Path(final_png).with_name("final.npz")
     if final.is_file():
         with np.load(final) as layers:
             if "sky_mask" in layers.files:
                 clear &= np.asarray(layers["sky_mask"]) == 0
-    total = sum(groups.values())
-    lit = clear & (total > 0)
-    share = np.where(lit, groups["sun"] / np.where(total > 0, total, 1.0), 0.0)
     full = size * size
-    sun_ok = _window_sums((lit & (share >= SUN_SHARE_MIN)).astype(np.float64), size)[::BOX_STRIDE, ::BOX_STRIDE] == full
-    shade_ok = _window_sums((lit & (share <= SHADE_SHARE_MAX)).astype(np.float64), size)[::BOX_STRIDE, ::BOX_STRIDE] == full
+
+    def windows(array: np.ndarray) -> np.ndarray:
+        return _window_sums(array, size)[::BOX_STRIDE, ::BOX_STRIDE]
+
+    all_clear = windows(clear.astype(np.float64)) == full
+    sun_sum, total_sum = windows(sun), windows(total)
+    direct_sum, diffuse_sum = windows(direct), windows(direct + indirect)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sun_share = np.where(total_sum > 0, sun_sum / total_sum, np.nan)
+        direct_share = np.where(diffuse_sum > 0, direct_sum / diffuse_sum, np.nan)
+    sun_ok = all_clear & (sun_share >= SUN_SHARE_MIN) & (direct_share >= SUN_SHARE_MIN)
+    shade_ok = all_clear & (direct_share <= SHADE_SHARE_MAX)
     if not sun_ok.any():
-        raise ValueError(f"no {size} px box in {measure} is sunlit (sun share >= {SUN_SHARE_MIN} on every pixel): no sun box")
+        raise ValueError(f"no {size} px box in {paths[0]} is sunlit (mean sun share and direct share >= {SUN_SHARE_MIN}): "
+                         "no sun box")
     if not shade_ok.any():
-        raise ValueError(f"no {size} px box in {measure} is in shade (sun share <= {SHADE_SHARE_MAX} on every pixel): "
-                         "no shade box")
-    mean_share = _window_sums(share, size)[::BOX_STRIDE, ::BOX_STRIDE] / full
-    mean_albedo = _window_sums(albedo, size)[::BOX_STRIDE, ::BOX_STRIDE] / full
+        raise ValueError(f"no {size} px box in {paths[0]} is in shade (mean direct share <= {SHADE_SHARE_MAX}): no shade box")
+    mean_albedo = windows(albedo) / full
     sun_rows, sun_cols = np.nonzero(sun_ok)
-    order = np.lexsort((sun_cols, sun_rows, -mean_share[sun_rows, sun_cols]))
+    order = np.lexsort((sun_cols, sun_rows, -sun_share[sun_rows, sun_cols]))
     shade_rows, shade_cols = np.nonzero(shade_ok)
     shade_albedo = mean_albedo[shade_rows, shade_cols]
     for index in order:
@@ -228,7 +257,7 @@ def place_boxes(measure: Path, final_png: Path, size: int = BOX_SIZE) -> dict:
         y, x = int(shade_rows[same][nearest]) * BOX_STRIDE, int(shade_cols[same][nearest]) * BOX_STRIDE
         sy, sx = int(row) * BOX_STRIDE, int(col) * BOX_STRIDE
         return {"shade": [x, y, x + size, y + size], "sun": [sx, sy, sx + size, sy + size]}
-    raise ValueError(f"no shade box in {measure} is on the same floor as a sun box (mean albedo within {ALBEDO_MATCH} per "
+    raise ValueError(f"no shade box in {paths[0]} is on the same floor as a sun box (mean albedo within {ALBEDO_MATCH} per "
                      "channel): no shade box")
 
 
@@ -408,7 +437,7 @@ def place_folder(folder: Path, boxes_path: Path) -> dict:
             continue
         where = runs[0][1]
         try:
-            placed = place_boxes(where / "measure.npz", where / "final.png")
+            placed = place_boxes([folder_ / "measure.npz" for _, folder_ in runs], where / "final.png")
         except ValueError as error:
             log(f"{case}: {error}")
             continue

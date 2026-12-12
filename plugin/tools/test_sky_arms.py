@@ -144,6 +144,8 @@ def test_place_boxes_puts_the_shade_on_the_same_floor_nearest_the_sun(tmp_path):
     assert (sx1 - sx0, sy1 - sy0) == (8, 8)
     shade_share = sun[sy0:sy1, sx0:sx1].sum()
     assert shade_share == 0 and sx0 >= 10 and sx1 <= 100
+    # nearest: the shade box touches the patch's edge (no box nearer than one that abuts it)
+    assert sx1 == 40 or sx0 == 70 or sy1 == 20 or sy0 == 40
 
 
 def test_place_boxes_finds_a_shade_lit_by_the_suns_bounce(tmp_path):
@@ -188,8 +190,11 @@ def test_place_boxes_judges_noisy_pixels_by_their_means(tmp_path):
     assert 50 <= x0 and x1 <= 75 and 10 <= y0 and y1 <= 30
     sx0, sy0, sx1, sy1 = boxes["shade"]
     assert not sun_patch[sy0:sy1, sx0:sx1].any()
-    # nearest: the shade box sits at the patch's edge, on the 4 px grid (y 0..8 above, 32..40 below, x 40..48 left)
-    assert sy1 == 8 or sy0 == 32 or sx1 == 48
+    # nearest: no 8 px box on the 4 px grid that misses the patch is nearer the sun box (centre to centre)
+    def distance(box):
+        return np.hypot(box[0] - x0, box[1] - y0)
+    candidates = [(x, y) for y in range(0, 33, 4) for x in range(0, 73, 4) if not sun_patch[y:y + 8, x:x + 8].any()]
+    assert distance((sx0, sy0)) == pytest.approx(min(distance(c) for c in candidates))
 
 
 def figures(**arms) -> dict:

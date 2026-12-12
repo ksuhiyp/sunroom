@@ -5613,7 +5613,7 @@ source's preferred reading (`daylight_source.json` `turbidity.value`, range 2.8 
 ran); arm S with `--sky-light physical`. Seeds 1, 7, 11, 17, preset standard, denoised.
 
 **Run.** `%LOCALAPPDATA%\Sunroom\compare\sky-arms-20261212-151443\` (`report.json`; the commands below), 44 renders,
-all `done` on the GPU, 18 min 23 s (64 to 76 samples each, the standard time halt). Modern Flat got no S (its sky is `physical`
+all `done` on the GPU, 18 min 23 s (64 to 88 samples each, the standard time halt; `example7-dof` 64 to 88, `modern-flat` 72 to 84). Modern Flat got no S (its sky is `physical`
 already). The T jobs carry the note `sky: the elevation factors are for turbidity 6; the package's is 2.8`. Slimmed: the arms'
 `.glb` copies deleted (3.2 GB left: each seed's `final.png`, `final.npz`, `measure.npz`, which the report reads).
 
@@ -5669,8 +5669,9 @@ No new renders. Placed again on the run:
 | example7-dof | T | 0.613 / 0.387 | 0.886 / 0.113 | 0.999 |
 | example7-dof | S | 0.410 / 0.589 | 0.721 / 0.278 | 0.992 |
 
-`example7-dof`'s shares are read from `measure.npz` directly (the report refuses them for the albedo gap); `example7`'s are the
-report's. The shade is bounce-dominated in both (over 99 % indirect): its sun share is the sun's bounced light, and T raises
+`example7-dof`'s shares are plain radiance shares (each group's summed radiance over the box) read from `measure.npz`
+directly, because the report refuses them for the albedo gap; `example7`'s are the report's irradiance shares (the radiance
+divided by the albedo). The two are not the same measure. The shade is bounce-dominated in both (over 99 % indirect): its sun share is the sun's bounced light, and T raises
 it, S lowers it.
 
 **Modern Flat (the IQ6 case).** Rendered (base and T, four seeds each), but no figure: no sun box (above).

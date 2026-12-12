@@ -5745,3 +5745,42 @@ The empty pane's R is the room's reflection, the same with and without the tint 
 the tint's hue: RGB 152.9, 135.3, 139.8 against the clear glass's 171.2, 142.0, 149.7), so the tint did not leak into R; it is
 under the 5 % of S that would have stopped the task. The panel's reflection is 27 to 30 times the empty pane's (bar: 10). The
 GPU figure for `example7-pendant-day`'s `p7-door-shine` box is deferred to Task 13, after the renderer is installed.
+
+### The horizon line (e7-seam)
+
+Spec §3.2: the painted sky D keeps today's rule unless a measurement shows that the line where it meets the view comes from
+the view's exposure, not from the picture. Measured on 12 Dec 2026 (Task 11).
+
+**Package.** `example7` exported by this branch's plugin 0.4.2 (`windows_test.sh --select ComparisonWinTest
+-Dsunroom.compare.cases=example7`; 1024 × 768, Default lens, day, the home's ceiling setting); its glb carries 3
+`windowGlass` materials (`validate_package.py`: valid, 0 errors). Copied out of `plugin/build/windows-out/compare/example7/`
+to a scratch folder (not kept).
+
+**Render.** `render-core/.venv/bin/python -m sunroom_render render ... --preset draft --measure` with this branch's code
+(WSL's LuxCore picked the GPU, RTX 3070 Ti): Draft, 19 samples, denoised, 6.7 s render. f (the view factor) = 0.506.
+
+**Method.** Box `e7-seam`, x 190 to 344, y 170 to 239 (x0, y0, x1, y1 of `eye_questions.json`). Per column, the first row
+where `sky_mask` falls below 0.5 after a row at 0.5 or above; the step is the mean luma (Rec. 709 weights on sRGB codes) of
+the 3 rows from that row down less that of the 3 rows above it. 89 of 155 columns have such a row (the others are window
+frame or leaves only); in 47 of them it is the straight edge where the sky meets the garden hedge (rows 212 to 216), the
+rest are leaf edges and the pergola's corner. The picture's own step is the same difference on the sky picture's colour
+along each pixel's ray (`sky_colour.sky_colour_image` of the package's sky map and camera; it equals `final.npz`'s
+`sky_colour` exactly in the rows above). The picture's horizon falls on row 215 in this camera, where the hedge's edge is;
+SH3D's map is mirrored below its horizon, so the picture is flat across it.
+
+| step (codes, below − above) | all 89 columns: median [range] | hedge edge, 47 columns: median [range] |
+| --- | --- | --- |
+| render, with the view exposure (f = 0.506), D as is | −14.8 [−81.5, 76.6] | −19.0 [−44.7, −10.6] |
+| render, without the view exposure (`tone.windowViewStops` 100, f = 1) | +24.6 [−77.8, 78.0] | +26.6 [−19.5, 35.9] |
+| the picture, D as is | +0.1 [−2.2, 6.7] | 0.0 [−0.1, 0.5] |
+| the picture, D dimmed by f | 0.0 [−1.7, 5.0] | 0.0 [0.0, 0.4] |
+| render, with the view exposure and D dimmed by f (the change below) | +16.2 [−61.5, 112.4] | +16.7 [−33.1, 28.8] |
+
+At the hedge edge the sky above reads 171 and the hedge below 156.5 with the view exposure; without it the hedge is 26.6
+brighter than the sky. **Decision:** the picture's step (0.0) does not account for the render's (−19.0) within 3 codes, so
+the line is not in the picture: by the spec's rule D is dimmed with the view exposure, srgb((1 − w + w f) × lin(D)) after
+the paint factor (`tone._sky_colour`; `test_painted_sky_follows_the_view_exposure`; at f = 1 byte for byte as before;
+`test_reflection_keeps_the_room_exposure` now compares against the same image with D dimmed by f and no view exposure). The
+sky and the hedge are then toned at one exposure and the edge keeps the sign it has without the view exposure (the hedge
+brighter, +16.7 against +26.6); what remains is the edge between two objects, not a step of the picture. Whether the line
+still reads as wrong is for the eye question `e7-seam` at Task 13, on the GPU install.

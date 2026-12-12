@@ -130,8 +130,9 @@ def test_partial_window_pixels_blend():
 
 
 def test_reflection_keeps_the_room_exposure():
-    """R is added last at the room's scale: where the sky covers the pane fully the codes with R are the same with and
-    without the view exposure (and R does show there)."""
+    """R is added last at the room's scale: where the sky covers the pane fully the codes with R are those of the same
+    image without the view exposure whose painted sky is already dimmed by f (test_painted_sky_follows_the_view_exposure),
+    so R itself is not re-exposed (and R does show there)."""
     window = np.zeros((SIZE, SIZE), dtype=np.float32)
     window[:, SIZE // 2:] = 1
     sky = np.zeros_like(window)
@@ -141,9 +142,11 @@ def test_reflection_keeps_the_room_exposure():
     reflection[sky > 0] = 30.0
     image = _image(window=window, sky_mask=sky, sky_colour=colour,
                    sky_radiance=np.where(sky[..., None] > 0, np.float32(VIEW), np.float32(0)), sky_reflection=reflection)
-    assert _f(image) < 1
+    f = _f(image)
+    assert f < 1
     with_view, _ = tone.display(image, 0.0, TUNABLES)
-    without_view, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    dimmed = tone.srgb_encode(np.float32(f) * tone.srgb_decode(colour))
+    without_view, _ = tone.display(dataclasses.replace(image, window_mask=None, sky_colour=dimmed), 0.0, TUNABLES)
     no_reflection, _ = tone.display(dataclasses.replace(image, sky_reflection=None), 0.0, TUNABLES)
     painted = sky > 0
     np.testing.assert_array_equal(with_view[painted], without_view[painted])
@@ -168,3 +171,39 @@ def test_frame_rim_keeps_the_room_exposure():
     np.testing.assert_array_equal(rgb[:, :size // 2 - 1], today[:, :size // 2 - 1])  # 2 px and more outside
     rim = window[:, size // 2 - 1]
     assert (1 - rim + rim * f).min() >= 1 - (1 - f) / 3 - 1e-6
+
+
+def _half_painted(view=VIEW, window_value=1.0):
+    """The pane's top half painted sky D (0.6), its bottom half the 3D view; `window_value` the pane's w."""
+    window = np.zeros((SIZE, SIZE), dtype=np.float32)
+    window[:, SIZE // 2:] = window_value
+    sky = np.zeros((SIZE, SIZE), dtype=np.float32)
+    sky[:SIZE // 2, SIZE // 2:] = 1
+    colour = np.where(sky[..., None] > 0, np.float32(0.6), np.float32(0)).astype(np.float32)
+    return _image(view=view, window=window, sky_mask=sky, sky_colour=colour,
+                  sky_radiance=np.where(sky[..., None] > 0, np.float32(VIEW), np.float32(0)))
+
+
+def test_painted_sky_follows_the_view_exposure():
+    """EX2, the horizon line (Plan 9 Task 11): the painted sky D seen through window glass is dimmed with the view, D at
+    w = 1 shown as srgb(f x lin(D)), so the painted sky and the view below it share one exposure; at f = 1 it is
+    unchanged, byte for byte."""
+    image = _half_painted()
+    f = _f(image)
+    assert f < 1
+    rgb, _ = tone.display(image, 0.0, TUNABLES)
+    dimmed = tone.srgb_encode(np.float32(f) * tone.srgb_decode(np.float32(0.6)))
+    painted = image.sky_mask > 0
+    assert np.abs(rgb[painted].astype(float) - dimmed * 255).max() <= 1
+    # at f = 1 (a view no brighter than the room) the painted sky is as today's, byte for byte
+    dim_view = _half_painted(view=10.0)
+    assert _f(dim_view) == 1.0
+    rgb, _ = tone.display(dim_view, 0.0, TUNABLES)
+    today, _ = tone.display(dataclasses.replace(dim_view, window_mask=None), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb, today)
+    # a pane half covered by window glass dims D by 1 - w + w f in linear light, as the view's radiance
+    half = _half_painted(window_value=0.5)
+    f_half = _f(half)
+    rgb, _ = tone.display(half, 0.0, TUNABLES)
+    blended = tone.srgb_encode(np.float32(0.5 + 0.5 * f_half) * tone.srgb_decode(np.float32(0.6)))
+    assert np.abs(rgb[painted].astype(float) - blended * 255).max() <= 1

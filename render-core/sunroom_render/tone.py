@@ -72,8 +72,10 @@ radiance, after the sky take-out and the un-weighting and before the curve, is m
 L̄ the room's meter reading that exposure_for was given and L_v the log-average luminance of the view: the pixels with
 w >= 0.5 and a sky coverage below 0.5 (the painted sky is not the view). So a view brighter than the room's grey card by
 more than N_d stops (`tone.windowViewStops`) lands N_d stops above it, and a dimmer view is never brightened (f <= 1). With
-no view pixel, f = 1. The painted sky D is shown as it is, and the reflection R is added last at the room's exposure: only
-the view's own radiance is re-exposed. An image without `window_mask` (every file of 0.10.x and before, a scene with no
+no view pixel, f = 1. The painted sky D seen through the window glass is dimmed with the view in linear light,
+srgb((1 - w + w f) x lin(D)) (after the paint factor), so it meets the view below it at one exposure (Plan 9 Task 11: on
+Example7 the line where they met was the view's exposure's, not the picture's); the reflection R is added last at the
+room's exposure. An image without `window_mask` (every file of 0.10.x and before, a scene with no
 window glass) tones as before, byte for byte.
 """
 import math
@@ -333,7 +335,7 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     if unlit:
         _put_back_unlit(encoded, unlit_coverage, image.unlit_colour)
     if sky:
-        _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image))
+        _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image, factor))
     if glow is not None:
         _add_the_glow(encoded, glowing, glow, image.tonemap, curve)
     if reflection is not None:
@@ -389,25 +391,34 @@ def left_out(image: LinearImage) -> np.ndarray | None:
     return sky if unlit is None or image.unlit_colour is None else np.maximum(unlit, sky)
 
 
-def _sky_colour(image: LinearImage) -> np.ndarray:
+def _sky_colour(image: LinearImage, view_factor: float | None = None) -> np.ndarray:
     """The colour the composite shows where the sky covers the pixel: the image's sky_colour (the picture's, with the
     glass's hue), or with GLASS_DIMS_THE_SKY that colour dimmed by the glass's transmission in linear light; then, when
-    the image carries a paint factor f below 1 (`sky_paint_factor`: the sun is below the horizon, AC-12-3), srgb(f x
-    lin(colour)), the picture dimmed by the twilight in linear light. Without a factor, or at 1 or more, nothing changes.
-    The factor is worked out only where the sky covers the pixel (the other pixels stay zero and are never read), so a
-    preview computes on the window, not on the frame (it still allocates a frame-sized array); a colour that is NaN or
-    infinite stays black."""
+    the image carries a paint factor p below 1 (`sky_paint_factor`: the sun is below the horizon, AC-12-3), srgb(p x
+    lin(colour)), the picture dimmed by the twilight in linear light; then, when `view_factor` f (display's view_factor)
+    is below 1 and the image carries `window_mask` w, srgb((1 - w + w f) x lin(colour)), the painted sky dimmed with the
+    window view it is seen beside (EX2, the horizon line: Plan 9 Task 11 measured on Example7 that the line where the
+    painted sky meets the view came from the view's exposure, not from the picture). Without a factor below 1 nothing
+    changes. The factors are worked out only where the sky covers the pixel (the other pixels stay zero and are never
+    read), so a preview computes on the window, not on the frame (it still allocates a frame-sized array); a colour that is
+    NaN or infinite stays black."""
     colour = image.sky_colour
     if GLASS_DIMS_THE_SKY and image.sky_transmission is not None:
         passes = np.clip(np.nan_to_num(image.sky_transmission, nan=1.0), 0, 1)[..., None]
         colour = srgb_encode(passes * srgb_decode(np.clip(np.nan_to_num(colour, nan=0.0), 0, 1)))
-    factor = image.sky_paint_factor
-    if factor is None or not factor < 1:
+    paint = image.sky_paint_factor
+    paint = None if paint is None or not paint < 1 else np.float32(max(paint, 0.0))
+    view = view_factor is not None and view_factor < 1 and image.window_mask is not None
+    if paint is None and not view:
         return colour
     seen = np.nan_to_num(image.sky_mask, nan=0.0) > 0
+    dimming = np.ones(int(seen.sum()), dtype=np.float32) if paint is None else np.full(int(seen.sum()), paint, np.float32)
+    if view:
+        window = np.clip(np.nan_to_num(image.window_mask[seen], nan=0.0), 0, 1).astype(np.float32)
+        dimming *= 1 - window + window * np.float32(view_factor)
     dimmed = np.zeros(colour.shape, dtype=np.float32)
     clean = np.clip(np.nan_to_num(colour[seen], nan=0.0, posinf=0.0, neginf=0.0), 0, 1)
-    dimmed[seen] = srgb_encode(np.float32(max(factor, 0.0)) * srgb_decode(clean))
+    dimmed[seen] = srgb_encode(dimming[:, None] * srgb_decode(clean))
     return dimmed
 
 

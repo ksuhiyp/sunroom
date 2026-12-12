@@ -5944,3 +5944,74 @@ ground-tiles run in brackets; bar 1.0): `bedroom-view2` **0.509** (0.269), `exam
 noise), `example7-dof` 0.469 (0.225), `example7-low-sun` 0.414 (0.194), `example7-dusk` 0.361 (0.194), `example7-twilight`
 0.294 (0.146), `example7` 0.289 (0.194), `tiny-flat-35m2` 0.270 (0.071), `factory-house-view2` 0.242 (0.241),
 `modern-office-view2` 0.192 (0.189).
+
+### Part L measured (plugin 0.4.3, renderer 0.11.1)
+
+Task 17, 13 Dec 2026 (step L2′: the sun's turbidity 2.8, the cited clear sky's, was 6). Renderer 0.11.1 installed on Windows
+(`sunroom_render.__version__` "0.11.1"; 0.11.1 only hides the turbidity note in GPU Photo, it stays in `renderer.log`:
+`note: sky: the elevation factors are for turbidity 6; the package's is 2.8`). Plugin 0.4.3 built (`Sunroom-0.4.3.sh3p`,
+commit 5575bf4), not installed; `./gradlew build` passed. The baseline is part W's third run, `20261212-210121-window-view-3`
+(plugin 0.4.2, renderer 0.11.0).
+
+**Exports** (plugin 0.4.3, Task 13's three `ComparisonWinTest` runs: the pack, `-Dsunroom.compare.review=true`,
+`-Dsunroom.calibration=true`), copied out to `%LOCALAPPDATA%\Sunroom\compare\turbidity-export-20261213-013003\`: `all\` (the
+same 30 case ids as `window-export-20261212-195653\all\`) and `calib\` (the same 20). Every one of the 50 packages carries
+`environment.sun.turbidity` 2.8 (19 with the sun on, 31 with it off). `validate_package.py` on all 50: valid, 0 validator
+errors.
+
+**The scene check:** `scene_props.py dump` (this branch's `render-core/.venv`, run from each export root so the package names
+match) of the 11 night packages (`example7-night`, `modern-flat-night`, `modern-flat-night-ceiling-off`,
+`example7-lamps-night`, `alps-hotel-lamps-night`, and the review homes' `bedroom-night`, `bedroom-view2-night`,
+`factory-house-night`, `factory-house-view2-night`, `modern-office-night`, `modern-office-view2-night`) and the 20
+calibration packages, of Task 13's export and of this one, then `scene_props.py diff` with no `--allow`: **exit 1, 224
+differences, all in two packages**, `bedroom-night` (123) and `bedroom-view2-night` (101); the other 29 packages: no
+difference. No property names a turbidity in any dump (the night scenes' sun is off). The bedroom differences are the
+materials' numbering, not their content: each dump has 114 materials and the two sets are equal (as a multiset, texture names
+aside); every key outside `scene.materials.*`, `scene.textures.*` and `scene.objects.*.material` is equal. In the two
+`scene.glb` files the materials are in another order, while the (node name, material content, index count) multiset of every
+primitive is equal. **The bedroom export is not repeatable:** exporting the review homes a second time with the same plugin
+0.4.3 gave other `scene.glb` hashes for `bedroom-night`, `bedroom-view2` and `bedroom-view2-night` (`bedroom` the same), while
+`factory-house*` and `modern-office*` came out byte-equal. Task 13's check dumped only the five pack night packages, so it
+did not meet this.
+
+**RendererClientWinTest** again, the GPU idle (no compute process, 1 to 2 % load): 7 tests, 0 failures (two timing tests had
+failed in Task 16 while a game used the GPU).
+
+**The comparison run** `compare\20261213-014232-turbidity` (`compare.py --cases-root ...\turbidity-export-20261213-013003\all
+--tag turbidity`, Standard, no seed, 30 cases, 13 min, every case compared; 8.9 GB, 2.6 GB after the glb, exr, preview and
+lux copies were deleted). `compare.py --summary` (today's tunables): **48 marks fail against window-view-3's 46**. Passed
+there and fail now: `cw1:rent-A9` 0.194 → 0.304 (bar 0.25), `ex1:alps-hotel` 0.719 → 0.760 (bar 0.75),
+`whiteWall:factory-house` 184.0 → 178.6 (bar 180 to 225). Failed there and pass now: `tm5:tiny-flat-35m2` 1.93 → 2.57 (bar 2
+to 25). With `--previous ...\20261212-210121-window-view-3` no further mark fails (no `noise` or `nightW` mark).
+`skyBehindGlow:example7-pendant-day` passes (darker share 0.0012 → 0.0081, mask difference 0.0082 → 0.0117; bar 0.01 and
+0.05). Other marks whose figure moved by more than 2 % (pass unchanged): `cw1` (bar 0.25) `example7-low-sun` 1.072 → 2.485,
+`modern-flat` 1.620 → 0.940, `modern-flat-ceiling-off` 1.731 → 0.892, `alps-hotel` 0.390 → 0.512, `example7-dusk` 0.342 →
+0.396, `example7` 0.453 → 0.487, `bedroom` 1.209 → 1.297, `bedroom-view2` 0.037 → 0.070, `factory-house-view2` 0.149 → 0.126,
+`example7-pendant-day` 0.314 → 0.275, `tiny-flat-35m2` 0.904 → 0.844, `factory-house` 0.963 → 1.012, `example7-dof` 0.622 →
+0.650, `modern-office` 0.834 → 0.862, `modern-office-view2` 0.552 → 0.537, `example7-panorama` 0.424 → 0.411,
+`example7-lamps-day` 0.337 → 0.347; `ex1` (bar 0.75) `example7` 0.144 → 0.226, `example7-dof` 0.220 → 0.298,
+`example7-lamps-day` 0.029 → 0.112, `example7-panorama` −0.012 → 0.049, `example7-pendant-day` −0.106 → −0.027,
+`modern-office` 0.140 → 0.196, `modern-office-view2` 0.294 → 0.365, `factory-house-view2` 0.337 → 0.385, `example7-low-sun`
+−0.276 → −0.242, `bedroom-view2` −0.318 → −0.277, `factory-house` 0.679 → 0.705; `tm5` (bar 2 to 25) `example7-dof` 0.93 →
+0.50, `example7-low-sun` 1.72 → 1.29, `example7` 1.28 → 1.00, `rent-A9` 11.33 → 9.28, `example7-lamps-day` 6.08 → 5.00,
+`modern-office-night` 3.51 → 4.34, `modern-flat` 3.78 → 4.22, `modern-flat-ceiling-off` 3.86 → 4.28, `factory-house` 6.85 →
+7.28, `modern-office-view2` 12.93 → 13.86, `bedroom` 1.93 → 1.86, `modern-flat-night` 3.29 → 3.35, `alps-hotel` 23.31 → 22.82;
+`wallB` (min −8) `example7-low-sun` −0.26 → 2.71, `example7` −3.67 → −2.81, `example7-dusk` −6.65 → −6.33; `whiteWall` (180 to
+225) `modern-office` 174.6 → 179.4, `example7-pendant-day` 197.5 → 202.2, `example7-panorama` 217.3 → 221.7; `b:example7-night`
+0.332 → 0.320 (fails both).
+
+**The reference luminance:** `metered_luminance` of the golden day cases, window-view-3 → this run: `example7` 213.62 → 290.61
+(+0.44 EV), `modern-flat` 13.95 → 14.66 (+0.07 EV), `tiny-flat-35m2` 34.60 → 36.16 (+0.06 EV), `alps-hotel` 1,859.54 →
+2,176.17 (+0.23 EV); median 124.11 → **163.38**, **+0.40 EV against 124.09**. The day exposure moves by more than 0.1 EV:
+`tone.referenceLuminance` stays 124.09 until Suhayb decides.
+
+**Shade and sun** (the `cw6_boxes.json` boxes, mean linear `radiance` of `final.npz`, before white balance; no light groups,
+the comparison run has none): `example7` shade/sun luminance 0.087 → 0.073, B/R shade 0.400 → 0.383, sun 0.315 → 0.387;
+`example7-dof` 0.236 → 0.204, B/R shade 0.430 → 0.403, sun 0.335 → 0.376.
+
+**The two blind pages** (`wb_pairs.py build --today ...\20261212-210121-window-view-3 --new ...\20261213-014232-turbidity
+--cases example7-low-sun,tiny-flat-35m2,modern-office-view2 --seed 1213`): `compare\turbidity-pairs-20261213-shade\`
+(“Which picture shows the shade beside the sunlit floor more naturally?”) and `compare\turbidity-pairs-20261213-daylight\`
+(“Which picture's daylight looks more like a real day?”), each `look\verdicts.html`; each page shows its question three
+times and names neither run. The off-pack home is `modern-office-view2`, as in Task 14: the comparison run has no light
+groups, so the review day case with the most direct-sun floor is not measured. All three cases are in both runs.

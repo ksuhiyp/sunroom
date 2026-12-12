@@ -4,6 +4,7 @@ sees the sky picture through a window, tone.display paints the picture's colour,
 (LuxCore's archglass) is kept as a layer R, `sky_reflection`, and added back on top in display-linear light, as the glow
 is. The arithmetic on synthetic arrays, and CPU renders of the fixture room with a light panel behind the camera that the
 window glass reflects."""
+import io
 import math
 import shutil
 import subprocess
@@ -74,6 +75,25 @@ def run_cli(json_path, *extra):
                          capture_output=True, text=True, timeout=600)
     assert run.returncode == 0, run.stdout[-500:] + run.stderr[-500:]
     return json_path.parent
+
+
+def checker_picture(width=720, height=360, square=8):
+    """A textured sky picture (PNG bytes): a checker of light and dark squares 4 degrees across (about 8 px in the view at
+    128 x 96), the view's edges a smoothing guided by the image would trip on."""
+    light, dark = np.array((235, 235, 245)), np.array((40, 60, 120))
+    cells = (np.indices((height, width)) // square).sum(axis=0) % 2
+    pixels = np.where(cells[..., None] == 1, light, dark).astype(np.uint8)
+    out = io.BytesIO()
+    Image.fromarray(pixels).save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.fixture(scope="module")
+def checker_job(tmp_path_factory):
+    """The panel job's scene with the checker as its sky picture."""
+    path = fixturegen.make_package(tmp_path_factory.mktemp("checker"), window_glass=True, sky_texture=checker_picture(),
+                                   light_panel=PANEL_W, width=WIDTH, height=HEIGHT)
+    return run_cli(path, "--preset", "high", "--seed", "7")
 
 
 @pytest.fixture(scope="module")
@@ -185,9 +205,11 @@ def test_bright_object_reflects_in_the_pane(panel_job, tmp_path):
     np.testing.assert_array_equal(png_rgb(job / "final.png"), with_r)
 
 
-def test_reflection_adds_no_pane_grain(panel_job):
-    """Review Focus 1: the pane with nothing in front of it is no grainier with R than without (High, denoised)."""
-    image = LinearImage.load(panel_job / "final.npz")
+@pytest.mark.parametrize("job", ["panel_job", "checker_job"], ids=["flat sky", "checker sky"])
+def test_reflection_adds_no_pane_grain(job, request):
+    """Review Focus 1: the pane with nothing in front of it is no grainier with R than without (High, denoised), with the
+    flat test picture and with a checker (whose own edges dominate its pane noise: about 29 levels either way)."""
+    image = LinearImage.load(request.getfixturevalue(job) / "final.npz")
     _, empty = boxes(image)
     columns = np.flatnonzero(empty.any(axis=0))
     region = np.zeros_like(image.sky_mask)
@@ -199,6 +221,54 @@ def test_reflection_adds_no_pane_grain(panel_job):
     print(f"pane noise: with R {grain_with:.3f}, without {grain_without:.3f}")
     assert grain_with is not None and grain_without is not None
     assert grain_with <= grain_without + 1.0
+
+
+def test_the_view_is_not_stamped_onto_the_reflection(checker_job):
+    """The smoothing is guided by the image with the painted sky's own pattern divided out, so R in the empty pane does not
+    follow the checker: its means on the light squares and on the dark ones differ by less than 12 % of their mean
+    (measured on seeds 1 to 8: -4.8 to +8.5 %, of both signs, which is noise: the raw, unsmoothed R gave -11.9 to +6.7 %;
+    guided by the image's luminance alone, up to 17 %, the dark squares higher). Only pixels beyond the smoothing's reach
+    of the panel's reflection (two windows, 10 px, and 2 more) count: within it the halo lifts the dark squares more."""
+    image = LinearImage.load(checker_job / "final.npz")
+    _, empty = boxes(image)
+    edge = _column(_in_glass(fixturegen.LIGHT_PANEL[1], 0)[0])
+    far = empty & (np.arange(WIDTH)[None, :] + 0.5 < edge - 2 * sky_layers.REFLECTION_RADIUS_PX - 2)
+    painted = luminance(image.sky_colour)
+    light, dark = far & (painted > np.median(painted[far])), far & (painted <= np.median(painted[far]))
+    assert light.sum() >= 100 and dark.sum() >= 100
+    on_light, on_dark = luminance(image.sky_reflection[light]).mean(), luminance(image.sky_reflection[dark]).mean()
+    print(f"R on the light squares {on_light:.1f}, on the dark {on_dark:.1f}")
+    assert abs(on_light - on_dark) < 0.12 * (on_light + on_dark) / 2
+
+
+def test_smoothing_the_window_alone_equals_the_whole_frame():
+    """smooth_reflection works on the bounding box of the fully covered pixels: its result is that of the same guided
+    filter over the whole frame (worked out here)."""
+    rng = np.random.default_rng(5)
+    height, width, radius = 60, 80, 5
+    mask = np.zeros((height, width), dtype=np.float32)
+    mask[20:44, 30:70] = 1
+    mask[19, 30:70] = 0.4
+    reflection = np.where(mask[..., None] >= 1, rng.random((height, width, 3)) * 100, 0).astype(np.float32)
+    guide = (5000 + 1000 * rng.random((height, width, 3))).astype(np.float32)
+    colour = rng.random((height, width, 3)).astype(np.float32)
+    got = sky_layers.smooth_reflection(reflection, mask, guide, colour)
+    full = mask >= 1
+    count = np.maximum(sky_layers._box_sum(full.astype(np.float64), radius), 1)
+    def mean(values):
+        return sky_layers._box_sum(np.where(full, values, 0), radius) / count
+    y = tone.luminance(guide.astype(np.float64)) / np.maximum(tone.luminance(tone.srgb_decode(colour).astype(np.float64)),
+                                                             1e-3)
+    y_mean, eps = mean(y), (sky_layers.REFLECTION_EDGE_SHARE * float(np.median(y[full]))) ** 2 + 1e-30
+    variance = mean(y * y) - y_mean * y_mean
+    expected = np.zeros_like(reflection)
+    for channel in range(3):
+        r = reflection[..., channel].astype(np.float64)
+        a = (mean(y * r) - y_mean * mean(r)) / (np.maximum(variance, 0) + eps)
+        smoothed = mean(a) * y + mean(mean(r) - a * y_mean)
+        expected[..., channel][full] = np.maximum(smoothed[full], 0)
+    np.testing.assert_allclose(got, expected, rtol=1e-5, atol=1e-4)
+    assert not got[~full].any()
 
 
 def test_tinted_glass_leaves_the_tint_out_of_the_reflection(tmp_path):

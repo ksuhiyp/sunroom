@@ -706,7 +706,7 @@ def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_p
     The coverage inside the pane is 1 and the transmission layer holds the glass's; the physical variant
     (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D)). Since Plan 9 (MT7) the glass's reflection R is added over the painted
     sky: the colour is checked on the image without it, the grain on the image with it (measured over eight seeds for each
-    glass: at most 0.22, 0.28 and 0.42 at -1, 0 and +1 EV)."""
+    glass: at most 0.25, 0.29 and 0.42 at -1, 0 and +1 EV)."""
     folder = tmp_path / "job"
     path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
                    glass_colour=glass)

@@ -808,14 +808,14 @@ def _sky_fields(sky: SkyLayers | None) -> dict[str, np.ndarray | None]:
 def _reflection(sky: SkyLayers | None, raw: np.ndarray, image: np.ndarray) -> np.ndarray | None:
     """LinearImage's `sky_reflection` (sky_layers.sky_reflection, averaged by sky_layers.smooth_reflection; None without sky
     layers) of the raw film `raw` (top row first, never denoised: a preview's or a final's RGB) and `sky`'s S as
-    read_sky_layers read it, before any rebase; `image` (the image's radiance, denoised when the final is) guides the
-    smoothing. Where
+    read_sky_layers read it, before any rebase; `image` (the image's radiance, denoised when the final is), over the
+    painted sky (`sky.colour`), guides the smoothing. Where
     a lamp's glowing glass is before the sky the radiance is RGB - G, as the rebase's is (BL-001): S there is that already,
     so R is 0 there."""
     if sky is None:
         return None
     return smooth_reflection(sky_reflection(sky.mask, sky.radiance, raw if sky.glow is None else raw - sky.glow, None),
-                             sky.mask, image)
+                             sky.mask, image, sky.colour)
 
 
 def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False, *,

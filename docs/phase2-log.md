@@ -5706,19 +5706,38 @@ R is 0 there.
 samples, denoised) the pane noise at +1 EV was 5.37 levels with raw R (0.17 without R; `checks.paneNoiseMax` 1.0). A plain box
 mean over the fully covered pixels gave 1.61, 1.15 and 0.86 at radius 1, 2, 3 on one seed, but up to 1.29 (3) and 1.10 (5)
 over eight seeds of each glass, and it blurs a bright reflection into the pane beside it. So R is smoothed by a guided filter
-(He, Sun and Tang 2010) over the fully covered pixels, its guide the image's luminance (denoised for a denoised final), radius
-5, eps (0.1 × the pane's median luminance)² (`sky_layers.smooth_reflection`, `REFLECTION_RADIUS_PX`,
-`REFLECTION_EDGE_SHARE`; ledger group 3). Over eight seeds of each glass the pane noise is at most 0.22, 0.28 and 0.42 at −1, 0
-and +1 EV. A reflection the image shows keeps its edge (within a pixel), with a soft halo on its dim side within 10 px.
+(He, Sun and Tang 2010) over the fully covered pixels, radius 5, eps (0.1 × the guide's median)² (`sky_layers.smooth_reflection`,
+`REFLECTION_RADIUS_PX`, `REFLECTION_EDGE_SHARE`; ledger group 3, measured on this fixture only and re-measured on the pack at
+Task 13). A reflection the image shows keeps its edge (within a pixel), with a soft halo on its dim side within 10 px.
 
-**The panel and the split where the glass tints S** (spec §3.1, step 5; luminance means, High, seed 7, denoised):
+**The guide, fix round 1 (textured sky).** Guided by the image's luminance alone, a textured view leaks into R: with a checker
+sky picture (light and dark squares 4° across, about 8 px; `test_sky_reflection.checker_picture`), R in the empty pane, beyond
+the panel's halo, was up to 17 % higher on the dark squares than on the light ones (seed 3; 2 to 3 % on seeds 1 and 2), and
+within the halo 10 to 15 % on every seed. The guide is now the image's luminance divided by the painted sky's (the sky layers'
+colour, linear, floored at 1e-3): beyond the halo the two means differ by −4.8 to +8.5 % over seeds 1 to 8, of both signs, as
+the unsmoothed R's do (−11.9 to +6.7 %): noise, not the pattern (bar in the test: 12 %); within the halo the dark squares are
+still lifted more. The checker pane's noise, dominated by the picture's own edges, is 28.48 with R and 29.23 without (bar:
+without + 1.0). Over eight seeds of each flat-sky glass the pane noise is at most 0.25, 0.29 and 0.42 at −1, 0 and +1 EV (two runs).
+
+**Cost.** The filter runs on the bounding box of the fully covered pixels grown by its radius (the same result as over the
+whole frame, `test_smoothing_the_window_alone_equals_the_whole_frame`): one call on synthetic arrays with a window of 15 % of
+the frame takes 22 ms at 1024 × 768 and 320 ms at 3840 × 2160 (Ryzen 9 5900X, one thread of NumPy), once per preview and once
+for the final.
+
+**Evidence.** (a) On the panel fixture (128 × 96, High, seed 7, undenoised), none of the 759 fully covered pane pixels has raw
+RGB − S below 0 in any channel before the clamp (smallest 10.4; S about 6,420): the subtraction is sample for sample. (b) With
+the room's floor, walls and ceiling at albedo 0 and no panel, the empty pane's R is 3.9 on average over the whole pane (largest
+28.9) against S 6,369: 0.06 % of the sky, what the glass reflects when the room reflects nothing.
+
+**The panel and the split where the glass tints S** (spec §3.1, step 5; luminance means, High, seed 7, denoised; S from the
+undenoised render):
 
 | glass | R, empty pane | R, panel's reflection | S, empty pane (raw) | R / S, empty pane | pane noise, empty pane, with / without R | toned panel box, with / without R |
 | --- | --- | --- | --- | --- | --- | --- |
-| clear (1, 1, 1) | 149.8 | 4,159.8 | 6,388.1 | 0.023 | 0.21 / 0.17 | 253.2 / 135.1 |
-| tinted (0.7, 0.85, 0.8) | 140.5 | 4,316.2 | 5,282.5 | 0.027 | 0.21 / 0.17 | 254.2 / 133.0 |
+| clear (1, 1, 1) | 148.8 | 4,054.6 | 6,388.1 | 0.023 | 0.22 / 0.17 | 253.1 / 135.1 |
+| tinted (0.7, 0.85, 0.8) | 139.4 | 4,177.7 | 5,282.5 | 0.026 | 0.22 / 0.17 | 254.1 / 133.0 |
 
 The empty pane's R is the room's reflection, the same with and without the tint (the tinted glass's is 6 % lower, and not in
-the tint's hue: RGB 155.6, 136.0, 140.1 against the clear glass's 174.6, 142.4, 150.1), so the tint did not leak into R; it is
-under the 5 % of S that would have stopped the task. The panel's reflection is 28 times the empty pane's (bar: 10). The GPU
-figure for `example7-pendant-day`'s `p7-door-shine` box is deferred to Task 13, after the renderer is installed.
+the tint's hue: RGB 152.9, 135.3, 139.8 against the clear glass's 171.2, 142.0, 149.7), so the tint did not leak into R; it is
+under the 5 % of S that would have stopped the task. The panel's reflection is 27 to 30 times the empty pane's (bar: 10). The
+GPU figure for `example7-pendant-day`'s `p7-door-shine` box is deferred to Task 13, after the renderer is installed.

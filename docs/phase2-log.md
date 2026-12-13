@@ -6225,7 +6225,19 @@ last run that passes is `20261207-155642-settings-base` (renderer 0.9.0, no `gla
 the first that fails is `20261209-010800-wp-control` (the white point work of renderer 0.10.0, with the glass layer; share 0.13 and 0.14), after `acf61d9` (8 Dec, BL-157) made the
 check leave pixels seen through glass out. The box is the sunlit paving seen through the garden door's glass (glass covers 64 % of the
 box on 9 Dec and 74 % on the runs of 12 and 13 Dec); with glass counted the share is still 0.63 to 0.67 on
-every run, so the paving did not move and the sun patch is as it was: the check and the box disagree. Nothing changed here; BL-187.
+every run, so the paving did not move and the sun patch is as it was: the check and the box disagree (BL-187, fixed below).
+
+**BL-187's fix (final review, 13 Dec).** The final review raised BL-187 to P1: it broke a check that worked, and `verdict_page.py`
+exits before writing `verdicts.html` on a failed box, so the gate would fall back to rule-first eye questions. `acf61d9` left glass out so
+that a box meant for the room is not passed by what lies outside (“its sunlit lawn is no sun patch”); `ls-sunlight` asks about that
+outside on purpose (“the sunlit paving outside”), and the eye sees it through the glass. So the fix is a box option, not a change to the
+kind: a `wall-white` or `sun-patch` box with `"throughGlass": true` counts the pixels seen through glass (`subject_check.subject_share`,
+validated by `eye_questions.py`), the sun patch's threshold stays the room's (`sunPatchFactor` times the median direct light off the sky
+and the glass), and every other box of both banks still leaves glass out. `ls-sunlight`'s box A and its beside box take the flag; the crop
+on `example7-low-sun` (looked at on 13 Dec) is the sunlit paving and the pool's edge through the door. On `20261213-114808-turbidity-ref`
+the boxes read 0.64 and 0.67, and `eye_questions.py check` exits 0 with the main bank and with `--bank plugin/tools/eye_questions_small.json`.
+Tests: `test_AC_41_2_a_through_glass_box_counts_what_the_glass_shows`, `test_AC_41_2_check_bank_reads_a_boxs_through_glass_flag`
+(`test_subject_check.py`) and `test_AC_41_2_through_glass_is_a_bool_on_a_kind_that_leaves_glass_out` (`test_eye_questions.py`).
 
 **What stays.** P2-9 is done with this section: LT1 and IQ8 pass, IQ4 is reworded and asked again at the gate, TH-50 is accepted at
 today's figures. BL-131 closes on Claude's look, as its own note says (the High render of 12 Dec). The gate is next.

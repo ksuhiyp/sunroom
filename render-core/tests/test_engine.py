@@ -1687,9 +1687,11 @@ def test_BL_165_the_cited_suns_turbidity_note_is_in_renderer_log_not_in_done_not
     done, _, _ = render(picture_package_at_turbidity(folder, cited), probe, cache=cache, device="cpu", denoise=False)
     assert done["type"] == "done", done
     assert done["notes"] == []
+    assert done["sceneReused"] is False
     assert logged(folder, note.format(table=table, turbidity=cited))
     again, _, _ = render(folder / "room.sh3d_render.json", probe, cache=cache, device="cpu", denoise=False)
     assert again["type"] == "done" and again["notes"] == [], again
+    assert again["sceneReused"] is True, "the second job is of the kept scene, not a rebuilt one"
     assert logged(folder, note.format(table=table, turbidity=cited))  # the kept scene's job, its log written anew
 
     folder = tmp_path / "other"

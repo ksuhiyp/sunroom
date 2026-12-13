@@ -140,6 +140,11 @@ def _check_boxes(where: str, boxes, errors: list[str], subjects=subject_check.KI
             labels.add(label)
         if entry.get("subject") not in subjects:
             errors.append(f"{name} has an unknown subject {entry.get('subject')!r}")
+        if "throughGlass" in entry:
+            if not isinstance(entry["throughGlass"], bool):
+                errors.append(f"{name}: throughGlass must be true or false, not {entry['throughGlass']!r}")
+            elif entry.get("subject") not in subject_check.GLASS_KINDS:
+                errors.append(f"{name}: throughGlass is only for {', '.join(subject_check.GLASS_KINDS)}")
         seen = entry.get("seen")
         if seen is not None and not (isinstance(seen, str) and _DATE.fullmatch(seen) and _valid_date(seen)):
             errors.append(f"{name}: seen must be null or YYYY-MM-DD, not {seen!r}")

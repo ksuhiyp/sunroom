@@ -351,6 +351,20 @@ def test_AC_41_2_subject_must_be_a_known_kind():
     assert "wall-white" in eye_questions.subject_check.KINDS
 
 
+def test_AC_41_2_through_glass_is_a_bool_on_a_kind_that_leaves_glass_out():
+    """BL-187: `throughGlass` is true or false, and only on wall-white or sun-patch (the kinds that leave glass out)."""
+    bank = make_bank()
+    question(bank, "p1-sun")["boxes"][0]["throughGlass"] = True
+    eye_questions.validate_bank(bank, RULES, CRITERIA)
+    question(bank, "p1-sun")["boxes"][0]["throughGlass"] = "yes"
+    lines = problems(bank)
+    assert len(lines) == 1 and "p1-sun" in lines[0] and "throughGlass" in lines[0]
+    bank = make_bank()
+    question(bank, "p2-mirror")["boxes"][0]["throughGlass"] = True
+    lines = problems(bank)
+    assert len(lines) == 1 and "p2-mirror" in lines[0] and "throughGlass" in lines[0]
+
+
 def test_AC_41_2_every_problem_is_listed_not_only_the_first():
     bank = make_bank()
     question(bank, "p1-wall")["text"] = "CW1: the wall"

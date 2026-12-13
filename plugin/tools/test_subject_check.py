@@ -278,3 +278,38 @@ def test_the_glass_layer_is_passed_on(tmp_path):
         kept = dict(old)
     np.savez(tmp_path / "kitchen" / "gpu" / "measure.npz", **kept, glass=glazed.glass)
     np.testing.assert_array_equal(subject_check.load_layers(tmp_path / "kitchen").glass, glazed.glass)
+
+
+def test_AC_41_2_a_through_glass_box_counts_what_the_glass_shows():
+    """BL-187: a box whose question is about what lies behind the glass (`throughGlass`, the sunlit paving outside the
+    garden door) counts the pixels seen through it, as the eye does; the sun patch's threshold stays the room's, so the
+    paving must still be sunlit against the room's own light, and a box without the flag leaves glass out (BL-157)."""
+    glazed = layers()
+    glazed.glass = np.zeros((HEIGHT, WIDTH), dtype=np.float32)
+    glazed.glass[:, : WIDTH // 2] = 1.0
+    direct = np.ones((HEIGHT, WIDTH, 3), dtype=np.float32)
+    direct[:, : WIDTH // 4] = 10.0  # the paving, sunlit, through the glass
+    glazed.direct = direct
+    paving, shade = [0, 0, 16, 48], [16, 0, 32, 48]  # both through glass; only the first sunlit
+    assert subject_check.subject_share("sun-patch", glazed, paving, VALUES) == 0.0
+    assert subject_check.subject_share("sun-patch", glazed, paving, VALUES, through_glass=True) == 1.0
+    assert subject_check.subject_share("sun-patch", glazed, shade, VALUES, through_glass=True) == 0.0
+    assert subject_check.subject_share("wall-white", glazed, [0, 0, 64, 48], VALUES, through_glass=True) == 1.0
+    # the threshold leaves the glass out either way: 4 x the median of the unglazed half (1.0), not of the whole frame
+    assert subject_check._sun_threshold(glazed, VALUES) == pytest.approx(4.0)
+
+
+def test_AC_41_2_check_bank_reads_a_boxs_through_glass_flag(tmp_path):
+    write_case(tmp_path, "kitchen")
+    folder = tmp_path / "kitchen" / "gpu"
+    with np.load(folder / "measure.npz") as old:
+        kept = dict(old)
+    kept["direct"][:, : WIDTH // 4] = 10.0
+    glass = np.zeros((HEIGHT, WIDTH), dtype=np.float32)
+    glass[:, : WIDTH // 2] = 1.0
+    np.savez(folder / "measure.npz", **kept, glass=glass)
+    outside = {"label": "A", "box": [0, 0, 16, 48], "subject": "sun-patch", "seen": None}
+    report = subject_check.check_bank(bank_with([outside]), tmp_path)
+    assert [entry["label"] for entry in report["failed"]] == ["A"]
+    report = subject_check.check_bank(bank_with([{**outside, "throughGlass": True}]), tmp_path)
+    assert report == {"failed": [], "toLook": []}

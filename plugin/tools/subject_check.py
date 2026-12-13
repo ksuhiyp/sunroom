@@ -7,7 +7,9 @@ LOOKED kind has no layer to read: `check_bank` lists those boxes whose `seen` is
 
 The layers are a case folder's `gpu/final.npz` (the image's size and the sky mask), `gpu/measure.npz` (the raw film's
 `direct`, `albedo` and `emission`) and its package `gpu/*.sh3d_render.json` (`environment.sun.enabled`: a frame with the
-sun off has no sun patch, whatever its `direct` layer shows). A box with x0 < 0 wraps round a panorama's edges as
+sun off has no sun patch, whatever its `direct` layer shows). Pixels seen through glass (measure.npz's `glass` layer)
+are not the room's and do not count for `wall-white` or `sun-patch` (BL-157), unless the box says `"throughGlass": true`:
+its question asks about what lies behind the glass, which the eye sees through it (BL-187). A box with x0 < 0 wraps round a panorama's edges as
 `look_pages.crop` does (BL-096); a box that does not fit the case's real image fails rather than being clipped."""
 import json
 from dataclasses import dataclass
@@ -19,6 +21,7 @@ MEASURED = ("window-view", "lamp-lit", "wall-white", "sun-patch")
 LOOKED = ("wall", "floor", "glass", "mirror", "metal", "wood", "fabric", "sheer-curtain", "lamp-unlit", "shade", "plant",
           "brick", "shadow-contact", "ceiling-join", "dark-corner", "whole-frame")
 KINDS = MEASURED + LOOKED
+GLASS_KINDS = ("wall-white", "sun-patch")  # the measured kinds that leave glass out, and so may take `throughGlass`
 
 SKY = 0.5  # a pixel with sky_mask at least this shows the sky (the same line the look checks draw)
 GLASS = 0.5  # a pixel with the glass layer at least this is seen through glass (whitePoint.covered's line, BL-157)
@@ -107,16 +110,19 @@ def _fits(box, size: tuple[int, int]) -> bool:
     return -width <= x0 < x1 <= width and 0 <= y0 < y1 <= height
 
 
-def subject_share(kind: str, layers: Layers, box: list[int], values: dict) -> float:
+def subject_share(kind: str, layers: Layers, box: list[int], values: dict, through_glass: bool = False) -> float:
     """The share of the box's pixels that show `kind`, 0 to 1 (`values` is the bank's `subjectCheck`). Only a MEASURED
     kind has a measure; a LOOKED one raises ValueError. A box that does not fit the image shows nothing (0.0), it is
     not clipped. `sun-patch` needs the package's sun on and some direct light, so a frame with the sun off has none,
-    whatever its `direct` layer shows."""
+    whatever its `direct` layer shows. `wall-white` and `sun-patch` leave pixels seen through glass out, unless
+    `through_glass` (the box's `throughGlass`: its question is about what lies behind the glass, BL-187); the sun
+    patch's threshold is the room's either way (`_sun_threshold`)."""
     if kind not in MEASURED:
         raise ValueError(f"{kind!r} is not a measured kind ({', '.join(MEASURED)}): it is looked at, not measured")
     if not _fits(box, layers.size):
         return 0.0
     sky = _part(_sky(layers), box)
+    room = np.ones_like(sky) if through_glass else ~_part(_glass(layers), box)  # the pixels that may count
     if kind == "window-view":
         return _share(sky)
     if kind == "lamp-lit":
@@ -125,11 +131,11 @@ def subject_share(kind: str, layers: Layers, box: list[int], values: dict) -> fl
         albedo = _part(layers.albedo, box)
         white = ((_luma(albedo) >= values["whiteAlbedoMin"])
                  & (albedo.max(axis=-1) - albedo.min(axis=-1) <= values["whiteChromaMax"]))
-        return _share(white & ~sky & ~_part(_glass(layers), box))
+        return _share(white & ~sky & room)
     if not layers.sun:
         return 0.0
     direct = _luma(_part(layers.direct, box))
-    return _share((direct > 0) & (direct >= _sun_threshold(layers, values)) & ~_part(_glass(layers), box))
+    return _share((direct > 0) & (direct >= _sun_threshold(layers, values)) & room)
 
 
 def _whole_frame_share(layers: Layers, box) -> float:
@@ -181,7 +187,7 @@ def check_bank(bank: dict, run: Path) -> dict:
                 share = _whole_frame_share(layers, entry["box"])
                 failing = share < 1.0
             else:
-                share = subject_share(kind, layers, entry["box"], values)
+                share = subject_share(kind, layers, entry["box"], values, bool(entry.get("throughGlass", False)))
                 failing = share < values["shareMin"]
             if failing:
                 outcome[index] = {**where, "share": share, **({} if fits else {"reason": "outside the image"}),

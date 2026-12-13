@@ -23,7 +23,7 @@ Every GPU column is re-toned from the same render, `<run>/<case>/gpu/final.npz` 
 - **the other curve** (`other`: AgX while PBR Neutral ships, and the other way round): `auto` with the curve that does
   not ship, shown on the colour rules. The curve round (curve-round.html) showed AgX and PBR Neutral exposed so that
   scene mid-grey landed on AgX's code (tone.neutral_matching_ev), since the brighter image tends to win an A/B;
-- **GPU new at D = 0**: `auto` without white balance, for CW5 and LuxCore's warm turbidity-6 sun, which white balance
+- **GPU new at D = 0**: `auto` without white balance, for CW5 and LuxCore's warm sun, which white balance
   would hide.
 
 The pages' toggle shows each column at its automatic exposure (as GPU Photo shows it) or at one fixed exposure that

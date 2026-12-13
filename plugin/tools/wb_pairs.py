@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Blind today-or-new pairs of the white point (Phase 2 Plan 9, BL-158; plan 2026-12-08 Task 8).
 
-    wb_pairs.py build --today RUN --new RUN --cases A,B,... --out FOLDER [--seed N]
+    wb_pairs.py build --today RUN --new RUN --cases A,B,... --out FOLDER [--seed N] [--text QUESTION]
     wb_pairs.py answers FILE --out FOLDER
 
 `build` copies each case's `gpu/final.png` of the two comparison runs into FOLDER (the new run's as `<case>/gpu/`, today's
@@ -9,7 +9,8 @@ as `<case>/default/`), writes a settings-mode bank (`eye_questions.validate_sett
 whole frame, no rule and no side named) as `FOLDER/bank.json` and builds the page with `verdict_page.py`:
 `FOLDER/look/verdicts.html`, the key (which side is the new render) in `FOLDER/look/verdicts-key.json`. The page
 downloads `answers-<FOLDER name>.json`. `answers` reads that file through the key into `FOLDER/picks.json`, one pick per
-case: `new`, `today`, `same` or `none` (can't see, not sure)."""
+case: `new`, `today`, `same` or `none` (can't see, not sure). `--text` is the question the page asks (default `TEXT`):
+it says what to look at, never which side is which."""
 import argparse
 import json
 import shutil
@@ -30,9 +31,9 @@ class PairsError(Exception):
     pass
 
 
-def build(today: Path, new: Path, cases: list[str], out: Path, seed: int | None = None) -> Path:
-    """Writes the pairs and the page into `out` (module docstring); returns the bank's path. PairsError, with nothing
-    written, when `out` exists, a case is missing from a run or the bank does not validate."""
+def build(today: Path, new: Path, cases: list[str], out: Path, seed: int | None = None, text: str = TEXT) -> Path:
+    """Writes the pairs and the page into `out` (module docstring), asking `text`; returns the bank's path. PairsError,
+    with nothing written, when `out` exists, a case is missing from a run or the bank does not validate."""
     today, new, out = Path(today), Path(new), Path(out)
     if out.exists():
         raise PairsError(f"{out} exists: choose another folder")
@@ -48,7 +49,7 @@ def build(today: Path, new: Path, cases: list[str], out: Path, seed: int | None 
         with Image.open(sources[case][0]) as image:
             width, height = image.size
         pictures.append({"id": f"pair-{index:02d}", "case": case, "title": TITLE, "questions": [
-            {"id": case, "kind": "pair", "against": eye_questions.SETTINGS_AGAINST, "text": TEXT,
+            {"id": case, "kind": "pair", "against": eye_questions.SETTINGS_AGAINST, "text": text,
              "boxes": [{"label": "A", "box": [0, 0, width, height], "subject": eye_questions.FRAME}]}]})
     bank = {"run": out.name, "mode": eye_questions.SETTINGS_MODE, "pictures": pictures}
     try:
@@ -110,6 +111,7 @@ def main(argv=None) -> int:
     made.add_argument("--cases", required=True)
     made.add_argument("--out", required=True)
     made.add_argument("--seed", type=int)
+    made.add_argument("--text", default=TEXT)
     read = commands.add_parser("answers")
     read.add_argument("file")
     read.add_argument("--out", required=True)
@@ -117,7 +119,7 @@ def main(argv=None) -> int:
     try:
         if args.command == "build":
             bank = build(compare.local_path(args.today), compare.local_path(args.new), args.cases.split(","),
-                         compare.local_path(args.out), args.seed)
+                         compare.local_path(args.out), args.seed, args.text)
             print(json.dumps({"bank": str(bank), "page": compare.windows_path(bank.parent / "look" / "verdicts.html")}))
         else:
             print(json.dumps(answers(compare.local_path(args.file), compare.local_path(args.out))))

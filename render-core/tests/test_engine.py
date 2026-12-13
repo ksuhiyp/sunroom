@@ -300,7 +300,7 @@ def test_a_stop_between_textures_ends_loading(tmp_path, probe, monkeypatch):
     run_cpu(package(tmp_path / "other", sun=False), probe, cache)
     real = engine.build_scene
 
-    def build_scene(pkg, work, config, should_stop, light_groups=False):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
         def stop_at_a_texture():
             checks.append(None)
             if len(checks) == STOP_AT_TEXTURE:
@@ -704,7 +704,9 @@ def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_p
     level (`checks.paneNoiseMax`; measured 0.17). Before the fix the coverage was the glass's 0.6, and the composite put
     the glass's undenoised reflection back at weight 0.4: 4.3 levels of grain, the pane at 62 % of the picture's levels.
     The coverage inside the pane is 1 and the transmission layer holds the glass's; the physical variant
-    (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D))."""
+    (tone.GLASS_DIMS_THE_SKY) shows srgb(T x lin(D)). Since Plan 9 (MT7) the glass's reflection R is added over the painted
+    sky: the colour is checked on the image without it, the grain on the image with it (measured over eight seeds for each
+    glass: at most 0.25, 0.29 and 0.42 at -1, 0 and +1 EV)."""
     folder = tmp_path / "job"
     path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
                    glass_colour=glass)
@@ -717,10 +719,16 @@ def test_AC_12_3_a_pane_of_real_glass_shows_the_pictures_hue_without_grain(tmp_p
     assert image.sky_mask[pane].min() == 1.0  # the coverage, not the glass's transmission
     assert image.sky_transmission[pane] == pytest.approx(max(glass), abs=0.05)
     picture = picture_seen(path)[pane]
+    reflection = image.sky_reflection
+    assert reflection is not None
     for exposure in (-1.0, 0.0, 1.0):
         rgb = tone.display(image, exposure, TUNABLES)[0]
-        assert np.abs(rgb[pane] - through_glass(glass, picture)).max() <= 2, exposure
         assert clean_check.pane_noise(rgb, image.sky_mask) <= TUNABLES["checks"]["paneNoiseMax"], exposure
+        image.sky_reflection = None
+        rgb = tone.display(image, exposure, TUNABLES)[0]
+        image.sky_reflection = reflection
+        assert np.abs(rgb[pane] - through_glass(glass, picture)).max() <= 2, exposure
+    image.sky_reflection = None
     monkeypatch.setattr(tone, "GLASS_DIMS_THE_SKY", True)
     rgb = tone.display(image, 0.0, TUNABLES)[0]
     passes = image.sky_transmission[pane][:, None] * np.asarray(glass) / max(glass)
@@ -734,13 +742,16 @@ def test_AC_12_3_small_panes_between_mullions_show_the_picture_without_grain(tmp
     and every pane pixel kept the raw, noisy mark as its coverage (0.4 to 0.7 for a coverage of 1). Now the pixels with
     no bar beside them are fully covered and show the picture's colour within 2 levels at -1, 0 and +1 EV; the rim
     pixels the sky covers in part lie between the bar beside them and the picture's colour (no halo, no dark speck),
-    within 3 levels."""
+    within 3 levels. Since Plan 9 (MT7) the glass's reflection is added over the painted sky; these are checked without it
+    (test_sky_reflection checks it)."""
     folder = tmp_path / "job"
     path = package(folder, {"haltSamples": 64, "haltTime_s": None}, sky_texture=sky_picture(), width=128, height=96,
                    glass_colour=(0.6, 0.6, 0.6), mullions=(8, 4))
     done, _, _ = render(path, probe, device="cpu", denoise=True)
     assert done["type"] == "done", done
     image = LinearImage.load(folder / "final.npz")
+    assert image.sky_reflection is not None
+    image.sky_reflection = None
     full = image.sky_mask == 1
     assert full.sum() >= 100, int(full.sum())
     picture = picture_seen(path)[full]
@@ -1212,7 +1223,7 @@ def test_unwritable_lux_folder_is_internal_not_bad_scene(tmp_path, probe):
     (ValueError("negative dimensions"), "bad-scene"),
 ])
 def test_build_scene_failures_map_to_their_error_code(tmp_path, probe, monkeypatch, failure, code):
-    def build_scene(pkg, work, config, should_stop, light_groups=False):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
         raise failure
 
     monkeypatch.setattr(engine, "build_scene", build_scene)
@@ -1434,7 +1445,7 @@ def test_a_failed_build_leaves_the_shared_cache_empty(tmp_path, probe, monkeypat
     run_cpu(package(tmp_path / "kept"), probe, cache)
     assert cache.fingerprint is not None
 
-    def build_scene(pkg, work, config, should_stop, light_groups=False):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
         raise RuntimeError("Wrong triangle count")
 
     monkeypatch.setattr(engine, "build_scene", build_scene)
@@ -1645,6 +1656,55 @@ def test_AC_16_2_a_spherical_job_writes_exactly_its_packages_size(tmp_path, prob
 def sky_layer_fields(image):
     """LinearImage's sky layers, by name (None: absent)."""
     return {name: getattr(image, name) for name in ("sky_mask", "sky_colour", "sky_radiance", "sky_transmission", "sky_glow")}
+
+
+def picture_package_at_turbidity(folder, turbidity):
+    """A day package with a sky picture whose sun's turbidity is `turbidity` (fixturegen writes 6)."""
+    path = package(folder, glass=False, sky_texture=sky_picture())
+    render = json.loads(path.read_text(encoding="utf-8"))
+    render["environment"]["sun"]["turbidity"] = turbidity
+    path.write_text(json.dumps(render), encoding="utf-8")
+    return path
+
+
+def test_BL_165_the_cited_suns_turbidity_note_is_in_renderer_log_not_in_done_notes(tmp_path, probe):
+    """Renderer 0.11.1 (Suhayb, 13 Dec 2026): a day job with a sky picture whose sun's turbidity is `sky.sunTurbidity`, the
+    cited value plugin 0.4.3 exports, says nothing in `done.notes` (GPU Photo shows them) and puts the elevation factors'
+    turbidity note in renderer.log; a turbidity that is neither the cited value nor the factors' (6) still gets the note in
+    `done.notes`; the factors' own turbidity gets none. A second job of the kept scene logs the note again (its log is its
+    own)."""
+    cited = TUNABLES["sky"]["sunTurbidity"]
+    table = TUNABLES["sky"]["elevationFactorsTurbidity"]
+    other = 4.3
+    assert other not in (cited, table)
+    note = scene_loader.SKY_TURBIDITY_NOTE
+
+    def logged(folder, text):
+        return any(text in line for line in log_lines(folder))
+
+    cache = SceneCache()
+    folder = tmp_path / "cited"
+    done, _, _ = render(picture_package_at_turbidity(folder, cited), probe, cache=cache, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == []
+    assert done["sceneReused"] is False
+    assert logged(folder, note.format(table=table, turbidity=cited))
+    again, _, _ = render(folder / "room.sh3d_render.json", probe, cache=cache, device="cpu", denoise=False)
+    assert again["type"] == "done" and again["notes"] == [], again
+    assert again["sceneReused"] is True, "the second job is of the kept scene, not a rebuilt one"
+    assert logged(folder, note.format(table=table, turbidity=cited))  # the kept scene's job, its log written anew
+
+    folder = tmp_path / "other"
+    done, _, _ = render(picture_package_at_turbidity(folder, other), probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == [note.format(table=table, turbidity=other)]
+    assert not logged(folder, note.format(table=table, turbidity=other))
+
+    folder = tmp_path / "table"
+    done, _, _ = render(picture_package_at_turbidity(folder, table), probe, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    assert done["notes"] == []
+    assert not logged(folder, "sky: the elevation factors")
 
 
 def test_BL_008_a_lens_the_sky_code_does_not_know_gets_no_sky_layers_and_a_note(tmp_path, probe, monkeypatch):

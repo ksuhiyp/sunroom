@@ -18,6 +18,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URL;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.GregorianCalendar;
 import java.util.TimeZone;
 import org.junit.jupiter.api.Tag;
@@ -325,11 +326,31 @@ class SunSkyTest {
 
   @Test
   @Tag("AC-17-1")
-  void AC_17_1_turbidityIsSunflowsSixAndGainIsOne() {
+  void AC_17_1_gainIsOne() {
     SunSkyInfo info = at(exampleCompass(), localTime(2026, 6, 21, 12, 0));
 
-    assertEquals(6, info.turbidity(), 0, "PR:531");
     assertEquals(1, info.gain(), 0);
+  }
+
+  /**
+   * BL-165, step L2': the sun's turbidity is {@code sky.sunTurbidity} of config/tunables.json, the cited clear sky's,
+   * not SunFlow's 6 (PR:531). Day or night, whatever the sky mode: the package carries it either way.
+   */
+  @Test
+  @Tag("AC-17-1")
+  void turbidityComesFromTheConfig() throws IOException {
+    double configured = tunable("sky", "sunTurbidity");
+    long noon = localTime(2026, 6, 21, 12, 0);
+
+    assertEquals(configured, at(exampleCompass(), noon).turbidity(), 0, "by day, the physical sky");
+    assertEquals(configured, SunSky.compute(exampleCompass(), observerCamera(noon), skyTexture(0), DEFAULT_LIGHT_COLOR,
+        GROUND_COLOR, config).turbidity(), 0, "by day, a sky texture");
+    assertEquals(configured, at(exampleCompass(), localTime(2026, 6, 21, 23, 0)).turbidity(), 0, "at night");
+
+    double other = configured + 1.5;
+    ExportConfig changed = config.withOverrides(Collections.singletonMap("sky.sunTurbidity", Double.toString(other)));
+    assertEquals(other, SunSky.compute(exampleCompass(), topCamera(noon), null, DEFAULT_LIGHT_COLOR, GROUND_COLOR,
+        changed).turbidity(), 0, "read from the config, not a constant that happens to match");
   }
 
   private static double[] toDouble(float[] values) {

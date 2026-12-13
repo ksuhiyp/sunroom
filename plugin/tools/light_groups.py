@@ -46,6 +46,7 @@ import struct
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -478,17 +479,18 @@ def log(message: str) -> None:
     print(f"light_groups: {message}", file=sys.stderr, flush=True)
 
 
-def render_command(renderer: str, scene: str, preset: str, *, denoise: bool = False, seed: int | None = None) -> list[str]:
+def render_command(renderer: str, scene: str, preset: str, *, denoise: bool = False, seed: int | None = None,
+                   extra: Sequence[str] = ()) -> list[str]:
     """The command of one render, on the GPU, asking for `measure.npz` and the light groups. `denoise` False adds
     `--no-denoise`; True leaves the package's own setting (denoised: its `quality.denoise`). `seed` (None: LuxCore's own) is
-    `--seed`."""
+    `--seed`. `extra` (more `render` options, e.g. `--sky-light physical`) goes at the end."""
     command = ["cmd.exe", "/c", "call", renderer, "render", scene, "--device", "gpu", "--preset", preset, "--measure",
                "--light-groups"]
     if not denoise:
         command.append("--no-denoise")
     if seed is not None:
         command += ["--seed", str(seed)]
-    return command
+    return command + list(extra)
 
 
 def wait_for_idle_gpu(poll_s: float = GPU_POLL_S, limit_s: float = GPU_WAIT_LIMIT_S) -> int:
@@ -528,11 +530,12 @@ def slim(folder: Path, keep_final: bool = True, compress: bool = False) -> None:
 
 
 def render_case(source: Path, folder: Path, renderer: str, preset: str, denoise: bool, seed: int | None = None,
-                keep_final: bool = True, compress: bool = False) -> dict:
+                keep_final: bool = True, compress: bool = False, extra: Sequence[str] = ()) -> dict:
     """Copies the package of `source` (every file of its folder but case.json) into `folder`, renders it there on the GPU with
     the light groups (LuxCore's `seed`, when given), writes the `done` event as `folder/done.json` and slims the folder
-    (`slim`: `keep_final`, `compress`); returns the event. RuntimeError when the render ends in anything but `done` on the GPU. The
-    renderer's stderr goes to `folder/renderer-stderr.log`. The source folder is only read."""
+    (`slim`: `keep_final`, `compress`); returns the event. `extra` goes at the end of the command (`render_command`).
+    RuntimeError when the render ends in anything but `done` on the GPU. The renderer's stderr goes to
+    `folder/renderer-stderr.log`. The source folder is only read."""
     import compare  # lazy: the report needs none of the Windows helpers
     folder.mkdir(parents=True, exist_ok=True)
     for item in source.parent.iterdir():
@@ -541,7 +544,7 @@ def render_case(source: Path, folder: Path, renderer: str, preset: str, denoise:
     scene = compare.windows_path(folder / source.name)
     last, started = None, time.monotonic()
     with (folder / "renderer-stderr.log").open("wb") as stderr:
-        process = subprocess.Popen(render_command(renderer, scene, preset, denoise=denoise, seed=seed), cwd="/mnt/c",
+        process = subprocess.Popen(render_command(renderer, scene, preset, denoise=denoise, seed=seed, extra=extra), cwd="/mnt/c",
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr)
         try:
             for raw in process.stdout:

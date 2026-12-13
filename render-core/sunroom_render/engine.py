@@ -55,6 +55,10 @@ glowing glass (SceneStats.sky_behind_glass, BL-001) reads three more outputs (sk
 is painted behind that glass as behind a window's, and every image carries the glow, `sky_glow`, which tone.display adds
 back on top; final.npz records it for `retone`. When denoising, the denoised and the raw radiance less the glow are what the
 sky's radiance is rebased on (rebase_on_denoised).
+Every image with sky layers also carries the glass's reflection R, `sky_reflection` (Plan 9, MT7): the raw film less the
+sky's radiance where the sky covers the pixel fully (sky_layers.sky_reflection, before the rebase; smoothed by
+sky_layers.smooth_reflection, the image guiding it), which tone.display adds
+back over the painted sky; final.npz records it for `retone`.
 The sky is painted along the job's own lens (sky_colour.camera_rays; BL-008, AC-16-1, AC-16-2): a Spherical job's rays are the
 environment camera's, and a thin lens (Depth of field) widens the rim settings by its blur at infinity (SkyView.rim_px: the
 sun's margin, the settle reach and the rebase's radius). A job whose lens the sky code does not map
@@ -84,11 +88,11 @@ from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
 from sunroom_render.linear_image import LinearImage
-from sunroom_render.materials import GLASS_ID, UNLIT_GAIN, UNLIT_ID
+from sunroom_render.materials import GLASS_IDS, UNLIT_GAIN, UNLIT_ID, WINDOW_GLASS_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LIGHT_GROUPS, LoadStopped, SceneStats, apply_camera, build_scene
 from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
-                                      sky_film_outputs, sky_view)
+                                      sky_film_outputs, sky_reflection, sky_view, smooth_reflection)
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
@@ -116,6 +120,10 @@ class RenderRequest:
     # `group_<kind>` (tools only; CLI --light-groups, which needs --measure; BL-115). The scene cache does not key on it: the
     # CLI builds one scene in one process
     light_groups: bool = False
+    # what lights a day home whose sky is a picture: "picture" (the contract's) or "physical", LuxCore's sun and sky2 behind
+    # the picture's marker (`scene_loader.SKY_LIGHTS`; tools only; CLI --sky-light, BL-165). The scene cache does not key on
+    # it either: the CLI builds one scene in one process
+    sky_light: str = "picture"
 
 
 class JobError(Exception):
@@ -215,6 +223,9 @@ class RenderJob:
         self._sky_behind_glass = False
         # the scene draws glass (SceneStats.glass): the film reads the glass layer, which the white point leaves out (BL-157)
         self._glass = False
+        # the scene draws a door's or window's glass (SceneStats.window_glass): the images carry the window layer, read
+        # from the glass layer's own output (no output of its own; Plan 9 spec section 3.2)
+        self._window_glass = False
         # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image with sky layers, the
         # previews and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
         self._sky_paint_factor: float | None = None
@@ -287,6 +298,8 @@ class RenderJob:
                 self._log(log, f"seed: {self.req.seed}")
             if self.req.light_groups:
                 self._log(log, "light groups: on")
+            if self.req.sky_light != "picture":
+                self._log(log, f"sky light: {self.req.sky_light}")
             lux = _Lux()
             vram = vram_peak = first_sample_s = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
@@ -301,11 +314,14 @@ class RenderJob:
                         self._sky_picture = stats.sky_picture
                         self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
                         self._glass = stats.glass  # as `unlit`
+                        self._window_glass = stats.window_glass  # as `unlit`
                         lens = self._lens
                         if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
                             # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
                             self._sky_picture, self._sky_behind_glass = None, False
                             notes.append(SKY_LENS_NOTE.format(lens=lens))
+                        for line in stats.log_notes:  # notes the dialog does not show (renderer 0.11.1)
+                            self._log(log, f"note: {line}")
                         self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
                                        f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
@@ -403,7 +419,7 @@ class RenderJob:
             if self._stop.is_set():  # parse_package cannot be interrupted: a stop that came meanwhile is seen here
                 raise LoadStopped
             lux.scene, stats = build_scene(pkg, raw.folder, self._config, should_stop=self._stop.is_set,
-                                           light_groups=self.req.light_groups)
+                                           light_groups=self.req.light_groups, sky_light=self.req.sky_light)
         except LoadStopped:
             return None, False
         except ContractError as error:
@@ -541,11 +557,14 @@ class RenderJob:
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
         exposure_ev = self._exposure()
-        light = read_light_layers(film, glass=self._glass) if tonemap == "auto" else None
+        light = (read_light_layers(film, glass=self._glass, window=self._window_glass) if tonemap == "auto"
+                 else None)
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = self._sky_layers(film, light)
         image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
-                                          sky_paint_factor=self._sky_paint_factor), light)
+                                          sky_paint_factor=self._sky_paint_factor,
+                                          window_mask=window_mask_of(light, self._daylight),
+                                          sky_reflection=_reflection(sky, radiance[::-1], radiance[::-1])), light)
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
         return exposure_ev if _save_png(rgb, path) else None
 
@@ -610,7 +629,7 @@ class RenderJob:
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         # raw: never denoised
-        light = (read_light_layers(film, glass=self._glass, groups=self.req.light_groups)
+        light = (read_light_layers(film, glass=self._glass, groups=self.req.light_groups, window=self._window_glass)
                  if tonemap == "auto" or self.req.measure else None)
         if self.req.measure:
             _save_measure(folder / "measure.npz", light)
@@ -618,6 +637,7 @@ class RenderJob:
             light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = self._sky_layers(film, light)
+        reflection = _reflection(sky, radiance[::-1] if raw is None else raw, radiance[::-1])  # before the rebase
         if raw is not None:
             denoised = radiance[::-1]
             if sky.glow is not None:  # the glow is put back over the painted sky: the rebase is of the rest (BL-001)
@@ -625,7 +645,9 @@ class RenderJob:
             rebase_radius = int(self._config.tunables["skyLayers"]["rebaseRadius_px"])
             rebase_on_denoised(sky.mask, sky.radiance, denoised, raw, rebase_radius + self._sky.rim_px)
         image = self._metered(LinearImage(np.ascontiguousarray(radiance[::-1]), mask, colour, tonemap, **_sky_fields(sky),
-                                          sky_paint_factor=self._sky_paint_factor), light)
+                                          sky_paint_factor=self._sky_paint_factor,
+                                          window_mask=window_mask_of(light, self._daylight),
+                                          sky_reflection=reflection), light)
         if light is not None and image.white_point is None and lit:  # a film without light has its own note
             notes.append(WHITE_POINT_NOTE)
         png, exposure = self._write_toned(image, folder)
@@ -652,8 +674,10 @@ class RenderJob:
         path and `done.exposure`, how final.png was toned. The npz comes first, so a re-tone can still mend a
         final.png that was held open."""
         exposure_ev = self._exposure()
-        rgb, auto_ev = tone.display(image, exposure_ev, self._config.tunables)
-        image.tone_record = tone.record(image, auto_ev, exposure_ev, self._config.tunables)
+        info = {}
+        rgb, auto_ev = tone.display(image, exposure_ev, self._config.tunables, info=info)
+        image.tone_record = tone.record(image, auto_ev, exposure_ev, self._config.tunables,
+                                        view_factor=info["viewFactor"])
         image.save(folder / "final.npz")
         png = folder / "final.png"
         if not _save_png(rgb, png):
@@ -785,6 +809,19 @@ def _sky_fields(sky: SkyLayers | None) -> dict[str, np.ndarray | None]:
             "sky_transmission": sky.transmission, "sky_glow": sky.glow}
 
 
+def _reflection(sky: SkyLayers | None, raw: np.ndarray, image: np.ndarray) -> np.ndarray | None:
+    """LinearImage's `sky_reflection` (sky_layers.sky_reflection, averaged by sky_layers.smooth_reflection; None without sky
+    layers) of the raw film `raw` (top row first, never denoised: a preview's or a final's RGB) and `sky`'s S as
+    read_sky_layers read it, before any rebase; `image` (the image's radiance, denoised when the final is), over the
+    painted sky (`sky.colour`), guides the smoothing. Where
+    a lamp's glowing glass is before the sky the radiance is RGB - G, as the rebase's is (BL-001): S there is that already,
+    so R is 0 there."""
+    if sky is None:
+        return None
+    return smooth_reflection(sky_reflection(sky.mask, sky.radiance, raw if sky.glow is None else raw - sky.glow, None),
+                             sky.mask, image, sky.colour)
+
+
 def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_glass: bool = False, *,
                  glass: bool = False, light_groups: bool = False) -> dict[str, object]:
     """The job's LuxCore film outputs, the one place that numbers them, 0 to n - 1 in this order: RGB_IMAGEPIPELINE (the
@@ -825,9 +862,10 @@ def film_outputs(folder: Path, denoise: bool, unlit: bool, sky: bool, behind_gla
 
 def glass_film_outputs(first: int, folder: Path) -> dict[str, object]:
     """LuxCore film output `film.outputs.<first>`, MATERIAL_ID: each pixel's id of its nearest hit over its samples, a
-    UINT image, so a pixel reads `materials.GLASS_ID` once one of its samples stopped on glass (read_light_layers reads it
-    as the 0/1 glass layer; about 0.83 of the glass at 16 samples a pixel, 0.99 to 1 at 64, spike D1). `first` must be
-    above the numbers of the outputs the job already has. Never written; LuxCore wants a file name in a format it could
+    UINT image, so a pixel reads `materials.GLASS_ID` (or `WINDOW_GLASS_ID`, a door's or window's glass) once one of its
+    samples stopped on glass (read_light_layers reads it as the 0/1 glass layer, and the window layer from the same
+    output; about 0.83 of the glass at 16 samples a pixel, 0.99 to 1 at 64, spike D1). `first` must be above the numbers
+    of the outputs the job already has. Never written; LuxCore wants a file name in a format it could
     write an id image in, which is not HDR: `.png`."""
     return {f"film.outputs.{first}.type": "MATERIAL_ID", f"film.outputs.{first}.filename": str(Path(folder) / "glass-id.png")}
 
@@ -848,25 +886,30 @@ def light_group_film_outputs(first: int, folder: Path) -> dict[str, object]:
 class LightLayers(NamedTuple):
     """The raw light layers of a film, each (height, width, 3) float32, top row first (read_light_layers); `glass`
     (height, width) float32, 1 where the pixel is seen through glass and 0 elsewhere, or None for a film without the
-    glass layer; `groups` (a film with light_group_film_outputs) the radiance of each kind of light, by the names of
-    `LIGHT_GROUPS`, or None."""
+    glass layer; `window` (height, width) float32, the window coverage (window_coverage) of a door's or window's glass, or
+    None for a film read without it (a scene without window glass); `groups` (a film with light_group_film_outputs) the
+    radiance of each kind of light, by the names of `LIGHT_GROUPS`, or None."""
     direct: np.ndarray
     albedo: np.ndarray
     emission: np.ndarray
     indirect: np.ndarray
     glass: np.ndarray | None = None
     groups: dict[str, np.ndarray] | None = None
+    window: np.ndarray | None = None  # last, so callers that pass the fields in order keep working
 
 
-def read_light_layers(film, glass: bool = False, groups: bool = False) -> LightLayers:
+def read_light_layers(film, glass: bool = False, groups: bool = False, window: bool = False) -> LightLayers:
     """The raw light layers of a film that has film_outputs, read by type (never by output number: the number of
     INDIRECT_DIFFUSE follows the job's flags). DIRECT_DIFFUSE is the light that reached each pixel's surface straight
     from a source, times the surface's colour; ALBEDO that colour; EMISSION the radiance of the lights the camera sees
     (lamp faces, the sky); INDIRECT_DIFFUSE the light that reached it after at least one bounce, times the surface's
     colour (the sky's bounce, by day, in a room: AC-31-5). With `glass` (a film with glass_film_outputs) also the glass
-    layer, MATERIAL_ID == materials.GLASS_ID as 0 or 1 (BL-157). With `groups` (a film with light_group_film_outputs) also
-    each kind of light's radiance, the RADIANCE_GROUP of its id in `LIGHT_GROUPS` (zeros for a kind the scene has no light
-    of: LuxCore answers an id no light has with a zero image), (height, width, 3) float32, top row first."""
+    layer, MATERIAL_ID in materials.GLASS_IDS (GLASS_ID or WINDOW_GLASS_ID) as 0 or 1 (BL-157), closed (close_glass_layer);
+    with `window` too (a scene with a door's or window's glass, Plan 9 spec section 3.2) the window layer, MATERIAL_ID ==
+    WINDOW_GLASS_ID through window_coverage (the same reading of the same output: no output of its own). With `groups`
+    (a film with light_group_film_outputs) also each kind of light's radiance, the RADIANCE_GROUP of its id in
+    `LIGHT_GROUPS` (zeros for a kind the scene has no light of: LuxCore answers an id no light has with a zero image),
+    (height, width, 3) float32, top row first."""
     height, width = film.GetHeight(), film.GetWidth()
     layers = []
     for kind in (pyluxcore.FilmOutputType.DIRECT_DIFFUSE, pyluxcore.FilmOutputType.ALBEDO,
@@ -874,13 +917,16 @@ def read_light_layers(film, glass: bool = False, groups: bool = False) -> LightL
         layer = np.empty((height, width, 3), dtype=np.float32)
         film.GetOutputFloat(kind, layer)
         layers.append(np.ascontiguousarray(layer[::-1]))  # LuxCore's rows run bottom-up
-    closed = None
+    closed = windows = None
     if glass:
         ids = np.empty((height, width), dtype=np.uint32)
         film.GetOutputUInt(pyluxcore.FilmOutputType.MATERIAL_ID, ids)
-        closed = close_glass_layer((ids[::-1] == GLASS_ID).astype(np.float32))
+        ids = ids[::-1]
+        closed = close_glass_layer(np.isin(ids, tuple(GLASS_IDS)).astype(np.float32))
+        if window:
+            windows = window_coverage((ids == WINDOW_GLASS_ID).astype(np.float32))
     kinds = {kind: _read_group(film, group) for kind, group in LIGHT_GROUPS.items()} if groups else None
-    return LightLayers(*layers, glass=closed, groups=kinds)
+    return LightLayers(*layers, glass=closed, groups=kinds, window=windows)
 
 
 def _read_group(film, group: int) -> np.ndarray:
@@ -888,6 +934,18 @@ def _read_group(film, group: int) -> np.ndarray:
     layer = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
     film.GetOutputFloat(pyluxcore.FilmOutputType.RADIANCE_GROUP, layer, group)
     return np.ascontiguousarray(layer[::-1])  # LuxCore's rows run bottom-up
+
+
+def window_mask_of(light: "LightLayers | None", daylight: bool) -> np.ndarray | None:
+    """LinearImage's `window_mask` of a job: the window layer of `light` (read_light_layers' `window`) when the scene's
+    sun is on (`daylight`, SceneStats.sun: the package's `environment.sun.enabled`), else None. The window view's own
+    exposure is the daytime view's (spec D5 and section 3.2): a night job records no window layer, so its previews, its
+    final.png and any re-tone of its final.npz tone as an image without window glass, byte for byte (`viewFactor` None).
+    Measured on renderer 0.11.0's first run, the night jobs had f below 1 (bedroom-view2-night 0.051, factory-house-night
+    0.513) because the tone stage never asked whether the sun was on (Task 13's fix)."""
+    if light is None or not daylight:
+        return None
+    return light.window
 
 
 def close_glass_layer(layer: np.ndarray) -> np.ndarray:
@@ -900,6 +958,23 @@ def close_glass_layer(layer: np.ndarray) -> np.ndarray:
     height, width = layer.shape
     closed = np.max([padded[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)], axis=0)
     return np.ascontiguousarray(closed, dtype=np.float32)
+
+
+def window_coverage(layer: np.ndarray) -> np.ndarray:
+    """The window coverage of a window layer (height, width, 0 or 1: MATERIAL_ID == materials.WINDOW_GLASS_ID): the layer
+    closed by a true closing (a 3 x 3 maximum, which fills the pixels a few samples missed, as a preview's are, then a 3 x 3
+    minimum, so the pane does not grow) and then a 3 x 3 box mean, so the coverage runs from 1 two pixels inside the pane
+    to 0 one pixel outside it instead of stepping at the frame (Plan 9 decision D6); the frame's first pixel gets at most
+    3/9, so the view's exposure leaves no dark ring on the room round the pane (D5: no halo or seam). close_glass_layer
+    alone (the white point's mask) grows the pane by a pixel on purpose; this does not. The minimum and the mean pad the
+    image's edge with its own values, so a pane that runs off the frame stays covered to the edge. (height, width) float32,
+    0 to 1, contiguous."""
+    height, width = layer.shape
+    dilated = np.pad(close_glass_layer(layer), 1, mode="edge")
+    closed = np.min([dilated[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)], axis=0)
+    padded = np.pad(closed, 1, mode="edge")
+    total = np.sum([padded[dy:dy + height, dx:dx + width] for dy in range(3) for dx in range(3)], axis=0)
+    return np.ascontiguousarray(np.clip(total / 9, 0, 1), dtype=np.float32)
 
 
 def unlit_film_outputs(first: int, folder: Path) -> dict[str, object]:
@@ -988,7 +1063,8 @@ def _save_measure(path: Path, light: LightLayers) -> None:
     temporary = path.with_name(path.name + ".tmp")
     try:
         with open(temporary, "wb") as file:  # a file object: np.savez would append ".npz" to a name
-            layers = {name: layer for name, layer in light._asdict().items() if layer is not None and name != "groups"}
+            layers = {name: layer for name, layer in light._asdict().items()
+                      if layer is not None and name not in ("groups", "window")}  # the window layer is final.npz's
             layers |= {f"group_{kind}": layer for kind, layer in (light.groups or {}).items()}
             np.savez(file, **layers)
         os.replace(temporary, path)

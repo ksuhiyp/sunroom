@@ -815,7 +815,7 @@ def test_AC_31_3_record_says_how_the_image_was_toned():
     assert incident == {"curve": tone.PRODUCT_CURVE, "key": TONE["key"], "adaptation": TONE["adaptation"],
                         "referenceLuminance": TONE["referenceLuminance"], "whiteBalanceDegree": D,
                         "meteredLuminance": 12.5, "meter": "incident", "whitePoint": w.tolist(), "autoEV": -5.0,
-                        "exposureEV": 0.3, "skyPaintFactor": None}
+                        "exposureEV": 0.3, "skyPaintFactor": None, "viewFactor": None}
     reflected = tone.record(image(random_radiance()), -4.0, 0.0, TUNABLES, curve="neutral")
     assert reflected["meter"] == "reflected" and reflected["whitePoint"] is None
     assert reflected["whiteBalanceDegree"] == 0.0 and reflected["curve"] == "neutral"

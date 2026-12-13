@@ -54,6 +54,17 @@ from sunroom_render.sky_colour import camera_rays, picture_along
 # radius / mean distance) = asin(695500 / 149600000) (its source's two constants, in km); the pixel filter spreads the disc
 # by up to `skyLayers.sunMargin_px` pixels (test_AC_12_3_the_sun_seen_directly_is_not_sky measures it)
 SUN_HALF_ANGLE_DEG = math.degrees(math.asin(695500 / 149600000))
+# The glass's reflection R (spec section 3.1, MT7) is the raw film's, whose few reflected samples are grainy: it is smoothed
+# by a guided filter (He, Sun and Tang 2010) over the fully covered pixels, its guide the image's own luminance there divided
+# by the painted sky's (the view's own pattern taken out), so the reflection of a bright object keeps its edges. A window of
+# REFLECTION_RADIUS_PX (11 x 11 pixels); edges in the guide weaker than REFLECTION_EDGE_SHARE of the pane's median are
+# smoothed over. Measured (docs/phase2-log.md, Plan 9: window and sky, "The reflection"): the largest pane noise at +1 EV of
+# the fixture's 0.6 and tinted glass at 64 samples, sixteen renders, 1.29 with a plain 7 x 7 mean, 0.42 with these (one
+# render unsmoothed: 5.37; checks.paneNoiseMax 1.0). Measured on the test fixture only (render-core/tests/fixturegen.py);
+# re-measured on the pack at Task 13
+REFLECTION_RADIUS_PX = 5
+REFLECTION_EDGE_SHARE = 0.1
+_PICTURE_FLOOR = 1e-3  # the painted sky's linear luminance the guide is divided by is at least this: a division guard
 _TINT_EPSILON = 1e-3  # a glass whose channels pass within this of each other is clear: the picture's colour as it is
 # `skyLayers` of config/tunables.json (the painted sky's detection settings), at their values of renderer 0.8.1:
 #   sunMargin_px 2         the pixel filter spreads the sun's disc by up to this many pixels
@@ -400,8 +411,76 @@ def _through_glass(colour: np.ndarray, tint: np.ndarray, sky: np.ndarray) -> np.
     return result
 
 
+def sky_reflection(mask: np.ndarray, emission: np.ndarray, radiance: np.ndarray,
+                   background: np.ndarray | None) -> np.ndarray:
+    """R, the glass's reflection where the camera sees the sky picture (spec section 3.1, look rule MT7), (height, width, 3)
+    float32: max(radiance - emission - background, 0) where `mask` (the sky's coverage s) is above 0, and 0 elsewhere.
+    `emission` is S, the radiance the sky puts in the pixel as read_sky_layers reads it (before any rebase); `background` is
+    the (1 - s)-weighted background the pixel holds besides the sky, as rebase_on_denoised returns it (0 where s is 1), so R
+    is the spec's max(radiance - S - (1 - s) x background, 0). With `background` None the radiance is the raw film's, whose
+    remainder at a pixel the sky covers in part is its background (tone.display un-weights it as such): R is
+    max(radiance - emission, 0) where s is 1, and 0 where 0 < s < 1. A value that is not finite gives 0. The engine uses
+    the None form only; the `background` form is kept for the spec's own form of R and its tests.
+
+    The engine passes the raw film and None for every image, the denoised final's too: raw - S is the reflected samples'
+    radiance, sample for sample, while the denoised radiance less the raw S is S's own noise (archglass passes a camera ray
+    at random), which reads as grain in every pane (docs/phase2-log.md, Plan 9: window and sky, "The reflection")."""
+    sky = mask > 0
+    if background is None:
+        sky = mask >= 1
+        rest = radiance[sky].astype(np.float64) - emission[sky]
+    else:
+        rest = radiance[sky].astype(np.float64) - emission[sky] - background[sky]
+    reflection = np.zeros(radiance.shape, dtype=np.float32)
+    reflection[sky] = np.maximum(np.nan_to_num(rest, nan=0.0, posinf=0.0, neginf=0.0), 0)
+    return reflection
+
+
+def smooth_reflection(reflection: np.ndarray, mask: np.ndarray, guide: np.ndarray, colour: np.ndarray | None = None,
+                      radius: int = REFLECTION_RADIUS_PX, edge_share: float = REFLECTION_EDGE_SHARE) -> np.ndarray:
+    """`reflection` (sky_reflection's R, (height, width, 3)) smoothed at the pixels the sky covers fully (`mask` 1) by a guided
+    filter (He, Sun and Tang 2010) over those pixels alone, within `radius`: per channel, in each window R is fitted as
+    a x Y + b, and the fits' mean a and b give the result, with eps = (`edge_share` x the median Y of those pixels)^2. Y is
+    the luminance of `guide` ((height, width, 3), the image's radiance) divided by that of the painted sky, `colour` (the
+    sky layers' colour, sRGB; None: not divided), floored at _PICTURE_FLOOR: the picture's own pattern is taken out of the
+    guide, so a textured sky is not stamped onto R and does not stop the smoothing. R is taken from the raw film, whose
+    reflected samples are few, so it is grainy; a reflection the image shows (a bright object's) is an edge in Y and stays
+    sharp, the rest is averaged. 0 elsewhere, never below 0; float32. Worked on the bounding box of those pixels grown by
+    `radius` only (pixels outside it carry no weight): the result is the same as over the whole frame."""
+    full = mask >= 1
+    result = np.zeros(reflection.shape, dtype=np.float32)
+    if not full.any():
+        return result
+    rows, columns = np.flatnonzero(full.any(axis=1)), np.flatnonzero(full.any(axis=0))
+    part = (slice(max(rows[0] - radius, 0), rows[-1] + radius + 1),
+            slice(max(columns[0] - radius, 0), columns[-1] + radius + 1))
+    full = full[part]
+    weight = full.astype(np.float64)
+    count = np.maximum(_box_sum(weight, radius), 1)
+
+    def mean(values):
+        return _box_sum(np.where(full, values, 0), radius) / count
+
+    y = tone.luminance(np.asarray(guide[part], dtype=np.float64))
+    if colour is not None:
+        painted = tone.luminance(tone.srgb_decode(np.clip(np.nan_to_num(colour[part], nan=0.0), 0, 1)).astype(np.float64))
+        y = y / np.maximum(painted, _PICTURE_FLOOR)
+    y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
+    y_mean = mean(y)
+    variance = mean(y * y) - y_mean * y_mean
+    eps = (edge_share * float(np.median(y[full]))) ** 2 + 1e-30
+    for channel in range(3):
+        r = reflection[part][..., channel].astype(np.float64)
+        r_mean = mean(r)
+        a = (mean(y * r) - y_mean * r_mean) / (np.maximum(variance, 0) + eps)
+        b = r_mean - a * y_mean
+        smoothed = mean(a) * y + mean(b)
+        result[part][..., channel][full] = np.maximum(smoothed[full], 0)
+    return result
+
+
 def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.ndarray, raw: np.ndarray,
-                       radius: int) -> None:
+                       radius: int) -> np.ndarray:
     """For a denoised final image: changes `sky_radiance` (in place, at the pixels the sky covers) so that the denoised
     radiance minus it is the background tone.display puts back (it un-weights that by 1 - the coverage and blends it in
     at 1 - the coverage). `mask` is the coverage; `denoised` and `raw` are top row first. `radius` is how far a rim pixel
@@ -424,10 +503,14 @@ def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.
       radiance there holds that faint share of the sky smoothed in (a bar showed pale, 100 levels of luma for its 40),
       and the raw remainder alone holds the raw grain. With no such pixel in reach, the pixel's own raw remainder.
 
-    Previews are not denoised and keep the raw remainder as their background (it is exact there)."""
+    Previews are not denoised and keep the raw remainder as their background (it is exact there).
+
+    Returns the background it used, (height, width, 3) float64: already weighted by 1 - the coverage (the (1 - s) x
+    background of spec section 3.1), 0 where the sky covers the pixel fully and where it is not seen. The engine does not
+    use it (its R is the raw film's, sky_reflection with `background` None); it is kept for the spec's form and the tests."""
     sky = mask > 0
     if not sky.any():
-        return
+        return np.zeros(denoised.shape, dtype=np.float64)
     coverage = mask.astype(np.float64)
     finite = np.isfinite(denoised).all(axis=2)
     weight = ((mask == 0) & finite).astype(np.float64)
@@ -451,3 +534,4 @@ def rebase_on_denoised(mask: np.ndarray, sky_radiance: np.ndarray, denoised: np.
             background[..., channel][inner] = (1 - coverage[inner]) * summed[inner] / open_share[inner]
         background[alone] = rest[alone]
     sky_radiance[sky] = (denoised[sky] - background[sky]).astype(np.float32)
+    return background

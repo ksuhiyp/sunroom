@@ -100,13 +100,16 @@ public final class GpuPhotoController {
    */
   public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
   /**
-   * The oldest renderer GPU Photo works with: 0.8.0 draws the Depth of field and Spherical lenses, so the dialog no
-   * longer says those are drawn as Default, which an older renderer would still do. (0.3.0 was the first to render
+   * The oldest renderer GPU Photo works with: 0.11.2. The plugin 0.4.3 exports a physical sky with turbidity 2.8, and
+   * only a renderer from 0.11.2 tones it against the reference that turbidity belongs to; an older one tones it
+   * against the old reference 124.09, about 0.4 EV off, and says the sky turbidity note (hidden since 13 Dec 2026).
+   * (0.8.0, the minimum until then, drew the Depth of field and Spherical lenses, so the dialog no longer says those
+   * are drawn as Default, which an older renderer would still do. 0.3.0 was the first to render
    * {@code lights.ceiling}, the ceiling light as SunFlow's sphere: 0.2.0's schema lets {@code lights} hold no other
    * field, and the exporter always writes {@code lights.ceiling}, so it would refuse every package of this plugin as
    * {@code bad-scene}.)
    */
-  public static final String MIN_RENDERER = "0.8.0";
+  public static final String MIN_RENDERER = "0.11.2";
   /** The brightness goes from minus this to this, EV. */
   public static final int MAX_EXPOSURE_EV = 3;
   /** The brightness's steps per EV: thirds. */

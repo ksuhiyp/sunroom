@@ -145,7 +145,7 @@ class GpuPhotoControllerTest {
 
   @Test
   void aMissingDriverAndNoOptixAreLeftOutOfTheDeviceLine() throws Exception {
-    open(controller, new Hello(1, "0.8.0", "2.10.1",
+    open(controller, new Hello(1, "0.11.2", "2.10.1",
         Collections.singletonList(new Device("NVIDIA RTX A2000 12GB", 12282, null)), false,
         Collections.<String>emptyList()));
 
@@ -156,7 +156,7 @@ class GpuPhotoControllerTest {
   @Tag("AC-04-2")
   void AC_04_2_noGpuOffersCpuAndNamesTheCause() throws Exception {
     String note = "no CUDA GPU found: renders use the CPU";
-    open(controller, new Hello(1, "0.8.0", "2.10.1", Collections.<Device>emptyList(), false,
+    open(controller, new Hello(1, "0.11.2", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.singletonList(note)));
 
     ViewState state = state();
@@ -1276,16 +1276,18 @@ class GpuPhotoControllerTest {
 
   @Test
   @Tag("BL-009")
-  void BL_009_aRendererOlderThan080SaysUpdateAndDisablesRender() throws Exception {
-    assertEquals("0.8.0", GpuPhotoController.MIN_RENDERER,
-        "0.8.0 draws Depth of field and Spherical, which the dialog no longer says are drawn as Default");
-    open(controller, new Hello(1, "0.7.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+  void BL_009_aRendererOlderThanTheMinimumSaysUpdateAndDisablesRender() throws Exception {
+    assertEquals("0.11.2", GpuPhotoController.MIN_RENDERER,
+        "0.11.2 tones turbidity 2.8 against its reference and shows no turbidity note; 0.8.0 drew the lenses");
+    // 0.11.1 is the renderer just before the minimum: it would tone the plugin 0.4.3's turbidity 2.8 against the old
+    // reference 124.09, about 0.4 EV off, and say the sky turbidity note.
+    open(controller, new Hello(1, "0.11.1", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     ViewState state = state();
-    assertFalse(state.renderEnabled(), "a renderer 0.7.0 would draw Depth of field and Spherical as Default");
+    assertFalse(state.renderEnabled(), "a renderer 0.11.1 tones the sky 0.4 EV off");
     assertTrue(state.error());
-    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.7.0", "0.8.0"), state.message());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.11.1", "0.11.2"), state.message());
     assertTrue(state.message().contains("Update the renderer"), state.message());
     assertFalse(state.exposureEnabled());
     onEdt(() -> controller.render(320, 240, "draft", false));
@@ -1296,8 +1298,29 @@ class GpuPhotoControllerTest {
 
   @Test
   @Tag("BL-009")
-  void BL_009_aRenderer080IsAccepted() throws Exception {
-    open(controller, new Hello(1, "0.8.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+  void BL_009_aRenderer080IsRefused() throws Exception {
+    // 0.8.0 was the minimum until plugin 0.4.3 (13 Dec 2026).
+    assertRefused("0.8.0");
+  }
+
+  @Test
+  @Tag("BL-009")
+  void BL_009_aRenderer0103IsRefused() throws Exception {
+    // The last renderer before the sky's reference moved (0.11.0).
+    assertRefused("0.10.3");
+  }
+
+  private void assertRefused(String version) throws Exception {
+    open(controller, new Hello(1, version, "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+        Collections.<String>emptyList()));
+    assertFalse(state().renderEnabled(), version + " is older than the minimum");
+    assertEquals(format("GPU_PHOTO.rendererTooOld", version, "0.11.2"), state().message());
+  }
+
+  @Test
+  @Tag("BL-009")
+  void BL_009_aRenderer0112IsAccepted() throws Exception {
+    open(controller, new Hello(1, "0.11.2", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     assertTrue(state().renderEnabled());
@@ -1449,7 +1472,7 @@ class GpuPhotoControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.8.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.11.2", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 

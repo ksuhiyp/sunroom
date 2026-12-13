@@ -53,6 +53,11 @@ PANEL_COLOUR = [0.9, 0.3, 0.1]  # linear
 MULLION_M = 0.07  # the width of a mullion bar (`make_package(mullions=...)`)
 MULLION_Y = 0.01  # the bars stand this far in front of the glass, in the room
 MULLION_COLOUR = [0.15, 0.08, 0.04]  # linear, a dark frame
+# `make_package(light_panel=...)`: a white light panel (a `lights.mesh[]` entry) behind the default camera, near the north
+# wall, facing the window: the window's glass reflects it into the left part of the pane (Plan 9, MT7: the glass's
+# reflection over the painted sky); the right part of the pane reflects only the room
+LIGHT_PANEL = (0.3, 1.6, 1.7, 2.4)  # x0, x1, z0, z1
+LIGHT_PANEL_Y = 3.9
 GROUND_COLOR = [0.3916, 0.0908, 0.0497]
 SKY_GROUND_ALBEDO = [0.2, 0.2, 0.2]  # a physical sky's `groundAlbedo`
 ROOT_ROTATION = [-0.70710678, 0, 0, 0.70710678]  # -90 deg about X: maps C to glTF's Y-up
@@ -444,7 +449,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
                  width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
                  mullions=None, lamp_body=None, lamp_glass_colour=(1, 1, 1), lamp_power_W=None, lamp_sources=1,
                  camera=None, mirror=False, lamp_at=None, lens="pinhole", lens_radius_m=0.01,
-                 focus_distance_m=2.5) -> Path:
+                 focus_distance_m=2.5, window_glass=False, light_panel=None) -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -470,7 +475,10 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     package as it always was. `lens` (the contract's `camera.lens`: "pinhole", "normal", "fisheye" or "spherical") is
     written as it is, and `camera.dof` with `lens_radius_m` and `focus_distance_m` for "normal" only (the schema's rule);
     the image shape is `width` x `height` whatever the lens: a Spherical package is 2:1 when the caller says so
-    (`width=64, height=32`, TH-25).
+    (`width=64, height=32`, TH-25). `window_glass` flags the window's glass as the exporter flags the glass of a door or
+    window (`extras.sh3d` `kind` "glass", `windowGlass` true; plugin 0.4.2, EX2); False writes the package as it always was.
+    `light_panel` (watts, None: none) adds a white light panel over LIGHT_PANEL at LIGHT_PANEL_Y facing the window, a mesh
+    light of that power (`lights.mesh[]`), seen by the camera; it is not part of TRIANGLES.
     """
     if lamp_body is not None and lamp_body not in LAMP_BODIES:
         raise ValueError(f"unknown lamp body {lamp_body!r}, not one of {sorted(LAMP_BODIES)}")
@@ -493,6 +501,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
             **_material("glass", [*map(float, glass_colour), 1], roughnessFactor=0),
             "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1},
                            "KHR_materials_ior": {"ior": config.thresholds["TH-12"]["value"]}},
+            **({"extras": {"sh3d": {"kind": "glass", "windowGlass": True}}} if window_glass else {}),
         })
 
     which = {"floor": "floor", "ceiling": "paint", "walls": "paint", "glass": "glass", "ground": "ground"}
@@ -512,6 +521,12 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
                   "extras": {"sh3d": {"kind": "unlit"}}}
         x0, x1, z0, z1 = PANEL
         nodes["panel"] = gltf.part("panel", [_wall((x1, PANEL_Y), (x0, PANEL_Y), z0, z1)], gltf.add("materials", screen))
+
+    if light_panel is not None:
+        x0, x1, z0, z1 = LIGHT_PANEL
+        panel_material = gltf.add("materials", {**_material("lightpanel", [1, 1, 1, 1]), "emissiveFactor": [1, 1, 1]})
+        nodes["lightpanel"] = gltf.part("lightpanel", [_wall((x0, LIGHT_PANEL_Y), (x1, LIGHT_PANEL_Y), z0, z1)],
+                                        panel_material)
 
     power_W = units["kPoint_W"] * SH3D_POWER ** 2 if lamp_power_W is None else float(lamp_power_W)
     shift = None if lamp_at is None else np.asarray(lamp_at, dtype=np.float64) - np.asarray(LAMP, dtype=np.float64)
@@ -553,6 +568,14 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     sh3d_power = SH3D_POWER if lamp_power_W is None else min(1.0, math.sqrt(power_W / units["kPoint_W"]))
     render = _render_json(units, draft, nodes, hashlib.sha256(glb).hexdigest(), power_W, width, height, sun, point_light,
                           sky, sources, sh3d_power, view, lens, lens_radius_m, focus_distance_m)
+    if light_panel is not None:
+        x0, x1, z0, z1 = LIGHT_PANEL
+        render["lights"]["mesh"] = [{"objectId": "pieceOfFurniture-lightpanel-1", "node": nodes["lightpanel"],
+                                     "material": panel_material, "area_m2": (x1 - x0) * (z1 - z0),
+                                     "power_W": float(light_panel), "color": [1, 1, 1], "visibleToCamera": True,
+                                     "sh3dPower": SH3D_POWER}]
+        render["objects"].append({"id": "pieceOfFurniture-lightpanel-1", "type": "light", "nodes": [nodes["lightpanel"]],
+                                  "levelId": None, "name": None})
     path = folder / "room.sh3d_render.json"
     path.write_text(json.dumps(render, indent=2), encoding="utf-8")
     return path

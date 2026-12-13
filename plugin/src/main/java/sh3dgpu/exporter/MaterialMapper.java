@@ -227,6 +227,24 @@ public final class MaterialMapper {
         null, 0, 1, alphaMode(alpha), extensions, KIND_UNLIT);
   }
 
+  /**
+   * EX2 (Plan 9, decision D1; docs/scene-contract.md sections 2 and 5): marks {@code material}, the glass of a door or
+   * window, with {@code extras.sh3d.windowGlass: true}. Does nothing to a material whose {@code extras.sh3d.kind} is not
+   * {@code "glass"}. The caller passes a map of its own ({@link #map} returns a new one per call), so the same glass on
+   * another piece keeps its unflagged map, and the .glb writer keeps the two apart.
+   */
+  @SuppressWarnings("unchecked")
+  public static void markWindowGlass(Map<String, Object> material) {
+    Object extras = material.get("extras");
+    if (!(extras instanceof Map)) {
+      return;
+    }
+    Object sh3d = ((Map<String, Object>) extras).get("sh3d");
+    if (sh3d instanceof Map && KIND_GLASS.equals(((Map<String, Object>) sh3d).get("kind"))) {
+      ((Map<String, Object>) sh3d).put("windowGlass", true);
+    }
+  }
+
   // ---- building the map ----
 
   private static float[] requireDiffuse(MaterialInput input) {

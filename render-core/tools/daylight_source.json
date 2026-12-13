@@ -1,0 +1,261 @@
+{
+  "citation": "Computed with the Bird Simple Spectral Model SPCTRAL2: R. Bird and C. Riordan, 'Simple Solar Spectral Model for Direct and Diffuse Irradiance on Horizontal and Tilted Planes at the Earth's Surface for Cloudless Atmospheres', Solar Energy Research Institute, report SERI/TR-215-2436, December 1984, doi:10.2172/5986936 (published in short as J. Climate Appl. Meteor. 25 (1986) 87-97). The clear sky is CIBSE's standard reference clear sky: 'Solar radiation, long-wave radiation and daylight', annex to CIBSE Guide A chapter 2 (extracts from CIBSE Guide J, 2002), CIBSE 2014: section 1, the caption and text of Figure 1 (p. 4: Spectrl2 with Angstrom turbidity 0.083 at 1000 nm and 2 cm precipitable water, 'chosen to yield a calculated Linke turbidity factor of 3.5') and section 3.1-3.2 (p. 25-27: Linke turbidity 3.5 'adopted as the standard reference level'). Bird and Riordan give the light (spectral direct and diffuse); CIBSE gives the clear sky it is computed for. Colour: CIE 1931 2-degree colour-matching functions (CIE 015:2018).",
+  "url": "https://www.osti.gov/biblio/5986936",
+  "turbidity": {
+    "value": 2.8,
+    "range": [
+      2.8,
+      3.5
+    ],
+    "linke": 3.5,
+    "note": "Two kinds of turbidity. The source's clear sky is Linke turbidity factor TL(AM2) 3.5 (CIBSE p. 25-27, after Kasten), realised in Spectrl2 as Angstrom beta 0.083 at 1000 nm (CIBSE Fig. 1); with Bird and Riordan's rural exponent alpha 1.14 (report Eq. 2-7 and p. 4) that is an aerosol optical depth of 0.083 x 0.5^-1.14 = 0.1829 at 500 nm, the input the rows were computed with. 'value' is the same sky as the turbidity T that LuxCore's sun (Preetham et al.) takes, by Preetham, Shirley and Smits, 'A Practical Analytic Model for Daylight', SIGGRAPH 99, pp. 91-100, doi:10.1145/311535.311545, Appendix A.1 (p. 98): beta = 0.04608 T - 0.04586, so T = (0.083 + 0.04586) / 0.04608 = 2.796; Preetham's beta has alpha 1.3 where Spectrl2's has 1.14, so the conversion is approximate. 'range' holds the two readings of the source's clear sky as T: 2.8 through the Angstrom beta (preferred: Preetham's T counts haze only, as beta does, while Linke's TL also counts water-vapour absorption) and 3.5 taking T = TL, both Linke-like ratios of the atmosphere's optical thickness to a clean one; no source states that T = TL. By the beta relation the package's T 6 is beta 0.2306 at 1000 nm, an optical depth of 0.508 at 500 nm with alpha 1.14 (Bird and Riordan's own turbid case is 0.51, report Fig. 4-2). The source does not support 6 as a clear sky on either reading. CIBSE also gives Linke ranges (Table 12, monthly means for temperate climates, 1.5 very clear to 5.8 industrial; Table 13, 2.0 deep blue to 5.8 milky blue to whitish), with no stated conversion to T."
+  },
+  "band": {
+    "diffuseShareRel": 0.25,
+    "duv": 0.005,
+    "source": "defaults of spec §4.1: Bird and Riordan state no single spread for the diffuse share or the chromaticity (their checks against the BRITE and Dave codes and Golden measurements are by spectrum, report section 4)"
+  },
+  "rows": [
+    {
+      "elevation": 4,
+      "diffuseShare": 0.8959,
+      "direct": {
+        "x": 0.487,
+        "y": 0.4268
+      },
+      "diffuse": {
+        "x": 0.2808,
+        "y": 0.2915
+      },
+      "global": {
+        "x": 0.296,
+        "y": 0.3015
+      }
+    },
+    {
+      "elevation": 5,
+      "diffuseShare": 0.8395,
+      "direct": {
+        "x": 0.4639,
+        "y": 0.4239
+      },
+      "diffuse": {
+        "x": 0.2837,
+        "y": 0.2943
+      },
+      "global": {
+        "x": 0.3048,
+        "y": 0.3095
+      }
+    },
+    {
+      "elevation": 10,
+      "diffuseShare": 0.5989,
+      "direct": {
+        "x": 0.4021,
+        "y": 0.3998
+      },
+      "diffuse": {
+        "x": 0.29,
+        "y": 0.3031
+      },
+      "global": {
+        "x": 0.3277,
+        "y": 0.3357
+      }
+    },
+    {
+      "elevation": 15,
+      "diffuseShare": 0.4643,
+      "direct": {
+        "x": 0.3771,
+        "y": 0.3833
+      },
+      "diffuse": {
+        "x": 0.2898,
+        "y": 0.3043
+      },
+      "global": {
+        "x": 0.3315,
+        "y": 0.342
+      }
+    },
+    {
+      "elevation": 20,
+      "diffuseShare": 0.3852,
+      "direct": {
+        "x": 0.3641,
+        "y": 0.3731
+      },
+      "diffuse": {
+        "x": 0.2883,
+        "y": 0.3032
+      },
+      "global": {
+        "x": 0.3311,
+        "y": 0.3427
+      }
+    },
+    {
+      "elevation": 25,
+      "diffuseShare": 0.3338,
+      "direct": {
+        "x": 0.3562,
+        "y": 0.3664
+      },
+      "diffuse": {
+        "x": 0.2869,
+        "y": 0.3018
+      },
+      "global": {
+        "x": 0.33,
+        "y": 0.342
+      }
+    },
+    {
+      "elevation": 30,
+      "diffuseShare": 0.2977,
+      "direct": {
+        "x": 0.351,
+        "y": 0.3618
+      },
+      "diffuse": {
+        "x": 0.2857,
+        "y": 0.3004
+      },
+      "global": {
+        "x": 0.3289,
+        "y": 0.341
+      }
+    },
+    {
+      "elevation": 35,
+      "diffuseShare": 0.2711,
+      "direct": {
+        "x": 0.3474,
+        "y": 0.3584
+      },
+      "diffuse": {
+        "x": 0.2847,
+        "y": 0.2992
+      },
+      "global": {
+        "x": 0.328,
+        "y": 0.3402
+      }
+    },
+    {
+      "elevation": 40,
+      "diffuseShare": 0.2507,
+      "direct": {
+        "x": 0.3447,
+        "y": 0.3559
+      },
+      "diffuse": {
+        "x": 0.2838,
+        "y": 0.2982
+      },
+      "global": {
+        "x": 0.3273,
+        "y": 0.3394
+      }
+    },
+    {
+      "elevation": 45,
+      "diffuseShare": 0.2348,
+      "direct": {
+        "x": 0.3427,
+        "y": 0.354
+      },
+      "diffuse": {
+        "x": 0.2831,
+        "y": 0.2973
+      },
+      "global": {
+        "x": 0.3267,
+        "y": 0.3388
+      }
+    },
+    {
+      "elevation": 50,
+      "diffuseShare": 0.2221,
+      "direct": {
+        "x": 0.3411,
+        "y": 0.3525
+      },
+      "diffuse": {
+        "x": 0.2826,
+        "y": 0.2966
+      },
+      "global": {
+        "x": 0.3263,
+        "y": 0.3383
+      }
+    },
+    {
+      "elevation": 60,
+      "diffuseShare": 0.204,
+      "direct": {
+        "x": 0.339,
+        "y": 0.3503
+      },
+      "diffuse": {
+        "x": 0.2817,
+        "y": 0.2955
+      },
+      "global": {
+        "x": 0.3256,
+        "y": 0.3376
+      }
+    },
+    {
+      "elevation": 70,
+      "diffuseShare": 0.1927,
+      "direct": {
+        "x": 0.3377,
+        "y": 0.3491
+      },
+      "diffuse": {
+        "x": 0.2811,
+        "y": 0.2947
+      },
+      "global": {
+        "x": 0.3252,
+        "y": 0.3371
+      }
+    },
+    {
+      "elevation": 80,
+      "diffuseShare": 0.1864,
+      "direct": {
+        "x": 0.337,
+        "y": 0.3484
+      },
+      "diffuse": {
+        "x": 0.2808,
+        "y": 0.2943
+      },
+      "global": {
+        "x": 0.325,
+        "y": 0.3368
+      }
+    },
+    {
+      "elevation": 90,
+      "diffuseShare": 0.1845,
+      "direct": {
+        "x": 0.3367,
+        "y": 0.3481
+      },
+      "diffuse": {
+        "x": 0.2807,
+        "y": 0.2942
+      },
+      "global": {
+        "x": 0.3249,
+        "y": 0.3367
+      }
+    }
+  ],
+  "note": "Built by render-core/tools/daylight_source_build.py (tools only; pvlib and colour-science pinned in its docstring). How the rows were computed: pvlib 0.16.1 pvlib.spectrum.spectrl2 (follows NREL's spectrl2_2.c, which differs from the report in a few constants, listed in pvlib's docstring) at sea level (101325 Pa), ground albedo 0.2 (CIBSE and the report), precipitable water 2 cm (CIBSE Fig. 1), ozone 0.344 atm-cm (the report's Fig. 4-1 case; CIBSE states none), aerosol optical depth 0.1829 at 500 nm, alpha 1.14 and the report's rural defaults (single-scattering albedo 0.945 at 400 nm, wavelength factor 0.095, asymmetry 0.65), relative air mass by Kasten 1966 (report Eq. 2-5). Direct = DNI x sin(elevation), diffuse = DHI, global = their sum, all on a horizontal plane; each spectrum interpolated linearly onto 360-830 nm at 1 nm and weighted by the CIE 1931 2-degree functions (colour-science 0.4.7); diffuseShare = Y_diffuse / Y_global (illuminance), xy = X/(X+Y+Z), Y/(X+Y+Z). The sun-earth distance scales all parts alike and drops out. Validity: the report's checks reach zenith 80 degrees (elevation 10); the rows below 10 degrees are the model outside its tested range. Cross-check: CIBSE Fig. 1's caption (elevation 30, the same Spectrl2 inputs) gives global 476 and diffuse 144 W/m2 and efficacies 113 (global) and 104 (diffuse) lm/W, so a diffuse share of 144 x 104 / (476 x 113) = 0.278 against 0.2977 here; the global irradiance agrees (474 W/m2 here at mean distance) but the diffuse irradiance does not (111 W/m2 here), unexplained: alpha 1.3 in place of 1.14 (the same beta) gives 114 W/m2, so the exponent does not explain it; the share differs by 7 %, inside the band."
+}

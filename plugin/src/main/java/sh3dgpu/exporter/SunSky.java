@@ -25,19 +25,28 @@ import java.util.TimeZone;
  *       axes; the contract frame C is {@code (d0, -d2, d1)} ({@link AxisConvention#directionToContract});</li>
  *   <li>the sun is on when its direction's y, which is {@code sin(elevation)}, is above TH-11, -0.075 (PR:525), so
  *       the cut-off is a sine and the sun stays on a little below the horizon;</li>
- *   <li>turbidity 6 (PR:531). SunFlow's own sun power (10, 40) and ambient occlusion are dropped: the engine's sun and
- *       sky run at gain 1 (docs/scene-contract.md section 7);</li>
+ *   <li>turbidity: {@code sky.sunTurbidity} of config/tunables.json, 2.8 since plugin 0.4.3 (BL-165; SunFlow's is 6,
+ *       PR:531, which the cited clear sky does not support: below). SunFlow's own sun power (10, 40) and ambient
+ *       occlusion are dropped: the engine's sun and sky run at gain 1 (docs/scene-contract.md section 7);</li>
  *   <li>the sky texture is the environment when the camera is the observer camera and the home has one (PR:218, 268),
  *       whatever the time: SunFlow shows it at night too. The sun is kept with it (the renderer adds it when it is on).
  *       The texture's light is {@code sky.textureGain} of config/tunables.json, measured against the physical sky;
  *       {@link SkyTexture} builds its map.</li>
  * </ul>
+ *
+ * <p><b>The turbidity's source (BL-165, step L2', 12 Dec 2026; docs/decisions.md).</b> LuxCore's {@code sun} and
+ * {@code sky2} take Preetham's turbidity T. SunFlow's 6 (PR:531) is an aerosol optical depth of 0.51 at 500 nm, Bird
+ * and Riordan's turbid case, not a clear sky: at 6 the sky's share of daylight is 57 to 80 % above the source's at every
+ * elevation tested, and the sun's direct colour misses its band. The source is Bird and Riordan's SPCTRAL2 (R. Bird,
+ * C. Riordan, SERI/TR-215-2436, 1984, doi:10.2172/5986936) evaluated for the CIBSE clear sky (Linke turbidity 3.5,
+ * Angstrom beta 0.083, 2 cm of water); as Preetham's T that is 2.8 (Preetham, Shirley and Smits, SIGGRAPH 99, appendix
+ * A.1: beta = 0.04608 T - 0.04586), its range 2.8 to 3.5 (render-core/tools/daylight_source.json, {@code turbidity}).
+ * At 2.8 the share and the direct colour agree with the source at every elevation from 10 to 60 degrees (the daylight
+ * check, docs/phase2-log.md, "The daylight check (BL-165)").
  */
 public final class SunSky {
   /** The sky mode of the sky texture (G11), {@link SunSkyInfo#skyMode}. */
   public static final String TEXTURE_SKY = "texture";
-  /** PR:531: SunFlow's sunsky turbidity, kept until the golden review (T5). */
-  private static final double TURBIDITY = 6;
   private static final double GAIN = 1;
   private static final double MAX_LATITUDE_DEG = 90;
   private static final double MAX_LONGITUDE_DEG = 180;
@@ -55,7 +64,7 @@ public final class SunSky {
    * @param skyTexture the home's sky texture, or null
    * @param lightColor the home's light colour, 0xRRGGBB (the sun's tint)
    * @param groundColor the ground colour, 0xRRGGBB (the sky's ground albedo)
-   * @param config for TH-11 and {@code sky.textureGain}
+   * @param config for TH-11, {@code sky.sunTurbidity} and {@code sky.textureGain}
    */
   public static SunSkyInfo compute(Compass compass, Camera camera, HomeTexture skyTexture, int lightColor,
                                    int groundColor, ExportConfig config) {
@@ -76,7 +85,7 @@ public final class SunSky {
         direction,
         Math.toDegrees(compass.getSunElevation(time)),
         Math.toDegrees(compass.getSunAzimuth(time)),
-        TURBIDITY,
+        config.tunable("sky.sunTurbidity"),
         GAIN,
         LightUnits.homeLightColor(lightColor),
         textured ? TEXTURE_SKY : enabled ? "physical" : "none",

@@ -44,7 +44,7 @@ values computed with the formulas below; sun values made up). Validation command
 | `KHR_materials_specular` | Lit or textured materials with Java 3D shininess `s > 1` and a specular colour that is not black (T8) | Added 20 Nov 2026 (look fixes; Suhayb). Only `specularColorFactor` = the Java 3D `Material`'s specular colour, **linearised like every colour of this contract**; `specularFactor` stays at its default 1. Never on a mirror, glass or unlit material. Renderer 0.3.0 draws SunFlow's `uber` layer from it (§5) |
 | `KHR_lights_punctual` (`point`) | Furniture light sources (T1) | `intensity` in candela = `power_W` × η / 4π; radius in `SH3D_render` |
 | `KHR_texture_transform` | Allowed, **not emitted in v1** | v1 bakes texture transforms into `TEXCOORD_0`, as PR does (APR:353–366). See flags |
-| Node and material `extras.sh3d` | SH3D id and material kind, for tests and debugging | `SH3D_render.objects` is the authoritative id map |
+| Node and material `extras.sh3d` | SH3D id and material kind, for tests and debugging; a glass material's `windowGlass: true` (the glass of a door or window, §5) is **read for rendering** | `SH3D_render.objects` is the authoritative id map. `windowGlass` added 12 Dec 2026 (plugin 0.4.2, Plan 9 decision D1); `plugin/tools/validate_package.py` checks it, since the schema has no glTF material part |
 
 `extensionsUsed` lists exactly the KHR extensions present; `extensionsRequired` stays empty,
 because every extension above degrades gracefully in a viewer that lacks it (glass shows opaque, a shiny sofa matte).
@@ -120,6 +120,14 @@ HPF3D:994), `t` = Java 3D transparency (0–1), `d` = diffuse colour.
 | Untextured, `t > 0`, not wall/room/ground | Glass: `baseColor = t + (1 − t)·lin(d)` (SunFlow's tint, PR:1360–1363), `transmission 1`, `ior` per T9, `roughness 0` | T9 | AC-13-1 |
 | Lighting enabled | `baseColor = lin(d)`, `metallic 0`, `roughness = r(s)`; with `s > 1` and a specular colour that is not black also `KHR_materials_specular` with `specularColorFactor = lin(specular colour)` | T8 | AC-15-2, T8 |
 | Lighting disabled, or no `Material` | `baseColor = lin(colour)` (black when there is no colour, PR:1392–1401), `KHR_materials_unlit`, `extras.sh3d.kind = "unlit"` | T11 | AC-15-3 |
+
+Window flag (EX2, plugin 0.4.2, Plan 9 decision D1, 12 Dec 2026). The glass of a door or window (a `HomeDoorOrWindow`;
+the snapshot flattens furniture groups, so a window inside a group counts) gets `extras.sh3d.windowGlass: true` beside
+`kind = "glass"`. The flag is set per node, on the piece's own copy of the glass material, so a glass table or vase with
+the same glass values keeps the unflagged material and a different material index; only a glass material is ever
+flagged (the frame of a window, its mirror or an unlit shape is not). It is additive: an older renderer ignores it and
+draws the glass as before. An open doorway has no glass and so nothing flagged. The renderer reads it to give window
+glass its own material id and the view through it its own exposure.
 
 Roughness mapping (T8; SunFlow's, since the look fixes, 20 Nov 2026, plugin 0.3.0): SunFlow's glossiness
 `g = 10^(−ln s / ln 5)` (PR:1326, 1378), the Phong exponent `n = 1 / g`, the Beckmann width `α = √(2 / (n + 2))` and
@@ -326,7 +334,7 @@ drawn (`rendered_lens`), none of them the contract's name for it.
 | `sun.enabled` | `sin(elevation) > TH-11` | G12 | AC-12-2 |
 | `sun.azimuth_deg` | SH3D `Compass.getSunAzimuth(time)` in degrees: clockwise from true north, before `northDirection` is applied. Informational; the renderer uses `sun.direction` (decided 17 Nov 2026, R12) | G12 | AC-12-1 |
 | `sun.tint` | `lin(lightColor) / lin(0xD0)` per channel (1 at SH3D's default 0xD0D0D0) | T4 | AC-12-1 |
-| `sun.turbidity` | 6 (SunFlow's value, PR:531) until golden review | T5 | AC-17-1 |
+| `sun.turbidity` | `sky.sunTurbidity` of `config/tunables.json`: **2.8** since plugin 0.4.3, the cited clear sky's, Preetham's T that LuxCore's `sun` and `sky2` take (source: Bird and Riordan's SPCTRAL2, SERI/TR-215-2436, 1984, doi:10.2172/5986936, evaluated for the CIBSE clear sky, Linke turbidity 3.5, Ångström β 0.083, 2 cm of water, which as T is 2.8 by Preetham, Shirley and Smits, SIGGRAPH 99, appendix A.1; range 2.8 to 3.5, `render-core/tools/daylight_source.json`; `docs/decisions.md` 12 Dec 2026, BL-165). It was SunFlow's 6 (PR:531) until plugin 0.4.2: an aerosol optical depth of 0.51 at 500 nm, a turbid sky, which the source does not support as a clear one. The schema allows 1 to 20 | T5 | AC-17-1 |
 | `sky.mode` | `"texture"` for observer camera with a sky texture, by day and at night (PR:218, 268); else `"physical"` by day, `"none"` at night | G11, T5 | AC-12-2, AC-12-3, AC-17-1 |
 | `sky.texture` | `image`: glTF image index of the built equirectangular map (PNG, used by no texture); `xOffset`: SH3D's X offset, already applied to the map (for traceability); `mirroredBelowHorizon`: true; `gain`: `sky.textureGain` of `config/tunables.json` | G11 | AC-12-3 |
 | `ground` | Ground node index, `lin(groundColor)` or textured, top at −0.001 m | G3 | AC-10-2 |
@@ -387,7 +395,8 @@ switched the sun off. Now by day the sky's light follows the sun's elevation e.
   90°, chosen so that linear interpolation is within 1 % of a measurement at every midpoint (at most 0.5 % past the first
   interval, below). Above 45° the sky is brighter than at 45° (LuxCore's own curve, 1.08 at the zenith). `sky2` is flat
   below the horizon, so k is k(0) at and below 0°, and the top row above 90°. It is measured at turbidity
-  `sky.elevationFactorsTurbidity` (6, the constant the exporter writes: `SunSky.TURBIDITY`).
+  `sky.elevationFactorsTurbidity` (6, SunFlow's, the constant the exporter wrote until plugin 0.4.2; since 0.4.3 the exporter
+  writes `sky.sunTurbidity`, 2.8).
 - **t(e)**, `sky.twilightFactors`: from 0° down to −6°, the illuminance of the Sun and sky together on a horizontal surface in
   a clear sky, by the Sun's geometric altitude, over its value at 0° (the U.S. Naval Observatory's, Janiczek and DeYoung,
   *Computer programs for sun and moon illuminance*, USNO Circular 171, 1987, DTIC ADA182110: its Appendix B formula, which
@@ -407,7 +416,14 @@ switched the sun off. Now by day the sky's light follows the sun's elevation e.
   picture the renderer cannot read falls back to. At night there is no `sky2`.
 - **Another turbidity.** The tables are for one turbidity. A day package with a sky picture whose `sun.turbidity` is not
   `sky.elevationFactorsTurbidity` gets the note `sky: the elevation factors are for turbidity 6; the package's is <T>`; the
-  factors still apply. A physical sky has no k to be wrong and gets no note.
+  factors still apply. A physical sky has no k to be wrong and gets no note. Since plugin 0.4.3 every day package with a sky
+  picture has `<T>` 2.8 (`sky.sunTurbidity`), and means it: the picture's own light does not depend on the turbidity (its gain
+  is `sky.textureGain` × k(e) × t(e), calibrated against `sky2` at turbidity 6), so there only the sun's light, LuxCore's `sun`
+  at turbidity 2.8, changes; a physical sky's `sun` and `sky2` both take 2.8. Since renderer 0.11.1 (Suhayb, 13 Dec 2026) that
+  note is not in `done.notes` for a package whose turbidity is `sky.sunTurbidity` (the renderer reads it from its own
+  `tunables.json`, compared with `math.isclose`), so GPU Photo's dialog does not show it for every home; the renderer writes it
+  to `renderer.log` as `note: sky: the elevation factors are for turbidity 6; the package's is 2.8`. A day sky-picture package
+  at any other turbidity that is not the factors' still gets the note in `done.notes`. No image changes.
 - **The step at TH-11** is much smaller than before: just above it the picture's gain is `sky.texture.gain` × k(0) ×
   t(−4.301°) (0.08355 × 0.02363 = 0.001974), just below it × `sky.textureNightFactor` (0.0001). The step on the image of a
   home with a sky picture is measured by Plan 6's comparison run, not here.
@@ -490,7 +506,9 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
 - **`final.npz`** carries the four as `sky_mask` (height × width: the coverage), `sky_colour` and `sky_radiance` (height
   × width × 3) and `sky_transmission` (height × width: T's clearest channel where s > 0, else 0), float32, top row
   first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file have none, and a
-  0.2.0 file re-tones byte for byte as before (Review focus 4). Since renderer 0.7.0 a day job with a sky picture also
+  0.2.0 file re-tones byte for byte as before (Review focus 4) as far as the layers go; the re-tone uses the installed
+  `tone.referenceLuminance`, so the reference change of renderer 0.11.2 (124.09 → 163.38) shifts an older file's re-tone
+  by about 0.07 EV darker. Since renderer 0.7.0 a day job with a sky picture also
   records `sky_paint_factor` and, since 0.8.0, a job with glowing stop-glass before a window also `sky_glow` (§13). A file of
   the look fixes before the fix wave has the
   first three, its `sky_mask` being the mark (coverage × transmission), and re-tones as it did then. §13 says how they
@@ -1279,14 +1297,56 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   where G is above 0 are touched, so an image whose G is 0 everywhere, or None, is toned byte for byte as before; a G that is
   NaN or infinite is no glow. On the GPU's `example7-pendant-day` (29 Nov) the toned glow-on shade is as bright as the glow-off one or brighter in 72.1 % of its
   pixels in all three channels, and its blue is brighter by a median 9 codes; §7 has the figures of the pixels that are darker.
+- **The window view's own exposure** (EX2, decision D5 of 22 Nov 2026; renderer 0.11.0, Plan 9; `tone.view_factor`,
+  `tone.display`, `engine.window_coverage`). By day the view through a window is exposed as a backdrop of its own, brighter
+  than the room but never brighter than the room's exposure shows it. The glass of a door or window (the glTF material's
+  `extras.sh3d.windowGlass`, §5) gets material id 4245 (`materials.WINDOW_GLASS_ID`; other glass keeps 4244, and every
+  reader of the glass id counts both, `materials.GLASS_IDS`), so the `MATERIAL_ID` output the white point already reads
+  also gives the window layer, with no film output of its own. Its coverage w is that layer closed by a true closing (a
+  3 × 3 maximum, then a 3 × 3 minimum, so a preview's holes are filled and the pane does not grow) and then a 3 × 3 box
+  mean (decision D6): 1 two pixels inside the pane, at most 3/9 on the frame's first pixel, 0 one pixel outside, so the
+  view's exposure leaves no dark ring round the pane. In `display` for `auto`, after the sky take-out and the
+  un-weighting and before the curve, the exposed radiance is multiplied by 1 − w + w f, with
+
+      f = min(1, 2^N_d · L̄ / L_v)
+
+  L̄ the room's meter reading the automatic exposure was given, L_v the log-average luminance of the view (the pixels with
+  w ≥ 0.5 and a sky coverage below 0.5: the painted sky is not the view) and N_d `tone.windowViewStops` (1.25: the middle of
+  the 1 to 1.5 stops a photographer of interiors gives the view, `config/settings-ledger.json` has the source). So a view
+  brighter than the room's grey card by more than N_d stops lands N_d stops above it, a dimmer one is never brightened, and
+  with no view pixel f = 1. The painted sky D seen through glass is dimmed with the view in linear light,
+  srgb(f × lin(D)), after the paint factor, so it meets the view below it at one exposure (Plan 9 Task 11: on Example7 the
+  line where they met was the view's exposure's). It is dimmed evenly wherever glass is in front of it and the sky covers
+  at least half the pixel (`tone.EVEN_DIMMING_SKY_MIN` 0.5), whatever w is there (`tone.glass_in_front`: the sky covers the pixel and `sky_transmission` is below 1 − 10⁻³, or `sky_glow` is above
+  0, or w is above 0; the same layers in a preview, a final and a re-tone): weighted by w, as Task 11 first did, the holes
+  of the window layer and the sky seen through other glass (a lamp's) stayed bright, pane noise above its bar on three
+  cases (Task 13's fix). On the pane's rim (the sky below half the pixel) it keeps Task 11's srgb((1 − w + w f) × lin(D)):
+  dimmed by f there too, the frame's pixels beside the rim were left as isolated dots (19 on `bedroom-view2` at f 0.059;
+  controller ruling of 12 Dec 2026). Painted sky with no glass in front (an open doorway) keeps the room's exposure, a known gap. A
+  job whose sun is off records no window layer (`engine.window_mask_of`): the view's exposure is the daytime view's
+  (D5), so a night image tones as before. The tone record gains `viewFactor` (f; null for an image
+  without a window mask, or whose tonemap is not `auto`); `done.exposure` does not carry it. An image without
+  `window_mask` (a scene with no window glass, every file of 0.10.x and before) is toned exactly as before.
+- **The glass's reflection over the painted sky** (MT7; renderer 0.11.0, Plan 9; `sky_layers.sky_reflection`,
+  `sky_layers.smooth_reflection`, `tone._add_the_reflection`). Where the camera sees the sky picture through glass, the
+  painted sky (the bullet above it) would hide what the glass reflects of the room. The engine keeps it as R = max(raw film
+  − S, 0) at the pixels the sky covers fully (s = 1), 0 elsewhere, both from the raw film (the denoised radiance less the
+  raw S would be S's own noise, which reads as grain in every pane), smoothed by a guided filter (He, Sun and Tang 2010)
+  over those pixels, within `sky_layers.REFLECTION_RADIUS_PX` 5 (11 × 11 pixels), its guide the image's luminance divided
+  by the painted sky's (so the picture's own pattern is not stamped onto R), with eps = (`REFLECTION_EDGE_SHARE` 0.1 × the
+  guide's median)²; both values were measured on the test fixture only (`docs/phase2-log.md`, Plan 9, "The reflection").
+  `display` white-balances R with the radiance, exposes it with the room's scale (not the view's) and adds it **last**,
+  after the painted sky and the glow, by the glow's formula with R for G. Only the pixels where R is above 0 are touched:
+  an image without R tones byte for byte as before.
 - **Filmic curve:** Narkowicz's fit of the ACES curve (2015), per channel,
   f(x) = clip(x (2.51 x + 0.03) / (x (2.43 x + 0.59) + 0.14), 0, 1), with negative values taken as 0. It rolls bright
   values off instead of clipping them: the 8-bit value reaches 255 only at x ≈ 6.4 after exposure (about 50 times
   `tone.key`, 0.1275), so a sunlit window keeps its gradations instead of a flat 255 (AC-31-1; the clip of `linear`
   reaches 255 at x = 1).
 - **The product curve, the encode and the dither** (AC-31-4; Plan 3; `tone.py`). The order of `display` for `auto` is:
-  white balance → exposure scale → the glow taken out (renderer 0.8.0) → sky take-out and background un-weighting → curve →
-  unlit and sky pictures put back in display space → the glow added back (0.8.0) → dither and quantise. The curve is **PBR Neutral** (`tone.PRODUCT_CURVE`, Khronos' formula, a 4 %
+  white balance → exposure scale → the glow taken out (renderer 0.8.0) → sky take-out and background un-weighting → the
+  window view's factor (0.11.0) → curve → unlit and sky pictures put back in display space → the glow added back (0.8.0) →
+  the glass's reflection added (0.11.0) → dither and quantise. The curve is **PBR Neutral** (`tone.PRODUCT_CURVE`, Khronos' formula, a 4 %
   specular offset and a highlight compression, in float32 on the bright pixels only), then the sRGB encoding: 18 % grey
   reads 105 and +3 stops reads 248. Suhayb picked it over **AgX** on 23 Nov (7 pairs of crops, unlabelled, in random order,
   Neutral exposed to AgX's mid-grey: Neutral 5, AgX 0, can't tell 2). AgX stays in `tone.py` as the pages' comparison
@@ -1317,8 +1377,15 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   the glow's composite is the bullet above). A day job with a sky picture whose scene has glowing stop-glass
   (`SceneStats.sky_behind_glass`) writes it, the previews carry it in memory, and it is absent for every other job and every
   file of 0.7.0 and before, which load it as None and re-tone byte for byte as before (digests taken with 0.7.0's code,
-  `test_tone.py`); a re-tone (Brightness moved) shows the glow as the job did. `LinearImage.load` reads the entry as None when
+  `test_tone.py`) as far as the layers go (the re-tone uses the installed `tone.referenceLuminance`, so the reference
+  change of renderer 0.11.2 shifts an older file's re-tone by about 0.07 EV darker); a re-tone (Brightness moved) shows the glow as the job did. `LinearImage.load` reads the entry as None when
   absent, and the field is the dataclass's last, after `sky_paint_factor`.
+- **`final.npz` since 0.11.0** adds two optional entries beside those: `window_mask` ((height, width) float32, 0 to 1, the
+  window coverage w of the bullet on the view's exposure; written by a job whose scene draws window glass, whose sun is on
+  and whose tonemap is `auto`) and `sky_reflection` ((height, width, 3) float32, R of the bullet on the reflection; written by a job with sky
+  layers). Both are absent in every other file, and in every file of 0.10.x and before, which load them as None and re-tone
+  as before; a re-tone (Brightness moved) gives the view and the reflection as the job did. `LinearImage.load` reads them as
+  None when absent, and they are the dataclass's last fields, after `sky_glow`.
 - **A Spherical job's final image is denoised with its left and right edges wrapped** (AC-16-2; renderer 0.8.0; Plan 7
   Task 6, spec §6.3; `engine.wrapped_denoise`, `RenderJob._write_final`, `render.panoramaDenoisePad_px` 16 in
   `config/tunables.json`; spike D6, chosen by Suhayb on 29 Nov 2026). LuxCore's OIDN runs inside the film's pipeline, which
@@ -1378,7 +1445,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   metered, and for files before 0.4.0), `key` **0.18** (photographic middle grey: AgX reads it at code 127, PBR Neutral, the product curve, at 105),
   `referenceLuminance` **159.71** (**124.09** since renderer 0.9.0: the same method re-measured on 7 Dec 2026 on the
   settings review's new base, the cap and the dropped defaults, in the run `...\compare\20261207-123746-settings-interaction`:
-  Example7 213.646, Modern Flat 13.942, Tiny Flat 34.541, Alps Hotel 1858.829; `docs/decisions.md`), the median incident
+  Example7 213.646, Modern Flat 13.942, Tiny Flat 34.541, Alps Hotel 1858.829; **163.38** since renderer 0.11.2: the same
+  method on the cited sun turbidity 2.8, 13 Dec 2026, run `...\compare\20261213-014232-turbidity`: Example7 290.607,
+  Modern Flat 14.664, Tiny Flat 36.158, Alps Hotel 2176.166; `docs/decisions.md`), the median incident
   reading of the four golden day homes in the run
   `...\compare\20261123-005036` (Example7 276.421, Modern Flat 16.286, Tiny Flat 43.001, Alps Hotel 1877.810; none
   metered reflected), and `adaptation` **0.816** under PBR Neutral, the product curve since Suhayb's curve round

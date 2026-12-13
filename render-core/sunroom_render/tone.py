@@ -54,6 +54,36 @@ same curve and added in display-linear light, clipped at 1:
 
 so the glass is never darker than the painted sky alone, the glow still shows on it, and only the pixels where G is above
 0 are touched (an image whose G is 0 everywhere, or None, tones as before, byte for byte).
+
+The glass's own reflection (Plan 9, spec section 3.1, look rule MT7) is put back the same way, last: where the camera sees
+the sky picture through glass the image carries R (`sky_reflection`, sky_layers.sky_reflection), what the glass reflects of
+the room, which the painted sky would otherwise hide. R is white-balanced with the radiance (M) and exposed with the room's
+`scale`, and added after the window pixel is toned (the painted sky, then the glow), by the glow's formula with R for G
+(_add_the_reflection). Only the pixels where R is above 0 are touched: an image without R, or with R 0 everywhere, tones
+as before, byte for byte.
+
+The window view gets its own exposure (Plan 9, spec section 3.2, look rule EX2; decision D5 of 22 Nov 2026: the daytime view
+through a window is a separately exposed backdrop, brighter than the room). Where the image carries `window_mask` w (the
+coverage of the glass of SH3D's doors and windows, closed, so a preview's holes do not dot the pane), the exposed
+radiance, after the sky take-out and the un-weighting and before the curve, is multiplied by 1 - w + w f, with
+
+    f = min(1, 2^N_d · L̄ / L_v)    (view_factor)
+
+L̄ the room's meter reading that exposure_for was given and L_v the log-average luminance of the view: the pixels with
+w >= 0.5 and a sky coverage below 0.5 (the painted sky is not the view). So a view brighter than the room's grey card by
+more than N_d stops (`tone.windowViewStops`) lands N_d stops above it, and a dimmer view is never brightened (f <= 1). With
+no view pixel, f = 1. The painted sky D seen through glass is dimmed with the view in linear light, srgb(f x lin(D))
+(after the paint factor), so it meets the view below it at one exposure (Plan 9 Task 11: on Example7 the line where they
+met was the view's exposure's, not the picture's). It is dimmed by f evenly wherever glass is in front of it
+(glass_in_front: a window's, any other glass, a lamp's glowing glass) where the sky covers at least half the pixel
+(EVEN_DIMMING_SKY_MIN), whatever w is there: weighted by w, as Task 11 first did, the pixels where the window layer has
+holes or the sky is seen through other glass (w below 1 on 0.6 to 36.6 % of the pane on the pack) stayed bright, dots
+and patches of pane noise (Task 13's fix). On the pane's rim (the sky below half the pixel) it keeps Task 11's
+srgb((1 - w + w f) x lin(D)): dimmed by f there too, the frame's pixels beside the rim were left as isolated dots. Painted sky
+with no glass in front (an open doorway) keeps the room's exposure (the spec's known gap). The reflection R is added
+last at the room's exposure. An image without `window_mask` (every file of 0.10.x and before, a scene with no window
+glass, a job whose sun is off: the window view's exposure is the daytime view's, spec D5) tones as before, byte for
+byte.
 """
 import math
 
@@ -93,6 +123,17 @@ _NEUTRAL_MATCH_RANGE = (-2.0, 2.0)  # EV, where neutral_matching_ev looks
 _DITHER_TILE_SIZE = 64
 _DITHER_SEED = 2026
 _WHITE_CODE = 255 - 1e-3  # a clipped white: float32 sRGB of 1.0 x 255 is 254.99998, not 255
+# The sky is seen through glass where the glass passes less than all: an open window's mark has no noise (the ray reaches
+# the sky or not), so its transmission T, the mean of its marks, is 1 but for float32 rounding of the box mean (0.9999992
+# on factory-house-view2's open view); every glass of the pack passes 0.93 or less (Task 13: the 30 cases of renderer
+# 0.11.0, none between 0.93 and 0.9999). Below this T the sky has glass in front (glass_in_front)
+_OPEN_SKY_TRANSMISSION = 1 - 1e-3
+# The painted sky is dimmed by the view factor f evenly where glass is in front and the sky covers at least this share of the
+# pixel; on the pane's rim, below it, it keeps Plan 9 Task 11's 1 - w + w f. Controller ruling of 12 Dec 2026 (Task 13-fix),
+# from the rim analysis on bedroom-view2: dimmed by f on the rim too, the frame's pixels beside it (at the room's exposure)
+# were left as 19 isolated dots at f 0.059 (noise:bedroom-view2 failed); with the rim on Task 11's blend, 1 dot, the pane
+# noise unchanged
+EVEN_DIMMING_SKY_MIN = 0.5
 _u = np.random.default_rng(_DITHER_SEED).random((2, _DITHER_TILE_SIZE, _DITHER_TILE_SIZE))
 _DITHER_TILE = (_u[0] + _u[1] - 1).astype(np.float32)  # triangular noise in (-1, +1) code: unbiased rounding
 del _u
@@ -221,13 +262,34 @@ def dither_quantise(codes: np.ndarray, pictures: np.ndarray | None = None) -> np
     return np.clip(np.floor(codes + noise[..., None] + 0.5), 0, 255).astype(np.uint8)
 
 
+def view_factor(scaled: np.ndarray, window: np.ndarray, sky_coverage: np.ndarray | None, scale: float,
+                room_average: float, tunables: dict) -> float:
+    """The window view's exposure factor f = min(1, 2^N_d x room_average / L_v) (module docstring): `scaled` the exposed
+    radiance (height, width, 3), `window` the window glass's coverage w, `sky_coverage` the sky's s (None without sky
+    layers), `scale` the room's exposure scale and `room_average` the L̄ exposure_for was given. L_v is the log-average
+    luminance of scaled / scale over the pixels with w >= 0.5 and s < 0.5. 1.0 when there is no such pixel, or when L_v
+    or the result is not a finite number."""
+    view = np.nan_to_num(np.asarray(window), nan=0.0) >= 0.5
+    if sky_coverage is not None:
+        view &= ~(np.nan_to_num(np.asarray(sky_coverage), nan=0.0) >= 0.5)
+    if not view.any() or not scale or not math.isfinite(room_average):
+        return 1.0
+    view_average = log_average_luminance(scaled[view] / np.float32(scale), tunables)
+    if not math.isfinite(view_average) or view_average <= 0:
+        return 1.0
+    f = 2.0 ** tunables["tone"]["windowViewStops"] * room_average / view_average
+    return min(1.0, f) if math.isfinite(f) else 1.0
+
+
 def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
-            curve: str | None = None) -> tuple[np.ndarray, float]:
+            curve: str | None = None, info: dict | None = None) -> tuple[np.ndarray, float]:
     """`image` toned for display: (8-bit sRGB, (height, width, 3), top row first; the automatic EV used, 0.0 unless
     the tonemap is `auto`). `exposure_ev` is the brightness offset on top of the automatic exposure for `auto`, and
     the whole exposure for `filmic` and `linear`. `curve` picks `auto`'s curve (CURVES; PRODUCT_CURVE when None); an
     unknown one raises ValueError. A pixel that is NaN or infinite is toned as 0 (black), so the 8-bit values are always
-    defined. The order of the steps, and how unlit pixels and the sky are put back, is the module docstring's."""
+    defined. The order of the steps, and how unlit pixels and the sky are put back, is the module docstring's. When
+    `info` is a dict, display sets its "viewFactor" to the window view's f (view_factor; None when the image has no
+    window mask or its tonemap is not `auto`), which record takes."""
     if image.tonemap not in TONEMAPS:
         raise ValueError(f"unknown tonemap {image.tonemap!r}")
     if curve is not None and curve not in CURVES:
@@ -241,6 +303,7 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
         glow = np.nan_to_num(glow, nan=0.0, posinf=0.0, neginf=0.0)  # a G that is NaN or infinite is no glow
         glowing = glow.max(axis=-1) > 0
         glow = glow[glowing] if glowing.any() else None  # only those pixels are touched: the rest tone as without it
+    reflection, reflecting = _touched(image.sky_reflection if sky else None)
     if image.tonemap == "auto":
         degree = _degree(image, tunables)
         if degree:
@@ -252,9 +315,13 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
                 sky_radiance = sky_radiance @ m
             if glow is not None:
                 glow = glow @ m
+            if reflection is not None:
+                reflection = reflection @ m
         average = image.metered_luminance
         if average is None:
             average = log_average_luminance(np.maximum(radiance, 0), tunables, left_out(image))
+        if average is None or not math.isfinite(average):
+            average = tunables["tone"]["referenceLuminance"]  # what exposure_for counts a missing reading as
         auto = exposure_for(average, tunables)
     scale = np.float32(2.0 ** (auto + exposure_ev))
     scaled = radiance * scale
@@ -270,6 +337,15 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     if coverage is not None:
         _unweight_background(scaled, coverage)
     np.maximum(scaled, 0, out=scaled)  # what white balance took out of the gamut is black (colorimetry.adapt)
+    factor = None
+    if image.tonemap == "auto" and image.window_mask is not None:
+        window = np.clip(np.nan_to_num(image.window_mask, nan=0.0), 0, 1)
+        factor = view_factor(scaled, window, sky_coverage if sky else None, float(scale), average, tunables)
+        if factor < 1:
+            seen_through = window > 0
+            scaled[seen_through] *= (1 - window[seen_through] + window[seen_through] * np.float32(factor))[:, None]
+    if info is not None:
+        info["viewFactor"] = factor
     encoded = _curve(scaled, image.tonemap, curve) * 255
     if sky:
         seen = sky_coverage > 0
@@ -277,17 +353,21 @@ def display(image: LinearImage, exposure_ev: float, tunables: dict, *,
     if unlit:
         _put_back_unlit(encoded, unlit_coverage, image.unlit_colour)
     if sky:
-        _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image))
+        _put_back_sky(encoded, seen, sky_coverage, background, _sky_colour(image, factor))
     if glow is not None:
         _add_the_glow(encoded, glowing, glow, image.tonemap, curve)
+    if reflection is not None:
+        _add_the_reflection(encoded, reflecting, reflection * scale, image.tonemap, curve)
     return dither_quantise(encoded, coverage), auto
 
 
-def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dict, curve: str | None = None) -> dict:
+def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dict, curve: str | None = None,
+           view_factor: float | None = None) -> dict:
     """How `image` was toned (final.npz's `tone_record`), so a re-tone or the page tool can reproduce a job's look:
     the curve, the tone values, the white balance's degree, the meter and its reading, the white point (unadapted), the
     two EVs and, since renderer 0.7.0, `skyPaintFactor` (the factor the painted sky was dimmed by below the horizon,
-    `image.sky_paint_factor`; None for an image without one, which is the picture as it is)."""
+    `image.sky_paint_factor`; None for an image without one, which is the picture as it is) and, since Plan 9 (window
+    and sky), `viewFactor`, the window view's exposure factor f display gave (its `info`; None without a window mask)."""
     tone = tunables["tone"]
     auto = image.tonemap == "auto"
     metered = None if image.metered_luminance is None else float(image.metered_luminance)
@@ -297,7 +377,8 @@ def record(image: LinearImage, auto_ev: float, exposure_ev: float, tunables: dic
             "meter": "incident" if auto and metered is not None else "reflected",
             "whitePoint": None if image.white_point is None else [float(c) for c in image.white_point],
             "autoEV": auto_ev, "exposureEV": exposure_ev,
-            "skyPaintFactor": None if image.sky_paint_factor is None else float(image.sky_paint_factor)}
+            "skyPaintFactor": None if image.sky_paint_factor is None else float(image.sky_paint_factor),
+            "viewFactor": None if view_factor is None else float(view_factor)}
 
 
 def _degree(image: LinearImage, tunables: dict) -> float:
@@ -328,26 +409,60 @@ def left_out(image: LinearImage) -> np.ndarray | None:
     return sky if unlit is None or image.unlit_colour is None else np.maximum(unlit, sky)
 
 
-def _sky_colour(image: LinearImage) -> np.ndarray:
+def _sky_colour(image: LinearImage, view_factor: float | None = None) -> np.ndarray:
     """The colour the composite shows where the sky covers the pixel: the image's sky_colour (the picture's, with the
     glass's hue), or with GLASS_DIMS_THE_SKY that colour dimmed by the glass's transmission in linear light; then, when
-    the image carries a paint factor f below 1 (`sky_paint_factor`: the sun is below the horizon, AC-12-3), srgb(f x
-    lin(colour)), the picture dimmed by the twilight in linear light. Without a factor, or at 1 or more, nothing changes.
-    The factor is worked out only where the sky covers the pixel (the other pixels stay zero and are never read), so a
-    preview computes on the window, not on the frame (it still allocates a frame-sized array); a colour that is NaN or
-    infinite stays black."""
+    the image carries a paint factor p below 1 (`sky_paint_factor`: the sun is below the horizon, AC-12-3), srgb(p x
+    lin(colour)), the picture dimmed by the twilight in linear light; then, when `view_factor` f (display's view_factor)
+    is below 1 and the image carries `window_mask` w, srgb(f x lin(colour)) where glass is in front of the sky
+    (glass_in_front, whatever w is there) and the sky covers at least EVEN_DIMMING_SKY_MIN of the pixel, and
+    srgb((1 - w + w f) x lin(colour)) on the pane's rim below it (Task 11's blend), the painted sky dimmed with the
+    window view it is seen beside (EX2, the horizon line: Plan 9 Task 11 measured on Example7 that the line where the painted sky meets
+    the view came from the view's exposure, not from the picture); with no glass in front it keeps the room's exposure.
+    Without a factor below 1 nothing changes. The factors are worked out only where the sky covers the pixel (the other
+    pixels stay zero and are never read), so a preview computes on the window, not on the frame (it still allocates
+    frame-sized arrays, and glass_in_front reads the frame); a colour that is NaN or infinite stays black."""
     colour = image.sky_colour
     if GLASS_DIMS_THE_SKY and image.sky_transmission is not None:
         passes = np.clip(np.nan_to_num(image.sky_transmission, nan=1.0), 0, 1)[..., None]
         colour = srgb_encode(passes * srgb_decode(np.clip(np.nan_to_num(colour, nan=0.0), 0, 1)))
-    factor = image.sky_paint_factor
-    if factor is None or not factor < 1:
+    paint = image.sky_paint_factor
+    paint = None if paint is None or not paint < 1 else np.float32(max(paint, 0.0))
+    view = view_factor is not None and view_factor < 1 and image.window_mask is not None
+    if paint is None and not view:
         return colour
     seen = np.nan_to_num(image.sky_mask, nan=0.0) > 0
+    dimming = np.ones(int(seen.sum()), dtype=np.float32) if paint is None else np.full(int(seen.sum()), paint, np.float32)
+    if view:
+        weight = np.clip(np.nan_to_num(image.window_mask[seen], nan=0.0), 0, 1).astype(np.float32)
+        # The raw sky_mask on purpose, not display's _sky_coverage (s less the unlit surface): this function sees the
+        # image alone, its `seen` (s > 0) holds every pixel the composite reads, and the two differ only where an unlit
+        # layer also covers the pixel (s + u > 1); none of the 30 cases of the window-view-3 run (renderer 0.11.0)
+        # holds both an unlit and a sky layer, so there the two tests are the same
+        weight[glass_in_front(image)[seen] & (np.nan_to_num(image.sky_mask[seen], nan=0.0) >= EVEN_DIMMING_SKY_MIN)] = 1
+        dimming *= 1 - weight + weight * np.float32(view_factor)
     dimmed = np.zeros(colour.shape, dtype=np.float32)
     clean = np.clip(np.nan_to_num(colour[seen], nan=0.0, posinf=0.0, neginf=0.0), 0, 1)
-    dimmed[seen] = srgb_encode(np.float32(max(factor, 0.0)) * srgb_decode(clean))
+    dimmed[seen] = srgb_encode(dimming[:, None] * srgb_decode(clean))
     return dimmed
+
+
+def glass_in_front(image: LinearImage) -> np.ndarray:
+    """Where the camera sees the sky picture through glass, (height, width) bool: the sky covers the pixel (`sky_mask`
+    above 0) and the glass passes less than all (`sky_transmission` below _OPEN_SKY_TRANSMISSION: a window's glass or any
+    other), or a lamp's glowing glass is before it (`sky_glow` above 0 in a channel; behind it the transmission is the
+    lamp's and the window's mixed, and may read 1), or the window layer covers it (`window_mask` above 0). The same
+    layers in a preview, a final and a re-toned final.npz. False everywhere for an image without sky layers."""
+    if image.sky_mask is None:
+        return np.zeros(image.radiance.shape[:2], dtype=bool)
+    glass = np.zeros(image.sky_mask.shape, dtype=bool)
+    if image.sky_transmission is not None:
+        glass |= np.nan_to_num(image.sky_transmission, nan=1.0) < _OPEN_SKY_TRANSMISSION
+    if image.sky_glow is not None:
+        glass |= np.nan_to_num(image.sky_glow, nan=0.0, posinf=0.0, neginf=0.0).max(axis=-1) > 0
+    if image.window_mask is not None:
+        glass |= np.nan_to_num(image.window_mask, nan=0.0) > 0
+    return glass & (np.nan_to_num(image.sky_mask, nan=0.0) > 0)
 
 
 def _sky_coverage(sky_mask: np.ndarray, unlit_coverage: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
@@ -388,13 +503,39 @@ def _put_back_sky(encoded: np.ndarray, seen: np.ndarray, sky_coverage: np.ndarra
     encoded[seen] += weight * (own - background)
 
 
+def _touched(layer: np.ndarray | None) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """(the values of `layer` (height, width, 3) at the pixels where it is above 0 in some channel, those pixels as
+    booleans (height, width)); (None, None) when `layer` is None or above 0 nowhere. A value that is NaN or infinite is
+    0."""
+    if layer is None:
+        return None, None
+    layer = np.nan_to_num(layer, nan=0.0, posinf=0.0, neginf=0.0)
+    where = layer.max(axis=-1) > 0
+    return (layer[where], where) if where.any() else (None, None)
+
+
 def _add_the_glow(encoded: np.ndarray, glowing: np.ndarray, glow: np.ndarray, tonemap: str, curve: str | None) -> None:
     """Adds the glow of a lamp's glass back over the painted sky (BL-001, module docstring): at the `glowing` pixels of
     `encoded` (sRGB x 255, float, changed in place), c = 255 srgb(min(1, lin(c / 255) + lin(curve(glow)))), `glow` the
     exposed, white-balanced glow of those pixels (scale x M x G), toned by the image's own curve."""
-    toned = srgb_decode(_curve(np.maximum(glow, 0), tonemap, curve))
-    here = srgb_decode(np.clip(encoded[glowing] / 255, 0, 1))
-    encoded[glowing] = srgb_encode(np.minimum(1, here + toned)) * 255
+    _add_in_display_light(encoded, glowing, glow, tonemap, curve)
+
+
+def _add_the_reflection(encoded: np.ndarray, reflecting: np.ndarray, reflection: np.ndarray, tonemap: str,
+                        curve: str | None) -> None:
+    """Adds the glass's reflection over the toned window pixel (MT7, module docstring), the last step before the
+    quantisation: at the `reflecting` pixels of `encoded` (sRGB x 255, float, changed in place), the glow's formula with
+    `reflection`, the exposed, white-balanced R of those pixels (scale x M x R), for G."""
+    _add_in_display_light(encoded, reflecting, reflection, tonemap, curve)
+
+
+def _add_in_display_light(encoded: np.ndarray, where: np.ndarray, light: np.ndarray, tonemap: str,
+                          curve: str | None) -> None:
+    """c = 255 srgb(min(1, lin(c / 255) + lin(curve(light)))) at the `where` pixels of `encoded`, `light` exposed linear
+    radiance of those pixels toned by the image's own curve."""
+    toned = srgb_decode(_curve(np.maximum(light, 0), tonemap, curve))
+    here = srgb_decode(np.clip(encoded[where] / 255, 0, 1))
+    encoded[where] = srgb_encode(np.minimum(1, here + toned)) * 255
 
 
 def _unweight_background(scaled: np.ndarray, coverage: np.ndarray) -> None:

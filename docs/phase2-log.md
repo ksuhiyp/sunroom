@@ -5472,3 +5472,630 @@ group 0; P3, S), **BL-169** (`test_AC_12_3_the_sky_image_faces_where_sunflow_put
 `CLAUDE.md`: the renderer is 0.10.3 (0.10.1 `--light-groups`, 0.10.2 superseded, 0.10.3 the tiled ground); the CLI row gains `--light-groups`; a row “Bounced-light tools
 (Plan 9, BL-115)” names `bounce_room.py`, `bounce_estimate.py` and `light_groups.py`; `test_light_groups_report.py` joins the `PYTEST_FILES` sentence. No constant moved,
 so `render-core/tests/test_config.py` is unchanged.
+
+## Plan 9: window and sky
+
+### The daylight check (BL-165)
+
+Step L1 of spec `docs/superpowers/specs/2026-12-12-phase2-plan9-window-sky-design.md` §4.1, Task 2 of the plan: does LuxCore's
+`sky2` with its `sun` agree with a cited clear sky, in brightness (the diffuse share) and in colour, by sun elevation and
+turbidity. Tool: `render-core/tools/daylight_check.py`; source: `render-core/tools/daylight_source.json` (Bird and Riordan's
+SPCTRAL2 for CIBSE's standard reference clear sky, Linke turbidity 3.5; read as Preetham's T it is 2.8 by the Ångström β, 3.5
+taking T = TL; band ±25 % on the share and Δuv 0.005 on each colour, written before the run; Task 1, commits `002eaf6`,
+`4d5dd61`). Each light alone on a horizontal white matte patch (kd 1) seen from above, PATHCPU at path depth 2 on the WSL CPU
+(`render-core/.venv`, LuxCore 2.10.1): the irradiance is π × the film's mean radiance; E is its Rec. 709 luminance, the share
+E_diff / (E_dir + E_diff), the colours CIE xy, CCT and Duv (`colorimetry.cct_duv`, clamped at 15000 K) of the sun's (direct),
+the sky's (diffuse) and their sum (global). `sky2` below the horizon takes t(e), as the renderer does; the sky picture takes
+`texture.gain` × k(e) × t(e). Turbidities 6 (the packages'), 2.8 and 3.5 (both ends of the source's range); elevations those of
+every day package of the comparison run `20261209-180957-ground-tiles` and of the settings review's `packages` folder (the same
+cases, 11 elevations), plus 10, 30, 45 and 60°. The source's row between two of its rows is interpolated linearly in elevation
+(`*` in the table); below its first row (4°) there is no source.
+
+**Run.** `%LOCALAPPDATA%\Sunroom\compare\daylight-20261212-143607\report.json` (and `stderr.log`), 12 Dec 2026: 45 rows, 14 picture
+rows, `--samples 512 --seed 1`, 37 s in all (a render takes about 0.1 s). Noise: seeds 1 and 2 differ by at most 0.012 % in
+E_diff and 0.013 % in E_dir at 512 samples (0.035 % at 128), at 4° and 30°, far under 1 %. The ground-tiles run's folders hold
+no `.glb` (slimmed), so their picture rows come from the review's packages, which are the same homes. Command:
+
+    C=/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare
+    render-core/.venv/bin/python render-core/tools/daylight_check.py --packages $C/20261209-180957-ground-tiles \
+        --packages $C/settings-20261206-211743/packages --turbidities 6,2.8,3.5 --extra 10,30,45,60 --samples 512 --seed 1 \
+        --out $C/daylight-20261212-143607/report.json
+
+The cases by elevation: −2.04° example7-twilight; 3.87° example7-dusk; 14.99° example7-low-sun; 15.46° modern-flat (both);
+26.20° alps-hotel; 29.43° rent-A9; 34.36° factory-house (both views); 42.85° example7 (day, dof, lamps-day, panorama,
+pendant-day); 45.65° modern-office (both views); 51.45° tiny-flat-35m2; 60.14° bedroom (both views). Every row from 10° up is
+inside the source's tested range (zenith ≤ 80°); no rendered row lies between 4° and 10°.
+
+Share: measured (source; measured / source − 1). Each colour: measured CCT (the source's) and the uv distance to the source's xy.
+
+| elevation (°) | T | share (source; off) | direct CCT K (source) Δuv | diffuse CCT K (source) Δuv | global CCT K (source) Δuv | agree: share, direct, diffuse, global |
+| --- | --- | --- | --- | --- | --- | --- |
+| -2.0449 | 2.8 | 1.000 (no source) | – | 5475 | 5475 | –, –, –, – |
+| -2.0449 | 3.5 | 1.000 (no source) | – | 5430 | 5430 | –, –, –, – |
+| -2.0449 | 6 | 1.000 (no source) | – | 5652 | 5652 | –, –, –, – |
+| 3.8682 | 2.8 | 0.967 (no source) | 2260 | 7554 | 7181 | –, –, –, – |
+| 3.8682 | 3.5 | 0.986 (no source) | 2033 | 7134 | 6977 | –, –, –, – |
+| 3.8682 | 6 | 0.999 (no source) | 1478 | 6348 | 6340 | –, –, –, – |
+| 10 | 2.8 | 0.683 (0.599; +0.141) | 3528 (3642) 0.0039 | 9940 (8477) 0.0095 | 6721 (5716) 0.0102 | yes, yes, **no**, **no** |
+| 10 | 3.5 | 0.775 (0.599; +0.294) | 3294 (3642) 0.0106 | 8785 (8477) 0.0057 | 6742 (5716) 0.0104 | **no**, **no**, **no**, **no** |
+| 10 | 6 | 0.942 (0.599; +0.573) | 2653 (3642) 0.0358 | 7083 (8477) 0.0096 | 6610 (5716) 0.0099 | **no**, **no**, **no**, **no** |
+| 14.9852 | 2.8 | 0.501 (0.465*; +0.079) | 4081 (4135) 0.0022 | 11282 (8458) 0.0129 | 6326 (5540) 0.0083 | yes, yes, **no**, **no** |
+| 14.9852 | 3.5 | 0.592 (0.465*; +0.274) | 3867 (4135) 0.0064 | 9675 (8458) 0.0073 | 6295 (5540) 0.0080 | **no**, **no**, **no**, **no** |
+| 14.9852 | 6 | 0.824 (0.465*; +0.773) | 3249 (4135) 0.0236 | 7411 (8458) 0.0069 | 6254 (5540) 0.0077 | **no**, **no**, **no**, **no** |
+| 15.4577 | 2.8 | 0.488 (0.457*; +0.067) | 4121 (4163) 0.0020 | 11392 (8472) 0.0131 | 6300 (5542) 0.0081 | yes, yes, **no**, **no** |
+| 15.4577 | 3.5 | 0.577 (0.457*; +0.263) | 3909 (4163) 0.0060 | 9745 (8472) 0.0074 | 6264 (5542) 0.0077 | **no**, **no**, **no**, **no** |
+| 15.4577 | 6 | 0.811 (0.457*; +0.775) | 3295 (4163) 0.0227 | 7438 (8472) 0.0067 | 6218 (5542) 0.0073 | **no**, **no**, **no**, **no** |
+| 26.2009 | 2.8 | 0.310 (0.325*; -0.047) | 4750 (4702) 0.0016 | 13548 (8824) 0.0159 | 6152 (5618) 0.0057 | yes, yes, **no**, **no** |
+| 26.2009 | 3.5 | 0.372 (0.325*; +0.145) | 4575 (4702) 0.0026 | 11163 (8824) 0.0097 | 6052 (5618) 0.0048 | yes, yes, **no**, yes |
+| 26.2009 | 6 | 0.585 (0.325*; +0.799) | 4040 (4702) 0.0128 | 8021 (8824) 0.0046 | 5853 (5618) 0.0027 | **no**, **no**, yes, yes |
+| 29.4338 | 2.8 | 0.280 (0.302*; -0.071) | 4870 (4803) 0.0017 | 14161 (8925) 0.0165 | 6154 (5651) 0.0054 | yes, yes, **no**, **no** |
+| 29.4338 | 3.5 | 0.337 (0.302*; +0.116) | 4702 (4803) 0.0022 | 11576 (8925) 0.0103 | 6051 (5651) 0.0044 | yes, yes, **no**, yes |
+| 29.4338 | 6 | 0.538 (0.302*; +0.782) | 4189 (4803) 0.0112 | 8213 (8925) 0.0040 | 5837 (5651) 0.0022 | **no**, **no**, yes, yes |
+| 30 | 2.8 | 0.276 (0.298; -0.072) | 4888 (4822) 0.0016 | 14271 (8944) 0.0166 | 6158 (5656) 0.0054 | yes, yes, **no**, **no** |
+| 30 | 3.5 | 0.332 (0.298; +0.115) | 4723 (4822) 0.0021 | 11650 (8944) 0.0104 | 6054 (5656) 0.0044 | yes, yes, **no**, yes |
+| 30 | 6 | 0.531 (0.298; +0.784) | 4212 (4822) 0.0110 | 8248 (8944) 0.0039 | 5838 (5656) 0.0022 | **no**, **no**, yes, yes |
+| 34.3641 | 2.8 | 0.245 (0.274*; -0.107) | 5015 (4922) 0.0018 | 15000 (9063) 0.0174 | 6165 (5693) 0.0051 | yes, yes, **no**, **no** |
+| 34.3641 | 3.5 | 0.295 (0.274*; +0.074) | 4860 (4922) 0.0016 | 12257 (9063) 0.0113 | 6063 (5693) 0.0041 | yes, yes, **no**, yes |
+| 34.3641 | 6 | 0.479 (0.274*; +0.746) | 4375 (4922) 0.0094 | 8528 (9063) 0.0029 | 5844 (5693) 0.0020 | **no**, **no**, yes, yes |
+| 42.8527 | 2.8 | 0.203 (0.242*; -0.158) | 5195 (5068) 0.0021 | 15000 (9265) 0.0191 | 6196 (5747) 0.0048 | yes, yes, **no**, yes |
+| 42.8527 | 3.5 | 0.245 (0.242*; +0.013) | 5055 (5068) 0.0012 | 13567 (9265) 0.0131 | 6104 (5747) 0.0040 | yes, yes, **no**, yes |
+| 42.8527 | 6 | 0.407 (0.242*; +0.685) | 4612 (5068) 0.0073 | 9106 (9265) 0.0012 | 5895 (5747) 0.0020 | **no**, **no**, yes, yes |
+| 45 | 2.8 | 0.195 (0.235; -0.168) | 5230 (5098) 0.0021 | 15000 (9311) 0.0195 | 6203 (5759) 0.0048 | yes, yes, **no**, yes |
+| 45 | 3.5 | 0.235 (0.235; +0.002) | 5094 (5098) 0.0012 | 13914 (9311) 0.0135 | 6114 (5759) 0.0040 | yes, yes, **no**, yes |
+| 45 | 6 | 0.393 (0.235; +0.672) | 4659 (5098) 0.0069 | 9256 (9311) 0.0010 | 5909 (5759) 0.0020 | **no**, **no**, yes, yes |
+| 45.6492 | 2.8 | 0.193 (0.233*; -0.171) | 5240 (5106) 0.0022 | 15000 (9321) 0.0196 | 6206 (5762) 0.0047 | yes, yes, **no**, yes |
+| 45.6492 | 3.5 | 0.233 (0.233*; -0.002) | 5104 (5106) 0.0012 | 14027 (9321) 0.0137 | 6117 (5762) 0.0040 | yes, yes, **no**, yes |
+| 45.6492 | 6 | 0.389 (0.233*; +0.667) | 4672 (5106) 0.0068 | 9299 (9321) 0.0009 | 5914 (5762) 0.0020 | **no**, **no**, yes, yes |
+| 51.451 | 2.8 | 0.176 (0.219*; -0.198) | 5318 (5167) 0.0023 | 15000 (9410) 0.0206 | 6222 (5784) 0.0047 | yes, yes, **no**, yes |
+| 51.451 | 3.5 | 0.212 (0.219*; -0.033) | 5190 (5167) 0.0012 | 14919 (9410) 0.0148 | 6141 (5784) 0.0040 | yes, yes, **no**, yes |
+| 51.451 | 6 | 0.357 (0.219*; +0.626) | 4778 (5167) 0.0059 | 9680 (9410) 0.0014 | 5948 (5784) 0.0022 | **no**, **no**, yes, yes |
+| 60 | 2.8 | 0.158 (0.204; -0.227) | 5401 (5234) 0.0024 | 15000 (9530) 0.0214 | 6230 (5813) 0.0045 | yes, yes, **no**, yes |
+| 60 | 3.5 | 0.191 (0.204; -0.066) | 5281 (5234) 0.0012 | 15000 (9530) 0.0157 | 6157 (5813) 0.0039 | yes, yes, **no**, yes |
+| 60 | 6 | 0.320 (0.204; +0.570) | 4892 (5234) 0.0050 | 10158 (9530) 0.0026 | 5977 (5813) 0.0022 | **no**, **no**, yes, yes |
+| 60.1428 | 2.8 | 0.158 (0.204*; -0.227) | 5402 (5235) 0.0024 | 15000 (9531) 0.0214 | 6231 (5813) 0.0045 | yes, yes, **no**, yes |
+| 60.1428 | 3.5 | 0.190 (0.204*; -0.066) | 5282 (5235) 0.0012 | 15000 (9531) 0.0157 | 6158 (5813) 0.0039 | yes, yes, **no**, yes |
+| 60.1428 | 6 | 0.320 (0.204*; +0.570) | 4894 (5235) 0.0050 | 10165 (9531) 0.0026 | 5978 (5813) 0.0022 | **no**, **no**, yes, yes |
+
+**The sky picture** (the `texture` day packages; its light alone, at `texture.gain` 24281 × k(e) × t(e), beside `sky2`'s at
+turbidity 6). Every home but one draws the same picture (SHA-256 `4ddad8c2…`); factory-house-view2 draws another.
+
+| case | elevation (°) | k(e) × t(e) | picture E_diff | over sky2's (T 6) | picture CCT K, Duv | Δuv to sky2's diffuse (T 6) |
+| --- | --- | --- | --- | --- | --- | --- |
+| bedroom | 60.1428 | 1.0409 | 25361 | 0.999 | 12961, +0.0077 | 0.0090 |
+| bedroom-view2 | 60.1428 | 1.0409 | 25360 | 0.999 | 12962, +0.0077 | 0.0090 |
+| example7 | 42.8527 | 0.9851 | 24013 | 0.998 | 12956, +0.0077 | 0.0131 |
+| example7-dof | 42.8527 | 0.9851 | 24001 | 0.998 | 12961, +0.0077 | 0.0131 |
+| example7-dusk | 3.8682 | 0.2703 | 6585 | 0.998 | 12961, +0.0077 | 0.0314 |
+| example7-lamps-day | 42.8527 | 0.9851 | 24001 | 0.998 | 12961, +0.0077 | 0.0131 |
+| example7-low-sun | 14.9852 | 0.6043 | 14723 | 0.999 | 12960, +0.0077 | 0.0226 |
+| example7-panorama | 42.8527 | 0.9851 | 24002 | 0.998 | 12961, +0.0077 | 0.0131 |
+| example7-pendant-day | 42.8527 | 0.9851 | 24003 | 0.998 | 12959, +0.0077 | 0.0131 |
+| example7-twilight | -2.0449 | 0.0179 | 436 | 1.004 | 12962, +0.0077 | 0.0386 |
+| factory-house-view2 | 34.3641 | 0.9113 | 10929 | 0.491 | 15000, +0.0008 | 0.0192 |
+| modern-office | 45.6492 | 1.0030 | 24437 | 0.999 | 12960, +0.0077 | 0.0123 |
+| modern-office-view2 | 45.6492 | 1.0030 | 24447 | 0.999 | 12954, +0.0077 | 0.0122 |
+| tiny-flat-35m2 | 51.451 | 1.0256 | 24987 | 0.997 | 12961, +0.0077 | 0.0107 |
+
+The picture's light is `sky2`'s at turbidity 6 in brightness, within 0.4 % (k(e) does what it was measured for), except
+factory-house-view2's picture (0.49). Its colour is one colour at every elevation, 12960 K at Duv +0.0077, 0.009 to 0.039 in uv
+from `sky2`'s diffuse light at 6 and 0.012 to 0.017 from the source's diffuse light (outside the band at every source row).
+
+**The answer to BL-165.**
+- **Brightness (the share).** At turbidity 6 the sky's share of the light is 0.57 to 0.80 above the source's (relative) at every
+  row from 10° to 60° (0.53 against 0.30 at 30°); the share alone cannot tell a too-bright sky from a too-dim sun. At 2.8 the share is within the band
+  at every row from 10° to 60° (+0.14 at 10°, −0.23 at 60°), and at 3.5 from 26° up (+0.26 to +0.29 from 10° to 15.5°).
+- **Colour.** The direct light agrees at 2.8 at every row and at 3.5 from 26° up; at 6 it misses at every row (the sun is
+  warmer than the source's, by 0.005 to 0.036 in uv). The diffuse light misses at 2.8 and 3.5 at every row: `sky2`'s sky is
+  bluer than the source's at every row (8800 K to past 15000 K against 8500 to 9500 K, Δuv 0.006 to 0.021); at 6 it agrees from 26° up.
+  The global light agrees at 6 from 26° up, at 3.5 from 26° up and at 2.8 from 43° up; below 26° it misses at every turbidity.
+- **No turbidity agrees in everything.** 6 agrees in the colours of the diffuse and the global light from 26° up and misses
+  the share by more than half at every row and the direct colour at every row; 2.8 and 3.5 agree in the share (2.8 at every row,
+  3.5 from 26° up) and in the direct colour (2.8 at every row, 3.5 from 26° up) and miss the diffuse colour at every row. Every one of the 39 rows with a source has at
+  least one miss (`bandMisses`; the 6 rows at −2.04° and 3.87° have no source).
+- **Turbidity 6 is not supported** by the source: its share misses the band at every row with a source, and the source's
+  `turbidity.note` reads 6 as an aerosol depth of 0.51 at 500 nm, Bird and Riordan's turbid case, not a clear sky.
+
+STOP: the figures go to Suhayb (spec §4.2, last row: `sky2` misses the source's band). What to do about LuxCore's own sky is
+his choice, not a tuning. Turbidity is reported here, never selected.
+
+**Tool notes.** The brief's test that the sun's irradiance follows sin e (30° over 60° within 2 %) cannot hold: LuxCore's sun
+dims through the air mass (0.343 against 0.577 at turbidity 6), so the test checks the sine through Beer-Lambert (one optical
+depth from two disjoint elevation pairs, 0.618 and 0.612 at 6, 0.307 and 0.299 at 2.8). Ruling R1: `twilight_factor` is never 0
+(held at 0.003955 below −6°), so “nothing else lights the patch” is tested at −5° with the sky's gain at 0 and with the sun
+below the horizon, both exactly 0. The band on the share is relative to the source (|share / source − 1| ≤ 0.25).
+
+### The two arms (CW6)
+
+Step L1's two-arm measurement (spec §4.1, §4.2; Task 5 of the plan; tool `plugin/tools/sky_arms.py`, commits `b179184`,
+`da064f0`), on renderer 0.10.4 (installed 12 Dec 2026, `hello` 0.10.4, LuxCore 2.10.1, RTX 3070 Ti, OptiX). Packages: the
+settings review's `settings-20261206-211743\packages` (exported by plugin 0.4.1; read only). Arm T at turbidity 2.8, the cited
+source's preferred reading (`daylight_source.json` `turbidity.value`, range 2.8 to 3.5; the packages' 6 is not supported, so T
+ran); arm S with `--sky-light physical`. Seeds 1, 7, 11, 17, preset standard, denoised.
+
+**Run.** `%LOCALAPPDATA%\Sunroom\compare\sky-arms-20261212-151443\` (`report.json`; the commands below), 44 renders,
+all `done` on the GPU, 18 min 23 s (64 to 88 samples each, the standard time halt; `example7-dof` 64 to 88, `modern-flat` 72 to 84). Modern Flat got no S (its sky is `physical`
+already). The T jobs carry the note `sky: the elevation factors are for turbidity 6; the package's is 2.8`. Slimmed: the arms'
+`.glb` copies deleted (3.2 GB left: each seed's `final.png`, `final.npz`, `measure.npz`, which the report reads).
+
+    C=/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare
+    render-core/.venv/bin/python plugin/tools/sky_arms.py run --cases-root $C/settings-20261206-211743/packages \
+        --cases example7-dof,example7-low-sun,example7,modern-flat --out $C/sky-arms-20261212-151443 --turbidity 2.8
+    render-core/.venv/bin/python plugin/tools/sky_arms.py report $C/sky-arms-20261212-151443 \
+        --boxes plugin/tools/cw6_boxes.json --daylight $C/daylight-20261212-143607/report.json
+
+**Boxes, first rule (withdrawn).** Task 4's `place_boxes` asked every pixel of a 48 px box for a sun-group share of at least
+0.5 (sun) or at most 0.05 (shade), and placed nothing on any of the three cases. The rule was wrong twice: the sun group
+counts the sun's bounced light too, so a floor in shade lit by bounce reads about half “sun” (`example7-dof`'s bank shade box:
+0.42 on average) and never 0.05; and a pixel's share at 64 samples is noise (in that box 0.00 at the 5th percentile, 0.87 at
+the 95th), so no square passes a test on every pixel.
+
+**Boxes, fixed rule** (12 Dec 2026, ruling of the plan's controller; `place_boxes`, `test_sky_arms.py`). A box is judged by its
+means over its pixels, the base's four seeds' `measure.npz` averaged: shade, a direct share (`direct` over `direct` +
+`indirect`, the channels summed) of at most 0.05; sun, a sun-group share and a direct share both of at least 0.5. Unchanged:
+no pixel of glass or sky, the shade's mean albedo within 0.02 per channel of the sun's, the nearest such shade box, the order.
+No new renders. Placed again on the run:
+- `example7`: shade [300, 720, 348, 768], sun [428, 720, 476, 768]. Crops (base, seed 1) looked at: neither shows its subject
+  alone. The shade box is half the tiled floor in shade and half the dining table's black leg; the sun box is sunlit tiles
+  with a black chair leg and the table's dark edge across it. `seen` stays null (the report lists it in `unseen`).
+- `example7-low-sun` and `modern-flat`: no sun box. No 48 px box off glass and sky gets half its light from the sun: the
+  largest mean sun-group share is 0.25 (`example7-low-sun`) and 0.26 (`modern-flat`), 0.28 and 0.30 at 24 px; their sun
+  patches are narrow (about 10,400 pixels each with a pixel share of 0.5 or more). Stopped there; no threshold loosened.
+- `example7-dof` keeps the bank's boxes. Its sun box [330, 330, 480, 400] is the rug by the coffee table, a different material
+  from the tiled floor of its shade box [0, 560, 300, 768] (mean albedos 0.230 and 0.443, 93 % apart): its figure compares tile
+  in shade with rug in sun. The crops (base, seed 1): the shade box is tiles in shade (a sofa foot at its top edge); the sun box
+  is the rug with sun streaks and the table's shadow across it. The report's `sunPatch` passes it (0.827, over 0.5); the shares
+  are refused for the albedo gap. Its `seen` stays the bank's “2026-12-05”.
+
+**Figures** (CW6's relative colour, ΔE00 against the base less the base's seed noise; visible at net ≥ 3):
+
+| case | arm | dE | noise | net | visible |
+| --- | --- | --- | --- | --- | --- |
+| example7-dof (bank boxes: tile vs rug) | T (2.8) | 3.711 | 0.147 | 3.564 | yes |
+| example7-dof (bank boxes: tile vs rug) | S (sky2) | 1.755 | 0.147 | 1.608 | no |
+| example7 (boxes not seen: half table leg) | T (2.8) | 3.692 | 0.200 | 3.492 | yes |
+| example7 (boxes not seen: half table leg) | S (sky2) | 0.784 | 0.200 | 0.583 | no |
+| example7-low-sun | T, S | – | – | – | no sun box |
+| modern-flat (IQ6) | T | – | – | – | no sun box (S not run: sky2 already) |
+
+**Light on the shade box** (each group's share, the mean of the four seeds; sun / sky, lamps 0.001) and `bounceShareShade`
+(INDIRECT over DIRECT + INDIRECT diffuse on the shade box):
+
+| case | arm | shade: sun / sky | sun box: sun / sky | bounceShareShade |
+| --- | --- | --- | --- | --- |
+| example7 | base | 0.474 / 0.525 | 0.938 / 0.062 | 0.997 |
+| example7 | T | 0.582 / 0.417 | 0.959 / 0.041 | 0.998 |
+| example7 | S | 0.398 / 0.602 | 0.892 / 0.108 | 0.996 |
+| example7-dof | base | 0.506 / 0.493 | 0.833 / 0.167 | 0.998 |
+| example7-dof | T | 0.613 / 0.387 | 0.886 / 0.113 | 0.999 |
+| example7-dof | S | 0.410 / 0.589 | 0.721 / 0.278 | 0.992 |
+
+`example7-dof`'s shares are plain radiance shares (each group's summed radiance over the box) read from `measure.npz`
+directly, because the report refuses them for the albedo gap; `example7`'s are the report's irradiance shares (the radiance
+divided by the albedo). The two are not the same measure. The shade is bounce-dominated in both (over 99 % indirect): its sun share is the sun's bounced light, and T raises
+it, S lowers it.
+
+**Modern Flat (the IQ6 case).** Rendered (base and T, four seeds each), but no figure: no sun box (above).
+
+**Decision: `stop`.** The daylight check (`daylight-20261212-143607`) has 39 `bandMisses` (sky2 misses the cited band at every
+row with a source), so spec §4.2 stops, whatever the arms say. The arms alone read `incomplete`: `example7-low-sun` has no
+boxes and `example7-dof`'s shares are refused (the tile and the rug). On the two cases with a figure, T moves it past the floor
+(net 3.56 and 3.49) and S does not (1.61 and 0.58), which would read `L2prime` were the others readable; but neither case's
+boxes show one floor in shade and in sun alone (`example7-dof`: two materials; `example7`: not seen, half table leg). The
+figures go to Suhayb with the stop.
+
+### The reflection (MT7, Task 9)
+
+Spec §3.1: the glass's reflection R is kept as `sky_reflection` in `final.npz` and added over the painted sky, after the glow,
+with the glow's formula (`tone._add_the_reflection`). Fixture: the test room by day with a sky picture, window glass and a
+20 kW white light panel behind the camera near the north wall (`fixturegen.make_package(light_panel=20000)`), whose mirror
+image falls in the pane's right part; the left part reflects only the room. CPU, High, seed 7, 128 × 96
+(`render-core/tests/test_sky_reflection.py`; boxes: the panel's reflection, 2 px in, and the empty pane, 6 px away).
+
+**R from the raw film, not the denoised one.** The spec's R at a pixel the sky covers fully is radiance − S. Taken from the
+denoised radiance less the raw S (EMISSION), it is S's own noise: archglass passes a camera ray at random, so the raw S of the
+empty pane varies by about 460 (sd, luminance) round a mean of 6,500 and the denoised radiance does not; clipped at 0, that
+noise reads as grain in the whole pane (64 × 48 prototype: `clean_check.pane_noise` of the empty pane 6.49 levels against 1.02
+without R; bar: without + 1.0, Review Focus 1). From the raw film, raw RGB − S is the reflected samples' radiance sample for
+sample (the pass-through noise cancels), so the engine takes R from the raw film for previews and finals alike, with
+`background` None: raw − S where the sky covers the pixel fully, 0 at its rims (their remainder is their background, as
+before). `rebase_on_denoised` returns its background ((1 − s) × background, 0 at full coverage) for
+`sky_layers.sky_reflection`'s other form; the engine does not use it. Behind a lamp's glowing glass S is RGB − G already, so
+R is 0 there.
+
+**Smoothing.** The raw R is grainy (few reflected samples): on the 0.6 glass of `test_engine`'s pane test (128 × 96, 64
+samples, denoised) the pane noise at +1 EV was 5.37 levels with raw R (0.17 without R; `checks.paneNoiseMax` 1.0). A plain box
+mean over the fully covered pixels gave 1.61, 1.15 and 0.86 at radius 1, 2, 3 on one seed, but up to 1.29 (3) and 1.10 (5)
+over eight seeds of each glass, and it blurs a bright reflection into the pane beside it. So R is smoothed by a guided filter
+(He, Sun and Tang 2010) over the fully covered pixels, radius 5, eps (0.1 × the guide's median)² (`sky_layers.smooth_reflection`,
+`REFLECTION_RADIUS_PX`, `REFLECTION_EDGE_SHARE`; ledger group 3, measured on this fixture only and re-measured on the pack at
+Task 13). A reflection the image shows keeps its edge (within a pixel), with a soft halo on its dim side within 10 px.
+
+**The guide, fix round 1 (textured sky).** Guided by the image's luminance alone, a textured view leaks into R: with a checker
+sky picture (light and dark squares 4° across, about 8 px; `test_sky_reflection.checker_picture`), R in the empty pane, beyond
+the panel's halo, was up to 17 % higher on the dark squares than on the light ones (seed 3; 2 to 3 % on seeds 1 and 2), and
+within the halo 10 to 15 % on every seed. The guide is now the image's luminance divided by the painted sky's (the sky layers'
+colour, linear, floored at 1e-3): beyond the halo the two means differ by −4.8 to +8.5 % over seeds 1 to 8, of both signs, as
+the unsmoothed R's do (−11.9 to +6.7 %): noise, not the pattern (bar in the test: 12 %); within the halo the dark squares are
+still lifted more. A render's light/dark gap is within the CPU film's run-to-run noise (seed 7 is not reproducible on the
+multithreaded film), so the test that discriminates is synthetic (`test_a_textured_view_is_not_stamped_onto_the_reflection`,
+seeds 11 to 13): far from a bright reflection the gap is +0.0 to +0.9 % and the grain inside a square 1.2 to 1.3 against the
+raw 69.7 to 74.2; within its halo the old guide stamps the pattern (light squares 86 to 95 % above dark), the new one 20 to 26 %
+the other way. The checker pane's noise, dominated by the picture's own edges, is 28.48 with R and 29.23 without (bar:
+without + 1.0). Over eight seeds of each flat-sky glass the pane noise is at most 0.25, 0.29 and 0.42 at −1, 0 and +1 EV (two runs).
+
+**Cost.** The filter runs on the bounding box of the fully covered pixels grown by its radius (the same result as over the
+whole frame, `test_smoothing_the_window_alone_equals_the_whole_frame`): one call on synthetic arrays with a window of 15 % of
+the frame takes 22 ms at 1024 × 768 and 320 ms at 3840 × 2160 (Ryzen 9 5900X, one thread of NumPy), once per preview and once
+for the final. Two windows at opposite corners make the box the whole frame: about 2.9 s per preview call at 4K.
+
+**Evidence.** (a) On the panel fixture (128 × 96, High, seed 7, undenoised), none of the 759 fully covered pane pixels has raw
+RGB − S below 0 in any channel before the clamp (smallest 10.4; S about 6,420): the subtraction is sample for sample. (b) With
+the room's floor, walls and ceiling at albedo 0 and no panel, the empty pane's R is 3.9 on average over the whole pane (largest
+28.9) against S 6,369: 0.06 % of the sky, what the glass reflects when the room reflects nothing.
+
+**The panel and the split where the glass tints S** (spec §3.1, step 5; luminance means, High, seed 7, denoised; S from the
+undenoised render):
+
+| glass | R, empty pane | R, panel's reflection | S, empty pane (raw) | R / S, empty pane | pane noise, empty pane, with / without R | toned panel box, with / without R |
+| --- | --- | --- | --- | --- | --- | --- |
+| clear (1, 1, 1) | 148.8 | 4,054.6 | 6,388.1 | 0.023 | 0.22 / 0.17 | 253.1 / 135.1 |
+| tinted (0.7, 0.85, 0.8) | 139.4 | 4,177.7 | 5,282.5 | 0.026 | 0.22 / 0.17 | 254.1 / 133.0 |
+
+The empty pane's R is the room's reflection, the same with and without the tint (the tinted glass's is 6 % lower, and not in
+the tint's hue: RGB 152.9, 135.3, 139.8 against the clear glass's 171.2, 142.0, 149.7), so the tint did not leak into R; it is
+under the 5 % of S that would have stopped the task. The panel's reflection is 27 to 30 times the empty pane's (bar: 10). The
+GPU figure for `example7-pendant-day`'s `p7-door-shine` box is deferred to Task 13, after the renderer is installed.
+
+### The horizon line (e7-seam)
+
+Spec §3.2: the painted sky D keeps today's rule unless a measurement shows that the line where it meets the view comes from
+the view's exposure, not from the picture. Measured on 12 Dec 2026 (Task 11).
+
+**Package.** `example7` exported by this branch's plugin 0.4.2 (`windows_test.sh --select ComparisonWinTest
+-Dsunroom.compare.cases=example7`; 1024 × 768, Default lens, day, the home's ceiling setting); its glb carries 3
+`windowGlass` materials (`validate_package.py`: valid, 0 errors). Copied out of `plugin/build/windows-out/compare/example7/`
+to a scratch folder (not kept).
+
+**Render.** `render-core/.venv/bin/python -m sunroom_render render ... --preset draft --measure` with this branch's code
+(WSL's LuxCore picked the GPU, RTX 3070 Ti): Draft, 19 samples, denoised, 6.7 s render. f (the view factor) = 0.506.
+
+**Method.** Box `e7-seam`, x 190 to 344, y 170 to 239 (x0, y0, x1, y1 of `eye_questions.json`). Per column, the first row
+where `sky_mask` falls below 0.5 after a row at 0.5 or above; the step is the mean luma (Rec. 709 weights on sRGB codes) of
+the 3 rows from that row down less that of the 3 rows above it. 89 of 155 columns have such a row (the others are window
+frame or leaves only); in 47 of them it is the straight edge where the sky meets the garden hedge (rows 212 to 216), the
+rest are leaf edges and the pergola's corner. The picture's own step is the same difference on the sky picture's colour
+along each pixel's ray (`sky_colour.sky_colour_image` of the package's sky map and camera; it equals `final.npz`'s
+`sky_colour` exactly in the rows above). The picture's horizon falls on row 215 in this camera, where the hedge's edge is;
+SH3D's map is mirrored below its horizon, so the picture is flat across it.
+
+| step (codes, below − above) | all 89 columns: median [range] | hedge edge, 47 columns: median [range] |
+| --- | --- | --- |
+| render, with the view exposure (f = 0.506), D as is | −14.8 [−81.5, 76.6] | −19.0 [−44.7, −10.6] |
+| render, without the view exposure (`tone.windowViewStops` 100, f = 1) | +24.6 [−77.8, 78.0] | +26.6 [−19.5, 35.9] |
+| the picture, D as is | +0.1 [−2.2, 6.7] | 0.0 [−0.1, 0.5] |
+| the picture, D dimmed by f | 0.0 [−1.7, 5.0] | 0.0 [0.0, 0.4] |
+| render, with the view exposure and D dimmed by f (the change below) | +16.2 [−61.5, 112.4] | +16.7 [−33.1, 28.8] |
+
+At the hedge edge the sky above reads 171 and the hedge below 156.5 with the view exposure; without it the hedge is 26.6
+brighter than the sky. **Decision:** the picture's step (0.0) does not account for the render's (−19.0) within 3 codes, so
+the line is not in the picture: by the spec's rule D is dimmed with the view exposure, srgb((1 − w + w f) × lin(D)) after
+the paint factor (`tone._sky_colour`; `test_painted_sky_follows_the_view_exposure`; at f = 1 byte for byte as before;
+`test_reflection_keeps_the_room_exposure` now compares against the same image with D dimmed by f and no view exposure). The
+sky and the hedge are then toned at one exposure and the edge keeps the sign it has without the view exposure (the hedge
+brighter, +16.7 against +26.6); what remains is the edge between two objects, not a step of the picture. Whether the line
+still reads as wrong is for the eye question `e7-seam` at Task 13, on the GPU install.
+
+The rule alone did not separate the cause here. The picture's step is flat by construction at row 215 (at most 6.7 codes
+over all 89 columns), and the render without the view exposure (+26.6) fails the 3-code test too. What ties the step to the
+view exposure is the sign swing: −19.0 with it against +26.6 without. The change flips the step back to +16.7; it does not
+remove it (|step| 19.0 → 16.7). This is one Draft render, with no repeat and no seed, so the noise floor against a 3-code
+criterion is unknown; it is measured again at Standard on the GPU at Task 13.
+
+The change dims the whole painted sky: the mean luma over the 36,391 pixels the sky covers fully is 175.9 before and 133.4
+after (about a stop in linear light), against 168.4 for the 3D view and 117.6 for the room. So the painted sky is now darker
+than the 3D view below it and about 16 codes above the room, which narrows D5's "brighter than the room" for the sky. This
+is for Suhayb's verdict at Task 13.
+
+### Part W measured (renderer 0.11.0)
+
+Task 13, 12 Dec 2026. Renderer 0.11.0 (commit 0e9840b) installed on Windows: `hello` says `"renderer": "0.11.0"`, LuxCore
+2.10.1, RTX 3070 Ti, OptiX; the kernels were cached (pre-warm 0.89 s). Plugin 0.4.2 built (`Sunroom-0.4.2.sh3p`), not
+installed (Suhayb's step). `pytest` 1905 passed, 1 skipped (no known flake failed); `./gradlew build` passed.
+
+**Exports** (plugin 0.4.2, `windows_test.sh --select ComparisonWinTest`, then with `-Dsunroom.calibration=true`, then with
+`-Dsunroom.compare.review=true`), copied out to `%LOCALAPPDATA%\Sunroom\compare\window-export-20261212-195653\`: `all\` (the
+18 pack cases and the 12 review cases, the same 30 cases as the ground-tiles run; 4.9 GB) and `calib\` (20 calibration
+homes). `validate_package.py` on all 50: valid, 0 validator errors. `windowGlass` materials: Example7's ten cases 3,
+`alps-hotel` 2, `rent-A9` 2, `modern-flat` and `tiny-flat-35m2` 1, `bedroom` 3, `factory-house` 8, `modern-office` 2, the
+calibration homes 0.
+
+**The scene check** (spec §5): `scene_props.py dump` of the five night packages (`example7-night`, `modern-flat-night`,
+`modern-flat-night-ceiling-off`, `example7-lamps-night`, `alps-hotel-lamps-night`; `rent-A9` is a day home) and the 20
+calibration packages, with main's code (renderer 0.10.3) and this branch's, then `scene_props.py diff --allow
+'scene\.materials\.[^.]+\.id'`: exit 0, **10 differences, all allowed, 0 not allowed**, each old "4244" new "4245" on a
+material whose glTF material carries `windowGlass` (kind glass): `example7-night` and `example7-lamps-night` m34, m36, m51;
+`modern-flat-night` and `modern-flat-night-ceiling-off` m11; `alps-hotel-lamps-night` m164, m213. The calibration homes: no
+difference. The calibration renders were not run: `compare.py --summary` of a normal run does not read them, and their
+scenes are identical.
+
+**The comparison run** `compare\20261212-200348-window-view` (`compare.py --cases-root ...\window-export-20261212-195653\all
+--tag window-view`, Standard, no seed, 30 cases, 12.7 min, every case compared; 8.9 GB, 2.6 GB after the glb, exr, preview
+and lux copies were deleted). `compare.py --summary` of it, alone and with `--previous ...\20261209-180957-ground-tiles`, and of
+the ground-tiles run alone (today's tunables for both): 46 marks fail now against 47 then; **no mark that passed fails**; one
+passes now, `skyBehindGlow:example7-pendant-day` (darker share 0.0111 → 0.0042, mask difference 0.0183 → 0.0069; the bar
+0.01; 0.0186 to 0.0128 was the seed noise measured on 9 Dec). With `--previous` no `noise` or `nightW` mark fails. Marks whose
+figure moved by more than 2 % (pass unchanged in each): `tm5:example7-pendant-day` 133.4 → 65.7 (bar 2 to 25, fails both),
+`tm5:modern-office-night` 4.34 → 3.63, `tm5:bedroom-view2` 12.16 → 11.23, `tm5:bedroom-view2-night` 2.49 → 2.20,
+`tm5:modern-flat-ceiling-off` 3.99 → 3.86, `tm5:modern-office-view2-night` 1.57 → 1.50 (fails both), `b:example7-night` 0.314 →
+0.332 (fails both), `b:modern-flat-night` 0.705 → 0.739 (fails both), `b:modern-flat-night-ceiling-off` 0.406 → 0.427,
+`cw1:bedroom` 1.246 → 1.192, `cw1:modern-office` 0.834 → 0.809, `cw1:example7-pendant-day` 0.300 → 0.311, `cw1:example7-panorama`
+0.413 → 0.427, `cw1:rent-A9` 0.200 → 0.193, `c:tiny-flat-35m2` 0.0016 → 0.0001, `wallB:example7-low-sun` −0.28 → −0.24.
+
+**Pane noise (the stop).** `paneNoise` of the GPU image, now against the ground-tiles run (bar `checks.paneNoiseMax` 1.0):
+`bedroom-view2` **1.571** (0.269), `example7-pendant-day` **1.477** (0.425), `modern-office` **1.142** (0.202),
+`example7-panorama` 1.260 (1.077, above the bar before too), `example7-dof` 0.561 (0.225), `example7-low-sun` 0.517 (0.194),
+`modern-office-view2` 0.446 (0.189), `example7-dusk` 0.444 (0.194), `example7` 0.349 (0.194), `example7-twilight` 0.304 (0.146),
+`tiny-flat-35m2` 0.267 (0.071), `factory-house-view2` 0.241 (0.241); `bedroom` and `example7-lamps-day` none (no pane region).
+Three cases that were within the bar are now above it, so Review Focus 1 fails and the task stopped here for a decision; no
+code was changed. Re-toning each `final.npz` with a layer taken out (`tone.display`, the job's own EV) splits the rise:
+
+| case | as rendered | without R | without the view factor | without both |
+| --- | --- | --- | --- | --- |
+| bedroom-view2 (f 0.059) | 1.571 | 1.300 | 0.307 | 0.269 |
+| example7-pendant-day (f 0.218) | 1.477 | 1.014 | 0.669 | 0.438 |
+| modern-office (f 0.232) | 1.142 | 1.035 | 0.376 | 0.202 |
+| example7-panorama (f 0.817) | 1.260 | 1.101 | 1.232 | 1.076 |
+| example7 (f 0.537) | 0.349 | 0.236 | 0.271 | 0.194 |
+| tiny-flat-35m2 (f 0.062) | 0.267 | 0.032 | 0.159 | 0.071 |
+
+Most of it is the view factor on the painted sky, not the reflection: inside the pane region (`clean_check.pane_region`) the
+window coverage w is not 1 everywhere, and where it is lower the painted sky is dimmed less (1 − w + w f), so at a small f each
+such pixel is a bright dot. Share of the pane region with w below 1: `bedroom-view2` 0.6 % (w = 0 on 0.17 %), `modern-office`
+3.2 % (0.5 %), `example7-pendant-day` 36.6 % (w = 0 on 32.4 %: sky seen through glass that is not a window's), `example7` 0.1 %.
+The reflection R adds the rest (example7 0.194 → 0.236 without the view factor's share, tiny-flat 0.071 → 0.159).
+
+**Window figures** (`window_figures.py --new ...\20261212-200348-window-view --old ...\20261209-180957-ground-tiles`; over the
+new `window_mask`, w ≥ 0.5; old → new). The off-pack home is `modern-office-view2`, the review day case with the most
+window-mask pixels in the new run (193,701; `final.npz`'s `window_mask` counted, every review day case read).
+
+| case | view pixels | share at 250+ | contrast (luma sd) | reflection share | f |
+| --- | --- | --- | --- | --- | --- |
+| example7 | 103,541 | 0.0014 → 0.0004 | 41.0 → 49.3 | 0 → 0.0073 | 0.537 |
+| example7-pendant-day | 112,911 | 0.0002 → 0.0 | 32.9 → 57.1 | 0 → 0.0011 | 0.218 |
+| rent-A9 | 5,155 | 0.318 → 0.052 | 3.7 → 70.9 | 0 → 0 | 0.018 |
+| modern-office-view2 | 193,701 | 0.0 → 0.0 | 36.1 → 39.7 | 0 → 0.0051 | 0.342 |
+| modern-office | 100,224 | 0.083 → 0.004 | 39.8 → 52.0 | 0 → 0.032 | 0.232 |
+| modern-flat | 24,093 | 0.148 → 0.001 | 29.8 → 63.0 | 0 → 0 | 0.061 |
+| bedroom-view2 | 36,855 | 0.0012 → 0.0 | 59.8 → 87.7 | 0 → 0.0010 | 0.059 |
+| tiny-flat-35m2 | 24,447 | 0.0001 → 0.0 | 39.9 → 48.7 | 0 → 0.0007 | 0.062 |
+
+**(a) The reflection on `p7-door-shine`** (`example7-pendant-day`, box x 345 to 500, y 430 to 630; luminance means over the
+pixels the sky covers fully, S `final.npz`'s `sky_radiance`, which at full cover is the denoised radiance): 78 pixels, R
+168.6 (90th percentile 483.9) against S 4,591.9, **R / S 0.037**; RGB R (152.1, 179.0, 113.9), S (3,908.9, 4,663.6,
+5,892.0): R is not in S's blue hue. The rest of that pane band (rows 430 to 630, columns 500 to 648, inside the window mask,
+2,831 pixels): R 16.7 against S 5,952.8, **R / S 0.0028**, under the 5 % stop.
+
+**(b) Pane noise:** the table above; above the bar now: `bedroom-view2`, `example7-pendant-day`, `modern-office` (new) and
+`example7-panorama` (as before).
+
+**(c) The horizon step on `e7-seam`** (the new `example7`, Standard, GPU, f 0.537; Task 11's method): 89 columns have the row
+where `sky_mask` falls below 0.5, 49 of them at rows 212 to 216 (Task 11: 47). Step (3 rows below − 3 above, luma codes):
+hedge edge median **+18.1** [−2.4, +26.1] (Task 11, Draft, after the change: +16.7 [−33.1, 28.8]); all columns median +17.6
+[−82.1, 108.4] (Task 11: +16.2 [−61.5, 112.4]). Mean luma: the painted sky (fully covered pixels) **136.9**, the 3D view
+(w ≥ 0.5, sky below 0.5) 168.3, the room (w < 0.5, no sky) 118.8 (Task 11: 133.4, 168.4, 117.6).
+
+**(d) The view factor per case** (`tone_record.viewFactor`). Every one of the 30 cases has a `window_mask` (every home has
+window glass); it is empty (0 view pixels) in `bedroom`, `bedroom-night`, `example7-lamps-day`, `example7-lamps-night`,
+`factory-house-view2` and `factory-house-view2-night`. Day: `alps-hotel` 1.0, `bedroom-view2` 0.059, `example7` 0.537,
+`example7-dof` 0.589, `example7-dusk` 0.397, `example7-low-sun` 0.352, `example7-panorama` 0.817, `example7-pendant-day` 0.218,
+`example7-twilight` 0.634, `factory-house` 1.0, `modern-flat` 0.061, `modern-flat-ceiling-off` 0.054, `modern-office` 0.232,
+`modern-office-view2` 0.342, `rent-A9` 0.018, `tiny-flat-35m2` 0.062; `bedroom`, `example7-lamps-day`, `factory-house-view2` 1.0
+(no view). **Night jobs get a factor too** (the tone stage does not ask for the sun): `bedroom-view2-night` 0.051 and
+`factory-house-night` 0.513; the other night cases 1.0. `sky_reflection` is written by the day cases with sky layers only
+(`alps-hotel`, `factory-house`, `modern-flat`, `modern-flat-ceiling-off` and `rent-A9` have none).
+
+**The reference luminance:** the median `metered_luminance` of the golden day cases (`example7` 213.54, `modern-flat` 13.94,
+`tiny-flat-35m2` 34.56, `alps-hotel` 1,859.54) is **124.05** against 124.09 (−0.0005 EV; ground-tiles run 124.07).
+
+**Fix after the first run** (Task 13-fix, commit ed1b0c0; renderer still 0.11.0, reinstalled, `hello` 0.11.0). Two defects
+of the run above. (1) Pane noise: the painted sky was dimmed by 1 − w + w f, and w is below 1 on parts of the pane (holes in
+the window layer, sky seen through other glass such as the pendant's stop glass), so those pixels stayed bright. Now the
+painted sky is dimmed by f evenly wherever glass is in front of it (`tone.glass_in_front`: the sky covers the pixel and
+`sky_transmission` is below 1 − 10⁻³, or `sky_glow` is above 0, or w is above 0), whatever w is; painted sky with no glass in
+front (an open doorway) keeps the room's exposure; the 3D view keeps the w blend. Every layer it reads is in the preview, the
+final and `final.npz`: no new layer. An open window's T is 1 to float32 rounding (0.9999992 on `factory-house-view2`); the
+pack's glass passes at most 0.93. (2) Night: a job whose sun is off records no `window_mask` (`engine.window_mask_of`), so
+its previews, final and re-tones tone as before (`viewFactor` None, as for a home without window glass); the first run had f
+0.051 on `bedroom-view2-night` and 0.513 on `factory-house-night`. Re-toned first (no render), the three cases' pane noise
+came within the bar: `bedroom-view2` 0.514, `example7-pendant-day` 0.818, `modern-office` 0.496.
+
+**The run again** `compare\20261212-203403-window-view-2` (the same 30 exports, Standard, no seed; 8.9 GB, 2.6 GB slimmed).
+`compare.py --summary`: 46 marks fail against the ground-tiles run's 47; none that passed there fails;
+`skyBehindGlow:example7-pendant-day` passes, as in the first run; the failed list is the first run's exactly. `paneNoise`
+(GPU, ground-tiles run in brackets): `bedroom-view2` **0.508** (0.269), `example7-pendant-day` **0.811** (0.425),
+`modern-office` **0.499** (0.202), `example7-panorama` 1.091 (1.077, above the bar before), `example7-dof` 0.464 (0.225),
+`example7-low-sun` 0.418 (0.194), `example7-dusk` 0.356 (0.194), `example7` 0.285 (0.194), `example7-twilight` 0.277 (0.146),
+`tiny-flat-35m2` 0.264 (0.071), `factory-house-view2` 0.241 (0.241), `modern-office-view2` 0.193 (0.189). Every night case has
+no window mask and `viewFactor` None; the night figures are the ground-tiles run's within 2 % (`tm5:bedroom-view2-night` back
+from 2.20 to within 2 % of 2.49), but `b` (night over day: the day images changed) is +6 % on `example7-night`,
+`modern-flat-night` and `modern-flat-night-ceiling-off`, as in the first run. f by day: `alps-hotel`, `bedroom`,
+`example7-lamps-day`, `factory-house`, `factory-house-view2` 1.0, `bedroom-view2` 0.059, `example7` 0.540, `example7-dof`
+0.588, `example7-dusk` 0.398, `example7-low-sun` 0.352, `example7-panorama` 0.819, `example7-pendant-day` 0.218,
+`example7-twilight` 0.632, `modern-flat` 0.061, `modern-flat-ceiling-off` 0.054, `modern-office` 0.231, `modern-office-view2`
+0.342, `rent-A9` 0.018, `tiny-flat-35m2` 0.062. Window figures (`window_figures.py`, against the ground-tiles run; share at
+250+, contrast, reflection share) are the first run's within rounding: `example7` 0.0005, 49.3, 0.0074; `example7-pendant-day`
+0.0, 57.1, 0.0011; `rent-A9` 0.052, 70.9, 0; `modern-office-view2` 0.0, 39.9, 0.0051; `modern-office` 0.004, 52.6, 0.032.
+
+**A finding of the second run: `noise:bedroom-view2` failed with `--previous`** (speckles 19 against 0, limit 10; grain 0). It is the tone, not
+the render: re-toning this run's `final.npz` with Task 11's rule gives 0 speckles, and the first run's `final.npz` with this
+rule gives 19. The dots are frame pixels at the pane's rim (s 0 and w 0, at the room's exposure) whose neighbours are rim
+pixels of the painted sky (s 0.04 to 0.6, w 0 to 0.33, glass in front), which Task 11 left near the room's exposure and which
+are now 4 stops darker (f 0.059): the frame's bright pixels stand alone. Re-toned with the even dimming only where s ≥ 0.5 and
+Task 11's w blend on the rim below it, `bedroom-view2` has 1 speckle and the pane noise is unchanged (0.508, 0.811, 0.499);
+applied by the controller's ruling of 12 Dec 2026 (commit 3e1ac83, `tone.EVEN_DIMMING_SKY_MIN` 0.5, a group-5 ledger record;
+test `test_the_panes_rim_keeps_the_window_blend`).
+
+**The third run** `compare\20261212-210121-window-view-3` (the same 30 exports; renderer 0.11.0 reinstalled, `hello` 0.11.0;
+2.6 GB slimmed; the first two runs are kept, slimmed, as evidence). `compare.py --summary`: 46 marks fail against the
+ground-tiles run's 47, none that passed there fails, `skyBehindGlow:example7-pendant-day` passes; with `--previous` no `noise`
+or `nightW` mark fails: `noise:bedroom-view2` passes, speckles **2** (limit 10; 19 in the second run). `paneNoise` (GPU,
+ground-tiles run in brackets; bar 1.0): `bedroom-view2` **0.509** (0.269), `example7-pendant-day` **0.811** (0.425),
+`modern-office` **0.497** (0.202), `example7-panorama` 1.170 (1.077, above the bar before; 1.091 in the second run: render
+noise), `example7-dof` 0.469 (0.225), `example7-low-sun` 0.414 (0.194), `example7-dusk` 0.361 (0.194), `example7-twilight`
+0.294 (0.146), `example7` 0.289 (0.194), `tiny-flat-35m2` 0.270 (0.071), `factory-house-view2` 0.242 (0.241),
+`modern-office-view2` 0.192 (0.189).
+
+### Part L measured (plugin 0.4.3, renderer 0.11.1)
+
+Task 17, 13 Dec 2026 (step L2′: the sun's turbidity 2.8, the cited clear sky's, was 6). Renderer 0.11.1 installed on Windows
+(`sunroom_render.__version__` "0.11.1"; 0.11.1 only hides the turbidity note in GPU Photo, it stays in `renderer.log`:
+`note: sky: the elevation factors are for turbidity 6; the package's is 2.8`). Plugin 0.4.3 built (`Sunroom-0.4.3.sh3p`,
+commit 5575bf4), not installed; `./gradlew build` passed. The baseline is part W's third run, `20261212-210121-window-view-3`
+(plugin 0.4.2, renderer 0.11.0).
+
+**Exports** (plugin 0.4.3, Task 13's three `ComparisonWinTest` runs: the pack, `-Dsunroom.compare.review=true`,
+`-Dsunroom.calibration=true`), copied out to `%LOCALAPPDATA%\Sunroom\compare\turbidity-export-20261213-013003\`: `all\` (the
+same 30 case ids as `window-export-20261212-195653\all\`) and `calib\` (the same 20). Every one of the 50 packages carries
+`environment.sun.turbidity` 2.8 (19 with the sun on, 31 with it off). `validate_package.py` on all 50: valid, 0 validator
+errors.
+
+**The scene check:** `scene_props.py dump` (this branch's `render-core/.venv`, run from each export root so the package names
+match) of the 11 night packages (`example7-night`, `modern-flat-night`, `modern-flat-night-ceiling-off`,
+`example7-lamps-night`, `alps-hotel-lamps-night`, and the review homes' `bedroom-night`, `bedroom-view2-night`,
+`factory-house-night`, `factory-house-view2-night`, `modern-office-night`, `modern-office-view2-night`) and the 20
+calibration packages, of Task 13's export and of this one, then `scene_props.py diff` with no `--allow`: **exit 1, 224
+differences, all in two packages**, `bedroom-night` (123) and `bedroom-view2-night` (101); the other 29 packages: no
+difference. No property names a turbidity in any dump (the night scenes' sun is off). The bedroom differences are the
+materials' numbering, not their content: each dump has 114 materials and the two sets are equal (as a multiset, texture names
+aside); every key outside `scene.materials.*`, `scene.textures.*` and `scene.objects.*.material` is equal. In the two
+`scene.glb` files the materials are in another order, while the (node name, material content, index count) multiset of every
+primitive is equal. **The bedroom export is not repeatable:** exporting the review homes a second time with the same plugin
+0.4.3 gave other `scene.glb` hashes for `bedroom-night`, `bedroom-view2` and `bedroom-view2-night` (`bedroom` the same), while
+`factory-house*` and `modern-office*` came out byte-equal. Task 13's check dumped only the five pack night packages, so it
+did not meet this.
+
+**RendererClientWinTest** again, the GPU idle (no compute process, 1 to 2 % load): 7 tests, 0 failures (two timing tests had
+failed in Task 16 while a game used the GPU).
+
+**The comparison run** `compare\20261213-014232-turbidity` (`compare.py --cases-root ...\turbidity-export-20261213-013003\all
+--tag turbidity`, Standard, no seed, 30 cases, 13 min, every case compared; 8.9 GB, 2.6 GB after the glb, exr, preview and
+lux copies were deleted). `compare.py --summary` (today's tunables): **48 marks fail against window-view-3's 46**. Passed
+there and fail now: `cw1:rent-A9` 0.194 → 0.304 (bar 0.25), `ex1:alps-hotel` 0.719 → 0.760 (bar 0.75),
+`whiteWall:factory-house` 184.0 → 178.6 (bar 180 to 225). Failed there and pass now: `tm5:tiny-flat-35m2` 1.93 → 2.57 (bar 2
+to 25). With `--previous ...\20261212-210121-window-view-3` no further mark fails (no `noise` or `nightW` mark).
+`skyBehindGlow:example7-pendant-day` passes (darker share 0.0012 → 0.0081, mask difference 0.0082 → 0.0117; bar 0.01 and
+0.05). Other marks whose figure moved by more than 2 % (pass unchanged): `cw1` (bar 0.25) `example7-low-sun` 1.072 → 2.485,
+`modern-flat` 1.620 → 0.940, `modern-flat-ceiling-off` 1.731 → 0.892, `alps-hotel` 0.390 → 0.512, `example7-dusk` 0.342 →
+0.396, `example7` 0.453 → 0.487, `bedroom` 1.209 → 1.297, `bedroom-view2` 0.037 → 0.070, `factory-house-view2` 0.149 → 0.126,
+`example7-pendant-day` 0.314 → 0.275, `tiny-flat-35m2` 0.904 → 0.844, `factory-house` 0.963 → 1.012, `example7-dof` 0.622 →
+0.650, `modern-office` 0.834 → 0.862, `modern-office-view2` 0.552 → 0.537, `example7-panorama` 0.424 → 0.411,
+`example7-lamps-day` 0.337 → 0.347; `ex1` (bar 0.75) `example7` 0.144 → 0.226, `example7-dof` 0.220 → 0.298,
+`example7-lamps-day` 0.029 → 0.112, `example7-panorama` −0.012 → 0.049, `example7-pendant-day` −0.106 → −0.027,
+`modern-office` 0.140 → 0.196, `modern-office-view2` 0.294 → 0.365, `factory-house-view2` 0.337 → 0.385, `example7-low-sun`
+−0.276 → −0.242, `bedroom-view2` −0.318 → −0.277, `factory-house` 0.679 → 0.705; `tm5` (bar 2 to 25) `example7-dof` 0.93 →
+0.50, `example7-low-sun` 1.72 → 1.29, `example7` 1.28 → 1.00, `rent-A9` 11.33 → 9.28, `example7-lamps-day` 6.08 → 5.00,
+`modern-office-night` 3.51 → 4.34, `modern-flat` 3.78 → 4.22, `modern-flat-ceiling-off` 3.86 → 4.28, `factory-house` 6.85 →
+7.28, `modern-office-view2` 12.93 → 13.86, `bedroom` 1.93 → 1.86, `modern-flat-night` 3.29 → 3.35, `alps-hotel` 23.31 → 22.82;
+`wallB` (min −8) `example7-low-sun` −0.26 → 2.71, `example7` −3.67 → −2.81, `example7-dusk` −6.65 → −6.33; `whiteWall` (180 to
+225) `modern-office` 174.6 → 179.4, `example7-pendant-day` 197.5 → 202.2, `example7-panorama` 217.3 → 221.7; `b:example7-night`
+0.332 → 0.320 (fails both).
+
+**The reference luminance:** `metered_luminance` of the golden day cases, window-view-3 → this run: `example7` 213.62 → 290.61
+(+0.44 EV), `modern-flat` 13.95 → 14.66 (+0.07 EV), `tiny-flat-35m2` 34.60 → 36.16 (+0.06 EV), `alps-hotel` 1,859.54 →
+2,176.17 (+0.23 EV); median 124.11 → **163.38**, **+0.40 EV against 124.09**. The day exposure moves by more than 0.1 EV:
+`tone.referenceLuminance` stays 124.09 until Suhayb decides.
+
+**Shade and sun** (the `cw6_boxes.json` boxes, mean linear `radiance` of `final.npz`, before white balance; no light groups,
+the comparison run has none): `example7` shade/sun luminance 0.087 → 0.073, B/R shade 0.400 → 0.383, sun 0.315 → 0.387;
+`example7-dof` 0.236 → 0.204, B/R shade 0.430 → 0.403, sun 0.335 → 0.376.
+
+**The two blind pages** (`wb_pairs.py build --today ...\20261212-210121-window-view-3 --new ...\20261213-014232-turbidity
+--cases example7-low-sun,tiny-flat-35m2,modern-office-view2 --seed 1213`): `compare\turbidity-pairs-20261213-shade\`
+(“Which picture shows the shade beside the sunlit floor more naturally?”) and `compare\turbidity-pairs-20261213-daylight\`
+(“Which picture's daylight looks more like a real day?”), each `look\verdicts.html`; each page shows its question three
+times and names neither run. The off-pack home is `modern-office-view2`, as in Task 14: the comparison run has no light
+groups, so the review day case with the most direct-sun floor is not measured. All three cases are in both runs.
+
+**Reference re-measured** (Suhayb's decision, 13 Dec 2026; commit a890cc8): `tone.referenceLuminance` 163.38 (was 124.09),
+the median above by Plan 3's method; renderer **0.11.2** installed (`hello` 0.11.2; the installed `tunables.json` reads
+163.38), `gate_check.MIN_RENDERER` "0.11.2". The run again on the same export, `compare\20261213-114808-turbidity-ref`
+(`--tag turbidity-ref`, Standard, no seed, 30 cases, 13 min, every case compared; 2.6 GB slimmed). Reference median on it:
+290.848, 14.668, 36.154, 2176.719 → **163.50** (+0.001 EV against 163.38). `compare.py --summary` (163.38): **46 marks
+fail, as in window-view-3** (summarised with 124.09, the value it was toned with; the 124.09 summary of
+`20261213-014232-turbidity` is the 48 above). Against window-view-3, fail now: `cw1:rent-A9` 0.194 → 0.307 (bar 0.25),
+`whiteWall:factory-house` 184.0 → 174.9 (bar 180 to 225); pass now: `tm5:tiny-flat-35m2` 1.93 → 2.50, `wallB:example7-twilight`
+−8.05 → −7.96 (min −8). `ex1:alps-hotel` 0.719 → **0.687**, passes (bar 0.75; 0.760 in the 124.09 run). With `--previous
+...\20261212-210121-window-view-3` no further mark fails. `render-core/tests/test_sky_reflection.py` and
+`test_view_exposure.py` pin the reference of their 0.11.0 file (its tone record's 124.09) in their byte-for-byte checks.
+The blind pages again, window-view-3 against this run (same cases, texts and seed 1213):
+`compare\turbidity-pairs-20261213-shade-2\` and `compare\turbidity-pairs-20261213-daylight-2\`; each shows its question three
+times and names neither run. The first pages (`turbidity-pairs-20261213-shade\`, `-daylight\`, toned with 124.09) are kept.
+
+### Suhayb's picks (13 Dec 2026)
+
+Four blind pages of whole frames (`wb_pairs.py build --text`: one pair of pictures of one home per question, 1024 × 768, neither
+run named, which side is which in `look\verdicts-key.json`), answered on 13 Dec 2026 and read through the key into each
+folder's `picks.json` (`wb_pairs.py answers`). A pick is `new`, `today`, `same` (“They look the same”) or `none` (“can't see,
+not sure”). The runs below are in `%LOCALAPPDATA%\Sunroom\compare\`.
+
+**Part W (Task 14).** Today = `20261209-180957-ground-tiles` (renderer 0.10.3), new = `20261212-210121-window-view-3` (renderer
+0.11.0, plugin 0.4.2), seed 1212; the off-pack home is `modern-office-view2` (the review day case with the most window-mask
+pixels). Pages `window-pairs-20261212-view` (“Which picture shows the view through the windows more naturally?”, three homes)
+and `window-pairs-20261212-glass` (“Which picture shows the glass of the garden door more naturally?”, one).
+
+| page | case | pick |
+| --- | --- | --- |
+| view | `example7` | new |
+| view | `rent-A9` | **today** |
+| view | `modern-office-view2` | none |
+| glass | `example7-pendant-day` | new |
+
+- **Example7's view: new.** The picture with the window view's own exposure and the dimmed painted sky is the more natural
+  one on the home whose hard sky-to-garden line (`e7-seam`) started EX2 (BL-141, day half). On the pendant case the glass
+  with its reflection kept over the painted sky is the more natural one (BL-113, day half: the 6 Dec re-ask's “0 REFLECTIONS”).
+  Each is one home and one pair.
+- **`modern-office-view2`: none.** He could not tell, or was not sure: the off-pack home neither supports part W's view nor
+  counts against it.
+- **`rent-A9`: today. A finding, not a re-tune** (the plan's Task 14 Step 3: a `today` pick on a case goes to the backlog;
+  spec §6: N_d is not chosen by sweeping it against one verdict or one scene, it stays what its source says). The figures of the window view on this home (`window_figures.py`, over the
+  window layer, ground-tiles run to the new run): view factor f **0.018**, so the view is dimmed about 5.8 stops (log₂ of
+  1/0.018) against the room's exposure; share of the view's pixels at code 250 or above **0.318 → 0.052**; contrast (luma sd)
+  **3.7 → 70.9**; 5,155 view pixels, no reflection (a physical-sky home has no sky layers). By the figures the part
+  was built on, the new picture has the lower share of white and the more contrast, and he preferred the old one. What would
+  explain it was not measured: one reading is that a single N_d is too blunt for a view far brighter than its room (f 0.018 is the
+  smallest of the 19 day cases, the next smallest are `modern-flat-ceiling-off` 0.054, `bedroom-view2` 0.059, `modern-flat`
+  0.061 and `tiny-flat-35m2` 0.062); that is a question for a later design, not for a fitted N_d. BL-181.
+
+**Part L (Task 17).** Today = `20261212-210121-window-view-3` (sun turbidity 6, `tone.referenceLuminance` 124.09, renderer
+0.11.0, plugin 0.4.2), new = `20261213-114808-turbidity-ref` (sun turbidity 2.8, reference 163.38, plugin 0.4.3, renderer
+0.11.2), seed 1213; the off-pack home is `modern-office-view2`. Pages `turbidity-pairs-20261213-shade-2` (“Which picture shows
+the shade beside the sunlit floor more naturally?”) and `turbidity-pairs-20261213-daylight-2` (“Which picture's daylight looks
+more like a real day?”), each of three homes. The first two pages (`-shade`, `-daylight`, new = `20261213-014232-turbidity`,
+toned with 124.09) were replaced by these after the reference was re-measured, and hold no picks.
+
+| case | shade | daylight |
+| --- | --- | --- |
+| `example7-low-sun` | new | new |
+| `tiny-flat-35m2` | same | same |
+| `modern-office-view2` | same | same |
+
+- **No `today` on any of the six.** `example7-low-sun` is the one home where he sees a difference, and it is the new
+  picture on both questions; on `tiny-flat-35m2` and `modern-office-view2` he sees none. So L2′ stays: the cited turbidity
+  (plugin 0.4.3) and the re-measured reference (renderer 0.11.2), as decided on 12 and 13 Dec.
+- **What the pages cannot say.** New differs from today in both changes at once (the sun at 2.8, which lights the sunlit
+  floor more strongly, and the exposure +0.40 EV over the golden day cases' median reading), so a pick is not about the
+  turbidity alone. And CW6, LT3 and IQ6 themselves are the gate's eye rules, asked again at the gate (spec §5), not decided by
+  these pairs.
+
+**Findings, to the backlog** (BL-181 to BL-184; the picks and the notes of BL-140, BL-141, BL-113 and BL-165 are updated):
+`rent-A9`'s window view, above (BL-181); the bedroom home's export is not repeatable (BL-182, “The scene check” of part L: the
+same plugin 0.4.3 exports `bedroom-night`, `bedroom-view2` and `bedroom-view2-night` into other `scene.glb` files, the
+materials in another order; `bedroom`, `factory-house*` and `modern-office*` came out equal, and the other 29 night and
+calibration packages show no difference); `cw1:rent-A9` 0.194 → 0.307 (bar 0.25) and `whiteWall:factory-house` 184.0 → 174.9
+(bar 180 to 225) fail since the cited turbidity and the re-measured reference, against `window-view-3` (BL-183;
+`tm5:tiny-flat-35m2` 1.93 → 2.50 and `wallB:example7-twilight` −8.05 → −7.96 pass now, and `ex1:alps-hotel` stays within its bar at
+0.687); and a finished job of a renderer before 0.11.2 re-tones about 0.073 EV darker in exposure (0.027 EV displayed), because
+a re-tone reads the installed reference, not the file's (BL-184; `docs/decisions.md`, 13 Dec 2026).
+
+**What stays.** P2-9 has no plan checkpoint here (spec §5): it is not done until its small items (LT1, IQ4, IQ8, BL-095) are.
+Part L is built and asked: plugin 0.4.3 and renderer 0.11.2 stand.

@@ -33,6 +33,20 @@ seen behind it, 0 elsewhere (sky_layers.read_sky_layers). tone.display takes it 
 over the painted sky, so a re-tone shows the glow as the job did. It is None, and left out of the file, for every other
 image and in every file of 0.7.0 and before, which load it as None and tone as they did.
 
+Since Plan 9 (window and sky, spec section 3.2; after renderer 0.10.4) a job whose scene draws the glass of a door or window
+(`extras.sh3d.windowGlass`, materials.WINDOW_GLASS_ID) records `window_mask` (height, width) float32, optional: how much of
+each pixel that glass covers, 0 to 1 (engine.window_coverage: the closed window layer through a 3 x 3 box mean). It is
+None, and left out of the file, for a scene without window glass, for a job whose tonemap is not `auto`, for a job whose
+sun is off (engine.window_mask_of: the window view's exposure is the daytime view's), and in every file
+of 0.10.x and before, which load it as None and tone as they did.
+
+Since Plan 9 (window and sky, spec section 3.1, look rule MT7) a job with sky layers records `sky_reflection` (height,
+width, 3) float32, optional: R, what the glass reflects where the camera sees the sky picture through it, the raw film's
+radiance less the sky's at the pixels the sky covers fully, smoothed by a guided filter, 0 elsewhere
+(sky_layers.sky_reflection, sky_layers.smooth_reflection). tone.display adds it over the painted sky, so a re-tone shows
+the reflection as the job did. It is None, and left out of the file, for an image
+without sky layers and in every file of 0.10.x and before, which load it as None and tone as they did.
+
 The file is a plain NumPy archive, uncompressed (reading it back at 1024 x 768 takes 4 ms, compressing would cost far
 more than it saves) and without pickled objects. A layer that is None is left out of it, and loads as None.
 """
@@ -44,7 +58,7 @@ from pathlib import Path
 import numpy as np
 
 _LAYERS = ("unlit_mask", "unlit_colour", "sky_mask", "sky_colour", "sky_radiance", "sky_transmission",
-           "sky_glow")  # optional
+           "sky_glow", "window_mask", "sky_reflection")  # optional
 
 
 @dataclass
@@ -62,6 +76,8 @@ class LinearImage:
     tone_record: dict | None = None
     sky_paint_factor: float | None = None  # after the others, so callers that pass the fields in order keep working
     sky_glow: np.ndarray | None = None  # since 0.8.0, after sky_paint_factor for the same reason
+    window_mask: np.ndarray | None = None  # since Plan 9 (window and sky), after sky_glow for the same reason
+    sky_reflection: np.ndarray | None = None  # since Plan 9 (window and sky, MT7), after window_mask for the same reason
 
     def save(self, path: Path) -> None:
         """Writes the archive next to `path` and moves it over `path` in one step, so a reader sees the old file or the

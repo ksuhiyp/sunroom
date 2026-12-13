@@ -5,7 +5,7 @@
 mode the SH3D plugin starts.
 
 `python -m sunroom_render render JSON [--device auto|gpu|cpu] [--preset NAME] [--denoise | --no-denoise] [--measure] [--no-glow]
-[--tunables FILE] [--seed N] [--light-groups]`
+[--tunables FILE] [--seed N] [--light-groups] [--sky-light picture|physical]`
 renders one scene-contract package into its folder and prints each event as one JSON line on stdout, in the protocol's
 shapes, ending with `done` (exit code 0) or `error` (exit code 1). Ctrl+C stops the render early. The device and
 denoising come from the JSON's quality block unless an option overrides them (ruling R19). `--measure` also writes measure.npz,
@@ -20,6 +20,8 @@ builds one job per process, so the scene cache never holds scenes of two sets of
 (scene_loader.LIGHT_GROUPS) and writes each kind's radiance into measure.npz as `group_room`, `group_glow`, `group_sun`,
 `group_sky`, `group_lamps` and `group_ceiling`, which add up to the film's raw RGB: for the tools that ask what lights a
 surface. The protocol cannot ask for it; it changes no image.
+`--sky-light picture|physical` (renderer 0.10.4, BL-165; tools only) says what lights a day home whose sky is a picture: its
+own light (`picture`, the default) or LuxCore's sun and sky2 behind the picture's marker, the painted view kept (`physical`).
 
 `python -m sunroom_render fingerprint JSON` prints one JSON line, `{"fingerprint": ..., "parts": {...}}`: the scene
 fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
@@ -40,6 +42,7 @@ from sunroom_render.config import load_config, load_overrides, merge_overrides
 from sunroom_render.contract import BAD_SCENE, ContractError, read_package
 from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
 from sunroom_render.scene_cache import fingerprint_parts, scene_fingerprint
+from sunroom_render.scene_loader import SKY_LIGHTS
 
 
 def protocol_stdout() -> TextIO:
@@ -95,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--light-groups", action="store_true",
                         help="also write each kind of light's radiance into measure.npz as group_<kind> (tools only; "
                              "needs --measure)")
+    render.add_argument("--sky-light", choices=SKY_LIGHTS, default="picture",
+                        help="what lights a day home whose sky is a picture: its own light (picture, the default) or "
+                             "LuxCore's sun and sky2 behind the picture's marker, the painted view kept (physical) "
+                             "(tools only; BL-165)")
     fingerprint.add_argument("json", type=Path, help="the SH3D_render JSON")
     args = parser.parse_args(argv)
     if args.command == "fingerprint":
@@ -120,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
         out.flush()
 
     job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure, args.seed,
-                                    args.light_groups), emit, config, devices.probe())
+                                    args.light_groups, args.sky_light), emit, config, devices.probe())
     signal.signal(signal.SIGINT, lambda signum, frame: job.stop())
     result = job.run()
     emit(result)

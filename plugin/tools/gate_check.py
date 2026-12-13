@@ -618,6 +618,8 @@ def step_page(ctx: Context, entry: dict) -> str:
     criteria = _read(gate_page.CRITERIA)
     rendered = set(_read(Path(run) / "report.json", {}).get("cases", {})) if run else set()
     tools["pack"] = {"missing": [case for case in criteria.get("pack", []) if case not in rendered]}
+    calibration = ctx.record.get("steps", {}).get("calibration-renders", {}).get("outputs", {}).get("calibration")
+    tools["lampRows"] = _read(Path(calibration) / "calibration.json", {}).get("lampRows", []) if calibration else []
     rollup = gate_page.roll_up(
         ctx.record, _read(ctx.gate / "summary.json", {"checks": {}, "failed": []}),
         _read(ctx.gate / "summary-previous.json"), gate_page.load_ledger(),

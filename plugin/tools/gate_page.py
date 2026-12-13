@@ -62,12 +62,25 @@ def _field_bar(bar, field):
     return bar[field] if isinstance(bar, dict) and field in bar else bar
 
 
+def _crosses(figure: float, accepted: float, bar, absolute: bool = False) -> bool:
+    """True when `figure` and the accepted figure lie outside a two-sided bar ([low, high], or {"min", "max"}) on
+    opposite sides: a ledger entry accepts the side it was accepted on, never the other."""
+    low, high = (bar.get("min"), bar.get("max")) if isinstance(bar, dict) else bar if isinstance(bar, (list, tuple)) \
+        else (None, None)
+    if low is None or high is None:
+        return False
+    if absolute:
+        figure, accepted = abs(figure), abs(accepted)
+    return (figure < low and accepted > high) or (figure > high and accepted < low)
+
+
 def mark_status(name: str, check: dict, ledger: dict) -> dict:
     """One mark's status on the gate page (spec §6.4). `check` is one `checks[name]` of `compare.py --summary`
     ({"value", "bar", "pass"}). Pass True → "pass"; pass None → "n/a"; pass False → "accepted" when the mark is on the
     ledger and its distance outside the bar is at most the accepted figure's distance plus its kind's tolerance (both
-    against the current bar), else "fail". A dict value is read at the ledger entry's `field`; its other fields must be
-    inside their own bars, or the mark fails (the ledger accepted one figure, never the others)."""
+    against the current bar and on the same side of a two-sided bar), else "fail". A dict value is read at the ledger
+    entry's `field`; its other fields must be inside their own bars, or the mark fails (the ledger accepted one figure,
+    never the others)."""
     entry = next((e for e in ledger["accepted"] if e["mark"] == name), None)
     value, bar = check.get("value"), check.get("bar")
     field = entry.get("field") if entry else None
@@ -89,6 +102,8 @@ def mark_status(name: str, check: dict, ledger: dict) -> dict:
                     and distance_outside(other_value, bar[other], tolerance["absolute"]) > 0:
                 return result
     field_bar = _field_bar(bar, field)
+    if _crosses(figure, entry["figure"], field_bar, tolerance["absolute"]):
+        return result
     now = distance_outside(figure, field_bar, tolerance["absolute"])
     then = distance_outside(entry["figure"], field_bar, tolerance["absolute"])
     if now <= then + tolerance["value"] + 1e-12:
@@ -133,7 +148,7 @@ def _step_status(gate: dict, ref: str) -> str:
 
 def _combine(statuses) -> str:
     statuses = list(statuses)
-    for status in ("fail", "verdict", "n/a", "flake"):
+    for status in ("fail", "verdict", "n/a", "flake", "accepted"):
         if status in statuses:
             return status
     return "pass"
@@ -193,11 +208,14 @@ def _eye_rows(rules, look: dict, verdicts: dict) -> list[dict]:
     return rows
 
 
-def _criterion_rows(gate: dict, criteria: dict, eye: list[dict], verdicts: dict, tools: dict) -> list[dict]:
+def _criterion_rows(gate: dict, criteria: dict, eye: list[dict], verdicts: dict, tools: dict,
+                    accepted_parts=()) -> list[dict]:
+    """`accepted_parts`: step parts whose recorded fail the ledger accepts (`LAMP_PART`), read as "accepted"."""
     eye_status = {row["id"]: row["status"] for row in eye}
     rows = []
     for criterion in criteria["criteria"]:
-        parts = {ref: _step_status(gate, ref) for ref in criterion["steps"]}
+        parts = {ref: "accepted" if ref in accepted_parts and _step_status(gate, ref) == "fail"
+                 else _step_status(gate, ref) for ref in criterion["steps"]}
         statuses = list(parts.values())
         if criterion.get("allSteps"):
             ran = all(gate.get("steps", {}).get(step, {}).get("status") in RAN for step in GATE_STEPS if step != "page")
@@ -231,9 +249,24 @@ def _criterion_rows(gate: dict, criteria: dict, eye: list[dict], verdicts: dict,
 AGAINST_PREVIOUS = ("noise", "nightW")
 
 
+def lamp_marks(rows: list, bar: float | None = None) -> dict:
+    """[TH-50], the lamp homes' rows that miss their bar (`calibration.json`'s `lampRows`, `compare.lamp_rows`), as marks
+    the ledger can accept: {"checks": {name: {value, bar, pass}}, "failed": [name]}, `name` being
+    `lamp:<home>:<patch>`, `value` the glow-on over glow-off ratio and `bar` [1 - b, 1 + b] for `b` =
+    `checks.lampLightChangeMax` of `config/tunables.json` (or `bar`). Rows within the bar or left out make none."""
+    if bar is None:
+        bar = json.loads((CONFIG / "tunables.json").read_text(encoding="utf-8"))["checks"]["lampLightChangeMax"]
+    checks = {f"lamp:{row['home']}:{row['patch']}": {"value": row["ratio"], "bar": [1 - bar, 1 + bar], "pass": False}
+              for row in rows if row.get("within") is False and row.get("ratio") is not None}
+    return {"checks": checks, "failed": list(checks)}
+
+
+LAMP_PART = "calibration-renders:lamp"  # the gate step part whose misses `lamp_marks` judges (criterion TH-50)
+
+
 def _previous_figure(name: str, previous: dict, left_out) -> object:
     kind, _, case = name.partition(":")
-    if kind in AGAINST_PREVIOUS:
+    if kind in AGAINST_PREVIOUS or kind == "lamp":  # a lamp row is glow on against glow off of one run
         return "—"
     if case in left_out:
         return "left out: its home changed"
@@ -249,7 +282,8 @@ def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdi
         status = mark_status(name, check, ledger)
         row = {"id": name, "figure": status["figure"], "value": check.get("value"), "bar": check.get("bar"),
                "status": status["status"], "accepted": status["accepted"], "barQuestion": False, "words": "", "answer": None,
-               "previous": _previous_figure(name, previous, left_out)}
+               "previous": _previous_figure(name, previous, left_out),
+               "evidence": "gate.json" if name.startswith("lamp:") else "summary.json"}
         verdict = verdicts.get(name)
         if row["status"] == "fail" and verdict:
             row["words"], row["answer"] = verdict.get("words", ""), verdict["answer"]
@@ -287,14 +321,23 @@ def _step_rows(gate: dict) -> list[dict]:
 def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: dict, criteria: dict, rules: list,
             look: dict, verdicts: dict, tools: dict | None = None, previous_rollup: dict | None = None) -> dict:
     """The gate page's rows (spec §6.3): criteria (from gate.json's step statuses, their eye rules and questions), marks
-    (`summary["failed"]` with `mark_status`, a verdict-round answer and the previous run's figure) and the EYE rules
+    (`summary["failed"]` with `mark_status`, a verdict-round answer and the previous run's figure, and the lamp rows
+    that miss TH-50, `lamp_marks` of `tools["lampRows"]`; when the ledger or a verdict accepts all of them the
+    criterion reading `LAMP_PART` is "accepted") and the EYE rules
     (notInPack, the verdict's pass or fail, `notEye` for a `not-eye` answer, else verdict; "Can't tell" stays
     verdict). The kill criterion is the criteria file's `kill`, else `KILL`. `tools` holds each check part's
     JSON (`"checks:<part>"`) for a criterion's `figures`; `previous_rollup` the last gate run's roll-up, for `changed`."""
     eye = _eye_rows(rules, look, verdicts)
     left_out = gate.get("steps", {}).get("preflight", {}).get("outputs", {}).get("leftOut", [])
-    rows = {"criteria": _criterion_rows(gate, criteria, eye, verdicts, tools or {}),
-            "marks": _mark_rows(summary, previous_summary, ledger, verdicts, left_out), "eye": eye}
+    lamp = lamp_marks((tools or {}).get("lampRows") or [])
+    marked = {**summary, "checks": {**summary.get("checks", {}), **lamp["checks"]},
+              "failed": [*summary.get("failed", []), *lamp["failed"]]}
+    marks = _mark_rows(marked, previous_summary, ledger, verdicts, left_out)
+    lamp_accepted = bool(lamp["failed"]) and all(row["status"] == "accepted" for row in marks
+                                                 if row["id"] in lamp["failed"])
+    rows = {"criteria": _criterion_rows(gate, criteria, eye, verdicts, tools or {},
+                                        (LAMP_PART,) if lamp_accepted else ()),
+            "marks": marks, "eye": eye}
     counts = {}
     for row in rows["criteria"] + rows["marks"] + rows["eye"]:
         counts[row["status"]] = counts.get(row["status"], 0) + 1
@@ -398,6 +441,7 @@ def _fails(rollup: dict, run_rel: str) -> list[str]:
         ref = row["step"] + (f":{row['part']}" if row["part"] else "")
         # marks: each failed mark has its own row, judged against the ledger; page: this roll-up is its run
         if (row["status"] in ("pass", "flake") or ref in named or row["step"] in ("marks", "page")
+                or ref == LAMP_PART  # its misses are marks of their own (`lamp_marks`)
                 or (not row["part"] and row["step"] in with_parts and row["status"] != "error")):
             continue
         where = row["step"] + (f":{row['part']}" if row["part"] else "")
@@ -434,7 +478,7 @@ def _mark_tr(row: dict) -> str:
     status += " (bar question)" if row["barQuestion"] else ""
     return (f"<tr class={E(row['status'])}><td>{E(row['id'])}</td><td>{E(_fmt(row['figure']))}</td>"
             f"<td>{E(_fmt(row['bar']))}</td><td>{E(status)}</td><td>{E(_fmt(row['previous']))}</td>"
-            f"<td>{_link('summary.json', 'summary')}</td></tr>")
+            f"<td>{_link(row['evidence'], row['evidence'].removesuffix('.json'))}</td></tr>")
 
 
 def _eye_tr(row: dict, run_rel: str) -> str:

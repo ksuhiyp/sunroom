@@ -462,7 +462,7 @@
     {
      "id": "dof-contact",
      "kind": "looks",
-     "text": "The coffee table's shadow on the floor in box A: is it sharp where the legs touch the floor and softer further away?",
+     "text": "The shadows on the floor in box A: do they look like the shadows of furniture in a sunlit room?",
      "rules": [
       "LT1"
      ],

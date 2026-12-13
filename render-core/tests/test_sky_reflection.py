@@ -26,6 +26,12 @@ import clean_check  # noqa: E402
 
 CONFIG = load_config()
 BEFORE = Path(__file__).parent / "data" / "sky_reflection_before"  # rendered by the code before this task (6d4094b)
+
+
+def _as_toned(tunables, image):
+    """`tunables` with the reference luminance the pinned file was toned with (its tone record: 124.09, renderer 0.11.0's;
+    163.38 since 0.11.2), so a byte-for-byte check compares the code, not the tunable."""
+    return {**tunables, "tone": {**tunables["tone"], "referenceLuminance": image.tone_record["referenceLuminance"]}}
 PANEL_W = 20000  # the light panel's power: its reflection is far brighter than the room's
 TINT = (0.7, 0.85, 0.8)  # the tinted glass of the split measurement (spec §3.1)
 WIDTH, HEIGHT = 128, 96  # room for the reflection's smoothing window between the panel's reflection and the empty pane
@@ -167,10 +173,10 @@ def test_no_reflection_tones_byte_for_byte():
     image = LinearImage.load(BEFORE / "final.npz")
     assert image.sky_reflection is None and image.sky_mask is not None and image.window_mask is not None
     image.window_mask = None
-    rgb, _ = tone.display(image, image.tone_record["exposureEV"], CONFIG.tunables)
+    rgb, _ = tone.display(image, image.tone_record["exposureEV"], _as_toned(CONFIG.tunables, image))
     np.testing.assert_array_equal(rgb, expected)
     image.sky_reflection = np.zeros_like(image.radiance)
-    rgb, _ = tone.display(image, image.tone_record["exposureEV"], CONFIG.tunables)
+    rgb, _ = tone.display(image, image.tone_record["exposureEV"], _as_toned(CONFIG.tunables, image))
     np.testing.assert_array_equal(rgb, expected)
 
 

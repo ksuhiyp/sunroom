@@ -1442,7 +1442,9 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   metered, and for files before 0.4.0), `key` **0.18** (photographic middle grey: AgX reads it at code 127, PBR Neutral, the product curve, at 105),
   `referenceLuminance` **159.71** (**124.09** since renderer 0.9.0: the same method re-measured on 7 Dec 2026 on the
   settings review's new base, the cap and the dropped defaults, in the run `...\compare\20261207-123746-settings-interaction`:
-  Example7 213.646, Modern Flat 13.942, Tiny Flat 34.541, Alps Hotel 1858.829; `docs/decisions.md`), the median incident
+  Example7 213.646, Modern Flat 13.942, Tiny Flat 34.541, Alps Hotel 1858.829; **163.38** since renderer 0.11.2: the same
+  method on the cited sun turbidity 2.8, 13 Dec 2026, run `...\compare\20261213-014232-turbidity`: Example7 290.607,
+  Modern Flat 14.664, Tiny Flat 36.158, Alps Hotel 2176.166; `docs/decisions.md`), the median incident
   reading of the four golden day homes in the run
   `...\compare\20261123-005036` (Example7 276.421, Modern Flat 16.286, Tiny Flat 43.001, Alps Hotel 1877.810; none
   metered reflected), and `adaptation` **0.816** under PBR Neutral, the product curve since Suhayb's curve round

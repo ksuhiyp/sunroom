@@ -110,7 +110,8 @@ def test_old_npz_retones_byte_for_byte(tmp_path):
     image = LinearImage.load(tmp_path / "final.npz")
     assert image.window_mask is None
     info = {}
-    rgb, _ = tone.display(image, image.tone_record["exposureEV"], TUNABLES, info=info)
+    tunables = {**TUNABLES, "tone": {**TUNABLES["tone"], "referenceLuminance": image.tone_record["referenceLuminance"]}}
+    rgb, _ = tone.display(image, image.tone_record["exposureEV"], tunables, info=info)  # toned with 124.09, 0.11.0's
     np.testing.assert_array_equal(rgb, expected)
     assert info["viewFactor"] is None
 

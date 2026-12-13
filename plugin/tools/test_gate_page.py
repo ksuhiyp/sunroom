@@ -701,3 +701,31 @@ def test_TH_50_a_gate_with_no_lamp_rows_reads_its_lamp_part_as_before():
     rollup = lamp_roll()
     assert lamp_marks_of(rollup) == []
     assert rollup["criteria"][0]["status"] == "fail"  # the part's recorded fail, no row to judge it by
+
+
+def test_TH_50_a_failing_lamp_marks_line_in_fails_md_points_to_its_own_evidence(tmp_path):
+    gate_page.write_gate(tmp_path, lamp_roll(lamp_row(1.12)), "../run")
+    lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line.startswith("- mark lamp:calib-lamp-bare:ceiling")] == [
+        "- mark lamp:calib-lamp-bare:ceiling: 1.12 against [0.95, 1.05] — gate.json"]
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    gate_page.write_gate(plain, roll(), "../run")  # a summary mark is still read from summary.json
+    assert any(line.startswith("- mark tm5:example7-dof") and line.endswith("— summary.json")
+               for line in (plain / "fails.md").read_text(encoding="utf-8").splitlines())
+
+
+def test_TH_50_only_a_fail_recorded_lamp_part_is_left_out_of_fails_md_an_error_stays_listed(tmp_path):
+    """A `fail-recorded` lamp part has mark rows for its misses; one that ended in `error` has none, so its step line
+    stays, with its log, even where no criterion names it."""
+    def folder(status, name):
+        gate = gate_fixture()
+        gate["steps"]["calibration-renders"]["parts"] = {
+            "lamp": {"status": status, "log": "logs/calibration-renders-compare.log"}}
+        target = tmp_path / name
+        target.mkdir()
+        gate_page.write_gate(target, roll(gate), "../run")
+        return [line for line in (target / "fails.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("- step calibration-renders:lamp")]
+    assert folder("fail-recorded", "recorded") == []
+    assert folder("error", "error") == ["- step calibration-renders:lamp: error — logs/calibration-renders-compare.log"]

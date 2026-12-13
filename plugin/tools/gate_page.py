@@ -441,7 +441,7 @@ def _fails(rollup: dict, run_rel: str) -> list[str]:
         ref = row["step"] + (f":{row['part']}" if row["part"] else "")
         # marks: each failed mark has its own row, judged against the ledger; page: this roll-up is its run
         if (row["status"] in ("pass", "flake") or ref in named or row["step"] in ("marks", "page")
-                or ref == LAMP_PART  # its misses are marks of their own (`lamp_marks`)
+                or (ref == LAMP_PART and row["status"] == "fail-recorded")  # its misses are marks of their own
                 or (not row["part"] and row["step"] in with_parts and row["status"] != "error")):
             continue
         where = row["step"] + (f":{row['part']}" if row["part"] else "")
@@ -450,7 +450,7 @@ def _fails(rollup: dict, run_rel: str) -> list[str]:
     for row in rollup["marks"]:
         if row["status"] == "fail":
             tag = " (bar question)" if row["barQuestion"] else ""
-            lines.append(f"- mark {row['id']}{tag}: {_fmt(row['figure'])} against {_fmt(row['bar'])} — summary.json")
+            lines.append(f"- mark {row['id']}{tag}: {_fmt(row['figure'])} against {_fmt(row['bar'])} — {row['evidence']}")
     return lines
 
 

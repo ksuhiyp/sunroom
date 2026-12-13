@@ -6015,3 +6015,18 @@ the comparison run has none): `example7` shade/sun luminance 0.087 → 0.073, B/
 (“Which picture's daylight looks more like a real day?”), each `look\verdicts.html`; each page shows its question three
 times and names neither run. The off-pack home is `modern-office-view2`, as in Task 14: the comparison run has no light
 groups, so the review day case with the most direct-sun floor is not measured. All three cases are in both runs.
+
+**Reference re-measured** (Suhayb's decision, 13 Dec 2026; commit a890cc8): `tone.referenceLuminance` 163.38 (was 124.09),
+the median above by Plan 3's method; renderer **0.11.2** installed (`hello` 0.11.2; the installed `tunables.json` reads
+163.38), `gate_check.MIN_RENDERER` "0.11.2". The run again on the same export, `compare\20261213-114808-turbidity-ref`
+(`--tag turbidity-ref`, Standard, no seed, 30 cases, 13 min, every case compared; 2.6 GB slimmed). Reference median on it:
+290.848, 14.668, 36.154, 2176.719 → **163.50** (+0.001 EV against 163.38). `compare.py --summary` (163.38): **46 marks
+fail, as in window-view-3** (summarised with 124.09, the value it was toned with; the 124.09 summary of
+`20261213-014232-turbidity` is the 48 above). Against window-view-3, fail now: `cw1:rent-A9` 0.194 → 0.307 (bar 0.25),
+`whiteWall:factory-house` 184.0 → 174.9 (bar 180 to 225); pass now: `tm5:tiny-flat-35m2` 1.93 → 2.50, `wallB:example7-twilight`
+−8.05 → −7.96 (min −8). `ex1:alps-hotel` 0.719 → **0.687**, passes (bar 0.75; 0.760 in the 124.09 run). With `--previous
+...\20261212-210121-window-view-3` no further mark fails. `render-core/tests/test_sky_reflection.py` and
+`test_view_exposure.py` pin the reference of their 0.11.0 file (its tone record's 124.09) in their byte-for-byte checks.
+The blind pages again, window-view-3 against this run (same cases, texts and seed 1213):
+`compare\turbidity-pairs-20261213-shade-2\` and `compare\turbidity-pairs-20261213-daylight-2\`; each shows its question three
+times and names neither run. The first pages (`turbidity-pairs-20261213-shade\`, `-daylight\`, toned with 124.09) are kept.

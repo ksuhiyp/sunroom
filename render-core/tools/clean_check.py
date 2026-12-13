@@ -16,8 +16,8 @@ and one sampler spec (every combination of the two lists):
 
 - `--clamp V`: the firefly clamp, LuxCore's `path.clamping.variance.maxvalue`, in its radiance units; 0 is off. It
   replaces both `render.radianceClamp` (packages with the sun on) and `render.radianceClampNight` (sun off), so the
-  job uses it whichever its package is. `Nx` is N times the renderer's own `tone.referenceLuminance` (208.13 since the
-  look fixes' fix wave, so `100x` is 20813; the configured day clamp, `render.radianceClamp`, is 90000, chosen by
+  job uses it whichever its package is. `Nx` is N times the renderer's own `tone.referenceLuminance` (163.38 since
+  0.11.2, so `100x` is 16338; the configured day clamp, `render.radianceClamp`, is 90000, chosen by
   its light loss and no multiple of it): to compare with the configured clamps, give absolute values. Without
   `--clamp`, the renderer's own value for the package (`engine.radiance_clamp`). Put the packages before `--clamp`,
   which takes every value after it.

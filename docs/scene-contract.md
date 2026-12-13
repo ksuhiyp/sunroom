@@ -506,7 +506,9 @@ above stays as it is (design §3). Homes with the physical sky are not touched.
 - **`final.npz`** carries the four as `sky_mask` (height × width: the coverage), `sky_colour` and `sky_radiance` (height
   × width × 3) and `sky_transmission` (height × width: T's clearest channel where s > 0, else 0), float32, top row
   first, next to the radiance; a night job, a day job without a sky picture and a renderer 0.2.0 file have none, and a
-  0.2.0 file re-tones byte for byte as before (Review focus 4). Since renderer 0.7.0 a day job with a sky picture also
+  0.2.0 file re-tones byte for byte as before (Review focus 4) as far as the layers go; the re-tone uses the installed
+  `tone.referenceLuminance`, so the reference change of renderer 0.11.2 (124.09 → 163.38) shifts an older file's re-tone
+  by about 0.07 EV darker. Since renderer 0.7.0 a day job with a sky picture also
   records `sky_paint_factor` and, since 0.8.0, a job with glowing stop-glass before a window also `sky_glow` (§13). A file of
   the look fixes before the fix wave has the
   first three, its `sky_mask` being the mark (coverage × transmission), and re-tones as it did then. §13 says how they
@@ -1375,7 +1377,8 @@ Then every mode applies the sRGB encoding (IEC 61966-2-1) per channel, × 255, a
   the glow's composite is the bullet above). A day job with a sky picture whose scene has glowing stop-glass
   (`SceneStats.sky_behind_glass`) writes it, the previews carry it in memory, and it is absent for every other job and every
   file of 0.7.0 and before, which load it as None and re-tone byte for byte as before (digests taken with 0.7.0's code,
-  `test_tone.py`); a re-tone (Brightness moved) shows the glow as the job did. `LinearImage.load` reads the entry as None when
+  `test_tone.py`) as far as the layers go (the re-tone uses the installed `tone.referenceLuminance`, so the reference
+  change of renderer 0.11.2 shifts an older file's re-tone by about 0.07 EV darker); a re-tone (Brightness moved) shows the glow as the job did. `LinearImage.load` reads the entry as None when
   absent, and the field is the dataclass's last, after `sky_paint_factor`.
 - **`final.npz` since 0.11.0** adds two optional entries beside those: `window_mask` ((height, width) float32, 0 to 1, the
   window coverage w of the bullet on the view's exposure; written by a job whose scene draws window glass, whose sun is on

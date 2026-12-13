@@ -30,7 +30,10 @@ BEFORE = Path(__file__).parent / "data" / "sky_reflection_before"  # rendered by
 
 def _as_toned(tunables, image):
     """`tunables` with the reference luminance the pinned file was toned with (its tone record: 124.09, renderer 0.11.0's;
-    163.38 since 0.11.2), so a byte-for-byte check compares the code, not the tunable."""
+    163.38 since 0.11.2), so a byte-for-byte check compares the code, not the tunable. It pins `tone.display` given the
+    reference the file was toned with; the product (`engine.retone`) re-tones with the installed tunables, so since
+    renderer 0.11.2 a 0.11.0 file re-tones about 0.073 EV darker in exposure (test_view_exposure's
+    test_an_older_file_retones_darker_since_0_11_2)."""
     return {**tunables, "tone": {**tunables["tone"], "referenceLuminance": image.tone_record["referenceLuminance"]}}
 PANEL_W = 20000  # the light panel's power: its reflection is far brighter than the room's
 TINT = (0.7, 0.85, 0.8)  # the tinted glass of the split measurement (spec §3.1)

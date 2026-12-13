@@ -102,7 +102,10 @@ def test_all_painted_window_has_no_view_exposure():
 
 def test_old_npz_retones_byte_for_byte(tmp_path):
     """Review Focus 4: a file of 0.10.3 has no window_mask. The pinned file is 0.10.4's code (6d4094b, which renders as
-    0.10.3 does by default); without its window_mask it is a 0.10.3 file, and re-tones to its own final.png."""
+    0.10.3 does by default); without its window_mask it is a 0.10.3 file, and re-tones to its own final.png. This pins
+    `tone.display` given the reference luminance the file was toned with (124.09); the product (`engine.retone`) re-tones
+    with the installed tunables, so since renderer 0.11.2 (163.38) such a file re-tones about 0.073 EV darker in exposure
+    (test_an_older_file_retones_darker_since_0_11_2)."""
     expected = np.asarray(Image.open(BEFORE / "final.png").convert("RGB"))
     image = LinearImage.load(BEFORE / "final.npz")
     image.window_mask = None
@@ -115,6 +118,36 @@ def test_old_npz_retones_byte_for_byte(tmp_path):
     np.testing.assert_array_equal(rgb, expected)
     assert info["viewFactor"] is None
 
+
+
+def test_an_older_file_retones_darker_since_0_11_2():
+    """Renderer 0.11.2 re-measured tone.referenceLuminance (124.09 → 163.38, Suhayb, 13 Dec 2026). The product re-tone
+    reads the installed tunables, not the file's tone record, so a file toned before 0.11.2 re-tones darker: its
+    automatic exposure moves by −(1 − adaptation) · log2(today / recorded), −0.073 EV for 163.38 against 124.09 (to
+    1e-9), and its image is no longer its final.png and is darker. Through the curve the display's mean linear luminance
+    falls less than the exposure (−0.027 EV measured on this file on 13 Dec 2026), so it is pinned between that
+    exposure shift and 0."""
+    image = LinearImage.load(BEFORE / "final.npz")
+    image.window_mask = None
+    recorded = image.tone_record["referenceLuminance"]
+    today = TUNABLES["tone"]["referenceLuminance"]
+    assert recorded == 124.09 and today > recorded
+    shift = -(1 - TUNABLES["tone"]["adaptation"]) * math.log2(today / recorded)
+    then = {**TUNABLES, "tone": {**TUNABLES["tone"], "referenceLuminance": recorded}}
+    metered = float(image.metered_luminance)
+    assert math.isclose(tone.exposure_for(metered, TUNABLES) - tone.exposure_for(metered, then), shift, abs_tol=1e-9)
+    assert math.isclose(tone.exposure_for(metered, then), image.tone_record["autoEV"], abs_tol=1e-6)
+    expected = np.asarray(Image.open(BEFORE / "final.png").convert("RGB"))
+    rgb, _ = tone.display(image, image.tone_record["exposureEV"], TUNABLES)
+    assert not np.array_equal(rgb, expected)
+
+    def mean_y(codes):
+        c = codes / 255.0
+        lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+        return float((lin @ [0.2126, 0.7152, 0.0722]).mean())
+
+    displayed = math.log2(mean_y(rgb) / mean_y(expected))
+    assert shift - 0.01 <= displayed < 0
 
 def test_partial_window_pixels_blend():
     window = np.zeros((SIZE, SIZE), dtype=np.float32)

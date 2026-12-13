@@ -23,16 +23,18 @@ BL_158 = ("tm5:example7-low-sun", "tm5:tiny-flat-35m2", "tm5:example7-panorama",
 # BL-162: accepted marks re-accepted at renderer 0.10.0's figures, 9 Dec 2026 (past their tolerance after BL-158)
 BL_162 = ("tm5:example7-dusk", "tm5:example7-twilight", "cw1:example7", "cw1:example7-dof", "cw1:example7-lamps-day",
           "cw1:example7-low-sun", "cw1:example7-twilight", "whiteWall:alps-hotel", "whiteWall:example7-twilight")
+# TH-50: accepted at renderer 0.11.2's figures, 13 Dec 2026 (P2-9; the bare lamp's ceiling patch, 20 renders)
+TH_50 = ("lamp:calib-lamp-bare:ceiling",)
 
 
 def ledger_before_the_round() -> dict:
     """The ledger as Plan 8 began it: the 23 marks accepted before, without BL-094's four, which Suhayb accepted in
     Plan 8's verdict round (4 Dec 2026), without BL-135's 10 new marks (7 Dec 2026) and without BL-158's 3 new (9 Dec
-    2026); the roll-up tests use BL-094's four as marks not on the ledger. BL-135's 13 re-accepted marks stay, at their
-    7 Dec figures, and tm5:example7-low-sun at its 9 Dec figure."""
+    2026) and without TH-50's lamp mark (13 Dec 2026); the roll-up tests use BL-094's four as marks not on the ledger.
+    BL-135's 13 re-accepted marks stay, at their 7 Dec figures, and tm5:example7-low-sun at its 9 Dec figure."""
     real = gate_page.load_ledger()
     return {**real, "accepted": [entry for entry in real["accepted"]
-                                 if entry["mark"] not in BL_094 + BL_135_NEW + BL_158[1:]]}
+                                 if entry["mark"] not in BL_094 + BL_135_NEW + BL_158[1:] + TH_50]}
 
 
 @pytest.fixture(scope="module")
@@ -42,12 +44,15 @@ def ledger():
 
 def test_BL_005_the_ledger_holds_the_23_accepted_marks_and_bl_094s_four_from_the_round(ledger, tmp_path):
     real = [entry["mark"] for entry in gate_page.load_ledger()["accepted"]]
-    assert len(real) == 40 and len(set(real)) == 40
+    assert len(real) == 41 and len(set(real)) == 41
     assert set(BL_158) <= set(real)
+    assert set(TH_50) <= set(real)
     assert set(BL_094) <= set(real)  # accepted in Plan 8's verdict round, 4 Dec 2026
     assert set(BL_135) <= set(real)  # BL-135: 10 new and 13 re-accepted at renderer 0.9.0's figures, 7 Dec 2026
     for entry in gate_page.load_ledger()["accepted"]:
-        if entry["mark"] in BL_158 + BL_162:
+        if entry["mark"] in TH_50:
+            assert entry["date"] == "2026-12-13"
+        elif entry["mark"] in BL_158 + BL_162:
             assert entry["date"] == "2026-12-09"
         elif entry["mark"] in BL_135:
             assert entry["date"] == "2026-12-07"
@@ -557,3 +562,190 @@ def test_AC_24_1_questions_json_carries_the_pointer_when_the_page_is_written_wit
     assert asked[0]["page"] == "../run/look/verdicts.html"
     gate_page.write_gate(tmp_path, rollup, "../run", "test")
     assert "eye-round" not in (tmp_path / "questions.json").read_text(encoding="utf-8")
+
+
+# ---- P2-9: TH-50's bare lamp, accepted at today's figures (Suhayb, 13 Dec 2026, "Accept with today's figures") ----
+
+LAMP_BAR = json.loads((REPO / "config" / "tunables.json").read_text(encoding="utf-8"))["checks"]["lampLightChangeMax"]
+
+
+def lamp_row(ratio, home="calib-lamp-bare", patch="ceiling"):
+    """One of calibration.json's `lampRows` (`compare.lamp_rows`): `within` as compare.py judges it against TH-50."""
+    return {"home": home, "patch": patch, "on": ratio * 0.032, "off": 0.032, "ratio": ratio,
+            "within": abs(ratio - 1) <= LAMP_BAR, "leftOut": ""}
+
+
+def lamp_status(ratio, ledger=None, **row):
+    marks = gate_page.lamp_marks([lamp_row(ratio, **row)])
+    name = next(iter(marks["checks"]), None)
+    if name is None:
+        return None
+    return gate_page.mark_status(name, marks["checks"][name], ledger or gate_page.load_ledger())
+
+
+def test_TH_50_a_lamp_row_over_the_bar_is_a_mark_named_for_its_home_and_patch():
+    marks = gate_page.lamp_marks([lamp_row(1.0692), lamp_row(1.02), lamp_row(0.9974, patch="wall"),
+                                  {**lamp_row(1.5, patch="floor"), "within": None, "leftOut": "left out: dark"}])
+    assert marks["failed"] == ["lamp:calib-lamp-bare:ceiling"]
+    check = marks["checks"]["lamp:calib-lamp-bare:ceiling"]
+    assert check["value"] == 1.0692 and check["pass"] is False
+    assert check["bar"] == pytest.approx([1 - LAMP_BAR, 1 + LAMP_BAR])
+
+
+def test_TH_50_the_bare_lamps_ceiling_at_1_0692_is_accepted_and_1_12_still_fails():
+    """The ledger's figure is the worst of 20 renders (1.0692); a reading up to about 1.10 (mean 1.036 + 2 sd, sd 0.03)
+    is within today's figures, and a bar that is 1.05 at most never takes 1.12."""
+    ledger = gate_page.load_ledger()
+    entry = next(e for e in ledger["accepted"] if e["mark"] == "lamp:calib-lamp-bare:ceiling")
+    assert entry["figure"] == 1.0692 and entry["date"] == "2026-12-13"
+    assert ledger["tolerances"]["lamp"]["call"] is False  # it rests on the rerun evidence, not on a call
+    accepted = lamp_status(1.0692)
+    assert accepted["status"] == "accepted"
+    assert accepted["accepted"]["figure"] == 1.0692 and accepted["accepted"]["date"] == "2026-12-13"
+    assert lamp_status(1.0556)["status"] == "accepted"
+    assert lamp_status(1.0999)["status"] == "accepted"
+    assert lamp_status(1.12)["status"] == "fail"
+    assert lamp_status(1.1005)["status"] == "fail"
+
+
+def test_TH_50_the_accepted_figure_is_never_the_dimmer_side_nor_another_patch_nor_another_lamp():
+    """The ledger accepted the glow brightening the bare lamp's ceiling; 0.91 (the glow darkening it by as much past
+    the bar) is the other side, and a wall or another lamp is not on the ledger."""
+    assert lamp_status(1.0692, patch="wall")["status"] == "fail"
+    assert lamp_status(1.0692, home="calib-lamp-glass")["status"] == "fail"
+    assert lamp_status(0.9308)["status"] == "fail"
+    assert lamp_status(0.91)["status"] == "fail"
+
+
+def test_BL_005_a_ledger_mark_never_crosses_to_the_other_side_of_a_two_sided_bar(ledger):
+    """tm5:example7 was accepted at 1.21 (below its bar [2, 25]): 25.2 is 0.2 above the bar's top, a shorter distance
+    than the accepted 0.79, yet not the figure the ledger accepted."""
+    assert gate_page.mark_status("tm5:example7", {"value": 25.2, "bar": [2, 25], "pass": False},
+                                 ledger)["status"] == "fail"
+    assert gate_page.mark_status("tm5:example7", {"value": 1.5, "bar": [2, 25], "pass": False},
+                                 ledger)["status"] == "accepted"
+    assert gate_page.mark_status("wallB:example7-dusk", {"value": -10.0, "bar": {"min": -8}, "pass": False},
+                                 ledger)["status"] == "accepted"
+    # accepted above the bar (25.0809), now 0.1 below it: within the distance and tolerance, on the other side
+    assert gate_page.mark_status("tm5:example7-panorama", {"value": 1.9, "bar": [2, 25], "pass": False},
+                                 gate_page.load_ledger())["status"] == "fail"
+    assert gate_page.mark_status("tm5:example7-panorama", {"value": 25.1, "bar": [2, 25], "pass": False},
+                                 gate_page.load_ledger())["status"] == "accepted"
+
+
+def lamp_roll(*rows, verdicts=None):
+    """The roll-up of a gate whose lamp part recorded a miss, on the real ledger, with TH-50's own criterion."""
+    criterion = next(row for row in json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))["criteria"]
+                     if row["id"] == "TH-50")
+    gate = gate_fixture()
+    gate["steps"]["calibration-renders"]["parts"] = {
+        "ratios": {"status": "pass"},
+        "lamp": {"status": "fail-recorded", "missed": [f"{row['home']} {row['patch']}: {(row['ratio'] - 1) * 100:+.1f} %"
+                                                       for row in rows], "log": "logs/calibration-renders-compare.log"}}
+    return gate_page.roll_up(gate, SUMMARY, SUMMARY, gate_page.load_ledger(), {"criteria": [criterion]}, RULES, LOOK,
+                             verdicts or {}, {"lampRows": list(rows)})
+
+
+def lamp_marks_of(rollup):
+    return [row for row in rollup["marks"] if row["id"].startswith("lamp:")]
+
+
+def test_TH_50_an_accepted_lamp_miss_shows_as_accepted_in_marks_and_criterion_and_is_not_a_fail(tmp_path):
+    rollup = lamp_roll(lamp_row(1.0692))
+    [mark] = lamp_marks_of(rollup)
+    assert mark["id"] == "lamp:calib-lamp-bare:ceiling" and mark["figure"] == 1.0692
+    assert mark["status"] == "accepted" and mark["accepted"]["date"] == "2026-12-13"
+    assert mark["previous"] == "—" and mark["evidence"] == "gate.json → calibration-renders"
+    [criterion] = rollup["criteria"]
+    assert criterion["id"] == "TH-50" and criterion["status"] == "accepted"
+    assert criterion["parts"] == {"calibration-renders:lamp": "accepted"}
+    assert rollup["counts"]["accepted"] >= 2
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    fails = (tmp_path / "fails.md").read_text(encoding="utf-8")
+    assert "lamp" not in fails and "TH-50" not in fails
+    assert "lamp:calib-lamp-bare:ceiling" not in [q["id"] for q in gate_page.questions(rollup, LOOK, "../run")]
+    page = (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert "lamp:calib-lamp-bare:ceiling" in page and "accepted 2026-12-13" in page
+    assert "http:" not in page and "https:" not in page
+
+
+def test_TH_50_a_lamp_miss_beyond_todays_figures_fails_its_mark_and_its_criterion_and_is_asked(tmp_path):
+    rollup = lamp_roll(lamp_row(1.12))
+    [mark] = lamp_marks_of(rollup)
+    assert mark["status"] == "fail" and mark["figure"] == 1.12
+    assert rollup["criteria"][0]["status"] == "fail"
+    assert rollup["criteria"][0]["parts"] == {"calibration-renders:lamp": "fail"}
+    assert "lamp:calib-lamp-bare:ceiling" in [q["id"] for q in gate_page.questions(rollup, LOOK, "../run")
+                                              if q["kind"] == "mark"]
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    lines = [line for line in (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines() if "lamp" in line]
+    assert any(line.startswith("- criterion TH-50") for line in lines)
+    assert any(line.startswith("- mark lamp:calib-lamp-bare:ceiling") and "1.12" in line for line in lines)
+
+
+def test_TH_50_one_accepted_row_never_hides_another_lamp_row_that_fails():
+    rollup = lamp_roll(lamp_row(1.0692), lamp_row(1.2, home="calib-lamp-glass", patch="wall"))
+    status = {row["id"]: row["status"] for row in lamp_marks_of(rollup)}
+    assert status == {"lamp:calib-lamp-bare:ceiling": "accepted", "lamp:calib-lamp-glass:wall": "fail"}
+    assert rollup["criteria"][0]["status"] == "fail"
+
+
+def test_TH_50_a_lamp_mark_he_accepts_in_the_round_accepts_the_criterion():
+    verdicts = {"lamp:calib-lamp-bare:ceiling": {"answer": "accept", "words": "", "date": "2026-12-14"}}
+    rollup = lamp_roll(lamp_row(1.12), verdicts=verdicts)
+    assert lamp_marks_of(rollup)[0]["status"] == "accepted"
+    assert rollup["criteria"][0]["status"] == "accepted"
+
+
+def test_TH_50_a_lamp_marks_evidence_is_the_calibration_runs_calibration_json(tmp_path):
+    """With the calibration run in the roll-up's tools (gate_check's page step, relative to the gate folder), a lamp
+    mark's evidence is that run's calibration.json, on the page and in fails.md alike."""
+    criterion = next(row for row in json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))["criteria"]
+                     if row["id"] == "TH-50")
+    gate = gate_fixture()
+    gate["steps"]["calibration-renders"]["parts"] = {"lamp": {"status": "fail-recorded", "missed": ["bare +12.0 %"]}}
+    evidence = "../20261213-120000-calibration/calibration.json"
+    rollup = gate_page.roll_up(gate, SUMMARY, SUMMARY, gate_page.load_ledger(), {"criteria": [criterion]}, RULES, LOOK,
+                               {}, {"lampRows": [lamp_row(1.12)], "lampEvidence": evidence})
+    [mark] = lamp_marks_of(rollup)
+    assert mark["evidence"] == evidence
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    assert f"- mark lamp:calib-lamp-bare:ceiling: 1.12 against [0.95, 1.05] — {evidence}" in (
+        tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert f'<a href="{evidence}">calibration</a>' in (tmp_path / "gate.html").read_text(encoding="utf-8")
+
+
+def test_TH_50_a_gate_with_no_lamp_rows_reads_its_lamp_part_as_before():
+    rollup = lamp_roll()
+    assert lamp_marks_of(rollup) == []
+    assert rollup["criteria"][0]["status"] == "fail"  # the part's recorded fail, no row to judge it by
+
+
+def test_TH_50_a_failing_lamp_marks_line_in_fails_md_points_to_its_own_evidence(tmp_path):
+    gate_page.write_gate(tmp_path, lamp_roll(lamp_row(1.12)), "../run")
+    lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line.startswith("- mark lamp:calib-lamp-bare:ceiling")] == [
+        "- mark lamp:calib-lamp-bare:ceiling: 1.12 against [0.95, 1.05] — gate.json → calibration-renders"]
+    page = (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert '<a href="gate.json">gate → calibration-renders</a>' in page
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    gate_page.write_gate(plain, roll(), "../run")  # a summary mark is still read from summary.json
+    assert any(line.startswith("- mark tm5:example7-dof") and line.endswith("— summary.json")
+               for line in (plain / "fails.md").read_text(encoding="utf-8").splitlines())
+
+
+def test_TH_50_only_a_fail_recorded_lamp_part_is_left_out_of_fails_md_an_error_stays_listed(tmp_path):
+    """A `fail-recorded` lamp part has mark rows for its misses; one that ended in `error` has none, so its step line
+    stays, with its log, even where no criterion names it."""
+    def folder(status, name):
+        gate = gate_fixture()
+        gate["steps"]["calibration-renders"]["parts"] = {
+            "lamp": {"status": status, "log": "logs/calibration-renders-compare.log"}}
+        target = tmp_path / name
+        target.mkdir()
+        gate_page.write_gate(target, roll(gate), "../run")
+        return [line for line in (target / "fails.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("- step calibration-renders:lamp")]
+    assert folder("fail-recorded", "recorded") == []
+    assert folder("error", "error") == ["- step calibration-renders:lamp: error — logs/calibration-renders-compare.log"]

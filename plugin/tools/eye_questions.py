@@ -14,7 +14,12 @@ blind AI pass with his answers. CLI: `check RUN`, `import ANSWERS --gate GATE --
 A bank with `"mode": "settings"` (BL-135, the settings review's today-or-default pairs, `settings_review.py pairs`) is
 validated by `validate_settings_bank` instead: every question a blind `pair` against `default` over the whole frame
 (one box of subject `frame`, which only this mode allows), no rule or criterion behind it, so none of the eye bank's
-coverage rules applies; its answers are read by `settings_review.py answers`, not by `to_verdicts`."""
+coverage rules applies; its answers are read by `settings_review.py answers`, not by `to_verdicts`.
+
+A bank with `"subset": true` (P2-9's small items: a few questions copied from the main bank and asked again on a later
+render) is validated like the eye bank in everything but coverage: it need not ask every EYE rule or serve every
+criterion, so `check` and `verdict_page.py --bank` accept it; the main bank's coverage check is not weakened. Its answers
+decide only the rules its questions serve (`to_verdicts`); the bank's `run` is the folder the page is built in."""
 import argparse
 import json
 import os
@@ -38,6 +43,7 @@ PLAIN_BANNED = ("fresnel", "albedo", "key", "roll-off", "adaptation", "luminance
 RULE_ID = re.compile(r"\b[A-Z]{2}\d+\b")  # "CW1:" and "TM5" count, "SH3D" and "HDR10" do not
 PAIR_AGAINST = ("sunflow", "before")
 SETTINGS_MODE = "settings"  # a bank of today-or-default pairs (BL-135): see `validate_settings_bank`
+SUBSET_KEY = "subset"  # `"subset": true`: a few of the main bank's questions asked again; see `validate_bank`
 SETTINGS_AGAINST = "default"  # the column a settings pair puts against today's render
 FRAME = "frame"  # the subject of a settings pair's one box: the whole picture
 SUBJECT_CHECK_KEYS = ("shareMin", "whiteAlbedoMin", "whiteChromaMax", "sunPatchFactor")
@@ -134,6 +140,11 @@ def _check_boxes(where: str, boxes, errors: list[str], subjects=subject_check.KI
             labels.add(label)
         if entry.get("subject") not in subjects:
             errors.append(f"{name} has an unknown subject {entry.get('subject')!r}")
+        if "throughGlass" in entry:
+            if not isinstance(entry["throughGlass"], bool):
+                errors.append(f"{name}: throughGlass must be true or false, not {entry['throughGlass']!r}")
+            elif entry.get("subject") not in subject_check.GLASS_KINDS:
+                errors.append(f"{name}: throughGlass is only for {', '.join(subject_check.GLASS_KINDS)}")
         seen = entry.get("seen")
         if seen is not None and not (isinstance(seen, str) and _DATE.fullmatch(seen) and _valid_date(seen)):
             errors.append(f"{name}: seen must be null or YYYY-MM-DD, not {seen!r}")
@@ -305,7 +316,10 @@ def validate_settings_bank(bank: dict) -> None:
 def validate_bank(bank: dict, rules: list[look_pages.Rule], criteria: dict, *, crops: dict | None = None) -> None:
     """Raises ValueError listing every problem of `bank`, one line each (`picture/question: ...`). `crops`, the look
     crops, when given, also checks each `example` against them. A bank with `"mode": "settings"` is validated by
-    `validate_settings_bank` alone (no rule coverage, no subject check)."""
+    `validate_settings_bank` alone (no rule coverage, no subject check). A bank with `"subset": true` (a few questions
+    asked again, e.g. P2-9's small items) is checked like any other bank in everything but coverage: its questions, boxes,
+    wording and `notEye` entries must be right, but it need not ask every EYE rule or serve every criterion that has a
+    question; `subset` must be `true` or left out."""
     if not isinstance(bank, dict):
         raise ValueError(f"bank: must be a JSON object, not {type(bank).__name__}")
     if bank.get("mode") == SETTINGS_MODE:
@@ -362,13 +376,17 @@ def validate_bank(bank: dict, rules: list[look_pages.Rule], criteria: dict, *, c
             continue
         for question in asked:
             _check_question(picture_id, question, known, crops, question_ids, errors)
-    asked_for = served(bank)
-    for rule in rules:
-        if rule.eye and rule.id not in asked_for and rule.id not in not_eye_ids:
-            errors.append(f"rule {rule.id} ({rule.title}) is neither asked nor in notEye")
-    for criterion_id, has_question in asked_criteria.items():
-        if has_question and criterion_id not in asked_for:
-            errors.append(f"criterion {criterion_id} has a question to ask but no question serves it")
+    subset = bank.get(SUBSET_KEY)
+    if SUBSET_KEY in bank and subset is not True:
+        errors.append(f"bank: {SUBSET_KEY} must be true (or left out), not {subset!r}")
+    if subset is not True:  # a subset bank asks a few questions again: the coverage of the whole bank is not its job
+        asked_for = served(bank)
+        for rule in rules:
+            if rule.eye and rule.id not in asked_for and rule.id not in not_eye_ids:
+                errors.append(f"rule {rule.id} ({rule.title}) is neither asked nor in notEye")
+        for criterion_id, has_question in asked_criteria.items():
+            if has_question and criterion_id not in asked_for:
+                errors.append(f"criterion {criterion_id} has a question to ask but no question serves it")
     if errors:
         raise ValueError("\n".join(errors))
 

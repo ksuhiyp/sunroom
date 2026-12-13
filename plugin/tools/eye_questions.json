@@ -1,6 +1,6 @@
 {
  "run": "20261203-160240",
- "about": "The eye-verdict question bank (AC-41-2; spec 2026-12-05 §4.1): plain questions about the gate pack's frames, each naming the rules or criteria it serves. Boxes are image pixels [x0, y0, x1, y1]; a looked box's `seen` is the day Claude looked at its crop. Validated by eye_questions.py.",
+ "about": "The eye-verdict question bank (AC-41-2; spec 2026-12-05 §4.1): plain questions about the gate pack's frames, each naming the rules or criteria it serves. Boxes are image pixels [x0, y0, x1, y1]; a looked box's `seen` is the day Claude looked at its crop; a measured box with `\"throughGlass\": true` counts the pixels seen through glass, for a question about what lies behind it (BL-187). Validated by eye_questions.py.",
  "subjectCheck": {
   "shareMin": 0.5,
   "whiteAlbedoMin": 0.6,
@@ -272,6 +272,7 @@
         385
        ],
        "subject": "sun-patch",
+       "throughGlass": true,
        "seen": null
       }
      ],
@@ -295,6 +296,7 @@
          385
         ],
         "subject": "sun-patch",
+        "throughGlass": true,
         "seen": null
        }
       ]
@@ -462,7 +464,7 @@
     {
      "id": "dof-contact",
      "kind": "looks",
-     "text": "The coffee table's shadow on the floor in box A: is it sharp where the legs touch the floor and softer further away?",
+     "text": "The shadows on the floor in box A: do they look like the shadows of furniture in a sunlit room?",
      "rules": [
       "LT1"
      ],
@@ -726,7 +728,7 @@
     {
      "id": "l7n-join",
      "kind": "looks",
-     "text": "Where the wall meets the ceiling in box A: is it a clean dark crease, with no thin bright line along it?",
+     "text": "Where the wall meets the ceiling in box A: is the join clean, with no thin bright or coloured line along it?",
      "rules": [
       "IQ4"
      ],
@@ -734,13 +736,13 @@
       {
        "label": "A",
        "box": [
-        420,
-        240,
-        740,
-        350
+        890,
+        10,
+        1020,
+        230
        ],
        "subject": "ceiling-join",
-       "seen": "2026-12-05"
+       "seen": "2026-12-13"
       }
      ]
     },

@@ -6099,3 +6099,145 @@ a re-tone reads the installed reference, not the file's (BL-184; `docs/decisions
 
 **What stays.** P2-9 has no plan checkpoint here (spec §5): it is not done until its small items (LT1, IQ4, IQ8, BL-095) are.
 Part L is built and asked: plugin 0.4.3 and renderer 0.11.2 stand.
+
+### Small items (LT1, IQ4, IQ8, TH-50)
+
+The last four items of P2-9 (13 Dec 2026; branch `plan9-small-items` from `55026e1`; spec
+`docs/superpowers/specs/2026-12-13-phase2-plan9-small-items-design.md`). The rule was: ask again on renderer 0.11.2, and change only
+what still fails. The renders ran on a free GPU (a game that held it was closed first). Commits: `9dfe0ab` (LT1's rule numbers),
+`cdd5512` (the small bank), `4c27bc8` (l7n-join re-boxed), `7bac672` (IQ4 reworded), `ae76c43` and `2c9954c` (TH-50 accepted),
+`6c1a1be` (two review nits).
+
+**The page and the answers.** One verdict page of three questions, on `%LOCALAPPDATA%\Sunroom\compare\small-items-20261213\look\verdicts.html`
+(renderer 0.11.2, run `20261213-114808-turbidity-ref`; the bank is `plugin/tools/eye_questions_small.json`, which carries the flag
+`"subset": true`, so the coverage rules of the whole bank do not apply to it). Suhayb answered it on 13 Dec; the answers file is
+`answers-small-items-20261213.json`.
+
+| question | rule | Suhayb's answer | result |
+| --- | --- | --- | --- |
+| `dof-contact`, the floor shadows by the table leg and chair | LT1 | right | LT1 passes |
+| `tf-stripes`, Tiny Flat's striped cushions | IQ8 | right | IQ8 passes |
+| `l7n-join`, wall meets ceiling at night (first box) | IQ4 | off: “no clean dark crease on the left wall metting the cieling” | see below |
+| `l7n-join` on the true corner (page `small-items-20261213-join`) | IQ4 | off: “do dark crease” (read as no dark crease) | see below |
+
+LT1 is also served by `mf-soft` in the main bank, so an import from the small bank sets LT1 from `dof-contact` alone. IQ8's fail of 6
+Dec (“some of the lines are wavey”) was on renderer 0.8.x; nothing was changed for it.
+
+**IQ4, the first box was not a join (Task 4a).** The line Suhayb judged runs from about (17, 87) to (405, 263) in
+`example7-lamps-night`. It is the free edge of the 2.5 m upper floor, in front of the double-height room's far wall, not a wall and
+ceiling meeting. Rays cast through the package's camera, at the last ceiling sample and the first wall sample on each side of the edge:
+
+| column | wall behind the edge, further than the ceiling's last sample |
+| --- | --- |
+| 20 | 4.72 m |
+| 100 | 3.81 m |
+| 200 | 2.36 m |
+| 300 | 1.30 m |
+| 400 | 0.08 m (the one place they meet) |
+
+So no corner can darken there, and the edge has no leak: the brightest band beside it is 1.16 times the surface 5 px away (the bar is
+1.5; IQ4's leak check). SunFlow and YafaRay show the same plain step. The box moved to a true corner (`4c27bc8`): the right wall
+`wall5` meets the 2.5 m ceiling, the last ceiling point and the first wall point within 1.5 mm at five rows, box `[890, 10, 1020, 230]`.
+Suhayb judged that too: no dark crease.
+
+**IQ4, what physics gives (Task 4b, seed 7, no product change).** Does the renderer lose a corner's dip? The wall's luminance 2, 5 and
+10 px from the true join over its value 20 px away (median over rows 10 to 180; a dip would be a ratio below 0.95):
+
+| arm | 2 px | 5 px | 10 px |
+| --- | --- | --- | --- |
+| High | 1.77 | 1.56 | 1.32 |
+| High, bounce depth 32 | 1.76 | 1.56 | 1.31 |
+| High, `--no-denoise` (raw film) | 1.88 | 1.45 | 1.32 |
+| Standard | 1.50 | 1.38 | 1.21 |
+
+No arm has a dip; the ceiling side reads 1.04 to 1.09. The denoiser removes nothing (the raw film is the same), and depth 32 equals High's own
+depth 16 within 0.02. The one trough on the join's rows (0.5 to 0.67, row 230) is the stair's edge and the end of the sconce's
+uplight, in every arm, the raw film included. What should a corner show? A closed 4 × 4 × 2.6 m box (reflectance 0.85, one point lamp at
+(1.0, 1.4, 1.5)), the wall patch 1, 3 and 10 cm below the wall-ceiling join over the patch 30 cm below it, by an independent numpy path
+tracer (`render-core/tools/bounce_estimate.py`) and by LuxCore (Standard, four seeds, standard error 0.0014 at most):
+
+| | 1 cm | 3 cm | 10 cm |
+| --- | --- | --- | --- |
+| estimator, no depth cap | 0.904 | 0.917 | 0.945 |
+| estimator, depth 12 | 0.892 | 0.906 | 0.938 |
+| LuxCore, Standard (depth 12) | 0.892 | 0.905 | 0.936 |
+
+The ceiling reads the same within 0.002. The direct light alone gives 0.695, 0.713 and 0.780 and the bounced light alone 0.974, 0.985 and
+1.000, so the corner's own darkening is 2.6 to 3.7 % of the bounced light over the last 10 cm, and the rest is the lamp's own falloff.
+Caveats: the 1 cm patch reads 3 to 20 mm from the join, and the box is at Standard's depth 12. An inside corner in real light shows a
+soft gradient over tens of centimetres, not a dark crease, and the renderer reproduces it.
+
+**IQ4, the decision.** Suhayb chose “Reword the rule” (13 Dec). `docs/look-rules.md`: “You should see” is now a clean, unbroken join
+where wall meets ceiling or floor, at most with a soft shading into the corner over tens of centimetres, and a coloured line is added
+to what must not show; the leak sentence and its 1.5 times check stay; Why and Numbers carry the figures above. `l7n-join` (both banks)
+asks “is the join clean, with no thin bright or coloured line along it?” (`7bac672`). Suhayb's two answers were to the old wording, so
+the new wording is asked at the gate. The bluish wall in the same picture is BL-103's, not this item's.
+
+**TH-50, the bare lamp over seeds.** Twenty renders of `calib-lamp-bare` on renderer 0.11.2 (the calibration packages of
+`turbidity-export-20261213-013003`), the ceiling patch's glow-on over glow-off ratio, in `%LOCALAPPDATA%\Sunroom\compare\*-calibration-th50-*`
+(each run slimmed to its `npz` files and `calibration.json`, 93 MB, 1.9 GB in all). Three sets: Standard with the shipped
+`lamps.bulbFraction` (1e9, the light's own radius, BL-147), Standard with `lamps.bulbFraction` 0.5 (the value before 0.9.0, a smaller
+bulb), and High. The bar is `checks.lampLightChangeMax` 0.05.
+
+| seed | Standard ceiling | Standard wall | bulbFraction 0.5 ceiling | bulbFraction 0.5 wall | High ceiling | High wall |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.0556 | 0.9974 | 1.0281 | 0.9974 | 1.0197 | 1.0007 |
+| 2 | 1.0519 | 1.0030 | 1.0338 | 1.0002 | 1.0273 | 0.9984 |
+| 3 | 1.0091 | 1.0019 | 1.0310 | 1.0016 | 0.9763 | 0.9991 |
+| 4 | 1.0584 | 0.9971 | 1.0555 | 0.9979 | 1.0531 | 1.0000 |
+| 5 | 1.0001 | 1.0001 | 0.9975 | 1.0000 | | |
+| 6 | 1.0515 | 1.0022 | 1.0725 | 1.0023 | | |
+| 7 | 1.0201 | 0.9970 | 1.0540 | 0.9971 | | |
+| 8 | 1.0692 | 0.9952 | 1.0558 | 0.9967 | | |
+| mean | 1.0395 | 0.9993 | 1.0410 | 0.9992 | 1.0191 | 0.9996 |
+| sd | 0.0258 | 0.0029 | 0.0233 | 0.0022 | 0.0319 | |
+| median | 1.0517 | | 1.0439 | | 1.0235 | |
+| worst | 1.0692 | | 1.0725 | | 1.0531 | |
+
+- **The excess is real and small.** All 20 ceiling readings have mean 1.036 (standard error 0.006): the glow adds about 3.7 % to the
+  ceiling, inside the bar of 5 %. The wall reads 0.999 on every set. A single render's spread is about 0.03, so one render can fall
+  either side of the bar: 5 of the 8 Standard seeds read over 1.05, the median of the 8 (1.0517) sits on it.
+- **Not the bulb's size.** The smaller bulb gives an excess of 0.0410 against 0.0395, a difference of −0.0015 ± 0.0123: the bulb sphere
+  is not the cause: BL-147's larger sphere is not what raises the ratio on 0.11.2 (7 Dec's single
+  reading of 1.1519, on 0.9.0, is not explained by it either way).
+- **More samples do not narrow the spread.** High's four seeds (twice Standard's samples) have sd 0.0319 against Standard's 0.0258.
+- **Earlier readings, for context.** Plan 6's five seeds: mean 1.0482, sd 0.0130 (renderer 0.6.0 and 0.7.0); Plan 7's five seeds
+  (128 samples): mean 1.0638, sd 0.0308; renderer 0.9.0's one reading, 1.1519 (7 Dec). They are higher than any of today's 20 (worst
+  1.0725); the difference is not explained.
+
+Suhayb's decision: “Accept with today's figures”, no gate time added (the gate keeps one render per run). `config/gate-accepted.json`
+gets the entry `lamp:calib-lamp-bare:ceiling`, figure 1.0692 (the worst reading), and a tolerance kind `lamp` of 0.031 (this section's
+rerun evidence: one render lies about 0.03 from the mean), so a gate reading up to about 1.10 is accepted, and never one on the dimmer
+side of the bar (`gate_page.mark_status`). To make that possible the gate page now reads the calibration run's `calibration.json`
+`lampRows` (`gate_check.step_page` passes them) and turns each row outside the bar into a mark `lamp:<home>:<patch>` (`gate_page.lamp_marks`),
+judged like any other mark; before, a lamp row had no kind in the ledger, so it always showed as a fail (`ae76c43`). The TH-50 criterion
+reads as accepted when all its lamp marks are, and `fails.md` names a lamp mark's own evidence and lists a lamp part that ended in an
+error (`2c9954c`). Tests: `test_TH_50_*` in `test_gate_page.py` and `test_gate_check.py`. Findings: BL-185 (why a bare lamp's glow adds
+3.7 %) and BL-186 (why one render spreads by 0.03 and more samples do not narrow it).
+
+**LT1's rule numbers (`9dfe0ab`, BL-142).** The sun is 0.53° across (NASA's Sun fact sheet), so a shadow's edge softens 9.3 mm per
+metre: 4 mm under a 45 cm chair, about a pixel at 1024 × 768; a sun shadow that is crisp under furniture is correct, and LT1 now asks
+for softening only over metres; `dof-contact` asks it plainly.
+
+**`ls-sunlight`, a subject check that fails since 9 Dec.** `eye_questions.py check RUN` on the main bank fails on `ls-sunlight` box A,
+subject `sun-patch`, with a share of 0.06 and 0.07 against `shareMin` 0.5 (runs `20261213-114808-turbidity-ref`, `20261213-014232`). The
+last run that passes is `20261207-155642-settings-base` (renderer 0.9.0, no `glass` layer in its `measure.npz`, share 0.65 and 0.66);
+the first that fails is `20261209-010800-wp-control` (the white point work of renderer 0.10.0, with the glass layer; share 0.13 and 0.14), after `acf61d9` (8 Dec, BL-157) made the
+check leave pixels seen through glass out. The box is the sunlit paving seen through the garden door's glass (glass covers 64 % of the
+box on 9 Dec and 74 % on the runs of 12 and 13 Dec); with glass counted the share is still 0.63 to 0.67 on
+every run, so the paving did not move and the sun patch is as it was: the check and the box disagree (BL-187, fixed below).
+
+**BL-187's fix (final review, 13 Dec).** The final review raised BL-187 to P1: it broke a check that worked, and `verdict_page.py`
+exits before writing `verdicts.html` on a failed box, so the gate would fall back to rule-first eye questions. `acf61d9` left glass out so
+that a box meant for the room is not passed by what lies outside (“its sunlit lawn is no sun patch”); `ls-sunlight` asks about that
+outside on purpose (“the sunlit paving outside”), and the eye sees it through the glass. So the fix is a box option, not a change to the
+kind: a `wall-white` or `sun-patch` box with `"throughGlass": true` counts the pixels seen through glass (`subject_check.subject_share`,
+validated by `eye_questions.py`), the sun patch's threshold stays the room's (`sunPatchFactor` times the median direct light off the sky
+and the glass), and every other box of both banks still leaves glass out. `ls-sunlight`'s box A and its beside box take the flag; the crop
+on `example7-low-sun` (looked at on 13 Dec) is the sunlit paving and the pool's edge through the door. On `20261213-114808-turbidity-ref`
+the boxes read 0.64 and 0.67, and `eye_questions.py check` exits 0 with the main bank and with `--bank plugin/tools/eye_questions_small.json`.
+Tests: `test_AC_41_2_a_through_glass_box_counts_what_the_glass_shows`, `test_AC_41_2_check_bank_reads_a_boxs_through_glass_flag`
+(`test_subject_check.py`) and `test_AC_41_2_through_glass_is_a_bool_on_a_kind_that_leaves_glass_out` (`test_eye_questions.py`).
+
+**What stays.** P2-9 is done with this section: LT1 and IQ8 pass, IQ4 is reworded and asked again at the gate, TH-50 is accepted at
+today's figures. BL-131 closes on Claude's look, as its own note says (the High render of 12 Dec). The gate is next.

@@ -152,6 +152,80 @@ def test_AC_41_2_a_criterion_with_a_question_must_be_served():
     assert eye_questions.served(bank)["AC-19-1"] == ["p2-mirror"]
 
 
+def subset_bank():
+    """The make_bank bank cut down to its one MT8 question: CW5, CW7 and MT3 (EYE rules) are left unasked."""
+    bank = make_bank()
+    bank["pictures"] = [bank["pictures"][1]]
+    return bank
+
+
+def test_AC_41_2_a_bank_cut_down_is_refused_as_a_whole_bank():
+    lines = problems(subset_bank(), criteria=CRITERIA_ASKED)
+    assert {line.split()[1] for line in lines if line.startswith("rule ")} == {"CW5", "CW7", "MT3"}
+    assert any(line.startswith("criterion AC-19-1") for line in lines)
+
+
+def test_AC_41_2_a_subset_bank_need_not_serve_every_rule_or_criterion():
+    bank = subset_bank()
+    bank["subset"] = True
+    assert eye_questions.validate_bank(bank, RULES, CRITERIA_ASKED) is None
+    assert eye_questions.served(bank) == {"MT8": ["p2-mirror"]}
+
+
+def test_AC_41_2_a_subset_bank_is_still_checked_question_by_question(tmp_path):
+    bank = subset_bank()
+    bank["subset"] = True
+    mirror = question(bank, "p2-mirror")
+    mirror["text"] = "Is MT8 sharp in box A?"  # a rule id in the wording
+    mirror["rules"].append("ZZ9")  # an unknown rule
+    mirror["boxes"][0]["box"] = [0, 0, 5000, 10]  # outside the image
+    bank["notEye"] = [{"rule": "ZZ9", "why": "x", "agreed": None}]
+    lines = problems(bank)
+    assert len(lines) == 4
+    for needle in ("MT8", "ZZ9", "outside", "notEye"):
+        assert any(needle in line for line in lines), (needle, lines)
+    path = tmp_path / "bank.json"  # load_bank reads it the same way
+    path.write_text(json.dumps(bank), encoding="utf-8")
+    with pytest.raises(ValueError, match="outside"):
+        eye_questions.load_bank(path, rules=RULES, criteria=CRITERIA)
+
+
+@pytest.mark.parametrize("value", [False, "yes", 1, None])
+def test_AC_41_2_subset_must_be_true_or_left_out(value):
+    bank = subset_bank()
+    bank["subset"] = value
+    lines = problems(bank)
+    assert any(line.startswith("bank: subset must be true") for line in lines)
+
+
+def test_AC_41_2_a_subset_banks_answers_decide_only_the_rules_it_serves():
+    bank = subset_bank()
+    bank["subset"] = True
+    verdicts = eye_questions.to_verdicts(bank, {"p2-mirror": answer("off", "soft")}, KEY, "2026-12-13")
+    assert set(verdicts) == {"MT8"} and verdicts["MT8"]["answer"] == "fail"
+
+
+def test_AC_41_2_the_small_items_bank_is_a_subset_of_the_main_bank():
+    """P2-9's three questions are copied unchanged from the main bank, and the subset bank validates on the real
+    rulebook and criteria (the main bank's own coverage check is untouched)."""
+    folder = Path(eye_questions.BANK).parent
+    small = eye_questions.load_bank(folder / "eye_questions_small.json")
+    main = {q["id"]: (p["id"], p["case"], q) for p in eye_questions.load_bank()["pictures"] for q in p["questions"]}
+    assert small["subset"] is True
+    assert [q["id"] for p in small["pictures"] for q in p["questions"]] == ["dof-contact", "l7n-join", "tf-stripes"]
+    for picture in small["pictures"]:
+        for asked in picture["questions"]:
+            assert main[asked["id"]] == (picture["id"], picture["case"], asked)
+
+
+def test_AC_41_2_the_main_bank_is_a_whole_bank_and_has_no_subset_key():
+    """The subset flag is for small banks only (P2-9, cdd5512): the main bank, which the gate asks as a whole, never
+    carries it, so its coverage rules always apply."""
+    raw = json.loads(Path(eye_questions.BANK).read_text(encoding="utf-8"))
+    assert "subset" not in raw
+    assert "subset" not in eye_questions.load_bank()
+
+
 def test_AC_41_2_a_question_names_only_known_rules_and_criteria():
     bank = make_bank()
     question(bank, "p1-wall")["rules"].append("ZZ9")
@@ -275,6 +349,20 @@ def test_AC_41_2_subject_must_be_a_known_kind():
     lines = problems(bank)
     assert len(lines) == 1 and "p1-wall" in lines[0] and "unicorn" in lines[0]
     assert "wall-white" in eye_questions.subject_check.KINDS
+
+
+def test_AC_41_2_through_glass_is_a_bool_on_a_kind_that_leaves_glass_out():
+    """BL-187: `throughGlass` is true or false, and only on wall-white or sun-patch (the kinds that leave glass out)."""
+    bank = make_bank()
+    question(bank, "p1-sun")["boxes"][0]["throughGlass"] = True
+    eye_questions.validate_bank(bank, RULES, CRITERIA)
+    question(bank, "p1-sun")["boxes"][0]["throughGlass"] = "yes"
+    lines = problems(bank)
+    assert len(lines) == 1 and "p1-sun" in lines[0] and "throughGlass" in lines[0]
+    bank = make_bank()
+    question(bank, "p2-mirror")["boxes"][0]["throughGlass"] = True
+    lines = problems(bank)
+    assert len(lines) == 1 and "p2-mirror" in lines[0] and "throughGlass" in lines[0]
 
 
 def test_AC_41_2_every_problem_is_listed_not_only_the_first():

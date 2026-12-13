@@ -218,6 +218,14 @@ def test_AC_41_2_the_small_items_bank_is_a_subset_of_the_main_bank():
             assert main[asked["id"]] == (picture["id"], picture["case"], asked)
 
 
+def test_AC_41_2_the_main_bank_is_a_whole_bank_and_has_no_subset_key():
+    """The subset flag is for small banks only (P2-9, cdd5512): the main bank, which the gate asks as a whole, never
+    carries it, so its coverage rules always apply."""
+    raw = json.loads(Path(eye_questions.BANK).read_text(encoding="utf-8"))
+    assert "subset" not in raw
+    assert "subset" not in eye_questions.load_bank()
+
+
 def test_AC_41_2_a_question_names_only_known_rules_and_criteria():
     bank = make_bank()
     question(bank, "p1-wall")["rules"].append("ZZ9")

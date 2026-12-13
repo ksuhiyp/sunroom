@@ -3,6 +3,7 @@
 the resume rule, the flakes rerun once, the preflight's refusals and the previous run's folder, all with a fake
 `Execute` that records each argv and answers as the tool would."""
 import json
+import os
 import zipfile
 
 import pytest
@@ -446,6 +447,7 @@ def test_TH_50_the_page_judges_the_lamp_miss_by_its_calibration_json_against_the
     assert criterion["status"] == "accepted"
     mark = next(row for row in rollup["marks"] if row["id"] == "lamp:calib-lamp-bare:ceiling")
     assert mark["status"] == "accepted" and mark["figure"] == 1.0692
+    assert mark["evidence"] == os.path.relpath(CALIB_RUN[0] / "calibration.json", ctx.gate).replace(os.sep, "/")
     fails = (ctx.gate / "fails.md").read_text(encoding="utf-8")
     assert "lamp:calib-lamp-bare" not in fails and "TH-50" not in fails and "calibration-renders" not in fails
 

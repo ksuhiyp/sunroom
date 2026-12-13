@@ -262,6 +262,8 @@ def lamp_marks(rows: list, bar: float | None = None) -> dict:
 
 
 LAMP_PART = "calibration-renders:lamp"  # the gate step part whose misses `lamp_marks` judges (criterion TH-50)
+# A lamp mark's evidence when the roll-up has no calibration run's `calibration.json` to point at (`tools["lampEvidence"]`)
+LAMP_EVIDENCE = "gate.json → calibration-renders"
 
 
 def _previous_figure(name: str, previous: dict, left_out) -> object:
@@ -273,7 +275,8 @@ def _previous_figure(name: str, previous: dict, left_out) -> object:
     return previous[name]["value"] if name in previous else "new case"
 
 
-def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdicts: dict, left_out=()) -> list[dict]:
+def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdicts: dict, left_out=(),
+               lamp_evidence: str = LAMP_EVIDENCE) -> list[dict]:
     checks = summary.get("checks", {})
     previous = (previous_summary or {}).get("checks", {})
     rows = []
@@ -283,7 +286,7 @@ def _mark_rows(summary: dict, previous_summary: dict | None, ledger: dict, verdi
         row = {"id": name, "figure": status["figure"], "value": check.get("value"), "bar": check.get("bar"),
                "status": status["status"], "accepted": status["accepted"], "barQuestion": False, "words": "", "answer": None,
                "previous": _previous_figure(name, previous, left_out),
-               "evidence": "gate.json" if name.startswith("lamp:") else "summary.json"}
+               "evidence": lamp_evidence if name.startswith("lamp:") else "summary.json"}
         verdict = verdicts.get(name)
         if row["status"] == "fail" and verdict:
             row["words"], row["answer"] = verdict.get("words", ""), verdict["answer"]
@@ -322,7 +325,8 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
             look: dict, verdicts: dict, tools: dict | None = None, previous_rollup: dict | None = None) -> dict:
     """The gate page's rows (spec §6.3): criteria (from gate.json's step statuses, their eye rules and questions), marks
     (`summary["failed"]` with `mark_status`, a verdict-round answer and the previous run's figure, and the lamp rows
-    that miss TH-50, `lamp_marks` of `tools["lampRows"]`; when the ledger or a verdict accepts all of them the
+    that miss TH-50, `lamp_marks` of `tools["lampRows"]`, their evidence `tools["lampEvidence"]` (the calibration run's
+    `calibration.json` from the gate folder, else `LAMP_EVIDENCE`); when the ledger or a verdict accepts all of them the
     criterion reading `LAMP_PART` is "accepted") and the EYE rules
     (notInPack, the verdict's pass or fail, `notEye` for a `not-eye` answer, else verdict; "Can't tell" stays
     verdict). The kill criterion is the criteria file's `kill`, else `KILL`. `tools` holds each check part's
@@ -332,7 +336,8 @@ def roll_up(gate: dict, summary: dict, previous_summary: dict | None, ledger: di
     lamp = lamp_marks((tools or {}).get("lampRows") or [])
     marked = {**summary, "checks": {**summary.get("checks", {}), **lamp["checks"]},
               "failed": [*summary.get("failed", []), *lamp["failed"]]}
-    marks = _mark_rows(marked, previous_summary, ledger, verdicts, left_out)
+    marks = _mark_rows(marked, previous_summary, ledger, verdicts, left_out,
+                       (tools or {}).get("lampEvidence") or LAMP_EVIDENCE)
     lamp_accepted = bool(lamp["failed"]) and all(row["status"] == "accepted" for row in marks
                                                  if row["id"] in lamp["failed"])
     rows = {"criteria": _criterion_rows(gate, criteria, eye, verdicts, tools or {},
@@ -478,7 +483,14 @@ def _mark_tr(row: dict) -> str:
     status += " (bar question)" if row["barQuestion"] else ""
     return (f"<tr class={E(row['status'])}><td>{E(row['id'])}</td><td>{E(_fmt(row['figure']))}</td>"
             f"<td>{E(_fmt(row['bar']))}</td><td>{E(status)}</td><td>{E(_fmt(row['previous']))}</td>"
-            f"<td>{_link(row['evidence'], row['evidence'].removesuffix('.json'))}</td></tr>")
+            f"<td>{_evidence_link(row['evidence'])}</td></tr>")
+
+
+def _evidence_link(evidence: str) -> str:
+    """A mark's evidence as a link: `summary.json` as `summary`, a calibration run's `.../calibration.json` as
+    `calibration`, and `gate.json → calibration-renders` as a link to gate.json with the step named."""
+    href, _, step = evidence.partition(" → ")
+    return _link(href, href.rsplit("/", 1)[-1].removesuffix(".json") + (f" → {step}" if step else ""))
 
 
 def _eye_tr(row: dict, run_rel: str) -> str:

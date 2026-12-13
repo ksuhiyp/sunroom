@@ -655,7 +655,7 @@ def test_TH_50_an_accepted_lamp_miss_shows_as_accepted_in_marks_and_criterion_an
     [mark] = lamp_marks_of(rollup)
     assert mark["id"] == "lamp:calib-lamp-bare:ceiling" and mark["figure"] == 1.0692
     assert mark["status"] == "accepted" and mark["accepted"]["date"] == "2026-12-13"
-    assert mark["previous"] == "—" and mark["evidence"] == "gate.json"
+    assert mark["previous"] == "—" and mark["evidence"] == "gate.json → calibration-renders"
     [criterion] = rollup["criteria"]
     assert criterion["id"] == "TH-50" and criterion["status"] == "accepted"
     assert criterion["parts"] == {"calibration-renders:lamp": "accepted"}
@@ -697,6 +697,24 @@ def test_TH_50_a_lamp_mark_he_accepts_in_the_round_accepts_the_criterion():
     assert rollup["criteria"][0]["status"] == "accepted"
 
 
+def test_TH_50_a_lamp_marks_evidence_is_the_calibration_runs_calibration_json(tmp_path):
+    """With the calibration run in the roll-up's tools (gate_check's page step, relative to the gate folder), a lamp
+    mark's evidence is that run's calibration.json, on the page and in fails.md alike."""
+    criterion = next(row for row in json.loads(gate_page.CRITERIA.read_text(encoding="utf-8"))["criteria"]
+                     if row["id"] == "TH-50")
+    gate = gate_fixture()
+    gate["steps"]["calibration-renders"]["parts"] = {"lamp": {"status": "fail-recorded", "missed": ["bare +12.0 %"]}}
+    evidence = "../20261213-120000-calibration/calibration.json"
+    rollup = gate_page.roll_up(gate, SUMMARY, SUMMARY, gate_page.load_ledger(), {"criteria": [criterion]}, RULES, LOOK,
+                               {}, {"lampRows": [lamp_row(1.12)], "lampEvidence": evidence})
+    [mark] = lamp_marks_of(rollup)
+    assert mark["evidence"] == evidence
+    gate_page.write_gate(tmp_path, rollup, "../run")
+    assert f"- mark lamp:calib-lamp-bare:ceiling: 1.12 against [0.95, 1.05] — {evidence}" in (
+        tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
+    assert f'<a href="{evidence}">calibration</a>' in (tmp_path / "gate.html").read_text(encoding="utf-8")
+
+
 def test_TH_50_a_gate_with_no_lamp_rows_reads_its_lamp_part_as_before():
     rollup = lamp_roll()
     assert lamp_marks_of(rollup) == []
@@ -707,7 +725,9 @@ def test_TH_50_a_failing_lamp_marks_line_in_fails_md_points_to_its_own_evidence(
     gate_page.write_gate(tmp_path, lamp_roll(lamp_row(1.12)), "../run")
     lines = (tmp_path / "fails.md").read_text(encoding="utf-8").splitlines()
     assert [line for line in lines if line.startswith("- mark lamp:calib-lamp-bare:ceiling")] == [
-        "- mark lamp:calib-lamp-bare:ceiling: 1.12 against [0.95, 1.05] — gate.json"]
+        "- mark lamp:calib-lamp-bare:ceiling: 1.12 against [0.95, 1.05] — gate.json → calibration-renders"]
+    page = (tmp_path / "gate.html").read_text(encoding="utf-8")
+    assert '<a href="gate.json">gate → calibration-renders</a>' in page
     plain = tmp_path / "plain"
     plain.mkdir()
     gate_page.write_gate(plain, roll(), "../run")  # a summary mark is still read from summary.json

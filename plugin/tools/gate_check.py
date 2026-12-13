@@ -620,6 +620,8 @@ def step_page(ctx: Context, entry: dict) -> str:
     tools["pack"] = {"missing": [case for case in criteria.get("pack", []) if case not in rendered]}
     calibration = ctx.record.get("steps", {}).get("calibration-renders", {}).get("outputs", {}).get("calibration")
     tools["lampRows"] = _read(Path(calibration) / "calibration.json", {}).get("lampRows", []) if calibration else []
+    if calibration:  # a lamp mark's evidence, from the gate folder (gate_page.LAMP_EVIDENCE without it)
+        tools["lampEvidence"] = os.path.relpath(Path(calibration) / "calibration.json", ctx.gate).replace(os.sep, "/")
     rollup = gate_page.roll_up(
         ctx.record, _read(ctx.gate / "summary.json", {"checks": {}, "failed": []}),
         _read(ctx.gate / "summary-previous.json"), gate_page.load_ledger(),

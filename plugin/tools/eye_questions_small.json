@@ -46,7 +46,7 @@
     {
      "id": "l7n-join",
      "kind": "looks",
-     "text": "Where the wall meets the ceiling in box A: is it a clean dark crease, with no thin bright line along it?",
+     "text": "Where the wall meets the ceiling in box A: is the join clean, with no thin bright or coloured line along it?",
      "rules": [
       "IQ4"
      ],

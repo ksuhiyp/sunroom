@@ -6030,3 +6030,72 @@ fail, as in window-view-3** (summarised with 124.09, the value it was toned with
 The blind pages again, window-view-3 against this run (same cases, texts and seed 1213):
 `compare\turbidity-pairs-20261213-shade-2\` and `compare\turbidity-pairs-20261213-daylight-2\`; each shows its question three
 times and names neither run. The first pages (`turbidity-pairs-20261213-shade\`, `-daylight\`, toned with 124.09) are kept.
+
+### Suhayb's picks (13 Dec 2026)
+
+Four blind pages of whole frames (`wb_pairs.py build --text`: one pair of pictures of one home per question, 1024 × 768, neither
+run named, which side is which in `look\verdicts-key.json`), answered on 13 Dec 2026 and read through the key into each
+folder's `picks.json` (`wb_pairs.py answers`). A pick is `new`, `today`, `same` (“They look the same”) or `none` (“can't see,
+not sure”). The runs below are in `%LOCALAPPDATA%\Sunroom\compare\`.
+
+**Part W (Task 14).** Today = `20261209-180957-ground-tiles` (renderer 0.10.3), new = `20261212-210121-window-view-3` (renderer
+0.11.0, plugin 0.4.2), seed 1212; the off-pack home is `modern-office-view2` (the review day case with the most window-mask
+pixels). Pages `window-pairs-20261212-view` (“Which picture shows the view through the windows more naturally?”, three homes)
+and `window-pairs-20261212-glass` (“Which picture shows the glass of the garden door more naturally?”, one).
+
+| page | case | pick |
+| --- | --- | --- |
+| view | `example7` | new |
+| view | `rent-A9` | **today** |
+| view | `modern-office-view2` | none |
+| glass | `example7-pendant-day` | new |
+
+- **Example7's view: new.** The picture with the window view's own exposure and the dimmed painted sky is the more natural
+  one on the home whose hard sky-to-garden line (`e7-seam`) started EX2 (BL-141, day half). On the pendant case the glass
+  with its reflection kept over the painted sky is the more natural one (BL-113, day half: the 6 Dec re-ask's “0 REFLECTIONS”).
+  Each is one home and one pair.
+- **`modern-office-view2`: none.** He could not tell, or was not sure: the off-pack home neither supports part W's view nor
+  counts against it.
+- **`rent-A9`: today. A finding, not a re-tune** (the plan's Task 14 Step 3: a `today` pick on a case goes to the backlog;
+  spec §6: N_d is not chosen by sweeping it against one verdict or one scene, it stays what its source says). The figures of the window view on this home (`window_figures.py`, over the
+  window layer, ground-tiles run to the new run): view factor f **0.018**, so the view is dimmed about 5.8 stops (log₂ of
+  1/0.018) against the room's exposure; share of the view's pixels at code 250 or above **0.318 → 0.052**; contrast (luma sd)
+  **3.7 → 70.9**; 5,155 view pixels, no reflection (a physical-sky home has no sky layers). By the figures the part
+  was built on, the new picture has the lower share of white and the more contrast, and he preferred the old one. What would
+  explain it was not measured: one reading is that a single N_d is too blunt for a view far brighter than its room (f 0.018 is the
+  smallest of the 19 day cases, the next smallest are `modern-flat-ceiling-off` 0.054, `bedroom-view2` 0.059, `modern-flat`
+  0.061 and `tiny-flat-35m2` 0.062); that is a question for a later design, not for a fitted N_d. BL-181.
+
+**Part L (Task 17).** Today = `20261212-210121-window-view-3` (sun turbidity 6, `tone.referenceLuminance` 124.09, renderer
+0.11.0, plugin 0.4.2), new = `20261213-114808-turbidity-ref` (sun turbidity 2.8, reference 163.38, plugin 0.4.3, renderer
+0.11.2), seed 1213; the off-pack home is `modern-office-view2`. Pages `turbidity-pairs-20261213-shade-2` (“Which picture shows
+the shade beside the sunlit floor more naturally?”) and `turbidity-pairs-20261213-daylight-2` (“Which picture's daylight looks
+more like a real day?”), each of three homes. The first two pages (`-shade`, `-daylight`, new = `20261213-014232-turbidity`,
+toned with 124.09) were replaced by these after the reference was re-measured, and hold no picks.
+
+| case | shade | daylight |
+| --- | --- | --- |
+| `example7-low-sun` | new | new |
+| `tiny-flat-35m2` | same | same |
+| `modern-office-view2` | same | same |
+
+- **No `today` on any of the six.** `example7-low-sun` is the one home where he sees a difference, and it is the new
+  picture on both questions; on `tiny-flat-35m2` and `modern-office-view2` he sees none. So L2′ stays: the cited turbidity
+  (plugin 0.4.3) and the re-measured reference (renderer 0.11.2), as decided on 12 and 13 Dec.
+- **What the pages cannot say.** New differs from today in both changes at once (the sun at 2.8, which lights the sunlit
+  floor more strongly, and the exposure +0.40 EV over the golden day cases' median reading), so a pick is not about the
+  turbidity alone. And CW6, LT3 and IQ6 themselves are the gate's eye rules, asked again at the gate (spec §5), not decided by
+  these pairs.
+
+**Findings, to the backlog** (BL-181 to BL-184; the picks and the notes of BL-140, BL-141, BL-113 and BL-165 are updated):
+`rent-A9`'s window view, above (BL-181); the bedroom home's export is not repeatable (BL-182, “The scene check” of part L: the
+same plugin 0.4.3 exports `bedroom-night`, `bedroom-view2` and `bedroom-view2-night` into other `scene.glb` files, the
+materials in another order; `bedroom`, `factory-house*` and `modern-office*` came out equal, and the other 29 night and
+calibration packages show no difference); `cw1:rent-A9` 0.194 → 0.307 (bar 0.25) and `whiteWall:factory-house` 184.0 → 174.9
+(bar 180 to 225) fail since the cited turbidity and the re-measured reference, against `window-view-3` (BL-183;
+`tm5:tiny-flat-35m2` 1.93 → 2.50 and `wallB:example7-twilight` −8.05 → −7.96 pass now, and `ex1:alps-hotel` stays within its bar at
+0.687); and a finished job of a renderer before 0.11.2 re-tones about 0.073 EV darker in exposure (0.027 EV displayed), because
+a re-tone reads the installed reference, not the file's (BL-184; `docs/decisions.md`, 13 Dec 2026).
+
+**What stays.** P2-9 has no plan checkpoint here (spec §5): it is not done until its small items (LT1, IQ4, IQ8, BL-095) are.
+Part L is built and asked: plugin 0.4.3 and renderer 0.11.2 stand.

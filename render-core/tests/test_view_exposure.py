@@ -8,6 +8,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from sunroom_render import tone
@@ -185,6 +186,34 @@ def test_reflection_keeps_the_room_exposure():
     painted = sky > 0
     np.testing.assert_array_equal(with_view[painted], without_view[painted])
     assert not np.array_equal(with_view[painted], no_reflection[painted])
+
+
+@pytest.mark.parametrize("tonemap", ["filmic", "linear"])
+def test_a_file_with_a_window_layer_and_a_reflection_tones_under_filmic_and_linear_with_no_view_factor(tonemap):
+    """The window view's exposure is `auto`'s alone (display: `image.tonemap == "auto"`): a final.npz with `sky_reflection`
+    and `window_mask` whose package asks for `filmic` or `linear` tones without error, its window layer changes no pixel,
+    `viewFactor` is None in display's info and in the tone record, and the reflection is added on top as in any tonemap."""
+    window = np.zeros((SIZE, SIZE), dtype=np.float32)
+    window[:, SIZE // 2:] = 1
+    sky = np.zeros_like(window)
+    sky[:SIZE // 2, SIZE // 2:] = 1  # the pane's top half painted sky, the bottom half the 3D view
+    reflection = np.zeros((SIZE, SIZE, 3), dtype=np.float32)
+    reflection[sky > 0] = 30.0
+    image = _image(window=window, sky_mask=sky, sky_colour=np.full((SIZE, SIZE, 3), 0.4, dtype=np.float32),
+                   sky_radiance=np.where(sky[..., None] > 0, np.float32(VIEW), np.float32(0)), sky_reflection=reflection)
+    image = dataclasses.replace(image, tonemap=tonemap)
+    assert image.window_mask is not None and image.sky_reflection is not None
+    info = {}
+    rgb, auto = tone.display(image, 0.0, TUNABLES, info=info)
+    assert rgb.shape == (SIZE, SIZE, 3) and rgb.dtype == np.uint8 and auto == 0.0
+    assert info["viewFactor"] is None
+    assert tone.record(image, auto, 0.0, TUNABLES, view_factor=info["viewFactor"])["viewFactor"] is None
+    without_window, _ = tone.display(dataclasses.replace(image, window_mask=None), 0.0, TUNABLES)
+    np.testing.assert_array_equal(rgb, without_window)  # the window layer is read by `auto` only
+    without_reflection, _ = tone.display(dataclasses.replace(image, sky_reflection=None), 0.0, TUNABLES)
+    painted = sky > 0
+    assert not np.array_equal(rgb[painted], without_reflection[painted])  # the reflection is still added
+    np.testing.assert_array_equal(rgb[~painted], without_reflection[~painted])
 
 
 def test_frame_rim_keeps_the_room_exposure():

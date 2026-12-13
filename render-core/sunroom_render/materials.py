@@ -210,11 +210,19 @@ def is_window_glass(mat: dict) -> bool:
     """Whether glTF material `mat` is flagged as the glass of a door or window (`extras.sh3d.windowGlass` true, which the
     exporter writes on glass materials only; older packages lack it). `material_props` gives such a material, when it draws
     it as glass, WINDOW_GLASS_ID."""
-    return mat.get("extras", {}).get("sh3d", {}).get("windowGlass") is True
+    return _sh3d_extras(mat).get("windowGlass") is True
 
 
 def _is_mirror(mat: dict) -> bool:
-    return mat.get("extras", {}).get("sh3d", {}).get("kind") == "mirror"
+    return _sh3d_extras(mat).get("kind") == "mirror"
+
+
+def _sh3d_extras(mat: dict) -> dict:
+    """`mat`'s `extras.sh3d` object; {} where it, or the `extras` holding it, is absent or not an object (a package
+    from elsewhere may hold any JSON there: such a material carries no flag)."""
+    extras = mat.get("extras")
+    sh3d = extras.get("sh3d") if isinstance(extras, dict) else None
+    return sh3d if isinstance(sh3d, dict) else {}
 
 
 def decode_image(data: bytes) -> tuple[str, tuple[float, float, float]] | None:

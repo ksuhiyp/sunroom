@@ -50,6 +50,34 @@ def test_window_glass_problems_reads_the_flag_on_glass_only():
     assert validate_package.window_glass_problems({}) == (0, [])
 
 
+def test_window_glass_problems_reports_extras_that_are_not_objects_instead_of_raising():
+    """A truthy `extras` or `extras.sh3d` that is not an object (a list, a string, a number) is a problem of its
+    material, named, not an AttributeError; materials after it are still read."""
+    materials = [{"extras": ["windowGlass"]}, {"extras": "sh3d"}, {"extras": {"sh3d": ["windowGlass"]}},
+                 {"extras": {"sh3d": 7}}, ["not", "a", "material"], WINDOW_GLASS]
+    count, problems = validate_package.window_glass_problems({"materials": materials})
+    assert count == 1, "only the well-formed flag is counted"
+    assert len(problems) == 5, problems
+    assert "material 0" in problems[0] and "extras" in problems[0] and "list" in problems[0], problems[0]
+    assert "material 1" in problems[1] and "str" in problems[1], problems[1]
+    assert "material 2" in problems[2] and "extras.sh3d" in problems[2] and "list" in problems[2], problems[2]
+    assert "material 3" in problems[3] and "extras.sh3d" in problems[3] and "int" in problems[3], problems[3]
+    assert "material 4" in problems[4], problems[4]
+
+
+def test_window_glass_problems_leaves_empty_and_absent_extras_alone():
+    materials = [None, {}, {"extras": None}, {"extras": {}}, {"extras": {"sh3d": {}}}, {"extras": {"sh3d": None}},
+                 {"extras": []}, {"extras": {"sh3d": []}}]
+    assert validate_package.window_glass_problems({"materials": materials}) == (0, [])
+
+
+def test_a_package_with_malformed_extras_fails_with_the_material_named(tmp_path, monkeypatch):
+    result = check(tmp_path, monkeypatch, [GLASS, {"extras": ["windowGlass"]}])
+    assert result["ok"] is False
+    assert any("material 1" in p and "extras" in p for p in result["problems"]), result["problems"]
+    assert not any("AttributeError" in p for p in result["problems"]), result["problems"]
+
+
 def test_window_flag_on_a_non_glass_material_fails(tmp_path, monkeypatch):
     flagged_lit = {"extras": {"sh3d": {"kind": "mirror", "windowGlass": True}}}
     flagged_no_kind = {"extras": {"sh3d": {"windowGlass": True}}}

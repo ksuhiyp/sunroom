@@ -98,11 +98,23 @@ def glb_json(glb):
 
 
 def window_glass_problems(gltf):
-    """(how many materials carry ``extras.sh3d.windowGlass``, a problem for each that is not glass)."""
+    """(how many materials carry ``extras.sh3d.windowGlass``, a problem for each that is not glass). A material, its
+    ``extras`` or its ``extras.sh3d`` that is present and not an object is a problem of that material too (named, with
+    its type), not an error of the check; an absent or empty one is no flag."""
     count, problems = 0, []
     for index, material in enumerate(gltf.get("materials", [])):
-        sh3d = ((material or {}).get("extras") or {}).get("sh3d") or {}
-        if not isinstance(sh3d, dict) or "windowGlass" not in sh3d:
+        if material and not isinstance(material, dict):
+            problems.append("material %d: is a %s, not an object" % (index, type(material).__name__))
+            continue
+        extras = (material or {}).get("extras")
+        if extras and not isinstance(extras, dict):
+            problems.append("material %d: extras is a %s, not an object" % (index, type(extras).__name__))
+            continue
+        sh3d = (extras or {}).get("sh3d")
+        if sh3d and not isinstance(sh3d, dict):
+            problems.append("material %d: extras.sh3d is a %s, not an object" % (index, type(sh3d).__name__))
+            continue
+        if not sh3d or "windowGlass" not in sh3d:
             continue
         count += 1
         if sh3d.get("kind") != "glass" or sh3d.get("windowGlass") is not True:

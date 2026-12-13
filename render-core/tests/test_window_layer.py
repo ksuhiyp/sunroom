@@ -71,6 +71,23 @@ def test_window_glass_gets_its_own_id():
     assert materials.WINDOW_GLASS_ID == 4245 and materials.GLASS_ID == 4244
 
 
+@pytest.mark.parametrize("extras", [None, [], ["windowGlass"], "sh3d", 7, {"sh3d": None}, {"sh3d": ["windowGlass"]},
+                                    {"sh3d": "windowGlass"}, {"sh3d": 7}, {"sh3d": {}}])
+def test_a_material_whose_extras_are_not_objects_is_not_window_glass_and_does_not_raise(extras):
+    """`extras` and `extras.sh3d` of a package from elsewhere may be any JSON: the flag is read where it is an object,
+    and a malformed one is no flag (plugin/tools/validate_package.py names such a material), not an AttributeError."""
+    mat = {**GLASS, "extras": extras}
+    assert materials.is_window_glass(mat) is False
+    assert materials._is_mirror(mat) is False
+    assert materials.material_props("m", mat, {}, CONFIG.tunables)["scene.materials.m.id"] == 4244
+
+
+def test_a_material_without_extras_is_not_window_glass():
+    bare = {key: value for key, value in GLASS.items() if key != "extras"}
+    assert materials.is_window_glass(bare) is False and materials._is_mirror(bare) is False
+    assert materials.is_window_glass({**GLASS, "extras": {"sh3d": {"kind": "glass", "windowGlass": 1}}}) is False
+
+
 def test_only_window_glass_scene_still_has_glass(tmp_path, flagged_job):
     package = load_package(fixturegen.make_package(tmp_path / "package", window_glass=True))
     _, stats = build_scene(package, tmp_path / "work", CONFIG)

@@ -1,0 +1,98 @@
+{
+ "run": "small-items-20261213",
+ "about": "A three-question subset of the eye-verdict bank (eye_questions.json) for the P2-9 small items, asked again on renderer 0.11.2 (spec 2026-12-13): the shadows on the floor (dof-contact), the wall-ceiling crease (l7n-join) and the striped cushions (tf-stripes), copied unchanged from the main bank. The page's folder holds links to the cases of comparison run 20261213-114808-turbidity-ref. \"subset\" lets a bank leave rules and criteria unserved; its questions are checked like any other. Boxes are image pixels [x0, y0, x1, y1]; a looked box's `seen` is the day Claude looked at its crop. Validated by eye_questions.py.",
+ "subset": true,
+ "subjectCheck": {
+  "shareMin": 0.5,
+  "whiteAlbedoMin": 0.6,
+  "whiteChromaMax": 0.1,
+  "sunPatchFactor": 4.0
+ },
+ "notEye": [],
+ "pictures": [
+  {
+   "id": "dof",
+   "case": "example7-dof",
+   "title": "Example7 by day, focused on the armchairs",
+   "questions": [
+    {
+     "id": "dof-contact",
+     "kind": "looks",
+     "text": "The shadows on the floor in box A: do they look like the shadows of furniture in a sunlit room?",
+     "rules": [
+      "LT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        380,
+        300,
+        560,
+        410
+       ],
+       "subject": "shadow-contact",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lamps-night",
+   "case": "example7-lamps-night",
+   "title": "Example7 at night, looking at its lamps",
+   "questions": [
+    {
+     "id": "l7n-join",
+     "kind": "looks",
+     "text": "Where the wall meets the ceiling in box A: is it a clean dark crease, with no thin bright line along it?",
+     "rules": [
+      "IQ4"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        420,
+        240,
+        740,
+        350
+       ],
+       "subject": "ceiling-join",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tiny-flat",
+   "case": "tiny-flat-35m2",
+   "title": "Tiny flat by day",
+   "questions": [
+    {
+     "id": "tf-stripes",
+     "kind": "looks",
+     "text": "The striped cushions in box A: are the stripes clean, with smooth edges and no false wavy patterns?",
+     "rules": [
+      "IQ8"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        775,
+        365,
+        980,
+        500
+       ],
+       "subject": "fabric",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

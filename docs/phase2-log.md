@@ -6241,3 +6241,26 @@ Tests: `test_AC_41_2_a_through_glass_box_counts_what_the_glass_shows`, `test_AC_
 
 **What stays.** P2-9 is done with this section: LT1 and IQ8 pass, IQ4 is reworded and asked again at the gate, TH-50 is accepted at
 today's figures. BL-131 closes on Claude's look, as its own note says (the High render of 12 Dec). The gate is next.
+
+## The Phase 2 gate (14 Dec 2026)
+
+Gate folder `%LOCALAPPDATA%\Sunroom\compare\gate-phase2-20261214-001811\` (renderer 0.11.2, plugin 0.4.3, main `b649ab9`; previous run `20261203-160240`). Every step ran: preflight, build, windows-tests, packages, renders (`20261214-002956`), calibration-packages, checks, look-pages and page passed; calibration-renders and marks ended fail-recorded. About 39 min.
+
+Suhayb answered `20261214-002956\look\verdicts.html` (48 answers imported). Eye fails, in his words:
+
+| Rule | What he saw |
+| --- | --- |
+| CW1 | Example7 low sun: the wall in shade clearly warm or cream; Tiny Flat greenish overall |
+| CW5 | the low sun's sunlit paving much more orange (expected more golden) |
+| CW6, LT3 | the sky-lit floor the same colour as the sunlit one, only darker (expected a little bluer) |
+| CW7 | Modern Flat's table top rendered matt black |
+| MT1 | rent-A9's black frame edge dark, no sheen |
+| MT4 | Modern Flat's chrome shade: very faint polish and reflections |
+| MT8 | Tiny Flat's mirror: faint green tint |
+| IQ6 | Modern Flat's chair legs: no shadows |
+
+Criteria failing: AC-12-3 (through CW5, CW6), AC-14-1 (MT8), TH-50. Sixteen marks are outside their bars (BL-191). The kill criterion (at most 3 eye fails) is over at 9.
+
+TH-50: the gate read calib-lamp-bare's ceiling at 1.162 (accepted up to 1.10 since 13 Dec). The package is the same as 13 Dec's (same glb; only `exportedAt` differs) and only `renderengine.seed` differs. Reruns: no seed 1.152, 1.163, 1.186 (alike, so LuxCore's default seed is probably fixed); seeds 123456789, 2718281828, 3141592653: 0.970, 0.875, 1.029. With seeds 1 to 8 it read 1.00 to 1.07. So one render scatters about ±10 %, and the 13 Dec acceptance rested on an underestimated spread (BL-190, BL-186).
+
+Suhayb: **no-go**. Phase 2's budget gains exactly one plan, P2-10 Gate fixes 2, for these fails only (`docs/roadmap.html`, `docs/decisions.md` 14 Dec).

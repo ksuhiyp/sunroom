@@ -443,16 +443,21 @@ class RenderJob:
     def _mirror_view(self, lux: _Lux, width: int, height: int, depth: int, folder: Path, log: TextIO
                      ) -> np.ndarray | None:
         """The window glass the camera sees in a mirror (mirror_view.window_layer, MT8), before the job's session: its
-        previews and its final image take it. A pass that fails costs the layer, not the job (renderer.log says why); a
-        scene the pass could not put back ends the job, and the cache is emptied so no later job reuses it."""
+        previews and its final image take it; stop() ends the pass within mirror_view._POLL_S, with no layer. A pass
+        that fails costs the layer, not the job (renderer.log says why); a scene the pass could not put back ends the
+        job, and the cache is emptied so no later job reuses it. renderer.log gets one `mirror view:` line with the
+        pass's seconds."""
         began = time.monotonic()
         try:
-            layer = mirror_view.window_layer(lux.scene, width, height, depth, folder)
+            layer = mirror_view.window_layer(lux.scene, width, height, depth, folder, should_stop=self._stop.is_set)
         except mirror_view.RestoreError:
             self._cache.clear()
             raise
         except Exception as error:
             self._log(log, f"mirror view: failed, the mirrors are toned as the room: {type(error).__name__}: {error}")
+            return None
+        if layer is None:  # stop() came while the pass ran: the job stops as it does today
+            self._log(log, f"mirror view: stopped, {time.monotonic() - began:.2f} s")
             return None
         self._log(log, f"mirror view: {int(layer.sum())} pixels of window glass in mirrors, "
                        f"{time.monotonic() - began:.2f} s")

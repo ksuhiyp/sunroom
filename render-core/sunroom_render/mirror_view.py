@@ -25,6 +25,7 @@ scene never asks the GPU for kernels of its own; measured on Tiny Flat at 1024 x
 included, against a 14.3 s render (WSL, RTX 3070 Ti job, 14 Dec 2026).
 """
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -56,11 +57,14 @@ def mirror_objects(props: pyluxcore.Properties) -> bool:
                for obj in props.GetAllUniqueSubNames("scene.objects"))
 
 
-def window_layer(scene: pyluxcore.Scene, width: int, height: int, depth: int, folder: Path) -> np.ndarray:
+def window_layer(scene: pyluxcore.Scene, width: int, height: int, depth: int, folder: Path,
+                 should_stop: Callable[[], bool] = lambda: False) -> np.ndarray | None:
     """(height, width) float32, 1 where the camera of `scene` sees a door's or window's glass in a mirror (through any
     number of mirrors, up to `depth` bounces) and 0 elsewhere, top row first. `scene` is changed while the pass runs and
     restored before this returns, also when the pass fails (the exception is raised after the restore); RestoreError
-    when the restore itself fails. `folder` names the outputs' files, which LuxCore never writes.
+    when the restore itself fails. `folder` names the outputs' files, which LuxCore never writes. `should_stop()` (the
+job's stop flag) is asked every `_POLL_S` while the pass renders: when it answers yes the pass ends there, the scene is
+put back and None is returned (no layer).
 
     Every object that is not a mirror or window glass is opaque black in the pass, glass and cut-out (alpha) materials
     too: a window seen in a mirror through other glass or through a cut-out's holes is not found, and stays at the room's
@@ -71,16 +75,13 @@ def window_layer(scene: pyluxcore.Scene, width: int, height: int, depth: int, fo
     materials = {name.rsplit(".", 1)[1] for name in props.GetAllUniqueSubNames("scene.materials")}
     swap = {material: _swapped(props, material) for material in set(owners.values())}
     definitions = pyluxcore.Properties()
-    for name, value in {f"scene.materials.{_BLACK}.type": "matte", f"scene.materials.{_BLACK}.kd": [0.0, 0.0, 0.0],
-                        f"scene.materials.{_WINDOW}.type": "matte", f"scene.materials.{_WINDOW}.kd": [1.0, 1.0, 1.0],
-                        f"scene.materials.{_MIRROR}.type": "mirror", f"scene.materials.{_MIRROR}.kr": [1.0, 1.0, 1.0],
-                        f"scene.materials.{_MIRROR}.id": MIRROR_VIEW_ID}.items():
+    for name, value in _definitions().items():
         definitions.Set(pyluxcore.Property(name, value))
-    scene.Parse(definitions)
-    try:
+    try:  # a definition LuxCore rejects part way leaves the restore's RemoveUnusedMaterials to clean up
+        scene.Parse(definitions)
         for obj, material in owners.items():
             scene.UpdateObjectMaterial(obj, swap[material])
-        return _render(scene, width, height, depth, Path(folder))
+        return _render(scene, width, height, depth, Path(folder), should_stop)
     finally:
         try:
             for obj, material in owners.items():
@@ -90,6 +91,14 @@ def window_layer(scene: pyluxcore.Scene, width: int, height: int, depth: int, fo
         except Exception as error:
             raise RestoreError(f"the scene could not be put back after the mirror view: {type(error).__name__}: "
                                f"{error}") from error
+
+
+def _definitions() -> dict[str, object]:
+    """The pass's three materials, as LuxCore properties."""
+    return {f"scene.materials.{_BLACK}.type": "matte", f"scene.materials.{_BLACK}.kd": [0.0, 0.0, 0.0],
+            f"scene.materials.{_WINDOW}.type": "matte", f"scene.materials.{_WINDOW}.kd": [1.0, 1.0, 1.0],
+            f"scene.materials.{_MIRROR}.type": "mirror", f"scene.materials.{_MIRROR}.kr": [1.0, 1.0, 1.0],
+            f"scene.materials.{_MIRROR}.id": MIRROR_VIEW_ID}
 
 
 def _swapped(props: pyluxcore.Properties, material: str) -> str:
@@ -113,9 +122,10 @@ def _restore_unused(scene: pyluxcore.Scene, props: pyluxcore.Properties, materia
         scene.Parse(again)
 
 
-def _render(scene: pyluxcore.Scene, width: int, height: int, depth: int, folder: Path) -> np.ndarray:
+def _render(scene: pyluxcore.Scene, width: int, height: int, depth: int, folder: Path,
+            should_stop: Callable[[], bool]) -> np.ndarray | None:
     """The coverage pass on the swapped scene: one TILEPATHCPU pass, one sample a pixel, no filter; ALBEDO and
-    MATERIAL_ID read, rows flipped (LuxCore's run bottom-up)."""
+    MATERIAL_ID read, rows flipped (LuxCore's run bottom-up). None when `should_stop()` answered yes first."""
     settings = pyluxcore.Properties()
     for name, value in {
         "renderengine.type": "TILEPATHCPU", "sampler.type": "TILEPATHSAMPLER",
@@ -135,6 +145,8 @@ def _render(scene: pyluxcore.Scene, width: int, height: int, depth: int, folder:
     session.Start()
     try:
         while True:
+            if should_stop():
+                return None
             session.UpdateStats()
             if session.HasDone():
                 break

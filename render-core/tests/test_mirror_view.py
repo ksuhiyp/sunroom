@@ -96,11 +96,15 @@ def test_MT8_a_pane_seen_directly_adds_nothing(tmp_path):
     assert layer.max() == 0
 
 
-def test_MT8_the_pass_leaves_the_scene_as_it_was(tmp_path, monkeypatch):
+@pytest.mark.parametrize("panel", [None, 50.0])
+def test_MT8_the_pass_leaves_the_scene_as_it_was(tmp_path, monkeypatch, panel):
     """The kept scene is the loader's after the pass, and after a pass that failed: every object on its own material,
-    the pass's three materials gone (a re-render of the unchanged home reuses it, test below)."""
+    the pass's three materials gone (a re-render of the unchanged home reuses it, test below). With a light panel (a mesh
+    light, `light_panel`) its triangle lights, taken away while the panel is matte black, come back with it."""
     devices.init_luxcore()
-    scene, _ = build_scene(load_package(fixturegen.make_package(tmp_path / "north", **NORTH)), tmp_path / "work", CONFIG)
+    scene, _ = build_scene(load_package(fixturegen.make_package(tmp_path / "north", light_panel=panel, **NORTH)),
+                           tmp_path / "work", CONFIG)
+    lights = scene.GetLightCount()
     before = scene.ToProperties().ToString()
     assert mirror_view.window_layer(scene, WIDTH, HEIGHT, 8, tmp_path).max() == 1
     assert scene.ToProperties().ToString() == before
@@ -111,6 +115,44 @@ def test_MT8_the_pass_leaves_the_scene_as_it_was(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="the pass failed"):
         mirror_view.window_layer(scene, WIDTH, HEIGHT, 8, tmp_path)
     assert scene.ToProperties().ToString() == before
+    assert scene.GetLightCount() == lights
+
+
+def test_MT8_a_pass_whose_materials_fail_to_parse_leaves_nothing_behind(tmp_path, monkeypatch):
+    """A definition LuxCore rejects raises after the restore: no material of the pass is left in the kept scene."""
+    devices.init_luxcore()
+    scene, _ = build_scene(load_package(fixturegen.make_package(tmp_path / "north", **NORTH)), tmp_path / "work", CONFIG)
+    before = scene.ToProperties().ToString()
+    good = mirror_view._definitions
+    monkeypatch.setattr(mirror_view, "_definitions",
+                        lambda: {**good(), f"scene.materials.{mirror_view._MIRROR}.type": "no-such-type"})
+    with pytest.raises(Exception):
+        mirror_view.window_layer(scene, WIDTH, HEIGHT, 8, tmp_path)
+    assert scene.ToProperties().ToString() == before
+
+
+def test_MT8_a_stop_during_the_pass_ends_it_without_a_layer(tmp_path):
+    """The pass asks the job's stop flag as it polls: a stop ends it, no layer, the scene put back."""
+    devices.init_luxcore()
+    scene, _ = build_scene(load_package(fixturegen.make_package(tmp_path / "north", **NORTH)), tmp_path / "work", CONFIG)
+    before = scene.ToProperties().ToString()
+    assert mirror_view.window_layer(scene, WIDTH, HEIGHT, 8, tmp_path, should_stop=lambda: True) is None
+    assert scene.ToProperties().ToString() == before
+
+
+def test_MT8_a_job_stopped_during_the_pass_stops_as_before(tmp_path, monkeypatch):
+    real = mirror_view.window_layer
+    job = None
+
+    def stopped_during(*args, should_stop):
+        job.stop()  # the stop arrives while the pass runs
+        return real(*args, should_stop=should_stop)
+    monkeypatch.setattr(mirror_view, "window_layer", stopped_during)
+    path = fixturegen.make_package(tmp_path / "job", **NORTH)
+    job = RenderJob(RenderRequest(path, device="cpu"), lambda event: None, CONFIG, NO_GPU)
+    result = job.run()
+    assert result["type"] == "done" and result["stopped"] is True and result["samples"] == 0
+    assert "mirror view: stopped" in (path.parent / "renderer.log").read_text(encoding="utf-8")
 
 
 def test_MT8_a_kept_scene_is_reused_and_its_mirror_still_shows_the_window(tmp_path):
@@ -132,7 +174,8 @@ def test_MT8_a_kept_scene_is_reused_and_its_mirror_still_shows_the_window(tmp_pa
 def test_MT8_only_a_day_job_with_a_mirror_and_window_glass_runs_the_pass(tmp_path, monkeypatch, fixture, runs):
     calls = []
     real = mirror_view.window_layer
-    monkeypatch.setattr(mirror_view, "window_layer", lambda *args: calls.append(args) or real(*args))
+    monkeypatch.setattr(mirror_view, "window_layer",
+                        lambda *args, **kwargs: calls.append(args) or real(*args, **kwargs))
     path = fixturegen.make_package(tmp_path / "job", **fixture)
     result = RenderJob(RenderRequest(path, device="cpu"), lambda event: None, CONFIG, NO_GPU).run()
     assert result["type"] == "done"

@@ -9,6 +9,7 @@ import shutil
 import statistics
 import sys
 import warnings
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -1064,16 +1065,21 @@ def test_AC_11_4_lamp_cases_and_lamp_homes_are_rendered_a_second_time_without_th
     assert compare.case_failed("example7", {**reports["example7"], "matchedEV": None})
 
 
-def fake_lamp_home(**ys):
-    """A measured lamp home: patch name -> the GPU's luminance (the SunFlow side is not used by the lamp rows)."""
-    return {"lights": [{"kind": "lamp", "catalogId": "x", "class": "inside glass", "power": 1, "colours": ["#FFFFFF"],
+def fake_lamp_home(layers=None, **ys):
+    """A measured lamp home: patch name -> the GPU's (denoised) luminance (the SunFlow side is not used by the lamp
+    rows). `layers`, patch name -> the patch median of measure.npz's direct + indirect luminance, as `measure_case`
+    records it (`patch["layers"]`); without it the home has no measure.npz, as in an old run."""
+    home = {"lights": [{"kind": "lamp", "catalogId": "x", "class": "inside glass", "power": 1, "colours": ["#FFFFFF"],
                         "centre_cm": [200, 200, 100]}], "room": ROOM,
             "patches": {name: {"world_cm": [0, 0, 0], "sunflow": {"rgb": [y] * 3, "Y": y, "clipped": False},
                                "gpu": {"rgb": [y] * 3, "Y": y}} for name, y in ys.items()}}
+    for name, patch in home["patches"].items():
+        patch["layers"] = {"Y": layers[name]} if layers and name in layers else None
+    return home
 
 
 LAMP_BAR = CHECKS["lampLightChangeMax"]
-LAMP_ROW_KEYS = {"home", "patch", "on", "off", "ratio", "within", "leftOut"}
+LAMP_ROW_KEYS = {"home", "patch", "on", "off", "ratio", "within", "leftOut", "measuredBy", "denoisedRatio", "note"}
 
 
 def lamp_measurements():
@@ -1126,8 +1132,10 @@ def test_AC_11_4_TH_50_a_home_with_no_light_on_any_patch_is_left_out_and_a_dark_
     assert {row["patch"]: row["within"] for row in rows} == {"floor": False, "wall": None}  # on is black: a miss
 
 
-def write_lamp_home_folder(run: Path, home: str, off: dict, on: dict):
-    """A lamp home as `--calibration` leaves it: patches.json, sunflow.png, gpu/ and gpu-noglow/ (final.npz)."""
+def write_lamp_home_folder(run: Path, home: str, off: dict, on: dict, measure=None):
+    """A lamp home as `--calibration` leaves it: patches.json, sunflow.png, gpu/ and gpu-noglow/ (final.npz). `measure`,
+    {"on": (direct, indirect), "off": (direct, indirect)} of {patch: value} (a value, or a callable that fills the
+    patch's (h, w) box of the layer), adds each render's measure.npz, whose layers are 0.001 outside the patches."""
     folder = run / home
     boxes = {name: [8 + 12 * index, 8, 4, 4] for index, name in enumerate(off)}
     (folder / "gpu").mkdir(parents=True)
@@ -1142,6 +1150,18 @@ def write_lamp_home_folder(run: Path, home: str, off: dict, on: dict):
         for name, (x, y, width, height) in boxes.items():
             radiance[y:y + height, x:x + width] = values[name]
         LinearImage(radiance, None, None, "auto").save(folder / subfolder / "final.npz")
+        if measure:
+            layers = {}
+            for layer, given in zip(("direct", "indirect"), measure["on" if subfolder == "gpu" else "off"]):
+                values = np.full((HEIGHT, WIDTH, 3), 0.001, dtype=np.float32)
+                for name, (x, y, width, height) in boxes.items():
+                    if callable(given[name]):
+                        given[name](values[y:y + height, x:x + width])
+                    else:
+                        values[y:y + height, x:x + width] = given[name]
+                layers[layer] = values
+            np.savez(folder / subfolder / compare.MEASURE, albedo=np.ones((HEIGHT, WIDTH, 3), dtype=np.float32),
+                     emission=np.zeros((HEIGHT, WIDTH, 3), dtype=np.float32), **layers)
 
 
 def test_AC_11_4_the_calibration_keeps_lamp_rows_apart_from_the_sunflow_rows(tmp_path, capsys):
@@ -2375,3 +2395,181 @@ def test_AC_13_1_an_old_measure_npz_is_measured_as_before(tmp_path):
     expected = white_point.meter(direct, albedo, emission, radiance, None, None, TUNABLES_FOR_LOOK, indirect=indirect,
                                  daylight=True)
     assert measured["rgb"] == pytest.approx(expected.white.tolist(), abs=1e-6)
+
+
+# ---- P2-10 (BL-190, BL-186): [TH-50] is the patch median of the light layers, not the denoised patch mean ----
+
+def with_firefly(base, value, at=(1, 1)):
+    """The fill of one patch box: `base` everywhere but the pixel `at`, which is `value`."""
+    def fill(box):
+        box[...] = base
+        box[at] = value
+    return fill
+
+
+def measured_lamp_run(tmp_path, home="calib-lamp-bare"):
+    """A lamp home with measure.npz in both renders. Glow on and off have equal direct and indirect layers, but for one
+    firefly pixel of the 4 x 4 ceiling patch in the glow-on indirect layer (BL-190: the stop-glass's double-counted
+    paths); the denoised images differ by 6.92 % there, as the gate's 14 Dec run read."""
+    run = tmp_path / "run"
+    layers = {"direct": {"ceiling": 0.03, "wall": 0.015}, "indirect": {"ceiling": 0.01, "wall": 0.005}}
+    on_indirect = {"ceiling": with_firefly(0.01, 0.01 + 0.5 * 16 * 0.04), "wall": 0.005}
+    write_lamp_home_folder(run, home, {"ceiling": 0.04, "wall": 0.02}, {"ceiling": 0.04 * 1.0692, "wall": 0.02},
+                           measure={"on": (layers["direct"], on_indirect), "off": (layers["direct"], layers["indirect"])})
+    return run
+
+
+def test_TH_50_the_ratio_is_the_patch_median_of_direct_plus_indirect_and_one_firefly_does_not_move_it(tmp_path, capsys):
+    run = measured_lamp_run(tmp_path)
+    assert compare.main(["--calibration", "--from", str(run)]) == 0
+    capsys.readouterr()
+    saved = json.loads((run / "calibration.json").read_text(encoding="utf-8"))
+    rows = {row["patch"]: row for row in saved["lampRows"]}
+    ceiling = rows["ceiling"]
+    assert set(ceiling) == LAMP_ROW_KEYS
+    assert ceiling["measuredBy"] == "layers-median" and ceiling["note"] == ""
+    assert ceiling["ratio"] == pytest.approx(1.0, abs=1e-6) and ceiling["within"] is True
+    assert ceiling["on"] == pytest.approx(0.04, abs=1e-6) and ceiling["off"] == pytest.approx(0.04, abs=1e-6)
+    # today's figure, the denoised patch mean's ratio, stays beside it and is never marked
+    assert ceiling["denoisedRatio"] == pytest.approx(1.0692, abs=1e-6)
+    # the patch mean of the same layers would have failed: one pixel at 0.36 among 15 at 0.04 is 1.5 times the
+    # glow off's mean
+    on = np.load(run / "calib-lamp-bare" / "gpu" / compare.MEASURE)
+    off = np.load(run / "calib-lamp-bare" / compare.NO_GLOW / compare.MEASURE)
+    box = np.s_[8:12, 8:12]
+    mean_ratio = ((on["direct"] + on["indirect"])[box] @ compare._REC709).mean() / \
+        ((off["direct"] + off["indirect"])[box] @ compare._REC709).mean()
+    assert mean_ratio == pytest.approx(1.5, abs=0.01) and abs(mean_ratio - 1) > LAMP_BAR
+    assert rows["wall"]["ratio"] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_TH_50_the_calibration_table_shows_both_figures_and_how_each_row_was_measured(tmp_path, capsys):
+    run = measured_lamp_run(tmp_path)
+    assert compare.main(["--calibration", "--from", str(run)]) == 0
+    capsys.readouterr()
+    table = (run / "calibration.md").read_text(encoding="utf-8")
+    header = next(line for line in table.splitlines() if line.startswith("| Home"))
+    assert "On / off" in header and "Denoised on / off" in header and "Measured by" in header
+    line = next(line for line in table.splitlines() if line.startswith("| calib-lamp-bare | ceiling"))
+    assert "1.000" in line and "1.069" in line and "layers-median" in line
+
+
+def test_TH_50_lamp_rows_from_the_layers_medians_and_the_dim_share_is_judged_on_them():
+    """lamp_rows reads each patch's `layers` figures when both renders have them: the ratio, on and off are theirs, and
+    the denoised ratio is kept; the left-out rule (a patch under LAMP_PATCH_MIN_SHARE of the brightest) reads them too."""
+    on = {"calib-lamp-bare": fake_lamp_home(ceiling=0.0316, wall=0.0004, layers={"ceiling": 0.0296, "wall": 0.0004})}
+    off = {"calib-lamp-bare": fake_lamp_home(ceiling=0.0296, wall=0.0004, layers={"ceiling": 0.0296, "wall": 0.0004})}
+    by = {row["patch"]: row for row in compare.lamp_rows(on, off)}
+    assert by["ceiling"]["measuredBy"] == "layers-median" and by["ceiling"]["ratio"] == pytest.approx(1.0)
+    assert by["ceiling"]["denoisedRatio"] == pytest.approx(0.0316 / 0.0296) and by["ceiling"]["within"] is True
+    assert by["wall"]["within"] is None and "left out" in by["wall"]["leftOut"]
+
+
+def test_TH_50_a_job_without_measure_npz_falls_back_to_the_denoised_mean_and_says_so(tmp_path, capsys):
+    """An old run has no measure.npz: the row is today's denoised mean ratio, `measuredBy` "denoised-mean", a note says
+    why, and it is not a note of the run (the exit code stays 0): an old calibration run still measures."""
+    run = tmp_path / "run"
+    write_lamp_home_folder(run, "calib-lamp-bare", {"ceiling": 0.04}, {"ceiling": 0.04 * 1.0692})
+    assert compare.main(["--calibration", "--from", str(run)]) == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == []
+    [row] = json.loads((run / "calibration.json").read_text(encoding="utf-8"))["lampRows"]
+    assert row["measuredBy"] == "denoised-mean" and "measure.npz" in row["note"]
+    assert row["ratio"] == pytest.approx(1.0692) and row["denoisedRatio"] == pytest.approx(1.0692)
+    assert row["within"] is False
+    # one render with the layers and one without is no pair of medians either
+    layers = {"ceiling": 0.04}
+    on_only = tmp_path / "half"
+    write_lamp_home_folder(on_only, "calib-lamp-bare", {"ceiling": 0.04}, {"ceiling": 0.04},
+                           measure={"on": (layers, layers), "off": (layers, layers)})
+    (on_only / "calib-lamp-bare" / compare.NO_GLOW / compare.MEASURE).unlink()
+    assert compare.main(["--calibration", "--from", str(on_only)]) == 0
+    capsys.readouterr()
+    [row] = json.loads((on_only / "calibration.json").read_text(encoding="utf-8"))["lampRows"]
+    assert row["measuredBy"] == "denoised-mean" and compare.NO_GLOW in row["note"]
+
+
+def test_TH_50_a_measure_npz_with_no_indirect_layer_is_an_old_renderers_and_falls_back(tmp_path, capsys):
+    run = measured_lamp_run(tmp_path)
+    for folder in ("gpu", compare.NO_GLOW):
+        path = run / "calib-lamp-bare" / folder / compare.MEASURE
+        with np.load(path) as layers:
+            kept = {name: layers[name] for name in layers.files if name != "indirect"}
+        np.savez(path, **kept)
+    assert compare.main(["--calibration", "--from", str(run)]) == 0
+    capsys.readouterr()
+    rows = json.loads((run / "calibration.json").read_text(encoding="utf-8"))["lampRows"]
+    assert {row["measuredBy"] for row in rows} == {"denoised-mean"}
+    assert all("indirect" in row["note"] for row in rows)
+
+
+def test_TH_50_a_measure_npz_of_another_size_than_its_render_is_a_note_not_a_wrong_patch(tmp_path, capsys):
+    run = measured_lamp_run(tmp_path)
+    path = run / "calib-lamp-bare" / "gpu" / compare.MEASURE
+    with np.load(path) as layers:
+        small = {name: layers[name][: HEIGHT // 2] for name in layers.files}
+    np.savez(path, **small)
+    assert compare.main(["--calibration", "--from", str(run)]) == 1
+    assert "calib-lamp-bare" in json.loads(capsys.readouterr().out)["notes"][0]
+
+
+# ---- P2-10 final review (14 Dec 2026): a bad measure.npz loses its layers only, and only lamp homes read them ----
+
+def spoil_to_garbage(path):
+    path.write_bytes(b"PK\x03\x04 not an archive")
+
+
+def spoil_by_truncation(path):
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+
+
+@pytest.mark.parametrize("spoil", [spoil_to_garbage, spoil_by_truncation])
+def test_TH_50_a_corrupt_measure_npz_loses_its_layers_and_the_run_goes_on(tmp_path, capsys, spoil):
+    """np.load raises zipfile.BadZipFile on a truncated or garbage measure.npz: the case is still measured on its
+    denoised patch means, `layers` None and `layersNote` naming the file, and a calibration run does not abort."""
+    run = measured_lamp_run(tmp_path)
+    folder = run / "calib-lamp-bare"
+    spoil(folder / "gpu" / compare.MEASURE)
+    case = compare.measure_case(folder)
+    assert case["patches"] and all(patch["layers"] is None for patch in case["patches"].values())
+    assert "gpu/measure.npz" in case["layersNote"] and "unreadable" in case["layersNote"]
+    report = {"notes": []}
+    assert compare.measure_case_safely(folder, report) is not None and report["notes"] == []
+    assert compare.main(["--calibration", "--from", str(run)]) == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == []
+    rows = json.loads((run / "calibration.json").read_text(encoding="utf-8"))["lampRows"]
+    assert {row["measuredBy"] for row in rows} == {"denoised-mean"}
+    assert all("unreadable" in row["note"] for row in rows)
+
+
+def test_TH_50_a_bad_zip_from_anywhere_in_measuring_a_case_is_a_note_and_the_batch_goes_on(tmp_path, monkeypatch):
+    """The backstop: should a BadZipFile come from elsewhere in `measure_case`, it is a note, as an OSError is."""
+    def broken(folder, gpu="gpu"):
+        raise zipfile.BadZipFile("File is not a zip file")
+    monkeypatch.setattr(compare, "measure_case", broken)
+    report = {"notes": []}
+    assert compare.measure_case_safely(tmp_path / "calib-lamp-bare", report) is None
+    assert len(report["notes"]) == 1 and "BadZipFile" in report["notes"][0]
+
+
+def test_TH_50_the_layers_are_read_for_lamp_homes_only_so_a_non_lamp_homes_bad_layers_cost_nothing(tmp_path):
+    """A non-lamp home's measure.npz is not read: one of another size than its final.npz, a ValueError for a lamp home
+    (`..._is_a_note_not_a_wrong_patch`), no longer drops that home's SunFlow rows."""
+    run = tmp_path / "run"
+    layers = {"ceiling": 0.04}
+    write_lamp_home_folder(run, "calib-point-0.5-white", {"ceiling": 0.04}, {"ceiling": 0.04},
+                           measure={"on": (layers, layers), "off": (layers, layers)})
+    path = run / "calib-point-0.5-white" / "gpu" / compare.MEASURE
+    with np.load(path) as saved:
+        small = {name: saved[name][: HEIGHT // 2] for name in saved.files}
+    np.savez(path, **small)
+    folder = run / "calib-point-0.5-white"
+    assert not compare.is_lamp_home(folder.name)
+    report = {"notes": []}
+    case = compare.measure_case_safely(folder, report)
+    assert case is not None and report["notes"] == []
+    assert set(case["patches"]) == {"ceiling"} and case["patches"]["ceiling"]["layers"] is None
+    assert case["patches"]["ceiling"]["sunflow"] is not None and "lamp homes only" in case["layersNote"]
+    # the lamp home of the same files is still a note: its layers are read, and they do not fit
+    lamp = run / "calib-lamp-bare"
+    shutil.copytree(folder, lamp)
+    assert compare.measure_case_safely(lamp, report) is None and "calib-lamp-bare" in report["notes"][0]

@@ -24,15 +24,15 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import ground_tiles, lamps, lenses, polygons, sky_factors
+from sunroom_render import ground_tiles, lamps, lenses, mirror_view, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
-from sunroom_render.materials import (GLASS_IDS, STOP_GLASS_ID, UNLIT_ID, WINDOW_GLASS_ID, bulb_props, camera_glow_props,
-                                      decode_image, emission_props, material_props, stop_glass_props)
+from sunroom_render.materials import (GLASS_IDS, ONE_SIDED_COAT_TYPES, STOP_GLASS_ID, UNLIT_ID, WINDOW_GLASS_ID, bulb_props,
+                                      camera_glow_props, decode_image, emission_props, material_props, stop_glass_props)
 
 _DEFAULT_MATERIAL = "m_default"  # glTF default material (base colour white), for primitives without one
-# How far behind its face the reversed copy of a double-sided unlit primitive sits (`_add_reversed_copy`):
+# How far behind its face the reversed copy of a double-sided unlit or coated primitive sits (`_add_reversed_copy`):
 # `sceneLoader.reversedCopyOffset_m` of config/tunables.json, 1e-4. A tie-break, not a look: 0.1 mm is 26 float32 steps at
 # 50 m from the origin and invisible in a photo of a home. Measured on the CPU, from 2 to 3 m: at 1 micron every pixel came
 # out right; a coplanar copy was wrong for half the pixels in one scene and for the whole back face in another (the first
@@ -79,6 +79,9 @@ class SceneStats:
     # Lines for renderer.log only, which `notes` would show the user in `done.notes` (GPU Photo's dialog): the sky's turbidity
     # note for the cited sun (`SKY_TURBIDITY_NOTE`, `_add_sky`). The engine writes them to each job's log, a reused scene's too
     log_notes: tuple[str, ...] = ()
+    # An object is drawn with a mirror (`mirror_view.mirror_objects`): by day, with window glass, the job looks for the window
+    # in the mirrors (`mirror_view.window_layer`; MT8, P2-10 Task 6c)
+    mirror: bool = False
 
 
 def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
@@ -132,11 +135,12 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
 
     if should_stop():
         raise LoadStopped
+    mirror = mirror_view.mirror_objects(props)
     scene.Parse(props)
     apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
                              ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass, glass, window_glass,
-                             tuple(log_notes))
+                             tuple(log_notes), mirror)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
@@ -186,7 +190,8 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     is glass, whether one is a door's or window's glass). A primitive in `emitters` (primitive index -> material name, declared by `_add_mesh_lights`) uses that material, its
     own, instead of `m<j>`. A primitive in `remainders` (primitive index -> triangles, from `_add_lamps`) is drawn with
     those triangles only, none when there are none: `_add_lamps` drew the rest, the ones that glow. A double-sided unlit
-    primitive also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
+    primitive, or one of a material LuxCore shades on its front face only (`materials.ONE_SIDED_COAT_TYPES`: glossy2, a
+    coat, unless it has transparency), also gets a reversed copy, `s<i>r` and `o<i>r` (`_add_reversed_copy`), an emitter never does; the triangles
     counted are the package's, copies left out. A primitive of a node in `ground_nodes` is drawn cut into tiles near the
     scene (`_tile_ground`, renderer 0.10.3) and lowered by `_lower_ground` (renderer 0.10.2): the only primitives whose
     geometry is not the package's; a note goes in `notes` when a scene so big that the tiling would cost too much
@@ -199,6 +204,7 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
     materials = gltf.json.get("materials", [])
     defined: set[str] = set()
     unlit_materials: set[str] = set()
+    coated_materials: set[str] = set()  # materials whose LuxCore type shades its coat on the front face only
     glass_materials: set[str] = set()
     window_materials: set[str] = set()
     triangles = 0
@@ -227,6 +233,9 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
                 defined.add(material)
                 if values.get(f"scene.materials.{material}.id") == UNLIT_ID:
                     unlit_materials.add(material)
+                elif (values.get(f"scene.materials.{material}.type") in ONE_SIDED_COAT_TYPES
+                      and f"scene.materials.{material}.transparency" not in values):
+                    coated_materials.add(material)  # not one with transparency: its copy would be a second layer (below)
                 elif values.get(f"scene.materials.{material}.id") in GLASS_IDS:
                     glass_materials.add(material)
                     if values[f"scene.materials.{material}.id"] == WINDOW_GLASS_ID:
@@ -237,10 +246,10 @@ def _add_geometry(scene: pyluxcore.Scene, props: pyluxcore.Properties, gltf: Glt
         _set(props, {f"scene.objects.o{index}.shape": f"s{index}", f"scene.objects.o{index}.material": material})
         glass |= material in glass_materials
         window_glass |= material in window_materials
-        if material in unlit_materials:
-            unlit = True
-            if materials[prim.material].get("doubleSided", False):
-                _add_reversed_copy(scene, props, index, prim, material, tunables)
+        unlit |= material in unlit_materials
+        two_faced = material in unlit_materials or material in coated_materials
+        if two_faced and materials[prim.material].get("doubleSided", False):
+            _add_reversed_copy(scene, props, index, prim, material, tunables)
     return triangles, unlit, glass, window_glass
 
 
@@ -325,9 +334,9 @@ def _add_mesh_lights(props: pyluxcore.Properties, gltf: Gltf, lights: list[dict]
     lighting as ever.
 
     LuxCore emits from the front side of a surface only, as the exporter counted the area (one-sided, as SunFlow does), and
-    a reversed copy is made for unlit panels only: so a light-source material that is `doubleSided` emits from its front
-    face alone, and the watts are not doubled. An unlit material that is also a light is an emitter only: the unlit id and
-    gain would dim it to 1e-4 and hand its pixels to the film's unlit layers.
+    a reversed copy is made for unlit and coated materials, never for an emitter: so a light-source material that is
+    `doubleSided` emits from its front face alone, and the watts are not doubled. An unlit material that is also a light
+    is an emitter only: the unlit id and gain would dim it to 1e-4 and hand its pixels to the film's unlit layers.
     """
     efficacy = float(tunables["lightUnits"]["luminousEfficacy_lm_per_W"])
     materials = gltf.json.get("materials", [])
@@ -502,14 +511,27 @@ def _glow_mesh(prim: Primitive, triangles: np.ndarray) -> tuple[np.ndarray, np.n
 def _add_reversed_copy(scene: pyluxcore.Scene, props: pyluxcore.Properties, index: int, prim: Primitive,
                        material: str, tunables: dict) -> None:
     """Mesh `s<index>r` and object `o<index>r`: primitive `index` turned inside out (winding and normals reversed), with
-    the same material, for a double-sided unlit primitive.
+    the same material, for a double-sided primitive of an unlit material or of one LuxCore shades on its front face only
+    (`materials.ONE_SIDED_COAT_TYPES`). glTF 2.0's `doubleSided` says both faces are rendered, and the exporter writes it
+    for a duplicate it removed (docs/scene-contract.md G6, :94; "Both faces", :217).
 
-    LuxCore emits light from the front side of a surface only (measured: an unlit panel is black seen from behind), so
-    one face would show its colour and the other would be black; the copy shows the other face. It sits
-    `sceneLoader.reversedCopyOffset_m` behind the face, on the far side from the camera that sees the face: two coplanar faces
-    tie in the ray tracer, and the wrong one can win every pixel (the comment above has the measurements). The copy is moved
-    along its own normal (the face's reversed), so from the face's side the face is hit first and from the other side the
-    copy is. Vertex normals are the primitive's, or the area-weighted face normals when it has none."""
+    LuxCore emits light from the front side of a surface only (measured: an unlit panel is black seen from behind), and
+    its glossy2 puts the coat on the front side only: from behind it is the diffuse base alone, black for a base of 0
+    (measured: a panel of base 0 and roughness 0.3 reads 0.45 from the front and 0 from the back under a white sky; MT1,
+    P2-10 Task 6b, renderer 0.12.0). So one face would show its colour or its coat and the other would not; the copy shows
+    the other face.
+
+    Not copied: a matte material, which LuxCore lights alike on both faces (0.402 from the front, 0.405 from the back, base
+    0.5, same sky), and a mirror, which reflects alike too; glass, a thin pane (archglass) or a closed solid (glass) whose
+    two sides LuxCore treats as the faces of one body, so a second surface would be a second pane; and a coated material
+    with `transparency` (an alpha-blended one): LuxCore applies transparency at each surface a ray meets, so the copy would
+    be a second layer in front of the front face, (1 - a)^2 of what is behind it instead of 1 - a (measured at alpha 0.5:
+    0.447 against 0.659). Such a material keeps the front it had, and its back face stays without the coat.
+
+    The copy sits `sceneLoader.reversedCopyOffset_m` behind the face, on the far side from the camera that sees the face: two
+    coplanar faces tie in the ray tracer, and the wrong one can win every pixel (the comment above has the measurements).
+    The copy is moved along its own normal (the face's reversed), so from the face's side the face is hit first and from the
+    other side the copy is. Vertex normals are the primitive's, or the area-weighted face normals when it has none."""
     normals = _vertex_normals(prim) if prim.normals is None else prim.normals
     offset_m = tunables["sceneLoader"]["reversedCopyOffset_m"]
     positions = prim.positions - np.float32(offset_m) * normals  # along the copy's own normal, -normals

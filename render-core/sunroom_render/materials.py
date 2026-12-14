@@ -81,6 +81,11 @@ GLASS_ID = 4244
 # glass is window glass is masked out of the white point as before. Open doorways with no glass are not in it.
 WINDOW_GLASS_ID = 4245
 GLASS_IDS = frozenset({GLASS_ID, WINDOW_GLASS_ID})  # every material drawn as glass carries one of them
+# The LuxCore material types that shade their coat on the front face only: seen from behind they are the diffuse base alone, so a
+# double-sided primitive of one gets a reversed copy (`scene_loader._add_reversed_copy`). `material_props` emits glossy2 (the
+# specular layer and the dielectric coat of a roughness below 1); matte and mirror are shaded alike from both sides, and glass
+# is not copied, nor is one with `transparency` (see `_add_reversed_copy`).
+ONE_SIDED_COAT_TYPES = frozenset({"glossy2"})
 UNLIT_GAIN = 1e-4  # an unlit material emits its colour times this, per channel: too faint to light anything (measured)
 # A camera-only glow is emitted from both sides of its triangles (`camera_glow_props`) through a uniform emission map: LuxCore
 # 2.10.1 emits from the front only otherwise (its `emission.theta` stops at 90 degrees), and with a map it skips that test

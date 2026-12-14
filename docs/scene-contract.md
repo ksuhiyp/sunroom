@@ -217,6 +217,13 @@ the floor beside it):
 - **Both faces.** LuxCore emits from the front of a surface only. A primitive whose material says `doubleSided` gets a
   reversed copy (winding and normals reversed, same material), 0.1 mm behind its face along the reversed normal: two
   coplanar faces tie, and the same one wins every pixel. The copy is not counted in the scene's triangles.
+  Since renderer 0.12.0 the same copy is made for a `doubleSided` primitive of a **coated** material (a LuxCore `glossy2`:
+  a specular colour or a dielectric coat), because LuxCore's `glossy2` also coats the front face only: from behind it is
+  the diffuse base alone, black for a base of 0, as a shiny black frame's inner face was (MT1). A double-sided coated
+  material is so coated on both faces, as glTF 2.0's `doubleSided` says (and G6: the exporter marks it when it removed a
+  reversed duplicate). Not copied: a matte or mirror material, which LuxCore shades alike on both faces; glass, whose two
+  sides are the faces of one body; an emitter; and a coated material that is alpha-blended (transparency), where the copy
+  would apply the alpha twice (0.447 for 0.659 at alpha 0.5): its back face keeps no coat.
 - **Film.** When the scene has an unlit material, the job adds two film outputs: BY_MATERIAL_ID for id 4242 (the radiance
   carried by paths whose first hit is an unlit material: colour × 1e-4 × the coverage of the pixel) and MATERIAL_ID_MASK
   (that coverage, 0 to 1). EMISSION would also hold every light the camera sees directly, so at the edge of an unlit
@@ -864,7 +871,7 @@ What gets written:
   an object is, so a lamp of several primitives must be split by area). `visibleToCamera` false makes the objects
   `camerainvisible`: lit and lighting as ever, seen by no camera ray. LuxCore emits from the front face of a
   triangle only, which is how the area is counted (one-sided, as SunFlow's), so a light-source material that is
-  `doubleSided` emits from its front face alone: no reversed copy is made for emitters (that is for unlit panels), and
+  `doubleSided` emits from its front face alone: no reversed copy is made for emitters (that is for unlit and coated panels), and
   its watts are not doubled. The two emit equal flux, but a square of area `A_REF` facing down puts its watts into the
   half space below and a point light spreads them over a sphere, so right below at 2 m the floor gets 4.0 times the
   light (planning measurement; 3.97 on the CPU, `test_scene_loader.py`'s AC-11-3 test). An entry that matches no

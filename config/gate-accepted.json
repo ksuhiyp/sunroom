@@ -42,12 +42,6 @@
       "absolute": false,
       "source": "call (Plan 8): 0.01 of the share; no rerun evidence",
       "call": true
-    },
-    "lamp": {
-      "value": 0.031,
-      "absolute": false,
-      "source": "docs/phase2-log.md, “Small items (LT1, IQ4, IQ8, TH-50)” (13 Dec 2026): one render of calib-lamp-bare's ceiling patch reads about 0.03 away from the mean (single-render sd 0.023 to 0.032 over 20 renders of renderer 0.11.2), so 0.031 past the accepted 1.0692 (distance 0.0192 from the bar's 1.05) takes a reading up to 1.10 (mean 1.036 + 2 sd); never the dimmer side of the bar (gate_page.mark_status)",
-      "call": false
     }
   },
   "accepted": [
@@ -443,17 +437,6 @@
       "bar": 0.25,
       "date": "2026-12-09",
       "source": "docs/phase2-log.md, Plan 9: the white point by day follows the bounced light, the new run 20261209-012312-wp-total (renderer 0.10.0, 9 Dec): CW1 is measured on the region W is now taken from, so it is not evidence (plan 2026-12-08); Suhayb 9 Dec, (a) “accept the new figures”"
-    },
-    {
-      "mark": "lamp:calib-lamp-bare:ceiling",
-      "field": null,
-      "figure": 1.0692,
-      "bar": [
-        0.95,
-        1.05
-      ],
-      "date": "2026-12-13",
-      "source": "docs/phase2-log.md, “Small items (LT1, IQ4, IQ8, TH-50)”: 20 renders of calib-lamp-bare on renderer 0.11.2 (the calibration packages of turbidity-export-20261213-013003): the ceiling patch's glow-on over glow-off ratio, standard preset seeds 1 to 8, 1.0001 to 1.0692, mean 1.0395, sd 0.0258 (the worst, 1.0692, is the accepted figure); lamps.bulbFraction 0.5 seeds 1 to 8, mean 1.0410, sd 0.0233; High seeds 1 to 4, mean 1.0191, sd 0.0319; all 20 mean 1.036, standard error 0.006; run folders %LOCALAPPDATA%\\Sunroom\\compare\\*-calibration-th50-*; Suhayb 13 Dec, “Accept with today's figures”"
     }
   ]
 }

@@ -44,6 +44,10 @@ LAMP_CAMERA = {"position": (2.0, 3.8, 1.3), "forward": (0.0, -1.8, -0.15), "fov_
 MIRROR = (1.4, 2.6, 1.4, 2.4)  # x0, x1, z0, z1
 MIRROR_Y = 0.05
 MIRROR_COLOUR = [0.9, 0.9, 0.9]  # linear: what the mirror reflects per channel
+# `make_package(mirror=True, mirror_wall="north")`: the camera stands in the room and looks north at the mirror, its back to
+# the window, so the window's glass is seen in the mirror only (MT8, P2-10 Task 6c)
+NORTH_MIRROR = (1.4, 2.6, 0.5, 2.4)  # x0, x1, z0, z1: low enough that the whole window shows in it
+NORTH_MIRROR_CAMERA = {"position": (2.0, 2.0, 1.2), "forward": (0.0, 1.0, 0.0), "fov_deg": 63.0}
 MIRROR_CAMERA = {"position": (2.0, 1.9, 1.4), "forward": (0.0, -1.0, 0.1), "fov_deg": 63.0}
 WIDTH, HEIGHT = 64, 48
 GROUND_SIDE_M, GROUND_TOP_M = 1e5, -0.001  # G3
@@ -449,7 +453,7 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
                  width=WIDTH, height=HEIGHT, unlit_panel=False, sky_texture=None, glass_colour=(1, 1, 1),
                  mullions=None, lamp_body=None, lamp_glass_colour=(1, 1, 1), lamp_power_W=None, lamp_sources=1,
                  camera=None, mirror=False, lamp_at=None, lens="pinhole", lens_radius_m=0.01,
-                 focus_distance_m=2.5, window_glass=False, light_panel=None) -> Path:
+                 focus_distance_m=2.5, window_glass=False, light_panel=None, mirror_wall="south") -> Path:
     """Write room.glb and room.sh3d_render.json into `folder` (created if missing); return the JSON path.
 
     `texture` is None (untextured floor), b"png" (a real 2 x 2 PNG) or any other bytes, e.g.
@@ -470,7 +474,9 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
     optional: the lamp tests use it to see the lamp and the floor under it. Lamp fixtures are night fixtures (`sun=False`);
     the default package is the same with or without these options. `mirror` puts a mirror (`extras.sh3d.kind` "mirror",
     MIRROR_COLOUR) MIRROR_Y in front of the south wall over MIRROR, facing the room: from MIRROR_CAMERA it shows the lamp
-    behind the camera; it is not part of TRIANGLES. `lamp_at` (None: LAMP) is where the lamp stands, (x, y, z): the light,
+    behind the camera; it is not part of TRIANGLES. `mirror_wall` "north" puts it MIRROR_Y in front of the north wall
+    instead, over NORTH_MIRROR (a full-length mirror), facing the window across the room: from NORTH_MIRROR_CAMERA, which
+    looks north, the window is seen in it only. `lamp_at` (None: LAMP) is where the lamp stands, (x, y, z): the light,
     its sources and its body move together by `lamp_at - LAMP`, and the package is otherwise the same; None writes the
     package as it always was. `lens` (the contract's `camera.lens`: "pinhole", "normal", "fisheye" or "spherical") is
     written as it is, and `camera.dof` with `lens_radius_m` and `focus_distance_m` for "normal" only (the schema's rule);
@@ -514,7 +520,12 @@ def make_package(folder: Path, *, glass=True, point_light=True, sun=True, textur
         glazing = gltf.add("materials", {**_material("mirror", MIRROR_COLOUR + [1], metallicFactor=1, roughnessFactor=0),
                                          "extras": {"sh3d": {"kind": "mirror"}}})
         x0, x1, z0, z1 = MIRROR
-        nodes["mirror"] = gltf.part("mirror", [_wall((x1, MIRROR_Y), (x0, MIRROR_Y), z0, z1)], glazing)
+        if mirror_wall == "south":
+            quad = _wall((x1, MIRROR_Y), (x0, MIRROR_Y), z0, z1)
+        else:
+            x0, x1, z0, z1 = NORTH_MIRROR
+            quad = _wall((x0, _D - MIRROR_Y), (x1, _D - MIRROR_Y), z0, z1)
+        nodes["mirror"] = gltf.part("mirror", [quad], glazing)
     if unlit_panel:
         used.append("KHR_materials_unlit")
         screen = {**_material("screen", PANEL_COLOUR + [1]), "extensions": {"KHR_materials_unlit": {}},

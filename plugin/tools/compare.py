@@ -104,6 +104,8 @@ import statistics
 import subprocess
 import sys
 import time
+import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -668,16 +670,20 @@ def layer_medians(path: Path, patches: list[dict], shape) -> tuple[dict | None, 
     """[TH-50]'s figures (BL-190): per patch (patches.json's `box`) the median over its pixels of the Rec. 709 luminance
     of the measure.npz layers `direct` + `indirect` (`LAMP_LAYERS`), the raw film's light, in which the stop-glass's rare
     bright paths are a few pixels (the denoised mean of the patch takes them in, 1.034 on average and a scatter of
-    0.08 on a matte room; the median reads 1.00002 with 0.0002). Returns ({name: Y}, "") or, when `path` is missing or
-    has no `indirect` layer (renderer before 0.5.0), (None, why). A layer of another size than `shape` (the render's
-    height, width, channels) is a ValueError: the patch boxes would be somewhere else."""
+    0.08 on a matte room; the median reads 1.00002 with 0.0002). Returns ({name: Y}, "") or, when `path` is missing,
+    unreadable (a truncated or corrupt file: the layers are lost, the patch means stay) or has no `indirect` layer
+    (renderer before 0.5.0), (None, why). A layer of another size than `shape` (the render's height, width, channels)
+    is a ValueError: the patch boxes would be somewhere else."""
     if not path.is_file():
         return None, f"{path.parent.name}/{MEASURE} is missing"
-    with np.load(path, allow_pickle=False) as layers:
-        missing = [name for name in LAMP_LAYERS if name not in layers.files]
-        if missing:
-            return None, f"{path.parent.name}/{MEASURE} has no {', '.join(missing)} layer (renderer before 0.5.0)"
-        light = sum(np.asarray(layers[name], dtype=np.float64) for name in LAMP_LAYERS)
+    try:
+        with np.load(path, allow_pickle=False) as layers:
+            missing = [name for name in LAMP_LAYERS if name not in layers.files]
+            if missing:
+                return None, f"{path.parent.name}/{MEASURE} has no {', '.join(missing)} layer (renderer before 0.5.0)"
+            light = sum(np.asarray(layers[name], dtype=np.float64) for name in LAMP_LAYERS)
+    except (zipfile.BadZipFile, zlib.error, EOFError, ValueError) as error:
+        return None, f"{path.parent.name}/{MEASURE} is unreadable ({type(error).__name__}: {error})"
     if light.shape != tuple(shape):
         raise ValueError(f"{path.parent.name}/{MEASURE} is {light.shape}, its final.npz {tuple(shape)}")
     luma = luminance(light)
@@ -690,14 +696,19 @@ def layer_medians(path: Path, patches: list[dict], shape) -> tuple[dict | None, 
 
 def measure_case(folder: Path, gpu: str = "gpu") -> dict:
     """A calibration case from its run folder: `patches.json`, `sunflow.png`, `<gpu>/final.npz` (`gpu`, or `NO_GLOW`
-    for a lamp home's glow-off render) and `<gpu>/measure.npz`. Each patch also has `layers`, {"Y": the patch median of
-    the direct + indirect light, `layer_medians`} or None, in which case the case's `layersNote` says why."""
+    for a lamp home's glow-off render) and, for a lamp home only (`is_lamp_home`: the layers are [TH-50]'s, and a
+    layers file that is wrong must not drop another home's SunFlow rows), `<gpu>/measure.npz`. Each patch also has
+    `layers`, {"Y": the patch median of the direct + indirect light, `layer_medians`} or None, in which case the case's
+    `layersNote` says why."""
     patches = json.loads((folder / PATCHES_FILE).read_text(encoding="utf-8"))
     with Image.open(folder / "sunflow.png") as image:
         sunflow = np.asarray(image.convert("RGB"))
     radiance = LinearImage.load(folder / gpu / "final.npz").radiance
     measured = measure_patches(sunflow, radiance, patches["patches"])
-    medians, why = layer_medians(folder / gpu / MEASURE, patches["patches"], np.shape(radiance))
+    if is_lamp_home(folder.name):
+        medians, why = layer_medians(folder / gpu / MEASURE, patches["patches"], np.shape(radiance))
+    else:
+        medians, why = None, "the layers are read for lamp homes only"
     for name, patch in measured.items():
         patch["layers"] = {"Y": medians[name]} if medians is not None else None
     return {"lights": patches["lights"], "room": patches["room"], "patches": measured, "layersNote": why}
@@ -708,7 +719,7 @@ def measure_case_safely(folder: Path, report: dict, gpu: str = "gpu") -> dict | 
     unreadable, a patches.json that is not what CalibrationScenes writes), so that a batch goes on."""
     try:
         return measure_case(folder, gpu)
-    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, zipfile.BadZipFile) as error:
         where = folder.name if gpu == "gpu" else f"{folder.name} ({gpu})"
         report["notes"].append(f"{where}: cannot measure the patches: {type(error).__name__}: {error}")
         return None

@@ -9,6 +9,7 @@ import shutil
 import statistics
 import sys
 import warnings
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -2509,3 +2510,66 @@ def test_TH_50_a_measure_npz_of_another_size_than_its_render_is_a_note_not_a_wro
     np.savez(path, **small)
     assert compare.main(["--calibration", "--from", str(run)]) == 1
     assert "calib-lamp-bare" in json.loads(capsys.readouterr().out)["notes"][0]
+
+
+# ---- P2-10 final review (14 Dec 2026): a bad measure.npz loses its layers only, and only lamp homes read them ----
+
+def spoil_to_garbage(path):
+    path.write_bytes(b"PK\x03\x04 not an archive")
+
+
+def spoil_by_truncation(path):
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+
+
+@pytest.mark.parametrize("spoil", [spoil_to_garbage, spoil_by_truncation])
+def test_TH_50_a_corrupt_measure_npz_loses_its_layers_and_the_run_goes_on(tmp_path, capsys, spoil):
+    """np.load raises zipfile.BadZipFile on a truncated or garbage measure.npz: the case is still measured on its
+    denoised patch means, `layers` None and `layersNote` naming the file, and a calibration run does not abort."""
+    run = measured_lamp_run(tmp_path)
+    folder = run / "calib-lamp-bare"
+    spoil(folder / "gpu" / compare.MEASURE)
+    case = compare.measure_case(folder)
+    assert case["patches"] and all(patch["layers"] is None for patch in case["patches"].values())
+    assert "gpu/measure.npz" in case["layersNote"] and "unreadable" in case["layersNote"]
+    report = {"notes": []}
+    assert compare.measure_case_safely(folder, report) is not None and report["notes"] == []
+    assert compare.main(["--calibration", "--from", str(run)]) == 0
+    assert json.loads(capsys.readouterr().out)["notes"] == []
+    rows = json.loads((run / "calibration.json").read_text(encoding="utf-8"))["lampRows"]
+    assert {row["measuredBy"] for row in rows} == {"denoised-mean"}
+    assert all("unreadable" in row["note"] for row in rows)
+
+
+def test_TH_50_a_bad_zip_from_anywhere_in_measuring_a_case_is_a_note_and_the_batch_goes_on(tmp_path, monkeypatch):
+    """The backstop: should a BadZipFile come from elsewhere in `measure_case`, it is a note, as an OSError is."""
+    def broken(folder, gpu="gpu"):
+        raise zipfile.BadZipFile("File is not a zip file")
+    monkeypatch.setattr(compare, "measure_case", broken)
+    report = {"notes": []}
+    assert compare.measure_case_safely(tmp_path / "calib-lamp-bare", report) is None
+    assert len(report["notes"]) == 1 and "BadZipFile" in report["notes"][0]
+
+
+def test_TH_50_the_layers_are_read_for_lamp_homes_only_so_a_non_lamp_homes_bad_layers_cost_nothing(tmp_path):
+    """A non-lamp home's measure.npz is not read: one of another size than its final.npz, a ValueError for a lamp home
+    (`..._is_a_note_not_a_wrong_patch`), no longer drops that home's SunFlow rows."""
+    run = tmp_path / "run"
+    layers = {"ceiling": 0.04}
+    write_lamp_home_folder(run, "calib-point-0.5-white", {"ceiling": 0.04}, {"ceiling": 0.04},
+                           measure={"on": (layers, layers), "off": (layers, layers)})
+    path = run / "calib-point-0.5-white" / "gpu" / compare.MEASURE
+    with np.load(path) as saved:
+        small = {name: saved[name][: HEIGHT // 2] for name in saved.files}
+    np.savez(path, **small)
+    folder = run / "calib-point-0.5-white"
+    assert not compare.is_lamp_home(folder.name)
+    report = {"notes": []}
+    case = compare.measure_case_safely(folder, report)
+    assert case is not None and report["notes"] == []
+    assert set(case["patches"]) == {"ceiling"} and case["patches"]["ceiling"]["layers"] is None
+    assert case["patches"]["ceiling"]["sunflow"] is not None and "lamp homes only" in case["layersNote"]
+    # the lamp home of the same files is still a note: its layers are read, and they do not fit
+    lamp = run / "calib-lamp-bare"
+    shutil.copytree(folder, lamp)
+    assert compare.measure_case_safely(lamp, report) is None and "calib-lamp-bare" in report["notes"][0]

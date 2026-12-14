@@ -435,33 +435,21 @@ def lamp_calibration(ratio):
 
 def test_TH_50_the_page_judges_the_lamp_miss_by_its_calibration_json_against_the_ledger(setup):
     """The step records the tool's own result (fail-recorded); the roll-up reads the run's `calibration.json` rows and
-    accepts the bare lamp's ceiling at today's figures, 1.0692 (P2-9, 13 Dec 2026), and still fails 1.12."""
-    ctx = setup()
-    CALIB_RUN[0] = ctx.local / "calib"
-    ctx.execute.answers["calibration_renders"] = [lamp_calibration(1.0692)]
-    assert gate_check.run_gate(ctx) == 0
-    record = gate_check.load_record(ctx.gate)
-    assert record["steps"]["calibration-renders"]["parts"]["lamp"]["status"] == "fail-recorded"
-    rollup = json.loads((ctx.gate / "rollup.json").read_text(encoding="utf-8"))
-    criterion = next(row for row in rollup["criteria"] if row["id"] == "TH-50")
-    assert criterion["status"] == "accepted"
-    mark = next(row for row in rollup["marks"] if row["id"] == "lamp:calib-lamp-bare:ceiling")
-    assert mark["status"] == "accepted" and mark["figure"] == 1.0692
-    assert mark["evidence"] == os.path.relpath(CALIB_RUN[0] / "calibration.json", ctx.gate).replace(os.sep, "/")
-    fails = (ctx.gate / "fails.md").read_text(encoding="utf-8")
-    assert "lamp:calib-lamp-bare" not in fails and "TH-50" not in fails and "calibration-renders" not in fails
-
-    worse = setup()
-    CALIB_RUN[0] = worse.local / "calib"
-    worse.execute.answers["calibration_renders"] = [lamp_calibration(1.12)]
-    worse.gate.joinpath("rollup.json").unlink()
-    worse.record = {}
-    assert gate_check.run_gate(worse, only=("calibration-renders",)) == 0
-    assert gate_check.run_gate(worse, only=("page",)) == 0
-    rollup = json.loads((worse.gate / "rollup.json").read_text(encoding="utf-8"))
-    assert next(row for row in rollup["criteria"] if row["id"] == "TH-50")["status"] == "fail"
-    assert next(row for row in rollup["marks"] if row["id"] == "lamp:calib-lamp-bare:ceiling")["status"] == "fail"
-    assert "lamp:calib-lamp-bare:ceiling" in (worse.gate / "fails.md").read_text(encoding="utf-8")
+    judges each against the ledger, which has no lamp entry since BL-190 (P2-10: the 13 Dec acceptance of 1.0692 was of
+    a denoised patch mean and is void): 1.0692 fails as 1.12 does."""
+    for ratio in (1.0692, 1.12):
+        ctx = setup()
+        CALIB_RUN[0] = ctx.local / "calib"
+        ctx.execute.answers["calibration_renders"] = [lamp_calibration(ratio)]
+        assert gate_check.run_gate(ctx) == 0
+        record = gate_check.load_record(ctx.gate)
+        assert record["steps"]["calibration-renders"]["parts"]["lamp"]["status"] == "fail-recorded"
+        rollup = json.loads((ctx.gate / "rollup.json").read_text(encoding="utf-8"))
+        assert next(row for row in rollup["criteria"] if row["id"] == "TH-50")["status"] == "fail"
+        mark = next(row for row in rollup["marks"] if row["id"] == "lamp:calib-lamp-bare:ceiling")
+        assert mark["status"] == "fail" and mark["figure"] == ratio
+        assert mark["evidence"] == os.path.relpath(CALIB_RUN[0] / "calibration.json", ctx.gate).replace(os.sep, "/")
+        assert "lamp:calib-lamp-bare:ceiling" in (ctx.gate / "fails.md").read_text(encoding="utf-8")
 
 
 def test_BL_005_from_or_only_renders_rebuilds_its_packages_first(setup):

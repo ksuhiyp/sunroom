@@ -34,8 +34,12 @@ patch (24 x 24 px boxes of ``patches.json``): the mean of SunFlow's ``lin()`` an
 ``calibration.json`` (the patches and the rows) and ``calibration.md``, the ratio table of contract §8 step 5
 (``calibration_rows``). ``--calibration --from RUN`` measures a run folder already rendered, rendering nothing. The
 lamp homes (``LAMP_HOME_PREFIX``, Plan 4) are rendered twice, with the lamps' glow (``<id>\\gpu\\``) and without it
-(``--no-glow``, ``<id>\\gpu-noglow\\``), and their patches' luminance with the glow on over the glow off goes beside the
-SunFlow rows as ``lampRows`` (``lamp_rows``, [TH-50]); the lamp cases (``LAMP_CASES``, since Plan 7 with
+(``--no-glow``, ``<id>\\gpu-noglow\\``), and their patches' light with the glow on over the glow off goes beside the
+SunFlow rows as ``lampRows`` (``lamp_rows``, [TH-50]): the patch median of the luminance of ``measure.npz``'s ``direct`` +
+``indirect`` layers (BL-190: the denoised patch mean carries the stop-glass's rare bright paths, a scatter of about 0.08),
+each row's ``measuredBy`` ``layers-median``, with the denoised mean's ratio beside it as ``denoisedRatio``, never judged;
+a job with no ``measure.npz`` (an old run) is measured on the denoised mean (``measuredBy`` ``denoised-mean``, with a
+note); the lamp cases (``LAMP_CASES``, since Plan 7 with
 ``example7-pendant-day``) of a normal run are rendered twice the same way. A patch whose glow-off light is under
 ``LAMP_PATCH_MIN_SHARE`` of its home's brightest is left out of the rows, with a note.
 
@@ -146,6 +150,8 @@ OVERRIDE_FILE = "tunables-override.json"  # a run folder's copy of the run's ove
 SEED_FILE = "seed.json"  # a run folder's record of the run's seed: {"seed": N}, N null without one
 SEED_MAX = 2 ** 32  # LuxCore's seed is a 32-bit unsigned integer; the renderer's `--seed` takes 0 to this less one
 TAG_PATTERN = re.compile(r"[A-Za-z0-9._-]+")  # a run folder's tag: one safe word, on Windows and in WSL
+LAMP_LAYERS = ("direct", "indirect")  # measure.npz layers [TH-50] is measured on (BL-190): the raw film's light
+LAYERS_MEDIAN, DENOISED_MEAN = "layers-median", "denoised-mean"  # a lamp row's `measuredBy`
 LAMP_PATCH_MIN_SHARE = 0.05  # a lamp home's patch counts for [TH-50] when its glow-off light is at least this share of
 # the home's brightest patch's: a dimmer patch's ratio is noise (the uplights' wall patch is about 6 % of their ceiling's)
 _REC709 = np.array([0.2126, 0.7152, 0.0722])
@@ -658,15 +664,43 @@ def calibration_table(rows: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def layer_medians(path: Path, patches: list[dict], shape) -> tuple[dict | None, str]:
+    """[TH-50]'s figures (BL-190): per patch (patches.json's `box`) the median over its pixels of the Rec. 709 luminance
+    of the measure.npz layers `direct` + `indirect` (`LAMP_LAYERS`), the raw film's light, in which the stop-glass's rare
+    bright paths are a few pixels (the denoised mean of the patch takes them in, 1.034 on average and a scatter of
+    0.08 on a matte room; the median reads 1.00002 with 0.0002). Returns ({name: Y}, "") or, when `path` is missing or
+    has no `indirect` layer (renderer before 0.5.0), (None, why). A layer of another size than `shape` (the render's
+    height, width, channels) is a ValueError: the patch boxes would be somewhere else."""
+    if not path.is_file():
+        return None, f"{path.parent.name}/{MEASURE} is missing"
+    with np.load(path, allow_pickle=False) as layers:
+        missing = [name for name in LAMP_LAYERS if name not in layers.files]
+        if missing:
+            return None, f"{path.parent.name}/{MEASURE} has no {', '.join(missing)} layer (renderer before 0.5.0)"
+        light = sum(np.asarray(layers[name], dtype=np.float64) for name in LAMP_LAYERS)
+    if light.shape != tuple(shape):
+        raise ValueError(f"{path.parent.name}/{MEASURE} is {light.shape}, its final.npz {tuple(shape)}")
+    luma = luminance(light)
+    medians = {}
+    for patch in patches:
+        x, y, width, height = patch["box"]
+        medians[patch["name"]] = float(np.median(luma[y:y + height, x:x + width]))
+    return medians, ""
+
+
 def measure_case(folder: Path, gpu: str = "gpu") -> dict:
-    """A calibration case from its run folder: `patches.json`, `sunflow.png` and `<gpu>/final.npz` (`gpu`, or `NO_GLOW`
-    for a lamp home's glow-off render)."""
+    """A calibration case from its run folder: `patches.json`, `sunflow.png`, `<gpu>/final.npz` (`gpu`, or `NO_GLOW`
+    for a lamp home's glow-off render) and `<gpu>/measure.npz`. Each patch also has `layers`, {"Y": the patch median of
+    the direct + indirect light, `layer_medians`} or None, in which case the case's `layersNote` says why."""
     patches = json.loads((folder / PATCHES_FILE).read_text(encoding="utf-8"))
     with Image.open(folder / "sunflow.png") as image:
         sunflow = np.asarray(image.convert("RGB"))
     radiance = LinearImage.load(folder / gpu / "final.npz").radiance
-    return {"lights": patches["lights"], "room": patches["room"],
-            "patches": measure_patches(sunflow, radiance, patches["patches"])}
+    measured = measure_patches(sunflow, radiance, patches["patches"])
+    medians, why = layer_medians(folder / gpu / MEASURE, patches["patches"], np.shape(radiance))
+    for name, patch in measured.items():
+        patch["layers"] = {"Y": medians[name]} if medians is not None else None
+    return {"lights": patches["lights"], "room": patches["room"], "patches": measured, "layersNote": why}
 
 
 def measure_case_safely(folder: Path, report: dict, gpu: str = "gpu") -> dict | None:
@@ -699,9 +733,14 @@ def lamp_homes(measured: dict) -> dict:
 
 
 def lamp_rows(measured_on: dict, measured_off: dict, tunables: dict | None = None) -> list[dict]:
-    """[TH-50], the lamp homes' rows: per home and patch both renders measured, the patch's GPU luminance with the glow
-    on over the same with the glow off, from `measured_on` and `measured_off` ({home: measure_case's result} of the two
-    renders). Each row: {home, patch, on, off, ratio, within, leftOut}. `within` is |ratio - 1| at most
+    """[TH-50], the lamp homes' rows: per home and patch both renders measured, the patch's light with the glow on over
+    the same with the glow off, from `measured_on` and `measured_off` ({home: measure_case's result} of the two renders).
+    The light is the patch median of the luminance of measure.npz's `direct` + `indirect` (`layer_medians`, BL-190:
+    the stop-glass's rare bright paths are not in a median, and OIDN removes only part of them from a denoised mean),
+    `measuredBy` "layers-median"; a home with a render that has no such layers (an old run) is measured on the denoised
+    patch means as before, `measuredBy` "denoised-mean", with the reason in `note`. `denoisedRatio` is always the
+    denoised patch mean's ratio, reported and never judged. Each row: {home, patch, on, off, ratio, within, leftOut,
+    measuredBy, denoisedRatio, note}, `on` and `off` the figures `ratio` is made of. `within` is |ratio - 1| at most
     `checks.lampLightChangeMax` (of `tunables`, default config/tunables.json). A patch whose glow-off light is under
     LAMP_PATCH_MIN_SHARE of the home's brightest glow-off patch (all of them when none has any light) is left out:
     `within` None, `leftOut` says why, and its ratio, when the glow-off light is not 0, is still reported. A home with
@@ -713,11 +752,21 @@ def lamp_rows(measured_on: dict, measured_off: dict, tunables: dict | None = Non
         if off is None:
             continue
         names = [name for name in on["patches"] if name in off["patches"]]
-        brightest = max((off["patches"][name]["gpu"]["Y"] for name in names), default=0.0)
+        layered = bool(names) and all(case["patches"][name].get("layers") for case in (on, off) for name in names)
+        if layered:
+            measured_by, note, pick = LAYERS_MEDIAN, "", lambda patch: patch["layers"]["Y"]
+        else:
+            why = "; ".join(dict.fromkeys(case["layersNote"] for case in (on, off) if case.get("layersNote")))
+            measured_by, note, pick = DENOISED_MEAN, f"the denoised patch mean: {why or 'no measure.npz layers'}", \
+                lambda patch: patch["gpu"]["Y"]
+        brightest = max((pick(off["patches"][name]) for name in names), default=0.0)
         for name in names:
-            y_on, y_off = on["patches"][name]["gpu"]["Y"], off["patches"][name]["gpu"]["Y"]
+            y_on, y_off = pick(on["patches"][name]), pick(off["patches"][name])
+            denoised_off = off["patches"][name]["gpu"]["Y"]
             row = {"home": home, "patch": name, "on": y_on, "off": y_off, "ratio": y_on / y_off if y_off > 0 else None,
-                   "within": None, "leftOut": ""}
+                   "within": None, "leftOut": "", "measuredBy": measured_by,
+                   "denoisedRatio": on["patches"][name]["gpu"]["Y"] / denoised_off if denoised_off > 0 else None,
+                   "note": note}
             if not brightest > 0:
                 row["leftOut"] = "left out: no light on any patch with the glow off"
             elif y_off < LAMP_PATCH_MIN_SHARE * brightest:
@@ -739,13 +788,17 @@ def lamp_patches(rows: list[dict]) -> dict:
 
 
 def lamp_table(rows: list[dict]) -> str:
-    """The lamp rows as a Markdown table."""
-    lines = ["| Home | Patch | Glow on | Glow off | On / off | Within the bar | Note |",
-             "| --- | --- | ---: | ---: | ---: | --- | --- |"]
+    """The lamp rows as a Markdown table: the ratio the bar judges (`measuredBy`, the patch median of the light layers or,
+    for an old run, the denoised patch mean) and, always, the denoised patch mean's ratio beside it."""
+    lines = ["| Home | Patch | Glow on | Glow off | On / off | Denoised on / off | Within the bar | Measured by | Note |",
+             "| --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |"]
     for row in rows:
+        note = "; ".join(text for text in (row["leftOut"], row.get("note", "")) if text)
         lines.append("| " + " | ".join([
             row["home"], row["patch"], _cell(row["on"], ".4g"), _cell(row["off"], ".4g"),
-            "" if row["ratio"] is None else f"{row['ratio']:.3f}", _cell(row["within"]), row["leftOut"]]) + " |")
+            "" if row["ratio"] is None else f"{row['ratio']:.3f}",
+            "" if row.get("denoisedRatio") is None else f"{row['denoisedRatio']:.3f}", _cell(row["within"]),
+            row.get("measuredBy", ""), note]) + " |")
     return "\n".join(lines) + "\n"
 
 

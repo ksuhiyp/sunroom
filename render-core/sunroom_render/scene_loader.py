@@ -24,7 +24,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import ground_tiles, lamps, lenses, polygons, sky_factors
+from sunroom_render import ground_tiles, lamps, lenses, mirror_view, polygons, sky_factors
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
@@ -79,6 +79,9 @@ class SceneStats:
     # Lines for renderer.log only, which `notes` would show the user in `done.notes` (GPU Photo's dialog): the sky's turbidity
     # note for the cited sun (`SKY_TURBIDITY_NOTE`, `_add_sky`). The engine writes them to each job's log, a reused scene's too
     log_notes: tuple[str, ...] = ()
+    # An object is drawn with a mirror (`mirror_view.mirror_objects`): by day, with window glass, the job looks for the window
+    # in the mirrors (`mirror_view.window_layer`; MT8, P2-10 Task 6c)
+    mirror: bool = False
 
 
 def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
@@ -132,11 +135,12 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
 
     if should_stop():
         raise LoadStopped
+    mirror = mirror_view.mirror_objects(props)
     scene.Parse(props)
     apply_camera(scene, pkg.render)
     return scene, SceneStats(triangles, point_lights, sun, tuple(notes), unlit, mesh_lights, area_lights, sky_picture,
                              ceiling_lights, drawn.covers, drawn.bulbs, sky_behind_glass, glass, window_glass,
-                             tuple(log_notes))
+                             tuple(log_notes), mirror)
 
 
 def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:

@@ -83,7 +83,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, lenses, sky_colour, sky_factors, tone, white_point
+from sunroom_render import devices, lenses, mirror_view, sky_colour, sky_factors, tone, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -226,6 +226,10 @@ class RenderJob:
         # the scene draws a door's or window's glass (SceneStats.window_glass): the images carry the window layer, read
         # from the glass layer's own output (no output of its own; Plan 9 spec section 3.2)
         self._window_glass = False
+        # the scene draws a mirror (SceneStats.mirror), and the window glass seen in it by day (mirror_view.window_layer, a
+        # (height, width) 0/1 layer, MT8): the window layer of every image adds it. None: no such pass ran
+        self._mirror = False
+        self._mirror_window: np.ndarray | None = None
         # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image with sky layers, the
         # previews and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
         self._sky_paint_factor: float | None = None
@@ -315,6 +319,7 @@ class RenderJob:
                         self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
                         self._glass = stats.glass  # as `unlit`
                         self._window_glass = stats.window_glass  # as `unlit`
+                        self._mirror = stats.mirror  # as `unlit`
                         lens = self._lens
                         if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
                             # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
@@ -333,6 +338,9 @@ class RenderJob:
                     self._sky = sky_view(self._sky_picture, render, self._config.tunables)
                     self._sky_paint_factor = sky_factors.paint_factor(
                         sky_factors.sun_elevation_deg(render["environment"]["sun"]), self._config.tunables)
+                if (tonemap == "auto" and self._daylight and self._window_glass and self._mirror
+                        and not self._stop.is_set()):
+                    self._mirror_window = self._mirror_view(lux, width, height, halts.depth, folder, log)
                 if not self._stop.is_set():
                     settings = self._settings(folder, width, height, halts, gpu, denoise, self._unlit, sun,
                                               self._sky_picture is not None, self._sky_behind_glass, glass=self._glass)
@@ -431,6 +439,24 @@ class RenderJob:
             raise JobError(error_code(error, default), f"{type(error).__name__}: {error}") from error
         self._cache.keep(fingerprint, lux.scene, stats)
         return stats, False
+
+    def _mirror_view(self, lux: _Lux, width: int, height: int, depth: int, folder: Path, log: TextIO
+                     ) -> np.ndarray | None:
+        """The window glass the camera sees in a mirror (mirror_view.window_layer, MT8), before the job's session: its
+        previews and its final image take it. A pass that fails costs the layer, not the job (renderer.log says why); a
+        scene the pass could not put back ends the job, and the cache is emptied so no later job reuses it."""
+        began = time.monotonic()
+        try:
+            layer = mirror_view.window_layer(lux.scene, width, height, depth, folder)
+        except mirror_view.RestoreError:
+            self._cache.clear()
+            raise
+        except Exception as error:
+            self._log(log, f"mirror view: failed, the mirrors are toned as the room: {type(error).__name__}: {error}")
+            return None
+        self._log(log, f"mirror view: {int(layer.sum())} pixels of window glass in mirrors, "
+                       f"{time.monotonic() - began:.2f} s")
+        return layer
 
     def _gpu(self, choice: str, notes: list[str]) -> tuple[str, str] | None:
         """(`opencl.devices.select`, GPU name) for a GPU job, None for a CPU job; `choice` is one of DEVICES."""
@@ -557,8 +583,8 @@ class RenderJob:
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
         exposure_ev = self._exposure()
-        light = (read_light_layers(film, glass=self._glass, window=self._window_glass) if tonemap == "auto"
-                 else None)
+        light = (read_light_layers(film, glass=self._glass, window=self._window_glass, mirror=self._mirror_window)
+                 if tonemap == "auto" else None)
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = self._sky_layers(film, light)
         image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
@@ -629,7 +655,8 @@ class RenderJob:
         else:
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         # raw: never denoised
-        light = (read_light_layers(film, glass=self._glass, groups=self.req.light_groups, window=self._window_glass)
+        light = (read_light_layers(film, glass=self._glass, groups=self.req.light_groups, window=self._window_glass,
+                                   mirror=self._mirror_window)
                  if tonemap == "auto" or self.req.measure else None)
         if self.req.measure:
             _save_measure(folder / "measure.npz", light)
@@ -898,7 +925,8 @@ class LightLayers(NamedTuple):
     window: np.ndarray | None = None  # last, so callers that pass the fields in order keep working
 
 
-def read_light_layers(film, glass: bool = False, groups: bool = False, window: bool = False) -> LightLayers:
+def read_light_layers(film, glass: bool = False, groups: bool = False, window: bool = False,
+                      mirror: np.ndarray | None = None) -> LightLayers:
     """The raw light layers of a film that has film_outputs, read by type (never by output number: the number of
     INDIRECT_DIFFUSE follows the job's flags). DIRECT_DIFFUSE is the light that reached each pixel's surface straight
     from a source, times the surface's colour; ALBEDO that colour; EMISSION the radiance of the lights the camera sees
@@ -906,7 +934,8 @@ def read_light_layers(film, glass: bool = False, groups: bool = False, window: b
     colour (the sky's bounce, by day, in a room: AC-31-5). With `glass` (a film with glass_film_outputs) also the glass
     layer, MATERIAL_ID in materials.GLASS_IDS (GLASS_ID or WINDOW_GLASS_ID) as 0 or 1 (BL-157), closed (close_glass_layer);
     with `window` too (a scene with a door's or window's glass, Plan 9 spec section 3.2) the window layer, MATERIAL_ID ==
-    WINDOW_GLASS_ID through window_coverage (the same reading of the same output: no output of its own). With `groups`
+    WINDOW_GLASS_ID through window_coverage (the same reading of the same output: no output of its own), with `mirror`
+    (mirror_view.window_layer's, the window glass seen in mirrors, MT8) added to it before the coverage. With `groups`
     (a film with light_group_film_outputs) also each kind of light's radiance, the RADIANCE_GROUP of its id in
     `LIGHT_GROUPS` (zeros for a kind the scene has no light of: LuxCore answers an id no light has with a zero image),
     (height, width, 3) float32, top row first."""
@@ -924,7 +953,8 @@ def read_light_layers(film, glass: bool = False, groups: bool = False, window: b
         ids = ids[::-1]
         closed = close_glass_layer(np.isin(ids, tuple(GLASS_IDS)).astype(np.float32))
         if window:
-            windows = window_coverage((ids == WINDOW_GLASS_ID).astype(np.float32))
+            seen = (ids == WINDOW_GLASS_ID).astype(np.float32)
+            windows = window_coverage(seen if mirror is None else np.maximum(seen, mirror))
     kinds = {kind: _read_group(film, group) for kind, group in LIGHT_GROUPS.items()} if groups else None
     return LightLayers(*layers, glass=closed, groups=kinds, window=windows)
 

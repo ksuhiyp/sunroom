@@ -793,6 +793,97 @@ def test_the_reversed_copy_is_not_counted_and_lights_the_same(tmp_path):
     assert double_scene.GetObjectCount() == one_sided_scene.GetObjectCount() + 1
 
 
+# A double-sided coated material (MT1, P2-10 Task 6b): LuxCore's glossy2 shades its coat on the front face only (seen from
+# behind it is its diffuse base alone, black for a base of 0), so the back face of a double-sided one needs the reversed
+# copy that an unlit panel gets. Real renders (PATHCPU) under a white constant sky, read at the centre of the panel.
+COATED_MATERIALS = {  # name -> the glTF material of the panel; both of the loader's glossy2 paths, the base colour 0
+    "specular layer": {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1], "roughnessFactor": 0.3},
+                       "extensions": {"KHR_materials_specular": {"specularColorFactor": [1, 1, 1]}}},
+    "roughness below 1": {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1], "roughnessFactor": 0.3}},
+}
+ALIKE_MATERIALS = {  # shaded alike from both sides by LuxCore: a double-sided one needs no copy
+    "matte": {"pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1], "roughnessFactor": 1}},
+    "mirror": {"pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1], "roughnessFactor": 0},
+               "extras": {"sh3d": {"kind": "mirror"}}},
+    "archglass": {"pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.9, 0.9, 1], "roughnessFactor": 0},
+                  "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}},
+    "glass": {"pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.9, 0.9, 1], "roughnessFactor": 0},
+              "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}, "KHR_materials_volume": {}}},
+}
+
+
+def panel_package(material, *, double_sided, camera_y):
+    """`unlit_package`'s floor and 1 m panel, the panel of glTF `material` (`doubleSided` set when asked)."""
+    package = unlit_package(camera_y=camera_y)
+    package.gltf.json["materials"][1] = {**material, **({"doubleSided": True} if double_sided else {})}
+    return package
+
+
+def panel_centre(image):
+    """The mean radiance of the panel's middle (the panel covers a box of this size round the image's centre)."""
+    height, width = image.radiance.shape[:2]
+    return image.radiance[height // 2 - 2:height // 2 + 3, width // 2 - 3:width // 2 + 4].mean(axis=(0, 1))
+
+
+@pytest.mark.parametrize("coat", list(COATED_MATERIALS))
+def test_a_double_sided_coated_panel_is_coated_from_behind(tmp_path, coat):
+    """MT1, G6: glossy2's coat is on its front face only, so a double-sided coated panel gets a reversed copy and shows
+    the coat (the sky in it) from behind as from the front. Without it, the back is its base alone: black here."""
+    material = COATED_MATERIALS[coat]
+    front, back = (panel_centre(render_unlit_image(panel_package(material, double_sided=True, camera_y=camera_y),
+                                                   tmp_path / f"double{camera_y}", white_sky=True))
+                   for camera_y in (-3.0, 3.0))
+    assert front.min() > 0.02  # the coat is there to be seen (the dielectric one reflects about 0.04 of the white sky)
+    assert back == pytest.approx(front, rel=0.05)
+
+
+@pytest.mark.parametrize("coat", list(COATED_MATERIALS))
+def test_a_single_sided_coated_panel_is_black_from_behind(tmp_path, coat):
+    """Without `doubleSided` no copy is made: the back of a coated panel of base 0 is black (what the copy is for), and
+    its front is coated, so the test can tell."""
+    material = COATED_MATERIALS[coat]
+    front = panel_centre(render_unlit_image(panel_package(material, double_sided=False, camera_y=-3.0),
+                                            tmp_path / "front", white_sky=True))
+    back = panel_centre(render_unlit_image(panel_package(material, double_sided=False, camera_y=3.0),
+                                           tmp_path / "back", white_sky=True))
+    assert front.min() > 0.02
+    assert back.max() == 0
+
+
+@pytest.mark.parametrize("coat", list(COATED_MATERIALS))
+def test_the_coated_reversed_copy_is_not_counted_and_is_not_unlit(tmp_path, coat):
+    """The copy adds an object to the scene, not triangles, and a coated material is not unlit: the stats say what the
+    package has."""
+    one_sided_scene, one_sided = build_scene(panel_package(COATED_MATERIALS[coat], double_sided=False, camera_y=-3.0),
+                                             tmp_path / "single", CONFIG)
+    double_scene, double = build_scene(panel_package(COATED_MATERIALS[coat], double_sided=True, camera_y=-3.0),
+                                       tmp_path / "double", CONFIG)
+    assert one_sided.triangles == double.triangles == 4
+    assert one_sided.unlit is double.unlit is False
+    assert double_scene.GetObjectCount() == one_sided_scene.GetObjectCount() + 1
+
+
+@pytest.mark.parametrize("kind", list(ALIKE_MATERIALS))
+def test_a_double_sided_material_shaded_alike_from_both_sides_gets_no_copy(tmp_path, kind):
+    """Matte and mirror are two-sided in LuxCore, and glass is a pane or a closed solid whose own two sides the copy would
+    double: a double-sided primitive of them is drawn as the package has it, one object."""
+    material = ALIKE_MATERIALS[kind]
+    one_sided_scene, _ = build_scene(panel_package(material, double_sided=False, camera_y=-3.0), tmp_path / "single", CONFIG)
+    double_scene, _ = build_scene(panel_package(material, double_sided=True, camera_y=-3.0), tmp_path / "double", CONFIG)
+    assert double_scene.GetObjectCount() == one_sided_scene.GetObjectCount()
+
+
+def test_a_double_sided_matte_panel_is_as_bright_from_both_sides(tmp_path):
+    """Why matte gets no copy: LuxCore's matte is lit alike on both faces (measured: 0.402 and 0.405 at a base of 0.5
+    under a white sky)."""
+    material = ALIKE_MATERIALS["matte"]
+    front, back = (panel_centre(render_unlit_image(panel_package(material, double_sided=True, camera_y=camera_y),
+                                                   tmp_path / f"matte{camera_y}", white_sky=True))
+                   for camera_y in (-3.0, 3.0))
+    assert front.min() > 0.2
+    assert back == pytest.approx(front, rel=0.05)
+
+
 def test_unlit_is_found_on_a_primitive_that_is_drawn(tmp_path):
     """`unlit` is about what the camera can see in the scene: a primitive without triangles does not count."""
     package = unlit_package()

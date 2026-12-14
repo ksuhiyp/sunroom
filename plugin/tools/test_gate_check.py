@@ -13,7 +13,7 @@ import eye_questions
 import gate_check
 from gate_check import Done
 
-HELLO = {"type": "hello", "protocol": 1, "renderer": "0.11.2", "luxcore": "2.10.1", "devices": [], "notes": []}
+HELLO = {"type": "hello", "protocol": 1, "renderer": "0.12.0", "luxcore": "2.10.1", "devices": [], "notes": []}
 
 
 class Fake:
@@ -275,23 +275,23 @@ def test_BL_005_preflight_refuses_an_old_renderer_and_two_plugin_files(setup):
 
 
 def test_BL_135_preflight_refuses_a_renderer_older_than_the_accepted_figures(setup):
-    """The gate judges renderer 0.11.2 (the reference luminance re-measured on the 2.8 sky, 13 Dec 2026): 0.9.0
-    is refused (numerically, not as a string: "0.11.2" < "0.9.0" as text), and so are 0.10.4 and 0.11.1."""
+    """The gate judges renderer 0.12.0 (a double-sided coated material coated on both faces, 14 Dec 2026): 0.9.0
+    is refused (numerically, not as a string: "0.12.0" < "0.9.0" as text), and so are 0.10.4 and 0.11.2."""
     old = dict(HELLO, renderer="0.9.0")
     ctx = setup(sunroom_render_cmd=[Done(0, json.dumps(old) + "\n", 1.0)])
     assert gate_check.run_gate(ctx) == 1
     step = gate_check.load_record(ctx.gate)["steps"]["preflight"]
-    assert step["status"] == "error" and "0.9.0" in step["error"] and "0.11.2" in step["error"]
+    assert step["status"] == "error" and "0.9.0" in step["error"] and "0.12.0" in step["error"]
 
     newer_but_old = setup(sunroom_render_cmd=[Done(0, json.dumps(dict(HELLO, renderer="0.10.4")) + "\n", 1.0)])
     assert gate_check.run_gate(newer_but_old) == 1
     step = gate_check.load_record(newer_but_old.gate)["steps"]["preflight"]
-    assert step["status"] == "error" and "0.10.4" in step["error"] and "0.11.2" in step["error"]
+    assert step["status"] == "error" and "0.10.4" in step["error"] and "0.12.0" in step["error"]
 
-    last = setup(sunroom_render_cmd=[Done(0, json.dumps(dict(HELLO, renderer="0.11.1")) + "\n", 1.0)])
+    last = setup(sunroom_render_cmd=[Done(0, json.dumps(dict(HELLO, renderer="0.11.2")) + "\n", 1.0)])
     assert gate_check.run_gate(last) == 1
     step = gate_check.load_record(last.gate)["steps"]["preflight"]
-    assert step["status"] == "error" and "0.11.1" in step["error"] and "0.11.2" in step["error"]
+    assert step["status"] == "error" and "0.11.2" in step["error"] and "0.12.0" in step["error"]
 
     twice = setup()
     make_plugin(twice.appdata / "eTeks" / "Sweet Home 3D" / "plugins", "Sunroom-0.3.0.sh3p", "0.3.0")

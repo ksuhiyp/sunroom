@@ -851,9 +851,9 @@ def test_a_single_sided_coated_panel_is_black_from_behind(tmp_path, coat):
 
 
 @pytest.mark.parametrize("coat", list(COATED_MATERIALS))
-def test_the_coated_reversed_copy_is_not_counted_and_is_not_unlit(tmp_path, coat):
-    """The copy adds an object to the scene, not triangles, and a coated material is not unlit: the stats say what the
-    package has."""
+def test_the_coated_copy_is_an_object_the_stats_do_not_count_and_is_not_unlit(tmp_path, coat):
+    """The copy is a full second mesh in the LuxCore scene, one more object; the loader's stats describe the package, so
+    its triangles are not counted, and a coated material is not unlit."""
     one_sided_scene, one_sided = build_scene(panel_package(COATED_MATERIALS[coat], double_sided=False, camera_y=-3.0),
                                              tmp_path / "single", CONFIG)
     double_scene, double = build_scene(panel_package(COATED_MATERIALS[coat], double_sided=True, camera_y=-3.0),
@@ -861,6 +861,26 @@ def test_the_coated_reversed_copy_is_not_counted_and_is_not_unlit(tmp_path, coat
     assert one_sided.triangles == double.triangles == 4
     assert one_sided.unlit is double.unlit is False
     assert double_scene.GetObjectCount() == one_sided_scene.GetObjectCount() + 1
+
+
+ALPHA_COATED = {"pbrMetallicRoughness": {"baseColorFactor": [0.3, 0.3, 0.3, 0.5], "roughnessFactor": 0.3},
+                "alphaMode": "BLEND"}  # a coated panel that lets half of what is behind it through
+
+
+def test_a_double_sided_alpha_coated_panel_gets_no_copy_and_keeps_its_front(tmp_path):
+    """LuxCore applies `transparency` at each surface a ray meets, so a reversed copy carrying the same transparency would
+    put a second layer in front of the panel's front: (1 - a)^2 of the sky behind it instead of 1 - a (measured on the
+    review: 0.659 single-sided, 0.447 with the copy). A coated material with transparency is not copied, the front stays
+    as it was, and so does the object count."""
+    one_sided_scene, _ = build_scene(panel_package(ALPHA_COATED, double_sided=False, camera_y=-3.0), tmp_path / "single",
+                                     CONFIG)
+    double_scene, _ = build_scene(panel_package(ALPHA_COATED, double_sided=True, camera_y=-3.0), tmp_path / "double", CONFIG)
+    assert double_scene.GetObjectCount() == one_sided_scene.GetObjectCount()
+    single, double = (panel_centre(render_unlit_image(panel_package(ALPHA_COATED, double_sided=sided, camera_y=-3.0),
+                                                      tmp_path / f"alpha{sided}", samples=128, white_sky=True))
+                      for sided in (False, True))
+    assert single.min() > 0.2  # the sky shows through the panel, so the test can tell a second layer
+    assert double == pytest.approx(single, rel=0.05)
 
 
 @pytest.mark.parametrize("kind", list(ALIKE_MATERIALS))

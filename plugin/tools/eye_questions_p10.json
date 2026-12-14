@@ -1,0 +1,76 @@
+{
+ "run": "20261214-142447-p10",
+ "about": "A two-question subset of the eye-verdict bank (eye_questions.json) for P2-10, Gate fixes 2 (spec 2026-12-14): the window seen in Tiny Flat's mirror (tf-mirror) and the side edge of rent-A9's black frame (a9-frame-edge), the two faults P2-10 fixed, copied unchanged from the main bank and asked on renderer 0.12.0. The other in-scope fails (the table top's colour, Tiny Flat's cast, the chair-leg shadows) were accepted as known by Suhayb on 14 Dec and are not asked again. \"subset\" lets a bank leave rules and criteria unserved; its questions are checked like any other. Boxes are image pixels [x0, y0, x1, y1]; a looked box's `seen` is the day Claude looked at its crop. Validated by eye_questions.py.",
+ "subset": true,
+ "subjectCheck": {
+  "shareMin": 0.5,
+  "whiteAlbedoMin": 0.6,
+  "whiteChromaMax": 0.1,
+  "sunPatchFactor": 4.0
+ },
+ "notEye": [],
+ "pictures": [
+  {
+   "id": "tiny-flat",
+   "case": "tiny-flat-35m2",
+   "title": "Tiny flat by day",
+   "questions": [
+    {
+     "id": "tf-mirror",
+     "kind": "looks",
+     "text": "The mirror in box A: does it show a clear, sharp reflection of the room in correct perspective, with nothing in it glowing brighter than the real thing?",
+     "rules": [
+      "MT8"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        280,
+        125,
+        420,
+        250
+       ],
+       "subject": "mirror",
+       "seen": "2026-12-05"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "rent-a9",
+   "case": "rent-A9",
+   "title": "The rented flat by day",
+   "questions": [
+    {
+     "id": "a9-frame-edge",
+     "kind": "which",
+     "text": "The side edge of the black frame in box A looks:",
+     "rules": [
+      "MT1"
+     ],
+     "boxes": [
+      {
+       "label": "A",
+       "box": [
+        150,
+        240,
+        185,
+        345
+       ],
+       "subject": "wood",
+       "seen": "2026-12-05"
+      }
+     ],
+     "choices": [
+      "dark, like the rest of the frame",
+      "a little sheen",
+      "a bright silver shine"
+     ],
+     "expected": "a little sheen"
+    }
+   ]
+  }
+ ]
+}

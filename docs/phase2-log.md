@@ -6358,3 +6358,21 @@ Five are CW1's and ten are the exposure marks the re-measured reference (163.38,
 ### Records and runs
 
 Pack run `20261214-142447-p10`, calibration run `20261214-143439-calibration-p10` (both under `%LOCALAPPDATA%\Sunroom\compare\`, slimmed); the diagnoses' scratch folders were deleted after their reports. `docs/decisions.md` 14 Dec holds the five decisions (the TH-50 measurement, the coat on both faces, the mirror view pass, the three accepted-as-known fails, renderer 0.12.0). `docs/scene-contract.md` “Both faces” says a double-sided coated material is coated on both faces. `CLAUDE.md`: the renderer row (0.12.0), the gate check's row (minimum 0.12.0, TH-50's measurement) and the eye verdicts row (`eye_questions_p10.json`). Backlog: BL-185, BL-186, BL-189 and BL-190 done (slot P2-10); BL-103, BL-108, BL-110, BL-115, BL-116, BL-117, BL-140, BL-183, BL-188 and BL-191 reopened with their notes (no slot, still Phase 2, judged at the gate; what is still open then moves to Phase 3); BL-105 gains the table top's cause; new BL-192 to BL-198 (the stop-glass double count, the chair's coincident pairs, the window view's 1-px rim, rent-A9's picture glare, the window seen in a mirror through other glass and glossy reflections of windows, an unlit double-sided alpha copy, the review's leftovers). P2-10 is the budget's last plan, so no plan is next: the gate is next.
+
+## The Phase 2 gate, judged again (15 Dec 2026)
+
+Gate folder `%LOCALAPPDATA%\Sunroom\compare\gate-phase2-2-20261215-114537\` (renderer 0.12.0, plugin 0.4.3, main `d38d3f0`; previous run `20261214-002956`). Every step ran: build ended flake (`test_AC_12_3_the_sky_layer_marks_open_and_glazed_sky_only[gpu]`, a known flake, passed on its rerun), marks fail-recorded, the rest passed. Runs: pack `20261215-115721`, calibration `20261215-120627-calibration` (both slimmed).
+
+Suhayb answered `20261215-115721\look\verdicts.html` (48 answers imported). Seven eye fails, down from 9:
+
+| Rule | What he saw |
+| --- | --- |
+| CW1 | Tiny Flat greenish overall (accepted as known on 14 Dec) |
+| CW2, CW3 | Example7's wall by the lamps at night white or very faintly warm (expected creamy warm); new, though the box's mean is the same as the last gate's to within 0.1 of a code (BL-199) |
+| CW5 | the low sun's sunlit paving much more orange (expected more golden) |
+| CW6, LT3 | the sky-lit floor the same colour as the sunlit one, only darker (expected a little bluer) |
+| MT1 | rent-A9's black frame edge dark, no sheen |
+
+Now passing: CW7, MT4, MT8, IQ6, TH-50 (all eight lamp rows by the layers' median) and AC-14-1. AC-12-3 still fails through its eye rules. The same 15 marks as after P2-10 sit outside their bars (five CW1, ten exposure; BL-183, BL-191). The kill criterion is over at 7.
+
+Suhayb: **go**. Phase 2's gate passed on 15 Dec 2026; its 75 open items move to Phase 3 with their priorities (`docs/roadmap.html`, `docs/backlog.html`). Phase 3 starts with its design and budget, for Suhayb to approve.

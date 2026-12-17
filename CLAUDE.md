@@ -14,11 +14,12 @@ Full R&D: `docs/rnd.md` (exported from the R&D doc). Read it before architectura
 | GPU target | NVIDIA only, Windows + Linux |
 | Engine | LuxCoreRender 2.10.x (Apache-2.0), CUDA + OptiX; Cycles is the fallback only |
 | Denoiser | Intel Open Image Denoise 2.x |
-| Scope | Stills, and video from Phase 3, before the cloud MVP (Suhayb, 28 Nov 2026, `docs/decisions.md`; stills only from 5 Nov until then) |
+| Scope | Stills; video in Phase 4, after the public stills release and before the cloud MVP (Suhayb, 17 Dec 2026, `docs/decisions.md`; video was in Phase 3 from 28 Nov, stills only from 5 Nov) |
 | Look | Physically based; images may differ from SunFlow. Reference: the eye, judged by `docs/look-rules.md`; SunFlow and YafaRay for comparison only (Suhayb, 22 Nov 2026). The tone stage is a good photograph's: white balance from the scene's own lights, an incident (grey-card) exposure meter, PBR Neutral (`docs/decisions.md`, 22 and 23 Nov) |
 | Integration | Plugin (`.sh3p`) + separate renderer process (Python, decided 16 Nov) over stdin/stdout |
 | Scene contract | glTF 2.0 (+ KHR_texture_transform, KHR_materials_transmission/ior/volume/emissive_strength/unlit/specular, KHR_lights_punctual) + JSON extension `SH3D_render`; spec in `docs/scene-contract.md`. `KHR_materials_specular` (a shiny material's specular colour, `specularColorFactor`) added 20 Nov 2026 |
-| Distribution path | Personal POC first; then one-click cloud render service |
+| Distribution path | Personal POC; then a public local release for the SH3D community (Phase 3: GPU Photo installs its renderer from the public repo's GitHub Releases, listed on SH3D's SourceForge plug-ins tracker); then video; then the one-click cloud render service (Suhayb, 17 Dec 2026) |
+| Licences | Plugin GPL-2.0-or-later; renderer (`render-core/`) Apache-2.0; the whole repo goes public at Phase 3's release (Suhayb, 17 Dec 2026) |
 | Cloud stack | NestJS/TypeScript API, S3, SQS or BullMQ, spot NVIDIA L4 workers |
 
 ## Repository layout (monorepo for the POC)
@@ -28,10 +29,10 @@ CLAUDE.md
 docs/                rnd.md, decisions.md, audit/, scene-contract.md, protocol-v1.md (renderer protocol, as built), look-rules.md (the rulebook the look is judged by), roadmap.html (the order of plans, each phase's budget), backlog.html (every open item), requirements/
 schema/              sh3d_render.schema.json (JSON Schema for the extension)
 golden/              golden scenes (.sh3d) + reference renders
-plugin/              Java 11 SH3D plugin (Gradle) -> build/libs/*.sh3p   [GPL-compatible]
-render-core/         Python renderer / cloud worker (pyluxcore, OIDN)  [licence TBD]
-render-api/          NestJS cloud API (Phase 4, not created yet)
-infra/               Terraform/CDK (Phase 4, not created yet)
+plugin/              Java 11 SH3D plugin (Gradle) -> build/libs/*.sh3p   [GPL-2.0-or-later]
+render-core/         Python renderer / cloud worker (pyluxcore, OIDN)  [Apache-2.0]
+render-api/          NestJS cloud API (Phase 5, not created yet)
+infra/               Terraform/CDK (Phase 5, not created yet)
 vendor/              upstream SH3D 7.6.1 source — READ ONLY, git-ignored
 ```
 
@@ -146,9 +147,11 @@ Linux `~/.eteks/sweethome3d/plugins`.
 - **Phase 2 — Visual quality:** glass tint and volume calibration, mesh lights, ceiling light
   option, sky textures, depth of field / fisheye / spherical lenses, light calibration,
   firefly clamping, fixed-exposure image comparison, exposure control, golden-scene look review.
-- **Phase 3 — Ship locally:** presets UI, crash/VRAM handling, installer for the renderer; photos at points of view and
-  video (added 28 Nov 2026).
-- **Phase 4 — Cloud MVP:** render-api + queue + spot GPU worker + "Render in cloud" action.
+- **Phase 3 — Ship locally:** the public stills release (design `docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md`):
+  renderer zips, GPU Photo installing its own renderer, crash/VRAM/large-home handling, presets UI, photos at points of
+  view, the release (licences, README, public repo, plug-ins listing).
+- **Phase 4 — Video:** the home's video path through the GPU renderer (moved out of Phase 3 on 17 Dec 2026).
+- **Phase 5 — Cloud MVP:** render-api + queue + spot GPU worker + "Render in cloud" action.
 
 Gate between phases = Suhayb's go/no-go. Don't start the next phase's code without it.
 The order of plans and each phase's budget live in `docs/roadmap.html` (rules: Workflow).

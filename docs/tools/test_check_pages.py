@@ -396,8 +396,8 @@ class BacklogProblemsTests(ProblemTestCase):
             with self.subTest(key=key):
                 self.assertProblem(self.check(bl("BL-005", **{key: bad})), "BL-005", key, bad)
 
-    def test_flags_a_phase_outside_2_to_4(self):
-        for bad in (1, 5, "2", 2.0, True, None):
+    def test_flags_a_phase_outside_2_to_5(self):
+        for bad in (1, 6, "2", 2.0, True, None):
             with self.subTest(phase=bad):
                 self.assertProblem(self.check(bl("BL-006", phase=bad)), "BL-006", "phase")
 

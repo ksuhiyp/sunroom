@@ -245,6 +245,9 @@ _BL_KEYS = ("id", "title", "kind", "area", "phase", "priority", "size", "status"
 _KINDS = ("feature", "bug", "debt", "tool", "records")
 _PRIORITIES = ("P1", "P2", "P3")
 _SIZES = ("S", "M", "L")
+# The last phase: 5 since the Phase 3 design (17 Dec 2026) put Video in Phase 4 and the cloud in Phase 5.
+LAST_PHASE = 5
+
 _STATUSES = ("open", "planned", "in plan", "done", "dropped")
 _NOT_FINISHED = ("open", "planned", "in plan")
 _FINISHED = ("done", "dropped")
@@ -274,8 +277,8 @@ def backlog_problems(backlog):
         _choice(item, "priority", _PRIORITIES, label, problems)
         _choice(item, "size", _SIZES, label, problems)
         _choice(item, "status", _STATUSES, label, problems)
-        if "phase" in item and not _is_int(item["phase"], 2, 4):
-            problems.append(f"{label}: phase {item['phase']!r} must be an integer from 2 to 4")
+        if "phase" in item and not _is_int(item["phase"], 2, LAST_PHASE):
+            problems.append(f"{label}: phase {item['phase']!r} must be an integer from 2 to {LAST_PHASE}")
         for key in ("area", "title", "source", "note"):
             _text(item, key, label, problems)
         if "reqs" in item:
@@ -308,7 +311,7 @@ _ORIGINS = ("roadmap plan", "finding plan")
 
 def _phase_label(phase, index):
     number = phase.get("phase") if isinstance(phase, dict) else None
-    return f"Phase {number}" if _is_int(number, 0, 4) else f"phases[{index}]"
+    return f"Phase {number}" if _is_int(number, 0, LAST_PHASE) else f"phases[{index}]"
 
 
 def _check_budget(budget, label, problems):
@@ -347,8 +350,8 @@ def _check_done_plan(plan, label, problems):
     if not _keys(plan, _DONE_KEYS, label, problems):
         return
     _text(plan, "title", label, problems)
-    if "phase" in plan and not _is_int(plan["phase"], 0, 4):
-        problems.append(f"{label}: phase {plan['phase']!r} must be an integer from 0 to 4")
+    if "phase" in plan and not _is_int(plan["phase"], 0, LAST_PHASE):
+        problems.append(f"{label}: phase {plan['phase']!r} must be an integer from 0 to {LAST_PHASE}")
     for key in ("started", "merged"):
         _date(plan, key, label, problems)
     if "commit" in plan and not (isinstance(plan["commit"], str) and _COMMIT.fullmatch(plan["commit"])):
@@ -370,9 +373,9 @@ def _check_shapes(roadmap, problems):
         if not _keys(phase, _PHASE_KEYS, label, problems):
             continue
         number = phase.get("phase")
-        if "phase" in phase and not _is_int(number, 0, 4):
-            problems.append(f"{label}: phase {number!r} must be an integer from 0 to 4")
-        if _is_int(number, 0, 4):
+        if "phase" in phase and not _is_int(number, 0, LAST_PHASE):
+            problems.append(f"{label}: phase {number!r} must be an integer from 0 to {LAST_PHASE}")
+        if _is_int(number, 0, LAST_PHASE):
             numbers[number] += 1
         for key in ("title", "milestone"):
             _text(phase, key, label, problems)
@@ -459,7 +462,7 @@ def _duplicate_plan_ids(open_plans, done, problems):
 
 def _numbered_phases(phases):
     """(number, phase) for each phase with a usable number, lowest first."""
-    usable = [(p["phase"], p) for p in phases if isinstance(p, dict) and _is_int(p.get("phase"), 0, 4)]
+    usable = [(p["phase"], p) for p in phases if isinstance(p, dict) and _is_int(p.get("phase"), 0, LAST_PHASE)]
     return sorted(usable, key=lambda pair: pair[0])
 
 
@@ -498,7 +501,7 @@ def _unbudgeted_plan_problems(open_plans, budgets, problems):
     `next` only inside a budget."""
     for number, plan in open_plans:
         status = plan.get("status")
-        if (_is_int(number, 0, 4) and budgets.get(number) is None and _is_text(plan.get("id"))
+        if (_is_int(number, 0, LAST_PHASE) and budgets.get(number) is None and _is_text(plan.get("id"))
                 and status in ("next", "planned")):
             problems.append(
                 f"plan {plan['id']} is in Phase {number}, which has no approved budget: "

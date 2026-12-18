@@ -26,7 +26,7 @@ to: personal POC → **public local release** → video → cloud. To be recorde
 | Listing | The `.sh3p` is listed through a ticket on SH3D's SourceForge plug-ins tracker (`sourceforge.net/p/sweethome3d/plug-ins`); registration in SH3D's Plugin Manager is a later step whose procedure is not known |
 | Source | **The whole repo goes public** (it is 3.8 MB, 473 files; `vendor/`, `golden/scenes/` and `golden/local-scenes.json` are git-ignored) |
 | Git identity | The repo's git config uses `ksuhiyp@gmail.com` from 17 Dec 2026 (set). The 656 earlier commits carry the work address; rewriting the history is a step of the release plan, run only on Suhayb's explicit OK at that point (§6, P3-6). It rewrites **the author email only**; personal paths are scrubbed from the current files, not from history (Suhayb, 17 Dec: the old paths show only the name the commits already carry) |
-| Public repo | A **private GitHub repo is created now**; it goes public at the release plan, after the history rewrite. Until then the install flow is tested against a local server (Suhayb, 17 Dec) |
+| Public repo | A **private GitHub repo is created now**: `github.com/ksuhiyp/sunroom` (created 18 Dec 2026, the git remote `origin`, nothing pushed yet; its Releases are the download address the plugin build carries); it goes public at the release plan, after the history rewrite. Until then the install flow is tested against a local server (Suhayb, 17 Dec) |
 | Renderer delivery | **Approach A**: the plugin installs the renderer (§4) |
 
 ## 3. Goals, non-goals, anti-goals

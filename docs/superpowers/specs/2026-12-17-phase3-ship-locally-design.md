@@ -35,8 +35,9 @@ to: personal POC → **public local release** → video → cloud. To be recorde
 
 1. A stranger with an NVIDIA GPU on Windows 10/11 or Linux installs the `.sh3p`, opens Tools → GPU Photo…, accepts
    the renderer install, and gets an image, without admin rights, a terminal or this repo.
-2. A stranger without an NVIDIA GPU (or on a driver too old for LuxCore's CUDA) is told so plainly and can still
-   render on the CPU, told it will be slow.
+2. A stranger without an NVIDIA GPU (or on a driver too old for LuxCore's CUDA) is told so plainly, before any
+   download, and pointed to SH3D's own photo (SunFlow or YafaRay); GPU Photo offers no CPU render (Suhayb, 18 Dec
+   2026: “if no GPU is available there is no point in using GPU Photo”; this is AC-04-2 as written).
 3. Nothing the renderer does (a crash, a full GPU, a huge home, a Stop at the wrong moment) takes SH3D down or touches
    the open home.
 4. When it does go wrong, the user can send one file that holds what is needed to diagnose it.
@@ -48,7 +49,7 @@ to: personal POC → **public local release** → video → cloud. To be recorde
 
 - Look work: the accepted eye fails (CW1, CW5, CW6, CW7, MT1, MT4, IQ6 and the rest) stay in the backlog.
 - Video (its own phase next), the cloud (after it).
-- macOS; AMD and Intel GPUs (they get the CPU fallback).
+- macOS; AMD and Intel GPUs; rendering on the CPU in GPU Photo (such machines use SH3D's own photo).
 - Translations: the dialog ships in English, with its texts in `.properties` files so translators can add languages.
 - Registration in SH3D's Plugin Manager (later, once the procedure is known).
 - A signed Windows installer (approach A has none).
@@ -96,10 +97,12 @@ with “Update the renderer, then restart Sweet Home 3D.”
    compile again unless LuxCore changed.
 4. **Finding a renderer installed while SH3D runs** (BL-032) and the mismatch message (AC-23-2) become part of the
    same flow: the dialog re-checks on open and offers the update itself instead of “restart Sweet Home 3D”.
-5. **The no-GPU path:** the device line says why the GPU is not used (no NVIDIA GPU, driver too old, which version is
-   needed) and Render reads **Render on CPU** (the Phase 1 behaviour), with a line on how slow it will be. On both
-   platforms the zip must start and render on the CPU on a machine with **no NVIDIA driver at all** (LuxCore loading
-   without the CUDA libraries), and R5 is tested that way (Claude's call, builder check).
+5. **The no-GPU path** (Suhayb, 18 Dec 2026; AC-04-2): before offering the download, the plugin checks for an
+   NVIDIA GPU and a new enough driver itself (no 400 MB download to find out). Without one, GPU Photo says why (no
+   NVIDIA GPU, or the driver is too old and which version is needed), Render is disabled, and **Use SH3D photo…**
+   (which opens SH3D's own photo, SunFlow or YafaRay) is the offered action. An installed renderer that reports no
+   usable GPU (a driver that disappeared) is handled the same way. Phase 1's **Render on CPU** is removed from the
+   dialog; the renderer keeps its CPU device for the developer tools and tests.
 7. **When the download cannot be made** (no network, a proxy, an old JRE whose CA store rejects GitHub's chain: SH3D's
    Linux bundle carries JRE 8u202), the dialog says why and gives the release page's URL and the folder to unpack the
    zip into by hand; the plugin finds a hand-unpacked renderer as it finds a downloaded one. No trust anchor is shipped
@@ -117,7 +120,7 @@ The gate is Suhayb's go to publish. Each criterion names its check; new criteria
 | R2 | A plugin and renderer of different versions: the dialog says so and offers the update (AC-23-2) | Automated test |
 | R3 | Draft, Standard, High and a custom samples or time setting; each preset's halt is documented in the scene contract; High on the example home at 1024 × 1024 measured against TH-08 and the TH-07 speed-up (AC-21-1, AC-21-2). The benchmark is **reported** at the gate, not a pass/fail: TH-08 is a placeholder and TH-07 proposed, so a miss goes to Suhayb to re-set the thresholds from the measurement, and forces no performance plan (Claude's call, builder check) | Inspection; benchmark report |
 | R4 | A killed renderer, a full GPU, a home whose textures exceed VRAM, Stop at 4096 × 3072 within TH-05: SH3D stays up, says why, the home is unchanged (AC-09-1, AC-09-2, AC-22-1, AC-07-1; BL-024 to BL-030) | Automated tests (Windows) |
-| R5 | No NVIDIA GPU or too old a driver: the dialog says which and renders on the CPU | Automated test (forced no-GPU) + checklist |
+| R5 | No NVIDIA GPU or too old a driver: the dialog says which before any download, Render is disabled and Use SH3D photo… is offered (AC-04-2) | Automated test (forced no-GPU) + checklist on the Linux machine without a GPU |
 | R6 | Several saved points of view render in one batch, one image each, as SH3D's own Create photos at points of view does: the user ticks which of the home's stored cameras to render, one size and quality for all, the images saved unattended into a folder the user picks, each named after its camera; the scene is loaded once and kept (UC-38, proposed; Claude's call, builder check) | Automated test |
 | R7 | One button writes a support file (logs, versions, device line, `nvidia-smi`, the last job's `renderer.log`; never the home or images unless the user ticks them) | Automated test |
 | R8 | Licence files, third-party notices (LuxCore, OIDN, Python, every bundled wheel), README for strangers; secrets scan clean; no personal paths in the repo; the SourceForge ticket text ready | Inspection + scripted scans |
@@ -130,7 +133,7 @@ was sized L, which the Workflow's size rule makes more than one plan, so it is s
 
 | Plan | Title | Size | Holds |
 | --- | --- | --- | --- |
-| P3-1 | Renderer zips | M | §4 item 1 and 3: the release build, the Windows and Linux zips and manifest, the persistent kernel cache, the zip rendering on the CPU without a driver; BL-033 |
+| P3-1 | Renderer zips | M | §4 item 1 and 3: the release build, the Windows and Linux zips and manifest, the persistent kernel cache; BL-033 |
 | P3-2 | Renderer install in GPU Photo | M | §4 items 2, 4 to 7: the dialog's install and update flow against the zips (a local test server until the repo is public), the no-GPU path; R2, R5; BL-032; the Linux SH3D smoke test |
 | P3-3 | Crash, VRAM and large homes | M | R4; BL-024, BL-025, BL-027, BL-028, BL-029, BL-030; AC-22-1's texture downscale policy (the VRAM side of BL-026; its host-memory side stays in the backlog unless the policy covers it) |
 | P3-4 | Presets and the dialog | M | R3; BL-031, BL-079, BL-080; the support file (R7); dialog texts into `.properties` |
@@ -153,7 +156,8 @@ they become P3 per the Priority rule, with a change-log line).
 - **Test machines.** Windows R1 on Suhayb's PC (RTX 3070 Ti) under a new local Windows user account (empty
   `%LOCALAPPDATA%`, no repo, no dev tools on PATH); creating the account needs admin rights, so it is Suhayb's step.
   Linux R1 on **Suhayb's other Linux machine** (Suhayb, 17 Dec), native, with SH3D's Linux bundle; whether it has an
-  It has **no NVIDIA GPU** (Suhayb, 17 Dec), so it checks the install and R5's CPU path natively; the Linux GPU path
+  It has **no NVIDIA GPU** (Suhayb, 17 Dec), so natively it checks R5 (the no-GPU message) and the plugin loading; the
+  Linux install and GPU path
   is checked only under WSL on Suhayb's PC (its LuxCore sees the RTX 3070 Ti), and the gate page says so.
 - One GPU job at a time on the machine; check `nvidia-smi` for other GPU users before a GPU run.
 

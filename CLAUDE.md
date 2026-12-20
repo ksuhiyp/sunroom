@@ -148,8 +148,8 @@ Linux `~/.eteks/sweethome3d/plugins`.
   option, sky textures, depth of field / fisheye / spherical lenses, light calibration,
   firefly clamping, fixed-exposure image comparison, exposure control, golden-scene look review.
 - **Phase 3 — Ship locally:** the public stills release (design `docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md`):
-  renderer zips, GPU Photo installing its own renderer, crash/VRAM/large-home handling, presets UI, photos at points of
-  view, the release (licences, README, public repo, plug-ins listing).
+  presets UI, photos at points of view, crash/VRAM/large-home handling, renderer zips, GPU Photo installing its own
+  renderer, the release (licences, README, public repo, plug-ins listing), in that order (Suhayb, 20 Dec 2026).
 - **Phase 4 — Video:** the home's video path through the GPU renderer (moved out of Phase 3 on 17 Dec 2026).
 - **Phase 5 — Cloud MVP:** render-api + queue + spot GPU worker + "Render in cloud" action.
 

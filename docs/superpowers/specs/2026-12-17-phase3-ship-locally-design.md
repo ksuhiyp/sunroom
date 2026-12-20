@@ -128,16 +128,18 @@ The gate is Suhayb's go to publish. Each criterion names its check; new criteria
 
 ## 6. Plan budget (proposed; only Suhayb sets it)
 
-Six plans, then the gate. Riskiest first: delivery is the new, large piece every other criterion's check depends on. It
-was sized L, which the Workflow's size rule makes more than one plan, so it is split in two (Claude's call, builder check).
+Six plans, then the gate, **in this order: P3-4, P3-5, P3-3, P3-1, P3-2, P3-6** (Suhayb, 20 Dec 2026: presets and the
+dialog, points of view and failure handling before renderer delivery; the plans keep their ids). The 17 Dec draft put
+delivery first as the riskiest piece. Delivery was sized L, which the Workflow's size rule makes more than one plan, so
+it is split in two (Claude's call, builder check).
 
 | Plan | Title | Size | Holds |
 | --- | --- | --- | --- |
-| P3-1 | Renderer zips | M | §4 item 1 and 3: the release build, the Windows and Linux zips and manifest, the persistent kernel cache; BL-033 |
-| P3-2 | Renderer install in GPU Photo | M | §4 items 2, 4 to 7: the dialog's install and update flow against the zips (a local test server until the repo is public), the no-GPU path; R2, R5; BL-032; the Linux SH3D smoke test |
-| P3-3 | Crash, VRAM and large homes | M | R4; BL-024, BL-025, BL-027, BL-028, BL-029, BL-030; AC-22-1's texture downscale policy (the VRAM side of BL-026; its host-memory side stays in the backlog unless the policy covers it) |
 | P3-4 | Presets and the dialog | M | R3; BL-031, BL-079, BL-080; the support file (R7); dialog texts into `.properties` |
 | P3-5 | Photos at points of view | M | R6; BL-082 |
+| P3-3 | Crash, VRAM and large homes | M | R4; BL-024, BL-025, BL-027, BL-028, BL-029, BL-030; AC-22-1's texture downscale policy (the VRAM side of BL-026; its host-memory side stays in the backlog unless the policy covers it) |
+| P3-1 | Renderer zips | M | §4 item 1 and 3: the release build, the Windows and Linux zips and manifest, the persistent kernel cache; BL-033 |
+| P3-2 | Renderer install in GPU Photo | M | §4 items 2, 4 to 7: the dialog's install and update flow against the zips (a local test server until the repo is public), the no-GPU path; R2, R5; BL-032; the Linux SH3D smoke test |
 | P3-6 | Release | M | R8, R9; licences and notices, README and a short user guide, secrets and path scrub, the history rewrite to `ksuhiyp@gmail.com` with an old-to-new hash table (only on Suhayb's explicit OK when the plan reaches it), the GitHub Release, the SourceForge ticket text, the clean-machine checklist (§7) |
 
 **Roadmap changes on approval:** the current proposed P3-1 to P3-5 are replaced by the table above. **Video** (BL-083, old P3-5)

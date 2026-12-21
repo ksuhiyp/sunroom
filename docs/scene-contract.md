@@ -1039,7 +1039,7 @@ renders each lamp home twice, with the glow and with `--no-glow`, and writes the
 (`presets`); this table mirrors them. The last two columns are measured: on 22 Dec 2026 on Suhayb's RTX 3070 Ti
 (driver 621.47, renderer 0.12.0, plugin 0.4.3), Example7 through GPU Photo, the median of three first renders of a
 session (Render to the dialog showing "Done": export, scene load, render and denoise), from
-`plugin/build/windows-out/preset-timing.json` (`docs/phase3-log.md`, "P3-1: preset timing"):
+`docs/audit/p3-1-preset-timing.json` (`docs/phase3-log.md`, "P3-1: preset timing"):
 
 | Preset | Halt samples / pixel | Halt time cap | Max path depth | Denoise | Render → image, 1024 × 768 | Render → image, 1024 × 1024 |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -28,12 +28,15 @@ exporter, as `GoldenRenderWinTest` renders it: Draft, Standard and High at 1024 
   (the snapshot and the export), `load_s`, `render_s` and `denoise_s` are the renderer's own `done.times`.
 - SunFlow level 4 (SH3D's photo at its best quality, `ReferenceRenderer`, SunFlow quality `HIGH`) rendered the
   home once at 1024 × 1024 on a snapshot clone, after the GPU runs, timed fresh (not the comparison cache), in a test
-  JVM with `-Xmx6144m`. Its image is `plugin/build/windows-out/preset-timing-sunflow.png` (git-ignored).
+  JVM with `-Xmx6144m`. Its image was `plugin/build/windows-out/preset-timing-sunflow.png` (git-ignored, and gone
+  with the next `windows_test.sh` run; not committed).
 - The full run took 14 min 7 s (847 s) and ended `done` on the GPU, not stopped, at the size asked for, in every
   render. Every render ended by its sample halt, never by the time cap.
 
-Run file: `plugin/build/windows-out/preset-timing.json` (git-ignored; written by `plugin/tools/windows_test.sh --select
-PresetTimingWinTest --timeout 5400`, copied from `sunroom.out`). All its runs are in the last table below.
+Run file: `docs/audit/p3-1-preset-timing.json` (the recorded file, copied unchanged from `sunroom.out` after the run and
+committed on 22 Dec 2026, because every `windows_test.sh` run empties `plugin/build/windows-out`; a new run writes
+`plugin/build/windows-out/preset-timing.json`, git-ignored, by `plugin/tools/windows_test.sh --select
+PresetTimingWinTest --timeout 5400`). All its runs are in the last table below.
 
 ### Medians of three runs (seconds)
 
@@ -126,3 +129,186 @@ class `-Xmx6144m` for SunFlow's 2.7 GB). Check `nvidia-smi` for other GPU users 
 machine meanwhile. `-Dsunroom.presetTiming.quick=true` runs one size, Draft, one run and no SunFlow, to see the test
 work; it writes `preset-timing-quick.json`, never the real file. Times are never asserted: only that every render ended
 `done` on the GPU, not stopped, at the size asked for, and that a timed run built its scene and a second one reused it.
+
+## P3-1: findings
+
+Found while P3-1 was built; each is in `docs/backlog.html` with priority and size, slot null (Workflow rule 2). Dates: 22
+Dec 2026.
+
+- **BL-200** (P3, S): `Plan2ChecklistWinTest` assumes rent-A9's ceiling light is on, but the frozen copy of 3 Dec has it
+  off, so the test exits 1 on 5 ceiling rules. Pre-existing since cc35ee3 (20 Nov); its step g (the home unchanged, not
+  modified) passes. Found in Task 4.
+- **BL-201** (P3, S): Windows tests that start a renderer through `RendererClient` append to the user's real
+  `%LOCALAPPDATA%\Sunroom\logs\renderer-stderr.log`, and the support zip `GpuPhotoDialogWinTest` makes reads the user's
+  real logs folder, not the stage's. Found in Tasks 5 and 9.
+- **BL-202** (P2, S; the public release sends support files to strangers): the support zip's redaction misses the 8.3
+  short name (`C:\Users\ABCDEF~1`), a `/mnt/c/Users/...` path, `\uXXXX` JSON escapes of a non-ASCII user name, the
+  drive-less `\Users\Name` (`%HOMEPATH%`) and `%5C`-encoded paths; the user name alone is not hidden. Found in Task 8;
+  the limit is written in `docs/decisions.md` (22 Dec 2026).
+
+## Suhayb's checklist (P3-1)
+
+Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Command Prompt: Start → type `cmd` →
+Enter) and for **PowerShell** (Start → type `powershell` → Enter); use either. The plugin is 0.5.0, built on the branch
+`p3-1-presets-dialog` (a worktree: after the merge the file is at the same place under `repos\sh3d\plugin\build\libs`,
+without `.claude\worktrees\p3-1-presets-dialog`). P3-1 changed no renderer: the renderer you have installed (0.11.2 or
+later) is the one used. Close games and other programs that use the GPU before step 5: a Custom render is timed by the
+minutes. Each step ends with a verdict: write down the letter that fits; where none does, say so in a few words, or send
+a screenshot.
+
+1. **Close Sweet Home 3D completely and install the plugin 0.5.0.** Close every SH3D window (**File → Exit**, or each
+   window's close button; answer for each open home as you wish). Open Task Manager (**Ctrl+Shift+Esc**), click
+   **Details**, and sort by **Name**: no `SweetHome3D.exe` may be left; if one is, select it and click **End task**.
+   Two plugin versions in the plugins folder would both load, so the old file goes first.
+
+   CMD (the first line may say “Could Not Find”: then there is no old file):
+
+   ```
+   del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   PowerShell:
+
+   ```
+   Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   Then start Sweet Home 3D (Start menu → **Sweet Home 3D**) and open a home you have saved: **File → Open…** →
+   `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home does; the steps below say “the home”).
+   Verdict, the listing:
+   - a) a second `Sunroom-*.sh3p` is listed, or the copy failed (delete the extra one the same way and list again)
+   - b) it shows `Sunroom-0.5.0.sh3p` and no other `Sunroom-*.sh3p`, and the home is open
+   - c) something else (write it)
+
+2. **Proportions: Create photo to GPU Photo.** In SH3D's menu bar click **3D view → Create photo…**. In the window, on
+   the row with the **Width** and **Height** boxes, tick **Apply proportions** if it is not ticked, click the list next
+   to it and click **16:9**. Leave Create photo open, or close it with **Close**, as you like. Then click
+   **Tools → GPU Photo…** and wait until the device line names the GPU. Look at the **Size** row: the list after
+   **Proportions** and the two boxes.
+   Verdict:
+   - a) the list says something else (write what it says and the two numbers)
+   - b) the list says 16:9 but the height does not follow it (write the two numbers)
+   - c) the list says **16:9** and the height is the width × 9 ÷ 16 (for a width of 1024, a height of 576)
+
+3. **Date and time: GPU Photo to Create photo.** In GPU Photo, on the **Date, time:** row, click the hour part of the
+   time box and press the **Up arrow** key until it reads 18 (or another hour you remember). Then go to Create photo
+   (**3D view → Create photo…** if it is closed; if it is still open, click its window). In Create photo, move the
+   quality slider to its **third** position or higher: the **Date** and **Time** boxes show from there. Look at the
+   time.
+   Verdict:
+   - a) Create photo shows the same time you set in GPU Photo
+   - b) Create photo shows another time (write both)
+   - c) Create photo shows no Date and Time boxes even at the third position or higher
+
+   Close Create photo, and close GPU Photo with **Close**.
+
+4. **The right-click entry.** Right-click the **3D view** (the 3D picture of the home). Look at the menu: after
+   **Create photo…**, **Create photos at points of view…** and **Create video…**, and before **Export to OBJ format…**.
+   Click **GPU Photo…** in it.
+   Verdict:
+   - a) it is in the menu but somewhere else (write where)
+   - b) **GPU Photo…** is its own entry directly under **Create video…** and above **Export to OBJ format…**, a line
+     between it and each neighbour, and clicking it opens the GPU Photo window
+   - c) it is not in the menu, or clicking it opens nothing
+
+5. **Custom, 2 minutes.** In GPU Photo click **Custom** on the **Quality** row (a number box and “min” follow it), set
+   the box to **2** (select the number, type 2, press **Tab**), leave the size as it is, and click **Render**. Watch
+   the **elapsed** time beside the progress bar and the status line, and note the time it says in “Done in …”.
+   Loading the home comes on top of the 2 minutes of rendering (a few seconds to about 15), and the denoise at the end
+   takes about 2 seconds.
+   Verdict:
+   - a) it stopped by itself, but sooner than 2:00 (write the time)
+   - b) it stopped by itself, but later than 2:45 (write the time)
+   - c) it did not stop by itself, or it failed (write the message)
+   - d) it stopped by itself and said “Done in …” between 2:00 and 2:45
+
+6. **Support file….** In GPU Photo click **Support file…** (at the right of the **Device:** row). A window opens.
+   First read it: it lists the files the zip will hold, and says “Last job: <home>, <time>”. Compare that line with the
+   render you just made in step 5. Tick **Add the last scene** and **Add the last images**: the list grows by the scene's
+   two files and `final.png` and `preview.png`. Click **Save…**. The save window opens: read the suggested name in the
+   file name box, then go to your `Downloads` folder (`C:\Users\Suhayb\Downloads`) and click **Save**. Then click
+   **Save…** again, click the file you just saved in the list (its name goes into the file name box; the suggested
+   name has a new time in it) and click **Save**: it must ask before it replaces the file; click **No** (or
+   **Cancel**).
+   Verdict, the window and the saving:
+   - a) one of these is not so (write which: the Last job line, the name, the save, or the question)
+   - b) the “Last job:” line names the home and the time you started step 5's render, the suggested name is
+     `sunroom-support-<date and time>.zip`, the file saved, and saving it again asked “… already exists. Replace it?”
+     first
+   - c) an error showed instead (write the message)
+
+   Now open the zip's content. The date and time in the file name differ, so these commands take every
+   `sunroom-support-*.zip` in Downloads.
+
+   CMD:
+
+   ```
+   mkdir "%TEMP%\sunroom-support-check"
+   for %f in ("%USERPROFILE%\Downloads\sunroom-support-*.zip") do tar -xf "%f" -C "%TEMP%\sunroom-support-check"
+   dir /s /b "%TEMP%\sunroom-support-check"
+   type "%TEMP%\sunroom-support-check\about.txt"
+   findstr /s /i /m /r /c:"Users\\*Suhayb" "%TEMP%\sunroom-support-check\*.txt" "%TEMP%\sunroom-support-check\*.log" "%TEMP%\sunroom-support-check\*.json"
+   ```
+
+   PowerShell:
+
+   ```
+   New-Item -ItemType Directory -Force "$env:TEMP\sunroom-support-check" | Out-Null
+   Get-ChildItem "$env:USERPROFILE\Downloads\sunroom-support-*.zip" | ForEach-Object { Expand-Archive -Force $_.FullName "$env:TEMP\sunroom-support-check" }
+   Get-ChildItem "$env:TEMP\sunroom-support-check" -Recurse -File | ForEach-Object FullName
+   Get-Content "$env:TEMP\sunroom-support-check\about.txt"
+   Get-ChildItem "$env:TEMP\sunroom-support-check" -Recurse -File -Include *.txt,*.log,*.json | Select-String -SimpleMatch -Pattern 'Users\Suhayb','Users\\Suhayb' -List | ForEach-Object Path
+   ```
+
+   The last command prints the names of the text files that still hold your user folder (written `Users\Suhayb`, or
+   `Users\\Suhayb` in a JSON file): it should print nothing.
+   Verdict, the content:
+   - a) a file the window listed is not in the zip, or one it did not list is (write which)
+   - b) the files are the ones the window listed (`about.txt`, `nvidia-smi.txt`, `logs\renderer-stderr.log`,
+     `logs\plugin.log`, `last-job\...`, with the scene and the images), `about.txt` names the plugin 0.5.0, the renderer,
+     your GPU and “lastJob: <home>-<date>”, and the last command printed nothing
+   - c) the last command printed a file name (write it; do not send that zip to anyone)
+
+   When done, delete the check files. CMD: `rmdir /s /q "%TEMP%\sunroom-support-check"` and
+   `del "%USERPROFILE%\Downloads\sunroom-support-*.zip"`. PowerShell: `Remove-Item -Recurse -Force
+   "$env:TEMP\sunroom-support-check"` and `Remove-Item "$env:USERPROFILE\Downloads\sunroom-support-*.zip"`. Close the
+   support window.
+
+7. **Custom's minutes are remembered.** In GPU Photo click **Custom**, set its box to **3**, click **Render**, wait
+   until the status line says it is rendering (a few seconds), then click **Stop**. The choice is kept when Render is
+   pressed, not when the window closes. Click **Close**, then open **Tools → GPU Photo…** again and look at the
+   **Quality** row. Then look at the file it is kept in.
+
+   CMD:
+
+   ```
+   type "%LOCALAPPDATA%\Sunroom\gpu-photo.properties"
+   ```
+
+   PowerShell:
+
+   ```
+   Get-Content "$env:LOCALAPPDATA\Sunroom\gpu-photo.properties"
+   ```
+
+   Verdict:
+   - a) it opens on another quality, or on Custom with another number (write what it shows)
+   - b) the file is missing or says something else (write it)
+   - c) the dialog opens with **Custom** chosen and **3** in the box, and the file says `quality=custom` and
+     `customMinutes=3`
+
+   Close GPU Photo.
+
+8. **Closing SH3D after only opening GPU Photo.** Close SH3D completely (**File → Exit**; if it asks to save the home
+   because of steps 2 and 3, which changed its photo settings, click **Don't save**), start it again, and open a saved
+   home with **File → Open…**. Touch nothing in the home. Click **Tools → GPU Photo…**, wait until the device line
+   names the GPU, click **Close**, then click **File → Exit**.
+   Verdict:
+   - a) SH3D asked whether to save the home (click **Cancel**, and write whether it also asks when GPU Photo was never
+     opened: **File → Exit** on a freshly opened home)
+   - b) something else (write it)
+   - c) SH3D closed with no question about saving the home

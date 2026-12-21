@@ -66,6 +66,27 @@ class ReasonTest {
   }
 
   @Test
+  void aNumberIsRefusedAsAnArgumentBecauseMessageFormatWouldGroupItsDigits() {
+    assertThrows(IllegalArgumentException.class, () -> Reason.of("exited", "The renderer exited with code 1", 1));
+    assertThrows(IllegalArgumentException.class, () -> Reason.of("exited", "English", Long.valueOf(1)));
+  }
+
+  @Test
+  void anExitCodeShowsAsTheLogWritesItNotDigitGrouped() {
+    int crash = -1073741819;   // 0xC0000005, a Windows access violation, as Java reads the exit code
+
+    Reason beforeHello = Reason.of("exitedBeforeHello", "The renderer exited with code " + crash + " before its hello",
+        String.valueOf(crash));
+    Reason afterHello = Reason.of("exited", "The renderer exited with code " + crash, String.valueOf(crash));
+
+    assertEquals("The renderer exited with code -1073741819 before its hello", text(beforeHello));
+    assertEquals("The renderer exited with code -1073741819", text(afterHello));
+    assertEquals(beforeHello.english(), text(beforeHello));
+    assertEquals("The renderer speaks protocol 1000; this plugin needs protocol 1",
+        text(Reason.of("wrongProtocol", "English", "1000", "1")));
+  }
+
+  @Test
   void aReasonKeepsItsKeyItsArgumentsAndTheEnglishForTheLog() {
     Object[] given = {"60 s"};
     Reason why = Reason.of("noHello", "The renderer sent no hello within 60 s", given);

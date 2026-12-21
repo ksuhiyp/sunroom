@@ -640,7 +640,8 @@ public final class RendererClient implements Renderer {
       } else if (((Hello) message).protocol() != PROTOCOL) {
         int speaks = ((Hello) message).protocol();
         kill(Reason.of("wrongProtocol",
-            "The renderer speaks protocol " + speaks + "; this plugin needs protocol " + PROTOCOL, speaks, PROTOCOL));
+            "The renderer speaks protocol " + speaks + "; this plugin needs protocol " + PROTOCOL,
+            String.valueOf(speaks), String.valueOf(PROTOCOL)));
       } else {
         Hello received = (Hello) message;
         log("Hello: renderer " + received.renderer() + ", LuxCore " + received.luxcore() + ", "
@@ -775,7 +776,7 @@ public final class RendererClient implements Renderer {
       String before = beforeHello ? " before its hello" : "";
       String suffix = beforeHello ? "BeforeHello" : "";
       return code != null
-          ? Reason.of("exited" + suffix, "The renderer exited with code " + code + before, code)
+          ? Reason.of("exited" + suffix, "The renderer exited with code " + code + before, String.valueOf(code))
           : Reason.of("closedOutput" + suffix, "The renderer closed its output" + before);
     }
 

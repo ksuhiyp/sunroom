@@ -462,7 +462,8 @@ class RendererClientTest {
 
     assertTrue(failure.reason().contains("protocol 2"), failure.reason());
     assertEquals("wrongProtocol", failure.why().key());
-    assertTrue(ReasonTest.text(failure.why()).contains("protocol 2"), ReasonTest.text(failure.why()));
+    assertEquals(failure.reason(), ReasonTest.text(failure.why()), "the dialog and the log say the same");
+    assertEquals("The renderer speaks protocol 2; this plugin needs protocol 1", failure.reason());
     assertFalse(client.pid().isPresent(), "the renderer of another version is not kept running");
   }
 

@@ -1194,11 +1194,13 @@ class GpuPhotoControllerTest {
     assertEquals(1, renderer.retones.size(), "final.npz is gone: no retry");
 
     // The renderer exits while the next re-tone waits: the next move starts it again, and the dialog says so.
-    Reason exited = Reason.of("exited", "The renderer exited with code 1", 1);
+    int crash = -1073741819;   // 0xC0000005 as Java reads a Windows exit code: shown as the log writes it
+    Reason exited = Reason.of("exited", "The renderer exited with code " + crash, String.valueOf(crash));
     onEdt(() -> controller.setExposure(2.0));
     renderer.retones.get(1).answer.completeExceptionally(new RendererUnavailableException(exited));
     settle();
-    assertEquals(format("GPU_PHOTO.retoneRendererStopped", format("GPU_PHOTO.why.exited", 1)), state().message());
+    assertEquals(format("GPU_PHOTO.retoneRendererStopped", "The renderer exited with code -1073741819"),
+        state().message());
     assertFalse(state().message().contains("no longer"), "not said to be for good: " + state().message());
     assertTrue(state().message().contains("Move the slider again"), state().message());
     assertEquals(BLUE, rgb(state().image()));

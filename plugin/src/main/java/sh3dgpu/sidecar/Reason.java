@@ -14,7 +14,9 @@ import java.util.List;
  *
  * <p>A sentence the plugin composes takes its figures (a path, a time, a code) as arguments. Text that comes from
  * outside the plugin (an exception's message, the renderer's own error message, a line it wrote) stays English and
- * is the last argument, shown after {@code Details:} in the key's text.
+ * is the last argument, shown after {@code Details:} in the key's text. An argument is text, never a number:
+ * MessageFormat would group the digits of one ({@code -1,073,741,819}) where the log writes {@code -1073741819}, and
+ * an exit code is what a user copies into a search.
  */
 public final class Reason {
   /** The prefix of every key in package.properties. */
@@ -62,11 +64,18 @@ public final class Reason {
    * @param key one of the declared keys, without {@link #PREFIX}
    * @param english the sentence as logs and assertions have it
    * @param arguments the figures of the key's text, and last, the detail from outside the plugin if the text has one
-   * @throws IllegalArgumentException if {@code key} is not declared
+   * @throws IllegalArgumentException if {@code key} is not declared, or an argument is a number (pass
+   *     {@code String.valueOf})
    */
   public static Reason of(String key, String english, Object... arguments) {
     if (!KEYS.contains(key)) {
       throw new IllegalArgumentException("Not a reason key: " + key);
+    }
+    for (Object argument : arguments) {
+      if (argument instanceof Number) {
+        throw new IllegalArgumentException("A number is passed as text, or MessageFormat groups its digits: "
+            + argument);
+      }
     }
     return new Reason(key, english, arguments.clone());
   }

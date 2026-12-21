@@ -47,6 +47,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.ResourceBundle;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
@@ -56,11 +57,19 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import sh3dgpu.WinTestKit.JobRecorder;
+import sh3dgpu.WinTestKit.SpyRenderer;
 import sh3dgpu.exporter.ExportConfig;
+import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.RenderJsonWriter;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
+import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererClient;
+import sh3dgpu.sidecar.RendererMessages.Done;
+import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.SunroomFolders;
 
@@ -141,6 +150,124 @@ class GpuPhotoDialogWinTest {
     assertTrue(deviceLine.contains(hello.luxcore()), "and LuxCore's version: " + deviceLine);
     assertTrue(took <= th02, "device line after " + took + " s, TH-02 is " + th02 + " s");
     assertTrue(onEdt(() -> dialog.renderButton().isEnabled()), "Render is offered once the GPU is known");
+  }
+
+  /** A new user's dialog: Standard, and Custom's minutes at 20 but off until Custom is chosen (BL-031, AC-21-1). */
+  @Test
+  @Tag("AC-21-1")
+  void aNewUserOpensOnStandardWithTheMinutesOff() throws Exception {
+    dialog = build(smallHome(null));   // the dialog's own memory: none is kept
+    open(dialog);
+
+    assertTrue(onEdt(() -> dialog.qualityButton("standard").isSelected()), "Standard is the default quality");
+    for (String other : new String[] {"draft", "high", "custom"}) {
+      assertFalse(onEdt(() -> dialog.qualityButton(other).isSelected()), other + " is not selected");
+    }
+    assertEquals(20, (int) onEdt(() -> (Integer) dialog.minutesSpinner().getValue()), "Custom starts at 20 minutes");
+    assertFalse(onEdt(() -> dialog.minutesSpinner().isEnabled()), "the minutes are off while Custom is not chosen");
+    assertEquals(LABELS.getString("GPU_PHOTO.custom"), onEdt(() -> dialog.qualityButton("custom").getText()));
+    assertTrue(onEdt(() -> dialog.minutesSpinner().getParent() == dialog.qualityButton("custom").getParent()),
+        "the minutes are on the Quality row");
+
+    onEdt(() -> {
+      dialog.qualityButton("custom").doClick();
+      return null;
+    });
+    assertTrue(onEdt(() -> dialog.minutesSpinner().isEnabled()), "choosing Custom turns the minutes on");
+    onEdt(() -> {
+      dialog.qualityButton("high").doClick();
+      return null;
+    });
+    assertFalse(onEdt(() -> dialog.minutesSpinner().isEnabled()), "choosing another quality turns them off");
+  }
+
+  @Test
+  @Tag("AC-21-1")
+  void theDialogOpensOnTheRememberedQuality(@TempDir Path settings) throws Exception {
+    Path file = settings.resolve(QualityMemory.FILE_NAME);
+    new QualityMemory(file).remember(ExportOptions.CUSTOM, 45);
+    dialog = build(smallHome(null), new QualityMemory(file), null);
+    open(dialog);
+
+    assertTrue(onEdt(() -> dialog.qualityButton("custom").isSelected()), "the last quality was Custom");
+    assertFalse(onEdt(() -> dialog.qualityButton("standard").isSelected()));
+    assertEquals(45, (int) onEdt(() -> (Integer) dialog.minutesSpinner().getValue()), "with its 45 minutes");
+    assertTrue(onEdt(() -> dialog.minutesSpinner().isEnabled()), "the minutes are on with Custom");
+  }
+
+  /** Render keeps the quality and the minutes: the next dialog opens on them (BL-031, AC-21-1). */
+  @Test
+  @Tag("AC-21-1")
+  void renderRemembersTheChoice(@TempDir Path settings) throws Exception {
+    Path file = settings.resolve(QualityMemory.FILE_NAME);
+    dialog = build(smallHome(null), new QualityMemory(file), null);
+    open(dialog);
+    waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
+    assertFalse(Files.exists(file), "opening the dialog writes nothing");
+
+    long clicked = System.nanoTime();
+    clickRender(dialog, "custom", 320, 240, 45);
+    waitUntil("the first preview", FIRST_FRAME_LIMIT_S, () -> dialog.previewImage() != null
+        && dialog.stopButton().isEnabled());
+    onEdt(() -> {
+      dialog.stopButton().doClick();
+      return null;
+    });
+    waitUntil("the job is stopped", RENDER_LIMIT_S, () -> dialog.renderButton().isEnabled()
+        && !dialog.stopButton().isEnabled());
+    waitUntilTheRendererIsIdle(clicked);
+
+    QualityMemory next = new QualityMemory(file);
+    assertEquals("custom", next.preset());
+    assertEquals(45, next.minutes());
+  }
+
+  /**
+   * Custom's one minute is a time halt and no sample halt: the job ends done, not stopped, on its time (the renderer
+   * checks it every 0.1 s, protocol section 5), with samples taken and no target in its frames (BL-031, AC-21-1).
+   */
+  @Test
+  @Tag("AC-21-1")
+  void aOneMinuteCustomRenderEndsOnItsTime() throws Exception {
+    SpyRenderer spy = new SpyRenderer(RendererClient.session());
+    dialog = build(smallHome(null), QualityMemory.inMemory(), spy);
+    open(dialog);
+    waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
+
+    long clicked = System.nanoTime();
+    clickRender(dialog, "custom", 320, 240, 1);
+    waitUntil("the render ends", RENDER_LIMIT_S, () -> dialog.renderButton().isEnabled()
+        && !dialog.stopButton().isEnabled());
+    double took = seconds(clicked);
+    String status = onEdt(() -> dialog.statusText());
+    String message = onEdt(() -> dialog.messageText());
+
+    assertEquals(1, spy.jobs.size(), "one job");
+    JobRecorder job = spy.lastJob();
+    JobOutcome outcome = job.awaitFinished(1);
+    assertEquals(JobOutcome.Kind.DONE, outcome.kind(), "the job ended with done: " + outcome + " / " + message);
+    Done done = outcome.done();
+    System.out.printf("Custom 1 minute at 320 x 240: %.2f s from the click; done: samples %d, load %.2f s, render %.2f s, "
+        + "denoise %.2f s, stopped %s; %d frames, targets %s; status \"%s\"%n", took, done.samples(), done.loadS(),
+        done.renderS(), done.denoiseS(), done.stopped(), job.frames.size(), targets(job), status);
+    assertFalse(done.stopped(), "it ran to its halt, nobody stopped it");
+    assertTrue(done.samples() > 0, "samples were taken: " + done.samples());
+    assertFalse(job.frames.isEmpty(), "frames were sent");
+    for (Frame frame : job.frames) {
+      assertEquals(0, frame.target(), "a time halt has no sample target (frame " + frame.seq() + ")");
+    }
+    assertTrue(done.renderS() >= 60, "the render ran its minute: render_s " + done.renderS());
+    assertTrue(done.renderS() < 60 + 10, "and ended on it, within 10 s: render_s " + done.renderS());
+    assertTrue(status.startsWith(MessageFormat.format(LABELS.getString("GPU_PHOTO.done"), "")), status);
+    assertFalse(onEdt(() -> dialog.messageShownAsError()), "no error: " + message);
+  }
+
+  private static String targets(JobRecorder job) {
+    Set<Integer> targets = new TreeSet<Integer>();
+    for (Frame frame : job.frames) {
+      targets.add(frame.target());
+    }
+    return targets.toString();
   }
 
   @Test
@@ -360,6 +487,12 @@ class GpuPhotoDialogWinTest {
     assertFalse(testJobs.startsWith(userJobs), testJobs + " is not in the user's jobs folder " + userJobs);
     Set<Path> testJobsBefore = jobFolders(testJobs);
     Set<Path> userJobsBefore = jobFolders(userJobs);
+    String settingsProperty = System.getProperty(SunroomFolders.SETTINGS_PROPERTY);
+    assertNotNull(settingsProperty, "tools/windows_test.sh sets -D" + SunroomFolders.SETTINGS_PROPERTY);
+    Path testSettings = Paths.get(settingsProperty).toAbsolutePath();
+    Path userSettings = SunroomFolders.root(System.getenv(), System.getProperty("user.home")).toAbsolutePath();
+    assertFalse(testSettings.startsWith(userSettings), testSettings + " is not in the user's Sunroom folder "
+        + userSettings);
     PluginManager manager = new PluginManager(new URL[] {pluginFile()});
     Home home = smallHome(null);
     TestApplication application = onEdt(TestApplication::new);
@@ -390,6 +523,9 @@ class GpuPhotoDialogWinTest {
     waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
     renderUntilTheFirstPreview(dialog, "standard", 1024, 768);
     assertNotNull(RendererClient.session().busyOwner(), "the job still runs when the home closes");
+    Path settingsFile = testSettings.resolve(QualityMemory.FILE_NAME);
+    assertTrue(Files.isRegularFile(settingsFile), "GPU Photo... kept the quality in sunroom.settings: " + settingsFile);
+    assertEquals("standard", new QualityMemory(settingsFile).preset(), "the quality the Render used");
     Set<Path> newTestJobs = jobFolders(testJobs);
     newTestJobs.removeAll(testJobsBefore);
     Set<Path> newUserJobs = jobFolders(userJobs);
@@ -417,15 +553,28 @@ class GpuPhotoDialogWinTest {
 
   // ---- the dialog ----
 
-  /** Builds the dialog and its controller on the event thread, as GPU Photo… does, without showing it. */
+  /**
+   * Builds the dialog and its controller on the event thread, as GPU Photo… does, without showing it. The dialog
+   * keeps no quality (the 5-argument constructor), so no test writes the user's settings.
+   */
   private static GpuPhotoDialog build(Home home) throws Exception {
+    return build(home, null, null);
+  }
+
+  /**
+   * As {@link #build(Home)}, with the {@code memory} the dialog opens on and writes to (null: none is kept) and the
+   * {@code renderer} its controller uses (null: the real session's).
+   */
+  private static GpuPhotoDialog build(Home home, QualityMemory memory, Renderer renderer) throws Exception {
     JobFolders jobs = new JobFolders(OUT.resolve("jobs"), (int) CONFIG.tunable("client.keepJobs"));
     return onEdt(() -> {
       HomeController homeController = new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory());
-      GpuPhotoDialog built = new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS);
+      GpuPhotoDialog built = memory != null
+          ? new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS, memory)
+          : new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS);
       GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), "wintest",
-          RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime,
-          CONFIG, LABELS, built);
+          renderer != null ? renderer : RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater,
+          WORKER, System::nanoTime, CONFIG, LABELS, built);
       built.attach(controller);
       return built;
     });
@@ -464,11 +613,20 @@ class GpuPhotoDialogWinTest {
   }
 
   private static void clickRender(GpuPhotoDialog shown, String preset, int width, int height) throws Exception {
+    clickRender(shown, preset, width, height, null);
+  }
+
+  /** As above, with Custom's minutes set first when {@code minutes} is not null (the quality is then {@code custom}). */
+  private static void clickRender(GpuPhotoDialog shown, String preset, int width, int height, Integer minutes)
+      throws Exception {
     onEdt(() -> {
       shown.keepProportionsBox().setSelected(false);
       shown.widthSpinner().setValue(width);
       shown.heightSpinner().setValue(height);
       shown.qualityButton(preset).doClick();
+      if (minutes != null) {
+        shown.minutesSpinner().setValue(minutes);
+      }
       shown.renderButton().doClick();
       return null;
     });

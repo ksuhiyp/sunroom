@@ -28,9 +28,11 @@
 # the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json and, when there is one, the
 # git-ignored golden/local-scenes.json), sunroom.out (output folder, copied back), sunroom.jobs
 # (sunroom.out/plugin-jobs: where GPU Photo... puts its job folders when a test drives it through SH3D's plugin
-# machinery, so a test never writes into, nor prunes, the user's %LOCALAPPDATA%\Sunroom\jobs) and sunroom.compare
-# (%LOCALAPPDATA%\Sunroom\compare, or -Dsunroom.compare=...: where ComparisonWinTest caches its SunFlow references,
-# kept between runs and never in the jobs folder).
+# machinery, so a test never writes into, nor prunes, the user's %LOCALAPPDATA%\Sunroom\jobs), sunroom.settings
+# (sunroom.out/settings: where GPU Photo... keeps its settings file when a test drives it through SH3D's plugin
+# machinery, so a test never reads, nor writes, the user's %LOCALAPPDATA%\Sunroom\gpu-photo.properties) and
+# sunroom.compare (%LOCALAPPDATA%\Sunroom\compare, or -Dsunroom.compare=...: where ComparisonWinTest caches its
+# SunFlow references, kept between runs and never in the jobs folder).
 #
 # Results: plugin/build/test-results/windowsTest/ (JUnit XML and console.log), plugin/build/windows-out/ (what the
 # tests wrote to sunroom.out). Each scene package a test writes to sunroom.out/packages/<name>/ is also copied to
@@ -61,7 +63,8 @@ while [ $# -gt 0 ]; do
     -D*)
       [[ $1 =~ ^-D([A-Za-z0-9_.-]+)= ]] || die "bad system property (want -Dname=value): $1"
       case ${BASH_REMATCH[1]} in
-        sunroom.golden|sunroom.out|sunroom.jobs|sunroom.wintest.run) die "the script sets ${BASH_REMATCH[1]} itself" ;;
+        sunroom.golden|sunroom.out|sunroom.jobs|sunroom.settings|sunroom.wintest.run)
+          die "the script sets ${BASH_REMATCH[1]} itself" ;;
         sunroom.compare) compare_given=1 ;;
       esac
       [ -z "$(printf %s "$1" | LC_ALL=C tr -d '\040-\176')" ] || die "$1 is not ASCII: javaw would mangle it"
@@ -179,6 +182,7 @@ case ${selected##*.} in ComparisonWinTest|ReferenceRendererWinTest) heap=-Xmx614
     "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6;$sh3d_w\\lib\\yafaray" \
     -Djogamp.gluegen.UseTempJarCache=false -Djava.locale.providers=COMPAT,SPI \
     "-Dsunroom.golden=$stage_w\\golden" "-Dsunroom.out=$stage_w\\out" "-Dsunroom.jobs=$stage_w\\out\\plugin-jobs" \
+    "-Dsunroom.settings=$stage_w\\out\\settings" \
     "-Dsunroom.wintest.run=$run_id" \
     ${properties[@]+"${properties[@]}"} \
     -cp "$sh3d_w\\lib\\*;$sh3d_w\\lib\\java3d-1.6\\*;$stage_w\\lib\\*;$stage_w\\classes" \

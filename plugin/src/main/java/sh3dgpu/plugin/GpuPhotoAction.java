@@ -24,6 +24,7 @@ import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.SunroomFolders;
 import sh3dgpu.ui.GpuPhotoController;
 import sh3dgpu.ui.GpuPhotoDialog;
+import sh3dgpu.ui.QualityMemory;
 
 /**
  * "GPU Photo…" in the Tools menu (UC-04, AC-03-1): opens the home's GPU Photo dialog, or brings it to the front, one
@@ -88,7 +89,10 @@ final class GpuPhotoAction extends PluginAction {
     JobFolders jobs = new JobFolders(SunroomFolders.jobsRoot(System.getenv(), System.getProperty("user.home"),
         System.getProperty(SunroomFolders.JOBS_PROPERTY)), (int) config.tunable("client.keepJobs"));
     String version = plugin.getVersion() != null ? plugin.getVersion() : "";
-    GpuPhotoDialog opened = new GpuPhotoDialog(homeWindow(), home, homeController, config, labels);
+    QualityMemory quality = new QualityMemory(SunroomFolders.settingsRoot(System.getenv(),
+        System.getProperty("user.home"), System.getProperty(SunroomFolders.SETTINGS_PROPERTY))
+        .resolve(QualityMemory.FILE_NAME));   // read now, so a dialog opens on the last choice of any home
+    GpuPhotoDialog opened = new GpuPhotoDialog(homeWindow(), home, homeController, config, labels, quality);
     try {
       GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), version,
           RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater, Worker.INSTANCE,

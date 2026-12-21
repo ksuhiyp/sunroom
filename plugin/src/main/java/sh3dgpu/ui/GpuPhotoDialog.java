@@ -69,10 +69,14 @@ import sh3dgpu.exporter.ExportOptions;
  * what it shows ({@link #show(ViewState)}). Non-modal, one per home (GPU Photo… keeps it), titled
  * "GPU Photo — Sunroom". From top to bottom: the device line; the size, "keep 3D view proportions" and, when the
  * camera's lens changes it, the size the image gets; a line saying so when the lens is the Fisheye, the one lens not
- * rendered yet (the view is rendered with the Default lens); Draft, Standard, High and Ceiling lights; the preview,
- * scaled to fit; Brightness: a slider from -3 to +3 EV in thirds, its value and Auto (back to 0), on while a job runs
- * or a finished image is shown (AC-31-2); the status line; the progress bar with the percentage, the elapsed time and
- * the samples; a message (in an error colour for a failure); Render, Stop, Save…, Use SH3D photo… and Close.
+ * rendered yet (the view is rendered with the Default lens); Draft, Standard, High, Custom (a time in minutes, 1 to
+ * 120, in a spinner that is on only with Custom) and Ceiling lights; the preview, scaled to fit; Brightness: a slider
+ * from -3 to +3 EV in thirds, its value and Auto (back to 0), on while a job runs or a finished image is shown
+ * (AC-31-2); the status line; the progress bar with the percentage, the elapsed time and the samples; a message (in an
+ * error colour for a failure); Render, Stop, Save…, Use SH3D photo… and Close.
+ *
+ * <p>The quality starts as the {@link QualityMemory} says: Standard and 20 minutes for a new user, then the last
+ * quality and minutes a Render used (BL-031, AC-21-1), kept in a small file of Sunroom's, never in the home.
  *
  * <p>Ceiling lights (T3, AC-19-1) starts from the home's setting, a ceiling light colour above 0, as SH3D's photo panel
  * reads it (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/PhotoPanel.java:440), and goes with each
@@ -93,8 +97,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   /** Every key of package.properties this dialog reads, for the plugin's loading test (ruling R-T4c). */
   public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
 
-  /** Plan ruling "Dialog defaults": quality Draft, as in the spec's mock. */
-  private static final String DEFAULT_PRESET = "draft";
   private static final Color ERROR_COLOR = new Color(0xB0, 0x00, 0x20);
   private static final int TICK_MS = 1000;
   private static final Dimension PREVIEW_SIZE = new Dimension(480, 360);
@@ -114,6 +116,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final HomeController homeController;
   private final ExportConfig config;
   private final ResourceBundle labels;
+  /** The quality the dialog opened on and the one each Render keeps for the next dialog. */
+  private final QualityMemory memory;
   /** SH3D's 3D view, whose proportions "keep 3D view proportions" keeps; null if SH3D has none (no Java 3D). */
   private final Component view3D;
   private final ComponentListener view3DListener = new ComponentAdapter() {
@@ -131,6 +135,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final JLabel lensSize = new JLabel(" ");
   private final JLabel lensNotYet = new JLabel(" ");
   private final Map<String, JRadioButton> qualityButtons = new LinkedHashMap<String, JRadioButton>();
+  /** Custom's time budget in minutes; on only while Custom is the quality. */
+  private final JSpinner minutesSpinner;
   private final JCheckBox ceilingLightsBox;
   private final PreviewPanel preview = new PreviewPanel(PREVIEW_SIZE);
   /** The brightness in steps of a third of an EV: the value is EV x 3, -9 to 9. */
@@ -159,6 +165,12 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   /** {@link #show} is moving the slider: its change is the controller's own value, not the user's. */
   private boolean showingBrightness;
 
+  /** The dialog with a quality that is not kept ({@link QualityMemory#inMemory()}): Standard, 20 minutes. */
+  public GpuPhotoDialog(Window owner, Home home, HomeController homeController, ExportConfig config,
+                        ResourceBundle labels) {
+    this(owner, home, homeController, config, labels, QualityMemory.inMemory());
+  }
+
   /**
    * Builds the dialog without showing it. Then {@link #attach} its controller, {@link GpuPhotoController#open()} it
    * and {@link #setVisible show} the dialog.
@@ -168,10 +180,12 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
    * @param homeController SH3D's controller of the home: its 3D view and Use SH3D photo…
    * @param config the packed configuration (the lens's image shape, the JPEG quality)
    * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS}
+   * @param memory the quality (and Custom's minutes) the dialog opens on; each Render writes its choice back
    */
   public GpuPhotoDialog(Window owner, Home home, HomeController homeController, ExportConfig config,
-                        ResourceBundle labels) {
+                        ResourceBundle labels, QualityMemory memory) {
     super(owner, Objects.requireNonNull(labels, "labels").getString(Key.TITLE), ModalityType.MODELESS);
+    this.memory = Objects.requireNonNull(memory, "memory");
     this.home = Objects.requireNonNull(home, "home");
     this.homeController = Objects.requireNonNull(homeController, "homeController");
     this.config = Objects.requireNonNull(config, "config");
@@ -185,10 +199,13 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     keepProportionsBox = new JCheckBox(text(Key.KEEP_PROPORTIONS), true);
     ButtonGroup quality = new ButtonGroup();
     for (Map.Entry<String, String> preset : Key.QUALITIES.entrySet()) {
-      JRadioButton button = new JRadioButton(text(preset.getValue()), preset.getKey().equals(DEFAULT_PRESET));
+      JRadioButton button = new JRadioButton(text(preset.getValue()), preset.getKey().equals(memory.preset()));
       quality.add(button);
       qualityButtons.put(preset.getKey(), button);
     }
+    minutesSpinner = numberSpinner(memory.minutes(), ExportOptions.MIN_CUSTOM_MINUTES,
+        ExportOptions.MAX_CUSTOM_MINUTES, 3);
+    minutesSpinner.setEnabled(ExportOptions.CUSTOM.equals(memory.preset()));
     ceilingLightsBox = new JCheckBox(text(Key.CEILING_LIGHTS), home.getEnvironment().getCeillingLightColor() > 0);
     renderButton = new JButton(text(Key.RENDER_ON_CPU));
     Dimension widestRender = renderButton.getPreferredSize();   // the button keeps its width when its label changes
@@ -319,7 +336,11 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     addRow(content, 1, sizeLabel, row(widthSpinner, new JLabel(text(Key.SIZE_TIMES)), heightSpinner,
         new JLabel(text(Key.SIZE_UNIT)), keepProportionsBox, lensSize));
     addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
+    JLabel minutesLabel = new JLabel(text(Key.CUSTOM_MINUTES));
+    minutesLabel.setLabelFor(minutesSpinner);
     List<Component> qualityRow = new ArrayList<Component>(qualityButtons.values());
+    qualityRow.add(minutesSpinner);
+    qualityRow.add(minutesLabel);
     qualityRow.add(Box.createHorizontalStrut(3 * GAP));   // the box apart from the presets, as in the spec's mock
     qualityRow.add(ceilingLightsBox);
     addRow(content, 3, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
@@ -400,10 +421,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   }
 
   private static JSpinner sizeSpinner(int value) {
-    JSpinner spinner = new JSpinner(new SpinnerNumberModel(side(value), 1, ExportOptions.MAX_IMAGE_SIDE, 1));
+    return numberSpinner(side(value), 1, ExportOptions.MAX_IMAGE_SIDE, 5);
+  }
+
+  /** A spinner of whole numbers from {@code min} to {@code max}, {@code columns} wide; typed digits count at once. */
+  private static JSpinner numberSpinner(int value, int min, int max, int columns) {
+    JSpinner spinner = new JSpinner(new SpinnerNumberModel(value, min, max, 1));
     JSpinner.NumberEditor editor = new JSpinner.NumberEditor(spinner, "#");   // 1024, not 1,024
     JFormattedTextField field = editor.getTextField();
-    field.setColumns(5);
+    field.setColumns(columns);
     if (field.getFormatter() instanceof DefaultFormatter) {
       ((DefaultFormatter) field.getFormatter()).setCommitsOnValidEdit(true);   // typed digits count at once
     }
@@ -463,6 +489,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     if (view3D != null) {
       view3D.addComponentListener(view3DListener);
     }
+    qualityButtons.get(ExportOptions.CUSTOM).addItemListener(
+        event -> minutesSpinner.setEnabled(qualityButtons.get(ExportOptions.CUSTOM).isSelected()));
     renderButton.addActionListener(event -> render());
     stopButton.addActionListener(event -> {
       if (controller != null) {
@@ -509,15 +537,19 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     if (controller == null) {
       return;
     }
-    for (JSpinner side : new JSpinner[] {widthSpinner, heightSpinner}) {
+    for (JSpinner number : new JSpinner[] {widthSpinner, heightSpinner, minutesSpinner}) {
       try {
-        side.commitEdit();
+        number.commitEdit();
       } catch (ParseException invalid) {
         // the spinner keeps its last valid value, which is rendered
       }
     }
     updateLensSize();
-    controller.render(width(), height(), selectedPreset(), ceilingLightsBox.isSelected());
+    String preset = selectedPreset();
+    int minutes = minutes();
+    controller.render(width(), height(), preset, ExportOptions.CUSTOM.equals(preset) ? minutes : 0,
+        ceilingLightsBox.isSelected());
+    memory.remember(preset, minutes);
   }
 
   private void widthChanged() {
@@ -661,13 +693,17 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return ((Number) heightSpinner.getValue()).intValue();
   }
 
+  private int minutes() {
+    return ((Number) minutesSpinner.getValue()).intValue();
+  }
+
   private String selectedPreset() {
     for (Map.Entry<String, JRadioButton> preset : qualityButtons.entrySet()) {
       if (preset.getValue().isSelected()) {
         return preset.getKey();
       }
     }
-    return DEFAULT_PRESET;
+    return QualityMemory.DEFAULT_PRESET;
   }
 
   /** A side the spinners and the exporter accept: 1 to {@link ExportOptions#MAX_IMAGE_SIDE}. */
@@ -746,8 +782,14 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return keepProportionsBox;
   }
 
+  /** The radio button of one of {@link ExportOptions#PRESETS} or of {@link ExportOptions#CUSTOM}. */
   JRadioButton qualityButton(String preset) {
     return qualityButtons.get(preset);
+  }
+
+  /** Custom's time budget, in minutes. */
+  JSpinner minutesSpinner() {
+    return minutesSpinner;
   }
 
   JCheckBox ceilingLightsBox() {
@@ -806,8 +848,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
      */
     static final Map<Camera.Lens, String> LENS_NAMES = lensNames();
     static final String QUALITY_LABEL = add("qualityLabel");
-    /** Each of {@link ExportOptions#PRESETS} and its label, in that order. */
+    /** Each of {@link ExportOptions#PRESETS}, then {@link ExportOptions#CUSTOM}, and its label, in that order. */
     static final Map<String, String> QUALITIES = qualities();
+    /** The unit after Custom's minutes spinner. */
+    static final String CUSTOM_MINUTES = add("customMinutes");
     static final String CEILING_LIGHTS = add("ceilingLights");
     static final String PERCENT = add("percent");
     static final String ELAPSED = add("elapsed");
@@ -838,6 +882,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       for (String preset : ExportOptions.PRESETS) {
         qualities.put(preset, add(preset));   // GPU_PHOTO.draft, GPU_PHOTO.standard, GPU_PHOTO.high
       }
+      qualities.put(ExportOptions.CUSTOM, add(ExportOptions.CUSTOM));   // GPU_PHOTO.custom
       return Collections.unmodifiableMap(qualities);
     }
 

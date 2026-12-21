@@ -22,6 +22,8 @@ import java.util.regex.Pattern;
 public final class SunroomFolders {
   /** The system property naming another jobs folder (an absolute folder), for the tests: see {@code jobsRoot}. */
   public static final String JOBS_PROPERTY = "sunroom.jobs";
+  /** The system property naming another folder for GPU Photo's settings (an absolute folder), for the tests. */
+  public static final String SETTINGS_PROPERTY = "sunroom.settings";
   /** Plan ruling: an export's or a job's folder is {@code <home>-<yyyyMMdd-HHmmss>}. */
   private static final DateTimeFormatter FOLDER_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
   private static final String UNSAVED_HOME = "home";
@@ -65,6 +67,21 @@ public final class SunroomFolders {
       return Paths.get(jobsProperty).toAbsolutePath();
     }
     return jobsRoot(environment, userHome);
+  }
+
+  /**
+   * Where GPU Photo… keeps its settings file ({@code gpu-photo.properties}): the folder named by the system property
+   * {@value #SETTINGS_PROPERTY} when it is set and not empty (made absolute, as {@link #jobsRoot(Map, String, String)}
+   * does), else Sunroom's own folder, {@link #root(Map, String)}. The Windows tests set it to their own output folder
+   * (tools/windows_test.sh), so a test never reads, nor writes, the user's own settings.
+   *
+   * @param settingsProperty the property's value ({@code System.getProperty(SETTINGS_PROPERTY)}), or null
+   */
+  public static Path settingsRoot(Map<String, String> environment, String userHome, String settingsProperty) {
+    if (settingsProperty != null && !settingsProperty.isEmpty()) {
+      return Paths.get(settingsProperty).toAbsolutePath();
+    }
+    return root(environment, userHome);
   }
 
   /** Where the renderer's stderr log goes: {@code <root>/logs}. */

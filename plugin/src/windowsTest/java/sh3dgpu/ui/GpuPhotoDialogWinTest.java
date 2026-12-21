@@ -10,15 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sh3dgpu.WinTestKit.WORKER;
 import static sh3dgpu.WinTestKit.onEdt;
+import static sh3dgpu.WinTestKit.pluginFile;
 import static sh3dgpu.WinTestKit.smallHome;
 
 import com.eteks.sweethome3d.io.DefaultUserPreferences;
 import com.eteks.sweethome3d.model.AspectRatio;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
-import com.eteks.sweethome3d.model.HomeApplication;
-import com.eteks.sweethome3d.model.HomeRecorder;
-import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.plugin.HomePluginController;
 import com.eteks.sweethome3d.plugin.Plugin;
 import com.eteks.sweethome3d.plugin.PluginAction;
@@ -39,7 +37,6 @@ import java.awt.event.WindowListener;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeListener;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URL;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -59,8 +56,6 @@ import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -74,6 +69,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import sh3dgpu.WinTestKit.JobRecorder;
 import sh3dgpu.WinTestKit.SpyRenderer;
+import sh3dgpu.WinTestKit.TestApplication;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.RenderJsonWriter;
@@ -985,41 +981,6 @@ class GpuPhotoDialogWinTest {
     }
     assertEquals(1, open.size(), "open GPU Photo dialogs");
     return open.get(0);
-  }
-
-  /**
-   * A plugin file for {@link PluginManager}, which only reads zip files: ApplicationPlugin.properties from the staged
-   * classes and nothing else, so the plugin's classes are this class path's.
-   */
-  private static URL pluginFile() throws IOException {
-    Path file = OUT.resolve("plugin").resolve("Sunroom-wintest.sh3p");
-    Files.createDirectories(file.getParent());
-    try (InputStream properties = GpuPhotoDialogWinTest.class.getResourceAsStream("/ApplicationPlugin.properties");
-         ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
-      assertNotNull(properties, "ApplicationPlugin.properties among the staged classes");
-      zip.putNextEntry(new ZipEntry("ApplicationPlugin.properties"));
-      byte[] buffer = new byte[8192];
-      for (int read; (read = properties.read(buffer)) != -1; ) {
-        zip.write(buffer, 0, read);
-      }
-      zip.closeEntry();
-    }
-    return file.toUri().toURL();
-  }
-
-  /** The application SH3D would be: it holds the open homes and the user's preferences. */
-  private static final class TestApplication extends HomeApplication {
-    private final UserPreferences preferences = new DefaultUserPreferences();
-
-    @Override
-    public HomeRecorder getHomeRecorder() {
-      return null;
-    }
-
-    @Override
-    public UserPreferences getUserPreferences() {
-      return preferences;
-    }
   }
 
   /**

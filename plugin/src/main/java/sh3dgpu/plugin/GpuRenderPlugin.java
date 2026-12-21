@@ -8,7 +8,8 @@ import java.awt.EventQueue;
 
 /**
  * Entry point named in ApplicationPlugin.properties. SH3D creates one instance per open
- * home and adds the returned actions to its menus: GPU Photo… and Export Render Scene….
+ * home and adds the returned actions to its menus: GPU Photo… and Export Render Scene…. GPU Photo… is also put in the
+ * 3D view's right-click menu, above Export to OBJ format… ({@link ViewPopupEntry}, BL-079).
  * When the home closes, SH3D calls {@link #destroy()}, which closes the home's GPU Photo dialog
  * (a running job is stopped, Review Focus 1).
  */
@@ -22,6 +23,7 @@ public class GpuRenderPlugin extends Plugin {
     if (actions == null) {
       gpuPhoto = new GpuPhotoAction(this);
       actions = new PluginAction[] {gpuPhoto, new ExportSceneAction(this)};
+      ViewPopupEntry.installLater(getHomeController(), gpuPhoto);
     }
     return actions.clone();
   }

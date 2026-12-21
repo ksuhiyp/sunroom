@@ -89,6 +89,24 @@ public final class JobFolders {
    * Links are never followed.
    */
   public void prune() {
+    List<Job> marked = markedJobs(jobsRoot);
+    for (Job old : marked.subList(Math.min(keep, marked.size()), marked.size())) {
+      delete(old.folder);
+    }
+  }
+
+  /**
+   * The newest marked job folder in {@code jobsRoot}, of any home or session, by the order {@link #prune()} keeps
+   * (the marker's time, then the folder name); null when there is none or the folder is missing or unreadable. A
+   * folder without the marker is never the answer. Links are not followed.
+   */
+  public static Path newest(Path jobsRoot) {
+    List<Job> marked = markedJobs(jobsRoot);
+    return marked.isEmpty() ? null : marked.get(0).folder;
+  }
+
+  /** The marked folders of {@code jobsRoot}, newest first; empty when it is missing or unreadable. */
+  private static List<Job> markedJobs(Path jobsRoot) {
     List<Job> marked = new ArrayList<Job>();
     try (DirectoryStream<Path> entries = Files.newDirectoryStream(jobsRoot)) {
       for (Path entry : entries) {
@@ -102,12 +120,10 @@ public final class JobFolders {
         }
       }
     } catch (IOException | RuntimeException noJobs) {
-      return; // no jobs folder yet, or it cannot be read
+      return new ArrayList<Job>(); // no jobs folder yet, or it cannot be read
     }
     Collections.sort(marked, NEWEST_FIRST);
-    for (Job old : marked.subList(Math.min(keep, marked.size()), marked.size())) {
-      delete(old.folder);
-    }
+    return marked;
   }
 
   /** Deletes {@code folder} with everything in it, its marker last; gives up quietly at the first failure. */

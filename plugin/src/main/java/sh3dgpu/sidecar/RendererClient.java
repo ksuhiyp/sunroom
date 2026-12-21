@@ -71,7 +71,8 @@ public final class RendererClient implements Renderer {
   /** Queued after the last line of a process: the writer closes stdin and ends. Compared by identity. */
   private static final String END_OF_INPUT = new String("end of input");
   private static final long EVENTS_IDLE_SECONDS = 60;
-  private static final String LOG_NAME = "renderer-stderr.log";
+  /** The renderer's stderr log, in Sunroom's {@code logs} folder (the support file reads it). */
+  public static final String LOG_NAME = "renderer-stderr.log";
   private static RendererClient session;
 
   private final RendererCommand command;

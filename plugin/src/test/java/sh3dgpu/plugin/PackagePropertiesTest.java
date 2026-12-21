@@ -23,12 +23,14 @@ import org.junit.jupiter.api.Test;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.ui.GpuPhotoController;
 import sh3dgpu.ui.GpuPhotoDialog;
+import sh3dgpu.ui.SupportWindow;
 
 /**
  * {@code package.properties} against the code that reads it, both ways: every text the code asks for is in the file,
  * and the file holds nothing no code asks for. Each reader lists the keys it reads in a {@code LABEL_KEYS} (the
- * controller, the dialog, {@link Reason}, and the two actions). A sentence the plugin composes is a key with its
- * figures as parameters, so a text never moved into the file, or left there unused, is a defect.
+ * controller, the dialog, its Support file window, {@link Reason}, and the two actions). A sentence the plugin
+ * composes is a key with its figures as parameters, so a text never moved into the file, or left there unused, is a
+ * defect.
  */
 class PackagePropertiesTest {
   private static final String FILE = "/sh3dgpu/plugin/package.properties";
@@ -57,6 +59,7 @@ class PackagePropertiesTest {
     List<String> missing = new ArrayList<String>();
     addMissing(missing, "GpuPhotoController", GpuPhotoController.LABEL_KEYS);
     addMissing(missing, "GpuPhotoDialog", GpuPhotoDialog.LABEL_KEYS);
+    addMissing(missing, "SupportWindow", SupportWindow.LABEL_KEYS);
     addMissing(missing, "Reason", Reason.LABEL_KEYS);
     addMissing(missing, "GpuPhotoAction", GpuPhotoAction.LABEL_KEYS);
     addMissing(missing, "ExportSceneAction", ExportSceneAction.LABEL_KEYS);
@@ -69,6 +72,7 @@ class PackagePropertiesTest {
     Set<String> asked = new HashSet<String>();
     asked.addAll(GpuPhotoController.LABEL_KEYS);
     asked.addAll(GpuPhotoDialog.LABEL_KEYS);
+    asked.addAll(SupportWindow.LABEL_KEYS);
     asked.addAll(Reason.LABEL_KEYS);
     asked.addAll(GpuPhotoAction.LABEL_KEYS);
 

@@ -36,8 +36,11 @@ import java.awt.event.WindowEvent;
 import java.awt.event.WindowListener;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeListener;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,14 +53,18 @@ import java.util.Date;
 import java.util.GregorianCalendar;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 import javax.swing.JComboBox;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JSpinner;
@@ -75,12 +82,18 @@ import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.RenderJsonWriter;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
+import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.Reason;
+import sh3dgpu.sidecar.RenderHandle;
+import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.Toned;
+import sh3dgpu.sidecar.RendererUnavailableException;
 import sh3dgpu.sidecar.SunroomFolders;
 
 /**
@@ -854,6 +867,113 @@ class GpuPhotoDialogWinTest {
         CONFIG.threshold("TH-05"), STOP_SLACK_S);
   }
 
+  // ---- Support file… (R7) ----
+
+  /**
+   * Support file… writes a zip whose about.txt holds the dialog's own device line and the renderer's version; with the
+   * two boxes unticked it holds no image. The chooser is the test's, so no file dialog opens; the zip goes to
+   * {@code sunroom.out/support}, and the picture of the window to {@code sunroom.out/support-window.png}.
+   */
+  @Test
+  @Tag("R7")
+  void theSupportButtonWritesAZipWithTheDialogsFacts() throws Exception {
+    String gpuName = hello.devices().get(0).name();
+    dialog = build(smallHome(null));
+    open(dialog);
+    waitUntil("the device line names the GPU", 2 * (long) CONFIG.threshold("TH-02"),
+        () -> dialog.deviceLineText().contains(gpuName));
+    String deviceLine = onEdt(() -> dialog.deviceLineText());
+    Path zip = OUT.resolve("support").resolve("test.zip");
+    Files.createDirectories(zip.getParent());
+    Files.deleteIfExists(zip);
+    onEdt(() -> {
+      dialog.setSupportChooser(parent -> zip);
+      return null;
+    });
+
+    assertTrue(onEdt(() -> dialog.supportButton().isEnabled()), "Support file… is on");
+    assertEquals(LABELS.getString("GPU_PHOTO.supportFile"), onEdt(() -> dialog.supportButton().getText()));
+    onEdt(() -> {
+      dialog.supportButton().doClick();
+      return null;
+    });
+    SupportWindow window = onEdt(() -> dialog.supportWindow());
+    assertNotNull(window, "the button opens the window");
+    waitUntil("the entries are listed", 30, () -> window.listedEntries().contains("about.txt"));
+    assertFalse(onEdt(() -> window.sceneBox().isSelected()));
+    assertFalse(onEdt(() -> window.imagesBox().isSelected()));
+    assertFalse(onEdt(() -> window.listedEntries().contains("last-job/final.png")), "the images box is unticked");
+    writePicture(window, "support-window.png");
+    onEdt(() -> {
+      dialog.supportButton().doClick();   // a second click brings the same window to the front
+      return null;
+    });
+    assertTrue(window == onEdt(() -> dialog.supportWindow()), "one support window");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    waitUntil("the zip is saved", 60, () -> window.messageText().startsWith("Saved to"));
+
+    String about = zipText(zip, "about.txt");
+    System.out.println("support about.txt:\n" + about);
+    assertTrue(about.contains("device: " + deviceLine), "the device line as shown: " + about);
+    assertTrue(about.contains("renderer: " + hello.renderer()), about);
+    assertTrue(about.contains("luxcore: " + hello.luxcore()), about);
+    assertTrue(about.contains("plugin: wintest"), about);
+    assertTrue(about.contains("sh3d: "), about);
+    assertTrue(about.contains("java: ") && about.contains("os: "), about);
+    assertFalse(about.toLowerCase(Locale.ROOT).contains(System.getProperty("user.home").toLowerCase(Locale.ROOT)),
+        "the user's home folder is hidden: " + about);
+    try (ZipFile file = new ZipFile(zip.toFile())) {
+      assertNull(file.getEntry("last-job/final.png"), "no image: the box was not ticked");
+      assertNull(file.getEntry("last-job/preview.png"));
+      assertNotNull(file.getEntry("nvidia-smi.txt"));
+    }
+    onEdt(() -> {
+      dialog.close();
+      return null;
+    });
+    assertFalse(onEdt(() -> window.isDisplayable()), "the support window goes with the dialog");
+  }
+
+  /** A renderer that was never installed: the button is on, and the zip says the renderer did not start. */
+  @Test
+  @Tag("R7")
+  void theSupportButtonWorksWithNoRenderer() throws Exception {
+    dialog = build(smallHome(null), null, new NoRenderer());
+    open(dialog);
+    waitUntil("the renderer is reported missing", 30,
+        () -> dialog.deviceLineText().equals(LABELS.getString("GPU_PHOTO.noRenderer")));
+    Path zip = OUT.resolve("support").resolve("no-renderer.zip");
+    Files.createDirectories(zip.getParent());
+    Files.deleteIfExists(zip);
+    onEdt(() -> {
+      dialog.setSupportChooser(parent -> zip);
+      return null;
+    });
+
+    assertTrue(onEdt(() -> dialog.supportButton().isEnabled()), "Support file… is on without a renderer");
+    onEdt(() -> {
+      dialog.supportButton().doClick();
+      return null;
+    });
+    SupportWindow window = onEdt(() -> dialog.supportWindow());
+    waitUntil("the entries are listed", 30, () -> window.listedEntries().contains("about.txt"));
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    waitUntil("the zip is saved", 60, () -> window.messageText().startsWith("Saved to"));
+
+    String about = zipText(zip, "about.txt");
+    assertTrue(about.contains("renderer: not started"), about);
+    assertTrue(about.contains("luxcore: not started"), about);
+    assertTrue(about.contains("device: " + LABELS.getString("GPU_PHOTO.noRenderer")), about);
+    assertTrue(about.contains("message: "), "the reason the renderer cannot be used: " + about);
+  }
+
   // ---- the dialog ----
 
   /**
@@ -983,23 +1103,45 @@ class GpuPhotoDialogWinTest {
     return open.get(0);
   }
 
+  /** The text of {@code entry} of the zip. */
+  private static String zipText(Path zip, String entry) throws IOException {
+    try (ZipFile file = new ZipFile(zip.toFile())) {
+      assertNotNull(file.getEntry(entry), entry + " is in the zip");
+      try (InputStream in = file.getInputStream(file.getEntry(entry))) {
+        ByteArrayOutputStream read = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        for (int count = in.read(buffer); count >= 0; count = in.read(buffer)) {
+          read.write(buffer, 0, count);
+        }
+        return new String(read.toByteArray(), StandardCharsets.UTF_8);
+      }
+    }
+  }
+
+  /** {@code window} painted from its root pane into {@code sunroom.out/<name>}. */
+  private static void writePicture(JDialog window, String name) throws Exception {
+    BufferedImage painted = onEdt(() -> paint(window));
+    ImageIO.write(painted, "png", OUT.resolve(name).toFile());
+  }
+
+  private static BufferedImage paint(JDialog window) {
+    BufferedImage image = new BufferedImage(window.getRootPane().getWidth(), window.getRootPane().getHeight(),
+        BufferedImage.TYPE_INT_RGB);
+    Graphics2D graphics = image.createGraphics();
+    try {
+      window.getRootPane().paint(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    return image;
+  }
+
   /**
    * The dialog as it looks, for the gate pack: {@code gpu-photo-dialog.png} painted from its root pane (always), and
    * {@code gpu-photo-dialog-screen.png} captured from the screen with its title bar (when the desktop allows it).
    */
   private void writeDialogPictures() throws Exception {
-    BufferedImage painted = onEdt(() -> {
-      BufferedImage image = new BufferedImage(dialog.getRootPane().getWidth(), dialog.getRootPane().getHeight(),
-          BufferedImage.TYPE_INT_RGB);
-      Graphics2D graphics = image.createGraphics();
-      try {
-        dialog.getRootPane().paint(graphics);
-      } finally {
-        graphics.dispose();
-      }
-      return image;
-    });
-    ImageIO.write(painted, "png", OUT.resolve("gpu-photo-dialog.png").toFile());
+    writePicture(dialog, "gpu-photo-dialog.png");
     Rectangle bounds = onEdt(() -> {
       dialog.toFront();
       return dialog.getBounds();
@@ -1026,5 +1168,43 @@ class GpuPhotoDialogWinTest {
 
   private static double seconds(long since) {
     return (System.nanoTime() - since) / 1e9;
+  }
+
+  /** A renderer that is not installed: its hello fails as the client's does, and no job can start. */
+  private static final class NoRenderer implements Renderer {
+    @Override
+    public CompletableFuture<Hello> hello() {
+      CompletableFuture<Hello> failed = new CompletableFuture<Hello>();
+      failed.completeExceptionally(new RendererUnavailableException(Reason.of("notInstalled",
+          "No renderer found: C:\\Sunroom\\renderer does not exist (the install folder)", "C:\\Sunroom\\renderer",
+          "the install folder")));
+      return failed;
+    }
+
+    @Override
+    public RenderHandle render(RenderRequest request, String owner, JobListener listener)
+        throws RendererUnavailableException {
+      throw new RendererUnavailableException(Reason.of("clientClosed", "The renderer client is closed"));
+    }
+
+    @Override
+    public CompletableFuture<Toned> tone(Path job, double exposureEv) {
+      CompletableFuture<Toned> failed = new CompletableFuture<Toned>();
+      failed.completeExceptionally(new IllegalStateException("no renderer"));
+      return failed;
+    }
+
+    @Override
+    public String busyOwner() {
+      return null;
+    }
+
+    @Override
+    public void addBusyListener(Runnable listener) {
+    }
+
+    @Override
+    public void removeBusyListener(Runnable listener) {
+    }
   }
 }

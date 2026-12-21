@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.ui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static sh3dgpu.WinTestKit.onEdt;
+
+import java.awt.Component;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.text.MessageFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.ResourceBundle;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.zip.ZipFile;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import sh3dgpu.sidecar.JobFolders;
+import sh3dgpu.support.SupportFile;
+
+/**
+ * The Support file window on the Windows desktop (R7), over a fixture Sunroom folder, so it needs no renderer: what it
+ * lists with its two boxes, the zip it writes, a failed write, a cancelled chooser, and a close while the write waits
+ * for {@code nvidia-smi}. The window with the GPU Photo dialog's own facts: {@link GpuPhotoDialogWinTest}. Nothing is
+ * written outside the test's temp folder.
+ */
+@Tag("R7")
+class SupportWindowWinTest {
+  private static final ResourceBundle LABELS = ResourceBundle.getBundle("sh3dgpu.plugin.package");
+  private static final String JOB = "Maison-20261222-100000";
+  private static final String SCENE = "Maison.sh3d_render.json";
+  private static final long LIMIT_S = 30;
+
+  @TempDir
+  Path temp;
+
+  private SupportWindow window;
+
+  @AfterEach
+  void closeTheWindow() throws Exception {
+    if (window != null) {
+      onEdt(() -> {
+        window.closeButton().doClick();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void bothBoxesStartUntickedAndTheListFollowsThem() throws Exception {
+    window = open(fixture(), path -> null, "smi");
+
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+    assertFalse(onEdt(() -> window.sceneBox().isSelected()), "the scene is not added until the user says so");
+    assertFalse(onEdt(() -> window.imagesBox().isSelected()), "nor the images");
+    assertEquals(LABELS.getString("GPU_PHOTO.support.addScene"), onEdt(() -> window.sceneBox().getText()));
+    assertEquals(LABELS.getString("GPU_PHOTO.support.addImages"), onEdt(() -> window.imagesBox().getText()));
+
+    onEdt(() -> {
+      window.sceneBox().doClick();
+      return null;
+    });
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log", "last-job/" + SCENE, "last-job/Maison.glb");
+
+    onEdt(() -> {
+      window.imagesBox().doClick();
+      return null;
+    });
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log", "last-job/" + SCENE, "last-job/Maison.glb", "last-job/final.png",
+        "last-job/preview.png");
+
+    onEdt(() -> {
+      window.sceneBox().doClick();
+      window.imagesBox().doClick();
+      return null;
+    });
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+  }
+
+  @Test
+  void saveWritesTheZipTheListNamedAndSaysWhereItWent() throws Exception {
+    Path zip = temp.resolve("out").resolve("support.zip");
+    Files.createDirectories(zip.getParent());
+    AtomicInteger asked = new AtomicInteger();
+    window = open(fixture(), parent -> {
+      asked.incrementAndGet();
+      return zip;
+    }, "the smi text");
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+    onEdt(() -> {
+      window.imagesBox().doClick();
+      return null;
+    });
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log", "last-job/final.png", "last-job/preview.png");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    String saved = MessageFormat.format(LABELS.getString("GPU_PHOTO.support.saved"), zip.toString());
+    waitUntil("the zip is saved", () -> window.messageText().equals(saved));
+
+    assertFalse(onEdt(() -> window.messageShownAsError()));
+    assertTrue(onEdt(() -> window.saveButton().isEnabled()), "Save comes back");
+    assertEquals(1, asked.get(), "the chooser was asked once");
+    List<String> inTheZip = new ArrayList<String>();
+    try (ZipFile file = new ZipFile(zip.toFile())) {
+      file.stream().forEach(entry -> inTheZip.add(entry.getName()));
+      assertEquals("smi: the smi text", text(file, "nvidia-smi.txt"));
+    }
+    assertEquals(Arrays.asList("about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log", "last-job/final.png", "last-job/preview.png"), inTheZip);
+    assertEquals(Collections.<String>emptyList(), tempFiles(zip.getParent()), "no temp file beside the zip");
+  }
+
+  @Test
+  void aFailedWriteIsShownAsAKeyedSentenceWithItsDetailsAndSaveComesBack() throws Exception {
+    Path zip = temp.resolve("no-such-folder").resolve("support.zip");
+    window = open(fixture(), parent -> zip, "smi");
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    waitUntil("the failure is shown", () -> window.messageShownAsError() && !window.writing());
+
+    String message = onEdt(() -> window.messageText());
+    String sentence = MessageFormat.format(LABELS.getString("GPU_PHOTO.support.saveFailed"), "");
+    assertTrue(message.startsWith(sentence), "the keyed sentence, then the Java message: " + message);
+    assertTrue(message.contains("no-such-folder"), "the Java message names what failed: " + message);
+    assertTrue(onEdt(() -> window.saveButton().isEnabled()), "Save comes back, to try another place");
+    assertFalse(Files.exists(zip), "no zip");
+  }
+
+  @Test
+  void aCancelledChooserWritesNothingAndLeavesSaveOn() throws Exception {
+    AtomicInteger asked = new AtomicInteger();
+    window = open(fixture(), parent -> {
+      asked.incrementAndGet();
+      return null;
+    }, "smi");
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+
+    assertEquals(1, asked.get());
+    assertFalse(onEdt(() -> window.writing()));
+    assertTrue(onEdt(() -> window.saveButton().isEnabled()));
+    assertEquals("", onEdt(() -> window.messageText()));
+  }
+
+  /** Close while {@code nvidia-smi} runs: the write stops (no zip, no temp file) and its thread ends. */
+  @Test
+  void closingTheWindowWhileTheWriteWaitsForNvidiaSmiStopsItAndLeavesNothing() throws Exception {
+    Path zip = temp.resolve("support.zip");
+    CountDownLatch smiStarted = new CountDownLatch(1);
+    CountDownLatch smiInterrupted = new CountDownLatch(1);
+    SupportFile.NvidiaSmi hangs = () -> {
+      smiStarted.countDown();
+      try {
+        new CountDownLatch(1).await();   // until the thread is interrupted
+      } catch (InterruptedException cancelled) {
+        smiInterrupted.countDown();
+        throw cancelled;
+      }
+      return "never";
+    };
+    window = open(fixture(), parent -> zip, hangs);
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    assertTrue(smiStarted.await(LIMIT_S, TimeUnit.SECONDS), "the write reached nvidia-smi");
+    assertTrue(onEdt(() -> window.writing()));
+    assertFalse(onEdt(() -> window.saveButton().isEnabled()), "Save is off while the write runs");
+
+    onEdt(() -> {
+      window.closeButton().doClick();
+      return null;
+    });
+
+    assertTrue(smiInterrupted.await(LIMIT_S, TimeUnit.SECONDS), "closing the window interrupted the wait");
+    waitUntilNoSupportThreadRuns();
+    assertFalse(Files.exists(zip), "no zip");
+    assertEquals(Collections.<String>emptyList(), tempFiles(temp), "no temp file");
+  }
+
+  // ---- helpers ----
+
+  /**
+   * A fixture Sunroom folder: both logs, and a last job with its renderer log, the scene package and the two images.
+   */
+  private Fixture fixture() throws IOException {
+    Path logs = Files.createDirectories(temp.resolve("Sunroom").resolve("logs"));
+    Files.write(logs.resolve("renderer-stderr.log"), "renderer says hello\n".getBytes(StandardCharsets.UTF_8));
+    Files.write(logs.resolve("plugin.log"), "plugin line\n".getBytes(StandardCharsets.UTF_8));
+    Path jobs = Files.createDirectories(temp.resolve("Sunroom").resolve("jobs"));
+    Path job = Files.createDirectories(jobs.resolve(JOB));
+    Files.write(job.resolve(JobFolders.MARKER), new byte[0]);
+    Files.write(job.resolve("renderer.log"), "job log\n".getBytes(StandardCharsets.UTF_8));
+    Files.write(job.resolve(SCENE), "{\"gltf\": {\"uri\": \"Maison.glb\"}}".getBytes(StandardCharsets.UTF_8));
+    Files.write(job.resolve("Maison.glb"), new byte[] {'g', 'l', 'T', 'F'});
+    Files.write(job.resolve("final.png"), new byte[] {1, 2, 3});
+    Files.write(job.resolve("preview.png"), new byte[] {4, 5});
+    return new Fixture(logs, jobs);
+  }
+
+  private SupportWindow open(Fixture fixture, Function<Component, Path> chooser, String smiOutput)
+      throws Exception {
+    return open(fixture, chooser, () -> "smi: " + smiOutput);
+  }
+
+  private SupportWindow open(Fixture fixture, Function<Component, Path> chooser,
+                             SupportFile.NvidiaSmi nvidiaSmi) throws Exception {
+    Map<String, String> about = new LinkedHashMap<String, String>();
+    about.put("plugin", "wintest");
+    SupportFile.Inputs inputs = new SupportFile.Inputs(fixture.logs, fixture.jobs, null, about, nvidiaSmi);
+    return onEdt(() -> {
+      SupportWindow opened = new SupportWindow(null, LABELS, inputs, chooser);
+      opened.setVisible(true);
+      return opened;
+    });
+  }
+
+  private static void waitForEntries(SupportWindow shown, String... names) throws Exception {
+    List<String> expected = Arrays.asList(names);
+    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_S);
+    List<String> listed = onEdt(() -> shown.listedEntries());
+    while (!expected.equals(listed)) {
+      assertTrue(System.nanoTime() < limit, "the list is " + expected + " within " + LIMIT_S + " s, is " + listed);
+      Thread.sleep(10);
+      listed = onEdt(() -> shown.listedEntries());
+    }
+  }
+
+  private static void waitUntil(String what, Callable<Boolean> condition) throws Exception {
+    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_S);
+    while (!onEdt(condition)) {
+      assertTrue(System.nanoTime() < limit, what + " within " + LIMIT_S + " s");
+      Thread.sleep(10);
+    }
+  }
+
+  /** The window's two worker threads are daemons named for it: none may be alive once it is closed and done. */
+  private static void waitUntilNoSupportThreadRuns() throws Exception {
+    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_S);
+    while (true) {
+      List<String> alive = new ArrayList<String>();
+      for (Thread thread : Thread.getAllStackTraces().keySet()) {
+        if (thread.getName().startsWith("Sunroom support") && thread.isAlive()) {
+          alive.add(thread.getName());
+        }
+      }
+      if (alive.isEmpty()) {
+        return;
+      }
+      assertTrue(System.nanoTime() < limit, "threads still alive after the window closed: " + alive);
+      Thread.sleep(10);
+    }
+  }
+
+  private static String text(ZipFile file, String entry) throws IOException {
+    assertNotNull(file.getEntry(entry), entry + " is in the zip");
+    try (InputStream in = file.getInputStream(file.getEntry(entry))) {
+      ByteArrayOutputStream read = new ByteArrayOutputStream();
+      byte[] buffer = new byte[4096];
+      for (int count = in.read(buffer); count >= 0; count = in.read(buffer)) {
+        read.write(buffer, 0, count);
+      }
+      return new String(read.toByteArray(), StandardCharsets.UTF_8);
+    }
+  }
+
+  /** The temp files SupportFile.write makes beside the zip: none is left once it has ended. */
+  private static List<String> tempFiles(Path folder) throws IOException {
+    List<String> names = new ArrayList<String>();
+    try (DirectoryStream<Path> files = Files.newDirectoryStream(folder, "support-*.tmp")) {
+      for (Path file : files) {
+        names.add(file.getFileName().toString());
+      }
+    }
+    return names;
+  }
+
+  private static final class Fixture {
+    final Path logs;
+    final Path jobs;
+
+    Fixture(Path logs, Path jobs) {
+      this.logs = logs;
+      this.jobs = jobs;
+    }
+  }
+}

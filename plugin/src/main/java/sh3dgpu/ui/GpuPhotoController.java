@@ -13,8 +13,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.concurrent.CompletableFuture;
@@ -122,6 +124,8 @@ public final class GpuPhotoController {
   private static final boolean DENOISE = true;
   private static final String SEPARATOR = " \u00b7 ";
   private static final String NOTE_SEPARATOR = "; ";
+  /** What the support file says of the renderer and LuxCore versions before (or without) a hello. */
+  private static final String NOT_STARTED = "not started";
   /** Two exposures closer than this are the same: the steps are a third of an EV apart. */
   private static final double SAME_EV = 1e-6;
   /** The job's linear image, which a re-tone tones (protocol section 7): while it is there, a re-tone can work. */
@@ -358,6 +362,24 @@ public final class GpuPhotoController {
       }
       job.over = true;
     }
+  }
+
+  /**
+   * The versions the support file's {@code about.txt} opens with, in this order: {@code plugin}, {@code renderer} and
+   * {@code luxcore} (both {@code not started} while there is no hello, which is also when it failed), {@code sh3d},
+   * {@code java} and {@code os}. Plain English, as the other lines the plugin writes to its logs. On the event thread,
+   * where the hello is kept.
+   */
+  public Map<String, String> supportFacts() {
+    Map<String, String> facts = new LinkedHashMap<String, String>();
+    facts.put("plugin", pluginVersion);
+    facts.put("renderer", hello != null ? hello.renderer() : NOT_STARTED);
+    facts.put("luxcore", hello != null ? hello.luxcore() : NOT_STARTED);
+    facts.put("sh3d", applicationVersion);
+    facts.put("java", System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")");
+    facts.put("os", System.getProperty("os.name") + " " + System.getProperty("os.version") + " ("
+        + System.getProperty("os.arch") + ")");
+    return facts;
   }
 
   /** The image shown: the latest preview, or the final image; null when there is none. What Save writes. */

@@ -27,10 +27,12 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Queue;
 import java.util.ResourceBundle;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -195,6 +197,65 @@ class GpuPhotoControllerTest {
     settle();
     assertEquals(0, export.calls, "render() does nothing without a renderer");
     assertTrue(renderer.renders.isEmpty());
+  }
+
+  // ---- the support file's facts (R7) ----
+
+  @Test
+  void supportFactsSayNotStartedBeforeAHello() throws Exception {
+    onEdt(controller::open);
+
+    Map<String, String> facts = supportFacts();
+
+    assertEquals(Arrays.asList("plugin", "renderer", "luxcore", "sh3d", "java", "os"),
+        new ArrayList<String>(facts.keySet()), "the keys, in the order about.txt lists them");
+    assertEquals("0.3.0", facts.get("plugin"));
+    assertEquals("not started", facts.get("renderer"));
+    assertEquals("not started", facts.get("luxcore"));
+    assertEquals("7.6.1", facts.get("sh3d"));
+    assertEquals(System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")",
+        facts.get("java"));
+    assertEquals(System.getProperty("os.name") + " " + System.getProperty("os.version") + " ("
+        + System.getProperty("os.arch") + ")", facts.get("os"));
+  }
+
+  @Test
+  void supportFactsNameTheRendererAndLuxCoreOfTheHello() throws Exception {
+    open(controller, gpuHello());
+
+    Map<String, String> facts = supportFacts();
+
+    assertEquals("0.11.2", facts.get("renderer"));
+    assertEquals("2.10.1", facts.get("luxcore"));
+  }
+
+  @Test
+  void theSupportFileAboutLinesHoldTheDeviceLineTheStatusAndTheMessageShown() throws Exception {
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new RendererUnavailableException(
+        Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s")));
+    settle();
+
+    Map<String, String> about = GpuPhotoDialog.supportAbout(supportFacts(), state());
+
+    assertEquals("not started", about.get("renderer"), "the renderer never said hello");
+    assertEquals(label("GPU_PHOTO.noRenderer"), about.get("device"));
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")), about.get("message"));
+    assertFalse(about.containsKey("status"), "a blank status is left out");
+    List<String> keys = new ArrayList<String>(about.keySet());
+    assertEquals(Arrays.asList("plugin", "renderer", "luxcore", "sh3d", "java", "os", "device", "message"), keys);
+  }
+
+  @Test
+  void aMessageOfSeveralLinesStaysOneLineInAbout() throws Exception {
+    open(controller, gpuHello());
+    ViewState state = state();
+
+    Map<String, String> about = GpuPhotoDialog.supportAbout(supportFacts(),
+        withMessage(state, "first\r\nsecond\n  third"));
+
+    assertEquals("first | second | third", about.get("message"));
+    assertFalse(GpuPhotoDialog.supportAbout(supportFacts(), null).containsKey("device"), "no state shown yet");
   }
 
   // ---- the status line and the elapsed time (AC-04-3, R-P3) ----
@@ -1560,6 +1621,19 @@ class GpuPhotoControllerTest {
   }
 
   // ---- helpers ----
+
+  private Map<String, String> supportFacts() throws Exception {
+    List<Map<String, String>> facts = new ArrayList<Map<String, String>>();
+    onEdt(() -> facts.add(controller.supportFacts()));
+    return facts.get(0);
+  }
+
+  private static ViewState withMessage(ViewState state, String message) {
+    return new ViewState(state.deviceLine(), state.gpu(), state.renderLabel(), state.statusLine(), state.progress(),
+        state.elapsed(), state.samples(), state.image(), message, state.error(), state.renderEnabled(),
+        state.stopEnabled(), state.saveEnabled(), state.busyElsewhere(), state.exposureEv(),
+        state.exposureEnabled());
+  }
 
   private GpuPhotoController newController(Home home, RecordingView view) {
     return new GpuPhotoController(home, "7.6.1", "0.3.0", renderer, export, jobs, uiQueue::add, this::toWorker,

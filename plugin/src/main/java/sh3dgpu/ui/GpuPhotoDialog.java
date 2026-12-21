@@ -8,6 +8,7 @@ import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeEnvironment;
 import com.eteks.sweethome3d.viewcontroller.HomeController;
 import com.eteks.sweethome3d.viewcontroller.View;
+import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -48,6 +49,7 @@ import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.TimeZone;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
@@ -80,17 +82,21 @@ import javax.swing.text.DefaultFormatter;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.sidecar.PluginLog;
+import sh3dgpu.sidecar.SunroomFolders;
+import sh3dgpu.support.SupportFile;
 
 /**
  * The GPU Photo dialog (spec section 6.1): a thin Swing view of one home's {@link GpuPhotoController}, which decides
  * what it shows ({@link #show(ViewState)}). Non-modal, one per home (GPU Photo… keeps it), titled
- * "GPU Photo — Sunroom". From top to bottom: the device line; the size, the Proportions list and, when the camera's
- * lens changes it, the size the image gets; a line saying so when the lens is the Fisheye, the one lens not rendered
- * yet (the view is rendered with the Default lens); the date and time; Draft, Standard, High, Custom (a time in
- * minutes, 1 to 120, in a spinner that is on only with Custom) and Ceiling lights; the preview, scaled to fit;
- * Brightness: a slider from -3 to +3 EV in thirds, its value and Auto (back to 0), on while a job runs or a finished
- * image is shown (AC-31-2); the status line; the progress bar with the percentage, the elapsed time and the samples; a
- * message (in an error colour for a failure); Render, Stop, Save…, Use SH3D photo… and Close.
+ * "GPU Photo — Sunroom". From top to bottom: the device line, with Support file… at its right (R7: it opens a
+ * {@link SupportWindow}, which writes the support zip; always on, as it is most wanted when the renderer is not); the
+ * size, the Proportions list and, when the camera's lens changes it, the size the image gets; a line saying so when
+ * the lens is the Fisheye, the one lens not rendered yet (the view is rendered with the Default lens); the date and
+ * time; Draft, Standard, High, Custom (a time in minutes, 1 to 120, in a spinner that is on only with Custom) and
+ * Ceiling lights; the preview, scaled to fit; Brightness: a slider from -3 to +3 EV in thirds, its value and Auto (back
+ * to 0), on while a job runs or a finished image is shown (AC-31-2); the status line; the progress bar with the
+ * percentage, the elapsed time and the samples; a message (in an error colour for a failure); Render, Stop, Save…, Use
+ * SH3D photo… and Close.
  *
  * <p>The quality starts as the {@link QualityMemory} says: Standard and 20 minutes for a new user, then the last
  * quality and minutes a Render used (BL-031, AC-21-1), kept in a small file of Sunroom's, never in the home.
@@ -127,6 +133,12 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private static final Dimension PREVIEW_SIZE = new Dimension(480, 360);
   private static final int GAP = 6;
   private static final int BORDER = 10;
+  /**
+   * A device line as a typical machine shows it, for the width the dialog opens with, so that Support file… beside the
+   * line leaves it room (a longer line is cut with an ellipsis, its tooltip holds it all). Never shown.
+   */
+  private static final String TYPICAL_DEVICE_LINE =
+      "NVIDIA GeForce RTX 3070 Ti \u00b7 8 GB \u00b7 driver 621.47 \u00b7 LuxCore 2.10.1 \u00b7 OptiX";
   private static final int BRIGHTNESS_STEPS =
       GpuPhotoController.MAX_EXPOSURE_EV * GpuPhotoController.EXPOSURE_STEPS_PER_EV;
   /** How far right of the home's window the dialog opens, in pixels (SH3D's photo dialog: PhotoPanel:732). */
@@ -202,6 +214,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final JButton saveButton;
   private final JButton useSh3dPhotoButton;
   private final JButton closeButton;
+  /** On the device row, always enabled: the support file is most wanted when the renderer is not there. */
+  private final JButton supportButton;
 
   private GpuPhotoController controller;
   private boolean closed;
@@ -209,6 +223,12 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private boolean saveOffered;
   /** A save runs on its thread: Save is off until it ends. */
   private boolean saving;
+  /** The state {@link #show} was given last, for the support file's lines; null before the first. */
+  private ViewState lastState;
+  /** Asks where the support zip goes; the production file chooser, or a test's. */
+  private Function<Component, Path> supportChooser;
+  /** The open Support file window, or null. */
+  private SupportWindow supportWindow;
   /** {@link #show} is moving the slider: its change is the controller's own value, not the user's. */
   private boolean showingBrightness;
   /** The controls are being set from the home: their listeners must not write the values back. */
@@ -287,6 +307,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     saveButton = new JButton(text(Key.SAVE));
     useSh3dPhotoButton = new JButton(text(Key.USE_SH3D_PHOTO));
     closeButton = new JButton(text(Key.CLOSE));
+    supportButton = new JButton(text(Key.SUPPORT_FILE));
+    supportChooser = SupportWindow.fileChooser(labels);
     autoButton = new JButton(text(Key.AUTO));
     for (JButton waiting : new JButton[] {renderButton, stopButton, saveButton, autoButton}) {
       waiting.setEnabled(false);   // until the controller's first state
@@ -310,7 +332,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     fixWidth(samples, text(Key.SAMPLES, "8888/8888"));
     String widestSide = String.valueOf(ExportOptions.MAX_IMAGE_SIDE);
     fixWidth(lensSize, text(Key.LENS_SIZE, widestSide, widestSide));
-    stretchOnly(deviceLine);
+    stretchOnly(deviceLine, TYPICAL_DEVICE_LINE);
     stretchOnly(statusLine);
     stretchOnly(lensNotYet);
     ticker = new Timer(TICK_MS, event -> {
@@ -343,6 +365,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     if (closed) {
       return;
     }
+    lastState = state;
     deviceLine.setText(state.deviceLine());
     deviceLine.setToolTipText(state.deviceLine());
     renderButton.setText(state.renderLabel());
@@ -414,7 +437,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     sizeLabel.setLabelFor(widthSpinner);
     JLabel proportionsLabel = new JLabel(text(Key.PROPORTIONS_LABEL));
     proportionsLabel.setLabelFor(proportionsList);
-    addRow(content, 0, new JLabel(text(Key.DEVICE_LABEL)), deviceLine);
+    JPanel deviceRow = new JPanel(new BorderLayout(2 * GAP, 0));
+    deviceRow.add(deviceLine, BorderLayout.CENTER);
+    deviceRow.add(supportButton, BorderLayout.LINE_END);
+    addRow(content, 0, new JLabel(text(Key.DEVICE_LABEL)), deviceRow);
     addRow(content, 1, sizeLabel, row(widthSpinner, new JLabel(text(Key.SIZE_TIMES)), heightSpinner,
         new JLabel(text(Key.SIZE_UNIT)), Box.createHorizontalStrut(GAP), proportionsLabel, proportionsList, lensSize));
     addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
@@ -568,8 +594,14 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
    * ellipsis (its tooltip holds it all) instead of pushing the layout out of shape.
    */
   private static void stretchOnly(JLabel label) {
+    stretchOnly(label, "");
+  }
+
+  /** As {@link #stretchOnly(JLabel)}, but the label asks for the width of {@code typical} to start with. */
+  private static void stretchOnly(JLabel label, String typical) {
     int height = label.getPreferredSize().height;
-    label.setPreferredSize(new Dimension(1, height));
+    int width = Math.max(1, label.getFontMetrics(label.getFont()).stringWidth(typical));
+    label.setPreferredSize(new Dimension(width, height));
     label.setMinimumSize(new Dimension(1, height));
   }
 
@@ -640,6 +672,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
         controller.setExposure(0);
       }
     });
+    supportButton.addActionListener(event -> openSupportWindow());
     useSh3dPhotoButton.addActionListener(event -> homeController.createPhoto());
     closeButton.addActionListener(event -> close());
     getRootPane().setDefaultButton(renderButton);
@@ -906,6 +939,54 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     }
   }
 
+  /**
+   * Opens the Support file window for the files, the versions and the state shown now, or brings the open one to the
+   * front (it keeps the lines it was opened with, and a write that is running). The folders are the ones GPU Photo
+   * really uses: Sunroom's {@code logs}, and the jobs folder ({@code -Dsunroom.jobs} when the tests set it).
+   */
+  private void openSupportWindow() {
+    if (supportWindow != null && supportWindow.isDisplayable()) {
+      supportWindow.setVisible(true);
+      supportWindow.toFront();
+      return;
+    }
+    String userHome = System.getProperty("user.home");
+    Map<String, String> facts = controller != null ? controller.supportFacts() : new LinkedHashMap<String, String>();
+    SupportFile.Inputs inputs = new SupportFile.Inputs(SunroomFolders.logsRoot(System.getenv(), userHome),
+        SunroomFolders.jobsRoot(System.getenv(), userHome, System.getProperty(SunroomFolders.JOBS_PROPERTY)),
+        userHome, supportAbout(facts, lastState), SupportFile.systemNvidiaSmi());
+    supportWindow = new SupportWindow(this, labels, inputs, supportChooser);
+    supportWindow.setVisible(true);
+  }
+
+  /**
+   * The lines of the support file's {@code about.txt}: the controller's {@code facts}, then, when the dialog has shown
+   * a state, {@code device} (the device line as shown) and, when they are not blank, {@code status} and
+   * {@code message}. Each value is one line: a line break becomes a vertical bar between spaces.
+   *
+   * @param last the state shown last, or null
+   */
+  static Map<String, String> supportAbout(Map<String, String> facts, ViewState last) {
+    Map<String, String> about = new LinkedHashMap<String, String>(facts);
+    if (last != null) {
+      about.put("device", oneLine(last.deviceLine()));
+      putUnlessBlank(about, "status", last.statusLine());
+      putUnlessBlank(about, "message", last.message());
+    }
+    return about;
+  }
+
+  private static void putUnlessBlank(Map<String, String> about, String key, String text) {
+    String line = text == null ? "" : oneLine(text);
+    if (!line.isEmpty()) {
+      about.put(key, line);
+    }
+  }
+
+  private static String oneLine(String text) {
+    return text.trim().replaceAll("\\s*[\\r\\n]+\\s*", " | ");
+  }
+
   /** The home's file name without its folder and {@code .sh3d}, or the unsaved home's label. */
   private String defaultFileName() {
     String name = home.getName();
@@ -1105,6 +1186,21 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return closeButton;
   }
 
+  /** Support file… on the device row. */
+  JButton supportButton() {
+    return supportButton;
+  }
+
+  /** The open Support file window; null when there is none. */
+  SupportWindow supportWindow() {
+    return supportWindow != null && supportWindow.isDisplayable() ? supportWindow : null;
+  }
+
+  /** Replaces the file chooser the next Support file window asks where to save (a test's: no dialog). */
+  void setSupportChooser(Function<Component, Path> chooser) {
+    supportChooser = Objects.requireNonNull(chooser, "chooser");
+  }
+
   /** The keys of package.properties this dialog reads; {@link #ALL} fills as they are initialised. */
   private static final class Key {
     private static final String PREFIX = "GPU_PHOTO.";
@@ -1145,6 +1241,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String SAVE = add("save");
     static final String USE_SH3D_PHOTO = add("useSh3dPhoto");
     static final String CLOSE = add("close");
+    static final String SUPPORT_FILE = add("supportFile");
     static final String SAVE_TITLE = add("saveTitle");
     static final String PNG_FILES = add("pngFiles");
     static final String JPEG_FILES = add("jpegFiles");

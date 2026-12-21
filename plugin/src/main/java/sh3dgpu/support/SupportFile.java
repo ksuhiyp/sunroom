@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
@@ -17,11 +18,17 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -51,7 +58,7 @@ import sh3dgpu.sidecar.RendererClient;
  * out of the job folder, and no link is followed to a file.
  *
  * <p>Swing-free and slow ({@code nvidia-smi} may take up to {@link #NVIDIA_SMI_TIMEOUT_MS}, the logs and the scene are
- * megabytes): call {@link #write} and {@link #entries} off the event thread.
+ * megabytes): call {@link #write}, {@link #entries} and {@link #lastJob} off the event thread.
  */
 public final class SupportFile {
   /** How much of the end of each {@code .log} goes in: 5 MiB. */
@@ -59,6 +66,9 @@ public final class SupportFile {
   /** How long {@code nvidia-smi} may run before it is killed. */
   public static final long NVIDIA_SMI_TIMEOUT_MS = 10_000;
 
+  /** A job folder's name: {@code <home>-<yyyyMMdd-HHmmss>}, then {@code -2}, {@code -3}… for another in that second. */
+  private static final Pattern JOB_NAME = Pattern.compile("(.+)-(\\d{8}-\\d{6})(?:-\\d+)?");
+  private static final DateTimeFormatter JOB_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
   private static final String HOME_MARK = "~";
   private static final String JOB_FOLDER = "last-job/";
   private static final String SCENE_SUFFIX = ".sh3d_render.json";
@@ -129,6 +139,57 @@ public final class SupportFile {
     /** These inputs with the last job's two images added or not. */
     public Inputs withImages(boolean add) {
       return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, scene, add);
+    }
+  }
+
+  /** The last job as the window names it: its home and the time it began. */
+  public static final class LastJob {
+    private final String home;
+    private final LocalDateTime time;
+
+    public LastJob(String home, LocalDateTime time) {
+      this.home = home;
+      this.time = time;
+    }
+
+    /** The home's name as the job folder spells it (a name with a character a folder cannot hold has {@code _}). */
+    public String home() {
+      return home;
+    }
+
+    /** When the job began, in the time of the machine that ran it. */
+    public LocalDateTime time() {
+      return time;
+    }
+  }
+
+  /**
+   * The last job of {@code inputs}, the one {@link #write} takes its files from, or null when there is none: its home
+   * and the time it began, read from its folder's name ({@code <home>-<yyyyMMdd-HHmmss>}, then {@code -2}… for a
+   * second job in one second) or, for a folder called something else (renamed by hand, or a stamp that is no date), its
+   * name as the home and its marker's time. Reads the jobs folder: call it off the event thread, as {@link #entries}.
+   *
+   * @throws UncheckedIOException if the marker's time of a folder named otherwise cannot be read
+   */
+  public static LastJob lastJob(Inputs inputs) {
+    Path job = JobFolders.newest(inputs.jobsRoot);
+    if (job == null) {
+      return null;
+    }
+    String name = job.getFileName().toString();
+    Matcher parts = JOB_NAME.matcher(name);
+    if (parts.matches()) {
+      try {
+        return new LastJob(parts.group(1), LocalDateTime.parse(parts.group(2), JOB_TIME));
+      } catch (DateTimeParseException noDate) {
+        // 20261399-100000: the marker's time then
+      }
+    }
+    try {
+      FileTime marked = Files.getLastModifiedTime(job.resolve(JobFolders.MARKER), NO_FOLLOW);
+      return new LastJob(name, LocalDateTime.ofInstant(marked.toInstant(), ZoneId.systemDefault()));
+    } catch (IOException unreadable) {
+      throw new UncheckedIOException(unreadable);
     }
   }
 

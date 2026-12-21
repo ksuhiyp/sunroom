@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -34,6 +35,7 @@ import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -49,6 +51,8 @@ import sh3dgpu.support.SupportFile;
  * ({@link SupportFile#entries}, listed again when either box changes), has two boxes, both unticked, that add the last
  * job's scene and its images, and Save…, which asks where to put the zip and writes it. Nothing is sent anywhere: the
  * user sends the file themselves.
+ *
+ * <p>A line under the list names the last job, the one whose files the boxes add: its home and when it began.
  *
  * <p>Modeless, owned by the GPU Photo dialog (it goes with it). Every look at the files and the write run on a thread
  * of their own, as they read megabytes and {@code nvidia-smi} may take 10 s ({@link SupportFile}); their results come
@@ -82,6 +86,8 @@ public final class SupportWindow extends JDialog {
   private final JCheckBox sceneBox;
   private final JCheckBox imagesBox;
   private final JTextArea entriesArea = new JTextArea(LIST_ROWS, COLUMNS);
+  /** Names the last job, whose files the two boxes add; blank until the first listing arrives. */
+  private final JLabel lastJobLine = new JLabel(" ");
   private final JTextArea message = new JTextArea(2, COLUMNS);
   private final Color messageColor;
   private final JButton saveButton;
@@ -156,6 +162,21 @@ public final class SupportWindow extends JDialog {
     };
   }
 
+  /**
+   * The line that names the job the boxes take their files from: its home and the time it began, in {@code locale}'s
+   * medium date and short time, or that there is none.
+   *
+   * @param last the last job, or null
+   */
+  static String lastJobText(ResourceBundle labels, SupportFile.LastJob last, Locale locale) {
+    if (last == null) {
+      return labels.getString(Key.NO_JOB);
+    }
+    String time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
+        .format(last.time());
+    return MessageFormat.format(labels.getString(Key.LAST_JOB), last.home(), time);
+  }
+
   /** {@code sunroom-support-<yyyyMMdd-HHmmss>.zip}. */
   static String defaultFileName(LocalDateTime now) {
     return NAME_START + FILE_TIME.format(now) + ZIP;
@@ -186,15 +207,19 @@ public final class SupportWindow extends JDialog {
     intro.setPreferredSize(new Dimension(width, intro.getPreferredSize().height));
     addRow(content, 0, intro, GridBagConstraints.HORIZONTAL, 0);
     addRow(content, 1, new JScrollPane(entriesArea), GridBagConstraints.BOTH, 1);
-    addRow(content, 2, sceneBox, GridBagConstraints.NONE, 0);
-    addRow(content, 3, imagesBox, GridBagConstraints.NONE, 0);
-    addRow(content, 4, message, GridBagConstraints.HORIZONTAL, 0);
+    int lineHeight = lastJobLine.getPreferredSize().height;   // the width the list gives it; cut with an ellipsis
+    lastJobLine.setPreferredSize(new Dimension(1, lineHeight));
+    lastJobLine.setMinimumSize(new Dimension(1, lineHeight));
+    addRow(content, 2, lastJobLine, GridBagConstraints.HORIZONTAL, 0);
+    addRow(content, 3, sceneBox, GridBagConstraints.NONE, 0);
+    addRow(content, 4, imagesBox, GridBagConstraints.NONE, 0);
+    addRow(content, 5, message, GridBagConstraints.HORIZONTAL, 0);
     JPanel buttons = new JPanel();
     buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
     buttons.add(saveButton);
     buttons.add(Box.createHorizontalGlue());
     buttons.add(closeButton);
-    addRow(content, 5, buttons, GridBagConstraints.HORIZONTAL, 0);
+    addRow(content, 6, buttons, GridBagConstraints.HORIZONTAL, 0);
     return content;
   }
 
@@ -239,22 +264,25 @@ public final class SupportWindow extends JDialog {
     SupportFile.Inputs asked = currentInputs();
     Thread thread = new Thread(() -> {
       List<String> names = null;
+      SupportFile.LastJob last = null;
       Throwable failure = null;
       try {
         names = SupportFile.entries(asked);
+        last = SupportFile.lastJob(asked);
       } catch (Throwable thrown) {   // out of memory included: the list must not stay empty without a word
         failure = thrown;
         PluginLog.session().failure("GPU Photo could not list the support file's entries", thrown);
       }
       List<String> listedNames = names;
+      SupportFile.LastJob lastJob = last;
       Throwable failed = failure;
-      EventQueue.invokeLater(() -> listingEnded(generation, listedNames, failed));
+      EventQueue.invokeLater(() -> listingEnded(generation, listedNames, lastJob, failed));
     }, "Sunroom support list");
     thread.setDaemon(true);
     thread.start();
   }
 
-  private void listingEnded(int generation, List<String> names, Throwable failure) {
+  private void listingEnded(int generation, List<String> names, SupportFile.LastJob last, Throwable failure) {
     if (closed || generation != listing) {
       return;
     }
@@ -265,6 +293,9 @@ public final class SupportWindow extends JDialog {
     listed = Collections.unmodifiableList(names);
     entriesArea.setText(String.join("\n", names));
     entriesArea.setCaretPosition(0);
+    String lastJob = lastJobText(labels, last, Locale.getDefault(Locale.Category.FORMAT));
+    lastJobLine.setText(lastJob);
+    lastJobLine.setToolTipText(lastJob);
     if (!writing) {
       showMessage("", false);   // an earlier failed listing is over
     }
@@ -372,6 +403,11 @@ public final class SupportWindow extends JDialog {
     return listed;
   }
 
+  /** The line that names the last job. */
+  String lastJobText() {
+    return lastJobLine.getText();
+  }
+
   JCheckBox sceneBox() {
     return sceneBox;
   }
@@ -408,6 +444,8 @@ public final class SupportWindow extends JDialog {
 
     static final String TITLE = add("support.title");
     static final String INTRO = add("support.intro");
+    static final String LAST_JOB = add("support.lastJob");
+    static final String NO_JOB = add("support.noJob");
     static final String ADD_SCENE = add("support.addScene");
     static final String ADD_SCENE_TIP = add("support.addSceneTip");
     static final String ADD_IMAGES = add("support.addImages");

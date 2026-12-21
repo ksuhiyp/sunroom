@@ -5,6 +5,7 @@ package sh3dgpu.support;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -21,7 +22,9 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -193,6 +196,62 @@ class SupportFileTest {
     assertTrue(text(entries, "about.txt").contains("lastJob: " + office.getFileName() + "\n"),
         text(entries, "about.txt"));
     assertEquals("office\n", text(entries, "last-job/renderer.log"));
+  }
+
+  // ---- the last job, named in the window ----
+
+  @Test
+  void theLastJobNamesItsHomeAndTheTimeItBegan() throws IOException {
+    job("kitchen", 1);
+    job("Maison", 2);
+
+    SupportFile.LastJob last = SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT)));
+
+    assertEquals("Maison", last.home());
+    assertEquals(NOW, last.time(), "the folder's own stamp, in the time of the machine that made it");
+  }
+
+  @Test
+  void aHomeNameWithDashesAndAJobInTheSameSecondAreParsedFromTheEnd() throws IOException {
+    job("Villa-Rose", 1);
+    job("Villa-Rose", 2);   // the same second: the folder is Villa-Rose-20261221-100000-2
+    assertTrue(Files.isDirectory(jobs().resolve("Villa-Rose-20261221-100000-2")));
+
+    SupportFile.LastJob last = SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT)));
+
+    assertEquals("Villa-Rose", last.home());
+    assertEquals(NOW, last.time());
+  }
+
+  @Test
+  void aMarkedFolderWithAnotherNameIsNamedByItsFolderAndTheMarkersTime() throws IOException {
+    Path odd = Files.createDirectories(jobs().resolve("renamed by hand"));
+    Path marker = Files.createFile(odd.resolve(JobFolders.MARKER));
+    Files.setLastModifiedTime(marker, FileTime.fromMillis(BASE_MS));
+
+    SupportFile.LastJob last = SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT)));
+
+    assertEquals("renamed by hand", last.home());
+    assertEquals(LocalDateTime.ofInstant(Instant.ofEpochMilli(BASE_MS), ZoneId.systemDefault()), last.time());
+  }
+
+  @Test
+  void aStampThatIsNoDateFallsBackToTheMarkersTime() throws IOException {
+    Path odd = Files.createDirectories(jobs().resolve("Maison-20261399-100000"));
+    Path marker = Files.createFile(odd.resolve(JobFolders.MARKER));
+    Files.setLastModifiedTime(marker, FileTime.fromMillis(BASE_MS));
+
+    SupportFile.LastJob last = SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT)));
+
+    assertEquals("Maison-20261399-100000", last.home());
+    assertEquals(LocalDateTime.ofInstant(Instant.ofEpochMilli(BASE_MS), ZoneId.systemDefault()), last.time());
+  }
+
+  @Test
+  void noMarkedJobMeansNoLastJob() throws IOException {
+    assertNull(SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT))), "no jobs folder");
+    Files.createDirectories(jobs().resolve("m2-example7"));   // unmarked: never a job
+    assertNull(SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT))), "only an unmarked folder");
   }
 
   // ---- the home folder ----

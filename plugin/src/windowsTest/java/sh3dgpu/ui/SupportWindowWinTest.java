@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sh3dgpu.WinTestKit.onEdt;
 
 import java.awt.Component;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,6 +19,9 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.MessageFormat;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -30,10 +35,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.zip.ZipFile;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import sh3dgpu.WinTestKit;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.support.SupportFile;
 
@@ -98,6 +105,51 @@ class SupportWindowWinTest {
     });
     waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
         "last-job/renderer.log");
+  }
+
+  /** The last job is named by its home and the time it began, in the machine's own format, not as the folder has it. */
+  @Test
+  void aLineNamesTheLastJobByItsHomeAndTime() throws Exception {
+    window = open(fixture(), path -> null, "smi");
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+
+    String time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+        .format(LocalDateTime.of(2026, 12, 22, 10, 0));
+    String line = onEdt(() -> window.lastJobText());
+    assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.support.lastJob"), "Maison", time), line);
+    assertFalse(line.contains("20261222"), "no raw folder stamp: " + line);
+
+    onEdt(() -> {   // the window with a job and both boxes ticked, as evidence: sunroom.out/support-window-job.png
+      window.sceneBox().doClick();
+      window.imagesBox().doClick();
+      return null;
+    });
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log", "last-job/" + SCENE, "last-job/Maison.glb", "last-job/final.png",
+        "last-job/preview.png");
+    BufferedImage painted = onEdt(() -> {
+      BufferedImage image = new BufferedImage(window.getRootPane().getWidth(), window.getRootPane().getHeight(),
+          BufferedImage.TYPE_INT_RGB);
+      Graphics2D graphics = image.createGraphics();
+      try {
+        window.getRootPane().paint(graphics);
+      } finally {
+        graphics.dispose();
+      }
+      return image;
+    });
+    ImageIO.write(painted, "png", WinTestKit.OUT.resolve("support-window-job.png").toFile());
+  }
+
+  @Test
+  void withNoJobTheLineSaysSoAndTheListHasNoLastJobFiles() throws Exception {
+    Fixture none = fixture();
+    deleteTree(none.jobs.resolve(JOB));
+    window = open(none, path -> null, "smi");
+
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log");
+    assertEquals(LABELS.getString("GPU_PHOTO.support.noJob"), onEdt(() -> window.lastJobText()));
   }
 
   @Test
@@ -290,6 +342,15 @@ class SupportWindowWinTest {
       assertTrue(System.nanoTime() < limit, "threads still alive after the window closed: " + alive);
       Thread.sleep(10);
     }
+  }
+
+  private static void deleteTree(Path folder) throws IOException {
+    try (DirectoryStream<Path> files = Files.newDirectoryStream(folder)) {
+      for (Path file : files) {
+        Files.delete(file);
+      }
+    }
+    Files.delete(folder);
   }
 
   private static String text(ZipFile file, String entry) throws IOException {

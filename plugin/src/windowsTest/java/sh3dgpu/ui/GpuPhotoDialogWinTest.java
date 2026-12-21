@@ -903,6 +903,10 @@ class GpuPhotoDialogWinTest {
     assertFalse(onEdt(() -> window.sceneBox().isSelected()));
     assertFalse(onEdt(() -> window.imagesBox().isSelected()));
     assertFalse(onEdt(() -> window.listedEntries().contains("last-job/final.png")), "the images box is unticked");
+    String lastJob = onEdt(() -> window.lastJobText());
+    String namesAJob = LABELS.getString("GPU_PHOTO.support.lastJob").split("\\{")[0];   // "Last job: "
+    assertTrue(lastJob.equals(LABELS.getString("GPU_PHOTO.support.noJob")) || lastJob.startsWith(namesAJob),
+        "the window names the last job, or says there is none: " + lastJob);
     writePicture(window, "support-window.png");
     onEdt(() -> {
       dialog.supportButton().doClick();   // a second click brings the same window to the front

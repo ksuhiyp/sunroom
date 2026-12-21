@@ -23,7 +23,7 @@
 # classes, the jars they need and the golden scenes into %TEMP%\sunroom-wintest (a plain Windows folder, not a
 # \\wsl.localhost path), and runs ConsoleLauncher with the install's runtime\bin\javaw.exe, SH3D's own launcher
 # options (-Xmx2048m, java3d on java.library.path, ...; lib\yafaray for YafaRay since Plan 3, and -Xmx6144m for the
-# two classes that render the comparison references) and never
+# three classes that render SunFlow's or YafaRay's image) and never
 # -Djava.awt.headless=true. System properties for
 # the tests: sunroom.golden (staged copy of golden/scenes, plus golden/scenes.json and, when there is one, the
 # git-ignored golden/local-scenes.json), sunroom.out (output folder, copied back), sunroom.jobs
@@ -165,8 +165,9 @@ kill_run() {
 # SH3D's launcher options (install/windows/installerLaunch4j-x64.xml:53 and the java3d native libraries); no
 # -Djava.awt.headless. YafaRay's native library and plugins come from lib\yafaray on java.library.path
 # (j3d/YafarayRenderer.java:160-171). The heap is SH3D's own, -Xmx2048m, so an export that needs more fails here first
-# (HeapWinTest); only ComparisonWinTest and ReferenceRendererWinTest, which render SunFlow's and YafaRay's references
-# in the test JVM, get -Xmx6144m when --select names them (Plan 3; bench ran YafaRay at 8 GB, 1.6 GB peak at 1024 px).
+# (HeapWinTest); only ComparisonWinTest, ReferenceRendererWinTest and PresetTimingWinTest (P3-1), which render
+# SunFlow's and YafaRay's images in the test JVM, get -Xmx6144m when --select names them (Plan 3; bench ran YafaRay at
+# 8 GB, 1.6 GB peak at 1024 px; SunFlow level 4 at 1024 px needs 2.7 GB, docs/phase0-results.md).
 # -Dsunroom.wintest.run marks the command line, so a run that overstays --timeout can be found.
 # Started from a terminal, plain `timeout` puts the interop relay in a background process group, where touching the
 # terminal stops it until the limit (seen with cmd.exe, Task 8 review): so --foreground, and stdin from /dev/null
@@ -177,7 +178,7 @@ run_id="sunroom-wintest-$$-$(date +%s%N)"
 log "running ${selected:-every windowsTest class}$([ -n "$selected$include_slow" ] || echo ' (slow tests left out)') in $javaw (at most $limit s)"
 rc=0
 heap=-Xmx2048m
-case ${selected##*.} in ComparisonWinTest|ReferenceRendererWinTest) heap=-Xmx6144m ;; esac
+case ${selected##*.} in ComparisonWinTest|ReferenceRendererWinTest|PresetTimingWinTest) heap=-Xmx6144m ;; esac
 (cd "$stage" && timeout --foreground -k 30 "$limit" "$javaw" "$heap" \
     "-Djava.library.path=$sh3d_w\\lib\\java3d-1.6;$sh3d_w\\lib\\yafaray" \
     -Djogamp.gluegen.UseTempJarCache=false -Djava.locale.providers=COMPAT,SPI \

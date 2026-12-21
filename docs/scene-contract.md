@@ -1036,15 +1036,17 @@ renders each lamp home twice, with the glow and with `--no-glow`, and writes the
 ## 9. Quality presets
 
 `quality.preset` maps to fixed engine stops (AC-21-1). The values live in `config/tunables.json`
-(`presets`); this table mirrors them. They are placeholders until the Phase 0 benchmark (TH-08)
-sets them:
+(`presets`); this table mirrors them. The last two columns are measured: on 22 Dec 2026 on Suhayb's RTX 3070 Ti
+(driver 621.47, renderer 0.12.0, plugin 0.4.3), Example7 through GPU Photo, the median of three first renders of a
+session (Render to the dialog showing "Done": export, scene load, render and denoise), from
+`plugin/build/windows-out/preset-timing.json` (`docs/phase3-log.md`, "P3-1: preset timing"):
 
-| Preset | Halt samples / pixel | Halt time cap | Max path depth | Denoise |
-| --- | --- | --- | --- | --- |
-| `draft` | 16 | 30 s | 8 | on |
-| `standard` | 64 | 120 s | 12 | on |
-| `high` | 128 | 600 s | 16 | on (AC-20-1) |
-| `custom` | the package's, × the night factor at night | the package's, × the night factor at night | the package's | as given |
+| Preset | Halt samples / pixel | Halt time cap | Max path depth | Denoise | Render → image, 1024 × 768 | Render → image, 1024 × 1024 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `draft` | 16 | 30 s | 8 | on | 16.3 s | 17.6 s |
+| `standard` | 64 | 120 s | 12 | on | 20.9 s | 25.9 s |
+| `high` | 128 | 600 s | 16 | on (AC-20-1) | 30.2 s | 37.4 s |
+| `custom` (GPU Photo's Custom: no sample halt, the minutes × 60 s, High's depth) | the package's, × the night factor at night | the package's, × the night factor at night | the package's | as given | not timed | not timed |
 
 Rendering stops at whichever halt comes first. A package whose sun is off takes `render.nightSampleFactor` times the
 halt samples and the halt time, whatever its preset, `custom` included (§13, "Night grain"; 1 since renderer 0.9.0, 2.0 before); the path
@@ -1056,6 +1058,10 @@ Renderer requirement (Phase 0 finding, `docs/phase0-results.md`): when `denoise`
 renderer must give OIDN **albedo and normal** guide passes; colour-only denoising smears
 textures. Phase 0 measured 64 spp + guided OIDN at 18.3 s for Example7 at 1024 px on an
 RTX 3070 Ti, 13.5× SunFlow level 4 on the same PC.
+
+A scene that is reused (the second Render of an unchanged home) skips the 6.4 s load: High takes 24.1 s at
+1024 × 768 and 30.6 s at 1024 × 1024. High at 1024 × 1024 against SunFlow level 4 on the same PC (256.2 s): 6.8 ×,
+under TH-07's 10 ×, and within TH-08's 120 s (AC-21-2, reported, not judged; `docs/phase3-log.md`).
 
 Renderer requirement (Plan 5, UC-20, AC-20-1): the denoised image holds none of the raw film. LuxCore's `INTEL_OIDN` step
 adds `sharpness` × (raw pixel − denoised pixel) back, 0.1 by default, which returned every firefly at a tenth of its

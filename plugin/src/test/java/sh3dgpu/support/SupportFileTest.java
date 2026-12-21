@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
@@ -24,6 +25,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -148,6 +150,31 @@ class SupportFileTest {
 
     assertFalse(entries.containsKey("last-job/scene.glb"), names(entries).toString());
     assertTrue(text(entries, "about.txt").contains("missing: last-job/scene.glb\n"), text(entries, "about.txt"));
+  }
+
+  @Test
+  void aGlbNameNoFileCanHaveIsMissingAndNeverFailsTheZip() throws IOException {
+    // NUL (an InvalidPathException), control characters, a Windows drive-relative name and Windows' reserved characters
+    String[] uris = {"a\\u0000b.glb", "a\\u001fb.glb", "D:secret.glb", "a*b.glb", "a?b.glb", "a|b.glb"};
+    for (String uri : uris) {
+      Path job = job("kitchen-" + Math.abs(uri.hashCode()), 0);
+      Files.write(job.resolve("scene.sh3d_render.json"),
+          ("{\"gltf\":{\"uri\":\"" + uri + "\"}}").getBytes(StandardCharsets.UTF_8));
+      if (uri.startsWith("D:") && File.separatorChar == '/') {
+        Files.write(job.resolve(uri), GLB); // where a colon is no problem, the file is there and still not taken
+      }
+      SupportFile.Inputs inputs = inputs(null, fakeSmi(SMI_OUTPUT)).withScene(true);
+
+      List<String> listed = SupportFile.entries(inputs);
+      Map<String, byte[]> entries = zipOf(inputs);
+
+      assertEquals(listed, names(entries), uri);
+      assertTrue(names(entries).stream().noneMatch(n -> n.endsWith(".glb")), uri + ": " + names(entries));
+      assertTrue(entries.containsKey("last-job/scene.sh3d_render.json"), uri + ": the JSON is still there");
+      assertTrue(text(entries, "about.txt").contains("missing: last-job/*.glb\n"), uri + ": " + text(entries,
+          "about.txt"));
+      deleteTree(job);
+    }
   }
 
   @Test
@@ -463,6 +490,14 @@ class SupportFileTest {
 
   private static List<String> concat(List<String> a, List<String> b) {
     return Stream.concat(a.stream(), b.stream()).collect(Collectors.toList());
+  }
+
+  private static void deleteTree(Path folder) throws IOException {
+    try (Stream<Path> files = Files.walk(folder)) {
+      for (Path file : files.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) {
+        Files.delete(file);
+      }
+    }
   }
 
   /** What is in {@code folder}, by name: what a write left behind. */

@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -62,8 +63,11 @@ public final class SupportFile {
   private static final String JOB_FOLDER = "last-job/";
   private static final String SCENE_SUFFIX = ".sh3d_render.json";
   private static final String GLB_SUFFIX = ".glb";
-  /** The schema's pattern for {@code gltf.uri}: a file name beside the JSON, no folder. */
-  private static final Pattern GLB_URI = Pattern.compile("[^/\\\\]+\\.glb");
+  /**
+   * The schema's pattern for {@code gltf.uri} (a file name beside the JSON, no folder), without what a Windows file
+   * name cannot hold: control characters (NUL too) and {@code : * ? " < > |}, so {@code D:x.glb} is no name.
+   */
+  private static final Pattern GLB_URI = Pattern.compile("[^/\\\\:*?\"<>|\\p{Cntrl}]+\\.glb");
   private static final String ABOUT = "about.txt";
   private static final String NVIDIA_SMI = "nvidia-smi.txt";
   private static final String LOGS = "logs/";
@@ -327,10 +331,25 @@ public final class SupportFile {
     }
     plan.add(JOB_FOLDER + json.getFileName(), json);
     String glb = glbNamedBy(json);
-    if (glb == null) {
+    Path glbFile = glb == null ? null : inside(plan.lastJob, glb);
+    if (glbFile == null) {
       plan.missing.add(JOB_FOLDER + "*" + GLB_SUFFIX);
     } else {
-      plan.add(JOB_FOLDER + glb, plan.lastJob.resolve(glb));
+      plan.add(JOB_FOLDER + glb, glbFile);
+    }
+  }
+
+  /**
+   * {@code name} in {@code folder}, or null when it is not a plain file name there: a name the system's paths refuse,
+   * or one that resolves elsewhere (on Windows {@code D:x.glb} is in drive D's current folder, not in {@code folder}).
+   */
+  private static Path inside(Path folder, String name) {
+    try {
+      Path file = folder.resolve(name);
+      Path fileName = file.getFileName();
+      return fileName != null && name.equals(fileName.toString()) && folder.equals(file.getParent()) ? file : null;
+    } catch (InvalidPathException invalid) {
+      return null;
     }
   }
 

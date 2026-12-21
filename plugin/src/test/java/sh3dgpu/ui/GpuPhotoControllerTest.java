@@ -45,12 +45,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RendererMessages;
 import sh3dgpu.sidecar.RendererMessages.Device;
@@ -58,6 +61,7 @@ import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
 import sh3dgpu.sidecar.RendererUnavailableException;
+import sh3dgpu.sidecar.SunroomFolders;
 
 /**
  * The GPU Photo controller against a {@link ScriptedRenderer} and a fake export, headless in WSL. The {@code ui}
@@ -543,18 +547,22 @@ class GpuPhotoControllerTest {
     assertTrue(state.renderEnabled());
   }
 
-  @Test
-  void anyOtherRendererErrorShowsTheRenderersMessage() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"no-device", "bad-scene", "internal", "something-new"})
+  void eachRendererErrorCodeHasItsOwnText(String code) throws Exception {
     open(controller, gpuHello());
     render();
 
-    renderer.finish(JobOutcome.ofError(new RendererError(RendererError.BAD_SCENE, RendererError.BAD_SCENE,
-        "scene.glb does not match the sha256 of the JSON")));
+    renderer.finish(JobOutcome.ofError(new RendererError(code, code, "the renderer's words")));
     settle();
 
+    String expected = "something-new".equals(code)
+        ? format("GPU_PHOTO.error.unknown", code, "the renderer's words")
+        : format("GPU_PHOTO.error." + camel(code), "the renderer's words");
     assertTrue(state().error());
-    assertEquals(format("GPU_PHOTO.renderFailed", "scene.glb does not match the sha256 of the JSON"),
-        state().message());
+    assertEquals(expected, state().message());
+    assertTrue(state().message().endsWith("Details: the renderer's words"), state().message());
+    assertEquals("something-new".equals(code), state().message().contains(code), state().message());
     assertTrue(state().renderEnabled());
   }
 
@@ -701,6 +709,43 @@ class GpuPhotoControllerTest {
     assertEquals(format("GPU_PHOTO.exportFailed", "There is not enough space on the disk"), state().message());
     assertEquals(format("GPU_PHOTO.failed", "0:00"), state().statusLine());
     assertTrue(state().renderEnabled());
+  }
+
+  @Test
+  void anExportFailureIsASentenceWithItsMessageAfterDetails() throws Exception {
+    export.failure = new IOException("There is not enough space on the disk");
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, "draft", false));
+    settle();
+
+    assertTrue(state().message().endsWith("Details: There is not enough space on the disk"), state().message());
+    assertFalse(state().message().contains("IOException"), "the message, not Throwable.toString()");
+  }
+
+  @Test
+  void anUnexpectedExportFailureGoesWithItsTraceIntoThePluginLog() throws Exception {
+    String before = System.getProperty(SunroomFolders.SETTINGS_PROPERTY);
+    System.setProperty(SunroomFolders.SETTINGS_PROPERTY, temp.resolve("settings").toString());
+    try {
+      export.unexpected = new IllegalStateException("the home has no rooms");
+      open(controller, gpuHello());
+
+      onEdt(() -> controller.render(320, 240, "draft", false));
+      settle();
+    } finally {
+      if (before == null) {
+        System.clearProperty(SunroomFolders.SETTINGS_PROPERTY);
+      } else {
+        System.setProperty(SunroomFolders.SETTINGS_PROPERTY, before);
+      }
+    }
+
+    assertEquals(format("GPU_PHOTO.exportFailed", "the home has no rooms"), state().message());
+    String log = new String(Files.readAllBytes(temp.resolve("settings").resolve(PluginLog.FILE_NAME)),
+        StandardCharsets.UTF_8);
+    assertTrue(log.contains("IllegalStateException: the home has no rooms"), log);
+    assertTrue(log.contains("at sh3dgpu.ui.GpuPhotoControllerTest"), "the trace: " + log);
   }
 
   @Test
@@ -1461,7 +1506,7 @@ class GpuPhotoControllerTest {
     assertEquals("This renderer is version 0.2.0; GPU Photo needs 0.3.0 or later. Update the renderer, then restart "
         + "Sweet Home 3D.", format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"));
     // The renderer's reason says whether the image can no longer be adjusted; the dialog does not say it again.
-    assertEquals("The brightness could not be applied: why", format("GPU_PHOTO.retoneFailed", "why"));
+    assertEquals("The brightness could not be applied. Details: why", format("GPU_PHOTO.retoneFailed", "why"));
     assertEquals("Brightness:", label("GPU_PHOTO.brightnessLabel"));
     assertEquals("+0.3 EV", format("GPU_PHOTO.brightnessValue", "+0.3"));
     assertEquals("Auto", label("GPU_PHOTO.auto"));
@@ -1590,6 +1635,15 @@ class GpuPhotoControllerTest {
     return labels.getString(key);
   }
 
+  /** {@code bad-scene} as {@code badScene}: the keys of package.properties. */
+  private static String camel(String code) {
+    StringBuilder camel = new StringBuilder();
+    for (String word : code.split("-")) {
+      camel.append(camel.length() == 0 ? word : Character.toUpperCase(word.charAt(0)) + word.substring(1));
+    }
+    return camel.toString();
+  }
+
   private static String format(String key, Object... arguments) {
     return MessageFormat.format(labels.getString(key), arguments);
   }
@@ -1669,6 +1723,8 @@ class GpuPhotoControllerTest {
     volatile Path folder;
     volatile boolean ranOnEventThread;
     volatile IOException failure;
+    /** A failure the exporter does not expect (a bug, not a full disk): thrown as it is. */
+    volatile RuntimeException unexpected;
 
     @Override
     public ScenePackage export(HomeSnapshot snapshot, ExportOptions options, Path folder) throws IOException {
@@ -1677,6 +1733,9 @@ class GpuPhotoControllerTest {
       this.options = options;
       this.folder = folder;
       this.ranOnEventThread = EventQueue.isDispatchThread();
+      if (unexpected != null) {
+        throw unexpected;
+      }
       if (failure != null) {
         throw failure;
       }

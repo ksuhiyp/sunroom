@@ -10,6 +10,9 @@ import java.awt.Component;
 import java.awt.EventQueue;
 import java.awt.Window;
 import java.text.MessageFormat;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
 import java.util.concurrent.Executor;
@@ -20,6 +23,7 @@ import javax.swing.SwingUtilities;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
+import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.SunroomFolders;
 import sh3dgpu.ui.GpuPhotoController;
@@ -43,6 +47,10 @@ import sh3dgpu.ui.QualityMemory;
 final class GpuPhotoAction extends PluginAction {
   private static final String BUNDLE = "sh3dgpu.plugin.package";
   private static final String PREFIX = "GPU_PHOTO";
+  private static final String TITLE = PREFIX + ".title";
+  private static final String OPEN_FAILED = PREFIX + ".openFailed";
+  /** The labels this action reads itself, beside the menu properties {@code PluginAction} reads (see its test). */
+  static final List<String> LABEL_KEYS = Collections.unmodifiableList(Arrays.asList(TITLE, OPEN_FAILED));
 
   private final Plugin plugin;
   /** This home's open dialog, or null. Event thread only. */
@@ -66,10 +74,9 @@ final class GpuPhotoAction extends PluginAction {
     try {
       dialog = open(labels);
     } catch (Throwable failure) {   // out of memory included: it must reach the user, and SH3D must keep running
-      failure.printStackTrace();
-      String reason = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
-      JOptionPane.showMessageDialog(homeWindow(), MessageFormat.format(labels.getString(PREFIX + ".openFailed"),
-          reason), labels.getString(PREFIX + ".title"), JOptionPane.ERROR_MESSAGE);
+      PluginLog.session().failure("GPU Photo could not open", failure);
+      JOptionPane.showMessageDialog(homeWindow(), MessageFormat.format(labels.getString(OPEN_FAILED),
+          PluginLog.describe(failure)), labels.getString(TITLE), JOptionPane.ERROR_MESSAGE);
     }
   }
 
@@ -117,7 +124,7 @@ final class GpuPhotoAction extends PluginAction {
    * The worker every home's GPU Photo controller shares: one thread for the whole session, never shut down, so a job
    * that outlives its dialog still ends and its folders are pruned (GpuPhotoController's {@code worker}). Made on
    * first use; a daemon, so it never keeps SH3D from quitting. The controller turns its tasks' failures into
-   * messages; a failure that still escapes one is printed and the thread goes on.
+   * messages; a failure that still escapes one is logged ({@link PluginLog}) and the thread goes on.
    */
   private static final class Worker {
     private static final ExecutorService THREAD = Executors.newSingleThreadExecutor(runnable -> {
@@ -129,7 +136,7 @@ final class GpuPhotoAction extends PluginAction {
       try {
         task.run();
       } catch (Throwable failure) {
-        failure.printStackTrace();
+        PluginLog.session().failure("A GPU Photo task failed on the worker thread", failure);
       }
     });
 

@@ -32,6 +32,7 @@ import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
@@ -276,9 +277,9 @@ public final class GpuPhotoController {
           applicationVersion, pluginVersion, Instant.now(), snapshot.homeName());
     } catch (RuntimeException failure) {
       if (!(failure instanceof IllegalArgumentException)) {
-        failure.printStackTrace();
+        PluginLog.session().failure("GPU Photo could not take the home to render", failure);
       }
-      message = text(Key.EXPORT_FAILED, describe(failure));
+      message = text(Key.EXPORT_FAILED, PluginLog.describe(failure));
       error = true;
       show();
       return;
@@ -387,9 +388,9 @@ public final class GpuPhotoController {
         exported = export.export(snapshot, options, folder);
       } catch (Throwable failure) { // out of memory included: it must reach the user
         if (!(failure instanceof IOException)) {
-          failure.printStackTrace();
+          PluginLog.session().failure("GPU Photo could not export the home", failure);
         }
-        post(() -> notSent(started, Key.FAILED, text(Key.EXPORT_FAILED, describe(failure)), true));
+        post(() -> notSent(started, Key.FAILED, text(Key.EXPORT_FAILED, PluginLog.describe(failure)), true));
         return;
       }
       if (started.stopRequested) {
@@ -409,8 +410,8 @@ public final class GpuPhotoController {
         post(() -> renderUnavailable(started, why));
         return;
       } catch (Throwable failure) {
-        failure.printStackTrace();
-        post(() -> notSent(started, Key.FAILED, text(Key.RENDER_FAILED, describe(failure)), true));
+        PluginLog.session().failure("GPU Photo could not send the render to the renderer", failure);
+        post(() -> notSent(started, Key.FAILED, text(Key.RENDER_FAILED, PluginLog.describe(failure)), true));
         return;
       }
       sent = true;
@@ -596,15 +597,35 @@ public final class GpuPhotoController {
         end(Key.STOPPED, text(Key.STOP_TIMEOUT), false);
         break;
       case ERROR:
-        RendererError failure = outcome.error();
-        end(Key.FAILED, RendererError.OUT_OF_MEMORY.equals(failure.code())
-            ? text(Key.OUT_OF_MEMORY) : text(Key.RENDER_FAILED, failure.message()), true);
+        end(Key.FAILED, rendererErrorText(outcome.error()), true);
         break;
       default: // CRASHED
         end(Key.FAILED, text(Key.CRASHED), true);
         break;
     }
     submit(this::prune);
+  }
+
+  /**
+   * A renderer error as the sentence of its code: out of memory says what to try; the other known codes put the
+   * renderer's own English message after {@code Details:}; a code this plugin does not know is named as well, as the
+   * renderer wrote it ({@link RendererError#code()} would take it for {@code internal}, which tells a support request
+   * less).
+   */
+  private String rendererErrorText(RendererError failure) {
+    String code = failure.rawCode() != null ? failure.rawCode() : failure.code();
+    switch (code) {
+      case RendererError.OUT_OF_MEMORY:
+        return text(Key.OUT_OF_MEMORY);
+      case RendererError.NO_DEVICE:
+        return text(Key.ERROR_NO_DEVICE, failure.message());
+      case RendererError.BAD_SCENE:
+        return text(Key.ERROR_BAD_SCENE, failure.message());
+      case RendererError.INTERNAL:
+        return text(Key.ERROR_INTERNAL, failure.message());
+      default:
+        return text(Key.ERROR_UNKNOWN, code, failure.message());
+    }
   }
 
   /**
@@ -919,19 +940,13 @@ public final class GpuPhotoController {
     if (cause instanceof RendererUnavailableException) {
       return whyText(((RendererUnavailableException) cause).why());
     }
-    String detail = cause != null ? describe(cause) : "no hello";
+    String detail = cause != null ? PluginLog.describe(cause) : "no hello";
     return whyText(Reason.of("failed", "The renderer failed: " + detail, detail));
   }
 
   /** A reason's key in package.properties, filled with its arguments. */
   private String whyText(Reason why) {
     return text(why.labelKey(), why.arguments());
-  }
-
-  /** A failure's message for the user, without a stack trace. */
-  private static String describe(Throwable failure) {
-    String text = failure.getMessage();
-    return text != null && !text.trim().isEmpty() ? text : failure.getClass().getSimpleName();
   }
 
   private void post(Runnable task) {
@@ -980,6 +995,10 @@ public final class GpuPhotoController {
     static final String STOP_TIMEOUT = add("stopTimeout");
     static final String CRASHED = add("crashed");
     static final String OUT_OF_MEMORY = add("outOfMemory");
+    static final String ERROR_NO_DEVICE = add("error.noDevice");
+    static final String ERROR_BAD_SCENE = add("error.badScene");
+    static final String ERROR_INTERNAL = add("error.internal");
+    static final String ERROR_UNKNOWN = add("error.unknown");
     static final String RENDER_FAILED = add("renderFailed");
     static final String EXPORT_FAILED = add("exportFailed");
     static final String FINAL_UNREADABLE = add("finalUnreadable");

@@ -113,9 +113,14 @@ dependencies {
 // scene.glb and scene.sh3d_render.json. tools/windows_test.sh copies the windowsTest packages in.
 val testPackagesDir = layout.buildDirectory.dir("test-packages")
 val schemaExample = rootDir.resolve("../schema/examples/example-home.sh3d_render.json")
+// Where the plugin's own state (its settings file and plugin.log, SunroomFolders.SETTINGS_PROPERTY) goes in the unit and
+// integration tests, so none of them writes the user's Sunroom folder. Emptied before each run.
+val testSettingsDir = layout.buildDirectory.dir("test-settings")
 tasks.test {
     useJUnitPlatform()
     systemProperty("java.awt.headless", "true")
+    systemProperty("sunroom.settings", testSettingsDir.get().asFile.path)
+    doFirst { delete(testSettingsDir) }
     systemProperty("sunroom.configDir", configDir.canonicalPath)
     systemProperty("sunroom.repoRoot", rootDir.resolve("..").canonicalPath)
     systemProperty("sunroom.testPackages", testPackagesDir.get().asFile.path)
@@ -161,6 +166,7 @@ val integrationTestTask = tasks.register<Test>("integrationTest") {
     // Headless like `test`: the test initialises the plugin's Swing classes (GpuPhotoDialog.LABEL_KEYS) but shows
     // nothing, and a WSL DISPLAY without every X library would fail to load AWT's X11 toolkit.
     systemProperty("java.awt.headless", "true")
+    systemProperty("sunroom.settings", testSettingsDir.get().asFile.path)
     inputs.file(sh3p)
     val thresholds = rootDir.resolve("../config/thresholds.json")
     inputs.file(thresholds)

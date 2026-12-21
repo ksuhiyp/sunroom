@@ -79,6 +79,7 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.DefaultFormatter;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
+import sh3dgpu.sidecar.PluginLog;
 
 /**
  * The GPU Photo dialog (spec section 6.1): a thin Swing view of one home's {@link GpuPhotoController}, which decides
@@ -879,7 +880,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       } catch (Throwable thrown) {   // out of memory included: it must reach the user
         failure = thrown;
         if (!(thrown instanceof IOException)) {
-          thrown.printStackTrace();
+          PluginLog.session().failure("GPU Photo could not save the image to " + target, thrown);
         }
       }
       Throwable failed = failure;
@@ -901,7 +902,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     if (failure != null) {
       // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly.
       JOptionPane.showMessageDialog(closed ? getOwner() : this, text(Key.SAVE_FAILED, target.toString(),
-          describe(failure)), getTitle(), JOptionPane.ERROR_MESSAGE);
+          PluginLog.describe(failure)), getTitle(), JOptionPane.ERROR_MESSAGE);
     }
   }
 
@@ -995,12 +996,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
 
   private String text(String key, Object... arguments) {
     return MessageFormat.format(labels.getString(key), arguments);
-  }
-
-  /** A failure's message for the user, without a stack trace. */
-  private static String describe(Throwable failure) {
-    String text = failure.getMessage();
-    return text != null && !text.trim().isEmpty() ? text : failure.getClass().getSimpleName();
   }
 
   // ---- for the Windows test (same package) ----

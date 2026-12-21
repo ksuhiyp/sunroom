@@ -14,6 +14,7 @@ import javax.swing.JComponent;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.Timer;
+import sh3dgpu.sidecar.PluginLog;
 
 /**
  * "GPU Photo…" in the 3D view's right-click menu (BL-079), as its own group directly above "Export to OBJ format…",
@@ -70,7 +71,7 @@ final class ViewPopupEntry {
       try {
         done = installNow(homeController, action);
       } catch (RuntimeException failure) {   // a missing menu entry must never disturb SH3D
-        failure.printStackTrace();
+        PluginLog.session().failure("GPU Photo could not add its entry to the 3D view's menu", failure);
         done = true;
       }
       if (done || --left[0] <= 0) {

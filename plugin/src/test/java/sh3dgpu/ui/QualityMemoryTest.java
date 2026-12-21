@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import sh3dgpu.sidecar.PluginLog;
 
 /**
  * GPU Photo's quality choice, kept in {@code gpu-photo.properties} so the dialog opens on the last one (BL-031,
@@ -88,11 +89,14 @@ class QualityMemoryTest {
   @Test
   void aFileThatCannotBeWrittenIsNotAnError() throws IOException {
     Path directory = Files.createDirectory(folder.resolve(QualityMemory.FILE_NAME));   // a folder where the file goes
-    QualityMemory memory = new QualityMemory(directory);
+    Path logFile = folder.resolve("logs").resolve(PluginLog.FILE_NAME);
+    QualityMemory memory = new QualityMemory(directory, new PluginLog(logFile));
 
     assertDoesNotThrow(() -> memory.remember("custom", 45));
     assertEquals("custom", memory.preset(), "the choice still holds for this session");
     assertEquals(45, memory.minutes());
+    String logged = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
+    assertTrue(logged.contains("GPU Photo could not keep the quality in " + directory), logged);
   }
 
   @Test

@@ -16,6 +16,9 @@ import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
@@ -28,6 +31,7 @@ import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.exporter.ScenePackage;
+import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.SunroomFolders;
 
 /**
@@ -47,6 +51,15 @@ import sh3dgpu.sidecar.SunroomFolders;
 final class ExportSceneAction extends PluginAction {
   private static final String BUNDLE = "sh3dgpu.plugin.package";
   private static final String PREFIX = "EXPORT_RENDER_SCENE";
+  private static final String TITLE = PREFIX + ".title";
+  private static final String CHOOSER_TITLE = PREFIX + ".chooserTitle";
+  private static final String CHOOSER_APPROVE = PREFIX + ".chooserApprove";
+  private static final String DONE_MESSAGE = PREFIX + ".doneMessage";
+  private static final String EMPTY_REPORT = PREFIX + ".emptyReport";
+  private static final String FAILED_MESSAGE = PREFIX + ".failedMessage";
+  /** The labels this action reads, beside the menu properties {@code PluginAction} reads (PackagePropertiesTest). */
+  static final List<String> LABEL_KEYS = Collections.unmodifiableList(
+      Arrays.asList(TITLE, CHOOSER_TITLE, CHOOSER_APPROVE, DONE_MESSAGE, EMPTY_REPORT, FAILED_MESSAGE));
   private static final String PRESET = "standard";
   private static final String DEVICE = "auto";
   private static final boolean DENOISE = true;
@@ -90,7 +103,7 @@ final class ExportSceneAction extends PluginAction {
       setEnabled(false);   // until the export ends: export() enables it again on the event thread
       executor.execute(() -> export(snapshot, options, parent, now, labels));
     } catch (Throwable failure) {   // the snapshot, the chooser, the options or the hand-over: the same message
-      failure.printStackTrace();
+      PluginLog.session().failure("Export Render Scene could not start", failure);
       setEnabled(true);
       showFailure(failure, labels);
     }
@@ -104,12 +117,12 @@ final class ExportSceneAction extends PluginAction {
     try {
       folder = SunroomFolders.createUniqueFolder(parent, snapshot.homeName(), now);
       ScenePackage exported = SceneExporter.export(snapshot, options, folder);
-      String message = MessageFormat.format(labels.getString(PREFIX + ".doneMessage"),
+      String message = MessageFormat.format(labels.getString(DONE_MESSAGE),
           exported.glb().toString(), exported.json().toString(), reportText(exported.report(), labels));
-      report = () -> JOptionPane.showMessageDialog(parentComponent(), message, labels.getString(PREFIX + ".title"),
+      report = () -> JOptionPane.showMessageDialog(parentComponent(), message, labels.getString(TITLE),
           JOptionPane.INFORMATION_MESSAGE);
     } catch (Throwable failure) {   // anything, out of memory included, must reach the user: the executor would drop it
-      failure.printStackTrace();
+      PluginLog.session().failure("Export Render Scene failed", failure);
       deleteIfEmpty(folder);
       report = () -> showFailure(failure, labels);
     } finally {
@@ -126,8 +139,8 @@ final class ExportSceneAction extends PluginAction {
   /** The export failed: one message, whatever failed and wherever. Event thread. */
   private void showFailure(Throwable failure, ResourceBundle labels) {
     JOptionPane.showMessageDialog(parentComponent(),
-        MessageFormat.format(labels.getString(PREFIX + ".failedMessage"), failure.toString()),
-        labels.getString(PREFIX + ".title"), JOptionPane.ERROR_MESSAGE);
+        MessageFormat.format(labels.getString(FAILED_MESSAGE), PluginLog.describe(failure)),
+        labels.getString(TITLE), JOptionPane.ERROR_MESSAGE);
   }
 
   /**
@@ -148,7 +161,7 @@ final class ExportSceneAction extends PluginAction {
   /** One {@code rule.counter: count} line per counter of the export report. */
   private static String reportText(Map<String, Object> report, ResourceBundle labels) {
     if (report.isEmpty()) {
-      return labels.getString(PREFIX + ".emptyReport");
+      return labels.getString(EMPTY_REPORT);
     }
     StringBuilder text = new StringBuilder();
     for (Map.Entry<String, Object> rule : report.entrySet()) {
@@ -167,13 +180,13 @@ final class ExportSceneAction extends PluginAction {
    */
   private Path chooseParent(ResourceBundle labels, Path exportsRoot) {
     JFileChooser chooser = new JFileChooser();
-    chooser.setDialogTitle(labels.getString(PREFIX + ".chooserTitle"));
+    chooser.setDialogTitle(labels.getString(CHOOSER_TITLE));
     chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
     File exports = exportsRoot.toFile();
     if (exports.isDirectory() || exports.mkdirs()) {
       chooser.setCurrentDirectory(exports);
     }
-    if (chooser.showDialog(parentComponent(), labels.getString(PREFIX + ".chooserApprove"))
+    if (chooser.showDialog(parentComponent(), labels.getString(CHOOSER_APPROVE))
         != JFileChooser.APPROVE_OPTION) {
       return null;
     }

@@ -32,6 +32,7 @@ import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
@@ -96,7 +97,7 @@ import sh3dgpu.sidecar.RendererVersion;
 public final class GpuPhotoController {
   /**
    * Every key of package.properties this controller reads, so the plugin's loading test can check each exists
-   * (ruling R-T4c). Unmodifiable.
+   * (ruling R-T4c), except the texts of the renderer's reasons, which {@link Reason#LABEL_KEYS} lists. Unmodifiable.
    */
   public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
   /**
@@ -200,7 +201,7 @@ public final class GpuPhotoController {
    * @param nanoClock the elapsed clock ({@code System::nanoTime})
    * @param config the packed configuration; nothing here reads it in Phase 1 (the renderer applies the preset's
    *     halts, the renderer client the timings), it is part of the plan's signature
-   * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS}
+   * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS} and {@link Reason#LABEL_KEYS}
    * @param view what shows the state
    */
   public GpuPhotoController(Home home, String applicationVersion, String pluginVersion, Renderer renderer,
@@ -404,8 +405,8 @@ public final class GpuPhotoController {
         post(() -> notSent(started, null, null, false)); // the status line names the other home
         return;
       } catch (RendererUnavailableException noRenderer) {
-        String reason = noRenderer.reason();
-        post(() -> renderUnavailable(started, reason));
+        Reason why = noRenderer.why();
+        post(() -> renderUnavailable(started, why));
         return;
       } catch (Throwable failure) {
         failure.printStackTrace();
@@ -535,12 +536,12 @@ public final class GpuPhotoController {
     end(statusKey, why, failed);
   }
 
-  private void renderUnavailable(Job ended, String reason) {
+  private void renderUnavailable(Job ended, Reason why) {
     if (closed || ended != job) {
       return;
     }
-    unavailable = reason;
-    end(null, text(Key.UNAVAILABLE, reason), true);
+    unavailable = whyText(why);
+    end(null, text(Key.UNAVAILABLE, unavailable), true);
   }
 
   private void statusArrived(Job running, Status status) {
@@ -906,16 +907,25 @@ public final class GpuPhotoController {
     return MessageFormat.format(labels.getString(key), arguments);
   }
 
-  /** The renderer's reason for not being usable, in its own words. */
-  private static String reason(Throwable failure) {
+  /**
+   * The renderer's reason for not being usable, as the keyed sentence of package.properties. A failure that is not the
+   * client's own reason is "The renderer failed", with its message as the detail.
+   */
+  private String reason(Throwable failure) {
     Throwable cause = failure;
     while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
       cause = cause.getCause();
     }
     if (cause instanceof RendererUnavailableException) {
-      return ((RendererUnavailableException) cause).reason();
+      return whyText(((RendererUnavailableException) cause).why());
     }
-    return cause != null ? describe(cause) : "no hello";
+    String detail = cause != null ? describe(cause) : "no hello";
+    return whyText(Reason.of("failed", "The renderer failed: " + detail, detail));
+  }
+
+  /** A reason's key in package.properties, filled with its arguments. */
+  private String whyText(Reason why) {
+    return text(why.labelKey(), why.arguments());
   }
 
   /** A failure's message for the user, without a stack trace. */

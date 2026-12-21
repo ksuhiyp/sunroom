@@ -51,6 +51,7 @@ import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RendererMessages;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
@@ -171,17 +172,19 @@ class GpuPhotoControllerTest {
 
   @Test
   void noUsableRendererDisablesRenderAndShowsTheReasonInPlainWords() throws Exception {
-    String reason = "No renderer found: C:\\Users\\me\\AppData\\Local\\Sunroom\\renderer does not exist "
-        + "(the install folder)";
+    String path = "C:\\Users\\me\\AppData\\Local\\Sunroom\\renderer";
+    Reason why = Reason.of("notInstalled", "No renderer found: " + path + " does not exist (the install folder)",
+        path, "the install folder");
     onEdt(controller::open);
-    renderer.hello.completeExceptionally(new RendererUnavailableException(reason));
+    renderer.hello.completeExceptionally(new RendererUnavailableException(why));
     settle();
 
     ViewState state = state();
     assertFalse(state.renderEnabled());
     assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine());
     assertTrue(state.error());
-    assertEquals(format("GPU_PHOTO.unavailable", reason), state.message());
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.notInstalled", path, "the install folder")),
+        state.message());
     assertFalse(state.message().contains("Exception"), "no stack trace: " + state.message());
 
     onEdt(() -> controller.render(320, 240, "draft", false));
@@ -702,17 +705,38 @@ class GpuPhotoControllerTest {
 
   @Test
   void aRendererThatCannotStartForTheRenderDisablesRender() throws Exception {
-    String reason = "The renderer sent no hello within 60 s";
-    renderer.unavailableOnRender = new RendererUnavailableException(reason);
+    renderer.unavailableOnRender = new RendererUnavailableException(
+        Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s"));
     open(controller, gpuHello());
 
     onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
 
     assertTrue(state().error());
-    assertEquals(format("GPU_PHOTO.unavailable", reason), state().message());
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")), state().message());
     assertFalse(state().renderEnabled());
     assertFalse(state().stopEnabled());
+  }
+
+  @Test
+  void anUnavailableRendererShowsTheTranslatedReason() throws Exception {
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new RendererUnavailableException(
+        Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s")));
+    settle();
+
+    assertTrue(state().error());
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")), state().message());
+  }
+
+  @Test
+  void aFailureThatIsNotTheRenderersOwnReasonIsAKeyedSentenceWithItsMessageAsTheDetail() throws Exception {
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new IllegalStateException("the hello pipe broke"));
+    settle();
+
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.failed", "the hello pipe broke")),
+        state().message());
   }
 
   @Test
@@ -1170,11 +1194,11 @@ class GpuPhotoControllerTest {
     assertEquals(1, renderer.retones.size(), "final.npz is gone: no retry");
 
     // The renderer exits while the next re-tone waits: the next move starts it again, and the dialog says so.
-    String exited = "The renderer exited with code 1";
+    Reason exited = Reason.of("exited", "The renderer exited with code 1", 1);
     onEdt(() -> controller.setExposure(2.0));
     renderer.retones.get(1).answer.completeExceptionally(new RendererUnavailableException(exited));
     settle();
-    assertEquals(format("GPU_PHOTO.retoneRendererStopped", exited), state().message());
+    assertEquals(format("GPU_PHOTO.retoneRendererStopped", format("GPU_PHOTO.why.exited", 1)), state().message());
     assertFalse(state().message().contains("no longer"), "not said to be for good: " + state().message());
     assertTrue(state().message().contains("Move the slider again"), state().message());
     assertEquals(BLUE, rgb(state().image()));

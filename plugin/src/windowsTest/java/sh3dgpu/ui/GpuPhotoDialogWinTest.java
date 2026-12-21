@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.ui;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -12,6 +13,7 @@ import static sh3dgpu.WinTestKit.onEdt;
 import static sh3dgpu.WinTestKit.smallHome;
 
 import com.eteks.sweethome3d.io.DefaultUserPreferences;
+import com.eteks.sweethome3d.model.AspectRatio;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeApplication;
@@ -26,6 +28,7 @@ import com.eteks.sweethome3d.viewcontroller.HomeController;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.AWTException;
+import java.awt.Component;
 import java.awt.EventQueue;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -34,6 +37,7 @@ import java.awt.Window;
 import java.awt.event.WindowEvent;
 import java.awt.event.WindowListener;
 import java.awt.image.BufferedImage;
+import java.beans.PropertyChangeListener;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -43,16 +47,26 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.text.MessageFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.GregorianCalendar;
 import java.util.HashSet;
 import java.util.List;
 import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JSpinner;
+import javax.swing.SpinnerDateModel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -274,9 +288,7 @@ class GpuPhotoDialogWinTest {
   void aDraftRenderThroughTheDialogIsPreviewedSavedAtItsSizeAndClosedWithNoJobLeft() throws Exception {
     Home home = smallHome(null);
     int storedWidth = home.getEnvironment().getPhotoWidth();
-    int storedHeight = home.getEnvironment().getPhotoHeight();
     dialog = build(home);
-    boolean modified = home.isModified();
     open(dialog);
     waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
     assertEquals(storedWidth, (int) onEdt(() -> (Integer) dialog.widthSpinner().getValue()),
@@ -284,7 +296,7 @@ class GpuPhotoDialogWinTest {
 
     long clicked = System.nanoTime();
     onEdt(() -> {
-      dialog.keepProportionsBox().setSelected(false);
+      dialog.proportionsList().setSelectedItem(AspectRatio.FREE_RATIO);
       dialog.widthSpinner().setValue(320);
       dialog.heightSpinner().setValue(240);
       dialog.qualityButton("draft").doClick();
@@ -327,9 +339,299 @@ class GpuPhotoDialogWinTest {
     });
     assertFalse(onEdt(() -> dialog.isDisplayable()), "Close disposes the dialog");
     assertNull(RendererClient.session().busyOwner(), "no job runs after Close");
-    assertEquals(modified, home.isModified(), "the home is not modified");
-    assertEquals(storedWidth, home.getEnvironment().getPhotoWidth(), "the stored photo size is left alone");
-    assertEquals(storedHeight, home.getEnvironment().getPhotoHeight(), "the stored photo size is left alone");
+    // The user chose Free, 320 x 240: the home holds it, as after Create photo.
+    assertEquals(AspectRatio.FREE_RATIO, onEdt(() -> home.getEnvironment().getPhotoAspectRatio()));
+    assertEquals(320, (int) onEdt(() -> home.getEnvironment().getPhotoWidth()));
+    assertEquals(240, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()));
+  }
+
+  /**
+   * The dialog opens on the home's own proportions, size and time, as Create photo would show them: the proportions
+   * and the width as stored, the height the proportions give the width (576 for 16:9 at 1024, where 700 is stored), and
+   * the current camera's date and time in the machine's zone (BL-080). Opening writes nothing: the stored height stays.
+   */
+  @Test
+  @Tag("BL-080")
+  void opensWithTheHomesProportionsSizeAndTime() throws Exception {
+    Home home = sixteenByNineHome();
+    dialog = build(home);
+    open(dialog);
+
+    assertEquals(AspectRatio.RATIO_16_9, onEdt(() -> dialog.proportionsList().getSelectedItem()));
+    assertEquals("16:9", onEdt(() -> shownLabel(dialog.proportionsList())), "the ratio as Create photo names it");
+    assertTrue(onEdt(() -> dialog.proportionsList().isEnabled()), "the Default lens leaves the proportions free");
+    assertEquals(1024, (int) onEdt(() -> (Integer) dialog.widthSpinner().getValue()));
+    assertEquals(576, (int) onEdt(() -> (Integer) dialog.heightSpinner().getValue()), "1024 / (16/9), rounded");
+    assertArrayEquals(new int[] {2027, 6, 21, 14, 0}, onEdt(() -> shownDateTime(dialog)), "21 June 2027, 14:00");
+    String dateText = onEdt(() -> ((JSpinner.DefaultEditor) dialog.dateSpinner().getEditor()).getTextField().getText());
+    assertTrue(dateText.contains("2027"), "the date shows its four-digit year: " + dateText);
+    assertEquals(700, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()), "opening writes nothing");
+    assertTrue(onEdt(() -> dialog.dateSpinner().getParent() == dialog.timeSpinner().getParent()),
+        "date and time on one row");
+  }
+
+  /**
+   * What the user changes in GPU Photo goes into the home as Create photo writes it: the proportions and the height
+   * they give, the size with its other side following the proportions, and the current camera's time; the other
+   * camera's time is left alone. SH3D counts each as an unsaved change, as after Create photo.
+   */
+  @Test
+  @Tag("BL-080")
+  void aChangeInGpuPhotoIsWrittenIntoTheHome() throws Exception {
+    Home home = sixteenByNineHome();
+    long topCameraTime = onEdt(() -> home.getTopCamera().getTime());
+    dialog = build(home, homeWindow(home), null, null);
+    open(dialog);
+    assertFalse(onEdt(home::isModified), "opening is no change");
+
+    onEdt(() -> {
+      dialog.proportionsList().setSelectedItem(AspectRatio.RATIO_4_3);
+      return null;
+    });
+    assertEquals(AspectRatio.RATIO_4_3, onEdt(() -> home.getEnvironment().getPhotoAspectRatio()));
+    assertEquals(1024, (int) onEdt(() -> home.getEnvironment().getPhotoWidth()));
+    assertEquals(768, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()), "1024 / (4/3)");
+    assertEquals(768, (int) onEdt(() -> (Integer) dialog.heightSpinner().getValue()));
+
+    onEdt(() -> {
+      dialog.widthSpinner().setValue(1280);
+      return null;
+    });
+    assertEquals(1280, (int) onEdt(() -> home.getEnvironment().getPhotoWidth()));
+    assertEquals(960, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()), "the height follows the width");
+    assertEquals(960, (int) onEdt(() -> (Integer) dialog.heightSpinner().getValue()));
+
+    onEdt(() -> {
+      dialog.heightSpinner().setValue(600);
+      return null;
+    });
+    assertEquals(800, (int) onEdt(() -> home.getEnvironment().getPhotoWidth()), "the width follows the height");
+    assertEquals(600, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()));
+    assertEquals(800, (int) onEdt(() -> (Integer) dialog.widthSpinner().getValue()));
+
+    onEdt(() -> {
+      step(dialog.timeSpinner(), Calendar.HOUR_OF_DAY);   // the up arrow with the caret on the hour
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 6, 21, 15, 0, 0},
+        onEdt(() -> PhotoSettings.dateTimeFields(home.getCamera().getTime())), "one hour later");
+    onEdt(() -> {
+      step(dialog.dateSpinner(), Calendar.DAY_OF_MONTH);
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 6, 22, 15, 0, 0},
+        onEdt(() -> PhotoSettings.dateTimeFields(home.getCamera().getTime())), "one day later");
+    assertEquals(topCameraTime, (long) onEdt(() -> home.getTopCamera().getTime()), "the other camera's time");
+    assertTrue(onEdt(home::isModified), "SH3D marks the changes as unsaved, as after Create photo "
+        + "(HomeController:693-731)");
+  }
+
+  /**
+   * A change made to the home elsewhere (an open Create photo, the aerial view or the virtual visitor chosen) shows in
+   * GPU Photo, which writes nothing back: the stored height stays what it was. Once closed, the dialog no longer
+   * follows the home.
+   */
+  @Test
+  @Tag("BL-080")
+  void aChangeToTheHomeShowsInGpuPhoto() throws Exception {
+    Home home = sixteenByNineHome();   // the virtual visitor at 21 June 2027, 14:00
+    onEdt(() -> {
+      home.getTopCamera().setTime(PhotoSettings.cameraTime(2027, 1, 10, 9, 30, 0));
+      home.setCamera(home.getTopCamera());
+      return null;
+    });
+    dialog = build(home);
+    open(dialog);
+    assertArrayEquals(new int[] {2027, 1, 10, 9, 30}, onEdt(() -> shownDateTime(dialog)), "the aerial view's time");
+
+    onEdt(() -> {
+      home.getEnvironment().setPhotoAspectRatio(AspectRatio.SQUARE_RATIO);
+      return null;
+    });
+    assertEquals(AspectRatio.SQUARE_RATIO, onEdt(() -> dialog.proportionsList().getSelectedItem()));
+    assertEquals(1024, (int) onEdt(() -> (Integer) dialog.heightSpinner().getValue()), "square at 1024");
+    onEdt(() -> {
+      home.getEnvironment().setPhotoWidth(800);
+      return null;
+    });
+    assertEquals(800, (int) onEdt(() -> (Integer) dialog.widthSpinner().getValue()));
+    assertEquals(800, (int) onEdt(() -> (Integer) dialog.heightSpinner().getValue()));
+    assertEquals(700, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()), "GPU Photo wrote nothing back");
+
+    onEdt(() -> {
+      home.getTopCamera().setTime(PhotoSettings.cameraTime(2027, 3, 5, 18, 45, 0));
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 3, 5, 18, 45}, onEdt(() -> shownDateTime(dialog)), "the time follows");
+    onEdt(() -> {
+      home.setCamera(home.getObserverCamera());
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 6, 21, 14, 0}, onEdt(() -> shownDateTime(dialog)), "the visitor's time");
+    assertEquals(PhotoSettings.cameraTime(2027, 3, 5, 18, 45, 0), (long) onEdt(() -> home.getTopCamera().getTime()),
+        "the aerial view keeps its time");
+
+    onEdt(() -> {
+      dialog.close();
+      home.getEnvironment().setPhotoAspectRatio(AspectRatio.RATIO_2_1);
+      home.getObserverCamera().setTime(PhotoSettings.cameraTime(2028, 2, 2, 8, 0, 0));
+      return null;
+    });
+    assertEquals(AspectRatio.SQUARE_RATIO, onEdt(() -> dialog.proportionsList().getSelectedItem()),
+        "a closed dialog no longer listens to the home");
+    assertArrayEquals(new int[] {2027, 6, 21, 14, 0}, onEdt(() -> shownDateTime(dialog)));
+  }
+
+  /**
+   * A Fisheye image is square and a Spherical one 2:1 whatever the proportions, so the list is off for those lenses,
+   * as in Create photo (PhotoPanel:668-673); it shows the stored proportions and never writes the lens's own (GPU Photo
+   * has no lens picker). The list follows the lens and the camera the home looks through.
+   */
+  @Test
+  @Tag("BL-080")
+  void aFisheyeOrSphericalLensLocksTheProportions() throws Exception {
+    Home home = sixteenByNineHome();
+    onEdt(() -> {
+      home.getCamera().setLens(Camera.Lens.FISHEYE);
+      return null;
+    });
+    dialog = build(home);
+    open(dialog);
+    assertFalse(onEdt(() -> dialog.proportionsList().isEnabled()), "off for the Fisheye");
+    assertEquals(AspectRatio.RATIO_16_9, onEdt(() -> dialog.proportionsList().getSelectedItem()),
+        "the stored proportions, not the lens's square");
+
+    Camera.Lens[] lenses = {Camera.Lens.PINHOLE, Camera.Lens.SPHERICAL, Camera.Lens.NORMAL, Camera.Lens.FISHEYE};
+    for (Camera.Lens lens : lenses) {
+      onEdt(() -> {
+        home.getCamera().setLens(lens);
+        return null;
+      });
+      assertEquals(lens != Camera.Lens.FISHEYE && lens != Camera.Lens.SPHERICAL,
+          onEdt(() -> dialog.proportionsList().isEnabled()), lens.name());
+    }
+    onEdt(() -> {
+      home.setCamera(home.getTopCamera());   // the aerial view's lens is the Default one
+      return null;
+    });
+    assertTrue(onEdt(() -> dialog.proportionsList().isEnabled()), "the aerial view's Default lens");
+    onEdt(() -> {
+      home.setCamera(home.getObserverCamera());
+      return null;
+    });
+    assertFalse(onEdt(() -> dialog.proportionsList().isEnabled()), "back to the visitor's Fisheye");
+    assertEquals(AspectRatio.RATIO_16_9, onEdt(() -> home.getEnvironment().getPhotoAspectRatio()),
+        "no forced proportions were written");
+    assertEquals(700, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()), "nor a size");
+  }
+
+  /**
+   * Review Focus 2, the anti-goal: GPU Photo changes nothing in the home the user did not change. Listeners on the
+   * environment, both cameras and the home count every change from before the dialog is built (SH3D's controller and
+   * window, whose listeners mark the home modified, are made first); opening the dialog, one Draft render at the home's
+   * own size to its first preview, Stop and Close then fire none, and the home is not modified. The camera's time carries
+   * seconds and milliseconds Create photo would have kept, which the date and time fields do not show: Render commits
+   * those fields, and that must not write them back rounded.
+   */
+  @Test
+  void openingAndRenderingChangeNothingInTheHome() throws Exception {
+    Home home = smallHome(null);
+    onEdt(() -> {
+      home.getCamera().setTime(PhotoSettings.cameraTime(2027, 6, 21, 14, 0, 37) + 123);
+      return null;
+    });
+    HomeController homeController = homeWindow(home);
+    List<String> changes = new CopyOnWriteArrayList<String>();
+    PropertyChangeListener counter = event -> changes.add(event.getSource().getClass().getSimpleName() + "."
+        + event.getPropertyName() + ": " + event.getOldValue() + " -> " + event.getNewValue());
+    onEdt(() -> {
+      home.getEnvironment().addPropertyChangeListener(counter);
+      home.getTopCamera().addPropertyChangeListener(counter);
+      home.getObserverCamera().addPropertyChangeListener(counter);
+      for (Home.Property property : Home.Property.values()) {
+        home.addPropertyChangeListener(property, counter);
+      }
+      return null;
+    });
+    assertFalse(onEdt(home::isModified), "the new home is not modified");
+
+    dialog = build(home, homeController, null, null);
+    open(dialog);
+    waitUntil("Render is enabled", 2 * (long) CONFIG.threshold("TH-02"), () -> dialog.renderButton().isEnabled());
+    long clicked = System.nanoTime();
+    onEdt(() -> {
+      dialog.qualityButton("draft").doClick();
+      dialog.renderButton().doClick();
+      return null;
+    });
+    waitUntil("the first preview", FIRST_FRAME_LIMIT_S, () -> dialog.previewImage() != null
+        && dialog.stopButton().isEnabled());
+    onEdt(() -> {
+      dialog.stopButton().doClick();
+      return null;
+    });
+    waitUntil("the job is stopped", RENDER_LIMIT_S, () -> dialog.renderButton().isEnabled()
+        && !dialog.stopButton().isEnabled());
+    waitUntilTheRendererIsIdle(clicked);
+    onEdt(() -> {
+      dialog.closeButton().doClick();
+      return null;
+    });
+
+    assertEquals(Collections.emptyList(), new ArrayList<String>(changes), "changes to the home");
+    assertFalse(onEdt(home::isModified), "the home is not modified");
+  }
+
+  /**
+   * SH3D's controller of {@code home} with its window built, as SH3D has them before GPU Photo opens: the window's
+   * listeners are the ones that mark the home modified on a change to its photo settings or a camera's time
+   * (HomeController:373-377, :471, :693-731).
+   */
+  private static HomeController homeWindow(Home home) throws Exception {
+    return onEdt(() -> {
+      HomeController controller = new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory());
+      controller.getView();
+      return controller;
+    });
+  }
+
+  /** The label the list shows for its selected proportions. */
+  private static String shownLabel(JComboBox<AspectRatio> list) {
+    Component shown = list.getRenderer().getListCellRendererComponent(new JList<AspectRatio>(),
+        (AspectRatio) list.getSelectedItem(), -1, false, false);
+    return ((JLabel) shown).getText();
+  }
+
+  /** The date and time the spinners show, in the machine's zone: {year, month 1-12, day, hour, minute}. */
+  private static int[] shownDateTime(GpuPhotoDialog shown) {
+    Calendar date = new GregorianCalendar();
+    date.setTime((Date) shown.dateSpinner().getValue());
+    Calendar time = new GregorianCalendar();
+    time.setTime((Date) shown.timeSpinner().getValue());
+    return new int[] {date.get(Calendar.YEAR), date.get(Calendar.MONTH) + 1, date.get(Calendar.DAY_OF_MONTH),
+        time.get(Calendar.HOUR_OF_DAY), time.get(Calendar.MINUTE)};
+  }
+
+  /** What the spinner's up arrow does with the caret on {@code field}. */
+  private static void step(JSpinner spinner, int field) {
+    SpinnerDateModel model = (SpinnerDateModel) spinner.getModel();
+    model.setCalendarField(field);
+    spinner.setValue(model.getNextValue());
+  }
+
+  /**
+   * A home whose stored photo settings are 16:9 and 1024 wide, with a stored height that is not 16:9's (700, so a
+   * height of 576 shown is the proportions' rule), and whose current camera, the virtual visitor, is at 21 June 2027,
+   * 14:00.
+   */
+  private static Home sixteenByNineHome() throws Exception {
+    Home home = smallHome(null);
+    return onEdt(() -> {
+      PhotoSettings.writeProportions(home.getEnvironment(), AspectRatio.RATIO_16_9);
+      PhotoSettings.writeSize(home.getEnvironment(), 1024, 700);
+      PhotoSettings.writeTime(home, PhotoSettings.cameraTime(2027, 6, 21, 14, 0, 0));
+      return home;
+    });
   }
 
   /**
@@ -408,6 +710,11 @@ class GpuPhotoDialogWinTest {
     Home home = smallHome(null);   // a new home: SH3D's default ceiling light colour, 0xD0D0D0 (HomeEnvironment:139)
     int colour = home.getEnvironment().getCeillingLightColor();
     assertTrue(colour > 0);
+    onEdt(() -> {   // the size the renders below ask for, so that setting it changes nothing in the home
+      PhotoSettings.writeProportions(home.getEnvironment(), AspectRatio.FREE_RATIO);
+      PhotoSettings.writeSize(home.getEnvironment(), 160, 120);
+      return null;
+    });
     dialog = build(home);
     boolean modified = home.isModified();
     open(dialog);
@@ -566,9 +873,15 @@ class GpuPhotoDialogWinTest {
    * {@code renderer} its controller uses (null: the real session's).
    */
   private static GpuPhotoDialog build(Home home, QualityMemory memory, Renderer renderer) throws Exception {
+    return build(home, onEdt(() -> new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory())),
+        memory, renderer);
+  }
+
+  /** As {@link #build(Home, QualityMemory, Renderer)}, with SH3D's controller of the home made beforehand. */
+  private static GpuPhotoDialog build(Home home, HomeController homeController, QualityMemory memory,
+                                      Renderer renderer) throws Exception {
     JobFolders jobs = new JobFolders(OUT.resolve("jobs"), (int) CONFIG.tunable("client.keepJobs"));
     return onEdt(() -> {
-      HomeController homeController = new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory());
       GpuPhotoDialog built = memory != null
           ? new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS, memory)
           : new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS);
@@ -620,7 +933,7 @@ class GpuPhotoDialogWinTest {
   private static void clickRender(GpuPhotoDialog shown, String preset, int width, int height, Integer minutes)
       throws Exception {
     onEdt(() -> {
-      shown.keepProportionsBox().setSelected(false);
+      shown.proportionsList().setSelectedItem(AspectRatio.FREE_RATIO);
       shown.widthSpinner().setValue(width);
       shown.heightSpinner().setValue(height);
       shown.qualityButton(preset).doClick();

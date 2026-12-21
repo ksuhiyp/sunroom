@@ -22,6 +22,8 @@ reasons become keyed values (`sidecar/Reason`).
 **Spec:** `docs/superpowers/specs/2026-12-21-phase3-plan1-presets-dialog-design.md` (approved 21 Dec 2026, commit
 `0c86c49`); parent `docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md` (R3, R7).
 
+**Status:** written 21 Dec 2026 from the approved design; approved by Suhayb on 21 Dec 2026 ("yes"); executing. Execution: subagent-driven, on branch `p3-1-presets-dialog` in its own worktree; merge only on Suhayb's OK.
+
 ## Global Constraints
 
 - Work on branch `p3-1-presets-dialog` in its own worktree (memory: sh3d worktree setup); merge only on Suhayb's OK.

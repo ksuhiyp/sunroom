@@ -603,6 +603,44 @@ class GpuPhotoControllerTest {
   }
 
   @Test
+  @Tag("AC-21-1")
+  void aCustomRenderSendsNoPresetAndItsTimeInThePackage() throws Exception {
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, ExportOptions.CUSTOM, 20, false));
+    settle();
+    ScriptedRenderer.Sent sent = renderer.last();
+
+    assertNull(sent.request.preset(), "no preset: the renderer takes the halts from the package's quality block");
+    assertEquals("auto", sent.request.device());
+    assertEquals(ExportOptions.CUSTOM, export.options.preset(), "the package says custom");
+    assertEquals(20, export.options.customMinutes(), "and its time budget: haltTime_s 1200 (RenderJsonWriterTest)");
+    assertNull(export.options.requestPreset());
+  }
+
+  @Test
+  @Tag("AC-21-1")
+  void aPresetRenderKeepsSendingItsPresetAndNoCustomMinutes() throws Exception {
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, "high", false));
+    settle();
+
+    assertEquals("high", renderer.last().request.preset());
+    assertEquals(0, export.options.customMinutes());
+  }
+
+  @Test
+  void withNoSampleTargetTheSamplesFigureIsTheCountAlone() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+
+    frame(sent, 1, 24, 0, 12, RED);
+
+    assertEquals("24", state().samples());
+  }
+
+  @Test
   @Tag("AC-19-1")
   void AC_19_1_theCeilingBoxGoesIntoTheExportAndNeverIntoTheHome() throws Exception {
     open(controller, gpuHello());

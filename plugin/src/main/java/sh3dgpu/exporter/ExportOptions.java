@@ -14,8 +14,18 @@ import java.util.List;
  * refuses what the contract cannot hold.
  */
 public final class ExportOptions {
-  /** The presets whose stops config/tunables.json holds. {@code custom} needs stops these options do not carry. */
+  /** The presets whose stops config/tunables.json holds. {@link #CUSTOM} is not one: its only stop is a time. */
   public static final List<String> PRESETS = Collections.unmodifiableList(Arrays.asList("draft", "standard", "high"));
+  /**
+   * Custom quality: a time budget in minutes ({@link #customMinutes()}) at High's path depth, no sample halt. The
+   * schema's {@code quality.preset} {@code custom}; the render request carries no preset for it, so the renderer takes
+   * the halts from the package.
+   */
+  public static final String CUSTOM = "custom";
+  /** The shortest Custom time budget, minutes. */
+  public static final int MIN_CUSTOM_MINUTES = 1;
+  /** The longest Custom time budget, minutes. */
+  public static final int MAX_CUSTOM_MINUTES = 120;
   /** The schema's {@code quality.device}. */
   public static final List<String> DEVICES = Collections.unmodifiableList(Arrays.asList("auto", "gpu", "cpu"));
   /** The schema's largest image side. */
@@ -27,6 +37,7 @@ public final class ExportOptions {
   private final int width;
   private final int height;
   private final String preset;
+  private final int customMinutes;
   private final String device;
   private final boolean denoise;
   private final double exposureEv;
@@ -40,7 +51,9 @@ public final class ExportOptions {
    * @param width the image width asked for, 1 to {@link #MAX_IMAGE_SIDE}
    * @param height the image height asked for, 1 to {@link #MAX_IMAGE_SIDE}; a fisheye or spherical lens changes it
    *     (TH-25)
-   * @param preset one of {@link #PRESETS}
+   * @param preset one of {@link #PRESETS}, or {@link #CUSTOM}
+   * @param customMinutes the time budget of {@link #CUSTOM}, {@link #MIN_CUSTOM_MINUTES} to
+   *     {@link #MAX_CUSTOM_MINUTES}; 0 for a preset
    * @param device one of {@link #DEVICES}
    * @param denoise whether the renderer denoises
    * @param exposureEv the image's exposure, EV, {@link #MIN_EXPOSURE_EV} to {@link #MAX_EXPOSURE_EV}: the offset on
@@ -53,13 +66,23 @@ public final class ExportOptions {
    * @param homeName the home's name, or null for a home never saved
    * @throws IllegalArgumentException if a value is outside those ranges, or a required one is null
    */
-  public ExportOptions(int width, int height, String preset, String device, boolean denoise, double exposureEv,
-                       boolean ceilingLights, String applicationVersion, String pluginVersion, Instant exportedAt,
-                       String homeName) {
+  public ExportOptions(int width, int height, String preset, int customMinutes, String device, boolean denoise,
+                       double exposureEv, boolean ceilingLights, String applicationVersion, String pluginVersion,
+                       Instant exportedAt, String homeName) {
     requireSide("width", width);
     requireSide("height", height);
-    if (!PRESETS.contains(preset)) {
-      throw new IllegalArgumentException("Preset '" + preset + "' is not one of " + PRESETS);
+    if (PRESETS.contains(preset)) {
+      if (customMinutes != 0) {
+        throw new IllegalArgumentException("Preset '" + preset + "' has no time budget, not " + customMinutes
+            + " minutes");
+      }
+    } else if (CUSTOM.equals(preset)) {
+      if (customMinutes < MIN_CUSTOM_MINUTES || customMinutes > MAX_CUSTOM_MINUTES) {
+        throw new IllegalArgumentException("Custom time " + customMinutes + " minutes is outside "
+            + MIN_CUSTOM_MINUTES + ".." + MAX_CUSTOM_MINUTES);
+      }
+    } else {
+      throw new IllegalArgumentException("Preset '" + preset + "' is not one of " + PRESETS + " or " + CUSTOM);
     }
     if (!DEVICES.contains(device)) {
       throw new IllegalArgumentException("Device '" + device + "' is not one of " + DEVICES);
@@ -74,6 +97,7 @@ public final class ExportOptions {
     this.width = width;
     this.height = height;
     this.preset = preset;
+    this.customMinutes = customMinutes;
     this.device = device;
     this.denoise = denoise;
     this.exposureEv = exposureEv;
@@ -82,6 +106,17 @@ public final class ExportOptions {
     this.pluginVersion = pluginVersion;
     this.exportedAt = exportedAt;
     this.homeName = homeName;
+  }
+
+  /**
+   * A preset's options: {@link #ExportOptions(int, int, String, int, String, boolean, double, boolean, String, String,
+   * Instant, String)} with no time budget ({@code customMinutes} 0), so {@code preset} is one of {@link #PRESETS}.
+   */
+  public ExportOptions(int width, int height, String preset, String device, boolean denoise, double exposureEv,
+                       boolean ceilingLights, String applicationVersion, String pluginVersion, Instant exportedAt,
+                       String homeName) {
+    this(width, height, preset, 0, device, denoise, exposureEv, ceilingLights, applicationVersion, pluginVersion,
+        exportedAt, homeName);
   }
 
   private static void requireSide(String name, int side) {
@@ -100,9 +135,22 @@ public final class ExportOptions {
     return height;
   }
 
-  /** {@code draft}, {@code standard} or {@code high}. */
+  /** {@code draft}, {@code standard}, {@code high} or {@link #CUSTOM}. */
   public String preset() {
     return preset;
+  }
+
+  /** The time budget of {@link #CUSTOM}, minutes; 0 for a preset. */
+  public int customMinutes() {
+    return customMinutes;
+  }
+
+  /**
+   * The preset the render request names: the preset itself, or null for {@link #CUSTOM}, whose halts the renderer takes
+   * from the package's {@code quality} block.
+   */
+  public String requestPreset() {
+    return CUSTOM.equals(preset) ? null : preset;
   }
 
   /** {@code auto}, {@code gpu} or {@code cpu}. */

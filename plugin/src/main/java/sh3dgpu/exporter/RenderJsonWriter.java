@@ -192,8 +192,19 @@ public final class RenderJsonWriter {
     return json;
   }
 
-  /** docs/scene-contract.md section 9: the preset's stops from config/tunables.json. */
+  /**
+   * docs/scene-contract.md section 9: the preset's stops from config/tunables.json; for Custom, no sample halt (written
+   * as null, the schema needs the key), the time budget in seconds and High's path depth.
+   */
   private static Map<String, Object> quality(ExportOptions options, ExportConfig config) {
+    if (ExportOptions.CUSTOM.equals(options.preset())) {
+      return map("preset", options.preset(),
+          "haltSamples", null,
+          "haltTime_s", options.customMinutes() * 60.0,
+          "maxPathDepth", (int) Math.round(config.tunable("presets.high.maxPathDepth")),
+          "denoise", options.denoise(),
+          "device", options.device());
+    }
     String preset = "presets." + options.preset() + ".";
     return map("preset", options.preset(),
         "haltSamples", (int) Math.round(config.tunable(preset + "haltSamples")),

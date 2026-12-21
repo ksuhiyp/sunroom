@@ -245,16 +245,24 @@ public final class GpuPhotoController {
     answer.whenComplete((received, failure) -> post(() -> helloArrived(received, failure)));
   }
 
+  /** {@link #render(int, int, String, int, boolean)} with a preset: no time budget. */
+  public void render(int width, int height, String preset, boolean ceilingLights) {
+    render(width, height, preset, 0, ceilingLights);
+  }
+
   /**
    * Renders the home as it is now: takes the snapshot here, then exports and sends the render on the worker. Does
    * nothing unless Render is enabled.
    *
-   * @param preset one of {@link ExportOptions#PRESETS}
+   * @param preset one of {@link ExportOptions#PRESETS}, or {@link ExportOptions#CUSTOM}
+   * @param customMinutes the time budget of Custom, {@link ExportOptions#MIN_CUSTOM_MINUTES} to
+   *     {@link ExportOptions#MAX_CUSTOM_MINUTES}; 0 for a preset. Custom goes into the package only: the render
+   *     request names no preset, so the renderer takes the halts from the package
    * @param ceilingLights the Ceiling lights box: whether the job has SH3D's ceiling-light option on (T3,
    *     {@link ExportOptions#ceilingLights()}); it goes into the export only, never into the home. A change from the
    *     last job changes the package's lights, so the renderer loads the scene again
    */
-  public void render(int width, int height, String preset, boolean ceilingLights) {
+  public void render(int width, int height, String preset, int customMinutes, boolean ceilingLights) {
     if (!renderEnabled()) {
       return;
     }
@@ -263,7 +271,7 @@ public final class GpuPhotoController {
     ExportOptions options;
     try {
       snapshot = HomeSnapshot.take(home);
-      options = new ExportOptions(width, height, preset, DEVICE, DENOISE, exposureEv, ceilingLights,
+      options = new ExportOptions(width, height, preset, customMinutes, DEVICE, DENOISE, exposureEv, ceilingLights,
           applicationVersion, pluginVersion, Instant.now(), snapshot.homeName());
     } catch (RuntimeException failure) {
       if (!(failure instanceof IllegalArgumentException)) {
@@ -389,8 +397,8 @@ public final class GpuPhotoController {
       }
       RenderHandle handle;
       try {
-        RenderRequest request = new RenderRequest(folder, exported.json().getFileName().toString(), options.preset(),
-            DEVICE, DENOISE);
+        RenderRequest request = new RenderRequest(folder, exported.json().getFileName().toString(),
+            options.requestPreset(), DEVICE, DENOISE);
         handle = renderer.render(request, started.owner, started);
       } catch (RendererBusyException busy) {
         post(() -> notSent(started, null, null, false)); // the status line names the other home

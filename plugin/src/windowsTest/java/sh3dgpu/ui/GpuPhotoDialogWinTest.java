@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static sh3dgpu.WinTestKit.WORKER;
 import static sh3dgpu.WinTestKit.onEdt;
 import static sh3dgpu.WinTestKit.pluginFile;
@@ -61,6 +62,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 import javax.swing.JComboBox;
@@ -492,6 +494,94 @@ class GpuPhotoDialogWinTest {
   }
 
   /**
+   * "3D view" proportions follow the shape of SH3D's 3D view: when the view is resized the height shown follows, and
+   * nothing is written into the home (the stored height stays, the home is not modified) until the user's next change.
+   * Once the dialog is closed it no longer listens to the view.
+   */
+  @Test
+  @Tag("BL-080")
+  void aResizeOfThe3DViewMovesTheShownHeightAndWritesNothingIntoTheHome() throws Exception {
+    Home home = sixteenByNineHome();   // stored 1024 x 700
+    onEdt(() -> {
+      home.getEnvironment().setPhotoAspectRatio(AspectRatio.VIEW_3D_RATIO);
+      return null;
+    });
+    HomeController homeController = homeWindow(home);
+    Component view3D = onEdt(() -> {
+      Object view = homeController.getHomeController3D().getView();
+      return view instanceof Component ? (Component) view : null;
+    });
+    assumeTrue(view3D != null, "SH3D built no 3D view (no Java 3D)");
+    dialog = build(home, homeController, null, null);
+    open(dialog);
+    assertFalse(onEdt(home::isModified), "opening is no change");
+
+    onEdt(() -> {
+      view3D.setSize(800, 400);   // 2:1: at 1024 wide the 3D view's proportions give 512
+      return null;
+    });
+    waitUntil("the height follows the 3D view", 10, () -> (Integer) dialog.heightSpinner().getValue() == 512);
+    onEdt(() -> {
+      view3D.setSize(600, 600);
+      return null;
+    });
+    waitUntil("and its next shape", 10, () -> (Integer) dialog.heightSpinner().getValue() == 1024);
+
+    assertEquals(700, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()), "the stored height is not rewritten");
+    assertEquals(1024, (int) onEdt(() -> home.getEnvironment().getPhotoWidth()));
+    assertEquals(AspectRatio.VIEW_3D_RATIO, onEdt(() -> home.getEnvironment().getPhotoAspectRatio()));
+    assertFalse(onEdt(home::isModified), "a resize is not a change of the home");
+
+    onEdt(() -> {
+      dialog.close();
+      view3D.setSize(400, 800);
+      return null;
+    });
+    Thread.sleep(300);   // an event for a listener that was left behind would have come by now
+    assertEquals(1024, (int) onEdt(() -> (Integer) dialog.heightSpinner().getValue()),
+        "a closed dialog does not follow");
+  }
+
+  /**
+   * Closing the dialog takes its listeners off both cameras and off the home's current-camera property: a closed
+   * dialog neither follows the aerial view's time nor the camera the home switches to.
+   */
+  @Test
+  @Tag("BL-080")
+  void aClosedDialogNoLongerFollowsTheTopCameraOrTheCameraSwitch() throws Exception {
+    Home home = sixteenByNineHome();   // the virtual visitor at 21 June 2027, 14:00
+    onEdt(() -> {
+      home.getTopCamera().setTime(PhotoSettings.cameraTime(2027, 1, 10, 9, 30, 0));
+      return null;
+    });
+    dialog = build(home);
+    open(dialog);
+    onEdt(() -> {
+      home.setCamera(home.getTopCamera());
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 1, 10, 9, 30}, onEdt(() -> shownDateTime(dialog)),
+        "while open: the camera switch");
+    onEdt(() -> {
+      home.getTopCamera().setTime(PhotoSettings.cameraTime(2027, 2, 11, 10, 31, 0));
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 2, 11, 10, 31}, onEdt(() -> shownDateTime(dialog)), "while open: its time");
+
+    onEdt(() -> {
+      dialog.close();
+      home.getTopCamera().setTime(PhotoSettings.cameraTime(2029, 3, 12, 11, 32, 0));
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 2, 11, 10, 31}, onEdt(() -> shownDateTime(dialog)), "closed: the top camera");
+    onEdt(() -> {
+      home.setCamera(home.getObserverCamera());
+      return null;
+    });
+    assertArrayEquals(new int[] {2027, 2, 11, 10, 31}, onEdt(() -> shownDateTime(dialog)), "closed: the camera switch");
+  }
+
+  /**
    * A Fisheye image is square and a Spherical one 2:1 whatever the proportions, so the list is off for those lenses,
    * as in Create photo (PhotoPanel:668-673); it shows the stored proportions and never writes the lens's own (GPU Photo
    * has no lens picker). The list follows the lens and the camera the home looks through.
@@ -724,7 +814,7 @@ class GpuPhotoDialogWinTest {
       PhotoSettings.writeSize(home.getEnvironment(), 160, 120);
       return null;
     });
-    dialog = build(home);
+    dialog = build(home, homeWindow(home), null, null);   // with SH3D's window, whose listeners mark a change modified
     boolean modified = home.isModified();
     open(dialog);
     assertTrue(onEdt(() -> dialog.ceilingLightsBox().isSelected()), "the home's ceiling lights are on");
@@ -934,6 +1024,15 @@ class GpuPhotoDialogWinTest {
       assertNull(file.getEntry("last-job/final.png"), "no image: the box was not ticked");
       assertNull(file.getEntry("last-job/preview.png"));
       assertNotNull(file.getEntry("nvidia-smi.txt"));
+      // m47: the real logs and the job's files are in the zip too, so the whole zip is looked through, not about.txt
+      String home = System.getProperty("user.home").toLowerCase(Locale.ROOT).replace('\\', '/');
+      for (ZipEntry inTheZip : Collections.list(file.entries())) {
+        String entry = inTheZip.getName();
+        if (entry.endsWith(".txt") || entry.endsWith(".log") || entry.endsWith(".json")) {
+          String text = zipText(zip, entry).toLowerCase(Locale.ROOT).replaceAll("[\\\\/]+", "/");
+          assertFalse(text.contains(home), "the user's home folder is hidden in " + entry);
+        }
+      }
     }
     onEdt(() -> {
       dialog.close();

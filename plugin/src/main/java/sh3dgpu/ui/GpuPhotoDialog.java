@@ -912,7 +912,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
         ImageSaver.save(image, target, config, panorama);   // the image is never drawn into once shown (ViewState)
       } catch (Throwable thrown) {   // out of memory included: it must reach the user
         failure = thrown;
-        if (!(thrown instanceof IOException)) {
+        if (thrown instanceof IOException) {   // a file open elsewhere, a full disk: the user is told; one line
+          PluginLog.session().line("GPU Photo could not save the image to " + target + ": "
+              + PluginLog.describe(thrown));
+        } else {
           PluginLog.session().failure("GPU Photo could not save the image to " + target, thrown);
         }
       }

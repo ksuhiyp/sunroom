@@ -409,7 +409,9 @@ public final class GpuPhotoController {
         started.folder = folder;   // before the render is sent: its end may reach the event thread before the handle
         exported = export.export(snapshot, options, folder);
       } catch (Throwable failure) { // out of memory included: it must reach the user
-        if (!(failure instanceof IOException)) {
+        if (failure instanceof IOException) {   // a disk or file problem the user is told: its message, no trace
+          PluginLog.session().line("GPU Photo could not export the home: " + PluginLog.describe(failure));
+        } else {
           PluginLog.session().failure("GPU Photo could not export the home", failure);
         }
         post(() -> notSent(started, Key.FAILED, text(Key.EXPORT_FAILED, PluginLog.describe(failure)), true));

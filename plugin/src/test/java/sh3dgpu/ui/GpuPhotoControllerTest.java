@@ -810,6 +810,31 @@ class GpuPhotoControllerTest {
     assertTrue(log.contains("at sh3dgpu.ui.GpuPhotoControllerTest"), "the trace: " + log);
   }
 
+  /** Spec 5.6: the details also go to the log. A disk problem is one line (context and message), not a trace. */
+  @Test
+  void anExportIoFailureIsOneLineInThePluginLogWithoutATrace() throws Exception {
+    String before = System.getProperty(SunroomFolders.SETTINGS_PROPERTY);
+    System.setProperty(SunroomFolders.SETTINGS_PROPERTY, temp.resolve("settings-io").toString());
+    try {
+      export.failure = new IOException("There is not enough space on the disk");
+      open(controller, gpuHello());
+
+      onEdt(() -> controller.render(320, 240, "draft", false));
+      settle();
+    } finally {
+      if (before == null) {
+        System.clearProperty(SunroomFolders.SETTINGS_PROPERTY);
+      } else {
+        System.setProperty(SunroomFolders.SETTINGS_PROPERTY, before);
+      }
+    }
+
+    String log = new String(Files.readAllBytes(temp.resolve("settings-io").resolve(PluginLog.FILE_NAME)),
+        StandardCharsets.UTF_8).trim();
+    assertTrue(log.endsWith("GPU Photo could not export the home: There is not enough space on the disk"), log);
+    assertEquals(1, log.split("\\R").length, "one line, no trace: " + log);
+  }
+
   @Test
   void aRendererThatCannotStartForTheRenderDisablesRender() throws Exception {
     renderer.unavailableOnRender = new RendererUnavailableException(

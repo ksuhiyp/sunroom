@@ -4,6 +4,7 @@ package sh3dgpu.ui;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -80,10 +81,40 @@ class QualityMemoryTest {
     Path file = folder.resolve(QualityMemory.FILE_NAME);
     Files.write(file, new byte[] {(byte) 0xff, (byte) 0xfe, 0, 0x5c, 0x75, 0x00, 0x01});
 
-    QualityMemory memory = new QualityMemory(file);
+    QualityMemory memory = new QualityMemory(file, new PluginLog(folder.resolve("logs").resolve(PluginLog.FILE_NAME)));
 
     assertEquals("standard", memory.preset());
     assertEquals(20, memory.minutes());
+  }
+
+  /** Spec 5.2: a file that exists and cannot be used gives the defaults with a line in the log; no file is no word. */
+  @Test
+  void aFileThatExistsAndCannotBeReadOrHoldsAWrongValueIsLoggedAndAMissingOneIsNot() throws IOException {
+    Path missing = folder.resolve("first-run").resolve(QualityMemory.FILE_NAME);
+    Path log = folder.resolve("logs").resolve(PluginLog.FILE_NAME);
+    new QualityMemory(missing, new PluginLog(log));
+    assertFalse(Files.exists(log), "a first run, with no file, says nothing");
+
+    Path text = folder.resolve("good.properties");
+    Files.write(text, "quality=high\ncustomMinutes=30".getBytes(StandardCharsets.ISO_8859_1));
+    new QualityMemory(text, new PluginLog(log));
+    Files.write(text, "".getBytes(StandardCharsets.ISO_8859_1));
+    new QualityMemory(text, new PluginLog(log));
+    assertFalse(Files.exists(log), "a good file, or one with no key, says nothing");
+
+    Path notText = folder.resolve("bad-escape.properties");
+    Files.write(notText, new byte[] {(byte) 0xff, (byte) 0xfe, 0, 0x5c, 0x75, 0x00, 0x01});
+    new QualityMemory(notText, new PluginLog(log));
+    String unreadable = read(log);
+    assertTrue(unreadable.contains("GPU Photo could not read the quality in " + notText), unreadable);
+    assertTrue(unreadable.contains("standard and 20 minutes"), "names the defaults: " + unreadable);
+
+    Path wrong = folder.resolve("wrong.properties");
+    Files.write(wrong, "quality=ultra\ncustomMinutes=999".getBytes(StandardCharsets.ISO_8859_1));
+    new QualityMemory(wrong, new PluginLog(log));
+    String logged = read(log);
+    assertTrue(logged.contains("GPU Photo ignored a wrong value in " + wrong), logged);
+    assertTrue(logged.contains("quality=ultra") && logged.contains("customMinutes=999"), logged);
   }
 
   @Test
@@ -95,8 +126,7 @@ class QualityMemoryTest {
     assertDoesNotThrow(() -> memory.remember("custom", 45));
     assertEquals("custom", memory.preset(), "the choice still holds for this session");
     assertEquals(45, memory.minutes());
-    String logged = new String(Files.readAllBytes(logFile), StandardCharsets.UTF_8);
-    assertTrue(logged.contains("GPU Photo could not keep the quality in " + directory), logged);
+    assertTrue(read(logFile).contains("GPU Photo could not keep the quality in " + directory), read(logFile));
   }
 
   @Test
@@ -110,11 +140,15 @@ class QualityMemoryTest {
     assertEquals(5, memory.minutes());
   }
 
+  private static String read(Path file) throws IOException {
+    return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+  }
+
   private void assertValues(String content, String preset, int minutes) throws IOException {
     Path file = folder.resolve(QualityMemory.FILE_NAME);
     Files.write(file, content.getBytes(StandardCharsets.ISO_8859_1));
 
-    QualityMemory memory = new QualityMemory(file);
+    QualityMemory memory = new QualityMemory(file, new PluginLog(folder.resolve("logs").resolve(PluginLog.FILE_NAME)));
 
     assertEquals(preset, memory.preset(), content);
     assertEquals(minutes, memory.minutes(), content);

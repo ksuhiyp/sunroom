@@ -6,7 +6,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.sidecar.PluginLog;
@@ -17,8 +20,9 @@ import sh3dgpu.sidecar.PluginLog;
  * {@code customMinutes} (the time budget of Custom, {@value ExportOptions#MIN_CUSTOM_MINUTES} to
  * {@value ExportOptions#MAX_CUSTOM_MINUTES}). A new user gets {@value #DEFAULT_PRESET} and {@value #DEFAULT_MINUTES}
  * minutes; a missing, unreadable or wrong file gives the defaults too, key by key (a wrong value of one key never
- * resets a good value of the other), and a file that cannot be written is logged in {@link PluginLog}, never an error:
- * the choice then holds for this session only. The file is read once, when this is made, and written by
+ * resets a good value of the other). A file that is there and cannot be read, or holds a wrong value, is logged in
+ * {@link PluginLog} (a missing one, a first run, is not), and so is a file that cannot be written; never an error:
+ * the choice then holds while the dialog stays open. The file is read once, when this is made, and written by
  * {@link #remember}; Latin-1 as {@link Properties} are. Never the home: GPU Photo writes the quality nowhere else.
  *
  * <p>Event thread only, as the dialog that uses it.
@@ -38,23 +42,47 @@ public final class QualityMemory {
   private String preset = DEFAULT_PRESET;
   private int minutes = DEFAULT_MINUTES;
 
-  /** Reads {@code file} now; no file, or one that cannot be read or is wrong, gives the defaults. */
+  /**
+   * Reads {@code file} now; no file, or one that cannot be read or is wrong, gives the defaults (a file that is there
+   * and cannot be used is said in the log).
+   */
   public QualityMemory(Path file) {
     this(file, PluginLog.session());
   }
 
-  /** As {@link #QualityMemory(Path)}, with the log a write failure goes to given: the test's own. */
+  /** As {@link #QualityMemory(Path)}, with the log its problems go to given: the test's own. */
   QualityMemory(Path file, PluginLog log) {
     this.file = file;
     this.log = log;
     Properties stored = new Properties();
     try (InputStream in = Files.newInputStream(file)) {
       stored.load(in);
-    } catch (IOException | IllegalArgumentException unreadable) {   // none yet, a folder, or not a properties file
+    } catch (NoSuchFileException firstRun) {   // none yet: the defaults, and nothing to say
+      return;
+    } catch (IOException | IllegalArgumentException unreadable) {   // a folder, a locked file, not a properties file
+      log.line("GPU Photo could not read the quality in " + file + " (" + PluginLog.describe(unreadable)
+          + "); it opens on " + DEFAULT_PRESET + " and " + DEFAULT_MINUTES + " minutes");
       return;
     }
-    preset = validPreset(stored.getProperty(QUALITY_KEY), preset);
-    minutes = validMinutes(stored.getProperty(MINUTES_KEY), minutes);
+    List<String> wrong = new ArrayList<String>();
+    String quality = stored.getProperty(QUALITY_KEY);
+    if (quality != null) {
+      preset = validPreset(quality, preset);
+      if (!isPreset(quality)) {
+        wrong.add(QUALITY_KEY + "=" + oneLine(quality));
+      }
+    }
+    String budget = stored.getProperty(MINUTES_KEY);
+    if (budget != null) {
+      minutes = validMinutes(budget, minutes);
+      if (validMinutes(budget, 0) == 0) {
+        wrong.add(MINUTES_KEY + "=" + oneLine(budget));
+      }
+    }
+    if (!wrong.isEmpty()) {
+      log.line("GPU Photo ignored a wrong value in " + file + ": " + String.join(", ", wrong)
+          + " (the other value stands, and the wrong one is replaced by its default)");
+    }
   }
 
   private QualityMemory() {
@@ -103,9 +131,18 @@ public final class QualityMemory {
     }
   }
 
-  private static String validPreset(String value, String otherwise) {
+  private static boolean isPreset(String value) {
     String trimmed = value != null ? value.trim() : "";
-    return ExportOptions.PRESETS.contains(trimmed) || ExportOptions.CUSTOM.equals(trimmed) ? trimmed : otherwise;
+    return ExportOptions.PRESETS.contains(trimmed) || ExportOptions.CUSTOM.equals(trimmed);
+  }
+
+  private static String validPreset(String value, String otherwise) {
+    return isPreset(value) ? value.trim() : otherwise;
+  }
+
+  /** A value from a file, on one line, for the log. */
+  private static String oneLine(String value) {
+    return value.trim().replaceAll("\\s+", " ");
   }
 
   private static int validMinutes(String value, int otherwise) {

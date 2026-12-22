@@ -48,6 +48,14 @@ class ViewFilesTest {
   }
 
   @Test
+  void aDeviceNameBeforeADotGetsADash() {
+    assertEquals(Arrays.asList("con-.old.png", "NUL-.1.png", "Kitchen.con.png"),
+        ViewFiles.names(null, Arrays.asList("con.old", "NUL.1", "Kitchen.con"), "png"));
+    // Windows ignores the spaces before the dot.
+    assertEquals(Arrays.asList("CON- .txt.png"), ViewFiles.names(null, Arrays.asList("CON .txt"), "png"));
+  }
+
+  @Test
   void namesEqualIgnoringCaseGetNumbered() {
     assertEquals(Arrays.asList("Villa - Kitchen.png", "Villa - kitchen (2).png", "Villa - KITCHEN (3).png"),
         ViewFiles.names("Villa", Arrays.asList("Kitchen", "kitchen", "KITCHEN"), "png"));

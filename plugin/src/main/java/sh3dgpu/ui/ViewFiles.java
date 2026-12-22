@@ -67,8 +67,16 @@ final class ViewFiles {
       char c = name.charAt(i);
       base.append(c < ' ' || c == '\u007f' || FORBIDDEN.indexOf(c) >= 0 ? '-' : c);
     }
-    if (DEVICE_NAME.matcher(base).matches()) {
-      base.append('-');
+    // Windows also reserves a device name before an extension, spaces before the dot or not.
+    int end = base.indexOf(".");
+    if (end < 0) {
+      end = base.length();
+    }
+    while (end > 0 && base.charAt(end - 1) == ' ') {
+      end--;
+    }
+    if (DEVICE_NAME.matcher(base.substring(0, end)).matches()) {
+      base.insert(end, '-');
     }
     if (base.length() > MAX_BASE) {
       // Never half of a surrogate pair.

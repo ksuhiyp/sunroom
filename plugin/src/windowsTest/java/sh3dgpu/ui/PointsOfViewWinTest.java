@@ -145,7 +145,12 @@ class PointsOfViewWinTest {
         return null;
       });
       assertTrue(view.states.size() > statesBefore, "Render showed something");
-      waitUntil("the batch ends", VIEWS.size() * JOB_LIMIT_S, () -> !view.last().running());
+      Throwable unended = null;
+      try {
+        waitUntil("the batch ends", VIEWS.size() * JOB_LIMIT_S, () -> !view.last().running());
+      } catch (Exception | AssertionError failure) {
+        unended = failure;   // thrown below, once the figures collected so far are written
+      }
       BatchState end = view.last();
 
       List<Map<String, Object>> figures = new ArrayList<Map<String, Object>>();
@@ -180,6 +185,8 @@ class PointsOfViewWinTest {
         measured.put("file", files.get(i));
         measured.put("size", image == null ? null : image.getWidth() + "x" + image.getHeight());
         measured.put("bytes", Files.isRegularFile(file) ? Files.size(file) : null);
+        // information only: no source gives a floor for it
+        measured.put("meanLuma", image == null ? null : round3(GoldenRenderWinTest.brightness(image)[1]));
       }
       Map<String, Object> report = new LinkedHashMap<String, Object>();
       report.put("scene", "example7");
@@ -190,7 +197,14 @@ class PointsOfViewWinTest {
       report.put("statusLine", end.statusLine());
       report.put("message", end.message());
       report.put("views", figures);
+      if (unended != null) {
+        report.put("timedOut", true);
+      }
       write(report);
+      if (unended != null) {
+        throw new AssertionError(unended.getMessage() + "; last status line: " + end.statusLine() + " / "
+            + end.message(), unended);
+      }
 
       assertFalse(end.error(), "no error: " + end.message());
       assertTrue(end.statusLine().startsWith(text("GPU_PHOTO.done", "")), "the batch ran to its end: "
@@ -220,7 +234,7 @@ class PointsOfViewWinTest {
         // Ruling R1: the controller asks 1024 x 768 for every view and the exporter gives the lens its shape
         assertEquals(1024, image.getWidth(), name + ": the width");
         assertEquals(panorama ? 512 : 768, image.getHeight(), name + ": the height");
-        assertFalse(black(image), name + " is not black");
+        assertTrue(GoldenRenderWinTest.brightness(image)[0] > 0, name + ": the image is not black");
         assertEquals(panorama ? ImageSaver.gpanoXmp(1024, 512) : null, PanoramaTags.xmp(file),
             name + ": the GPano tags, on a panorama only");
       }
@@ -297,17 +311,6 @@ class PointsOfViewWinTest {
     try (Stream<Path> files = Files.list(IMAGES)) {
       return files.map(file -> file.getFileName().toString()).sorted().collect(Collectors.toList());
     }
-  }
-
-  private static boolean black(BufferedImage image) {
-    for (int y = 0; y < image.getHeight(); y++) {
-      for (int x = 0; x < image.getWidth(); x++) {
-        if ((image.getRGB(x, y) & 0xFFFFFF) != 0) {
-          return false;
-        }
-      }
-    }
-    return true;
   }
 
   private static void write(Map<String, Object> report) throws IOException {

@@ -628,7 +628,7 @@ class RenderJsonWriterTest {
     assertThrows(IllegalArgumentException.class, () -> new ExportOptions(16385, 10, "standard", "auto", true, 0,
         false, "7.6.1", "0.1.0", EXPORTED_AT, null), "wider than the schema allows");
     assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "custom", "auto", true, 0, false,
-        "7.6.1", "0.1.0", EXPORTED_AT, null), "custom stops are not in the options");
+        "7.6.1", "0.1.0", EXPORTED_AT, null), "custom needs its minutes, which this form has none of");
     assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "tpu", true, 0, false,
         "7.6.1", "0.1.0", EXPORTED_AT, null), "device");
     for (double exposure : new double[] {20.001, -20.001, Double.NaN, Double.NEGATIVE_INFINITY}) {

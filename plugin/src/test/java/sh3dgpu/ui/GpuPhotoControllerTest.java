@@ -677,7 +677,7 @@ class GpuPhotoControllerTest {
 
   @Test
   @Tag("AC-21-1")
-  void aCustomRenderSendsNoPresetAndItsTimeInThePackage() throws Exception {
+  void aCustomRenderSendsNoPresetAndHandsItsTimeToTheExport() throws Exception {
     open(controller, gpuHello());
 
     onEdt(() -> controller.render(320, 240, ExportOptions.CUSTOM, 20, false));
@@ -686,8 +686,8 @@ class GpuPhotoControllerTest {
 
     assertNull(sent.request.preset(), "no preset: the renderer takes the halts from the package's quality block");
     assertEquals("auto", sent.request.device());
-    assertEquals(ExportOptions.CUSTOM, export.options.preset(), "the package says custom");
-    assertEquals(20, export.options.customMinutes(), "and its time budget: haltTime_s 1200 (RenderJsonWriterTest)");
+    assertEquals(ExportOptions.CUSTOM, export.options.preset(), "the export is told custom (the package's quality)");
+    assertEquals(20, export.options.customMinutes(), "and its time budget; haltTime_s 1200 is RenderJsonWriterTest's");
     assertNull(export.options.requestPreset());
   }
 

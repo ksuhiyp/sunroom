@@ -234,8 +234,8 @@ class ViewPopupEntryTest {
     Timer timer = ViewPopupEntry.installLater(controller, action, 3, 5);
     waitUntilStopped(timer);
 
-    assertNull(view3D.getComponentPopupMenu());
-    assertNull(view3D.getClientProperty(ViewPopupEntry.CLIENT_PROPERTY));
+    assertNull(view3D.getComponentPopupMenu(), "no popup menu was made for a view that has none");
+    assertFalse(timer.isRunning(), "the timer gave up after its tries");
   }
 
   @Test

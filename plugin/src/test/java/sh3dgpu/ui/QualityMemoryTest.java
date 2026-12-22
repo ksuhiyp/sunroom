@@ -130,7 +130,7 @@ class QualityMemoryTest {
   }
 
   @Test
-  void anInMemoryMemoryNeverTouchesTheDisk() {
+  void anInMemoryMemoryKeepsTheChoiceWithoutAFile() {
     QualityMemory memory = QualityMemory.inMemory();
 
     assertEquals("standard", memory.preset());

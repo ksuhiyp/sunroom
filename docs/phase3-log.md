@@ -145,6 +145,15 @@ Dec 2026.
   short name (`C:\Users\ABCDEF~1`), a `/mnt/c/Users/...` path, `\uXXXX` JSON escapes of a non-ASCII user name, the
   drive-less `\Users\Name` (`%HOMEPATH%`) and `%5C`-encoded paths; the user name alone is not hidden. Found in Task 8;
   the limit is written in `docs/decisions.md` (22 Dec 2026).
+- **BL-203** (P3, S): the support zip runs a bare `nvidia-smi`; on Windows the launcher's folder and the current folder
+  are searched before System32. Prefer `%SystemRoot%\System32\nvidia-smi.exe` when it exists. Found in the final review.
+- **BL-204** (P3, S): the support zip never holds `plugin.log.old`; after the 5 MiB rotation the failure being reported
+  may be there. Add its tail when the current log is small. Found in the final review.
+- **BL-205** (P2, S; before P3-6): plain words for the why.* texts a stranger reads (“hello”, “protocol v1”, “bye”) and
+  for “After installing the renderer, restart…” when an installed renderer crashed (P3-5 reworks that path). Found in
+  the final review.
+- **BL-206** (P3, S): the final review's small items, one clause each (m7, m13, m14, m3, m15, m23, m24, m25, m27, m28,
+  m29, m30, m38, m40, m42, m43, m44, m49, and keyboard mnemonics and accessibility names of the new controls).
 
 ## Suhayb's checklist (P3-1)
 

@@ -5,50 +5,37 @@ package sh3dgpu.ui;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.text.MessageFormat;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.ResourceBundle;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
-import javax.imageio.ImageIO;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
-import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
-import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RenderHandle;
-import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
-import sh3dgpu.sidecar.RendererBusyException;
-import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
-import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
 import sh3dgpu.sidecar.RendererMessages.Toned;
-import sh3dgpu.sidecar.RendererUnavailableException;
-import sh3dgpu.sidecar.RendererVersion;
 
 /**
  * Drives one home's GPU photo, from the snapshot to the final image (spec section 6.1), and tells a
@@ -56,9 +43,12 @@ import sh3dgpu.sidecar.RendererVersion;
  *
  * <p>A job goes through these steps. <b>Render</b> ({@link #render}) takes the snapshot on the calling thread, the
  * Swing event thread (G18, AC-05-3), and starts the elapsed clock (ruling R-P3: one clock from the click, export
- * included). On the {@code worker}, a job folder is created ({@link JobFolders}), the snapshot exported into it, and
- * the {@code render} sent, unless Stop came during the export (plan ruling: the export has no cancel hook, so the
- * render is simply not sent). Until the renderer's first {@code status} the line says "Exporting the home…", the
+ * included). The job's own steps are a {@link JobRun}'s, which the points-of-view batch runs too (design P3-2 section
+ * 9): on the {@code worker}, a job folder is created ({@link JobFolders}), the snapshot exported into it, and the
+ * {@code render} sent, unless Stop came during the export (plan ruling: the export has no cancel hook, so the render
+ * is simply not sent). The texts of the renderer (the device line, why it cannot be used, its errors) are
+ * {@link RenderTexts}', shared with the batch too. Until the renderer's first {@code status} the line says
+ * "Exporting the home…", the
  * renderer's reading of the package included; the {@code status} messages then say loading, using the loaded home (the
  * renderer kept the last job's scene and only re-applies the camera), preparing the GPU or rendering; a job stopped
  * or failing before its first status has none. Each {@code frame}'s preview is decoded on the {@code worker}. The job
@@ -90,7 +80,8 @@ import sh3dgpu.sidecar.RendererVersion;
  * <p>Threads: {@link #open}, {@link #render}, {@link #stop}, {@link #setExposure}, {@link #tick}, {@link #close} and
  * {@link #image} are called on the {@code ui} executor's thread, the Swing event thread in SH3D, where all the
  * controller's state lives and every {@link GpuPhotoView#show} happens. Renderer callbacks come on a renderer thread
- * and are posted to {@code ui} (frames and re-toned images by way of the {@code worker}, which decodes them); nothing
+ * and are posted to {@code ui} (frames and re-toned images by way of the {@code worker}, which decodes them; a job's
+ * by way of its {@link JobRun}, whose {@link JobRun.Events} the controller's job is); nothing
  * here waits for the renderer on the event thread or on a renderer thread. The {@code worker} should run one task at
  * a time (a single thread); frames stay in order even if it does not. A task the {@code worker} refuses never raises
  * on the event thread or a renderer thread: a refused render ends with a message, a refused preview is dropped, a
@@ -99,10 +90,11 @@ import sh3dgpu.sidecar.RendererVersion;
  */
 public final class GpuPhotoController {
   /**
-   * Every key of package.properties this controller reads, so the plugin's loading test can check each exists
-   * (ruling R-T4c), except the texts of the renderer's reasons, which {@link Reason#LABEL_KEYS} lists. Unmodifiable.
+   * Every key of package.properties this controller reads, its own and those it reads through {@link RenderTexts}, so
+   * the plugin's loading test can check each exists (ruling R-T4c), except the texts of the renderer's reasons, which
+   * {@link Reason#LABEL_KEYS} lists. Unmodifiable.
    */
-  public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
+  public static final List<String> LABEL_KEYS = labelKeys();
   /**
    * The oldest renderer GPU Photo works with: 0.11.2. The plugin 0.4.3 exports a physical sky with turbidity 2.8, and
    * only a renderer from 0.11.2 tones it against the reference that turbidity belongs to; an older one tones it
@@ -122,14 +114,10 @@ public final class GpuPhotoController {
   /** Plan ruling "Dialog defaults": no device selector in Phase 1, and the denoiser on. */
   private static final String DEVICE = "auto";
   private static final boolean DENOISE = true;
-  private static final String SEPARATOR = " \u00b7 ";
-  private static final String NOTE_SEPARATOR = "; ";
   /** What the support file says of the renderer and LuxCore versions before (or without) a hello. */
   private static final String NOT_STARTED = "not started";
   /** Two exposures closer than this are the same: the steps are a third of an EV apart. */
   private static final double SAME_EV = 1e-6;
-  /** The job's linear image, which a re-tone tones (protocol section 7): while it is there, a re-tone can work. */
-  private static final String FINAL_NPZ = "final.npz";
 
   private final Home home;
   private final String applicationVersion;
@@ -140,7 +128,7 @@ public final class GpuPhotoController {
   private final Executor ui;
   private final Executor worker;
   private final LongSupplier nanoClock;
-  private final ResourceBundle labels;
+  private final RenderTexts texts;
   private final GpuPhotoView view;
   /** Runs on a renderer thread: only posts. */
   private final Runnable busyListener = () -> post(this::busyChanged);
@@ -221,7 +209,7 @@ public final class GpuPhotoController {
     this.ui = Objects.requireNonNull(ui, "ui");
     this.worker = Objects.requireNonNull(worker, "worker");
     this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
-    this.labels = Objects.requireNonNull(labels, "labels");
+    this.texts = new RenderTexts(labels);
     this.view = Objects.requireNonNull(view, "view");
   }
 
@@ -283,7 +271,7 @@ public final class GpuPhotoController {
       if (!(failure instanceof IllegalArgumentException)) {
         PluginLog.session().failure("GPU Photo could not take the home to render", failure);
       }
-      message = text(Key.EXPORT_FAILED, PluginLog.describe(failure));
+      message = texts.exportFailed(failure);
       error = true;
       show();
       return;
@@ -299,7 +287,7 @@ public final class GpuPhotoController {
     message = null;
     error = false;
     show();
-    if (!submit(() -> runJob(started, snapshot, options))) {
+    if (!started.run.start(snapshot, options, snapshot.homeName())) {
       end(Key.FAILED, text(Key.NOT_STARTED), true);
     }
   }
@@ -360,7 +348,7 @@ public final class GpuPhotoController {
       if (!job.stopRequested) {
         requestStop(job);
       }
-      job.over = true;
+      job.run.over();
     }
     JobFolders.release(this);
   }
@@ -397,114 +385,23 @@ public final class GpuPhotoController {
     return image != null && imageIsPanorama;
   }
 
-  // ---- on the worker ----
-
-  /** The job folder, the export, and the render unless Stop came; then back to the event thread. */
-  private void runJob(Job started, HomeSnapshot snapshot, ExportOptions options) {
-    boolean sent = false;
-    try {
-      Path folder;
-      ScenePackage exported;
-      try {
-        folder = jobs.create(snapshot.homeName(), LocalDateTime.now()).toAbsolutePath();
-        started.folder = folder;   // before the render is sent: its end may reach the event thread before the handle
-        exported = export.export(snapshot, options, folder);
-      } catch (Throwable failure) { // out of memory included: it must reach the user
-        if (failure instanceof IOException) {   // a disk or file problem the user is told: its message, no trace
-          PluginLog.session().line("GPU Photo could not export the home: " + PluginLog.describe(failure));
-        } else {
-          PluginLog.session().failure("GPU Photo could not export the home", failure);
-        }
-        post(() -> notSent(started, Key.FAILED, text(Key.EXPORT_FAILED, PluginLog.describe(failure)), true));
-        return;
-      }
-      if (started.stopRequested) {
-        post(() -> notSent(started, Key.STOPPED, null, false));
-        return;
-      }
-      RenderHandle handle;
-      try {
-        RenderRequest request = new RenderRequest(folder, exported.json().getFileName().toString(),
-            options.requestPreset(), DEVICE, DENOISE);
-        handle = renderer.render(request, started.owner, started);
-      } catch (RendererBusyException busy) {
-        post(() -> notSent(started, null, null, false)); // the status line names the other home
-        return;
-      } catch (RendererUnavailableException noRenderer) {
-        Reason why = noRenderer.why();
-        post(() -> renderUnavailable(started, why));
-        return;
-      } catch (Throwable failure) {
-        PluginLog.session().failure("GPU Photo could not send the render to the renderer", failure);
-        post(() -> notSent(started, Key.FAILED, text(Key.RENDER_FAILED, PluginLog.describe(failure)), true));
-        return;
-      }
-      sent = true;
-      post(() -> renderSent(started, handle));
-    } finally {
-      if (!sent) {
-        prune();
-      }
-    }
-  }
-
-  /** Decodes a preview; {@code preview.png} is opened, read and closed at once (protocol section 8.8). */
-  private void decodeFrame(Job running, Frame frame) {
-    if (running.over) {
-      return;
-    }
-    BufferedImage decoded = read(frame.image());
-    post(() -> frameDecoded(running, frame, decoded));
-  }
-
-  /** Reads {@code final.png} (and, when it cannot, looks for {@code final.npz}), then prunes the job folders. */
-  private void loadFinal(Job ended, Done done) {
-    BufferedImage loaded = read(done.png());
-    boolean linearThere = loaded == null && linearImageThere(ended.folder);
-    post(() -> finalLoaded(ended, done, loaded, linearThere));
-    prune();
-  }
-
-  /** Whether {@code folder} holds {@code final.npz}, so a re-tone can still work there. Never throws. */
-  private static boolean linearImageThere(Path folder) {
-    try {
-      return folder != null && Files.isRegularFile(folder.resolve(FINAL_NPZ));
-    } catch (RuntimeException unreadable) {
-      return false;
-    }
-  }
+  // ---- on the worker: the re-tone's steps (a job's are its JobRun's) ----
 
   /** After a re-tone that gave no image: is {@code final.npz} still there? Then back to the event thread. */
   private void checkLinearImage(int generation, double asked, Path folder, String why) {
-    boolean there = linearImageThere(folder);
+    boolean there = JobRun.linearImageThere(folder);
     post(() -> retoneRefused(generation, asked, why, there));
   }
 
   /** Reads a re-toned {@code final.png}; it is opened, read and closed at once (protocol section 7). */
   private void loadRetoned(int generation, double asked, Toned toned) {
-    BufferedImage loaded = read(toned.image());
+    BufferedImage loaded = JobRun.read(toned.image());
     post(() -> retoneLoaded(generation, asked, toned, loaded));
   }
 
-  private static BufferedImage read(Path png) {
-    try {
-      return ImageIO.read(png.toFile());
-    } catch (Throwable unreadable) { // a missing, half-written or huge file: no image this time
-      return null;
-    }
-  }
-
-  private void prune() {
-    try {
-      jobs.prune();
-    } catch (Throwable ignored) {
-      // prune never throws; a job's end must not fail on it
-    }
-  }
-
   /**
-   * Hands {@code task} to the worker; false when the worker refuses it (shut down, or full). Called on the event
-   * thread and on a renderer thread, where nothing may be thrown.
+   * Hands {@code task} (a re-tone's step) to the worker; false when the worker refuses it (shut down, or full). Called
+   * on the event thread, where nothing may be thrown.
    */
   private boolean submit(Runnable task) {
     try {
@@ -521,13 +418,14 @@ public final class GpuPhotoController {
     if (closed) {
       return;
     }
+    String why = texts.unavailable(received, failure);
     if (failure != null || received == null) {
-      unavailable = reason(failure);
+      unavailable = why;
       message = text(Key.UNAVAILABLE, unavailable);
       error = true;
-    } else if (!RendererVersion.atLeast(received.renderer(), MIN_RENDERER)) {
+    } else if (why != null) {   // older than MIN_RENDERER
       hello = received;   // the device line still names the GPU
-      unavailable = text(Key.RENDERER_TOO_OLD, received.renderer(), MIN_RENDERER);
+      unavailable = why;
       message = unavailable;
       error = true;
     } else {
@@ -535,27 +433,25 @@ public final class GpuPhotoController {
       if (!received.gpuAvailable()) {
         message = text(Key.NO_GPU);
       } else if (!received.notes().isEmpty()) {
-        message = text(Key.NOTES, String.join(NOTE_SEPARATOR, received.notes()));
+        message = text(Key.NOTES, String.join(RenderTexts.NOTE_SEPARATOR, received.notes()));
       }
     }
     show();
   }
 
   /**
-   * The render went out. A Stop (or close) that came while it was being sent is applied now, and so is a brightness
-   * changed since Render (the package has the value of Render).
+   * The render went out. A Stop (or close) that came while it was being sent was applied to it by the job's
+   * {@link JobRun}; a brightness changed since Render (the package has the value of Render) is applied now.
    */
   private void renderSent(Job sent, RenderHandle handle) {
     sent.handle = handle;
-    if (sent.stopRequested) {
-      handle.stop();
-    } else if (sent == job) {
+    if (!sent.stopRequested && sent == job) {
       toneRunningJob(sent);
     }
   }
 
   /** The job ended before its render was sent: Stop during the export, a failed export, the renderer taken. */
-  private void notSent(Job ended, String statusKey, String why, boolean failed) {
+  private void endUnsent(Job ended, String statusKey, String why, boolean failed) {
     if (closed || ended != job) {
       return;
     }
@@ -566,7 +462,7 @@ public final class GpuPhotoController {
     if (closed || ended != job) {
       return;
     }
-    unavailable = whyText(why);
+    unavailable = texts.why(why);
     end(null, text(Key.UNAVAILABLE, unavailable), true);
   }
 
@@ -594,67 +490,42 @@ public final class GpuPhotoController {
     show();
   }
 
+  /**
+   * The job ended otherwise than by a {@code done} that ran to its halt (that one is {@link #jobFinishing}, then
+   * {@link #finalLoaded}); its {@link JobRun} prunes the job folders afterwards.
+   */
   private void jobFinished(Job ended, JobOutcome outcome) {
     if (closed || ended != job) {
-      submit(this::prune);
       return;
     }
     switch (outcome.kind()) {
-      case DONE:
+      case DONE:   // stopped
         Done done = outcome.done();
-        if (!done.stopped()) {
-          ended.finishing = true;
-          ended.over = true;
-          if (submit(() -> loadFinal(ended, done))) {
-            show();
-          } else {
-            finalLoaded(ended, done, null, false); // ends the job: the final image cannot be read
-          }
-          return;
-        }
         if (image != null) {   // the last preview stays (ruling R-T4a); the stopped job's final.npz can re-tone it
-          keepToneFolder(ended.folder, ended.previewEv);
+          keepToneFolder(ended.run.folder(), ended.previewEv);
         }
         end(Key.STOPPED, notesText(done.notes()), false);
         retoneIfNeeded();   // the preview has an older value than the slider's
         break;
       case STOP_TIMEOUT:
-        end(Key.STOPPED, text(Key.STOP_TIMEOUT), false);
+        end(Key.STOPPED, texts.stopTimeout(), false);
         break;
       case ERROR:
-        end(Key.FAILED, rendererErrorText(outcome.error()), true);
+        end(Key.FAILED, texts.rendererError(outcome.error()), true);
         break;
       default: // CRASHED
-        end(Key.FAILED, text(Key.CRASHED), true);
+        end(Key.FAILED, texts.crashed(), true);
         break;
     }
-    submit(this::prune);
   }
 
-  /**
-   * A renderer error as the sentence of its code: out of memory says what to try; the other known codes put the
-   * renderer's own English message after {@code Details:}; a code this plugin does not know is named as well, as the
-   * renderer wrote it ({@link RendererError#code()} would take it for {@code internal}, which tells a support request
-   * less).
-   */
-  private String rendererErrorText(RendererError failure) {
-    String code = failure.rawCode() != null ? failure.rawCode() : failure.code();
-    switch (code) {
-      case RendererError.OUT_OF_MEMORY:
-        return text(Key.OUT_OF_MEMORY);
-      case RendererError.NO_DEVICE:
-        return text(Key.ERROR_NO_DEVICE, failure.message());
-      case RendererError.BAD_SCENE:
-        return text(Key.ERROR_BAD_SCENE, failure.message());
-      case RendererError.INTERNAL:
-        return text(Key.ERROR_INTERNAL, failure.message());
-      case RendererError.BUSY:
-        return text(Key.ERROR_BUSY, failure.message());
-      case RendererError.BAD_MESSAGE:
-        return text(Key.ERROR_BAD_MESSAGE, failure.message());
-      default:
-        return text(Key.ERROR_UNKNOWN, code, failure.message());
+  /** A {@code done} that ran to its halt came: its {@code final.png} is being read on the worker; Stop is off. */
+  private void jobFinishing(Job ended) {
+    if (closed || ended != job) {
+      return;
     }
+    ended.finishing = true;
+    show();
   }
 
   /**
@@ -669,11 +540,11 @@ public final class GpuPhotoController {
     samples = samplesText(done.samples(), ended.target);
     if (loaded != null) {
       image = loaded;
-      keepToneFolder(ended.folder, done.exposureEv() != null ? done.exposureEv() : ended.exportEv);
+      keepToneFolder(ended.run.folder(), done.exposureEv() != null ? done.exposureEv() : ended.exportEv);
       end(Key.DONE, notesText(done.notes()), false);
       retoneIfNeeded();   // the slider moved while the job finished: final.png has an older value (Review Focus 2)
-    } else if (linearThere && ended.folder != null) {
-      keepToneFolder(ended.folder, Double.NaN);   // no value is "the same": the re-tone goes whatever the slider says
+    } else if (linearThere && ended.run.folder() != null) {
+      keepToneFolder(ended.run.folder(), Double.NaN);   // no value is "the same": the re-tone goes whatever the slider says
       end(Key.DONE, text(Key.FINAL_UNREADABLE, done.png().toString()), true);
       jobMessage = notesText(done.notes());   // what a re-tone that rebuilds the image puts back
       jobError = false;
@@ -701,7 +572,7 @@ public final class GpuPhotoController {
     }
     if (failure != null || toned == null) {
       retoning = false;
-      showRetoneProblem(text(Key.RETONE_RENDERER_STOPPED, failure != null ? reason(failure) : "no answer"));
+      showRetoneProblem(text(Key.RETONE_RENDERER_STOPPED, failure != null ? texts.reason(failure) : "no answer"));
       if (!same(asked, exposureEv)) {
         retoneIfNeeded();
       }
@@ -779,7 +650,7 @@ public final class GpuPhotoController {
   /** Ends the job: the elapsed time stops, the status says how it ended, Render is offered again. */
   private void end(String statusKey, String why, boolean failed) {
     Job ended = job;
-    ended.over = true;
+    ended.run.over();   // no preview is decoded, and nothing of this job comes here, any more
     endElapsed = elapsed(ended);
     endStatus = statusKey != null ? text(statusKey, endElapsed) : "";
     job = null;
@@ -795,16 +666,15 @@ public final class GpuPhotoController {
     show();
   }
 
+  /** Before the render is sent, none is sent; afterwards the job is asked to stop, now or when its handle comes. */
   private void requestStop(Job running) {
     running.stopRequested = true;
-    if (running.handle != null) {
-      running.handle.stop();
-    }
+    running.run.requestStop();
   }
 
   /** Sends the brightness to the running job, if it has not got it and can still take it. */
   private void toneRunningJob(Job running) {
-    if (running.handle != null && !running.finishing && !running.over && !same(exposureEv, running.sentEv)) {
+    if (running.handle != null && !running.finishing && !same(exposureEv, running.sentEv)) {
       running.sentEv = exposureEv;
       running.handle.tone(exposureEv);
     }
@@ -894,26 +764,7 @@ public final class GpuPhotoController {
   }
 
   private String deviceLine() {
-    if (hello == null) {
-      return text(unavailable != null ? Key.NO_RENDERER : Key.PROBING);
-    }
-    if (!hello.gpuAvailable()) {
-      String cpu = hello.notes().isEmpty()
-          ? text(Key.CPU_DEVICE) : text(Key.CPU_DEVICE_BECAUSE, String.join(NOTE_SEPARATOR, hello.notes()));
-      return cpu + SEPARATOR + text(Key.DEVICE_LUXCORE, hello.luxcore());
-    }
-    Device gpu = hello.devices().get(0); // LuxCore renders on the first CUDA GPU
-    List<String> parts = new ArrayList<String>();
-    parts.add(gpu.name());
-    parts.add(text(Key.DEVICE_MEMORY, String.valueOf(Math.round(gpu.vramMB() / 1024.0))));
-    if (gpu.driver() != null) {
-      parts.add(text(Key.DEVICE_DRIVER, gpu.driver()));
-    }
-    parts.add(text(Key.DEVICE_LUXCORE, hello.luxcore()));
-    if (hello.optix()) {
-      parts.add(text(Key.DEVICE_OPTIX));
-    }
-    return String.join(SEPARATOR, parts);
+    return hello == null && unavailable != null ? texts.noRenderer() : texts.deviceLine(hello);
   }
 
   private String statusLine() {
@@ -954,32 +805,11 @@ public final class GpuPhotoController {
   }
 
   private String notesText(List<String> notes) {
-    return notes.isEmpty() ? null : text(Key.NOTES, String.join(NOTE_SEPARATOR, notes));
+    return notes.isEmpty() ? null : text(Key.NOTES, String.join(RenderTexts.NOTE_SEPARATOR, notes));
   }
 
   private String text(String key, Object... arguments) {
-    return MessageFormat.format(labels.getString(key), arguments);
-  }
-
-  /**
-   * The renderer's reason for not being usable, as the keyed sentence of package.properties. A failure that is not the
-   * client's own reason is "The renderer failed", with its message as the detail.
-   */
-  private String reason(Throwable failure) {
-    Throwable cause = failure;
-    while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
-      cause = cause.getCause();
-    }
-    if (cause instanceof RendererUnavailableException) {
-      return whyText(((RendererUnavailableException) cause).why());
-    }
-    String detail = cause != null ? PluginLog.describe(cause) : "no hello";
-    return whyText(Reason.of("failed", "The renderer failed: " + detail, detail));
-  }
-
-  /** A reason's key in package.properties, filled with its arguments. */
-  private String whyText(Reason why) {
-    return text(why.labelKey(), why.arguments());
+    return texts.text(key, arguments);
   }
 
   private void post(Runnable task) {
@@ -996,19 +826,21 @@ public final class GpuPhotoController {
     return job != null ? job.previewEv : Double.NaN;
   }
 
-  /** The keys of package.properties this controller reads; {@link #ALL} fills as they are initialised. */
+  /** {@link Key#ALL} and {@link RenderTexts#LABEL_KEYS}, once each, unmodifiable. */
+  private static List<String> labelKeys() {
+    Set<String> keys = new LinkedHashSet<String>(Key.ALL);
+    keys.addAll(RenderTexts.LABEL_KEYS);
+    return Collections.unmodifiableList(new ArrayList<String>(keys));
+  }
+
+  /**
+   * The keys of package.properties this controller reads itself (the renderer's texts are {@link RenderTexts}');
+   * {@link #ALL} fills as they are initialised.
+   */
   private static final class Key {
     private static final String PREFIX = "GPU_PHOTO.";
     static final List<String> ALL = new ArrayList<String>();
 
-    static final String PROBING = add("probing");
-    static final String NO_RENDERER = add("noRenderer");
-    static final String DEVICE_MEMORY = add("deviceMemory");
-    static final String DEVICE_DRIVER = add("deviceDriver");
-    static final String DEVICE_LUXCORE = add("deviceLuxCore");
-    static final String DEVICE_OPTIX = add("deviceOptix");
-    static final String CPU_DEVICE = add("cpuDevice");
-    static final String CPU_DEVICE_BECAUSE = add("cpuDeviceBecause");
     static final String RENDER = add("render");
     static final String RENDER_ON_CPU = add("renderOnCpu");
     static final String NO_GPU = add("noGpu");
@@ -1025,20 +857,8 @@ public final class GpuPhotoController {
     static final String STOPPED = add("stopped");
     static final String FAILED = add("failed");
     static final String BUSY_ELSEWHERE = add("busyElsewhere");
-    static final String STOP_TIMEOUT = add("stopTimeout");
-    static final String CRASHED = add("crashed");
-    static final String OUT_OF_MEMORY = add("outOfMemory");
-    static final String ERROR_NO_DEVICE = add("error.noDevice");
-    static final String ERROR_BAD_SCENE = add("error.badScene");
-    static final String ERROR_INTERNAL = add("error.internal");
-    static final String ERROR_BUSY = add("error.busy");
-    static final String ERROR_BAD_MESSAGE = add("error.badMessage");
-    static final String ERROR_UNKNOWN = add("error.unknown");
-    static final String RENDER_FAILED = add("renderFailed");
-    static final String EXPORT_FAILED = add("exportFailed");
     static final String FINAL_UNREADABLE = add("finalUnreadable");
     static final String NOT_STARTED = add("notStarted");
-    static final String RENDERER_TOO_OLD = add("rendererTooOld");
     static final String RETONE_FAILED = add("retoneFailed");
     static final String RETONE_RENDERER_STOPPED = add("retoneRendererStopped");
 
@@ -1052,21 +872,22 @@ public final class GpuPhotoController {
     }
   }
 
-  /** One job, from Render to its end. Its listener methods run on a renderer thread and only post. */
-  private final class Job implements JobListener {
+  /**
+   * One job, from Render to its end: the dialog's state of it, and what its {@link JobRun} reports, on the event
+   * thread.
+   */
+  private final class Job implements JobRun.Events {
     final long startNanos;
     /** The home's name, or the unsaved-home label (ruling R-T4b): shown to the other homes. */
     final String owner;
     /** The brightness its package carries, EV. */
     final double exportEv;
-    /** Written on the event thread by Stop or close; read by the worker before it sends the render. */
-    volatile boolean stopRequested;
-    /** Written on the event thread when the job is over or the dialog closed: previews are no longer decoded. */
-    volatile boolean over;
-    /** The job folder; written by the worker before the render is sent, null until then. */
-    volatile Path folder;
+    /** The job's steps off the event thread: its folder, export, render, previews, final image and prune. */
+    final JobRun run;
     // On the event thread only:
-    /** Null until render() has returned it to the worker and the worker posted it here. */
+    /** Stop or close asked the job to stop. */
+    boolean stopRequested;
+    /** Null until the render went out and its handle reached the event thread. */
     RenderHandle handle;
     /** The last status phase; null before the first. */
     String phase;
@@ -1085,23 +906,59 @@ public final class GpuPhotoController {
       this.exportEv = exportEv;
       this.sentEv = exportEv;
       this.previewEv = exportEv;
+      this.run = new JobRun(export, jobs, ui, worker,
+          (request, listener) -> renderer.render(request, owner, listener), this);
+    }
+
+    @Override
+    public void exportFailed(Throwable failure) {
+      endUnsent(this, Key.FAILED, texts.exportFailed(failure), true);
+    }
+
+    @Override
+    public void notSent(boolean busy) {
+      // busy: the status line names the other home; else Stop came during the export
+      endUnsent(this, busy ? null : Key.STOPPED, null, false);
+    }
+
+    @Override
+    public void unavailable(Reason why) {
+      renderUnavailable(this, why);
+    }
+
+    @Override
+    public void sendFailed(Throwable failure) {
+      endUnsent(this, Key.FAILED, texts.renderFailed(failure), true);
+    }
+
+    @Override
+    public void sent(RenderHandle sent) {
+      renderSent(this, sent);
     }
 
     @Override
     public void status(Status status) {
-      post(() -> statusArrived(this, status));
+      statusArrived(this, status);
     }
 
     @Override
-    public void frame(Frame frame) {
-      if (!over) {
-        submit(() -> decodeFrame(this, frame)); // refused: this preview is dropped, the next one may get through
-      }
+    public void preview(Frame frame, BufferedImage decoded) {
+      frameDecoded(this, frame, decoded);
     }
 
     @Override
     public void finished(JobOutcome outcome) {
-      post(() -> jobFinished(this, outcome));
+      jobFinished(this, outcome);
+    }
+
+    @Override
+    public void finishing(Done done) {
+      jobFinishing(this);
+    }
+
+    @Override
+    public void finalRead(Done done, BufferedImage image, boolean linearThere) {
+      finalLoaded(this, done, image, linearThere);
     }
   }
 }

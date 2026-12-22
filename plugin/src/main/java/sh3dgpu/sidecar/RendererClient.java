@@ -308,6 +308,8 @@ public final class RendererClient implements Renderer {
       String within = seconds(timings.stopGraceMs());
       running.kill(Reason.of("noExitAfterBye", "The renderer did not exit within " + within + " of bye: killed",
           within));
+      // The reader, seeing the output end at the kill, may have ended the connection first: wait for its note too.
+      running.awaitEnd(timings.crashDetectMs());
     }
   }
 
@@ -938,12 +940,15 @@ public final class RendererClient implements Renderer {
           endJob(job, outcome);
         }
       }
-      Process running = process;
-      if (running != null && running.isAlive()) {
-        running.destroyForcibly();
+      try {
+        Process running = process;
+        if (running != null && running.isAlive()) {
+          running.destroyForcibly();
+        }
+        log(note);
+      } finally {
+        endLatch.countDown();   // last: close() waits for it, so it returns after the note is written
       }
-      log(note);
-      endLatch.countDown();   // last: close() waits for it, so it returns after the note is written
     }
   }
 }

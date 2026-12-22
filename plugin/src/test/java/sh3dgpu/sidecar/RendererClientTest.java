@@ -401,9 +401,10 @@ class RendererClientTest {
     assertTrue(elapsedMs >= th05Ms, "killed after " + elapsedMs + " ms, before TH-05");
     assertTrue(elapsedMs <= th05Ms + KILL_MARGIN_MS, "close() took " + elapsedMs + " ms");
     assertFalse(alive(pid), "no renderer is left");
+    // close() returns after the note is written (the shutdown hook's last line), whichever thread ended it
+    assertTrue(logContains("The renderer is gone: The renderer did not exit within ")
+        && logContains(" of bye: killed"), "the log keeps the English reason when close() returns");
     assertEquals(STOP_TIMEOUT, recorder.await().kind());
-    awaitTrue(() -> logContains("The renderer is gone: The renderer did not exit within ")
-        && logContains(" of bye: killed"), "the log keeps the English reason");
   }
 
   @Test
@@ -610,6 +611,9 @@ class RendererClientTest {
     assertEquals(CRASHED, outcome.kind());
     assertFalse(alive(pid), "the renderer that broke the protocol is killed");
     assertTrue(logText().contains("{\"type\": \"frame\", \"image\""), "the line is in the log");
+    client.close();   // the renderer ended before: close() still returns after its end is logged
+    assertTrue(logContains("The renderer is gone: The renderer wrote a line that is not protocol v1"),
+        "the end of a renderer that ended before close() is in the log when close() returns");
   }
 
   // ---- the hold: a batch keeps the slot from its first job to its end (P3-2, BL-082, design section 5.5) ----

@@ -51,8 +51,8 @@ PresetTimingWinTest --timeout 5400`). All its runs are in the last table below.
 
 - Render → image is a little more than the four parts added: 1.1 to 1.4 s of the renderer reading the package, its
   first pass and GPU Photo reading the final image and showing it.
-- A render takes more samples than its halt: 63 to 75 % more at Draft at 1024 × 768, 31 % more at 1024 × 1024, 0 to
-  9 % more at Standard and 0 to 12 % more at High (`samples` per run in the last table).
+- A render takes more samples than its halt: 62.5 to 75 % more at Draft at 1024 × 768, 31.3 % more at 1024 × 1024, 0
+  to 9.4 % more at Standard and 0 to 12.5 % more at High (runs 1 to 3; `samples` per run in the last table).
 - Render plus denoise alone, the figure Phase 0 compared (design §5.7): Draft 7.96 s and 9.30 s, Standard 12.59 s and
   17.47 s, High 21.72 s and 28.96 s, at 1024 × 768 and 1024 × 1024. Phase 0 measured 18.3 s for 64 spp with guided
   OIDN at 1024 × 1024 (Standard's samples; 17.47 s now) and 24.5 s for 128 spp with unguided OIDN.
@@ -185,7 +185,7 @@ a screenshot.
    - c) something else (write it)
 
 2. **Proportions: Create photo to GPU Photo.** In SH3D's menu bar click **3D view → Create photo…**. In the window, on
-   the row with the **Width** and **Height** boxes, tick **Apply proportions** if it is not ticked, click the list next
+   the row under the **Width** and **Height** boxes, tick **Apply proportions** if it is not ticked, click the list next
    to it and click **16:9**. Leave Create photo open, or close it with **Close**, as you like. Then click
    **Tools → GPU Photo…** and wait until the device line names the GPU. Look at the **Size** row: the list after
    **Proportions** and the two boxes.
@@ -226,42 +226,50 @@ a screenshot.
    - c) it did not stop by itself, or it failed (write the message)
    - d) it stopped by itself and said “Done in …” between 2:00 and 2:45
 
-6. **Support file….** In GPU Photo click **Support file…** (at the right of the **Device:** row). A window opens.
-   First read it: it lists the files the zip will hold, and says “Last job: <home>, <time>”. Compare that line with the
-   render you just made in step 5. Tick **Add the last scene** and **Add the last images**: the list grows by the scene's
-   two files and `final.png` and `preview.png`. Click **Save…**. The save window opens: read the suggested name in the
-   file name box, then go to your `Downloads` folder (`C:\Users\Suhayb\Downloads`) and click **Save**. Then click
-   **Save…** again, click the file you just saved in the list (its name goes into the file name box; the suggested
-   name has a new time in it) and click **Save**: it must ask before it replaces the file; click **No** (or
-   **Cancel**).
+6. **Support file….** First make an empty folder for the files this step saves and unpacks (a new one, so the cleanup
+   at the end of the step deletes nothing of yours). CMD: `mkdir "%TEMP%\sunroom-support-check"` then
+   `echo %TEMP%\sunroom-support-check`; PowerShell: `New-Item -ItemType Directory
+   "$env:TEMP\sunroom-support-check"` (it prints the full path). If it says the folder already exists, it is left from an
+   earlier check: remove it with the cleanup commands at the end of this step first. Write the full path down (it is
+   like `C:\Users\Suhayb\AppData\Local\Temp\sunroom-support-check`).
+
+   In GPU Photo click **Support file…** (at the right of the **Device:** row). A window opens.
+   First read it: it lists the files the zip will hold, and says “Last job: <home>, <time>”, the newest job when the
+   list was made (it names that job until you click **Support file…** again, which makes the list again). Compare that
+   line with the render you just made in step 5. Tick **Add the last scene** and **Add the last images**: the list
+   grows by the scene's two files and `final.png` and `preview.png`. Click **Save…**. The save window opens: read the
+   suggested name in the file name box, then select the box's text and type the full path of the check folder, a
+   backslash and that name (for example `...\sunroom-support-check\sunroom-support-20261222-101500.zip`), and click
+   **Save**. Then click **Save…** again, click the file you just saved in the list (its name goes into the file name
+   box; the suggested name has a new time in it) and click **Save**: it must ask before it replaces the file; click
+   **No** (or **Cancel**).
    Verdict, the window and the saving:
    - a) one of these is not so (write which: the Last job line, the name, the save, or the question)
    - b) the “Last job:” line names the home and the time you started step 5's render, the suggested name is
-     `sunroom-support-<date and time>.zip`, the file saved, and saving it again asked “… already exists. Replace it?”
-     first
+     `sunroom-support-<date and time>.zip`, the file saved in the check folder, and saving it again asked
+     “… already exists. Replace it?” first
    - c) an error showed instead (write the message)
 
-   Now open the zip's content. The date and time in the file name differ, so these commands take every
-   `sunroom-support-*.zip` in Downloads.
+   Now open the zip's content, in the folder `unzipped` inside the check folder.
 
    CMD:
 
    ```
-   mkdir "%TEMP%\sunroom-support-check"
-   for %f in ("%USERPROFILE%\Downloads\sunroom-support-*.zip") do tar -xf "%f" -C "%TEMP%\sunroom-support-check"
-   dir /s /b "%TEMP%\sunroom-support-check"
-   type "%TEMP%\sunroom-support-check\about.txt"
-   findstr /s /i /m /r /c:"Users\\*Suhayb" "%TEMP%\sunroom-support-check\*.txt" "%TEMP%\sunroom-support-check\*.log" "%TEMP%\sunroom-support-check\*.json"
+   mkdir "%TEMP%\sunroom-support-check\unzipped"
+   for %f in ("%TEMP%\sunroom-support-check\sunroom-support-*.zip") do tar -xf "%f" -C "%TEMP%\sunroom-support-check\unzipped"
+   dir /s /b "%TEMP%\sunroom-support-check\unzipped"
+   type "%TEMP%\sunroom-support-check\unzipped\about.txt"
+   findstr /s /i /m /r /c:"Users\\*Suhayb" "%TEMP%\sunroom-support-check\unzipped\*.txt" "%TEMP%\sunroom-support-check\unzipped\*.log" "%TEMP%\sunroom-support-check\unzipped\*.json"
    ```
 
    PowerShell:
 
    ```
-   New-Item -ItemType Directory -Force "$env:TEMP\sunroom-support-check" | Out-Null
-   Get-ChildItem "$env:USERPROFILE\Downloads\sunroom-support-*.zip" | ForEach-Object { Expand-Archive -Force $_.FullName "$env:TEMP\sunroom-support-check" }
-   Get-ChildItem "$env:TEMP\sunroom-support-check" -Recurse -File | ForEach-Object FullName
-   Get-Content "$env:TEMP\sunroom-support-check\about.txt"
-   Get-ChildItem "$env:TEMP\sunroom-support-check" -Recurse -File -Include *.txt,*.log,*.json | Select-String -SimpleMatch -Pattern 'Users\Suhayb','Users\\Suhayb' -List | ForEach-Object Path
+   New-Item -ItemType Directory -Force "$env:TEMP\sunroom-support-check\unzipped" | Out-Null
+   Get-ChildItem "$env:TEMP\sunroom-support-check\sunroom-support-*.zip" | ForEach-Object { Expand-Archive -Force $_.FullName "$env:TEMP\sunroom-support-check\unzipped" }
+   Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File | ForEach-Object FullName
+   Get-Content "$env:TEMP\sunroom-support-check\unzipped\about.txt"
+   Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File -Include *.txt,*.log,*.json | Select-String -SimpleMatch -Pattern 'Users\Suhayb','Users\\Suhayb' -List | ForEach-Object Path
    ```
 
    The last command prints the names of the text files that still hold your user folder (written `Users\Suhayb`, or
@@ -269,14 +277,15 @@ a screenshot.
    Verdict, the content:
    - a) a file the window listed is not in the zip, or one it did not list is (write which)
    - b) the files are the ones the window listed (`about.txt`, `nvidia-smi.txt`, `logs\renderer-stderr.log`,
-     `logs\plugin.log`, `last-job\...`, with the scene and the images), `about.txt` names the plugin 0.5.0, the renderer,
-     your GPU and “lastJob: <home>-<date>”, and the last command printed nothing
+     `last-job\...`, with the scene and the images; `logs\plugin.log` too when the plugin has logged a failure, and
+     there is none on a run without one: then `about.txt` says `missing: logs/plugin.log`, which is right),
+     `about.txt` names the plugin 0.5.0, the renderer, your GPU and “lastJob: <home>-<date>”, and the last command
+     printed nothing
    - c) the last command printed a file name (write it; do not send that zip to anyone)
 
-   When done, delete the check files. CMD: `rmdir /s /q "%TEMP%\sunroom-support-check"` and
-   `del "%USERPROFILE%\Downloads\sunroom-support-*.zip"`. PowerShell: `Remove-Item -Recurse -Force
-   "$env:TEMP\sunroom-support-check"` and `Remove-Item "$env:USERPROFILE\Downloads\sunroom-support-*.zip"`. Close the
-   support window.
+   When done, delete the check files; this removes only the check folder. CMD: `rmdir /s /q
+   "%TEMP%\sunroom-support-check"`. PowerShell: `Remove-Item -Recurse -Force "$env:TEMP\sunroom-support-check"`. Close
+   the support window.
 
 7. **Custom's minutes are remembered.** In GPU Photo click **Custom**, set its box to **3**, click **Render**, wait
    until the status line says it is rendering (a few seconds), then click **Stop**. The choice is kept when Render is

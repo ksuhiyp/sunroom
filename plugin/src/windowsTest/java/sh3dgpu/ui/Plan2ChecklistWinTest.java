@@ -252,8 +252,8 @@ class Plan2ChecklistWinTest {
     put("autoEnabled", autoEnabled);
     put("ceilingLightsTicked", ceiling);
     put("size", onEdt(() -> dialog.widthSpinner().getValue() + "x" + dialog.heightSpinner().getValue()));
-    put("keepProportions", onEdt(() -> dialog.keepProportionsBox().isSelected()
-        + (dialog.keepProportionsBox().isEnabled() ? "" : " (off: no 3D view on screen)")));
+    put("proportions", onEdt(() -> dialog.proportionsList().getSelectedItem()
+        + (dialog.proportionsList().isEnabled() ? "" : " (off: the lens fixes the shape)")));
     put("qualityAtOpen", onEdt(() -> selectedPreset(dialog)));
     check(deviceLine.contains(gpu), "the device line names the GPU " + gpu + ": " + deviceLine);
     check(deviceLine.contains(hello.luxcore()), "the device line names LuxCore " + hello.luxcore() + ": " + deviceLine);

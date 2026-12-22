@@ -133,6 +133,26 @@ class SunroomFoldersTest {
     assertEquals(userJobs, SunroomFolders.jobsRoot(environment, "/home/me", ""), "empty counts as unset");
   }
 
+  /**
+   * The Windows tests set {@code -Dsunroom.settings} to their own output folder (tools/windows_test.sh), so GPU
+   * Photo… driven by a test never reads, nor writes, the user's own {@code <Sunroom>/gpu-photo.properties}.
+   */
+  @Test
+  void theSunroomSettingsPropertyReplacesTheSettingsFolderOnlyWhenSet() {
+    Map<String, String> environment = Collections.singletonMap("LOCALAPPDATA", LOCAL_APP_DATA);
+    Path testSettings = parent.resolve("settings").toAbsolutePath();
+    Path userSettings = Paths.get(LOCAL_APP_DATA, "Sunroom");
+
+    assertEquals("sunroom.settings", SunroomFolders.SETTINGS_PROPERTY);
+    assertEquals(testSettings, SunroomFolders.settingsRoot(environment, "/home/me", testSettings.toString()));
+    assertEquals(Paths.get("relative", "settings").toAbsolutePath(),
+        SunroomFolders.settingsRoot(environment, "/home/me", Paths.get("relative", "settings").toString()),
+        "made absolute, as -Dsunroom.jobs is");
+    assertEquals(userSettings, SunroomFolders.settingsRoot(environment, "/home/me", null),
+        "unset: Sunroom's own folder");
+    assertEquals(userSettings, SunroomFolders.settingsRoot(environment, "/home/me", ""), "empty counts as unset");
+  }
+
   @Test
   void anEmptyVariableCountsAsAbsent() {
     Map<String, String> environment = new HashMap<String, String>();

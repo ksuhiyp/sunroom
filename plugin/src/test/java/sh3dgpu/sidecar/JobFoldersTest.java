@@ -4,6 +4,7 @@ package sh3dgpu.sidecar;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -161,6 +162,34 @@ class JobFoldersTest {
     new JobFolders(jobsRoot.resolve("missing"), keepJobs).prune();
 
     assertFalse(Files.exists(jobsRoot.resolve("missing")));
+  }
+
+  // ---- newest ----
+
+  @Test
+  void newestIsTheNewestMarkedFolderOfAnyHome() throws IOException {
+    JobFolders jobs = new JobFolders(jobsRoot, keepJobs);
+    Path kitchenOld = jobs.create("kitchen", NOW);
+    Path officeNew = jobs.create("office", NOW);
+    Path kitchenOlder = jobs.create("kitchen", NOW.minusDays(1));
+    age(kitchenOlder, 0);
+    age(kitchenOld, 1);
+    age(officeNew, 2);
+    unmarkedFolder("m2-example7", 50); // newer than every job, but not a job
+
+    assertEquals(officeNew, JobFolders.newest(jobsRoot), "by the marker's time, whatever the home's name");
+
+    age(kitchenOlder, 3);
+    assertEquals(kitchenOlder, JobFolders.newest(jobsRoot), "a later marker time wins, a different home or not");
+  }
+
+  @Test
+  void newestIsNullWithNoMarkedFolderOrNoJobsFolder() throws IOException {
+    assertNull(JobFolders.newest(jobsRoot.resolve("missing")), "no jobs folder");
+    assertNull(JobFolders.newest(jobsRoot), "an empty jobs folder");
+    unmarkedFolder("ac-09-2", 0);
+    Files.write(jobsRoot.resolve("notes.txt"), new byte[] {1});
+    assertNull(JobFolders.newest(jobsRoot), "an unmarked folder and a file are not jobs");
   }
 
   // ---- helpers ----

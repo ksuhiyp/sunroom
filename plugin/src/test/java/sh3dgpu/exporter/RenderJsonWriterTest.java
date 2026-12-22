@@ -4,6 +4,7 @@ package sh3dgpu.exporter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,6 +68,12 @@ class RenderJsonWriterTest {
   private static ExportOptions options(int width, int height) {
     return new ExportOptions(width, height, "standard", "auto", true, EXPOSURE_EV, true, "7.6.1", "0.1.0",
         EXPORTED_AT, "Maison d'été");
+  }
+
+  /** Options at 64 x 48 for {@code preset}, with {@code customMinutes} when it is Custom. */
+  private static ExportOptions options(String preset, int customMinutes) {
+    return new ExportOptions(64, 48, preset, customMinutes, "auto", true, 0, false, "7.6.1", "0.5.0", EXPORTED_AT,
+        null);
   }
 
   /** The example JSON's camera (normal lens). */
@@ -206,12 +213,17 @@ class RenderJsonWriterTest {
    * {@link #SKY_IMAGE}, and the JSON names it.
    */
   private JsonNode writePackage(Path folder, HomeTexture skyTexture) throws Exception {
+    return writePackage(folder, skyTexture, options(1024, 768));
+  }
+
+  /** {@link #writePackage(Path, HomeTexture)} under {@code options}. */
+  private JsonNode writePackage(Path folder, HomeTexture skyTexture, ExportOptions options) throws Exception {
     Files.createDirectories(folder);
     CameraPose camera = normalLensCamera(1024, 768);
     String hash = writeGlb(folder, camera, skyTexture != null);
     ExportReport report = new ExportReport();
     report.add("G6", "removedTriangles", 12);
-    RenderJsonWriter.write(options(1024, 768), camera, noonInJune(skyTexture), points(), meshLights(), ceilingSpheres(),
+    RenderJsonWriter.write(options, camera, noonInJune(skyTexture), points(), meshLights(), ceilingSpheres(),
         objects(), 2, false, GROUND_COLOR, skyTexture != null ? SKY_IMAGE : RenderJsonWriter.NO_SKY_IMAGE, hash,
         report, config, folder.resolve(PackageCheck.JSON_NAME));
     return PackageCheck.readJson(folder);
@@ -281,6 +293,50 @@ class RenderJsonWriterTest {
     assertEquals(standard.get("maxPathDepth").asInt(), quality.get("maxPathDepth").asInt());
     assertEquals("auto", quality.get("device").asText());
     assertTrue(quality.get("denoise").asBoolean());
+  }
+
+  @Test
+  @Tag("AC-21-1")
+  void customQualityIsATimeBudgetAtHighsDepth() throws Exception {
+    ExportOptions custom = options(ExportOptions.CUSTOM, 20);
+
+    JsonNode quality = writePackage(tempDir, null, custom).get("quality");
+
+    assertEquals("custom", quality.get("preset").asText());
+    assertTrue(quality.has("haltSamples"), "written as JSON null: the schema needs the key");
+    assertTrue(quality.get("haltSamples").isNull());
+    assertTrue(quality.get("haltTime_s").isNumber());
+    assertEquals(1200.0, quality.get("haltTime_s").asDouble(), 0);
+    assertTrue(quality.get("maxPathDepth").isIntegralNumber(), "the schema wants an integer");
+    assertEquals(tunables().get("presets").get("high").get("maxPathDepth").asInt(),
+        quality.get("maxPathDepth").asInt());
+    assertEquals("auto", quality.get("device").asText());
+    assertTrue(quality.get("denoise").asBoolean());
+    assertNull(custom.requestPreset());
+  }
+
+  @Test
+  @Tag("AC-21-1")
+  void aCustomPackageIsSchemaValid() throws Exception {
+    Path folder = new File(System.getProperty("sunroom.testPackages"), "custom-quality").toPath();
+
+    JsonNode render = writePackage(folder, null, options(ExportOptions.CUSTOM, 20));
+
+    assertEquals(Collections.emptyList(), PackageCheck.problems(folder));
+    assertEquals("custom", render.get("quality").get("preset").asText());
+  }
+
+  @Test
+  void customMinutesOutsideOneTo120OrOnAPresetAreRefused() {
+    assertThrows(IllegalArgumentException.class, () -> options(ExportOptions.CUSTOM, 0));
+    assertThrows(IllegalArgumentException.class, () -> options(ExportOptions.CUSTOM, 121));
+    assertThrows(IllegalArgumentException.class, () -> options("standard", 5));
+    assertEquals(1, options(ExportOptions.CUSTOM, 1).customMinutes());
+    assertEquals(120, options(ExportOptions.CUSTOM, 120).customMinutes());
+    assertEquals(0, options("high", 0).customMinutes());
+    assertEquals("high", options("high", 0).requestPreset());
+    assertEquals(1, ExportOptions.MIN_CUSTOM_MINUTES);
+    assertEquals(120, ExportOptions.MAX_CUSTOM_MINUTES);
   }
 
   @Test
@@ -572,7 +628,7 @@ class RenderJsonWriterTest {
     assertThrows(IllegalArgumentException.class, () -> new ExportOptions(16385, 10, "standard", "auto", true, 0,
         false, "7.6.1", "0.1.0", EXPORTED_AT, null), "wider than the schema allows");
     assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "custom", "auto", true, 0, false,
-        "7.6.1", "0.1.0", EXPORTED_AT, null), "custom stops are not in the options");
+        "7.6.1", "0.1.0", EXPORTED_AT, null), "custom needs its minutes, which this form has none of");
     assertThrows(IllegalArgumentException.class, () -> new ExportOptions(10, 10, "standard", "tpu", true, 0, false,
         "7.6.1", "0.1.0", EXPORTED_AT, null), "device");
     for (double exposure : new double[] {20.001, -20.001, Double.NaN, Double.NEGATIVE_INFINITY}) {

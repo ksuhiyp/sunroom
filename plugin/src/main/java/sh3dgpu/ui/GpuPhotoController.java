@@ -13,8 +13,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.concurrent.CompletableFuture;
@@ -32,6 +34,8 @@ import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.PluginLog;
+import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
@@ -96,7 +100,7 @@ import sh3dgpu.sidecar.RendererVersion;
 public final class GpuPhotoController {
   /**
    * Every key of package.properties this controller reads, so the plugin's loading test can check each exists
-   * (ruling R-T4c). Unmodifiable.
+   * (ruling R-T4c), except the texts of the renderer's reasons, which {@link Reason#LABEL_KEYS} lists. Unmodifiable.
    */
   public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
   /**
@@ -120,6 +124,8 @@ public final class GpuPhotoController {
   private static final boolean DENOISE = true;
   private static final String SEPARATOR = " \u00b7 ";
   private static final String NOTE_SEPARATOR = "; ";
+  /** What the support file says of the renderer and LuxCore versions before (or without) a hello. */
+  private static final String NOT_STARTED = "not started";
   /** Two exposures closer than this are the same: the steps are a third of an EV apart. */
   private static final double SAME_EV = 1e-6;
   /** The job's linear image, which a re-tone tones (protocol section 7): while it is there, a re-tone can work. */
@@ -200,7 +206,7 @@ public final class GpuPhotoController {
    * @param nanoClock the elapsed clock ({@code System::nanoTime})
    * @param config the packed configuration; nothing here reads it in Phase 1 (the renderer applies the preset's
    *     halts, the renderer client the timings), it is part of the plan's signature
-   * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS}
+   * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS} and {@link Reason#LABEL_KEYS}
    * @param view what shows the state
    */
   public GpuPhotoController(Home home, String applicationVersion, String pluginVersion, Renderer renderer,
@@ -245,16 +251,24 @@ public final class GpuPhotoController {
     answer.whenComplete((received, failure) -> post(() -> helloArrived(received, failure)));
   }
 
+  /** {@link #render(int, int, String, int, boolean)} with a preset: no time budget. */
+  public void render(int width, int height, String preset, boolean ceilingLights) {
+    render(width, height, preset, 0, ceilingLights);
+  }
+
   /**
    * Renders the home as it is now: takes the snapshot here, then exports and sends the render on the worker. Does
    * nothing unless Render is enabled.
    *
-   * @param preset one of {@link ExportOptions#PRESETS}
+   * @param preset one of {@link ExportOptions#PRESETS}, or {@link ExportOptions#CUSTOM}
+   * @param customMinutes the time budget of Custom, {@link ExportOptions#MIN_CUSTOM_MINUTES} to
+   *     {@link ExportOptions#MAX_CUSTOM_MINUTES}; 0 for a preset. Custom goes into the package only: the render
+   *     request names no preset, so the renderer takes the halts from the package
    * @param ceilingLights the Ceiling lights box: whether the job has SH3D's ceiling-light option on (T3,
    *     {@link ExportOptions#ceilingLights()}); it goes into the export only, never into the home. A change from the
    *     last job changes the package's lights, so the renderer loads the scene again
    */
-  public void render(int width, int height, String preset, boolean ceilingLights) {
+  public void render(int width, int height, String preset, int customMinutes, boolean ceilingLights) {
     if (!renderEnabled()) {
       return;
     }
@@ -263,13 +277,13 @@ public final class GpuPhotoController {
     ExportOptions options;
     try {
       snapshot = HomeSnapshot.take(home);
-      options = new ExportOptions(width, height, preset, DEVICE, DENOISE, exposureEv, ceilingLights,
+      options = new ExportOptions(width, height, preset, customMinutes, DEVICE, DENOISE, exposureEv, ceilingLights,
           applicationVersion, pluginVersion, Instant.now(), snapshot.homeName());
     } catch (RuntimeException failure) {
       if (!(failure instanceof IllegalArgumentException)) {
-        failure.printStackTrace();
+        PluginLog.session().failure("GPU Photo could not take the home to render", failure);
       }
-      message = text(Key.EXPORT_FAILED, describe(failure));
+      message = text(Key.EXPORT_FAILED, PluginLog.describe(failure));
       error = true;
       show();
       return;
@@ -350,6 +364,24 @@ public final class GpuPhotoController {
     }
   }
 
+  /**
+   * The versions the support file's {@code about.txt} opens with, in this order: {@code plugin}, {@code renderer} and
+   * {@code luxcore} (both {@code not started} while there is no hello, which is also when it failed), {@code sh3d},
+   * {@code java} and {@code os}. Plain English, as the other lines the plugin writes to its logs. On the event thread,
+   * where the hello is kept.
+   */
+  public Map<String, String> supportFacts() {
+    Map<String, String> facts = new LinkedHashMap<String, String>();
+    facts.put("plugin", pluginVersion);
+    facts.put("renderer", hello != null ? hello.renderer() : NOT_STARTED);
+    facts.put("luxcore", hello != null ? hello.luxcore() : NOT_STARTED);
+    facts.put("sh3d", applicationVersion);
+    facts.put("java", System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")");
+    facts.put("os", System.getProperty("os.name") + " " + System.getProperty("os.version") + " ("
+        + System.getProperty("os.arch") + ")");
+    return facts;
+  }
+
   /** The image shown: the latest preview, or the final image; null when there is none. What Save writes. */
   public BufferedImage image() {
     return image;
@@ -377,10 +409,12 @@ public final class GpuPhotoController {
         started.folder = folder;   // before the render is sent: its end may reach the event thread before the handle
         exported = export.export(snapshot, options, folder);
       } catch (Throwable failure) { // out of memory included: it must reach the user
-        if (!(failure instanceof IOException)) {
-          failure.printStackTrace();
+        if (failure instanceof IOException) {   // a disk or file problem the user is told: its message, no trace
+          PluginLog.session().line("GPU Photo could not export the home: " + PluginLog.describe(failure));
+        } else {
+          PluginLog.session().failure("GPU Photo could not export the home", failure);
         }
-        post(() -> notSent(started, Key.FAILED, text(Key.EXPORT_FAILED, describe(failure)), true));
+        post(() -> notSent(started, Key.FAILED, text(Key.EXPORT_FAILED, PluginLog.describe(failure)), true));
         return;
       }
       if (started.stopRequested) {
@@ -389,19 +423,19 @@ public final class GpuPhotoController {
       }
       RenderHandle handle;
       try {
-        RenderRequest request = new RenderRequest(folder, exported.json().getFileName().toString(), options.preset(),
-            DEVICE, DENOISE);
+        RenderRequest request = new RenderRequest(folder, exported.json().getFileName().toString(),
+            options.requestPreset(), DEVICE, DENOISE);
         handle = renderer.render(request, started.owner, started);
       } catch (RendererBusyException busy) {
         post(() -> notSent(started, null, null, false)); // the status line names the other home
         return;
       } catch (RendererUnavailableException noRenderer) {
-        String reason = noRenderer.reason();
-        post(() -> renderUnavailable(started, reason));
+        Reason why = noRenderer.why();
+        post(() -> renderUnavailable(started, why));
         return;
       } catch (Throwable failure) {
-        failure.printStackTrace();
-        post(() -> notSent(started, Key.FAILED, text(Key.RENDER_FAILED, describe(failure)), true));
+        PluginLog.session().failure("GPU Photo could not send the render to the renderer", failure);
+        post(() -> notSent(started, Key.FAILED, text(Key.RENDER_FAILED, PluginLog.describe(failure)), true));
         return;
       }
       sent = true;
@@ -527,12 +561,12 @@ public final class GpuPhotoController {
     end(statusKey, why, failed);
   }
 
-  private void renderUnavailable(Job ended, String reason) {
+  private void renderUnavailable(Job ended, Reason why) {
     if (closed || ended != job) {
       return;
     }
-    unavailable = reason;
-    end(null, text(Key.UNAVAILABLE, reason), true);
+    unavailable = whyText(why);
+    end(null, text(Key.UNAVAILABLE, unavailable), true);
   }
 
   private void statusArrived(Job running, Status status) {
@@ -587,15 +621,39 @@ public final class GpuPhotoController {
         end(Key.STOPPED, text(Key.STOP_TIMEOUT), false);
         break;
       case ERROR:
-        RendererError failure = outcome.error();
-        end(Key.FAILED, RendererError.OUT_OF_MEMORY.equals(failure.code())
-            ? text(Key.OUT_OF_MEMORY) : text(Key.RENDER_FAILED, failure.message()), true);
+        end(Key.FAILED, rendererErrorText(outcome.error()), true);
         break;
       default: // CRASHED
         end(Key.FAILED, text(Key.CRASHED), true);
         break;
     }
     submit(this::prune);
+  }
+
+  /**
+   * A renderer error as the sentence of its code: out of memory says what to try; the other known codes put the
+   * renderer's own English message after {@code Details:}; a code this plugin does not know is named as well, as the
+   * renderer wrote it ({@link RendererError#code()} would take it for {@code internal}, which tells a support request
+   * less).
+   */
+  private String rendererErrorText(RendererError failure) {
+    String code = failure.rawCode() != null ? failure.rawCode() : failure.code();
+    switch (code) {
+      case RendererError.OUT_OF_MEMORY:
+        return text(Key.OUT_OF_MEMORY);
+      case RendererError.NO_DEVICE:
+        return text(Key.ERROR_NO_DEVICE, failure.message());
+      case RendererError.BAD_SCENE:
+        return text(Key.ERROR_BAD_SCENE, failure.message());
+      case RendererError.INTERNAL:
+        return text(Key.ERROR_INTERNAL, failure.message());
+      case RendererError.BUSY:
+        return text(Key.ERROR_BUSY, failure.message());
+      case RendererError.BAD_MESSAGE:
+        return text(Key.ERROR_BAD_MESSAGE, failure.message());
+      default:
+        return text(Key.ERROR_UNKNOWN, code, failure.message());
+    }
   }
 
   /**
@@ -898,22 +956,25 @@ public final class GpuPhotoController {
     return MessageFormat.format(labels.getString(key), arguments);
   }
 
-  /** The renderer's reason for not being usable, in its own words. */
-  private static String reason(Throwable failure) {
+  /**
+   * The renderer's reason for not being usable, as the keyed sentence of package.properties. A failure that is not the
+   * client's own reason is "The renderer failed", with its message as the detail.
+   */
+  private String reason(Throwable failure) {
     Throwable cause = failure;
     while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
       cause = cause.getCause();
     }
     if (cause instanceof RendererUnavailableException) {
-      return ((RendererUnavailableException) cause).reason();
+      return whyText(((RendererUnavailableException) cause).why());
     }
-    return cause != null ? describe(cause) : "no hello";
+    String detail = cause != null ? PluginLog.describe(cause) : "no hello";
+    return whyText(Reason.of("failed", "The renderer failed: " + detail, detail));
   }
 
-  /** A failure's message for the user, without a stack trace. */
-  private static String describe(Throwable failure) {
-    String text = failure.getMessage();
-    return text != null && !text.trim().isEmpty() ? text : failure.getClass().getSimpleName();
+  /** A reason's key in package.properties, filled with its arguments. */
+  private String whyText(Reason why) {
+    return text(why.labelKey(), why.arguments());
   }
 
   private void post(Runnable task) {
@@ -962,6 +1023,12 @@ public final class GpuPhotoController {
     static final String STOP_TIMEOUT = add("stopTimeout");
     static final String CRASHED = add("crashed");
     static final String OUT_OF_MEMORY = add("outOfMemory");
+    static final String ERROR_NO_DEVICE = add("error.noDevice");
+    static final String ERROR_BAD_SCENE = add("error.badScene");
+    static final String ERROR_INTERNAL = add("error.internal");
+    static final String ERROR_BUSY = add("error.busy");
+    static final String ERROR_BAD_MESSAGE = add("error.badMessage");
+    static final String ERROR_UNKNOWN = add("error.unknown");
     static final String RENDER_FAILED = add("renderFailed");
     static final String EXPORT_FAILED = add("exportFailed");
     static final String FINAL_UNREADABLE = add("finalUnreadable");

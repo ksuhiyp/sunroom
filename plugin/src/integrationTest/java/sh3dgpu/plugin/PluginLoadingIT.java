@@ -46,7 +46,8 @@ class PluginLoadingIT {
   private static final String LABELS = "sh3dgpu/plugin/package.properties";
   /** The classes whose public {@code LABEL_KEYS} list the GPU_PHOTO labels they read (ruling R-T4c). */
   private static final List<String> LABEL_READERS =
-      Arrays.asList("sh3dgpu.ui.GpuPhotoController", "sh3dgpu.ui.GpuPhotoDialog");
+      Arrays.asList("sh3dgpu.ui.GpuPhotoController", "sh3dgpu.ui.GpuPhotoDialog", "sh3dgpu.ui.SupportWindow",
+          "sh3dgpu.sidecar.Reason");
   /** The labels GpuPhotoAction reads itself: its menu properties and why the dialog could not open. */
   private static final List<String> ACTION_LABELS =
       Arrays.asList("GPU_PHOTO.NAME", "GPU_PHOTO.SHORT_DESCRIPTION", "GPU_PHOTO.MENU", "GPU_PHOTO.openFailed");

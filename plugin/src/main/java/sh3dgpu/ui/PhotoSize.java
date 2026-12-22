@@ -3,15 +3,14 @@
 package sh3dgpu.ui;
 
 import com.eteks.sweethome3d.model.Camera;
-import com.eteks.sweethome3d.model.HomeEnvironment;
 import java.awt.Dimension;
 import sh3dgpu.exporter.CameraExporter;
 import sh3dgpu.exporter.ExportConfig;
 
 /**
- * The photo size in the GPU Photo dialog: the size SH3D's own photo dialog would open with, the height SH3D gives
- * a width when "keep 3D view proportions" is on, and the size the lens makes the rendered image (AC-05-1).
- * No Swing; {@link Dimension} is only a pair of ints.
+ * The photo size in the GPU Photo dialog: the height the 3D view's shape gives a width (SH3D's "3D view" proportions,
+ * the one choice that depends on a window), and the size the lens makes the rendered image (AC-05-1). No Swing;
+ * {@link Dimension} is only a pair of ints.
  *
  * <p>SH3D's rule is in {@code vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/viewcontroller/
  * AbstractPhotoController.java} ("AbstractPhotoController:LINE" below) and {@code vendor/SweetHome3D-7.6.1-src/src/
@@ -22,25 +21,7 @@ public final class PhotoSize {
   }
 
   /**
-   * The size the dialog opens with: the home's stored photo width and, with "keep 3D view proportions", the height
-   * SH3D derives from it and the 3D view's proportions, else the stored height. When the 3D view has no area (not
-   * shown yet) the stored height stays, as in SH3D (AbstractPhotoController:285). Reads the environment only.
-   *
-   * @return {width, height}
-   */
-  public static int[] initial(HomeEnvironment environment, Dimension view3D, boolean keep3DViewProportions) {
-    // AbstractPhotoController:135-136: the controller starts from the stored width and height ...
-    int width = environment.getPhotoWidth();
-    int height = environment.getPhotoHeight();
-    // ... and AbstractPhotoController:284-286 then sets the height from the 3D view's ratio.
-    if (keep3DViewProportions && hasProportions(view3D)) {
-      height = heightFor(width, view3D);
-    }
-    return new int[] {width, height};
-  }
-
-  /**
-   * The photo height SH3D gives {@code width} when "keep 3D view proportions" is on: {@code width / ratio} with the
+   * The photo height SH3D gives {@code width} under the "3D view" proportions: {@code width / ratio} with the
    * 3D view's ratio kept as a {@code float} and rounded with {@code Math.round}, never below one pixel.
    *
    * @throws IllegalArgumentException if the 3D view has no area, see {@link #hasProportions}
@@ -56,8 +37,12 @@ public final class PhotoSize {
   }
 
   /**
-   * Whether a 3D view of this size has proportions to keep. SH3D leaves the height alone when its ratio is not
-   * finite (AbstractPhotoController:181, :285); a view with a null or zero side has none.
+   * Whether a 3D view of this size has proportions to keep: both sides above zero. SH3D itself only skips the update
+   * when the ratio is {@code +Infinity}, a view of no height (AbstractPhotoController:181, :213 and :285 compare with
+   * {@code Float.POSITIVE_INFINITY} and nothing else); a view of no width would give a height of
+   * {@code Integer.MAX_VALUE} (the ratio 0), and one of neither side a height of 0 (the ratio NaN). Here a null view
+   * or one with a zero side has no proportions, and the callers keep the height (or width) they have, which is what
+   * SH3D does in the one case it does guard.
    */
   public static boolean hasProportions(Dimension view3D) {
     return view3D != null && view3D.width > 0 && view3D.height > 0;

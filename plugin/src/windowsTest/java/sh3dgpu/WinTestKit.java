@@ -6,15 +6,19 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.eteks.sweethome3d.io.DefaultUserPreferences;
 import com.eteks.sweethome3d.io.HomeFileRecorder;
 import com.eteks.sweethome3d.model.CatalogLight;
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeApplication;
 import com.eteks.sweethome3d.model.HomeLight;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.HomeRecorder;
 import com.eteks.sweethome3d.model.LightSource;
 import com.eteks.sweethome3d.model.PieceOfFurniture;
 import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.model.Wall;
 import com.eteks.sweethome3d.tools.URLContent;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -51,6 +55,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
@@ -670,6 +676,44 @@ public final class WinTestKit {
   /** Milliseconds rounded: three decimals of a second. */
   public static double round3(double seconds) {
     return Math.round(seconds * 1000) / 1000.0;
+  }
+
+  // ---- SH3D's plug-in machinery ----
+
+  /**
+   * A plugin file for {@code PluginManager}, which only reads zip files: ApplicationPlugin.properties from the staged
+   * classes and nothing else, so the plugin's classes are this class path's. Written to
+   * {@code sunroom.out/plugin/Sunroom-wintest.sh3p}.
+   */
+  public static URL pluginFile() throws IOException {
+    Path file = OUT.resolve("plugin").resolve("Sunroom-wintest.sh3p");
+    Files.createDirectories(file.getParent());
+    try (InputStream properties = WinTestKit.class.getResourceAsStream("/ApplicationPlugin.properties");
+         ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
+      assertNotNull(properties, "ApplicationPlugin.properties among the staged classes");
+      zip.putNextEntry(new ZipEntry("ApplicationPlugin.properties"));
+      byte[] buffer = new byte[8192];
+      for (int read; (read = properties.read(buffer)) != -1; ) {
+        zip.write(buffer, 0, read);
+      }
+      zip.closeEntry();
+    }
+    return file.toUri().toURL();
+  }
+
+  /** The application SH3D would be: it holds the open homes and the user's preferences. */
+  public static final class TestApplication extends HomeApplication {
+    private final UserPreferences preferences = new DefaultUserPreferences();
+
+    @Override
+    public HomeRecorder getHomeRecorder() {
+      return null;
+    }
+
+    @Override
+    public UserPreferences getUserPreferences() {
+      return preferences;
+    }
   }
 
   // ---- threads ----

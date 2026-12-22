@@ -355,6 +355,8 @@ class RendererClientTest {
     assertFalse(client.pid().isPresent());
     assertNull(client.busyOwner());
     assertEquals(1, recorder.finishedCalls.get());
+    awaitTrue(() -> logContains("The renderer is gone: No done within ")
+        && logContains(" of stop: the renderer was killed"), "the log keeps the English reason");
   }
 
   @Test
@@ -374,10 +376,13 @@ class RendererClientTest {
     JobOutcome outcome = recorder.await();
     assertEquals(DONE, outcome.kind(), "bye stops the job and its done goes out");
     assertTrue(outcome.done().stopped());
-    assertTrue(unavailable(client.hello()).reason().contains("closed"));
+    RendererUnavailableException closedHello = unavailable(client.hello());
+    assertTrue(closedHello.reason().contains("closed"));
+    assertEquals("clientClosed", closedHello.why().key());
     RendererUnavailableException render = assertThrows(RendererUnavailableException.class,
         () -> client.render(request(jobFolder("after"), "draft"), "Home A", new Recorder()));
     assertTrue(render.reason().contains("closed"));
+    assertEquals("clientClosed", render.why().key());
     client.close();   // idempotent
   }
 
@@ -397,6 +402,8 @@ class RendererClientTest {
     assertTrue(elapsedMs <= th05Ms + KILL_MARGIN_MS, "close() took " + elapsedMs + " ms");
     assertFalse(alive(pid), "no renderer is left");
     assertEquals(STOP_TIMEOUT, recorder.await().kind());
+    awaitTrue(() -> logContains("The renderer is gone: The renderer did not exit within ")
+        && logContains(" of bye: killed"), "the log keeps the English reason");
   }
 
   @Test
@@ -407,6 +414,9 @@ class RendererClientTest {
 
     assertTrue(failure.reason().contains(FakeRenderer.START_ERROR), failure.reason());
     assertEquals(failure.reason(), failure.getMessage());
+    assertEquals("startError", failure.why().key());
+    assertEquals(failure.reason(), failure.why().english());
+    assertTrue(ReasonTest.text(failure.why()).contains(FakeRenderer.START_ERROR), ReasonTest.text(failure.why()));
     RendererUnavailableException fromRender = assertThrows(RendererUnavailableException.class,
         () -> client.render(request(jobFolder("start-error"), "draft"), "Home A", new Recorder()));
     assertTrue(fromRender.reason().contains(FakeRenderer.START_ERROR), fromRender.reason());
@@ -424,7 +434,24 @@ class RendererClientTest {
 
     assertTrue(failure.reason().contains("Cannot start the renderer"), failure.reason());
     assertTrue(failure.reason().contains(missing.toString()), failure.reason());
+    assertEquals("cannotStart", failure.why().key());
+    assertTrue(ReasonTest.text(failure.why()).contains(missing.toString()), ReasonTest.text(failure.why()));
     assertFalse(client.pid().isPresent());
+  }
+
+  @Test
+  void aRendererThatEndsBeforeItsHelloMakesItUnavailableAndSaysSo() throws Exception {   // Review Focus 3
+    RendererCommand endsAtOnce = RendererCommand.of(Arrays.asList(
+        Paths.get(System.getProperty("java.home"), "bin", "java").toString(), "-version"));
+    RendererClient client = client(endsAtOnce, shortTimings(10_000));
+
+    RendererUnavailableException failure = unavailable(client.hello());
+
+    assertTrue(failure.reason().endsWith(" before its hello"), failure.reason());
+    assertTrue(Arrays.asList("exitedBeforeHello", "closedOutputBeforeHello").contains(failure.why().key()),
+        failure.why().key());   // the exit code is read once the process is gone: a slow exit has none yet
+    assertEquals(failure.reason(), failure.why().english());
+    assertTrue(ReasonTest.text(failure.why()).endsWith(" before its hello"), ReasonTest.text(failure.why()));
   }
 
   @Test
@@ -434,6 +461,9 @@ class RendererClientTest {
     RendererUnavailableException failure = unavailable(client.hello());
 
     assertTrue(failure.reason().contains("protocol 2"), failure.reason());
+    assertEquals("wrongProtocol", failure.why().key());
+    assertEquals(failure.reason(), ReasonTest.text(failure.why()), "the dialog and the log say the same");
+    assertEquals("The renderer speaks protocol 2; this plugin needs protocol 1", failure.reason());
     assertFalse(client.pid().isPresent(), "the renderer of another version is not kept running");
   }
 
@@ -445,11 +475,15 @@ class RendererClientTest {
 
     RendererUnavailableException failure = unavailable(client.hello());
     assertTrue(failure.reason().contains("no hello"), failure.reason());
+    assertEquals("noHello", failure.why().key());
+    assertEquals("The renderer sent no hello within 1 s", failure.reason());
+    assertEquals("1 s", failure.why().arguments()[0]);
     assertFalse(client.pid().isPresent(), "the silent renderer is killed");
 
     RendererUnavailableException fromRender = assertThrows(RendererUnavailableException.class,
         () -> client.render(request(jobFolder("silent"), "draft"), "Home A", new Recorder()));
     assertTrue(fromRender.reason().contains("no hello"), fromRender.reason());
+    assertEquals("noHello", fromRender.why().key());
     assertNull(client.busyOwner(), "render() released the slot");
     awaitTrue(() -> ownersSeen.size() == 2, "busy listeners for the slot taken and released");
     assertEquals("null", ownersSeen.get(1));
@@ -462,6 +496,8 @@ class RendererClientTest {
     RendererUnavailableException failure = unavailable(client.hello());
 
     assertTrue(failure.reason().contains("hello"), failure.reason());
+    assertEquals("notProtocol", failure.why().key());
+    assertTrue(ReasonTest.text(failure.why()).contains("Details: "), ReasonTest.text(failure.why()));
     assertFalse(client.pid().isPresent());
   }
 
@@ -474,7 +510,11 @@ class RendererClientTest {
     RendererClient client = client(RendererCommand.locate(Collections.<String, String>emptyMap(), properties),
         shortTimings(10_000));
 
-    assertTrue(unavailable(client.hello()).reason().contains(missing.toString()));
+    RendererUnavailableException failure = unavailable(client.hello());
+    assertTrue(failure.reason().contains(missing.toString()));
+    assertEquals("notInstalled", failure.why().key());
+    assertEquals(failure.reason(), failure.why().english());
+    assertTrue(ReasonTest.text(failure.why()).contains(missing.toString()), ReasonTest.text(failure.why()));
     RendererUnavailableException fromRender = assertThrows(RendererUnavailableException.class,
         () -> client.render(request(jobFolder("missing"), "draft"), "Home A", new Recorder()));
     assertTrue(fromRender.reason().contains(missing.toString()));
@@ -693,6 +733,10 @@ class RendererClientTest {
 
     ExecutionException failure = assertThrows(ExecutionException.class, () -> answer.get(WAIT_S, TimeUnit.SECONDS));
     assertTrue(failure.getCause() instanceof RendererUnavailableException, String.valueOf(failure.getCause()));
+    Reason exited = ((RendererUnavailableException) failure.getCause()).why();
+    assertEquals("exited", exited.key(), "the renderer exited at bye, after its hello");
+    assertEquals("The renderer exited with code 0", exited.english());
+    assertEquals("The renderer exited with code 0", ReasonTest.text(exited));
     ExecutionException closed = assertThrows(ExecutionException.class,
         () -> client.tone(job, 1.0).get(WAIT_S, TimeUnit.SECONDS));
     assertTrue(((RendererUnavailableException) closed.getCause()).reason().contains("closed"));

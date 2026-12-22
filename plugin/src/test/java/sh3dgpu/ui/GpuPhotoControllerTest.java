@@ -27,10 +27,12 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Queue;
 import java.util.ResourceBundle;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -45,18 +47,23 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.PluginLog;
+import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RendererMessages;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
 import sh3dgpu.sidecar.RendererUnavailableException;
+import sh3dgpu.sidecar.SunroomFolders;
 
 /**
  * The GPU Photo controller against a {@link ScriptedRenderer} and a fake export, headless in WSL. The {@code ui}
@@ -171,23 +178,85 @@ class GpuPhotoControllerTest {
 
   @Test
   void noUsableRendererDisablesRenderAndShowsTheReasonInPlainWords() throws Exception {
-    String reason = "No renderer found: C:\\Users\\me\\AppData\\Local\\Sunroom\\renderer does not exist "
-        + "(the install folder)";
+    String path = "C:\\Users\\me\\AppData\\Local\\Sunroom\\renderer";
+    Reason why = Reason.of("notInstalled", "No renderer found: " + path + " does not exist (the install folder)",
+        path, "the install folder");
     onEdt(controller::open);
-    renderer.hello.completeExceptionally(new RendererUnavailableException(reason));
+    renderer.hello.completeExceptionally(new RendererUnavailableException(why));
     settle();
 
     ViewState state = state();
     assertFalse(state.renderEnabled());
     assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine());
     assertTrue(state.error());
-    assertEquals(format("GPU_PHOTO.unavailable", reason), state.message());
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.notInstalled", path, "the install folder")),
+        state.message());
     assertFalse(state.message().contains("Exception"), "no stack trace: " + state.message());
 
     onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
     assertEquals(0, export.calls, "render() does nothing without a renderer");
     assertTrue(renderer.renders.isEmpty());
+  }
+
+  // ---- the support file's facts (R7) ----
+
+  @Test
+  void supportFactsSayNotStartedBeforeAHello() throws Exception {
+    onEdt(controller::open);
+
+    Map<String, String> facts = supportFacts();
+
+    assertEquals(Arrays.asList("plugin", "renderer", "luxcore", "sh3d", "java", "os"),
+        new ArrayList<String>(facts.keySet()), "the keys, in the order about.txt lists them");
+    assertEquals("0.3.0", facts.get("plugin"));
+    assertEquals("not started", facts.get("renderer"));
+    assertEquals("not started", facts.get("luxcore"));
+    assertEquals("7.6.1", facts.get("sh3d"));
+    assertEquals(System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")",
+        facts.get("java"));
+    assertEquals(System.getProperty("os.name") + " " + System.getProperty("os.version") + " ("
+        + System.getProperty("os.arch") + ")", facts.get("os"));
+  }
+
+  @Test
+  void supportFactsNameTheRendererAndLuxCoreOfTheHello() throws Exception {
+    open(controller, gpuHello());
+
+    Map<String, String> facts = supportFacts();
+
+    assertEquals("0.11.2", facts.get("renderer"));
+    assertEquals("2.10.1", facts.get("luxcore"));
+  }
+
+  @Test
+  void theSupportFileAboutLinesHoldTheDeviceLineTheStatusAndTheMessageShown() throws Exception {
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new RendererUnavailableException(
+        Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s")));
+    settle();
+
+    Map<String, String> about = GpuPhotoDialog.supportAbout(supportFacts(), state());
+
+    assertEquals("not started", about.get("renderer"), "the renderer never said hello");
+    assertEquals(label("GPU_PHOTO.noRenderer"), about.get("device"));
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")).replace("\n", " | "),
+        about.get("message"), "the message as one line");
+    assertFalse(about.containsKey("status"), "a blank status is left out");
+    List<String> keys = new ArrayList<String>(about.keySet());
+    assertEquals(Arrays.asList("plugin", "renderer", "luxcore", "sh3d", "java", "os", "device", "message"), keys);
+  }
+
+  @Test
+  void aMessageOfSeveralLinesStaysOneLineInAbout() throws Exception {
+    open(controller, gpuHello());
+    ViewState state = state();
+
+    Map<String, String> about = GpuPhotoDialog.supportAbout(supportFacts(),
+        withMessage(state, "first\r\nsecond\n  third"));
+
+    assertEquals("first | second | third", about.get("message"));
+    assertFalse(GpuPhotoDialog.supportAbout(supportFacts(), null).containsKey("device"), "no state shown yet");
   }
 
   // ---- the status line and the elapsed time (AC-04-3, R-P3) ----
@@ -540,18 +609,22 @@ class GpuPhotoControllerTest {
     assertTrue(state.renderEnabled());
   }
 
-  @Test
-  void anyOtherRendererErrorShowsTheRenderersMessage() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"no-device", "bad-scene", "internal", "busy", "bad-message", "something-new"})
+  void eachRendererErrorCodeHasItsOwnText(String code) throws Exception {
     open(controller, gpuHello());
     render();
 
-    renderer.finish(JobOutcome.ofError(new RendererError(RendererError.BAD_SCENE, RendererError.BAD_SCENE,
-        "scene.glb does not match the sha256 of the JSON")));
+    renderer.finish(JobOutcome.ofError(new RendererError(code, code, "the renderer's words")));
     settle();
 
+    String expected = "something-new".equals(code)
+        ? format("GPU_PHOTO.error.unknown", code, "the renderer's words")
+        : format("GPU_PHOTO.error." + camel(code), "the renderer's words");
     assertTrue(state().error());
-    assertEquals(format("GPU_PHOTO.renderFailed", "scene.glb does not match the sha256 of the JSON"),
-        state().message());
+    assertEquals(expected, state().message());
+    assertTrue(state().message().endsWith("Details: the renderer's words"), state().message());
+    assertEquals("something-new".equals(code), state().message().contains("unknown error"), state().message());
     assertTrue(state().renderEnabled());
   }
 
@@ -600,6 +673,44 @@ class GpuPhotoControllerTest {
     assertEquals("auto", sent.request.device());
     assertEquals(Boolean.TRUE, sent.request.denoise());
     assertEquals(HOME_NAME, sent.owner);
+  }
+
+  @Test
+  @Tag("AC-21-1")
+  void aCustomRenderSendsNoPresetAndHandsItsTimeToTheExport() throws Exception {
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, ExportOptions.CUSTOM, 20, false));
+    settle();
+    ScriptedRenderer.Sent sent = renderer.last();
+
+    assertNull(sent.request.preset(), "no preset: the renderer takes the halts from the package's quality block");
+    assertEquals("auto", sent.request.device());
+    assertEquals(ExportOptions.CUSTOM, export.options.preset(), "the export is told custom (the package's quality)");
+    assertEquals(20, export.options.customMinutes(), "and its time budget; haltTime_s 1200 is RenderJsonWriterTest's");
+    assertNull(export.options.requestPreset());
+  }
+
+  @Test
+  @Tag("AC-21-1")
+  void aPresetRenderKeepsSendingItsPresetAndNoCustomMinutes() throws Exception {
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, "high", false));
+    settle();
+
+    assertEquals("high", renderer.last().request.preset());
+    assertEquals(0, export.options.customMinutes());
+  }
+
+  @Test
+  void withNoSampleTargetTheSamplesFigureIsTheCountAlone() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+
+    frame(sent, 1, 24, 0, 12, RED);
+
+    assertEquals("24", state().samples());
   }
 
   @Test
@@ -663,18 +774,105 @@ class GpuPhotoControllerTest {
   }
 
   @Test
+  void anExportFailureIsASentenceWithItsMessageAfterDetails() throws Exception {
+    export.failure = new IOException("There is not enough space on the disk");
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, "draft", false));
+    settle();
+
+    assertTrue(state().message().endsWith("Details: There is not enough space on the disk"), state().message());
+    assertFalse(state().message().contains("IOException"), "the message, not Throwable.toString()");
+  }
+
+  @Test
+  void anUnexpectedExportFailureGoesWithItsTraceIntoThePluginLog() throws Exception {
+    String before = System.getProperty(SunroomFolders.SETTINGS_PROPERTY);
+    System.setProperty(SunroomFolders.SETTINGS_PROPERTY, temp.resolve("settings").toString());
+    try {
+      export.unexpected = new IllegalStateException("the home has no rooms");
+      open(controller, gpuHello());
+
+      onEdt(() -> controller.render(320, 240, "draft", false));
+      settle();
+    } finally {
+      if (before == null) {
+        System.clearProperty(SunroomFolders.SETTINGS_PROPERTY);
+      } else {
+        System.setProperty(SunroomFolders.SETTINGS_PROPERTY, before);
+      }
+    }
+
+    assertEquals(format("GPU_PHOTO.exportFailed", "the home has no rooms"), state().message());
+    String log = new String(Files.readAllBytes(temp.resolve("settings").resolve(PluginLog.FILE_NAME)),
+        StandardCharsets.UTF_8);
+    assertTrue(log.contains("IllegalStateException: the home has no rooms"), log);
+    assertTrue(log.contains("at sh3dgpu.ui.GpuPhotoControllerTest"), "the trace: " + log);
+  }
+
+  /** Spec 5.6: the details also go to the log. A disk problem is one line (context and message), not a trace. */
+  @Test
+  void anExportIoFailureIsOneLineInThePluginLogWithoutATrace() throws Exception {
+    String before = System.getProperty(SunroomFolders.SETTINGS_PROPERTY);
+    System.setProperty(SunroomFolders.SETTINGS_PROPERTY, temp.resolve("settings-io").toString());
+    try {
+      export.failure = new IOException("There is not enough space on the disk");
+      open(controller, gpuHello());
+
+      onEdt(() -> controller.render(320, 240, "draft", false));
+      settle();
+    } finally {
+      if (before == null) {
+        System.clearProperty(SunroomFolders.SETTINGS_PROPERTY);
+      } else {
+        System.setProperty(SunroomFolders.SETTINGS_PROPERTY, before);
+      }
+    }
+
+    String log = new String(Files.readAllBytes(temp.resolve("settings-io").resolve(PluginLog.FILE_NAME)),
+        StandardCharsets.UTF_8).trim();
+    assertTrue(log.endsWith("GPU Photo could not export the home: There is not enough space on the disk"), log);
+    assertEquals(1, log.split("\\R").length, "one line, no trace: " + log);
+  }
+
+  @Test
   void aRendererThatCannotStartForTheRenderDisablesRender() throws Exception {
-    String reason = "The renderer sent no hello within 60 s";
-    renderer.unavailableOnRender = new RendererUnavailableException(reason);
+    renderer.unavailableOnRender = new RendererUnavailableException(
+        Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s"));
     open(controller, gpuHello());
 
     onEdt(() -> controller.render(320, 240, "draft", false));
     settle();
 
     assertTrue(state().error());
-    assertEquals(format("GPU_PHOTO.unavailable", reason), state().message());
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")), state().message());
     assertFalse(state().renderEnabled());
     assertFalse(state().stopEnabled());
+  }
+
+  @Test
+  void anUnavailableRendererShowsTheTranslatedReason() throws Exception {
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new RendererUnavailableException(
+        Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s")));
+    settle();
+
+    assertTrue(state().error());
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")), state().message());
+  }
+
+  @Test
+  void aFailureThatIsNotTheRenderersOwnReasonIsAKeyedSentenceWithItsMessageAsTheDetail() throws Exception {
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new IllegalStateException("the hello pipe broke"));
+    settle();
+
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.failed", "the hello pipe broke")),
+        state().message());
+    String message = state().message();
+    assertTrue(message.endsWith("Details: the hello pipe broke"), "outside text is last, after Details: " + message);
+    assertTrue(message.indexOf("restart Sweet Home 3D") < message.indexOf("Reason:"),
+        "the advice comes before the reason: " + message);
   }
 
   @Test
@@ -1132,11 +1330,15 @@ class GpuPhotoControllerTest {
     assertEquals(1, renderer.retones.size(), "final.npz is gone: no retry");
 
     // The renderer exits while the next re-tone waits: the next move starts it again, and the dialog says so.
-    String exited = "The renderer exited with code 1";
+    int crash = -1073741819;   // 0xC0000005 as Java reads a Windows exit code: shown as the log writes it
+    Reason exited = Reason.of("exited", "The renderer exited with code " + crash, String.valueOf(crash));
     onEdt(() -> controller.setExposure(2.0));
     renderer.retones.get(1).answer.completeExceptionally(new RendererUnavailableException(exited));
     settle();
-    assertEquals(format("GPU_PHOTO.retoneRendererStopped", exited), state().message());
+    assertEquals(format("GPU_PHOTO.retoneRendererStopped", "The renderer exited with code -1073741819"),
+        state().message());
+    assertTrue(state().message().endsWith("Reason: The renderer exited with code -1073741819"),
+        "the reason is last: " + state().message());
     assertFalse(state().message().contains("no longer"), "not said to be for good: " + state().message());
     assertTrue(state().message().contains("Move the slider again"), state().message());
     assertEquals(BLUE, rgb(state().image()));
@@ -1397,7 +1599,7 @@ class GpuPhotoControllerTest {
     assertEquals("This renderer is version 0.2.0; GPU Photo needs 0.3.0 or later. Update the renderer, then restart "
         + "Sweet Home 3D.", format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"));
     // The renderer's reason says whether the image can no longer be adjusted; the dialog does not say it again.
-    assertEquals("The brightness could not be applied: why", format("GPU_PHOTO.retoneFailed", "why"));
+    assertEquals("The brightness could not be applied. Details: why", format("GPU_PHOTO.retoneFailed", "why"));
     assertEquals("Brightness:", label("GPU_PHOTO.brightnessLabel"));
     assertEquals("+0.3 EV", format("GPU_PHOTO.brightnessValue", "+0.3"));
     assertEquals("Auto", label("GPU_PHOTO.auto"));
@@ -1451,6 +1653,19 @@ class GpuPhotoControllerTest {
   }
 
   // ---- helpers ----
+
+  private Map<String, String> supportFacts() throws Exception {
+    List<Map<String, String>> facts = new ArrayList<Map<String, String>>();
+    onEdt(() -> facts.add(controller.supportFacts()));
+    return facts.get(0);
+  }
+
+  private static ViewState withMessage(ViewState state, String message) {
+    return new ViewState(state.deviceLine(), state.gpu(), state.renderLabel(), state.statusLine(), state.progress(),
+        state.elapsed(), state.samples(), state.image(), message, state.error(), state.renderEnabled(),
+        state.stopEnabled(), state.saveEnabled(), state.busyElsewhere(), state.exposureEv(),
+        state.exposureEnabled());
+  }
 
   private GpuPhotoController newController(Home home, RecordingView view) {
     return new GpuPhotoController(home, "7.6.1", "0.3.0", renderer, export, jobs, uiQueue::add, this::toWorker,
@@ -1524,6 +1739,15 @@ class GpuPhotoControllerTest {
 
   private static String label(String key) {
     return labels.getString(key);
+  }
+
+  /** {@code bad-scene} as {@code badScene}: the keys of package.properties. */
+  private static String camel(String code) {
+    StringBuilder camel = new StringBuilder();
+    for (String word : code.split("-")) {
+      camel.append(camel.length() == 0 ? word : Character.toUpperCase(word.charAt(0)) + word.substring(1));
+    }
+    return camel.toString();
   }
 
   private static String format(String key, Object... arguments) {
@@ -1605,6 +1829,8 @@ class GpuPhotoControllerTest {
     volatile Path folder;
     volatile boolean ranOnEventThread;
     volatile IOException failure;
+    /** A failure the exporter does not expect (a bug, not a full disk): thrown as it is. */
+    volatile RuntimeException unexpected;
 
     @Override
     public ScenePackage export(HomeSnapshot snapshot, ExportOptions options, Path folder) throws IOException {
@@ -1613,6 +1839,9 @@ class GpuPhotoControllerTest {
       this.options = options;
       this.folder = folder;
       this.ranOnEventThread = EventQueue.isDispatchThread();
+      if (unexpected != null) {
+        throw unexpected;
+      }
       if (failure != null) {
         throw failure;
       }

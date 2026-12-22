@@ -6,8 +6,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -71,7 +69,8 @@ public final class RendererClient implements Renderer {
   /** Queued after the last line of a process: the writer closes stdin and ends. Compared by identity. */
   private static final String END_OF_INPUT = new String("end of input");
   private static final long EVENTS_IDLE_SECONDS = 60;
-  private static final String LOG_NAME = "renderer-stderr.log";
+  /** The renderer's stderr log, in Sunroom's {@code logs} folder (the support file reads it). */
+  public static final String LOG_NAME = "renderer-stderr.log";
   private static RendererClient session;
 
   private final RendererCommand command;
@@ -262,7 +261,9 @@ public final class RendererClient implements Renderer {
       synchronized (lock) {
         running.stopTimedOut = true;
       }
-      running.kill("The renderer did not exit within " + seconds(timings.stopGraceMs()) + " of bye: killed");
+      String within = seconds(timings.stopGraceMs());
+      running.kill(Reason.of("noExitAfterBye", "The renderer did not exit within " + within + " of bye: killed",
+          within));
     }
   }
 
@@ -293,7 +294,7 @@ public final class RendererClient implements Renderer {
       }
       if (connection == null || connection.ended) {
         if (!command.installed()) {
-          throw new RendererUnavailableException(command.problem());
+          throw new RendererUnavailableException(command.problemWhy());
         }
         connection = new Connection();
         connection.watchdog.start();
@@ -315,7 +316,8 @@ public final class RendererClient implements Renderer {
       throw new RendererUnavailableException(noHello());
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
-      throw new RendererUnavailableException("Interrupted while waiting for the renderer's hello");
+      throw new RendererUnavailableException(
+          Reason.of("interrupted", "Interrupted while waiting for the renderer's hello"));
     }
   }
 
@@ -355,15 +357,22 @@ public final class RendererClient implements Renderer {
     Throwable cause = failure instanceof CompletionException && failure.getCause() != null
         ? failure.getCause() : failure;
     return cause instanceof RendererUnavailableException ? (RendererUnavailableException) cause
-        : new RendererUnavailableException("The renderer failed: " + cause);
+        : new RendererUnavailableException(
+            Reason.of("failed", "The renderer failed: " + cause, String.valueOf(cause)));
   }
 
   private static RendererUnavailableException closedException() {
-    return new RendererUnavailableException("The renderer client is closed (SH3D is exiting)");
+    return new RendererUnavailableException(
+        Reason.of("clientClosed", "The renderer client is closed (SH3D is exiting)"));
   }
 
-  private String noHello() {
-    return "The renderer sent no hello within " + seconds(timings.helloTimeoutMs());
+  private static Reason clientFailure(Throwable failure) {
+    return Reason.of("clientFailure", "Renderer client failure: " + failure, String.valueOf(failure));
+  }
+
+  private Reason noHello() {
+    String within = seconds(timings.helloTimeoutMs());
+    return Reason.of("noHello", "The renderer sent no hello within " + within, within);
   }
 
   private static String seconds(long millis) {
@@ -391,9 +400,7 @@ public final class RendererClient implements Renderer {
   }
 
   private static String stackTrace(Throwable failure) {
-    StringWriter text = new StringWriter();
-    failure.printStackTrace(new PrintWriter(text));
-    return text.toString().trim();
+    return PluginLog.trace(failure);
   }
 
   /** Appends one line to the log file (the renderer appends its stderr to the same file). Never throws. */
@@ -487,14 +494,14 @@ public final class RendererClient implements Renderer {
     volatile Process process;
     /** Guarded by {@link #lock}: the process is gone (or going); nothing more is read from or sent to it. */
     boolean ended;
-    String endReason;
+    Reason endReason;
     /** Guarded by {@link #lock}: it was killed for not stopping; a running job ends as STOP_TIMEOUT. */
     boolean stopTimedOut;
     /**
      * Guarded by {@link #lock}: why the client killed the process. It wins over the exit the reader and the watchdog
      * then see, so a hello that never came is reported as such, not as the exit code of the kill.
      */
-    String killReason;
+    Reason killReason;
 
     /** Queues a line for stdin. Called with {@link #lock} held. */
     void send(String line) {
@@ -529,7 +536,7 @@ public final class RendererClient implements Renderer {
             end(exitReason());
             return;
           }
-          String overdue = null;
+          Reason overdue = null;
           synchronized (lock) {
             if (ended) {
               return;
@@ -539,7 +546,9 @@ public final class RendererClient implements Renderer {
               overdue = noHello();
             } else if (job != null && job.connection == this && job.stopSent && now - job.stopDeadline >= 0) {
               stopTimedOut = true;
-              overdue = "No done within " + seconds(timings.stopGraceMs()) + " of stop: the renderer was killed";
+              String within = seconds(timings.stopGraceMs());
+              overdue = Reason.of("noDoneAfterStop",
+                  "No done within " + within + " of stop: the renderer was killed", within);
             }
           }
           if (overdue != null) {
@@ -549,7 +558,7 @@ public final class RendererClient implements Renderer {
         }
       } catch (Throwable failure) {
         log("The renderer watchdog failed: " + stackTrace(failure));
-        kill("Renderer client failure: " + failure);
+        kill(clientFailure(failure));
       }
     }
 
@@ -563,7 +572,9 @@ public final class RendererClient implements Renderer {
         builder.redirectError(ProcessBuilder.Redirect.appendTo(stderrLog.toFile()));
         started = builder.start();
       } catch (IOException | RuntimeException failure) {
-        end("Cannot start the renderer " + command.argv().get(0) + ": " + failure.getMessage());
+        String why = PluginLog.describe(failure);   // a failure with no message is named by its class, never "null"
+        end(Reason.of("cannotStart", "Cannot start the renderer " + command.argv().get(0) + ": " + why,
+            command.argv().get(0), why));
         return false;
       }
       synchronized (lock) {
@@ -596,7 +607,7 @@ public final class RendererClient implements Renderer {
         // the process was killed: its output ends here
       } catch (Throwable failure) {
         log("The renderer reader failed: " + stackTrace(failure));
-        kill("Renderer client failure: " + failure);
+        kill(clientFailure(failure));
         return;
       }
       if (!waitFor(process, Math.max(1, timings.crashDetectMs() / 2))) {
@@ -613,16 +624,20 @@ public final class RendererClient implements Renderer {
         message = RendererMessages.parse(line);
       } catch (IllegalArgumentException unreadable) {
         log("The renderer's first line: " + line);
-        kill("The renderer's first line is not a protocol v1 hello: " + unreadable.getMessage());
+        String why = PluginLog.describe(unreadable);
+        kill(Reason.of("notProtocol", "The renderer's first line is not a protocol v1 hello: " + why, why));
         return;
       }
       if (message instanceof RendererError) {
-        kill("The renderer could not start: " + ((RendererError) message).message());
+        String why = ((RendererError) message).message();
+        kill(Reason.of("startError", "The renderer could not start: " + why, why));
       } else if (!(message instanceof Hello)) {
-        kill("The renderer's first message is not a hello");
+        kill(Reason.of("notHello", "The renderer's first message is not a hello"));
       } else if (((Hello) message).protocol() != PROTOCOL) {
-        kill("The renderer speaks protocol " + ((Hello) message).protocol() + "; this plugin needs protocol "
-            + PROTOCOL);
+        int speaks = ((Hello) message).protocol();
+        kill(Reason.of("wrongProtocol",
+            "The renderer speaks protocol " + speaks + "; this plugin needs protocol " + PROTOCOL,
+            String.valueOf(speaks), String.valueOf(PROTOCOL)));
       } else {
         Hello received = (Hello) message;
         log("Hello: renderer " + received.renderer() + ", LuxCore " + received.luxcore() + ", "
@@ -637,7 +652,7 @@ public final class RendererClient implements Renderer {
         message = RendererMessages.parse(line);
       } catch (IllegalArgumentException unreadable) {   // ruling R-T2a: a protocol breach
         log("The renderer wrote a line that is not protocol v1 (" + unreadable.getMessage() + "): " + line);
-        kill("The renderer wrote a line that is not protocol v1");
+        kill(Reason.of("lineNotProtocol", "The renderer wrote a line that is not protocol v1"));
         return;
       }
       String note = null;
@@ -737,11 +752,11 @@ public final class RendererClient implements Renderer {
         }
         if (!gone) {
           log("Cannot write to the renderer: " + failure);
-          kill("The renderer stopped reading its input");
+          kill(Reason.of("stoppedReading", "The renderer stopped reading its input"));
         }
       } catch (Throwable failure) {
         log("The renderer writer failed: " + stackTrace(failure));
-        kill("Renderer client failure: " + failure);
+        kill(clientFailure(failure));
       } finally {
         try {
           stdin.close();
@@ -751,14 +766,18 @@ public final class RendererClient implements Renderer {
       }
     }
 
-    private String exitReason() {
+    private Reason exitReason() {
       Integer code = exitCode(process);
-      return (code != null ? "The renderer exited with code " + code : "The renderer closed its output")
-          + (hello.isDone() ? "" : " before its hello");
+      boolean beforeHello = !hello.isDone();
+      String before = beforeHello ? " before its hello" : "";
+      String suffix = beforeHello ? "BeforeHello" : "";
+      return code != null
+          ? Reason.of("exited" + suffix, "The renderer exited with code " + code + before, String.valueOf(code))
+          : Reason.of("closedOutput" + suffix, "The renderer closed its output" + before);
     }
 
     /** Kills the process, waits up to TH-06 for it to be gone, and ends the connection. */
-    void kill(String reason) {
+    void kill(Reason reason) {
       synchronized (lock) {
         if (killReason == null) {
           killReason = reason;
@@ -777,7 +796,7 @@ public final class RendererClient implements Renderer {
      * if the client killed the process, else {@code reason}), a running job ends as crashed (or STOP_TIMEOUT), the
      * next use starts a new process; a process still alive is killed.
      */
-    private void end(String reason) {
+    private void end(Reason reason) {
       Integer exitCode = exitCode(process);
       String note;
       synchronized (lock) {
@@ -786,7 +805,7 @@ public final class RendererClient implements Renderer {
         }
         ended = true;
         endReason = killReason != null ? killReason : reason;
-        note = "The renderer is gone: " + endReason;
+        note = "The renderer is gone: " + endReason.english();
         if (connection == this) {
           connection = null;
         }

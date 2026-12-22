@@ -135,6 +135,12 @@ class RendererCommandTest {
     assertTrue(command.problem().contains(missing.toString()), command.problem());
     assertTrue(command.problem().contains(RendererCommand.PROPERTY), "says where the path came from");
     assertTrue(command.argv().isEmpty());
+    Reason why = command.problemWhy();
+    assertEquals("notInstalled", why.key());
+    assertEquals(command.problem(), why.english(), "logs and assertions keep the English");
+    assertEquals(missing.toAbsolutePath().toString(), why.arguments()[0]);
+    assertTrue(ReasonTest.text(why).contains(missing.toString()), ReasonTest.text(why));
+    assertTrue(ReasonTest.text(why).contains(RendererCommand.PROPERTY), ReasonTest.text(why));
   }
 
   @Test
@@ -148,6 +154,26 @@ class RendererCommandTest {
     assertTrue(command.problem().contains(empty.resolve("python").resolve("python.exe").toString()),
         command.problem());
     assertTrue(command.problem().contains(RendererCommand.ENVIRONMENT_VARIABLE), command.problem());
+    Reason why = command.problemWhy();
+    assertEquals("noPython", why.key());
+    assertEquals(command.problem(), why.english());
+    assertTrue(ReasonTest.text(why).contains(empty.resolve("python").resolve("python.exe").toString()),
+        ReasonTest.text(why));
+    assertTrue(ReasonTest.text(why).contains(RendererCommand.ENVIRONMENT_VARIABLE), ReasonTest.text(why));
+  }
+
+  @Test
+  void aPathJavaCannotReadIsNotInstalledAndTheReasonKeepsJavasMessageAsADetail() {
+    RendererCommand command = RendererCommand.locate(Collections.<String, String>emptyMap(),
+        properties("bad\u0000path"));
+
+    assertFalse(command.installed());
+    Reason why = command.problemWhy();
+    assertEquals("pathNotUsable", why.key());
+    assertTrue(command.problem().startsWith("the renderer path is not usable: "), command.problem());
+    assertEquals(command.problem(), why.english());
+    assertTrue(ReasonTest.text(why).endsWith(String.valueOf(why.arguments()[0])), ReasonTest.text(why));
+    assertTrue(command.problem().endsWith(String.valueOf(why.arguments()[0])), "the detail is Java's own message");
   }
 
   @Test
@@ -156,6 +182,7 @@ class RendererCommandTest {
 
     assertTrue(command.installed());
     assertNull(command.problem());
+    assertNull(command.problemWhy());
     assertEquals(Arrays.asList("java", "-version"), command.argv());
     assertTrue(command.environment().isEmpty());
     assertThrows(UnsupportedOperationException.class, () -> command.argv().add("x"));

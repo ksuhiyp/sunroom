@@ -31,9 +31,9 @@ public final class RendererCommand {
 
   private final List<String> argv;
   private final Map<String, String> environment;
-  private final String problem;
+  private final Reason problem;
 
-  private RendererCommand(List<String> argv, Map<String, String> environment, String problem) {
+  private RendererCommand(List<String> argv, Map<String, String> environment, Reason problem) {
     this.argv = Collections.unmodifiableList(new ArrayList<String>(argv));
     this.environment = Collections.unmodifiableMap(new LinkedHashMap<String, String>(environment));
     this.problem = problem;
@@ -64,20 +64,24 @@ public final class RendererCommand {
         path = SunroomFolders.rendererRoot(environment, properties.getProperty("user.home"));
       }
     } catch (InvalidPathException e) {
-      return notInstalled("the renderer path is not usable: " + e.getMessage());
+      return notInstalled(Reason.of("pathNotUsable", "the renderer path is not usable: " + e.getMessage(),
+          e.getMessage()));
     }
     if (Files.isRegularFile(path)) {
       return new RendererCommand(Collections.singletonList(path.toString()), Collections.<String, String>emptyMap(),
           null);
     }
     if (!Files.isDirectory(path)) {
-      return notInstalled("No renderer found: " + path + " does not exist (" + source + ")");
+      return notInstalled(Reason.of("notInstalled",
+          "No renderer found: " + path + " does not exist (" + source + ")", path.toString(), source));
     }
     Path embedded = path.resolve("python").resolve("python.exe");
     Path venv = path.resolve("bin").resolve("python");
     Path python = Files.isRegularFile(embedded) ? embedded : Files.isRegularFile(venv) ? venv : null;
     if (python == null) {
-      return notInstalled("No renderer found: neither " + embedded + " nor " + venv + " exists (" + source + ")");
+      return notInstalled(Reason.of("noPython",
+          "No renderer found: neither " + embedded + " nor " + venv + " exists (" + source + ")",
+          embedded.toString(), venv.toString(), source));
     }
     List<String> argv = new ArrayList<String>();
     argv.add(python.toString());
@@ -93,7 +97,7 @@ public final class RendererCommand {
     return new RendererCommand(argv, Collections.<String, String>emptyMap(), null);
   }
 
-  private static RendererCommand notInstalled(String problem) {
+  private static RendererCommand notInstalled(Reason problem) {
     return new RendererCommand(Collections.<String>emptyList(), Collections.<String, String>emptyMap(), problem);
   }
 
@@ -102,8 +106,13 @@ public final class RendererCommand {
     return problem == null;
   }
 
-  /** Why there is no renderer to start, naming the path looked at; null when {@link #installed()}. */
+  /** Why there is no renderer to start, in English, naming the path looked at; null when {@link #installed()}. */
   public String problem() {
+    return problem != null ? problem.english() : null;
+  }
+
+  /** {@link #problem()} as a keyed sentence the dialog translates; null when {@link #installed()}. */
+  public Reason problemWhy() {
     return problem;
   }
 
@@ -126,6 +135,6 @@ public final class RendererCommand {
 
   @Override
   public String toString() {
-    return installed() ? String.join(" ", argv) : problem;
+    return installed() ? String.join(" ", argv) : problem.english();
   }
 }

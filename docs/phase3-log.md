@@ -387,17 +387,33 @@ per view. It drives GPU Photo's own pieces one view at a time, so the renderer i
 - The menu entry and the right-click entry (1e81d17).
 - A fix found on the way: the renderer client's `close()` now returns after the renderer's end is logged (7a2e5b2,
   c54e790).
+- The final review's small fixes (55db580 to 2801381): a folder that cannot be written is said before the batch
+  renders; a view with no name is shown and saved as “View N”; one window failing to close no longer skips the other;
+  the shared worker is named for Sunroom; the GPU test writes its figures on a timeout.
 
-The headless tests run in `./gradlew build`. The Windows tests of this plan are written and compiled but not yet run,
-because the machine was in use: `GpuPhotoDialogWinTest`, `PointsOfViewDialogWinTest`, `ViewPopupEntryWinTest` and
-`PointsOfViewWinTest`.
+The headless tests run in `./gradlew build` (662 unit, 11 integration tests). The Windows tests ran on 23 Dec 2026,
+after the final review's fixes, and all passed: `GpuPhotoDialogWinTest` 19 tests, `PointsOfViewDialogWinTest` 8,
+`ViewPopupEntryWinTest` 2 and `PointsOfViewWinTest` 1 (below).
 
 ### The batch on the GPU
 
-The figures come with the run of `PointsOfViewWinTest` (AC-38-1, AC-38-2). It has not been run yet: the machine was in
-use. It renders four views of Example7 on Draft at 1024 × 768 through the batch's controller, with the real renderer
-client and exporter: A, the home's camera; B, A turned 45 degrees; C, A three hours later; D, C through the Spherical
-lens (1024 × 512). B and D are expected to reuse the loaded home, A and C not. To run it, close other GPU users first:
+`PointsOfViewWinTest` (AC-38-1, AC-38-2), 23 Dec 2026, RTX 3070 Ti, renderer 0.12.0: four views of Example7 on Draft
+at 1024 × 768 through the batch's controller, with the real renderer client and exporter: A, the home's camera; B, A
+turned 45 degrees; C, A three hours later; D, C through the Spherical lens. It passed. The record is
+`docs/audit/p3-2-points-of-view.json`.
+
+| View | Lens | Scene reused | Export s | Load s | First preview s | Render s | Total s | Samples | Image |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | Default | no | 3.722 | 6.232 | 15.008 | 6.537 | 19.542 | 28 | 1024 × 768 |
+| B | Default | yes | 1.038 | 0.343 | 6.385 | 8.124 | 12.372 | 38 | 1024 × 768 |
+| C | Default | no | 0.810 | 6.190 | 11.928 | 6.435 | 16.384 | 27 | 1024 × 768 |
+| D | Spherical | yes | 0.830 | 0.323 | 5.359 | 3.677 | 7.776 | 18 | 1024 × 512 |
+
+The whole batch took 56 s; the window then read “Done in 0:56” and “4 of 4 saved in …”. The four files are named
+`SweetHome3DExample7 - A.png` to `- D.png`. B and D reused the loaded home, as views with the same time do; A and C
+loaded it. B's and D's Render → first preview, 6.4 s and 5.4 s, are within [TH-34] (`checks.reRenderFirstPreviewMax_s`,
+10 s). D's PNG carries the GPano tags and the others none. The home was unchanged. The four images look right: B looks
+along the hall, C's shadows are the afternoon's, D is the whole room. To run it again, close other GPU users first:
 
 ```
 plugin/tools/windows_test.sh --select PointsOfViewWinTest --timeout 3600

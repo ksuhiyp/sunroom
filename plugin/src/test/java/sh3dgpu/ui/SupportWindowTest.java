@@ -48,6 +48,13 @@ class SupportWindowTest {
   }
 
   @Test
+  void aJobWhoseTimeCannotBeReadIsNamedByItsHomeAlone() {
+    SupportFile.LastJob last = new SupportFile.LastJob("renamed by hand", null);
+
+    assertEquals("Last job: renamed by hand", SupportWindow.lastJobText(LABELS, last, Locale.US));
+  }
+
+  @Test
   void withNoJobTheLineSaysSo() {
     assertEquals("No job yet", SupportWindow.lastJobText(LABELS, null, Locale.US));
   }

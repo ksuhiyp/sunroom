@@ -24,10 +24,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
@@ -52,7 +54,11 @@ import sh3dgpu.support.SupportFile;
  * job's scene and its images, and Save…, which asks where to put the zip and writes it. Nothing is sent anywhere: the
  * user sends the file themselves.
  *
- * <p>A line under the list names the last job, the one whose files the boxes add: its home and when it began.
+ * <p>A line under the list names the last job, the one whose files the boxes add: its home and when it began. The
+ * window pins that job ({@link SupportFile.Inputs#withLastJob}): the zip is made of the job the line names. When Save…
+ * finds a newer job than the line names, it writes nothing, shows the newer job and the list again and says so: the
+ * user looks at the line again and saves again. The lines of {@code about.txt} are asked for again at each listing and
+ * each Save, so they carry the state of the moment.
  *
  * <p>Modeless, owned by the GPU Photo dialog (it goes with it). Every look at the files and the write run on a thread
  * of their own, as they read megabytes and {@code nvidia-smi} may take 10 s ({@link SupportFile}); their results come
@@ -82,6 +88,8 @@ public final class SupportWindow extends JDialog {
   private final ResourceBundle labels;
   /** The caller's inputs with both boxes off; the boxes are applied to it each time they are read. */
   private final SupportFile.Inputs inputs;
+  /** The lines of {@code about.txt} as they are now, asked for at each listing and Save (event thread); or null. */
+  private final Supplier<Map<String, String>> about;
   private final Function<Component, Path> chooser;
   private final JCheckBox sceneBox;
   private final JCheckBox imagesBox;
@@ -95,6 +103,9 @@ public final class SupportWindow extends JDialog {
 
   /** The entry names last listed, in the zip's order; empty until the first listing arrives. */
   private List<String> listed = Collections.emptyList();
+  /** The job folder the last listing named (null: none), valid once {@link #listedJobKnown}. */
+  private Path listedJob;
+  private boolean listedJobKnown;
   /** Counts the listings asked for: the answer of an earlier one is dropped. */
   private int listing;
   private boolean writing;
@@ -112,9 +123,19 @@ public final class SupportWindow extends JDialog {
    *     ({@link #fileChooser})
    */
   SupportWindow(Window owner, ResourceBundle labels, SupportFile.Inputs inputs, Function<Component, Path> chooser) {
+    this(owner, labels, inputs, null, chooser);
+  }
+
+  /**
+   * As above, with {@code about} giving the lines of {@code about.txt} as they are when it is called: at each listing
+   * and each Save, on the event thread, in place of the lines {@code inputs} holds. Null keeps {@code inputs}' own.
+   */
+  SupportWindow(Window owner, ResourceBundle labels, SupportFile.Inputs inputs, Supplier<Map<String, String>> about,
+      Function<Component, Path> chooser) {
     super(owner, Objects.requireNonNull(labels, "labels").getString(Key.TITLE), ModalityType.MODELESS);
     this.labels = labels;
     this.inputs = Objects.requireNonNull(inputs, "inputs");
+    this.about = about;
     this.chooser = Objects.requireNonNull(chooser, "chooser");
     sceneBox = new JCheckBox(text(Key.ADD_SCENE), false);
     sceneBox.setToolTipText(text(Key.ADD_SCENE_TIP));
@@ -164,13 +185,16 @@ public final class SupportWindow extends JDialog {
 
   /**
    * The line that names the job the boxes take their files from: its home and the time it began, in {@code locale}'s
-   * medium date and short time, or that there is none.
+   * medium date and short time (the home alone when the time cannot be read), or that there is none.
    *
    * @param last the last job, or null
    */
   static String lastJobText(ResourceBundle labels, SupportFile.LastJob last, Locale locale) {
     if (last == null) {
       return labels.getString(Key.NO_JOB);
+    }
+    if (last.time() == null) {
+      return MessageFormat.format(labels.getString(Key.LAST_JOB_NO_TIME), last.home());
     }
     String time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
         .format(last.time());
@@ -258,31 +282,56 @@ public final class SupportWindow extends JDialog {
 
   // ---- what the window does ----
 
-  /** Lists the entries for the boxes as they are now, on a thread of its own; the newest listing is the one shown. */
+  /**
+   * Lists the entries for the boxes as they are now, and the newest job as it is now, on a thread of its own; the
+   * newest listing is the one shown. Also what a second click on Support file… does with the window that is open.
+   */
+  void refresh() {
+    if (!closed) {
+      relist();
+    }
+  }
+
   private void relist() {
     int generation = ++listing;
     SupportFile.Inputs asked = currentInputs();
     Thread thread = new Thread(() -> {
-      List<String> names = null;
-      SupportFile.LastJob last = null;
+      Listing made = null;
       Throwable failure = null;
       try {
-        names = SupportFile.entries(asked);
-        last = SupportFile.lastJob(asked);
+        made = listFor(asked, SupportFile.newestJob(asked));
       } catch (Throwable thrown) {   // out of memory included: the list must not stay empty without a word
         failure = thrown;
         PluginLog.session().failure("GPU Photo could not list the support file's entries", thrown);
       }
-      List<String> listedNames = names;
-      SupportFile.LastJob lastJob = last;
+      Listing listedNow = made;
       Throwable failed = failure;
-      EventQueue.invokeLater(() -> listingEnded(generation, listedNames, lastJob, failed));
+      EventQueue.invokeLater(() -> listingEnded(generation, listedNow, failed));
     }, "Sunroom support list");
     thread.setDaemon(true);
     thread.start();
   }
 
-  private void listingEnded(int generation, List<String> names, SupportFile.LastJob last, Throwable failure) {
+  /** What the window shows of a listing: the job it is pinned to, the entries and the line that names the job. */
+  private static final class Listing {
+    final Path job;
+    final List<String> names;
+    final SupportFile.LastJob last;
+
+    Listing(Path job, List<String> names, SupportFile.LastJob last) {
+      this.job = job;
+      this.names = names;
+      this.last = last;
+    }
+  }
+
+  /** The entries and the job line of {@code asked} pinned to {@code job}: off the event thread. */
+  private static Listing listFor(SupportFile.Inputs asked, Path job) {
+    SupportFile.Inputs pinned = asked.withLastJob(job);
+    return new Listing(job, SupportFile.entries(pinned), SupportFile.lastJob(pinned));
+  }
+
+  private void listingEnded(int generation, Listing made, Throwable failure) {
     if (closed || generation != listing) {
       return;
     }
@@ -290,36 +339,55 @@ public final class SupportWindow extends JDialog {
       showMessage(text(Key.LIST_FAILED, PluginLog.describe(failure)), true);
       return;
     }
-    listed = Collections.unmodifiableList(names);
-    entriesArea.setText(String.join("\n", names));
-    entriesArea.setCaretPosition(0);
-    String lastJob = lastJobText(labels, last, Locale.getDefault(Locale.Category.FORMAT));
-    lastJobLine.setText(lastJob);
-    lastJobLine.setToolTipText(lastJob);
+    show(made);
     if (!writing) {
       showMessage("", false);   // an earlier failed listing is over
     }
   }
 
+  /** Shows a listing: the list, the line naming the job, and that job as the one Save writes. */
+  private void show(Listing made) {
+    listedJob = made.job;
+    listedJobKnown = true;
+    listed = Collections.unmodifiableList(made.names);
+    entriesArea.setText(String.join("\n", made.names));
+    entriesArea.setCaretPosition(0);
+    String lastJob = lastJobText(labels, made.last, Locale.getDefault(Locale.Category.FORMAT));
+    lastJobLine.setText(lastJob);
+    lastJobLine.setToolTipText(lastJob);
+  }
+
+  /** The caller's inputs with the lines of {@code about.txt} as they are now and the boxes as they are now. */
   private SupportFile.Inputs currentInputs() {
-    return inputs.withScene(sceneBox.isSelected()).withImages(imagesBox.isSelected());
+    SupportFile.Inputs current = about == null ? inputs : inputs.withAbout(about.get());
+    return current.withScene(sceneBox.isSelected()).withImages(imagesBox.isSelected());
   }
 
   private void chooseAndSave() {
     if (writing || closed) {
       return;
     }
-    Path target = chooser.apply(this);
-    if (target != null) {
-      saveTo(target);
+    try {
+      Path target = chooser.apply(this);
+      if (target != null) {
+        saveTo(target);
+      }
+    } catch (Throwable thrown) {   // a file chooser on a broken Windows shell folder, a path no system can make
+      PluginLog.session().failure("GPU Photo could not start saving the support file", thrown);
+      writing = false;
+      writer = null;
+      saveButton.setEnabled(true);
+      showMessage(text(Key.SAVE_FAILED, PluginLog.describe(thrown)), true);
     }
   }
 
   /**
    * Writes the zip for the boxes as they are now to {@code target} on a thread of its own; Save is off meanwhile and
-   * the message says {@code Saved to …} or why not.
+   * the message says {@code Saved to …} or why not. The zip is made of the job the window named. If a newer job has
+   * begun since, nothing is written: the window shows the newer job and a list made for it, and says so.
    *
-   * @return completes when the file is written, or with the failure
+   * @return completes when the file is written, or with the failure or, when the last job had changed, an
+   *     {@link IllegalStateException}
    */
   CompletableFuture<Path> saveTo(Path target) {
     CompletableFuture<Path> saved = new CompletableFuture<Path>();
@@ -329,13 +397,21 @@ public final class SupportWindow extends JDialog {
       return saved;
     }
     SupportFile.Inputs asked = currentInputs();
+    boolean named = listedJobKnown;   // the window named a job: this is the one to write, if it is still the newest
+    Path namedJob = listedJob;
     writing = true;
     saveButton.setEnabled(false);
     showMessage(text(Key.SAVING), false);
     Thread thread = new Thread(() -> {
       Throwable failure = null;
+      Listing newer = null;
       try {
-        SupportFile.write(target, asked);
+        Path newest = named ? SupportFile.newestJob(asked) : null;
+        if (named && !Objects.equals(newest, namedJob)) {
+          newer = listFor(asked, newest);
+        } else {
+          SupportFile.write(target, named ? asked.withLastJob(namedJob) : asked);
+        }
       } catch (Throwable thrown) {   // out of memory included: Save must not stay off without a word
         failure = thrown;
         if (!(thrown instanceof InterruptedIOException)) {   // the window was closed: nobody is waiting
@@ -343,11 +419,14 @@ public final class SupportWindow extends JDialog {
         }
       }
       Throwable failed = failure;
-      EventQueue.invokeLater(() -> writeEnded(target, failed));
-      if (failed == null) {
-        saved.complete(target);
-      } else {
+      Listing changed = newer;
+      EventQueue.invokeLater(() -> writeEnded(target, failed, changed));
+      if (failed != null) {
         saved.completeExceptionally(failed);
+      } else if (changed != null) {
+        saved.completeExceptionally(new IllegalStateException("The last job changed: nothing was written"));
+      } else {
+        saved.complete(target);
       }
     }, "Sunroom support file");
     thread.setDaemon(true);
@@ -356,13 +435,20 @@ public final class SupportWindow extends JDialog {
     return saved;
   }
 
-  private void writeEnded(Path target, Throwable failure) {
+  /** @param newer the listing of a newer job when the write was refused for it (nothing was written), else null */
+  private void writeEnded(Path target, Throwable failure, Listing newer) {
     writing = false;
     writer = null;
     if (closed) {
       return;
     }
     saveButton.setEnabled(true);
+    if (newer != null) {
+      listing++;   // a listing still on its way is older than this one
+      show(newer);
+      showMessage(text(Key.LIST_CHANGED), false);
+      return;
+    }
     showMessage(failure == null ? text(Key.SAVED, target.toString())
         : text(Key.SAVE_FAILED, PluginLog.describe(failure)), failure != null);
   }
@@ -445,6 +531,7 @@ public final class SupportWindow extends JDialog {
     static final String TITLE = add("support.title");
     static final String INTRO = add("support.intro");
     static final String LAST_JOB = add("support.lastJob");
+    static final String LAST_JOB_NO_TIME = add("support.lastJobNoTime");
     static final String NO_JOB = add("support.noJob");
     static final String ADD_SCENE = add("support.addScene");
     static final String ADD_SCENE_TIP = add("support.addSceneTip");
@@ -455,6 +542,7 @@ public final class SupportWindow extends JDialog {
     static final String SAVED = add("support.saved");
     static final String SAVE_FAILED = add("support.saveFailed");
     static final String LIST_FAILED = add("support.listFailed");
+    static final String LIST_CHANGED = add("support.listChanged");
     /** The dialog's own Save…, Close and replace question, shared. */
     static final String SAVE = add("save");
     static final String CLOSE = add("close");

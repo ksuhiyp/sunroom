@@ -4,6 +4,7 @@ package sh3dgpu.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sh3dgpu.WinTestKit.onEdt;
@@ -18,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -27,13 +29,16 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterEach;
@@ -232,6 +237,171 @@ class SupportWindowWinTest {
     assertEquals("", onEdt(() -> window.messageText()));
   }
 
+  // ---- the window names a job and the zip is made of that job (final review I1) ----
+
+  /**
+   * A job began after the list was made: Save writes nothing, the line and the list show the newer job and a keyed
+   * sentence says so; Save again then writes the job the line now names.
+   */
+  @Test
+  void aNewerJobSinceTheListWritesNothingThenTheNextSaveTakesTheJobTheLineNames() throws Exception {
+    Path zip = temp.resolve("support.zip");
+    Fixture fixture = fixture();
+    window = open(fixture, parent -> zip, "smi");
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+    String olderLine = onEdt(() -> window.lastJobText());
+    Path newer = addJob(fixture, "Bureau-20261222-110000", "newer job log\n");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    String changed = LABELS.getString("GPU_PHOTO.support.listChanged");
+    waitUntil("Save says the last job changed", () -> window.messageText().equals(changed) && !window.writing());
+
+    assertFalse(Files.exists(zip), "nothing was written for the older job");
+    assertEquals(Collections.<String>emptyList(), tempFiles(temp), "no temp file");
+    assertEquals(lastJobLine("Bureau", LocalDateTime.of(2026, 12, 22, 11, 0)), onEdt(() -> window.lastJobText()));
+    assertNotEquals(olderLine, onEdt(() -> window.lastJobText()), "the line names the newer job now");
+    assertFalse(onEdt(() -> window.messageShownAsError()), "a notice, not a failure");
+    assertTrue(onEdt(() -> window.saveButton().isEnabled()), "Save comes back");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    String saved = MessageFormat.format(LABELS.getString("GPU_PHOTO.support.saved"), zip.toString());
+    waitUntil("the zip is saved", () -> window.messageText().equals(saved));
+    try (ZipFile file = new ZipFile(zip.toFile())) {
+      assertTrue(text(file, "about.txt").contains("lastJob: " + newer.getFileName() + "\n"),
+          text(file, "about.txt"));
+      assertEquals("newer job log\n", text(file, "last-job/renderer.log"), "the job the line names");
+    }
+  }
+
+  /** A second click on Support file… lists again: the window then names the job that began meanwhile. */
+  @Test
+  void refreshingNamesTheNewestJobAndTheNextSaveWritesIt() throws Exception {
+    Path zip = temp.resolve("support.zip");
+    Fixture fixture = fixture();
+    window = open(fixture, parent -> zip, "smi");
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+    addJob(fixture, "Bureau-20261222-110000", "newer job log\n");
+
+    onEdt(() -> {
+      window.refresh();
+      return null;
+    });
+    String bureau = lastJobLine("Bureau", LocalDateTime.of(2026, 12, 22, 11, 0));
+    waitUntil("the line names the newer job", () -> window.lastJobText().equals(bureau));
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    String saved = MessageFormat.format(LABELS.getString("GPU_PHOTO.support.saved"), zip.toString());
+    waitUntil("the zip is saved at the first Save", () -> window.messageText().equals(saved));
+
+    try (ZipFile file = new ZipFile(zip.toFile())) {
+      assertEquals("newer job log\n", text(file, "last-job/renderer.log"));
+    }
+  }
+
+  /** A failure after the window opened (its status and message) is in about.txt: the lines are asked at Save. */
+  @Test
+  void theAboutLinesAreTheStateAtSaveNotAtOpening() throws Exception {
+    Path zip = temp.resolve("support.zip");
+    AtomicReference<String> status = new AtomicReference<String>("Rendering");
+    Supplier<Map<String, String>> about = () -> {
+      Map<String, String> lines = new LinkedHashMap<String, String>();
+      lines.put("plugin", "wintest");
+      lines.put("status", status.get());
+      return lines;
+    };
+    window = open(fixture(), parent -> zip, () -> "smi", null, about);
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+    status.set("Failed after 3 s");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    String saved = MessageFormat.format(LABELS.getString("GPU_PHOTO.support.saved"), zip.toString());
+    waitUntil("the zip is saved", () -> window.messageText().equals(saved));
+
+    try (ZipFile file = new ZipFile(zip.toFile())) {
+      String aboutText = text(file, "about.txt");
+      assertTrue(aboutText.contains("status: Failed after 3 s\n"), aboutText);
+      assertFalse(aboutText.contains("Rendering"), aboutText);
+    }
+  }
+
+  /** A file chooser that throws (a broken Windows shell folder) is said, with its details; Save stays on. */
+  @Test
+  void aChooserThatThrowsIsShownAsAKeyedSentenceAndSaveStaysOn() throws Exception {
+    window = open(fixture(), parent -> {
+      throw new IllegalStateException("the shell folder is broken");
+    }, "smi");
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+
+    String message = onEdt(() -> window.messageText());
+    String sentence = MessageFormat.format(LABELS.getString("GPU_PHOTO.support.saveFailed"), "");
+    assertTrue(message.startsWith(sentence), "the keyed sentence, then the Java message: " + message);
+    assertTrue(message.contains("the shell folder is broken"), message);
+    assertTrue(onEdt(() -> window.messageShownAsError()));
+    assertTrue(onEdt(() -> window.saveButton().isEnabled()), "Save stays on, to try again");
+    assertFalse(onEdt(() -> window.writing()));
+  }
+
+  /** The home folder is gone from every text entry of the zip, the log tails and the scene's JSON included (m47). */
+  @Test
+  void theUsersFolderIsAbsentFromEveryTextEntryAndATildeStandsInItsPlace() throws Exception {
+    String home = temp.resolve("people").resolve("alice example").toString();
+    String escaped = home.replace("\\", "\\\\");   // as JSON writes a Windows path
+    Fixture fixture = fixture();
+    Files.write(fixture.logs.resolve("renderer-stderr.log"),
+        ("renderer at " + home + "\\AppData\n").getBytes(StandardCharsets.UTF_8));
+    Files.write(fixture.logs.resolve("plugin.log"), ("plugin saw " + home + "/x\n").getBytes(StandardCharsets.UTF_8));
+    Path job = fixture.jobs.resolve(JOB);
+    Files.write(job.resolve("renderer.log"), ("job in " + home + "\n").getBytes(StandardCharsets.UTF_8));
+    Files.write(job.resolve(SCENE), ("{\"gltf\": {\"uri\": \"Maison.glb\"}, \"note\": \"" + escaped + "\"}")
+        .getBytes(StandardCharsets.UTF_8));
+    Path zip = temp.resolve("support.zip");
+    window = open(fixture, parent -> zip, () -> "smi in " + home, home, null);
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log");
+    onEdt(() -> {
+      window.sceneBox().doClick();
+      return null;
+    });
+    waitForEntries(window, "about.txt", "nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+        "last-job/renderer.log", "last-job/" + SCENE, "last-job/Maison.glb");
+
+    onEdt(() -> {
+      window.saveButton().doClick();
+      return null;
+    });
+    String saved = MessageFormat.format(LABELS.getString("GPU_PHOTO.support.saved"), zip.toString());
+    waitUntil("the zip is saved", () -> window.messageText().equals(saved));
+
+    try (ZipFile file = new ZipFile(zip.toFile())) {
+      for (String entry : Arrays.asList("nvidia-smi.txt", "logs/renderer-stderr.log", "logs/plugin.log",
+          "last-job/renderer.log", "last-job/" + SCENE)) {
+        String text = text(file, entry);
+        assertFalse(text.toLowerCase(Locale.ROOT).contains("alice example"), entry + ": " + text);
+        assertTrue(text.contains("~"), entry + " has ~ where the home was: " + text);
+      }
+    }
+  }
+
   /** Close while {@code nvidia-smi} runs: the write stops (no zip, no temp file) and its thread ends. */
   @Test
   void closingTheWindowWhileTheWriteWaitsForNvidiaSmiStopsItAndLeavesNothing() throws Exception {
@@ -297,14 +467,35 @@ class SupportWindowWinTest {
 
   private SupportWindow open(Fixture fixture, Function<Component, Path> chooser,
                              SupportFile.NvidiaSmi nvidiaSmi) throws Exception {
+    return open(fixture, chooser, nvidiaSmi, null, null);
+  }
+
+  /** @param userHome the home folder to hide, or null; @param aboutNow asked at each listing and Save, or null */
+  private SupportWindow open(Fixture fixture, Function<Component, Path> chooser, SupportFile.NvidiaSmi nvidiaSmi,
+                             String userHome, Supplier<Map<String, String>> aboutNow) throws Exception {
     Map<String, String> about = new LinkedHashMap<String, String>();
     about.put("plugin", "wintest");
-    SupportFile.Inputs inputs = new SupportFile.Inputs(fixture.logs, fixture.jobs, null, about, nvidiaSmi);
+    SupportFile.Inputs inputs = new SupportFile.Inputs(fixture.logs, fixture.jobs, userHome, about, nvidiaSmi);
     return onEdt(() -> {
-      SupportWindow opened = new SupportWindow(null, LABELS, inputs, chooser);
+      SupportWindow opened = new SupportWindow(null, LABELS, inputs, aboutNow, chooser);
       opened.setVisible(true);
       return opened;
     });
+  }
+
+  /** A marked job folder with a renderer log, whose marker is a minute newer than the fixture's job. */
+  private Path addJob(Fixture fixture, String name, String rendererLog) throws IOException {
+    Path job = Files.createDirectories(fixture.jobs.resolve(name));
+    Path marker = Files.write(job.resolve(JobFolders.MARKER), new byte[0]);
+    Files.setLastModifiedTime(marker, FileTime.fromMillis(System.currentTimeMillis() + 60_000));
+    Files.write(job.resolve("renderer.log"), rendererLog.getBytes(StandardCharsets.UTF_8));
+    return job;
+  }
+
+  /** The line that names a job, as the window writes it in this machine's own date and time format. */
+  private static String lastJobLine(String home, LocalDateTime began) {
+    String time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).format(began);
+    return MessageFormat.format(LABELS.getString("GPU_PHOTO.support.lastJob"), home, time);
   }
 
   private static void waitForEntries(SupportWindow shown, String... names) throws Exception {

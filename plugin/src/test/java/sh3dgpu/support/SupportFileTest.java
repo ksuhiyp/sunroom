@@ -254,6 +254,86 @@ class SupportFileTest {
     assertNull(SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT))), "only an unmarked folder");
   }
 
+  // ---- the pinned job: the window names a job, and that job is the one the zip takes ----
+
+  @Test
+  void aPinnedJobIsTheOneTheZipTakesWhateverIsNewerNow() throws IOException {
+    Path named = job("kitchen", 1);
+    Files.write(named.resolve("renderer.log"), "kitchen\n".getBytes(StandardCharsets.UTF_8));
+    Path newer = job("office", 2);
+    Files.write(newer.resolve("renderer.log"), "office\n".getBytes(StandardCharsets.UTF_8));
+    SupportFile.Inputs pinned = inputs(null, fakeSmi(SMI_OUTPUT)).withLastJob(named);
+
+    Map<String, byte[]> entries = zipOf(pinned);
+
+    assertTrue(text(entries, "about.txt").contains("lastJob: " + named.getFileName() + "\n"),
+        text(entries, "about.txt"));
+    assertEquals("kitchen\n", text(entries, "last-job/renderer.log"), "the named job's files, not the newer job's");
+    assertEquals("kitchen", SupportFile.lastJob(pinned).home());
+    assertEquals(names(entries), SupportFile.entries(pinned));
+    assertEquals(newer, SupportFile.newestJob(pinned), "the pin does not hide a newer job: that is how a change shows");
+  }
+
+  @Test
+  void aPinnedNoJobMeansNoJobEvenWhenOneHasBegunSince() throws IOException {
+    job("kitchen", 1);
+    SupportFile.Inputs none = inputs(null, fakeSmi(SMI_OUTPUT)).withScene(true).withImages(true).withLastJob(null);
+
+    Map<String, byte[]> entries = zipOf(none);
+
+    assertTrue(text(entries, "about.txt").contains("lastJob: none\n"), text(entries, "about.txt"));
+    assertTrue(names(entries).stream().noneMatch(n -> n.startsWith("last-job/")), names(entries).toString());
+    assertNull(SupportFile.lastJob(none));
+  }
+
+  @Test
+  void withoutAPinTheNewestJobIsTakenAtEachCall() throws IOException {
+    SupportFile.Inputs unpinned = inputs(null, fakeSmi(SMI_OUTPUT));
+    assertNull(SupportFile.newestJob(unpinned), "no jobs folder yet");
+    Path first = job("kitchen", 1);
+    assertEquals(first, SupportFile.newestJob(unpinned));
+    Path second = job("office", 2);
+
+    assertEquals(second, SupportFile.newestJob(unpinned));
+    assertEquals("office", SupportFile.lastJob(unpinned).home());
+  }
+
+  @Test
+  void thePinKeepsTheOtherSettingsOfTheInputs() throws IOException {
+    Path named = job("kitchen", 1);
+    Files.write(named.resolve("final.png"), PNG);
+
+    Map<String, byte[]> entries = zipOf(inputs(null, fakeSmi(SMI_OUTPUT)).withLastJob(named).withImages(true));
+
+    assertArrayEquals(PNG, entries.get("last-job/final.png"));
+    assertTrue(text(entries, "about.txt").startsWith("SH3D: 7.6.1\nplugin: 0.5.0\n"));
+  }
+
+  @Test
+  void theAboutLinesCanBeReplacedAndKeepTheOtherSettings() throws IOException {
+    Path named = job("kitchen", 1);
+    Map<String, String> later = new LinkedHashMap<String, String>();
+    later.put("plugin", "0.5.0");
+    later.put("status", "Failed after 3 s");
+
+    Map<String, byte[]> entries = zipOf(inputs(null, fakeSmi(SMI_OUTPUT)).withLastJob(named).withAbout(later));
+
+    assertEquals("plugin: 0.5.0\nstatus: Failed after 3 s\nlastJob: " + named.getFileName()
+        + "\nmissing: logs/renderer-stderr.log\nmissing: logs/plugin.log\nmissing: last-job/renderer.log\n",
+        text(entries, "about.txt"));
+  }
+
+  /** The newest folder's marker time cannot be read (it went between listing and reading): the home alone then. */
+  @Test
+  void aJobWhoseMarkerTimeCannotBeReadIsNamedByItsFolderWithNoTime() throws IOException {
+    Path odd = Files.createDirectories(jobs().resolve("renamed by hand"));   // no marker at all
+
+    SupportFile.LastJob last = SupportFile.lastJob(inputs(null, fakeSmi(SMI_OUTPUT)).withLastJob(odd));
+
+    assertEquals("renamed by hand", last.home());
+    assertNull(last.time(), "no time: the line names the home alone");
+  }
+
   // ---- the home folder ----
 
   @Test

@@ -7,7 +7,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
-import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
@@ -54,8 +53,8 @@ import sh3dgpu.sidecar.RendererClient;
  * </ul>
  * The user's home folder is replaced by {@code ~} in every {@code .txt}, {@code .log} and {@code .json} entry
  * ({@link #redact}). A machine with none of the files still gets a zip. The last job is the newest marked job folder of
- * any home or session ({@link JobFolders#newest}); the scene's {@code .glb} is the one its JSON names, never a path
- * out of the job folder, and no link is followed to a file.
+ * any home or session ({@link JobFolders#newest}) unless {@link Inputs#withLastJob} pins another; the scene's
+ * {@code .glb} is the one its JSON names, never a path out of the job folder, and no link is followed to a file.
  *
  * <p>Swing-free and slow ({@code nvidia-smi} may take up to {@link #NVIDIA_SMI_TIMEOUT_MS}, the logs and the scene are
  * megabytes): call {@link #write}, {@link #entries} and {@link #lastJob} off the event thread.
@@ -106,9 +105,13 @@ public final class SupportFile {
     private final NvidiaSmi nvidiaSmi;
     private final boolean scene;
     private final boolean images;
+    /** Whether the last job is pinned to {@link #pinnedJob}; when it is not, each call takes the newest marked job. */
+    private final boolean pinned;
+    private final Path pinnedJob;
 
     /**
-     * Neither the scene nor the images: add them with {@link #withScene} and {@link #withImages}.
+     * Neither the scene nor the images: add them with {@link #withScene} and {@link #withImages}. The last job is the
+     * newest marked job folder at each call, until {@link #withLastJob} pins one.
      *
      * @param logsRoot Sunroom's {@code logs} folder, holding {@code renderer-stderr.log} and {@code plugin.log}
      * @param jobsRoot the jobs folder
@@ -117,11 +120,12 @@ public final class SupportFile {
      * @param nvidiaSmi what to run for {@code nvidia-smi.txt}: {@link #systemNvidiaSmi()}, or a fake
      */
     public Inputs(Path logsRoot, Path jobsRoot, String userHome, Map<String, String> about, NvidiaSmi nvidiaSmi) {
-      this(logsRoot, jobsRoot, userHome, new LinkedHashMap<String, String>(about), nvidiaSmi, false, false);
+      this(logsRoot, jobsRoot, userHome, new LinkedHashMap<String, String>(about), nvidiaSmi, false, false, false,
+          null);
     }
 
     private Inputs(Path logsRoot, Path jobsRoot, String userHome, Map<String, String> about, NvidiaSmi nvidiaSmi,
-        boolean scene, boolean images) {
+        boolean scene, boolean images, boolean pinned, Path pinnedJob) {
       this.logsRoot = logsRoot;
       this.jobsRoot = jobsRoot;
       this.userHome = userHome;
@@ -129,17 +133,49 @@ public final class SupportFile {
       this.nvidiaSmi = nvidiaSmi;
       this.scene = scene;
       this.images = images;
+      this.pinned = pinned;
+      this.pinnedJob = pinnedJob;
     }
 
     /** These inputs with the last job's scene (its JSON and {@code .glb}, the home's geometry) added or not. */
     public Inputs withScene(boolean add) {
-      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, add, images);
+      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, add, images, pinned, pinnedJob);
     }
 
     /** These inputs with the last job's two images added or not. */
     public Inputs withImages(boolean add) {
-      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, scene, add);
+      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, scene, add, pinned, pinnedJob);
     }
+
+    /** These inputs with other lines in {@code about.txt}: {@code key: value}, in {@code lines}' order. */
+    public Inputs withAbout(Map<String, String> lines) {
+      return new Inputs(logsRoot, jobsRoot, userHome, new LinkedHashMap<String, String>(lines), nvidiaSmi, scene,
+          images, pinned, pinnedJob);
+    }
+
+    /**
+     * These inputs with the last job pinned to {@code job}: {@link SupportFile#write}, {@link SupportFile#entries} and
+     * {@link SupportFile#lastJob} then take that folder's files and name it, however many newer jobs have begun since
+     * (a window that named a job and asked to write the zip must not take another). Null pins "no job". The newest
+     * job as it is now stays {@link SupportFile#newestJob}'s to find.
+     */
+    public Inputs withLastJob(Path job) {
+      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, scene, images, true, job);
+    }
+  }
+
+  /**
+   * The newest marked job folder of {@code inputs}' jobs folder as it is now ({@link JobFolders#newest}), or null: what
+   * an unpinned {@link Inputs} takes as the last job, and what a window compares with the job it named before it
+   * writes. The pin is not looked at. Reads the jobs folder: off the event thread.
+   */
+  public static Path newestJob(Inputs inputs) {
+    return JobFolders.newest(inputs.jobsRoot);
+  }
+
+  /** The job folder the zip takes its last-job files from: the pinned one, else the newest; null when none. */
+  private static Path jobOf(Inputs inputs) {
+    return inputs.pinned ? inputs.pinnedJob : newestJob(inputs);
   }
 
   /** The last job as the window names it: its home and the time it began. */
@@ -157,7 +193,10 @@ public final class SupportFile {
       return home;
     }
 
-    /** When the job began, in the time of the machine that ran it. */
+    /**
+     * When the job began, in the time of the machine that ran it; null when the folder's name has no time and its
+     * marker's cannot be read (the folder went between listing and reading).
+     */
     public LocalDateTime time() {
       return time;
     }
@@ -167,12 +206,12 @@ public final class SupportFile {
    * The last job of {@code inputs}, the one {@link #write} takes its files from, or null when there is none: its home
    * and the time it began, read from its folder's name ({@code <home>-<yyyyMMdd-HHmmss>}, then {@code -2}… for a
    * second job in one second) or, for a folder called something else (renamed by hand, or a stamp that is no date), its
-   * name as the home and its marker's time. Reads the jobs folder: call it off the event thread, as {@link #entries}.
-   *
-   * @throws UncheckedIOException if the marker's time of a folder named otherwise cannot be read
+   * name as the home and its marker's time, or no time when that cannot be read. Never fails for a job whose time is
+   * unreadable: the line then names the home alone. Reads the jobs folder: call it off the event thread, as
+   * {@link #entries}.
    */
   public static LastJob lastJob(Inputs inputs) {
-    Path job = JobFolders.newest(inputs.jobsRoot);
+    Path job = jobOf(inputs);
     if (job == null) {
       return null;
     }
@@ -188,8 +227,8 @@ public final class SupportFile {
     try {
       FileTime marked = Files.getLastModifiedTime(job.resolve(JobFolders.MARKER), NO_FOLLOW);
       return new LastJob(name, LocalDateTime.ofInstant(marked.toInstant(), ZoneId.systemDefault()));
-    } catch (IOException unreadable) {
-      throw new UncheckedIOException(unreadable);
+    } catch (IOException | RuntimeException unreadable) {
+      return new LastJob(name, null);   // the folder's name is still the job's own
     }
   }
 
@@ -367,7 +406,7 @@ public final class SupportFile {
   }
 
   private static Plan plan(Inputs inputs) {
-    Plan plan = new Plan(JobFolders.newest(inputs.jobsRoot));
+    Plan plan = new Plan(jobOf(inputs));
     Path job = plan.lastJob;
     plan.add(LOGS + RendererClient.LOG_NAME, inputs.logsRoot.resolve(RendererClient.LOG_NAME));
     plan.add(LOGS + PluginLog.FILE_NAME, inputs.logsRoot.resolve(PluginLog.FILE_NAME));

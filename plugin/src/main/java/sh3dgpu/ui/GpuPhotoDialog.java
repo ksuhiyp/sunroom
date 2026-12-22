@@ -941,22 +941,36 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
 
   /**
    * Opens the Support file window for the files, the versions and the state shown now, or brings the open one to the
-   * front (it keeps the lines it was opened with, and a write that is running). The folders are the ones GPU Photo
-   * really uses: Sunroom's {@code logs}, and the jobs folder ({@code -Dsunroom.jobs} when the tests set it).
+   * front and lists again (a write that is running goes on). The window asks for the versions and the state again at
+   * each listing and each Save ({@link #supportAbout()}), so what it writes is the state of that moment. The folders
+   * are the ones GPU Photo really uses: Sunroom's {@code logs}, and the jobs folder ({@code -Dsunroom.jobs} when the
+   * tests set it). A failure to open it is logged and shown, never lost.
    */
   private void openSupportWindow() {
-    if (supportWindow != null && supportWindow.isDisplayable()) {
+    try {
+      if (supportWindow != null && supportWindow.isDisplayable()) {
+        supportWindow.refresh();
+        supportWindow.setVisible(true);
+        supportWindow.toFront();
+        return;
+      }
+      String userHome = System.getProperty("user.home");
+      SupportFile.Inputs inputs = new SupportFile.Inputs(SunroomFolders.logsRoot(System.getenv(), userHome),
+          SunroomFolders.jobsRoot(System.getenv(), userHome, System.getProperty(SunroomFolders.JOBS_PROPERTY)),
+          userHome, supportAbout(), SupportFile.systemNvidiaSmi());
+      supportWindow = new SupportWindow(this, labels, inputs, this::supportAbout, supportChooser);
       supportWindow.setVisible(true);
-      supportWindow.toFront();
-      return;
+    } catch (Throwable thrown) {   // a path no system can make, a window that cannot be built
+      PluginLog.session().failure("GPU Photo could not open the Support file window", thrown);
+      JOptionPane.showMessageDialog(this, text(Key.SUPPORT_OPEN_FAILED, PluginLog.describe(thrown)), getTitle(),
+          JOptionPane.ERROR_MESSAGE);
     }
-    String userHome = System.getProperty("user.home");
+  }
+
+  /** The lines of {@code about.txt} for the controller's facts and the state shown now (event thread). */
+  private Map<String, String> supportAbout() {
     Map<String, String> facts = controller != null ? controller.supportFacts() : new LinkedHashMap<String, String>();
-    SupportFile.Inputs inputs = new SupportFile.Inputs(SunroomFolders.logsRoot(System.getenv(), userHome),
-        SunroomFolders.jobsRoot(System.getenv(), userHome, System.getProperty(SunroomFolders.JOBS_PROPERTY)),
-        userHome, supportAbout(facts, lastState), SupportFile.systemNvidiaSmi());
-    supportWindow = new SupportWindow(this, labels, inputs, supportChooser);
-    supportWindow.setVisible(true);
+    return supportAbout(facts, lastState);
   }
 
   /**
@@ -1242,6 +1256,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String USE_SH3D_PHOTO = add("useSh3dPhoto");
     static final String CLOSE = add("close");
     static final String SUPPORT_FILE = add("supportFile");
+    static final String SUPPORT_OPEN_FAILED = add("support.openFailed");
     static final String SAVE_TITLE = add("saveTitle");
     static final String PNG_FILES = add("pngFiles");
     static final String JPEG_FILES = add("jpegFiles");

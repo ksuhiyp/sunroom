@@ -369,3 +369,168 @@ a screenshot.
      opened: **File → Exit** on a freshly opened home)
    - b) something else (write it)
    - c) SH3D closed with no question about saving the home
+
+## P3-2: photos at points of view
+
+Plugin 0.6.0 adds **GPU photos at points of view…** (BL-082; design
+`docs/superpowers/specs/2026-12-22-phase3-plan2-points-of-view-design.md`), the GPU counterpart of SH3D's Create photos
+at points of view. The user ticks saved views, picks one size, quality and format, picks a folder, and gets one image
+per view. It drives GPU Photo's own pieces one view at a time, so the renderer is unchanged (0.12.0 installed,
+`MIN_RENDERER` “0.11.2”). The choices are in `docs/decisions.md` (22 Dec 2026).
+
+- Job folders an open window shows are held from the prune (90454f6).
+- A renderer hold keeps the job slot for a batch (4c617ea).
+- GPU Photo's job steps and renderer texts are shared with the batch (b7c5f94).
+- File names as SH3D's batch gives them, safe on Windows (33275a7, d8bf242).
+- The batch controller (fbd7a2c, 9ea9820) and its window (9ef269d, c6f8a71).
+- The size and Proportions controls in one class for both windows (2aa6a83, eee0461).
+- The menu entry and the right-click entry (1e81d17).
+- A fix found on the way: the renderer client's `close()` now returns after the renderer's end is logged (7a2e5b2,
+  c54e790).
+
+The headless tests run in `./gradlew build`. The Windows tests of this plan are written and compiled but not yet run,
+because the machine was in use: `GpuPhotoDialogWinTest`, `PointsOfViewDialogWinTest`, `ViewPopupEntryWinTest` and
+`PointsOfViewWinTest`.
+
+### The batch on the GPU
+
+The figures come with the run of `PointsOfViewWinTest` (AC-38-1, AC-38-2). It has not been run yet: the machine was in
+use. It renders four views of Example7 on Draft at 1024 × 768 through the batch's controller, with the real renderer
+client and exporter: A, the home's camera; B, A turned 45 degrees; C, A three hours later; D, C through the Spherical
+lens (1024 × 512). B and D are expected to reuse the loaded home, A and C not. To run it, close other GPU users first:
+
+```
+plugin/tools/windows_test.sh --select PointsOfViewWinTest --timeout 3600
+```
+
+It writes `plugin/build/windows-out/points-of-view.json`. The next `windows_test.sh` run empties that folder, so copy
+what you keep.
+
+## Suhayb's checklist (P3-2)
+
+Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Start → type `cmd` → Enter) and for
+**PowerShell** (Start → type `powershell` → Enter); use either. The plugin is 0.6.0. The path below is the main
+checkout's: the file is there once the branch `p3-2-points-of-view` is merged and the plugin is built on main (before
+that it is at the same place under `repos\sh3d\.claude\worktrees\p3-2-points-of-view`). P3-2 changed no renderer: the
+renderer you have installed (0.11.2 or later) is the one used. Close games and other programs that use the GPU before
+you start. Each step ends with a verdict: write down the letter that fits; where none does, say so in a few words, or
+send a screenshot.
+
+1. **Close Sweet Home 3D completely and install the plugin 0.6.0.** Close every SH3D window (**File → Exit**). Open
+   Task Manager (**Ctrl+Shift+Esc**), click **Details**, sort by **Name**: no `SweetHome3D.exe` may be left; if one is,
+   select it and click **End task**. Two plugin versions in the plugins folder would both load, so the old file goes
+   first.
+
+   CMD (the first line may say “Could Not Find”: then there is no old file):
+
+   ```
+   del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.6.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   PowerShell:
+
+   ```
+   Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.6.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   Verdict, the listing:
+   - a) a second `Sunroom-*.sh3p` is listed, or the copy failed
+   - b) it shows `Sunroom-0.6.0.sh3p` and no other `Sunroom-*.sh3p`
+   - c) something else (write it)
+
+2. **No saved views: the entries are off.** Start Sweet Home 3D. It opens a new, empty home (if it opens another, click
+   **File → New**). Click **Tools** and look at **GPU photos at points of view…**, under **GPU Photo…**. Press **Esc**.
+   Then right-click the **3D view** and look for the same entry under **GPU Photo…**.
+   Verdict:
+   - a) one of the two can be clicked (write which)
+   - b) in **Tools** it is greyed out, and the right-click menu shows **GPU Photo…** with no points of view entry
+   - c) something else (write it)
+
+3. **Store a point of view: the entries come on.** In the same new home click **3D view → Store point of view…**, keep
+   the name it offers and click **OK**. Look in **Tools** and in the right-click menu again.
+   Verdict:
+   - a) one of the two is still off (write which)
+   - b) both show **GPU photos at points of view…** and it can be clicked
+   - c) something else (write it)
+
+4. **Three views in a saved home.** Open a saved home with rooms: **File → Open…** →
+   `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home does). Store three views with these names, using
+   **3D view → Store point of view…** each time: `One` from where you are; then look elsewhere (**3D view → Virtual
+   visit**, and turn or walk) and store `Two`; then open **Tools → GPU Photo…**, set the hour on the **Date, time:**
+   row to 18 (to 9 if it already read about 18), close GPU Photo, and store `Three` from another spot. You do not need to save the home. If the home
+   already has saved views, they are listed too in the next step: untick them.
+   Then right-click the **3D view** and click **GPU photos at points of view…**.
+   Verdict, the window:
+   - a) it does not open, or a view is missing from the list (write which)
+   - b) it opens with the device line naming your GPU and every saved view listed and ticked
+   - c) something else (write it)
+
+5. **Render two of the three into a new folder.** First make the folder. CMD:
+   `mkdir "%USERPROFILE%\Pictures\sunroom-pov-check"`. PowerShell:
+   `New-Item -ItemType Directory "$env:USERPROFILE\Pictures\sunroom-pov-check"`. If it says the folder exists, delete
+   it first (step 11).
+
+   In the window untick `Two` (and any view that is not `One` or `Three`), choose **Draft**, keep **PNG**, and click
+   **Render…**. In the folder chooser type the folder's full path in the name box
+   (`C:\Users\Suhayb\Pictures\sunroom-pov-check`) and click **Choose**. While it renders, try to untick a view and to
+   change the size.
+   Verdict, while it runs:
+   - a) the list, size or quality could be changed (write which)
+   - b) they were all locked, the preview showed the view being rendered, and the status line said
+     “View 1 of 2: One · …” and then “View 2 of 2: Three · …”
+   - c) something failed (write the message)
+
+6. **Open folder and the images.** When it ends, read the status line, then click **Open folder** and open both images.
+   Verdict, the end:
+   - a) the status line does not say “2 of 2 saved in …”, or **Open folder** did not open the folder (write the message)
+   - b) it says “2 of 2 saved in …” and the folder holds `<home> - One.png` and `<home> - Three.png` (for rent-A9:
+     `rent-A9 - One.png`)
+
+   Verdict, the images:
+   - a) an image is not the view its name says (write which)
+   - b) each shows its own view, and the light of `Three` shows the other hour you set
+   - c) both views are right, but the light of the two looks the same
+
+7. **Render again into the same folder.** Click **Render…** again. The folder chooser should start at the folder you
+   chose. Type nothing and click **Choose**.
+   Verdict, the chooser:
+   - a) it did not start at `sunroom-pov-check` (write where it started)
+   - b) **Choose** with nothing typed took that folder and a question came: “Some of these images are already in …
+     Replace them?”
+   - c) **Choose** with nothing typed did something else: another folder, or no question (write what)
+
+   Answer **No**.
+   Verdict, the answer:
+   - a) something was rendered, or a file changed
+   - b) the window came back and nothing was rendered
+
+8. **Stop during the second view.** Click **Render…**, **Choose**, and answer **Yes**. When the status line says
+   “View 2 of 2”, click **Stop**.
+   Verdict:
+   - a) it went on rendering, or `Three`'s file got a new time in the folder
+   - b) it stopped and said “Stopped: 1 of 2 saved in …”; `One`'s file is new, `Three`'s is the earlier one
+   - c) something else (write it)
+
+9. **GPU Photo while a batch runs.** Choose **High**, click **Render…**, **Choose**, **Yes**. While it renders, click
+   **Tools → GPU Photo…** and look at its **Render** button and status line. Leave GPU Photo open.
+   Verdict:
+   - a) **Render** was on in GPU Photo
+   - b) **Render** was off and the line said “Rendering <home>, points of view…”
+   - c) something else (write it)
+
+10. **Close the window during a batch.** While the batch of step 9 still runs (if it has ended, start it again), click
+    **Close** in the points of view window. Wait about 10 seconds and look at GPU Photo.
+    Verdict:
+    - a) GPU Photo's **Render** stayed off, or SH3D froze or showed an error
+    - b) the window closed, and within a few seconds GPU Photo's **Render** came on
+    - c) something else (write it)
+
+    Close GPU Photo.
+
+11. **Clean up.** Delete the check folder. CMD: `rmdir /s /q "%USERPROFILE%\Pictures\sunroom-pov-check"`. PowerShell:
+    `Remove-Item -Recurse -Force "$env:USERPROFILE\Pictures\sunroom-pov-check"`. Close SH3D (**File → Exit**) and click
+    **Don't save** for both homes. No verdict.

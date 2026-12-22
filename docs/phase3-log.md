@@ -159,6 +159,41 @@ Dec 2026.
   `plugin.log.old` lets `plugin.log` grow past 5 MiB. GPU Photo's 12- or 24-hour clock reads the format locale where
   Create photo reads the default locale. A few failure paths have no test. Found in the re-review of the final fix wave.
 
+## P3-1: the coordinator's rulings
+
+Taken by the coordinator while running the plan (the execution ledger was git-ignored and is deleted), each with what it
+costs if wrong.
+
+- **R1.** Line numbers in the plan are as of 85096ce; every task finds its sites by content. Cost if wrong: none.
+- **R2.** `SunroomFolders.SETTINGS_PROPERTY` (`sunroom.settings`): when set, `gpu-photo.properties` and `plugin.log` go
+  there; `windows_test.sh` sets it to the stage folder and refuses a user-given one, so a Windows test never overwrites
+  the remembered quality or writes `plugin.log` in the user's Sunroom folder. Cost if wrong: one extra property.
+- **R3.** The support window's save chooser is `SupportWindow.fileChooser` (a save-mode `JFileChooser` that asks before
+  replacing a file), held by the dialog as a function with a test setter; the zip reads the jobs folder GPU Photo really
+  uses and the logs folder. Cost if wrong: trivial rework.
+- **R4.** Task 5 wrote the decisions row on how the right-click entry finds Export to OBJ; Task 11 only checked it.
+  Cost: none.
+- **R5.** If the one-minute Custom render missed its bound because of what `render_s` measures, the figures were to be
+  reported, not the bound widened. It did not miss (60.41 s). Cost: none.
+- **R6.** Commit trailers name the model that wrote each commit; no history rewrite. Cost: none.
+- **R7.** The renderer path's origin (`sunroom.renderer`, `SUNROOM_RENDERER` or the install folder) stays an English
+  argument in two renderer-missing texts: it names technical identifiers. Cost if wrong: one small follow-up (BL-205's
+  wording pass).
+- **R8.** Gradle's `test` and `integrationTest` set `sunroom.settings` to `plugin/build/test-settings`, so a WSL unit test
+  never writes the user's Sunroom folder. Cost if wrong: small.
+- **R9.** `GPU_PHOTO.finalUnreadable` takes the image's path as a parameter of its sentence, not after "Details:" (spec
+  §5.6). Cost: none.
+- **Custom's memory** is written when Render is pressed (spec §5.2), not when the dialog closes; the checklist follows the
+  spec. Cost if wrong: one checklist step's wording.
+- **The final review's triage** was taken as written: one fix wave for the Important finding and the cheap minors, the
+  rest in the backlog (BL-203 to BL-206) or dropped (m5, m20, m37, m56: a harmless round trip, a nit, two style points).
+  Cost if wrong: some minors land in a later plan.
+- **The support window refuses to save** when a newer job began after it listed, shows the new list and asks for Save
+  again, rather than zipping a job it did not name: its "Last job" line is the user's only view of which home leaves the
+  machine. Cost if wrong: one extra click.
+- **No second fix wave:** the re-review's leftovers are BL-207. Cost if wrong: on an unusable `LOCALAPPDATA`, a stuck
+  "Exporting…" until a later plan fixes `PluginLog.session()`.
+
 ## Suhayb's checklist (P3-1)
 
 Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Command Prompt: Start → type `cmd` →

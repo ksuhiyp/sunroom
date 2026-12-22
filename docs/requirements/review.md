@@ -288,6 +288,16 @@ earlier rounds on their dates; they no longer stand for CW1, CW2, TM6, EX1, MT6 
 | [TH-55] (note, Plan 8) | P2 | The bar is unchanged (at most 0.05); its baseline moves to the same dark-glow render as [TH-56]'s (`maskDifference` of the mark `skyBehindGlow:<case>`). Measured in the dry run: `example7-pendant-day` **0.0024** over 4,065 of 8,331 pixels, passes (29 Nov, against the glow-off render: 0.0268 over 3,635 of 8,244; Plan 6's 0.7.0 render of the view 0.960) | BL-089: one baseline for both halves of BL-001's mark |
 | [AC-41-3] (note, Plan 8) | P2 | `compare.py --summary 20261203-160240` exits 1 with **26 failed marks**, all on the gate's accepted ledger (`config/gate-accepted.json`) since 4 Dec: 22 accepted on 25 to 30 Nov, each within its kind's tolerance, and the four of BL-094 (`tm5:example7-dof` 0.9318, `whiteWall:example7-panorama` 227.75, `cw1:example7-panorama` 0.4644, `cw1:example7-pendant-day` 0.6940; 0.6901 on 29 Nov) accepted by Suhayb on 4 Dec. The gate page's final counts (4 Dec): pass 59, fail 15, accepted 26; the 15 fails are the 13 eye rules above and AC-13-1 and AC-15-2. The dry run's summary made no comparison with the previous run: `previous\` held no case folders (its cause was not examined), so the marks against the previous run (`noise:<case>` for the non-lamp cases, `nightW:<case>`) and `againstPrevious` are absent from it | The automatic half of the verdict round; the rows to copy below carry the figures |
 
+## 15. From the P3-2 Points of view design (22 Dec 2026)
+
+Suggestions only (Suhayb edits the workbook). Design: `docs/superpowers/specs/2026-12-22-phase3-plan2-points-of-view-design.md` (§6). No new threshold: AC-38-2 reuses AC-40-2's bar, [TH-34] (`checks.reRenderFirstPreviewMax_s`, 10 s).
+
+| Proposed | Phase | What | Why |
+| --- | --- | --- | --- |
+| [AC-38-1] | P3 | Given a home with saved points of view, when the user ticks K of them and renders into a folder, then K images are saved there, one per ticked view, named `<home> - <view>.<ext>`, each at the size asked in its lens's shape, each with its view's camera, date and time and lens; the home is not changed by the batch | UC-38 had no criteria (§11); Phase 3 design R6 |
+| [AC-38-2] | P3 | Given a batch whose views share a scene (the same date and time, the same kind of camera), when the second and later of them render, then each reuses the loaded home (`sceneReused` true) and shows its first preview within [TH-34] (`checks.reRenderFirstPreviewMax_s`, 10 s), as AC-40-2 | R6: the scene is loaded once for the views that share it |
+| [AC-38-3] | P3 | Given a running batch, when one view fails, then the other views are still rendered and saved and the end names the failed view and why; when the user presses Stop, then nothing more is rendered or saved and the images already saved stay | BL-082: a failed view does not stop the rest |
+
 ## To copy into the workbook
 
 BL-010. For Suhayb, who edits the workbook (Claude never does): every proposed row of §§7 to 14 that is still Proposed, grouped by the workbook's

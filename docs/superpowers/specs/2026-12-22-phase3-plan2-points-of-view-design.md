@@ -1,6 +1,6 @@
 # Phase 3 Plan 2 (P3-2): Photos at points of view — design
 
-Date: 22 Dec 2026. Status: draft for Suhayb's approval. Parent: the Phase 3 design
+Date: 22 Dec 2026. Status: **approved by Suhayb on 22 Dec 2026**. Parent: the Phase 3 design
 (`docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md`, §3 goal 5, §5 R6, §6 P3-2). Roadmap: P3-2, the
 second plan of Phase 3's budget. Backlog: BL-082. Requirement: UC-38 (proposed, `docs/requirements/review.md` §4, §11).
 

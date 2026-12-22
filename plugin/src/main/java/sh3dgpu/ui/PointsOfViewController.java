@@ -169,6 +169,19 @@ public final class PointsOfViewController {
   }
 
   /**
+   * A view's name as it is shown and its file named: its own, or, when it has none (SH3D's window never makes such a
+   * view, a file or another plug-in can), {@code POINTS_OF_VIEW.unnamedView} with its place.
+   *
+   * @param place the view's place in the home's saved views, from 0
+   */
+  static String viewName(Camera view, int place, ResourceBundle labels) {
+    String name = view.getName();
+    return name != null && !name.trim().isEmpty()
+        ? name
+        : MessageFormat.format(labels.getString(Key.UNNAMED_VIEW), String.valueOf(place + 1));
+  }
+
+  /**
    * Who renders while a batch holds the renderer, as the other homes' GPU Photo names it ("Rendering Villa, points of
    * view…"): {@code POINTS_OF_VIEW.owner} with the home's name, or GPU Photo's name of a home never saved.
    *
@@ -225,7 +238,7 @@ public final class PointsOfViewController {
       int place = indexOf(stored, ticked);
       if (place >= 0) {   // a view deleted from the home since it was ticked is left out
         places.add(place);
-        names.add(ticked.getName());
+        names.add(viewName(ticked, place, labels));
         lenses.add(ticked.getLens());
       }
     }
@@ -759,6 +772,8 @@ public final class PointsOfViewController {
 
     static final String OWNER = own("owner");
     static final String VIEW = own("view");
+    /** The name of a view that has none; {0} its place in the home's saved views, from 1. */
+    static final String UNNAMED_VIEW = own("unnamedView");
     static final String SAVING = own("saving");
     static final String SAVED = own("saved");
     static final String STOPPED_SUMMARY = own("stopped");

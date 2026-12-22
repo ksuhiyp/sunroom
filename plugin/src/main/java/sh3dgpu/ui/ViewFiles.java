@@ -40,7 +40,8 @@ final class ViewFiles {
   static List<String> names(String homeName, List<String> viewNames, String format) {
     List<String> names = new ArrayList<String>(viewNames.size());
     Set<String> taken = new HashSet<String>();
-    for (String viewName : viewNames) {
+    for (String given : viewNames) {
+      String viewName = given == null ? "" : given;   // the callers name a nameless view; never "null" if one does not
       String base = safeBase(homeName == null ? viewName : homeName + " - " + viewName);
       String unique = base;
       for (int n = 2; !taken.add(unique.toLowerCase(Locale.ROOT)); n++) {

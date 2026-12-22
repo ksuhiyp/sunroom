@@ -50,6 +50,12 @@ class ViewFilesTest {
   }
 
   @Test
+  void aNullViewNameIsAnEmptyOne() {
+    assertEquals(Arrays.asList("Villa - .png"), ViewFiles.names("Villa", Arrays.asList((String) null), "png"));
+    assertEquals(Arrays.asList(".png", " (2).png"), ViewFiles.names(null, Arrays.asList(null, ""), "png"));
+  }
+
+  @Test
   void eachForbiddenCharacterBecomesADash() {
     assertEquals(Arrays.asList("Villa - a-b-c-d-e-f-g-h-i-j-k-l.png"),
         ViewFiles.names("Villa", Arrays.asList("a/b\\c:d;e*f?g\"h<i>j|k\u0001l"), "png"));

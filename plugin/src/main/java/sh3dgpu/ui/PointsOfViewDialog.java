@@ -639,7 +639,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
       List<String> names = new ArrayList<String>();
       for (Camera view : tickedViews()) {
         if (view.getLens() == lens.getKey()) {
-          names.add(String.valueOf(view.getName()));
+          names.add(viewName(view));
         }
       }
       if (!names.isEmpty()) {
@@ -727,7 +727,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     }
     List<String> names = new ArrayList<String>();
     for (Camera view : ticked) {
-      names.add(view.getName());
+      names.add(viewName(view));
     }
     if (anyExists(target, ViewFiles.names(HomeSnapshot.displayName(home.getName()), names, format))) {
       int answer = JOptionPane.showConfirmDialog(this, text(Key.REPLACE, target.toString()), getTitle(),
@@ -909,6 +909,11 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     return ev == 0 ? String.format(Locale.ROOT, "%.1f", 0.0) : String.format(Locale.ROOT, "%+.1f", ev);
   }
 
+  /** The view's name as the batch names it, by its place in the list, which is the home's. */
+  private String viewName(Camera view) {
+    return PointsOfViewController.viewName(view, views.indexOf(view), labels);
+  }
+
   private String text(String key, Object... arguments) {
     return MessageFormat.format(labels.getString(key), arguments);
   }
@@ -920,7 +925,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     @Override
     public Component getListCellRendererComponent(JList<? extends Camera> list, Camera view, int index,
                                                   boolean selected, boolean focused) {
-      box.setText(view != null && view.getName() != null ? view.getName() : " ");
+      box.setText(view != null ? viewName(view) : " ");
       box.setSelected(view != null && !unticked.contains(view));
       box.setEnabled(list.isEnabled());
       box.setOpaque(true);

@@ -3,11 +3,14 @@
 package sh3dgpu.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,6 +22,20 @@ class ViewFilesTest {
       repeated.append(text);
     }
     return repeated.toString();
+  }
+
+  @Test
+  void aWritableFolderPassesTheProbeAndKeepsNoFile(@TempDir Path folder) throws IOException {
+    assertTrue(ViewFiles.canWrite(folder));
+    try (Stream<Path> files = Files.list(folder)) {
+      assertEquals(0, files.count());
+    }
+  }
+
+  @Test
+  void aMissingFolderOrAFileFailsTheProbe(@TempDir Path folder) throws IOException {
+    assertFalse(ViewFiles.canWrite(folder.resolve("gone")));
+    assertFalse(ViewFiles.canWrite(Files.createFile(folder.resolve("a-file"))));
   }
 
   @Test

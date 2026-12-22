@@ -3,6 +3,7 @@
 package sh3dgpu.ui;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -59,6 +60,16 @@ final class ViewFiles {
       }
     }
     return existing;
+  }
+
+  /** Whether a file can be made in {@code folder}: a probe file is created there and deleted again. */
+  static boolean canWrite(Path folder) {
+    try {
+      Files.delete(Files.createFile(folder.resolve(".sunroom-write-test-" + System.nanoTime())));
+      return true;
+    } catch (IOException | SecurityException refused) {
+      return false;
+    }
   }
 
   private static String safeBase(String name) {

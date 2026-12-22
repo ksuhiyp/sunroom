@@ -720,6 +720,11 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     if (target == null || closed) {   // cancelled, or the home closed while the chooser was open
       return;
     }
+    if (!ViewFiles.canWrite(target)) {   // found now, not when the first view is saved after its render
+      JOptionPane.showMessageDialog(this, text(Key.NOT_WRITABLE, target.toString()), getTitle(),
+          JOptionPane.ERROR_MESSAGE);
+      return;
+    }
     List<String> names = new ArrayList<String>();
     for (Camera view : ticked) {
       names.add(view.getName());
@@ -1035,6 +1040,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     static final String FOLDER_TITLE = own("folderTitle");
     static final String FOLDER_CHOOSE = own("folderChoose");
     static final String NOT_A_FOLDER = own("notAFolder");
+    static final String NOT_WRITABLE = own("notWritable");
     static final String REPLACE = own("replace");
     static final String OPEN_FOLDER_FAILED = own("openFolderFailed");
     /** Java cannot open a folder on this system at all: the window's own words, so no Details part. */

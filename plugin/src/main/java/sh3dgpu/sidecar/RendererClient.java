@@ -6,8 +6,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -402,9 +400,7 @@ public final class RendererClient implements Renderer {
   }
 
   private static String stackTrace(Throwable failure) {
-    StringWriter text = new StringWriter();
-    failure.printStackTrace(new PrintWriter(text));
-    return text.toString().trim();
+    return PluginLog.trace(failure);
   }
 
   /** Appends one line to the log file (the renderer appends its stderr to the same file). Never throws. */
@@ -576,9 +572,9 @@ public final class RendererClient implements Renderer {
         builder.redirectError(ProcessBuilder.Redirect.appendTo(stderrLog.toFile()));
         started = builder.start();
       } catch (IOException | RuntimeException failure) {
-        end(Reason.of("cannotStart",
-            "Cannot start the renderer " + command.argv().get(0) + ": " + failure.getMessage(),
-            command.argv().get(0), failure.getMessage()));
+        String why = PluginLog.describe(failure);   // a failure with no message is named by its class, never "null"
+        end(Reason.of("cannotStart", "Cannot start the renderer " + command.argv().get(0) + ": " + why,
+            command.argv().get(0), why));
         return false;
       }
       synchronized (lock) {
@@ -628,9 +624,8 @@ public final class RendererClient implements Renderer {
         message = RendererMessages.parse(line);
       } catch (IllegalArgumentException unreadable) {
         log("The renderer's first line: " + line);
-        kill(Reason.of("notProtocol",
-            "The renderer's first line is not a protocol v1 hello: " + unreadable.getMessage(),
-            unreadable.getMessage()));
+        String why = PluginLog.describe(unreadable);
+        kill(Reason.of("notProtocol", "The renderer's first line is not a protocol v1 hello: " + why, why));
         return;
       }
       if (message instanceof RendererError) {

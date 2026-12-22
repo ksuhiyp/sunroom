@@ -105,7 +105,8 @@ public final class PluginLog {
     }
   }
 
-  private static String trace(Throwable failure) {
+  /** {@code failure}'s stack trace as text, no trailing line break; never throws. The one place that formats one. */
+  static String trace(Throwable failure) {
     try {
       StringWriter trace = new StringWriter();
       failure.printStackTrace(new PrintWriter(trace));

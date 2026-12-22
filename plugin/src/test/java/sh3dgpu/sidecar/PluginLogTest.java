@@ -12,9 +12,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -108,7 +112,7 @@ class PluginLogTest {
     assertDoesNotThrow(() -> log.failure("context", new IOException("x")));
   }
 
-  /** The log is called from catch blocks that must still reach the user: building a failure's text cannot throw (m32). */
+  /** The log is called from catch blocks that must still reach the user: a failure's text cannot throw (m32). */
   @Test
   void aFailureWhoseTextCannotBeBuiltIsLoggedWithoutItsTraceAndNeverThrows() throws IOException {
     Path file = folder.resolve(PluginLog.FILE_NAME);
@@ -136,7 +140,7 @@ class PluginLogTest {
     assertEquals("HostileMessage", PluginLog.describe(new HostileMessage()));
   }
 
-  /** The move to plugin.log.old fails (a program holds the old file): the entry is still written, here, and later ones. */
+  /** The move to plugin.log.old fails (a program holds the old file): the entry is still written, and later ones. */
   @Test
   void aFailedRotationKeepsAppendingToTheCurrentLog() throws IOException {
     Path file = folder.resolve(PluginLog.FILE_NAME);
@@ -194,7 +198,33 @@ class PluginLogTest {
     assertEquals("IllegalStateException", PluginLog.describe(new IllegalStateException("  ")));
   }
 
-  /** A failure whose message cannot be read: what a bug in a library's exception, or a closed resource, can look like. */
+  /**
+   * No main source prints a trace to the console, which a user never sees (m36): {@link PluginLog#trace} is the one
+   * place that formats a stack trace, into a string for a log file. The client's own log reuses it.
+   */
+  @Test
+  void noMainSourceCallsPrintStackTraceButPluginLog() throws IOException {
+    Path sources = Paths.get("src", "main", "java");
+    assertTrue(Files.isDirectory(sources), "runs in plugin/, next to src/main/java: " + sources.toAbsolutePath());
+    List<String> found = new ArrayList<String>();
+    try (Stream<Path> files = Files.walk(sources)) {
+      for (Path source : files.filter(f -> f.toString().endsWith(".java")).collect(Collectors.toList())) {
+        if (source.getFileName().toString().equals("PluginLog.java")) {
+          continue;
+        }
+        for (String line : Files.readAllLines(source, StandardCharsets.UTF_8)) {
+          String code = line.trim();
+          if (!code.startsWith("*") && !code.startsWith("//") && !code.startsWith("/*")
+              && code.contains("printStackTrace")) {
+            found.add(sources.relativize(source) + ": " + code);
+          }
+        }
+      }
+    }
+    assertEquals(Collections.emptyList(), found, "use PluginLog.session().failure(...), or PluginLog.trace");
+  }
+
+  /** A failure whose message cannot be read: a bug in a library's exception, or a closed resource, can look so. */
   private static final class HostileMessage extends IllegalArgumentException {
     private static final long serialVersionUID = 1L;
 

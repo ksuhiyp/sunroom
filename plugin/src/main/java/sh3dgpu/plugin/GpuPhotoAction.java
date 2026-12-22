@@ -138,7 +138,7 @@ final class GpuPhotoAction extends PluginAction {
    */
   static final class Worker {
     private static final ExecutorService THREAD = Executors.newSingleThreadExecutor(runnable -> {
-      Thread thread = new Thread(runnable, "Sunroom GPU Photo worker");
+      Thread thread = new Thread(runnable, "Sunroom worker");
       thread.setDaemon(true);
       return thread;
     });
@@ -146,7 +146,7 @@ final class GpuPhotoAction extends PluginAction {
       try {
         task.run();
       } catch (Throwable failure) {
-        PluginLog.session().failure("A GPU Photo task failed on the worker thread", failure);
+        PluginLog.session().failure("A Sunroom task failed on the worker thread", failure);
       }
     });
 

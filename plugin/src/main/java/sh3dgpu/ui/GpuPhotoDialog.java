@@ -5,7 +5,6 @@ package sh3dgpu.ui;
 import com.eteks.sweethome3d.model.AspectRatio;
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
-import com.eteks.sweethome3d.model.HomeEnvironment;
 import com.eteks.sweethome3d.viewcontroller.HomeController;
 import com.eteks.sweethome3d.viewcontroller.View;
 import java.awt.BorderLayout;
@@ -19,10 +18,6 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.Window;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
-import java.awt.event.ComponentListener;
-import java.awt.event.ItemEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -48,17 +43,13 @@ import java.util.function.Function;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
-import javax.swing.DefaultComboBoxModel;
-import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
-import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
@@ -68,12 +59,10 @@ import javax.swing.JSpinner;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SpinnerDateModel;
-import javax.swing.SpinnerNumberModel;
 import javax.swing.Timer;
 import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
 import javax.swing.filechooser.FileNameExtensionFilter;
-import javax.swing.text.DefaultFormatter;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.sidecar.PluginLog;
@@ -110,18 +99,22 @@ import sh3dgpu.support.SupportFile;
  * home looks through, so a change in an open Create photo shows here; its own writes are not shown back, as Create
  * photo's are not (PhotoController:172-176). The 3D view's resizing moves the height of "3D view" without writing it.
  * A Fisheye or Spherical lens fixes the image's shape: the list is then off and shows the stored proportions, which the
- * dialog never replaces by the lens's own (it has no lens picker; Create photo would, PhotoController:194-198).
- * Quality and Ceiling lights are never written. Save… asks for a PNG or JPEG file and writes it
- * with {@link ImageSaver} on a thread of its own; a failure is shown as a plain message. Use SH3D photo… opens SH3D's
- * own photo dialog (SunFlow). A {@link Timer} calls {@link GpuPhotoController#tick()} each second. Closing the dialog
- * (Close, Escape, the window's close box, its owner closing, or {@link #close()} when the home closes) closes the
- * controller, which stops a running job (Review Focus 1).
+ * dialog never replaces by the lens's own (it has no lens picker; Create photo would, PhotoController:194-198). The
+ * size and the Proportions list are a {@link PhotoSizeRow}, which the batch window shares; the date and time, the lens
+ * and the cameras are the dialog's own. Quality and Ceiling lights are never written. Save… asks for a PNG or JPEG
+ * file and writes it with {@link ImageSaver} on a thread of its own; a failure is shown as a plain message. Use SH3D
+ * photo… opens SH3D's own photo dialog (SunFlow). A {@link Timer} calls {@link GpuPhotoController#tick()} each second.
+ * Closing the dialog (Close, Escape, the window's close box, its owner closing, or {@link #close()} when the home
+ * closes) closes the controller, which stops a running job (Review Focus 1).
  *
  * <p>Swing event thread only, like SH3D's own views: the home, its camera and the 3D view are read here.
  */
 public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
-  /** Every key of package.properties this dialog reads, for the plugin's loading test (ruling R-T4c). */
-  public static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
+  /**
+   * Every key of package.properties this dialog reads, its size row's ({@code PhotoSizeRow.LABEL_KEYS}) included, for
+   * the plugin's loading test (ruling R-T4c).
+   */
+  public static final List<String> LABEL_KEYS = Collections.unmodifiableList(labelKeys());
 
   private static final Color ERROR_COLOR = new Color(0xB0, 0x00, 0x20);
   private static final int TICK_MS = 1000;
@@ -141,9 +134,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private static final String PNG = ".png";
   private static final String JPG = ".jpg";
   private static final String JPEG = ".jpeg";
-  /** The home's photo settings the dialog shows and follows. */
-  private static final HomeEnvironment.Property[] PHOTO_PROPERTIES = {HomeEnvironment.Property.PHOTO_WIDTH,
-      HomeEnvironment.Property.PHOTO_HEIGHT, HomeEnvironment.Property.PHOTO_ASPECT_RATIO};
   /** What the dialog follows of each camera: the time it shows and the lens that locks the proportions. */
   private static final Camera.Property[] CAMERA_PROPERTIES = {Camera.Property.TIME, Camera.Property.LENS};
   /** The folder of this session's last Save…, where the next one starts; null before the first. */
@@ -155,27 +145,18 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private final ResourceBundle labels;
   /** The quality the dialog opened on and the one each Render keeps for the next dialog. */
   private final QualityMemory memory;
-  /** SH3D's 3D view, whose shape the "3D view" proportions follow; null if SH3D has none (no Java 3D). */
-  private final Component view3D;
-  private final ComponentListener view3DListener = new ComponentAdapter() {
-    @Override
-    public void componentResized(ComponentEvent event) {
-      view3DResized();
-    }
-  };
   /** The two cameras whose time and lens the dialog follows: the aerial view's and the virtual visitor's. */
   private final Camera[] cameras;
-  /** Shows the home's photo settings again when they change elsewhere (Create photo, the 3D view's camera). */
-  private final PropertyChangeListener homeListener = event -> homeChanged();
+  /**
+   * Shows the home's settings again when a camera's time or lens, or the camera the home looks through, changes
+   * elsewhere (Create photo, the 3D view's camera); the size row follows the home's photo size itself.
+   */
+  private final PropertyChangeListener cameraListener = event -> homeChanged();
   private final Timer ticker;
 
   private final JLabel deviceLine = new JLabel(" ");
-  private final JSpinner widthSpinner;
-  private final JSpinner heightSpinner;
-  /** {@link PhotoSettings#CHOICES}, and a proportions value of a later SH3D's the home holds, once shown. */
-  private final DefaultComboBoxModel<AspectRatio> proportionChoices =
-      new DefaultComboBoxModel<AspectRatio>(PhotoSettings.CHOICES.toArray(new AspectRatio[0]));
-  private final JComboBox<AspectRatio> proportionsList = new JComboBox<AspectRatio>(proportionChoices);
+  /** The width, the height and the Proportions list, with their home and 3D view listeners and their writes. */
+  private final PhotoSizeRow sizeRow;
   private final JLabel lensSize = new JLabel(" ");
   private final JLabel lensNotYet = new JLabel(" ");
   private final JSpinner dateSpinner;
@@ -220,11 +201,9 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private SupportWindow supportWindow;
   /** {@link #show} is moving the slider: its change is the controller's own value, not the user's. */
   private boolean showingBrightness;
-  /** The controls are being set from the home: their listeners must not write the values back. */
+  /** The date and time are being set from the home: their listeners must not write the values back. */
   private boolean updatingFromHome;
-  /** One side of the size is being set from the other, or from the 3D view: the spinners' listeners write nothing. */
-  private boolean adjustingSize;
-  /** The dialog is writing the user's change into the home: the home's listeners do not show it back. */
+  /** The dialog is writing the user's change of the time into the home: the cameras' listeners do not show it back. */
   private boolean writingToHome;
   /**
    * The date and time fields the spinners were last set to from the home, or last written: {year, month 1-12, day,
@@ -259,20 +238,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     this.config = Objects.requireNonNull(config, "config");
     this.labels = labels;
     View view = homeController.getHomeController3D().getView();
-    this.view3D = view instanceof Component ? (Component) view : null;
     this.cameras = new Camera[] {home.getTopCamera(), home.getObserverCamera()};
 
-    widthSpinner = sizeSpinner(1);   // the home's values come with showHomeSettings(), once the listeners are on
-    heightSpinner = sizeSpinner(1);
-    proportionsList.setRenderer(new DefaultListCellRenderer() {
-      @Override
-      public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
-                                                    boolean focused) {
-        return super.getListCellRendererComponent(list, proportionsName((AspectRatio) value), index, selected,
-            focused);
-      }
-    });
-    proportionsList.setMaximumSize(proportionsList.getPreferredSize());
+    // SH3D's 3D view, whose shape the "3D view" proportions follow; null if SH3D has none (no Java 3D)
+    sizeRow = new PhotoSizeRow(home, view instanceof Component ? (Component) view : null, labels);
     Locale format = Locale.getDefault(Locale.Category.FORMAT);
     String timePattern = PhotoDateTime.timePattern(format);
     dateSpinner = dateTimeSpinner(PhotoDateTime.datePattern(format));
@@ -284,7 +253,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       quality.add(button);
       qualityButtons.put(preset.getKey(), button);
     }
-    minutesSpinner = numberSpinner(memory.minutes(), ExportOptions.MIN_CUSTOM_MINUTES,
+    minutesSpinner = PhotoSizeRow.numberSpinner(memory.minutes(), ExportOptions.MIN_CUSTOM_MINUTES,
         ExportOptions.MAX_CUSTOM_MINUTES, 3);
     minutesSpinner.setEnabled(ExportOptions.CUSTOM.equals(memory.preset()));
     ceilingLightsBox = new JCheckBox(text(Key.CEILING_LIGHTS), home.getEnvironment().getCeillingLightColor() > 0);
@@ -400,18 +369,13 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     }
     closed = true;
     ticker.stop();
-    if (view3D != null) {
-      view3D.removeComponentListener(view3DListener);
-    }
-    for (HomeEnvironment.Property property : PHOTO_PROPERTIES) {
-      home.getEnvironment().removePropertyChangeListener(property, homeListener);
-    }
+    sizeRow.close();
     for (Camera camera : cameras) {
       for (Camera.Property property : CAMERA_PROPERTIES) {
-        camera.removePropertyChangeListener(property.name(), homeListener);
+        camera.removePropertyChangeListener(property.name(), cameraListener);
       }
     }
-    home.removePropertyChangeListener(Home.Property.CAMERA, homeListener);
+    home.removePropertyChangeListener(Home.Property.CAMERA, cameraListener);
     if (controller != null) {
       controller.close();
     }
@@ -424,15 +388,16 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     JPanel content = new JPanel(new GridBagLayout());
     content.setBorder(new EmptyBorder(BORDER, BORDER, BORDER, BORDER));
     JLabel sizeLabel = new JLabel(text(Key.SIZE_LABEL));
-    sizeLabel.setLabelFor(widthSpinner);
+    sizeLabel.setLabelFor(sizeRow.widthSpinner());
     JLabel proportionsLabel = new JLabel(text(Key.PROPORTIONS_LABEL));
-    proportionsLabel.setLabelFor(proportionsList);
+    proportionsLabel.setLabelFor(sizeRow.proportionsList());
     JPanel deviceRow = new JPanel(new BorderLayout(2 * GAP, 0));
     deviceRow.add(deviceLine, BorderLayout.CENTER);
     deviceRow.add(supportButton, BorderLayout.LINE_END);
     addRow(content, 0, new JLabel(text(Key.DEVICE_LABEL)), deviceRow);
-    addRow(content, 1, sizeLabel, row(widthSpinner, new JLabel(text(Key.SIZE_TIMES)), heightSpinner,
-        new JLabel(text(Key.SIZE_UNIT)), Box.createHorizontalStrut(GAP), proportionsLabel, proportionsList, lensSize));
+    addRow(content, 1, sizeLabel, row(sizeRow.widthSpinner(), new JLabel(text(Key.SIZE_TIMES)),
+        sizeRow.heightSpinner(), new JLabel(text(Key.SIZE_UNIT)), Box.createHorizontalStrut(GAP), proportionsLabel,
+        sizeRow.proportionsList(), lensSize));
     addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
     JLabel dateTimeLabel = new JLabel(text(Key.DATE_TIME_LABEL));
     dateTimeLabel.setLabelFor(dateSpinner);
@@ -521,24 +486,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return row;
   }
 
-  private static JSpinner sizeSpinner(int value) {
-    return numberSpinner(side(value), 1, ExportOptions.MAX_IMAGE_SIDE, 5);
-  }
-
-  /** A spinner of whole numbers from {@code min} to {@code max}, {@code columns} wide; typed digits count at once. */
-  private static JSpinner numberSpinner(int value, int min, int max, int columns) {
-    JSpinner spinner = new JSpinner(new SpinnerNumberModel(value, min, max, 1));
-    JSpinner.NumberEditor editor = new JSpinner.NumberEditor(spinner, "#");   // 1024, not 1,024
-    JFormattedTextField field = editor.getTextField();
-    field.setColumns(columns);
-    if (field.getFormatter() instanceof DefaultFormatter) {
-      ((DefaultFormatter) field.getFormatter()).setCommitsOnValidEdit(true);   // typed digits count at once
-    }
-    spinner.setEditor(editor);
-    spinner.setMaximumSize(spinner.getPreferredSize());
-    return spinner;
-  }
-
   /**
    * A date or time spinner as Create photo builds it (PhotoPanel:297-305, :309-342): a {@link SpinnerDateModel} edited
    * with {@code pattern}, as many columns wide as the pattern has letters, so the field keeps its width.
@@ -603,27 +550,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   // ---- what the user does ----
 
   private void listen() {
-    widthSpinner.addChangeListener(event -> widthEdited());
-    heightSpinner.addChangeListener(event -> heightEdited());
-    proportionsList.addItemListener(event -> {
-      if (event.getStateChange() == ItemEvent.SELECTED) {
-        proportionsPicked((AspectRatio) event.getItem());
-      }
-    });
+    sizeRow.onChange(this::updateLensSize);   // each size shown, the user's, the home's or the 3D view's
     dateSpinner.addChangeListener(event -> dateTimeEdited());
     timeSpinner.addChangeListener(event -> dateTimeEdited());
-    if (view3D != null) {
-      view3D.addComponentListener(view3DListener);
-    }
-    for (HomeEnvironment.Property property : PHOTO_PROPERTIES) {
-      home.getEnvironment().addPropertyChangeListener(property, homeListener);
-    }
     for (Camera camera : cameras) {
       for (Camera.Property property : CAMERA_PROPERTIES) {
-        camera.addPropertyChangeListener(property.name(), homeListener);
+        camera.addPropertyChangeListener(property.name(), cameraListener);
       }
     }
-    home.addPropertyChangeListener(Home.Property.CAMERA, homeListener);
+    home.addPropertyChangeListener(Home.Property.CAMERA, cameraListener);
     qualityButtons.get(ExportOptions.CUSTOM).addItemListener(
         event -> minutesSpinner.setEnabled(qualityButtons.get(ExportOptions.CUSTOM).isSelected()));
     renderButton.addActionListener(event -> render());
@@ -674,7 +609,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       return;
     }
     // A typed time goes into the home before the export reads it; a field the user did not change writes nothing.
-    for (JSpinner field : new JSpinner[] {widthSpinner, heightSpinner, minutesSpinner, dateSpinner, timeSpinner}) {
+    for (JSpinner field : new JSpinner[] {sizeRow.widthSpinner(), sizeRow.heightSpinner(), minutesSpinner,
+        dateSpinner, timeSpinner}) {
       try {
         field.commitEdit();
       } catch (ParseException invalid) {
@@ -684,46 +620,9 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     updateLensSize();
     String preset = selectedPreset();
     int minutes = minutes();
-    controller.render(width(), height(), preset, ExportOptions.CUSTOM.equals(preset) ? minutes : 0,
+    controller.render(sizeRow.width(), sizeRow.height(), preset, ExportOptions.CUSTOM.equals(preset) ? minutes : 0,
         ceilingLightsBox.isSelected());
     memory.remember(preset, minutes);
-  }
-
-  /** The user changed the width: the height follows the proportions, and both go into the home. */
-  private void widthEdited() {
-    if (!quiet()) {
-      setHeightQuietly(PhotoSettings.heightFor(proportions(), width(), height(), view3DSize()));
-      writeSize();
-    }
-    updateLensSize();
-  }
-
-  /** The user changed the height: the width follows the proportions, and both go into the home. */
-  private void heightEdited() {
-    if (!quiet()) {
-      int width = side(PhotoSettings.widthFor(proportions(), width(), height(), view3DSize()));
-      adjustingSize = true;
-      try {
-        widthSpinner.setValue(width);
-      } finally {
-        adjustingSize = false;
-      }
-      writeSize();
-    }
-    updateLensSize();
-  }
-
-  /**
-   * The user picked proportions: they go into the home, then the height they give the width
-   * (AbstractPhotoController:144-157).
-   */
-  private void proportionsPicked(AspectRatio picked) {
-    if (quiet()) {
-      return;
-    }
-    writeToHome(() -> PhotoSettings.writeProportions(home.getEnvironment(), picked));
-    setHeightQuietly(PhotoSettings.heightFor(picked, width(), height(), view3DSize()));
-    writeSize();
   }
 
   /**
@@ -745,14 +644,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     shownDateTime = edited;
   }
 
-  /** The 3D view changed its shape: the height of "3D view" follows it, written only with the user's next change. */
-  private void view3DResized() {
-    if (proportions() == AspectRatio.VIEW_3D_RATIO) {
-      setHeightQuietly(PhotoSettings.heightFor(AspectRatio.VIEW_3D_RATIO, width(), height(), view3DSize()));
-    }
-  }
-
-  /** The home's photo settings, a camera's time or lens, or the camera the home looks through changed. */
+  /** A camera's time or lens, or the camera the home looks through, changed. */
   private void homeChanged() {
     if (!closed && !writingToHome) {
       showHomeSettings();
@@ -761,22 +653,13 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
 
   /**
    * Shows the home's proportions, size and current camera's date, time and lens, as Create photo shows them, writing
-   * nothing: on opening and when the home changes elsewhere.
+   * nothing: on opening and when a camera changes elsewhere (the size row also follows the home's photo size itself).
    */
   private void showHomeSettings() {
-    HomeEnvironment environment = home.getEnvironment();
-    AspectRatio stored = environment.getPhotoAspectRatio();
     Camera camera = home.getCamera();
+    sizeRow.showHomeSettings();
     updatingFromHome = true;
     try {
-      if (proportionChoices.getIndexOf(stored) < 0) {
-        proportionChoices.addElement(stored);   // a later SH3D's proportions, shown by its name and not replaced
-      }
-      proportionsList.setSelectedItem(stored);
-      int width = side(environment.getPhotoWidth());
-      widthSpinner.setValue(width);
-      heightSpinner.setValue(side(PhotoSettings.heightFor(stored, width, environment.getPhotoHeight(),
-          view3DSize())));
       // PhotoPanel:295 and :347: the camera's UTC fields, read in the machine's zone
       Date shown = new Date(Camera.convertTimeToTimeZone(camera.getTime(), TimeZone.getDefault().getID()));
       dateSpinner.setValue(shown);
@@ -785,26 +668,13 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     } finally {
       updatingFromHome = false;
     }
-    proportionsList.setEnabled(!PhotoSettings.proportionsLocked(camera.getLens()));
+    sizeRow.setProportionsEnabled(!PhotoSettings.proportionsLocked(camera.getLens()));
     updateLensSize();
   }
 
-  /** Whether the controls' listeners must leave the home alone: the dialog is closed or sets its controls itself. */
+  /** Whether the date and time listeners must leave the home alone: the dialog is closed or sets the fields itself. */
   private boolean quiet() {
-    return closed || updatingFromHome || adjustingSize;
-  }
-
-  private void setHeightQuietly(int height) {
-    adjustingSize = true;
-    try {
-      heightSpinner.setValue(side(height));
-    } finally {
-      adjustingSize = false;
-    }
-  }
-
-  private void writeSize() {
-    writeToHome(() -> PhotoSettings.writeSize(home.getEnvironment(), width(), height()));
+    return closed || updatingFromHome;
   }
 
   /** Writes the user's change into the home without showing it back (PhotoController:172-176 does the same). */
@@ -823,8 +693,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
    * instead.
    */
   private void updateLensSize() {
-    int width = width();
-    int height = height();
+    int width = sizeRow.width();
+    int height = sizeRow.height();
     Camera.Lens lens = home.getCamera().getLens();
     int[] rendered = PhotoSize.rendered(lens, width, height, config);
     lensSize.setText(rendered[0] != width || rendered[1] != height
@@ -997,24 +867,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
 
   // ---- values ----
 
-  private Dimension view3DSize() {
-    return view3D != null ? view3D.getSize() : null;
-  }
-
-  private int width() {
-    return ((Number) widthSpinner.getValue()).intValue();
-  }
-
-  private int height() {
-    return ((Number) heightSpinner.getValue()).intValue();
-  }
-
   private int minutes() {
     return ((Number) minutesSpinner.getValue()).intValue();
-  }
-
-  private AspectRatio proportions() {
-    return (AspectRatio) proportionsList.getSelectedItem();
   }
 
   /**
@@ -1025,15 +879,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return PhotoDateTime.fields((Date) dateSpinner.getValue(), (Date) timeSpinner.getValue(), TimeZone.getDefault());
   }
 
-  /** The list's name for proportions: Create photo's, or the value's own name for a later SH3D's. */
-  private String proportionsName(AspectRatio ratio) {
-    if (ratio == null) {
-      return "";
-    }
-    String key = Key.PROPORTIONS.get(ratio);
-    return key != null ? text(key) : ratio.name();
-  }
-
   private String selectedPreset() {
     for (Map.Entry<String, JRadioButton> preset : qualityButtons.entrySet()) {
       if (preset.getValue().isSelected()) {
@@ -1041,11 +886,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       }
     }
     return QualityMemory.DEFAULT_PRESET;
-  }
-
-  /** A side the spinners and the exporter accept: 1 to {@link ExportOptions#MAX_IMAGE_SIDE}. */
-  private static int side(int pixels) {
-    return Math.max(1, Math.min(ExportOptions.MAX_IMAGE_SIDE, pixels));
   }
 
   private static String orBlank(String text) {
@@ -1107,15 +947,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   }
 
   JSpinner widthSpinner() {
-    return widthSpinner;
+    return sizeRow.widthSpinner();
   }
 
   JSpinner heightSpinner() {
-    return heightSpinner;
+    return sizeRow.heightSpinner();
   }
 
   JComboBox<AspectRatio> proportionsList() {
-    return proportionsList;
+    return sizeRow.proportionsList();
   }
 
   JSpinner dateSpinner() {
@@ -1188,6 +1028,13 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     supportChooser = Objects.requireNonNull(chooser, "chooser");
   }
 
+  /** The dialog's own keys, then its size row's. */
+  private static List<String> labelKeys() {
+    List<String> keys = new ArrayList<String>(Key.ALL);
+    keys.addAll(PhotoSizeRow.LABEL_KEYS);
+    return keys;
+  }
+
   /** The keys of package.properties this dialog reads; {@link #ALL} fills as they are initialised. */
   private static final class Key {
     private static final String PREFIX = "GPU_PHOTO.";
@@ -1199,8 +1046,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String SIZE_TIMES = add("sizeTimes");
     static final String SIZE_UNIT = add("sizeUnit");
     static final String PROPORTIONS_LABEL = add("proportionsLabel");
-    /** Each of {@link PhotoSettings#CHOICES} and its name in the list, in that order. */
-    static final Map<AspectRatio, String> PROPORTIONS = proportions();
     static final String LENS_SIZE = add("lensSize");
     static final String LENS_NOT_YET = add("lensNotYet");
     /**
@@ -1248,14 +1093,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       }
       qualities.put(ExportOptions.CUSTOM, add(ExportOptions.CUSTOM));   // GPU_PHOTO.custom
       return Collections.unmodifiableMap(qualities);
-    }
-
-    private static Map<AspectRatio, String> proportions() {
-      Map<AspectRatio, String> names = new LinkedHashMap<AspectRatio, String>();
-      for (AspectRatio ratio : PhotoSettings.CHOICES) {
-        names.put(ratio, add("ratio." + ratio.name()));   // GPU_PHOTO.ratio.RATIO_16_9
-      }
-      return Collections.unmodifiableMap(names);
     }
 
     private static Map<Camera.Lens, String> lensNames() {

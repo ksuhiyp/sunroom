@@ -457,13 +457,19 @@ send a screenshot.
    - b) both show **GPU photos at points of view…** and it can be clicked
    - c) something else (write it)
 
-4. **Three views in a saved home.** Open a saved home with rooms: **File → Open…** →
-   `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home does). Store three views with these names, using
-   **3D view → Store point of view…** each time: `One` from where you are; then look elsewhere (**3D view → Virtual
-   visit**, and turn or walk) and store `Two`; then open **Tools → GPU Photo…**, set the hour on the **Date, time:**
-   row to 18 (to 9 if it already read about 18), close GPU Photo, and store `Three` from another spot. You do not need to save the home. If the home
-   already has saved views, they are listed too in the next step: untick them.
-   Then right-click the **3D view** and click **GPU photos at points of view…**.
+4. **Three views in a saved home.** You do not need to save the home. If it already has saved views, they are listed
+   too in the window: untick them in step 5.
+   1. Click **File → Open…** and open `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home with rooms does).
+   2. Click **3D view → Store point of view…**, name it `One`, click **OK**.
+   3. Click **3D view → Virtual visit**, then turn or walk to another spot.
+   4. Click **3D view → Store point of view…**, name it `Two`, click **OK**.
+   5. Turn or walk to a third spot.
+   6. Click **Tools → GPU Photo…**.
+   7. On the **Date, time:** row set the hour to 18 (to 9 if it already reads about 18).
+   8. Click **Close** in GPU Photo.
+   9. Click **3D view → Store point of view…**, name it `Three`, click **OK**.
+   10. Right-click the **3D view** and click **GPU photos at points of view…**.
+
    Verdict, the window:
    - a) it does not open, or a view is missing from the list (write which)
    - b) it opens with the device line naming your GPU and every saved view listed and ticked
@@ -484,11 +490,13 @@ send a screenshot.
      “View 1 of 2: One · …” and then “View 2 of 2: Three · …”
    - c) something failed (write the message)
 
-6. **Open folder and the images.** When it ends, read the status line, then click **Open folder** and open both images.
+6. **Open folder and the images.** The window has two lines of text at the end: the status line above the progress
+   bar, and a message below it. Read both, then click **Open folder** and open both images.
    Verdict, the end:
-   - a) the status line does not say “2 of 2 saved in …”, or **Open folder** did not open the folder (write the message)
-   - b) it says “2 of 2 saved in …” and the folder holds `<home> - One.png` and `<home> - Three.png` (for rent-A9:
-     `rent-A9 - One.png`)
+   - a) the status line does not read “Done in …”, or the message below does not read “2 of 2 saved in …”, or
+     **Open folder** did not open the folder (write what they say)
+   - b) the status line reads “Done in …”, the message below it reads “2 of 2 saved in …”, and the folder holds
+     `<home> - One.png` and `<home> - Three.png` (for rent-A9: `rent-A9 - One.png`)
 
    Verdict, the images:
    - a) an image is not the view its name says (write which)
@@ -512,7 +520,8 @@ send a screenshot.
    “View 2 of 2”, click **Stop**.
    Verdict:
    - a) it went on rendering, or `Three`'s file got a new time in the folder
-   - b) it stopped and said “Stopped: 1 of 2 saved in …”; `One`'s file is new, `Three`'s is the earlier one
+   - b) it stopped; the status line reads “Stopped after …” and the message below it “Stopped: 1 of 2 saved in …”;
+     `One`'s file is new, `Three`'s is the earlier one
    - c) something else (write it)
 
 9. **GPU Photo while a batch runs.** Choose **High**, click **Render…**, **Choose**, **Yes**. While it renders, click

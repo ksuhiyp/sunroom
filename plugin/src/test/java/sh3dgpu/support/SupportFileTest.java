@@ -481,6 +481,25 @@ class SupportFileTest {
     }
   }
 
+  /** An {@link Error} (out of memory) mid-write is not caught by the write, and must not leave its temp file. */
+  @Test
+  void anErrorWhileWritingLeavesNoTempFileEither() throws IOException {
+    Files.createDirectories(root.resolve("target"));
+    Path folder = root.resolve("target");
+    Path zip = folder.resolve("out.zip");
+    Files.write(zip, new byte[] {7});
+
+    OutOfMemoryError error = assertThrows(OutOfMemoryError.class, () -> SupportFile.write(zip,
+        inputs(null, fakeSmi(SMI_OUTPUT)), (temp, target) -> {
+          assertTrue(Files.exists(temp), "the zip was whole in its temp file when the error came");
+          throw new OutOfMemoryError("test");
+        }));
+
+    assertEquals("test", error.getMessage());
+    assertArrayEquals(new byte[] {7}, Files.readAllBytes(zip), "an earlier zip stays");
+    assertEquals(Collections.singletonList("out.zip"), folderNames(folder), "and no temp file");
+  }
+
   // ---- the logs ----
 
   @Test

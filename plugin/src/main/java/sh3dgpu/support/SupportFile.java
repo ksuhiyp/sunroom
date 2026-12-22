@@ -296,13 +296,23 @@ public final class SupportFile {
 
   /**
    * Writes the support zip to {@code zip}: into a temp file beside it, moved into place when whole, so a failure leaves
-   * no partial zip (an earlier file at {@code zip} stays) and no temp file. A part that cannot be read (a log another
-   * program holds) is left out and named by a {@code missing:} line; {@code nvidia-smi} failing is said in its entry.
+   * no partial zip (an earlier file at {@code zip} stays) and no temp file, whatever the failure (an {@link Error} such
+   * as running out of memory included). A part that cannot be read (a log another program holds) is left out and named
+   * by a {@code missing:} line; {@code nvidia-smi} failing is said in its entry.
    *
    * @throws InterruptedIOException if the thread is interrupted while {@code nvidia-smi} runs (the flag is set again)
    * @throws IOException if the zip cannot be written, or a scene or image part cannot be copied
    */
   public static void write(Path zip, Inputs inputs) throws IOException {
+    write(zip, inputs, SupportFile::move);
+  }
+
+  /** Puts the finished temp file at the zip's place; {@link #move}, or a test's. */
+  interface Mover {
+    void move(Path temp, Path zip) throws IOException;
+  }
+
+  static void write(Path zip, Inputs inputs, Mover mover) throws IOException {
     Plan plan = plan(inputs);
     String smi = nvidiaSmiText(inputs.nvidiaSmi);
     Map<String, byte[]> texts = new LinkedHashMap<String, byte[]>();
@@ -317,6 +327,7 @@ public final class SupportFile {
     }
     Path folder = zip.toAbsolutePath().getParent();
     Path temp = Files.createTempFile(folder, "support-", ".tmp");
+    boolean moved = false;
     try {
       try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)),
           StandardCharsets.UTF_8)) {
@@ -333,14 +344,16 @@ public final class SupportFile {
           }
         }
       }
-      move(temp, zip);
-    } catch (IOException | RuntimeException failure) {
-      try {
-        Files.deleteIfExists(temp);
-      } catch (IOException | RuntimeException ignored) {
-        // the write's failure is the one to report
+      mover.move(temp, zip);
+      moved = true;
+    } finally {
+      if (!moved) {   // any Throwable: an Error must not leave support-*.tmp in the user's folder either
+        try {
+          Files.deleteIfExists(temp);
+        } catch (IOException | RuntimeException ignored) {
+          // the write's failure is the one to report
+        }
       }
-      throw failure;
     }
   }
 

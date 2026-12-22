@@ -20,7 +20,7 @@ whole batch (`sidecar/RendererHold`). The size and proportions controls move out
 `08c6230`); parent `docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md` (R6). Backlog BL-082; UC-38,
 AC-38-1 to AC-38-3 proposed in `docs/requirements/review.md` §15.
 
-**Status:** written 22 Dec 2026 from the approved design; for Suhayb's review. Execution: subagent-driven, on branch
+**Status:** written 22 Dec 2026 from the approved design; approved by Suhayb on 22 Dec 2026 ("yes"); executing. Execution: subagent-driven, on branch
 `p3-2-points-of-view` in its own worktree; merge only on Suhayb's OK.
 
 ## Global Constraints

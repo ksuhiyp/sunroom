@@ -82,8 +82,8 @@ import sh3dgpu.sidecar.RendererMessages.Hello;
  * </pre>
  * {@code -Dsunroom.presetTiming.quick=true} runs one size, Draft, one run and no SunFlow, to see the test work: it
  * writes {@code preset-timing-quick.json} and never the real file. Run the real one with
- * {@code plugin/tools/windows_test.sh --select PresetTimingWinTest --timeout 5400} (about 40 minutes), with nothing
- * else using the GPU or the CPU.
+ * {@code plugin/tools/windows_test.sh --select PresetTimingWinTest --timeout 5400} (about 14 minutes: 847 s on the
+ * RTX 3070 Ti), with nothing else using the GPU or the CPU.
  */
 @Tag("slow")
 class PresetTimingWinTest {

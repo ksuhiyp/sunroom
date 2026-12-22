@@ -45,6 +45,7 @@ import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
+import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.support.SupportFile;
 
@@ -345,8 +346,12 @@ public final class SupportWindow extends JDialog {
     }
   }
 
-  /** Shows a listing: the list, the line naming the job, and that job as the one Save writes. */
+  /**
+   * Shows a listing: the list, the line naming the job, and that job as the one Save writes, its folder held from the
+   * prune while the window names it.
+   */
   private void show(Listing made) {
+    JobFolders.hold(this, made.job);
     listedJob = made.job;
     listedJobKnown = true;
     listed = Collections.unmodifiableList(made.names);
@@ -472,6 +477,7 @@ public final class SupportWindow extends JDialog {
   private void cancel() {
     closed = true;
     listing++;
+    JobFolders.release(this);
     Thread running = writer;
     if (running != null) {
       running.interrupt();

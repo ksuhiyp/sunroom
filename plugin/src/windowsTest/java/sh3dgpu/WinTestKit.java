@@ -72,6 +72,7 @@ import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererBusyException;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.RendererCommand;
+import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.Status;
@@ -517,8 +518,8 @@ public final class WinTestKit {
 
   /**
    * The renderer as a controller sees it, with every job it starts and every re-tone it asks for recorded: the real
-   * client underneath, the controller's listener called after the recorder's. With {@link #scriptedHello} set, that
-   * hello is the answer, and no renderer is started for it.
+   * client underneath, the controller's listener called after the recorder's; a hold's jobs are recorded as the others.
+   * With {@link #scriptedHello} set, that hello is the answer, and no renderer is started for it.
    */
   public static final class SpyRenderer implements Renderer {
     public final RendererClient client;
@@ -554,15 +555,48 @@ public final class WinTestKit {
     @Override
     public RenderHandle render(RenderRequest request, String owner, JobListener listener)
         throws RendererBusyException, RendererUnavailableException {
+      return record(owner, request, listener, recorder -> client.render(request, owner, recorder));
+    }
+
+    @Override
+    public RendererHold hold(String owner) throws RendererBusyException {
+      RendererHold held = client.hold(owner);
+      return new RendererHold() {
+        @Override
+        public String owner() {
+          return held.owner();
+        }
+
+        @Override
+        public RenderHandle render(RenderRequest request, JobListener listener)
+            throws RendererBusyException, RendererUnavailableException {
+          return record(held.owner(), request, listener, recorder -> held.render(request, recorder));
+        }
+
+        @Override
+        public void release() {
+          held.release();
+        }
+      };
+    }
+
+    /** Starts a job with a recorder in front of {@code listener}; an unchecked failure takes it off {@link #jobs}. */
+    private RenderHandle record(String owner, RenderRequest request, JobListener listener, Start start)
+        throws RendererBusyException {
       JobRecorder recorder = new JobRecorder(owner, request, listener);
       jobs.add(recorder);
       try {
-        recorder.handle = client.render(request, owner, recorder);
+        recorder.handle = start.start(recorder);
       } catch (RuntimeException | Error refused) {
         jobs.remove(recorder);
         throw refused;
       }
       return recorder.handle;
+    }
+
+    /** {@link Renderer#render} or {@link RendererHold#render}, with the recorder as the listener. */
+    private interface Start {
+      RenderHandle start(JobListener recorder) throws RendererBusyException;
     }
 
     @Override

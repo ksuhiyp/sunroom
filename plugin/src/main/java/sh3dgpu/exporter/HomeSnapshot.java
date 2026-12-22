@@ -84,8 +84,11 @@ public final class HomeSnapshot {
     return new HomeSnapshot(clone, items, skippedItems, displayName(clone.getName()));
   }
 
-  /** The home's file name without its folder and {@code .sh3d} extension, or null. */
-  private static String displayName(String path) {
+  /**
+   * The home's file name without its folder and {@code .sh3d} extension, or null.
+   * The batch of photos at points of view names its files from it.
+   */
+  public static String displayName(String path) {
     if (path == null) {
       return null;
     }

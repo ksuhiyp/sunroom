@@ -32,12 +32,24 @@ public interface Renderer {
    * callbacks one after another on one thread, so it would wait for itself.
    *
    * @param owner who renders, shown to the others while the job runs (the home's name)
-   * @throws RendererBusyException if a job runs; it names that job's owner
+   * @throws RendererBusyException if a job runs or a {@link #hold} exists; it names that job's or hold's owner
    * @throws RendererUnavailableException if there is no usable renderer (see {@link #hello()}); the slot is free
    *     again
    */
   RenderHandle render(RenderRequest request, String owner, JobListener listener)
       throws RendererBusyException, RendererUnavailableException;
+
+  /**
+   * Reserves the job slot for a series of jobs of one owner until released; busyOwner() is owner meanwhile.
+   * Meanwhile {@link #render} and {@code hold} are refused, naming {@code owner}, and the jobs go through
+   * {@link RendererHold#render}. Starts nothing: a renderer is started, when none runs, by the hold's first job. The
+   * busy listeners run when the hold is taken and when it is freed, not for each of its jobs (the slot stays taken
+   * between them).
+   *
+   * @param owner who renders, shown to the others while the hold lasts
+   * @throws RendererBusyException if a job runs or another hold exists; it names that job's or hold's owner
+   */
+  RendererHold hold(String owner) throws RendererBusyException;
 
   /**
    * Re-tones a finished job's image without rendering (protocol section 5.4, renderer 0.2.0): its
@@ -59,7 +71,7 @@ public interface Renderer {
    */
   CompletableFuture<Toned> tone(Path job, double exposureEv);
 
-  /** The owner of the job that holds the slot, or null when it is free. */
+  /** The owner of the hold or the job that has the slot, or null when it is free. */
   String busyOwner();
 
   /** {@code listener} runs on a renderer thread each time the slot is taken and each time it is freed. */

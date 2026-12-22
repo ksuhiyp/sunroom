@@ -383,7 +383,7 @@ class GoldenRenderWinTest {
   }
 
   /** The brightest channel value (0 to 255; 0 is a black image) and the mean luma of the image's 8-bit values. */
-  private static double[] brightness(BufferedImage image) {
+  static double[] brightness(BufferedImage image) {
     int brightest = 0;
     double sum = 0;
     for (int y = 0; y < image.getHeight(); y++) {

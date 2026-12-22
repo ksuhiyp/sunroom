@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -164,6 +165,79 @@ class JobFoldersTest {
     assertFalse(Files.exists(jobsRoot.resolve("missing")));
   }
 
+  // ---- held folders (P3-2, design 5.5) ----
+
+  private final Object first = new Object();
+  private final Object second = new Object();
+
+  @AfterEach
+  void releaseTheHolds() {
+    JobFolders.release(first);
+    JobFolders.release(second);
+  }
+
+  @Test
+  void pruneKeepsAHeldFolderAndDoesNotCountIt() throws IOException {
+    List<Path> oldestFirst = agedJobs(7);
+    JobFolders.hold(first, oldestFirst.get(0));
+
+    new JobFolders(jobsRoot, 5).prune();
+
+    assertTrue(Files.exists(oldestFirst.get(0)), "the held folder");
+    assertFalse(Files.exists(oldestFirst.get(1)), "the oldest of those not held");
+    for (Path kept : oldestFirst.subList(2, 7)) {
+      assertTrue(Files.exists(kept), kept + " is one of the 5 newest");
+    }
+    assertEquals(6, names(jobsRoot).size());
+  }
+
+  @Test
+  void releaseLetsTheNextPruneDeleteIt() throws IOException {
+    List<Path> oldestFirst = agedJobs(7);
+    JobFolders.hold(first, oldestFirst.get(0));
+    new JobFolders(jobsRoot, 5).prune();
+
+    JobFolders.release(first);
+    new JobFolders(jobsRoot, 5).prune();
+
+    assertFalse(Files.exists(oldestFirst.get(0)));
+    assertEquals(5, names(jobsRoot).size());
+  }
+
+  @Test
+  void holdingAnotherFolderReleasesTheFirst() throws IOException {
+    List<Path> oldestFirst = agedJobs(2);
+    JobFolders.hold(first, oldestFirst.get(0));
+    JobFolders.hold(first, oldestFirst.get(1));
+
+    new JobFolders(jobsRoot, 0).prune();
+
+    assertFalse(Files.exists(oldestFirst.get(0)), "no longer held");
+    assertTrue(Files.exists(oldestFirst.get(1)), "held");
+
+    JobFolders.hold(first, null);
+    new JobFolders(jobsRoot, 0).prune();
+
+    assertFalse(Files.exists(oldestFirst.get(1)), "holding null releases");
+  }
+
+  @Test
+  void twoHoldersOfOneFolderKeepItUntilBothRelease() throws IOException {
+    Path job = agedJobs(1).get(0);
+    JobFolders.hold(first, job);
+    JobFolders.hold(second, jobsRoot.resolve(".").resolve(job.getFileName()));   // the same folder, spelled another way
+
+    JobFolders.release(first);
+    new JobFolders(jobsRoot, 0).prune();
+
+    assertTrue(Files.exists(job), "the second holder still holds it");
+
+    JobFolders.release(second);
+    new JobFolders(jobsRoot, 0).prune();
+
+    assertFalse(Files.exists(job));
+  }
+
   // ---- newest ----
 
   @Test
@@ -193,6 +267,18 @@ class JobFoldersTest {
   }
 
   // ---- helpers ----
+
+  /** {@code count} job folders, oldest first. */
+  private List<Path> agedJobs(int count) throws IOException {
+    JobFolders jobs = new JobFolders(jobsRoot, keepJobs);
+    List<Path> oldestFirst = new ArrayList<Path>();
+    for (int i = 0; i < count; i++) {
+      Path job = jobs.create("job" + i, NOW);
+      age(job, i);
+      oldestFirst.add(job);
+    }
+    return oldestFirst;
+  }
 
   /** Gives {@code job}'s marker a time {@code hours} hours after a fixed base. */
   private static void age(Path job, int hours) throws IOException {

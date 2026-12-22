@@ -91,6 +91,7 @@ import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererClient;
+import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
@@ -1275,7 +1276,10 @@ class GpuPhotoDialogWinTest {
     return (System.nanoTime() - since) / 1e9;
   }
 
-  /** A renderer that is not installed: its hello fails as the client's does, and no job can start. */
+  /**
+   * A renderer that is not installed: its hello fails as the client's does, and no job can start, through a hold
+   * either.
+   */
   private static final class NoRenderer implements Renderer {
     @Override
     public CompletableFuture<Hello> hello() {
@@ -1290,6 +1294,25 @@ class GpuPhotoDialogWinTest {
     public RenderHandle render(RenderRequest request, String owner, JobListener listener)
         throws RendererUnavailableException {
       throw new RendererUnavailableException(Reason.of("clientClosed", "The renderer client is closed"));
+    }
+
+    @Override
+    public RendererHold hold(String owner) {
+      return new RendererHold() {
+        @Override
+        public String owner() {
+          return owner;
+        }
+
+        @Override
+        public RenderHandle render(RenderRequest request, JobListener listener) {
+          return NoRenderer.this.render(request, owner, listener);
+        }
+
+        @Override
+        public void release() {
+        }
+      };
     }
 
     @Override

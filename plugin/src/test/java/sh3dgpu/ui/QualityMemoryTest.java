@@ -129,6 +129,81 @@ class QualityMemoryTest {
     assertTrue(read(logFile).contains("GPU Photo could not keep the quality in " + directory), read(logFile));
   }
 
+  /** The batch window's image format (design P3-2 section 5.2): kept with the quality, in the same file. */
+  @Test
+  void theFormatIsRememberedAcrossInstances() {
+    Path file = folder.resolve("settings").resolve(QualityMemory.FILE_NAME);
+    QualityMemory memory = new QualityMemory(file);
+
+    memory.rememberFormat("jpg");
+
+    assertEquals("jpg", memory.format(), "the instance itself changes");
+    assertEquals("jpg", new QualityMemory(file).format());
+    memory.remember("high", 7);
+    QualityMemory next = new QualityMemory(file);
+    assertEquals("jpg", next.format(), "keeping the quality keeps the format");
+    assertEquals("high", next.preset());
+    assertEquals(7, next.minutes());
+    next.rememberFormat("png");
+    QualityMemory last = new QualityMemory(file);
+    assertEquals("png", last.format());
+    assertEquals("high", last.preset(), "keeping the format keeps the quality");
+    assertEquals(7, last.minutes());
+  }
+
+  /**
+   * GPU Photo and the batch window each read the file when they open: a quality kept by one must not put back the
+   * format the other has kept since, nor a format the quality.
+   */
+  @Test
+  void eachWindowWritesOnlyWhatItKeeps() {
+    Path file = folder.resolve(QualityMemory.FILE_NAME);
+    QualityMemory gpuPhoto = new QualityMemory(file);
+    QualityMemory batch = new QualityMemory(file);
+
+    batch.rememberFormat("jpg");
+    gpuPhoto.remember("draft", 5);
+    batch.rememberFormat("jpg");
+
+    QualityMemory next = new QualityMemory(file);
+    assertEquals("jpg", next.format(), "GPU Photo's quality kept the batch's format");
+    assertEquals("draft", next.preset(), "the batch's format kept GPU Photo's quality");
+    assertEquals(5, next.minutes());
+  }
+
+  @Test
+  void aBadFormatLeavesTheOldOne() throws IOException {
+    Path file = folder.resolve(QualityMemory.FILE_NAME);
+    QualityMemory memory = new QualityMemory(file);
+    memory.rememberFormat("jpg");
+
+    assertDoesNotThrow(() -> memory.rememberFormat("gif"));
+    assertDoesNotThrow(() -> memory.rememberFormat(null));
+
+    assertEquals("jpg", memory.format());
+    assertEquals("jpg", new QualityMemory(file).format());
+    Files.write(file, "quality=high\nformat=gif".getBytes(StandardCharsets.ISO_8859_1));
+    Path log = folder.resolve("logs").resolve(PluginLog.FILE_NAME);
+    QualityMemory read = new QualityMemory(file, new PluginLog(log));
+    assertEquals("png", read.format(), "a wrong format in the file gives the default");
+    assertEquals("high", read.preset(), "and leaves the quality alone");
+    assertTrue(read(log).contains("format=gif"), "the wrong value is logged: " + read(log));
+  }
+
+  @Test
+  void aFileWithoutTheFormatGivesPng() throws IOException {
+    Path file = folder.resolve(QualityMemory.FILE_NAME);
+    Files.write(file, "quality=custom\ncustomMinutes=45".getBytes(StandardCharsets.ISO_8859_1));
+
+    QualityMemory memory = new QualityMemory(file);
+
+    assertEquals("png", memory.format());
+    assertEquals(QualityMemory.DEFAULT_FORMAT, memory.format());
+    assertEquals("custom", memory.preset());
+    assertEquals(45, memory.minutes());
+    assertEquals("png", QualityMemory.inMemory().format(), "a new user's format is PNG");
+  }
+
   @Test
   void anInMemoryMemoryKeepsTheChoiceWithoutAFile() {
     QualityMemory memory = QualityMemory.inMemory();

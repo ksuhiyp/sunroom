@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
+package sh3dgpu.ui;
+
+import java.text.MessageFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+import java.util.ResourceBundle;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import sh3dgpu.sidecar.PluginLog;
+import sh3dgpu.sidecar.Reason;
+import sh3dgpu.sidecar.RendererMessages.Device;
+import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.RendererError;
+import sh3dgpu.sidecar.RendererUnavailableException;
+import sh3dgpu.sidecar.RendererVersion;
+
+/**
+ * The texts both windows show of the renderer, GPU Photo's ({@link GpuPhotoController}) and the points-of-view
+ * batch's, from the {@code GPU_PHOTO.*} keys of package.properties: the device line, why the renderer cannot be used
+ * (its hello failed, or it is older than {@link GpuPhotoController#MIN_RENDERER}), a renderer error, a crash, a stop
+ * the renderer did not honour in time, and a failed export or send. Plain sentences, never a stack trace; other
+ * programs' words come last, after "Details:". Any thread: it only formats.
+ */
+final class RenderTexts {
+  /**
+   * Every key of package.properties these texts read, except the texts of the renderer's reasons, which
+   * {@link Reason#LABEL_KEYS} lists. Unmodifiable.
+   */
+  static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
+  /** Between the renderer's notes, in the device line and in a notes message. */
+  static final String NOTE_SEPARATOR = "; ";
+  private static final String SEPARATOR = " \u00b7 ";
+
+  private final ResourceBundle labels;
+
+  /** @param labels the plugin's package.properties, holding {@link #LABEL_KEYS} and {@link Reason#LABEL_KEYS} */
+  RenderTexts(ResourceBundle labels) {
+    this.labels = Objects.requireNonNull(labels, "labels");
+  }
+
+  /**
+   * The device line of {@code hello}: the GPU, its memory, the driver, LuxCore and OptiX, or the CPU and why it is
+   * used; before a hello (null), the line that says the GPU is being looked for.
+   */
+  String deviceLine(Hello hello) {
+    if (hello == null) {
+      return text(Key.PROBING);
+    }
+    if (!hello.gpuAvailable()) {
+      String cpu = hello.notes().isEmpty()
+          ? text(Key.CPU_DEVICE) : text(Key.CPU_DEVICE_BECAUSE, String.join(NOTE_SEPARATOR, hello.notes()));
+      return cpu + SEPARATOR + text(Key.DEVICE_LUXCORE, hello.luxcore());
+    }
+    Device gpu = hello.devices().get(0); // LuxCore renders on the first CUDA GPU
+    List<String> parts = new ArrayList<String>();
+    parts.add(gpu.name());
+    parts.add(text(Key.DEVICE_MEMORY, String.valueOf(Math.round(gpu.vramMB() / 1024.0))));
+    if (gpu.driver() != null) {
+      parts.add(text(Key.DEVICE_DRIVER, gpu.driver()));
+    }
+    parts.add(text(Key.DEVICE_LUXCORE, hello.luxcore()));
+    if (hello.optix()) {
+      parts.add(text(Key.DEVICE_OPTIX));
+    }
+    return String.join(SEPARATOR, parts);
+  }
+
+  /** The device line when the hello failed: there is no renderer to name a device. */
+  String noRenderer() {
+    return text(Key.NO_RENDERER);
+  }
+
+  /**
+   * Null when the renderer can render; else why not: the hello failed ({@code failure}, or no hello), in the words of
+   * {@link #reason}, or the renderer is older than {@link GpuPhotoController#MIN_RENDERER} ("update the renderer").
+   */
+  String unavailable(Hello hello, Throwable failure) {
+    if (failure != null || hello == null) {
+      return reason(failure);
+    }
+    if (!RendererVersion.atLeast(hello.renderer(), GpuPhotoController.MIN_RENDERER)) {
+      return text(Key.RENDERER_TOO_OLD, hello.renderer(), GpuPhotoController.MIN_RENDERER);
+    }
+    return null;
+  }
+
+  /**
+   * A renderer error as the sentence of its code: out of memory says what to try; the other known codes put the
+   * renderer's own English message after {@code Details:}; a code this plugin does not know is named as well, as the
+   * renderer wrote it ({@link RendererError#code()} would take it for {@code internal}, which tells a support request
+   * less).
+   */
+  String rendererError(RendererError error) {
+    String code = error.rawCode() != null ? error.rawCode() : error.code();
+    switch (code) {
+      case RendererError.OUT_OF_MEMORY:
+        return text(Key.OUT_OF_MEMORY);
+      case RendererError.NO_DEVICE:
+        return text(Key.ERROR_NO_DEVICE, error.message());
+      case RendererError.BAD_SCENE:
+        return text(Key.ERROR_BAD_SCENE, error.message());
+      case RendererError.INTERNAL:
+        return text(Key.ERROR_INTERNAL, error.message());
+      case RendererError.BUSY:
+        return text(Key.ERROR_BUSY, error.message());
+      case RendererError.BAD_MESSAGE:
+        return text(Key.ERROR_BAD_MESSAGE, error.message());
+      default:
+        return text(Key.ERROR_UNKNOWN, code, error.message());
+    }
+  }
+
+  /** The renderer stopped unexpectedly: the home is unchanged, and the next render starts it again. */
+  String crashed() {
+    return text(Key.CRASHED);
+  }
+
+  /** The renderer did not stop in time, so it was closed. */
+  String stopTimeout() {
+    return text(Key.STOP_TIMEOUT);
+  }
+
+  /** A reason's key in package.properties, filled with its arguments. */
+  String why(Reason reason) {
+    return text(reason.labelKey(), reason.arguments());
+  }
+
+  /**
+   * The renderer's reason for not being usable, as the keyed sentence of package.properties. A failure that is not the
+   * client's own reason is "The renderer failed", with its message as the detail.
+   */
+  String reason(Throwable failure) {
+    Throwable cause = failure;
+    while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    if (cause instanceof RendererUnavailableException) {
+      return why(((RendererUnavailableException) cause).why());
+    }
+    String detail = cause != null ? PluginLog.describe(cause) : "no hello";
+    return why(Reason.of("failed", "The renderer failed: " + detail, detail));
+  }
+
+  /** The home could not be taken or exported: the failure's message after {@code Details:}. */
+  String exportFailed(Throwable failure) {
+    return text(Key.EXPORT_FAILED, PluginLog.describe(failure));
+  }
+
+  /** The render could not be sent to the renderer: the failure's message after {@code Details:}. */
+  String renderFailed(Throwable failure) {
+    return text(Key.RENDER_FAILED, PluginLog.describe(failure));
+  }
+
+  /** The text of {@code key} in package.properties, a MessageFormat pattern filled with {@code arguments}. */
+  String text(String key, Object... arguments) {
+    return MessageFormat.format(labels.getString(key), arguments);
+  }
+
+  /** The keys of package.properties these texts read; {@link #ALL} fills as they are initialised. */
+  private static final class Key {
+    private static final String PREFIX = "GPU_PHOTO.";
+    static final List<String> ALL = new ArrayList<String>();
+
+    static final String PROBING = add("probing");
+    static final String NO_RENDERER = add("noRenderer");
+    static final String DEVICE_MEMORY = add("deviceMemory");
+    static final String DEVICE_DRIVER = add("deviceDriver");
+    static final String DEVICE_LUXCORE = add("deviceLuxCore");
+    static final String DEVICE_OPTIX = add("deviceOptix");
+    static final String CPU_DEVICE = add("cpuDevice");
+    static final String CPU_DEVICE_BECAUSE = add("cpuDeviceBecause");
+    static final String RENDERER_TOO_OLD = add("rendererTooOld");
+    static final String STOP_TIMEOUT = add("stopTimeout");
+    static final String CRASHED = add("crashed");
+    static final String OUT_OF_MEMORY = add("outOfMemory");
+    static final String ERROR_NO_DEVICE = add("error.noDevice");
+    static final String ERROR_BAD_SCENE = add("error.badScene");
+    static final String ERROR_INTERNAL = add("error.internal");
+    static final String ERROR_BUSY = add("error.busy");
+    static final String ERROR_BAD_MESSAGE = add("error.badMessage");
+    static final String ERROR_UNKNOWN = add("error.unknown");
+    static final String RENDER_FAILED = add("renderFailed");
+    static final String EXPORT_FAILED = add("exportFailed");
+
+    private Key() {
+    }
+
+    private static String add(String name) {
+      String key = PREFIX + name;
+      ALL.add(key);
+      return key;
+    }
+  }
+}

@@ -243,4 +243,10 @@ class HomeSnapshotTest {
     assertEquals("Maison d'été", takeOnTheEventThread(linux).homeName());
     assertNull(takeOnTheEventThread(new Home()).homeName(), "a home never saved has no name");
   }
+
+  @Test
+  void theDisplayNameOfAPathIsTheSameWithoutASnapshot() {
+    assertEquals("Villa", HomeSnapshot.displayName("C:\\homes\\Villa.sh3d"));
+    assertNull(HomeSnapshot.displayName(null));
+  }
 }

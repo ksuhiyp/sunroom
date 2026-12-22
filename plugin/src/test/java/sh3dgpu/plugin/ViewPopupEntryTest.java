@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test;
 import sh3dgpu.plugin.ViewPopupEntry.Match;
 
 /**
- * GPU Photo… in the 3D view's right-click menu (BL-079). The menus here are built the way HomePane builds the 3D
+ * GPU Photo… and GPU photos at points of view… in the 3D view's right-click menu (BL-079, BL-082). The menus here are built the way HomePane builds the 3D
  * view's (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/HomePane.java:3544-3550: a separator, Create
  * photo…, Create photos at points of view…, Create video…, a separator, Export to OBJ format…, then
  * SwingTools.hideDisabledMenuItems), each item wrapping its action in SH3D's own ResourceAction.PopupMenuItemAction
@@ -47,6 +47,7 @@ import sh3dgpu.plugin.ViewPopupEntry.Match;
 class ViewPopupEntryTest {
   private static final String EXPORT_TO_OBJ = "Export to OBJ format\u2026";
   private static final String GPU_PHOTO = "GPU Photo\u2026";
+  private static final String POINTS_OF_VIEW = "GPU photos at points of view\u2026";
   private static final String SEPARATOR = "-";
 
   /** HomePane:3544-3550 on top of a first item: Create photo… to Create video…, a separator, Export to OBJ… */
@@ -74,13 +75,26 @@ class ViewPopupEntryTest {
   }
 
   private static PluginAction gpuPhoto(AtomicInteger executions) {
+    return pluginAction(GPU_PHOTO, executions);
+  }
+
+  private static PluginAction pointsOfView(AtomicInteger executions) {
+    return pluginAction(POINTS_OF_VIEW, executions);
+  }
+
+  /** The two items as the plug-in gives them: GPU Photo…, then GPU photos at points of view…. */
+  private static List<PluginAction> both() {
+    return Arrays.asList(gpuPhoto(new AtomicInteger()), pointsOfView(new AtomicInteger()));
+  }
+
+  private static PluginAction pluginAction(String name, AtomicInteger executions) {
     PluginAction action = new PluginAction() {
       @Override
       public void execute() {
         executions.incrementAndGet();
       }
     };
-    action.putPropertyValue(PluginAction.Property.NAME, GPU_PHOTO);
+    action.putPropertyValue(PluginAction.Property.NAME, name);
     action.setEnabled(true);
     return action;
   }
@@ -108,10 +122,11 @@ class ViewPopupEntryTest {
     return labels;
   }
 
-  private static JMenuItem gpuPhotoItem(JPopupMenu menu) {
+  /** The item that was added for {@code action}, found by its own client property value. */
+  private static JMenuItem itemOf(JPopupMenu menu, PluginAction action) {
     for (Component component : menu.getComponents()) {
       if (component instanceof JMenuItem
-          && Boolean.TRUE.equals(((JMenuItem) component).getClientProperty(ViewPopupEntry.CLIENT_PROPERTY))) {
+          && ((JMenuItem) component).getClientProperty(ViewPopupEntry.CLIENT_PROPERTY) == action) {
         return (JMenuItem) component;
       }
     }
@@ -119,29 +134,36 @@ class ViewPopupEntryTest {
   }
 
   @Test
-  void insertsItsOwnGroupAboveExportToObj() {
+  void bothItemsGoAboveExportToObjInOrder() {
     Action exportToObj = namedAction(EXPORT_TO_OBJ);
     JPopupMenu menu = sh3dsPopup(exportToObj);
-    AtomicInteger executions = new AtomicInteger();
+    AtomicInteger photos = new AtomicInteger();
+    AtomicInteger batches = new AtomicInteger();
+    PluginAction gpuPhoto = gpuPhoto(photos);
+    PluginAction pointsOfView = pointsOfView(batches);
 
-    assertTrue(ViewPopupEntry.install(menu, exportToObj, gpuPhoto(executions)));
+    assertTrue(ViewPopupEntry.install(menu, exportToObj, Arrays.asList(gpuPhoto, pointsOfView)));
 
     assertEquals(Arrays.asList("Modify 3D view\u2026", SEPARATOR, "Create photo\u2026",
-        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, GPU_PHOTO, SEPARATOR,
+        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, GPU_PHOTO, POINTS_OF_VIEW, SEPARATOR,
         EXPORT_TO_OBJ), labels(menu));
-    gpuPhotoItem(menu).doClick(0);
-    assertEquals(1, executions.get(), "the item runs the plug-in action");
+    itemOf(menu, gpuPhoto).doClick(0);
+    assertEquals(1, photos.get(), "the item runs its plug-in action");
+    assertEquals(0, batches.get());
+    itemOf(menu, pointsOfView).doClick(0);
+    assertEquals(1, batches.get(), "the item runs its plug-in action");
+    assertEquals(1, photos.get());
   }
 
   @Test
-  void installingTwiceAddsOneItem() {
+  void aSecondInstallAddsNothing() {
     Action exportToObj = namedAction(EXPORT_TO_OBJ);
     JPopupMenu menu = sh3dsPopup(exportToObj);
-    PluginAction action = gpuPhoto(new AtomicInteger());
+    List<PluginAction> actions = both();
 
-    assertTrue(ViewPopupEntry.install(menu, exportToObj, action));
+    assertTrue(ViewPopupEntry.install(menu, exportToObj, actions));
     List<String> once = labels(menu);
-    assertTrue(ViewPopupEntry.install(menu, exportToObj, action));
+    assertTrue(ViewPopupEntry.install(menu, exportToObj, actions));
 
     assertEquals(once, labels(menu));
   }
@@ -151,23 +173,24 @@ class ViewPopupEntryTest {
   void appendsAtTheEndWhenExportToObjIsMissing() {
     JPopupMenu menu = sh3dsPopup(null);
 
-    assertTrue(ViewPopupEntry.install(menu, namedAction(EXPORT_TO_OBJ), gpuPhoto(new AtomicInteger())));
+    assertTrue(ViewPopupEntry.install(menu, namedAction(EXPORT_TO_OBJ), both()));
 
     assertEquals(Arrays.asList("Modify 3D view\u2026", SEPARATOR, "Create photo\u2026",
-        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, SEPARATOR, GPU_PHOTO),
-        labels(menu));
+        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, SEPARATOR, GPU_PHOTO,
+        POINTS_OF_VIEW), labels(menu));
     assertEquals(Arrays.asList("Modify 3D view\u2026", SEPARATOR, "Create photo\u2026",
-        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, GPU_PHOTO), visibleLabels(menu),
-        "SH3D's visibility listener hides the doubled separator");
+        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, GPU_PHOTO, POINTS_OF_VIEW),
+        visibleLabels(menu), "SH3D's visibility listener hides the doubled separator");
   }
 
   @Test
   void appendsAtTheEndWhenTheViewHasNoExportToObjAction() {
     JPopupMenu menu = sh3dsPopup(null);
 
-    assertTrue(ViewPopupEntry.install(menu, null, gpuPhoto(new AtomicInteger())));
+    assertTrue(ViewPopupEntry.install(menu, null, both()));
 
-    assertEquals(GPU_PHOTO, labels(menu).get(labels(menu).size() - 1));
+    assertEquals(Arrays.asList(GPU_PHOTO, POINTS_OF_VIEW),
+        labels(menu).subList(labels(menu).size() - 2, labels(menu).size()));
   }
 
   /**
@@ -194,33 +217,43 @@ class ViewPopupEntryTest {
   }
 
   @Test
-  void theItemFollowsTheActionsEnabledState() {
+  void eachItemFollowsItsActionsEnabledState() {
     Action exportToObj = namedAction(EXPORT_TO_OBJ);
     JPopupMenu menu = sh3dsPopup(exportToObj);
-    PluginAction action = gpuPhoto(new AtomicInteger());
-    ViewPopupEntry.install(menu, exportToObj, action);
-    JMenuItem item = gpuPhotoItem(menu);
-    List<String> shown = Arrays.asList("Modify 3D view\u2026", SEPARATOR, "Create photo\u2026",
-        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, GPU_PHOTO, SEPARATOR,
-        EXPORT_TO_OBJ);
+    PluginAction gpuPhoto = gpuPhoto(new AtomicInteger());
+    PluginAction pointsOfView = pointsOfView(new AtomicInteger());
+    pointsOfView.setEnabled(false);   // a home with no saved points of view
+    ViewPopupEntry.install(menu, exportToObj, Arrays.asList(gpuPhoto, pointsOfView));
+    JMenuItem item = itemOf(menu, gpuPhoto);
     assertTrue(item.isEnabled());
-    assertEquals(shown, visibleLabels(menu));
+    assertFalse(itemOf(menu, pointsOfView).isEnabled());
+    assertEquals(shown(GPU_PHOTO, SEPARATOR), visibleLabels(menu));
 
-    action.setEnabled(false);
+    pointsOfView.setEnabled(true);
+    assertEquals(shown(GPU_PHOTO, POINTS_OF_VIEW, SEPARATOR), visibleLabels(menu));
 
+    gpuPhoto.setEnabled(false);
     assertFalse(item.isEnabled());
-    assertEquals(Arrays.asList("Modify 3D view\u2026", SEPARATOR, "Create photo\u2026",
-        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, EXPORT_TO_OBJ), visibleLabels(menu),
-        "disabled, SH3D hides the item and its separator, and the menu reads as before");
+    assertEquals(shown(POINTS_OF_VIEW, SEPARATOR), visibleLabels(menu));
 
-    action.setEnabled(true);
-    action.putPropertyValue(PluginAction.Property.NAME, "GPU Photo (renamed)");
+    pointsOfView.setEnabled(false);
+    assertEquals(shown(), visibleLabels(menu),
+        "both disabled, SH3D hides the items and their separator, and the menu reads as before");
 
+    gpuPhoto.setEnabled(true);
+    gpuPhoto.putPropertyValue(PluginAction.Property.NAME, "GPU Photo (renamed)");
     assertTrue(item.isEnabled());
     assertEquals("GPU Photo (renamed)", item.getText(), "the item's name follows the action's NAME");
-    assertEquals(Arrays.asList("Modify 3D view\u2026", SEPARATOR, "Create photo\u2026",
-        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR, "GPU Photo (renamed)", SEPARATOR,
-        EXPORT_TO_OBJ), visibleLabels(menu));
+    assertEquals(shown("GPU Photo (renamed)", SEPARATOR), visibleLabels(menu));
+  }
+
+  /** SH3D's popup as seen, with {@code added} between its last separator and Export to OBJ. */
+  private static List<String> shown(String... added) {
+    List<String> labels = new ArrayList<String>(Arrays.asList("Modify 3D view\u2026", SEPARATOR, "Create photo\u2026",
+        "Create photos at points of view\u2026", "Create video\u2026", SEPARATOR));
+    labels.addAll(Arrays.asList(added));
+    labels.add(EXPORT_TO_OBJ);
+    return labels;
   }
 
   /** The 3D view the controller holds is a component with no popup menu (as when SH3D did not build one). */
@@ -228,10 +261,10 @@ class ViewPopupEntryTest {
   void aViewWithoutAPopupMenuIsNotAnError() throws Exception {
     View3D view3D = new View3D();
     HomeController controller = controllerOf(view3D);
-    PluginAction action = gpuPhoto(new AtomicInteger());
+    List<PluginAction> actions = both();
 
-    assertFalse(ViewPopupEntry.installNow(controller, action), "nothing to install into, and no exception");
-    Timer timer = ViewPopupEntry.installLater(controller, action, 3, 5);
+    assertFalse(ViewPopupEntry.installNow(controller, actions), "nothing to install into, and no exception");
+    Timer timer = ViewPopupEntry.installLater(controller, actions, 3, 5);
     waitUntilStopped(timer);
 
     assertNull(view3D.getComponentPopupMenu(), "no popup menu was made for a view that has none");
@@ -242,14 +275,15 @@ class ViewPopupEntryTest {
   void aControllerWithoutAViewOfTheThreeDViewIsNotAnError() throws Exception {
     HomeController controller = controllerOf(null);
 
-    assertFalse(ViewPopupEntry.installNow(controller, gpuPhoto(new AtomicInteger())));
-    waitUntilStopped(ViewPopupEntry.installLater(controller, gpuPhoto(new AtomicInteger()), 3, 5));
+    assertFalse(ViewPopupEntry.installNow(controller, both()));
+    waitUntilStopped(ViewPopupEntry.installLater(controller, both(), 3, 5));
   }
 
   @Test
   void noHomeControllerIsNotAnError() {
-    ViewPopupEntry.installLater(null, gpuPhoto(new AtomicInteger()));   // PluginLoadingIT loads the plug-in with none
-    assertFalse(ViewPopupEntry.installNow(null, gpuPhoto(new AtomicInteger())));
+    // PluginLoadingIT loads the plug-in with none
+    ViewPopupEntry.installLater(null, gpuPhoto(new AtomicInteger()), pointsOfView(new AtomicInteger()));
+    assertFalse(ViewPopupEntry.installNow(null, both()));
   }
 
   /** SH3D builds the popup in HomePane's constructor, which may come after the plug-in's first try. */
@@ -257,8 +291,7 @@ class ViewPopupEntryTest {
   void installsOnceThePopupAppears() throws Exception {
     View3D view3D = new View3D();
     HomeController controller = controllerOf(view3D);
-    PluginAction action = gpuPhoto(new AtomicInteger());
-    Timer timer = ViewPopupEntry.installLater(controller, action, 200, 5);
+    Timer timer = ViewPopupEntry.installLater(controller, both(), 200, 5);
 
     Thread.sleep(40);   // some tries find no popup
     JPopupMenu menu = sh3dsPopup(null);
@@ -266,7 +299,7 @@ class ViewPopupEntryTest {
     waitUntilStopped(timer);
 
     assertSame(menu, view3D.getComponentPopupMenu());
-    assertEquals(GPU_PHOTO, labels(menu).get(labels(menu).size() - 1), "installed, and no more tries after it");
+    assertEquals(POINTS_OF_VIEW, labels(menu).get(labels(menu).size() - 1), "installed, and no more tries after it");
     assertEquals(1, labels(menu).stream().filter(GPU_PHOTO::equals).count());
   }
 

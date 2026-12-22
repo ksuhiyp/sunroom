@@ -401,9 +401,10 @@ class RendererClientTest {
     assertTrue(elapsedMs >= th05Ms, "killed after " + elapsedMs + " ms, before TH-05");
     assertTrue(elapsedMs <= th05Ms + KILL_MARGIN_MS, "close() took " + elapsedMs + " ms");
     assertFalse(alive(pid), "no renderer is left");
+    // close() returns after the note is written (the shutdown hook's last line), whichever thread ended it
+    assertTrue(logContains("The renderer is gone: The renderer did not exit within ")
+        && logContains(" of bye: killed"), "the log keeps the English reason when close() returns");
     assertEquals(STOP_TIMEOUT, recorder.await().kind());
-    awaitTrue(() -> logContains("The renderer is gone: The renderer did not exit within ")
-        && logContains(" of bye: killed"), "the log keeps the English reason");
   }
 
   @Test
@@ -610,6 +611,189 @@ class RendererClientTest {
     assertEquals(CRASHED, outcome.kind());
     assertFalse(alive(pid), "the renderer that broke the protocol is killed");
     assertTrue(logText().contains("{\"type\": \"frame\", \"image\""), "the line is in the log");
+    client.close();   // the renderer ended before: close() still returns after its end is logged
+    assertTrue(logContains("The renderer is gone: The renderer wrote a line that is not protocol v1"),
+        "the end of a renderer that ended before close() is in the log when close() returns");
+  }
+
+  // ---- the hold: a batch keeps the slot from its first job to its end (P3-2, BL-082, design section 5.5) ----
+
+  private static final String BATCH = "Villa, points of view";
+
+  @Test
+  void aHoldRendersJobsOneAfterAnother() throws Exception {
+    RendererClient client = client("normal");
+
+    RendererHold hold = client.hold(BATCH);
+    assertEquals(BATCH, hold.owner());
+    assertEquals(BATCH, client.busyOwner());
+    assertFalse(client.pid().isPresent(), "a hold starts nothing");
+    Path first = jobFolder("view 1");
+    Recorder one = new Recorder();
+    hold.render(request(first, "draft"), one);
+    JobOutcome firstOutcome = one.await();
+    Recorder two = new Recorder();
+    hold.render(request(jobFolder("view 2"), "draft"), two);
+    JobOutcome secondOutcome = two.await();
+
+    assertEquals(DONE, firstOutcome.kind());
+    assertEquals(first.resolve("final.png"), firstOutcome.done().png());
+    assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING), one.phases());
+    assertEquals(DONE, secondOutcome.kind());
+    assertEquals(1, two.finishedCalls.get());
+    assertEquals(BATCH, client.busyOwner(), "the slot stays held after its jobs");
+    assertTrue(logText().contains("Job for " + BATCH + ": "), "a held job is logged with the hold's owner");
+    hold.release();
+    assertNull(client.busyOwner());
+  }
+
+  @Test
+  void aHeldSlotRefusesOtherOwnersBetweenJobs() throws Exception {   // Review Focus 2
+    RendererClient client = client("normal");
+    RendererHold hold = client.hold(BATCH);
+    Recorder one = new Recorder();
+    hold.render(request(jobFolder("view 1"), "draft"), one);
+    assertEquals(DONE, one.await().kind());
+    Path other = jobFolder("other");
+
+    RendererBusyException busy = assertThrows(RendererBusyException.class,
+        () -> client.render(request(other, "draft"), "Other", new Recorder()));
+
+    assertEquals(BATCH, busy.owner());
+    assertEquals(BATCH, client.busyOwner());
+    Recorder two = new Recorder();
+    hold.render(request(jobFolder("view 2"), "draft"), two);
+    assertEquals(DONE, two.await().kind(), "the hold's next job takes the slot it kept");
+    assertFalse(Files.exists(other.resolve("preview.png")) || Files.exists(other.resolve("final.png")),
+        "nothing was rendered for the refused job");
+    hold.release();
+    Recorder afterwards = new Recorder();
+    client.render(request(other, "draft"), "Other", afterwards);
+    assertEquals(DONE, afterwards.await().kind(), "released, the slot takes another owner's job");
+  }
+
+  @Test
+  void holdIsRefusedWhileAJobRuns() throws Exception {
+    RendererClient client = client("normal");
+    Recorder running = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("a"), "high"), "Maison d'été", running);
+    running.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+
+    RendererBusyException busy = assertThrows(RendererBusyException.class, () -> client.hold(BATCH));
+
+    assertEquals("Maison d'été", busy.owner());
+    assertEquals("Maison d'été", client.busyOwner());
+    handle.stop();
+    assertEquals(DONE, running.await().kind());
+    RendererHold hold = client.hold(BATCH);
+    assertEquals(BATCH, client.busyOwner(), "the job ended: the hold is taken");
+    hold.release();
+  }
+
+  @Test
+  void aSecondHoldIsRefused() throws Exception {
+    RendererClient client = client("normal");
+    RendererHold first = client.hold(BATCH);
+
+    RendererBusyException busy = assertThrows(RendererBusyException.class,
+        () -> client.hold("Chalet, points of view"));
+
+    assertEquals(BATCH, busy.owner());
+    assertEquals(BATCH, client.busyOwner());
+    first.release();
+    RendererHold second = client.hold("Chalet, points of view");
+    first.release();   // idempotent: it does not free the slot another hold has
+    assertEquals("Chalet, points of view", client.busyOwner());
+    second.release();
+    assertNull(client.busyOwner());
+  }
+
+  @Test
+  void releaseFreesTheSlotAndTellsTheBusyListeners() throws Exception {
+    RendererClient client = client("normal");
+    List<String> ownersSeen = new CopyOnWriteArrayList<String>();
+    client.addBusyListener(() -> ownersSeen.add(String.valueOf(client.busyOwner())));
+
+    RendererHold hold = client.hold(BATCH);
+    awaitTrue(() -> ownersSeen.size() == 1, "the busy listener runs when the hold is taken");
+    Recorder job = new Recorder();
+    hold.render(request(jobFolder("view 1"), "draft"), job);
+    assertEquals(DONE, job.await().kind());
+    hold.release();
+
+    assertNull(client.busyOwner());
+    awaitTrue(() -> ownersSeen.size() >= 2, "the busy listener runs when the hold is freed");
+    assertEquals(Arrays.asList(BATCH, "null"), ownersSeen, "once taken, once freed: not for the held job");
+    hold.release();   // idempotent: no second call
+    RendererHold next = client.hold("Chalet, points of view");   // its call comes after any the release posted
+    awaitTrue(() -> ownersSeen.size() >= 3, "the busy listener runs for the next hold");
+    assertEquals(Arrays.asList(BATCH, "null", "Chalet, points of view"), ownersSeen);
+    next.release();
+  }
+
+  @Test
+  void releaseDuringAJobFreesTheSlotWhenItEnds() throws Exception {
+    RendererClient client = client("normal");
+    List<String> ownersSeen = new CopyOnWriteArrayList<String>();
+    client.addBusyListener(() -> ownersSeen.add(String.valueOf(client.busyOwner())));
+    RendererHold hold = client.hold(BATCH);
+    awaitTrue(() -> ownersSeen.size() == 1, "the busy listener runs when the hold is taken");
+    Recorder job = new Recorder();
+    RenderHandle handle = hold.render(request(jobFolder("view 1"), "high"), job);
+    job.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    RendererBusyException ownBusy = assertThrows(RendererBusyException.class,
+        () -> hold.render(request(jobFolder("view 2"), "draft"), new Recorder()));
+    assertEquals(BATCH, ownBusy.owner(), "the hold's previous job still runs");
+
+    hold.release();
+
+    assertEquals(BATCH, client.busyOwner(), "held until its job ends");
+    assertThrows(RendererBusyException.class,
+        () -> client.render(request(jobFolder("other"), "draft"), "Other", new Recorder()));
+    assertThrows(IllegalStateException.class,
+        () -> hold.render(request(jobFolder("view 2"), "draft"), new Recorder()), "a released hold renders nothing");
+    handle.stop();
+    JobOutcome outcome = job.await();
+    assertEquals(DONE, outcome.kind());
+    assertTrue(outcome.done().stopped());
+    awaitTrue(() -> client.busyOwner() == null, "the slot is freed when the job ends");
+    awaitTrue(() -> ownersSeen.size() >= 2, "the busy listener runs when the slot is freed");
+    assertEquals(Arrays.asList(BATCH, "null"), ownersSeen);
+    Recorder other = new Recorder();
+    client.render(request(jobFolder("other"), "draft"), "Other", other);
+    assertEquals(DONE, other.await().kind());
+  }
+
+  @Test
+  void aHeldJobAfterACrashRestartsTheRenderer() throws Exception {
+    RendererClient client = client("crash-mid-render");
+    RendererHold hold = client.hold(BATCH);
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+    long firstPid = client.pid().getAsLong();
+    Path job = jobFolder("crash");
+    Recorder one = new Recorder();
+    hold.render(request(job, "standard"), one);
+    assertEquals(CRASHED, one.await().kind());
+    assertFalse(client.pid().isPresent(), "no process runs after the crash");
+    assertEquals(BATCH, client.busyOwner(), "the crash does not end the hold");
+
+    Recorder two = new Recorder();
+    hold.render(request(job, "draft"), two);   // the folder holds the crash marker: this job renders
+
+    assertEquals(DONE, two.await().kind());
+    assertNotEquals(firstPid, client.pid().getAsLong(), "a new renderer");
+    assertEquals(2, occurrences(logText(), "Hello: renderer "), "the new renderer said hello");
+    assertEquals(1, one.finishedCalls.get());
+    hold.release();
+    assertNull(client.busyOwner());
+  }
+
+  private static int occurrences(String text, String part) {
+    int count = 0;
+    for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length())) {
+      count++;
+    }
+    return count;
   }
 
   // ---- brightness (AC-31-2) ----

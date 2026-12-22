@@ -75,7 +75,7 @@ final class GpuPhotoAction extends PluginAction {
       dialog = open(labels);
     } catch (Throwable failure) {   // out of memory included: it must reach the user, and SH3D must keep running
       PluginLog.session().failure("GPU Photo could not open", failure);
-      JOptionPane.showMessageDialog(homeWindow(), MessageFormat.format(labels.getString(OPEN_FAILED),
+      JOptionPane.showMessageDialog(homeWindow(plugin), MessageFormat.format(labels.getString(OPEN_FAILED),
           PluginLog.describe(failure)), labels.getString(TITLE), JOptionPane.ERROR_MESSAGE);
     }
   }
@@ -93,13 +93,10 @@ final class GpuPhotoAction extends PluginAction {
     Home home = plugin.getHome();
     HomeController homeController = plugin.getHomeController();
     ExportConfig config = ExportConfig.load();
-    JobFolders jobs = new JobFolders(SunroomFolders.jobsRoot(System.getenv(), System.getProperty("user.home"),
-        System.getProperty(SunroomFolders.JOBS_PROPERTY)), (int) config.tunable("client.keepJobs"));
+    JobFolders jobs = jobFolders(config);
     String version = plugin.getVersion() != null ? plugin.getVersion() : "";
-    QualityMemory quality = new QualityMemory(SunroomFolders.settingsRoot(System.getenv(),
-        System.getProperty("user.home"), System.getProperty(SunroomFolders.SETTINGS_PROPERTY))
-        .resolve(QualityMemory.FILE_NAME));   // read now, so a dialog opens on the last choice of any home
-    GpuPhotoDialog opened = new GpuPhotoDialog(homeWindow(), home, homeController, config, labels, quality);
+    QualityMemory quality = qualityMemory();
+    GpuPhotoDialog opened = new GpuPhotoDialog(homeWindow(plugin), home, homeController, config, labels, quality);
     try {
       GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), version,
           RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater, Worker.INSTANCE,
@@ -114,21 +111,34 @@ final class GpuPhotoAction extends PluginAction {
     }
   }
 
-  private Window homeWindow() {
+  /** The job folders in {@code <Sunroom>/jobs}, or in {@code -Dsunroom.jobs}. */
+  static JobFolders jobFolders(ExportConfig config) {
+    return new JobFolders(SunroomFolders.jobsRoot(System.getenv(), System.getProperty("user.home"),
+        System.getProperty(SunroomFolders.JOBS_PROPERTY)), (int) config.tunable("client.keepJobs"));
+  }
+
+  /** The remembered quality, read now, so a window opens on the last choice of any home. */
+  static QualityMemory qualityMemory() {
+    return new QualityMemory(SunroomFolders.settingsRoot(System.getenv(), System.getProperty("user.home"),
+        System.getProperty(SunroomFolders.SETTINGS_PROPERTY)).resolve(QualityMemory.FILE_NAME));
+  }
+
+  /** The window of the home {@code plugin} belongs to, or null. */
+  static Window homeWindow(Plugin plugin) {
     HomeController controller = plugin.getHomeController();
     Object view = controller != null ? controller.getView() : null;
     return view instanceof Component ? SwingUtilities.getWindowAncestor((Component) view) : null;
   }
 
   /**
-   * The worker every home's GPU Photo controller shares: one thread for the whole session, never shut down, so a job
-   * that outlives its dialog still ends and its folders are pruned (GpuPhotoController's {@code worker}). Made on
-   * first use; a daemon, so it never keeps SH3D from quitting. The controller turns its tasks' failures into
-   * messages; a failure that still escapes one is logged ({@link PluginLog}) and the thread goes on.
+   * The worker every home's GPU Photo and points-of-view controllers share: one thread for the whole session, never
+   * shut down, so a job that outlives its dialog still ends and its folders are pruned (GpuPhotoController's {@code
+   * worker}). Made on first use; a daemon, so it never keeps SH3D from quitting. The controller turns its tasks'
+   * failures into messages; a failure that still escapes one is logged ({@link PluginLog}) and the thread goes on.
    */
-  private static final class Worker {
+  static final class Worker {
     private static final ExecutorService THREAD = Executors.newSingleThreadExecutor(runnable -> {
-      Thread thread = new Thread(runnable, "Sunroom GPU Photo worker");
+      Thread thread = new Thread(runnable, "Sunroom worker");
       thread.setDaemon(true);
       return thread;
     });
@@ -136,7 +146,7 @@ final class GpuPhotoAction extends PluginAction {
       try {
         task.run();
       } catch (Throwable failure) {
-        PluginLog.session().failure("A GPU Photo task failed on the worker thread", failure);
+        PluginLog.session().failure("A Sunroom task failed on the worker thread", failure);
       }
     });
 

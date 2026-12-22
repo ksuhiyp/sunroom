@@ -240,7 +240,8 @@ class GpuPhotoControllerTest {
 
     assertEquals("not started", about.get("renderer"), "the renderer never said hello");
     assertEquals(label("GPU_PHOTO.noRenderer"), about.get("device"));
-    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")), about.get("message"));
+    assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.noHello", "60 s")).replace("\n", " | "),
+        about.get("message"), "the message as one line");
     assertFalse(about.containsKey("status"), "a blank status is left out");
     List<String> keys = new ArrayList<String>(about.keySet());
     assertEquals(Arrays.asList("plugin", "renderer", "luxcore", "sh3d", "java", "os", "device", "message"), keys);
@@ -609,7 +610,7 @@ class GpuPhotoControllerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"no-device", "bad-scene", "internal", "something-new"})
+  @ValueSource(strings = {"no-device", "bad-scene", "internal", "busy", "bad-message", "something-new"})
   void eachRendererErrorCodeHasItsOwnText(String code) throws Exception {
     open(controller, gpuHello());
     render();
@@ -623,7 +624,7 @@ class GpuPhotoControllerTest {
     assertTrue(state().error());
     assertEquals(expected, state().message());
     assertTrue(state().message().endsWith("Details: the renderer's words"), state().message());
-    assertEquals("something-new".equals(code), state().message().contains(code), state().message());
+    assertEquals("something-new".equals(code), state().message().contains("unknown error"), state().message());
     assertTrue(state().renderEnabled());
   }
 
@@ -843,6 +844,10 @@ class GpuPhotoControllerTest {
 
     assertEquals(format("GPU_PHOTO.unavailable", format("GPU_PHOTO.why.failed", "the hello pipe broke")),
         state().message());
+    String message = state().message();
+    assertTrue(message.endsWith("Details: the hello pipe broke"), "outside text is last, after Details: " + message);
+    assertTrue(message.indexOf("restart Sweet Home 3D") < message.indexOf("Reason:"),
+        "the advice comes before the reason: " + message);
   }
 
   @Test
@@ -1307,6 +1312,8 @@ class GpuPhotoControllerTest {
     settle();
     assertEquals(format("GPU_PHOTO.retoneRendererStopped", "The renderer exited with code -1073741819"),
         state().message());
+    assertTrue(state().message().endsWith("Reason: The renderer exited with code -1073741819"),
+        "the reason is last: " + state().message());
     assertFalse(state().message().contains("no longer"), "not said to be for good: " + state().message());
     assertTrue(state().message().contains("Move the slider again"), state().message());
     assertEquals(BLUE, rgb(state().image()));

@@ -645,6 +645,10 @@ public final class GpuPhotoController {
         return text(Key.ERROR_BAD_SCENE, failure.message());
       case RendererError.INTERNAL:
         return text(Key.ERROR_INTERNAL, failure.message());
+      case RendererError.BUSY:
+        return text(Key.ERROR_BUSY, failure.message());
+      case RendererError.BAD_MESSAGE:
+        return text(Key.ERROR_BAD_MESSAGE, failure.message());
       default:
         return text(Key.ERROR_UNKNOWN, code, failure.message());
     }
@@ -1020,6 +1024,8 @@ public final class GpuPhotoController {
     static final String ERROR_NO_DEVICE = add("error.noDevice");
     static final String ERROR_BAD_SCENE = add("error.badScene");
     static final String ERROR_INTERNAL = add("error.internal");
+    static final String ERROR_BUSY = add("error.busy");
+    static final String ERROR_BAD_MESSAGE = add("error.badMessage");
     static final String ERROR_UNKNOWN = add("error.unknown");
     static final String RENDER_FAILED = add("renderFailed");
     static final String EXPORT_FAILED = add("exportFailed");

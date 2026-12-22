@@ -432,27 +432,162 @@ class PointsOfViewControllerTest {
   }
 
   @Test
-  void closeWhileAnImageIsWrittenFreesTheRendererAfterTheWrite() throws Exception {
+  @Tag("AC-38-3")
+  void stopBeforeAQueuedWriteBeginsSkipsIt() throws Exception {
     open();
     render(all());
-    ScriptedRenderer.Sent first = renderer.last();
-    Path png = writePng(first.request.job().resolve("final.png"), RED);
+    finishView(RED);
+    ScriptedRenderer.Sent second = renderer.last();
+    Path png = writePng(second.request.job().resolve("final.png"), GREEN);
     renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList())));
     runUi();
     runWorker();   // final.png read
-    runUi();       // its write handed to the worker
-    int shown = view.states.size();
+    runUi();       // its write handed to the worker, not begun
 
-    onEdt(controller::close);
-    assertFalse(renderer.holds.get(0).released, "the write is under way: the batch has not ended yet");
+    onEdt(controller::stop);
     settle();
 
+    assertEquals(Collections.singletonList(photos.resolve("Villa - Kitchen.png")), writer.targets,
+        "the write not yet begun is skipped (ruling R9)");
+    assertEquals(2, renderer.renders.size(), "no third job");
+    assertEquals(format("POINTS_OF_VIEW.stopped", "1", "3", photos.toString()), state().message(),
+        "the skipped image is not counted");
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  void closeWhileAnImageIsWrittenFreesTheRendererAfterTheWrite() throws Exception {
+    open();
+    render(all());
+    int[] shown = new int[1];
+    boolean[] releasedAtClose = new boolean[1];
+    writer.onWrite = () -> {   // the write is under way when the window closes
+      shown[0] = view.states.size();
+      try {
+        onEdt(controller::close);
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+      releasedAtClose[0] = renderer.holds.get(0).released;
+    };
+
+    finishView(RED);
+
+    assertFalse(releasedAtClose[0], "the write is under way: the batch had not ended at close()");
     assertEquals(Collections.singletonList(photos.resolve("Villa - Kitchen.png")), writer.targets,
         "the write under way finished");
     assertEquals(1, renderer.renders.size(), "nothing more rendered");
     assertTrue(renderer.holds.get(0).released, "released after the write");
     assertNull(renderer.busyOwner());
-    assertEquals(shown, view.states.size(), "nothing shown after close()");
+    assertEquals(shown[0], view.states.size(), "nothing shown after close()");
+  }
+
+  @Test
+  @Tag("AC-38-3")
+  void stopBeforeAViewsJobBeginsExportsNothing() throws Exception {
+    open();
+    onEdt(() -> controller.render(all(), photos));
+    onEdt(controller::stop);   // the first view's start is still queued on the worker
+    settle();
+
+    assertEquals(0, export.calls, "no export");
+    assertFalse(Files.exists(jobsRoot), "no job folder");
+    assertTrue(renderer.renders.isEmpty(), "nothing sent");
+    assertTrue(renderer.holds.get(0).released);
+    assertEquals(format("POINTS_OF_VIEW.stopped", "0", "3", photos.toString()), state().message());
+    assertTrue(state().renderEnabled());
+  }
+
+  // ---- failed views (AC-38-3) ----
+
+  @Test
+  @Tag("AC-38-3")
+  void aFailedExportSkipsTheView() throws Exception {
+    export.failOnExport = 2;
+    export.failure = new IOException("No space left on device");
+    open();
+    render(all());
+
+    finishView(RED);
+    assertEquals(2, renderer.renders.size(), "the third view went after the second's export failed");
+    finishView(BLUE);
+
+    assertEquals(Arrays.asList(photos.resolve("Villa - Kitchen.png"), photos.resolve("Villa - Garden.png")),
+        writer.targets);
+    assertTrue(state().message().startsWith(format("POINTS_OF_VIEW.saved", "2", "3", photos.toString())),
+        state().message());
+    assertTrue(state().message().contains(format("POINTS_OF_VIEW.viewFailed", "Living room",
+        format("GPU_PHOTO.exportFailed", "No space left on device"))), state().message());
+    assertTrue(state().error());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  void outOfMemoryDuringAnExportEndsTheBatch() throws Exception {
+    export.failOnExport = 2;
+    export.failure = new OutOfMemoryError("Java heap space");
+    open();
+    render(all());
+
+    finishView(RED);   // view 2's export runs out of memory
+
+    assertEquals(1, renderer.renders.size(), "no other view");
+    assertEquals(2, export.calls, "Garden is not exported");
+    assertEquals(Collections.singletonList(photos.resolve("Villa - Kitchen.png")), writer.targets);
+    BatchState state = state();
+    assertFalse(state.running());
+    assertTrue(state.error());
+    assertTrue(state.message().contains(format("POINTS_OF_VIEW.notRendered", "Living room, Garden",
+        format("GPU_PHOTO.exportFailed", "Java heap space"))), state.message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("AC-38-3")
+  void anUnreadableFinalImageSkipsTheView() throws Exception {
+    open();
+    render(all());
+    finishView(RED);
+    Path missing = renderer.last().request.job().resolve("final.png");   // never written, and no final.npz
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(missing, false, 16, Collections.<String>emptyList())));
+    settle();
+    finishView(BLUE);
+
+    assertEquals(3, renderer.renders.size());
+    assertEquals(Arrays.asList(photos.resolve("Villa - Kitchen.png"), photos.resolve("Villa - Garden.png")),
+        writer.targets);
+    assertTrue(state().message().contains(format("POINTS_OF_VIEW.viewFailed", "Living room",
+        format("GPU_PHOTO.finalUnreadable", missing.toString()))), state().message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  // ---- a failing window (the hold is never stranded) ----
+
+  @Test
+  void aWindowThatThrowsCannotKeepTheRendererHeld() throws Exception {
+    open();
+    view.throwing = true;   // every show() fails from now on: Render…, each view's start, finishing, write and end
+
+    onEdt(() -> controller.render(all(), photos));
+    settle();
+    finishView(RED);
+    finishView(GREEN);
+    finishView(BLUE);
+
+    assertEquals(3, writer.targets.size(), "every view rendered and saved");
+    assertTrue(renderer.holds.get(0).released, "the hold is released");
+    assertNull(renderer.busyOwner(), "GPU Photo can render again");
+
+    onEdt(() -> controller.render(all(), photos));
+    settle();
+    ScriptedRenderer.Sent first = renderer.last();
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(writePng(first.request.job().resolve("final.png"), RED),
+        false, 16, Collections.<String>emptyList())));
+    runUi();   // finishing: show() throws, final.png must still be read
+    onEdt(controller::stop);
+    settle();
+    assertTrue(renderer.holds.get(1).released, "Stop still ends a batch whose window throws");
+    assertNull(renderer.busyOwner());
   }
 
   // ---- sharing the renderer (Review Focus 2) ----
@@ -779,12 +914,21 @@ class PointsOfViewControllerTest {
     final List<Camera.Lens> lenses = new CopyOnWriteArrayList<Camera.Lens>();
     final List<ExportOptions> options = new CopyOnWriteArrayList<ExportOptions>();
     volatile boolean ranOnEventThread;
+    /** The export, counted from 1, that throws {@link #failure}; 0: none. */
+    volatile int failOnExport;
+    volatile Throwable failure;
 
     @Override
     public ScenePackage export(HomeSnapshot snapshot, ExportOptions asked, Path folder) throws IOException {
       calls++;
       if (EventQueue.isDispatchThread()) {
         ranOnEventThread = true;
+      }
+      if (calls == failOnExport) {
+        if (failure instanceof IOException) {
+          throw (IOException) failure;
+        }
+        throw (Error) failure;
       }
       Camera camera = snapshot.home().getCamera();
       cameraNames.add(camera.getName());
@@ -806,11 +950,17 @@ class PointsOfViewControllerTest {
     volatile int failOnWrite;
     private volatile int writes;
     volatile boolean ranOnEventThread;
+    /** Runs as a write begins, on the worker: what happens while it is under way. */
+    volatile Runnable onWrite;
 
     @Override
     public void write(BufferedImage image, Path target, boolean panorama) throws IOException {
       if (EventQueue.isDispatchThread()) {
         ranOnEventThread = true;
+      }
+      Runnable during = onWrite;
+      if (during != null) {
+        during.run();
       }
       if (++writes == failOnWrite) {
         throw new IOException("There is not enough space on the disk");
@@ -825,6 +975,8 @@ class PointsOfViewControllerTest {
   private static final class RecordingView implements PointsOfViewView {
     final List<BatchState> states = new CopyOnWriteArrayList<BatchState>();
     volatile boolean shownOffTheEventThread;
+    /** When set, every show() records the state, then fails as a broken window would. */
+    volatile boolean throwing;
 
     @Override
     public void show(BatchState state) {
@@ -832,6 +984,9 @@ class PointsOfViewControllerTest {
         shownOffTheEventThread = true;
       }
       states.add(state);
+      if (throwing) {
+        throw new IllegalStateException("the window failed");
+      }
     }
 
     BatchState last() {

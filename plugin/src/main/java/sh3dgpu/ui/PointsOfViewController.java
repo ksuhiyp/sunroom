@@ -63,9 +63,12 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * {@code final.png}) is skipped and named with its reason at the end; a crashed renderer is started again by the next
  * view's job. A renderer that cannot be started ends the batch, naming the views not rendered; so does running out of
  * memory while exporting. A save that fails ends the batch, naming the view and why. Stop (and {@link #close}) stops
- * the running job: its image is not saved and nothing more is rendered or saved; a stop the renderer did not honour in
- * time ends the batch too. The hold is released at every end, once, when no job of the batch can still be sent (a
- * released hold must never render, ruling R6): after the running job's end, or after the last image's write.
+ * the running job: its image is not saved and nothing more is rendered or saved; a view whose job has not begun is
+ * not exported, and an image whose write has not begun is not written (ruling R9; a write under way finishes and
+ * counts); a stop the renderer did not honour in time ends the batch too. The hold is released at every end, once,
+ * when no job of the batch can still be sent (a released hold must never render, ruling R6): after the running job's
+ * end, or after the last image's write. A window whose {@link PointsOfViewView#show} throws is logged and cannot stop
+ * a batch's steps, so it cannot keep the renderer held.
  *
  * <p>Threads: {@link #open}, {@link #render}, {@link #stop}, {@link #tick} and {@link #close} are called on the
  * {@code ui} executor's thread, the Swing event thread in SH3D, where all the controller's state lives and every
@@ -125,6 +128,8 @@ public final class PointsOfViewController {
   private boolean error;
   /** The last batch's folder, for Open folder; null before the first. */
   private Path folder;
+  /** A failure of the window's show was logged: the next ones are not. */
+  private boolean showFailureLogged;
 
   /**
    * @param home the open home; read only on the event thread
@@ -247,7 +252,17 @@ public final class PointsOfViewController {
       show();
       return;
     }
-    List<String> files = ViewFiles.names(snapshot.homeName(), names, settings.format());
+    List<Path> files = new ArrayList<Path>();
+    for (String name : ViewFiles.names(snapshot.homeName(), names, settings.format())) {
+      try {
+        files.add(target.resolve(name));
+      } catch (RuntimeException invalid) {   // InvalidPathException: a name this file system refuses, before the hold
+        message = text(Key.SAVE_TO_FAILED, target.toString(), PluginLog.describe(invalid));
+        error = true;
+        show();
+        return;
+      }
+    }
     RendererHold hold;
     try {
       hold = renderer.hold(owner(labels, snapshot.homeName()));
@@ -354,6 +369,10 @@ public final class PointsOfViewController {
     samples = "";
     int place = running.places.get(running.index);
     Runnable setCameraAndStart = () -> {
+      if (running.stopRequested) {   // Stop or close came before this view began: it is not exported (M3)
+        post(() -> stoppedBeforeTheJob(job));
+        return;
+      }
       boolean started;
       try {
         Home copy = running.snapshot.home();
@@ -373,6 +392,13 @@ public final class PointsOfViewController {
       return;
     }
     show();
+  }
+
+  /** Stop or close came before the view's job began: none was started, so the batch ends here. */
+  private void stoppedBeforeTheJob(ViewJob job) {
+    if (job.isCurrent()) {
+      endBatch(Key.STOPPED, null, false);
+    }
   }
 
   /** The worker refused the view's job: the batch ends, the views left named as not rendered. */
@@ -406,11 +432,15 @@ public final class PointsOfViewController {
   /** The job ran to its halt and {@code final.png} was read: it is written on the worker, then the next view. */
   private void writeImage(ViewJob job, BufferedImage loaded) {
     Batch running = batch;
-    Path file = running.folder.resolve(running.files.get(job.index));
+    Path file = running.files.get(job.index);
     boolean panorama = running.lenses.get(job.index) == Camera.Lens.SPHERICAL;
     image = loaded;   // shown until the next view's first preview
     job.saving = true;
     boolean submitted = submit(() -> {
+      if (running.stopRequested) {   // Stop or close came before the write began: it is skipped (ruling R9)
+        post(() -> writeSkipped(job));
+        return;
+      }
       Throwable failure = null;
       try {
         writer.write(loaded, file, panorama);
@@ -431,6 +461,13 @@ public final class PointsOfViewController {
       return;
     }
     show();
+  }
+
+  /** Stop or close came before the image's write began: it is not written, nor counted, and the batch ends. */
+  private void writeSkipped(ViewJob job) {
+    if (job.isCurrent()) {
+      endBatch(Key.STOPPED, null, false);
+    }
   }
 
   /** The image was written ({@code failure} null), or not: then the batch ends, as the next save would fail too. */
@@ -611,13 +648,24 @@ public final class PointsOfViewController {
     return !closed && hello != null && unavailable == null && batch == null && busyElsewhere == null;
   }
 
+  /**
+   * Shows the state. Never throws: it is called inside the steps that start the next view, write an image or end the
+   * batch and release the hold, which a failing window must not stop (the failure is logged once).
+   */
   private void show() {
     if (closed) {
       return;
     }
-    boolean running = batch != null;
-    view.show(new BatchState(deviceLine(), renderEnabled(), running && !batch.stopRequested, running, statusLine(),
-        progress, running ? elapsed(batch) : endElapsed, samples, image, message, error, folder));
+    try {
+      boolean running = batch != null;
+      view.show(new BatchState(deviceLine(), renderEnabled(), running && !batch.stopRequested, running, statusLine(),
+          progress, running ? elapsed(batch) : endElapsed, samples, image, message, error, folder));
+    } catch (RuntimeException | Error failure) {
+      if (!showFailureLogged) {
+        showFailureLogged = true;
+        PluginLog.session().failure("GPU photos at points of view could not show its state", failure);
+      }
+    }
   }
 
   private String deviceLine() {
@@ -735,6 +783,7 @@ public final class PointsOfViewController {
     static final String FAILED = gpuPhoto("failed");
     static final String BUSY_ELSEWHERE = gpuPhoto("busyElsewhere");
     static final String FINAL_UNREADABLE = gpuPhoto("finalUnreadable");
+    static final String SAVE_TO_FAILED = gpuPhoto("saveFailed");
 
     private Key() {
     }
@@ -753,7 +802,7 @@ public final class PointsOfViewController {
     }
   }
 
-  /** One batch, from Render… to its end; on the event thread, but for what the worker reads (final). */
+  /** One batch, from Render… to its end; on the event thread, but for what the worker reads (final, volatile). */
   private static final class Batch {
     final long startNanos;
     final RendererHold hold;
@@ -762,11 +811,11 @@ public final class PointsOfViewController {
     /** Every view's options: the size asked for, the quality, Ceiling lights and brightness. */
     final ExportOptions options;
     final Path folder;
-    /** Per view, in order: its place in the home's (and the copy's) stored cameras, name, lens and file name. */
+    /** Per view, in order: its place in the home's (and the copy's) stored cameras, name, lens and image file. */
     final List<Integer> places;
     final List<String> names;
     final List<Camera.Lens> lenses;
-    final List<String> files;
+    final List<Path> files;
     // On the event thread only:
     /** The view being rendered or saved. */
     int index;
@@ -775,11 +824,14 @@ public final class PointsOfViewController {
     int saved;
     /** "Name failed: why", one per failed view. */
     final List<String> failures = new ArrayList<String>();
-    /** Stop or close came: nothing more is rendered or saved. */
-    boolean stopRequested;
+    /**
+     * Stop or close came: nothing more is rendered or saved. Written on the event thread; read on the worker too,
+     * before a view's job begins and before an image's write begins.
+     */
+    volatile boolean stopRequested;
 
     Batch(long startNanos, RendererHold hold, HomeSnapshot snapshot, ExportOptions options, Path folder,
-          List<Integer> places, List<String> names, List<Camera.Lens> lenses, List<String> files) {
+          List<Integer> places, List<String> names, List<Camera.Lens> lenses, List<Path> files) {
       this.startNanos = startNanos;
       this.hold = hold;
       this.snapshot = snapshot;
@@ -788,7 +840,7 @@ public final class PointsOfViewController {
       this.places = Collections.unmodifiableList(new ArrayList<Integer>(places));
       this.names = Collections.unmodifiableList(new ArrayList<String>(names));
       this.lenses = Collections.unmodifiableList(new ArrayList<Camera.Lens>(lenses));
-      this.files = Collections.unmodifiableList(new ArrayList<String>(files));
+      this.files = Collections.unmodifiableList(new ArrayList<Path>(files));
     }
   }
 

@@ -154,6 +154,10 @@ Dec 2026.
   the final review.
 - **BL-206** (P3, S): the final review's small items, one clause each (m7, m13, m14, m3, m15, m23, m24, m25, m27, m28,
   m29, m30, m38, m40, m42, m43, m44, m49, and keyboard mnemonics and accessibility names of the new controls).
+- **BL-207** (P3, S): the fix wave's re-review leftovers. `PluginLog.session()` can throw on an unusable
+  `LOCALAPPDATA`, which would skip the new one-line IOException logs' `post(notSent)` or `saveEnded`. A locked
+  `plugin.log.old` lets `plugin.log` grow past 5 MiB. GPU Photo's 12- or 24-hour clock reads the format locale where
+  Create photo reads the default locale. A few failure paths have no test. Found in the re-review of the final fix wave.
 
 ## Suhayb's checklist (P3-1)
 

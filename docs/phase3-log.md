@@ -422,6 +422,56 @@ plugin/tools/windows_test.sh --select PointsOfViewWinTest --timeout 3600
 It writes `plugin/build/windows-out/points-of-view.json`. The next `windows_test.sh` run empties that folder, so copy
 what you keep.
 
+## P3-2: findings
+
+Found while P3-2 was built and reviewed; each is in `docs/backlog.html` with priority and size, slot null (Workflow rule
+2). Dates: 22 Dec 2026.
+
+- **BL-208** (P3, S): batch test gaps: the support window's held folder, a held job that fails to start, a hold after
+  the client closed, the test fakes' handling of a hold, three `JobRun` paths, the controller's invalid-path branch,
+  `PointsOfViewAction.execute()` (the checklist covers it), the “View N” name, and no floor on the GPU test's mean
+  luma (no cited value exists).
+- **BL-209** (P3, S): file names on Windows that `ViewFiles` does not handle: a Greek final sigma in its
+  case-insensitive key, and `COM¹` to `COM³`, `LPT¹` to `LPT³`, `CONIN$` and `CONOUT$`.
+- **BL-210** (P3, S): batch window polish: two log lines on the event thread, the locked size row following the home,
+  SH3D's own folder chooser, the write probe in a create-only folder, a Stop just before an export, previews decoded
+  after close, a deferred slot free not logged.
+- **BL-211** (P3, S): the renderer client's last log notes can land after `close()` has returned.
+- **BL-212** (P3, S): `GpuPhotoDialog`'s constructor does not close the size row if a later step throws.
+- **BL-213** (P3, S): the batch window has no “Render on CPU…”; with no GPU it says so.
+
+## P3-2: the coordinator's rulings
+
+Taken by the coordinator while running the plan (the execution ledger was git-ignored and is deleted), each with what it
+costs if wrong.
+
+- **R1.** Every view's export options carry the asked size; the exporter shapes it per lens, as for GPU Photo, so a
+  Spherical view is 1024 × 512, not shaped twice. Cost if wrong: one test's expectation.
+- **R2.** The batch sets the copy's camera on the worker, then starts the job from there; no `JobRun` change. Cost if
+  wrong: an ordering bug the controller's tests would show.
+- **R3.** `HomeSnapshot.displayName` is public, so the controller and the window name files by one rule. Cost: none.
+- **R4.** The GPU test builds its expected file names with `ViewFiles.names`, not a literal. Cost: none.
+- **R5.** The renderer client's `hold()` is allowed after `close()`; its jobs are then refused as any job is. Cost if
+  wrong: one test.
+- **R6.** Rendering through a released hold throws `IllegalStateException` (a caller's bug, not a user's state). Cost
+  if wrong: a batch bug would show as a logged failure instead of a refusal.
+- **R7.** `JobRun`'s log lines keep GPU Photo's wording (“GPU Photo could not export…”), which its tests pin. Cost if
+  wrong: a batch failure logged under GPU Photo's name.
+- **R8.** A view name whose part before its first dot is a Windows device name (`CON.txt`, `nul .x`) gets a `-` after
+  that part. Cost if wrong: an odd file name for such a view.
+- **R9.** An image write not yet begun when Stop or close comes is skipped; one under way finishes and counts. Cost if
+  wrong: one more or one fewer saved file at a Stop.
+- **R10.** While Suhayb played a game on the machine (22 Dec, the GPU in use), no Windows or GPU work ran; tasks went on
+  headless. Cost: the Windows tests ran late, after the final review.
+- **R11.** The GPU test was written and compiled first and run once the GPU was free. Cost if wrong: a failure found
+  late would have meant fix commits after the review (it passed).
+- **R12.** The records task was split: the records first, the GPU figures and the backlog after the run. Cost: one
+  more records commit.
+- **R13.** The final review's one fix wave took the cheap minors (the write check, a nameless view, the window
+  closing, the worker's name, the test's timeout figures, rewraps); the rest went to the backlog. Cost if wrong: a few
+  lines of churn in reviewed code.
+- **R14.** The backlog items went in grouped (BL-208 to BL-213), all P3 S. Cost if wrong: a regrouping edit.
+
 ## Suhayb's checklist (P3-2)
 
 Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Start → type `cmd` → Enter) and for

@@ -44,9 +44,10 @@ public final class PhotoSettings {
    * The photo height Create photo gives {@code width} under {@code ratio} (AbstractPhotoController:179-187, and
    * :150-156 when the ratio is chosen): {@code width / ratio} rounded with {@code Math.round}, the ratio a
    * {@code float} ({@link AspectRatio#getValue}). The 3D view's ratio is kept as a {@code float} too
-   * ({@link PhotoSize#heightFor}); when the view has no area, SH3D leaves the height alone
-   * (AbstractPhotoController:181), and so does this. {@link AspectRatio#FREE_RATIO} has no value and keeps
-   * {@code height}. A computed height is at least one pixel; a side that is kept is returned as it is.
+   * ({@link PhotoSize#heightFor}); when the view has no proportions ({@link PhotoSize#hasProportions}; SH3D guards
+   * only a view of no height, AbstractPhotoController:181) the height is left alone. {@link AspectRatio#FREE_RATIO}
+   * has no value and keeps {@code height}. A computed height is at least one pixel; a side that is kept is returned as
+   * it is.
    */
   public static int heightFor(AspectRatio ratio, int width, int height, Dimension view3D) {
     if (ratio == AspectRatio.VIEW_3D_RATIO) {
@@ -59,9 +60,10 @@ public final class PhotoSettings {
   /**
    * The photo width Create photo gives {@code height} under {@code ratio} (AbstractPhotoController:211-219):
    * {@code height * ratio} rounded with {@code Math.round}, the ratio a {@code float}; the 3D view's ratio is
-   * {@code (float) width / height} of the view (PhotoPanel:478), and a view with no area leaves the width alone
-   * (AbstractPhotoController:213). {@link AspectRatio#FREE_RATIO} keeps {@code width}. A computed width is at least
-   * one pixel; a side that is kept is returned as it is.
+   * {@code (float) width / height} of the view (PhotoPanel:478), and a view with no proportions leaves the width alone
+   * ({@link PhotoSize#hasProportions}; SH3D guards only a view of no height, AbstractPhotoController:213).
+   * {@link AspectRatio#FREE_RATIO} keeps {@code width}. A computed width is at least one pixel; a side that is kept is
+   * returned as it is.
    */
   public static int widthFor(AspectRatio ratio, int width, int height, Dimension view3D) {
     if (ratio == AspectRatio.VIEW_3D_RATIO) {

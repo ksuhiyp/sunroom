@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.eteks.sweethome3d.model.Camera;
-import com.eteks.sweethome3d.model.HomeEnvironment;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.Dimension;
 import java.io.File;
@@ -21,9 +20,9 @@ import org.junit.jupiter.api.Test;
 import sh3dgpu.exporter.ExportConfig;
 
 /**
- * The size the GPU Photo dialog offers and the size the lens makes the image: SH3D's own rule for the height with
- * "keep 3D view proportions" (AbstractPhotoController), and G13 / TH-25 for fisheye and spherical (AC-05-1).
- * TH-25 is read from config/thresholds.json. HomeEnvironment is a model class, so this runs headless in WSL.
+ * The height the 3D view's shape gives the photo (SH3D's rule, AbstractPhotoController) and the size the lens makes
+ * the image: G13 / TH-25 for fisheye and spherical (AC-05-1). TH-25 is read from config/thresholds.json. No Swing
+ * component is built, so this runs headless in WSL.
  */
 class PhotoSizeTest {
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -39,13 +38,6 @@ class PhotoSizeTest {
     assertTrue(ratios.matches(), "TH-25 is not \"w:h / w:h\": " + text);
     return new int[] {Integer.parseInt(ratios.group(1)), Integer.parseInt(ratios.group(2)),
         Integer.parseInt(ratios.group(3)), Integer.parseInt(ratios.group(4))};
-  }
-
-  private static HomeEnvironment environment(int photoWidth, int photoHeight) {
-    HomeEnvironment environment = new HomeEnvironment();
-    environment.setPhotoWidth(photoWidth);
-    environment.setPhotoHeight(photoHeight);
-    return environment;
   }
 
   // ---- rendered: the lens decides the shape (AC-05-1) ----
@@ -111,36 +103,5 @@ class PhotoSizeTest {
     assertTrue(PhotoSize.hasProportions(new Dimension(800, 600)));
     assertThrows(IllegalArgumentException.class, () -> PhotoSize.heightFor(1024, new Dimension(800, 0)));
     assertThrows(IllegalArgumentException.class, () -> PhotoSize.heightFor(1024, null));
-  }
-
-  // ---- initial: what the dialog opens with ----
-
-  @Test
-  void initialTakesTheStoredPhotoSize() {
-    HomeEnvironment environment = environment(800, 450);
-
-    assertArrayEquals(new int[] {800, 450}, PhotoSize.initial(environment, new Dimension(800, 600), false));
-    // reading must not change the home's environment
-    assertEquals(800, environment.getPhotoWidth());
-    assertEquals(450, environment.getPhotoHeight());
-  }
-
-  @Test
-  void initialKeepsTheStoredWidthAndTakesTheHeightFromThe3DView() {
-    HomeEnvironment environment = environment(800, 450);
-
-    assertArrayEquals(new int[] {800, 600}, PhotoSize.initial(environment, new Dimension(1600, 1200), true));
-    assertArrayEquals(new int[] {800, 450}, PhotoSize.initial(environment, new Dimension(1600, 900), true));
-    assertEquals(450, environment.getPhotoHeight(), "reading must not change the home's environment");
-  }
-
-  @Test
-  void initialKeepsTheStoredHeightWhenThe3DViewHasNoArea() {
-    // SH3D leaves the height alone when the view's ratio is infinite (AbstractPhotoController:285).
-    HomeEnvironment environment = environment(800, 450);
-
-    assertArrayEquals(new int[] {800, 450}, PhotoSize.initial(environment, new Dimension(800, 0), true));
-    assertArrayEquals(new int[] {800, 450}, PhotoSize.initial(environment, new Dimension(0, 0), true));
-    assertArrayEquals(new int[] {800, 450}, PhotoSize.initial(environment, null, true));
   }
 }

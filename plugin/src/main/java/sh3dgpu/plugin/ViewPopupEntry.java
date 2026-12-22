@@ -7,7 +7,9 @@ import com.eteks.sweethome3d.viewcontroller.HomeController;
 import com.eteks.sweethome3d.viewcontroller.HomeView;
 import java.awt.Component;
 import java.awt.event.ActionEvent;
+import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.JComponent;
@@ -17,21 +19,24 @@ import javax.swing.Timer;
 import sh3dgpu.sidecar.PluginLog;
 
 /**
- * "GPU Photo…" in the 3D view's right-click menu (BL-079), as its own group directly above "Export to OBJ format…",
- * with SH3D untouched. SH3D builds that menu in HomePane's constructor and gives it no plug-in hook, so the plug-in
- * reaches into it: it finds the menu on the 3D view component and inserts its item.
+ * "GPU Photo…" and "GPU photos at points of view…" in the 3D view's right-click menu (BL-079, BL-082), as their own
+ * group directly above "Export to OBJ format…", with SH3D untouched. SH3D builds that menu in HomePane's constructor and gives it no plug-in hook, so the plug-in
+ * reaches into it: it finds the menu on the 3D view component and inserts its items.
  *
  * <p>SH3D's menu (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/HomePane.java:3544-3550) ends with a
  * separator, Create photo…, Create photos at points of view…, Create video…, a separator, Export to OBJ format…, and
  * then {@code SwingTools.hideDisabledMenuItems}, a listener that hides each disabled item and each separator with
- * nothing visible between it and the one before when the popup opens. The new item follows the plug-in action's
- * {@code ENABLED}, so a disabled GPU Photo… leaves the menu as it was: its item is hidden, and so is the separator
- * after it. The popup is set on the 3D view component after the items are added (HomePane.java:3555), and the plug-in
+ * nothing visible between it and the one before when the popup opens. Each new item follows its plug-in action's
+ * {@code ENABLED}, so a disabled action's item is hidden (the points-of-view item of a home with no saved views), and
+ * with both disabled so is the separator after them, leaving the menu as it was. The popup is set on the 3D view component after the items are added (HomePane.java:3555), and the plug-in
  * is asked for its actions before or while HomePane is built, so {@link #installLater} tries until the menu is there.
  */
 final class ViewPopupEntry {
-  /** The client property of the item this class adds: how a second install finds it. */
-  static final String CLIENT_PROPERTY = "sunroom.gpuPhoto";
+  /**
+   * The client property of each item this class adds, holding the item's own plug-in action: how a second install
+   * finds them.
+   */
+  static final String CLIENT_PROPERTY = "sunroom.action";
   /** How often, and how many times, {@link #installLater} looks for the menu: 40 tries 250 ms apart, 10 s. */
   private static final int TRIES = 40;
   private static final int INTERVAL_MS = 250;
@@ -52,15 +57,18 @@ final class ViewPopupEntry {
   }
 
   /**
-   * Looks for the 3D view's popup menu every 250 ms, at most 40 times, and installs the item when it is there; no
+   * Looks for the 3D view's popup menu every 250 ms, at most 40 times, and installs the two items when it is there; no
    * menu in the end is no error and no item. On the event thread (the timer's).
    */
-  static void installLater(HomeController homeController, PluginAction action) {
-    installLater(homeController, action, TRIES, INTERVAL_MS);
+  static void installLater(HomeController homeController, PluginAction gpuPhoto, PluginAction pointsOfView) {
+    installLater(homeController, Arrays.asList(gpuPhoto, pointsOfView), TRIES, INTERVAL_MS);
   }
 
-  /** As {@link #installLater(HomeController, PluginAction)}, with the tries and their interval given; the timer. */
-  static Timer installLater(HomeController homeController, PluginAction action, int tries, int intervalMs) {
+  /**
+   * As {@link #installLater(HomeController, PluginAction, PluginAction)}, with the items' actions in order, the tries
+   * and their interval given; the timer.
+   */
+  static Timer installLater(HomeController homeController, List<PluginAction> actions, int tries, int intervalMs) {
     if (homeController == null) {   // a plug-in loaded with no home controller (the integration test's)
       return null;
     }
@@ -69,9 +77,9 @@ final class ViewPopupEntry {
     timer.addActionListener(ev -> {
       boolean done;
       try {
-        done = installNow(homeController, action);
+        done = installNow(homeController, actions);
       } catch (RuntimeException failure) {   // a missing menu entry must never disturb SH3D
-        PluginLog.session().failure("GPU Photo could not add its entry to the 3D view's menu", failure);
+        PluginLog.session().failure("GPU Photo could not add its entries to the 3D view's menu", failure);
         done = true;
       }
       if (done || --left[0] <= 0) {
@@ -82,8 +90,8 @@ final class ViewPopupEntry {
     return timer;
   }
 
-  /** One try: installs the item when the 3D view is a component with a popup menu; returns whether it did. */
-  static boolean installNow(HomeController homeController, PluginAction action) {
+  /** One try: installs the items when the 3D view is a component with a popup menu; returns whether it did. */
+  static boolean installNow(HomeController homeController, List<PluginAction> actions) {
     if (homeController == null) {
       return false;
     }
@@ -92,25 +100,28 @@ final class ViewPopupEntry {
       return false;
     }
     JPopupMenu menu = ((JComponent) view3D).getComponentPopupMenu();
-    return menu != null && install(menu, exportToObj(homeController), action);
+    return menu != null && install(menu, exportToObj(homeController), actions);
   }
 
   /**
-   * Puts the item, then a separator, directly above the Export to OBJ item of {@code menu} (the item of
-   * {@code exportToObj}), or a separator and the item at its end when no item is Export to OBJ. Does nothing when the
-   * item is there already. Returns whether the item is in the menu.
+   * Puts an item for each of {@code actions}, in order, then one separator, directly above the Export to OBJ item of
+   * {@code menu} (the item of {@code exportToObj}), or a separator and the items at its end when no item is Export to
+   * OBJ. Does nothing when the items are there already. Returns whether they are in the menu.
    */
-  static boolean install(JPopupMenu menu, Action exportToObj, PluginAction action) {
+  static boolean install(JPopupMenu menu, Action exportToObj, List<PluginAction> actions) {
     if (!hasItem(menu)) {
-      JMenuItem item = new JMenuItem(new PluginActionAdapter(action));
-      item.putClientProperty(CLIENT_PROPERTY, Boolean.TRUE);
       int exportIndex = indexOfExportToObj(menu, exportToObj);
-      if (exportIndex >= 0) {
-        menu.insert(item, exportIndex);
-        menu.insert(new JPopupMenu.Separator(), exportIndex + 1);
-      } else {
+      if (exportIndex < 0) {
         menu.addSeparator();
-        menu.add(item);
+      }
+      int at = exportIndex >= 0 ? exportIndex : menu.getComponentCount();
+      for (PluginAction action : actions) {
+        JMenuItem item = new JMenuItem(new PluginActionAdapter(action));
+        item.putClientProperty(CLIENT_PROPERTY, action);
+        menu.insert(item, at++);
+      }
+      if (exportIndex >= 0) {
+        menu.insert(new JPopupMenu.Separator(), at);
       }
     }
     return hasItem(menu);

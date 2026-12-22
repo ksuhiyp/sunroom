@@ -8,37 +8,43 @@ import java.awt.EventQueue;
 
 /**
  * Entry point named in ApplicationPlugin.properties. SH3D creates one instance per open
- * home and adds the returned actions to its menus: GPU Photo… and Export Render Scene…. GPU Photo… is also put in the
- * 3D view's right-click menu, above Export to OBJ format… ({@link ViewPopupEntry}, BL-079).
- * When the home closes, SH3D calls {@link #destroy()}, which closes the home's GPU Photo dialog
- * (a running job is stopped, Review Focus 1).
+ * home and adds the returned actions to its menus: GPU Photo…, GPU photos at points of view… and Export Render
+ * Scene…. The first two are also put in the 3D view's right-click menu, above Export to OBJ format…
+ * ({@link ViewPopupEntry}, BL-079, BL-082).
+ * When the home closes, SH3D calls {@link #destroy()}, which closes the home's two windows
+ * (a running job or batch is stopped, Review Focus 1).
  */
 public class GpuRenderPlugin extends Plugin {
   /** Made by the first {@link #getActions()}: SH3D sets the class loader they need after construction. */
   private volatile GpuPhotoAction gpuPhoto;
+  private volatile PointsOfViewAction pointsOfView;
   private volatile PluginAction[] actions;
 
   @Override
   public PluginAction[] getActions() {
     if (actions == null) {
       gpuPhoto = new GpuPhotoAction(this);
-      actions = new PluginAction[] {gpuPhoto, new ExportSceneAction(this)};
-      ViewPopupEntry.installLater(getHomeController(), gpuPhoto);
+      pointsOfView = new PointsOfViewAction(this);
+      actions = new PluginAction[] {gpuPhoto, pointsOfView, new ExportSceneAction(this)};
+      ViewPopupEntry.installLater(getHomeController(), gpuPhoto, pointsOfView);
     }
     return actions.clone();
   }
 
-  /** The home is closing (SH3D 7.6.1 PluginManager:359-368): closes its GPU Photo dialog on the event thread. */
+  /** The home is closing (SH3D 7.6.1 PluginManager:359-368): closes its two windows on the event thread. */
   @Override
   public void destroy() {
-    GpuPhotoAction action = gpuPhoto;
-    if (action == null) {
+    if (actions == null) {
       return;
     }
+    Runnable close = () -> {
+      gpuPhoto.closeDialog();
+      pointsOfView.destroy();
+    };
     if (EventQueue.isDispatchThread()) {
-      action.closeDialog();
+      close.run();
     } else {
-      EventQueue.invokeLater(action::closeDialog);
+      EventQueue.invokeLater(close);
     }
   }
 }

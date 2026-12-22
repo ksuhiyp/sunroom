@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeApplication;
 import com.eteks.sweethome3d.model.HomeRecorder;
@@ -33,6 +34,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import javax.swing.SwingUtilities;
 import javax.swing.undo.UndoableEditSupport;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -44,13 +46,18 @@ import org.junit.jupiter.api.Test;
 class PluginLoadingIT {
   private static final File SH3P = new File(System.getProperty("sunroom.sh3p"));
   private static final String LABELS = "sh3dgpu/plugin/package.properties";
-  /** The classes whose public {@code LABEL_KEYS} list the GPU_PHOTO labels they read (ruling R-T4c). */
+  /** The classes whose public {@code LABEL_KEYS} list the labels they read (ruling R-T4c). */
   private static final List<String> LABEL_READERS =
       Arrays.asList("sh3dgpu.ui.GpuPhotoController", "sh3dgpu.ui.GpuPhotoDialog", "sh3dgpu.ui.SupportWindow",
-          "sh3dgpu.sidecar.Reason");
+          "sh3dgpu.sidecar.Reason", "sh3dgpu.ui.PointsOfViewController", "sh3dgpu.ui.PointsOfViewDialog");
   /** The labels GpuPhotoAction reads itself: its menu properties and why the dialog could not open. */
   private static final List<String> ACTION_LABELS =
       Arrays.asList("GPU_PHOTO.NAME", "GPU_PHOTO.SHORT_DESCRIPTION", "GPU_PHOTO.MENU", "GPU_PHOTO.openFailed");
+  /** The labels PointsOfViewAction reads itself: its menu properties, and the title and text of its error dialog. */
+  private static final List<String> POINTS_OF_VIEW_ACTION_LABELS =
+      Arrays.asList("POINTS_OF_VIEW.NAME", "POINTS_OF_VIEW.SHORT_DESCRIPTION", "POINTS_OF_VIEW.MENU",
+          "POINTS_OF_VIEW.title", "POINTS_OF_VIEW.openFailed", "GPU_PHOTO.unsavedHome");
+  private static final String POINTS_OF_VIEW = "GPU photos at points of view\u2026";
 
   @Test
   @Tag("AC-03-2")
@@ -101,16 +108,47 @@ class PluginLoadingIT {
 
   @Test
   @Tag("AC-03-1")
-  void ac03_1_gpuPhotoAndExportRenderSceneAreInTheToolsMenu() throws Exception {
+  void ac03_1_theActionsAreInTheToolsMenu() throws Exception {
     Plugin plugin = loadPlugin();
 
     List<String> names = new ArrayList<String>();
     for (PluginAction action : plugin.getActions()) {
-      names.add((String) action.getPropertyValue(PluginAction.Property.NAME));
+      String name = (String) action.getPropertyValue(PluginAction.Property.NAME);
+      names.add(name);
       assertEquals("Tools", action.getPropertyValue(PluginAction.Property.MENU), names + " in the Tools menu");
-      assertTrue(action.isEnabled(), "a disabled menu item cannot be used: " + names);
+      // a new home has no saved points of view, the only thing that keeps an item off
+      assertEquals(!POINTS_OF_VIEW.equals(name), action.isEnabled(), "a disabled menu item cannot be used: " + name);
     }
-    assertEquals(Arrays.asList("GPU Photo\u2026", "Export Render Scene\u2026"), names);
+    assertEquals(Arrays.asList("GPU Photo\u2026", POINTS_OF_VIEW, "Export Render Scene\u2026"), names);
+  }
+
+  @Test
+  @Tag("BL-082")
+  void pointsOfViewIsEnabledExactlyWhileTheHomeHasSavedViews() throws Exception {
+    Home home = new Home();
+    Plugin plugin = loadPlugin(home);
+    PluginAction action = plugin.getActions()[1];
+    assertEquals(POINTS_OF_VIEW, action.getPropertyValue(PluginAction.Property.NAME));
+    assertFalse(action.isEnabled(), "no saved views");
+
+    home.setStoredCameras(Collections.singletonList(home.getObserverCamera().clone()));
+    assertTrue(action.isEnabled(), "a view was saved");
+    home.setStoredCameras(Collections.<Camera>emptyList());
+    assertFalse(action.isEnabled(), "the last view was deleted");
+
+    plugin.destroy();   // what SH3D does when the home is closed
+    SwingUtilities.invokeAndWait(() -> { });   // destroy() posts its work to the event thread
+    home.setStoredCameras(Collections.singletonList(home.getObserverCamera().clone()));
+    assertFalse(action.isEnabled(), "a closed home is no longer followed");
+  }
+
+  @Test
+  @Tag("BL-082")
+  void pointsOfViewIsEnabledAtOnceForAHomeWithSavedViews() throws Exception {
+    Home home = new Home();
+    home.setStoredCameras(Collections.singletonList(home.getObserverCamera().clone()));
+
+    assertTrue(loadPlugin(home).getActions()[1].isEnabled());
   }
 
   @Test
@@ -130,23 +168,29 @@ class PluginLoadingIT {
         missing.add("GpuPhotoAction: " + key);
       }
     }
+    for (String key : POINTS_OF_VIEW_ACTION_LABELS) {
+      if (!labels.containsKey(key)) {
+        missing.add("PointsOfViewAction: " + key);
+      }
+    }
     assertEquals(Collections.emptyList(), missing, "labels read but missing from package.properties");
   }
 
   @Test
-  void packagePropertiesHoldsNoGpuPhotoLabelThatNothingReads() throws Exception {
+  void packagePropertiesHoldsNoLabelThatNothingReads() throws Exception {
     Set<String> read = new HashSet<String>(ACTION_LABELS);
+    read.addAll(POINTS_OF_VIEW_ACTION_LABELS);
     for (List<String> keys : labelKeysOfTheSh3p().values()) {
       read.addAll(keys);
     }
     List<String> unread = new ArrayList<String>();
     for (String key : readLabels().stringPropertyNames()) {
-      if (key.startsWith("GPU_PHOTO.") && !read.contains(key)) {
+      if ((key.startsWith("GPU_PHOTO.") || key.startsWith("POINTS_OF_VIEW.")) && !read.contains(key)) {
         unread.add(key);
       }
     }
     Collections.sort(unread);
-    assertEquals(Collections.emptyList(), unread, "GPU_PHOTO labels nothing reads (Phase 0 leftovers?)");
+    assertEquals(Collections.emptyList(), unread, "GPU_PHOTO and POINTS_OF_VIEW labels nothing reads");
   }
 
   @Test
@@ -183,8 +227,11 @@ class PluginLoadingIT {
 
   /** The plugin as SH3D makes it for one open home, its classes loaded out of the .sh3p. */
   private static Plugin loadPlugin() throws IOException {
+    return loadPlugin(new Home());
+  }
+
+  private static Plugin loadPlugin(Home home) throws IOException {
     PluginManager manager = new PluginManager(new URL[] {SH3P.toURI().toURL()});
-    Home home = new Home();
     HomeApplication application = new MinimalApplication();
     application.addHome(home);
 

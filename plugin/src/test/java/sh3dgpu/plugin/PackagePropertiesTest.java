@@ -30,7 +30,7 @@ import sh3dgpu.ui.SupportWindow;
 /**
  * {@code package.properties} against the code that reads it, both ways: every text the code asks for is in the file,
  * and the file holds nothing no code asks for. Each reader lists the keys it reads in a {@code LABEL_KEYS} (the
- * controller, the dialog, its Support file window, {@link Reason}, the two actions, and the points-of-view batch and
+ * controller, the dialog, its Support file window, {@link Reason}, the three actions, and the points-of-view batch and
  * its window). A sentence the plugin composes is a key with its figures as parameters, so a text never moved into the
  * file, or left there unused, is a defect.
  */
@@ -67,6 +67,7 @@ class PackagePropertiesTest {
     addMissing(missing, "ExportSceneAction", ExportSceneAction.LABEL_KEYS);
     addMissing(missing, "PointsOfViewController", PointsOfViewController.LABEL_KEYS);
     addMissing(missing, "PointsOfViewDialog", PointsOfViewDialog.LABEL_KEYS);
+    addMissing(missing, "PointsOfViewAction", PointsOfViewAction.LABEL_KEYS);
 
     assertEquals(Collections.emptyList(), missing, "texts asked for and missing from package.properties");
   }
@@ -81,6 +82,7 @@ class PackagePropertiesTest {
     asked.addAll(GpuPhotoAction.LABEL_KEYS);
     asked.addAll(PointsOfViewController.LABEL_KEYS);
     asked.addAll(PointsOfViewDialog.LABEL_KEYS);
+    asked.addAll(PointsOfViewAction.LABEL_KEYS);
 
     assertEquals(Collections.emptyList(), unused("GPU_PHOTO.", asked),
         "GPU_PHOTO texts in package.properties that no code asks for");
@@ -90,6 +92,7 @@ class PackagePropertiesTest {
   void everyPointsOfViewLabelInTheFileIsAskedFor() {
     Set<String> asked = new HashSet<String>(PointsOfViewController.LABEL_KEYS);
     asked.addAll(PointsOfViewDialog.LABEL_KEYS);
+    asked.addAll(PointsOfViewAction.LABEL_KEYS);
 
     assertEquals(Collections.emptyList(), unused("POINTS_OF_VIEW.", asked),
         "POINTS_OF_VIEW texts in package.properties that no code asks for");

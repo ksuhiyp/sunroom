@@ -20,16 +20,18 @@ import sh3dgpu.sidecar.PluginLog;
 
 /**
  * "GPU Photo…" and "GPU photos at points of view…" in the 3D view's right-click menu (BL-079, BL-082), as their own
- * group directly above "Export to OBJ format…", with SH3D untouched. SH3D builds that menu in HomePane's constructor and gives it no plug-in hook, so the plug-in
- * reaches into it: it finds the menu on the 3D view component and inserts its items.
+ * group directly above "Export to OBJ format…", with SH3D untouched. SH3D builds that menu in HomePane's constructor
+ * and gives it no plug-in hook, so the plug-in reaches into it: it finds the menu on the 3D view component and inserts
+ * its items.
  *
  * <p>SH3D's menu (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/HomePane.java:3544-3550) ends with a
  * separator, Create photo…, Create photos at points of view…, Create video…, a separator, Export to OBJ format…, and
  * then {@code SwingTools.hideDisabledMenuItems}, a listener that hides each disabled item and each separator with
- * nothing visible between it and the one before when the popup opens. Each new item follows its plug-in action's
- * {@code ENABLED}, so a disabled action's item is hidden (the points-of-view item of a home with no saved views), and
- * with both disabled so is the separator after them, leaving the menu as it was. The popup is set on the 3D view component after the items are added (HomePane.java:3555), and the plug-in
- * is asked for its actions before or while HomePane is built, so {@link #installLater} tries until the menu is there.
+ * nothing visible between it and the one before when the popup opens. Each new item follows its plug-in action's {@code
+ * ENABLED}, so a disabled action's item is hidden (the points-of-view item of a home with no saved views), and with
+ * both disabled so is the separator after them, leaving the menu as it was. The popup is set on the 3D view component
+ * after the items are added (HomePane.java:3555), and the plug-in is asked for its actions before or while HomePane is
+ * built, so {@link #installLater} tries until the menu is there.
  */
 final class ViewPopupEntry {
   /**

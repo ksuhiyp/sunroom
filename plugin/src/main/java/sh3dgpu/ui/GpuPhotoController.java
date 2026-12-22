@@ -45,20 +45,19 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  * Swing event thread (G18, AC-05-3), and starts the elapsed clock (ruling R-P3: one clock from the click, export
  * included). The job's own steps are a {@link JobRun}'s, which the points-of-view batch runs too (design P3-2 section
  * 9): on the {@code worker}, a job folder is created ({@link JobFolders}), the snapshot exported into it, and the
- * {@code render} sent, unless Stop came during the export (plan ruling: the export has no cancel hook, so the render
- * is simply not sent). The texts of the renderer (the device line, why it cannot be used, its errors) are
- * {@link RenderTexts}', shared with the batch too. Until the renderer's first {@code status} the line says
- * "Exporting the home…", the
- * renderer's reading of the package included; the {@code status} messages then say loading, using the loaded home (the
- * renderer kept the last job's scene and only re-applies the camera), preparing the GPU or rendering; a job stopped
- * or failing before its first status has none. Each {@code frame}'s preview is decoded on the {@code worker}. The job
- * ends with a {@code done} that ran to its halt ({@code final.png} is read on the {@code worker} and becomes the
- * image), a stopped {@code done} or a stop the renderer did not honour in time (the last decoded preview stays,
- * ruling R-T4a), a renderer {@code error}, or a crash; each ends with a plain message, never a stack trace, and
+ * {@code render} sent, unless Stop came during the export (plan ruling: the export has no cancel hook, so the render is
+ * simply not sent). The texts of the renderer (the device line, why it cannot be used, its errors) are {@link
+ * RenderTexts}', shared with the batch too. Until the renderer's first {@code status} the line says "Exporting the
+ * home…", the renderer's reading of the package included; the {@code status} messages then say loading, using the
+ * loaded home (the renderer kept the last job's scene and only re-applies the camera), preparing the GPU or rendering;
+ * a job stopped or failing before its first status has none. Each {@code frame}'s preview is decoded on the {@code
+ * worker}. The job ends with a {@code done} that ran to its halt ({@code final.png} is read on the {@code worker} and
+ * becomes the image), a stopped {@code done} or a stop the renderer did not honour in time (the last decoded preview
+ * stays, ruling R-T4a), a renderer {@code error}, or a crash; each ends with a plain message, never a stack trace, and
  * Render offered again. After each job, old job folders are pruned on the {@code worker}. While another home's job
  * holds the renderer, Render is disabled and the status line names that home (Review Focus 2). Without a usable
- * renderer, Render stays disabled and the message says why (Review Focus 3); a renderer older than
- * {@link #MIN_RENDERER} is not usable ("update the renderer").
+ * renderer, Render stays disabled and the message says why (Review Focus 3); a renderer older than {@link
+ * #MIN_RENDERER} is not usable ("update the renderer").
  *
  * <p><b>Brightness</b> ({@link #setExposure}, AC-31-2): an offset on the automatic exposure in thirds of an EV, from
  * -3 to 3, kept per home for the SH3D session ({@link ExposureMemory}, never in the home) and carried into each job's
@@ -544,7 +543,8 @@ public final class GpuPhotoController {
       end(Key.DONE, notesText(done.notes()), false);
       retoneIfNeeded();   // the slider moved while the job finished: final.png has an older value (Review Focus 2)
     } else if (linearThere && ended.run.folder() != null) {
-      keepToneFolder(ended.run.folder(), Double.NaN);   // no value is "the same": the re-tone goes whatever the slider says
+      // no value is "the same": the re-tone goes whatever the slider says
+      keepToneFolder(ended.run.folder(), Double.NaN);
       end(Key.DONE, text(Key.FINAL_UNREADABLE, done.png().toString()), true);
       jobMessage = notesText(done.notes());   // what a re-tone that rebuilds the image puts back
       jobError = false;

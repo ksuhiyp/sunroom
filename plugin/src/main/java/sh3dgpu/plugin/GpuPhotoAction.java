@@ -131,10 +131,10 @@ final class GpuPhotoAction extends PluginAction {
   }
 
   /**
-   * The worker every home's GPU Photo and points-of-view controllers share: one thread for the whole session, never shut down, so a job
-   * that outlives its dialog still ends and its folders are pruned (GpuPhotoController's {@code worker}). Made on
-   * first use; a daemon, so it never keeps SH3D from quitting. The controller turns its tasks' failures into
-   * messages; a failure that still escapes one is logged ({@link PluginLog}) and the thread goes on.
+   * The worker every home's GPU Photo and points-of-view controllers share: one thread for the whole session, never
+   * shut down, so a job that outlives its dialog still ends and its folders are pruned (GpuPhotoController's {@code
+   * worker}). Made on first use; a daemon, so it never keeps SH3D from quitting. The controller turns its tasks'
+   * failures into messages; a failure that still escapes one is logged ({@link PluginLog}) and the thread goes on.
    */
   static final class Worker {
     private static final ExecutorService THREAD = Executors.newSingleThreadExecutor(runnable -> {

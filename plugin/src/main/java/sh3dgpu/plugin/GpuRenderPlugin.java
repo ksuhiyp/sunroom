@@ -5,6 +5,7 @@ package sh3dgpu.plugin;
 import com.eteks.sweethome3d.plugin.Plugin;
 import com.eteks.sweethome3d.plugin.PluginAction;
 import java.awt.EventQueue;
+import sh3dgpu.sidecar.PluginLog;
 
 /**
  * Entry point named in ApplicationPlugin.properties. SH3D creates one instance per open
@@ -37,14 +38,22 @@ public class GpuRenderPlugin extends Plugin {
     if (actions == null) {
       return;
     }
-    Runnable close = () -> {
-      gpuPhoto.closeDialog();
-      pointsOfView.destroy();
-    };
+    Runnable close = () -> closeBoth(gpuPhoto::closeDialog, pointsOfView::destroy);
     if (EventQueue.isDispatchThread()) {
       close.run();
     } else {
       EventQueue.invokeLater(close);
+    }
+  }
+
+  /** Runs both, so that a window that fails to close never keeps the other open and its batch running. */
+  static void closeBoth(Runnable first, Runnable second) {
+    for (Runnable close : new Runnable[] {first, second}) {
+      try {
+        close.run();
+      } catch (RuntimeException | Error failure) {
+        PluginLog.session().failure("A Sunroom window could not be closed with its home", failure);
+      }
     }
   }
 }

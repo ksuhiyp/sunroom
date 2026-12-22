@@ -1580,6 +1580,28 @@ class GpuPhotoControllerTest {
     assertFalse(Files.exists(jobsRoot.resolve("old0-20260101-000000")), "the oldest is gone");
   }
 
+  @Test
+  void theShownJobsFolderIsHeldUntilAnotherImageReplacesIt() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent first = render();
+    finish(first, BLUE, 0.0);
+
+    new JobFolders(jobsRoot, 0).prune();
+    assertTrue(Files.isDirectory(first.request.job()), "the shown image's folder is held");
+
+    ScriptedRenderer.Sent second = render();
+    new JobFolders(jobsRoot, 1).prune();   // keeps the running job's folder, the newest
+    assertFalse(Files.exists(first.request.job()), "the next Render released it");
+
+    finish(second, RED, 0.0);
+    new JobFolders(jobsRoot, 0).prune();
+    assertTrue(Files.isDirectory(second.request.job()), "held again");
+
+    onEdt(controller::close);
+    new JobFolders(jobsRoot, 0).prune();
+    assertFalse(Files.exists(second.request.job()), "close released it");
+  }
+
   // ---- labels (R-T4c) ----
 
   @Test

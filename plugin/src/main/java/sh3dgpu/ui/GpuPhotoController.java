@@ -362,6 +362,7 @@ public final class GpuPhotoController {
       }
       job.over = true;
     }
+    JobFolders.release(this);
   }
 
   /**
@@ -809,14 +810,18 @@ public final class GpuPhotoController {
     }
   }
 
-  /** The image shown is {@code folder}'s and has {@code shownEv}: it can be re-toned. */
+  /**
+   * The image shown is {@code folder}'s and has {@code shownEv}: it can be re-toned. The folder is held from the prune.
+   */
   private void keepToneFolder(Path folder, double shownEv) {
+    JobFolders.hold(this, folder);
     toneFolder = folder;
     toneShownEv = shownEv;
   }
 
   /** The image shown is no longer one that can be re-toned; a re-tone still out is ignored when it comes. */
   private void forgetToneFolder() {
+    JobFolders.release(this);
     toneFolder = null;
     retoning = false;
     toneGeneration++;

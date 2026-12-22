@@ -15,19 +15,28 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * GPU Photo's job folders in {@code <Sunroom>/jobs} (plan ruling "Job folders", spec section 9 call 2). Each job gets
  * a new folder {@code <home>-<yyyyMMdd-HHmmss>} ({@link SunroomFolders#createUniqueFolder}) holding the marker file
  * {@value #MARKER}; {@link #prune()} keeps the {@code keep} newest marked folders and deletes the others. Folders
  * without the marker ({@code m2-*}, {@code ac-09-2}, anything the user put there) are never touched.
+ *
+ * <p>A folder an open window still shows is held ({@link #hold}): {@link #prune()} neither deletes nor counts it.
+ * The holds are one set for the SH3D session, shared by every instance, and may be changed from any thread.
  */
 public final class JobFolders {
   /** The file that makes a folder a GPU Photo job, written when the folder is created. */
   public static final String MARKER = ".sunroom-job";
 
   private static final LinkOption[] NO_FOLLOW = {LinkOption.NOFOLLOW_LINKS};
+  /** The folder each holder holds, absolute and normalized; guarded by itself. */
+  private static final Map<Object, Path> HELD = new IdentityHashMap<Object, Path>();
   /**
    * Newest first: by the marker's last-modified time (ruling R-P4: names start with different homes, so name order
    * is not age order), then by folder name, a later name being newer ({@code -2} for a second job in one second).
@@ -84,12 +93,42 @@ public final class JobFolders {
   }
 
   /**
-   * Deletes the marked job folders older than the {@code keep} newest. Never throws: a folder that cannot be read or
-   * deleted (a file held open on Windows) is skipped, and its marker is deleted last, so the next prune tries again.
-   * Links are never followed.
+   * Keeps {@code folder} from every {@link #prune()} while {@code holder} holds it. A holder holds at most one folder:
+   * this one replaces its last. A folder two holders hold stays held until both let go.
+   *
+   * @param holder who shows the folder, told apart by identity
+   * @param folder a job folder, or null to release
+   */
+  public static void hold(Object holder, Path folder) {
+    if (holder == null) {
+      throw new NullPointerException("holder");
+    }
+    synchronized (HELD) {
+      if (folder == null) {
+        HELD.remove(holder);
+      } else {
+        HELD.put(holder, normalized(folder));
+      }
+    }
+  }
+
+  /** {@code holder} holds no folder any more. */
+  public static void release(Object holder) {
+    hold(holder, null);
+  }
+
+  /**
+   * Deletes the marked job folders older than the {@code keep} newest; a held folder is neither deleted nor counted
+   * among them. Never throws: a folder that cannot be read or deleted (a file held open on Windows) is skipped, and
+   * its marker is deleted last, so the next prune tries again. Links are never followed.
    */
   public void prune() {
     List<Job> marked = markedJobs(jobsRoot);
+    Set<Path> held;
+    synchronized (HELD) {
+      held = new HashSet<Path>(HELD.values());
+    }
+    marked.removeIf(job -> held.contains(normalized(job.folder)));
     for (Job old : marked.subList(Math.min(keep, marked.size()), marked.size())) {
       delete(old.folder);
     }
@@ -103,6 +142,10 @@ public final class JobFolders {
   public static Path newest(Path jobsRoot) {
     List<Job> marked = markedJobs(jobsRoot);
     return marked.isEmpty() ? null : marked.get(0).folder;
+  }
+
+  private static Path normalized(Path folder) {
+    return folder.toAbsolutePath().normalize();
   }
 
   /** The marked folders of {@code jobsRoot}, newest first; empty when it is missing or unreadable. */

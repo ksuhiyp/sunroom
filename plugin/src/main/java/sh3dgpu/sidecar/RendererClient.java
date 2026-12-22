@@ -39,7 +39,9 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
 /**
  * The renderer over protocol v1 ({@code docs/protocol-v1.md}): one renderer process at a time, started on first use
  * ({@link #hello()} or {@link #render}), reused while it lives, started again on the next use after it died. One
- * job at a time, whoever asks ({@link #busyOwner()}).
+ * job at a time, whoever asks ({@link #busyOwner()}). A {@link #hold} keeps the job slot for one owner from its taking
+ * to its release, so a series of jobs (a batch of views) runs with no other job between two of them: the slot is then
+ * the hold's, and its jobs take and free only the running job's place in it.
  *
  * <p>Rules (protocol sections 2, 4, 6 and 8): stdin is written as UTF-8, one line per message, by one writer thread;
  * stderr is appended to the log file, where the client also writes what went wrong. A job ends with {@code done};
@@ -84,8 +86,10 @@ public final class RendererClient implements Renderer {
   private boolean closed;
   /** Guarded by {@link #lock}: the renderer process in use, or null when none runs. */
   private Connection connection;
-  /** Guarded by {@link #lock}: the job that holds the slot, or null when it is free. */
+  /** Guarded by {@link #lock}: the job that runs (it has the slot, or runs in the hold's), or null. */
   private Job job;
+  /** Guarded by {@link #lock}: the hold that has the slot, or null; it outlives its jobs. */
+  private Hold hold;
 
   /**
    * A client that has started nothing yet.
@@ -152,10 +156,13 @@ public final class RendererClient implements Renderer {
     if (request == null || owner == null || listener == null) {
       throw new NullPointerException("request, owner and listener are required");
     }
-    Job reserved = new Job(owner, listener, request.job());
+    Job reserved = new Job(owner, listener, request.job(), null);
     synchronized (lock) {
       if (closed) {
         throw closedException();
+      }
+      if (hold != null) {
+        throw new RendererBusyException(hold.owner);
       }
       if (job != null) {
         throw new RendererBusyException(job.owner);
@@ -163,6 +170,39 @@ public final class RendererClient implements Renderer {
       job = reserved;
       postBusyChanged();
     }
+    return send(request, reserved);
+  }
+
+  /**
+   * {@inheritDoc} After {@link #close()} a hold is still taken; its jobs are then refused with
+   * {@link RendererUnavailableException}, as {@link #render} is.
+   */
+  @Override
+  public RendererHold hold(String owner) throws RendererBusyException {
+    if (owner == null) {
+      throw new NullPointerException("owner");
+    }
+    Hold taken = new Hold(owner);
+    synchronized (lock) {
+      if (hold != null) {
+        throw new RendererBusyException(hold.owner);
+      }
+      if (job != null) {
+        throw new RendererBusyException(job.owner);
+      }
+      hold = taken;
+      postBusyChanged();
+    }
+    log("The job slot is held for " + owner);
+    return taken;
+  }
+
+  /**
+   * Sends the job {@code reserved}, which has just taken the slot (or the hold's place in it): waits for the
+   * renderer's hello, starting it if none runs, and queues the {@code render} line. If that fails, the job leaves the
+   * slot before the failure is thrown.
+   */
+  private RenderHandle send(RenderRequest request, Job reserved) {
     try {
       Connection started = awaitHello();
       String line = request.toLine();
@@ -176,13 +216,12 @@ public final class RendererClient implements Renderer {
         reserved.connection = started;
         started.send(line);
       }
-      log("Job for " + owner + ": " + line.trim());
+      log("Job for " + reserved.owner + ": " + line.trim());
       return reserved;
     } catch (RuntimeException | Error failure) {
       synchronized (lock) {
         if (job == reserved) {
-          job = null;
-          postBusyChanged();
+          leaveSlot(reserved);
         }
       }
       throw failure;
@@ -219,7 +258,7 @@ public final class RendererClient implements Renderer {
   @Override
   public String busyOwner() {
     synchronized (lock) {
-      return job != null ? job.owner : null;
+      return hold != null ? hold.owner : job != null ? job.owner : null;
     }
   }
 
@@ -324,9 +363,23 @@ public final class RendererClient implements Renderer {
   /** Called with {@link #lock} held. */
   private void endJob(Job ended, JobOutcome outcome) {
     ended.over = true;
-    job = null;
     post(() -> ended.listener.finished(outcome));
-    postBusyChanged();
+    leaveSlot(ended);
+  }
+
+  /**
+   * The running job {@code left} leaves the slot: a job of its own frees it; a held job leaves it to its hold, or
+   * frees it if the hold was released while the job ran. The busy listeners run when the slot is freed. Called with
+   * {@link #lock} held.
+   */
+  private void leaveSlot(Job left) {
+    job = null;
+    if (left.hold == null) {
+      postBusyChanged();
+    } else if (left.hold.released && hold == left.hold) {
+      hold = null;
+      postBusyChanged();
+    }
   }
 
   /** Called with {@link #lock} held. */
@@ -437,6 +490,8 @@ public final class RendererClient implements Renderer {
   private final class Job implements RenderHandle {
     final String owner;
     final JobListener listener;
+    /** The hold it runs in, or null when it has the slot of its own. */
+    final Hold hold;
     /** The job folder of its {@code render}: a {@code tone} for the running job names it the same way. */
     final Path folder;
     /** Guarded by {@link #lock}: the process the job was sent to; null until {@code render} is queued. */
@@ -449,10 +504,11 @@ public final class RendererClient implements Renderer {
     boolean stopSent;
     long stopDeadline;
 
-    Job(String owner, JobListener listener, Path folder) {
+    Job(String owner, JobListener listener, Path folder, Hold hold) {
       this.owner = owner;
       this.listener = listener;
       this.folder = folder;
+      this.hold = hold;
     }
 
     @Override
@@ -476,6 +532,61 @@ public final class RendererClient implements Renderer {
         }
         connection.send(line);
       }
+    }
+  }
+
+  /** The slot kept for one owner's series of jobs ({@link #hold}). */
+  private final class Hold implements RendererHold {
+    final String owner;
+    /** Guarded by {@link #lock}: {@link #release()} was called; the slot is freed now, or when its job ends. */
+    boolean released;
+
+    Hold(String owner) {
+      this.owner = owner;
+    }
+
+    @Override
+    public String owner() {
+      return owner;
+    }
+
+    @Override
+    public RenderHandle render(RenderRequest request, JobListener listener)
+        throws RendererBusyException, RendererUnavailableException {
+      if (request == null || listener == null) {
+        throw new NullPointerException("request and listener are required");
+      }
+      Job reserved = new Job(owner, listener, request.job(), this);
+      synchronized (lock) {
+        if (released) {
+          throw new IllegalStateException("The renderer hold for " + owner + " was released");
+        }
+        if (closed) {
+          throw closedException();
+        }
+        if (job != null) {   // while the hold has the slot, only its own job can run
+          throw new RendererBusyException(owner);
+        }
+        job = reserved;
+      }
+      return send(request, reserved);
+    }
+
+    @Override
+    public void release() {
+      boolean freed = false;
+      synchronized (lock) {
+        if (released) {
+          return;
+        }
+        released = true;
+        if ((job == null || job.hold != this) && hold == this) {
+          hold = null;
+          postBusyChanged();
+          freed = true;
+        }
+      }
+      log("The hold for " + owner + " is released" + (freed ? "" : ": the slot is freed when its job ends"));
     }
   }
 

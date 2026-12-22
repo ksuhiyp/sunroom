@@ -15,6 +15,7 @@ import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererBusyException;
+import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
@@ -27,7 +28,9 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * it, takes or frees the slot for another home, and answers re-tones. The thread that calls those methods plays the
  * renderer's events thread, as {@code RendererClient} would. Like the client, a job's end frees the slot before
  * {@code finished} is delivered, and the busy listeners run after it. A tone of the running job is recorded on its
- * {@link Sent}, a re-tone of a finished job in {@link #retones}.
+ * {@link Sent}, a re-tone of a finished job in {@link #retones}. A {@link Hold} keeps the slot from its taking to its
+ * release, as the client's does: its jobs neither take nor free it, and one released while its job runs frees it when
+ * the test finishes that job.
  */
 final class ScriptedRenderer implements Renderer {
   final CompletableFuture<Hello> hello = new CompletableFuture<Hello>();
@@ -35,7 +38,9 @@ final class ScriptedRenderer implements Renderer {
   final List<Sent> renders = Collections.synchronizedList(new ArrayList<Sent>());
   /** Every re-tone of a finished job asked for, in order; the test completes each {@link Retone#answer}. */
   final List<Retone> retones = new CopyOnWriteArrayList<Retone>();
-  /** When set, {@link #render} throws it (the slot stays free). */
+  /** Every hold taken, in order. */
+  final List<Hold> holds = new CopyOnWriteArrayList<Hold>();
+  /** When set, {@link #render} and {@link Hold#render} throw it (the slot stays free, or held). */
   volatile RendererUnavailableException unavailableOnRender;
   /** When set, runs inside {@link #render} before it returns: a {@code status} can precede the handle. */
   volatile Consumer<JobListener> duringRender;
@@ -46,14 +51,17 @@ final class ScriptedRenderer implements Renderer {
     final RenderRequest request;
     final String owner;
     final JobListener listener;
+    /** The hold it went through, or null. */
+    final Hold hold;
     volatile int stops;
     /** The exposures sent to the running job, in order. */
     final List<Double> tones = new CopyOnWriteArrayList<Double>();
 
-    Sent(RenderRequest request, String owner, JobListener listener) {
+    Sent(RenderRequest request, String owner, JobListener listener, Hold hold) {
       this.request = request;
       this.owner = owner;
       this.listener = listener;
+      this.hold = hold;
     }
 
     @Override
@@ -64,6 +72,56 @@ final class ScriptedRenderer implements Renderer {
     @Override
     public void tone(double exposureEv) {
       tones.add(exposureEv);
+    }
+  }
+
+  /** A hold the controller took. */
+  final class Hold implements RendererHold {
+    final String owner;
+    /** {@link #release()} was called. */
+    volatile boolean released;
+    /** Guarded by the renderer: a job of this hold was sent and not finished yet. */
+    private boolean jobRunning;
+
+    Hold(String owner) {
+      this.owner = owner;
+    }
+
+    @Override
+    public String owner() {
+      return owner;
+    }
+
+    @Override
+    public RenderHandle render(RenderRequest request, JobListener listener) throws RendererBusyException {
+      synchronized (ScriptedRenderer.this) {
+        if (released) {
+          throw new IllegalStateException("The hold for " + owner + " was released");
+        }
+        if (jobRunning) {
+          throw new RendererBusyException(owner);
+        }
+        if (unavailableOnRender != null) {
+          throw unavailableOnRender;
+        }
+        jobRunning = true;
+      }
+      return send(new Sent(request, owner, listener, this));
+    }
+
+    @Override
+    public void release() {
+      synchronized (ScriptedRenderer.this) {
+        if (released) {
+          return;
+        }
+        released = true;
+        if (jobRunning) {
+          return;   // freed when the test finishes that job
+        }
+        ScriptedRenderer.this.owner = null;
+      }
+      fireBusy();
     }
   }
 
@@ -107,13 +165,30 @@ final class ScriptedRenderer implements Renderer {
       this.owner = owner;
     }
     fireBusy();
-    Sent sent = new Sent(request, owner, listener);
+    return send(new Sent(request, owner, listener, null));
+  }
+
+  private Sent send(Sent sent) {
     renders.add(sent);
     Consumer<JobListener> early = duringRender;
     if (early != null) {
-      early.accept(listener);
+      early.accept(sent.listener);
     }
     return sent;
+  }
+
+  @Override
+  public RendererHold hold(String owner) throws RendererBusyException {
+    Hold taken = new Hold(owner);
+    synchronized (this) {
+      if (this.owner != null) {
+        throw new RendererBusyException(this.owner);
+      }
+      this.owner = owner;
+    }
+    holds.add(taken);
+    fireBusy();
+    return taken;
   }
 
   @Override
@@ -163,13 +238,28 @@ final class ScriptedRenderer implements Renderer {
     last().listener.frame(new Frame(image, seq, samples, target, progress, 0.5 * seq, exposureEv));
   }
 
-  /** Ends the last job: the slot is freed, then {@code finished}, then the busy listeners. */
+  /**
+   * Ends the last job: the slot is freed, then {@code finished}, then the busy listeners. A held job leaves the slot
+   * to its hold, unless the hold was released meanwhile.
+   */
   void finish(JobOutcome outcome) {
+    Sent ended = last();
+    boolean freed;
     synchronized (this) {
-      owner = null;
+      if (ended.hold != null) {
+        ended.hold.jobRunning = false;
+        freed = ended.hold.released;
+      } else {
+        freed = true;
+      }
+      if (freed) {
+        owner = null;
+      }
     }
-    last().listener.finished(outcome);
-    fireBusy();
+    ended.listener.finished(outcome);
+    if (freed) {
+      fireBusy();
+    }
   }
 
   /** A {@code done}; {@code png} is {@code final.png} in the job folder. */

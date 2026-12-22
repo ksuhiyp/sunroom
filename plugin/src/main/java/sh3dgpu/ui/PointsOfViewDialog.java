@@ -197,8 +197,13 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
   /** The controller's message and whether it tells of a failure, as last shown. */
   private String stateMessage;
   private boolean stateError;
-  /** Why Open folder failed, shown under the controller's message until the next Render…; null when it did not. */
+  /**
+   * Why Open folder failed, shown under the controller's message until the next Render… or an Open folder that
+   * succeeds; null when it did not.
+   */
   private String openFolderFailure;
+  /** Counts Open folder's clicks and Render…: only the newest click's outcome changes the message. */
+  private int openFolderAttempt;
   /** The slider is being set by the window itself: the value is not a move of the user's, and is not kept. */
   private boolean settingBrightness;
 
@@ -730,6 +735,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     int minutes = ((Number) minutesSpinner.getValue()).intValue();
     quality.remember(preset, minutes);
     quality.rememberFormat(format);
+    openFolderAttempt++;   // an earlier click's late outcome is about the last batch's folder: it is not shown
     openFolderFailure = null;
     showMessage();
     controller.render(new BatchSettings(ticked, sizeRow.width(), sizeRow.height(), preset, minutes,
@@ -796,34 +802,43 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
 
   /**
    * Opens the last batch's folder in the system's file browser, on a thread of its own (the system may take a moment);
-   * when it cannot, the message says so with the path.
+   * when it cannot, the message says so with the path, and when a later click opens it, that message goes.
    */
   private void openFolder() {
     Path shown = folder;
     if (shown == null) {
       return;
     }
+    int attempt = ++openFolderAttempt;
     Thread thread = new Thread(() -> {
+      String failed;
       try {
         if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-          throw new UnsupportedOperationException("this system cannot open a folder from Java");
+          PluginLog.session().line("GPU photos at points of view could not open " + shown
+              + ": Java cannot open a folder on this system (java.awt.Desktop, Action.OPEN)");
+          failed = text(Key.OPEN_FOLDER_UNSUPPORTED, shown.toString());
+        } else {
+          Desktop.getDesktop().open(shown.toFile());
+          failed = null;
         }
-        Desktop.getDesktop().open(shown.toFile());
       } catch (Throwable failure) {   // no such folder any more, no file browser, a refusal: the user is told
         PluginLog.session().line("GPU photos at points of view could not open " + shown + ": "
             + PluginLog.describe(failure));
-        EventQueue.invokeLater(() -> openFolderFailed(shown, failure));
+        failed = text(Key.OPEN_FOLDER_FAILED, shown.toString(), PluginLog.describe(failure));
       }
+      String outcome = failed;
+      EventQueue.invokeLater(() -> openFolderEnded(attempt, outcome));
     }, "Sunroom open folder");
     thread.setDaemon(true);
     thread.start();
   }
 
-  private void openFolderFailed(Path shown, Throwable failure) {
-    if (closed) {
+  /** An Open folder click ended: its failure is shown, or, when it opened the folder, an earlier failure goes. */
+  private void openFolderEnded(int attempt, String failure) {
+    if (closed || attempt != openFolderAttempt) {   // a newer click or a Render… came since
       return;
     }
-    openFolderFailure = text(Key.OPEN_FOLDER_FAILED, shown.toString(), PluginLog.describe(failure));
+    openFolderFailure = failure;
     showMessage();
   }
 
@@ -1022,6 +1037,8 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     static final String NOT_A_FOLDER = own("notAFolder");
     static final String REPLACE = own("replace");
     static final String OPEN_FOLDER_FAILED = own("openFolderFailed");
+    /** Java cannot open a folder on this system at all: the window's own words, so no Details part. */
+    static final String OPEN_FOLDER_UNSUPPORTED = own("openFolderUnsupported");
 
     static final String DEVICE_LABEL = gpuPhoto("deviceLabel");
     static final String SIZE_LABEL = gpuPhoto("sizeLabel");

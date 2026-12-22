@@ -103,7 +103,8 @@ class PointsOfViewDialogWinTest {
     assertTrue(onEdt(() -> dialog.qualityButton(QualityMemory.DEFAULT_PRESET).isSelected()), "a new user's quality");
     assertFalse(onEdt(() -> dialog.minutesSpinner().isEnabled()), "the minutes are off while Custom is not chosen");
     assertEquals(QualityMemory.DEFAULT_FORMAT, onEdt(() -> dialog.formatList().getSelectedItem()), "PNG at first");
-    assertFalse(onEdt(() -> dialog.ceilingLightsBox().isSelected()), "this home's ceiling light is off");
+    assertTrue(onEdt(() -> dialog.ceilingLightsBox().isSelected()),
+        "a new home's ceiling light is on: SH3D's default colour 0xD0D0D0 (HomeEnvironment:139)");
     assertFalse(onEdt(() -> dialog.fisheyeLine().isVisible()), "no ticked view is a Fisheye");
     assertFalse(onEdt(() -> dialog.stopButton().isEnabled()), "no batch runs");
     assertFalse(onEdt(() -> dialog.openFolderButton().isEnabled()), "no batch has a folder yet");
@@ -116,6 +117,23 @@ class PointsOfViewDialogWinTest {
     });
     assertEquals(-2.0 / GpuPhotoController.EXPOSURE_STEPS_PER_EV, onEdt(() -> ExposureMemory.get(home)), 1e-9,
         "a move is kept for the home, for GPU Photo too");
+  }
+
+  /** Ceiling lights starts unticked when the home's ceiling light colour is 0, as SH3D's photo panel reads it. */
+  @Test
+  void aHomeWithItsCeilingLightOffOpensWithTheBoxUnticked() throws Exception {
+    home = homeWithViews("Villa");
+    onEdt(() -> {
+      home.getEnvironment().setCeillingLightColor(0);
+      home.setModified(false);
+      return null;
+    });
+    dialog = build(home);
+    open(dialog);
+
+    assertFalse(onEdt(() -> dialog.ceilingLightsBox().isSelected()), "a home whose ceiling light colour is 0");
+    assertEquals(0, (int) onEdt(() -> home.getEnvironment().getCeillingLightColor()), "the home is left as it is");
+    assertFalse(onEdt(home::isModified));
   }
 
   @Test
@@ -165,8 +183,13 @@ class PointsOfViewDialogWinTest {
   @Test
   void aSizeChangeIsWrittenIntoTheHome() throws Exception {
     home = homeWithViews("Villa");
+    onEdt(() -> {   // the lens GPU Photo turns its Proportions list off for; each view here has its own lens
+      home.getCamera().setLens(Camera.Lens.SPHERICAL);
+      return null;
+    });
     dialog = build(home);
     open(dialog);
+    assertTrue(onEdt(() -> dialog.proportionsList().isEnabled()), "the list is on with the home's camera Spherical");
 
     onEdt(() -> {
       dialog.widthSpinner().setValue(1280);
@@ -182,7 +205,12 @@ class PointsOfViewDialogWinTest {
 
     assertSame(AspectRatio.RATIO_4_3, onEdt(() -> home.getEnvironment().getPhotoAspectRatio()));
     assertEquals(960, (int) onEdt(() -> home.getEnvironment().getPhotoHeight()), "4:3 gives 1280 its 960");
-    assertTrue(onEdt(() -> dialog.proportionsList().isEnabled()), "the list is never off for a lens here");
+    onEdt(() -> {
+      home.getCamera().setLens(Camera.Lens.FISHEYE);
+      return null;
+    });
+    assertTrue(onEdt(() -> dialog.proportionsList().isEnabled()),
+        "the list is never off for the home camera's lens, here a Fisheye set while the window is open");
   }
 
   /** Design section 5.2: opening the window writes nothing into the home, its photo settings or its views. */

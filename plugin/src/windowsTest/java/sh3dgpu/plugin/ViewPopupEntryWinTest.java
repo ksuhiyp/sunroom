@@ -44,9 +44,11 @@ import sh3dgpu.ui.GpuPhotoDialog;
  * GPU Photo… in the 3D view's right-click menu of SH3D's real HomePane (BL-079), built through the plug-in machinery
  * as SH3D builds it: {@code PluginManager}, {@code HomePluginController}, {@code SwingViewFactory}. The plug-in's
  * first {@code getActions()} starts the timer that finds the menu; the home's view is built after it, so the first
- * tries find no menu. Opening the dialog reads the user's own Sunroom folder nowhere: {@code tools/windows_test.sh}
- * sets {@code sunroom.jobs} and {@code sunroom.settings} to the stage folder, and the test asserts it. A click does
- * not render, so no job folder is written at all.
+ * tries find no menu. Opening the dialog writes no job folder, remembered quality or {@code plugin.log} into the
+ * user's own Sunroom folder: {@code tools/windows_test.sh} sets {@code sunroom.jobs} and {@code sunroom.settings} to
+ * the stage folder, and the test asserts it. A click does not render, so no job folder is written at all. It is not
+ * all of the folder: the dialog's renderer client appends to the user's real {@code renderer-stderr.log} and a Support
+ * file window would read the real {@code logs} folder (BL-201: no property points those at the stage yet).
  */
 class ViewPopupEntryWinTest {
   /** The wait for the menu: the plug-in's own tries last 10 s. */

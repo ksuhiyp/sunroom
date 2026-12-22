@@ -84,7 +84,11 @@ public final class RendererClient implements Renderer {
   private final Object lock = new Object();
   /** Guarded by {@link #lock}: after {@link #close()} nothing starts. */
   private boolean closed;
-  /** Guarded by {@link #lock}: the renderer process in use, or null when none runs. */
+  /**
+   * Guarded by {@link #lock}: the renderer process last started, or null before the first; once it has
+   * ended ({@code Connection.ended}) none runs, and the next use starts another. It is kept after its end so that
+   * {@link #close()} can wait for that end to be logged.
+   */
   private Connection connection;
   /** Guarded by {@link #lock}: the job that runs (it has the slot, or runs in the hold's), or null. */
   private Job job;
@@ -279,8 +283,9 @@ public final class RendererClient implements Renderer {
   /**
    * Ends the session: sends {@code bye} (a running job stops and its {@code done} goes out), waits up to TH-05 for
    * the renderer to exit, kills it otherwise (a running job then ends with {@link JobOutcome.Kind#STOP_TIMEOUT}).
-   * Returns once the process is gone. Afterwards {@link #hello()} and {@link #render} fail with
-   * {@link RendererUnavailableException}. Idempotent: a second call returns at once.
+   * Returns once the process is gone and its end is in the log, also for a process that ended just before (SH3D's
+   * JVM halts after the shutdown hook, which would cut that last line). Afterwards {@link #hello()} and
+   * {@link #render} fail with {@link RendererUnavailableException}. Idempotent: a second call returns at once.
    */
   public void close() {
     Connection running;
@@ -313,7 +318,7 @@ public final class RendererClient implements Renderer {
   public OptionalLong pid() {
     Process process;
     synchronized (lock) {
-      process = connection != null ? connection.process : null;
+      process = connection != null && !connection.ended ? connection.process : null;
     }
     if (process == null) {
       return OptionalLong.empty();
@@ -621,7 +626,7 @@ public final class RendererClient implements Renderer {
       }
     }
 
-    /** Waits until the connection has ended; false if it has not after {@code millis}. */
+    /** Waits until the connection has ended and its end is logged; false if it has not after {@code millis}. */
     boolean awaitEnd(long millis) {
       try {
         return endLatch.await(millis, TimeUnit.MILLISECONDS);
@@ -917,9 +922,6 @@ public final class RendererClient implements Renderer {
         ended = true;
         endReason = killReason != null ? killReason : reason;
         note = "The renderer is gone: " + endReason.english();
-        if (connection == this) {
-          connection = null;
-        }
         outbox.add(END_OF_INPUT);
         hello.completeExceptionally(new RendererUnavailableException(endReason));
         if (!retones.isEmpty()) {
@@ -936,12 +938,12 @@ public final class RendererClient implements Renderer {
           endJob(job, outcome);
         }
       }
-      endLatch.countDown();
       Process running = process;
       if (running != null && running.isAlive()) {
         running.destroyForcibly();
       }
       log(note);
+      endLatch.countDown();   // last: close() waits for it, so it returns after the note is written
     }
   }
 }

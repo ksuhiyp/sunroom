@@ -860,6 +860,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     String notYet = PhotoSize.rendersAsDefault(lens) ? text(Key.LENS_NOT_YET, text(Key.LENS_NAMES.get(lens))) : "";
     lensNotYet.setText(orBlank(notYet));
     lensNotYet.setToolTipText(notYet.isEmpty() ? null : notYet);   // cut with an ellipsis in a narrow dialog
+    if (lensNotYet.isVisible() == notYet.isEmpty()) {
+      lensNotYet.setVisible(!notYet.isEmpty());   // hidden, its row has no height: no blank gap under Size (F2)
+      getRootPane().revalidate();
+    }
   }
 
   private void chooseAndSave() {
@@ -1113,6 +1117,11 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   /** The line under the size row, blank (a space) when the lens is rendered as it is. */
   String lensNotYetText() {
     return lensNotYet.getText();
+  }
+
+  /** Whether the line under the size row is shown: only for a lens that is rendered as the Default one. */
+  boolean lensNotYetShown() {
+    return lensNotYet.isVisible();
   }
 
   /** Whether the lens line is wide enough for its text, that is not cut with an ellipsis. */

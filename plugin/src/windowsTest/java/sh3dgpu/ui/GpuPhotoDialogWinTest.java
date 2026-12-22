@@ -773,8 +773,10 @@ class GpuPhotoDialogWinTest {
       });
       String line = onEdt(() -> dialog.lensNotYetText());
       if (lens != Camera.Lens.FISHEYE) {
-        assertEquals(" ", line, lens.name() + " leaves the line blank (not empty: the row keeps its height)");
+        assertEquals(" ", line, lens.name() + " leaves the line blank");
+        assertFalse(onEdt(() -> dialog.lensNotYetShown()), lens.name() + " hides it: no blank gap under Size (F2)");
       } else {
+        assertTrue(onEdt(() -> dialog.lensNotYetShown()), "the Fisheye shows it");
         assertEquals(MessageFormat.format(LABELS.getString("GPU_PHOTO.lensNotYet"), "Fisheye"), line, lens.name());
         assertTrue(line.startsWith("The Fisheye lens is not rendered yet: "), line);
         assertTrue(onEdt(() -> dialog.lensNotYetFits()), "the line is not cut off in the dialog: " + line);

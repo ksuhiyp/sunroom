@@ -108,6 +108,52 @@ class PluginLogTest {
     assertDoesNotThrow(() -> log.failure("context", new IOException("x")));
   }
 
+  /** The log is called from catch blocks that must still reach the user: building a failure's text cannot throw (m32). */
+  @Test
+  void aFailureWhoseTextCannotBeBuiltIsLoggedWithoutItsTraceAndNeverThrows() throws IOException {
+    Path file = folder.resolve(PluginLog.FILE_NAME);
+    PluginLog log = new PluginLog(file);
+    assertDoesNotThrow(() -> log.failure("the context", new HostileMessage()));
+    assertDoesNotThrow(() -> log.failure("an error while formatting", new Error() {
+      private static final long serialVersionUID = 1L;
+
+      @Override
+      public String toString() {
+        throw new OutOfMemoryError("toString throws");
+      }
+    }));
+    log.line("after");
+
+    String text = read(file);
+    assertTrue(text.contains("the context"), "the context is kept: " + text);
+    assertTrue(text.contains("an error while formatting"), text);
+    assertTrue(text.contains("trace could not be written"), "and says why there is no trace: " + text);
+    assertTrue(text.trim().endsWith("after"), "the log goes on: " + text);
+  }
+
+  @Test
+  void describingAFailureWhoseMessageThrowsNamesItsClass() {
+    assertEquals("HostileMessage", PluginLog.describe(new HostileMessage()));
+  }
+
+  /** The move to plugin.log.old fails (a program holds the old file): the entry is still written, here, and later ones. */
+  @Test
+  void aFailedRotationKeepsAppendingToTheCurrentLog() throws IOException {
+    Path file = folder.resolve(PluginLog.FILE_NAME);
+    Path old = Files.createDirectory(folder.resolve("plugin.log.old"));   // a folder with a file in it: no move onto it
+    Files.write(old.resolve("held"), new byte[] {1});
+    PluginLog log = new PluginLog(file, 100);
+
+    log.failure("first", new IOException("one"));   // over the limit from now on
+    log.failure("second", new IOException("two"));
+    log.line("third");
+
+    String text = read(file);
+    assertTrue(text.contains("first") && text.contains("second") && text.trim().endsWith("third"),
+        "every entry is in the current log: " + text);
+    assertTrue(Files.isDirectory(old), "the old log place was not touched");
+  }
+
   @Test
   void theLogIsInTheSettingsFolderWhenThePropertyNamesOneElseInTheLogsFolder() {
     Map<String, String> windows = new HashMap<String, String>();
@@ -146,6 +192,16 @@ class PluginLogTest {
         PluginLog.describe(new IOException("There is not enough space on the disk")));
     assertEquals("IllegalStateException", PluginLog.describe(new IllegalStateException()));
     assertEquals("IllegalStateException", PluginLog.describe(new IllegalStateException("  ")));
+  }
+
+  /** A failure whose message cannot be read: what a bug in a library's exception, or a closed resource, can look like. */
+  private static final class HostileMessage extends IllegalArgumentException {
+    private static final long serialVersionUID = 1L;
+
+    @Override
+    public String getMessage() {
+      throw new IllegalStateException("getMessage throws");
+    }
   }
 
   private static void restore(String before) {

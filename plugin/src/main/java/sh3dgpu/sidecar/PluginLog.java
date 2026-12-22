@@ -21,10 +21,12 @@ import java.util.Map;
  * failure adds its stack trace. The renderer client keeps its own log ({@code renderer-stderr.log}, with the
  * renderer's stderr); this one is for the plugin's Java.
  *
- * <p>Neither {@link #failure} nor {@link #line} ever throws: a log that cannot be written is not worth failing for,
- * and these are called from error paths. A log over {@link #MAX_BYTES} moves to {@code plugin.log.old}, which it
- * replaces, before the next write, so the two files together stay near twice the limit. Lines are written in the
- * order the calls come, whichever thread they come from.
+ * <p>Neither {@link #failure} nor {@link #line} ever throws (an {@link Error} such as running out of memory included,
+ * while the entry is being built too): a log that cannot be written is not worth failing for, and these are called
+ * from error paths that must go on to tell the user. A log over {@link #MAX_BYTES} moves to {@code plugin.log.old},
+ * which it replaces, before the next write, so the two files together stay near twice the limit; when that move fails
+ * (a program holds the old file) the entry is appended to the current log all the same, and the move is tried again at
+ * the next. Lines are written in the order the calls come, whichever thread they come from.
  */
 public final class PluginLog {
   /** The log's name; its folder is {@link #fileFor}'s. */
@@ -74,41 +76,78 @@ public final class PluginLog {
 
   /**
    * A failure's message for the user, without a stack trace: its message, or its class's simple name when it has
-   * none. What the dialogs show after {@code Details:}; the whole trace goes to {@link #failure}.
+   * none or cannot be read. What the dialogs show after {@code Details:}; the whole trace goes to {@link #failure}.
    */
   public static String describe(Throwable failure) {
-    String text = failure.getMessage();
+    String text;
+    try {
+      text = failure.getMessage();
+    } catch (Throwable unreadable) {   // an exception whose own message cannot be read is still a failure to tell
+      text = null;
+    }
     return text != null && !text.trim().isEmpty() ? text : failure.getClass().getSimpleName();
   }
 
-  /** Appends the time, {@code context} (what the plugin was doing, in English) and {@code failure}'s stack trace. */
+  /**
+   * Appends the time, {@code context} (what the plugin was doing, in English) and {@code failure}'s stack trace; when
+   * the trace cannot be built (a failure whose message or {@code toString} throws, or no memory to format it) the
+   * context goes in with a line saying so. Never throws.
+   */
   public void failure(String context, Throwable failure) {
-    StringBuilder text = new StringBuilder(String.valueOf(context));
-    if (failure != null) {
-      StringWriter trace = new StringWriter();
-      failure.printStackTrace(new PrintWriter(trace));
-      text.append(System.lineSeparator()).append(trace.toString().trim());
+    try {
+      StringBuilder text = new StringBuilder(String.valueOf(context));
+      if (failure != null) {
+        text.append(System.lineSeparator()).append(trace(failure));
+      }
+      line(text.toString());
+    } catch (Throwable unloggable) {
+      // out of memory while joining the text: the log is the last resort, and a caller must go on
     }
-    line(text.toString());
   }
 
-  /** Appends the time and {@code text}, one line (a text of several lines is kept as it is). */
+  private static String trace(Throwable failure) {
+    try {
+      StringWriter trace = new StringWriter();
+      failure.printStackTrace(new PrintWriter(trace));
+      return trace.toString().trim();
+    } catch (Throwable unbuildable) {
+      return failure.getClass().getName() + " (its trace could not be written)";
+    }
+  }
+
+  /** Appends the time and {@code text}, one line (a text of several lines is kept as it is). Never throws. */
   public void line(String text) {
-    String entry = LocalDateTime.now().format(TIME) + " " + text + System.lineSeparator();
-    synchronized (WRITE_LOCK) {
-      try {
-        Path folder = file.toAbsolutePath().getParent();
-        if (folder != null) {
-          Files.createDirectories(folder);
-        }
-        if (Files.isRegularFile(file) && Files.size(file) > maxBytes) {
-          Files.move(file, file.resolveSibling(file.getFileName() + OLD_SUFFIX), StandardCopyOption.REPLACE_EXISTING);
-        }
-        Files.write(file, entry.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE,
-            StandardOpenOption.APPEND);
-      } catch (IOException | RuntimeException unwritable) {
-        // no place to say so: the log is the last resort
+    try {
+      String entry = LocalDateTime.now().format(TIME) + " " + text + System.lineSeparator();
+      synchronized (WRITE_LOCK) {
+        append(entry);
       }
+    } catch (Throwable unloggable) {
+      // no memory to build the entry: the log is the last resort
+    }
+  }
+
+  private void append(String entry) {
+    try {
+      Path folder = file.toAbsolutePath().getParent();
+      if (folder != null) {
+        Files.createDirectories(folder);
+      }
+      rotate();
+      Files.write(file, entry.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    } catch (IOException | RuntimeException unwritable) {
+      // no place to say so: the log is the last resort
+    }
+  }
+
+  /** Moves a log over the limit aside; a move that fails leaves it, to be appended to and moved at the next write. */
+  private void rotate() {
+    try {
+      if (Files.isRegularFile(file) && Files.size(file) > maxBytes) {
+        Files.move(file, file.resolveSibling(file.getFileName() + OLD_SUFFIX), StandardCopyOption.REPLACE_EXISTING);
+      }
+    } catch (IOException | RuntimeException unmovable) {
+      // keep appending to the current file: losing a failure's entry is worse than a log a little over its limit
     }
   }
 }

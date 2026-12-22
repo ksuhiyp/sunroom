@@ -31,16 +31,11 @@ import java.beans.PropertyChangeListener;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.text.DateFormat;
 import java.text.MessageFormat;
 import java.text.ParseException;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
-import java.util.GregorianCalendar;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -151,12 +146,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       HomeEnvironment.Property.PHOTO_HEIGHT, HomeEnvironment.Property.PHOTO_ASPECT_RATIO};
   /** What the dialog follows of each camera: the time it shows and the lens that locks the proportions. */
   private static final Camera.Property[] CAMERA_PROPERTIES = {Camera.Property.TIME, Camera.Property.LENS};
-  /**
-   * Where English is read with a 12-hour clock: Create photo's list, sorted for a binary search
-   * (vendor/SweetHome3D-7.6.1-src/src/com/eteks/sweethome3d/swing/PhotoPanel.java:312-330).
-   */
-  private static final String[] TWELVE_HOUR_COUNTRIES = {"AU", "BD", "CA", "CO", "EG", "HN", "JO", "MX", "MY", "NI",
-      "NZ", "PH", "PK", "SA", "SV", "US", "VE"};
   /** The folder of this session's last Save…, where the next one starts; null before the first. */
   private static volatile File lastSaveFolder;
 
@@ -284,10 +273,11 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       }
     });
     proportionsList.setMaximumSize(proportionsList.getPreferredSize());
-    String timePattern = timePattern();
-    dateSpinner = dateTimeSpinner(datePattern());
+    Locale format = Locale.getDefault(Locale.Category.FORMAT);
+    String timePattern = PhotoDateTime.timePattern(format);
+    dateSpinner = dateTimeSpinner(PhotoDateTime.datePattern(format));
     timeSpinner = dateTimeSpinner(timePattern);
-    secondsShown = timePattern.indexOf('s') >= 0;
+    secondsShown = PhotoDateTime.showsSeconds(timePattern);
     ButtonGroup quality = new ButtonGroup();
     for (Map.Entry<String, String> preset : Key.QUALITIES.entrySet()) {
       JRadioButton button = new JRadioButton(text(preset.getValue()), preset.getKey().equals(memory.preset()));
@@ -562,24 +552,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     return spinner;
   }
 
-  /** Create photo's date pattern: the machine's short date with a four-digit year (PhotoPanel:300-303). */
-  private static String datePattern() {
-    String pattern = ((SimpleDateFormat) DateFormat.getDateInstance(DateFormat.SHORT)).toPattern();
-    return pattern.indexOf("yyyy") == -1 ? pattern.replace("yy", "yyyy") : pattern;
-  }
-
-  /**
-   * Create photo's time pattern: the machine's short time, except that English takes the United States' 12-hour clock
-   * in {@link #TWELVE_HOUR_COUNTRIES} and the United Kingdom's 24-hour clock elsewhere (PhotoPanel:331-341).
-   */
-  private static String timePattern() {
-    Locale locale = Locale.getDefault();
-    DateFormat format = !"en".equals(locale.getLanguage()) ? DateFormat.getTimeInstance(DateFormat.SHORT)
-        : DateFormat.getTimeInstance(DateFormat.SHORT,
-            Arrays.binarySearch(TWELVE_HOUR_COUNTRIES, locale.getCountry()) >= 0 ? Locale.US : Locale.UK);
-    return ((SimpleDateFormat) format).toPattern();
-  }
-
   /** Keeps a label as wide as {@code widest}, so the progress bar does not twitch as its numbers change. */
   private static void fixWidth(JLabel label, String widest) {
     label.setText(widest);
@@ -765,7 +737,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       return;
     }
     int[] edited = spinnerDateTime();
-    if (sameShownFields(edited, shownDateTime)) {
+    if (PhotoDateTime.sameShownFields(edited, shownDateTime, secondsShown)) {
       return;
     }
     writeToHome(() -> PhotoSettings.writeTime(home, PhotoSettings.cameraTime(edited[0], edited[1], edited[2], edited[3],
@@ -1050,18 +1022,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
    * month 1-12, day} of the date spinner, {hour, minute, second} of the time spinner.
    */
   private int[] spinnerDateTime() {
-    Calendar date = new GregorianCalendar();
-    date.setTime((Date) dateSpinner.getValue());
-    Calendar time = new GregorianCalendar();
-    time.setTime((Date) timeSpinner.getValue());
-    return new int[] {date.get(Calendar.YEAR), date.get(Calendar.MONTH) + 1, date.get(Calendar.DAY_OF_MONTH),
-        time.get(Calendar.HOUR_OF_DAY), time.get(Calendar.MINUTE), time.get(Calendar.SECOND)};
-  }
-
-  /** Whether two {@link #spinnerDateTime} values agree on every field the spinners show. */
-  private boolean sameShownFields(int[] one, int[] other) {
-    int shown = secondsShown ? 6 : 5;
-    return Arrays.equals(Arrays.copyOf(one, shown), Arrays.copyOf(other, shown));
+    return PhotoDateTime.fields((Date) dateSpinner.getValue(), (Date) timeSpinner.getValue(), TimeZone.getDefault());
   }
 
   /** The list's name for proportions: Create photo's, or the value's own name for a later SH3D's. */

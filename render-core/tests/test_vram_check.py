@@ -2,6 +2,8 @@
 """vram_check (P3-3 Task 3, AC-09-2, AC-09-3, AC-22-1): the memory model, the package's pre-scan, the texture plan and the
 size that fits. Pure: no LuxCore, no GPU."""
 import io
+import struct
+import zlib
 
 import pytest
 from PIL import Image
@@ -17,6 +19,9 @@ M = vram_check.MemoryModel(
     bytes_per_triangle=100, build_triangle_factor=1.5, reserve_mb=256, reserve_share=0.05, texture_floor_px=512,
     assumed_in_use_mb=1500, free_round_mb=256,
     texture_bytes_per_texel={"L": 1, "LA": 2, "RGB": 3, "RGBA": 4, "P": 3, "CMYK": 3, "I;16": 4})
+
+
+TABLE = M.texture_bytes_per_texel
 
 
 def tex(index, width, height, bytes_per_texel):
@@ -117,6 +122,13 @@ def test_free_memory_without_nvidia_smi_uses_the_assumed_figure():
     assert result.others_mb == 1500
 
 
+def test_a_card_smaller_than_the_assumed_figure_has_nothing_free():
+    result = vram_check.check(M, scan_of(), 1024, 768, total_mb=1024, used_mb=None, own_mb=0)
+    assert (result.free_mb, result.others_mb) == (0, 1024)
+    assert result.refused and result.fits is None
+    assert min(result.need_mb, result.predicted_mb, result.free_mb, result.others_mb) >= 0
+
+
 def test_AC_09_2_a_job_that_cannot_fit_is_refused_with_a_size_that_would():
     result = vram_check.check(M, scan_of(textures=()), 8192, 6144, total_mb=4096, used_mb=0, own_mb=0)
     assert result.refused and result.fits == (7280, 5460) and result.need_mb > result.free_mb
@@ -139,10 +151,24 @@ def test_stop_within_adds_each_term():
 
 # ---------------------------------------------------------------------------------------------------------- the pre-scan
 
-def image_bytes(mode, size=(2, 2), kind="PNG"):
+def image_bytes(mode, size=(2, 2), kind="PNG", **save):
     out = io.BytesIO()
-    Image.new(mode, size).save(out, format=kind)
+    Image.new(mode, size).save(out, format=kind, **save)
     return out.getvalue()
+
+
+def png16(colour_type, size=(2, 2)):
+    """A 16-bit PNG of IHDR colour type `colour_type` (0 grey, 2 RGB, 4 grey-alpha, 6 RGBA), written by hand: Pillow
+    writes 16-bit grey only."""
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}[colour_type]
+    width, height = size
+    rows = b"".join(b"\0" + bytes(2 * channels * width) for _ in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 16, colour_type, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 GLASS = {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1}}}
@@ -183,27 +209,44 @@ def test_the_prescan_counts_each_image_mode(tmp_path):
               image_bytes("RGBA", (4, 1)), image_bytes("I;16", (1, 2)), image_bytes("CMYK", (8, 8), "JPEG"),
               image_bytes("1", (2, 2))]  # a mode the table does not hold
     raw = package(tmp_path, images=images, materials=[{"texture": i} for i in range(len(images))])
-    scan = vram_check.scan_package(raw, denoise=False)
+    scan = vram_check.scan_package(raw, denoise=False, bytes_per_texel=TABLE)
     assert [(t.index, t.width, t.height, t.bytes_per_texel) for t in scan.textures] == [
         (0, 1, 1, 1), (1, 2, 1, 2), (2, 3, 1, 3), (3, 4, 1, 4), (4, 1, 2, 4), (5, 8, 8, 3), (6, 2, 2, 4)]
+
+
+def test_the_prescan_counts_16_bit_and_trns_pngs_by_channel(tmp_path):
+    """Rulings R14 and R15: Pillow opens these as narrower modes than LuxCore holds."""
+    images = [png16(0), png16(2), png16(4), png16(6),
+              image_bytes("RGB", transparency=(0, 0, 0)), image_bytes("L", transparency=0),
+              image_bytes("P", transparency=0), image_bytes("P"), png16(2)]
+    materials = [{"texture": i} for i in range(len(images) - 1)] + [{"texture": 8, "alphaMode": "BLEND"}]
+    scan = vram_check.scan_package(package(tmp_path, images=images, materials=materials), False, TABLE)
+    assert [t.bytes_per_texel for t in scan.textures] == [4, 12, 8, 16, 4, 4, 4, 3, 13]  # the last: + its alpha plane
+
+
+def test_a_16_bit_sky_picture_counts_by_channel(tmp_path):
+    scan = vram_check.scan_package(package(tmp_path, sun=True, sky=png16(2, (16, 8))), False, TABLE)
+    assert scan.sky_bytes == 16 * 8 * 12
 
 
 def test_the_prescan_counts_a_named_texture_once_and_its_alpha_plane(tmp_path):
     images = [image_bytes("RGB"), image_bytes("RGBA"), image_bytes("RGB"), image_bytes("RGBA")]
     materials = [{"texture": 0}, {"texture": 0}, {"texture": 1, "alphaMode": "BLEND"}, {"texture": 1},
                  {"texture": 3, "alphaMode": "MASK"}]  # texture 2 is named by no material
-    scan = vram_check.scan_package(package(tmp_path, images=images, materials=materials, drawn=[0]), denoise=False)
+    scan = vram_check.scan_package(package(tmp_path, images=images, materials=materials, drawn=[0]), False, TABLE)
     assert [(t.index, t.bytes_per_texel) for t in scan.textures] == [(0, 3), (1, 5), (3, 5)]
 
 
 def test_the_prescan_counts_the_triangles_of_every_drawn_node(tmp_path):
     raw = package(tmp_path, drawn=[0, 0, 0])
-    assert vram_check.scan_package(raw, denoise=False).triangles == 6
+    assert vram_check.scan_package(raw, denoise=False, bytes_per_texel=TABLE).triangles == 6
 
 
 @pytest.mark.parametrize("fixture, expected", [
     (dict(), {"plain"}),
     (dict(materials=[UNLIT]), {"plain", "unlit"}),
+    (dict(materials=[{**UNLIT, "extras": None}]), {"plain", "unlit"}),  # the loader takes any JSON there
+    (dict(materials=[{**UNLIT, "extras": {"sh3d": "x"}}]), {"plain", "unlit"}),
     (dict(materials=[GLASS]), {"plain", "glass"}),
     (dict(materials=[WINDOW]), {"plain", "glass"}),
     (dict(sun=True, sky=image_bytes("RGB")), {"plain", "sky"}),
@@ -221,29 +264,29 @@ def test_the_prescan_counts_the_triangles_of_every_drawn_node(tmp_path):
 ])
 def test_the_prescan_reads_every_output_a_job_can_read(tmp_path, fixture, expected):
     raw = package(tmp_path, **fixture)
-    assert vram_check.scan_package(raw, denoise=False).outputs == expected
-    assert vram_check.scan_package(raw, denoise=True).outputs == expected | {"denoise"}
+    assert vram_check.scan_package(raw, denoise=False, bytes_per_texel=TABLE).outputs == expected
+    assert vram_check.scan_package(raw, denoise=True, bytes_per_texel=TABLE).outputs == expected | {"denoise"}
 
 
 def test_an_unreadable_texture_is_left_out(tmp_path):
     raw = package(tmp_path, images=[b"broken", image_bytes("RGB")], materials=[{"texture": 0}, {"texture": 1}])
-    assert [t.index for t in vram_check.scan_package(raw, denoise=False).textures] == [1]
+    assert [t.index for t in vram_check.scan_package(raw, denoise=False, bytes_per_texel=TABLE).textures] == [1]
 
 
 def test_the_sky_picture_is_never_in_the_plan_even_when_a_material_shares_its_image(tmp_path):
     raw = package(tmp_path, images=[image_bytes("RGB", (16, 8))], materials=[{"texture": 0}])
     raw.render["environment"]["sky"] = {"mode": "texture", "texture": {"image": 0}}
-    scan = vram_check.scan_package(raw, denoise=False)
+    scan = vram_check.scan_package(raw, denoise=False, bytes_per_texel=TABLE)
     assert scan.sky_bytes == 16 * 8 * 3
     assert [t.index for t in scan.textures] == [0]  # the material's copy only
     alone = package(tmp_path, sky=image_bytes("RGB", (16, 8)))
-    scan = vram_check.scan_package(alone, denoise=False)
+    scan = vram_check.scan_package(alone, denoise=False, bytes_per_texel=TABLE)
     assert (scan.textures, scan.sky_bytes) == ((), 16 * 8 * 3)
 
 
 def test_the_prescan_reads_a_contract_package(tmp_path):
     raw = read_package(fixturegen.make_package(tmp_path, texture=b"png"))
-    scan = vram_check.scan_package(raw, denoise=True)
+    scan = vram_check.scan_package(raw, denoise=True, bytes_per_texel=TABLE)
     assert scan.outputs == {"plain", "denoise", "glass"}
     assert scan.triangles == fixturegen.TRIANGLES
     assert [(t.width, t.height, t.bytes_per_texel) for t in scan.textures] == [(2, 2, 3)]

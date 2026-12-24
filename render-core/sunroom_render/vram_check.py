@@ -15,15 +15,17 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from sunroom_render.config import load_config
 from sunroom_render.contract import RawPackage
 from sunroom_render.glb import _image, _walk, split_chunks
-from sunroom_render.materials import drawn_as_glass
+from sunroom_render.materials import _is_mirror, drawn_as_glass
 
 OUTPUT_KINDS = ("plain", "denoise", "unlit", "sky", "behindGlass", "glass")  # the keys of `memory.filmBytesPerPixel`
 MIB = 1 << 20
 _UNKNOWN_MODE_BYTES = 4  # a Pillow mode `memory.textureBytesPerTexel` does not hold: as the widest that it does
 _ALPHA_MODE = "L"  # the alpha plane of a blended or masked texture, loaded again as a map of its own
+_WIDE_MODE = "I;16"  # its figure is a 16-bit channel's: a 16-bit PNG counts it per channel (ruling R14)
+_TRANSPARENT_MODE = "RGBA"  # a PNG with tRNS: OIIO expands it to an alpha channel (ruling R15)
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}  # channels by the IHDR's colour type (the PNG specification, 11.2.2)
 
 
 @dataclass(frozen=True)
@@ -113,28 +115,30 @@ class Check:
         return self.plan is None
 
 
-def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, float] | None = None) -> PackageScan:
+def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, float]) -> PackageScan:
     """What a job of `raw` puts in GPU memory, read from the `.glb`'s JSON, its accessor counts and its image headers (no
     pixel is decoded). The rules are the scene loader's: a drawn primitive that is not a mesh light's is unlit or glass as
     `materials.material_props` draws it; a day sky picture has the sky layers, and with a lamp that is on those behind
     glowing glass too. Textures are those a material's `baseColorTexture` names, each once, plus 1 byte a texel where a
-    material blends or masks it (its alpha plane, ruling R12); one whose header cannot be read is left out."""
+    material blends or masks it (its alpha plane, ruling R12); one whose header cannot be read is left out. A texel counts
+    `bytes_per_texel` (`memory.textureBytesPerTexel`) of its image's mode, as `texel_bytes` reads it."""
     document, binary = split_chunks(raw.glb)
     materials = document.get("materials", [])
-    headers: dict[int, tuple[int, int, str] | None] = {}  # by image index
+    headers: dict[int, tuple[int, int, float] | None] = {}  # by image index: width, height, bytes a texel
 
-    def header(image) -> tuple[int, int, str] | None:
+    def header(image) -> tuple[int, int, float] | None:
         if not isinstance(image, int) or not 0 <= image < len(document.get("images", [])):
             return None
         if image not in headers:
             try:
-                with Image.open(io.BytesIO(_image(document, binary, image))) as opened:
-                    headers[image] = (opened.width, opened.height, opened.mode)
+                data = _image(document, binary, image)
+                with Image.open(io.BytesIO(data)) as opened:
+                    headers[image] = (opened.width, opened.height, texel_bytes(opened, data, bytes_per_texel))
             except Exception:  # whatever the reader raises means unreadable, as `materials.decode_image` has it
                 headers[image] = None
         return headers[image]
 
-    def texture_header(index) -> tuple[int, int, str] | None:
+    def texture_header(index) -> tuple[int, int, float] | None:
         textures = document.get("textures", [])
         if not isinstance(index, int) or not 0 <= index < len(textures):
             return None
@@ -160,8 +164,7 @@ def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, floa
             textured = texture_header(base_texture(material)) is not None
             if drawn_as_glass(material, textured):
                 outputs.add("glass")
-            elif (not textured and "KHR_materials_unlit" in material.get("extensions", {})
-                  and material.get("extras", {}).get("sh3d", {}).get("kind") != "mirror"):
+            elif not textured and "KHR_materials_unlit" in material.get("extensions", {}) and not _is_mirror(material):
                 outputs.add("unlit")
 
     environment = raw.render["environment"]
@@ -172,8 +175,6 @@ def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, floa
         if any(max(light["color"]) > 0 for light in lights["point"]):
             outputs.add("behindGlass")
 
-    if bytes_per_texel is None:
-        bytes_per_texel = load_config().tunables["memory"]["textureBytesPerTexel"]
     named: set[int] = set()
     with_alpha: set[int] = set()
     for material in materials:
@@ -186,16 +187,32 @@ def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, floa
     for index in sorted(named):
         found = texture_header(index)
         if found is not None:
-            width, height, mode = found
-            per_texel = bytes_per_texel.get(mode, _UNKNOWN_MODE_BYTES)
+            width, height, per_texel = found
             if index in with_alpha:
                 per_texel += bytes_per_texel.get(_ALPHA_MODE, _UNKNOWN_MODE_BYTES)
             textures.append(TextureInfo(index, width, height, per_texel))
     sky_bytes = 0
     if picture is not None:
-        width, height, mode = picture
-        sky_bytes = int(width * height * bytes_per_texel.get(mode, _UNKNOWN_MODE_BYTES))
+        width, height, per_texel = picture
+        sky_bytes = int(width * height * per_texel)
     return PackageScan(frozenset(outputs), triangles, tuple(textures), sky_bytes)
+
+
+def texel_bytes(image: Image.Image, data: bytes, bytes_per_texel: dict[str, float]) -> float:
+    """The bytes a texel of `image` (opened from `data`, its file; not decoded) takes in GPU memory. By its Pillow mode's
+    figure in `bytes_per_texel` (a mode not there counts 4), except two PNGs Pillow opens as a narrower mode than LuxCore
+    holds: a 16-bit one (IHDR bit depth 16), whose every channel counts the `I;16` figure (ruling R14: Pillow opens 16-bit
+    RGB as `RGB` and 16-bit grey-alpha and RGBA as `RGBA`), and one with a tRNS chunk, which counts `RGBA`'s (ruling R15).
+    A 16-bit PNG with tRNS counts its alpha as one more channel."""
+    def figure(mode: str) -> float:
+        return bytes_per_texel.get(mode, _UNKNOWN_MODE_BYTES)
+
+    transparent = "transparency" in image.info
+    if image.format == "PNG" and data[12:16] == b"IHDR":
+        depth, colour = data[24], data[25]  # after the signature (8), the chunk's length (4), "IHDR", width and height
+        if depth == 16:
+            return (_PNG_CHANNELS.get(colour, max(_PNG_CHANNELS.values())) + int(transparent)) * figure(_WIDE_MODE)
+    return figure(_TRANSPARENT_MODE) if transparent else figure(image.mode)
 
 
 def _can_halve(texture: TextureInfo, halvings: int, floor_px: int) -> bool:
@@ -257,9 +274,9 @@ def check(model: MemoryModel, scan: PackageScan, width: int, height: int, total_
           own_mb: int, free_mb: int | None = None) -> Check:
     """The job of `scan` at `width` x `height` against the GPU's memory. `free_mb` is nvidia-smi's `memory.free`, which
     already leaves out the driver's reserved memory (ruling R9); without it, free is the total less `used_mb` (or
-    `assumedInUseMB`). `own_mb` is the renderer's own share of `used_mb`."""
-    used = model.assumed_in_use_mb if used_mb is None else used_mb
-    free = (total_mb - used if free_mb is None else free_mb) // model.free_round_mb * model.free_round_mb
+    `assumedInUseMB`, at most the total), never below 0. `own_mb` is the renderer's own share of `used_mb`."""
+    used = min(model.assumed_in_use_mb, total_mb) if used_mb is None else used_mb  # a card smaller than the figure
+    free = max(0, (total_mb - used if free_mb is None else free_mb) // model.free_round_mb * model.free_round_mb)
     budget = free - model.reserve(total_mb)
     bytes_per_pixel = sum(model.film_bpp[kind] for kind in scan.outputs)
     film = bytes_per_pixel * width * height / MIB

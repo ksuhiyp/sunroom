@@ -24,8 +24,10 @@ import sh3dgpu.sidecar.RendererVersion;
  * The texts both windows show of the renderer, GPU Photo's ({@link GpuPhotoController}) and the points-of-view
  * batch's, from the {@code GPU_PHOTO.*} keys of package.properties: the device line, why the renderer cannot be used
  * (its hello failed, or it is older than {@link GpuPhotoController#MIN_RENDERER}), a renderer error, a crash, a stop
- * the renderer did not honour in time, a finish it did not reach in time, textures shrunk to fit, and a failed export or send. Plain sentences, never a stack trace; other
- * programs' words come last, after "Details:". Any thread: it only formats.
+ * the renderer did not honour in time, a finish it did not reach in time, textures shrunk to fit, a failed export or
+ * send (Sweet Home 3D out of its own memory has its own sentence, BL-029), and why an image could not be saved.
+ * Plain sentences, never a stack trace; other programs' words come last, after "Details:". Any thread: it only
+ * formats.
  */
 final class RenderTexts {
   /**
@@ -36,6 +38,8 @@ final class RenderTexts {
   /** Between the renderer's notes, in the device line and in a notes message. */
   static final String NOTE_SEPARATOR = "; ";
   private static final String SEPARATOR = " \u00b7 ";
+  /** How deep {@link #exportFailed} looks behind a failure for an out-of-memory error (a cycle ends there too). */
+  private static final int MAX_CAUSES = 16;
 
   private final ResourceBundle labels;
 
@@ -180,14 +184,38 @@ final class RenderTexts {
     return why(Reason.of("failed", "The renderer failed: " + detail, detail));
   }
 
-  /** The home could not be taken or exported: the failure's message after {@code Details:}. */
+  /**
+   * The home could not be taken or exported. Sweet Home 3D's own memory ran out (an {@link OutOfMemoryError}, or one
+   * behind the failure): said so, with the home unchanged and what to try (BL-029). Else the failure's message after
+   * {@code Details:}.
+   */
   String exportFailed(Throwable failure) {
-    return text(Key.EXPORT_FAILED, PluginLog.describe(failure));
+    return outOfMemory(failure) ? text(Key.SH3D_OUT_OF_MEMORY) : text(Key.EXPORT_FAILED, PluginLog.describe(failure));
+  }
+
+  /**
+   * Why an image could not be saved, for after {@code Details:}: Sweet Home 3D out of memory making a JPEG
+   * ({@link ImageSaver#outOfMemory}) as its sentence, which says to save as PNG; else the failure's message.
+   */
+  String saveFailure(Throwable failure) {
+    return ImageSaver.outOfMemory(failure) ? text(Key.SAVE_OUT_OF_MEMORY) : PluginLog.describe(failure);
   }
 
   /** The render could not be sent to the renderer: the failure's message after {@code Details:}. */
   String renderFailed(Throwable failure) {
     return text(Key.RENDER_FAILED, PluginLog.describe(failure));
+  }
+
+  /** Whether {@code failure} is an {@link OutOfMemoryError} or has one among its first causes. */
+  private static boolean outOfMemory(Throwable failure) {
+    Throwable cause = failure;
+    for (int depth = 0; cause != null && depth < MAX_CAUSES; depth++) {
+      if (cause instanceof OutOfMemoryError) {
+        return true;
+      }
+      cause = cause.getCause();
+    }
+    return false;
   }
 
   /** The text of {@code key} in package.properties, a MessageFormat pattern filled with {@code arguments}. */
@@ -225,6 +253,8 @@ final class RenderTexts {
     static final String ERROR_UNKNOWN = add("error.unknown");
     static final String RENDER_FAILED = add("renderFailed");
     static final String EXPORT_FAILED = add("exportFailed");
+    static final String SH3D_OUT_OF_MEMORY = add("sh3dOutOfMemory");
+    static final String SAVE_OUT_OF_MEMORY = add("saveOutOfMemory");
 
     private Key() {
     }

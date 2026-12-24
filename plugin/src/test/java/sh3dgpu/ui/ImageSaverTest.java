@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.ui;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,6 +50,8 @@ import sh3dgpu.exporter.ExportConfig;
  * Save... writes the rendered image as PNG or JPEG at full resolution (AC-08-1), through a temporary file in the
  * target's folder that is moved over the target. Writing and reading go through ImageIO, which works headless.
  * A Spherical render's file also carries the GPano 360-degree tags (AC-16-2), read back by {@link PanoramaTags}.
+ * Since P3-3 (BL-030) Save... writes from the renderer's {@code final.png} ({@link ImageSaver#saveFile}): a PNG is its
+ * bytes, a JPEG is decoded from it and encoded then.
  */
 class ImageSaverTest {
   private static final int MID_GREY = 128;
@@ -262,6 +266,156 @@ class ImageSaverTest {
   void aNullImageIsRefusedBeforeAnythingIsWritten() throws IOException {
     assertThrows(NullPointerException.class, () -> ImageSaver.save(null, folder.resolve("render.png"), config));
     assertEquals(Collections.emptyList(), names(folder));
+  }
+
+  // ---- BL-030: Save... from the renderer's final.png ----
+
+  /**
+   * The image as the renderer's {@code final.png} in a job folder of {@link #folder}: with an {@code sRGB} chunk after
+   * the header, as Pillow writes the renderer's PNGs and Java's encoder does not, so a copy keeps it and a re-encode
+   * would not.
+   */
+  private Path finalPng(BufferedImage image) throws IOException {
+    ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+    assertTrue(ImageIO.write(image, "png", encoded));
+    byte[] plain = encoded.toByteArray();
+    int afterHeader = 8 + 12 + 13;   // the signature and the 13-byte IHDR chunk
+    byte[] type = "sRGB".getBytes(StandardCharsets.US_ASCII);
+    CRC32 crc = new CRC32();
+    crc.update(type);
+    crc.update(0);   // rendering intent: perceptual
+    ByteArrayOutputStream withSrgb = new ByteArrayOutputStream();
+    withSrgb.write(plain, 0, afterHeader);
+    withSrgb.write(new byte[] {0, 0, 0, 1});   // the chunk's length
+    withSrgb.write(type);
+    withSrgb.write(0);
+    int value = (int) crc.getValue();
+    withSrgb.write(new byte[] {(byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8), (byte) value});
+    withSrgb.write(plain, afterHeader, plain.length - afterHeader);
+    Path job = Files.createDirectories(folder.resolve("job"));
+    return Files.write(job.resolve("final.png"), withSrgb.toByteArray());
+  }
+
+  @Tag("BL-030")
+  @Test
+  void BL_030_aPngIsSavedByteForByte() throws IOException {
+    Path png = finalPng(noise(320, 240));
+    Path target = folder.resolve("render.png");
+
+    ImageSaver.saveFile(png, target, config, false);
+
+    assertArrayEquals(Files.readAllBytes(png), Files.readAllBytes(target), "the renderer's file, not re-encoded");
+    assertEquals(Arrays.asList("job", "render.png"), names(folder), "no temporary file is left");
+    assertEquals(Collections.singletonList("final.png"), names(folder.resolve("job")), "the job folder untouched");
+  }
+
+  @Tag("BL-030")
+  @Tag("AC-16-2")
+  @Test
+  void aPanoramaPngGainsItsTagsAndKeepsItsPixels() throws IOException {
+    BufferedImage image = noise(512, 256);
+    Path png = finalPng(image);
+    Path target = folder.resolve("panorama.png");
+
+    ImageSaver.saveFile(png, target, config, true);
+
+    assertEquals(ImageSaver.gpanoXmp(512, 256), PanoramaTags.xmp(target), "the tags of the file's own size");
+    assertSamePixels(image, ImageIO.read(target.toFile()));
+    byte[] source = Files.readAllBytes(png);
+    byte[] saved = Files.readAllBytes(target);
+    int afterHeader = 8 + 12 + 13;   // the signature and the 13-byte IHDR chunk
+    int chunk = 12 + ((saved[afterHeader] & 0xFF) << 24 | (saved[afterHeader + 1] & 0xFF) << 16
+        | (saved[afterHeader + 2] & 0xFF) << 8 | (saved[afterHeader + 3] & 0xFF));
+    assertEquals("iTXt", new String(saved, afterHeader + 4, 4, StandardCharsets.US_ASCII), "one chunk after IHDR");
+    assertEquals(source.length + chunk, saved.length, "the source's bytes and that chunk, nothing else");
+    assertArrayEquals(Arrays.copyOfRange(source, 0, afterHeader), Arrays.copyOfRange(saved, 0, afterHeader));
+    assertArrayEquals(Arrays.copyOfRange(source, afterHeader, source.length),
+        Arrays.copyOfRange(saved, afterHeader + chunk, saved.length), "the image data copied as it is");
+    assertEquals(Arrays.asList("job", "panorama.png"), names(folder), "no temporary file is left");
+  }
+
+  @Tag("BL-030")
+  @Test
+  void aJpegIsEncodedFromTheFile() throws IOException {
+    BufferedImage image = noise(256, 256);
+    Path png = finalPng(image);
+    Path jpg = folder.resolve("render.jpg");
+
+    ImageSaver.saveFile(png, jpg, config, false);
+
+    BufferedImage back = ImageIO.read(jpg.toFile());
+    assertNotNull(back, "JPEG not readable");
+    assertEquals(256, back.getWidth());
+    assertEquals(256, back.getHeight());
+    assertFalse(back.getColorModel().hasAlpha(), "a JPEG has no alpha");
+    assertEquals("0", jpegProcess(jpg), "baseline JPEG (SOF0)");
+    float quality = (float) config.tunable("client.jpegQuality");
+    long size = Files.size(jpg);
+    assertTrue(size > referenceJpegSize(image, quality - 0.1f), "below the configured quality: " + size);
+    assertTrue(size < referenceJpegSize(image, Math.min(1f, quality + 0.05f)),
+        "above the configured quality: " + size);
+    assertNull(PanoramaTags.xmp(jpg), "not a panorama");
+
+    Path panorama = folder.resolve("panorama.JPEG");
+    ImageSaver.saveFile(png, panorama, config, true);
+    assertEquals(ImageSaver.gpanoXmp(256, 256), PanoramaTags.xmp(panorama), "a panorama's JPEG carries its tags");
+    assertEquals(Arrays.asList("job", "panorama.JPEG", "render.jpg"), names(folder), "no temporary file is left");
+  }
+
+  @Tag("BL-030")
+  @Test
+  void anOutOfMemoryWhileMakingAJpegIsAnIoExceptionThatSaysSaveAsPng() throws IOException {
+    Path png = finalPng(noise(64, 48));
+    OutOfMemoryError heap = new OutOfMemoryError("Java heap space");
+
+    // Caught here, not by assertThrows: JUnit rethrows an OutOfMemoryError, which ends the whole test run.
+    Throwable thrown = null;
+    try {
+      ImageSaver.saveFile(png, folder.resolve("r.jpg"), config, false, file -> {
+        throw heap;
+      });
+    } catch (Throwable caught) {
+      thrown = caught;
+    }
+
+    assertTrue(thrown instanceof IOException, "an IOException, not the error itself: " + thrown);
+    IOException failure = (IOException) thrown;
+    assertEquals(ImageSaver.SAVE_OUT_OF_MEMORY, failure.getMessage(), "the key of the sentence");
+    assertEquals("GPU_PHOTO.saveOutOfMemory", ImageSaver.SAVE_OUT_OF_MEMORY);
+    assertSame(heap, failure.getCause());
+    assertTrue(ImageSaver.outOfMemory(failure));
+    assertFalse(ImageSaver.outOfMemory(new IOException("There is not enough space on the disk")));
+    assertFalse(ImageSaver.outOfMemory(heap), "only the save's own exception");
+    assertEquals(Collections.singletonList("job"), names(folder), "no temporary file is left");
+  }
+
+  @Tag("BL-030")
+  @Test
+  void aSourceThatIsNotAPngIsRefusedAndWritesNothing() throws IOException {
+    Path job = Files.createDirectories(folder.resolve("job"));
+    Path notPng = Files.write(job.resolve("final.png"), "not a PNG at all, but long enough".getBytes(
+        StandardCharsets.US_ASCII));
+
+    for (String name : new String[] {"a.png", "b.png", "c.jpg"}) {
+      boolean panorama = !"a.png".equals(name);
+      assertThrows(IOException.class, () -> ImageSaver.saveFile(notPng, folder.resolve(name), config, panorama),
+          name);
+    }
+    assertThrows(IOException.class,
+        () -> ImageSaver.saveFile(job.resolve("missing.png"), folder.resolve("d.png"), config, false));
+    assertEquals(Collections.singletonList("job"), names(folder), "nothing written, no temporary file left");
+  }
+
+  @Tag("BL-030")
+  @Test
+  void saveFileRefusesAnotherExtension() throws IOException {
+    Path png = finalPng(noise(16, 16));
+
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> ImageSaver.saveFile(png, folder.resolve("render.bmp"), config, false));
+
+    assertTrue(e.getMessage().contains("render.bmp"), e.getMessage());
+    assertEquals(Collections.singletonList("job"), names(folder));
   }
 
   // ---- AC-16-2: the panorama's 360-degree tags ----

@@ -375,7 +375,7 @@ class PointsOfViewDialogWinTest {
           QualityMemory.inMemory());
       PointsOfViewController controller = new PointsOfViewController(home, homeController.getVersion(), "wintest",
           new HelloOnly(), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG,
-          LABELS, (image, target, panorama) -> ImageSaver.save(image, target, CONFIG, panorama), built);
+          LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), built);
       built.attach(controller);
       return built;
     });

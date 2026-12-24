@@ -14,6 +14,7 @@ import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Wall;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -147,6 +148,8 @@ class PointsOfViewControllerTest {
         photos.resolve("Villa - Garden.png")), writer.targets);
     assertEquals(Arrays.asList(false, false, true), writer.panoramas, "the Spherical view only is a panorama");
     assertEquals(Arrays.asList(RED, GREEN, BLUE), writer.colors, "each view's own final image");
+    assertEquals(Arrays.asList(finalPng(0), finalPng(1), finalPng(2)), writer.sources,
+        "each written from its job's final.png (BL-030)");
     BatchState state = state();
     assertFalse(state.running());
     assertFalse(state.error());
@@ -420,6 +423,45 @@ class PointsOfViewControllerTest {
   }
 
   @Test
+  @Tag("BL-030")
+  void aJpegThatRunsOutOfMemoryEndsTheBatchSayingSaveAsPng() throws Exception {
+    open();
+    render(all());
+    writer.failOnWrite = 2;
+    writer.failWith = new IOException(ImageSaver.SAVE_OUT_OF_MEMORY, new OutOfMemoryError("Java heap space"));
+
+    finishView(RED);
+    finishView(GREEN);
+
+    assertEquals(2, renderer.renders.size(), "no third job");
+    BatchState state = state();
+    assertFalse(state.running());
+    assertTrue(state.error());
+    assertTrue(state.message().contains(format("POINTS_OF_VIEW.saveFailed", "Living room",
+        photos.resolve("Villa - Living room.png").toString(), label("GPU_PHOTO.saveOutOfMemory"))),
+        state.message());
+    assertFalse(state.message().contains(ImageSaver.SAVE_OUT_OF_MEMORY), "the sentence, not its key");
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("BL-030")
+  void BL_030_theBatchHoldsItsImagesAtItsWindowsDisplaySize() throws Exception {
+    open();
+    onEdt(() -> controller.setDisplaySize(new Dimension(160, 120)));
+    render(all());
+    ScriptedRenderer.Sent first = renderer.last();
+
+    renderer.frame(writePng(first.request.job().resolve("preview.png"), GREEN), 1, 8, 16, 50);
+    settle();
+    assertEquals(160, state().image().getWidth(), "the 320 x 240 preview, held at the panel's 160 x 120");
+    finishView(RED);
+
+    assertEquals(160, state().image().getWidth(), "the final image shown, too");
+    assertEquals(Collections.singletonList(finalPng(0)), writer.sources, "the file is written at its own size");
+  }
+
+  @Test
   @Tag("AC-38-3")
   void stopDuringTheSecondViewSavesTheFirstOnly() throws Exception {
     open();
@@ -624,7 +666,7 @@ class PointsOfViewControllerTest {
     assertFalse(state.running());
     assertTrue(state.error());
     assertTrue(state.message().contains(format("POINTS_OF_VIEW.notRendered", "Living room, Garden",
-        format("GPU_PHOTO.exportFailed", "Java heap space"))), state.message());
+        label("GPU_PHOTO.sh3dOutOfMemory"))), state.message());
     assertTrue(renderer.holds.get(0).released);
   }
 
@@ -846,7 +888,7 @@ class PointsOfViewControllerTest {
     settle();
 
     BatchState state = state();
-    assertEquals(format("GPU_PHOTO.exportFailed", "Java heap space"), state.message());
+    assertEquals(label("GPU_PHOTO.sh3dOutOfMemory"), state.message());
     assertTrue(state.error());
     assertFalse(state.running());
     assertTrue(state.renderEnabled());
@@ -935,6 +977,11 @@ class PointsOfViewControllerTest {
   }
 
   /** Ends the running view as run to its halt, its {@code final.png} in {@code color}; the next view goes. */
+  /** The final.png of the batch's job {@code index}, from 0. */
+  private Path finalPng(int index) {
+    return renderer.renders.get(index).request.job().resolve("final.png");
+  }
+
   private void finishView(int color) throws Exception {
     ScriptedRenderer.Sent sent = renderer.last();
     Path png = writePng(sent.request.job().resolve("final.png"), color);
@@ -1064,20 +1111,26 @@ class PointsOfViewControllerTest {
     }
   }
 
-  /** Records each image written (its target, panorama flag and colour); write number {@link #failOnWrite} fails. */
+  /**
+   * Records each image written (its source, target, panorama flag and colour); write number {@link #failOnWrite}
+   * fails.
+   */
   private static final class FakeWriter implements ImageWriter {
+    final List<Path> sources = new CopyOnWriteArrayList<Path>();
     final List<Path> targets = new CopyOnWriteArrayList<Path>();
     final List<Boolean> panoramas = new CopyOnWriteArrayList<Boolean>();
     final List<Integer> colors = new CopyOnWriteArrayList<Integer>();
-    /** The write, counted from 1, that fails as a full disk does; 0: none. */
+    /** The write, counted from 1, that fails as a full disk does (or with {@link #failWith}); 0: none. */
     volatile int failOnWrite;
+    /** What write number {@link #failOnWrite} throws; null: a full disk. */
+    volatile IOException failWith;
     private volatile int writes;
     volatile boolean ranOnEventThread;
     /** Runs as a write begins, on the worker: what happens while it is under way. */
     volatile Runnable onWrite;
 
     @Override
-    public void write(BufferedImage image, Path target, boolean panorama) throws IOException {
+    public void write(Path finalPng, Path target, boolean panorama) throws IOException {
       if (EventQueue.isDispatchThread()) {
         ranOnEventThread = true;
       }
@@ -1086,11 +1139,13 @@ class PointsOfViewControllerTest {
         during.run();
       }
       if (++writes == failOnWrite) {
-        throw new IOException("There is not enough space on the disk");
+        IOException failure = failWith;
+        throw failure != null ? failure : new IOException("There is not enough space on the disk");
       }
+      sources.add(finalPng);
       targets.add(target);
       panoramas.add(panorama);
-      colors.add(rgb(image));
+      colors.add(rgb(ImageIO.read(finalPng.toFile())));
     }
   }
 

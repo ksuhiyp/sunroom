@@ -312,6 +312,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
       throw new IllegalStateException("The window already has its controller");
     }
     controller = Objects.requireNonNull(attached, "controller");
+    preview.onDisplaySize(controller::setDisplaySize);   // images are decoded for the preview's size (BL-030)
     if (!closed) {
       ticker.start();
     }

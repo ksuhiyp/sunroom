@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.ui;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -15,6 +16,7 @@ import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Wall;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -487,7 +489,8 @@ class GpuPhotoControllerTest {
 
     ViewState state = state();
     assertEquals(RED, rgb(state.image()), "the last preview stays");
-    assertEquals(RED, rgb(imageOnEdt()), "and is what Save writes");
+    assertEquals(RED, rgb(imageOnEdt()));
+    assertEquals(png, savedImageOnEdt(), "Save writes the stopped image the renderer wrote (spec 5.1, BL-030)");
     assertTrue(state.saveEnabled());
     assertTrue(state.renderEnabled());
     assertFalse(state.stopEnabled());
@@ -1447,7 +1450,7 @@ class GpuPhotoControllerTest {
     assertFalse(state.error());
     assertEquals(format("GPU_PHOTO.done", "0:00"), state.statusLine(), "the job's status stands");
     Path saved = temp.resolve("saved.png");
-    ImageSaver.save(imageOnEdt(), saved, ExportConfig.load());
+    ImageSaver.saveFile(savedImageOnEdt(), saved, ExportConfig.load(), false);
     assertEquals(RED, rgb(ImageIO.read(saved.toFile())), "Save writes the re-toned image");
     assertEquals(1, renderer.retones.size(), "the image has the slider's value: nothing more to re-tone");
   }
@@ -1893,6 +1896,161 @@ class GpuPhotoControllerTest {
     assertEquals("Auto", label("GPU_PHOTO.auto"));
   }
 
+  // ---- BL-029: Sweet Home 3D's own memory ----
+
+  @Test
+  @Tag("BL-029")
+  void BL_029_anOutOfMemoryFromTheSnapshotIsShownAndNeverEscapes() throws Exception {
+    Home failing = new Home() {
+      private static final long serialVersionUID = 1L;
+
+      @Override
+      public Home clone() {
+        throw new OutOfMemoryError("Java heap space");
+      }
+    };
+    failing.setName(temp.resolve("Villa.sh3d").toString());
+    Wall kept = new Wall(0, 0, 400, 0, 10, 250);
+    failing.addWall(kept);
+    boolean modified = failing.isModified();
+    RecordingView failingView = newView();
+    GpuPhotoController failingController = newController(failing, failingView);
+    String before = System.getProperty(SunroomFolders.SETTINGS_PROPERTY);
+    System.setProperty(SunroomFolders.SETTINGS_PROPERTY, temp.resolve("settings-oom").toString());
+    try {
+      open(failingController, gpuHello());
+
+      // Caught here, not by assertDoesNotThrow: JUnit rethrows an OutOfMemoryError, which ends the whole test run.
+      Throwable escaped = null;
+      try {
+        onEdt(() -> failingController.render(320, 240, "draft", false));
+      } catch (Throwable thrown) {
+        escaped = thrown;
+      }
+      assertNull(escaped, "an OutOfMemoryError never escapes onto the event thread");
+      settle();
+    } finally {
+      if (before == null) {
+        System.clearProperty(SunroomFolders.SETTINGS_PROPERTY);
+      } else {
+        System.setProperty(SunroomFolders.SETTINGS_PROPERTY, before);
+      }
+    }
+
+    ViewState state = failingView.last();
+    assertEquals(label("GPU_PHOTO.sh3dOutOfMemory"), state.message());
+    assertTrue(state.message().contains("unchanged"), "says the home is unchanged: " + state.message());
+    assertTrue(state.error());
+    assertTrue(state.renderEnabled(), "Render is offered again");
+    assertFalse(state.stopEnabled());
+    assertNull(state.image());
+    assertEquals(0, export.calls, "nothing exported");
+    assertTrue(renderer.renders.isEmpty(), "nothing sent");
+    assertEquals(modified, failing.isModified(), "the home is unchanged");
+    assertEquals(Collections.singletonList(kept), new ArrayList<Wall>(failing.getWalls()));
+    String log = new String(Files.readAllBytes(temp.resolve("settings-oom").resolve(PluginLog.FILE_NAME)),
+        StandardCharsets.UTF_8);
+    assertTrue(log.contains("OutOfMemoryError: Java heap space"), log);
+    assertTrue(log.contains("at sh3dgpu.ui.GpuPhotoControllerTest"), "the trace goes to plugin.log: " + log);
+  }
+
+  @Test
+  @Tag("BL-029")
+  void BL_029_anOutOfMemoryDuringExportGivesTheSh3dSentence() throws Exception {
+    boolean modified = home.isModified();
+    export.error = new OutOfMemoryError("Java heap space");
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, "draft", false));
+    settle();
+
+    ViewState state = state();
+    assertEquals(label("GPU_PHOTO.sh3dOutOfMemory"), state.message());
+    assertTrue(state.error());
+    assertEquals(format("GPU_PHOTO.failed", "0:00"), state.statusLine());
+    assertTrue(state.renderEnabled(), "Render is offered again");
+    assertTrue(renderer.renders.isEmpty(), "no render is sent");
+    assertEquals(modified, home.isModified(), "the home is unchanged");
+    assertEquals(500, wall.getXEnd(), 0f);
+  }
+
+  @Test
+  @Tag("BL-029")
+  void anOutOfMemoryBehindAnotherFailureGivesTheSh3dSentenceToo() throws Exception {
+    export.unexpected = new IllegalStateException("could not decode a texture",
+        new OutOfMemoryError("Java heap space"));
+    open(controller, gpuHello());
+
+    onEdt(() -> controller.render(320, 240, "draft", false));
+    settle();
+
+    assertEquals(label("GPU_PHOTO.sh3dOutOfMemory"), state().message());
+  }
+
+  // ---- BL-030: images held at display size, Save... from the renderer's file ----
+
+  @Test
+  @Tag("BL-030")
+  void BL_030_imagesAreHeldAtTheDisplaySizeTheDialogGives() throws Exception {
+    open(controller, gpuHello());
+    onEdt(() -> controller.setDisplaySize(new Dimension(160, 120)));
+    ScriptedRenderer.Sent sent = render();
+
+    frame(sent, 1, 8, 64, 12, RED);
+    assertEquals(160, state().image().getWidth(), "the 320 x 240 preview, held at the panel's 160 x 120");
+    assertEquals(120, state().image().getHeight());
+    Path png = finish(sent, BLUE, 0.0);
+    assertEquals(160, state().image().getWidth(), "the final image too");
+
+    onEdt(() -> controller.setExposure(1.0));
+    writePng(png, RED);
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()), "the re-toned image is shown");
+    assertEquals(160, state().image().getWidth(), "at the panel's size too");
+    assertEquals(png, savedImageOnEdt(), "Save still writes the full-size file");
+  }
+
+  @Test
+  @Tag("BL-030")
+  void BL_030_saveTakesTheRenderersFileOfTheImageShown() throws Exception {
+    open(controller, gpuHello());
+    assertNull(savedImageOnEdt(), "no image");
+    ScriptedRenderer.Sent sent = render();
+    assertNull(savedImageOnEdt(), "the job has no image yet");
+
+    frame(sent, 1, 8, 64, 12, RED);
+    assertEquals(sent.request.job().resolve("preview.png"), savedImageOnEdt(), "a preview's own file");
+    Path png = finish(sent, BLUE, 0.0);
+    assertEquals(png, savedImageOnEdt(), "the final image's file: final.png");
+
+    onEdt(() -> controller.setExposure(1.0));
+    writePng(png, RED);   // the renderer re-toned final.png
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertEquals(png, savedImageOnEdt(), "the re-toned final.png");
+    Path saved = temp.resolve("saved.png");
+    ImageSaver.saveFile(savedImageOnEdt(), saved, ExportConfig.load(), false);
+    assertArrayEquals(Files.readAllBytes(png), Files.readAllBytes(saved), "the renderer's bytes");
+
+    render();
+    assertNull(savedImageOnEdt(), "a new render: no image to save until its first preview");
+  }
+
+  @Test
+  @Tag("BL-030")
+  void aPreviewLeftByACrashIsSavedFromItsPreviewFile() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    frame(sent, 1, 8, 64, 12, RED);
+
+    renderer.finish(JobOutcome.crashed(1));
+    settle();
+
+    assertTrue(state().saveEnabled(), "the last preview can still be saved");
+    assertEquals(sent.request.job().resolve("preview.png"), savedImageOnEdt());
+  }
+
   // ---- AC-16-2: the image's own lens decides its tags (Review Focus 5) ----
 
   @Test
@@ -2029,6 +2187,13 @@ class GpuPhotoControllerTest {
     return image[0];
   }
 
+  /** The file Save... writes from, read on the event thread. */
+  private Path savedImageOnEdt() throws Exception {
+    Path[] file = new Path[1];
+    onEdt(() -> file[0] = controller.savedImage());
+    return file[0];
+  }
+
   private static String label(String key) {
     return labels.getString(key);
   }
@@ -2123,6 +2288,8 @@ class GpuPhotoControllerTest {
     volatile IOException failure;
     /** A failure the exporter does not expect (a bug, not a full disk): thrown as it is. */
     volatile RuntimeException unexpected;
+    /** An error the export runs into (Java's heap full): thrown as it is. */
+    volatile Error error;
 
     @Override
     public ScenePackage export(HomeSnapshot snapshot, ExportOptions options, Path folder) throws IOException {
@@ -2131,6 +2298,9 @@ class GpuPhotoControllerTest {
       this.options = options;
       this.folder = folder;
       this.ranOnEventThread = EventQueue.isDispatchThread();
+      if (error != null) {
+        throw error;
+      }
       if (unexpected != null) {
         throw unexpected;
       }

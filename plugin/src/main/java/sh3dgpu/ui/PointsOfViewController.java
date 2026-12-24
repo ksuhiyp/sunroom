@@ -4,6 +4,7 @@ package sh3dgpu.ui;
 
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -55,9 +56,10 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * export is queued on the {@code worker} behind that task (ruling R2). Every view's package carries the size asked
  * for, the quality, Ceiling lights and brightness of {@link BatchSettings}; the exporter gives a Fisheye or Spherical
  * view its lens's shape itself (ruling R1). The previews, the progress and the phase show as in GPU Photo, under
- * "View N of M: name". A job that ran to its halt has its {@code final.png} written on the {@code worker} by the
- * {@link ImageWriter} (a Spherical view's as a panorama, by the view's lens when Render… was clicked, which is the
- * copy's), then the next view starts.
+ * "View N of M: name", held at the preview's size ({@link #setDisplaySize}, BL-030). A job that ran to its halt has
+ * its {@code final.png} written on the {@code worker} by the {@link ImageWriter}, the renderer's file at its full size
+ * (a Spherical view's as a panorama, by the view's lens when Render… was clicked, which is the copy's), then the next
+ * view starts.
  *
  * <p><b>The ends</b> (section 5.4). A view that fails (its export, a renderer {@code error}, a crash, an unreadable
  * {@code final.png}) is skipped and named with its reason at the end; a crashed renderer is started again by the next
@@ -107,6 +109,8 @@ public final class PointsOfViewController {
   private final PointsOfViewView view;
   /** Runs on a renderer thread: only posts. */
   private final Runnable busyListener = () -> post(this::busyChanged);
+  /** The preview's size in the screen's pixels: written on the event thread, read on the {@code worker}. */
+  private volatile Dimension displaySize;
 
   // Everything below is read and written on the ui executor only.
   private boolean opened;
@@ -147,7 +151,8 @@ public final class PointsOfViewController {
    * @param config the packed configuration: each view's image shape and the memory model ({@link #sizeProblem}); the
    *     exporter gives a view its lens's shape itself (ruling R1)
    * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS} and {@link Reason#LABEL_KEYS}
-   * @param writer saves each view's image ({@code ImageSaver::save} with the configuration bound)
+   * @param writer saves each view's image from its {@code final.png} ({@code ImageSaver::saveFile} with the
+   *     configuration bound)
    * @param view what shows the state
    */
   public PointsOfViewController(Home home, String applicationVersion, String pluginVersion, Renderer renderer,
@@ -331,6 +336,15 @@ public final class PointsOfViewController {
     return null;
   }
 
+  /**
+   * Sets the size, in the screen's pixels, the window's preview shows images at: previews and final images are decoded
+   * for it from then on (BL-030), as GPU Photo's ({@link GpuPhotoController#setDisplaySize}); each view's file is still
+   * written at its full size, from the renderer's {@code final.png}. Null or empty: whole. On the event thread.
+   */
+  public void setDisplaySize(Dimension size) {
+    displaySize = size == null ? null : new Dimension(size);
+  }
+
   /** Stops the batch: the running view's job is stopped and its image not saved; nothing more is rendered. */
   public void stop() {
     if (closed || batch == null || batch.stopRequested) {
@@ -474,8 +488,11 @@ public final class PointsOfViewController {
     }
   }
 
-  /** The job ran to its halt and {@code final.png} was read: it is written on the worker, then the next view. */
-  private void writeImage(ViewJob job, BufferedImage loaded) {
+  /**
+   * The job ran to its halt and {@code final.png} was read (at the preview's size, {@code loaded}, shown meanwhile):
+   * the file {@code png} is written on the worker at its full size, then the next view.
+   */
+  private void writeImage(ViewJob job, Path png, BufferedImage loaded) {
     Batch running = batch;
     Path file = running.files.get(job.index);
     boolean panorama = running.lenses.get(job.index) == Camera.Lens.SPHERICAL;
@@ -488,10 +505,10 @@ public final class PointsOfViewController {
       }
       Throwable failure = null;
       try {
-        writer.write(loaded, file, panorama);
+        writer.write(png, file, panorama);
       } catch (Throwable unwritten) {   // a full disk, a folder gone, out of memory: the batch ends
         failure = unwritten;
-        if (unwritten instanceof IOException) {
+        if (unwritten instanceof IOException && !ImageSaver.outOfMemory(unwritten)) {   // the user is told: one line
           PluginLog.session().line("GPU photos at points of view could not save " + file + ": "
               + PluginLog.describe(unwritten));
         } else {
@@ -522,7 +539,7 @@ public final class PointsOfViewController {
     }
     if (failure != null) {
       endBatch(Key.FAILED, text(Key.SAVE_FAILED, batch.names.get(job.index), file.toString(),
-          PluginLog.describe(failure)), true);
+          texts.saveFailure(failure)), true);
       return;
     }
     batch.saved++;
@@ -662,7 +679,7 @@ public final class PointsOfViewController {
     } else if (loaded == null) {
       viewFailed(job, text(Key.FINAL_UNREADABLE, done.png().toString()));
     } else {
-      writeImage(job, loaded);
+      writeImage(job, done.png(), loaded);
     }
   }
 
@@ -938,7 +955,8 @@ public final class PointsOfViewController {
       this.of = of;
       this.index = index;
       RendererHold hold = of.hold;
-      this.run = new JobRun(export, jobs, ui, worker, (request, listener) -> hold.render(request, listener), this);
+      this.run = new JobRun(export, jobs, ui, worker, (request, listener) -> hold.render(request, listener),
+          () -> displaySize, this);
     }
 
     /** Whether this is the running batch's current job: an event of an earlier one is ignored. */

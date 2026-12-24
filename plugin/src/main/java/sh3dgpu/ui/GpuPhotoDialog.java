@@ -103,7 +103,9 @@ import sh3dgpu.support.SupportFile;
  * dialog never replaces by the lens's own (it has no lens picker; Create photo would, PhotoController:194-198). The
  * size and the Proportions list are a {@link PhotoSizeRow}, which the batch window shares; the date and time, the lens
  * and the cameras are the dialog's own. Quality and Ceiling lights are never written. Save… asks for a PNG or JPEG
- * file and writes it with {@link ImageSaver} on a thread of its own; a failure is shown as a plain message. Use SH3D
+ * file and writes the renderer's full-size file of the image shown ({@link GpuPhotoController#savedImage},
+ * {@link ImageSaver#saveFile}) on a thread of its own, the Brightness row off meanwhile; a failure is shown as a plain
+ * message. The preview gives the controller its size, which images are held at (BL-030). Use SH3D
  * photo… opens SH3D's own photo dialog (SunFlow). A {@link Timer} calls {@link GpuPhotoController#tick()} each second.
  * Closing the dialog (Close, Escape, the window's close box, its owner closing, or {@link #close()} when the home
  * closes) closes the controller, which stops a running job (Review Focus 1).
@@ -316,6 +318,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       throw new IllegalStateException("The dialog already has its controller");
     }
     controller = Objects.requireNonNull(attached, "controller");
+    preview.onDisplaySize(controller::setDisplaySize);   // images are decoded for the preview's size (BL-030)
     if (!closed) {
       ticker.start();
     }
@@ -353,8 +356,9 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     } finally {
       showingBrightness = false;
     }
-    brightness.setEnabled(state.exposureEnabled());
-    autoButton.setEnabled(state.exposureEnabled());
+    // Off while a save reads final.png: a re-tone could not replace it meanwhile (protocol section 7).
+    brightness.setEnabled(state.exposureEnabled() && !saving);
+    autoButton.setEnabled(state.exposureEnabled() && !saving);
     brightnessValue.setText(text(Key.BRIGHTNESS_VALUE, signedEv(state.exposureEv())));
     String said = state.message() != null ? state.message() : "";
     if (!said.equals(message.getText())) {   // unlike a label, a text area replaces its text even when it is the same
@@ -722,7 +726,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   }
 
   private void chooseAndSave() {
-    if (controller == null || controller.image() == null || saving) {
+    if (controller == null || controller.savedImage() == null || saving) {
       return;
     }
     JFileChooser chooser = new JFileChooser(lastSaveFolder);
@@ -750,28 +754,31 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   }
 
   /**
-   * Saves the controller's image to {@code target} on a thread of its own ({@link ImageSaver} blocks); a failure is
-   * shown as a plain message. Save is off meanwhile.
+   * Saves the image shown to {@code target} on a thread of its own ({@link ImageSaver} blocks), from the renderer's
+   * full-size file of it ({@link GpuPhotoController#savedImage}, BL-030); a failure is shown as a plain message. Save
+   * and the Brightness row are off meanwhile.
    *
    * @return completes when the file is written, or with the failure
    */
   CompletableFuture<Path> saveTo(Path target) {
     CompletableFuture<Path> saved = new CompletableFuture<Path>();
-    BufferedImage image = controller != null ? controller.image() : null;
-    if (image == null) {
+    Path file = controller != null ? controller.savedImage() : null;
+    if (file == null) {
       saved.completeExceptionally(new IllegalStateException("There is no image to save"));
       return saved;
     }
     boolean panorama = controller.imageIsPanorama();   // the image's own job's lens, read with the image (AC-16-2)
     saving = true;
     saveButton.setEnabled(false);
+    brightness.setEnabled(false);
+    autoButton.setEnabled(false);
     Thread thread = new Thread(() -> {
       Throwable failure = null;
       try {
-        ImageSaver.save(image, target, config, panorama);   // the image is never drawn into once shown (ViewState)
+        ImageSaver.saveFile(file, target, config, panorama);
       } catch (Throwable thrown) {   // out of memory included: it must reach the user
         failure = thrown;
-        if (thrown instanceof IOException) {   // a file open elsewhere, a full disk: the user is told; one line
+        if (thrown instanceof IOException && !ImageSaver.outOfMemory(thrown)) {   // a full disk: told; one line
           PluginLog.session().line("GPU Photo could not save the image to " + target + ": "
               + PluginLog.describe(thrown));
         } else {
@@ -794,10 +801,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private void saveEnded(Path target, Throwable failure) {
     saving = false;
     saveButton.setEnabled(!closed && saveOffered);
+    boolean exposure = !closed && lastState != null && lastState.exposureEnabled();
+    brightness.setEnabled(exposure);
+    autoButton.setEnabled(exposure);
     if (failure != null) {
-      // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly.
-      JOptionPane.showMessageDialog(closed ? getOwner() : this, text(Key.SAVE_FAILED, target.toString(),
-          PluginLog.describe(failure)), getTitle(), JOptionPane.ERROR_MESSAGE);
+      // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly; Sweet
+      // Home 3D out of memory making a JPEG says to save as PNG (BL-030).
+      String said = ImageSaver.outOfMemory(failure) ? text(Key.SAVE_OUT_OF_MEMORY)
+          : text(Key.SAVE_FAILED, target.toString(), PluginLog.describe(failure));
+      JOptionPane.showMessageDialog(closed ? getOwner() : this, said, getTitle(), JOptionPane.ERROR_MESSAGE);
     }
   }
 
@@ -1093,6 +1105,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String JPEG_FILES = add("jpegFiles");
     static final String REPLACE = add("replace");
     static final String SAVE_FAILED = add("saveFailed");
+    static final String SAVE_OUT_OF_MEMORY = add("saveOutOfMemory");
     /** The controller's name for a home never saved: the file name Save… suggests for it. */
     static final String UNSAVED_HOME = add("unsavedHome");
 

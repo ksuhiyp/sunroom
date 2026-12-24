@@ -2,17 +2,23 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.ui;
 
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Supplier;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.ScenePackage;
@@ -43,7 +49,9 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * renderer's {@code status} messages are passed on, and each {@code frame}'s preview is decoded on the
  * {@code worker} ({@code preview.png} is opened, read and closed at once, protocol section 8.8). A {@code done}
  * that ran to its halt is {@link Events#finishing}; {@code final.png} is then read on the {@code worker} and, when
- * it cannot be, {@code final.npz} looked for, so a re-tone can still rebuild the image (ruling R23):
+ * it cannot be, {@code final.npz} looked for, so a re-tone can still rebuild the image (ruling R23). Images are
+ * decoded at the size the window shows them ({@link #read(Path, Dimension)}, BL-030), never whole when the window is
+ * smaller, so a 4096 x 3072 render is not held full size in SH3D's memory; the files keep the full size:
  * {@link Events#finalRead}. Every other end (a stopped {@code done}, a stop the renderer did not honour in time, a
  * renderer {@code error}, a crash) is {@link Events#finished}. After every end, and after a render that was
  * not sent, old job folders are pruned on the {@code worker}, also after {@link #over}.
@@ -118,6 +126,8 @@ final class JobRun implements JobListener {
   private final Executor ui;
   private final Executor worker;
   private final Sender sender;
+  /** The window's preview size, read on the {@code worker} as each image is decoded; null or empty: whole. */
+  private final Supplier<Dimension> displaySize;
   private final Events events;
   /** Written on ui by requestStop; read by the worker before it sends the render. */
   private volatile boolean stopRequested;
@@ -143,14 +153,19 @@ final class JobRun implements JobListener {
    *     as the renderer can deliver this job's events, which is after {@link #over} too (see
    *     {@link GpuPhotoController})
    * @param sender sends the render
+   * @param displaySize the size, in the screen's pixels, the window shows the job's images at; called on the
+   *     {@code worker} before each preview and the final image are decoded, so it must be safe there (a volatile
+   *     the window's controller keeps); it may give null, decoded whole then
    * @param events what the job reports, on {@code ui}
    */
-  JobRun(SceneExport export, JobFolders jobs, Executor ui, Executor worker, Sender sender, Events events) {
+  JobRun(SceneExport export, JobFolders jobs, Executor ui, Executor worker, Sender sender,
+         Supplier<Dimension> displaySize, Events events) {
     this.export = Objects.requireNonNull(export, "export");
     this.jobs = Objects.requireNonNull(jobs, "jobs");
     this.ui = Objects.requireNonNull(ui, "ui");
     this.worker = Objects.requireNonNull(worker, "worker");
     this.sender = Objects.requireNonNull(sender, "sender");
+    this.displaySize = Objects.requireNonNull(displaySize, "displaySize");
     this.events = Objects.requireNonNull(events, "events");
   }
 
@@ -273,7 +288,7 @@ final class JobRun implements JobListener {
     if (over || finishing) {
       return;
     }
-    BufferedImage decoded = read(frame.image());
+    BufferedImage decoded = read(frame.image(), displaySize.get());
     post(() -> {
       if (!finishing) {   // a preview decoded as the job finished is not shown
         events.preview(frame, decoded);
@@ -283,7 +298,7 @@ final class JobRun implements JobListener {
 
   /** Reads {@code final.png} (and, when it cannot, looks for {@code final.npz}), then prunes the job folders. */
   private void loadFinal(Done done) {
-    BufferedImage loaded = read(done.png());
+    BufferedImage loaded = read(done.png(), displaySize.get());
     boolean linearThere = loaded == null && linearImageThere(folder);
     post(() -> events.finalRead(done, loaded, linearThere));
     prune();
@@ -333,13 +348,45 @@ final class JobRun implements JobListener {
     }
   }
 
-  /** Reads a PNG the renderer wrote; null when it cannot. Opened, read and closed at once. */
-  static BufferedImage read(Path png) {
-    try {
-      return ImageIO.read(png.toFile());
-    } catch (Throwable unreadable) { // a missing, half-written or huge file: no image this time
+  /**
+   * Reads a PNG the renderer wrote at about the size it is shown (BL-030): ImageIO's source subsampling keeps every
+   * {@link #subsampling f}-th pixel of every f-th row, so the image is never smaller than {@code display} in either
+   * direction and less than twice its size in one; whole when {@code display} is null or empty, or the image no larger.
+   * Null when it cannot be read. Opened, read and closed at once.
+   */
+  static BufferedImage read(Path png, Dimension display) {
+    try (ImageInputStream input = ImageIO.createImageInputStream(png.toFile())) {
+      Iterator<ImageReader> readers = input != null ? ImageIO.getImageReaders(input) : null;
+      if (readers == null || !readers.hasNext()) {
+        return null;
+      }
+      ImageReader reader = readers.next();
+      try {
+        reader.setInput(input, true, true);
+        ImageReadParam param = reader.getDefaultReadParam();
+        int factor = subsampling(reader.getWidth(0), reader.getHeight(0), display);
+        if (factor > 1) {
+          param.setSourceSubsampling(factor, factor, 0, 0);
+        }
+        return reader.read(0, param);
+      } finally {
+        reader.dispose();
+      }
+    } catch (Throwable unreadable) { // a missing, half-written or huge file, out of memory: no image this time
       return null;
     }
+  }
+
+  /**
+   * The source subsampling for an image of {@code width} x {@code height} shown at {@code display}: the smaller of the
+   * two whole ratios ({@code width / display.width}, {@code height / display.height}, integer division), at least 1;
+   * 1 when {@code display} is null or empty.
+   */
+  static int subsampling(int width, int height, Dimension display) {
+    if (display == null || display.width <= 0 || display.height <= 0) {
+      return 1;
+    }
+    return Math.max(1, Math.min(width / display.width, height / display.height));
   }
 
   private void prune() {

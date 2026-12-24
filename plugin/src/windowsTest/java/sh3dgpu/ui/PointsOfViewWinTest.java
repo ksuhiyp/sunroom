@@ -131,7 +131,7 @@ class PointsOfViewWinTest {
     PointsOfViewController controller = onEdt(() -> {
       PointsOfViewController made = new PointsOfViewController(home, "7.6.1", "wintest", renderer,
           SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG, LABELS,
-          (image, target, panorama) -> ImageSaver.save(image, target, CONFIG, panorama), view);
+          (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), view);
       made.open();
       return made;
     });

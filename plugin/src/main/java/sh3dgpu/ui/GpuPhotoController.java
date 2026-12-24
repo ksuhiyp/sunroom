@@ -4,6 +4,7 @@ package sh3dgpu.ui;
 
 import com.eteks.sweethome3d.model.Camera;
 import com.eteks.sweethome3d.model.Home;
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -66,15 +67,21 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  * controller keeps the job's folder, and a change re-tones that job's {@code final.png} without rendering
  * ({@link Renderer#tone}): one re-tone at a time, the latest value going when the answer comes, so a quick drag ends
  * on its last value without a queue of re-tones (plan Review Focus 1). The re-toned PNG is read on the
- * {@code worker} and replaces the shown image, which is what Save writes. A job whose {@code final.png} (or, when it
- * was stopped, last preview) was toned with another value than the slider's, because the slider moved while it
- * finished, is re-toned at once (Review Focus 2). A re-tone that gives no image keeps the image shown; the
- * {@code worker} then looks for the job's {@code final.npz}: while it is there the failure was passing
+ * {@code worker} and replaces the shown image; Save writes that PNG ({@link #savedImage}). A job whose
+ * {@code final.png} (or, when it was stopped, last preview) was toned with another value than the slider's, because
+ * the slider moved while it finished, is re-toned at once (Review Focus 2). A re-tone that gives no image keeps the
+ * image shown; the {@code worker} then looks for the job's {@code final.npz}: while it is there the failure was passing
  * ({@code final.png} held open for a moment), and the slider's value is sent again, once per value, without a word;
  * when it is gone (the folder pruned or deleted), or the second try fails too, the message says why, in the
  * renderer's words (Review Focus 3). A renderer that exited before answering is said to be restarted by the next
  * move. A {@code final.png} that cannot be read at the end of a job is rebuilt by one re-tone when its
  * {@code final.npz} is there (ruling R23); a preview left by a crash, an error or a stop timeout cannot be re-toned.
+ *
+ * <p><b>Sweet Home 3D's own memory</b> (BL-029, BL-030). Every image is held at the size the dialog shows it
+ * ({@link #setDisplaySize}; {@link JobRun#read(Path, Dimension)} decodes it subsampled), and Save… writes the
+ * renderer's full-size file of the image shown ({@link #savedImage}), never a copy held in memory. Running out of
+ * memory while the home is copied ({@link HomeSnapshot#take}) or exported is a plain sentence, the home unchanged and
+ * the trace in {@code plugin.log} ({@link RenderTexts#exportFailed}); it never escapes onto the event thread.
  *
  * <p>Threads: {@link #open}, {@link #render}, {@link #stop}, {@link #setExposure}, {@link #tick}, {@link #close} and
  * {@link #image} are called on the {@code ui} executor's thread, the Swing event thread in SH3D, where all the
@@ -134,6 +141,11 @@ public final class GpuPhotoController {
   private final GpuPhotoView view;
   /** Runs on a renderer thread: only posts. */
   private final Runnable busyListener = () -> post(this::busyChanged);
+  /**
+   * The preview's size in the screen's pixels, which images are decoded for (BL-030): written on the event thread by
+   * {@link #setDisplaySize}, read on the {@code worker}. Null: whole.
+   */
+  private volatile Dimension displaySize;
 
   // Everything below is read and written on the ui executor only.
   private boolean opened;
@@ -146,7 +158,13 @@ public final class GpuPhotoController {
   private Job job;
   /** The other home whose job holds the renderer, or null; always null while this home has a job. */
   private String busyElsewhere;
+  /** The image shown, held at about the preview's size (BL-030); null when there is none. */
   private BufferedImage image;
+  /**
+   * The renderer's PNG of {@link #image} at its full size, what Save… writes ({@link #savedImage}): the preview's
+   * {@code preview.png}, or the job's {@code final.png}; null with no image.
+   */
+  private Path imageFile;
   /**
    * Whether {@link #image}, when there is one, came from a job whose snapshot's camera lens was Spherical: set by
    * {@link #render} from the snapshot (the home's lens may change afterwards) and kept through the job's re-tones.
@@ -270,7 +288,7 @@ public final class GpuPhotoController {
       snapshot = HomeSnapshot.take(home);
       options = new ExportOptions(width, height, preset, customMinutes, DEVICE, DENOISE, exposureEv, ceilingLights,
           applicationVersion, pluginVersion, Instant.now(), snapshot.homeName());
-    } catch (RuntimeException failure) {
+    } catch (RuntimeException | OutOfMemoryError failure) {   // never an uncaught error on the event thread (BL-029)
       if (!(failure instanceof IllegalArgumentException)) {
         PluginLog.session().failure("GPU Photo could not take the home to render", failure);
       }
@@ -284,6 +302,7 @@ public final class GpuPhotoController {
     job = started;
     forgetToneFolder();   // the last job's image goes: a re-tone of it that is still out is ignored
     image = null;
+    imageFile = null;
     imageIsPanorama = snapshot.home().getCamera().getLens() == Camera.Lens.SPHERICAL;
     progress = -1;
     samples = "";
@@ -395,9 +414,32 @@ public final class GpuPhotoController {
     return facts;
   }
 
-  /** The image shown: the latest preview, or the final image; null when there is none. What Save writes. */
+  /**
+   * Sets the size, in the screen's pixels, the preview shows images at: previews, final and re-toned images are decoded
+   * for it from then on, held at about that size and never whole when it is smaller (BL-030). Null or empty: whole.
+   * The dialog sets it as it attaches and as its preview is resized. On the event thread.
+   */
+  public void setDisplaySize(Dimension size) {
+    displaySize = size == null ? null : new Dimension(size);
+  }
+
+  /**
+   * The image shown, at about the preview's size: the latest preview, or the final image; null when there is none.
+   * Save… writes {@link #savedImage}, its full-size file.
+   */
   public BufferedImage image() {
     return image;
+  }
+
+  /**
+   * The renderer's PNG of the image shown, at its full size: what Save… writes (BL-030). A finished job's
+   * {@code final.png}, re-toned or not; a stopped job's {@code final.png}, the stopped image the renderer writes after
+   * the last preview (spec section 5.1); the job's {@code preview.png} for a preview left by a crash, an error or a
+   * timeout. Null when there is no image. The file may be gone by the time it is read (its job folder deleted), which
+   * the save then says.
+   */
+  public Path savedImage() {
+    return image != null ? imageFile : null;
   }
 
   /**
@@ -419,7 +461,7 @@ public final class GpuPhotoController {
 
   /** Reads a re-toned {@code final.png}; it is opened, read and closed at once (protocol section 7). */
   private void loadRetoned(int generation, double asked, Toned toned) {
-    BufferedImage loaded = JobRun.read(toned.image());
+    BufferedImage loaded = JobRun.read(toned.image(), displaySize);
     post(() -> retoneLoaded(generation, asked, toned, loaded));
   }
 
@@ -511,6 +553,7 @@ public final class GpuPhotoController {
     samples = samplesText(frame.samples(), frame.target());
     if (decoded != null) {
       image = decoded;
+      imageFile = frame.image();
       running.previewEv = frame.exposureEv() != null ? frame.exposureEv() : running.exportEv;
     }
     show();
@@ -528,6 +571,9 @@ public final class GpuPhotoController {
       case DONE:   // stopped
         Done done = outcome.done();
         if (image != null) {   // the last preview stays (ruling R-T4a); the stopped job's final.npz can re-tone it
+          if (done.png() != null) {
+            imageFile = done.png();   // Save writes the stopped image the renderer wrote after it (spec 5.1)
+          }
           keepToneFolder(ended.run.folder(), ended.previewEv);
         }
         end(Key.STOPPED, doneText(done), false);
@@ -569,6 +615,7 @@ public final class GpuPhotoController {
     samples = samplesText(done.samples(), ended.target);
     if (loaded != null) {
       image = loaded;
+      imageFile = done.png();
       keepToneFolder(ended.run.folder(), done.exposureEv() != null ? done.exposureEv() : ended.exportEv);
       end(Key.DONE, doneText(done), false);
       retoneIfNeeded();   // the slider moved while the job finished: final.png has an older value (Review Focus 2)
@@ -651,6 +698,7 @@ public final class GpuPhotoController {
       return;
     }
     image = loaded;
+    imageFile = toned.image();
     // The value the renderer says the image has: an answer to an earlier tone of this folder (one that reached the
     // job as it ended) can come for this request, and is then followed by one with the slider's value.
     toneShownEv = toned.exposureEv();
@@ -955,7 +1003,7 @@ public final class GpuPhotoController {
       this.sentEv = exportEv;
       this.previewEv = exportEv;
       this.run = new JobRun(export, jobs, ui, worker,
-          (request, listener) -> renderer.render(request, owner, listener), this);
+          (request, listener) -> renderer.render(request, owner, listener), () -> displaySize, this);
     }
 
     @Override

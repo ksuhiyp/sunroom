@@ -218,9 +218,14 @@ not every TH-04).
 
 Since Phase 3 Plan 3 a preview is made off the render loop (ruling R10): the loop copies the film outputs the preview
 reads, then a preview worker tones it and writes it, one preview at a time, while the loop goes on polling for the halt
-and for `stop`. A preview still being made when a `stop` comes, or when rendering ends, is abandoned: it sends no
-`frame` and `preview.png` keeps the last complete preview. No `frame` comes after `stopping` or `finishing`; at a halt,
-the preview being made is finished first, so its `frame` comes before `finishing`.
+and for `stop`. The copy is let go as soon as the preview's layers are read from it, before the meter, the tone and the
+PNG (at 33.9 MP a copy with every layer is about 4.9 GB). A preview still being made when a `stop` comes, or when
+rendering ends, is abandoned: it sends no `frame` and `preview.png` keeps the last complete preview. No `frame` comes
+after `stopping` or `finishing`; at a halt, the preview being made is finished first, so its `frame` comes before
+`finishing`, and no new preview is started once a `frame` has gone out, so `finishing` follows the halt at once (a job
+that has sent no `frame` yet makes one first). A preview the computer has no memory for (a `MemoryError` in the copy or
+on the worker) is dropped, not the job: no `frame` for it, a line in `renderer.log` (`preview dropped: …`; when more
+are dropped, their count when the job ends), and the next preview is tried TH-04 later.
 
 `preview.png` is written to a temporary file and moved over the old one, so a reader never sees half an image.
 On Windows the move fails while another program holds `preview.png` open; that frame is then skipped (nothing is
@@ -520,7 +525,10 @@ running job.
   denoised`. Since Phase 3 Plan 3 they are written in this order: the session is halted (`Stop()`), `stopping` goes out,
   the film's outputs are copied and `final.exr` saved, the session is closed, which gives the GPU's memory back (`Stop()`
   alone keeps about 285 MiB until the close, `docs/phase3-log.md` D3; with the copy first the memory was back 1.2 s after
-  `Stop()` returned at 4096 × 3072), and only then are `final.npz` and `final.png` made from the copy. The note is
+  `Stop()` returned at 4096 × 3072), and only then are `final.npz` and `final.png` made from the copy, which is let go
+  once its layers are read, before the meter and the tone. Before `done` the job waits for a preview worker still busy
+  with an abandoned preview's step (§3.3: at most that one step, up to about 10 s at 20.7 MP, D4), even when closing the
+  session fails, and an error that worker met once rendering had ended goes to `renderer.log`. The note is
   added to every stopped job, also when denoising was off anyway. OIDN is skipped because it would take a large part of
   the TH-05 budget at 1024 x 768: two runs took 2.0 to 2.1 s (`denoise_s`) on the Windows PC before Phase 2 Plan 2; a
   job now runs OIDN once (§7).

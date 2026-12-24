@@ -19,8 +19,11 @@ copies the outputs a preview reads (FilmCopy; it checks for a stop between two r
 so it sees a stop within _POLL_S plus at most one output read (0.6 s measured at 33.9 MP, D4). The worker checks for a
 stop or the end of rendering between its steps and abandons its preview then; preview.png is replaced, and the frame
 sent, only for a complete preview, under a lock the loop takes when rendering ends, so no frame follows `stopping` or
-`finishing`. At a halt the loop lets the preview in flight finish first (a stop meanwhile abandons it), so the frames
-still end before `finishing`. The worker never touches LuxCore: only the job's thread reads the session and the film.
+`finishing`. At a halt the loop starts no new preview once a frame has gone out, so `finishing` follows the halt at once,
+and lets the preview in flight finish first (a stop meanwhile abandons it), so the frames still end before `finishing`.
+The worker never touches LuxCore: only the job's thread reads the session and the film. A copy is let go as soon as its
+image's readers have read it (FilmCopy.release), so it is not held through the meter, the tone and the PNG; a preview the
+host has no memory for is dropped, not the job, and the next is tried TH-04 later.
 
 The scene: a job reads its package, fingerprints the scene (scene_cache) and checks it against the GPU's memory
 (P3-3, `_fit`: below), then takes the scene the SceneCache kept from an earlier job when the fingerprint and the
@@ -277,10 +280,13 @@ class FilmCopy:
     GetOutputFloat(kind, array, index=0, execute=True) and GetOutputUInt(kind, array, index=0) as a pyluxcore.Film does,
     bottom row first as LuxCore has them, for the outputs it holds, so read_light_layers, read_unlit_layers and
     read_sky_layers take it unchanged; an output it does not hold raises KeyError (RenderJob._film_reads lists what each
-    copy holds). `execute` is accepted and ignored: each output was read as the readers read it."""
+    copy holds). `execute` is accepted and ignored: each output was read as the readers read it. release() lets go of the
+    outputs once the readers have them (each reader copies what it reads), so the copy does not stay in memory beside the
+    readers' arrays and the tone's: at 33.9 MP a preview's copy is up to about 4.9 GB (13 outputs)."""
 
     def __init__(self, width: int, height: int, outputs: dict[tuple, np.ndarray]):
         self._width, self._height, self._outputs = width, height, outputs
+        self._released = False
 
     @classmethod
     def of(cls, film, reads: list[_Read], should_stop: Callable[[], bool] | None = None) -> "FilmCopy | None":
@@ -312,10 +318,21 @@ class FilmCopy:
     def GetOutputUInt(self, kind, array: np.ndarray, index: int = 0) -> None:  # noqa: N802
         array[...] = self._output(kind, index)
 
+    @property
+    def nbytes(self) -> int:
+        """The bytes of the outputs it holds: 0 once released."""
+        return sum(output.nbytes for output in self._outputs.values())
+
+    def release(self) -> None:
+        """Lets go of every output; a read after it raises KeyError. Twice is harmless."""
+        self._outputs, self._released = {}, True
+
     def _output(self, kind, index: int) -> np.ndarray:
         try:
             return self._outputs[(kind, index)]
         except KeyError:
+            if self._released:
+                raise KeyError(f"the film copy was released: {kind} output {index} is gone") from None
             raise KeyError(f"the film copy has no {kind} output {index}") from None
 
 
@@ -364,6 +381,9 @@ class RenderJob:
         self._seq = 0  # frames sent
         self._announced: float | None = None  # when the last frame was sent
         self._cost = 0.0  # longest time from the start of a poll to its frame, so far
+        # previews dropped for want of host memory (_drop_preview), and the earliest time the next may start
+        self._dropped = 0
+        self._retry_at = -math.inf
 
     def set_exposure(self, exposure_ev: float) -> None:
         """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
@@ -502,7 +522,7 @@ class RenderJob:
                     if not preparing:
                         self._status("rendering")
                     first_sample_s, stopped = self._render(lux.session, halts, preparing, folder / "preview.png",
-                                                           tonemap, began, rendering_since)
+                                                           tonemap, began, rendering_since, log)
                     if vram:
                         vram.stop()  # its last sample now, while the session holds its memory; not waited for (R24)
                     if not stopped:
@@ -530,8 +550,10 @@ class RenderJob:
                     vram.stop()
                     if started and fit is not None and fit.checked:  # every GPU job that rendered (design 5.2)
                         self._log(log, _vram_measured(fit, vram.peak))
-                lux.close()
-                self._end_preview()
+                try:
+                    lux.close()
+                finally:  # a close that raises still waits for the preview worker
+                    self._end_preview(log)
 
         return {
             "type": "done",
@@ -754,7 +776,7 @@ class RenderJob:
         return settings
 
     def _render(self, session, halts: _Halts, preparing: bool, preview: Path, tonemap: str, began: float,
-                rendering_since: float) -> tuple[float | None, bool]:
+                rendering_since: float, log: TextIO) -> tuple[float | None, bool]:
         """Polls until a halt or stop(), starting a preview at least every TH-04 once samples exist; after
         `preparing-gpu`, the first finished pass sends `rendering`. Returns (seconds from start to the first sample, or
         None; whether stop() ended it). `began` is when Start() was called; `rendering_since` when it returned, from
@@ -766,10 +788,12 @@ class RenderJob:
         preview at a time: the next starts once the last is done, early enough that the poll cycle it waits for, its own
         poll, the copy and the worker's tone and PNG write still end within TH-04 of the previous frame when they can
         (each takes a few tenths of a second at 1024 x 768: UpdateStats() sometimes runs LuxCore's noise estimation; at
-        4096 x 3072 a preview takes about 11 s, D4, and the frames then come as fast as they are made). At a halt the
-        preview in flight is finished first (a stop meanwhile abandons it), so every frame comes before `finishing`; once
-        rendering ends, by a halt, a stop or an error, previews are over: one still in flight is abandoned and sends no
-        frame. An error on the worker ends the job, as one here does."""
+        4096 x 3072 a preview takes about 11 s, D4, and the frames then come as fast as they are made). At a halt no new
+        preview starts once a frame has gone out (BL-028: `finishing` then follows the halt at once), and the preview in
+        flight is finished first (a stop meanwhile abandons it), so every frame comes before `finishing`; a job that has
+        sent no frame yet makes one at the halt. Once rendering ends, by a halt, a stop or an error, previews are over:
+        one still in flight is abandoned and sends no frame. A preview the host has no memory for is dropped, not the job
+        (_drop_preview), and the next is tried TH-04 later; any other error on the worker ends the job, as one here does."""
         th04 = self._config.thresholds["TH-04"]["value"]
         first_sample_s = None
         slowest = 0.0  # longest poll so far
@@ -780,6 +804,7 @@ class RenderJob:
                 samples, done = _poll(session)
                 slowest = max(slowest, time.monotonic() - polled)
                 rendered_s = polled - rendering_since
+                halted = done or (halts.time_s is not None and rendered_s >= halts.time_s)
                 if self._out_of_memory:
                     raise JobError("out-of-memory", self._out_of_memory)
                 if samples > 0:
@@ -787,12 +812,14 @@ class RenderJob:
                         first_sample_s = polled - began
                         if preparing:
                             self._status("rendering")
-                    if not self._previewing() and (self._announced is None or
-                                                   polled >= self._announced + th04 - _POLL_S - slowest - self._cost):
+                    # the worker writes _seq, _announced, _cost and _retry_at: read only once it is not running
+                    if (not self._previewing() and not (halted and self._seq > 0) and polled >= self._retry_at
+                            and (self._announced is None
+                                 or polled >= self._announced + th04 - _POLL_S - slowest - self._cost)):
                         self._start_preview(session, tonemap, preview, polled,
                                             {"samples": samples, "target": halts.samples or 0,
-                                             "progress": _progress(samples, rendered_s, halts)})
-                if done or (halts.time_s is not None and rendered_s >= halts.time_s):
+                                             "progress": _progress(samples, rendered_s, halts)}, log)
+                if halted:
                     while self._previewing() and not self._stop.is_set():  # the frames end before `finishing`
                         self._preview_thread.join(_POLL_S)
                     self._raise_preview_error()
@@ -802,20 +829,27 @@ class RenderJob:
             with self._preview_lock:  # a frame being sent goes out first, and none after this
                 self._rendering_over.set()
 
-    def _start_preview(self, session, tonemap: str, path: Path, polled: float, frame: dict) -> None:
+    def _start_preview(self, session, tonemap: str, path: Path, polled: float, frame: dict, log: TextIO) -> None:
         """Copies the outputs a preview reads (a FilmCopy of _film_reads, on the job's thread: the worker never touches
-        LuxCore) and hands the copy to a new preview worker (_preview). A stop seen between two reads drops the preview.
-        `polled` is when the poll that asked for it began; `frame` is the frame's samples, target and progress."""
-        film = FilmCopy.of(session.GetFilm(), self._film_reads(False, tonemap), should_stop=self._stop.is_set)
+        LuxCore) and hands the copy to a new preview worker (_preview). A stop seen between two reads drops the preview,
+        as does a copy the host has no memory for (_drop_preview). `polled` is when the poll that asked for it began;
+        `frame` is the frame's samples, target and progress."""
+        try:
+            film = FilmCopy.of(session.GetFilm(), self._film_reads(False, tonemap), should_stop=self._stop.is_set)
+        except MemoryError as error:
+            self._drop_preview(log, error)
+            return
         if film is None:
             return
-        self._preview_thread = threading.Thread(target=self._preview, args=(film, tonemap, path, polled, frame),
+        self._preview_thread = threading.Thread(target=self._preview, args=(film, tonemap, path, polled, frame, log),
                                                 name="preview", daemon=True)
         self._preview_thread.start()
 
-    def _preview(self, film: FilmCopy, tonemap: str, path: Path, polled: float, frame: dict) -> None:
+    def _preview(self, film: FilmCopy, tonemap: str, path: Path, polled: float, frame: dict, log: TextIO) -> None:
         """The preview worker: one preview from `film` (_write_preview), announced as a `frame` with the samples, target
-        and progress the loop polled (`frame`). An error is kept for the render loop, which raises it."""
+        and progress the loop polled (`frame`). A preview the host has no memory for is dropped (_drop_preview); any
+        other error is kept for the render loop, which raises it, or, once rendering has ended, for _end_preview, which
+        logs it. The copy is let go when the worker ends, whatever the preview came to."""
         def announce(exposure_ev: float) -> None:  # under the preview lock, once preview.png is replaced
             self._seq += 1
             self._emit({"type": "frame", "image": str(path), "seq": self._seq, **frame, "elapsed_s": self._elapsed(),
@@ -825,8 +859,24 @@ class RenderJob:
 
         try:
             self._write_preview(film, tonemap, path, announce)
+        except MemoryError as error:
+            self._drop_preview(log, error)
         except Exception as error:
             self._preview_error = error
+        finally:
+            film.release()
+
+    def _drop_preview(self, log: TextIO, error: MemoryError) -> None:
+        """A preview the host had no memory for, in the copy or on the worker, is dropped and the job renders on: the next
+        preview, or the final image, may still fit (the copy and the arrays of the failed one are let go). The next is
+        tried TH-04 later, not at the next poll. The first drop is logged at once, the count of them when the job ends
+        (_end_preview). Written straight to renderer.log, past _log's out-of-memory detector, which is for LuxCore's
+        reports and would end the job `out-of-memory`."""
+        self._dropped += 1
+        self._retry_at = time.monotonic() + self._config.thresholds["TH-04"]["value"]
+        if self._dropped == 1:
+            log.write(f"preview dropped: the host had no memory for it ({type(error).__name__}: {error}); "
+                      "the job renders on\n")
 
     def _previewing(self) -> bool:
         return self._preview_thread is not None and self._preview_thread.is_alive()
@@ -840,22 +890,29 @@ class RenderJob:
         if error is not None:
             raise error
 
-    def _end_preview(self) -> None:
+    def _end_preview(self, log: TextIO) -> None:
         """Waits for the preview worker, which a stop or the end of rendering has told to abandon its preview at its next
-        step, so no preview work outlives the job: at most the one step in progress (D4: up to 10 s at 20.7 MP)."""
+        step, so no preview work outlives the job: at most the one step in progress (D4: up to 10 s at 20.7 MP). Then
+        logs what the render loop did not raise: an error the worker met once rendering had ended, and how many previews
+        were dropped for want of memory when more than the first (whose own line is in the log already)."""
         if self._preview_thread is not None:
             self._preview_thread.join()
+        error, self._preview_error = self._preview_error, None
+        if error is not None:  # straight to the log, as _drop_preview's line: the job's outcome is settled
+            log.write(f"preview failed after rendering ended: {type(error).__name__}: {error}\n")
+        if self._dropped > 1:
+            log.write(f"previews dropped for want of host memory: {self._dropped}\n")
 
     def _write_preview(self, film: FilmCopy, tonemap: str, path: Path,
                        announce: Callable[[float], None]) -> float | None:
         """preview.png from `film`, a copy of the PREVIEW pipeline's linear pixels and the layers a preview reads
-        (_film_reads), toned with the job's exposure as it is now; on the preview worker. Between its steps (the light
-        layers, the unlit layers, the sky layers, the reflection, the meter, the tone, the PNG) it checks whether a stop
-        came or rendering ended (_previews_over) and then returns None: the preview is abandoned, and preview.png keeps
-        the last complete one. preview.png is written to a temporary file and moved over the old one (as _save_png), and
-        `announce(exposure)` sends the frame, both under the preview lock and only while previews are not over, so no
-        frame follows `stopping` or `finishing`. Returns that exposure; None when abandoned, or when a reader holds
-        preview.png open (the frame is skipped)."""
+        (_film_reads), toned with the job's exposure as it is now; on the preview worker. The copy is released after the
+        sky layers, its last read. Between its steps (the light layers, the unlit layers, the sky layers, the reflection,
+        the meter, the tone, the PNG) it checks whether a stop came or rendering ended (_previews_over) and then returns
+        None: the preview is abandoned, and preview.png keeps the last complete one. preview.png is written to a temporary
+        file and moved over the old one (as _save_png), and `announce(exposure)` sends the frame, both under the preview
+        lock and only while previews are not over, so no frame follows `stopping` or `finishing`. Returns that exposure;
+        None when abandoned, or when a reader holds preview.png open (the frame is skipped)."""
         over = self._previews_over
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
@@ -868,6 +925,7 @@ class RenderJob:
         if over():
             return None
         sky = self._sky_layers(film, light)
+        film.release()  # the last read: the readers have what they need, so the copy goes before the meter and the tone
         if over():
             return None
         reflection = _reflection(sky, radiance[::-1], radiance[::-1])
@@ -1003,6 +1061,8 @@ class RenderJob:
             light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = self._sky_layers(film, light)
+        if isinstance(film, FilmCopy):  # a stopped job's: its last read, so the copy goes before the meter and the tone
+            film.release()
         reflection = _reflection(sky, radiance[::-1] if raw is None else raw, radiance[::-1])  # before the rebase
         if raw is not None:
             denoised = radiance[::-1]

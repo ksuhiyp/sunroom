@@ -301,6 +301,14 @@ def test_AC_22_1_a_planned_texture_is_halved_and_logged(tmp_path, name, shown):
     assert package.gltf.images[0] == data  # only the renderer's own copy shrinks
 
 
+@pytest.mark.parametrize("halvings", [1, 3])
+def test_AC_22_1_a_halved_odd_size_is_the_size_the_model_counts(tmp_path, halvings):
+    data = encoded(Image.new("RGB", (1025, 750), (200, 100, 50)))
+    build_planned(tmp_path, data, vram_check.TexturePlan(((0, halvings),)))
+    with Image.open(tmp_path / "work" / "lux" / "texture_0.png") as written:
+        assert written.size == vram_check.TextureInfo(0, 1025, 750, 3).size_at(halvings)
+
+
 @pytest.mark.parametrize("mode", ["BLEND", "MASK"])
 def test_AC_22_1_the_alpha_map_is_cut_from_the_shrunk_file(tmp_path, mode):
     package = load_package(fixturegen.make_package(tmp_path / "package",

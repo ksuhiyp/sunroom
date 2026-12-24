@@ -63,7 +63,9 @@ class TextureInfo:
     bytes_per_texel: float
 
     def size_at(self, halvings: int) -> tuple[int, int]:
-        return max(1, self.width >> halvings), max(1, self.height >> halvings)
+        """Each side over 2 ** `halvings`, rounded up: as `Image.reduce` writes the shrunk file (ruling R19)."""
+        up = (1 << halvings) - 1
+        return max(1, (self.width + up) >> halvings), max(1, (self.height + up) >> halvings)
 
     def bytes_at(self, halvings: int) -> int:
         width, height = self.size_at(halvings)

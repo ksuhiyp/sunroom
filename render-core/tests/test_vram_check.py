@@ -58,6 +58,12 @@ def test_a_texture_halves_to_no_less_than_one_texel():
     assert texture.bytes_at(2) == 768
 
 
+def test_size_at_rounds_up_as_the_shrunk_file_is_written():
+    texture = tex(0, 1025, 750, 3)
+    assert texture.size_at(1) == (513, 375)
+    assert texture.size_at(3) == (129, 94)
+
+
 def test_the_plan_halves_the_biggest_first():
     a, b, c = tex(0, 8192, 8192, 3), tex(1, 4096, 4096, 4), tex(2, 2048, 2048, 3)  # 192, 64 and 12 MiB
     assert vram_check.texture_plan((a, b, c), 100 * MIB, 512).halvings == ((0, 1), (1, 1))

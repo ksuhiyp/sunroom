@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import vram_check
+from sunroom_render import materials, vram_check
 from sunroom_render.config import load_config
 from sunroom_render.contract import RawPackage, read_package
 
@@ -265,13 +265,41 @@ def test_the_prescan_counts_the_triangles_of_every_drawn_node(tmp_path):
     (dict(materials=[UNLIT], mesh=True), {"plain"}),
     (dict(materials=[GLASS, UNLIT], drawn=[]), {"plain"}),
     (dict(materials=[{**GLASS, "extras": {"sh3d": {"kind": "mirror"}}}]), {"plain"}),
-    (dict(images=[image_bytes("RGB")], materials=[{**GLASS, "texture": 0}, {**UNLIT, "texture": 0}]), {"plain"}),
     (dict(images=[b"broken"], materials=[{**GLASS, "texture": 0}]), {"plain", "glass"}),
+    # a textured glass or unlit material is counted too (P3-3 final review, M2): the build draws it untextured, so with
+    # its output, when its image does not decode in full, which a header alone cannot tell; so the scan errs toward
+    # counting (an output too many, never one too few). SH3D's exporter textures neither.
+    (dict(images=[image_bytes("RGB")], materials=[{**GLASS, "texture": 0}, {**UNLIT, "texture": 0}]),
+     {"plain", "glass", "unlit"}),
 ])
 def test_the_prescan_reads_every_output_a_job_can_read(tmp_path, fixture, expected):
     raw = package(tmp_path, **fixture)
     assert vram_check.scan_package(raw, denoise=False, bytes_per_texel=TABLE).outputs == expected
     assert vram_check.scan_package(raw, denoise=True, bytes_per_texel=TABLE).outputs == expected | {"denoise"}
+
+
+def truncated_png(size=(4, 4)):
+    """A PNG whose header reads (Pillow opens it: width, height, mode) and whose pixels do not decode (its IDAT is cut)."""
+    whole = image_bytes("RGB", size)
+    start = whole.index(b"IDAT") - 4
+    length = struct.unpack(">I", whole[start:start + 4])[0]
+    data = whole[start + 8:start + 8 + length][:length // 2]
+    chunk = struct.pack(">I", len(data)) + b"IDAT" + data + struct.pack(">I", zlib.crc32(b"IDAT" + data))
+    return whole[:start] + chunk + whole[start + 12 + length:]
+
+
+def test_M2_a_texture_whose_header_reads_and_whose_pixels_do_not_decode_counts_the_build_s_outputs(tmp_path):
+    """P3-3 final review, M2: the build draws a material as textured only when its image decodes in full
+    (`materials.decode_image`), so a glass or unlit material whose texture's header reads and whose pixels do not is
+    drawn as glass or unlit, with that output; the scan, which reads headers only, must count the output then too, so
+    the check's figure is never below what the build allocates."""
+    data = truncated_png()
+    with Image.open(io.BytesIO(data)) as opened:
+        assert opened.size == (4, 4)  # the header reads ...
+    assert materials.decode_image(data) is None  # ... and the build cannot use the image
+    raw = package(tmp_path, images=[data], materials=[{**GLASS, "texture": 0}, {**UNLIT, "texture": 0}])
+    built = {"glass" if materials.drawn_as_glass(GLASS, textured=False) else None, "unlit"}  # what the build draws
+    assert built <= vram_check.scan_package(raw, denoise=False, bytes_per_texel=TABLE).outputs
 
 
 def test_an_unreadable_texture_is_left_out(tmp_path):

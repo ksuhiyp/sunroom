@@ -119,11 +119,13 @@ class Check:
 
 def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, float]) -> PackageScan:
     """What a job of `raw` puts in GPU memory, read from the `.glb`'s JSON, its accessor counts and its image headers (no
-    pixel is decoded). The rules are the scene loader's: a drawn primitive that is not a mesh light's is unlit or glass as
-    `materials.material_props` draws it; a day sky picture has the sky layers, and with a lamp that is on those behind
-    glowing glass too. Textures are those a material's `baseColorTexture` names, each once, plus 1 byte a texel where a
-    material blends or masks it (its alpha plane, ruling R12); one whose header cannot be read is left out. A texel counts
-    `bytes_per_texel` (`memory.textureBytesPerTexel`) of its image's mode, as `texel_bytes` reads it."""
+    pixel is decoded). The rules are the scene loader's, erring toward counting: a drawn primitive that is not a mesh
+    light's is unlit or glass as `materials.material_props` draws it untextured, whatever its texture (the build draws it
+    textured only when the image decodes in full, which a header cannot tell: P3-3 final review, M2; SH3D's exporter
+    textures neither); a day sky picture has the sky layers, and with a lamp that is on those behind glowing glass too.
+    Textures are those a material's `baseColorTexture` names, each once, plus 1 byte a texel where a material blends or
+    masks it (its alpha plane, ruling R12); one whose header cannot be read is left out. A texel counts `bytes_per_texel`
+    (`memory.textureBytesPerTexel`) of its image's mode, as `texel_bytes` reads it."""
     document, binary = split_chunks(raw.glb)
     materials = document.get("materials", [])
     headers: dict[int, tuple[int, int, float] | None] = {}  # by image index: width, height, bytes a texel
@@ -165,10 +167,9 @@ def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, floa
             if not count or number is None or (node, number) in emitters:
                 continue
             material = materials[number]
-            textured = texture_header(base_texture(material)) is not None
-            if drawn_as_glass(material, textured):
+            if drawn_as_glass(material, textured=False):
                 outputs.add("glass")
-            elif not textured and "KHR_materials_unlit" in material.get("extensions", {}) and not _is_mirror(material):
+            elif "KHR_materials_unlit" in material.get("extensions", {}) and not _is_mirror(material):
                 outputs.add("unlit")
 
     environment = raw.render["environment"]
@@ -237,8 +238,6 @@ def texture_plan(textures: tuple[TextureInfo, ...], budget_bytes: float, floor_p
         index = min(candidates, key=lambda i: (-by_index[i].bytes_at(halvings[i]), i))
         total -= by_index[index].bytes_at(halvings[index]) - by_index[index].bytes_at(halvings[index] + 1)
         halvings[index] += 1
-    if budget_bytes < 0:  # no textures, and the rest alone is over
-        return None
     return TexturePlan(tuple(sorted((index, times) for index, times in halvings.items() if times)))
 
 

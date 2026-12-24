@@ -105,7 +105,8 @@ public final class GpuPhotoController {
    * The oldest renderer GPU Photo works with: 0.13.0 (P3-3). It announces how long a stop may take before rendering
    * ({@code stopWithin_s}), says {@code stopping} when it acted on a stop and {@code finishing} when it reached its
    * halt, so the client waits for a slow load or a large stopped write and never kills a finishing job; an older one
-   * sends none of these, so its large stopped writes would be killed at TH-05 and a Stop during its final writes
+   * sends none of these, so its large stopped writes would be killed at the halt deadline (TH-05 or a few seconds more,
+   * {@code ClientTimings.stopHaltMs}) and a Stop during its final writes
    * would kill it. (0.11.2, the minimum until then, tones the plugin 0.4.3's physical sky of turbidity 2.8 against
    * the reference that turbidity belongs to; an older one tones it about 0.4 EV off and says the sky turbidity note.
    * 0.8.0 drew the Depth of field and Spherical lenses, so the dialog no longer says those are drawn as Default.

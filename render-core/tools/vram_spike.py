@@ -266,6 +266,41 @@ def fit_start_stop(d5_rows: list[dict], grid_rows: list[dict], table: dict[str, 
     return fit_deadline(rows, ("packageMB", "megapixels", "textureGiB"))
 
 
+def stop_halt_rows(timings: dict) -> list[dict]:
+    """The stretch from a stop to LuxCore's halt at each size D3 and D4 measured (ruling R34, P3-3 final review: the
+    client's kill deadline after `rendering`): the render loop first finishes the step it is in, which a stop cannot
+    interrupt, then calls `Stop()`. That step is the longer of one film output read (D4's `read <output>` steps of the
+    job's own session; not the mirror pass's, another session, and not a composite reader such as `read_sky_layers`) and
+    one poll (D4's `stop` -> `sessionStop` marks: renderer 0.12.0 ran `_poll` alone between them; a `sessionStop` before
+    the `stop` is the mirror pass's `Stop()` and tells nothing). One row per size, `megapixels` and `seconds`: the
+    slowest such step plus the slowest `Stop()` (D3's three orders, D4's stopped and finished runs) at that size."""
+    steps: dict[float, float] = {}
+    stops: dict[float, float] = {}
+
+    def at(width: int, height: int) -> float:
+        return round(width * height / 1e6, 6)
+
+    for row in (timings.get("D3") or {}).get("rows", []):
+        size = at(row["width"], row["height"])
+        for order in ("stopOnly", "A", "B"):
+            if (row.get(order) or {}).get("stop_s") is not None:
+                stops[size] = max(stops.get(size, 0.0), row[order]["stop_s"])
+    for row in (timings.get("D4") or {}).get("rows", []):
+        size = at(row["width"], row["height"])
+        for run in (row["stopped"], row["finished"]):
+            stop = run["phases"].get("render", {}).get("Stop", {}).get("max_s")
+            if stop is not None:
+                stops[size] = max(stops.get(size, 0.0), stop)
+            reads = [step["max_s"] for phase, named in run["phases"].items() if phase != "mirror"
+                     for name, step in named.items() if name.startswith("read ")]
+            marks = run.get("figures", {}).get("marks", {})
+            if marks.get("sessionStop") is not None and marks.get("stop") is not None \
+                    and marks["sessionStop"] > marks["stop"]:
+                reads.append(marks["sessionStop"] - marks["stop"])
+            steps[size] = max([steps.get(size, 0.0), *reads])
+    return [{"megapixels": size, "seconds": steps[size] + stops[size]} for size in sorted(stops) if size in steps]
+
+
 def proposed_blocks(fit_: dict, timings: dict) -> dict:
     """The `memory` block of config/tunables.json (spec 5.2) and the client's deadlines (spec 5.6, before the margin)."""
     memory = {"baseMB": round(fit_["baseMB"], 1),
@@ -276,7 +311,8 @@ def proposed_blocks(fit_: dict, timings: dict) -> dict:
               "reserveShare": fit_["reserveShare"], "textureFloorPx": 512, "assumedInUseMB": fit_["assumedInUseMB"]}
     client = {}
     per = {"packageMB": "MB", "megapixels": "MP", "textureGiB": "TextureGB"}  # "GB" read as GiB, like TH-24
-    for name, keys in (("startStop", ("packageMB", "megapixels", "textureGiB")), ("finish", ("megapixels",))):
+    for name, keys in (("startStop", ("packageMB", "megapixels", "textureGiB")), ("stopHalt", ("megapixels",)),
+                       ("finish", ("megapixels",))):
         fitted = (timings.get("D5") or {}).get("fits", {}).get(name)
         if fitted:
             client[f"{name}Base_s"] = round(fitted["base"], 3)
@@ -351,6 +387,9 @@ def run_fit(args) -> int:
                     and not r["package"].startswith("fixture")]
     if finish_rows:
         d5.setdefault("fits", {})["finish"] = fit_deadline(finish_rows, ("megapixels",))
+    halt_rows = stop_halt_rows(timings)  # ruling R34: the client's kill deadline after `rendering`
+    if halt_rows:
+        d5.setdefault("fits", {})["stopHalt"] = fit_deadline(halt_rows, ("megapixels",))
     # the largest 4:3 size the model allows each package with its own outputs, the GPU as busy as its highest idle
     # reading (NVML's: nvidia-smi's memory.used leaves out the driver's reserved memory)
     in_use = max((row.get("idleNvmlMB") or row.get("idleMB") or 0) for row in rows)

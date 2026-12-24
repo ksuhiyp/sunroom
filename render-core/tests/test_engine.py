@@ -3168,7 +3168,7 @@ def test_a_gpu_job_without_nvidia_smi_is_checked_on_the_assumed_figure(tmp_path,
     assert result["freeMB"] == (GPU_MB - MODEL.assumed_in_use_mb) // MODEL.free_round_mb * MODEL.free_round_mb
     assert result["othersMB"] == MODEL.assumed_in_use_mb
     assert events.timed == [] and plans == []
-    assert time.monotonic() - started < devices._NVIDIA_SMI_TIMEOUT_S
+    assert time.monotonic() - started < CONFIG.tunables["client"]["nvidiaSmiTimeout_s"]
 
 
 def test_the_in_use_switch_adds_to_the_reading(tmp_path, monkeypatch, fake_gpu):
@@ -3314,6 +3314,26 @@ def test_the_check_reads_in_use_and_free_in_one_nvidia_smi_call(monkeypatch):
     assert devices.vram_used_free_mb() == (2207, 5800) and calls == [("memory.used", "memory.free")]
     monkeypatch.setattr(devices, "nvidia_smi", lambda *fields: None)
     assert devices.vram_used_free_mb() == (None, None)
+
+
+def test_R35_nvidia_smi_waits_the_timeout_the_client_counts_on(monkeypatch):
+    """Ruling R35: one nvidia-smi call waits `client.nvidiaSmiTimeout_s` of config/tunables.json, the figure the client
+    adds to its stop deadline before a job's first status (the memory check's call comes before that status and cannot
+    be interrupted), so the two sides read one figure."""
+    asked = []
+
+    def hung(command, **kwargs):
+        asked.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+
+    monkeypatch.setattr(devices.shutil, "which", lambda name: "nvidia-smi")
+    monkeypatch.setattr(devices.subprocess, "run", hung)
+    assert devices.vram_used_free_mb() == (None, None)
+    assert asked == [load_config().tunables["client"]["nvidiaSmiTimeout_s"]]
+    other = merge_overrides(load_config().tunables, {"client.nvidiaSmiTimeout_s": 3.5})
+    monkeypatch.setattr(devices, "load_config", lambda: Config(thresholds={}, tunables=other))
+    assert devices.vram_used_mb() is None
+    assert asked[-1] == 3.5  # read from the configuration, not a constant of its own
 
 
 def test_a_hung_nvidia_smi_costs_one_wait_per_check_and_per_probe(tmp_path, monkeypatch, fake_gpu):
@@ -3647,7 +3667,7 @@ def test_a_stopped_job_copies_every_output_its_images_read(tmp_path, probe, fixt
         assert (folder / "measure.npz").is_file()
 
 
-HUNG_S = 5.0  # a nvidia-smi stand-in that hangs this long (devices._NVIDIA_SMI_TIMEOUT_S is 10 s)
+HUNG_S = 5.0  # a nvidia-smi stand-in that hangs this long (client.nvidiaSmiTimeout_s is 10 s)
 NO_WAIT_S = 1.0  # what "does not wait on it" means here: well under HUNG_S
 
 

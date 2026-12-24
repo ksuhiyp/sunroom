@@ -119,10 +119,19 @@ class RendererClientTest {
   /**
    * Test timings for the stop deadlines: hello 10 s, TH-06 500 ms, TH-05 {@code stopGraceMs}, and the start-stop and
    * finish deadlines {@code startStopMs} and {@code finishMs} whatever the job's size (bases only, margin 2, so a
-   * {@code stopWithin_s} of s gives 2 s).
+   * {@code stopWithin_s} of s gives 2 s); the halt deadline after {@code rendering} is TH-05.
    */
   private static ClientTimings stopTimings(long stopGraceMs, long startStopMs, long finishMs) {
-    return new ClientTimings(10_000, stopGraceMs, 500, startStopMs / 2000.0, 0, 0, finishMs / 2000.0, 0, 2);
+    return stopTimings(stopGraceMs, startStopMs, stopGraceMs, finishMs);
+  }
+
+  /**
+   * As {@link #stopTimings(long, long, long)}, with the halt deadline after {@code rendering} the later of TH-05 and
+   * {@code haltMs} (ruling R34), whatever the job's size; no nvidia-smi wait.
+   */
+  private static ClientTimings stopTimings(long stopGraceMs, long startStopMs, long haltMs, long finishMs) {
+    return new ClientTimings(10_000, stopGraceMs, 500, startStopMs / 2000.0, 0, 0, 0, haltMs / 2000.0, 0,
+        finishMs / 2000.0, 0, 2);
   }
 
   /** Writes a marker file of {@link FakeRenderer} into a job folder. */
@@ -359,12 +368,15 @@ class RendererClientTest {
 
   @Test
   @Tag("AC-07-1")
-  void AC_07_1_aStopThatIsNotHonouredKillsTheRendererAfterTH05() throws Exception {
+  void AC_07_1_aStopThatIsNotHonouredKillsTheRendererAtTheHaltDeadline() throws Exception {   // ruling R34
     RendererClient client = client("ignore-stop");
     Recorder recorder = new Recorder();
-    RenderHandle handle = client.render(request(jobFolder("ignore-stop"), "draft"), "Home A", recorder);
+    RenderRequest job = request(jobFolder("ignore-stop"), "draft");
+    RenderHandle handle = client.render(job, "Home A", recorder);
     recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
     long pid = client.pid().getAsLong();
+    long haltMs = ClientTimings.from(ExportConfig.load()).stopHaltMs(job.pixels());
+    assertTrue(haltMs >= th05Ms, "the halt deadline is never below TH-05: " + haltMs);
 
     long stopAt = System.nanoTime();
     handle.stop();
@@ -373,8 +385,8 @@ class RendererClientTest {
 
     long elapsedMs = millisSince(recorder.finishedNanos, stopAt);
     assertEquals(STOP_TIMEOUT, outcome.kind());
-    assertTrue(elapsedMs >= th05Ms, "killed after " + elapsedMs + " ms, before TH-05 (" + th05Ms + " ms)");
-    assertTrue(elapsedMs <= th05Ms + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms");
+    assertTrue(elapsedMs >= haltMs, "killed after " + elapsedMs + " ms, before the halt deadline (" + haltMs + " ms)");
+    assertTrue(elapsedMs <= haltMs + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms");
     assertFalse(alive(pid), "the renderer process is dead");
     assertFalse(client.pid().isPresent());
     assertNull(client.busyOwner());
@@ -740,7 +752,7 @@ class RendererClientTest {
 
   @Test
   @Tag("AC-07-1")
-  void aStopWhileRenderingWaitsTH05ThenFinishDeadlineAfterStopping() throws Exception {
+  void aStopWhileRenderingWaitsTheHaltDeadlineThenFinishDeadlineAfterStopping() throws Exception {
     RendererClient client = client(fake("slow-stopping"),
         stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, 2 * FakeRenderer.SLOW_MS));
 
@@ -760,7 +772,7 @@ class RendererClientTest {
     assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING, Status.STOPPING), recorder.phases());
     assertEquals(pid, client.pid().getAsLong(), "the renderer stays");
 
-    // No stopping within TH-05: killed at TH-05, as before.
+    // No stopping within the halt deadline, here TH-05 (its fit gives less): killed at TH-05.
     Path late = jobFolder("late stopping");
     mark(late, FakeRenderer.LATE_STOPPING, String.valueOf(FakeRenderer.SLOW_MS));
     Recorder second = new Recorder();
@@ -775,6 +787,123 @@ class RendererClientTest {
     assertTrue(elapsedMs >= TEST_GRACE_MS, "killed after " + elapsedMs + " ms, before TH-05");
     assertTrue(elapsedMs <= TEST_GRACE_MS + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms");
     assertFalse(second.phases().contains(Status.STOPPING));
+    assertFalse(alive(pid));
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aStoppingPastTH05ButWithinTheHaltDeadlineIsNotKilled() throws Exception {   // ruling R34
+    long haltMs = 4 * TEST_GRACE_MS;   // the client's kill: TH-05 stays the bar the renderer is held to
+    RendererClient client = client(fake("slow-stopping"),
+        stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, haltMs, 2 * FakeRenderer.SLOW_MS));
+    Path late = jobFolder("stopping past TH-05");
+    mark(late, FakeRenderer.LATE_STOPPING, String.valueOf(2 * TEST_GRACE_MS));   // past TH-05, inside the halt's
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(late, "draft"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind(), "not killed: stopping came inside the halt deadline: " + outcome);
+    assertTrue(outcome.done().stopped());
+    long stoppingMs = millisSince(recorder.phaseNanos.get(Status.STOPPING), stopAt);
+    assertTrue(stoppingMs > TEST_GRACE_MS, "stopping came " + stoppingMs + " ms after the stop, not past TH-05");
+    assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING, Status.STOPPING), recorder.phases());
+    assertEquals(pid, client.pid().getAsLong(), "the renderer stays");
+
+    // No stopping within the halt deadline: killed there, with the message a stop's kill always had.
+    Path later = jobFolder("stopping past the halt deadline");
+    mark(later, FakeRenderer.LATE_STOPPING, String.valueOf(2 * FakeRenderer.SLOW_MS));
+    Recorder second = new Recorder();
+    RenderHandle laterHandle = client.render(request(later, "draft"), "Home A", second);
+    second.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long laterStopAt = System.nanoTime();
+    laterHandle.stop();
+    JobOutcome killed = second.await();
+
+    long elapsedMs = millisSince(second.finishedNanos, laterStopAt);
+    assertEquals(STOP_TIMEOUT, killed.kind());
+    assertTrue(elapsedMs >= haltMs, "killed after " + elapsedMs + " ms, before the halt deadline " + haltMs);
+    assertTrue(elapsedMs <= haltMs + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms");
+    assertFalse(second.phases().contains(Status.STOPPING));
+    assertFalse(alive(pid));
+    awaitTrue(() -> logContains("The renderer is gone: No done within 1 s of stop: the renderer was killed"),
+        "the log names the halt deadline");
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aRenderingThatCrossesTheStopGivesTheHaltDeadlineFromItsArrival() throws Exception {   // ruling R34
+    long haltMs = 6 * TEST_GRACE_MS;
+    RendererClient client = client(fake("slow-stopping"),
+        stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, haltMs, 2 * FakeRenderer.SLOW_MS));
+    Path crossing = jobFolder("rendering crosses the stop");
+    mark(crossing, FakeRenderer.STOP_WITHIN, "0.3");   // margin 2: 600 ms from a stop sent while it loads
+    mark(crossing, FakeRenderer.LATE_SECOND_STATUS, "200");   // rendering 200 ms after loading, the stop aside
+    mark(crossing, FakeRenderer.LATE_STOPPING, "800");   // stopping 1 s after loading: past the loading's 600 ms
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(crossing, "draft"), "Home A", recorder);
+    awaitTrue(() -> recorder.phases().contains(Status.LOADING), "the job is loading");
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind(), "the rendering's arrival + the halt deadline stood: " + outcome);
+    assertTrue(outcome.done().stopped());
+    assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING, Status.STOPPING), recorder.phases());
+    long stoppingMs = millisSince(recorder.phaseNanos.get(Status.STOPPING), stopAt);
+    assertTrue(stoppingMs > 2 * 300, "stopping came " + stoppingMs + " ms after the stop, inside the loading's");
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aPreparingGpuThatCrossesTheStopGivesTH05FromItsArrival() throws Exception {   // ruling R34
+    long graceMs = 3 * TEST_GRACE_MS;   // TH-05 from the preparing-gpu's arrival covers the compile's 300 ms
+    RendererClient client = client(fake("preparing-gpu"), stopTimings(graceMs, graceMs, graceMs, graceMs));
+    Path crossing = jobFolder("preparing crosses the stop");
+    mark(crossing, FakeRenderer.STOP_WITHIN, "0.15");   // margin 2: 300 ms from a stop sent while it loads
+    mark(crossing, FakeRenderer.LATE_SECOND_STATUS, "200");   // preparing-gpu 200 ms after loading, the stop aside
+    mark(crossing, FakeRenderer.COMPILE, "300");   // the stopped done 500 ms after loading: past the loading's 300 ms
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(crossing, "draft"), "Home A", recorder);
+    awaitTrue(() -> recorder.phases().contains(Status.LOADING), "the job is loading");
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind(), "the preparing-gpu's arrival + TH-05 stood: " + outcome);
+    assertTrue(outcome.done().stopped());
+    assertEquals(Arrays.asList(Status.LOADING, Status.PREPARING_GPU), recorder.phases());
+    long waitedMs = millisSince(recorder.finishedNanos, stopAt);
+    assertTrue(waitedMs > 2 * 150, "the done came " + waitedMs + " ms after the stop, inside the loading's");
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aStopDuringTheCompileKeepsTH05() throws Exception {   // spec line 76: the compile cannot be stopped
+    long haltMs = 6 * TEST_GRACE_MS;   // longer than TH-05: preparing-gpu must not take it
+    RendererClient client = client(fake("preparing-gpu"),
+        stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, haltMs, TEST_GRACE_MS));
+    Path compiling = jobFolder("compiling");
+    mark(compiling, FakeRenderer.COMPILE, String.valueOf(2 * FakeRenderer.SLOW_MS));
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(compiling, "draft"), "Home A", recorder);
+    awaitTrue(() -> recorder.phases().contains(Status.PREPARING_GPU), "the kernels compile");
+    long pid = client.pid().getAsLong();
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome killed = recorder.await();
+
+    long elapsedMs = millisSince(recorder.finishedNanos, stopAt);
+    assertEquals(STOP_TIMEOUT, killed.kind());
+    assertTrue(elapsedMs >= TEST_GRACE_MS, "killed after " + elapsedMs + " ms, before TH-05");
+    assertTrue(elapsedMs <= TEST_GRACE_MS + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms, not at TH-05");
     assertFalse(alive(pid));
   }
 

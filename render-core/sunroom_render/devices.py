@@ -19,9 +19,10 @@ from pathlib import Path
 
 import pyluxcore
 
+from sunroom_render.config import load_config
+
 CUDA_GPU = "CUDA_GPU"
 _MIB = 1 << 20
-_NVIDIA_SMI_TIMEOUT_S = 10  # a hung driver query must not hang the renderer
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: no console window flashing up per query
 
 _init_lock = threading.Lock()
@@ -150,15 +151,18 @@ def _optix_supported(select: str) -> bool:
 
 
 def nvidia_smi(*fields: str) -> list[str] | None:
-    """One line per GPU of `nvidia-smi --query-gpu=<fields>` (csv, no header, no units); None if it cannot run.
-    WSL has `nvidia-smi`, Windows `nvidia-smi.exe` on PATH."""
+    """One line per GPU of `nvidia-smi --query-gpu=<fields>` (csv, no header, no units); None if it cannot run or does
+    not answer within `client.nvidiaSmiTimeout_s` of config/tunables.json (a hung driver query must not hang the
+    renderer; the plugin's client adds the same figure to its stop deadline before a job's first status, which the
+    memory check's call comes before: ruling R35). WSL has `nvidia-smi`, Windows `nvidia-smi.exe` on PATH."""
     exe = shutil.which("nvidia-smi")
     if exe is None:
         return None
+    timeout_s = load_config().tunables["client"]["nvidiaSmiTimeout_s"]  # read per call: a process start costs more
     try:
         run = subprocess.run([exe, f"--query-gpu={','.join(fields)}", "--format=csv,noheader,nounits"],
-                             stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                             timeout=_NVIDIA_SMI_TIMEOUT_S, creationflags=_NO_WINDOW)
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_s,
+                             creationflags=_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     lines = [line.strip() for line in run.stdout.splitlines() if line.strip()]

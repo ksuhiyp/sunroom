@@ -55,12 +55,14 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  *
  * <p>The stop's deadline follows the job's last status (P3-3, design section 5.6, protocol section 6): with no status
  * yet, {@link ClientTimings#startStopMs} of the request's size; after {@code loading} or {@code reusing},
- * {@link ClientTimings#stopWithinMs} of that status's {@code stopWithin_s} (the start-stop deadline when it has none),
- * and a {@code loading} or {@code reusing} that comes after the stop moves the deadline to the later of the two; after
- * {@code preparing-gpu} or {@code rendering}, TH-05; a {@code stopping} that comes after the stop resets it to
- * {@link ClientTimings#finishMs} from its arrival. After {@code finishing} the job has no deadline (it is finished
- * work: the process watch, TH-06, alone stays) and {@link RenderHandle#stop()} sends nothing. A phase this client
- * does not know changes no deadline.
+ * {@link ClientTimings#stopWithinMs} of that status's {@code stopWithin_s} (the start-stop deadline when it has none);
+ * after {@code preparing-gpu}, TH-05 (the kernel compile cannot be stopped); after {@code rendering},
+ * {@link ClientTimings#stopHaltMs} of the request's size (ruling R34: TH-05 or longer, as the halt grows with the
+ * image). A {@code loading}, {@code reusing}, {@code preparing-gpu} or {@code rendering} that comes after the stop
+ * moves the deadline to the later of the one running and its arrival plus its own wait; a {@code stopping} that comes
+ * after the stop resets it to {@link ClientTimings#finishMs} from its arrival. After {@code finishing} the job has no
+ * deadline (it is finished work: the process watch, TH-06, alone stays) and {@link RenderHandle#stop()} sends
+ * nothing. A phase this client does not know changes no deadline.
  *
  * <p>Re-tones ({@link #tone}, protocol sections 3.6 and 5.4) are outside the job slot: each is remembered with the
  * process it was sent to until a {@code toned} with its {@code job} comes (the oldest waiting for that job and that
@@ -527,6 +529,8 @@ public final class RendererClient implements Renderer {
     boolean over;
     /** How long a stop before the first status may wait, from the request's size ({@link ClientTimings}). */
     final long startStopMs;
+    /** How long a stop once the job renders may wait for {@code stopping}, from the request's pixels (ruling R34). */
+    final long haltMs;
     /** How long the stopped write may take after {@code stopping}, from the request's pixels. */
     final long finishMs;
     /** Guarded by {@link #lock}: the last status's phase this client knows, null before the first. */
@@ -553,6 +557,7 @@ public final class RendererClient implements Renderer {
       this.folder = request.job();
       this.hold = hold;
       this.startStopMs = timings.startStopMs(request.packageBytes(), request.pixels());
+      this.haltMs = timings.stopHaltMs(request.pixels());
       this.finishMs = timings.finishMs(request.pixels());
       this.announcedStopMs = startStopMs;
     }
@@ -586,8 +591,22 @@ public final class RendererClient implements Renderer {
           return announcedStopMs;
         case Status.STOPPING:   // only after a stop the client did not send (bye)
           return finishMs;
-        default:   // preparing-gpu, rendering: the compile and Stop() cannot be interrupted, TH-05 as before
+        case Status.PREPARING_GPU:   // the kernel compile cannot be interrupted: TH-05, as before (protocol 6)
           return timings.stopGraceMs();
+        default:   // rendering: the step in progress, then Stop(), which grow with the image (ruling R34)
+          return haltMs;
+      }
+    }
+
+    /**
+     * A status that crossed the stop on the pipe came at {@code now}: the deadline becomes the later of the one running
+     * and {@code now} + {@code waitMs}. With {@link #lock} held.
+     */
+    private void atLeast(long now, long waitMs) {
+      long candidate = after(now, waitMs);
+      if (candidate - stopDeadline > 0) {
+        stopDeadline = candidate;
+        stopWaitMs = TimeUnit.NANOSECONDS.toMillis(candidate - stopSentNanos);
       }
     }
 
@@ -608,16 +627,15 @@ public final class RendererClient implements Renderer {
           announcedStopMs = within != null && within > 0 && !within.isInfinite()
               ? timings.stopWithinMs(within) : startStopMs;
           if (stopWatched) {   // the stop crossed it: the later of the two deadlines
-            long announced = after(now, announcedStopMs);
-            if (announced - stopDeadline > 0) {
-              stopDeadline = announced;
-              stopWaitMs = TimeUnit.NANOSECONDS.toMillis(announced - stopSentNanos);
-            }
+            atLeast(now, announcedStopMs);
           }
           break;
         case Status.PREPARING_GPU:
         case Status.RENDERING:
-          break;   // a deadline already running stays: the renderer sees the stop soon and says stopping
+          if (stopWatched && !finishWatched) {   // the stop crossed it: the later deadline, as for loading
+            atLeast(now, Status.RENDERING.equals(phase) ? haltMs : timings.stopGraceMs());
+          }
+          break;
         case Status.STOPPING:
           if (stopWatched) {
             stopDeadline = after(now, finishMs);

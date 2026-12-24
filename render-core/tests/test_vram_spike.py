@@ -141,3 +141,46 @@ def test_the_start_stop_fit_recovers_the_per_texture_gib_figure():
                                         {"D5": {"fits": {"startStop": fitted}}})["client"]
     assert client["startStopPerTextureGB_s"] == pytest.approx(3.5, rel=0.01)
     assert client["startStopPerMP_s"] == pytest.approx(0.2, rel=0.01)
+
+
+def _d4_run(stop_s, reads, marks=None):
+    """A D4 run as `measure` records it: `Stop()`'s time in phase render, film output reads in the preview and final
+    phases (and one in the mirror pass, which is another session's), and the job's marks."""
+    return {"phases": {"render": {"Stop": {"n": 1, "total_s": stop_s, "max_s": stop_s}},
+                       "preview": {f"read {kind}": {"n": 3, "total_s": 3 * s, "max_s": s} for kind, s in reads.items()}
+                       | {"read_sky_layers": {"n": 3, "total_s": 9.0, "max_s": 3.0}},
+                       "final": {"read RGB": {"n": 1, "total_s": 0.1, "max_s": 0.1}},
+                       "mirror": {"read ALBEDO": {"n": 1, "total_s": 5.0, "max_s": 5.0}}},
+            "figures": {"marks": marks or {}}}
+
+
+def test_the_stop_halt_rows_add_the_longest_unstoppable_stretch_to_the_slowest_stop():
+    """Ruling R34 (P3-3 final review): from a stop to LuxCore's halt the render loop finishes the step it is in (one film
+    output read, D4's `read <output>` steps; or a poll, D4's stop -> Stop() marks where renderer 0.12.0 polled alone),
+    then calls Stop() (D3's three orders, D4's two runs). One row per size: the slowest of each, added. A composite
+    reader (`read_sky_layers`) is not one read, the mirror pass is another session, and a `sessionStop` mark before the
+    `stop` one is the mirror pass's Stop()."""
+    timings = {
+        "D3": {"rows": [{"width": 4000, "height": 3000, "stopOnly": {"stop_s": 0.9}, "A": {"stop_s": 0.8},
+                         "B": {"stop_s": 0.85}}]},
+        "D4": {"rows": [
+            {"width": 4000, "height": 3000, "megapixels": 12.0,
+             "stopped": _d4_run(0.88, {"RGB_TONEMAPPED[0]": 0.4}, {"sessionStop": 5.0, "stop": 80.0}),
+             "finished": _d4_run(0.95, {"RGB_TONEMAPPED[0]": 0.3})},
+            {"width": 6000, "height": 5000, "megapixels": 30.0,
+             "stopped": _d4_run(1.3, {"RGB_TONEMAPPED[0]": 0.5}, {"stop": 90.0, "sessionStop": 90.7}),
+             "finished": _d4_run(1.4, {"RGB_TONEMAPPED[0]": 0.45})}]}}
+    rows = vram_spike.stop_halt_rows(timings)
+    assert rows == [{"megapixels": 12.0, "seconds": pytest.approx(0.4 + 0.95)},
+                    {"megapixels": 30.0, "seconds": pytest.approx(0.7 + 1.4)}]
+
+
+def test_the_stop_halt_fit_is_a_proposed_client_figure():
+    fitted = vram_spike.fit_deadline([{"megapixels": 12.0, "seconds": 1.35}, {"megapixels": 30.0, "seconds": 2.1}],
+                                     ("megapixels",))
+    client = vram_spike.proposed_blocks({"baseMB": 1, "filmBytesPerPixel": {}, "bytesPerTriangle": 1,
+                                         "buildTriangleFactor": None, "textureBytesPerTexel": {}, "reserveMB": 0,
+                                         "reserveShare": 0, "assumedInUseMB": None},
+                                        {"D5": {"fits": {"stopHalt": fitted}}})["client"]
+    assert client == {"stopHaltBase_s": pytest.approx(0.85, abs=1e-3),
+                      "stopHaltPerMP_s": pytest.approx(0.75 / 18, abs=1e-4)}

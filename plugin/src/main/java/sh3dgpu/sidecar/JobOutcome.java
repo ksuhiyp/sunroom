@@ -19,8 +19,9 @@ public final class JobOutcome {
     /** The renderer exited, closed its output or broke the protocol; it is gone and the next job starts a new one. */
     CRASHED,
     /**
-     * No {@code done} came within the stop deadline after {@code stop} (TH-05 while rendering, the start-stop
-     * deadline before rendering), or within TH-05 of {@code bye}: the renderer was killed. The job counts as stopped;
+     * No {@code done} came within the stop deadline after {@code stop} (the halt deadline while rendering, TH-05 or
+     * longer; TH-05 while preparing the GPU; the start-stop deadline before rendering), or within TH-05 of
+     * {@code bye}: the renderer was killed. The job counts as stopped;
      * its last preview stands.
      */
     STOP_TIMEOUT,

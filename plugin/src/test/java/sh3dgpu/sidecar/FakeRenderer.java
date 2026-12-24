@@ -90,7 +90,9 @@ import sh3dgpu.exporter.JsonWriter;
  * </ul>
  * In every scenario a job folder holding {@value #STOP_WITHIN} (seconds, as text) gives the job's first status that
  * {@code stopWithin_s}, and one holding {@value #LATE_STATUS} (milliseconds) delays the first status that long, the
- * job's stop flag aside (as a {@code loading} already on the pipe when the stop is sent). Every {@code stop} the fake
+ * job's stop flag aside (as a {@code loading} already on the pipe when the stop is sent); one holding
+ * {@value #LATE_SECOND_STATUS} (milliseconds) does the same for the status after {@code loading}, and in scenario
+ * {@code preparing-gpu} one holding {@value #COMPILE} (milliseconds) makes the compile that long. Every {@code stop} the fake
  * reads is written to stderr ({@value #STOP_RECEIVED}), so to the client's log.
  * The environment variable {@value #NOTE_VARIABLE}, when set, is added to the {@code hello} notes. Whatever
  * happens, the JVM halts after {@value #LIFETIME_MS} ms, so a test run never leaves one behind.
@@ -127,6 +129,14 @@ public final class FakeRenderer {
   static final String LATE_STATUS = "fake-late-status";
   /** Holds milliseconds, as text: {@code slow-stopping} sends {@code stopping} that long after the stop. */
   static final String LATE_STOPPING = "fake-late-stopping";
+  /**
+   * Holds milliseconds, as text: the job's status after {@code loading} ({@code preparing-gpu} in scenario
+   * {@code preparing-gpu}, {@code rendering} in the others) comes that long after it, and is sent whatever the stop
+   * flag says (as one already on the pipe when the stop is sent).
+   */
+  static final String LATE_SECOND_STATUS = "fake-late-second-status";
+  /** Holds milliseconds, as text: scenario {@code preparing-gpu}'s compile takes that long and cannot be stopped. */
+  static final String COMPILE = "fake-compile";
   /** What the fake writes to stderr, so to the client's log, for every {@code stop} it reads. */
   static final String STOP_RECEIVED = "FakeRenderer: stop received";
   static final int TOO_LARGE_NEED_MB = 9216;
@@ -422,15 +432,21 @@ public final class FakeRenderer {
         send(error(RendererMessages.RendererError.BAD_MESSAGE, "not a JSON line: stray"));
       } else if (scenario.equals("garbled-line")) {
         sendRaw("{\"type\": \"frame\", \"image\"");
-      } else if (scenario.equals("preparing-gpu")) {
+      }
+      String lateSecond = marker(LATE_SECOND_STATUS);
+      if (lateSecond != null) {
+        Thread.sleep(Long.parseLong(lateSecond));
+      }
+      if (scenario.equals("preparing-gpu")) {
         send(status(RendererMessages.Status.PREPARING_GPU));
-        Thread.sleep(4 * FRAME_MS);
+        String compile = marker(COMPILE);
+        Thread.sleep(compile == null ? 4 * FRAME_MS : Long.parseLong(compile));
       }
       boolean endless = scenario.equals("ignore-stop") || scenario.equals("garbled-line")
           || scenario.equals("slow-stopping");
       int frames = endless ? Integer.MAX_VALUE : "high".equals(preset) ? 600 : "standard".equals(preset) ? 6 : 3;
       int seq = 0;
-      if (!stopped) {
+      if (!stopped || lateSecond != null && !scenario.equals("preparing-gpu")) {
         send(status(RendererMessages.Status.RENDERING));
       }
       Double firstSample = null;

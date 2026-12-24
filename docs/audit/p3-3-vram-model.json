@@ -357,6 +357,8 @@
     "startStopPerMB_s": 0.0111,
     "startStopPerMP_s": 0.3137,
     "startStopPerTextureGB_s": 3.5775,
+    "stopHaltBase_s": 1.318,
+    "stopHaltPerMP_s": 0.0304,
     "finishBase_s": 0.225,
     "finishPerMP_s": 1.0773
    }
@@ -7520,6 +7522,15 @@
      "raisedBy": 0.10194010227540673,
      "rows": 17,
      "points": 3
+    },
+    "stopHalt": {
+     "base": 1.318189381842988,
+     "coefficients": {
+      "megapixels": 0.03035583937869507
+     },
+     "raisedBy": 0.1908779751094012,
+     "rows": 4,
+     "points": 4
     }
    }
   }

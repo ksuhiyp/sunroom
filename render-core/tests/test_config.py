@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from sunroom_render import config, lamps, materials, scene_loader, sky_layers, white_point
+from sunroom_render import config, devices, lamps, materials, scene_loader, sky_layers, white_point
 
 REPO_CONFIG = Path(__file__).resolve().parents[2] / "config"
 
@@ -48,6 +48,7 @@ MOVED_CONSTANTS = {
     ("lamps", "insideGlassMin"): 0.50,
     ("lamps", "openShadeMissMin"): 0.10,
     ("render", "sobolBucketSize"): 1,
+    ("client", "nvidiaSmiTimeout_s"): 10,  # ruling R35 (P3-3 final review): the client adds it to its pre-status deadline
 }
 # The constants those keys replaced, by module: none may be left in code (a second copy of a setting would drift)
 REMOVED_NAMES = {
@@ -57,6 +58,7 @@ REMOVED_NAMES = {
     white_point: ("_COVERED", "_TOP_PERCENTILE", "_FADE"),
     scene_loader: ("REVERSED_COPY_OFFSET_M",),
     lamps: ("INSIDE_GLASS_MIN", "OPEN_SHADE_MISS_MIN"),
+    devices: ("_NVIDIA_SMI_TIMEOUT_S",),
 }
 
 

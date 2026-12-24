@@ -297,7 +297,7 @@ class _VramPeak:
     def finish(self) -> int | None:
         """The peak, the last sample included (stop() asks for it; finish() does when stop() did not). Waits for that
         sample only while nvidia-smi answers, and then for one nvidia-smi call at most, which its own timeout bounds
-        (devices._NVIDIA_SMI_TIMEOUT_S, should nvidia-smi stop answering at that very call); not at all when the latest
+        (`client.nvidiaSmiTimeout_s`, should nvidia-smi stop answering at that very call); not at all when the latest
         reading went unanswered (no nvidia-smi, or a hung one: the peak so far, perhaps None)."""
         self.stop()
         if self._answered:

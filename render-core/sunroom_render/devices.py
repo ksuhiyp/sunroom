@@ -98,7 +98,8 @@ def cuda_selection(listed: list[tuple]) -> tuple[str, str] | None:
 
 def probe() -> Probe:
     """The devices, OptiX and the driver, and the renderer's own share of the GPU's memory (`Probe.vram_own_mb`): the
-    memory in use is read before LuxCore starts, with the driver in one nvidia-smi call, and again at the end."""
+    memory in use is read before LuxCore starts, with the driver in one nvidia-smi call, and again at the end unless
+    that first call got no answer (a hung nvidia-smi then costs one timeout, not two; the share is 0)."""
     before = nvidia_smi("driver_version", "memory.used")  # before LuxCore and CUDA start (spike D6)
     init_luxcore()
     listed = pyluxcore.GetOpenCLDeviceList()
@@ -117,7 +118,8 @@ def probe() -> Probe:
             optix = _optix_supported(selection[0])
         except Exception as error:  # the device line must still appear; OptiX just stays off
             notes.append(f"OptiX check failed: {type(error).__name__}: {error}")
-    return Probe(pyluxcore.Version(), gpus, optix, notes, own_share(_whole(used_before), vram_used_mb()))
+    used_after = None if before is None else vram_used_mb()
+    return Probe(pyluxcore.Version(), gpus, optix, notes, own_share(_whole(used_before), used_after))
 
 
 def own_share(before_mb: int | None, after_mb: int | None) -> int:
@@ -168,11 +170,13 @@ def vram_used_mb() -> int | None:
     return _whole(_first(nvidia_smi("memory.used")))
 
 
-def vram_free_mb() -> int | None:
-    """VRAM free on the first GPU, in MiB, as nvidia-smi's `memory.free` gives it: the total less the memory in use
-    and the driver's reserved memory, which `memory.used` leaves out (about 180 MiB on the reference card; ruling R9);
-    None if nvidia-smi cannot tell."""
-    return _whole(_first(nvidia_smi("memory.free")))
+def vram_used_free_mb() -> tuple[int | None, int | None]:
+    """VRAM in use (whole GPU, every process) and free on the first GPU, in MiB, from one nvidia-smi call, so a hung
+    nvidia-smi costs the memory check one timeout. Free is `memory.free`: the total less the memory in use and the
+    driver's reserved memory, which `memory.used` leaves out (about 180 MiB on the reference card; ruling R9). None for
+    each that nvidia-smi cannot tell, both when it cannot answer."""
+    used, free = _fields(nvidia_smi("memory.used", "memory.free"), 2)
+    return _whole(used), _whole(free)
 
 
 def cpu_name() -> str:

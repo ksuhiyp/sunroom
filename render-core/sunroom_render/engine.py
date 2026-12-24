@@ -338,7 +338,7 @@ class RenderJob:
             lux = _Lux()
             vram = vram_peak = first_sample_s = fit = stats = reduced = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
-            reused = False
+            reused = started = False
             try:
                 if not self._stop.is_set():
                     fingerprint = self._fingerprint(raw)
@@ -393,6 +393,7 @@ class RenderJob:
                 else:
                     began = time.monotonic()
                     lux.session.Start()
+                    started = True
                     rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)
                     start_s = rendering_since - began
                     if not preparing:
@@ -410,7 +411,7 @@ class RenderJob:
             finally:
                 if vram:
                     vram.stop()
-                    if fit is not None and fit.checked:  # every GPU job with a session (design section 5.2)
+                    if started and fit is not None and fit.checked:  # every GPU job that rendered (design 5.2)
                         self._log(log, _vram_measured(fit, vram.peak))
                 lux.close()
 
@@ -466,7 +467,7 @@ class RenderJob:
         it). `SUNROOM_TEST_VRAM_IN_USE_MB` adds to the in-use reading (to the assumed one when nvidia-smi says nothing)
         and takes from the free one; `SUNROOM_TEST_NO_VRAM_CHECK=1` logs the figures, plans nothing, refuses nothing."""
         total = next(device.vram_mb for device in self._probe.devices if device.type == devices.CUDA_GPU)
-        in_use, free = devices.vram_used_mb(), devices.vram_free_mb()
+        in_use, free = devices.vram_used_free_mb()  # one nvidia-smi call: a hung one costs one timeout (protocol 6)
         used, extra = in_use, _test_in_use_mb()
         if extra:
             used = (min(model.assumed_in_use_mb, total) if used is None else used) + extra  # check()'s own fallback
@@ -1251,9 +1252,10 @@ def _test_in_use_mb() -> int:
 
 
 def _vram_measured(fit: _Fit, peak: int | None) -> str:
-    """renderer.log's line after a GPU job's session: the model's prediction against nvidia-smi's peak above the memory
-    in use at the check, so a support file shows how the model does on that card (design section 5.2)."""
+    """renderer.log's line after a GPU job's started session: the model's prediction against nvidia-smi's peak above
+    the memory in use at the check, never below 0, so a support file shows how the model does on that card (design
+    section 5.2)."""
     predicted = "not predicted (check off)" if fit.predicted_mb is None else f"predicted {_mb(fit.predicted_mb)} MB"
     if peak is None or fit.in_use_mb is None:
         return f"vram: {predicted}, not measured (nvidia-smi did not answer)"
-    return f"vram: {predicted}, measured {peak - fit.in_use_mb} MB above {fit.in_use_mb} MB in use"
+    return f"vram: {predicted}, measured {max(0, peak - fit.in_use_mb)} MB above {fit.in_use_mb} MB in use"

@@ -798,8 +798,7 @@ def test_too_large_fields_reach_the_pipe(tmp_path, monkeypatch):
     machine: the probe lists one 4096 MiB CUDA GPU, LuxCore the Windows PC's devices, and nvidia-smi says 0 MiB in
     use."""
     monkeypatch.setattr(pyluxcore, "GetOpenCLDeviceList", lambda: WINDOWS_DEVICE_LIST)
-    monkeypatch.setattr(devices, "vram_used_mb", lambda: 0)
-    monkeypatch.setattr(devices, "vram_free_mb", lambda: None)
+    monkeypatch.setattr(devices, "vram_used_free_mb", lambda: (0, None))
     monkeypatch.delenv(engine.NO_VRAM_CHECK_ENV, raising=False)
     monkeypatch.delenv(engine.VRAM_IN_USE_ENV, raising=False)
     stream = io.StringIO()

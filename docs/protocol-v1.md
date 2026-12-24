@@ -464,16 +464,20 @@ running job.
   therefore ends the job at the next of these checks with `done` (stopped); the partly built scene is dropped (§7.1).
 - **Not interruptible**, so a stop that arrives during them is seen only when they return: reading and hashing the
   package and fingerprinting it (0.15 to 0.43 s on the golden homes on the Windows PC, the `load_s` of a reused
-  scene); `parse_package`, which reads the `.glb`'s arrays (about 1 s for Alps Hotel's 170 MB package, 8,570
-  primitives: 1.0 to 1.1 s in the whole-branch review, 0.78 to 0.94 s after the fix wave, both in WSL; larger homes
-  longer); LuxCore's own `Parse` of the scene (it reads the textures; not timed on its own: the whole first load,
-  `times.load_s`, is 3.1 to 5.5 s on the four golden homes, 4.75 s for Alps Hotel, on the Windows PC in Phase 2 Plan
-  1, `docs/phase2-log.md`); creating the session; a warm `RenderSession.Start()` (`start_s` 0.64 to 2.42 s on the
-  golden homes, Alps Hotel 2.41 to 2.42 s); besides the cold kernel compile and denoising below. A stop that comes
-  during LuxCore's `Parse` is seen once the scene is complete, and that scene is kept (§7.1). **On a large home a
-  Stop in the first seconds of loading, or just as rendering starts, can therefore still miss TH-05**, and the kill
-  rule below, which is unchanged, applies: the client kills the renderer ("The renderer did not stop in time…"),
-  and a killed renderer takes its kept scene with it; the next render starts a new renderer and loads the home again.
+  scene); a GPU job's memory check, whose one `nvidia-smi` call (in use and free together) waits up to 10 s
+  (`devices._NVIDIA_SMI_TIMEOUT_S`) when `nvidia-smi` hangs, and whose scan reads the `.glb`'s JSON and image headers
+  (the probe at start-up likewise asks `nvidia-smi` once more only when its first call answered, so a hung one costs
+  `hello` one wait, not two); `parse_package`, which reads the `.glb`'s arrays (about 1 s for Alps Hotel's 170 MB
+  package, 8,570 primitives: 1.0 to 1.1 s in the whole-branch review, 0.78 to 0.94 s after the fix wave, both in WSL;
+  larger homes longer); LuxCore's own `Parse` of the scene (it reads the textures; not timed on its own: the whole
+  first load, `times.load_s`, is 3.1 to 5.5 s on the four golden homes, 4.75 s for Alps Hotel, on the Windows PC in
+  Phase 2 Plan 1, `docs/phase2-log.md`); creating the session; a warm `RenderSession.Start()` (`start_s` 0.64 to
+  2.42 s on the golden homes, Alps Hotel 2.41 to 2.42 s); besides the cold kernel compile and denoising below. A stop
+  that comes during LuxCore's `Parse` is seen once the scene is complete, and that scene is kept (§7.1). **On a large
+  home a Stop in the first seconds of loading, or just as rendering starts, can therefore still miss TH-05**, and the
+  kill rule below, which is unchanged, applies: the client kills the renderer ("The renderer did not stop in
+  time…"), and a killed renderer takes its kept scene with it; the next render starts a new renderer and loads the
+  home again.
 - **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
   limit TH-05, 2 s). A stop during loading (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and
   0.49 s (two runs, Phase 2 Plan 1), the renderer process staying. A stop before rendering starts gives `done` almost
@@ -643,9 +647,10 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 - **The memory check's figures in `renderer.log`** (Phase 3 Plan 3). Each GPU job writes, before its first status,
   `vram: need <need> MB (<predicted> MB predicted + reserve), free <free> MB, others <others> MB, <n> of <m> textures
   shrunk` (or, for a refused job, `..., too large: <w> x <h> would fit` or `..., too large: no image size would fit`),
-  and, after rendering (a job that made a LuxCore session), `vram: predicted <predicted> MB, measured <peak − in use>
-  MB above <in use> MB in use` (`not measured (nvidia-smi did not answer)` without `nvidia-smi`; `not predicted (check
-  off)` with the check off, §9's switch), so a support file shows how the memory model does on the card it ran on.
+  and, after rendering (a job whose LuxCore session was started; a job stopped before `Start()` writes none),
+  `vram: predicted <predicted> MB, measured <peak − in use, never below 0> MB above <in use> MB in use` (`not
+  measured (nvidia-smi did not answer)` without `nvidia-smi`; `not predicted (check off)` with the check off, §9's
+  switch), so a support file shows how the memory model does on the card it ran on.
   "MB" is MiB throughout, as `nvidia-smi` and `hello` give it. A CPU job writes neither line.
 - **Test switches** (test only: read from the renderer's environment by every GPU job; no user sets them, and the
   plugin never does). `SUNROOM_TEST_NO_VRAM_CHECK=1` turns the memory check's decisions off: the job is neither

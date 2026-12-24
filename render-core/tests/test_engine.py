@@ -3074,14 +3074,15 @@ HUGE = {"width": 8192, "height": 6144}  # 50 megapixels: no 4096 MiB GPU holds i
 @pytest.fixture
 def fake_gpu(monkeypatch):
     """`fake_gpu(used, free)`: GPU_4096 is a GPU job's device, and nvidia-smi says `used` MiB are in use and `free` are
-    free (None: it cannot answer). The test switches are off unless the test sets them."""
+    free (None: it cannot answer), to the check and to the peak's sampling. The test switches are off unless the test
+    sets them."""
     monkeypatch.setattr(pyluxcore, "GetOpenCLDeviceList", lambda: WINDOWS_DEVICE_LIST)
     monkeypatch.delenv(engine.NO_VRAM_CHECK_ENV, raising=False)
     monkeypatch.delenv(engine.VRAM_IN_USE_ENV, raising=False)
 
     def readings(used, free):
+        monkeypatch.setattr(devices, "vram_used_free_mb", lambda: (used, free))
         monkeypatch.setattr(devices, "vram_used_mb", lambda: used)
-        monkeypatch.setattr(devices, "vram_free_mb", lambda: free)
 
     return readings
 
@@ -3159,7 +3160,7 @@ def test_a_gpu_job_without_nvidia_smi_is_checked_on_the_assumed_figure(tmp_path,
     that fits goes on to load, nothing shrunk, and one that does not is refused with figures; nothing waits for
     nvidia-smi."""
     monkeypatch.setattr(devices.shutil, "which", lambda name: None)  # no nvidia-smi on PATH; the real readings
-    assert devices.vram_used_mb() is None and devices.vram_free_mb() is None
+    assert devices.vram_used_free_mb() == (None, None)
     started = time.monotonic()
     small, events, plans = run_to_the_build(package(tmp_path / "small"), GPU_4096, monkeypatch, device="gpu")
     assert small["type"] == "done" and small["stopped"] is True, small
@@ -3220,8 +3221,8 @@ def test_cpu_jobs_skip_the_check(tmp_path, monkeypatch):
     def no_reading():
         raise AssertionError("a CPU job asked nvidia-smi for the GPU's memory")
 
+    monkeypatch.setattr(devices, "vram_used_free_mb", no_reading)
     monkeypatch.setattr(devices, "vram_used_mb", no_reading)
-    monkeypatch.setattr(devices, "vram_free_mb", no_reading)
     done, events, _ = render(package(tmp_path / "job", texture=b"png"), tiny, device="cpu", denoise=False)
     assert done["type"] == "done" and done["device"] == "cpu", done
     assert done["texturesReduced"] is None
@@ -3277,7 +3278,7 @@ def test_the_first_status_announces_how_long_a_stop_may_take(tmp_path, probe, mo
 def test_D6_the_probe_reads_the_memory_in_use_before_luxcore_starts_and_at_the_end(monkeypatch):
     """`Probe.vram_own_mb` (spike D6) is the memory in use at the end of the probe, once LuxCore is up, less the memory
     in use before it started, read with the driver in one nvidia-smi call before init_luxcore; never below 0, and 0 (the
-    driver null) when nvidia-smi cannot answer."""
+    driver null) when nvidia-smi cannot answer, which it is then not asked again at the end."""
     calls, real_init = [], devices.init_luxcore
     answers = {("driver_version", "memory.used"): ["560.94, 2207"], ("memory.used",): ["2300"]}
 
@@ -3297,6 +3298,121 @@ def test_D6_the_probe_reads_the_memory_in_use_before_luxcore_starts_and_at_the_e
     assert all(device.driver == "560.94" for device in probe.devices)
     answers[("memory.used",)] = ["2100"]  # less in use after: never below 0
     assert devices.probe().vram_own_mb == 0
-    monkeypatch.setattr(devices, "nvidia_smi", lambda *fields: None)
+    answers.clear()  # nvidia-smi does not answer
+    calls.clear()
     silent = devices.probe()
     assert silent.vram_own_mb == 0 and all(device.driver is None for device in silent.devices)
+    assert calls == [("driver_version", "memory.used"), "init"]  # no closing reading: one wait, not two
+
+
+def test_the_check_reads_in_use_and_free_in_one_nvidia_smi_call(monkeypatch):
+    """The check's two readings, `memory.used` and `memory.free`, come from one nvidia-smi call; both None when it
+    cannot answer."""
+    calls = []
+
+    def nvidia_smi(*fields):
+        calls.append(fields)
+        return ["2207, 5800"]
+
+    monkeypatch.setattr(devices, "nvidia_smi", nvidia_smi)
+    assert devices.vram_used_free_mb() == (2207, 5800) and calls == [("memory.used", "memory.free")]
+    monkeypatch.setattr(devices, "nvidia_smi", lambda *fields: None)
+    assert devices.vram_used_free_mb() == (None, None)
+
+
+def test_a_hung_nvidia_smi_costs_one_wait_per_check_and_per_probe(tmp_path, monkeypatch, fake_gpu):
+    """Review Focus 1 with nvidia-smi on PATH and not answering (every call ends in its timeout, here at once): a GPU
+    job's check asks it once and is checked on the assumed figure, and the probe asks it once, skipping the closing
+    reading after no answer (its own share 0), so a hung nvidia-smi costs one timeout at each, not two."""
+    calls = []
+
+    def hung(command, **kwargs):
+        calls.append(command)
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+
+    monkeypatch.setattr(devices.shutil, "which", lambda name: "nvidia-smi")
+    monkeypatch.setattr(devices.subprocess, "run", hung)
+    small, events, plans = run_to_the_build(package(tmp_path / "small"), GPU_4096, monkeypatch, device="gpu")
+    assert small["type"] == "done" and small["stopped"] is True, small
+    assert events.phases() == ["loading"] and plans == [NOTHING_SHRUNK]
+    assert len(calls) == 1
+    path = package(tmp_path / "huge", **HUGE)
+    result, events, plans = run_to_the_build(path, GPU_4096, monkeypatch, device="gpu")
+    assert_too_large(result, expected_check(path, used=None, own=0, free=None)[0], "image")
+    assert result["othersMB"] == MODEL.assumed_in_use_mb and events.timed == [] and plans == []
+    assert len(calls) == 2
+    monkeypatch.setattr(devices, "_optix_supported", lambda select: False)  # LuxCore lists the Windows PC's devices
+    calls.clear()
+    probe = devices.probe()
+    assert len(calls) == 1
+    assert probe.vram_own_mb == 0 and all(device.driver is None for device in probe.devices)
+
+
+def test_R23_a_reused_scene_reports_the_textures_its_plan_shrank(tmp_path, monkeypatch, fake_gpu):
+    """Ruling R23: `done.texturesReduced` reaches `done` without a GPU render. A scene built on the CPU with the plan
+    the GPU check gives (one texture halved twice) is kept under the package's fingerprint; the GPU job reuses it
+    (stopped at `reusing`), builds nothing and reports `sceneReused` and its plan's `reduced`."""
+    fake_gpu(used=0, free=1536)
+    path = package(tmp_path / "job", texture=big_texture(), width=1600, height=1200)
+    check, scan = expected_check(path, used=0, own=0, free=1536, denoise=False)
+    assert not check.refused and check.plan != NOTHING_SHRUNK  # the precondition: the texture is halved
+    raw, cache = engine.read_package(path), SceneCache()
+    scene, stats = engine.build_scene(engine.parse_package(raw), raw.folder, CONFIG, texture_plan=check.plan)
+    cache.keep(engine.scene_fingerprint(raw), check.plan, scene, stats)
+    jobs, events = [], Events()
+
+    def emit(event):
+        events(event)
+        if event.get("phase") == "reusing":
+            jobs[0].stop()
+
+    def no_build(*args, **kwargs):
+        raise AssertionError("a reused scene was built again")
+
+    monkeypatch.setattr(engine, "build_scene", no_build)
+    jobs.append(RenderJob(RenderRequest(path, device="gpu", denoise=False), emit, CONFIG, GPU_4096, cache))
+    result = jobs[0].run()
+    assert result["type"] == "done" and result["stopped"] is True, result
+    assert events.phases() == ["reusing"] and result["sceneReused"] is True
+    assert result["texturesReduced"] is not None and result["texturesReduced"] == check.plan.reduced(scan)
+
+
+def test_R23_the_measured_line_comes_only_after_start(tmp_path, monkeypatch, fake_gpu):
+    """Ruling R23: renderer.log's `vram: predicted ..., measured ...` line follows a GPU job's session only when the
+    session was started: a job stopped once its session was made, before Start(), writes the check's line alone.
+    LuxCore's config and session are stand-ins, so this runs on any machine."""
+    fake_gpu(used=500, free=3000)
+    jobs = []
+
+    class Config:
+        def __init__(self, settings, scene):
+            pass
+
+        def HasCachedKernels(self):
+            return True
+
+    class Session:
+        def __init__(self, config):
+            jobs[0].stop()  # the stop comes once the session is made, before Start()
+
+        def IsStarted(self):
+            return False
+
+        def Start(self):
+            raise AssertionError("a stopped job's session was started")
+
+    monkeypatch.setattr(pyluxcore, "RenderConfig", Config)
+    monkeypatch.setattr(pyluxcore, "RenderSession", Session)
+    jobs.append(RenderJob(RenderRequest(package(tmp_path / "job"), device="gpu"), Events(), CONFIG, GPU_4096, None))
+    result = jobs[0].run()
+    assert result["type"] == "done" and result["stopped"] is True, result
+    lines = [line for line in log_lines(tmp_path / "job") if line.startswith("vram:")]
+    assert len(lines) == 1 and lines[0].startswith("vram: need "), lines
+
+
+def test_R23_the_measured_figure_is_never_below_0():
+    """The measured figure is the peak above the memory in use at the check, never below 0: a peak under that reading
+    (another program let go of memory meanwhile) reads 0."""
+    fit = engine._Fit(NOTHING_SHRUNK, None, 0.0, checked=True, predicted_mb=922.4, in_use_mb=2100)
+    assert engine._vram_measured(fit, 2050) == "vram: predicted 922 MB, measured 0 MB above 2100 MB in use"
+    assert engine._vram_measured(fit, 2737) == "vram: predicted 922 MB, measured 637 MB above 2100 MB in use"

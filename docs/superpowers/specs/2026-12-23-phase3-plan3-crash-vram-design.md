@@ -285,6 +285,15 @@ loaded home away, so it has no deadline. Closing a window during `finishing` doe
 the job folder). `bye` and closing SH3D are unchanged (protocol §6). The renderer's process exit is still watched
 throughout (TH-06).
 
+**Amended 24 Dec 2026 (Suhayb, at the spike's stop point, `docs/phase3-log.md` "P3-3: the VRAM spike"):** the
+fitted model over-asked by 565 to 665 MiB on every job at the reference card's own task count, all of it the reserve
+share for cards that run twice the tasks; Suhayb kept the margin. LuxCore parses a home's textures in one step that
+cannot be interrupted (about 3.5 s per GiB of decoded textures), which a package's file size does not show, so the
+renderer announces the wait: every job's first status (`loading` or `reusing`) carries `stopWithin_s`, its estimate
+of the longest stretch a stop must wait for before rendering (base, package MB, megapixels and the texture GiB it will
+parse, after the plan), and the client's deadline after `loading` or `reusing` is `client.slowPcMargin` × that figure.
+Before the first status the table's first formula stays.
+
 ### 5.7 Protocol changes (renderer 0.13.0, all additive)
 
 - `status` `stopping`: sent once, when a stop is acted on after `rendering`; the session has halted; the job then

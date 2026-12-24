@@ -6,6 +6,7 @@ import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.concurrent.CompletionException;
@@ -15,6 +16,7 @@ import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
+import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererUnavailableException;
 import sh3dgpu.sidecar.RendererVersion;
 
@@ -22,7 +24,7 @@ import sh3dgpu.sidecar.RendererVersion;
  * The texts both windows show of the renderer, GPU Photo's ({@link GpuPhotoController}) and the points-of-view
  * batch's, from the {@code GPU_PHOTO.*} keys of package.properties: the device line, why the renderer cannot be used
  * (its hello failed, or it is older than {@link GpuPhotoController#MIN_RENDERER}), a renderer error, a crash, a stop
- * the renderer did not honour in time, and a failed export or send. Plain sentences, never a stack trace; other
+ * the renderer did not honour in time, a finish it did not reach in time, textures shrunk to fit, and a failed export or send. Plain sentences, never a stack trace; other
  * programs' words come last, after "Details:". Any thread: it only formats.
  */
 final class RenderTexts {
@@ -89,7 +91,8 @@ final class RenderTexts {
   }
 
   /**
-   * A renderer error as the sentence of its code: out of memory says what to try; the other known codes put the
+   * A renderer error as the sentence of its code: out of memory says whose ran out and what to try, too large says
+   * what the job needs and what is free; the other known codes put the
    * renderer's own English message after {@code Details:}; a code this plugin does not know is named as well, as the
    * renderer wrote it ({@link RendererError#code()} would take it for {@code internal}, which tells a support request
    * less).
@@ -97,8 +100,10 @@ final class RenderTexts {
   String rendererError(RendererError error) {
     String code = error.rawCode() != null ? error.rawCode() : error.code();
     switch (code) {
-      case RendererError.OUT_OF_MEMORY:
-        return text(Key.OUT_OF_MEMORY);
+      case RendererError.OUT_OF_MEMORY: // a memory that is not the host's is taken for the GPU's
+        return text("host".equals(error.memory()) ? Key.OUT_OF_MEMORY_HOST : Key.OUT_OF_MEMORY);
+      case RendererError.TOO_LARGE:
+        return tooLarge(error);
       case RendererError.NO_DEVICE:
         return text(Key.ERROR_NO_DEVICE, error.message());
       case RendererError.BAD_SCENE:
@@ -122,6 +127,36 @@ final class RenderTexts {
   /** The renderer did not stop in time, so it was closed. */
   String stopTimeout() {
     return text(Key.STOP_TIMEOUT);
+  }
+
+  /** The renderer did not finish a stopped image in time, so it was closed. */
+  String finishTimeout() {
+    return text(Key.FINISH_TIMEOUT);
+  }
+
+  /** The line after a render whose textures were shrunk, or null when none were. */
+  String texturesReduced(TexturesReduced reduced) {
+    if (reduced == null) {
+      return null;
+    }
+    return text(Key.TEXTURES_REDUCED, String.valueOf(reduced.count()), String.valueOf(reduced.of()),
+        String.valueOf(reduced.largestFrom()), String.valueOf(reduced.largestTo()));
+  }
+
+  /** Names the size that fits when the renderer gives one for the image; else the home is too large. */
+  private String tooLarge(RendererError error) {
+    int[] fits = error.fits();
+    if (fits == null || "home".equals(error.part())) {
+      return text(Key.TOO_LARGE_HOME, gigabytes(error.needMB()), gigabytes(error.freeMB()),
+          gigabytes(error.othersMB()));
+    }
+    return text(Key.TOO_LARGE_IMAGE, gigabytes(error.needMB()), gigabytes(error.freeMB()),
+        gigabytes(error.othersMB()), String.valueOf(fits[0]), String.valueOf(fits[1]));
+  }
+
+  /** MiB as GB with one decimal and a point, as the renderer counts them (1 GB = 1024 MiB). */
+  private static String gigabytes(int mebibytes) {
+    return String.format(Locale.ROOT, "%.1f", mebibytes / 1024.0);
   }
 
   /** A reason's key in package.properties, filled with its arguments. */
@@ -175,8 +210,13 @@ final class RenderTexts {
     static final String CPU_DEVICE_BECAUSE = add("cpuDeviceBecause");
     static final String RENDERER_TOO_OLD = add("rendererTooOld");
     static final String STOP_TIMEOUT = add("stopTimeout");
+    static final String FINISH_TIMEOUT = add("finishTimeout");
     static final String CRASHED = add("crashed");
     static final String OUT_OF_MEMORY = add("outOfMemory");
+    static final String OUT_OF_MEMORY_HOST = add("outOfMemoryHost");
+    static final String TOO_LARGE_IMAGE = add("tooLarge.image");
+    static final String TOO_LARGE_HOME = add("tooLarge.home");
+    static final String TEXTURES_REDUCED = add("texturesReduced");
     static final String ERROR_NO_DEVICE = add("error.noDevice");
     static final String ERROR_BAD_SCENE = add("error.badScene");
     static final String ERROR_INTERNAL = add("error.internal");

@@ -125,6 +125,11 @@ final class JobRun implements JobListener {
   private volatile boolean over;
   /** Written on ui when a done that ran to its halt came: previews are no longer decoded. */
   private volatile boolean finishing;
+  /**
+   * Written on a renderer thread when the status {@code finishing} came: the job reached its halt, so a stop is not
+   * sent to it any more (AC-07-1).
+   */
+  private volatile boolean halted;
   /** The job folder; written by the worker before the render is sent, null until then. */
   private volatile Path folder;
   /** On ui only: the render's handle, null until the worker posted it. */
@@ -163,14 +168,15 @@ final class JobRun implements JobListener {
 
   /**
    * Stops the job: before its render is sent, none is sent ({@link Events#notSent}); afterwards its handle is asked to
-   * stop, at once or when it reaches {@code ui}. Once is enough: a second call does nothing. On {@code ui}.
+   * stop, at once or when it reaches {@code ui}. A job that said {@code finishing} is sent nothing: it runs to its
+   * end. Once is enough: a second call does nothing. On {@code ui}.
    */
   void requestStop() {
     if (stopRequested) {
       return;
     }
     stopRequested = true;
-    if (handle != null) {
+    if (handle != null && !halted) {
       handle.stop();
     }
   }
@@ -193,6 +199,9 @@ final class JobRun implements JobListener {
 
   @Override
   public void status(Status status) {
+    if (Status.FINISHING.equals(status.phase())) {
+      halted = true;
+    }
     post(() -> events.status(status));
   }
 
@@ -346,7 +355,7 @@ final class JobRun implements JobListener {
   /** The render went out: a Stop that came while it was being sent is applied now. */
   private void renderSent(RenderHandle sent) {
     handle = sent;
-    if (stopRequested) {
+    if (stopRequested && !halted) {
       sent.stop();
     }
     if (!over) {

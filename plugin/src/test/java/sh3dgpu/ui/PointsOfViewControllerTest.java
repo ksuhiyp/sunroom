@@ -57,6 +57,7 @@ import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererUnavailableException;
 
 /**
@@ -269,6 +270,91 @@ class PointsOfViewControllerTest {
     assertTrue(state.message().contains(format("POINTS_OF_VIEW.viewFailed", "Living room",
         label("GPU_PHOTO.outOfMemory"))), state.message());
     assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("AC-38-3")
+  void aTooLargeViewIsSkippedAndNamedWithWhy() throws Exception {
+    open();
+    render(all());
+
+    finishView(RED);
+    renderer.finish(JobOutcome.ofError(new RendererError(RendererError.TOO_LARGE, RendererError.TOO_LARGE, "needs",
+        5300, 4000, 4200, new int[] {3072, 2304}, "image", null)));
+    settle();
+    finishView(BLUE);
+
+    assertEquals(Arrays.asList(photos.resolve("Villa - Kitchen.png"), photos.resolve("Villa - Garden.png")),
+        writer.targets);
+    assertTrue(state().message().contains(format("POINTS_OF_VIEW.viewFailed", "Living room",
+        format("GPU_PHOTO.tooLarge.image", "5.2", "3.9", "4.1", "3072", "2304"))), state().message());
+    assertTrue(state().error());
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void stopDuringAViewsFinishingEndsTheBatchAtItsDoneUnsaved() throws Exception {
+    open();
+    render(all());
+    finishView(RED);
+    ScriptedRenderer.Sent second = renderer.last();
+    renderer.status(Status.FINISHING);
+    settle();
+    assertEquals(format("POINTS_OF_VIEW.view", "2", "3", "Living room", label("GPU_PHOTO.finishing")),
+        state().statusLine());
+    assertTrue(state().stopEnabled(), "Stop still ends the batch");
+
+    onEdt(controller::stop);
+    settle();
+    assertEquals(0, second.stops, "a finishing job is sent nothing");
+    assertTrue(state().running(), "the batch ends at the view's end");
+
+    finishView(GREEN);
+    assertEquals(2, renderer.renders.size(), "no third job");
+    assertEquals(Collections.singletonList(photos.resolve("Villa - Kitchen.png")), writer.targets);
+    assertFalse(state().running());
+    assertEquals(format("POINTS_OF_VIEW.stopped", "1", "3", photos.toString()), state().message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aFinishTimeoutEndsTheBatchAndSaysDidNotFinish() throws Exception {
+    open();
+    render(all());
+    onEdt(controller::stop);
+    renderer.finish(JobOutcome.finishTimeout(1));
+    settle();
+
+    assertEquals(1, renderer.renders.size(), "no other job");
+    assertTrue(state().message().startsWith(format("POINTS_OF_VIEW.stopped", "0", "3", photos.toString())),
+        state().message());
+    assertTrue(state().message().contains(label("GPU_PHOTO.finishTimeout")), state().message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("AC-22-1")
+  void texturesReducedInAnyViewGivesOneSummaryLine() throws Exception {
+    open();
+    render(all());
+    for (int view = 0; view < 3; view++) {
+      ScriptedRenderer.Sent sent = renderer.last();
+      Path png = writePng(sent.request.job().resolve("final.png"), RED);
+      renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList(),
+          view == 1 ? null : new TexturesReduced(12, 48, 8192, 2048, 3000))));
+      settle();
+    }
+
+    assertEquals(format("POINTS_OF_VIEW.saved", "3", "3", photos.toString()) + "\n"
+        + "Textures were shrunk to fit in GPU memory in 2 of the views.", state().message());
+    assertFalse(state().error());
+
+    render(all());   // the next batch counts afresh
+    finishView(RED);
+    finishView(GREEN);
+    finishView(BLUE);
+    assertEquals(format("POINTS_OF_VIEW.saved", "3", "3", photos.toString()), state().message());
   }
 
   @Test

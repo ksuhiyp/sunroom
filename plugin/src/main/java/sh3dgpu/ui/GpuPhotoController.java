@@ -295,7 +295,7 @@ public final class GpuPhotoController {
 
   /** Stops the job: before its render is sent, none is sent; afterwards the renderer is asked to stop. */
   public void stop() {
-    if (closed || job == null || job.stopRequested || job.finishing) {
+    if (closed || job == null || job.stopRequested || job.finishing || Status.FINISHING.equals(job.phase)) {
       return;
     }
     requestStop(job);
@@ -481,7 +481,9 @@ public final class GpuPhotoController {
     }
     running.lastSeq = frame.seq();
     running.target = frame.target();
-    running.phase = Status.RENDERING;
+    if (!Status.STOPPING.equals(running.phase) && !Status.FINISHING.equals(running.phase)) {
+      running.phase = Status.RENDERING;   // a preview decoded late does not undo a later status
+    }
     progress = Math.max(0, Math.min(100, frame.progress()));
     samples = samplesText(frame.samples(), frame.target());
     if (decoded != null) {
@@ -505,11 +507,14 @@ public final class GpuPhotoController {
         if (image != null) {   // the last preview stays (ruling R-T4a); the stopped job's final.npz can re-tone it
           keepToneFolder(ended.run.folder(), ended.previewEv);
         }
-        end(Key.STOPPED, notesText(done.notes()), false);
+        end(Key.STOPPED, doneText(done), false);
         retoneIfNeeded();   // the preview has an older value than the slider's
         break;
       case STOP_TIMEOUT:
         end(Key.STOPPED, texts.stopTimeout(), false);
+        break;
+      case FINISH_TIMEOUT:
+        end(Key.STOPPED, texts.finishTimeout(), false);
         break;
       case ERROR:
         end(Key.FAILED, texts.rendererError(outcome.error()), true);
@@ -542,13 +547,13 @@ public final class GpuPhotoController {
     if (loaded != null) {
       image = loaded;
       keepToneFolder(ended.run.folder(), done.exposureEv() != null ? done.exposureEv() : ended.exportEv);
-      end(Key.DONE, notesText(done.notes()), false);
+      end(Key.DONE, doneText(done), false);
       retoneIfNeeded();   // the slider moved while the job finished: final.png has an older value (Review Focus 2)
     } else if (linearThere && ended.run.folder() != null) {
       // no value is "the same": the re-tone goes whatever the slider says
       keepToneFolder(ended.run.folder(), Double.NaN);
       end(Key.DONE, text(Key.FINAL_UNREADABLE, done.png().toString()), true);
-      jobMessage = notesText(done.notes());   // what a re-tone that rebuilds the image puts back
+      jobMessage = doneText(done);   // what a re-tone that rebuilds the image puts back
       jobError = false;
       messageAwaitsRetone = true;
       retoneIfNeeded();
@@ -758,7 +763,8 @@ public final class GpuPhotoController {
     }
     boolean gpu = hello != null && hello.gpuAvailable();
     String renderLabel = text(hello != null && !gpu ? Key.RENDER_ON_CPU : Key.RENDER);
-    boolean stopEnabled = job != null && !job.stopRequested && !job.finishing;
+    boolean stopEnabled = job != null && !job.stopRequested && !job.finishing && !Status.FINISHING.equals(job.phase)
+        && !Status.STOPPING.equals(job.phase);
     boolean saveEnabled = job == null && image != null;
     view.show(new ViewState(deviceLine(), gpu, renderLabel, statusLine(), progress,
         job != null ? elapsed(job) : endElapsed, samples, image, message, error, renderEnabled(), stopEnabled,
@@ -773,7 +779,11 @@ public final class GpuPhotoController {
     if (job == null) {
       return busyElsewhere != null ? text(Key.BUSY_ELSEWHERE, busyElsewhere) : endStatus;
     }
-    if (job.stopRequested) {
+    // a job that reached its halt is finishing, whatever Stop asked meanwhile: the renderer ignores it
+    if (Status.FINISHING.equals(job.phase)) {
+      return text(Key.FINISHING);
+    }
+    if (job.stopRequested || Status.STOPPING.equals(job.phase)) {
       return text(Key.STOPPING);
     }
     if (job.phase == null) {
@@ -808,6 +818,16 @@ public final class GpuPhotoController {
 
   private String notesText(List<String> notes) {
     return notes.isEmpty() ? null : text(Key.NOTES, String.join(RenderTexts.NOTE_SEPARATOR, notes));
+  }
+
+  /** What a job that ended with a {@code done} says: the textures it shrank and its notes, or null. */
+  private String doneText(Done done) {
+    String shrunk = texts.texturesReduced(done.texturesReduced());
+    String notes = notesText(done.notes());
+    if (shrunk == null) {
+      return notes;
+    }
+    return notes == null ? shrunk : shrunk + "\n" + notes;
   }
 
   private String text(String key, Object... arguments) {
@@ -855,6 +875,7 @@ public final class GpuPhotoController {
     static final String PREPARING = add("preparing");
     static final String RENDERING = add("rendering");
     static final String STOPPING = add("stopping");
+    static final String FINISHING = add("finishing");
     static final String DONE = add("done");
     static final String STOPPED = add("stopped");
     static final String FAILED = add("failed");

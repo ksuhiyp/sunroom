@@ -494,6 +494,9 @@ public final class PointsOfViewController {
       return;
     }
     batch.saved++;
+    if (job.texturesReduced) {
+      batch.savedShrunk++;
+    }
     nextView();
   }
 
@@ -522,6 +525,9 @@ public final class PointsOfViewController {
     lines.add(text(statusKey.equals(Key.STOPPED) ? Key.STOPPED_SUMMARY : Key.SAVED, String.valueOf(ended.saved),
         String.valueOf(ended.names.size()), ended.folder.toString()));
     lines.addAll(ended.failures);
+    if (ended.savedShrunk > 0) {
+      lines.add(text(Key.TEXTURES_REDUCED, String.valueOf(ended.savedShrunk)));
+    }
     if (endLine != null) {
       lines.add(endLine);
     }
@@ -565,7 +571,9 @@ public final class PointsOfViewController {
     }
     job.lastSeq = frame.seq();
     job.target = frame.target();
-    job.phase = Status.RENDERING;
+    if (!Status.STOPPING.equals(job.phase) && !Status.FINISHING.equals(job.phase)) {
+      job.phase = Status.RENDERING;   // a preview decoded late does not undo a later status
+    }
     progress = Math.max(0, Math.min(100, frame.progress()));
     samples = samplesText(frame.samples(), frame.target());
     if (decoded != null) {
@@ -586,6 +594,9 @@ public final class PointsOfViewController {
       case STOP_TIMEOUT:
         endBatch(Key.STOPPED, texts.stopTimeout(), false);
         break;
+      case FINISH_TIMEOUT:
+        endBatch(Key.STOPPED, texts.finishTimeout(), false);
+        break;
       case ERROR:
         viewFailed(job, texts.rendererError(outcome.error()));
         break;
@@ -600,6 +611,7 @@ public final class PointsOfViewController {
       return;
     }
     job.finishing = true;
+    job.texturesReduced = done.texturesReduced() != null;
     progress = 100;
     samples = samplesText(done.samples(), job.target);
     show();
@@ -708,6 +720,12 @@ public final class PointsOfViewController {
         case Status.PREPARING_GPU:
           phase = text(Key.PREPARING, elapsed(batch));
           break;
+        case Status.STOPPING:
+          phase = text(Key.STOPPING);
+          break;
+        case Status.FINISHING:
+          phase = text(Key.FINISHING);
+          break;
         default:
           phase = text(Key.RENDERING);
           break;
@@ -778,6 +796,7 @@ public final class PointsOfViewController {
     static final String SAVED = own("saved");
     static final String STOPPED_SUMMARY = own("stopped");
     static final String VIEW_FAILED = own("viewFailed");
+    static final String TEXTURES_REDUCED = own("texturesReduced");
     static final String SAVE_FAILED = own("saveFailed");
     static final String NOT_RENDERED = own("notRendered");
     static final String NOT_STARTED = own("notStarted");
@@ -793,6 +812,7 @@ public final class PointsOfViewController {
     static final String PREPARING = gpuPhoto("preparing");
     static final String RENDERING = gpuPhoto("rendering");
     static final String STOPPING = gpuPhoto("stopping");
+    static final String FINISHING = gpuPhoto("finishing");
     static final String DONE = gpuPhoto("done");
     static final String STOPPED = gpuPhoto("stopped");
     static final String FAILED = gpuPhoto("failed");
@@ -837,6 +857,8 @@ public final class PointsOfViewController {
     /** The running view's job; null between views and after the end. */
     ViewJob job;
     int saved;
+    /** How many of the saved views were rendered with textures shrunk to fit. */
+    int savedShrunk;
     /** "Name failed: why", one per failed view. */
     final List<String> failures = new ArrayList<String>();
     /**
@@ -875,6 +897,8 @@ public final class PointsOfViewController {
     boolean finishing;
     /** final.png was read and is being written. */
     boolean saving;
+    /** Its done said textures were shrunk. */
+    boolean texturesReduced;
 
     ViewJob(Batch of, int index) {
       this.of = of;

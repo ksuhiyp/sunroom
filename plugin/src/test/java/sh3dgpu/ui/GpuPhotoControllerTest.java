@@ -62,6 +62,7 @@ import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererUnavailableException;
 import sh3dgpu.sidecar.SunroomFolders;
 
@@ -603,10 +604,199 @@ class GpuPhotoControllerTest {
     ViewState state = state();
     assertTrue(state.error());
     assertEquals(label("GPU_PHOTO.outOfMemory"), state.message());
-    assertTrue(state.message().contains("GPU memory"), state.message());
+    assertTrue(state.message().contains("GPU ran out of memory"), state.message());
     assertTrue(state.message().contains("smaller size"), state.message());
-    assertTrue(state.message().contains("Draft"), state.message());
+    assertFalse(state.message().contains("Draft"), state.message());
     assertTrue(state.renderEnabled());
+  }
+
+  @Test
+  @Tag("AC-09-2")
+  void gpuAndHostOutOfMemoryHaveTheirOwnSentences() throws Exception {
+    assertEquals("The GPU ran out of memory. Close programs that use the GPU, or try a smaller size.",
+        label("GPU_PHOTO.outOfMemory"));
+    assertEquals("This PC ran out of memory for this render. Close other programs, or try a smaller size.",
+        label("GPU_PHOTO.outOfMemoryHost"));
+    open(controller, gpuHello());
+    // A memory this plugin does not know is taken for the GPU's.
+    for (String memory : Arrays.asList("gpu", "host", "something-new")) {
+      render();
+      renderer.finish(JobOutcome.ofError(new RendererError(RendererError.OUT_OF_MEMORY, RendererError.OUT_OF_MEMORY,
+          "out of memory", null, null, null, null, null, memory)));
+      settle();
+      assertEquals(label("host".equals(memory) ? "GPU_PHOTO.outOfMemoryHost" : "GPU_PHOTO.outOfMemory"),
+          state().message(), memory);
+      assertTrue(state().error());
+      assertTrue(state().renderEnabled());
+    }
+  }
+
+  @Test
+  @Tag("AC-09-2")
+  void tooLargeShowsItsSentenceAndRenderComesBack() throws Exception {
+    open(controller, gpuHello());
+    render();
+
+    renderer.finish(JobOutcome.ofError(tooLarge("image", new int[] {3072, 2304})));
+    settle();
+
+    ViewState state = state();
+    assertEquals("Not enough free GPU memory for this size: it needs about 5.2 GB and 3.9 GB is free (other programs "
+        + "are using 4.1 GB). Close programs that use the GPU, or try 3072 \u00d7 2304 or smaller.", state.message());
+    assertTrue(state.error());
+    assertNull(state.image(), "nothing rendered");
+    assertEquals(format("GPU_PHOTO.failed", "0:00"), state.statusLine());
+    assertTrue(state.renderEnabled());
+    assertFalse(state.stopEnabled());
+    render();
+    assertEquals(2, renderer.renders.size(), "Render works again");
+  }
+
+  @Test
+  @Tag("AC-09-2")
+  void tooLargeForTheHomeNamesNoSize() throws Exception {
+    String expected = "Not enough free GPU memory for this home, even with its textures shrunk: it needs about 5.2 GB "
+        + "and 3.9 GB is free (other programs are using 4.1 GB). Close programs that use the GPU.";
+    open(controller, gpuHello());
+    // part home, and an image refusal that has no size to name
+    for (RendererError error : Arrays.asList(tooLarge("home", null), tooLarge("home", new int[] {640, 480}),
+        tooLarge("image", null))) {
+      render();
+      renderer.finish(JobOutcome.ofError(error));
+      settle();
+      assertEquals(expected, state().message(), error.part());
+      assertTrue(state().renderEnabled());
+    }
+  }
+
+  @Test
+  @Tag("AC-22-1")
+  void texturesReducedIsOnTheDoneLine() throws Exception {
+    String shrunk = "Some textures were shrunk to fit in GPU memory (12 of 48; the largest from 8192 to 2048 px).";
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    Path png = writePng(sent.request.job().resolve("final.png"), BLUE);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList(),
+        new TexturesReduced(12, 48, 8192, 2048, 3000))));
+    settle();
+    assertEquals(shrunk, state().message());
+    assertFalse(state().error());
+
+    ScriptedRenderer.Sent second = render();
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(writePng(second.request.job().resolve("final.png"), BLUE),
+        false, 16, Collections.singletonList("a note"), new TexturesReduced(12, 48, 8192, 2048, 3000))));
+    settle();
+    assertEquals(shrunk + "\n" + format("GPU_PHOTO.notes", "a note"), state().message(), "beside the notes");
+
+    ScriptedRenderer.Sent third = render();
+    frame(third, 1, 8, 64, 12, RED);
+    onEdt(controller::stop);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(third.request.job().resolve("final.png"), true, 8,
+        Collections.<String>emptyList(), new TexturesReduced(12, 48, 8192, 2048, 3000))));
+    settle();
+    assertEquals(shrunk, state().message(), "a stopped image was rendered with them shrunk too");
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void finishingShowsFinishingAndTurnsStopOff() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    renderer.status(Status.RENDERING);
+    Path preview = writePng(sent.request.job().resolve("preview.png"), RED);
+    renderer.frame(preview, 1, 64, 64, 99);   // still being decoded when finishing comes
+    renderer.status(Status.FINISHING);
+    runUi();
+
+    assertEquals("Finishing\u2026", state().statusLine());
+    assertFalse(state().stopEnabled());
+    assertFalse(state().renderEnabled());
+
+    settle();
+    assertEquals(RED, rgb(state().image()), "the late preview is shown");
+    assertEquals(label("GPU_PHOTO.finishing"), state().statusLine(), "and does not bring Rendering back");
+    assertFalse(state().stopEnabled());
+    onEdt(controller::stop);
+    assertEquals(0, sent.stops);
+    assertEquals(label("GPU_PHOTO.finishing"), state().statusLine());
+
+    finish(sent, BLUE, 0.0);
+    assertEquals(format("GPU_PHOTO.done", "0:00"), state().statusLine());
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aStopOvertakenByFinishingShowsFinishing() throws Exception {
+    open(controller, gpuHello());
+    render();
+    onEdt(controller::stop);
+    renderer.status(Status.FINISHING);   // the renderer had reached its halt: it ignores the stop
+    settle();
+
+    assertEquals(label("GPU_PHOTO.finishing"), state().statusLine());
+    assertFalse(state().stopEnabled());
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aFinishTimeoutSaysDidNotFinish() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    frame(sent, 1, 8, 64, 12, RED);
+    onEdt(controller::stop);
+    renderer.status(Status.STOPPING);
+
+    renderer.finish(JobOutcome.finishTimeout(1));
+    settle();
+
+    ViewState state = state();
+    assertEquals("The renderer did not finish in time, so it was closed. The next render starts it again.",
+        state.message());
+    assertEquals(format("GPU_PHOTO.stopped", "0:00"), state.statusLine());
+    assertFalse(state.error());
+    assertEquals(RED, rgb(state.image()), "the last preview stays");
+    assertTrue(state.saveEnabled());
+    assertTrue(state.renderEnabled());
+  }
+
+  /** Review Focus 5 of P3-3. */
+  @Test
+  @Tag("AC-07-1")
+  void closingDuringFinishingDoesNotWaitAndTheNextRenderWaitsItsTurn() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    renderer.status(Status.FINISHING);
+    settle();
+
+    onEdt(controller::close);
+    RecordingView again = newView();
+    GpuPhotoController reopened = newController(home, again);
+    onEdt(reopened::open);
+    settle();
+
+    assertEquals(0, sent.stops, "nothing is sent to a finishing job: nothing is killed");
+    assertEquals(HOME_NAME, again.last().busyElsewhere());
+    assertEquals(format("GPU_PHOTO.busyElsewhere", HOME_NAME), again.last().statusLine());
+    assertFalse(again.last().renderEnabled());
+    onEdt(() -> reopened.render(320, 240, "draft", false));
+    settle();
+    assertEquals(1, renderer.renders.size(), "not before the old job's done");
+
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(writePng(sent.request.job().resolve("final.png"), BLUE),
+        false, 16, Collections.<String>emptyList())));
+    settle();
+    assertTrue(again.last().renderEnabled());
+    onEdt(() -> reopened.render(320, 240, "draft", false));
+    settle();
+    assertEquals(2, renderer.renders.size(), "then it renders");
+    assertEquals(0, sent.stops);
+    onEdt(reopened::close);
+  }
+
+  /** 5300 MiB needed, 4000 free, 4200 used by others: 5.2, 3.9 and 4.1 GB. */
+  private static RendererError tooLarge(String part, int[] fits) {
+    return new RendererError(RendererError.TOO_LARGE, RendererError.TOO_LARGE, "the job needs more", 5300, 4000,
+        4200, fits, part, null);
   }
 
   @ParameterizedTest

@@ -289,6 +289,32 @@ class JobRunTest {
   }
 
   @Test
+  void aStopRequestedDuringFinishingSendsNothing() throws Exception {
+    run.start(snapshot, options, snapshot.homeName());
+    renderer.status(Status.FINISHING);
+
+    run.requestStop();
+
+    assertEquals(0, renderer.last().stops);
+  }
+
+  @Test
+  void finishingThatComesBeforeTheHandleKeepsAnEarlierStopFromIt() throws Exception {
+    List<Runnable> posted = new ArrayList<Runnable>();
+    JobRun queued = new JobRun(export, jobs, posted::add, Runnable::run,
+        (request, listener) -> renderer.render(request, OWNER, listener), events);
+    queued.start(snapshot, options, snapshot.homeName());   // the handle is posted, not in yet
+    renderer.status(Status.FINISHING);
+
+    queued.requestStop();
+    for (Runnable task : posted) {
+      task.run();
+    }
+
+    assertEquals(0, renderer.last().stops);
+  }
+
+  @Test
   void aStopBeforeTheHandleArrivesReachesTheJobWhenItDoes() throws Exception {
     List<Runnable> posted = new ArrayList<Runnable>();
     JobRun queued = new JobRun(export, jobs, posted::add, Runnable::run,

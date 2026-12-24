@@ -65,8 +65,10 @@ Phase 3 Plan 3 (crash, VRAM and large homes; renderer **0.13.0**, design
 (a client that does not know them ignores them): a GPU job is checked against the GPU's memory before it loads, and one
 that cannot fit ends with the error code `too-large` and its figures (§4) before any status, while one that fits only with
 smaller textures has them halved in the renderer's own copy (§7) and says so in `done.texturesReduced` (§3.4); the kept
-scene is reused only for an equal texture plan (§7.1); the first status carries `stopWithin_s` (§3.2); and two test
-switches (§9).
+scene is reused only for an equal texture plan (§7.1); the first status carries `stopWithin_s` (§3.2); two statuses,
+`stopping` (a stop has halted the session; the stopped images follow) and `finishing` (the job reached its halt; a stop
+from then on changes nothing), with previews made off the render loop, so that their tone and PNG write never keep a
+stop waiting (§3.2, §3.3, §6); and two test switches (§9).
 
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
@@ -94,8 +96,10 @@ preview at least every 1 s, a stop honoured within 2 s.
 ```
 renderer -> hello
 client   -> render
-renderer -> status loading or reusing, [status preparing-gpu], status rendering, frame (at least every TH-04), ..., done
-client   -> stop            (any time while a job runs: it ends with done, stopped true)
+renderer -> status loading or reusing, [status preparing-gpu], status rendering, frame (at least every TH-04), ...,
+            status finishing, done
+client   -> stop            (any time while a job runs: it ends with done, stopped true; while rendering, the renderer
+                             sends status stopping, then done; once finishing is out, the stop changes nothing)
 client   -> tone            (any time; the running job's folder: no answer, its next frames carry the exposure;
                              any other folder: renderer -> toned)
 client   -> bye             (or closes stdin: stops a running job, its done goes out, the renderer exits 0)
@@ -154,7 +158,7 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `type` | string | `"status"` |
-| `phase` | string | `"loading"`, `"reusing"`, `"preparing-gpu"` or `"rendering"` |
+| `phase` | string | `"loading"`, `"reusing"`, `"preparing-gpu"`, `"rendering"`, `"stopping"` or `"finishing"` (the last two since Phase 3 Plan 3) |
 | `elapsed_s` | number | seconds since the job started (the package was already read), 3 decimals |
 | `stopWithin_s` | number | only on the job's first status, `loading` or `reusing` (Phase 3 Plan 3): the renderer's estimate, in seconds (3 decimals), of the longest stretch a `stop` sent now may have to wait for before rendering starts (parsing the package, LuxCore's `Parse`, which reads the textures in one step, the sky view, a warm `Start()`; §6). It is `vram_check.stop_within_s`: `client.startStopBase_s` + `client.startStopPerMB_s` × the package's MiB (its JSON and `.glb` on disk) + `client.startStopPerMP_s` × the image's megapixels + `client.startStopPerTextureGB_s` × the GiB of textures the job parses (each texture as the job's texture plan writes it, so smaller for a GPU job whose textures are halved, whole for a CPU job, plus the sky picture). No margin: the client multiplies it by `client.slowPcMargin` for its deadline (`config/tunables.json`). Absent on every later status |
 
@@ -168,8 +172,24 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
   false); `Start()` then compiles for about 2 minutes (R16b). Show "Preparing GPU... m:ss" (AC-04-3).
 - `rendering`: samples are being taken. On a warm GPU job and on CPU jobs it follows `Start()`; after
   `preparing-gpu` it comes with the first finished pass, just before the first `frame`.
+- `stopping` (Phase 3 Plan 3, AC-07-1): sent once, when a stop ends rendering. The session has halted (`Stop()`); the
+  job then copies the film's outputs and saves `final.exr`, closes the session, which gives the GPU's memory back, and
+  writes `final.npz` and `final.png` from the copy (not denoised, §6), and ends `done` with `stopped` true. No `frame`
+  follows it. It comes after `rendering`, or after `preparing-gpu` when the stop came once the kernels were compiled but
+  before the first pass finished (the session had started). It is meant to come within TH-05 of the `stop`: the render
+  loop sees a stop within 0.1 s, or once the film output read it is in returns when it is copying a preview's outputs
+  (0.6 s at most measured, the PREVIEW pipeline at 33.9 MP), reads the samples, then halts the session (`Stop()`: 0.8 to
+  0.93 s at 12.6 MP, at most 1.44 s at any size measured, on the Windows PC, `docs/phase3-log.md` D3 and D4). At the
+  largest sizes the check allows, a stop that comes just as such a read begins can bring these to about TH-05. What
+  follows `stopping` grows with the image (the client's deadline: `client.finishBase_s` + `client.finishPerMP_s` ×
+  megapixels, times its margin).
+- `finishing` (Phase 3 Plan 3, BL-028): sent once, when rendering reached its halt on its own (the sample halt or the time
+  halt), after the job's last `frame` and before denoising and the final writes; then `done` with `stopped` false. A
+  `stop` that comes after it, or crosses it on the pipe, changes nothing: no `stopping`, and the job ends `done`, not
+  stopped, with its denoised image. The writes after it run on the CPU and grow with the image (28.6 s at 4096 × 3072 on
+  the Windows PC, D4), so a client must not kill a job for its time here.
 - A job stopped before it starts rendering sends only `loading` or `reusing` (and perhaps `preparing-gpu`), never
-  `rendering`; if it was stopped before the first of them, it sends no `status` (§2).
+  `rendering`, `stopping` or `finishing`; if it was stopped before the first of them, it sends no `status` (§2).
 
 ### 3.3 `frame`
 
@@ -192,7 +212,15 @@ A preview image is ready. Sent at least every TH-04 once the first sample exists
 
 The preview is the film's linear image toned by the renderer exactly as `final.png` is (`docs/scene-contract.md`
 §13), so the previews and the final image look the same; with denoising on, only the final image is denoised. The
-toning runs on the CPU for every preview (at 1024 x 768 about a tenth of a second in WSL, plus the PNG write).
+toning runs on the CPU for every preview (at 1024 x 768 about a tenth of a second in WSL, plus the PNG write; at
+4096 x 3072 about 11 s on the Windows PC, `docs/phase3-log.md` D4, so the frames then come as fast as they are made,
+not every TH-04).
+
+Since Phase 3 Plan 3 a preview is made off the render loop (ruling R10): the loop copies the film outputs the preview
+reads, then a preview worker tones it and writes it, one preview at a time, while the loop goes on polling for the halt
+and for `stop`. A preview still being made when a `stop` comes, or when rendering ends, is abandoned: it sends no
+`frame` and `preview.png` keeps the last complete preview. No `frame` comes after `stopping` or `finishing`; at a halt,
+the preview being made is finished first, so its `frame` comes before `finishing`.
 
 `preview.png` is written to a temporary file and moved over the old one, so a reader never sees half an image.
 On Windows the move fails while another program holds `preview.png` open; that frame is then skipped (nothing is
@@ -211,7 +239,7 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `deviceName` | string | the GPU's name, or the CPU's model name |
 | `samples` | integer | samples per pixel taken; 0 when stopped before rendering |
 | `times` | object | see below |
-| `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs, for a GPU job stopped before its LuxCore session was created, and when `nvidia-smi` cannot answer |
+| `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs, for a GPU job stopped before its LuxCore session was created, and when `nvidia-smi` cannot answer (no reading of the job answered before `done`: §6) |
 | `notes` | array of strings | anything the user should know; free text, may be empty |
 | `sceneReused` | boolean | true when the job took the scene the renderer kept from an earlier job instead of building one (its first `status` was `reusing`, §7.1), a job stopped right then included; false when it built the scene, and for a job that ended before it had a fingerprint |
 | `exposure` | object | how `final.png` was toned (renderer 0.2.0); see below |
@@ -460,8 +488,11 @@ running job.
   the check's scan reads the `.glb`'s JSON and image headers and cannot be interrupted: a stop that comes during it
   is seen after it, unless the check refused the job, which then ends `too-large`), when the `.glb` has been parsed
   (`parse_package`), before each texture and each primitive while the scene is built, before LuxCore parses the scene,
-  before the LuxCore session is created, before it is started, and every 0.1 s while rendering. A stop during loading
-  therefore ends the job at the next of these checks with `done` (stopped); the partly built scene is dropped (§7.1).
+  before the LuxCore session is created, before it is started, every 0.1 s while rendering, and between two film output
+  reads while the render loop copies a preview's outputs (Phase 3 Plan 3: the preview's tone, layers, meter and PNG
+  write run on a worker, which abandons the preview, §3.3). A stop during loading therefore ends the job at the next of
+  these checks with `done` (stopped); the partly built scene is dropped (§7.1). A stop while rendering sends `stopping`
+  (§3.2) once the session has halted; a stop once `finishing` is out changes nothing.
 - **Not interruptible**, so a stop that arrives during them is seen only when they return: reading and hashing the
   package and fingerprinting it (0.15 to 0.43 s on the golden homes on the Windows PC, the `load_s` of a reused
   scene); a GPU job's memory check, whose one `nvidia-smi` call (in use and free together) waits up to 10 s
@@ -479,19 +510,32 @@ running job.
   time…"), and a killed renderer takes its kept scene with it; the next render starts a new renderer and loads the
   home again.
 - **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
-  limit TH-05, 2 s). A stop during loading (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and
-  0.49 s (two runs, Phase 2 Plan 1), the renderer process staying. A stop before rendering starts gives `done` almost
-  at once.
+  limit TH-05, 2 s), at 1024 × 768 before Phase 3 Plan 3. At large sizes the stopped write grows with the image (13.5 s
+  from `Stop()` to `done` at 4096 × 3072 before Phase 3 Plan 3, D4), so since then the bar TH-05 is for `stopping`, which
+  comes before the write (§3.2), and the client waits for `done` after it by the image's size. A stop during loading
+  (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and 0.49 s (two runs, Phase 2 Plan 1), the
+  renderer process staying. A stop before rendering starts gives `done` almost at once.
 - **A stopped render is not denoised (R17).** `final.exr` and `final.npz` are the raw film at the moment of the stop
   (not denoised), `final.png` is that film toned as the previews are (no OIDN), and `notes` contains `stopped: not
-  denoised`. The note is added to every stopped job, also when denoising was off anyway. OIDN is skipped because it
-  would take a large part of the TH-05 budget at 1024 x 768: two runs took 2.0 to 2.1 s (`denoise_s`) on the Windows
-  PC before Phase 2 Plan 2; a job now runs OIDN once (§7).
+  denoised`. Since Phase 3 Plan 3 they are written in this order: the session is halted (`Stop()`), `stopping` goes out,
+  the film's outputs are copied and `final.exr` saved, the session is closed, which gives the GPU's memory back (`Stop()`
+  alone keeps about 285 MiB until the close, `docs/phase3-log.md` D3; with the copy first the memory was back 1.2 s after
+  `Stop()` returned at 4096 × 3072), and only then are `final.npz` and `final.png` made from the copy. The note is
+  added to every stopped job, also when denoising was off anyway. OIDN is skipped because it would take a large part of
+  the TH-05 budget at 1024 x 768: two runs took 2.0 to 2.1 s (`denoise_s`) on the Windows PC before Phase 2 Plan 2; a
+  job now runs OIDN once (§7).
 - **A job stopped before it rendered** (a `stop` or `bye` right after `render`, or during `loading` or
   `reusing`): `done` with `stopped` true, `samples` 0, `times.firstSample_s` null, `times.start_s` 0.0, black
   `final.png` (at the requested size) and black `final.exr`, both on disk. A scene it was building is dropped; a
   kept scene it was reusing stays (§7.1). A stop that came during LuxCore's `Parse` is seen only after it, when the
   scene is complete: that scene is kept (it is valid, and it saves the next render of the home its load).
+- **The last VRAM reading (Phase 3 Plan 3, ruling R24).** A GPU job samples `nvidia-smi` on a thread of its own every
+  0.5 s for `vramPeakMB`. When rendering ends it asks for one last reading without waiting for it, so neither
+  `stopping` nor `finishing` waits on `nvidia-smi`. Before `done` it waits for that reading only while `nvidia-smi`
+  answers: at most one call, which waits up to 10 s (`devices._NVIDIA_SMI_TIMEOUT_S`) only should `nvidia-smi` stop
+  answering at that very call, having answered the job's earlier readings. When the job's latest reading (or, before the
+  first, the memory check's) went unanswered (no `nvidia-smi`, or a hung one), `done` waits on no `nvidia-smi` call and
+  `vramPeakMB` holds what was read before, null if nothing was.
 - **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
   them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
   `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the

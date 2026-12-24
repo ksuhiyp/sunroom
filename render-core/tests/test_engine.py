@@ -172,7 +172,7 @@ def test_render_produces_final_image(tmp_path, probe):
     with Image.open(done["images"]["png"]) as image:
         assert image.size == (fixturegen.WIDTH, fixturegen.HEIGHT)
     assert os.path.isfile(done["images"]["exr"])
-    assert events.phases() == ["loading", "rendering"]
+    assert events.phases() == ["loading", "rendering", "finishing"]
     assert len(events.of("frame")) >= 1
     assert (tmp_path / "job" / "renderer.log").stat().st_size > 0  # LuxCore's log goes here, not to stdout
 
@@ -415,13 +415,11 @@ def film_rgb_of_the_halted_session(monkeypatch):
     recorded = []
     write_final = RenderJob._write_final
 
-    def spy(self, session, *args, **kwargs):
-        film = session.GetFilm()
+    def spy(self, film, *args, **kwargs):
         rgb = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, rgb)
-        del film  # a kept film would keep the session alive
         recorded.append(rgb)
-        return write_final(self, session, *args, **kwargs)
+        return write_final(self, film, *args, **kwargs)
 
     monkeypatch.setattr(RenderJob, "_write_final", spy)
     return recorded
@@ -1273,7 +1271,7 @@ def test_the_same_package_twice_reuses_the_scene(tmp_path, probe, monkeypatch):
     first, first_phases = run_cpu(first_json, probe, cache)
     second, second_phases = run_cpu(tmp_path / "second" / first_json.name, probe, cache)
     assert first_phases[0] == "loading" and first["sceneReused"] is False
-    assert second_phases == ["reusing", "rendering"] and second["sceneReused"] is True
+    assert second_phases == ["reusing", "rendering", "finishing"] and second["sceneReused"] is True
     assert second["images"]["png"] == str(tmp_path / "second" / "final.png")
     assert (tmp_path / "second" / "final.png").is_file() and second["times"]["start_s"] >= 0
     assert second["samples"] >= 1 and second["stopped"] is False
@@ -1875,13 +1873,11 @@ def test_AC_16_2_a_panorama_whose_wrap_fails_keeps_lux_cores_own_denoise(tmp_pat
     own = []
     write_final = RenderJob._write_final
 
-    def spy(self, session, *args, **kwargs):
-        film = session.GetFilm()
+    def spy(self, film, *args, **kwargs):
         image = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, image, engine.LINEAR)
         own.append(image[::-1].copy())
-        del film  # a kept film would keep the session alive
-        return write_final(self, session, *args, **kwargs)
+        return write_final(self, film, *args, **kwargs)
 
     def fail(*args, **kwargs):
         raise MemoryError("the padded film")
@@ -1921,13 +1917,11 @@ def test_AC_16_2_the_padded_film_carries_every_radiance_group_of_the_job(tmp_pat
     seen = []
     write_final = RenderJob._write_final
 
-    def spy(self, session, *args, **kwargs):
-        film = session.GetFilm()
+    def spy(self, film, *args, **kwargs):
         own = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, own, engine.LINEAR)
         seen.append((film.GetRadianceGroupCount(), own[::-1], engine.wrapped_denoise(film, 0, 0.0)))
-        del film  # a kept film would keep the session alive
-        return write_final(self, session, *args, **kwargs)
+        return write_final(self, film, *args, **kwargs)
 
     monkeypatch.setattr(RenderJob, "_write_final", spy)
     path = fixturegen.make_package(tmp_path / "job", sun=True, sky_texture=test_lamp_glow.SKY_MAP, glass=False,
@@ -2297,7 +2291,8 @@ def test_gpu_render(tmp_path, probe):
     after = devices.vram_used_mb()
     assert done["type"] == "done", done
     assert done["device"] == "gpu"
-    assert events.phases() in (["loading", "rendering"], ["loading", "preparing-gpu", "rendering"])  # warm / cold
+    assert events.phases() in (["loading", "rendering", "finishing"],
+                               ["loading", "preparing-gpu", "rendering", "finishing"])  # warm / cold
     if shutil.which("nvidia-smi"):
         assert done["vramPeakMB"] > before
         assert after <= before + VRAM_RELEASE_SLACK_MB  # session, config and scene released
@@ -2329,8 +2324,8 @@ def test_AC_15_3_gpu_render_shows_the_unlit_panel_in_its_colour(tmp_path, probe)
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("cached, phases", [(True, ["loading", "rendering"]),
-                                            (False, ["loading", "preparing-gpu", "rendering"])])
+@pytest.mark.parametrize("cached, phases", [(True, ["loading", "rendering", "finishing"]),
+                                            (False, ["loading", "preparing-gpu", "rendering", "finishing"])])
 def test_preparing_gpu_only_while_kernels_compile(tmp_path, probe, monkeypatch, cached, phases):
     """Ruling R16b: `preparing-gpu` (the dialog's "Preparing GPU... m:ss") only when LuxCore has no cached kernels
     for the job; then `rendering` comes with the first finished pass."""
@@ -3416,3 +3411,299 @@ def test_R23_the_measured_figure_is_never_below_0():
     fit = engine._Fit(NOTHING_SHRUNK, None, 0.0, checked=True, predicted_mb=922.4, in_use_mb=2100)
     assert engine._vram_measured(fit, 2050) == "vram: predicted 922 MB, measured 0 MB above 2100 MB in use"
     assert engine._vram_measured(fit, 2737) == "vram: predicted 922 MB, measured 637 MB above 2100 MB in use"
+
+
+# ---- P3-3 Task 6: `stopping`, `finishing`, and a preview that yields to Stop (AC-07-1, BL-024, BL-028) ----
+
+
+def statuses_and_frames(events):
+    """The job's statuses (by phase) and frames (as "frame"), in the order they came."""
+    return [event["phase"] if event["type"] == "status" else "frame" for _, event in events.timed]
+
+
+def test_AC_07_1_stopping_follows_rendering_then_done(tmp_path, probe):
+    """AC-07-1: a stop while rendering halts the session, then `stopping` goes out once, after every frame and within
+    TH-05 of the stop, then the stopped images are written (not denoised) and `done` says stopped."""
+    events, jobs, stopped_at = Events(), [], []
+
+    def emit(event):
+        events(event)
+        if event["type"] == "frame" and not stopped_at:
+            stopped_at.append(time.monotonic())
+            jobs[0].stop()
+
+    folder = tmp_path / "job"
+    jobs.append(RenderJob(RenderRequest(package(folder, LONG_RENDER), device="cpu"), emit, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    assert events.phases() == ["loading", "rendering", "stopping"]
+    order = statuses_and_frames(events)
+    assert order[-1] == "stopping" and "frame" in order  # no frame after `stopping`
+    stopping_at = next(at for at, event in events.timed if event.get("phase") == "stopping")
+    assert stopping_at - stopped_at[0] <= TH05
+    assert engine.STOPPED_NOTE in done["notes"]
+    assert (folder / "final.png").is_file() and (folder / "final.exr").is_file()
+    assert_png_is_the_toned_npz(done, folder)
+
+
+@pytest.mark.parametrize("when", ["before-run", "loading"])
+def test_no_stopping_for_a_stop_before_rendering(tmp_path, probe, when):
+    """A stop before rendering ends the job with black images and no `stopping` (nor `finishing`): no session was
+    started, so there was nothing to halt."""
+    events, jobs = Events(), []
+
+    def emit(event):
+        events(event)
+        if event.get("phase") == "loading":
+            jobs[0].stop()
+
+    folder = tmp_path / "job"
+    jobs.append(RenderJob(RenderRequest(package(folder), device="cpu"), emit, CONFIG, probe))
+    if when == "before-run":
+        jobs[0].stop()
+    started = time.monotonic()
+    done = jobs[0].run()
+    assert events.phases() == ([] if when == "before-run" else ["loading"])
+    assert_stopped_before_rendering(done, folder, started)
+
+
+def test_BL_028_finishing_comes_before_done_at_the_halt(tmp_path, probe):
+    """BL-028: a job that reaches its halt sends `finishing` once, after its last frame and before denoising and the
+    final writes (final.png does not exist yet when it goes out), then ends `done`, not stopped, denoised."""
+    events, written = Events(), []
+    folder = tmp_path / "job"
+
+    def emit(event):
+        events(event)
+        if event.get("phase") == "finishing":
+            written.append((folder / "final.png").exists())
+
+    done = RenderJob(RenderRequest(package(folder), device="cpu", denoise=True), emit, CONFIG, probe).run()
+    assert done["type"] == "done" and done["stopped"] is False, done
+    assert events.phases() == ["loading", "rendering", "finishing"]
+    order = statuses_and_frames(events)
+    assert order[-1] == "finishing" and "frame" in order  # every frame before `finishing`
+    assert written == [False]
+    assert done["times"]["denoise_s"] > 0
+
+
+def test_a_stop_after_finishing_is_ignored(tmp_path, probe):
+    """Review Focus 4: a stop that comes once `finishing` is out (here from its emit, as when the stop crosses it on the
+    pipe) changes nothing: no `stopping`, and the job ends `done`, not stopped, with its denoised image."""
+    events, jobs = Events(), []
+
+    def emit(event):
+        events(event)
+        if event.get("phase") == "finishing":
+            jobs[0].stop()
+
+    folder = tmp_path / "job"
+    jobs.append(RenderJob(RenderRequest(package(folder), device="cpu", denoise=True), emit, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is False, done
+    assert events.phases() == ["loading", "rendering", "finishing"]
+    assert engine.STOPPED_NOTE not in done["notes"]
+    assert done["times"]["denoise_s"] > 0
+    assert sum("Applying single OIDN" in line for line in log_lines(folder)) == 1
+    assert_png_is_the_toned_npz(done, folder)
+
+
+def test_a_preview_is_abandoned_on_stop(tmp_path, probe, monkeypatch):
+    """Ruling R10: a stop that comes while a preview is being made (here from read_light_layers, on the preview worker,
+    during the second preview) abandons it: no frame for it, and preview.png keeps the first frame's bytes, as only a
+    complete preview replaces it. The job then stops as any other."""
+    jobs, shown, calls = [], [], []
+    real = engine.read_light_layers
+    folder = tmp_path / "job"
+
+    def light_layers(film, *args, **kwargs):
+        calls.append(None)
+        if len(calls) == 2:  # the second preview's
+            jobs[0].stop()
+        return real(film, *args, **kwargs)
+
+    events = Events()
+
+    def emit(event):
+        events(event)
+        if event["type"] == "frame":
+            shown.append((folder / "preview.png").read_bytes())
+
+    monkeypatch.setattr(engine, "read_light_layers", light_layers)
+    jobs.append(RenderJob(RenderRequest(package(folder, LONG_RENDER), device="cpu", denoise=False), emit, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    assert len(events.of("frame")) == 1 and len(shown) == 1
+    assert (folder / "preview.png").read_bytes() == shown[0]
+    assert not (folder / "preview.png.tmp").exists()
+    assert events.phases() == ["loading", "rendering", "stopping"]
+
+
+@pytest.mark.parametrize("stop", [True, False], ids=["stopped", "halted"])
+def test_AC_07_1_gpu_memory_is_given_back_before_the_stopped_write(tmp_path, probe, monkeypatch, stop):
+    """AC-07-1, D3's order B (docs/phase3-log.md: Stop() alone keeps about 285 MiB until the session is closed): after a
+    stop the session is halted (Stop()), `stopping` goes out, and the session is closed, its memory given back, before
+    final.npz and final.png are written from the copy of its outputs. A job that reached its halt sends `finishing`, then
+    writes its final images from the live film and closes the session after them, as before."""
+    order, jobs = [], []
+    real_close, real_png, real_npz = engine._Lux.close, engine._save_png, LinearImage.save
+
+    class Session(pyluxcore.RenderSession):
+        def Stop(self):
+            order.append("Stop")
+            return super().Stop()
+
+    def close(lux):
+        if lux.session is not None:
+            order.append("close")
+        real_close(lux)
+
+    def save_png(rgb, path, *args, **kwargs):
+        order.append(Path(path).name)
+        return real_png(rgb, path, *args, **kwargs)
+
+    def save_npz(image, path):
+        order.append(Path(path).name)
+        return real_npz(image, path)
+
+    def emit(event):
+        if event["type"] == "status":
+            order.append(event["phase"])
+        elif stop and "stop" not in order:  # the first frame
+            order.append("stop")
+            jobs[0].stop()
+
+    for owner, name, value in ((pyluxcore, "RenderSession", Session), (engine._Lux, "close", close),
+                               (engine, "_save_png", save_png), (LinearImage, "save", save_npz)):
+        monkeypatch.setattr(owner, name, value)
+    folder = tmp_path / "job"
+    jobs.append(RenderJob(RenderRequest(package(folder, LONG_RENDER if stop else None), device="cpu"), emit, CONFIG,
+                          probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is stop, done
+    written = [step for step in order if step != "preview.png"]
+    if stop:
+        assert written[written.index("stop"):] == ["stop", "Stop", "stopping", "close", "final.npz", "final.png"]
+    else:
+        assert written[written.index("finishing"):] == ["finishing", "Stop", "final.npz", "final.png", "close"]
+
+
+@pytest.mark.parametrize("fixture, request_fields", [
+    ({}, {}),
+    ({"unlit_panel": True}, {}),
+    ({"glass": True, "window_glass": True}, {"measure": True, "light_groups": True}),
+    ({"glass": False, "sky_texture": "picture"}, {}),
+    ({"sun": True, "sky_texture": "lamp-map", "glass": False, "lamp_body": "glass", "lamp_at": "day"}, {}),
+], ids=["plain", "unlit", "glass-measure-groups", "sky", "sky-behind-glowing-glass"])
+@pytest.mark.parametrize("tonemap", ["auto", "filmic"])
+def test_a_stopped_job_copies_every_output_its_images_read(tmp_path, probe, fixture, request_fields, tonemap):
+    """The stopped write reads only the copy of the film (FilmCopy, the session closed): every output read_light_layers,
+    read_unlit_layers and read_sky_layers ask for is in it, for every kind of scene, tonemap and request (an output left
+    out would end the job with `error`). So are a preview's, made from a copy too."""
+    import test_lamp_glow
+
+    fields = dict(fixture)
+    if fields.get("sky_texture") == "picture":
+        fields["sky_texture"] = sky_picture()
+    elif fields.get("sky_texture") == "lamp-map":
+        fields |= {"sky_texture": test_lamp_glow.SKY_MAP, "lamp_at": test_lamp_glow.DAY_LAMP_AT,
+                   "camera": test_lamp_glow.SKY_VIEW}
+    jobs = []
+
+    def emit(event):
+        if event["type"] == "frame":
+            jobs[0].stop()
+
+    folder = tmp_path / "job"
+    path = package(folder, LONG_RENDER, **fields)
+    render_block = json.loads(path.read_text(encoding="utf-8"))
+    render_block["imagePipeline"]["tonemap"] = tonemap
+    path.write_text(json.dumps(render_block), encoding="utf-8")
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", **request_fields), emit, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    assert done["samples"] > 0
+    if request_fields.get("measure"):
+        assert (folder / "measure.npz").is_file()
+
+
+HUNG_S = 5.0  # a nvidia-smi stand-in that hangs this long (devices._NVIDIA_SMI_TIMEOUT_S is 10 s)
+NO_WAIT_S = 1.0  # what "does not wait on it" means here: well under HUNG_S
+
+
+def hung_nvidia_smi(monkeypatch, answers=()):
+    """devices.vram_used_mb gives `answers` in turn, then hangs HUNG_S (or until the returned event is set) and gives
+    None, as a nvidia-smi that stops answering does until its timeout."""
+    release, queue = threading.Event(), list(answers)
+
+    def reading():
+        if queue:
+            return queue.pop(0)
+        release.wait(HUNG_S)
+        return None
+
+    monkeypatch.setattr(devices, "vram_used_mb", reading)
+    return release
+
+
+@pytest.mark.parametrize("answering, answers", [(False, ()), (True, (None,))], ids=["check-unanswered", "last-unanswered"])
+def test_R24_the_peak_never_waits_on_a_nvidia_smi_that_does_not_answer(monkeypatch, answering, answers):
+    """Ruling R24: the last VRAM sample is asked for without waiting (stop()), and finish() does not wait for it when the
+    latest reading went unanswered: the memory check's (`answering` False), or the sampler's own. `done` then waits on no
+    nvidia-smi call."""
+    release = hung_nvidia_smi(monkeypatch, answers)
+    try:
+        peak = engine._VramPeak(answering=answering)
+        time.sleep(0.2)  # the sampler takes its readings: the answered ones, then one that hangs
+        began = time.monotonic()
+        peak.stop()
+        assert peak.finish() is None
+        assert time.monotonic() - began < NO_WAIT_S
+    finally:
+        release.set()
+
+
+def test_R24_the_last_sample_is_waited_for_while_nvidia_smi_answers(monkeypatch):
+    """While nvidia-smi answers, finish() waits for the last sample, taken after it was asked for, so a short job's peak
+    is not lost between two samples."""
+    readings = iter(range(100, 10_000))
+    monkeypatch.setattr(devices, "vram_used_mb", lambda: next(readings))
+    peak = engine._VramPeak()
+    time.sleep(0.1)  # the first reading, then the sampler waits _VRAM_SAMPLE_S
+    asked = next(readings)  # the reading the last sample must exceed
+    assert peak.finish() > asked
+
+
+def test_R24_a_job_stopped_with_nvidia_smi_hung_ends_without_waiting_on_it(tmp_path, monkeypatch, fake_gpu):
+    """Ruling R24, the stop before Start(): a GPU job whose memory check got no answer from nvidia-smi, stopped once its
+    session was made, ends `done` (stopped) without waiting on the peak's nvidia-smi reading, which hangs; vramPeakMB is
+    null. LuxCore's config and session are stand-ins, so this runs on any machine."""
+    fake_gpu(used=None, free=None)
+    release = hung_nvidia_smi(monkeypatch)
+    jobs = []
+
+    class Config:
+        def __init__(self, settings, scene):
+            pass
+
+        def HasCachedKernels(self):
+            return True
+
+    class Session:
+        def __init__(self, config):
+            jobs[0].stop()  # the stop comes once the session is made, before Start()
+
+        def IsStarted(self):
+            return False
+
+    monkeypatch.setattr(pyluxcore, "RenderConfig", Config)
+    monkeypatch.setattr(pyluxcore, "RenderSession", Session)
+    jobs.append(RenderJob(RenderRequest(package(tmp_path / "job"), device="gpu"), Events(), CONFIG, GPU_4096, None))
+    try:
+        began = time.monotonic()
+        result = jobs[0].run()
+        assert time.monotonic() - began < NO_WAIT_S
+    finally:
+        release.set()
+    assert result["type"] == "done" and result["stopped"] is True, result
+    assert result["vramPeakMB"] is None

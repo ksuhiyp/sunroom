@@ -475,8 +475,9 @@ def test_bye_during_a_long_retone_exits_zero_within_th05(tmp_path, renderer, how
     after = []
     while (line := renderer.lines.get(timeout=1)[1]) is not None:  # what came out before the exit, every line whole
         assert line.endswith(b"\n"), line
-        after.append(json.loads(line)["type"])
-    assert set(after) <= {"frame", "toned", "done"}, after
+        message = json.loads(line)
+        after.append(message["type"] if message["type"] != "status" else f"status {message['phase']}")
+    assert set(after) <= {"frame", "status stopping", "toned", "done"}, after  # P3-3: the stopped job's `stopping`
     if how == "bye-while-rendering":
         assert "done" in after, after  # the job's `done` went out before the exit
 

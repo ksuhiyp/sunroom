@@ -19,7 +19,19 @@
     "standard": {"haltSamples": 64, "haltTime_s": 120, "maxPathDepth": 12},
     "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
   },
-  "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92},
+  "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92, "startStopBase_s": 1.412, "startStopPerMB_s": 0.0111, "startStopPerMP_s": 0.3137, "startStopPerTextureGB_s": 3.5775, "finishBase_s": 0.225, "finishPerMP_s": 1.0773, "slowPcMargin": 4},
+  "memory": {
+    "baseMB": 922.4,
+    "filmBytesPerPixel": {"plain": 116.76, "denoise": 15.7, "unlit": 24.6, "sky": 16.18, "behindGlass": 44.43, "glass": 8.34},
+    "bytesPerTriangle": 149.8,
+    "buildTriangleFactor": 1.095,
+    "textureBytesPerTexel": {"CMYK": 3, "I;16": 4, "L": 1, "LA": 2, "P": 3, "RGB": 3, "RGBA": 4},
+    "reserveMB": 128,
+    "reserveShare": 0.06,
+    "textureFloorPx": 512,
+    "assumedInUseMB": 2386,
+    "freeRoundMB": 256
+  },
   "checks": {"vramReturnToleranceMB": 100, "vramReturnAfter_s": 3, "sceneLoadMax_s": 10, "reRenderFirstPreviewMax_s": 10, "retoneMax_s": 2, "gridPeakMax": 0.0074, "nightGrainOverDayMax": 1.0, "dayClampLightLossMax": 0.02, "paneNoiseMax": 1.0, "hueDriftMax_deg": 40, "whitePointPreviewFinalDeltaUvMax": 0.003, "neutralWhiteDeltaUvMax": 0.005, "nightOverDayMin": 0.35, "nightOverDayMax": 0.70, "windowClipMax": 0.01, "blackPercentileMin": 2, "blackPercentileMax": 25, "flatWhiteMax": 0.001, "neutralChromaSlack": 0.10, "dayCardStopsMax": 0.75, "whiteWallMin": 180, "whiteWallMax": 225, "lampLightChangeFixtureMax": 0.08, "lampLightChangeMax": 0.05, "wallBoxBStarMin": -8, "noiseIncreaseMax": 0.10, "noiseSpeckleAllowance": 10, "noiseGrainAllowance": 0.00003, "glowPlannedMin": 0.95, "glowPlannedMax": 1.05, "skyBehindGlowMaskMax": 0.05, "skyBehindGlowDarkerCodes": 3, "skyBehindGlowDarkerShareMax": 0.01, "dofBlurErrorMax_px": 0.5, "horizonErrorMax_rows": 0.1, "skyColourErrorMax": 0.05},
   "alignment": {"edgeFraction": 0.05},
   "tone": {"key": 0.18, "adaptation": 0.816, "referenceLuminance": 163.38, "luminanceFloor": 0.0001, "whiteBalanceDegree": 0.85, "albedoFloor": 0.05, "directLightFloor": 0, "meterMinShare": 0, "neutralAlbedoRatioMax": 1000000000.0, "meterMasksGlass": 0, "windowViewStops": 1.25},

@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import engine, lenses, scene_loader, sky_factors, sky_layers, tone
+from sunroom_render import engine, lenses, scene_loader, sky_factors, sky_layers, tone, vram_check
 from sunroom_render.config import load_config
 from sunroom_render.contract import Package, load_package
 from sunroom_render.glb import Gltf, Primitive
@@ -258,6 +258,95 @@ def test_should_stop_is_checked_before_each_texture(tmp_path):
         build_scene(package, tmp_path / "work", CONFIG, stop_on_the_second_call)
     assert len(calls) == 2
     assert [file.name for file in (tmp_path / "work" / "lux").iterdir()] == ["texture_0.png"]
+
+
+def encoded(image, format="PNG", **options):
+    buffer = io.BytesIO()
+    image.save(buffer, format, **options)
+    return buffer.getvalue()
+
+
+def build_planned(tmp_path, texture, plan, name=None):
+    """The fixture package with `texture` (encoded bytes) on its floor, built under `plan`; `name` is the image's."""
+    package = load_package(fixturegen.make_package(tmp_path / "package", texture=texture))
+    if name is not None:
+        package.gltf.json["images"][0]["name"] = name
+    scene, stats = build_scene(package, tmp_path / "work", CONFIG, texture_plan=plan)
+    return package, scene, stats
+
+
+@pytest.mark.parametrize("plan", [vram_check.NOTHING_SHRUNK, vram_check.TexturePlan(((1, 2),))],
+                         ids=["no-plan", "another-index"])
+def test_AC_22_2_an_unplanned_texture_is_written_byte_for_byte(tmp_path, plan):
+    data = encoded(Image.new("RGB", (64, 32), (200, 100, 50)), "JPEG")
+    _, _, stats = build_planned(tmp_path, data, plan)
+    assert (tmp_path / "work" / "lux" / "texture_0.jpg").read_bytes() == data
+    assert not [note for note in stats.log_notes if note.startswith("texture ")]
+
+
+@pytest.mark.parametrize("name, shown", [("oak", "oak"), (None, "image 0")])
+def test_AC_22_1_a_planned_texture_is_halved_and_logged(tmp_path, name, shown):
+    data = encoded(Image.new("RGB", (2048, 2048), (200, 100, 50)), "JPEG")
+    package, scene, stats = build_planned(tmp_path, data, vram_check.TexturePlan(((0, 2),)), name)
+    file = tmp_path / "work" / "lux" / "texture_0.png"
+    assert [f.name for f in file.parent.glob("texture_*")] == ["texture_0.png"]
+    with Image.open(file) as written:
+        assert (written.format, written.mode, written.size) == ("PNG", "RGB", (512, 512))
+    floor = next(i for i, m in enumerate(package.gltf.json["materials"]) if m["name"] == "floor")
+    assert scene.ToProperties().Get(f"scene.textures.m{floor}_tex.file").GetString() == str(file)
+    per_texel = CONFIG.tunables["memory"]["textureBytesPerTexel"]["RGB"]
+    saved = (2048 * 2048 - 512 * 512) * per_texel / vram_check.MIB
+    assert f"texture 0 ({shown}): 2048x2048 -> 512x512, {saved:.1f} MB saved" in stats.log_notes
+    assert stats.notes == ()
+    assert package.gltf.images[0] == data  # only the renderer's own copy shrinks
+
+
+@pytest.mark.parametrize("mode", ["BLEND", "MASK"])
+def test_AC_22_1_the_alpha_map_is_cut_from_the_shrunk_file(tmp_path, mode):
+    package = load_package(fixturegen.make_package(tmp_path / "package",
+                                                   texture=encoded(Image.new("RGBA", (64, 64), (200, 100, 50, 128)))))
+    floor = next(i for i, m in enumerate(package.gltf.json["materials"]) if m["name"] == "floor")
+    package.gltf.json["materials"][floor]["alphaMode"] = mode
+    scene, _ = build_scene(package, tmp_path / "work", CONFIG, texture_plan=vram_check.TexturePlan(((0, 1),)))
+    file = scene.ToProperties().Get(f"scene.textures.m{floor}_alpha.file").GetString()
+    with Image.open(file) as written:
+        assert written.size == (32, 32) and written.getpixel((0, 0))[3] == 128
+
+
+@pytest.mark.parametrize("data, mode, pixel", [
+    (encoded(Image.new("L", (64, 32), 90)), "L", 90),
+    (encoded(Image.new("LA", (64, 32), (90, 255))), "LA", (90, 255)),
+    (encoded(Image.new("RGBA", (64, 32), (200, 100, 50, 128))), "RGBA", None),
+    (encoded(Image.new("I;16", (64, 32), 40000)), "I;16", 40000),
+    (encoded(Image.new("CMYK", (64, 32), (0, 0, 0, 0)), "JPEG"), "RGB", (255, 255, 255)),
+    # modes `Image.reduce` refuses, or whose transparency key an average would break
+    (encoded(Image.new("P", (64, 32), 0)), "RGB", (0, 0, 0)),
+    (encoded(Image.new("P", (64, 32), 0), transparency=0), "RGBA", (0, 0, 0, 0)),
+    (encoded(Image.new("1", (64, 32), 1)), "L", 255),
+    (encoded(Image.new("L", (64, 32), 90), transparency=90), "LA", (0, 0)),
+    (encoded(Image.new("RGB", (64, 32), (1, 2, 3)), transparency=(1, 2, 3)), "RGBA", (0, 0, 0, 0)),
+], ids=["L", "LA", "RGBA", "I16", "CMYK", "P", "P-tRNS", "1", "L-tRNS", "RGB-tRNS"])
+def test_AC_22_1_each_image_mode_shrinks_readably(tmp_path, data, mode, pixel):
+    build_planned(tmp_path, data, vram_check.TexturePlan(((0, 1),)))
+    with Image.open(tmp_path / "work" / "lux" / "texture_0.png") as written:
+        written.load()
+        assert (written.mode, written.size) == (mode, (32, 16))
+        if pixel is not None:
+            assert written.getpixel((0, 0)) == pixel
+
+
+def test_the_texel_peak_is_measured_on_the_full_image(tmp_path):
+    """A shiny material's compensation (R22) reads the brightest texel: halving must not average it away."""
+    image = Image.new("RGB", (64, 64), (10, 10, 10))
+    image.putpixel((5, 7), (255, 255, 255))
+    package = load_package(fixturegen.make_package(tmp_path / "package", texture=encoded(image)))
+    lux = tmp_path / "lux"
+    lux.mkdir()
+    files, peaks = scene_loader._write_textures(package.gltf, lux, [], lambda: False, vram_check.TexturePlan(((0, 2),)),
+                                                CONFIG.tunables["memory"]["textureBytesPerTexel"], [])
+    with Image.open(files[0]) as written:
+        assert written.getextrema()[0][1] < 255
+    assert peaks[0] == pytest.approx((1.0, 1.0, 1.0))
 
 
 def test_should_stop_is_checked_before_the_scene_is_parsed(tmp_path, monkeypatch):

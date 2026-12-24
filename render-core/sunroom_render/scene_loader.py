@@ -24,7 +24,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image
 
-from sunroom_render import ground_tiles, lamps, lenses, mirror_view, polygons, sky_factors
+from sunroom_render import ground_tiles, lamps, lenses, mirror_view, polygons, sky_factors, vram_check
 from sunroom_render.config import Config
 from sunroom_render.contract import Package
 from sunroom_render.glb import Gltf, Primitive, area
@@ -85,7 +85,8 @@ class SceneStats:
 
 
 def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[[], bool] = lambda: False,
-                light_groups: bool = False, sky_light: str = "picture") -> tuple[pyluxcore.Scene, SceneStats]:
+                light_groups: bool = False, sky_light: str = "picture",
+                texture_plan: vram_check.TexturePlan = vram_check.NOTHING_SHRUNK) -> tuple[pyluxcore.Scene, SceneStats]:
     """The LuxCore scene of `pkg`; its textures go under `<work>/lux/`. Raises nothing for a broken texture: the
     material keeps its base colour and a note says so.
 
@@ -101,6 +102,10 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     or when the picture cannot be read, it changes nothing. Like `light_groups`, the protocol cannot ask for it and the
     scene cache does not key on it: a CLI render builds one scene in one process. Another value raises ValueError.
 
+    `texture_plan` (AC-22-1; `vram_check.texture_plan`) names the textures the renderer halves in its own copy under
+    `lux/`, so that the job fits in GPU memory; each gets a line in `SceneStats.log_notes`. The package is not changed,
+    the sky picture is never halved, and a texture the plan does not name is written byte for byte (AC-22-2).
+
     `should_stop()` is asked before each texture, between the steps of the lamps' planning and before each glow and bulb
     they define (`_add_lamps`), before each primitive and before the scene is parsed; when it answers yes the build ends
     with `LoadStopped` (a stop asked while a big home loads is then seen within one texture or one primitive, not at the
@@ -115,7 +120,8 @@ def build_scene(pkg: Package, work: Path, config: Config, should_stop: Callable[
     props = pyluxcore.Properties()
     scene = pyluxcore.Scene()
 
-    texture_files, texture_peaks = _write_textures(pkg.gltf, lux, notes, should_stop)
+    texture_files, texture_peaks = _write_textures(pkg.gltf, lux, notes, should_stop, texture_plan,
+                                                   config.tunables["memory"]["textureBytesPerTexel"], log_notes)
     mesh_lights, emitters = _add_mesh_lights(props, pkg.gltf, pkg.render["lights"]["mesh"], texture_files, texture_peaks,
                                              config.tunables, notes)
     drawn = _add_lamps(scene, props, pkg, lux, texture_files, texture_peaks, config.tunables, emitters, notes, should_stop)
@@ -148,11 +154,13 @@ def _set(props: pyluxcore.Properties, values: dict[str, object]) -> None:
         props.Set(pyluxcore.Property(name, value))
 
 
-def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callable[[], bool]
+def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callable[[], bool],
+                    plan: vram_check.TexturePlan, bytes_per_texel: dict[str, float], log_notes: list[str]
                     ) -> tuple[dict[int, Path], dict[int, tuple[float, float, float]]]:
     """Image files by glTF *texture* index (R9), and each one's brightest texel per channel (`materials.texel_peak`,
-    for a shiny material's compensation, R22: taken while the image is decoded here anyway). A texture whose image
-    cannot be decoded in full (`materials.decode_image`) is left out. `should_stop()` is asked before each texture
+    for a shiny material's compensation, R22: taken while the full image is decoded here anyway). A texture whose image
+    cannot be decoded in full (`materials.decode_image`) is left out. One `plan` names is written halved, as a PNG, with a
+    line in `log_notes`; any other as the package holds it. `should_stop()` is asked before each texture
     (`LoadStopped`)."""
     files: dict[int, Path] = {}
     peaks: dict[int, tuple[float, float, float]] = {}
@@ -165,10 +173,48 @@ def _write_textures(gltf: Gltf, lux: Path, notes: list[str], should_stop: Callab
         if decoded is None:
             notes.append(f"texture {index} unreadable")
             continue
-        files[index] = lux / f"texture_{index}{decoded[0]}"
-        files[index].write_bytes(data)
+        halvings = plan.halved(index)
+        if halvings:
+            described = gltf.json.get("images", [])
+            name = (described[source].get("name") if source < len(described) else None) or f"image {source}"
+            files[index] = lux / f"texture_{index}.png"
+            (width, height), (new_width, new_height), per_texel = _write_halved(data, files[index], halvings,
+                                                                                bytes_per_texel)
+            saved = (width * height - new_width * new_height) * per_texel / vram_check.MIB
+            log_notes.append(f"texture {index} ({name}): {width}x{height} -> {new_width}x{new_height}, {saved:.1f} MB saved")
+        else:
+            files[index] = lux / f"texture_{index}{decoded[0]}"
+            files[index].write_bytes(data)
         peaks[index] = decoded[1]
     return files, peaks
+
+
+def _write_halved(data: bytes, file: Path, halvings: int, bytes_per_texel: dict[str, float]
+                  ) -> tuple[tuple[int, int], tuple[int, int], float]:
+    """Write the image `data` to `file` as a PNG, each side divided by 2 ** `halvings` (area average, rounded up); return
+    its size before and after, and the bytes a texel the memory check counts for it. A 16-bit grey image stays 16-bit; a
+    16-bit colour one is 8-bit, as Pillow decodes it."""
+    with Image.open(io.BytesIO(data)) as image:
+        per_texel = vram_check.texel_bytes(image, data, bytes_per_texel)
+        image.load()
+        factor = 2 ** halvings
+        if image.mode.startswith("I"):  # `reduce` takes `I`, not `I;16`
+            smaller = image.convert("I").reduce(factor).convert("I;16")
+        else:
+            mode = _averaging_mode(image)
+            smaller = (image if mode == image.mode else image.convert(mode)).reduce(factor)
+            smaller.info.pop("transparency", None)  # it is in the alpha channel now
+        smaller.save(file, "PNG")
+        return image.size, smaller.size, per_texel
+
+
+def _averaging_mode(image: Image.Image) -> str:
+    """The mode `image`'s texels can be averaged in and saved as PNG from: a palette's indices and a bit image cannot be
+    averaged, a tRNS key would not survive it (it becomes an alpha channel), and PNG holds no CMYK."""
+    grey = image.mode in ("1", "L", "LA")
+    if image.mode in ("LA", "RGBA") or "transparency" in image.info:
+        return "LA" if grey else "RGBA"
+    return "L" if grey else "RGB"
 
 
 def _image_suffix(data: bytes) -> str | None:

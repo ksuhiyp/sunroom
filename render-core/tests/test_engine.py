@@ -4063,6 +4063,60 @@ def test_BL_028_a_job_with_no_frame_yet_makes_one_at_the_halt(tmp_path, probe, m
 # ---- P3-3 Task 6 fix, ruling R38: the loop and the preview worker share the GIL ----
 
 
+def test_R38_AC_06_1_the_loop_does_not_poll_while_a_preview_is_made(tmp_path, probe, monkeypatch):
+    """R38: pyluxcore holds the GIL through every call, and a poll (UpdateStats, which merges the film) is one; polled
+    every _POLL_S while the worker made a preview, it held the worker up (6 polls a preview at 1024 x 768, 0.18 s: the
+    frames came 1.0 to 1.13 s apart, over TH-04; at 23.5 MP 149 polls of 0.7 to 1.0 s, 128 of a first preview's 147 s).
+    So the loop does not poll while a preview is being made: every poll finds no preview worker running."""
+    jobs, events, previewing = [], Events(), []
+
+    def answer(poll):
+        previewing.append(jobs[0]._previewing())
+        return 1, len(events.of("frame")) >= 3
+
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, answer)
+    slow_previews(monkeypatch, 0.4)
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is False, done
+    assert len(events.of("frame")) == 3
+    assert previewing and not any(previewing), previewing
+
+
+def test_R38_a_stop_while_a_preview_is_made_is_seen_at_once(tmp_path, probe, monkeypatch):
+    """R38: with no poll while a preview is made, the loop still waits on the stop itself, so a stop during a slow
+    preview (here 3 s, as a large image's) sends `stopping` within _POLL_S and a little, not at the preview's end."""
+    jobs, events, stopped_at = [], Events(), []
+    real = engine.read_light_layers
+    calls = []
+
+    def light_layers(film, *args, **kwargs):  # on the worker, after the slow part of the second preview has begun
+        calls.append(None)
+        if len(calls) == 2:
+            stopped_at.append(time.monotonic())
+            jobs[0].stop()
+        return real(film, *args, **kwargs)
+
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, lambda poll: (1, False))
+    monkeypatch.setattr(engine, "read_light_layers", light_layers)
+    real_write = RenderJob._write_preview
+
+    def write_preview(self, *args, **kwargs):
+        exposure = real_write(self, *args, **kwargs)
+        if len(calls) >= 2:
+            time.sleep(3.0)  # the rest of the second preview: the loop must not wait for it
+        return exposure
+
+    monkeypatch.setattr(RenderJob, "_write_preview", write_preview)
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    stopping_at = next(at for at, event in events.timed if event.get("phase") == "stopping")
+    assert stopping_at - stopped_at[0] < engine._POLL_S + 0.5
+
+
 def test_R38_a_stop_logs_where_its_time_went(tmp_path, probe, monkeypatch):
     """R38: a stop that ends rendering writes one `stop:` line to renderer.log, in the job's clock: when the renderer saw
     the stop and what the loop was doing then (a poll here, which the stop waits for), how long Stop() took and when

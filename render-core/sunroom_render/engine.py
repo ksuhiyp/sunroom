@@ -16,9 +16,15 @@ from the copy (D3's order B, docs/phase3-log.md: Stop() alone keeps about 285 Mi
 copy comes first). A job that reaches its halt sends `finishing`, then denoises and writes from the live film as before; a
 stop from then on changes nothing (the job ends `done`, not stopped). Previews are made on a worker thread (ruling R10;
 D4: a preview's tone, sky layers, meter and PNG write each take from 2 to 10 s at 4096 x 3072 and more): the render loop
-copies the outputs a preview reads (FilmCopy; it checks for a stop between two reads), hands the copy over and polls on,
-so it sees a stop within _POLL_S plus at most the step it is in: one output read (0.6 s measured at 33.9 MP, D4) or one
-poll (UpdateStats: 0.59 to 0.72 s at 27 to 34 MP, D4's stop -> Stop() marks). The worker checks for a
+copies the outputs a preview reads (FilmCopy; it checks for a stop between two reads), hands the copy over and, while
+the worker makes the preview, only waits for a stop: it does not poll LuxCore until the worker is done (ruling R38:
+pyluxcore holds the GIL through every call, and a poll, UpdateStats, merges the film, so polls every _POLL_S held the
+worker up, by 0.18 s a preview at 1024 x 768, which put the frames over TH-04, and by 128 of a first preview's 147 s at
+23.5 MP; it is the poll pattern of renderer 0.12.0, whose previews were made in the loop). So a stop is seen within
+_POLL_S plus at most the LuxCore call in progress: one output read (0.6 s measured at 33.9 MP, D4) or one poll
+(UpdateStats: 0.59 to 0.72 s at 27 to 34 MP, D4; 0.7 to 1.0 s at 23.5 MP, R38); while that call runs, pyluxcore holding
+the GIL, not even the protocol's reader can take the stop. The halts are seen at the first poll after a preview, as the
+loop lets the preview in flight finish before `finishing` anyway. The worker checks for a
 stop or the end of rendering between its steps and abandons its preview then; preview.png is replaced, and the frame
 sent, only for a complete preview, under a lock the loop takes when rendering ends, so no frame follows `stopping` or
 `finishing`. At a halt the loop starts no new preview once a frame has gone out, so `finishing` follows the halt at once,
@@ -488,8 +494,8 @@ class RenderJob:
         """Thread-safe. Seen after the package is fingerprinted, after it is checked, after it is parsed, between
         textures and between primitives while the scene is built, before the session is created, before it is started
         and within _POLL_S while rendering (plus the LuxCore call in progress: one output read when the loop is copying a
-        preview's, or one poll; a preview's tone and PNG write run on the preview worker, which abandons the preview); a
-        stop that comes first (even before run())
+        preview's, or one poll; a preview's tone and PNG write run on the preview worker, which abandons the preview, and
+        the loop does not poll meanwhile); a stop that comes first (even before run())
         ends the job with black images and no session. A stop that ends rendering sends `stopping`; one that comes once
         the job has reached its halt (`finishing`) changes nothing. After run() returned it does nothing. Not
         interruptible, so a stop is seen only when they end: reading and hashing the package, scanning it for the memory
@@ -894,8 +900,9 @@ class RenderJob:
 
         A preview is made in two parts (ruling R10): here the loop copies the outputs it reads (_start_preview; a stop
         seen between two reads drops it), and the preview worker tones and writes it and sends its frame (_write_preview)
-        while the loop polls on, so a stop is seen within _POLL_S plus one output read or one poll, whatever the preview
-        costs. One
+        while the loop only waits for a stop, with no poll until the worker is done (ruling R38: pyluxcore holds the GIL
+        through a poll, which held the worker up; module docstring), so a stop is seen within _POLL_S plus one output
+        read or one poll, whatever the preview costs, and a halt at the first poll after the preview in flight. One
         preview at a time: the next starts once the last is done, early enough that the poll cycle it waits for, its own
         poll, the copy and the worker's tone and PNG write still end within TH-04 of the previous frame when they can
         (each takes a few tenths of a second at 1024 x 768: UpdateStats() sometimes runs LuxCore's noise estimation; at
@@ -916,6 +923,11 @@ class RenderJob:
                 if self._stop.wait(_POLL_S):
                     break
                 self._raise_preview_error()
+                if self._out_of_memory:  # LuxCore's report, through the log sink: it needs no poll
+                    line, memory = self._out_of_memory
+                    raise JobError("out-of-memory", line, {"memory": memory})
+                if self._previewing():
+                    continue  # R38: no poll while the worker makes a preview (module docstring)
                 polled = time.monotonic()
                 self._doing = ("a LuxCore poll", polled)
                 samples, done = _poll(session)

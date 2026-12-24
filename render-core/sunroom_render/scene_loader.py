@@ -228,6 +228,8 @@ def _image_suffix(data: bytes) -> str | None:
         with Image.open(io.BytesIO(data)) as image:
             image.load()  # opening reads the header only; a truncated image fails here
             return ".jpg" if image.format == "JPEG" else f".{image.format.lower()}"
+    except MemoryError:
+        raise  # the host's memory, not an unreadable image: the job ends `out-of-memory`
     except Exception:  # whatever the decoder raises (OSError, SyntaxError, ValueError, ...) means unreadable
         return None
 
@@ -471,7 +473,7 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
     else costs the lamps their glow, not the render (AC-11-4): `LAMP_PLANNING_FAILED` goes in `notes` and the result is
     that of `lamps.glow` 0, `_Lamps(0, 0, {})`, returned before the glow map is written. Only the planning is
     guarded (the two calls and the stop check between them): an error while the glows are defined is a bug that must be
-    seen, and a `LoadStopped` is never a planning error."""
+    seen, and a `LoadStopped` or a `MemoryError` is never a planning error."""
     settings = tunables["lamps"]
     if not settings["glow"]:
         return _Lamps(0, 0, {})
@@ -484,7 +486,7 @@ def _add_lamps(scene: pyluxcore.Scene, props: pyluxcore.Properties, pkg: Package
         if should_stop():
             raise LoadStopped
         planned = lamps.plan_glows(pkg, plans, covers, tunables)
-    except LoadStopped:
+    except (LoadStopped, MemoryError):  # a host out of memory ends the job, it does not cost the glow
         raise
     except Exception as error:
         notes.append(LAMP_PLANNING_FAILED.format(error=f"{type(error).__name__}: {error}"))

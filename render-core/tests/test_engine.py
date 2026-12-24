@@ -16,10 +16,10 @@ from pathlib import Path
 import numpy as np
 import pyluxcore
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
 import fixturegen
-from sunroom_render import contract, devices, engine, sky_colour, sky_layers, tone, vram_check
+from sunroom_render import contract, devices, engine, materials, sky_colour, sky_layers, tone, vram_check
 from sunroom_render.__main__ import main
 from sunroom_render.config import Config, load_config, merge_overrides
 from sunroom_render.devices import DeviceInfo, Probe
@@ -4018,6 +4018,7 @@ CUDA_OUT_OF_MEMORY = "CUDA driver API error CUDA_ERROR_OUT_OF_MEMORY (code: 2, f
     (MemoryError(), "host", "internal"),
     (OSError(errno.ENOMEM, "Cannot allocate memory"), "host", "internal"),
     (RuntimeError("std::bad_alloc"), "host", "internal"),
+    (RuntimeError("Optix error (code: OPTIX_ERROR_HOST_OUT_OF_MEMORY)"), "host", "internal"),
     (RuntimeError(CUDA_OUT_OF_MEMORY), "gpu", "internal"),
     (RuntimeError("clEnqueueNDRangeKernel: CL_MEM_OBJECT_ALLOCATION_FAILURE"), "gpu", "internal"),
     (RuntimeError("clFinish: CL_OUT_OF_RESOURCES"), "gpu", "internal"),
@@ -4061,6 +4062,53 @@ def test_BL_051_a_memory_error_at_any_step_of_the_load_is_the_hosts(tmp_path, pr
         monkeypatch.setattr(engine if where == "scene_fingerprint" else contract, where, fail)
     result, _, _ = render(path, probe, device="cpu")
     assert (result["type"], result["code"], result.get("memory")) == ("error", "out-of-memory", "host"), result
+
+
+@pytest.mark.parametrize("method", ["read_text", "read_bytes"])
+def test_BL_051_enomem_while_the_package_is_read_is_the_hosts(tmp_path, probe, monkeypatch, method):
+    """The JSON's read and the `.glb`'s: `ENOMEM` is the host's memory, not `bad-scene`."""
+    path = package(tmp_path / "job")
+    real = getattr(Path, method)
+
+    def fail(self, *args, **kwargs):
+        if self.suffix == (".json" if method == "read_text" else ".glb") and self.parent == path.parent:
+            raise OSError(errno.ENOMEM, "Cannot allocate memory")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, fail)
+    result, _, _ = render(path, probe, device="cpu")
+    assert (result["type"], result["code"], result.get("memory")) == ("error", "out-of-memory", "host"), result
+
+
+@pytest.mark.parametrize("module, name, fixture", [
+    (materials, "texel_peak", {"texture": b"png"}),  # inside decode_image: a texture's full decode
+    (scene_loader.lamps, "plan_lamps", {}),  # lamp planning, which otherwise costs the lamps their glow with a note
+    (vram_check, "texel_bytes", {"texture": b"png"}),  # the memory check's header read, which would mis-count
+])
+def test_BL_051_a_memory_error_inside_the_load_is_not_swallowed(tmp_path, probe, monkeypatch, module, name, fixture):
+    def fail(*args, **kwargs):
+        raise MemoryError()
+
+    monkeypatch.setattr(module, name, fail)
+    result, _, _ = render(package(tmp_path / "job", **fixture), probe, device="cpu", denoise=False)
+    assert (result["type"], result.get("code"), result.get("memory")) == ("error", "out-of-memory", "host"), result
+
+
+@pytest.mark.parametrize("decode", [
+    lambda data, path: materials.decode_image(data),
+    lambda data, path: scene_loader._image_suffix(data),  # the sky picture's
+    lambda data, path: materials._peak_of_file(path),
+], ids=["decode_image", "_image_suffix", "_peak_of_file"])
+def test_BL_051_a_decoder_lets_a_memory_error_through(tmp_path, monkeypatch, decode):
+    path = tmp_path / "picture.png"
+    Image.new("RGB", (4, 4)).save(path)
+
+    def load(self):
+        raise MemoryError()
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", load)
+    with pytest.raises(MemoryError):
+        decode(path.read_bytes(), path)
 
 
 def log_while_rendering(monkeypatch, line):

@@ -178,13 +178,16 @@ class JobError(Exception):
 # CUDA and OpenCL error names, as LuxCore 2.10.1 puts them in its exceptions and log lines (BL-051; out_of_memory_kind)
 GPU_OUT_OF_MEMORY = (re.compile("CUDA_ERROR_OUT_OF_MEMORY"), re.compile("CL_MEM_OBJECT_ALLOCATION_FAILURE"),
                      re.compile("CL_OUT_OF_RESOURCES"))
+HOST_OUT_OF_MEMORY = ("std::bad_alloc", "OPTIX_ERROR_HOST_OUT_OF_MEMORY")  # the same for the host's, in a message
 
 
 def out_of_memory_kind(error: BaseException) -> str | None:
     """Whose memory ran out, as `error.memory` says it (protocol section 4): "host", "gpu", or None for an error that
     is not about memory.
 
-    "host": a `MemoryError`, an `OSError` with `ENOMEM`, or a message holding C++'s `std::bad_alloc`. "gpu": a message
+    "host": a `MemoryError`, an `OSError` with `ENOMEM`, or a message holding C++'s `std::bad_alloc` or
+    `OPTIX_ERROR_HOST_OUT_OF_MEMORY` (an `OptixResult` of the OptiX SDK; OptiX names it at run time, it is not among the
+    names `strings` finds in LuxCore). "gpu": a message
     matching GPU_OUT_OF_MEMORY:
     - `CUDA_ERROR_OUT_OF_MEMORY`: not in LuxCore's binary; the driver names it (`cuGetErrorName`) inside LuxCore's
       "CUDA driver API error <name> (code: ...)";
@@ -202,7 +205,7 @@ def _memory_named_in(text: str) -> str | None:
     """out_of_memory_kind of a message alone: an exception's, or a LuxCore log line."""
     if any(pattern.search(text) for pattern in GPU_OUT_OF_MEMORY):
         return "gpu"
-    return "host" if "std::bad_alloc" in text else None
+    return "host" if any(name in text for name in HOST_OUT_OF_MEMORY) else None
 
 
 def error_code(error: BaseException, default: str) -> str:

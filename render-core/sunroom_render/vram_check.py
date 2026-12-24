@@ -136,6 +136,8 @@ def scan_package(raw: RawPackage, denoise: bool, bytes_per_texel: dict[str, floa
                 data = _image(document, binary, image)
                 with Image.open(io.BytesIO(data)) as opened:
                     headers[image] = (opened.width, opened.height, texel_bytes(opened, data, bytes_per_texel))
+            except MemoryError:
+                raise  # the host's memory: counting the texture as none would mis-count the check
             except Exception:  # whatever the reader raises means unreadable, as `materials.decode_image` has it
                 headers[image] = None
         return headers[image]

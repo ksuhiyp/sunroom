@@ -6,6 +6,7 @@ SHA-256 it states; `parse_package` then reads those bytes into geometry. The spl
 package (scene_cache) before it decides whether to parse it. Every failure on the way is a `ContractError` with
 code "bad-scene", the code the protocol reports to the plugin.
 """
+import errno
 import hashlib
 import json
 from dataclasses import dataclass
@@ -59,12 +60,19 @@ def load_package(json_path: Path) -> Package:
     return parse_package(read_package(json_path))
 
 
+def _raise_out_of_memory(error: Exception) -> None:
+    """An `ENOMEM` from a read is the host's memory, not the package: raised again for the engine to say so."""
+    if isinstance(error, OSError) and error.errno == errno.ENOMEM:
+        raise error
+
+
 def read_package(json_path: Path) -> RawPackage:
     json_path = Path(json_path)
     folder = json_path.parent
     try:
         render = json.loads(json_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:  # ValueError: bad JSON or bad UTF-8
+        _raise_out_of_memory(error)
         raise ContractError(BAD_SCENE, f"cannot read {json_path.name}: {error}") from error
 
     error = best_match(_validator().iter_errors(render))
@@ -78,6 +86,7 @@ def read_package(json_path: Path) -> RawPackage:
     except MemoryError:
         raise  # the host's memory, not the package: the engine says `out-of-memory`
     except Exception as error:  # OSError, but also ValueError for a name the schema allows, e.g. "a\0.glb"
+        _raise_out_of_memory(error)
         raise ContractError(BAD_SCENE, f"cannot read {glb_path.name!r}: {error}") from error
     if hashlib.sha256(glb).hexdigest() != render["gltf"]["sha256"]:
         raise ContractError(BAD_SCENE, f"{glb_path.name} does not match the sha256 in {json_path.name}")

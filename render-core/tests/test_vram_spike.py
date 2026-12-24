@@ -118,3 +118,26 @@ def test_d2_leaves_out_the_buffer_luxcore_allocates_without_textures():
             *[{"textureTexels": {"RGB": n * 4096 ** 2}, "textureBytesLogged": empty + 3 * n * 4096 ** 2 + 1024}
               for n in (4, 8, 16)]]
     assert vram_spike.bytes_per_texel(rows) == {"L": 1.0, "RGB": 3.0}
+
+
+def test_the_start_stop_fit_recovers_the_per_texture_gib_figure():
+    """Task 1b: stopWithin_s gains a texture term. A D5 row without texel counts (Task 1's) takes its package's from the
+    grid rows; a package of the new run carries its own."""
+    table = {"RGB": 3.0}
+    texels = {"golden-a": 0, "golden-b": 8_000_000, "hog-4": 4 * 4096 ** 2, "hog-16": 16 * 4096 ** 2,
+              "hog-64": 64 * 4096 ** 2}
+    old = [{"package": name, "textureTexels": {"RGB": n} if n else {}} for name, n in texels.items()
+           if name != "hog-64"]
+    d5 = [{"package": name, "packageMB": mb, "megapixels": mp,
+           "startStop_s": 0.5 + 0.004 * mb + 0.2 * mp + 3.5 * n * 3 / 2 ** 30}
+          for (name, n), mb in zip(texels.items(), (90, 170, 1, 2, 3)) for mp in (0.8, 12.6)]
+    for row in d5:
+        if row["package"] == "hog-64":
+            row["textureTexels"] = {"RGB": texels["hog-64"]}
+    fitted = vram_spike.fit_start_stop(d5, old, table)
+    client = vram_spike.proposed_blocks({"baseMB": 1, "filmBytesPerPixel": {}, "bytesPerTriangle": 1,
+                                         "buildTriangleFactor": None, "textureBytesPerTexel": table, "reserveMB": 0,
+                                         "reserveShare": 0, "assumedInUseMB": None},
+                                        {"D5": {"fits": {"startStop": fitted}}})["client"]
+    assert client["startStopPerTextureGB_s"] == pytest.approx(3.5, rel=0.01)
+    assert client["startStopPerMP_s"] == pytest.approx(0.2, rel=0.01)

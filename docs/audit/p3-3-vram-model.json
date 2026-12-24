@@ -1,5 +1,11 @@
 {
- "source": "/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/p3-3-spike-20261224-154138/run/rows.json",
+ "source": "/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/p3-3-spike-20261224-171343/run/rows.json",
+ "rulings": {
+  "date": "2026-12-24",
+  "by": "Suhayb",
+  "memoryMargin": "kept: reserveMB 128, reserveShare 0.06; over-asks of 565 to 665 MiB accepted",
+  "startStopDeadline": "the renderer announces stopWithin_s in the job's first status"
+ },
  "grid": [
   {"job": "fixture-plain/plain/1024x768/auto", "package": "fixture-plain", "packageMB": 0.009, "gltfTriangles": 24, "textureTexels": {}, "home": false, "outputs": ["plain"], "width": 1024, "height": 768, "tasks": "auto", "beforeMB": 2161, "kernelsCached": true, "start_s": 0.311, "render_s": 2.166, "beforeNvmlMB": 2335.668, "peakMB": 3349.652, "measuredMB": 1013.984, "returned_s": 0.0, "idleMB": 2161, "idleNvmlMB": 2335.668, "triangles": 1480, "taskCount": 262144, "optixKB": 44, "pipelineKB": 21504, "textureBytesLogged": 3145728, "bufferBytes": 595708132, "modelMB": 1013.0, "predictedMB": 1632.5},
   {"job": "fixture-plain/plain/1024x768/double", "package": "fixture-plain", "packageMB": 0.009, "gltfTriangles": 24, "textureTexels": {}, "home": false, "outputs": ["plain"], "width": 1024, "height": 768, "tasks": "double", "beforeMB": 2161, "kernelsCached": true, "start_s": 0.3, "render_s": 2.144, "beforeNvmlMB": 2335.668, "peakMB": 3807.652, "measuredMB": 1471.984, "returned_s": 0.0, "idleMB": 2161, "idleNvmlMB": 2335.668, "triangles": 1480, "taskCount": 524288, "optixKB": 44, "pipelineKB": 21504, "textureBytesLogged": 3145728, "bufferBytes": 1083295972, "modelMB": 1013.0, "predictedMB": 1632.5},
@@ -347,9 +353,10 @@
     "assumedInUseMB": 2204
    },
    "client": {
-    "startStopBase_s": 2.657,
-    "startStopPerMB_s": 0.0011,
-    "startStopPerMP_s": 0.3387,
+    "startStopBase_s": 1.412,
+    "startStopPerMB_s": 0.0111,
+    "startStopPerMP_s": 0.3137,
+    "startStopPerTextureGB_s": 3.5775,
     "finishBase_s": 0.225,
     "finishPerMP_s": 1.0773
    }
@@ -1092,6 +1099,21 @@
       0.0,
       -45.578125,
       236.5703125
+     ]
+    },
+    {
+     "source": "nvml",
+     "beforeLuxCoreMB": 1920.51171875,
+     "smiBeforeLuxCoreMB": 1746,
+     "helloMB": 1920.51171875,
+     "smiHelloMB": 1746,
+     "helloOwnMB": 0.0,
+     "afterJobsOwnMB": [
+      1.0,
+      1.0,
+      0.0,
+      -70.94140625,
+      -70.94140625
      ]
     }
    ]
@@ -6261,18 +6283,1234 @@
       },
       "frames": 1
      }
+    },
+    {
+     "package": "hog-RGB-4x4096",
+     "packageMB": 0.23329639434814453,
+     "width": 1024,
+     "height": 768,
+     "textureTexels": {
+      "RGB": 67108864
+     },
+     "megapixels": 0.786432,
+     "stretches": {
+      "read and fingerprint": 0.009580399986589327,
+      "parse_package": 0.0008685999782755971,
+      "LuxCore Parse": 0.74970780001604,
+      "session": 0.12321660001180135,
+      "Start": 0.40914560001692735
+     },
+     "longest": "LuxCore Parse",
+     "longest_s": 0.74970780001604,
+     "blankWrite_s": 0.14390580001054332,
+     "startStop_s": 0.8936136000265833,
+     "stoppedWrite_s": 0.6787650999904145,
+     "stopToMemoryBack_s": 0.6784927000117023,
+     "mirrorPeakMB": null,
+     "jobPeakMB": 1222.984375,
+     "result": {
+      "type": "done",
+      "stopped": true,
+      "samples": 18,
+      "times": {
+       "load_s": 1.032,
+       "start_s": 0.409,
+       "firstSample_s": 2.14,
+       "render_s": 2.746,
+       "denoise_s": 0.0
+      },
+      "vramPeakMB": 2969,
+      "code": null,
+      "message": null
+     },
+     "steps": {
+      "phases": {
+       "load": {
+        "read_package": {
+         "n": 1,
+         "total_s": 0.008949899987783283,
+         "max_s": 0.008949899987783283
+        },
+        "scene_fingerprint": {
+         "n": 1,
+         "total_s": 0.0006304999988060445,
+         "max_s": 0.0006304999988060445
+        },
+        "parse_package": {
+         "n": 1,
+         "total_s": 0.0008685999782755971,
+         "max_s": 0.0008685999782755971
+        },
+        "LuxCore Parse": {
+         "n": 2,
+         "total_s": 0.74970780001604,
+         "max_s": 0.7496246000227984
+        },
+        "build_scene": {
+         "n": 1,
+         "total_s": 1.0214931000082288,
+         "max_s": 1.0214931000082288
+        },
+        "RenderConfig": {
+         "n": 1,
+         "total_s": 0.0006499000010080636,
+         "max_s": 0.0006499000010080636
+        },
+        "RenderSession": {
+         "n": 1,
+         "total_s": 0.12256670001079328,
+         "max_s": 0.12256670001079328
+        },
+        "Start": {
+         "n": 1,
+         "total_s": 0.40914560001692735,
+         "max_s": 0.40914560001692735
+        }
+       },
+       "preview": {
+        "read RGB_TONEMAPPED[0]": {
+         "n": 1,
+         "total_s": 0.18621760001406074,
+         "max_s": 0.18621760001406074
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0016389000229537487,
+         "max_s": 0.0016389000229537487
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.002107900014379993,
+         "max_s": 0.002107900014379993
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.0024972000101115555,
+         "max_s": 0.0024972000101115555
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0023908999864943326,
+         "max_s": 0.0023908999864943326
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.015549700008705258,
+         "max_s": 0.015549700008705258
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.10175649999291636,
+         "max_s": 0.10175649999291636
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.19345949997659773,
+         "max_s": 0.19345949997659773
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.07766300000366755,
+         "max_s": 0.07766300000366755
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.5764733999967575,
+         "max_s": 0.5764733999967575
+        }
+       },
+       "render": {
+        "Stop": {
+         "n": 1,
+         "total_s": 0.12666550002177246,
+         "max_s": 0.12666550002177246
+        }
+       },
+       "final": {
+        "read RGB": {
+         "n": 1,
+         "total_s": 0.005221800005529076,
+         "max_s": 0.005221800005529076
+        },
+        "save final.exr": {
+         "n": 1,
+         "total_s": 0.028372400003718212,
+         "max_s": 0.028372400003718212
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0022591000015381724,
+         "max_s": 0.0022591000015381724
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.0018314000044483691,
+         "max_s": 0.0018314000044483691
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.0018338999943807721,
+         "max_s": 0.0018338999943807721
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.001893599983304739,
+         "max_s": 0.001893599983304739
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.014452900009928271,
+         "max_s": 0.014452900009928271
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.08377080000354908,
+         "max_s": 0.08377080000354908
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.15811260000918992,
+         "max_s": 0.15811260000918992
+        },
+        "save final.npz": {
+         "n": 1,
+         "total_s": 0.00956380000570789,
+         "max_s": 0.00956380000570789
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.07523310001124628,
+         "max_s": 0.07523310001124628
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.37885449998429976,
+         "max_s": 0.37885449998429976
+        }
+       }
+      },
+      "figures": {
+       "result": {
+        "type": "done",
+        "stopped": true,
+        "samples": 18,
+        "times": {
+         "load_s": 1.032,
+         "start_s": 0.409,
+         "firstSample_s": 2.14,
+         "render_s": 2.746,
+         "denoise_s": 0.0
+        },
+        "vramPeakMB": 2969,
+        "code": null,
+        "message": null
+       },
+       "beforeMB": 1920.51171875,
+       "smiBeforeMB": 1746,
+       "began": 163955.4614858,
+       "ended": 163960.030305,
+       "peakMB": 1222.984375,
+       "returnedAfterEnd_s": 3.530000685714185e-05,
+       "mirrorPeakMB": null,
+       "jobPeakMB": 1222.984375,
+       "marks": {
+        "start": 1.1596738999942318,
+        "rendering": 1.568867499998305,
+        "stop": 3.8900540999893565,
+        "sessionStop": 3.906117799982894,
+        "closeBegan": 4.478862999996636,
+        "closed": 4.568491399986669
+       },
+       "stopToDone_s": 0.6787650999904145,
+       "stopToMemoryBack_s": 0.6784927000117023
+      },
+      "frames": 1
+     }
+    },
+    {
+     "package": "hog-RGB-16x4096",
+     "packageMB": 0.9164304733276367,
+     "width": 1024,
+     "height": 768,
+     "textureTexels": {
+      "RGB": 268435456
+     },
+     "megapixels": 0.786432,
+     "stretches": {
+      "read and fingerprint": 0.004632800002582371,
+      "parse_package": 0.002685699990252033,
+      "LuxCore Parse": 2.8188135999953374,
+      "session": 0.13062129999161698,
+      "Start": 1.3079634999739937
+     },
+     "longest": "LuxCore Parse",
+     "longest_s": 2.8188135999953374,
+     "blankWrite_s": 0.13971109999693,
+     "startStop_s": 2.9585246999922674,
+     "stoppedWrite_s": 0.656803799996851,
+     "stopToMemoryBack_s": 0.6573499999940395,
+     "mirrorPeakMB": null,
+     "jobPeakMB": 1797.984375,
+     "result": {
+      "type": "done",
+      "stopped": true,
+      "samples": 20,
+      "times": {
+       "load_s": 3.826,
+       "start_s": 1.308,
+       "firstSample_s": 3.059,
+       "render_s": 3.639,
+       "denoise_s": 0.0
+      },
+      "vramPeakMB": 3545,
+      "code": null,
+      "message": null
+     },
+     "steps": {
+      "phases": {
+       "load": {
+        "read_package": {
+         "n": 1,
+         "total_s": 0.0033779999939724803,
+         "max_s": 0.0033779999939724803
+        },
+        "scene_fingerprint": {
+         "n": 1,
+         "total_s": 0.001254800008609891,
+         "max_s": 0.001254800008609891
+        },
+        "parse_package": {
+         "n": 1,
+         "total_s": 0.002685699990252033,
+         "max_s": 0.002685699990252033
+        },
+        "LuxCore Parse": {
+         "n": 2,
+         "total_s": 2.8188135999953374,
+         "max_s": 2.8187354000110645
+        },
+        "build_scene": {
+         "n": 1,
+         "total_s": 3.8176608000067063,
+         "max_s": 3.8176608000067063
+        },
+        "RenderConfig": {
+         "n": 1,
+         "total_s": 0.0007050000131130219,
+         "max_s": 0.0007050000131130219
+        },
+        "RenderSession": {
+         "n": 1,
+         "total_s": 0.12991629997850396,
+         "max_s": 0.12991629997850396
+        },
+        "Start": {
+         "n": 1,
+         "total_s": 1.3079634999739937,
+         "max_s": 1.3079634999739937
+        }
+       },
+       "preview": {
+        "read RGB_TONEMAPPED[0]": {
+         "n": 1,
+         "total_s": 0.18379159999312833,
+         "max_s": 0.18379159999312833
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.002241299982415512,
+         "max_s": 0.002241299982415512
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.0023941000108607113,
+         "max_s": 0.0023941000108607113
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.002369199995882809,
+         "max_s": 0.002369199995882809
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.002390300011029467,
+         "max_s": 0.002390300011029467
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.016129900002852082,
+         "max_s": 0.016129900002852082
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.0963906999968458,
+         "max_s": 0.0963906999968458
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.1734699999797158,
+         "max_s": 0.1734699999797158
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.07623140001669526,
+         "max_s": 0.07623140001669526
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.547827900008997,
+         "max_s": 0.547827900008997
+        }
+       },
+       "render": {
+        "Stop": {
+         "n": 1,
+         "total_s": 0.09842420002678409,
+         "max_s": 0.09842420002678409
+        }
+       },
+       "final": {
+        "read RGB": {
+         "n": 1,
+         "total_s": 0.005154799990123138,
+         "max_s": 0.005154799990123138
+        },
+        "save final.exr": {
+         "n": 1,
+         "total_s": 0.026715899992268533,
+         "max_s": 0.026715899992268533
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.001901599986013025,
+         "max_s": 0.001901599986013025
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.0017524999857414514,
+         "max_s": 0.0017524999857414514
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.001775300013832748,
+         "max_s": 0.001775300013832748
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0018180000188294798,
+         "max_s": 0.0018180000188294798
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.013207500014686957,
+         "max_s": 0.013207500014686957
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.08166349999373779,
+         "max_s": 0.08166349999373779
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.15358179999748245,
+         "max_s": 0.15358179999748245
+        },
+        "save final.npz": {
+         "n": 1,
+         "total_s": 0.012217200011946261,
+         "max_s": 0.012217200011946261
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.07821589999366552,
+         "max_s": 0.07821589999366552
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.37419170001521707,
+         "max_s": 0.37419170001521707
+        }
+       }
+      },
+      "figures": {
+       "result": {
+        "type": "done",
+        "stopped": true,
+        "samples": 20,
+        "times": {
+         "load_s": 3.826,
+         "start_s": 1.308,
+         "firstSample_s": 3.059,
+         "render_s": 3.639,
+         "denoise_s": 0.0
+        },
+        "vramPeakMB": 3545,
+        "code": null,
+        "message": null
+       },
+       "beforeMB": 1921.51171875,
+       "smiBeforeMB": 1747,
+       "began": 163960.2543976,
+       "ended": 163968.4940271,
+       "peakMB": 1797.984375,
+       "returnedAfterEnd_s": 4.889999399892986e-05,
+       "mirrorPeakMB": null,
+       "jobPeakMB": 1797.984375,
+       "marks": {
+        "start": 3.9602296000230126,
+        "rendering": 5.268256700015627,
+        "stop": 7.582825700024841,
+        "sessionStop": 7.598929100000532,
+        "closeBegan": 8.125381300022127,
+        "closed": 8.239376900019124
+       },
+       "stopToDone_s": 0.656803799996851,
+       "stopToMemoryBack_s": 0.6573499999940395
+      },
+      "frames": 1
+     }
+    },
+    {
+     "package": "hog-RGB-32x4096",
+     "packageMB": 1.828688621520996,
+     "width": 1024,
+     "height": 768,
+     "textureTexels": {
+      "RGB": 536870912
+     },
+     "megapixels": 0.786432,
+     "stretches": {
+      "read and fingerprint": 0.01095059997169301,
+      "parse_package": 0.003807600005529821,
+      "LuxCore Parse": 5.6152234999754,
+      "session": 0.12218830001074821,
+      "Start": 2.0684253000072204
+     },
+     "longest": "LuxCore Parse",
+     "longest_s": 5.6152234999754,
+     "blankWrite_s": 0.22701279999455437,
+     "startStop_s": 5.842236299969954,
+     "stoppedWrite_s": 0.737043300003279,
+     "stopToMemoryBack_s": 0.7384467000083532,
+     "mirrorPeakMB": null,
+     "jobPeakMB": 2565.984375,
+     "result": {
+      "type": "done",
+      "stopped": true,
+      "samples": 17,
+      "times": {
+       "load_s": 8.354,
+       "start_s": 2.068,
+       "firstSample_s": 3.689,
+       "render_s": 4.327,
+       "denoise_s": 0.0
+      },
+      "vramPeakMB": 4137,
+      "code": null,
+      "message": null
+     },
+     "steps": {
+      "phases": {
+       "load": {
+        "read_package": {
+         "n": 1,
+         "total_s": 0.008378799975616857,
+         "max_s": 0.008378799975616857
+        },
+        "scene_fingerprint": {
+         "n": 1,
+         "total_s": 0.0025717999960761517,
+         "max_s": 0.0025717999960761517
+        },
+        "parse_package": {
+         "n": 1,
+         "total_s": 0.003807600005529821,
+         "max_s": 0.003807600005529821
+        },
+        "LuxCore Parse": {
+         "n": 2,
+         "total_s": 5.6152234999754,
+         "max_s": 5.615145299991127
+        },
+        "build_scene": {
+         "n": 1,
+         "total_s": 8.336494499992114,
+         "max_s": 8.336494499992114
+        },
+        "RenderConfig": {
+         "n": 1,
+         "total_s": 0.000596800004132092,
+         "max_s": 0.000596800004132092
+        },
+        "RenderSession": {
+         "n": 1,
+         "total_s": 0.12159150000661612,
+         "max_s": 0.12159150000661612
+        },
+        "Start": {
+         "n": 1,
+         "total_s": 2.0684253000072204,
+         "max_s": 2.0684253000072204
+        }
+       },
+       "preview": {
+        "read RGB_TONEMAPPED[0]": {
+         "n": 1,
+         "total_s": 0.1929637000139337,
+         "max_s": 0.1929637000139337
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0017574999947100878,
+         "max_s": 0.0017574999947100878
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.0021363999985624105,
+         "max_s": 0.0021363999985624105
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.002109199995175004,
+         "max_s": 0.002109199995175004
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.001982799993129447,
+         "max_s": 0.001982799993129447
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.01511539999046363,
+         "max_s": 0.01511539999046363
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.09217829999397509,
+         "max_s": 0.09217829999397509
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.22193889998015948,
+         "max_s": 0.22193889998015948
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.07991639999090694,
+         "max_s": 0.07991639999090694
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.6042454999987967,
+         "max_s": 0.6042454999987967
+        }
+       },
+       "render": {
+        "Stop": {
+         "n": 1,
+         "total_s": 0.1956429999845568,
+         "max_s": 0.1956429999845568
+        }
+       },
+       "final": {
+        "read RGB": {
+         "n": 1,
+         "total_s": 0.0049393999797757715,
+         "max_s": 0.0049393999797757715
+        },
+        "save final.exr": {
+         "n": 1,
+         "total_s": 0.028229399991687387,
+         "max_s": 0.028229399991687387
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0025483999925199896,
+         "max_s": 0.0025483999925199896
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.001978499989490956,
+         "max_s": 0.001978499989490956
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.0018268999992869794,
+         "max_s": 0.0018268999992869794
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0022258000099100173,
+         "max_s": 0.0022258000099100173
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.016274299996439368,
+         "max_s": 0.016274299996439368
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.09179349997430108,
+         "max_s": 0.09179349997430108
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.15222069999435917,
+         "max_s": 0.15222069999435917
+        },
+        "save final.npz": {
+         "n": 1,
+         "total_s": 0.007872800022596493,
+         "max_s": 0.007872800022596493
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.06704739999258891,
+         "max_s": 0.06704739999258891
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.37251829999149777,
+         "max_s": 0.37251829999149777
+        }
+       }
+      },
+      "figures": {
+       "result": {
+        "type": "done",
+        "stopped": true,
+        "samples": 17,
+        "times": {
+         "load_s": 8.354,
+         "start_s": 2.068,
+         "firstSample_s": 3.689,
+         "render_s": 4.327,
+         "denoise_s": 0.0
+        },
+        "vramPeakMB": 4137,
+        "code": null,
+        "message": null
+       },
+       "beforeMB": 1921.51171875,
+       "smiBeforeMB": 1747,
+       "began": 163968.6936705,
+       "ended": 163982.2201861,
+       "peakMB": 2565.984375,
+       "returnedAfterEnd_s": 6.489999941550195e-05,
+       "mirrorPeakMB": null,
+       "jobPeakMB": 2565.984375,
+       "marks": {
+        "start": 8.479913099989062,
+        "rendering": 10.548395799996797,
+        "stop": 12.789472299977206,
+        "sessionStop": 12.80665709997993,
+        "closeBegan": 13.428177399997367,
+        "closed": 13.526192099991022
+       },
+       "stopToDone_s": 0.737043300003279,
+       "stopToMemoryBack_s": 0.7384467000083532
+      },
+      "frames": 1
+     }
+    },
+    {
+     "package": "hog-RGB-64x4096",
+     "packageMB": 3.649592399597168,
+     "width": 1024,
+     "height": 768,
+     "textureTexels": {
+      "RGB": 1073741824
+     },
+     "megapixels": 0.786432,
+     "stretches": {
+      "read and fingerprint": 0.014345699979458004,
+      "parse_package": 0.00665400002617389,
+      "LuxCore Parse": 12.263539799983846,
+      "session": 0.1306765000044834,
+      "Start": 4.371702599979471
+     },
+     "longest": "LuxCore Parse",
+     "longest_s": 12.263539799983846,
+     "blankWrite_s": 0.16807240000343882,
+     "startStop_s": 12.431612199987285,
+     "stoppedWrite_s": 0.6396542000002228,
+     "stopToMemoryBack_s": 0.640221500012558,
+     "mirrorPeakMB": null,
+     "jobPeakMB": 4031.04296875,
+     "result": {
+      "type": "done",
+      "stopped": true,
+      "samples": 18,
+      "times": {
+       "load_s": 16.287,
+       "start_s": 4.372,
+       "firstSample_s": 5.974,
+       "render_s": 6.565,
+       "denoise_s": 0.0
+      },
+      "vramPeakMB": 5777,
+      "code": null,
+      "message": null
+     },
+     "steps": {
+      "phases": {
+       "load": {
+        "read_package": {
+         "n": 1,
+         "total_s": 0.010449199995491654,
+         "max_s": 0.010449199995491654
+        },
+        "scene_fingerprint": {
+         "n": 1,
+         "total_s": 0.0038964999839663506,
+         "max_s": 0.0038964999839663506
+        },
+        "parse_package": {
+         "n": 1,
+         "total_s": 0.00665400002617389,
+         "max_s": 0.00665400002617389
+        },
+        "LuxCore Parse": {
+         "n": 2,
+         "total_s": 12.263539799983846,
+         "max_s": 12.263462599978084
+        },
+        "build_scene": {
+         "n": 1,
+         "total_s": 16.26499579998199,
+         "max_s": 16.26499579998199
+        },
+        "RenderConfig": {
+         "n": 1,
+         "total_s": 0.000607599999057129,
+         "max_s": 0.000607599999057129
+        },
+        "RenderSession": {
+         "n": 1,
+         "total_s": 0.13006890000542626,
+         "max_s": 0.13006890000542626
+        },
+        "Start": {
+         "n": 1,
+         "total_s": 4.371702599979471,
+         "max_s": 4.371702599979471
+        }
+       },
+       "preview": {
+        "read RGB_TONEMAPPED[0]": {
+         "n": 1,
+         "total_s": 0.19064980000257492,
+         "max_s": 0.19064980000257492
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0016348999924957752,
+         "max_s": 0.0016348999924957752
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.0018515999836381525,
+         "max_s": 0.0018515999836381525
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.002354600001126528,
+         "max_s": 0.002354600001126528
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0024047000042628497,
+         "max_s": 0.0024047000042628497
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.015614200005074963,
+         "max_s": 0.015614200005074963
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.10165389999747276,
+         "max_s": 0.10165389999747276
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.18037610000465065,
+         "max_s": 0.18037610000465065
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.07225040000048466,
+         "max_s": 0.07225040000048466
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.5619798999978229,
+         "max_s": 0.5619798999978229
+        }
+       },
+       "render": {
+        "Stop": {
+         "n": 1,
+         "total_s": 0.1228230000124313,
+         "max_s": 0.1228230000124313
+        }
+       },
+       "final": {
+        "read RGB": {
+         "n": 1,
+         "total_s": 0.005117700027767569,
+         "max_s": 0.005117700027767569
+        },
+        "save final.exr": {
+         "n": 1,
+         "total_s": 0.026001099991844967,
+         "max_s": 0.026001099991844967
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0019176999921910465,
+         "max_s": 0.0019176999921910465
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.0018353000050410628,
+         "max_s": 0.0018353000050410628
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.0018419999978505075,
+         "max_s": 0.0018419999978505075
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.002001199987716973,
+         "max_s": 0.002001199987716973
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.01390190000529401,
+         "max_s": 0.01390190000529401
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.08733109998865984,
+         "max_s": 0.08733109998865984
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.15133090000017546,
+         "max_s": 0.15133090000017546
+        },
+        "save final.npz": {
+         "n": 1,
+         "total_s": 0.009945099998731166,
+         "max_s": 0.009945099998731166
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.06623599998420104,
+         "max_s": 0.06623599998420104
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.36356919998070225,
+         "max_s": 0.36356919998070225
+        }
+       }
+      },
+      "figures": {
+       "result": {
+        "type": "done",
+        "stopped": true,
+        "samples": 18,
+        "times": {
+         "load_s": 16.287,
+         "start_s": 4.372,
+         "firstSample_s": 5.974,
+         "render_s": 6.565,
+         "denoise_s": 0.0
+        },
+        "vramPeakMB": 5777,
+        "code": null,
+        "message": null
+       },
+       "beforeMB": 1920.51171875,
+       "smiBeforeMB": 1746,
+       "began": 163982.511927,
+       "ended": 164006.124888,
+       "peakMB": 4031.04296875,
+       "returnedAfterEnd_s": 4.81999886687845e-05,
+       "mirrorPeakMB": null,
+       "jobPeakMB": 4031.04296875,
+       "marks": {
+        "start": 16.421777799987467,
+        "rendering": 20.793544399988605,
+        "stop": 22.973306799976854,
+        "sessionStop": 22.986907999991672,
+        "closeBegan": 23.532055499992566,
+        "closed": 23.612661199993454
+       },
+       "stopToDone_s": 0.6396542000002228,
+       "stopToMemoryBack_s": 0.640221500012558
+      },
+      "frames": 1
+     }
+    },
+    {
+     "package": "hog-RGB-24x8192",
+     "packageMB": 4.965201377868652,
+     "width": 1024,
+     "height": 768,
+     "textureTexels": {
+      "RGB": 1610612736
+     },
+     "megapixels": 0.786432,
+     "stretches": {
+      "read and fingerprint": 0.020890100015094504,
+      "parse_package": 0.010350299999117851,
+      "LuxCore Parse": 15.512238099996466,
+      "session": 0.1242006000247784,
+      "Start": 7.445868999988306
+     },
+     "longest": "LuxCore Parse",
+     "longest_s": 15.512238099996466,
+     "blankWrite_s": 0.14019670002744533,
+     "startStop_s": 15.652434800023912,
+     "stoppedWrite_s": 0.9061624000023585,
+     "stopToMemoryBack_s": 0.9060192999895662,
+     "mirrorPeakMB": null,
+     "jobPeakMB": 5637.984375,
+     "result": {
+      "type": "done",
+      "stopped": true,
+      "samples": 20,
+      "times": {
+       "load_s": 21.376,
+       "start_s": 7.446,
+       "firstSample_s": 9.186,
+       "render_s": 9.837,
+       "denoise_s": 0.0
+      },
+      "vramPeakMB": 7313,
+      "code": null,
+      "message": null
+     },
+     "steps": {
+      "phases": {
+       "load": {
+        "read_package": {
+         "n": 1,
+         "total_s": 0.015141500014578924,
+         "max_s": 0.015141500014578924
+        },
+        "scene_fingerprint": {
+         "n": 1,
+         "total_s": 0.00574860000051558,
+         "max_s": 0.00574860000051558
+        },
+        "parse_package": {
+         "n": 1,
+         "total_s": 0.010350299999117851,
+         "max_s": 0.010350299999117851
+        },
+        "LuxCore Parse": {
+         "n": 2,
+         "total_s": 15.512238099996466,
+         "max_s": 15.512158900004579
+        },
+        "build_scene": {
+         "n": 1,
+         "total_s": 21.341470699990168,
+         "max_s": 21.341470699990168
+        },
+        "RenderConfig": {
+         "n": 1,
+         "total_s": 0.0005941000126767904,
+         "max_s": 0.0005941000126767904
+        },
+        "RenderSession": {
+         "n": 1,
+         "total_s": 0.1236065000121016,
+         "max_s": 0.1236065000121016
+        },
+        "Start": {
+         "n": 1,
+         "total_s": 7.445868999988306,
+         "max_s": 7.445868999988306
+        }
+       },
+       "preview": {
+        "read RGB_TONEMAPPED[0]": {
+         "n": 1,
+         "total_s": 0.20345159998396412,
+         "max_s": 0.20345159998396412
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.001720900007057935,
+         "max_s": 0.001720900007057935
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.002526600001147017,
+         "max_s": 0.002526600001147017
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.002278900006785989,
+         "max_s": 0.002278900006785989
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0019422000041231513,
+         "max_s": 0.0019422000041231513
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.01551539998035878,
+         "max_s": 0.01551539998035878
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.10008470001048408,
+         "max_s": 0.10008470001048408
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.22273219999624416,
+         "max_s": 0.22273219999624416
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.07218019998981617,
+         "max_s": 0.07218019998981617
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.6157835000194609,
+         "max_s": 0.6157835000194609
+        }
+       },
+       "render": {
+        "Stop": {
+         "n": 1,
+         "total_s": 0.25504459999501705,
+         "max_s": 0.25504459999501705
+        }
+       },
+       "final": {
+        "read RGB": {
+         "n": 1,
+         "total_s": 0.005444699985673651,
+         "max_s": 0.005444699985673651
+        },
+        "save final.exr": {
+         "n": 1,
+         "total_s": 0.027476599992951378,
+         "max_s": 0.027476599992951378
+        },
+        "read DIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0018662000074982643,
+         "max_s": 0.0018662000074982643
+        },
+        "read ALBEDO": {
+         "n": 1,
+         "total_s": 0.0018999000021722168,
+         "max_s": 0.0018999000021722168
+        },
+        "read EMISSION": {
+         "n": 1,
+         "total_s": 0.001940599991939962,
+         "max_s": 0.001940599991939962
+        },
+        "read INDIRECT_DIFFUSE": {
+         "n": 1,
+         "total_s": 0.0018329000158701092,
+         "max_s": 0.0018329000158701092
+        },
+        "read_light_layers": {
+         "n": 1,
+         "total_s": 0.013653599977260455,
+         "max_s": 0.013653599977260455
+        },
+        "white_point.meter": {
+         "n": 1,
+         "total_s": 0.08662810001987964,
+         "max_s": 0.08662810001987964
+        },
+        "tone.display": {
+         "n": 1,
+         "total_s": 0.16519390000030398,
+         "max_s": 0.16519390000030398
+        },
+        "save final.npz": {
+         "n": 1,
+         "total_s": 0.012261600000783801,
+         "max_s": 0.012261600000783801
+        },
+        "_save_png": {
+         "n": 1,
+         "total_s": 0.11010670001269318,
+         "max_s": 0.11010670001269318
+        },
+        "total": {
+         "n": 1,
+         "total_s": 0.42604709998704493,
+         "max_s": 0.42604709998704493
+        }
+       }
+      },
+      "figures": {
+       "result": {
+        "type": "done",
+        "stopped": true,
+        "samples": 20,
+        "times": {
+         "load_s": 21.376,
+         "start_s": 7.446,
+         "firstSample_s": 9.186,
+         "render_s": 9.837,
+         "denoise_s": 0.0
+        },
+        "vramPeakMB": 7313,
+        "code": null,
+        "message": null
+       },
+       "beforeMB": 1849.5703125,
+       "smiBeforeMB": 1675,
+       "began": 164006.3930116,
+       "ended": 164038.6237241,
+       "peakMB": 5637.984375,
+       "returnedAfterEnd_s": 3.429999924264848e-05,
+       "mirrorPeakMB": null,
+       "jobPeakMB": 5637.984375,
+       "marks": {
+        "start": 21.504134099988732,
+        "rendering": 28.95005429998855,
+        "stop": 31.32455009999103,
+        "sessionStop": 31.341019699990284,
+        "closeBegan": 32.13343149999855,
+        "closed": 32.230523499980336
+       },
+       "stopToDone_s": 0.9061624000023585,
+       "stopToMemoryBack_s": 0.9060192999895662
+      },
+      "frames": 1
+     }
     }
    ],
    "fits": {
     "startStop": {
-     "base": 2.657060040605212,
+     "base": 1.4120221200737681,
      "coefficients": {
-      "packageMB": 0.0011083411804801505,
-      "megapixels": 0.33872521488644697
+      "packageMB": 0.011137114306408439,
+      "megapixels": 0.31370483970455393,
+      "textureGiB": 3.5774558695624488
      },
-     "raisedBy": 1.147636443239661,
-     "rows": 10,
-     "points": 10
+     "raisedBy": 1.4120221200737681,
+     "rows": 15,
+     "points": 14
     },
     "finish": {
      "base": 0.22470514038240275,
@@ -6280,7 +7518,7 @@
       "megapixels": 1.07734891361448
      },
      "raisedBy": 0.10194010227540673,
-     "rows": 12,
+     "rows": 17,
      "points": 3
     }
    }

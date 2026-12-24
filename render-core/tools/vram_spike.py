@@ -3,7 +3,7 @@
 measured jobs, and the timings Stop and finish are built on (spec docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md
 sections 5.2 and 5.6).
 
-    render-core/.venv/bin/python render-core/tools/vram_spike.py prepare --out FOLDER --golden DIR
+    render-core/.venv/bin/python render-core/tools/vram_spike.py prepare --out FOLDER (--golden DIR | --textures CxS,...)
     python.exe render-core/tools/vram_spike.py measure --packages DIR... --out FOLDER [--sizes ...] [--tasks auto,double]
                                                        [--sets SPEC] [--no-grid] [--timings d3,d4,d5]
     render-core/.venv/bin/python render-core/tools/vram_spike.py fit RUN/rows.json --out FILE [--total-mb MIB]
@@ -253,6 +253,19 @@ def fit_deadline(rows: list[dict], keys) -> dict:
             "rows": len(rows), "points": len(slowest)}
 
 
+def fit_start_stop(d5_rows: list[dict], grid_rows: list[dict], table: dict[str, float]) -> dict:
+    """D5's start-stop fit: the slowest stretch plus the blank write, by package MB, megapixels and the GiB of decoded
+    textures (bytes_per_texel's figures). A D5 row without `textureTexels` takes its package's from the grid rows."""
+    texels = {row["package"]: row["textureTexels"] for row in grid_rows
+              if row.get("package") and row.get("textureTexels") is not None}
+    rows = []
+    for row in d5_rows:
+        own = row.get("textureTexels")
+        own = texels[row["package"]] if own is None else own
+        rows.append(dict(row, seconds=row["startStop_s"], textureGiB=texture_bytes(own, table) / (1 << 30)))
+    return fit_deadline(rows, ("packageMB", "megapixels", "textureGiB"))
+
+
 def proposed_blocks(fit_: dict, timings: dict) -> dict:
     """The `memory` block of config/tunables.json (spec 5.2) and the client's deadlines (spec 5.6, before the margin)."""
     memory = {"baseMB": round(fit_["baseMB"], 1),
@@ -262,12 +275,13 @@ def proposed_blocks(fit_: dict, timings: dict) -> dict:
               "textureBytesPerTexel": fit_["textureBytesPerTexel"], "reserveMB": fit_["reserveMB"],
               "reserveShare": fit_["reserveShare"], "textureFloorPx": 512, "assumedInUseMB": fit_["assumedInUseMB"]}
     client = {}
-    for name, keys in (("startStop", ("packageMB", "megapixels")), ("finish", ("megapixels",))):
+    per = {"packageMB": "MB", "megapixels": "MP", "textureGiB": "TextureGB"}  # "GB" read as GiB, like TH-24
+    for name, keys in (("startStop", ("packageMB", "megapixels", "textureGiB")), ("finish", ("megapixels",))):
         fitted = (timings.get("D5") or {}).get("fits", {}).get(name)
         if fitted:
             client[f"{name}Base_s"] = round(fitted["base"], 3)
             for key in keys:
-                client[f"{name}Per{'MB' if key == 'packageMB' else 'MP'}_s"] = round(fitted["coefficients"][key], 4)
+                client[f"{name}Per{per[key]}_s"] = round(fitted["coefficients"][key], 4)
     return {"memory": memory, "client": client}
 
 
@@ -276,6 +290,10 @@ GRID_KEYS = ("job", "package", "home", "outputs", "width", "height", "tasks", "t
              "textureTexels", "textureBytesLogged", "packageMB", "beforeMB", "beforeNvmlMB", "peakMB", "measuredMB",
              "idleMB", "idleNvmlMB", "returned_s", "taskCount", "optixKB", "pipelineKB", "bufferBytes", "kernelsCached",
              "start_s", "render_s")
+# Suhayb's rulings at the stop point (57 of 84 jobs over-predicted, so `fit` still exits 3)
+RULINGS = {"date": "2026-12-24", "by": "Suhayb",
+           "memoryMargin": "kept: reserveMB 128, reserveShare 0.06; over-asks of 565 to 665 MiB accepted",
+           "startStopDeadline": "the renderer announces stopWithin_s in the job's first status"}
 STOP_MARGIN_S = 0.2  # the stop point: Stop() at the largest size within TH-05 less this (Task 1, step 6)
 
 
@@ -324,8 +342,7 @@ def run_fit(args) -> int:
     fitted = fit(rows, total)
     d5 = timings.get("D5") or {}
     if d5.get("rows"):
-        d5["fits"] = {"startStop": fit_deadline([dict(r, seconds=r["startStop_s"]) for r in d5["rows"]],
-                                                ("packageMB", "megapixels"))}
+        d5["fits"] = {"startStop": fit_start_stop(d5["rows"], rows, fitted["textureBytesPerTexel"])}
     d4 = timings.get("D4") or {}
     finish_rows = [dict(r, seconds=r["stoppedWrite_s"]) for r in d5.get("rows", []) if r.get("stoppedWrite_s") is not None]
     # spec 5.6: fitted on the golden homes and the hog (the fixture room's D4 run is a figure of D4 only)
@@ -356,7 +373,8 @@ def run_fit(args) -> int:
     grid_rows = fitted.pop("rows")
     grid = [{**{k: _rounded(v) for k, v in row.items() if k in GRID_KEYS}, "modelMB": round(p["modelMB"], 1),
              "predictedMB": round(p["predictedMB"], 1)} for row, p in zip(rows, grid_rows)]
-    document = {"source": str(rows_path), "grid": grid, "fit": {**fitted, "proposed": blocks}, "misses": found,
+    document = {"source": str(rows_path), "rulings": RULINGS, "grid": grid, "fit": {**fitted, "proposed": blocks},
+                "misses": found,
                 "stopChecks": stop_checks(timings), "timings": timings}
     Path(args.out).write_text(_dump(document), encoding="utf-8")
     print(json.dumps(blocks, indent=1))
@@ -399,6 +417,7 @@ def _sky_picture() -> bytes:
 
 
 def run_prepare(args) -> int:
+    """With --textures, only those packages (D5's texture totals, COUNTxSIDE of RGB textures)."""
     here = Path(__file__).resolve()
     sys.path.insert(0, str(here.parents[1] / "tests"))
     sys.path.insert(0, str(here.parent))
@@ -408,6 +427,12 @@ def run_prepare(args) -> int:
     packages = Path(args.out) / "packages"
     packages.mkdir(parents=True, exist_ok=True)
     made = {}
+    if args.textures:
+        for count, side in _sizes(args.textures):
+            name = f"hog-RGB-{count}x{side}"
+            made[name] = make_vram_hog.make_package(packages / name, count=count, side=side, encode=_encode("RGB"))
+        print(json.dumps({name: str(path) for name, path in made.items()}, indent=1))
+        return 0
     made["fixture-plain"] = fixturegen.make_package(packages / "fixture-plain", window_glass=True, unlit_panel=True)
     made["fixture-sky"] = fixturegen.make_package(packages / "fixture-sky", window_glass=True, sky_texture=_sky_picture())
     made["fixture-glow"] = fixturegen.make_package(packages / "fixture-glow", window_glass=True,
@@ -956,7 +981,9 @@ class Spike:
         blank = self._blank_write(path, width, height)
         longest = max(stretches, key=stretches.get) if stretches else None
         figures = run["figures"]
+        render = json.loads(path.read_text(encoding="utf-8"))
         return {"package": folder.name, "packageMB": _package_mb(path), "width": width, "height": height,
+                "textureTexels": texture_texels(path.parent / render["gltf"]["uri"], render),
                 "megapixels": width * height / 1e6, "stretches": stretches, "longest": longest,
                 "longest_s": stretches.get(longest), "blankWrite_s": blank,
                 "startStop_s": (stretches.get(longest) or 0.0) + blank,
@@ -1114,6 +1141,7 @@ def main(argv: list[str]) -> int:
     fitting.add_argument("rows", help="the run's rows.json (timings.json beside it is read too)")
     fitting.add_argument("--out", required=True, help="the JSON to write: grid, fit, misses, timings")
     fitting.add_argument("--total-mb", type=float, help="the reference GPU's total MiB (default: the rows')")
+    prepare.add_argument("--textures", help="COUNTxSIDE,...: write only these RGB texture packages (D5)")
     args = parser.parse_args(argv)
     return {"prepare": run_prepare, "measure": run_measure, "fit": run_fit}[args.command](args)
 

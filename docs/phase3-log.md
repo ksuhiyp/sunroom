@@ -705,6 +705,16 @@ The misses (job: package / output sets / size / task count):
 | `hog-RGB-16/plain/6528x4896/auto` | 5869 | 5254 | 614 |
 | `fixture-bare/plain+denoise/6720x5040/auto` | 5823 | 5198 | 625 |
 
+### Rulings
+
+Suhayb ruled on 24 Dec 2026:
+
+- The margin stays: `reserveMB` 128 and `reserveShare` 0.06. Over-asks of 565 to 665 MiB are accepted.
+- The renderer announces the wait (`stopWithin_s`), with a texture term (D5).
+
+Also decided: the free memory comes from `nvidia-smi`'s `memory.free`, which already leaves out the 175 MiB the driver
+reserves. The preview write moves off the render loop in Task 6.
+
 ### D1: the model
 
 need = base + film × pixels + bytes per triangle × triangles + textures, in MiB (`nvidia-smi`'s unit). Fitted by least
@@ -797,18 +807,33 @@ the blank write.
 | hog, 16 × 4096² | 1024 × 768 | 0.9 | 0.01 | 0.00 | 2.79 | – | – | 0.12 | 1.18 | 0.14 | 2.92 | 0.67 |
 | hog, 16 × 4096² | 4096 × 3072 | 0.9 | 0.02 | 0.00 | 2.78 | – | – | 0.13 | 2.35 | 2.31 | 5.10 | 6.64 |
 
+Texture totals (Task 1b), added because `Parse` had one texture total. RGB textures at 1024 × 768, one job each, run
+folder `%LOCALAPPDATA%\Sunroom\compare\p3-3-spike-20261224-171343\run\` (the earlier rows and timings copied into it, its packages
+deleted afterwards):
+
+| Textures | Decoded GiB | `Parse` | `Start()` | Start-stop (longest stretch + blank write) | Stopped write |
+| --- | --- | --- | --- | --- | --- |
+| 4 × 4096² | 0.19 | 0.75 | 0.41 | 0.89 | 0.68 |
+| 16 × 4096² | 0.75 | 2.82 | 1.31 | 2.96 | 0.66 |
+| 32 × 4096² | 1.50 | 5.62 | 2.07 | 5.84 | 0.74 |
+| 64 × 4096² | 3.00 | 12.26 | 4.37 | 12.43 | 0.64 |
+| 24 × 8192² | 4.50 | 15.51 | 7.45 | 15.65 | 0.91 |
+
+`Parse` costs 3.4 to 4.1 s per GiB. All five jobs ran on the GPU (7313 MiB of 8192 at 4.5 GiB).
+
 The fits, before the client's margin of 4 (each on the slowest figure of each point, its base raised so no figure lies
 above it):
 
-- `client.startStopBase_s` 2.657, `client.startStopPerMB_s` 0.0011, `client.startStopPerMP_s` 0.3387 (the ten D5
-  runs).
+- `client.startStopBase_s` 1.412, `client.startStopPerMB_s` 0.0111, `client.startStopPerMP_s` 0.3137,
+  `client.startStopPerTextureGB_s` 3.5775 (GiB of decoded textures; the fifteen D5 runs).
 - `client.finishBase_s` 0.225, `client.finishPerMP_s` 1.0773 (today's whole stopped write, `Stop()` to done, of the
   golden homes and the hog, D5, and of Example7, D4; with the copy first the write after `stopping` is shorter).
 
-- The package's MB barely counts: the hog's LuxCore `Parse` (2.8 s) decodes its textures, which are 268 million texels
-  in a 0.9 MB package. The full AC-09-2 hog (48 textures of 8192², 12 times the texels) was not run: it holds about 22 GB
-  of host memory and 15 GB was free. Scaled from the 16-texture hog its `Parse` would take about 33 s, far over the
-  fitted deadline (2.9 s at 1024 × 768, 11.7 s with the margin). The deadline needs a texture term (Task 9).
+- The package's MB barely counts for time; the textures do. A 1 MB hog can hold GiB of textures, so the deadline has a
+  texture term. The fit is within 2.5 s of every hog run but one (16 × 4096² at 4096 × 3072: 8.05 against 5.10) and
+  never under a run.
+- The full AC-09-2 hog (48 textures of 8192², 9 GiB) was not run: it holds about 22 GB of host memory. The fit gives it
+  about 34 s at 1024 × 768.
 - The mirror view is counted whole, as the brief lists it. It asks for the stop every 0.01 s while it renders, so only
   its swap and restore cannot be stopped.
 
@@ -830,7 +855,7 @@ For the backlog at the plan's checkpoint (Workflow rule 2):
   4096 × 3072 and 58 s at 5248 × 3936. Why the count lags was not found.
 - `nvidia-smi`'s `memory.used` leaves out about 180 MiB of reserved memory (D1).
 - The preview write is about four times the spec's figure (D4).
-- The start-stop deadline has no texture term (D5).
+- The start-stop deadline had no texture term (D5); Task 1b added it.
 
 ### What the spike did differently from its brief
 
@@ -848,6 +873,8 @@ Close other GPU users first. From the repo (Windows paths for `measure`):
 
 ```
 render-core/.venv/bin/python render-core/tools/vram_spike.py prepare --out RUN_ROOT --golden plugin/build/windows-out/golden
+render-core/.venv/bin/python render-core/tools/vram_spike.py prepare --out RUN_ROOT --textures 4x4096,16x4096,32x4096,64x4096,24x8192
+python.exe render-core/tools/vram_spike.py measure --packages DIR... --out RUN --sizes 1024x768 --no-grid --timings d5
 python.exe render-core/tools/vram_spike.py measure --packages DIR... --out RUN [--sizes WxH,...] [--tasks auto,double] [--sets ...] [--timings d3,d4,d5]
 render-core/.venv/bin/python render-core/tools/vram_spike.py fit RUN/rows.json --out docs/audit/p3-3-vram-model.json
 ```

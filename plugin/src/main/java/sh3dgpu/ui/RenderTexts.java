@@ -206,8 +206,11 @@ final class RenderTexts {
     return text(Key.RENDER_FAILED, PluginLog.describe(failure));
   }
 
-  /** Whether {@code failure} is an {@link OutOfMemoryError} or has one among its first causes. */
-  private static boolean outOfMemory(Throwable failure) {
+  /**
+   * Whether {@code failure} is an {@link OutOfMemoryError} or has one among its first causes: Sweet Home 3D's own
+   * memory ran out (BL-029). The one test both windows use, for the sentence and for ending a batch.
+   */
+  static boolean outOfMemory(Throwable failure) {
     Throwable cause = failure;
     for (int depth = 0; cause != null && depth < MAX_CAUSES; depth++) {
       if (cause instanceof OutOfMemoryError) {

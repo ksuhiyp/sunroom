@@ -462,6 +462,32 @@ class PointsOfViewControllerTest {
   }
 
   @Test
+  @Tag("BL-030")
+  void BL_030_theImageShownIsReadAgainWhenTheWindowGrows() throws Exception {
+    open();
+    onEdt(() -> controller.setDisplaySize(new Dimension(80, 60)));
+    render(new BatchSettings(Collections.singletonList(kitchen), 1024, 768, "standard", 0, false, 0, "png"));
+    finishView(RED);
+    assertFalse(state().running(), "the batch of one view ended");
+    BufferedImage small = state().image();
+    assertEquals(80, small.getWidth(), "the 320 x 240 final image, held at the panel's 80 x 60");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(40, 30)));
+    settle();
+    assertSame(small, state().image(), "a smaller panel: not read again");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(160, 120)));
+    settle();
+    assertEquals(160, state().image().getWidth(), "a larger panel: read again from its file, at 160 x 120");
+    assertEquals(120, state().image().getHeight());
+    assertEquals(RED, state().image().getRGB(80, 60) & 0xFFFFFF);
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(1000, 1000)));
+    settle();
+    assertEquals(320, state().image().getWidth(), "never larger than the file");
+  }
+
+  @Test
   @Tag("AC-38-3")
   void stopDuringTheSecondViewSavesTheFirstOnly() throws Exception {
     open();
@@ -662,6 +688,27 @@ class PointsOfViewControllerTest {
     assertEquals(1, renderer.renders.size(), "no other view");
     assertEquals(2, export.calls, "Garden is not exported");
     assertEquals(Collections.singletonList(photos.resolve("Villa - Kitchen.png")), writer.targets);
+    BatchState state = state();
+    assertFalse(state.running());
+    assertTrue(state.error());
+    assertTrue(state.message().contains(format("POINTS_OF_VIEW.notRendered", "Living room, Garden",
+        label("GPU_PHOTO.sh3dOutOfMemory"))), state.message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("BL-029")
+  void anOutOfMemoryBehindAnotherFailureEndsTheBatchToo() throws Exception {
+    export.failOnExport = 2;
+    export.failure = new IllegalStateException("the texture could not be embedded",
+        new OutOfMemoryError("Java heap space"));
+    open();
+    render(all());
+
+    finishView(RED);   // view 2's export fails, Java's heap full behind it
+
+    assertEquals(1, renderer.renders.size(), "no other view: the batch ends, as for a bare out of memory");
+    assertEquals(2, export.calls, "Garden is not exported");
     BatchState state = state();
     assertFalse(state.running());
     assertTrue(state.error());
@@ -976,12 +1023,12 @@ class PointsOfViewControllerTest {
     assertNotNull(renderer.last(), "the first view was sent");
   }
 
-  /** Ends the running view as run to its halt, its {@code final.png} in {@code color}; the next view goes. */
   /** The final.png of the batch's job {@code index}, from 0. */
   private Path finalPng(int index) {
     return renderer.renders.get(index).request.job().resolve("final.png");
   }
 
+  /** Ends the running view as run to its halt, its {@code final.png} in {@code color}; the next view goes. */
   private void finishView(int color) throws Exception {
     ScriptedRenderer.Sent sent = renderer.last();
     Path png = writePng(sent.request.job().resolve("final.png"), color);
@@ -1097,6 +1144,9 @@ class PointsOfViewControllerTest {
       if (calls == failOnExport) {
         if (failure instanceof IOException) {
           throw (IOException) failure;
+        }
+        if (failure instanceof RuntimeException) {
+          throw (RuntimeException) failure;
         }
         throw (Error) failure;
       }

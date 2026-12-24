@@ -355,6 +355,19 @@ final class JobRun implements JobListener {
    * Null when it cannot be read. Opened, read and closed at once.
    */
   static BufferedImage read(Path png, Dimension display) {
+    return read(png, display, 0, 0);
+  }
+
+  /**
+   * Reads {@code png} again for a larger {@code display} (BL-030): as {@link #read(Path, Dimension)}, but only when the
+   * image would come out larger than {@code heldWidth} x {@code heldHeight}, the size it is held at; else, or when it
+   * cannot be read, null, having read only its header.
+   */
+  static BufferedImage readLarger(Path png, Dimension display, int heldWidth, int heldHeight) {
+    return read(png, display, heldWidth, heldHeight);
+  }
+
+  private static BufferedImage read(Path png, Dimension display, int heldWidth, int heldHeight) {
     try (ImageInputStream input = ImageIO.createImageInputStream(png.toFile())) {
       Iterator<ImageReader> readers = input != null ? ImageIO.getImageReaders(input) : null;
       if (readers == null || !readers.hasNext()) {
@@ -364,7 +377,12 @@ final class JobRun implements JobListener {
       try {
         reader.setInput(input, true, true);
         ImageReadParam param = reader.getDefaultReadParam();
-        int factor = subsampling(reader.getWidth(0), reader.getHeight(0), display);
+        int width = reader.getWidth(0);
+        int height = reader.getHeight(0);
+        int factor = subsampling(width, height, display);
+        if ((width + factor - 1) / factor <= heldWidth && (height + factor - 1) / factor <= heldHeight) {
+          return null;   // no larger than the image held
+        }
         if (factor > 1) {
           param.setSourceSubsampling(factor, factor, 0, 0);
         }

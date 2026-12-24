@@ -123,7 +123,14 @@ public final class PointsOfViewController {
   private Batch batch;
   /** The other job or batch that holds the renderer, or null; always null while a batch runs here. */
   private String busyElsewhere;
+  /** The image shown, held at about the preview's size (BL-030); null when there is none. */
   private BufferedImage image;
+  /** The renderer's PNG of {@link #image} at its full size: a job's {@code preview.png} or {@code final.png}. */
+  private Path imageFile;
+  /** The preview's size changed while an image was shown or a batch ran: the image may be read again (BL-030). */
+  private boolean rereadWanted;
+  /** A read of the shown image for a larger preview is on the worker. */
+  private boolean rereading;
   private int progress;
   private String samples = "";
   /** How the last batch ended, and its length. */
@@ -301,6 +308,7 @@ public final class PointsOfViewController {
     batch = started;
     folder = target;
     image = null;
+    imageFile = null;
     message = null;
     error = false;
     startView(started);
@@ -338,11 +346,58 @@ public final class PointsOfViewController {
 
   /**
    * Sets the size, in the screen's pixels, the window's preview shows images at: previews and final images are decoded
-   * for it from then on (BL-030), as GPU Photo's ({@link GpuPhotoController#setDisplaySize}); each view's file is still
-   * written at its full size, from the renderer's {@code final.png}. Null or empty: whole. On the event thread.
+   * for it from then on (BL-030), as GPU Photo's ({@link GpuPhotoController#setDisplaySize}), and the image shown is
+   * read again when a larger size gives it more pixels; each view's file is still written at its full size, from the
+   * renderer's {@code final.png}. Null or empty: whole. On the event thread.
    */
   public void setDisplaySize(Dimension size) {
-    displaySize = size == null ? null : new Dimension(size);
+    Dimension given = size == null ? null : new Dimension(size);
+    if (Objects.equals(given, displaySize)) {
+      return;
+    }
+    displaySize = given;
+    if (image != null || batch != null) {   // an image decoded for the old size may be shown, now or soon
+      rereadWanted = true;
+      rereadIfLarger();
+    }
+  }
+
+  /**
+   * The preview grew: the image shown, held at the size it was read for, is read again from its file on the worker
+   * when the new size gives it more pixels (BL-030). Never while a batch runs, whose next image comes at the new size;
+   * then at its end. One read at a time; it reads the latest size.
+   */
+  private void rereadIfLarger() {
+    if (!rereadWanted || closed || rereading || batch != null || image == null || imageFile == null) {
+      return;
+    }
+    rereadWanted = false;
+    rereading = true;
+    BufferedImage shown = image;
+    Path file = imageFile;
+    if (!submit(() -> {
+      Dimension size = displaySize;
+      BufferedImage larger = JobRun.readLarger(file, size, shown.getWidth(), shown.getHeight());
+      post(() -> reread(shown, size, larger));
+    })) {
+      rereading = false;
+    }
+  }
+
+  /** The read for a larger preview came: it replaces the image only if that is still shown, no batch running. */
+  private void reread(BufferedImage shown, Dimension size, BufferedImage larger) {
+    rereading = false;
+    if (closed) {
+      return;
+    }
+    if (larger != null && image == shown && batch == null) {
+      image = larger;
+      show();
+    }
+    if (!Objects.equals(size, displaySize)) {   // the preview changed again meanwhile
+      rereadWanted = true;
+    }
+    rereadIfLarger();
   }
 
   /** Stops the batch: the running view's job is stopped and its image not saved; nothing more is rendered. */
@@ -497,6 +552,7 @@ public final class PointsOfViewController {
     Path file = running.files.get(job.index);
     boolean panorama = running.lenses.get(job.index) == Camera.Lens.SPHERICAL;
     image = loaded;   // shown until the next view's first preview
+    imageFile = png;
     job.saving = true;
     boolean submitted = submit(() -> {
       if (running.stopRequested) {   // Stop or close came before the write began: it is skipped (ruling R9)
@@ -584,6 +640,7 @@ public final class PointsOfViewController {
     error = failed || !ended.failures.isEmpty();
     busyElsewhere = renderer.busyOwner();   // never this batch's any more: someone else's, free, or freed soon
     show();
+    rereadIfLarger();   // the preview grew while the batch ran
   }
 
   /** The views from the current one on, named as not rendered, and why. */
@@ -627,6 +684,7 @@ public final class PointsOfViewController {
     samples = samplesText(frame.samples(), frame.target());
     if (decoded != null) {
       image = decoded;
+      imageFile = frame.image();
     }
     show();
   }
@@ -683,12 +741,15 @@ public final class PointsOfViewController {
     }
   }
 
-  /** The job's export failed: the view is skipped; out of memory ends the batch (section 5.4). */
+  /**
+   * The job's export failed: the view is skipped; out of memory, bare or behind another failure, ends the batch
+   * (section 5.4), as {@link RenderTexts#exportFailed} then says.
+   */
   private void exportFailed(ViewJob job, Throwable failure) {
     if (!job.isCurrent()) {
       return;
     }
-    if (failure instanceof OutOfMemoryError) {
+    if (RenderTexts.outOfMemory(failure)) {
       endBatch(Key.FAILED, notRendered(texts.exportFailed(failure)), true);
     } else {
       viewFailed(job, texts.exportFailed(failure));

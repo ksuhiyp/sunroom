@@ -366,6 +366,21 @@ class JobRunTest {
 
   @Test
   @Tag("BL-030")
+  void anImageIsReadAgainOnlyWhenTheLargerDisplayGivesItMorePixels() throws Exception {
+    Path png = writePng(temp.resolve("large.png"), BLUE, 4000, 3000);
+
+    assertNull(JobRun.readLarger(png, new Dimension(800, 600), 800, 600), "the same size: not read");
+    assertNull(JobRun.readLarger(png, new Dimension(500, 400), 800, 600), "smaller: not read");
+    assertNull(JobRun.readLarger(png, new Dimension(800, 500), 800, 600), "still subsampled by 5: not read");
+    BufferedImage larger = JobRun.readLarger(png, new Dimension(1000, 750), 800, 600);
+    assertEquals(1000, larger.getWidth(), "subsampled by 4: read");
+    assertEquals(750, larger.getHeight());
+    assertEquals(4000, JobRun.readLarger(png, null, 800, 600).getWidth(), "no display: whole");
+    assertNull(JobRun.readLarger(temp.resolve("missing.png"), new Dimension(1000, 750), 800, 600), "no file");
+  }
+
+  @Test
+  @Tag("BL-030")
   void anImageNoLargerThanTheDisplayOrWithNoDisplayIsReadWhole() throws Exception {
     Path png = writePng(temp.resolve("small.png"), BLUE, 320, 240);
 

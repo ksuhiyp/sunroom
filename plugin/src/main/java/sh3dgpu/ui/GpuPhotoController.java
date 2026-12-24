@@ -165,6 +165,10 @@ public final class GpuPhotoController {
    * {@code preview.png}, or the job's {@code final.png}; null with no image.
    */
   private Path imageFile;
+  /** The preview's size changed while an image was shown or a job ran: the image may be read again (BL-030). */
+  private boolean rereadWanted;
+  /** A read of the shown image for a larger preview is on the worker. */
+  private boolean rereading;
   /**
    * Whether {@link #image}, when there is one, came from a job whose snapshot's camera lens was Spherical: set by
    * {@link #render} from the snapshot (the home's lens may change afterwards) and kept through the job's re-tones.
@@ -416,11 +420,20 @@ public final class GpuPhotoController {
 
   /**
    * Sets the size, in the screen's pixels, the preview shows images at: previews, final and re-toned images are decoded
-   * for it from then on, held at about that size and never whole when it is smaller (BL-030). Null or empty: whole.
+   * for it from then on, held at about that size and never whole when it is smaller (BL-030); the image shown is read
+   * again from its file when the larger size gives it more pixels ({@link #rereadIfLarger}). Null or empty: whole.
    * The dialog sets it as it attaches and as its preview is resized. On the event thread.
    */
   public void setDisplaySize(Dimension size) {
-    displaySize = size == null ? null : new Dimension(size);
+    Dimension given = size == null ? null : new Dimension(size);
+    if (Objects.equals(given, displaySize)) {
+      return;
+    }
+    displaySize = given;
+    if (image != null || job != null) {   // an image decoded for the old size may be shown, now or soon
+      rereadWanted = true;
+      rereadIfLarger();
+    }
   }
 
   /**
@@ -457,6 +470,48 @@ public final class GpuPhotoController {
   private void checkLinearImage(int generation, double asked, Path folder, String why) {
     boolean there = JobRun.linearImageThere(folder);
     post(() -> retoneRefused(generation, asked, why, there));
+  }
+
+  /**
+   * The preview grew: the image shown, held at the size it was read for, is read again from its file on the worker
+   * when the new size gives it more pixels (BL-030). Never while a job or a re-tone runs, whose next image comes at the
+   * new size anyway; then once it ends. One read at a time; it reads the latest size.
+   */
+  private void rereadIfLarger() {
+    if (!rereadWanted || closed || rereading || job != null || retoning || image == null || imageFile == null) {
+      return;
+    }
+    rereadWanted = false;
+    rereading = true;
+    BufferedImage shown = image;
+    Path file = imageFile;
+    int generation = toneGeneration;
+    if (!submit(() -> {
+      Dimension size = displaySize;
+      BufferedImage larger = JobRun.readLarger(file, size, shown.getWidth(), shown.getHeight());
+      post(() -> reread(generation, shown, size, larger));
+    })) {
+      rereading = false;
+    }
+  }
+
+  /**
+   * The read for a larger preview came: it replaces the image only if that is still the one shown (the same image of
+   * the same generation, no job and no re-tone since), so a stale read never replaces a newer image.
+   */
+  private void reread(int generation, BufferedImage shown, Dimension size, BufferedImage larger) {
+    rereading = false;
+    if (closed) {
+      return;
+    }
+    if (larger != null && generation == toneGeneration && image == shown && job == null && !retoning) {
+      image = larger;
+      show();
+    }
+    if (!Objects.equals(size, displaySize)) {   // the preview changed again meanwhile
+      rereadWanted = true;
+    }
+    rereadIfLarger();
   }
 
   /** Reads a re-toned {@code final.png}; it is opened, read and closed at once (protocol section 7). */
@@ -580,15 +635,19 @@ public final class GpuPhotoController {
         retoneIfNeeded();   // the preview has an older value than the slider's
         break;
       case STOP_TIMEOUT:
+        holdShownFolder(ended);
         end(Key.STOPPED, texts.stopTimeout(), false);
         break;
       case FINISH_TIMEOUT:
+        holdShownFolder(ended);
         end(Key.STOPPED, texts.finishTimeout(), false);
         break;
       case ERROR:
+        holdShownFolder(ended);
         end(Key.FAILED, texts.rendererError(outcome.error()), true);
         break;
       default: // CRASHED
+        holdShownFolder(ended);
         end(Key.FAILED, texts.crashed(), true);
         break;
     }
@@ -628,6 +687,7 @@ public final class GpuPhotoController {
       messageAwaitsRetone = true;
       retoneIfNeeded();
     } else {
+      holdShownFolder(ended);   // the last preview, if any, stays
       end(Key.DONE, text(Key.FINAL_UNREADABLE, done.png().toString()), true);
     }
   }
@@ -653,6 +713,7 @@ public final class GpuPhotoController {
       if (!same(asked, exposureEv)) {
         retoneIfNeeded();
       }
+      rereadIfLarger();
       return;
     }
     String why = toned.message() != null ? toned.message() : toned.job().toString();   // the renderer's words
@@ -682,6 +743,7 @@ public final class GpuPhotoController {
     if (!same(asked, exposureEv)) {
       retoneIfNeeded();
     }
+    rereadIfLarger();
   }
 
   /** The re-toned PNG was read (or not): it replaces the shown image; then the newest value goes, if it differs. */
@@ -695,6 +757,7 @@ public final class GpuPhotoController {
       if (!same(asked, exposureEv)) {
         retoneIfNeeded();
       }
+      rereadIfLarger();
       return;
     }
     image = loaded;
@@ -710,6 +773,7 @@ public final class GpuPhotoController {
     }
     show();
     retoneIfNeeded();
+    rereadIfLarger();   // the preview grew while the re-tone was out
   }
 
   private void busyChanged() {
@@ -742,6 +806,7 @@ public final class GpuPhotoController {
     messageAwaitsRetone = false;
     busyElsewhere = renderer.busyOwner(); // the slot is never this job's any more: someone else's, or free
     show();
+    rereadIfLarger();   // the preview grew while the job ran
   }
 
   /** Before the render is sent, none is sent; afterwards the job is asked to stop, now or when its handle comes. */
@@ -767,7 +832,20 @@ public final class GpuPhotoController {
     toneShownEv = shownEv;
   }
 
-  /** The image shown is no longer one that can be re-toned; a re-tone still out is ignored when it comes. */
+  /**
+   * A preview left by a crash, an error, a timeout or an unreadable final image stays shown and Save… reads its
+   * {@code preview.png}: its folder is held from the prune, as a finished job's is, until the next Render or close.
+   */
+  private void holdShownFolder(Job ended) {
+    if (image != null && ended.run.folder() != null) {
+      JobFolders.hold(this, ended.run.folder());
+    }
+  }
+
+  /**
+   * The image shown is no longer one that can be re-toned, nor its folder held; a re-tone still out is ignored when it
+   * comes.
+   */
   private void forgetToneFolder() {
     JobFolders.release(this);
     toneFolder = null;
@@ -836,7 +914,8 @@ public final class GpuPhotoController {
     String renderLabel = text(hello != null && !gpu ? Key.RENDER_ON_CPU : Key.RENDER);
     boolean stopEnabled = job != null && !job.stopRequested && !job.finishing && !Status.FINISHING.equals(job.phase)
         && !Status.STOPPING.equals(job.phase);
-    boolean saveEnabled = job == null && image != null;
+    // Not while a re-tone is out: the renderer replaces final.png, which a save would hold open (protocol section 7).
+    boolean saveEnabled = job == null && image != null && !retoning;
     view.show(new ViewState(deviceLine(), gpu, renderLabel, statusLine(), progress,
         job != null ? elapsed(job) : endElapsed, samples, image, message, error, renderEnabled(), stopEnabled,
         saveEnabled, job == null ? busyElsewhere : null, exposureEv, exposureEnabled()));

@@ -2013,6 +2013,90 @@ class GpuPhotoControllerTest {
 
   @Test
   @Tag("BL-030")
+  void BL_030_theImageShownIsReadAgainWhenTheWindowGrows() throws Exception {
+    open(controller, gpuHello());
+    onEdt(() -> controller.setDisplaySize(new Dimension(80, 60)));
+    ScriptedRenderer.Sent sent = render();
+    Path png = finish(sent, BLUE, 0.0);
+    BufferedImage small = state().image();
+    assertEquals(80, small.getWidth(), "the 320 x 240 final image, held at the panel's 80 x 60");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(40, 30)));
+    settle();
+    assertSame(small, state().image(), "a smaller panel: not read again");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(160, 120)));
+    settle();
+    assertEquals(160, state().image().getWidth(), "a larger panel: read again from final.png, at 160 x 120");
+    assertEquals(120, state().image().getHeight());
+    assertEquals(BLUE, rgb(state().image()));
+    assertEquals(png, savedImageOnEdt(), "Save still writes final.png");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(1000, 1000)));
+    settle();
+    assertEquals(320, state().image().getWidth(), "never larger than the file");
+  }
+
+  @Test
+  @Tag("BL-030")
+  void aLargerPanelWaitsForAReToneThatIsOutAndAReadForAnOlderImageIsDropped() throws Exception {
+    open(controller, gpuHello());
+    onEdt(() -> controller.setDisplaySize(new Dimension(80, 60)));
+    ScriptedRenderer.Sent sent = render();
+    Path png = finish(sent, BLUE, 0.0);
+
+    onEdt(() -> controller.setExposure(1.0));   // a re-tone is out
+    onEdt(() -> controller.setDisplaySize(new Dimension(160, 120)));
+    settle();
+    assertEquals(80, state().image().getWidth(), "not read again while the re-tone is out: its image replaces it");
+    writePng(png, RED);
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertEquals(RED, rgb(state().image()), "the re-toned image");
+    assertEquals(160, state().image().getWidth(), "read at the larger panel");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(320, 240)));   // a read goes to the worker...
+    onEdt(() -> controller.render(320, 240, "draft", false));        // ...and a new Render comes before it runs
+    settle();
+    assertNull(state().image(), "the read for the earlier image is dropped: the new job has no image yet");
+  }
+
+  @Test
+  void aReToneOutTurnsSaveOffUntilItsImageIsIn() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    Path png = finish(sent, BLUE, 0.0);
+    assertTrue(state().saveEnabled(), "the final image can be saved");
+
+    onEdt(() -> controller.setExposure(1.0));
+    settle();
+    assertFalse(state().saveEnabled(), "not while the renderer replaces final.png (protocol section 7)");
+
+    writePng(png, RED);
+    renderer.retones.get(0).answer(png);
+    settle();
+    assertTrue(state().saveEnabled(), "the re-toned image can be saved");
+  }
+
+  @Test
+  void theFolderOfAPreviewLeftByACrashIsHeldWhileItIsShown() throws Exception {
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent first = render();
+    frame(first, 1, 8, 64, 12, RED);
+    renderer.finish(JobOutcome.crashed(1));
+    settle();
+    assertTrue(state().saveEnabled(), "the last preview can be saved");
+
+    new JobFolders(jobsRoot, 0).prune();
+    assertTrue(Files.isRegularFile(first.request.job().resolve("preview.png")), "the shown preview's folder is held");
+
+    render();
+    new JobFolders(jobsRoot, 1).prune();   // keeps the running job's folder, the newest
+    assertFalse(Files.exists(first.request.job()), "the next Render released it");
+  }
+
+  @Test
+  @Tag("BL-030")
   void BL_030_saveTakesTheRenderersFileOfTheImageShown() throws Exception {
     open(controller, gpuHello());
     assertNull(savedImageOnEdt(), "no image");

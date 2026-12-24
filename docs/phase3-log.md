@@ -922,40 +922,119 @@ large Stop would still be killed). The gate check's preflight needs both.
 
 #### Install and `win_e2e.py`
 
-(Task 14b: the renderer's install and `win_e2e.py`'s result)
+Run on 24 and 25 Dec 2026 on Suhayb's PC (RTX 3070 Ti, 8 GB, driver 621.47), one GPU run at a time. Before each run the
+GPU was read four times with `nvidia-smi`; the figure given is the highest reading of GPU memory other programs held
+(the desktop). No game ran. Outputs are kept, git-ignored, under `plugin/build/p3-3-runs/<name>/`.
+
+- `install_windows.sh`: exit 0 in 17 s, renderer 0.13.0, hello with the RTX 3070 Ti and OptiX; the pre-warm found the
+  kernels cached (`coldBefore` false, first run 0.9 s). In use before: 1,322 MiB.
+- `win_e2e.py`: exit 0 in 25 s, all nine checks true. Hello 0.92 s (TH-02 5 s, with the two `nvidia-smi` calls); short
+  render's first frame 2.6 s; largest frame gap 0.73 s; stop to finished 0.58 s; GPU memory 1,322 MiB before, 2,356
+  peak, 1,318 after the stop.
 
 #### `StopLargeWinTest`
 
-(Task 14b: each stop's times, sizes, memory back, the fitting size, the stops during load and warm start, finishing,
-and how long the class takes)
+Run twice: alone on 24 Dec (654 s, in use before 1,318 MiB) and inside `m3_check.py` on 25 Dec (706 s). Both times 3 of
+4 tests passed and the stop at the largest size that fits **missed TH-05** (2 s). No job was killed, and every job ran on
+the same renderer process. The miss is sent back to the stop path; these figures are from before any fix.
+
+| Stop | `stop` to `stopping`, run 1 / run 2 | `stopping` to `done` | GPU memory back (before / after, MiB; time after `stopping`) |
+| --- | --- | --- | --- |
+| 4096 x 3072 Standard, after the first frame | 0.899 / 0.940 s | 11.7 / 12.2 s | 1,325 / 1,325 in 1.0 s; 1,598 / 1,416 in 1.2 s |
+| 4096 x 3072, TH-04 + 1 s after the first frame (during a preview) | 0.960 / 1.426 s | 12.1 / 13.0 s | 1,325 / 1,337 in 1.2 s; 1,427 / 1,473 in 1.2 s |
+| Largest that fits, High: 5760 x 4320 (run 1), 5600 x 4200 (run 2) | **2.364 / 2.444 s** | 23.3 / 23.9 s | 1,337 / 1,337 in 2.2 s; 1,406 / 1,401 in 2.1 s |
+
+- The fitting size comes from the refusal of 16384 x 12288: run 1 needs 40,546 MB, 6,656 free, 1,337 used by others,
+  fits 5760 x 4320; run 2 the same need, 6,400 free, 1,390 others, fits 5600 x 4200. The next render reused the kept
+  home both times (`sceneReused` true).
+- Renderer's peak working set at the fitting size: 19.9 GB (run 1) and 19.0 GB (run 2), reached before the stop; the
+  peak sampled during the stopped write was 15.0 and 14.2 GB. No run reported the PC's free memory.
+- Predicted against measured GPU memory: 6,036 against 5,982 MB at 5760 x 4320; 3,673 against 3,628 MB at 4096 x 3072.
+- BL-025, Alps Hotel at 1024 x 768, stops at 0.2, 1 and 3 s after a job's first status: never killed, and the renders on
+  the kept home reused it. A stopped load ended in 0.21 to 0.87 s and did not keep the home. A stop during a warm start
+  ended `done` in 0.39 to 2.9 s; its `stopping`, where one was sent, came after 0.18 to 2.4 s, **over 2 s for the 1 s
+  delay in both runs (2.227 and 2.386 s)**; the test does not judge that figure.
+- BL-028, Example7 Draft at 4096 x 3072: `loading`, `rendering`, `finishing`, `done`; 48.0 / 48.1 s to `finishing`, then
+  31.3 / 31.4 s to `done`. It sent **no frame and reported 0 samples**: Draft's 30 s halt came before the first preview.
+
+Where the 2.364 s went (run 1; its metrics JSON and `P33-AC-07-1-stop-fits-renderer.log`): the files do not show it.
+The renderer log records neither the `stop` nor `Stop()`, and LuxCore's clock (render threads started at 31.0 s, first
+film pipeline use at 107.6 s, "Noise estimation: first pass" at 181.6 s, `final.exr` written at 249.6 s, after
+`stopping`) cannot be tied to the client's. So they cannot say whether the step in progress was a film read, a poll or
+`Stop()` itself. For comparison, the spike measured on their own: a poll 0.59 to 0.72 s at 27 to 34 MP, a film read up to
+0.6 s at 33.9 MP, `Stop()` up to 1.44 s (D3, D4).
 
 #### `TooLargeWinTest`
 
-(Task 14b: the refusal's figures and sentence, the next render, and both windows' size lines)
+3 of 3 passed, alone on 24 Dec (91 s, in use before 1,330 MiB) and again inside `m3_check.py` (95 s). With the in-use
+switch (3,532 MB added; 3,439 in the second run) a 4096 x 3072 job was refused `too-large`, part `image`: needs 4,292 MB,
+3,072 free, 4,887 used by others (4,896), fits 2880 x 2160. The sentence: "Not enough free GPU memory for this size: it
+needs about 4.2 GB and 3.0 GB is free (other programs are using 4.8 GB). Close programs that use the GPU, or try
+2880 × 2160 or smaller." Render stayed on, and the next render ended `done` with no texture shrunk. The batch window's
+line, on two lines of its 32 px height: "…: too large for this GPU: this size needs about 2.7 GB of GPU memory and the
+GPU has 2.0 GB. 3032 × 2274 or smaller fits."
 
 #### `m3_check.py`
 
-(Task 14b: the outcome, textures shrunk, the renderer's peak working set, the other M3 figures and the duration)
+Default run, 25 Dec: **exit 1** in 1,150 s (in use before 966 MiB). `GpuPhotoWinTest` 9 of 9, `OutOfMemoryWinTest` 1 of 1,
+`TooLargeWinTest` 3 of 3; `StopLargeWinTest` 3 of 4 (above); `RendererClientWinTest` 6 of 7. A first try on 24 Dec was cut
+off during `GpuPhotoWinTest` when Claude's session ended, and is not counted.
+
+- **`RendererClientWinTest` `AC_06_1`: largest gap between frames 1.088 s, over TH-04's 1 s** (gaps 0.877, 0.989,
+  1.088, 0.976, 0.990, 0.830 s; Example7's Standard). Run again alone (in use before 1,632 MiB): **1.060 s**, again over
+  (0.977, 0.988, 1.060, 1.013, 0.981, 1.001, 0.956 s). Phase 2 measured 0.69 to 0.83 s. `win_e2e.py`'s scene gave 0.73 s.
+- Hog (48 textures of 8192 x 8192): outcome `fitted`, `done`; 28 of 48 shrunk, the largest from 8192 to 4096 px, 4,032
+  MB saved, 28 shrink lines; predicted 6,205 MB, measured 6,214 MB above 897 in use; VRAM peak 7,111 MiB. Renderer's
+  peak working set 13,757,444,096 bytes (under `checks.hogUnshrunkPeakMB`, 23,142 MB; 1.42 times the textures' need).
+  45 s to the end; the controller said "Some textures were shrunk to fit in GPU memory (28 of 48; the largest from 8192
+  to 4096 px)."; the next render ended `done`.
+- Other figures: warm hello 0.84 s, device line 0.87 s, first frame 11.8 s (load 6.6 s), stop to finished 1.009 s, GPU
+  memory 879 MiB after hello, 2,261 peak, 879 after the stop; crash detected in 0.14 s; re-tone 0.40 s; close-while-
+  rendering idle in 1.01 s (limit 6.4 s).
 
 #### `m3_check.py --golden`
 
-(Task 14b: the golden homes' renders and `texturesReduced`)
+25 Dec, exit 0 in 144 s (in use before 1,451 MiB): all four golden homes, twice each. `texturesReduced` was null for every
+home (AC-22-2), and every second render reused the scene (AC-40-1, AC-40-2).
+
+| Home | Load | First preview | Total | Second render: load / first preview / total | Largest gap | VRAM peak | Predicted / measured GPU memory |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Example7 | 6.55 s | 15.4 s | 23.2 s | 0.44 / 8.2 / 14.1 s | 1.04 s | 2,870 MiB | 1,407 / 1,382 MB |
+| Modern flat | 5.84 s | 13.0 s | 20.6 s | 0.38 / 5.3 / 12.9 s | 0.81 s | 2,823 MiB | 1,361 / 1,358 MB |
+| Tiny flat | 3.70 s | 11.2 s | 20.1 s | 0.25 / 4.9 / 14.2 s | 0.93 s | 2,733 MiB | 1,246 / 1,268 MB |
+| Alps Hotel | 6.41 s | 14.6 s | 17.4 s | 0.59 / 7.6 / 10.2 s | 0.65 s | 2,781 MiB | 1,334 / 1,316 MB |
+
+Example7's largest gap, 1.04 s, is also over TH-04; this run does not judge it.
+
+**A first preview at 4096 x 3072**, which no test records: the installed renderer's CLI, Standard, on a copy of the
+Example7 package of 25 Nov with its image size changed (in use before 1,731 MiB). Loading ended at 14.3 s after the
+process started, the first frame came at **90.5 s** (16 samples), the next at 131.3 and 144.8 s, `finishing` at 144.8 s,
+`done` at 173.8 s. GPU Photo adds the export before that.
 
 #### Other Windows tests
 
-(Task 14b: `Plan2ChecklistWinTest`, `GpuPhotoWinTest`, `GpuPhotoDialogWinTest` and `PointsOfViewDialogWinTest`)
+25 Dec:
+
+- `Plan2ChecklistWinTest`: exit 1 in 194 s (in use before 1,458 MiB): the 5 ceiling-light rules of BL-200, pre-existing,
+  and nothing else.
+- `GpuPhotoWinTest`: 8 of 9 in 153 s (1,482 MiB): `AC_09_1`'s "the killed renderer is gone", the known flake BL-125 (the
+  crash was shown in 0.15 s). Run once more: 9 of 9, exit 0, 152 s (1,554 MiB).
+- `GpuPhotoDialogWinTest`: 19 of 19, 91 s (1,482 MiB).
+- `PointsOfViewDialogWinTest`: 8 of 8, 10 s (1,509 MiB).
+- The renderer's `gpu`-marked tests in WSL (`pytest render-core/tests -m gpu`): 7 passed, 1,405 deselected, 11 s
+  (1,449 MiB).
 
 ## Suhayb's checklist (P3-3)
 
 What a test or script covers is not in your steps: the size line in both windows is `TooLargeWinTest`; Stop at
 4096 × 3072 and its image are `StopLargeWinTest`; the hog package (48 textures of 8192 × 8192; it is a package, not a
-home, so GPU Photo cannot open it) is rendered by Claude with the CLI, who reads `texturesReduced` in its `done` line and
-the shrink lines in `renderer.log` (Task 14b: what the hog render showed). Your steps are the plugin install, the one run
+home, so GPU Photo cannot open it) is rendered by `OutOfMemoryWinTest` in Claude's M3 check: on 25 Dec 28 of its 48
+textures were shrunk (the largest from 8192 to 4096 px) and the render ended well. Your steps are the plugin install, the one run
 that needs a driver setting, and a look at GPU Photo itself.
 
 Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Start → type `cmd` → Enter) and for
 **PowerShell** (Start → type `powershell` → Enter); use either. Claude installs renderer 0.13.0 and builds the plugin
-before you start (Task 14b: the date they were installed and built). You run these steps before the branch
+before you start (done on 24 Dec 2026). You run these steps before the branch
 `p3-3-crash-vram` is merged, so the commands take the plugin from the branch's own folder,
 `repos\sh3d\.claude\worktrees\p3-3-crash-vram`. Close games and other programs that use the GPU before you start. Claude
 asks you each verdict below as a multiple-choice question; where no letter fits, say so in a few words, or send a
@@ -996,7 +1075,7 @@ screenshot.
    4. In the file name box paste `%LOCALAPPDATA%\Sunroom\renderer\python\python.exe` and click **Open**.
    5. In the list of settings find **CUDA - Sysmem Fallback Policy**, choose **Prefer No Sysmem Fallback** and click
       **Apply**.
-   6. Tell Claude. Claude runs `plugin/tools/m3_check.py --driver-fail`: (Task 14b: how long it takes). No window
+   6. Tell Claude. Claude runs `plugin/tools/m3_check.py --driver-fail` (not run yet, so how long it takes is not measured). No window
       opens; leave the PC alone until Claude says it is done. If the setting is not on, the render holds about
       22 GB of the PC's memory and Windows becomes very slow until it ends.
    7. When Claude says it is done, go back to the same place (**Manage 3D settings → Program Settings**, pick
@@ -1020,7 +1099,7 @@ screenshot.
       - c) something else (write it)
 
    2. Type `4096` as the width (the height becomes 3072), choose **Standard**, click **Render** and wait for the first
-      preview: at this size it takes one to two minutes (Task 14b: the first preview's time at 4096 × 3072). Click
+      preview: at this size it takes one to two minutes (measured: 90 s after the renderer started). Click
       **Stop** as soon as it shows. If "Finishing…" appears before you press Stop, that is not a fail (Standard halts at
       120 s and Stop is then off): when it is done, click **Render** again and press **Stop** sooner, as soon as the
       first preview shows.

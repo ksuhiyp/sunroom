@@ -764,7 +764,17 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 - **The TH-04 margin is thin.** The largest gap between previews was 0.76 to 0.80 s in M1 (the fixture room,
   four runs) and 0.77 to 0.88 s in M3 (Example7 at Standard through the plugin's client, four runs; 0.879 s in the
   final run), against the 1 s limit, at 1024 x 768 on the RTX 3070 Ti. A larger image, a slower GPU or a busy disk can exceed it; the
-  client should add no delay of its own between receiving a `frame` and showing it.
+  client should add no delay of its own between receiving a `frame` and showing it. With renderer 0.13.0 (25 Dec
+  2026) it was exceeded: 1.088 and 1.060 s for Example7 at Standard in two runs (`RendererClientWinTest` `AC_06_1`),
+  and 1.04 s in its golden render.
+- **Stop and finish at large sizes** (renderer 0.13.0, RTX 3070 Ti, 24 and 25 Dec 2026, two runs each;
+  `docs/phase3-log.md`, “P3-3” → “Windows results”). `stop` to `stopping` at 4096 x 3072: 0.90 to 1.43 s; at the
+  largest size that fits (5760 x 4320 and 5600 x 4200): **2.364 and 2.444 s, over TH-05**, with no kill (sent back to
+  the stop path). A stop 1 s into a warm start at 1024 x 768 reached `stopping` after 2.2 and 2.4 s. `stopping` to
+  `done`: 11.7 to 13.0 s at 4096 x 3072, 23.3 and 23.9 s at the largest size, about 0.5 s at 1024 x 768. GPU memory
+  was back within 100 MB of its level before the job 1.0 to 2.2 s after `stopping`. Draft at 4096 x 3072 reaches its
+  30 s halt before any preview (no `frame`, `samples` 0; `finishing` about 48 s after the job began, `done` 31 s later);
+  Standard's first `frame` there came 90 s after the renderer started.
 - **OptiX** is on under native Windows (`hello.optix` true) and off in WSL.
 - **First preview.** About 2.2 to 2.4 s after `render` for the 1024 x 768 fixture on a warm GPU (the first
   sample comes at 1.8 to 2.0 s); there is no `frame` before it.

@@ -8,15 +8,17 @@ package is parsed, between textures, between primitives), before it creates the 
 the render loop. Events go to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last one,
 `done` or `error`, instead of emitting it.
 
-Stop and finish (P3-3, AC-07-1, BL-028; design 2026-12-23 section 5.6). A stop that ends rendering: the job reads its
-samples, halts the session (Stop()), sends `stopping`, copies the outputs its stopped images are made from (FilmCopy)
+Stop and finish (P3-3, AC-07-1, BL-028; design 2026-12-23 section 5.6). A stop that ends rendering: the job keeps the
+render loop's last sample count (no poll before the halt: ruling R34, a poll takes up to 0.72 s at 27 MP), halts the
+session (Stop()), sends `stopping`, copies the outputs its stopped images are made from (FilmCopy)
 and saves final.exr, closes the session, which gives the GPU's memory back, and only then writes final.npz and final.png
 from the copy (D3's order B, docs/phase3-log.md: Stop() alone keeps about 285 MiB until the session is closed, so the
 copy comes first). A job that reaches its halt sends `finishing`, then denoises and writes from the live film as before; a
 stop from then on changes nothing (the job ends `done`, not stopped). Previews are made on a worker thread (ruling R10;
 D4: a preview's tone, sky layers, meter and PNG write each take from 2 to 10 s at 4096 x 3072 and more): the render loop
 copies the outputs a preview reads (FilmCopy; it checks for a stop between two reads), hands the copy over and polls on,
-so it sees a stop within _POLL_S plus at most one output read (0.6 s measured at 33.9 MP, D4). The worker checks for a
+so it sees a stop within _POLL_S plus at most the step it is in: one output read (0.6 s measured at 33.9 MP, D4) or one
+poll (UpdateStats: 0.59 to 0.72 s at 27 to 34 MP, D4's stop -> Stop() marks). The worker checks for a
 stop or the end of rendering between its steps and abandons its preview then; preview.png is replaced, and the frame
 sent, only for a complete preview, under a lock the loop takes when rendering ends, so no frame follows `stopping` or
 `finishing`. At a halt the loop starts no new preview once a frame has gone out, so `finishing` follows the halt at once,
@@ -563,13 +565,17 @@ class RenderJob:
                     start_s = rendering_since - began
                     if not preparing:
                         self._status("rendering")
-                    first_sample_s, stopped = self._render(lux.session, halts, preparing, folder / "preview.png",
-                                                           tonemap, began, rendering_since, log)
+                    first_sample_s, stopped, samples = self._render(lux.session, halts, preparing,
+                                                                    folder / "preview.png", tonemap, began,
+                                                                    rendering_since, log)
                     if vram:
                         vram.stop()  # its last sample now, while the session holds its memory; not waited for (R24)
                     if not stopped:
                         self._status("finishing")  # BL-028: a stop from now on changes nothing
-                    samples = _poll(lux.session)[0]
+                        samples = _poll(lux.session)[0]
+                    # a stopped job keeps the loop's last count and halts at once: a poll (UpdateStats) took 0.59 to
+                    # 0.72 s at 27 to 34 MP (D4's stop -> Stop() marks), which `stopping` no longer waits for (ruling
+                    # R34); a poll after Stop() would give the last poll's count too (checked on LuxCore's CPU engine)
                     render_s = time.monotonic() - began
                     lux.session.Stop()
                     if stopped:
@@ -818,15 +824,17 @@ class RenderJob:
         return settings
 
     def _render(self, session, halts: _Halts, preparing: bool, preview: Path, tonemap: str, began: float,
-                rendering_since: float, log: TextIO) -> tuple[float | None, bool]:
+                rendering_since: float, log: TextIO) -> tuple[float | None, bool, int]:
         """Polls until a halt or stop(), starting a preview at least every TH-04 once samples exist; after
         `preparing-gpu`, the first finished pass sends `rendering`. Returns (seconds from start to the first sample, or
-        None; whether stop() ended it). `began` is when Start() was called; `rendering_since` when it returned, from
-        which the time halt and `progress` count (R-T7d). The sample halt is LuxCore's.
+        None; whether stop() ended it; the samples per pixel of the last poll, 0 before the first). `began` is when
+        Start() was called; `rendering_since` when it returned, from which the time halt and `progress` count (R-T7d).
+        The sample halt is LuxCore's.
 
         A preview is made in two parts (ruling R10): here the loop copies the outputs it reads (_start_preview; a stop
         seen between two reads drops it), and the preview worker tones and writes it and sends its frame (_write_preview)
-        while the loop polls on, so a stop is seen within _POLL_S plus one output read, whatever the preview costs. One
+        while the loop polls on, so a stop is seen within _POLL_S plus one output read or one poll, whatever the preview
+        costs. One
         preview at a time: the next starts once the last is done, early enough that the poll cycle it waits for, its own
         poll, the copy and the worker's tone and PNG write still end within TH-04 of the previous frame when they can
         (each takes a few tenths of a second at 1024 x 768: UpdateStats() sometimes runs LuxCore's noise estimation; at
@@ -838,6 +846,7 @@ class RenderJob:
         (_drop_preview), and the next is tried TH-04 later; any other error on the worker ends the job, as one here does."""
         th04 = self._config.thresholds["TH-04"]["value"]
         first_sample_s = None
+        samples = 0
         slowest = 0.0  # longest poll so far
         try:
             while not self._stop.wait(_POLL_S):
@@ -866,8 +875,8 @@ class RenderJob:
                     while self._previewing() and not self._stop.is_set():  # the frames end before `finishing`
                         self._preview_thread.join(_POLL_S)
                     self._raise_preview_error()
-                    return first_sample_s, False
-            return first_sample_s, True
+                    return first_sample_s, False, samples
+            return first_sample_s, True, samples
         finally:
             with self._preview_lock:  # a frame being sent goes out first, and none after this
                 self._rendering_over.set()

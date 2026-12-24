@@ -3982,6 +3982,35 @@ def test_R25_a_stop_after_preparing_gpu_before_the_first_pass_sends_stopping(tmp
     assert not events.of("frame")
 
 
+def test_R34_a_stopped_job_halts_without_polling_first(tmp_path, probe, monkeypatch):
+    """Ruling R34 (P3-3 final review): once the render loop has seen the stop, the job calls Stop() with no poll before
+    it (a poll, UpdateStats, took 0.59 to 0.72 s at 27 to 34 MP: D4's stop -> Stop() marks), so `stopping` waits for
+    the step in progress and Stop() only. Its `samples` are the loop's last poll's: LuxCore's stats after Stop() are
+    those of the last poll too."""
+    jobs, events, calls = [], Events(), []
+
+    def answer(poll):
+        calls.append("poll")
+        if poll == 3:
+            jobs[0].stop()
+        return poll, False
+
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, answer)
+    session_class = pyluxcore.RenderSession
+
+    def stop(self):
+        calls.append("Stop")
+
+    monkeypatch.setattr(session_class, "Stop", stop)
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    assert calls[:4] == ["poll", "poll", "poll", "Stop"], calls
+    assert done["samples"] == 3
+    assert events.phases()[-1] == "stopping"
+
+
 def slow_previews(monkeypatch, seconds):
     """Every preview takes `seconds` more, before its own work, as a large image's do (D4: about 11 s at 12.6 MP)."""
     real = RenderJob._write_preview

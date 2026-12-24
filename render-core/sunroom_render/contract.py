@@ -75,6 +75,8 @@ def read_package(json_path: Path) -> RawPackage:
     glb_path = folder / render["gltf"]["uri"]  # the schema allows a bare file name only
     try:
         glb = glb_path.read_bytes()
+    except MemoryError:
+        raise  # the host's memory, not the package: the engine says `out-of-memory`
     except Exception as error:  # OSError, but also ValueError for a name the schema allows, e.g. "a\0.glb"
         raise ContractError(BAD_SCENE, f"cannot read {glb_path.name!r}: {error}") from error
     if hashlib.sha256(glb).hexdigest() != render["gltf"]["sha256"]:
@@ -85,6 +87,8 @@ def read_package(json_path: Path) -> RawPackage:
 def parse_package(raw: RawPackage) -> Package:
     try:
         gltf = parse_glb(raw.glb, raw.render["gltf"]["rootNode"])
+    except MemoryError:
+        raise  # as in read_package
     except Exception as error:
         # R8: whatever parse_glb raises (GlbError, KeyError, IndexError, ValueError with JSONDecodeError and
         # numpy's LinAlgError, TypeError and AttributeError from odd glTF JSON, ...) is damage in a file

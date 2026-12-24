@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """Render jobs: devices, frames, stop, final images, the CLI. CPU renders of tiny fixtures; one GPU test."""
+import errno
 import hashlib
 import io
 import json
@@ -18,11 +19,11 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import devices, engine, sky_colour, sky_layers, tone, vram_check
+from sunroom_render import contract, devices, engine, sky_colour, sky_layers, tone, vram_check
 from sunroom_render.__main__ import main
 from sunroom_render.config import Config, load_config, merge_overrides
 from sunroom_render.devices import DeviceInfo, Probe
-from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code
+from sunroom_render.engine import RenderJob, RenderRequest, _Halts, error_code, out_of_memory_kind
 from sunroom_render.glb import split_chunks
 from sunroom_render.lenses import FISHEYE_NOTE, camera_fov_deg, screen_window
 from sunroom_render.linear_image import LinearImage
@@ -1415,7 +1416,7 @@ def test_a_failure_while_rendering_keeps_the_scene_for_the_next_job(tmp_path, pr
         def Start(self):
             starts.append(1)
             if len(starts) == 1:
-                raise RuntimeError("CUDA error: out of memory")
+                raise RuntimeError("CUDA driver API error CUDA_ERROR_OUT_OF_MEMORY (code: 2): out of memory")
             super().Start()
 
     monkeypatch.setattr(pyluxcore, "RenderSession", FailingFirstStart)
@@ -3784,11 +3785,11 @@ def test_the_film_copy_is_released_after_its_last_read(tmp_path, probe, monkeypa
 def test_a_preview_the_host_has_no_memory_for_is_dropped_and_the_job_goes_on(tmp_path, probe, monkeypatch, where):
     """Review IMPORTANT 1: a MemoryError while a preview is made, in the loop's copy of the film or on the preview worker
     (here in its tone), drops that preview, not the job, which rendered fine: one line in renderer.log, written past the
-    log's out-of-memory detector (which is for LuxCore's reports: this message says "out of memory", and the job is not
+    log's out-of-memory detector (which is for LuxCore's reports: this message holds CUDA's code, and the job is not
     ended `out-of-memory`), and the next preview, tried TH-04 later, sends the first frame. The job renders on, here
     until a stop."""
     jobs, failed, frames = [], [], []
-    message = "out of memory (stand-in)"
+    message = "CUDA_ERROR_OUT_OF_MEMORY (stand-in)"
     if where == "copy":
         real_of = engine.FilmCopy.of
 
@@ -4006,3 +4007,85 @@ def test_BL_028_a_job_with_no_frame_yet_makes_one_at_the_halt(tmp_path, probe, m
     assert done["type"] == "done" and done["stopped"] is False, done
     assert statuses_and_frames(events)[-3:] == ["rendering", "frame", "finishing"]
     assert len(events.of("frame")) == 1
+
+
+# ---- P3-3 Task 7: GPU and host out of memory told apart (BL-051) ----
+
+CUDA_OUT_OF_MEMORY = "CUDA driver API error CUDA_ERROR_OUT_OF_MEMORY (code: 2, file:x.cpp, line: 1): out of memory"
+
+
+@pytest.mark.parametrize("failure, kind, default", [
+    (MemoryError(), "host", "internal"),
+    (OSError(errno.ENOMEM, "Cannot allocate memory"), "host", "internal"),
+    (RuntimeError("std::bad_alloc"), "host", "internal"),
+    (RuntimeError(CUDA_OUT_OF_MEMORY), "gpu", "internal"),
+    (RuntimeError("clEnqueueNDRangeKernel: CL_MEM_OBJECT_ALLOCATION_FAILURE"), "gpu", "internal"),
+    (RuntimeError("clFinish: CL_OUT_OF_RESOURCES"), "gpu", "internal"),
+    (RuntimeError("cannot open C:/out of memory/wall.png"), None, "bad-scene"),
+    (RuntimeError("cannot open C:/out_of_memory/wall.png"), None, "bad-scene"),
+    (OSError(28, "No space left on device"), None, "internal"),
+])
+def test_BL_051_out_of_memory_is_told_apart(failure, kind, default):
+    assert out_of_memory_kind(failure) == kind
+    assert error_code(failure, default) == ("out-of-memory" if kind else default)
+
+
+@pytest.mark.parametrize("failure, code, memory", [
+    (MemoryError(), "out-of-memory", "host"),
+    (OSError(errno.ENOMEM, "Cannot allocate memory"), "out-of-memory", "host"),
+    (RuntimeError(CUDA_OUT_OF_MEMORY), "out-of-memory", "gpu"),
+    (RuntimeError("cannot open C:/out of memory/wall.png"), "bad-scene", None),
+    (OSError(28, "No space left on device"), "internal", None),
+])
+def test_BL_051_an_out_of_memory_build_says_whose_memory(tmp_path, probe, monkeypatch, failure, code, memory):
+    def build_scene(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(engine, "build_scene", build_scene)
+    result, _, _ = render(package(tmp_path / "job"), probe, device="cpu")
+    assert (result["type"], result["code"], result.get("memory")) == ("error", code, memory), result
+    assert ("memory" in result) == (memory is not None)
+
+
+@pytest.mark.parametrize("where", ["scene_fingerprint", "parse_glb", "read_package"])
+def test_BL_051_a_memory_error_at_any_step_of_the_load_is_the_hosts(tmp_path, probe, monkeypatch, where):
+    """While the package is read, fingerprinted or parsed: `out-of-memory` with `memory` "host", not `bad-scene`."""
+    path = package(tmp_path / "job")
+
+    def fail(*args, **kwargs):
+        raise MemoryError()
+
+    if where == "read_package":
+        monkeypatch.setattr(Path, "read_bytes", fail)
+    else:
+        monkeypatch.setattr(engine if where == "scene_fingerprint" else contract, where, fail)
+    result, _, _ = render(path, probe, device="cpu")
+    assert (result["type"], result["code"], result.get("memory")) == ("error", "out-of-memory", "host"), result
+
+
+def log_while_rendering(monkeypatch, line):
+    """LuxCore reports `line` as the render starts, as its render threads do."""
+    class Logging(pyluxcore.RenderSession):
+        def Start(self):
+            super().Start()
+            devices.luxcore_log(line)
+
+    monkeypatch.setattr(pyluxcore, "RenderSession", Logging)
+
+
+@pytest.mark.parametrize("line, memory", [
+    ("[LuxRays][1.0] CUDA_ERROR_OUT_OF_MEMORY while rendering", "gpu"),
+    ("[LuxRays][1.0] RenderThread error: std::bad_alloc", "host"),
+])
+def test_BL_051_a_log_line_ends_the_job_out_of_memory(tmp_path, probe, monkeypatch, line, memory):
+    log_while_rendering(monkeypatch, line)
+    result, _, _ = render(package(tmp_path / "job", LONG_RENDER), probe, stop_after_s=30, device="cpu",
+                          denoise=False)
+    assert (result["type"], result.get("code"), result.get("memory")) == ("error", "out-of-memory", memory), result
+    assert result["message"] == line
+
+
+def test_BL_051_a_log_line_with_a_path_that_says_out_of_memory_is_no_report(tmp_path, probe, monkeypatch):
+    log_while_rendering(monkeypatch, "[SDL][1.0] Reading texture: C:/out of memory/wall.png")
+    done, _, _ = render(package(tmp_path / "job"), probe, device="cpu", denoise=False)
+    assert done["type"] == "done" and done["stopped"] is False, done

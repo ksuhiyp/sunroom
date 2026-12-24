@@ -98,9 +98,11 @@ returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(
 compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image. A package with the
 sun off takes `render.nightSampleFactor` times the preset's samples and time (night_halts; 1 is off).
 """
+import errno
 import json
 import math
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -163,7 +165,7 @@ class RenderRequest:
 
 class JobError(Exception):
     """Ends a job with a protocol `error`; `code` is the protocol error code, `fields` the error's extra fields (those
-    of `too-large`, protocol section 4)."""
+    of `too-large` and `out-of-memory`, protocol section 3.5)."""
 
     def __init__(self, code: str, message: str, fields: dict | None = None):
         super().__init__(message)
@@ -172,14 +174,51 @@ class JobError(Exception):
         self.fields = dict(fields or {})
 
 
+# What says in a message that the GPU ran out of memory, never a bare "out of memory": a file path can hold that. The
+# CUDA and OpenCL error names, as LuxCore 2.10.1 puts them in its exceptions and log lines (BL-051; out_of_memory_kind)
+GPU_OUT_OF_MEMORY = (re.compile("CUDA_ERROR_OUT_OF_MEMORY"), re.compile("CL_MEM_OBJECT_ALLOCATION_FAILURE"),
+                     re.compile("CL_OUT_OF_RESOURCES"))
+
+
+def out_of_memory_kind(error: BaseException) -> str | None:
+    """Whose memory ran out, as `error.memory` says it (protocol section 4): "host", "gpu", or None for an error that
+    is not about memory.
+
+    "host": a `MemoryError`, an `OSError` with `ENOMEM`, or a message holding C++'s `std::bad_alloc`. "gpu": a message
+    matching GPU_OUT_OF_MEMORY:
+    - `CUDA_ERROR_OUT_OF_MEMORY`: not in LuxCore's binary; the driver names it (`cuGetErrorName`) inside LuxCore's
+      "CUDA driver API error <name> (code: ...)";
+    - `CL_MEM_OBJECT_ALLOCATION_FAILURE`, `CL_OUT_OF_RESOURCES`: in LuxCore's table of OpenCL error names, found by
+      `strings` on the installed `pyluxcore.pyd` (and on the Linux `pyluxcore*.so`).
+    `strings` found no out-of-GPU-memory sentence of LuxCore's own in either. Left out on purpose: "Out of memory"
+    beside "CUDA NVRTC error" (the kernel compiler, which runs on the host, and a bare wording), and "buffer is too big
+    for ... device", a warning after which LuxCore goes on."""
+    if isinstance(error, MemoryError) or (isinstance(error, OSError) and error.errno == errno.ENOMEM):
+        return "host"
+    return _memory_named_in(str(error))
+
+
+def _memory_named_in(text: str) -> str | None:
+    """out_of_memory_kind of a message alone: an exception's, or a LuxCore log line."""
+    if any(pattern.search(text) for pattern in GPU_OUT_OF_MEMORY):
+        return "gpu"
+    return "host" if "std::bad_alloc" in text else None
+
+
 def error_code(error: BaseException, default: str) -> str:
-    """`out-of-memory` for an error that says so (CUDA says "out of memory" and CUDA_ERROR_OUT_OF_MEMORY), else
-    `default`."""
-    return "out-of-memory" if isinstance(error, MemoryError) or _says_out_of_memory(str(error)) else default
+    """`out-of-memory` for an error that is about memory (out_of_memory_kind), else `default`."""
+    return "out-of-memory" if out_of_memory_kind(error) else default
 
 
-def _says_out_of_memory(text: str) -> bool:
-    return "out of memory" in text.lower().replace("_", " ")
+def _memory_fields(error: BaseException) -> dict:
+    """The fields an `out-of-memory` error adds (`memory`); none for any other error."""
+    kind = out_of_memory_kind(error)
+    return {"memory": kind} if kind else {}
+
+
+def _job_error(error: BaseException, default: str, message: str) -> JobError:
+    """The JobError of a caught exception: `default`'s code, or `out-of-memory` with whose memory it was."""
+    return JobError(error_code(error, default), message, _memory_fields(error))
 
 
 @dataclass(frozen=True)
@@ -346,7 +385,7 @@ class RenderJob:
         self._probe = probe
         self._cache = SceneCache() if cache is None else cache
         self._stop = threading.Event()
-        self._out_of_memory: str | None = None  # a LuxCore log line reporting it; set on LuxCore's threads
+        self._out_of_memory: tuple[str, str] | None = None  # (a LuxCore log line reporting it, whose memory); LuxCore threads
         self._started = time.monotonic()
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
@@ -417,7 +456,7 @@ class RenderJob:
         except JobError as error:
             return _error(error.code, error.message, **error.fields)
         except Exception as error:
-            return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}")
+            return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}", **_memory_fields(error))
 
     def _run(self) -> dict:
         devices.init_luxcore()
@@ -578,8 +617,8 @@ class RenderJob:
         except Exception as error:
             # R8, as for parse_package: the hash matched, so whatever breaks on the `.glb` is damage in the package;
             # running out of memory on a huge one is told apart
-            raise JobError(error_code(error, BAD_SCENE), f"{raw.render['gltf']['uri']} cannot be read: "
-                                                         f"{type(error).__name__}: {error}") from error
+            raise _job_error(error, BAD_SCENE, f"{raw.render['gltf']['uri']} cannot be read: "
+                                              f"{type(error).__name__}: {error}") from error
 
     def _fit(self, raw: RawPackage, json_path: Path, gpu: tuple[str, str] | None, denoise: bool, width: int,
              height: int, log: TextIO) -> _Fit:
@@ -592,8 +631,8 @@ class RenderJob:
         try:
             scan = vram_check.scan_package(raw, denoise, model.texture_bytes_per_texel)
         except Exception as error:  # R8, as for the fingerprint: a `.glb` whose hash matched but cannot be read
-            raise JobError(error_code(error, BAD_SCENE), f"{raw.render['gltf']['uri']} cannot be read: "
-                                                         f"{type(error).__name__}: {error}") from error
+            raise _job_error(error, BAD_SCENE, f"{raw.render['gltf']['uri']} cannot be read: "
+                                              f"{type(error).__name__}: {error}") from error
         fit = self._check_memory(model, scan, width, height, log) if gpu else _Fit(NOTHING_SHRUNK, scan, 0.0)
         texture_bytes = sum(texture.bytes_at(fit.plan.halved(texture.index)) for texture in scan.textures)
         package_mb = (json_path.stat().st_size + len(raw.glb)) / vram_check.MIB
@@ -650,7 +689,7 @@ class RenderJob:
             try:
                 apply_camera(lux.scene, raw.render)
             except Exception as error:  # what LuxCore rejects in the package's camera, as when the scene is built
-                raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
+                raise _job_error(error, BAD_SCENE, f"{type(error).__name__}: {error}") from error
             self._status("reusing", stopWithin_s=_round(stop_within_s))
             return stats, True
         self._cache.clear()
@@ -670,7 +709,7 @@ class RenderJob:
             # An OSError here is the disk (full, a file locked by antivirus), not the package. Running out of memory
             # is told apart first, whatever the exception class
             default = "internal" if isinstance(error, OSError) else BAD_SCENE
-            raise JobError(error_code(error, default), f"{type(error).__name__}: {error}") from error
+            raise _job_error(error, default, f"{type(error).__name__}: {error}") from error
         self._cache.keep(fingerprint, plan, lux.scene, stats)
         return stats, False
 
@@ -806,7 +845,8 @@ class RenderJob:
                 rendered_s = polled - rendering_since
                 halted = done or (halts.time_s is not None and rendered_s >= halts.time_s)
                 if self._out_of_memory:
-                    raise JobError("out-of-memory", self._out_of_memory)
+                    line, memory = self._out_of_memory
+                    raise JobError("out-of-memory", line, {"memory": memory})
                 if samples > 0:
                     if first_sample_s is None:
                         first_sample_s = polled - began
@@ -1114,8 +1154,9 @@ class RenderJob:
     def _log(self, file: TextIO, message: str) -> None:
         """Log sink of the job, called on LuxCore's threads: renderer.log, and out-of-memory reports."""
         file.write(message if message.endswith("\n") else message + "\n")
-        if _says_out_of_memory(message):
-            self._out_of_memory = message.strip()
+        memory = _memory_named_in(message)
+        if memory:
+            self._out_of_memory = message.strip(), memory
 
     def _status(self, phase: str, **fields) -> None:
         self._emit({"type": "status", "phase": phase, "elapsed_s": self._elapsed(), **fields})

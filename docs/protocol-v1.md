@@ -68,7 +68,8 @@ smaller textures has them halved in the renderer's own copy (§7) and says so in
 scene is reused only for an equal texture plan (§7.1); the first status carries `stopWithin_s` (§3.2); two statuses,
 `stopping` (a stop has halted the session; the stopped images follow) and `finishing` (the job reached its halt; a stop
 from then on changes nothing), with previews made off the render loop, so that their tone and PNG write never keep a
-stop waiting (§3.2, §3.3, §6); and two test switches (§9).
+stop waiting (§3.2, §3.3, §6); an `out-of-memory` error says whose memory ran
+out, `memory` (§3.5, §4); and two test switches (§9).
 
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
@@ -344,6 +345,16 @@ MiB free:
 {"type": "error", "code": "too-large", "message": "the job needs 8300 MB of GPU memory and 6656 MB is free (1210 MB in use by other programs): 7120 x 5340 would fit", "needMB": 8300, "freeMB": 6656, "othersMB": 1210, "fits": {"width": 7120, "height": 5340}, "part": "image"}
 ```
 
+`out-of-memory` (Phase 3 Plan 3, BL-051) has one more field, always present:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `memory` | string | whose memory ran out: `"gpu"` or `"host"` (the computer's); the client builds its sentence from it (§4) |
+
+```json
+{"type": "error", "code": "out-of-memory", "message": "MemoryError: ", "memory": "host"}
+```
+
 **Errors carry no job id.** Whether an `error` ends the job in flight depends on its code (§4).
 
 ### 3.6 `toned`
@@ -377,7 +388,7 @@ same stdout lock as every other message, so it may come after messages the rende
 
 | Code | When | Ends the job in flight? |
 | --- | --- | --- |
-| `out-of-memory` | CUDA or host memory ran out: an exception that says "out of memory" (CUDA says `CUDA_ERROR_OUT_OF_MEMORY`), a `MemoryError`, or a LuxCore log line reporting it while rendering (render threads only log). Also during scene building and while the `.glb` is fingerprinted | Yes. The job's LuxCore objects are released; the process stays up |
+| `out-of-memory` | the GPU's or the host's memory ran out, told apart in `memory` (§3.5). `"host"`: a `MemoryError`, an `OSError` with `ENOMEM`, or a message holding `std::bad_alloc`. `"gpu"`: a message holding `CUDA_ERROR_OUT_OF_MEMORY`, `CL_MEM_OBJECT_ALLOCATION_FAILURE` or `CL_OUT_OF_RESOURCES`. A message is an exception's or a LuxCore log line's while rendering (render threads only log). The words "out of memory" alone say nothing: a file path can hold them. Also during scene building and while the package is read and fingerprinted. A preview the host has no memory for is dropped, not the job (§3.3) | Yes. The job's LuxCore objects are released; the process stays up |
 | `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
 | `too-large` | Phase 3 Plan 3: a GPU job cannot fit in the GPU memory free now, even with every texture halved down to its floor (design §5.4). Checked after the package is read and fingerprinted and before any status, so no status is sent, nothing is built and the kept scene (§7.1) stays as it was; `renderer.log` has the check's figures. Its fields: §3.5. A CPU job is never checked, so never refused; `SUNROOM_TEST_NO_VRAM_CHECK` turns the check off (§9) | Yes (the job ends before anything is loaded; the process stays) |
 | `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read (its arrays disagree included: a NORMAL or TEXCOORD_0 count other than POSITION's, an index past the last vertex); LuxCore or the scene builder rejects the scene, or the camera applied to a kept scene (an `OSError` while building it is not this: see `internal`) | Yes |
@@ -666,7 +677,10 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 8. **Read `preview.png` and `final.png` briefly** and close them (§3.3, §7).
    *Met by* `GpuPhotoController.decodeFrame()` and `loadFinal()`: `ImageIO.read(File)` on the worker thread, which
    closes the file at once; Save writes the image held in memory and never opens the job's files.
-9. **On SH3D exit** send `bye` (or close stdin) and kill the tree if the process has not exited in time.
+9. **Say whose memory ran out** (Phase 3 Plan 3): on `out-of-memory` read `memory` (§3.5) and tell the user about the
+   GPU's memory or the computer's; treat a missing one (a renderer older than 0.13.0) as unknown.
+   The plugin's part is P3-3's later tasks.
+10. **On SH3D exit** send `bye` (or close stdin) and kill the tree if the process has not exited in time.
    *Met by* the shutdown hook that `RendererClient.session()` registers: `close()` sends `bye` and kills the
    process if it has not exited within TH-05 (plan ruling “Process”). Closing a home or its dialog stops that
    home's job only; the renderer stays for the session.

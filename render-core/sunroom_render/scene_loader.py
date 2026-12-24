@@ -202,8 +202,13 @@ def _write_halved(data: bytes, file: Path, halvings: int, bytes_per_texel: dict[
             smaller = image.convert("I").reduce(factor).convert("I;16")
         else:
             mode = _averaging_mode(image)
-            smaller = (image if mode == image.mode else image.convert(mode)).reduce(factor)
-            smaller.info.pop("transparency", None)  # it is in the alpha channel now
+            averaged = image if mode == image.mode else image.convert(mode)
+            # each band by itself: `reduce` on RGBA or LA premultiplies, which loses the colour under a low alpha, and an
+            # opaque material (G4: a wall, a floor) shows that colour
+            smaller = Image.merge(mode, [band.reduce(factor) for band in averaged.split()])
+            # a tRNS key is in the alpha channel now; a CMYK profile is invalid in the RGB copy (ruling R20)
+            dropped = ("transparency", "icc_profile") if image.mode == "CMYK" else ("transparency",)
+            smaller.info = {key: value for key, value in image.info.items() if key not in dropped}
         smaller.save(file, "PNG")
         return image.size, smaller.size, per_texel
 

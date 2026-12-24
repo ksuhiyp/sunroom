@@ -266,6 +266,16 @@ def encoded(image, format="PNG", **options):
     return buffer.getvalue()
 
 
+def palette(colour):
+    """A 64 x 32 palette image of one colour."""
+    image = Image.new("P", (64, 32), 0)
+    image.putpalette(colour)
+    return image
+
+
+CMYK_PROFILE = b"a CMYK profile"  # its bytes are never read here: only whether the shrunk copy keeps them
+
+
 def build_planned(tmp_path, texture, plan, name=None):
     """The fixture package with `texture` (encoded bytes) on its floor, built under `plan`; `name` is the image's."""
     package = load_package(fixturegen.make_package(tmp_path / "package", texture=texture))
@@ -323,24 +333,53 @@ def test_AC_22_1_the_alpha_map_is_cut_from_the_shrunk_file(tmp_path, mode):
 
 @pytest.mark.parametrize("data, mode, pixel", [
     (encoded(Image.new("L", (64, 32), 90)), "L", 90),
-    (encoded(Image.new("LA", (64, 32), (90, 255))), "LA", (90, 255)),
+    (encoded(Image.new("LA", (64, 32), (90, 128))), "LA", (90, 128)),
     (encoded(Image.new("RGBA", (64, 32), (200, 100, 50, 128))), "RGBA", None),
     (encoded(Image.new("I;16", (64, 32), 40000)), "I;16", 40000),
-    (encoded(Image.new("CMYK", (64, 32), (0, 0, 0, 0)), "JPEG"), "RGB", (255, 255, 255)),
+    (encoded(Image.new("CMYK", (64, 32), (0, 0, 0, 0)), "JPEG", icc_profile=CMYK_PROFILE), "RGB", (255, 255, 255)),
     # modes `Image.reduce` refuses, or whose transparency key an average would break
     (encoded(Image.new("P", (64, 32), 0)), "RGB", (0, 0, 0)),
-    (encoded(Image.new("P", (64, 32), 0), transparency=0), "RGBA", (0, 0, 0, 0)),
+    (encoded(palette((200, 100, 50)), transparency=0), "RGBA", (200, 100, 50, 0)),
     (encoded(Image.new("1", (64, 32), 1)), "L", 255),
-    (encoded(Image.new("L", (64, 32), 90), transparency=90), "LA", (0, 0)),
-    (encoded(Image.new("RGB", (64, 32), (1, 2, 3)), transparency=(1, 2, 3)), "RGBA", (0, 0, 0, 0)),
-], ids=["L", "LA", "RGBA", "I16", "CMYK", "P", "P-tRNS", "1", "L-tRNS", "RGB-tRNS"])
+    (encoded(Image.new("L", (64, 32), 90), transparency=90), "LA", (90, 0)),
+    (encoded(Image.new("RGB", (64, 32), (1, 2, 3)), transparency=(1, 2, 3)), "RGBA", (1, 2, 3, 0)),
+    # a wall or floor is OPAQUE (G4) even where its texture's alpha is not 255: the colour under it stays
+    (encoded(Image.new("RGBA", (64, 32), (200, 100, 50, 0))), "RGBA", (200, 100, 50, 0)),
+    (encoded(Image.new("RGBA", (64, 32), (200, 100, 50, 3))), "RGBA", (200, 100, 50, 3)),
+    (encoded(Image.new("LA", (64, 32), (90, 0))), "LA", (90, 0)),
+], ids=["L", "LA", "RGBA", "I16", "CMYK", "P", "P-tRNS", "1", "L-tRNS", "RGB-tRNS", "RGBA-alpha0", "RGBA-alpha3",
+        "LA-alpha0"])
 def test_AC_22_1_each_image_mode_shrinks_readably(tmp_path, data, mode, pixel):
     build_planned(tmp_path, data, vram_check.TexturePlan(((0, 1),)))
     with Image.open(tmp_path / "work" / "lux" / "texture_0.png") as written:
         written.load()
+        assert "icc_profile" not in written.info
         assert (written.mode, written.size) == (mode, (32, 16))
         if pixel is not None:
             assert written.getpixel((0, 0)) == pixel
+
+
+@pytest.mark.parametrize("data", [
+    encoded(Image.new("I;16", (64, 32), 40000)),
+    encoded(Image.new("CMYK", (64, 32), (0, 200, 200, 0)), "JPEG", icc_profile=CMYK_PROFILE),
+    encoded(palette((200, 100, 50)), transparency=0),
+    encoded(Image.new("RGBA", (64, 32), (200, 100, 50, 0))),
+    encoded(Image.new("LA", (64, 32), (90, 128))),
+], ids=["I16", "CMYK", "P-tRNS", "RGBA", "LA"])
+def test_AC_22_1_luxcore_reads_a_shrunk_texture_as_it_reads_the_full_one(tmp_path, data):
+    """A wall of one flat texture, rendered from the package's file and from its halved copy: the same colour."""
+    reach = DISTANCE_M * math.tan(math.radians(fixturegen.HORIZONTAL_FOV_DEG) / 2)
+    package = wall_package(1.3 * reach, 1.3 * reach, 64, 64, data)
+    means = []
+    for name, plan in (("full", vram_check.NOTHING_SHRUNK), ("halved", vram_check.TexturePlan(((0, 1),)))):
+        work = tmp_path / name
+        scene, stats = build_scene(package, work, UNCAPPED, texture_plan=plan)
+        assert stats.notes == ()
+        file = Path(scene.ToProperties().Get("scene.textures.m0_tex.file").GetString())
+        assert file.parent == work / "lux" and (name == "full" or file.name == "texture_0.png")
+        means.append(render_rgb(package, work, scene=scene)[16:48, 16:48].mean(axis=(0, 1)))
+    assert means[0].max() > 0.05  # the texture is seen
+    assert means[1] == pytest.approx(means[0], abs=0.03)
 
 
 def test_the_texel_peak_is_measured_on_the_full_image(tmp_path):

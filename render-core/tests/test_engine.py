@@ -18,7 +18,7 @@ import pytest
 from PIL import Image
 
 import fixturegen
-from sunroom_render import devices, engine, sky_colour, sky_layers, tone
+from sunroom_render import devices, engine, sky_colour, sky_layers, tone, vram_check
 from sunroom_render.__main__ import main
 from sunroom_render.config import Config, load_config, merge_overrides
 from sunroom_render.devices import DeviceInfo, Probe
@@ -29,8 +29,9 @@ from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import STOP_GLASS_ID, UNLIT_ID
 from sunroom_render.scene_cache import SceneCache
 from sunroom_render import scene_loader
-from sunroom_render.scene_loader import SKY_MARKER_GROUP
+from sunroom_render.scene_loader import SKY_MARKER_GROUP, LoadStopped
 from sunroom_render.sky_colour import sky_colour_image
+from sunroom_render.vram_check import NOTHING_SHRUNK
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import clean_check  # noqa: E402  (gridPeak and speckles, as tools/clean_check.py measures them)
@@ -45,7 +46,7 @@ LONG_RENDER = {"haltSamples": None, "haltTime_s": 3600}  # never reached: the te
 VRAM_RELEASE_SLACK_MB = 100  # Ruling R5: after a job, VRAM is back within 100 MB of idle
 NO_GPU = Probe(luxcore=pyluxcore.Version(), devices=[], optix=False, notes=[])
 DONE_KEYS = {"type", "images", "stopped", "device", "deviceName", "samples", "times", "vramPeakMB", "notes",
-             "sceneReused", "exposure"}
+             "sceneReused", "exposure", "texturesReduced"}  # P3-3 adds the last
 TIMES_KEYS = {"load_s", "start_s", "firstSample_s", "render_s", "denoise_s"}
 EXPOSURE_KEYS = {"tonemap", "auto_EV", "exposure_EV", "whitePoint", "meter"}  # Plan 3 adds the last two
 FRAME_KEYS = {"type", "image", "seq", "samples", "target", "progress", "elapsed_s", "exposure_EV"}
@@ -300,14 +301,15 @@ def test_a_stop_between_textures_ends_loading(tmp_path, probe, monkeypatch):
     run_cpu(package(tmp_path / "other", sun=False), probe, cache)
     real = engine.build_scene
 
-    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture",
+                    texture_plan=NOTHING_SHRUNK):
         def stop_at_a_texture():
             checks.append(None)
             if len(checks) == STOP_AT_TEXTURE:
                 jobs[0].stop()
             return should_stop()
 
-        return real(pkg, work, config, should_stop=stop_at_a_texture)
+        return real(pkg, work, config, should_stop=stop_at_a_texture, texture_plan=texture_plan)
 
     monkeypatch.setattr(engine, "build_scene", build_scene)
     events = Events()
@@ -1223,7 +1225,8 @@ def test_unwritable_lux_folder_is_internal_not_bad_scene(tmp_path, probe):
     (ValueError("negative dimensions"), "bad-scene"),
 ])
 def test_build_scene_failures_map_to_their_error_code(tmp_path, probe, monkeypatch, failure, code):
-    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture",
+                    texture_plan=NOTHING_SHRUNK):
         raise failure
 
     monkeypatch.setattr(engine, "build_scene", build_scene)
@@ -1398,7 +1401,7 @@ def test_a_new_image_shape_reframes_the_kept_scene(tmp_path, probe):
         assert phases[0] == ("reusing" if index else "loading")
         with Image.open(done["images"]["png"]) as image:
             assert image.size == (width, height)
-        camera = cache.get(cache.fingerprint)[0].ToProperties()
+        camera = cache.get(cache.fingerprint, NOTHING_SHRUNK)[0].ToProperties()
         assert camera.Get("scene.camera.fieldofview").GetFloat() == pytest.approx(
             camera_fov_deg(fixturegen.HORIZONTAL_FOV_DEG, width, height), abs=FLOAT32_TOLERANCE)
         assert camera.Get("scene.camera.screenwindow").GetFloats() == pytest.approx(
@@ -1445,7 +1448,8 @@ def test_a_failed_build_leaves_the_shared_cache_empty(tmp_path, probe, monkeypat
     run_cpu(package(tmp_path / "kept"), probe, cache)
     assert cache.fingerprint is not None
 
-    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture"):
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture",
+                    texture_plan=NOTHING_SHRUNK):
         raise RuntimeError("Wrong triangle count")
 
     monkeypatch.setattr(engine, "build_scene", build_scene)
@@ -2895,7 +2899,7 @@ def test_BL_008_BL_001_a_panorama_with_glowing_glass_before_a_window_paints_the_
                                    width=64, height=32)
     done, events, _ = render(path, probe, device="cpu", denoise=False, cache=cache)
     assert done["type"] == "done" and done["notes"] == [], done
-    assert cache.get(cache.fingerprint)[1].sky_behind_glass is True
+    assert cache.get(cache.fingerprint, NOTHING_SHRUNK)[1].sky_behind_glass is True
     image = LinearImage.load(folder / "final.npz")
     layers = sky_layer_fields(image)
     assert all(layer is not None and np.isfinite(layer).all() for layer in layers.values()), [k for k, v in layers.items() if v is None]
@@ -3052,3 +3056,247 @@ def test_measure_npz_holds_glass_only_when_read(tmp_path):
     with np.load(tmp_path / "new.npz", allow_pickle=False) as new:
         assert sorted(new.files) == ["albedo", "direct", "emission", "glass", "indirect"]
         np.testing.assert_array_equal(new["glass"], glass)
+
+
+# ---- P3-3 (24 Dec 2026): a GPU job is checked against the GPU's memory before loading (AC-09-2, AC-22-1, AC-22-2) ----
+# A probe of one CUDA GPU of 4096 MiB, LuxCore listing the Windows PC's devices and nvidia-smi's readings monkeypatched,
+# so these GPU jobs run on any machine: a refusal ends before any status, and a job that passes the check is stopped
+# where its scene would be built (`run_to_the_build`), before any LuxCore session.
+
+GPU_MB = 4096
+GPU_4096 = Probe(luxcore=pyluxcore.Version(), devices=[DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", GPU_MB,
+                                                                   "560.94")], optix=False, notes=[])
+MODEL = vram_check.MemoryModel.of(TUNABLES)
+TOO_LARGE_KEYS = {"type", "code", "message", "needMB", "freeMB", "othersMB", "fits", "part"}
+HUGE = {"width": 8192, "height": 6144}  # 50 megapixels: no 4096 MiB GPU holds its film
+
+
+@pytest.fixture
+def fake_gpu(monkeypatch):
+    """`fake_gpu(used, free)`: GPU_4096 is a GPU job's device, and nvidia-smi says `used` MiB are in use and `free` are
+    free (None: it cannot answer). The test switches are off unless the test sets them."""
+    monkeypatch.setattr(pyluxcore, "GetOpenCLDeviceList", lambda: WINDOWS_DEVICE_LIST)
+    monkeypatch.delenv(engine.NO_VRAM_CHECK_ENV, raising=False)
+    monkeypatch.delenv(engine.VRAM_IN_USE_ENV, raising=False)
+
+    def readings(used, free):
+        monkeypatch.setattr(devices, "vram_used_mb", lambda: used)
+        monkeypatch.setattr(devices, "vram_free_mb", lambda: free)
+
+    return readings
+
+
+def run_to_the_build(path, probe, monkeypatch, cache=None, **request):
+    """One job of the package at `path`, stopped where build_scene would start, so a GPU job never reaches LuxCore.
+    Returns (its result, its Events, the texture plans build_scene was given)."""
+    jobs, plans = [], []
+
+    def build_scene(pkg, work, config, should_stop, light_groups=False, sky_light="picture",
+                    texture_plan=NOTHING_SHRUNK):
+        plans.append(texture_plan)
+        jobs[0].stop()
+        raise LoadStopped
+
+    monkeypatch.setattr(engine, "build_scene", build_scene)
+    events = Events()
+    jobs.append(RenderJob(RenderRequest(path, **request), events, CONFIG, probe, cache))
+    return jobs[0].run(), events, plans
+
+
+def expected_check(path, used, own, free, denoise=True):
+    """What vram_check.check says of the package at `path` on GPU_4096."""
+    raw = engine.read_package(path)
+    scan = vram_check.scan_package(raw, denoise, MODEL.texture_bytes_per_texel)
+    image = raw.render["image"]
+    return vram_check.check(MODEL, scan, image["width"], image["height"], GPU_MB, used, own, free), scan
+
+
+def assert_too_large(result, check, part):
+    assert (result["type"], result["code"]) == ("error", "too-large"), result
+    assert set(result) == TOO_LARGE_KEYS
+    assert result["part"] == part
+    assert result["needMB"] == math.floor(check.need_mb) and isinstance(result["needMB"], int)
+    assert result["freeMB"] == math.floor(check.free_mb) and isinstance(result["freeMB"], int)
+    assert result["othersMB"] == math.floor(check.others_mb) and isinstance(result["othersMB"], int)
+    fits = None if check.fits is None else {"width": check.fits[0], "height": check.fits[1]}
+    assert result["fits"] == fits
+    assert result["needMB"] > result["freeMB"]
+
+
+def test_AC_09_2_too_large_comes_before_any_status_with_its_fields(tmp_path, probe, monkeypatch, fake_gpu):
+    """A GPU job that cannot fit at its size is refused before it sends any status or builds anything: `error`
+    `too-large` with the need, the free memory, other programs' share and the size `vram_check.check` names; the scene
+    kept from the job before stays kept."""
+    cache = SceneCache()
+    run_cpu(package(tmp_path / "before"), probe, cache)
+    kept = cache.fingerprint
+    fake_gpu(used=0, free=None)
+    path = package(tmp_path / "job", **HUGE)
+    result, events, plans = run_to_the_build(path, GPU_4096, monkeypatch, cache, device="gpu")
+    check, _ = expected_check(path, used=0, own=0, free=None)
+    assert check.refused and check.fits is not None  # the precondition: a smaller image would fit
+    assert_too_large(result, check, "image")
+    assert events.timed == [] and plans == []
+    assert cache.fingerprint == kept and cache.get(kept, NOTHING_SHRUNK) is not None
+    assert not (tmp_path / "job" / "lux").exists()
+    assert any(line.startswith("vram: need ") for line in log_lines(tmp_path / "job"))
+
+
+def test_a_home_that_fits_at_no_size_is_part_home(tmp_path, monkeypatch, fake_gpu):
+    """When no image of the job's proportions would fit (here the free memory is below the model's base), `fits` is null
+    and `part` is "home"."""
+    fake_gpu(used=3500, free=512)
+    path = package(tmp_path / "job")
+    result, events, plans = run_to_the_build(path, GPU_4096, monkeypatch, device="gpu")
+    check, _ = expected_check(path, used=3500, own=0, free=512)
+    assert check.refused and check.fits is None
+    assert_too_large(result, check, "home")
+    assert events.timed == [] and plans == []
+
+
+def test_a_gpu_job_without_nvidia_smi_is_checked_on_the_assumed_figure(tmp_path, monkeypatch, fake_gpu):
+    """Review Focus 1: with nvidia-smi missing, the check takes `memory.assumedInUseMB` as the memory in use: a job
+    that fits goes on to load, nothing shrunk, and one that does not is refused with figures; nothing waits for
+    nvidia-smi."""
+    monkeypatch.setattr(devices.shutil, "which", lambda name: None)  # no nvidia-smi on PATH; the real readings
+    assert devices.vram_used_mb() is None and devices.vram_free_mb() is None
+    started = time.monotonic()
+    small, events, plans = run_to_the_build(package(tmp_path / "small"), GPU_4096, monkeypatch, device="gpu")
+    assert small["type"] == "done" and small["stopped"] is True, small
+    assert events.phases() == ["loading"] and plans == [NOTHING_SHRUNK]
+    path = package(tmp_path / "huge", **HUGE)
+    result, events, plans = run_to_the_build(path, GPU_4096, monkeypatch, device="gpu")
+    check, _ = expected_check(path, used=None, own=0, free=None)
+    assert_too_large(result, check, "image")
+    assert result["freeMB"] == (GPU_MB - MODEL.assumed_in_use_mb) // MODEL.free_round_mb * MODEL.free_round_mb
+    assert result["othersMB"] == MODEL.assumed_in_use_mb
+    assert events.timed == [] and plans == []
+    assert time.monotonic() - started < devices._NVIDIA_SMI_TIMEOUT_S
+
+
+def test_the_in_use_switch_adds_to_the_reading(tmp_path, monkeypatch, fake_gpu):
+    """`SUNROOM_TEST_VRAM_IN_USE_MB` (protocol section 9, test only) is added to nvidia-smi's in-use reading and taken
+    from its free reading: a job that fits on the real readings is refused with the switch's figures."""
+    fake_gpu(used=500, free=3000)
+    path = package(tmp_path / "job")
+    assert not expected_check(path, used=500, own=0, free=3000)[0].refused
+    monkeypatch.setenv(engine.VRAM_IN_USE_ENV, "2800")
+    result, events, plans = run_to_the_build(path, GPU_4096, monkeypatch, device="gpu")
+    check, _ = expected_check(path, used=3300, own=0, free=200)
+    assert_too_large(result, check, "home")
+    assert result["othersMB"] == 3300 and result["freeMB"] == 0
+    assert events.timed == [] and plans == []
+
+
+def test_the_check_off_switch_renders_without_a_plan(tmp_path, monkeypatch, fake_gpu):
+    """Ruling R6: `SUNROOM_TEST_NO_VRAM_CHECK=1` (protocol section 9, test only; BL-027's test) lets a job the check
+    would refuse go on to load, with no texture shrunk; renderer.log says the check is off."""
+    fake_gpu(used=3500, free=512)
+    path = package(tmp_path / "job", texture=big_texture())
+    assert expected_check(path, used=3500, own=0, free=512)[0].refused
+    monkeypatch.setenv(engine.NO_VRAM_CHECK_ENV, "1")
+    result, events, plans = run_to_the_build(path, GPU_4096, monkeypatch, device="gpu")
+    assert result["type"] == "done" and result["stopped"] is True, result
+    assert events.phases() == ["loading"] and plans == [NOTHING_SHRUNK]
+    assert result["texturesReduced"] is None
+    assert any("check off" in line for line in log_lines(tmp_path / "job"))
+
+
+def test_AC_22_2_a_home_that_fits_reuses_the_kept_scene_and_reports_nothing_shrunk(tmp_path, probe):
+    """A home whose textures fit renders as before: the second job of it reuses the kept scene, and neither shrank a
+    texture (`done.texturesReduced` null)."""
+    cache = SceneCache()
+    first, first_phases = run_cpu(package(tmp_path / "first", texture=b"png"), probe, cache)
+    second, second_phases = run_cpu(package(tmp_path / "second", texture=b"png"), probe, cache)
+    assert first_phases[0] == "loading" and second_phases[0] == "reusing"
+    assert first["sceneReused"] is False and second["sceneReused"] is True
+    assert first["texturesReduced"] is None and second["texturesReduced"] is None
+
+
+def test_cpu_jobs_skip_the_check(tmp_path, monkeypatch):
+    """A CPU job is never checked, shrinks nothing and is never refused, here on a probe whose only GPU has 1 MiB."""
+    tiny = Probe(luxcore=pyluxcore.Version(), devices=[DeviceInfo("tiny", "CUDA_GPU", 1, None)], optix=False, notes=[])
+
+    def no_reading():
+        raise AssertionError("a CPU job asked nvidia-smi for the GPU's memory")
+
+    monkeypatch.setattr(devices, "vram_used_mb", no_reading)
+    monkeypatch.setattr(devices, "vram_free_mb", no_reading)
+    done, events, _ = render(package(tmp_path / "job", texture=b"png"), tiny, device="cpu", denoise=False)
+    assert done["type"] == "done" and done["device"] == "cpu", done
+    assert done["texturesReduced"] is None
+    assert events.phases()[0] == "loading"
+    assert not any(line.startswith("vram:") for line in log_lines(tmp_path / "job"))
+
+
+def big_texture(side=4096):
+    """A flat RGB PNG of `side` x `side`: 48 MiB in GPU memory at 4096, under 60 kB on disk."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (side, side), (200, 100, 50)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def stop_within(path, width, height, texture_bytes):
+    package_mb = (path.stat().st_size + (path.parent / "room.glb").stat().st_size) / vram_check.MIB
+    return round(vram_check.stop_within_s(TUNABLES, package_mb, width, height, texture_bytes), 3)
+
+
+def test_the_first_status_announces_how_long_a_stop_may_take(tmp_path, probe, monkeypatch, fake_gpu):
+    """Every job's first status, `loading` or `reusing`, carries `stopWithin_s`: vram_check.stop_within_s of the
+    package's MiB, the image's megapixels and the texture bytes the job parses, whole for a CPU job (ruling R21) and as
+    planned for a GPU job; no later status carries it. The GPU job's plan differs from the kept scene's (nothing
+    shrunk; its image is larger, which leaves the fingerprint as it is), so it loads the home again."""
+    cache, texture = SceneCache(), big_texture()
+    path = package(tmp_path / "first", texture=texture)
+    width, height = fixturegen.WIDTH, fixturegen.HEIGHT
+    scan = vram_check.scan_package(engine.read_package(path), False, MODEL.texture_bytes_per_texel)
+    whole = sum(texture.bytes_at(0) for texture in scan.textures) + scan.sky_bytes
+    done, events, _ = render(path, probe, cache=cache, device="cpu", denoise=False)
+    assert done["type"] == "done", done
+    statuses = events.of("status")
+    assert statuses[0]["phase"] == "loading" and statuses[0]["stopWithin_s"] == stop_within(path, width, height, whole)
+    assert all("stopWithin_s" not in status for status in statuses[1:])
+    shutil.copytree(tmp_path / "first", tmp_path / "second")
+    again, events, _ = render(tmp_path / "second" / path.name, probe, cache=cache, device="cpu", denoise=False)
+    assert events.of("status")[0]["phase"] == "reusing" and again["sceneReused"] is True, again
+    assert events.of("status")[0]["stopWithin_s"] == stop_within(path, width, height, whole)
+
+    fake_gpu(used=0, free=1536)
+    path = package(tmp_path / "gpu", texture=texture, width=1600, height=1200)
+    check, scan = expected_check(path, used=0, own=0, free=1536, denoise=False)
+    assert not check.refused and check.plan != NOTHING_SHRUNK  # the precondition: the texture is halved
+    planned = sum(texture.bytes_at(check.plan.halved(texture.index)) for texture in scan.textures) + scan.sky_bytes
+    result, events, plans = run_to_the_build(path, GPU_4096, monkeypatch, cache, device="gpu", denoise=False)
+    assert result["type"] == "done" and result["stopped"] is True, result
+    assert plans == [check.plan]
+    assert events.of("status")[0]["phase"] == "loading"
+    assert events.of("status")[0]["stopWithin_s"] == stop_within(path, 1600, 1200, planned)
+    assert planned < whole
+
+
+def test_D6_the_probe_reads_the_memory_in_use_before_luxcore_starts_and_at_the_end(monkeypatch):
+    """`Probe.vram_own_mb` (spike D6) is the memory in use at the end of the probe, once LuxCore is up, less the memory
+    in use before it started, read with the driver in one nvidia-smi call before init_luxcore; never below 0, and 0 (the
+    driver null) when nvidia-smi cannot answer."""
+    calls, real_init = [], devices.init_luxcore
+    answers = {("driver_version", "memory.used"): ["560.94, 2207"], ("memory.used",): ["2300"]}
+
+    def nvidia_smi(*fields):
+        calls.append(fields)
+        return answers.get(fields)
+
+    def init_luxcore():
+        calls.append("init")
+        real_init()
+
+    monkeypatch.setattr(devices, "nvidia_smi", nvidia_smi)
+    monkeypatch.setattr(devices, "init_luxcore", init_luxcore)
+    probe = devices.probe()
+    assert calls[:2] == [("driver_version", "memory.used"), "init"] and calls[-1] == ("memory.used",)
+    assert probe.vram_own_mb == 93
+    assert all(device.driver == "560.94" for device in probe.devices)
+    answers[("memory.used",)] = ["2100"]  # less in use after: never below 0
+    assert devices.probe().vram_own_mb == 0
+    monkeypatch.setattr(devices, "nvidia_smi", lambda *fields: None)
+    silent = devices.probe()
+    assert silent.vram_own_mb == 0 and all(device.driver is None for device in silent.devices)

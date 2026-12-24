@@ -20,8 +20,9 @@ from PIL import Image
 
 import fixturegen
 import sunroom_render
-from sunroom_render import protocol, tone
+from sunroom_render import devices, engine, protocol, tone, vram_check
 from sunroom_render.config import load_config
+from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.linear_image import LinearImage
 
 CONFIG = load_config()
@@ -782,3 +783,42 @@ def test_bye_waits_for_the_retone_in_progress_up_to_th05(tmp_path, monkeypatch, 
         assert took <= TH05 + FINISH_SLACK_S, took
     finally:
         release.set()
+
+
+# P3-3 (24 Dec 2026, AC-09-2): a GPU job that cannot fit is refused with figures before anything is loaded.
+TOO_LARGE_GPU = Probe(luxcore=pyluxcore.Version(), devices=[DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 4096,
+                                                                       "560.94")], optix=False, notes=[])
+WINDOWS_DEVICE_LIST = [("NVIDIA GeForce RTX 3070 Ti", "OPENCL_GPU", 48, 1, 8589410304, 2147352576),
+                       ("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 48, 1, 8589410304, 18446744073709551615)]
+
+
+def test_too_large_fields_reach_the_pipe(tmp_path, monkeypatch):
+    """The server writes a job's `too-large` as one line with every field (protocol section 4): ints for the figures,
+    `fits` an object, `part` "image"; nothing before it, and the next `render` is accepted. The job is a GPU job on any
+    machine: the probe lists one 4096 MiB CUDA GPU, LuxCore the Windows PC's devices, and nvidia-smi says 0 MiB in
+    use."""
+    monkeypatch.setattr(pyluxcore, "GetOpenCLDeviceList", lambda: WINDOWS_DEVICE_LIST)
+    monkeypatch.setattr(devices, "vram_used_mb", lambda: 0)
+    monkeypatch.setattr(devices, "vram_free_mb", lambda: None)
+    monkeypatch.delenv(engine.NO_VRAM_CHECK_ENV, raising=False)
+    monkeypatch.delenv(engine.VRAM_IN_USE_ENV, raising=False)
+    stream = io.StringIO()
+    server = protocol._Server(protocol._Out(stream), CONFIG, TOO_LARGE_GPU)
+    path = package(tmp_path / "job", width=8192, height=6144)
+    for count in (1, 2):  # the second `render` is not `busy`: the refusal ended the job
+        server.handle(json.dumps(render_message(path, device="gpu")))
+        deadline = time.monotonic() + READ_TIMEOUT_S
+        while len(stream.getvalue().splitlines()) < count and time.monotonic() < deadline:
+            time.sleep(0.01)  # the job's own end, not finish()'s stop, which would end it `done` stopped
+    server.finish()
+    lines = stream.getvalue().splitlines()
+    sent = [json.loads(line) for line in lines]
+    assert [(m["type"], m.get("code")) for m in sent] == [("error", "too-large")] * 2, sent
+    error = sent[0]
+    assert set(error) == {"type", "code", "message", "needMB", "freeMB", "othersMB", "fits", "part"}
+    assert all(type(error[key]) is int for key in ("needMB", "freeMB", "othersMB"))
+    assert error["freeMB"] == 4096 and error["othersMB"] == 0 and error["needMB"] > 4096
+    assert error["part"] == "image"
+    assert set(error["fits"]) == {"width", "height"} and error["fits"]["width"] < 8192
+    assert error["fits"]["width"] * 6144 // 8192 == error["fits"]["height"]
+    assert isinstance(error["message"], str) and error["message"]

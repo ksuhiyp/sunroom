@@ -27,6 +27,17 @@ rendering. The JSON is the root of a job: the sidecar reads it first, then the `
 `schema/examples/example-home.sh3d_render.json` is an illustrative instance (camera and light
 values computed with the formulas below; sun values made up). Validation command: CLAUDE.md.
 
+**The renderer never changes the package.** It may draw a package's textures smaller than they are (Phase 3 Plan 3,
+AC-22-1; design `docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md` §5.4): when a GPU job would not fit
+in the GPU memory free at the time, it halves the texture that takes the most memory (ties by glTF texture index), again
+and again until the job fits, never below `memory.textureFloorPx` (512 px, SH3D's own preferred imported-texture size)
+on the longer side, and never the sky picture (§7). Only its own copy under the job folder's `lux/` is halved (area
+average, lossless PNG); the `.glb` and its hash are untouched, `renderer.log` names each halved texture, and
+`done.texturesReduced` says how many (`docs/protocol-v1.md` §3.4). A home whose textures fit, at a size that fits, is
+drawn exactly as before: no texture shrunk, every texture the package's bytes (AC-22-2). A CPU job never shrinks a
+texture. When the job does not fit even with every texture at its floor, it is refused before anything is loaded
+(`too-large`, `docs/protocol-v1.md` §4).
+
 ## 2. glTF features used
 
 | Feature | Use | Notes |

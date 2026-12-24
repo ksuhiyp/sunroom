@@ -60,6 +60,14 @@ only, without “(Phase 1)”), two more notes (`sky: the <lens> lens has no sky
 “0.8.0”: an older renderer would draw Depth of field and Spherical as the Default lens while the dialog no longer says so)
 is recorded with the plugin.
 
+Phase 3 Plan 3 (crash, VRAM and large homes; renderer **0.13.0**, design
+`docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md` §5.4 to §5.7) adds, still protocol v1 and additive
+(a client that does not know them ignores them): a GPU job is checked against the GPU's memory before it loads, and one
+that cannot fit ends with the error code `too-large` and its figures (§4) before any status, while one that fits only with
+smaller textures has them halved in the renderer's own copy (§7) and says so in `done.texturesReduced` (§3.4); the kept
+scene is reused only for an equal texture plan (§7.1); the first status carries `stopWithin_s` (§3.2); and two test
+switches (§9).
+
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
 where they appear. TH-02, TH-04 and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a
@@ -148,11 +156,14 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
 | `type` | string | `"status"` |
 | `phase` | string | `"loading"`, `"reusing"`, `"preparing-gpu"` or `"rendering"` |
 | `elapsed_s` | number | seconds since the job started (the package was already read), 3 decimals |
+| `stopWithin_s` | number | only on the job's first status, `loading` or `reusing` (Phase 3 Plan 3): the renderer's estimate, in seconds (3 decimals), of the longest stretch a `stop` sent now may have to wait for before rendering starts (parsing the package, LuxCore's `Parse`, which reads the textures in one step, the sky view, a warm `Start()`; §6). It is `vram_check.stop_within_s`: `client.startStopBase_s` + `client.startStopPerMB_s` × the package's MiB (its JSON and `.glb` on disk) + `client.startStopPerMP_s` × the image's megapixels + `client.startStopPerTextureGB_s` × the GiB of textures the job parses (each texture as the job's texture plan writes it, so smaller for a GPU job whose textures are halved, whole for a CPU job, plus the sky picture). No margin: the client multiplies it by `client.slowPcMargin` for its deadline (`config/tunables.json`). Absent on every later status |
 
 - `loading`: the package has been read and its scene is not the one the renderer kept, so the scene is being built
   (textures, meshes, materials, lights). Sent before the build starts.
 - `reusing`: the package has been read and its scene is the one the renderer kept from an earlier job (§7.1): nothing
   is built, the job's own camera was applied to it, and the job goes on to render. Sent instead of `loading`.
+- A GPU job is checked against the GPU's memory before its first status (§4, `too-large`): a job refused there sends no
+  status at all.
 - `preparing-gpu`: sent only on a GPU job whose kernels are not cached (LuxCore's `HasCachedKernels()` is
   false); `Start()` then compiles for about 2 minutes (R16b). Show "Preparing GPU... m:ss" (AC-04-3).
 - `rendering`: samples are being taken. On a warm GPU job and on CPU jobs it follows `Start()`; after
@@ -204,6 +215,19 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `notes` | array of strings | anything the user should know; free text, may be empty |
 | `sceneReused` | boolean | true when the job took the scene the renderer kept from an earlier job instead of building one (its first `status` was `reusing`, §7.1), a job stopped right then included; false when it built the scene, and for a job that ended before it had a fingerprint |
 | `exposure` | object | how `final.png` was toned (renderer 0.2.0); see below |
+| `texturesReduced` | object or null | the textures the renderer halved in its own copy so that the GPU job fits (Phase 3 Plan 3; §7, `docs/scene-contract.md` §1); null when nothing was shrunk: every CPU job, a GPU job whose textures fit whole (the usual case), and a job stopped before its scene was built or reused. See below |
+
+`texturesReduced` (the job's texture plan, `vram_check.TexturePlan.reduced`; the plan halves the texture that takes the
+most GPU memory, ties by index, again and again until the job fits, never below `memory.textureFloorPx` (512 px) on the
+longer side, and never the sky picture):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `count` | integer | how many textures were halved (once or more) |
+| `of` | integer | how many textures the package has (those a material's base colour names, each once) |
+| `largestFrom` | integer | the longer side, in pixels, of the halved texture that was largest before |
+| `largestTo` | integer | that texture's longer side after halving |
+| `savedMB` | integer | the GPU memory the halving saved, MiB, rounded |
 
 `exposure`:
 
@@ -259,7 +283,7 @@ renderer never draws one; `docs/scene-contract.md` §8).
 `imagePipeline` is applied.)
 
 ```json
-{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true, "exposure": {"tonemap": "auto", "auto_EV": -10.439, "exposure_EV": 0.667, "whitePoint": [1.255, 0.957, 0.670], "meter": "incident"}}
+{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true, "exposure": {"tonemap": "auto", "auto_EV": -10.439, "exposure_EV": 0.667, "whitePoint": [1.255, 0.957, 0.670], "meter": "incident"}, "texturesReduced": null}
 ```
 
 ### 3.5 `error`
@@ -269,6 +293,23 @@ renderer never draws one; `docs/scene-contract.md` §8).
 | `type` | string | `"error"` |
 | `code` | string | one of the codes in §4 |
 | `message` | string | English text for a log or a dialog; free text, not for parsing |
+
+`too-large` (Phase 3 Plan 3) has more fields, always present; the client builds its own sentence from them:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `needMB` | integer | the GPU memory the job needs, MiB, rounded down: the memory model's prediction (`config/tunables.json` `memory`, with every texture at its floor) plus the reserve |
+| `freeMB` | integer | the GPU memory free now, MiB, rounded down: `nvidia-smi`'s `memory.free` (which leaves out the driver's reserved memory) rounded down to `memory.freeRoundMB`; without `nvidia-smi`, the GPU's total (`hello.devices[0].vramMB`) less `memory.assumedInUseMB`, rounded the same way |
+| `othersMB` | integer | the GPU memory other programs use, MiB, rounded down: `nvidia-smi`'s `memory.used` less the renderer's own share between jobs (measured at start-up), or `memory.assumedInUseMB` without `nvidia-smi` |
+| `fits` | object or null | `{"width", "height"}`: the largest image of the job's proportions that would fit now, with every texture at its floor (its width a multiple of 8, of 1 below 64 pixels); null when none would |
+| `part` | string | `"image"` when a smaller image would fit (`fits` is not null), `"home"` when none would |
+
+The test fixture room at 8192 × 6144 on the 8 GB card (8191 MiB), with `nvidia-smi` reading 1210 MiB in use and 6806
+MiB free:
+
+```json
+{"type": "error", "code": "too-large", "message": "the job needs 8300 MB of GPU memory and 6656 MB is free (1210 MB in use by other programs): 7120 x 5340 would fit", "needMB": 8300, "freeMB": 6656, "othersMB": 1210, "fits": {"width": 7120, "height": 5340}, "part": "image"}
+```
 
 **Errors carry no job id.** Whether an `error` ends the job in flight depends on its code (§4).
 
@@ -305,6 +346,7 @@ same stdout lock as every other message, so it may come after messages the rende
 | --- | --- | --- |
 | `out-of-memory` | CUDA or host memory ran out: an exception that says "out of memory" (CUDA says `CUDA_ERROR_OUT_OF_MEMORY`), a `MemoryError`, or a LuxCore log line reporting it while rendering (render threads only log). Also during scene building and while the `.glb` is fingerprinted | Yes. The job's LuxCore objects are released; the process stays up |
 | `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
+| `too-large` | Phase 3 Plan 3: a GPU job cannot fit in the GPU memory free now, even with every texture halved down to its floor (design §5.4). Checked after the package is read and fingerprinted and before any status, so no status is sent, nothing is built and the kept scene (§7.1) stays as it was; `renderer.log` has the check's figures. Its fields: §3.5. A CPU job is never checked, so never refused; `SUNROOM_TEST_NO_VRAM_CHECK` turns the check off (§9) | Yes (the job ends before anything is loaded; the process stays) |
 | `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read (its arrays disagree included: a NORMAL or TEXCOORD_0 count other than POSITION's, an index past the last vertex); LuxCore or the scene builder rejects the scene, or the camera applied to a kept scene (an `OSError` while building it is not this: see `internal`) | Yes |
 | `busy` | a `render` arrived while a job is running | **No.** The running job continues; the new `render` is dropped |
 | `bad-message` | a line the renderer cannot act on (R7, extra to §6.3): not JSON, not a JSON object, no string `type`, an unknown `type` (`hello` included, and `tone` for a renderer older than 0.2.0), or a `render` or `tone` with a missing or invalid field (§5) | **No.** Nothing starts, a running job continues, the loop goes on |
@@ -414,10 +456,12 @@ running job.
 ## 6. Stop, bye and exit
 
 - **Where a stop is seen.** `stop()` sets a flag that the job checks when the package has been read, when its scene
-  has been fingerprinted (before anything is built or dropped), when the `.glb` has been parsed (`parse_package`),
-  before each texture and each primitive while the scene is built, before LuxCore parses the scene, before the
-  LuxCore session is created, before it is started, and every 0.1 s while rendering. A stop during loading therefore
-  ends the job at the next of these checks with `done` (stopped); the partly built scene is dropped (§7.1).
+  has been fingerprinted and when it has been checked against the GPU's memory (before anything is built or dropped;
+  the check's scan reads the `.glb`'s JSON and image headers and cannot be interrupted: a stop that comes during it
+  is seen after it, unless the check refused the job, which then ends `too-large`), when the `.glb` has been parsed
+  (`parse_package`), before each texture and each primitive while the scene is built, before LuxCore parses the scene,
+  before the LuxCore session is created, before it is started, and every 0.1 s while rendering. A stop during loading
+  therefore ends the job at the next of these checks with `done` (stopped); the partly built scene is dropped (§7.1).
 - **Not interruptible**, so a stop that arrives during them is seen only when they return: reading and hashing the
   package and fingerprinting it (0.15 to 0.43 s on the golden homes on the Windows PC, the `load_s` of a reused
   scene); `parse_package`, which reads the `.glb`'s arrays (about 1 s for Alps Hotel's 170 MB package, 8,570
@@ -473,7 +517,7 @@ The renderer writes only inside `job` (a job's, or a `tone`'s, §5.4) and never 
 | `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr` (except a denoised panorama's: above), top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. Since renderer 0.4.0 also `white_point` (W, (3,) float32), `metered_luminance` (the incident reading, a 0-d float64) and `tone_record` (how the job was toned, JSON in a 0-d unicode array: curve, tone values, white-balance degree, meter, W and the EVs): optional entries, a file without them re-tones without white balance. Since renderer 0.7.0 also `sky_paint_factor` (a 0-d float64: the factor the painted sky is dimmed by in linear light, t(e) below the horizon and 1 above it; `tone_record` gains `skyPaintFactor`), an additive optional entry on a day job with a sky picture: a file without it (any before 0.7.0, or a night job) re-tones as before, with the sky picture as it is. Since renderer 0.8.0 also `sky_glow` ((height, width, 3) float32: the glow of a lamp's glowing glass where the painted sky is seen behind it, 0 elsewhere), an additive optional entry on a day job with a sky picture whose scene has such glass: a file without it (any before 0.8.0, or a job with no such glass) re-tones as before (`docs/scene-contract.md` §13). What a `tone` re-tones; the client never reads it |
 | `measure.npz` | only for a CLI `render --measure` of a finished job (renderer 0.4.0; tools, never the protocol path): the raw film's `direct` (`DIRECT_DIFFUSE`), `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`: the diffuse light that reached the surface after at least one bounce, times its albedo), (height, width, 3) float32, top row first, uncompressed; a job stopped before it rendered writes none |
 | `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
-| `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |
+| `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none. A texture the job's texture plan halves (Phase 3 Plan 3, `done.texturesReduced`) is written as `texture_<N>.png`, halved as many times as the plan says (area average, lossless) and logged in `renderer.log`; every other texture is the package's bytes as they are. The package itself is never changed |
 
 `final.png` must not be held open when the job ends, nor while a `tone` for its folder runs: if another program
 holds it, the renderer cannot replace it, and the job ends with `error internal` (its `final.npz` is written first,
@@ -487,7 +531,9 @@ The renderer keeps the scene of the last job that built one, so rendering an unc
 again.
 
 - **What is kept.** One LuxCore `Scene` per renderer process (not per home or per job folder), with the notes its build
-  produced, under the *scene fingerprint* of the package it was built from: a SHA-256 over three digests, the `.glb`'s
+  produced and the texture plan it was built with (Phase 3 Plan 3: the textures the renderer halved so that a GPU job
+  fits; "nothing shrunk" for every CPU job and for a GPU job whose textures fit whole), under the *scene fingerprint*
+  of the package it was built from: a SHA-256 over three digests, the `.glb`'s
   glTF JSON without its cameras (a camera node becomes an empty node), its BIN chunk, and the `environment`, `lights`,
   `objects` (since renderer 0.5.0: they say which nodes are a lamp's body, which its glow is built from) and root node
   of the `SH3D_render` JSON. The camera, image size, quality, image pipeline and source do not
@@ -498,9 +544,12 @@ again.
   (measured on the RTX 3070 Ti, 19 Nov: 2289 MB with the scene kept, 2300 MB after the probe), so VRAM returns to idle
   after every job as before (AC-07-1). It also holds its textures in memory, so the job folder it was built in may be
   deleted.
-- **Reuse.** A job whose fingerprint equals the kept one takes the kept scene, applies its own camera to it (field of
-  view, screen window for its image size, position and direction), sends `status reusing` and renders:
-  `done.sceneReused` is true. The device, preset, halts and denoising are not part of the scene.
+- **Reuse.** A job whose fingerprint equals the kept one and whose texture plan equals the kept scene's takes the kept
+  scene, applies its own camera to it (field of view, screen window for its image size, position and direction), sends
+  `status reusing` and renders: `done.sceneReused` is true. The device, preset, halts and denoising are not part of the
+  scene. A home whose textures fit has the plan "nothing shrunk" on every job, so it is reused as before (AC-40-1); for
+  a home whose GPU jobs need smaller textures, a bigger image or a fuller GPU can change the plan, and a CPU job after a
+  shrunk GPU job has another plan too: that job loads the home again, with its own plan.
 - **What clears it.** A job whose fingerprint differs empties the cache before it builds, so the old home is gone
   before the new one is built (host memory never holds two) and the new scene is kept once it is built. A build that
   fails (`bad-scene`, `out-of-memory`, `internal`) or is stopped while parsing or building therefore leaves the cache
@@ -508,8 +557,8 @@ again.
   status). A stop that came during LuxCore's `Parse` is seen only when the scene is complete, and that scene is kept
   (§6). A job that is stopped or fails after its scene is built or reused (while rendering, `out-of-memory` included)
   leaves it. A job that fails or is stopped before its fingerprint is taken (package unreadable, a `.glb` that cannot
-  be fingerprinted, `no-device`, a stop right after `render`) does not touch it. The process ending (`bye`, end of
-  input, a kill) discards it: the next process loads every home once.
+  be fingerprinted, `no-device`, a stop right after `render`) does not touch it, nor does a job refused `too-large`.
+  The process ending (`bye`, end of input, a kill) discards it: the next process loads every home once.
 
 ## 8. Client obligations (Plan 3), and where the plugin meets them
 
@@ -591,3 +640,17 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 - **OptiX** is on under native Windows (`hello.optix` true) and off in WSL.
 - **First preview.** About 2.2 to 2.4 s after `render` for the 1024 x 768 fixture on a warm GPU (the first
   sample comes at 1.8 to 2.0 s); there is no `frame` before it.
+- **The memory check's figures in `renderer.log`** (Phase 3 Plan 3). Each GPU job writes, before its first status,
+  `vram: need <need> MB (<predicted> MB predicted + reserve), free <free> MB, others <others> MB, <n> of <m> textures
+  shrunk` (or, for a refused job, `..., too large: <w> x <h> would fit` or `..., too large: no image size would fit`),
+  and, after rendering (a job that made a LuxCore session), `vram: predicted <predicted> MB, measured <peak − in use>
+  MB above <in use> MB in use` (`not measured (nvidia-smi did not answer)` without `nvidia-smi`; `not predicted (check
+  off)` with the check off, §9's switch), so a support file shows how the memory model does on the card it ran on.
+  "MB" is MiB throughout, as `nvidia-smi` and `hello` give it. A CPU job writes neither line.
+- **Test switches** (test only: read from the renderer's environment by every GPU job; no user sets them, and the
+  plugin never does). `SUNROOM_TEST_NO_VRAM_CHECK=1` turns the memory check's decisions off: the job is neither
+  refused nor given a texture plan (nothing shrunk), and `renderer.log` says `check off (SUNROOM_TEST_NO_VRAM_CHECK=1)`
+  after the figures, so a job the GPU cannot hold reaches LuxCore (BL-027's test of what the driver then does).
+  `SUNROOM_TEST_VRAM_IN_USE_MB=<whole MiB>` adds that much to `nvidia-smi`'s in-use reading (to
+  `memory.assumedInUseMB` when `nvidia-smi` cannot answer) and takes it from its free reading (never below 0), so a test
+  can make a job `too-large` on any GPU; a value that is not a whole number ends the job `internal`.

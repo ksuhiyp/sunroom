@@ -8,11 +8,23 @@ package is parsed, between textures, between primitives), before it creates the 
 the render loop. Events go to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last one,
 `done` or `error`, instead of emitting it.
 
-The scene: a job reads its package, fingerprints the scene (scene_cache), and takes the scene the SceneCache kept from
-an earlier job when the fingerprint matches, applying only its camera (status `reusing`); otherwise it empties the
-cache, builds the scene (status `loading`) and keeps it. The cache is the protocol server's, used by one job at a time,
-so it has no lock. A job that fails or is stopped after its scene is built leaves the scene in the cache; one that
-fails or is stopped while building it leaves the cache empty.
+The scene: a job reads its package, fingerprints the scene (scene_cache) and checks it against the GPU's memory
+(P3-3, `_fit`: below), then takes the scene the SceneCache kept from an earlier job when the fingerprint and the
+texture plan match, applying only its camera (status `reusing`); otherwise it empties the cache, builds the scene with
+the plan (status `loading`) and keeps it. The cache is the protocol server's, used by one job at a time, so it has no
+lock. A job that fails or is stopped after its scene is built leaves the scene in the cache; one that fails or is
+stopped while building it leaves the cache empty.
+
+The memory check (P3-3, AC-09-2, AC-22-1; design 2026-12-23 section 5.4): every job's package is scanned
+(vram_check.scan_package: its outputs, triangles and texture headers, nothing decoded). A GPU job is then checked
+against the memory nvidia-smi says is free now (vram_check.check): it gets a texture plan (the textures halved in the
+renderer's own copy under `lux/`, NOTHING_SHRUNK when they fit whole) or, when it cannot fit with every texture at its
+floor, ends with `error` `too-large` and its figures before any status, so nothing is built and the kept scene stays.
+A CPU job is never checked: nothing shrunk, never refused. The first status (`loading` or `reusing`) carries
+`stopWithin_s`, how long a stop asked before rendering may have to wait (vram_check.stop_within_s, ruling R21), and
+`done.texturesReduced` says what the plan shrank. renderer.log gets the check's figures and, after rendering, the
+predicted against the measured memory.
+Two test switches, read from the environment (docs/protocol-v1.md section 9): NO_VRAM_CHECK_ENV and VRAM_IN_USE_ENV.
 
 Image pipelines: LuxCore only makes linear images; the renderer tones them itself, in one function for every preview,
 final.png and every re-tone (tone.display: automatic exposure, filmic curve, sRGB; docs/scene-contract.md section 13),
@@ -70,11 +82,12 @@ compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples a
 sun off takes `render.nightSampleFactor` times the preset's samples and time (night_halts; 1 is off).
 """
 import json
+import math
 import os
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple, TextIO
@@ -83,7 +96,7 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, lenses, mirror_view, sky_colour, sky_factors, tone, white_point
+from sunroom_render import devices, lenses, mirror_view, sky_colour, sky_factors, tone, vram_check, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -93,6 +106,7 @@ from sunroom_render.scene_cache import SceneCache, scene_fingerprint
 from sunroom_render.scene_loader import LIGHT_GROUPS, LoadStopped, SceneStats, apply_camera, build_scene
 from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
                                       sky_film_outputs, sky_reflection, sky_view, smooth_reflection)
+from sunroom_render.vram_check import NOTHING_SHRUNK, MemoryModel, PackageScan, TexturePlan
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
@@ -106,6 +120,9 @@ _WRAP_REASON_CHARS = 120  # the exception's type and message in PANORAMA_WRAP_NO
 _WRAP_SESSION_TIMEOUT_S = 5.0  # the stub session's one sample takes milliseconds: a few seconds is a failure
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
+# Test switches (docs/protocol-v1.md section 9), read from the environment by every GPU job; no user sets them.
+NO_VRAM_CHECK_ENV = "SUNROOM_TEST_NO_VRAM_CHECK"  # "1": the check refuses nothing and plans nothing (BL-027's test)
+VRAM_IN_USE_ENV = "SUNROOM_TEST_VRAM_IN_USE_MB"  # whole MiB added to the in-use reading, taken from the free one
 
 
 @dataclass
@@ -127,12 +144,14 @@ class RenderRequest:
 
 
 class JobError(Exception):
-    """Ends a job with a protocol `error`; `code` is the protocol error code."""
+    """Ends a job with a protocol `error`; `code` is the protocol error code, `fields` the error's extra fields (those
+    of `too-large`, protocol section 4)."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, fields: dict | None = None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.fields = dict(fields or {})
 
 
 def error_code(error: BaseException, default: str) -> str:
@@ -143,6 +162,17 @@ def error_code(error: BaseException, default: str) -> str:
 
 def _says_out_of_memory(text: str) -> bool:
     return "out of memory" in text.lower().replace("_", " ")
+
+
+@dataclass(frozen=True)
+class _Fit:
+    """What the memory check made of a job (RenderJob._fit)."""
+    plan: TexturePlan  # the textures halved in the renderer's copy; NOTHING_SHRUNK for a CPU job and with the check off
+    scan: PackageScan
+    stop_within_s: float  # the first status's `stopWithin_s`
+    checked: bool = False  # a GPU job the check ran on, so renderer.log gets the predicted against the measured memory
+    predicted_mb: float | None = None  # the model's prediction for the plan; None with the check off
+    in_use_mb: int | None = None  # nvidia-smi's in-use reading at the check, the test switch left out; None: no answer
 
 
 @dataclass(frozen=True)
@@ -247,12 +277,13 @@ class RenderJob:
             return self._exposure_ev
 
     def stop(self) -> None:
-        """Thread-safe. Seen after the package is fingerprinted, after it is parsed, between textures and between
-        primitives while the scene is built, before the session is created, before it is started and within _POLL_S
-        while rendering; a stop that comes first (even before run()) ends the job with black images and no session.
-        After run() returned it does nothing. Not interruptible, so a stop is seen only when they end: reading and
-        hashing the package, `parse_package`, LuxCore's Parse of the scene, Start() (warm: 0.6 to 2.4 s measured on the
-        golden homes; a cold GPU kernel cache compiles for minutes) and denoising."""
+        """Thread-safe. Seen after the package is fingerprinted, after it is checked, after it is parsed, between
+        textures and between primitives while the scene is built, before the session is created, before it is started
+        and within _POLL_S while rendering; a stop that comes first (even before run()) ends the job with black images
+        and no session. After run() returned it does nothing. Not interruptible, so a stop is seen only when they end:
+        reading and hashing the package, scanning it for the memory check, `parse_package`, LuxCore's Parse of the
+        scene, Start() (warm: 0.6 to 2.4 s measured on the golden homes; a cold GPU kernel cache compiles for minutes)
+        and denoising."""
         self._stop.set()
 
     def run(self) -> dict:
@@ -261,7 +292,7 @@ class RenderJob:
         try:
             return self._run()
         except JobError as error:
-            return _error(error.code, error.message)
+            return _error(error.code, error.message, **error.fields)
         except Exception as error:
             return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}")
 
@@ -305,30 +336,34 @@ class RenderJob:
             if self.req.sky_light != "picture":
                 self._log(log, f"sky light: {self.req.sky_light}")
             lux = _Lux()
-            vram = vram_peak = first_sample_s = None
+            vram = vram_peak = first_sample_s = fit = stats = reduced = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
             reused = False
             try:
                 if not self._stop.is_set():
-                    stats, reused = self._load_scene(raw, lux)
-                    if stats is not None:  # None: a stop ended the build
-                        notes = list(stats.notes) + notes
-                        self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
-                        self._daylight = stats.sun
-                        self._sky_picture = stats.sky_picture
-                        self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
-                        self._glass = stats.glass  # as `unlit`
-                        self._window_glass = stats.window_glass  # as `unlit`
-                        self._mirror = stats.mirror  # as `unlit`
-                        lens = self._lens
-                        if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
-                            # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
-                            self._sky_picture, self._sky_behind_glass = None, False
-                            notes.append(SKY_LENS_NOTE.format(lens=lens))
-                        for line in stats.log_notes:  # notes the dialog does not show (renderer 0.11.1)
-                            self._log(log, f"note: {line}")
-                        self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
-                                       f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
+                    fingerprint = self._fingerprint(raw)
+                    if not self._stop.is_set():  # a stop while the package was read and fingerprinted changes nothing
+                        fit = self._fit(raw, json_path, gpu, denoise, width, height, log)  # may end it: too-large
+                        stats, reused = self._load_scene(raw, lux, fingerprint, fit.plan, fit.stop_within_s)
+                if stats is not None:  # None: a stop ended the job before the build or during it
+                    reduced = fit.plan.reduced(fit.scan)
+                    notes = list(stats.notes) + notes
+                    self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
+                    self._daylight = stats.sun
+                    self._sky_picture = stats.sky_picture
+                    self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
+                    self._glass = stats.glass  # as `unlit`
+                    self._window_glass = stats.window_glass  # as `unlit`
+                    self._mirror = stats.mirror  # as `unlit`
+                    lens = self._lens
+                    if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
+                        # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
+                        self._sky_picture, self._sky_behind_glass = None, False
+                        notes.append(SKY_LENS_NOTE.format(lens=lens))
+                    for line in stats.log_notes:  # notes the dialog does not show (renderer 0.11.1)
+                        self._log(log, f"note: {line}")
+                    self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
+                                   f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
@@ -375,6 +410,8 @@ class RenderJob:
             finally:
                 if vram:
                     vram.stop()
+                    if fit is not None and fit.checked:  # every GPU job with a session (design section 5.2)
+                        self._log(log, _vram_measured(fit, vram.peak))
                 lux.close()
 
         return {
@@ -390,44 +427,100 @@ class RenderJob:
             "notes": notes,
             "sceneReused": reused,
             "exposure": exposure,
+            "texturesReduced": reduced,
         }
 
-    def _load_scene(self, raw: RawPackage, lux: _Lux) -> tuple[SceneStats | None, bool]:
-        """Puts the job's scene in `lux.scene`. Returns (its stats, whether the kept scene was reused); the stats are
-        None when a stop ended the job before the build began or during it.
-
-        On a fingerprint match the kept scene serves, shown from this package's camera (status `reusing`). Otherwise
-        the cache is emptied first, so the old home is gone before the new one is built and host memory never holds two
-        (status `loading`); the new scene is kept once it is built, so a stop or a failure while parsing or building
-        leaves the cache empty (a stop that comes during LuxCore's Parse, which cannot be interrupted, keeps the
-        complete scene). A stop that came while the package was read and fingerprinted leaves the cache as it is and
-        sends no status."""
+    def _fingerprint(self, raw: RawPackage) -> str:
+        """The scene's fingerprint (scene_cache.scene_fingerprint)."""
         try:
-            fingerprint = scene_fingerprint(raw)
+            return scene_fingerprint(raw)
         except Exception as error:
             # R8, as for parse_package: the hash matched, so whatever breaks on the `.glb` is damage in the package;
             # running out of memory on a huge one is told apart
             raise JobError(error_code(error, BAD_SCENE), f"{raw.render['gltf']['uri']} cannot be read: "
                                                          f"{type(error).__name__}: {error}") from error
+
+    def _fit(self, raw: RawPackage, json_path: Path, gpu: tuple[str, str] | None, denoise: bool, width: int,
+             height: int, log: TextIO) -> _Fit:
+        """The package's scan, and for a GPU job its check against the GPU's memory (`_check_memory`), which may end the
+        job with `too-large`; then `stopWithin_s` of the package's MiB (its JSON and `.glb`), the image's megapixels and
+        the texture bytes the job parses: as planned for a GPU job, whole for a CPU job (ruling R21). Runs before any
+        status, so a refused job has built and dropped nothing."""
+        tunables = self._config.tunables
+        model = MemoryModel.of(tunables)
+        try:
+            scan = vram_check.scan_package(raw, denoise, model.texture_bytes_per_texel)
+        except Exception as error:  # R8, as for the fingerprint: a `.glb` whose hash matched but cannot be read
+            raise JobError(error_code(error, BAD_SCENE), f"{raw.render['gltf']['uri']} cannot be read: "
+                                                         f"{type(error).__name__}: {error}") from error
+        fit = self._check_memory(model, scan, width, height, log) if gpu else _Fit(NOTHING_SHRUNK, scan, 0.0)
+        texture_bytes = sum(texture.bytes_at(fit.plan.halved(texture.index)) for texture in scan.textures)
+        package_mb = (json_path.stat().st_size + len(raw.glb)) / vram_check.MIB
+        stop_within = vram_check.stop_within_s(tunables, package_mb, width, height, texture_bytes + scan.sky_bytes)
+        return replace(fit, stop_within_s=stop_within)
+
+    def _check_memory(self, model: MemoryModel, scan: PackageScan, width: int, height: int, log: TextIO) -> _Fit:
+        """A GPU job against the GPU's memory free now (vram_check.check: the GPU's total from the probe, nvidia-smi's
+        in-use and free readings, the renderer's own share). Logs the figures; raises JobError `too-large` with them
+        when the job cannot fit with every texture at its floor, else returns its plan (`stop_within_s` 0: `_fit` sets
+        it). `SUNROOM_TEST_VRAM_IN_USE_MB` adds to the in-use reading (to the assumed one when nvidia-smi says nothing)
+        and takes from the free one; `SUNROOM_TEST_NO_VRAM_CHECK=1` logs the figures, plans nothing, refuses nothing."""
+        total = next(device.vram_mb for device in self._probe.devices if device.type == devices.CUDA_GPU)
+        in_use, free = devices.vram_used_mb(), devices.vram_free_mb()
+        used, extra = in_use, _test_in_use_mb()
+        if extra:
+            used = (min(model.assumed_in_use_mb, total) if used is None else used) + extra  # check()'s own fallback
+            free = None if free is None else max(0, free - extra)
+        check = vram_check.check(model, scan, width, height, total, used, self._probe.vram_own_mb, free)
+        figures = (f"vram: need {_mb(check.need_mb)} MB ({_mb(check.predicted_mb)} MB predicted + reserve), "
+                   f"free {_mb(check.free_mb)} MB, others {_mb(check.others_mb)} MB")
+        if os.environ.get(NO_VRAM_CHECK_ENV) == "1":
+            self._log(log, f"{figures}; check off ({NO_VRAM_CHECK_ENV}=1): nothing shrunk, nothing refused")
+            return _Fit(NOTHING_SHRUNK, scan, 0.0, checked=True, in_use_mb=in_use)
+        if check.refused:
+            fits = None if check.fits is None else {"width": check.fits[0], "height": check.fits[1]}
+            room = "no image size would fit" if fits is None else f"{fits['width']} x {fits['height']} would fit"
+            self._log(log, f"{figures}, too large: {room}")
+            need_mb, free_mb, others_mb = _mb(check.need_mb), _mb(check.free_mb), _mb(check.others_mb)
+            raise JobError("too-large", f"the job needs {need_mb} MB of GPU memory and {free_mb} MB is free "
+                                        f"({others_mb} MB in use by other programs): {room}",
+                           {"needMB": need_mb, "freeMB": free_mb, "othersMB": others_mb, "fits": fits,
+                            "part": "home" if fits is None else "image"})
+        self._log(log, f"{figures}, {len(check.plan.halvings)} of {len(scan.textures)} textures shrunk")
+        return _Fit(check.plan, scan, 0.0, checked=True, predicted_mb=check.predicted_mb, in_use_mb=in_use)
+
+    def _load_scene(self, raw: RawPackage, lux: _Lux, fingerprint: str, plan: TexturePlan,
+                    stop_within_s: float) -> tuple[SceneStats | None, bool]:
+        """Puts the job's scene in `lux.scene`. Returns (its stats, whether the kept scene was reused); the stats are
+        None when a stop ended the job before the build began or during it.
+
+        When the kept scene has the job's fingerprint and an equal texture plan it serves, shown from this package's
+        camera (status `reusing`). Otherwise the cache is emptied first, so the old home is gone before the new one is
+        built and host memory never holds two (status `loading`); the new scene is built with `plan` and kept once it is
+        built, so a stop or a failure while parsing or building leaves the cache empty (a stop that comes during
+        LuxCore's Parse, which cannot be interrupted, keeps the complete scene). A stop that came while the package was
+        read, fingerprinted and checked leaves the cache as it is and sends no status. The status carries
+        `stopWithin_s`."""
         if self._stop.is_set():
             return None, False
-        kept = self._cache.get(fingerprint)
+        kept = self._cache.get(fingerprint, plan)
         if kept is not None:
             lux.scene, stats = kept
             try:
                 apply_camera(lux.scene, raw.render)
             except Exception as error:  # what LuxCore rejects in the package's camera, as when the scene is built
                 raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
-            self._status("reusing")
+            self._status("reusing", stopWithin_s=_round(stop_within_s))
             return stats, True
         self._cache.clear()
-        self._status("loading")
+        self._status("loading", stopWithin_s=_round(stop_within_s))
         try:
             pkg = parse_package(raw)
             if self._stop.is_set():  # parse_package cannot be interrupted: a stop that came meanwhile is seen here
                 raise LoadStopped
             lux.scene, stats = build_scene(pkg, raw.folder, self._config, should_stop=self._stop.is_set,
-                                           light_groups=self.req.light_groups, sky_light=self.req.sky_light)
+                                           light_groups=self.req.light_groups, sky_light=self.req.sky_light,
+                                           texture_plan=plan)
         except LoadStopped:
             return None, False
         except ContractError as error:
@@ -437,7 +530,7 @@ class RenderJob:
             # is told apart first, whatever the exception class
             default = "internal" if isinstance(error, OSError) else BAD_SCENE
             raise JobError(error_code(error, default), f"{type(error).__name__}: {error}") from error
-        self._cache.keep(fingerprint, lux.scene, stats)
+        self._cache.keep(fingerprint, plan, lux.scene, stats)
         return stats, False
 
     def _mirror_view(self, lux: _Lux, width: int, height: int, depth: int, folder: Path, log: TextIO
@@ -723,8 +816,8 @@ class RenderJob:
         if _says_out_of_memory(message):
             self._out_of_memory = message.strip()
 
-    def _status(self, phase: str) -> None:
-        self._emit({"type": "status", "phase": phase, "elapsed_s": self._elapsed()})
+    def _status(self, phase: str, **fields) -> None:
+        self._emit({"type": "status", "phase": phase, "elapsed_s": self._elapsed(), **fields})
 
     def _elapsed(self) -> float:
         return _round(time.monotonic() - self._started)
@@ -1137,5 +1230,30 @@ def _round(seconds: float | None) -> float | None:
     return None if seconds is None else round(seconds, 3)
 
 
-def _error(code: str, message: str) -> dict:
-    return {"type": "error", "code": code, "message": message}
+def _error(code: str, message: str, **fields) -> dict:
+    return {"type": "error", "code": code, "message": message, **fields}
+
+
+def _mb(value: float) -> int:
+    """MiB as the protocol and renderer.log give them: a whole number, rounded down."""
+    return math.floor(value)
+
+
+def _test_in_use_mb() -> int:
+    """VRAM_IN_USE_ENV's MiB (a test switch, protocol section 9); 0 when it is not set."""
+    value = os.environ.get(VRAM_IN_USE_ENV, "").strip()
+    if not value:
+        return 0
+    try:
+        return int(value)
+    except ValueError:
+        raise JobError("internal", f"{VRAM_IN_USE_ENV} must be a whole number of MB, not {value!r}") from None
+
+
+def _vram_measured(fit: _Fit, peak: int | None) -> str:
+    """renderer.log's line after a GPU job's session: the model's prediction against nvidia-smi's peak above the memory
+    in use at the check, so a support file shows how the model does on that card (design section 5.2)."""
+    predicted = "not predicted (check off)" if fit.predicted_mb is None else f"predicted {_mb(fit.predicted_mb)} MB"
+    if peak is None or fit.in_use_mb is None:
+        return f"vram: {predicted}, not measured (nvidia-smi did not answer)"
+    return f"vram: {predicted}, measured {peak - fit.in_use_mb} MB above {fit.in_use_mb} MB in use"

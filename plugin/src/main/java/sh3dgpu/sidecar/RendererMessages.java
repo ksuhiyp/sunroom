@@ -45,7 +45,11 @@ public final class RendererMessages {
    * {@code frame.exposure_EV} and {@code done.exposure} (then null). Of {@code done.exposure} only
    * {@code exposure_EV} is read, and required when the object is there. Integers must be integers ({@code 1.5} or
    * {@code 1e3} is not one) that fit an {@code int}; the times and exposures may be written with or without a
-   * fraction.
+   * fraction. Since Phase 3 Plan 3 (renderer 0.13.0): {@code status.stopWithin_s} is on a job's first status only
+   * (else null); {@code done.texturesReduced} is null or left out when nothing was shrunk, else all five of its fields
+   * are required; a {@code too-large} error requires {@code needMB}, {@code freeMB}, {@code othersMB} and
+   * {@code part} ({@code fits} is "or null"); an {@code out-of-memory} without {@code memory}, as an older renderer
+   * sends it, reads as {@code gpu}.
    *
    * <p>A {@code hello} is read in full whatever its {@code protocol}, so a renderer of another version whose
    * hello has other fields throws here: the caller treats an unreadable first line like a renderer it cannot use.
@@ -73,7 +77,7 @@ public final class RendererMessages {
       case "done":
         return done(new Fields(object, "done"));
       case "error":
-        return new RendererError(new Fields(object, "error"));
+        return RendererError.read(new Fields(object, "error"));
       case "toned":
         return new Toned(new Fields(object, "toned"));
       default:
@@ -127,11 +131,13 @@ public final class RendererMessages {
     Fields images = f.object("images");
     Fields times = f.object("times");
     Fields exposure = f.optionalObject("exposure");
+    Fields reduced = f.optionalObject("texturesReduced");
     return new Done(images.path("png"), images.path("exr"), f.bool("stopped"), f.string("device"),
         f.string("deviceName"), f.integer("samples"), times.optionalNumber("firstSample_s"), times.number("load_s"),
         times.number("render_s"), times.number("denoise_s"), f.optionalInteger("vramPeakMB"), f.strings("notes"),
         f.optionalBool("sceneReused"), times.optionalNumber("start_s"),
-        exposure != null ? Double.valueOf(exposure.number("exposure_EV")) : null);
+        exposure != null ? Double.valueOf(exposure.number("exposure_EV")) : null,
+        reduced != null ? new TexturesReduced(reduced) : null);
   }
 
   private static <T> List<T> copy(List<T> list) {
@@ -245,21 +251,33 @@ public final class RendererMessages {
     public static final String PREPARING_GPU = "preparing-gpu";
     /** Samples are being taken. */
     public static final String RENDERING = "rendering";
+    /** A stop has halted the session; the stopped images follow. */
+    public static final String STOPPING = "stopping";
+    /** The job reached its halt: it is denoising and writing, and a stop changes nothing any more. */
+    public static final String FINISHING = "finishing";
 
     private final String phase;
     private final double elapsedS;
+    private final Double stopWithinS;
+
+    /** A {@code status} without {@code stopWithin_s}: every one but a job's first. */
+    public Status(String phase, double elapsedS) {
+      this(phase, elapsedS, null);
+    }
 
     /**
-     * @param phase {@link #LOADING}, {@link #REUSING}, {@link #PREPARING_GPU} or {@link #RENDERING}; a phase this
-     *     client does not know is kept as it came
+     * @param phase {@link #LOADING}, {@link #REUSING}, {@link #PREPARING_GPU}, {@link #RENDERING}, {@link #STOPPING}
+     *     or {@link #FINISHING}; a phase this client does not know is kept as it came
+     * @param stopWithinS {@code stopWithin_s}, or null when the status has none
      */
-    public Status(String phase, double elapsedS) {
+    public Status(String phase, double elapsedS, Double stopWithinS) {
       this.phase = phase;
       this.elapsedS = elapsedS;
+      this.stopWithinS = stopWithinS;
     }
 
     private Status(Fields f) {
-      this(f.string("phase"), f.number("elapsed_s"));
+      this(f.string("phase"), f.number("elapsed_s"), f.optionalNumber("stopWithin_s"));
     }
 
     /** The phase as the renderer wrote it. */
@@ -270,6 +288,15 @@ public final class RendererMessages {
     /** Seconds since the renderer started the job (the export before it is not counted). */
     public double elapsedS() {
       return elapsedS;
+    }
+
+    /**
+     * The renderer's estimate, in seconds, of the longest a {@code stop} sent now may have to wait before rendering
+     * starts ({@code stopWithin_s}); only on the job's first status, {@link #LOADING} or {@link #REUSING}, null on
+     * the others and for a renderer before 0.13.0.
+     */
+    public Double stopWithinS() {
+      return stopWithinS;
     }
   }
 
@@ -360,6 +387,7 @@ public final class RendererMessages {
     private final boolean sceneReused;
     private final Double startS;
     private final Double exposureEv;
+    private final TexturesReduced texturesReduced;
 
     /** A {@code done} of a renderer that does not say whether it reused the scene: not reused, no start time. */
     public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
@@ -383,6 +411,8 @@ public final class RendererMessages {
     }
 
     /**
+     * A {@code done} whose job shrank no textures.
+     *
      * @param sceneReused whether the job took the scene kept from an earlier job
      * @param startS seconds inside LuxCore's {@code Start()}, or null when the renderer did not say
      * @param exposureEv the exposure {@code final.png} was toned with ({@code exposure.exposure_EV}), or null when the
@@ -391,6 +421,21 @@ public final class RendererMessages {
     public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
                 Double firstSampleS, double loadS, double renderS, double denoiseS, Integer vramPeakMB,
                 List<String> notes, boolean sceneReused, Double startS, Double exposureEv) {
+      this(png, exr, stopped, device, deviceName, samples, firstSampleS, loadS, renderS, denoiseS, vramPeakMB, notes,
+          sceneReused, startS, exposureEv, null);
+    }
+
+    /**
+     * @param sceneReused whether the job took the scene kept from an earlier job
+     * @param startS seconds inside LuxCore's {@code Start()}, or null when the renderer did not say
+     * @param exposureEv the exposure {@code final.png} was toned with ({@code exposure.exposure_EV}), or null when the
+     *     renderer did not say
+     * @param texturesReduced the textures halved so that the GPU job fits, or null when none were
+     */
+    public Done(Path png, Path exr, boolean stopped, String device, String deviceName, int samples,
+                Double firstSampleS, double loadS, double renderS, double denoiseS, Integer vramPeakMB,
+                List<String> notes, boolean sceneReused, Double startS, Double exposureEv,
+                TexturesReduced texturesReduced) {
       this.png = png;
       this.exr = exr;
       this.stopped = stopped;
@@ -406,6 +451,7 @@ public final class RendererMessages {
       this.sceneReused = sceneReused;
       this.startS = startS;
       this.exposureEv = exposureEv;
+      this.texturesReduced = texturesReduced;
     }
 
     /** {@code final.png}; read it briefly and close it. */
@@ -495,6 +541,58 @@ public final class RendererMessages {
     public Double exposureEv() {
       return exposureEv;
     }
+
+    /** The textures halved in the renderer's copy so that the GPU job fits, or null when nothing was shrunk. */
+    public TexturesReduced texturesReduced() {
+      return texturesReduced;
+    }
+  }
+
+  /** {@code done.texturesReduced} (protocol section 3.4): what the job's texture plan halved. */
+  public static final class TexturesReduced {
+    private final int count;
+    private final int of;
+    private final int largestFrom;
+    private final int largestTo;
+    private final int savedMB;
+
+    public TexturesReduced(int count, int of, int largestFrom, int largestTo, int savedMB) {
+      this.count = count;
+      this.of = of;
+      this.largestFrom = largestFrom;
+      this.largestTo = largestTo;
+      this.savedMB = savedMB;
+    }
+
+    private TexturesReduced(Fields f) {
+      this(f.integer("count"), f.integer("of"), f.integer("largestFrom"), f.integer("largestTo"),
+          f.integer("savedMB"));
+    }
+
+    /** How many textures were halved, once or more. */
+    public int count() {
+      return count;
+    }
+
+    /** How many textures the package has. */
+    public int of() {
+      return of;
+    }
+
+    /** The longer side, in pixels, of the halved texture that was largest, before. */
+    public int largestFrom() {
+      return largestFrom;
+    }
+
+    /** The longer side, in pixels, of that texture after. */
+    public int largestTo() {
+      return largestTo;
+    }
+
+    /** The memory the halving saved, MiB. */
+    public int savedMB() {
+      return savedMB;
+    }
   }
 
   /**
@@ -551,8 +649,10 @@ public final class RendererMessages {
 
   /** A failure (protocol sections 3.5 and 4). */
   public static final class RendererError extends Message {
-    /** CUDA or host memory ran out. */
+    /** CUDA or host memory ran out; {@link #memory()} says which. */
     public static final String OUT_OF_MEMORY = "out-of-memory";
+    /** A GPU job cannot fit in the GPU memory free now; it ends before anything is loaded. */
+    public static final String TOO_LARGE = "too-large";
     /** The effective device is the GPU and there is none. */
     public static final String NO_DEVICE = "no-device";
     /** The scene package cannot be used. */
@@ -565,28 +665,67 @@ public final class RendererMessages {
     public static final String INTERNAL = "internal";
 
     private static final List<String> KNOWN =
-        Arrays.asList(OUT_OF_MEMORY, NO_DEVICE, BAD_SCENE, BUSY, BAD_MESSAGE, INTERNAL);
+        Arrays.asList(OUT_OF_MEMORY, TOO_LARGE, NO_DEVICE, BAD_SCENE, BUSY, BAD_MESSAGE, INTERNAL);
 
     private final String code;
     private final String rawCode;
     private final String message;
+    private final Integer needMB;
+    private final Integer freeMB;
+    private final Integer othersMB;
+    private final int[] fits;
+    private final String part;
+    private final String memory;
 
     /**
+     * An error with none of the fields of {@code too-large}; an {@code out-of-memory} is the GPU's.
+     *
      * @param code the code; one that is not in the list above becomes {@link #INTERNAL}
      * @param rawCode the code as the renderer wrote it, for the log
      * @param message the renderer's English text, for a log or a dialog
      */
     public RendererError(String code, String rawCode, String message) {
+      this(code, rawCode, message, null, null, null, null, null, null);
+    }
+
+    /**
+     * @param code the code; one that is not in the list above becomes {@link #INTERNAL}
+     * @param rawCode the code as the renderer wrote it, for the log
+     * @param message the renderer's English text, for a log or a dialog
+     * @param needMB {@code too-large}'s GPU memory needed, MiB; else null
+     * @param freeMB {@code too-large}'s GPU memory free, MiB; else null
+     * @param othersMB {@code too-large}'s GPU memory used by other programs, MiB; else null
+     * @param fits {@code too-large}'s largest size that would fit, {@code {width, height}}; null when none would
+     * @param part {@code too-large}'s {@code image} or {@code home}; else null
+     * @param memory {@code out-of-memory}'s {@code gpu} or {@code host}, null for {@code gpu}; ignored for other codes
+     */
+    public RendererError(String code, String rawCode, String message, Integer needMB, Integer freeMB,
+                         Integer othersMB, int[] fits, String part, String memory) {
       this.code = KNOWN.contains(code) ? code : INTERNAL;
       this.rawCode = rawCode;
       this.message = message;
+      this.needMB = needMB;
+      this.freeMB = freeMB;
+      this.othersMB = othersMB;
+      this.fits = fits == null ? null : fits.clone();
+      this.part = part;
+      this.memory = !OUT_OF_MEMORY.equals(this.code) ? null : memory == null ? "gpu" : memory;
     }
 
-    private RendererError(Fields f) {
-      this(f.string("code"), f.string("code"), f.string("message"));
+    private static RendererError read(Fields f) {
+      String code = f.string("code");
+      String message = f.string("message");
+      if (TOO_LARGE.equals(code)) {
+        Fields fits = f.optionalObject("fits");
+        return new RendererError(code, code, message, f.integer("needMB"), f.integer("freeMB"),
+            f.integer("othersMB"),
+            fits == null ? null : new int[] {fits.integer("width"), fits.integer("height")}, f.string("part"), null);
+      }
+      return new RendererError(code, code, message, null, null, null, null, null,
+          OUT_OF_MEMORY.equals(code) ? f.optionalString("memory") : null);
     }
 
-    /** One of the six codes of protocol section 4: an unknown code is {@link #INTERNAL}. */
+    /** One of the seven codes of protocol section 4: an unknown code is {@link #INTERNAL}. */
     public String code() {
       return code;
     }
@@ -599,6 +738,42 @@ public final class RendererMessages {
     /** The renderer's English text, for a log or a dialog; never parsed. */
     public String message() {
       return message;
+    }
+
+    /** {@code too-large}: the GPU memory the job needs, MiB; null for other codes. */
+    public Integer needMB() {
+      return needMB;
+    }
+
+    /** {@code too-large}: the GPU memory free now, MiB; null for other codes. */
+    public Integer freeMB() {
+      return freeMB;
+    }
+
+    /** {@code too-large}: the GPU memory other programs use, MiB; null for other codes. */
+    public Integer othersMB() {
+      return othersMB;
+    }
+
+    /**
+     * {@code too-large}: the largest image of the job's proportions that would fit, {@code {width, height}}; null
+     * when none would, and for other codes.
+     */
+    public int[] fits() {
+      return fits == null ? null : fits.clone();
+    }
+
+    /** {@code too-large}: {@code image} when a smaller image would fit, else {@code home}; null for other codes. */
+    public String part() {
+      return part;
+    }
+
+    /**
+     * {@code out-of-memory}: whose memory ran out, {@code gpu} or {@code host}; {@code gpu} when the renderer did not
+     * say (before 0.13.0); null for other codes.
+     */
+    public String memory() {
+      return memory;
     }
 
     /**

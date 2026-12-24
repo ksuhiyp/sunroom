@@ -900,7 +900,11 @@ cannot fit ends with `too-large` before anything is built, with the size that wo
 writes the stopped image. A job that reaches its halt says `finishing` before its final writes, and a Stop then changes
 nothing. Previews are written off the render loop, so they no longer hold up a Stop. The client waits for each stage
 with its own deadline, which grows with the home and the image; the first status carries `stopWithin_s`, and a finishing
-job is never killed.
+job is never killed. TH-05 is the bar for `stopping`; the client kills a renderer that said `rendering` only at its halt
+deadline, the later of TH-05 and 4 × (1.318 s + 0.0304 s × MP): 5.4 s at 1 MP, 6.8 s at 12.6, 9.4 s at 33.9 (the final
+review's ruling R34, `docs/decisions.md`; fitted on the spike's D3 and D4, `timings.D5.fits.stopHalt`). A stopped job
+no longer polls its samples before it halts (0.59 to 0.72 s at 27 to 34 MP), and a stop before any status also waits
+for one hung `nvidia-smi` call (`client.nvidiaSmiTimeout_s`, 10 s, ruling R35).
 
 **The windows.** GPU Photo and the points-of-view window refuse, as it is typed, a size that cannot fit on the GPU even
 for an empty home, and name the largest size of the same proportions that fits. New sentences: "Finishing…", too large

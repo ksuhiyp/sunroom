@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -4056,6 +4057,86 @@ def test_BL_028_a_job_with_no_frame_yet_makes_one_at_the_halt(tmp_path, probe, m
     assert done["type"] == "done" and done["stopped"] is False, done
     assert statuses_and_frames(events)[-3:] == ["rendering", "frame", "finishing"]
     assert len(events.of("frame")) == 1
+
+
+
+# ---- P3-3 Task 6 fix, ruling R38: the loop and the preview worker share the GIL ----
+
+
+def test_R38_a_stop_logs_where_its_time_went(tmp_path, probe, monkeypatch):
+    """R38: a stop that ends rendering writes one `stop:` line to renderer.log, in the job's clock: when the renderer saw
+    the stop and what the loop was doing then (a poll here, which the stop waits for), how long Stop() took and when
+    `stopping` went out; then a second line with the stopped write's steps. A user's support file shows a slow stop."""
+    jobs = []
+
+    def answer(poll):
+        if poll == 3:
+            jobs[0].stop()
+        return 1, False
+
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, answer)
+
+    def stop(self):
+        time.sleep(0.3)
+
+    monkeypatch.setattr(pyluxcore.RenderSession, "Stop", stop)
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", denoise=False), Events(), CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    lines = [line for line in log_lines(path.parent) if line.startswith("stop:")]
+    assert len(lines) == 2, lines
+    seen = re.fullmatch(r"stop: seen at (\d+\.\d{3}) s, during a LuxCore poll begun at (\d+\.\d{3}) s; Stop\(\) "
+                        r"(\d+\.\d{3}) s; stopping sent at (\d+\.\d{3}) s, (\d+\.\d{3}) s after the stop was seen",
+                        lines[0])
+    assert seen, lines[0]
+    at, begun, stop_s, stopping, after = map(float, seen.groups())
+    assert begun <= at <= stopping and stop_s >= 0.3 and after >= stop_s
+    assert re.fullmatch(r"stop: copy and final\.exr \d+\.\d{3} s, session closed \d+\.\d{3} s, images "
+                        r"\d+\.\d{3} s", lines[1]), lines[1]
+
+
+def test_R38_a_halt_logs_its_stop_time(tmp_path, probe, monkeypatch):
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, lambda poll: (1, poll >= 2))
+    done = RenderJob(RenderRequest(path, device="cpu", denoise=False), Events(), CONFIG, probe).run()
+    assert done["type"] == "done" and done["stopped"] is False, done
+    lines = [line for line in log_lines(path.parent) if line.startswith("halt:")]
+    assert len(lines) == 1 and re.fullmatch(r"halt: seen at \d+\.\d{3} s; Stop\(\) \d+\.\d{3} s", lines[0]), lines
+
+
+def test_R38_the_first_frame_a_late_frame_and_the_previews_are_logged(tmp_path, probe, monkeypatch):
+    """R38: renderer.log gets a `preview` line for the first frame and for every frame that came more than TH-04 after
+    the one before it (here every preview takes TH-04 more), with where its time went, and a `previews:` line when
+    rendering ends: frames, gaps, the time to make one, and the polls. Frames within TH-04 get no line of their own, so a
+    long render's log stays small."""
+    events = Events()
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, lambda poll: (1, len(events.of("frame")) >= 3))
+    slow_previews(monkeypatch, TH04)
+    done = RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe).run()
+    assert done["type"] == "done" and done["stopped"] is False, done
+    lines = log_lines(path.parent)
+    frames = [line for line in lines if line.startswith("preview ")]
+    assert [line.split(":")[0] for line in frames] == ["preview 1", "preview 2", "preview 3"], frames
+    shape = (r"preview \d+: poll at \d+\.\d{3} s \(\d+\.\d{3} s\), copy \d+\.\d{3} s \(\d+ outputs\), made in "
+             r"\d+\.\d{3} s \(([a-z]+ \d+\.\d{3}(, )?)+\), sent at \d+\.\d{3} s(, \d+\.\d{3} s after frame \d+)?")
+    assert all(re.fullmatch(shape, line) for line in frames), frames
+    assert "after frame" not in frames[0] and "after frame 1" in frames[1]
+    summary = [line for line in lines if line.startswith("previews:")]
+    assert len(summary) == 1 and re.fullmatch(
+        r"previews: 3 frames, gaps \d+\.\d{3} to \d+\.\d{3} s \(largest after frame \d+\), made in \d+\.\d{3} to "
+        r"\d+\.\d{3} s; \d+ polls, \d+\.\d{3} s on average, longest \d+\.\d{3} s", summary[0]), summary
+
+
+def test_R38_frames_within_th04_get_no_line_of_their_own(tmp_path, probe, monkeypatch):
+    events = Events()
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, lambda poll: (1, len(events.of("frame")) >= 3))
+    done = RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe).run()
+    assert done["type"] == "done", done
+    frames = [line for line in log_lines(path.parent) if line.startswith("preview ")]
+    assert [line.split(":")[0] for line in frames] == ["preview 1"], frames
 
 
 # ---- P3-3 Task 7: GPU and host out of memory told apart (BL-051) ----

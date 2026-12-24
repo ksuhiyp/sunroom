@@ -5,6 +5,7 @@ package sh3dgpu.ui;
 import com.eteks.sweethome3d.model.AspectRatio;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeEnvironment;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.event.ComponentAdapter;
@@ -26,7 +27,9 @@ import javax.swing.JComboBox;
 import javax.swing.JFormattedTextField;
 import javax.swing.JList;
 import javax.swing.JSpinner;
+import javax.swing.JTextArea;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.UIManager;
 import javax.swing.text.DefaultFormatter;
 import sh3dgpu.exporter.ExportOptions;
 
@@ -50,6 +53,7 @@ final class PhotoSizeRow {
   /** Every key of package.properties the row reads: the names of the proportions. */
   static final List<String> LABEL_KEYS = Collections.unmodifiableList(new ArrayList<String>(Key.ALL));
 
+  private static final Color PROBLEM_COLOR = new Color(0xB0, 0x00, 0x20);
   /** The home's photo settings the row shows and follows. */
   private static final HomeEnvironment.Property[] PHOTO_PROPERTIES = {HomeEnvironment.Property.PHOTO_WIDTH,
       HomeEnvironment.Property.PHOTO_HEIGHT, HomeEnvironment.Property.PHOTO_ASPECT_RATIO};
@@ -72,6 +76,8 @@ final class PhotoSizeRow {
   private final DefaultComboBoxModel<AspectRatio> proportionChoices =
       new DefaultComboBoxModel<AspectRatio>(PhotoSettings.CHOICES.toArray(new AspectRatio[0]));
   private final JComboBox<AspectRatio> proportionsList = new JComboBox<AspectRatio>(proportionChoices);
+  /** Why the size cannot be rendered, under the row; hidden while there is no reason. */
+  private final JTextArea problemLine = new JTextArea(2, 40);
   /** Run after each change of the width or the height shown. */
   private final List<Runnable> changeListeners = new ArrayList<Runnable>();
 
@@ -110,6 +116,15 @@ final class PhotoSizeRow {
       }
     });
     proportionsList.setMaximumSize(proportionsList.getPreferredSize());
+    problemLine.setEditable(false);
+    problemLine.setFocusable(false);
+    problemLine.setLineWrap(true);
+    problemLine.setWrapStyleWord(true);
+    problemLine.setOpaque(false);
+    problemLine.setBorder(null);
+    problemLine.setFont(UIManager.getFont("Label.font"));
+    problemLine.setForeground(PROBLEM_COLOR);
+    problemLine.setVisible(false);
     listen();
     showHomeSettings();
   }
@@ -124,6 +139,23 @@ final class PhotoSizeRow {
 
   JComboBox<AspectRatio> proportionsList() {
     return proportionsList;
+  }
+
+  /**
+   * The line the window places under the row: a label that wraps (a text area), so that the size it names at the end
+   * is never cut off.
+   */
+  JTextArea problemLine() {
+    return problemLine;
+  }
+
+  /** Shows {@code text} under the row, or hides the line when it is null; a hidden line takes no height. */
+  void showProblem(String text) {
+    String said = text != null ? text : "";
+    if (!said.equals(problemLine.getText())) {
+      problemLine.setText(said);
+    }
+    problemLine.setVisible(text != null);
   }
 
   int width() {

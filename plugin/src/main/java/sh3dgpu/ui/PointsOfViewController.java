@@ -95,6 +95,7 @@ public final class PointsOfViewController {
   private final String applicationVersion;
   private final String pluginVersion;
   private final Renderer renderer;
+  private final ExportConfig config;
   private final SceneExport export;
   private final JobFolders jobs;
   private final Executor ui;
@@ -143,8 +144,8 @@ public final class PointsOfViewController {
    *     thread; one task at a time. It must accept tasks for as long as the renderer can still deliver this batch's
    *     events, which is after {@link #close} too, as GPU Photo's ({@link GpuPhotoController})
    * @param nanoClock the elapsed clock ({@code System::nanoTime})
-   * @param config the packed configuration; nothing here reads it (the exporter gives a view its lens's shape, ruling
-   *     R1); kept for the signature GPU Photo's controller has
+   * @param config the packed configuration: each view's image shape and the memory model ({@link #sizeProblem}); the
+   *     exporter gives a view its lens's shape itself (ruling R1)
    * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS} and {@link Reason#LABEL_KEYS}
    * @param writer saves each view's image ({@code ImageSaver::save} with the configuration bound)
    * @param view what shows the state
@@ -158,6 +159,7 @@ public final class PointsOfViewController {
     this.pluginVersion = Objects.requireNonNull(pluginVersion, "pluginVersion");
     this.renderer = Objects.requireNonNull(renderer, "renderer");
     this.export = Objects.requireNonNull(export, "export");
+    this.config = Objects.requireNonNull(config, "config");
     this.jobs = Objects.requireNonNull(jobs, "jobs");
     this.ui = Objects.requireNonNull(ui, "ui");
     this.worker = Objects.requireNonNull(worker, "worker");
@@ -216,7 +218,7 @@ public final class PointsOfViewController {
 
   /**
    * Renders the ticked views still in the home into {@code target}, one image file each; the copy of the home is
-   * taken here. Does nothing unless Render… is enabled; with no ticked view left in the home, says so and renders
+   * taken here. Does nothing unless Render… is enabled and the size can fit on the GPU ({@link #sizeProblem}); with no ticked view left in the home, says so and renders
    * nothing. Never throws for the home or the renderer: a copy that cannot be taken (out of memory included) or a
    * busy renderer is a message.
    *
@@ -226,7 +228,7 @@ public final class PointsOfViewController {
   public void render(BatchSettings settings, Path target) {
     Objects.requireNonNull(settings, "settings");
     Objects.requireNonNull(target, "target");
-    if (!renderEnabled()) {
+    if (!renderEnabled() || sizeProblem(settings.width(), settings.height(), settings.views()) != null) {
       return;
     }
     long start = nanoClock.getAsLong();
@@ -297,6 +299,36 @@ public final class PointsOfViewController {
     message = null;
     error = false;
     startView(started);
+  }
+
+  /**
+   * Why the ticked views cannot be rendered at this size on this GPU, for the line under the size row (AC-09-3), as
+   * GPU Photo's ({@link GpuPhotoController#sizeProblem}): it names the first ticked view, still in the home, whose
+   * lens makes an image that does not fit, and the largest size of that image's shape that does. Null when every view
+   * fits, and while there is no hello or no CUDA GPU.
+   */
+  public String sizeProblem(int width, int height, List<Camera> ticked) {
+    if (hello == null || !hello.gpuAvailable()) {
+      return null;
+    }
+    VramFit fit = VramFit.of(config, hello.devices().get(0).vramMB());
+    List<Camera> stored = home.getStoredCameras();
+    for (Camera camera : ticked) {
+      int place = indexOf(stored, camera);
+      if (place < 0) {
+        continue;
+      }
+      int[] size = PhotoSize.rendered(camera.getLens(), width, height, config);
+      if (!fit.fits(size[0], size[1])) {
+        int[] largest = fit.largestFitting(size[0], size[1]);
+        String name = viewName(camera, place, labels);
+        String need = RenderTexts.gigabytes(fit.needMB(size[0], size[1]));
+        String total = RenderTexts.gigabytes(hello.devices().get(0).vramMB());
+        return largest == null ? text(Key.VIEW_NONE_FITS, name, need, total)
+            : text(Key.VIEW_TOO_LARGE, name, need, total, String.valueOf(largest[0]), String.valueOf(largest[1]));
+      }
+    }
+    return null;
   }
 
   /** Stops the batch: the running view's job is stopped and its image not saved; nothing more is rendered. */
@@ -803,6 +835,8 @@ public final class PointsOfViewController {
     static final String NO_VIEWS = own("noViews");
     static final String UNAVAILABLE = own("unavailable");
     static final String NO_GPU = own("noGpu");
+    static final String VIEW_TOO_LARGE = own("viewTooLarge");
+    static final String VIEW_NONE_FITS = own("viewNoneFits");
 
     static final String UNSAVED_HOME = gpuPhoto("unsavedHome");
     static final String NOTES = gpuPhoto("notes");

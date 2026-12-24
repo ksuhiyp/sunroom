@@ -854,6 +854,43 @@ class PointsOfViewControllerTest {
     assertEquals(0, export.calls);
   }
 
+  // ---- a size that cannot fit (AC-09-3) ----
+
+  @Test
+  @Tag("AC-09-3")
+  void AC_09_3_theBatchNamesTheFirstTickedViewThatDoesNotFit() throws Exception {
+    controller = new PointsOfViewController(home, "7.6.1", "0.6.0", renderer, export, jobs, uiQueue::add,
+        workerQueue::add, clock::get, VramFitTest.synthetic(), labels, writer, view);
+    assertNull(sizeProblem(16000, 16000, kitchen), "no hello yet");
+    onEdt(controller::open);
+    renderer.hello.complete(new Hello(1, "0.13.0", "2.10.1",
+        Collections.singletonList(new Device(GPU, 4096, "621.01")), true, Collections.<String>emptyList()));
+    settle();
+
+    assertNull(sizeProblem(1024, 768, kitchen, living, garden));
+    assertEquals(format("POINTS_OF_VIEW.viewTooLarge", "Kitchen", "4.8", "4.0", "7280", "5460"),
+        sizeProblem(8192, 6144, kitchen, living, garden));
+    assertEquals(format("POINTS_OF_VIEW.viewTooLarge", "Living room", "4.8", "4.0", "7280", "5460"),
+        sizeProblem(8192, 6144, living, garden));
+    // Only the Spherical view's 2:1 shape is too large for this width:
+    int[] panorama = VramFit.largestFitting(10000, 5000, 600, 80, 3635.2);
+    assertEquals(format("POINTS_OF_VIEW.viewTooLarge", "Garden", "4.8", "4.0", String.valueOf(panorama[0]),
+        String.valueOf(panorama[1])), sizeProblem(10000, 100, kitchen, living, garden));
+    assertNull(sizeProblem(10000, 100, kitchen, living), "an unticked view is not checked");
+
+    onEdt(() -> controller.render(new BatchSettings(Arrays.asList(kitchen, living, garden), 10000, 100, "draft", 0,
+        false, 0, "png"), photos));
+    settle();
+    assertTrue(renderer.holds.isEmpty(), "Render… does nothing");
+    assertEquals(0, export.calls);
+  }
+
+  private String sizeProblem(int width, int height, Camera... ticked) throws Exception {
+    String[] problem = new String[1];
+    onEdt(() -> problem[0] = controller.sizeProblem(width, height, Arrays.asList(ticked)));
+    return problem[0];
+  }
+
   // ---- helpers ----
 
   private Home villa(Home target) {

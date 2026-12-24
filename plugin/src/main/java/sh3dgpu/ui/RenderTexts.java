@@ -155,7 +155,7 @@ final class RenderTexts {
   }
 
   /** MiB as GB with one decimal and a point, as the renderer counts them (1 GB = 1024 MiB). */
-  private static String gigabytes(int mebibytes) {
+  static String gigabytes(double mebibytes) {
     return String.format(Locale.ROOT, "%.1f", mebibytes / 1024.0);
   }
 

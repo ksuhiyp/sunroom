@@ -124,6 +124,7 @@ public final class GpuPhotoController {
   private final String applicationVersion;
   private final String pluginVersion;
   private final Renderer renderer;
+  private final ExportConfig config;
   private final SceneExport export;
   private final JobFolders jobs;
   private final Executor ui;
@@ -193,8 +194,8 @@ public final class GpuPhotoController {
    *     whole SH3D session, never shut down. A task it refuses ({@link RejectedExecutionException}) is handled, at
    *     the cost of that task
    * @param nanoClock the elapsed clock ({@code System::nanoTime})
-   * @param config the packed configuration; nothing here reads it in Phase 1 (the renderer applies the preset's
-   *     halts, the renderer client the timings), it is part of the plan's signature
+   * @param config the packed configuration: the lens's image shape and the memory model ({@link #sizeProblem}); the
+   *     renderer applies the preset's halts, the renderer client the timings
    * @param labels the plugin's package.properties, holding {@link #LABEL_KEYS} and {@link Reason#LABEL_KEYS}
    * @param view what shows the state
    */
@@ -206,6 +207,7 @@ public final class GpuPhotoController {
     this.pluginVersion = Objects.requireNonNull(pluginVersion, "pluginVersion");
     this.renderer = Objects.requireNonNull(renderer, "renderer");
     this.export = Objects.requireNonNull(export, "export");
+    this.config = Objects.requireNonNull(config, "config");
     this.jobs = Objects.requireNonNull(jobs, "jobs");
     this.ui = Objects.requireNonNull(ui, "ui");
     this.worker = Objects.requireNonNull(worker, "worker");
@@ -247,7 +249,7 @@ public final class GpuPhotoController {
 
   /**
    * Renders the home as it is now: takes the snapshot here, then exports and sends the render on the worker. Does
-   * nothing unless Render is enabled.
+   * nothing unless Render is enabled and the size can fit on the GPU ({@link #sizeProblem}).
    *
    * @param preset one of {@link ExportOptions#PRESETS}, or {@link ExportOptions#CUSTOM}
    * @param customMinutes the time budget of Custom, {@link ExportOptions#MIN_CUSTOM_MINUTES} to
@@ -258,7 +260,7 @@ public final class GpuPhotoController {
    *     last job changes the package's lights, so the renderer loads the scene again
    */
   public void render(int width, int height, String preset, int customMinutes, boolean ceilingLights) {
-    if (!renderEnabled()) {
+    if (!renderEnabled() || sizeProblem(width, height) != null) {
       return;
     }
     long start = nanoClock.getAsLong();
@@ -291,6 +293,27 @@ public final class GpuPhotoController {
     if (!started.run.start(snapshot, options, snapshot.homeName())) {
       end(Key.FAILED, text(Key.NOT_STARTED), true);
     }
+  }
+
+  /**
+   * Why a photo of this size cannot be rendered on this GPU, for the line under the size row (AC-09-3): the image the
+   * home camera's lens makes of it does not fit even for an empty home ({@link VramFit}). Null when it fits, and while
+   * there is no hello or no CUDA GPU (the CPU renders in the PC's memory).
+   */
+  public String sizeProblem(int width, int height) {
+    if (hello == null || !hello.gpuAvailable()) {
+      return null;
+    }
+    VramFit fit = VramFit.of(config, hello.devices().get(0).vramMB());
+    int[] size = PhotoSize.rendered(home.getCamera().getLens(), width, height, config);
+    if (fit.fits(size[0], size[1])) {
+      return null;
+    }
+    int[] largest = fit.largestFitting(size[0], size[1]);
+    String need = RenderTexts.gigabytes(fit.needMB(size[0], size[1]));
+    String total = RenderTexts.gigabytes(hello.devices().get(0).vramMB());
+    return largest == null ? text(Key.SIZE_NONE_FITS, need, total)
+        : text(Key.SIZE_TOO_LARGE, need, total, String.valueOf(largest[0]), String.valueOf(largest[1]));
   }
 
   /** Stops the job: before its render is sent, none is sent; afterwards the renderer is asked to stop. */
@@ -884,6 +907,8 @@ public final class GpuPhotoController {
     static final String NOT_STARTED = add("notStarted");
     static final String RETONE_FAILED = add("retoneFailed");
     static final String RETONE_RENDERER_STOPPED = add("retoneRendererStopped");
+    static final String SIZE_TOO_LARGE = add("sizeTooLarge");
+    static final String SIZE_NONE_FITS = add("sizeNoneFits");
 
     private Key() {
     }

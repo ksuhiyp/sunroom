@@ -75,6 +75,7 @@ import sh3dgpu.support.SupportFile;
  * "GPU Photo — Sunroom". From top to bottom: the device line, with Support file… at its right (R7: it opens a
  * {@link SupportWindow}, which writes the support zip; always on, as it is most wanted when the renderer is not); the
  * size, the Proportions list and, when the camera's lens changes it, the size the image gets; a line saying so when
+ * the size cannot fit on the GPU, naming one that does, with Render off meanwhile (AC-09-3); a line saying so when
  * the lens is the Fisheye, the one lens not rendered yet (the view is rendered with the Default lens); the date and
  * time; Draft, Standard, High, Custom (a time in minutes, 1 to 120, in a spinner that is on only with Custom) and
  * Ceiling lights; the preview, scaled to fit; Brightness: a slider from -3 to +3 EV in thirds, its value and Auto (back
@@ -189,6 +190,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
 
   private GpuPhotoController controller;
   private boolean closed;
+  /** The last state offered Render (a usable renderer, free, no job). */
+  private boolean renderOffered;
   /** Whether the controller offers Save (no job runs and there is an image). */
   private boolean saveOffered;
   /** A save runs on its thread: Save is off until it ends. */
@@ -328,7 +331,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     deviceLine.setText(state.deviceLine());
     deviceLine.setToolTipText(state.deviceLine());
     renderButton.setText(state.renderLabel());
-    renderButton.setEnabled(state.renderEnabled());
+    renderOffered = state.renderEnabled();
+    showSizeProblem();
     renderButton.setToolTipText(state.busyElsewhere() != null ? state.statusLine() : null);
     stopButton.setEnabled(state.stopEnabled());
     saveOffered = state.saveEnabled();
@@ -398,10 +402,11 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     addRow(content, 1, sizeLabel, row(sizeRow.widthSpinner(), new JLabel(text(Key.SIZE_TIMES)),
         sizeRow.heightSpinner(), new JLabel(text(Key.SIZE_UNIT)), Box.createHorizontalStrut(GAP), proportionsLabel,
         sizeRow.proportionsList(), lensSize));
-    addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 2, sizeRow.problemLine(), GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 3, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
     JLabel dateTimeLabel = new JLabel(text(Key.DATE_TIME_LABEL));
     dateTimeLabel.setLabelFor(dateSpinner);
-    addRow(content, 3, dateTimeLabel, row(dateSpinner, timeSpinner));
+    addRow(content, 4, dateTimeLabel, row(dateSpinner, timeSpinner));
     JLabel minutesLabel = new JLabel(text(Key.CUSTOM_MINUTES));
     minutesLabel.setLabelFor(minutesSpinner);
     List<Component> qualityRow = new ArrayList<Component>(qualityButtons.values());
@@ -409,12 +414,12 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     qualityRow.add(minutesLabel);
     qualityRow.add(Box.createHorizontalStrut(3 * GAP));   // the box apart from the presets, as in the spec's mock
     qualityRow.add(ceilingLightsBox);
-    addRow(content, 4, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
-    addWide(content, 5, preview, GridBagConstraints.BOTH, 1);
+    addRow(content, 5, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
+    addWide(content, 6, preview, GridBagConstraints.BOTH, 1);
     JLabel brightnessLabel = new JLabel(text(Key.BRIGHTNESS_LABEL));
     brightnessLabel.setLabelFor(brightness);
-    addRow(content, 6, brightnessLabel, row(brightness, brightnessValue, autoButton));
-    addWide(content, 7, statusLine, GridBagConstraints.HORIZONTAL, 0);
+    addRow(content, 7, brightnessLabel, row(brightness, brightnessValue, autoButton));
+    addWide(content, 8, statusLine, GridBagConstraints.HORIZONTAL, 0);
     JPanel progressRow = new JPanel(new GridBagLayout());
     GridBagConstraints bar = new GridBagConstraints();
     bar.weightx = 1;
@@ -425,8 +430,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       next.insets = new Insets(0, 2 * GAP, 0, 0);
       progressRow.add(figure, next);
     }
-    addWide(content, 8, progressRow, GridBagConstraints.HORIZONTAL, 0);
-    addWide(content, 9, message, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 9, progressRow, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 10, message, GridBagConstraints.HORIZONTAL, 0);
     JPanel buttons = new JPanel();
     buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
     buttons.add(renderButton);
@@ -439,7 +444,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     buttons.add(useSh3dPhotoButton);
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(closeButton);
-    addWide(content, 10, buttons, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 11, buttons, GridBagConstraints.HORIZONTAL, 0);
     return content;
   }
 
@@ -706,6 +711,14 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       lensNotYet.setVisible(!notYet.isEmpty());   // hidden, its row has no height: no blank gap under Size (F2)
       getRootPane().revalidate();
     }
+    showSizeProblem();   // the size or the lens may have changed
+  }
+
+  /** Shows why the size cannot be rendered on this GPU, if it cannot, and keeps Render off meanwhile (AC-09-3). */
+  private void showSizeProblem() {
+    String problem = controller != null ? controller.sizeProblem(sizeRow.width(), sizeRow.height()) : null;
+    sizeRow.showProblem(problem);
+    renderButton.setEnabled(renderOffered && problem == null);
   }
 
   private void chooseAndSave() {

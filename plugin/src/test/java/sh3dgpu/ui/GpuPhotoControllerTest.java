@@ -1092,6 +1092,75 @@ class GpuPhotoControllerTest {
     assertEquals(1, renderer.last().stops);
   }
 
+  // ---- a size that cannot fit (AC-09-3) ----
+
+  @Test
+  @Tag("AC-09-3")
+  void AC_09_3_aSizeTooLargeIsRefusedWithAFittingSize() throws Exception {
+    controller = newController(home, view, VramFitTest.synthetic());
+    open(controller, hello4096());
+
+    assertEquals(format("GPU_PHOTO.sizeTooLarge", "4.8", "4.0", "7280", "5460"), sizeProblem(8192, 6144));
+    assertNull(sizeProblem(1024, 768), "a size that fits has no line");
+
+    onEdt(() -> controller.render(8192, 6144, "draft", false));
+    settle();
+    assertEquals(0, export.calls, "render() does nothing");
+    assertTrue(renderer.renders.isEmpty());
+  }
+
+  @Test
+  @Tag("AC-09-3")
+  void AC_09_3_aSizeNoneOfWhoseShapeFitsSaysSo() throws Exception {
+    controller = newController(home, view, VramFitTest.synthetic()
+        .withOverrides(Collections.singletonMap("memory.baseMB", "4000")));
+    open(controller, hello4096());
+
+    assertEquals(format("GPU_PHOTO.sizeNoneFits", "4.4", "4.0"), sizeProblem(1024, 768));
+  }
+
+  @Test
+  @Tag("AC-09-3")
+  void AC_09_3_theLensShapeIsChecked() throws Exception {
+    controller = newController(home, view, VramFitTest.synthetic());
+    open(controller, hello4096());
+    assertNull(sizeProblem(10000, 100), "the Default lens renders the size asked for");
+
+    home.getCamera().setLens(Camera.Lens.SPHERICAL);   // 10000 x 5000
+    int[] panorama = VramFit.largestFitting(10000, 5000, 600, 80, 3635.2);
+    assertEquals(format("GPU_PHOTO.sizeTooLarge", "4.8", "4.0", String.valueOf(panorama[0]),
+        String.valueOf(panorama[1])), sizeProblem(10000, 100));
+
+    home.getCamera().setLens(Camera.Lens.FISHEYE);   // 8192 x 8192
+    int[] square = VramFit.largestFitting(8192, 8192, 600, 80, 3635.2);
+    assertEquals(square[0], square[1]);
+    assertEquals(format("GPU_PHOTO.sizeTooLarge", "6.0", "4.0", String.valueOf(square[0]), String.valueOf(square[1])),
+        sizeProblem(8192, 100));
+  }
+
+  @Test
+  void noLineBeforeHelloOrOnTheCpu() throws Exception {
+    controller = newController(home, view, VramFitTest.synthetic());
+    onEdt(controller::open);
+    assertNull(sizeProblem(16000, 16000), "no hello yet");
+
+    renderer.hello.complete(new Hello(1, "0.13.0", "2.10.1", Collections.<Device>emptyList(), false,
+        Collections.<String>emptyList()));
+    settle();
+    assertNull(sizeProblem(16000, 16000), "the CPU");
+  }
+
+  private String sizeProblem(int width, int height) throws Exception {
+    String[] problem = new String[1];
+    onEdt(() -> problem[0] = controller.sizeProblem(width, height));
+    return problem[0];
+  }
+
+  private static Hello hello4096() {
+    return new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 4096, "621.01")), true,
+        Collections.<String>emptyList());
+  }
+
   // ---- the home's name (R-T4b) ----
 
   @Test
@@ -1887,8 +1956,12 @@ class GpuPhotoControllerTest {
   }
 
   private GpuPhotoController newController(Home home, RecordingView view) {
+    return newController(home, view, ExportConfig.load());
+  }
+
+  private GpuPhotoController newController(Home home, RecordingView view, ExportConfig config) {
     return new GpuPhotoController(home, "7.6.1", "0.3.0", renderer, export, jobs, uiQueue::add, this::toWorker,
-        clock::get, ExportConfig.load(), labels, view);
+        clock::get, config, labels, view);
   }
 
   /** The worker executor: queues the task, or refuses it while {@link #workerRefuses} is set. */

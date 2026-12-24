@@ -908,7 +908,8 @@ for the image and for the home, textures shrunk, the two out-of-memory sentences
 
 **SH3D's memory.** Running out of SH3D's own memory gives a sentence in both windows and leaves the home unchanged.
 Previews and the final image are held at the preview's size. **Save…** writes the renderer's `final.png`: a PNG byte for
-byte, a JPEG encoded then.
+byte (a panorama's gains its GPano tags), a JPEG encoded then; after a crash, an error or a timeout it writes the
+`preview.png` shown.
 
 **Versions.** Renderer 0.13.0, plugin 0.7.0, `MIN_RENDERER` "0.13.0" (an older renderer never says `stopping`, so a
 large Stop would still be killed). The gate check's preflight needs both.
@@ -949,10 +950,10 @@ the shrink lines in `renderer.log` (Task 14b: what the hog render showed). Your 
 that needs a driver setting, and a look at GPU Photo itself.
 
 Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Start → type `cmd` → Enter) and for
-**PowerShell** (Start → type `powershell` → Enter); use either. Claude installs renderer 0.13.0 before you start
-(Task 14b: the date it was installed). The path below is the main checkout's: the file is there once the branch
-`p3-3-crash-vram` is merged and the plugin is built on main (before that it is at the same place under
-`repos\sh3d\.claude\worktrees\p3-3-crash-vram`). Close games and other programs that use the GPU before you start. Claude
+**PowerShell** (Start → type `powershell` → Enter); use either. Claude installs renderer 0.13.0 and builds the plugin
+before you start (Task 14b: the date they were installed and built). You run these steps before the branch
+`p3-3-crash-vram` is merged, so the commands take the plugin from the branch's own folder,
+`repos\sh3d\.claude\worktrees\p3-3-crash-vram`. Close games and other programs that use the GPU before you start. Claude
 asks you each verdict below as a multiple-choice question; where no letter fits, say so in a few words, or send a
 screenshot.
 
@@ -960,25 +961,26 @@ screenshot.
    Task Manager (**Ctrl+Shift+Esc**), click **Details**, sort by **Name**: no `SweetHome3D.exe` may be left; if one is,
    select it and click **End task**. The old file goes first, or both versions load.
 
-   CMD (the first line may say "Could Not Find": then there is no old file):
+   Close Sweet Home 3D first. Each command below touches the old plugin only when the new file is there.
+
+   CMD (one line; "Could Not Find" from it means there was no old file):
 
    ```
-   del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.7.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   if exist "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" (del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p" & copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\") else echo The new plugin is not there, so nothing was changed
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
    PowerShell:
 
    ```
-   Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.7.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   $src = "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p"
+   if (Test-Path $src) { Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"; Copy-Item -Force $src "$env:APPDATA\eTeks\Sweet Home 3D\plugins\" } else { "The new plugin is not there, so nothing was changed" }
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
    Verdict, the listing:
    - a) pass: it shows `Sunroom-0.7.0.sh3p` and no other `Sunroom-*.sh3p`
-   - b) no-go: a second `Sunroom-*.sh3p` is listed, or the copy failed
+   - b) no-go: a second `Sunroom-*.sh3p` is listed, the copy failed, or it says the new plugin is not there
    - c) something else (write it)
 
 2. **The driver setting, then the run with the memory check off.** This proves the out-of-memory message on your PC.
@@ -990,8 +992,8 @@ screenshot.
    4. In the file name box paste `%LOCALAPPDATA%\Sunroom\renderer\python\python.exe` and click **Open**.
    5. In the list of settings find **CUDA - Sysmem Fallback Policy**, choose **Prefer No Sysmem Fallback** and click
       **Apply**.
-   6. Tell Claude. Claude runs `plugin/tools/m3_check.py --driver-fail`: (Task 14b: how long it takes). A window of
-      SH3D's test opens on your desktop; leave the PC alone meanwhile. If the setting is not on, the render holds about
+   6. Tell Claude. Claude runs `plugin/tools/m3_check.py --driver-fail`: (Task 14b: how long it takes). No window
+      opens; leave the PC alone until Claude says it is done. If the setting is not on, the render holds about
       22 GB of the PC's memory and Windows becomes very slow until it ends.
    7. When Claude says it is done, go back to the same place (**Manage 3D settings → Program Settings**, pick
       `python.exe`), set **CUDA - Sysmem Fallback Policy** to **Driver Default** and click **Apply**.
@@ -1014,7 +1016,10 @@ screenshot.
       - c) something else (write it)
 
    2. Type `4096` as the width (the height becomes 3072), choose **Standard**, click **Render** and wait for the first
-      preview (at this size it takes about a minute). Click **Stop** as soon as it shows.
+      preview: at this size it takes one to two minutes (Task 14b: the first preview's time at 4096 × 3072). Click
+      **Stop** as soon as it shows. If "Finishing…" appears before you press Stop, that is not a fail (Standard halts at
+      120 s and Stop is then off): when it is done, click **Render** again and press **Stop** sooner, as soon as the
+      first preview shows.
 
       Verdict, the stop:
       - a) pass: the status read "Stopping…" at once, then "Stopped after …", the stopped image stayed, and no error

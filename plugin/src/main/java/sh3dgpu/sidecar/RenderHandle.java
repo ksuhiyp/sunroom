@@ -6,9 +6,8 @@ package sh3dgpu.sidecar;
 public interface RenderHandle {
   /**
    * Asks the renderer to stop the job; it then ends with a stopped {@code done}, or, if no {@code done} comes within
-   * the stop's deadline (TH-05 or a little longer while rendering, by the image's size; TH-05 while preparing the GPU;
-   * longer while loading, by the job's size), the renderer is killed and
-   * the job ends with {@link JobOutcome.Kind#STOP_TIMEOUT}, or with {@link JobOutcome.Kind#FINISH_TIMEOUT} when it
+   * the stop's deadline (while rendering, the halt deadline, 2.7 to 5 times TH-05, growing with the image; TH-05
+   * while preparing the GPU; longer while loading, by the job's size), the renderer is killed and the job ends with {@link JobOutcome.Kind#STOP_TIMEOUT}, or with {@link JobOutcome.Kind#FINISH_TIMEOUT} when it
    * said {@code stopping} and its stopped write overran the finish deadline. Never blocks; does nothing once the job
    * is over, a stop was already sent, or the job is {@code finishing} (it runs to its end, never killed).
    */

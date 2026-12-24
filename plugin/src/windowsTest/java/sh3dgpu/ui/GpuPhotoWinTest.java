@@ -56,6 +56,7 @@ import sh3dgpu.WinTestKit;
 import sh3dgpu.WinTestKit.RecordingView;
 import sh3dgpu.WinTestKit.SpyRenderer;
 import sh3dgpu.exporter.SceneExporter;
+import sh3dgpu.sidecar.ClientTimings;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.RendererClient;
@@ -531,7 +532,8 @@ class GpuPhotoWinTest {
       controller.close();
       return null;
     });
-    double limit = threshold("TH-05") + STOP_SLACK_S;
+    // The client kills a rendering job at its halt deadline (ClientTimings.stopHaltMs, from the packed config).
+    double limit = ClientTimings.from(CONFIG).stopHaltMs((long) WIDTH * HEIGHT) / 1000.0 + STOP_SLACK_S;
     waitUntil("the renderer is idle", limit, () -> renderer.busyOwner() == null);
     double idle = seconds(closing);
     JobOutcome outcome = renderer.lastJob().outcome.get();

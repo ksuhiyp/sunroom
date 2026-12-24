@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static sh3dgpu.WinTestKit.CONFIG;
 import static sh3dgpu.WinTestKit.HEIGHT;
 import static sh3dgpu.WinTestKit.METRICS_P33;
@@ -49,7 +50,9 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * do ({@link WinTestKit#request}), so the client's deadlines are production's.
  *
  * <p>Each test writes {@code sunroom.out/p3-3/P33-*.json} before any assertion, with the renderer's log of each job
- * beside it. The stop's times are the client's: from the call to {@code stop()} to its {@code status stopping}, and
+ * beside it. The job stopped at the fitting size renders at High: its first frame there is about 85 s, too close to
+ * Standard's 120 s halt, where a preview still in flight would end the job {@code finishing} and not {@code stopping};
+ * High halts at 600 s and the stop path is the same (ruling R30). The stop's times are the client's: from the call to {@code stop()} to its {@code status stopping}, and
  * from that to the job's end. The VRAM bar is {@code checks.vramReturnToleranceMB} against {@code nvidia-smi}'s reading
  * before the job, within {@code checks.vramReturnAfter_s} of {@code stopping}: other programs' use moves it too.
  * Slow: about 12 minutes on the RTX 3070 Ti.
@@ -159,7 +162,19 @@ class StopLargeWinTest {
 
     ScenePackage exported = export(EXAMPLE7, "fits", fits[0], fits[1]);
     int vramBefore = vramUsedMB();
-    JobRecorder job = render(exported, "standard");
+    JobRecorder job = render(exported, "high");
+    waitUntil("the fits job's first frame or end", LARGE_LIMIT_S,
+        () -> !job.frames.isEmpty() || job.outcome.isDone());
+    RendererMessages.RendererError again = job.outcome.isDone() ? job.outcome.get().error() : null;
+    if (again != null && RendererMessages.RendererError.TOO_LARGE.equals(again.code())) {
+      keepLog(job, "P33-AC-07-1-stop-fits-renderer.log");
+      metrics.put("fitsJobRefused", job.outcome.get().toString());
+      metrics.put("fitsJobFreeMB", again.freeMB());
+      writeMetrics(METRICS_P33, "P33-AC-07-1-stop-fits", metrics);
+      fail("the size the refusal named, " + fits[0] + " x " + fits[1] + ", was itself refused as too-large: free GPU "
+          + "memory moved between the two jobs, from " + error.freeMB() + " MB at the refusal to " + again.freeMB()
+          + " MB at this job. Run again with no other program using the GPU.");
+    }
     job.awaitFrames(1, LARGE_LIMIT_S);
     Long peakBefore = WinTestKit.peakWorkingSetBytes(pid);
     Stop stopped;
@@ -176,6 +191,7 @@ class StopLargeWinTest {
         () -> !next.statuses.isEmpty() || next.outcome.isDone());
     next.handle.stop();
     JobOutcome nextOutcome = next.awaitFinished(LARGE_LIMIT_S);
+    keepLog(next, "P33-AC-07-1-stop-fits-next-renderer.log");
 
     metrics.put("size", fits[0] + "x" + fits[1]);
     metrics.put("stop", stopped.metrics());
@@ -214,16 +230,21 @@ class StopLargeWinTest {
       client = WinTestKit.newClient();
       long pid = startRenderer();
       String label = "a stop " + delay + " s after the first status";
+      String logs = "P33-BL-025-stop-" + Math.round(delay * 1000) + "ms-";
 
       JobRecorder loading = render(exported, "standard");
       Stop duringLoad = stopAfterFirstStatus(loading, pid, delay);
+      keepLog(loading, logs + "load-renderer.log");
       JobRecorder warmUp = render(exported, "standard");
       warmUp.awaitFrames(1, LARGE_LIMIT_S);
       Stop afterWarmUp = stop(warmUp, pid, null);
+      keepLog(warmUp, logs + "warm-up-renderer.log");
       JobRecorder warm = render(exported, "standard");
       Stop duringWarmStart = stopAfterFirstStatus(warm, pid, delay);
+      keepLog(warm, logs + "warm-start-renderer.log");
       JobRecorder next = render(exported, "standard");
       Stop nextStop = stopAfterFirstStatus(next, pid, 0);
+      keepLog(next, logs + "next-renderer.log");
 
       Map<String, Object> metrics = new LinkedHashMap<String, Object>();
       metrics.put("delay_s", delay);
@@ -376,6 +397,10 @@ class StopLargeWinTest {
       stop.stoppingToDoneS = round3(seconds(stopping, job.finishedNanos));
     }
     stop.outcome = job.awaitFinished(LARGE_LIMIT_S);
+    // Now, before any other job renders into this folder and writes its own final.png.
+    if (stop.outcome.done() != null && Files.isRegularFile(stop.outcome.done().png())) {
+      stop.pngSize = pngSize(stop.outcome.done().png());
+    }
     stop.stopToDoneS = round3(seconds(asked, job.finishedNanos));
     OptionalLong running = client.pid();
     stop.sameProcess = running.isPresent() && running.getAsLong() == pid && WinTestKit.alive(pid);
@@ -395,6 +420,8 @@ class StopLargeWinTest {
     Integer vramBeforeMB;
     Integer vramAfterMB;
     Double vramBackS;
+    /** The size of {@code final.png} as the stopped job left it; null when there was none. */
+    int[] pngSize;
 
     Stop(JobRecorder job, long pid) {
       this.job = job;
@@ -414,6 +441,7 @@ class StopLargeWinTest {
       metrics.put("vramAfterMB", vramAfterMB);
       metrics.put("vramBack_s", vramBackS);
       metrics.put("sameRendererProcess", sameProcess);
+      metrics.put("finalPng", pngSize == null ? null : pngSize[0] + "x" + pngSize[1]);
       return metrics;
     }
 
@@ -427,13 +455,13 @@ class StopLargeWinTest {
     }
 
     /** AC-07-1: {@code stopping} within TH-05 of the stop, no kill, and {@code final.png} at the size asked. */
-    void assertStoppedInTime(String what, int width, int height) throws Exception {
+    void assertStoppedInTime(String what, int width, int height) {
       assertNotNull(stoppingS, what + ": the renderer says stopping (done before the stop: " + doneBeforeStop
           + "; phases " + job.phases() + "; " + outcome + ")");
       assertTrue(stoppingS <= threshold("TH-05"), what + ": stopping came " + stoppingS + " s after stop, TH-05 is "
           + threshold("TH-05") + " s");
       assertNotKilled(what);
-      assertArrayEquals(new int[] {width, height}, pngSize(outcome.done().png()), what + ": the size of final.png");
+      assertArrayEquals(new int[] {width, height}, pngSize, what + ": the size of the stopped job's final.png");
     }
 
     void assertMemoryBack(String what) {

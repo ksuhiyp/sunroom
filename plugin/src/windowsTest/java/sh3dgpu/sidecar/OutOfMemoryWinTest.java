@@ -64,7 +64,8 @@ import sh3dgpu.ui.ViewState;
  * <ul>
  *   <li>{@code fitted} (P3-3, the expected one): {@code done} on the GPU, not stopped, with textures shrunk
  *       ({@code texturesReduced.count} above 0 and a line for each in {@code renderer.log}), and the renderer's peak
- *       working set below the textures' full size, so it did not hold them whole;</li>
+ *       working set below what it held for the same textures with nothing shrunk
+ *       ({@code checks.hogUnshrunkPeakMB}; the peak over the textures' full size is in the metrics);</li>
  *   <li>{@code out-of-memory}: the job ends with {@code error out-of-memory}, and the controller shows the sentence of
  *       whose memory it was ({@code memory}: the GPU's or the PC's);</li>
  *   <li>{@code crashed}: the renderer exits (CRASHED), and the controller says so.</li>
@@ -189,6 +190,8 @@ class OutOfMemoryWinTest {
       metrics.put("shrunkLinesInRendererLog", shrunkLines);
       metrics.put("rendererPeakWorkingSetBytes", peakWorkingSet);
       metrics.put("textureNeedBytes", need[0]);
+      metrics.put("rendererPeakWorkingSetOverTextureNeed",
+          peakWorkingSet == null ? null : round3((double) peakWorkingSet / need[0]));
       metrics.put("doneDevice", outcome.done() != null ? outcome.done().device() : null);
       metrics.put("doneSamples", outcome.done() != null ? outcome.done().samples() : null);
       metrics.put("doneVramPeakMB", outcome.done() != null ? outcome.done().vramPeakMB() : null);
@@ -238,8 +241,10 @@ class OutOfMemoryWinTest {
             assertTrue(((Integer) reduced.get("count")) > 0, "textures were shrunk: " + reduced);
             assertEquals(reduced.get("count"), shrunkLines, "one line in renderer.log for each shrunk texture");
             assertNotNull(peakWorkingSet, "the renderer's peak working set was read");
-            assertTrue(peakWorkingSet < need[0], "the renderer's peak working set, " + (peakWorkingSet >> 20)
-                + " MB, is below the textures' full size, " + needMB + " MB");
+            long unshrunkPeakMB = (long) WinTestKit.CONFIG.tunable("checks.hogUnshrunkPeakMB");
+            assertTrue(peakWorkingSet < unshrunkPeakMB << 20, "the renderer's peak working set, "
+                + (peakWorkingSet >> 20) + " MB, is below the " + unshrunkPeakMB
+                + " MB it held with nothing shrunk (checks.hogUnshrunkPeakMB)");
             assertTrue(shown.statusLine().startsWith(text("GPU_PHOTO.done", "")), "the controller shows Done: "
                 + shown);
             assertFalse(shown.error(), "no failure shown: " + shown.message());

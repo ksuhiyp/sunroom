@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Milestone M3: the GPU photo criteria timed on Windows (AC-04-1, AC-04-3, AC-06-1, AC-07-1, AC-09-1, AC-09-2).
+"""Milestone M3: the GPU photo criteria timed on Windows (AC-04-1, AC-04-3, AC-06-1, AC-07-1, AC-09-1, AC-09-2,
+AC-09-3; P3-3: BL-025, BL-027, BL-028).
 Milestone M5 with --golden: the golden homes rendered through GPU Photo twice, for the Phase 1 gate and the speed bars
-of Phase 2 (AC-40-1, AC-40-2).
+of Phase 2 (AC-40-1, AC-40-2, AC-22-2).
 
-    .venv/bin/python plugin/tools/m3_check.py [--cold | --golden]
+    .venv/bin/python plugin/tools/m3_check.py [--cold | --golden | --driver-fail]
 
 1. The out-of-memory package (AC-09-2): ``render-core/tools/make_vram_hog.py`` writes it into
    ``%LOCALAPPDATA%\\Sunroom\\jobs\\ac-09-2\\`` when that holds no package (built in ``ac-09-2.new``, then renamed).
    The folder has no ``.sunroom-job`` marker, so GPU Photo's pruning never touches it.
-2. The three Windows test classes, one ``windows_test.sh --select`` run each, slow tests included, in SH3D's own
-   Java against the installed renderer: ``RendererClientWinTest``, ``GpuPhotoWinTest`` and ``OutOfMemoryWinTest``
-   (``-Dsunroom.vramHog=<the package's folder>``). Each test writes its measurements to ``sunroom.out/m3/*.json``;
-   they are kept, with the JUnit XML and ``console.log``, in ``plugin/build/m3/<class>/``, because the next run
-   replaces ``plugin/build/windows-out``.
+2. The five Windows test classes, one ``windows_test.sh --select`` run each, slow tests included, in SH3D's own
+   Java against the installed renderer: ``RendererClientWinTest``, ``GpuPhotoWinTest``, ``OutOfMemoryWinTest``
+   (``-Dsunroom.vramHog=<the package's folder>``), ``StopLargeWinTest`` (stops at large sizes and during loading,
+   ``finishing``; about 12 minutes) and ``TooLargeWinTest`` (``too-large`` and, in both windows, a size that cannot
+   fit). Each test writes its measurements to ``sunroom.out/m3/*.json`` or ``sunroom.out/p3-3/*.json``; they are
+   kept, with the JUnit XML and ``console.log``, in ``plugin/build/m3/<class>/``, because the next run replaces
+   ``plugin/build/windows-out``.
 3. ``--cold`` (AC-04-3, ruling R-T7c): a true first run, M1's method. The fixture room
    (render-core/tests/fixturegen.py, 1024 x 768) is written into ``...\\jobs\\m3-cold\\`` and rendered twice with the
    CLI renderer, timed from its output, both renders with ``TEMP``/``TMP``, ``OPTIX_CACHE_PATH`` and
@@ -32,11 +35,16 @@ of Phase 2 (AC-40-1, AC-40-2).
    did not reuse the kept scene (first status ``reusing``, ``sceneReused`` true), or when the second render's first
    preview, counted from the Render click, took more than ``checks.reRenderFirstPreviewMax_s``. The images and
    ``renderer.log`` files of the first renders are kept in ``plugin/build/m3/GoldenRenderWinTest/gate/<id>/``.
+   A home of which either render shrank a texture (``texturesReduced`` not null) is a problem: the golden homes fit
+   the GPU whole (AC-22-2).
+5. ``--driver-fail`` (BL-027) runs ``OutOfMemoryWinTest`` alone, with the renderer's memory check switched off
+   (``-Dsunroom.vramCheckOff=true``): the hog must end ``out-of-memory`` with ``memory`` ``gpu`` and the next render
+   done. It needs the NVIDIA driver setting "Prefer No Sysmem Fallback" for the renderer's ``python.exe``.
 
 Prints one JSON report on stdout (progress on stderr): warm hello, the dialog's device line, first frame, largest
 gap between frames, stop to finished, VRAM after hello / peak / after stop (``nvidia-smi.exe``), crash detection, the
-out-of-memory outcome (ruling R-T7b: ``out-of-memory``, ``crashed`` or ``out-of-core``, the last only for textures that
-need more than the GPU's memory) and its messages, and with ``--cold`` the cold and warm times; ``problems`` lists
+out-of-memory outcome (``out-of-memory``, ``crashed`` or ``fitted``, the renderer's textures shrunk to fit; an
+``out-of-core`` render no longer passes, AC-09-2) and its messages, and with ``--cold`` the cold and warm times; ``problems`` lists
 every check that failed. Thresholds come from ``config/thresholds.json``, the VRAM pass bar from ``checks`` in
 ``config/tunables.json`` (ruling R5). Exit 0 when every test passed and every check holds; 1 otherwise.
 """
@@ -57,6 +65,7 @@ THRESHOLDS = REPO / "config" / "thresholds.json"
 TUNABLES = REPO / "config" / "tunables.json"
 WINDOWS_TEST = TOOLS / "windows_test.sh"
 WINDOWS_OUT = PLUGIN / "build" / "windows-out" / "m3"
+WINDOWS_P33_OUT = PLUGIN / "build" / "windows-out" / "p3-3"  # StopLargeWinTest's and TooLargeWinTest's measurements
 TEST_RESULTS = PLUGIN / "build" / "test-results" / "windowsTest"
 KEPT = PLUGIN / "build" / "m3"
 RENDER_CORE = REPO / "render-core"
@@ -66,7 +75,9 @@ GRADLE_JDK = Path.home() / ".local" / "opt" / "jdk-21.0.13+9"  # Gradle's JDK (C
 HOG_FOLDER = "ac-09-2"
 HOG_FILES = ("scene.glb", "scene.sh3d_render.json")
 HOG_PROPERTY = "sunroom.vramHog"
-CLASSES = ("RendererClientWinTest", "GpuPhotoWinTest", "OutOfMemoryWinTest")
+CHECK_OFF_PROPERTY = "sunroom.vramCheckOff"
+CLASSES = ("RendererClientWinTest", "GpuPhotoWinTest", "OutOfMemoryWinTest", "StopLargeWinTest", "TooLargeWinTest")
+OOM_METRICS = "AC-09-2-out-of-memory"
 GOLDEN_CLASS = "GoldenRenderWinTest"
 GOLDEN_METRICS = "M5-golden-"  # GoldenRenderWinTest's measurements: sunroom.out/m3/M5-golden-<id>.json
 GATE_OUT = PLUGIN / "build" / "windows-out" / "gate"  # its final.png and renderer.log, per home
@@ -74,9 +85,9 @@ SCENES = REPO / "golden" / "scenes.json"
 GOLDEN_FIELDS = ("camera", "lens", "image", "outcome", "read_s", "export_s", "load_s", "start_s", "sceneReused",
                  "firstSample_s", "firstFrame_s", "render_s", "denoise_s", "total_s", "frames", "largestFrameGap_s",
                  "samples", "target", "device", "vramPeakMB", "notes", "brightest", "meanLuma", "speckles", "grain",
-                 "second")
+                 "texturesReduced", "second")
 THRESHOLD_IDS = ("TH-02", "TH-03", "TH-04", "TH-05", "TH-06", "TH-24")
-OUT_OF_MEMORY_OUTCOMES = ("out-of-memory", "crashed", "out-of-core")  # AC-09-2 passes (ruling R-T7b)
+OUT_OF_MEMORY_OUTCOMES = ("out-of-memory", "crashed", "fitted")  # AC-09-2 passes
 COLD_JOB = "m3-cold"
 COLD_SCENE = "room.sh3d_render.json"
 USER_CACHE = "luxcorerender.org"  # LuxCore's kernel caches in %TEMP% (cuda_kernel_cache, ocl_kernel_cache)
@@ -157,10 +168,13 @@ def run_class(name, properties):
     shutil.rmtree(kept, ignore_errors=True)
     kept.mkdir(parents=True)
     metrics = {}
-    if WINDOWS_OUT.is_dir():
-        for path in sorted(WINDOWS_OUT.iterdir()):
+    for folder, into in ((WINDOWS_OUT, kept), (WINDOWS_P33_OUT, kept / "p3-3")):
+        if not folder.is_dir():
+            continue
+        into.mkdir(exist_ok=True)
+        for path in sorted(folder.iterdir()):
             if path.is_file():
-                shutil.copy2(path, kept / path.name)
+                shutil.copy2(path, into / path.name)
             if path.suffix == ".json":
                 metrics[path.stem] = read_json(path)
     if TEST_RESULTS.is_dir():
@@ -408,6 +422,19 @@ def golden_speed(scene, measured, checks, problems):
                         "(checks.reRenderFirstPreviewMax_s)" % (scene, preview, preview_max))
 
 
+def golden_textures(scene, measured, problems):
+    """AC-22-2: a golden home fits the GPU whole, so neither render may shrink a texture."""
+    renders = [("first", measured)]
+    if measured.get("second") and "error" not in measured["second"]:
+        renders.append(("second", measured["second"]))
+    for which, render in renders:
+        if "texturesReduced" not in render:
+            problems.append("golden %s: no texturesReduced measurement of the %s render (AC-22-2)" % (scene, which))
+        elif render["texturesReduced"] is not None:
+            problems.append("golden %s: the %s render shrank textures, texturesReduced %s: it fits whole (AC-22-2)"
+                            % (scene, which, render["texturesReduced"]))
+
+
 def golden_check(checks, problems):
     """M5: GoldenRenderWinTest on every required golden home, each render re-checked, its files kept. Returns the
     golden report, the class's run and its measurements."""
@@ -442,18 +469,24 @@ def golden_check(checks, problems):
         if not image.is_file():
             problems.append("golden %s: no final.png in %s" % (scene, os.path.relpath(image.parent, REPO)))
         golden_speed(scene, measured, checks, problems)
+        golden_textures(scene, measured, problems)
     return {"scenes": required, "gate": os.path.relpath(gate, REPO), "renders": renders}, run, metrics
 
 
 # ---- the report ----
 
+def measurement(metrics, test, key, problems):
+    """metrics[test][key]; None and a problem when the test did not record it."""
+    if test not in metrics or key not in metrics[test]:
+        problems.append("no measurement %s in %s.json" % (key, test))
+        return None
+    return metrics[test][key]
+
+
 def summarise(metrics, thresholds, checks, problems):
     """The headline measurements, each checked against its bar; a missing measurement is a problem too."""
     def value(test, key):
-        if test not in metrics or key not in metrics[test]:
-            problems.append("no measurement %s in %s.json" % (key, test))
-            return None
-        return metrics[test][key]
+        return measurement(metrics, test, key, problems)
 
     def at_most(name, measured, limit):
         if measured is not None and not measured <= limit:
@@ -470,13 +503,14 @@ def summarise(metrics, thresholds, checks, problems):
         "vramAfterStopMB": value("AC-07-1-stop", "vramAfterStopMB"),
         "crashDetection_s": value("AC-09-1-crash", "crashDetection_s"),
         "crashShownInDialog_s": value("AC-09-1-controller", "crashShown_s"),
-        "outOfMemoryOutcome": value("AC-09-2-out-of-memory", "outOfMemoryOutcome"),
-        "outOfMemoryJobEnd": value("AC-09-2-out-of-memory", "outcome"),
-        "outOfMemoryTextureNeedMB": value("AC-09-2-out-of-memory", "textureNeedMB"),
-        "outOfMemoryDeviceVramMB": value("AC-09-2-out-of-memory", "deviceVramMB"),
-        "outOfMemoryRendererMessage": value("AC-09-2-out-of-memory", "rendererMessage"),
-        "outOfMemoryControllerMessage": value("AC-09-2-out-of-memory", "controllerMessage"),
-        "outOfMemoryNextRender": value("AC-09-2-out-of-memory", "nextRender"),
+        "outOfMemoryOutcome": value(OOM_METRICS, "outOfMemoryOutcome"),
+        "outOfMemoryJobEnd": value(OOM_METRICS, "outcome"),
+        "outOfMemoryTextureNeedMB": value(OOM_METRICS, "textureNeedMB"),
+        "outOfMemoryDeviceVramMB": value(OOM_METRICS, "deviceVramMB"),
+        "outOfMemoryRendererMessage": value(OOM_METRICS, "rendererMessage"),
+        "outOfMemoryControllerMessage": value(OOM_METRICS, "controllerMessage"),
+        "outOfMemoryNextRender": value(OOM_METRICS, "nextRender"),
+        "outOfMemoryTexturesReduced": value(OOM_METRICS, "texturesReducedCount"),
     }
     at_most("warm hello (s)", s["warmHello_s"], thresholds["TH-02"])
     at_most("dialog device line (s)", s["dialogDeviceLine_s"], thresholds["TH-02"])
@@ -488,17 +522,35 @@ def summarise(metrics, thresholds, checks, problems):
         s["vramReturnDeltaMB"] = s["vramAfterStopMB"] - s["vramAfterHelloMB"]
         at_most("VRAM %s s after stop vs after hello (MB, absolute)" % checks["vramReturnAfter_s"],
                 abs(s["vramReturnDeltaMB"]), checks["vramReturnToleranceMB"])
-    # Ruling R-T7b: a clear out-of-memory message, a detected renderer exit, or an out-of-core render (done on the GPU
-    # with textures that need more than the GPU's memory)
+    # AC-09-2: a clear out-of-memory message, a detected renderer exit, or a render with textures shrunk to fit
     if s["outOfMemoryOutcome"] is not None and s["outOfMemoryOutcome"] not in OUT_OF_MEMORY_OUTCOMES:
         problems.append("AC-09-2: the out-of-memory package ended with %s (%s), not one of %s"
                         % (s["outOfMemoryOutcome"], s["outOfMemoryJobEnd"], ", ".join(OUT_OF_MEMORY_OUTCOMES)))
-    if s["outOfMemoryOutcome"] == "out-of-core" and not (
-            (s["outOfMemoryTextureNeedMB"] or 0) > (s["outOfMemoryDeviceVramMB"] or float("inf"))):
-        problems.append("AC-09-2: an out-of-core render needs textures larger than the GPU's memory: %s MB vs %s MB"
-                        % (s["outOfMemoryTextureNeedMB"], s["outOfMemoryDeviceVramMB"]))
-    if s["outOfMemoryNextRender"] is not None and not str(s["outOfMemoryNextRender"]).startswith("DONE"):
-        problems.append("AC-09-2: the next render ended with %s" % s["outOfMemoryNextRender"])
+    if s["outOfMemoryOutcome"] == "fitted" and not (s["outOfMemoryTexturesReduced"] or 0) > 0:
+        problems.append("AC-09-2: a fitted render needs shrunk textures, texturesReduced.count is %s"
+                        % s["outOfMemoryTexturesReduced"])
+    next_render_done(s["outOfMemoryNextRender"], problems)
+    return s
+
+
+def next_render_done(outcome, problems):
+    if outcome is not None and not str(outcome).startswith("DONE"):
+        problems.append("AC-09-2: the next render ended with %s" % outcome)
+
+
+def summarise_driver_fail(metrics, problems):
+    """BL-027, the run with the memory check off: the GPU's out-of-memory reaches the dialog, and the next render
+    works."""
+    s = {key: measurement(metrics, OOM_METRICS, key, problems)
+         for key in ("outOfMemoryOutcome", "memory", "vramCheckOff", "rendererMessage", "nextRender")}
+    if s["vramCheckOff"] is not None and s["vramCheckOff"] is not True:
+        problems.append("BL-027: the test ran with vramCheckOff %s: the renderer's check was on" % s["vramCheckOff"])
+    if s["outOfMemoryOutcome"] is not None and s["outOfMemoryOutcome"] != "out-of-memory":
+        problems.append("BL-027: with the check off the job ended %s, not out-of-memory (is Prefer No Sysmem Fallback "
+                        "set for the renderer's python.exe?)" % s["outOfMemoryOutcome"])
+    elif s["memory"] is not None and s["memory"] != "gpu":
+        problems.append("BL-027: the out-of-memory was memory: %s, not gpu (%s)" % (s["memory"], s["rendererMessage"]))
+    next_render_done(s["nextRender"], problems)
     return s
 
 
@@ -510,6 +562,9 @@ def main(argv):
     choice.add_argument("--golden", action="store_true",
                         help="instead of the M3 classes, render the required golden homes through GPU Photo, "
                              "each one twice (M5; first load and reused second render checked, AC-40-1, AC-40-2)")
+    choice.add_argument("--driver-fail", action="store_true",
+                        help="only OutOfMemoryWinTest, with the renderer's memory check off (BL-027; needs the driver "
+                             "setting Prefer No Sysmem Fallback)")
     args = parser.parse_args(argv)
 
     configured = read_json(THRESHOLDS)["thresholds"]
@@ -533,14 +588,17 @@ def main(argv):
 
     report["hog"] = hog_package(jobs, problems)
     metrics = {}
-    for name in CLASSES:
+    for name in ("OutOfMemoryWinTest",) if args.driver_fail else CLASSES:
         properties = {HOG_PROPERTY: report["hog"]["folder"]} if name == "OutOfMemoryWinTest" else {}
+        if args.driver_fail:
+            properties[CHECK_OFF_PROPERTY] = "true"
         run, found = run_class(name, properties)
         report["classes"][name] = run
         metrics.update(found)
         if run["exitCode"] != 0:
             problems.append("%s failed (exit code %d): %s" % (name, run["exitCode"], run["summary"] or "no summary"))
-    report["measurements"] = summarise(metrics, thresholds, checks, problems)
+    report["measurements"] = (summarise_driver_fail(metrics, problems) if args.driver_fail
+                              else summarise(metrics, thresholds, checks, problems))
     report["tests"] = metrics
 
     if args.cold:

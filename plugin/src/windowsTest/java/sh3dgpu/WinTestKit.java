@@ -45,6 +45,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -57,6 +59,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
@@ -73,6 +78,8 @@ import sh3dgpu.sidecar.RendererBusyException;
 import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererHold;
+import sh3dgpu.sidecar.RendererMessages.Done;
+import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.Status;
@@ -88,8 +95,8 @@ import sh3dgpu.ui.ViewState;
  * GoldenRenderWinTest, and, for the small test room, the event-thread helper and the worker, GpuPhotoDialogWinTest):
  * the configuration, the homes (the golden homes read as SH3D reads them, and a small test room), exports, renderer
  * clients of their own, the Windows processes ({@code tasklist}, {@code taskkill}), the GPU's memory
- * ({@code nvidia-smi}), recorders of what a job and a controller report, and the measurements each test writes for
- * tools/m3_check.py.
+ * ({@code nvidia-smi}) and a process's working set, recorders of what a job and a controller report, and the
+ * measurements each test writes for tools/m3_check.py.
  *
  * <p>Where files go: measurements to {@code sunroom.out/m3/<name>.json} (copied back to WSL by
  * tools/windows_test.sh); exports and job folders, which hold Example7's 172 MB {@code .glb} and LuxCore's files, to
@@ -103,6 +110,8 @@ public final class WinTestKit {
   /** The stage folder of tools/windows_test.sh: for big files that need not come back to WSL. */
   public static final Path STAGE = OUT.toAbsolutePath().getParent();
   public static final Path METRICS = OUT.resolve("m3");
+  /** P3-3's measurements (StopLargeWinTest, TooLargeWinTest); tools/m3_check.py reads them too. */
+  public static final Path METRICS_P33 = OUT.resolve("p3-3");
   public static final int WIDTH = 1024;
   public static final int HEIGHT = 768;
   /** The test's own limit on a render of Example7 (a Standard one takes well under a minute). */
@@ -238,10 +247,15 @@ public final class WinTestKit {
     return SceneExporter.export(snapshot, options, folder, config);
   }
 
-  /** A render request for an exported package, in its folder. */
-  public static RenderRequest request(ScenePackage exported, String preset) {
+  /**
+   * A render request for an exported package, in its folder, carrying the package's size and its image's pixels as
+   * GPU Photo's job fills them ({@code JobRun}), so the client's stop deadlines are production's.
+   */
+  public static RenderRequest request(ScenePackage exported, String preset) throws IOException {
+    JsonNode image = JSON.readTree(exported.json().toFile()).get("image");
     return new RenderRequest(exported.json().getParent(), exported.json().getFileName().toString(), preset, "auto",
-        true);
+        true).withSize(Files.size(exported.json()) + Files.size(exported.glb()),
+            image.get("width").asLong() * image.get("height").asLong());
   }
 
   /**
@@ -298,8 +312,18 @@ public final class WinTestKit {
    * {@code sunroom.out/m3}.
    */
   public static RendererClient newClient() {
-    return new RendererClient(RendererCommand.locate(System.getenv(), System.getProperties()),
-        ClientTimings.from(CONFIG), METRICS.resolve("renderer-stderr.log"));
+    return newClient(Collections.<String, String>emptyMap());
+  }
+
+  /** As {@link #newClient()}, with {@code variables} added to the renderer's environment (the test switches). */
+  public static RendererClient newClient(Map<String, String> variables) {
+    return new RendererClient(rendererCommand().withEnvironment(variables), ClientTimings.from(CONFIG),
+        METRICS.resolve("renderer-stderr.log"));
+  }
+
+  /** The command {@link #newClient()} starts. */
+  public static RendererCommand rendererCommand() {
+    return RendererCommand.locate(System.getenv(), System.getProperties());
   }
 
   /** The client's hello, waiting at most {@code client.helloTimeout_s}. */
@@ -355,8 +379,78 @@ public final class WinTestKit {
 
   /** VRAM in use on the first GPU, MiB, the whole GPU's ({@code nvidia-smi}, as ruling R5 measures it). */
   public static int vramUsedMB() throws Exception {
-    String text = run("nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits").trim();
+    return gpuMemoryMB("used");
+  }
+
+  /** VRAM free on the first GPU, MiB ({@code nvidia-smi}; it leaves out the driver's reserved memory). */
+  public static int vramFreeMB() throws Exception {
+    return gpuMemoryMB("free");
+  }
+
+  /** The first GPU's memory, MiB ({@code nvidia-smi}). */
+  public static int vramTotalMB() throws Exception {
+    return gpuMemoryMB("total");
+  }
+
+  private static int gpuMemoryMB(String which) throws Exception {
+    String text = run("nvidia-smi", "--query-gpu=memory." + which, "--format=csv,noheader,nounits").trim();
     return Integer.parseInt(text.split("\\R")[0].trim());
+  }
+
+  /** A process's working set now, bytes (PowerShell's {@code WorkingSet64}); null when it cannot be read. */
+  public static Long workingSetBytes(long pid) {
+    return processBytes(pid, "WorkingSet64");
+  }
+
+  /** A process's peak working set since it started, bytes; null when it cannot be read (it has ended). */
+  public static Long peakWorkingSetBytes(long pid) {
+    return processBytes(pid, "PeakWorkingSet64");
+  }
+
+  private static Long processBytes(long pid, String property) {
+    try {
+      return Long.valueOf(run("powershell", "-NoProfile", "-NonInteractive", "-Command",
+          "(Get-Process -Id " + pid + ")." + property).trim());
+    } catch (Exception unreadable) {
+      System.out.println("no " + property + " of process " + pid + ": " + unreadable);
+      return null;
+    }
+  }
+
+  /** Samples {@link #workingSetBytes} of one process about once a second until {@link #close()}. */
+  public static final class WorkingSetSampler implements AutoCloseable {
+    private final List<Long> samples = new CopyOnWriteArrayList<Long>();
+    private volatile boolean closed;
+    private final Thread thread;
+
+    public WorkingSetSampler(long pid) {
+      thread = new Thread(() -> {
+        while (!closed) {
+          Long bytes = workingSetBytes(pid);
+          if (bytes != null) {
+            samples.add(bytes);
+          }
+          try {
+            Thread.sleep(VRAM_SAMPLE_MS);
+          } catch (InterruptedException stopped) {
+            return;
+          }
+        }
+      }, "P3-3 working set sampler");
+      thread.setDaemon(true);
+      thread.start();
+    }
+
+    /** The largest sample so far, or null if there is none. */
+    public Long peak() {
+      return samples.isEmpty() ? null : Collections.max(samples);
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+      closed = true;
+      thread.join(60_000);
+    }
   }
 
   /** Runs a Windows program, waits at most 60 s, and returns what it printed (stdout and stderr). */
@@ -690,13 +784,49 @@ public final class WinTestKit {
     }
   }
 
+  /** {@code done.texturesReduced} as the metrics files hold it; null when nothing was shrunk. */
+  public static Map<String, Object> reduced(Done done) {
+    TexturesReduced reduced = done == null ? null : done.texturesReduced();
+    if (reduced == null) {
+      return null;
+    }
+    Map<String, Object> map = new LinkedHashMap<String, Object>();
+    map.put("count", reduced.count());
+    map.put("of", reduced.of());
+    map.put("largestFrom", reduced.largestFrom());
+    map.put("largestTo", reduced.largestTo());
+    map.put("savedMB", reduced.savedMB());
+    return map;
+  }
+
+  /** The size of a PNG, {width, height}, from its header: nothing is decoded. */
+  public static int[] pngSize(Path png) throws IOException {
+    try (ImageInputStream in = ImageIO.createImageInputStream(png.toFile())) {
+      assertNotNull(in, png + " can be read");
+      Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
+      assertTrue(readers.hasNext(), png + " is an image");
+      ImageReader reader = readers.next();
+      try {
+        reader.setInput(in);
+        return new int[] {reader.getWidth(0), reader.getHeight(0)};
+      } finally {
+        reader.dispose();
+      }
+    }
+  }
+
   // ---- measurements ----
 
   /** Writes {@code sunroom.out/m3/<name>.json}, which tools/m3_check.py reads, and prints it. */
   public static void writeMetrics(String name, Map<String, Object> metrics) throws IOException {
-    Files.createDirectories(METRICS);
-    Files.write(METRICS.resolve(name + ".json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(metrics));
-    System.out.println("M3 " + name + ": " + JSON.writeValueAsString(metrics));
+    writeMetrics(METRICS, name, metrics);
+  }
+
+  /** Writes {@code folder/<name>.json} ({@link #METRICS_P33} for P3-3's) and prints it. */
+  public static void writeMetrics(Path folder, String name, Map<String, Object> metrics) throws IOException {
+    Files.createDirectories(folder);
+    Files.write(folder.resolve(name + ".json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(metrics));
+    System.out.println(folder.getFileName() + " " + name + ": " + JSON.writeValueAsString(metrics));
   }
 
   public static double seconds(long sinceNanos) {

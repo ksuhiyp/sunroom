@@ -61,7 +61,7 @@ PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/too
                 "plugin/tools/test_settings_review.py", "plugin/tools/test_hue_sweep.py",
                 "plugin/tools/test_wb_pairs.py", "plugin/tools/test_light_groups_report.py",
                 "plugin/tools/test_sky_arms.py", "plugin/tools/test_validate_package.py",
-                "plugin/tools/test_window_figures.py")
+                "plugin/tools/test_window_figures.py", "plugin/tools/test_m3_check.py")
 NODE_TEST = "plugin/tools/test_verdict_page_js.mjs"  # the verdict page's answer state (`node --test`)
 WINDOWS_CLASSES = ("AlignmentWinTest", "SunShadowWinTest", "GpuPhotoWinTest")
 CHECK_PARTS = ("lens", "denoise", "m3-golden", "win_e2e")

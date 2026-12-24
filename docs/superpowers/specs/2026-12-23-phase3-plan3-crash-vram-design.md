@@ -1,6 +1,6 @@
 # Phase 3 Plan 3 (P3-3): Crash, VRAM and large homes — design
 
-Date: 23 Dec 2026 (written up 24 Dec). Status: **draft, awaiting Suhayb's approval**. Parent: the Phase 3 design
+Date: 23 Dec 2026 (written up 24 Dec). Status: **approved by Suhayb on 24 Dec 2026**. Parent: the Phase 3 design
 (`docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md`, §3 goal 3, §5 R4, §6 P3-3, §8). Roadmap: P3-3, the
 third plan of Phase 3's budget (size M). Backlog: BL-024, BL-025, BL-027, BL-028, BL-029, BL-030, and BL-051 (proposed
 here, §2). Requirements: UC-07, UC-09, UC-22; AC-07-1, AC-09-1, AC-09-2, AC-22-1; TH-05, TH-06, TH-24.

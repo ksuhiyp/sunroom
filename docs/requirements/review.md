@@ -298,6 +298,17 @@ Suggestions only (Suhayb edits the workbook). Design: `docs/superpowers/specs/20
 | [AC-38-2] | P3 | Given a batch whose views share a scene (the same date and time, the same kind of camera), when the second and later of them render, then each reuses the loaded home (`sceneReused` true) and shows its first preview within [TH-34] (`checks.reRenderFirstPreviewMax_s`, 10 s), as AC-40-2 | R6: the scene is loaded once for the views that share it |
 | [AC-38-3] | P3 | Given a running batch, when one view fails, then the other views are still rendered and saved and the end names the failed view and why; when the user presses Stop, then nothing more is rendered or saved and the images already saved stay | BL-082: a failed view does not stop the rest |
 
+## 16. From the P3-3 Crash, VRAM and large homes design (24 Dec 2026)
+
+Suggestions only (Suhayb edits the workbook). Design: `docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md` (§6). No new threshold: the memory model's figures and the client's deadlines are tunables in `config/tunables.json` with ledger records.
+
+| Proposed | Phase | What | Why |
+| --- | --- | --- | --- |
+| [AC-07-1] (reading) | P3 | “Rendering halts within TH-05” is read as the renderer's `stopping` status within TH-05 of `stop`; “GPU memory is released” as the memory back within `checks.vramReturnAfter_s` (3 s) of `stopping`; the stopped image follows within the client's finish deadline. No change to the row's text is needed | At 4096 × 3072 writing a 12.6-megapixel stopped image takes seconds; the halt and the memory are what the user waits for (BL-024) |
+| [AC-09-3] | P3 | Given an image size that cannot fit in the GPU's memory, when the user sets it, then the window says so before any render, names a size of the same proportions that fits, and keeps Render off | R4; the design's up-front check (§5.3) |
+| [AC-22-2] | P3 | Given a home whose textures fit in the GPU's memory, when it is rendered at a size that fits, then no texture is shrunk and the image is as before | The design's first anti-goal: the texture policy must never touch a home that fits |
+| [AC-09-2] (outcome) | P3 | On Windows the “clear out-of-memory message” is either the check's refusal (before rendering) or `out-of-memory` with the driver set to fail; the driver's spill to system memory is no longer an accepted outcome for a home that can be fitted | Phase 1 accepted the out-of-core render (R-T7b); P3-3 fits such a home instead (BL-027) |
+
 ## To copy into the workbook
 
 BL-010. For Suhayb, who edits the workbook (Claude never does): every proposed row of §§7 to 14 that is still Proposed, grouped by the workbook's

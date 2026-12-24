@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import sh3dgpu.exporter.JsonWriter;
 
@@ -71,13 +72,34 @@ import sh3dgpu.exporter.JsonWriter;
  *     the renderer after its {@code done} would give. The other scenarios are a renderer 0.1.0: {@code tone} is an
  *     unknown type ({@code bad-message}).
  * </ul>
+ * Four more for the stop deadlines of a renderer 0.13.0 (P3-3 Task 9), with {@value #SLOW_MS} ms for what is slow:
+ * <ul>
+ * <li>{@code slow-load}: after {@code status loading} the job stays loading until it is stopped (or for ten times
+ *     {@value #SLOW_MS} ms, then renders); a stop is answered by a stopped {@code done} after {@value #SLOW_MS} ms,
+ *     with no {@code rendering};
+ * <li>{@code slow-stopping}: the job renders without end; on {@code stop} it sends {@code status stopping}, then a
+ *     stopped {@code done} after {@value #SLOW_MS} ms. A job folder holding {@value #LATE_STOPPING} (milliseconds, as
+ *     text) waits that long after the stop before it sends {@code stopping};
+ * <li>{@code finishing}: frames to the preset's halt whatever {@code stop} says (a stop that crosses
+ *     {@code finishing} on the pipe changes nothing), then {@code status finishing}, then {@code done} (not stopped)
+ *     after {@value #SLOW_MS} ms;
+ * <li>{@code too-large}: the first job ends with {@code error too-large} ({@value #TOO_LARGE_NEED_MB} MiB needed,
+ *     {@value #TOO_LARGE_FREE_MB} free, {@value #TOO_LARGE_OTHERS_MB} used by others, {@code fits}
+ *     {@value #TOO_LARGE_FITS_WIDTH} x {@value #TOO_LARGE_FITS_HEIGHT}, {@code part} image) and no {@code status};
+ *     the process stays up and later jobs render.
+ * </ul>
+ * In every scenario a job folder holding {@value #STOP_WITHIN} (seconds, as text) gives the job's first status that
+ * {@code stopWithin_s}, and one holding {@value #LATE_STATUS} (milliseconds) delays the first status that long, the
+ * job's stop flag aside (as a {@code loading} already on the pipe when the stop is sent). Every {@code stop} the fake
+ * reads is written to stderr ({@value #STOP_RECEIVED}), so to the client's log.
  * The environment variable {@value #NOTE_VARIABLE}, when set, is added to the {@code hello} notes. Whatever
  * happens, the JVM halts after {@value #LIFETIME_MS} ms, so a test run never leaves one behind.
  */
 public final class FakeRenderer {
   static final List<String> SCENARIOS = Collections.unmodifiableList(Arrays.asList("normal", "no-gpu",
       "start-error", "protocol-2", "silent", "crash-mid-render", "ignore-stop", "out-of-memory", "bad-message",
-      "preparing-gpu", "garbled-hello", "garbled-line", "tone"));
+      "preparing-gpu", "garbled-hello", "garbled-line", "tone", "slow-load", "slow-stopping", "finishing",
+      "too-large"));
   /** What a tone for the running job writes to stderr (so to the client's log), followed by the exposure. */
   static final String RUNNING_JOB_TONED = "FakeRenderer: the running job's exposure is now ";
   static final String SLOW_RETONE = "fake-slow-retone";
@@ -97,6 +119,22 @@ public final class FakeRenderer {
   static final int CRASH_EXIT = 3;
   static final String NOTE_VARIABLE = "SUNROOM_FAKE_NOTE";
   static final long FRAME_MS = 50;
+  /** How long the slow step of {@code slow-load}, {@code slow-stopping} and {@code finishing} takes. */
+  static final long SLOW_MS = 1_000;
+  /** Holds seconds, as text: the job's first status carries them as {@code stopWithin_s}. */
+  static final String STOP_WITHIN = "fake-stop-within";
+  /** Holds milliseconds, as text: the job's first status comes that late. */
+  static final String LATE_STATUS = "fake-late-status";
+  /** Holds milliseconds, as text: {@code slow-stopping} sends {@code stopping} that long after the stop. */
+  static final String LATE_STOPPING = "fake-late-stopping";
+  /** What the fake writes to stderr, so to the client's log, for every {@code stop} it reads. */
+  static final String STOP_RECEIVED = "FakeRenderer: stop received";
+  static final int TOO_LARGE_NEED_MB = 9216;
+  static final int TOO_LARGE_FREE_MB = 6144;
+  static final int TOO_LARGE_OTHERS_MB = 1100;
+  static final int TOO_LARGE_FITS_WIDTH = 3072;
+  static final int TOO_LARGE_FITS_HEIGHT = 2304;
+  static final String TOO_LARGE = "the job needs 9.0 GB of GPU memory and 6.0 GB is free (fake)";
   static final long LIFETIME_MS = 60_000;
 
   private final String scenario;
@@ -191,8 +229,10 @@ public final class FakeRenderer {
     if ("bye".equals(type)) {
       return false;
     } else if ("stop".equals(type)) {
+      System.err.println(STOP_RECEIVED);
+      System.err.flush();
       synchronized (state) {
-        if (running != null && !scenario.equals("ignore-stop")) {
+        if (running != null && !scenario.equals("ignore-stop") && !scenario.equals("finishing")) {
           running.stopped = true;
         }
       }
@@ -345,12 +385,38 @@ public final class FakeRenderer {
     }
 
     private Map<String, Object> render() throws IOException, InterruptedException {
-      send(status(RendererMessages.Status.LOADING));
+      if (scenario.equals("too-large") && number == 1) {   // checked before the first status, which never comes
+        Map<String, Object> tooLarge = error(RendererMessages.RendererError.TOO_LARGE, TOO_LARGE);
+        tooLarge.put("needMB", TOO_LARGE_NEED_MB);
+        tooLarge.put("freeMB", TOO_LARGE_FREE_MB);
+        tooLarge.put("othersMB", TOO_LARGE_OTHERS_MB);
+        tooLarge.put("fits", object("width", TOO_LARGE_FITS_WIDTH, "height", TOO_LARGE_FITS_HEIGHT));
+        tooLarge.put("part", "image");
+        return tooLarge;
+      }
+      String late = marker(LATE_STATUS);
+      if (late != null) {
+        Thread.sleep(Long.parseLong(late));
+      }
+      Map<String, Object> loading = status(RendererMessages.Status.LOADING);
+      String stopWithin = marker(STOP_WITHIN);
+      if (stopWithin != null) {
+        loading.put("stopWithin_s", Double.parseDouble(stopWithin));
+      }
+      send(loading);
       if (!Files.isRegularFile(folder.resolve(scene))) {
         return error(RendererMessages.RendererError.BAD_SCENE, "cannot read " + folder.resolve(scene));
       }
       if (scenario.equals("out-of-memory") && number == 1) {
         return error(RendererMessages.RendererError.OUT_OF_MEMORY, OUT_OF_MEMORY);
+      } else if (scenario.equals("slow-load")) {
+        long loaded = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(10 * SLOW_MS);
+        while (!stopped && System.nanoTime() - loaded < 0) {
+          Thread.sleep(10);
+        }
+        if (stopped) {
+          Thread.sleep(SLOW_MS);   // the stop is seen at the end of a long step: a stopped done, nothing rendered
+        }
       } else if (scenario.equals("bad-message")) {
         send(error(RendererMessages.RendererError.BUSY, "a render is already running"));
         send(error(RendererMessages.RendererError.BAD_MESSAGE, "not a JSON line: stray"));
@@ -360,7 +426,8 @@ public final class FakeRenderer {
         send(status(RendererMessages.Status.PREPARING_GPU));
         Thread.sleep(4 * FRAME_MS);
       }
-      boolean endless = scenario.equals("ignore-stop") || scenario.equals("garbled-line");
+      boolean endless = scenario.equals("ignore-stop") || scenario.equals("garbled-line")
+          || scenario.equals("slow-stopping");
       int frames = endless ? Integer.MAX_VALUE : "high".equals(preset) ? 600 : "standard".equals(preset) ? 6 : 3;
       int seq = 0;
       if (!stopped) {
@@ -388,6 +455,17 @@ public final class FakeRenderer {
               Long.toString(System.currentTimeMillis()).getBytes(StandardCharsets.US_ASCII));
           Runtime.getRuntime().halt(CRASH_EXIT);
         }
+      }
+      if (scenario.equals("slow-stopping") && stopped) {
+        String lateStopping = marker(LATE_STOPPING);
+        if (lateStopping != null) {
+          Thread.sleep(Long.parseLong(lateStopping));
+        }
+        send(status(RendererMessages.Status.STOPPING));
+        Thread.sleep(SLOW_MS);   // the stopped write of a large image
+      } else if (scenario.equals("finishing") && !stopped) {   // stopped only by bye or the end of input
+        send(status(RendererMessages.Status.FINISHING));
+        Thread.sleep(SLOW_MS);   // the denoise and the final writes
       }
       double finalExposure = exposure;   // a tone that comes after this is not in final.png
       writePng(seq, folder.resolve("final.png"));
@@ -419,6 +497,13 @@ public final class FakeRenderer {
 
     private Map<String, Object> status(String phase) {
       return object("type", "status", "phase", phase, "elapsed_s", seconds());
+    }
+
+    /** The text of the marker file {@code name} in the job folder, trimmed; null when there is none. */
+    private String marker(String name) throws IOException {
+      Path file = folder.resolve(name);
+      return Files.isRegularFile(file)
+          ? new String(Files.readAllBytes(file), StandardCharsets.US_ASCII).trim() : null;
     }
   }
 

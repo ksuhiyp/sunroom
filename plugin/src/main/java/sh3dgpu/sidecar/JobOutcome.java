@@ -7,7 +7,7 @@ import sh3dgpu.sidecar.RendererMessages.RendererError;
 
 /** How a job ended; immutable. */
 public final class JobOutcome {
-  /** The four ways a job ends. */
+  /** The five ways a job ends. */
   public enum Kind {
     /** The renderer sent {@code done}: the job ran to its halt, or was stopped ({@link Done#stopped()}). */
     DONE,
@@ -19,10 +19,17 @@ public final class JobOutcome {
     /** The renderer exited, closed its output or broke the protocol; it is gone and the next job starts a new one. */
     CRASHED,
     /**
-     * No {@code done} came within TH-05 after {@code stop} (or {@code bye}): the renderer was killed. The job counts
-     * as stopped; its last preview stands.
+     * No {@code done} came within the stop deadline after {@code stop} (TH-05 while rendering, the start-stop
+     * deadline before rendering), or within TH-05 of {@code bye}: the renderer was killed. The job counts as stopped;
+     * its last preview stands.
      */
-    STOP_TIMEOUT
+    STOP_TIMEOUT,
+    /**
+     * The renderer acted on a {@code stop} ({@code status stopping} came) but sent no {@code done} within the finish
+     * deadline ({@link ClientTimings#finishMs}): the renderer was killed while it wrote the stopped image. The job
+     * counts as stopped; its last preview stands.
+     */
+    FINISH_TIMEOUT
   }
 
   private final Kind kind;
@@ -63,6 +70,11 @@ public final class JobOutcome {
     return new JobOutcome(Kind.STOP_TIMEOUT, null, null, exitCode);
   }
 
+  /** {@link Kind#FINISH_TIMEOUT}; {@code exitCode} is the killed process's, null when not known. */
+  public static JobOutcome finishTimeout(Integer exitCode) {
+    return new JobOutcome(Kind.FINISH_TIMEOUT, null, null, exitCode);
+  }
+
   public Kind kind() {
     return kind;
   }
@@ -78,8 +90,9 @@ public final class JobOutcome {
   }
 
   /**
-   * The renderer process's exit code for {@link Kind#CRASHED} and {@link Kind#STOP_TIMEOUT}, when it is known; null
-   * otherwise (and always for {@link Kind#DONE} and {@link Kind#ERROR}, whose process lives on).
+   * The renderer process's exit code for {@link Kind#CRASHED}, {@link Kind#STOP_TIMEOUT} and
+   * {@link Kind#FINISH_TIMEOUT}, when it is known; null otherwise (and always for {@link Kind#DONE} and
+   * {@link Kind#ERROR}, whose process lives on).
    */
   public Integer exitCode() {
     return exitCode;

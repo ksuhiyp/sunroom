@@ -95,16 +95,18 @@ public final class GpuPhotoController {
    */
   public static final List<String> LABEL_KEYS = labelKeys();
   /**
-   * The oldest renderer GPU Photo works with: 0.11.2. The plugin 0.4.3 exports a physical sky with turbidity 2.8, and
-   * only a renderer from 0.11.2 tones it against the reference that turbidity belongs to; an older one tones it
-   * against the old reference 124.09, about 0.4 EV off, and says the sky turbidity note (hidden since 13 Dec 2026).
-   * (0.8.0, the minimum until then, drew the Depth of field and Spherical lenses, so the dialog no longer says those
-   * are drawn as Default, which an older renderer would still do. 0.3.0 was the first to render
-   * {@code lights.ceiling}, the ceiling light as SunFlow's sphere: 0.2.0's schema lets {@code lights} hold no other
-   * field, and the exporter always writes {@code lights.ceiling}, so it would refuse every package of this plugin as
-   * {@code bad-scene}.)
+   * The oldest renderer GPU Photo works with: 0.13.0 (P3-3). It announces how long a stop may take before rendering
+   * ({@code stopWithin_s}), says {@code stopping} when it acted on a stop and {@code finishing} when it reached its
+   * halt, so the client waits for a slow load or a large stopped write and never kills a finishing job; an older one
+   * sends none of these, so its large stopped writes would be killed at TH-05 and a Stop during its final writes
+   * would kill it. (0.11.2, the minimum until then, tones the plugin 0.4.3's physical sky of turbidity 2.8 against
+   * the reference that turbidity belongs to; an older one tones it about 0.4 EV off and says the sky turbidity note.
+   * 0.8.0 drew the Depth of field and Spherical lenses, so the dialog no longer says those are drawn as Default.
+   * 0.3.0 was the first to render {@code lights.ceiling}, the ceiling light as SunFlow's sphere: 0.2.0's schema lets
+   * {@code lights} hold no other field, and the exporter always writes {@code lights.ceiling}, so it would refuse
+   * every package of this plugin as {@code bad-scene}.)
    */
-  public static final String MIN_RENDERER = "0.11.2";
+  public static final String MIN_RENDERER = "0.13.0";
   /** The brightness goes from minus this to this, EV. */
   public static final int MAX_EXPOSURE_EV = 3;
   /** The brightness's steps per EV: thirds. */

@@ -4,9 +4,11 @@ package sh3dgpu.ui;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -17,6 +19,7 @@ import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.JsonReader;
 import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RenderHandle;
@@ -35,12 +38,14 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * <p>Steps. {@link #start} hands the job to the {@code worker}, behind whatever is queued there already. There a job
  * folder is created ({@link JobFolders}), named after the home, the snapshot exported into it, and the render sent
  * through the {@link Sender}, unless {@link #requestStop} came during the export (the export has no cancel hook, so
- * the render is simply not sent). The renderer's {@code status} messages are passed on, and each {@code frame}'s
- * preview is decoded on the {@code worker} ({@code preview.png} is opened, read and closed at once, protocol section
- * 8.8). A {@code done} that ran to its halt is {@link Events#finishing}; {@code final.png} is then read on the
- * {@code worker} and, when it cannot be, {@code final.npz} looked for, so a re-tone can still rebuild the image
- * (ruling R23): {@link Events#finalRead}. Every other end (a stopped {@code done}, a stop the renderer did not honour
- * in time, a renderer {@code error}, a crash) is {@link Events#finished}. After every end, and after a render that was
+ * the render is simply not sent). The request carries the package's size and its image's pixels
+ * ({@link RenderRequest#withSize}), which the client's stop deadline before the first status grows with. The
+ * renderer's {@code status} messages are passed on, and each {@code frame}'s preview is decoded on the
+ * {@code worker} ({@code preview.png} is opened, read and closed at once, protocol section 8.8). A {@code done}
+ * that ran to its halt is {@link Events#finishing}; {@code final.png} is then read on the {@code worker} and, when
+ * it cannot be, {@code final.npz} looked for, so a re-tone can still rebuild the image (ruling R23):
+ * {@link Events#finalRead}. Every other end (a stopped {@code done}, a stop the renderer did not honour in time, a
+ * renderer {@code error}, a crash) is {@link Events#finished}. After every end, and after a render that was
  * not sent, old job folders are pruned on the {@code worker}, also after {@link #over}.
  *
  * <p>Threads. {@link #requestStop} and {@link #over} are called on the {@code ui} executor's thread (the Swing event
@@ -231,7 +236,8 @@ final class JobRun implements JobListener {
       RenderHandle sentHandle;
       try {
         RenderRequest request = new RenderRequest(made, exported.json().getFileName().toString(),
-            options.requestPreset(), options.device(), options.denoise());
+            options.requestPreset(), options.device(), options.denoise())
+            .withSize(packageBytes(exported), imagePixels(exported.json(), options));
         sentHandle = sender.send(request, this);
       } catch (RendererBusyException busy) {
         post(() -> events.notSent(true));
@@ -272,6 +278,41 @@ final class JobRun implements JobListener {
     boolean linearThere = loaded == null && linearImageThere(folder);
     post(() -> events.finalRead(done, loaded, linearThere));
     prune();
+  }
+
+  /** The package's JSON and {@code .glb} on disk, bytes; a file whose size cannot be read counts 0. Never throws. */
+  static long packageBytes(ScenePackage written) {
+    return size(written.json()) + size(written.glb());
+  }
+
+  private static long size(Path file) {
+    try {
+      return Files.size(file);
+    } catch (IOException | RuntimeException unreadable) {
+      return 0;
+    }
+  }
+
+  /**
+   * The image's pixels as the package has them, its {@code image.width} × {@code image.height} (a Fisheye or
+   * Spherical lens gives the image a shape of its own); the options' width × height when the JSON does not say.
+   * Never throws.
+   */
+  static long imagePixels(Path json, ExportOptions options) {
+    try {
+      Object tree = JsonReader.parse(new String(Files.readAllBytes(json), StandardCharsets.UTF_8));
+      Object image = tree instanceof Map ? ((Map<?, ?>) tree).get("image") : null;
+      if (image instanceof Map) {
+        Object width = ((Map<?, ?>) image).get("width");
+        Object height = ((Map<?, ?>) image).get("height");
+        if (width instanceof Long && height instanceof Long && (Long) width > 0 && (Long) height > 0) {
+          return Math.multiplyExact((Long) width, (Long) height);
+        }
+      }
+    } catch (IOException | RuntimeException unreadable) {
+      // the options' size below
+    }
+    return (long) options.width() * options.height();
   }
 
   /** Whether {@code folder} holds {@code final.npz}, so a re-tone can still work there. Never throws. */

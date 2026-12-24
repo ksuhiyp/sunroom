@@ -158,6 +158,29 @@ class JobRunTest {
     assertSame(options, export.options);
   }
 
+  /** P3-3: the client's stop deadlines grow with the package's bytes and the image's pixels (the renderer's own). */
+  @Test
+  void theRequestCarriesThePackagesSizeAndItsImagesPixels() throws Exception {
+    String json = "{\"image\": {\"width\": 640, \"height\": 320}, \"camera\": {}}";
+    export.json = json;
+
+    assertTrue(run.start(snapshot, options, snapshot.homeName()));
+
+    ScriptedRenderer.Sent sent = renderer.last();
+    assertEquals(FakeExport.GLB.length + json.getBytes(StandardCharsets.UTF_8).length, sent.request.packageBytes(),
+        "the JSON and the .glb on disk");
+    assertEquals(640L * 320, sent.request.pixels(), "the package's image (a lens may change the options' shape)");
+  }
+
+  @Test
+  void aPackageWithoutAnImageSizeTakesTheOptionsPixels() throws Exception {
+    assertTrue(run.start(snapshot, options, snapshot.homeName()));   // the fake's JSON is {}
+
+    ScriptedRenderer.Sent sent = renderer.last();
+    assertEquals(320L * 240, sent.request.pixels());
+    assertEquals(FakeExport.GLB.length + 2, sent.request.packageBytes());
+  }
+
   @Test
   void aStatusAndAPreviewReachTheEvents() throws Exception {
     run.start(snapshot, options, snapshot.homeName());
@@ -325,7 +348,10 @@ class JobRunTest {
   /** Writes a package's two files; runs {@link #during} first, as if it came while the export ran. */
   private static final class FakeExport implements SceneExport {
     static final String SCENE_JSON = "scene.sh3d_render.json";
+    static final byte[] GLB = {'g', 'l', 'T', 'F'};
     volatile int calls;
+    /** The package JSON it writes. */
+    volatile String json = "{}";
     volatile Runnable during;
     volatile IOException failure;
     volatile HomeSnapshot snapshot;
@@ -343,9 +369,9 @@ class JobRunTest {
       if (failure != null) {
         throw failure;
       }
-      Path glb = Files.write(folder.resolve("scene.glb"), new byte[] {'g', 'l', 'T', 'F'});
-      Path json = Files.write(folder.resolve(SCENE_JSON), "{}".getBytes(StandardCharsets.UTF_8));
-      return new ScenePackage(glb, json, "0", Collections.<String, Object>emptyMap());
+      Path glb = Files.write(folder.resolve("scene.glb"), GLB);
+      Path written = Files.write(folder.resolve(SCENE_JSON), json.getBytes(StandardCharsets.UTF_8));
+      return new ScenePackage(glb, written, "0", Collections.<String, Object>emptyMap());
     }
   }
 

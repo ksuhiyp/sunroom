@@ -521,16 +521,40 @@ running job.
   Phase 2 Plan 1, `docs/phase2-log.md`); creating the session; a warm `RenderSession.Start()` (`start_s` 0.64 to
   2.42 s on the golden homes, Alps Hotel 2.41 to 2.42 s); besides the cold kernel compile and denoising below. A stop
   that comes during LuxCore's `Parse` is seen once the scene is complete, and that scene is kept (§7.1). **On a large
-  home a Stop in the first seconds of loading, or just as rendering starts, can therefore still miss TH-05**, and the
-  kill rule below, which is unchanged, applies: the client kills the renderer ("The renderer did not stop in
-  time…"), and a killed renderer takes its kept scene with it; the next render starts a new renderer and loads the
-  home again.
+  home a Stop in the first seconds of loading, or just as rendering starts, can therefore miss TH-05.** Since Phase 3
+  Plan 3 the client waits for such a stop by the home's size and the renderer's own `stopWithin_s` (“The client's
+  deadlines” below); one that misses that deadline too is killed ("The renderer did not stop in time…"), and a killed
+  renderer takes its kept scene with it; the next render starts a new renderer and loads the home again.
 - **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
   limit TH-05, 2 s), at 1024 × 768 before Phase 3 Plan 3. At large sizes the stopped write grows with the image (13.5 s
   from `Stop()` to `done` at 4096 × 3072 before Phase 3 Plan 3, D4), so since then the bar TH-05 is for `stopping`, which
   comes before the write (§3.2), and the client waits for `done` after it by the image's size. A stop during loading
   (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and 0.49 s (two runs, Phase 2 Plan 1), the
   renderer process staying. A stop before rendering starts gives `done` almost at once.
+- **The client's deadlines (Phase 3 Plan 3, design §5.6).** After it sends `stop`, the client waits for `done` for a
+  time set by the job's last `status`, and kills the renderer process when it has not come (`RendererClient`). The
+  figures are `config/tunables.json`'s `client` block, fitted on the reference PC (P3-3 spike, D5) and multiplied by
+  `client.slowPcMargin` (4) for slower PCs; a MB is a MiB, a megapixel (MP) 10^6 pixels, as the renderer counts them;
+  the package is its JSON and `.glb` on disk, the image the size the package names (a Fisheye or Spherical lens's
+  own shape):
+
+  | Last status when `stop` is sent | The client waits for `done` | Then |
+  | --- | --- | --- |
+  | none | the start-stop deadline: margin × (`startStopBase_s` + `startStopPerMB_s` × package MiB + `startStopPerMP_s` × MP) | kill, `STOP_TIMEOUT`, “No done within … of stop” |
+  | `loading`, `reusing` | margin × that status's `stopWithin_s` (§3.2; the start-stop deadline when it has none) | as above |
+  | `preparing-gpu`, `rendering` | TH-05 (the compile and `Stop()` cannot be interrupted) | as above |
+  | a `stopping` comes after the `stop` | from its arrival, the finish deadline: margin × (`finishBase_s` + `finishPerMP_s` × MP) | kill, `FINISH_TIMEOUT`, “No done within … of stopping” |
+  | `finishing` | none: no `stop` is sent, and a deadline already running is dropped | the process watch (TH-06) only |
+
+  A `loading` or `reusing` that comes after the `stop` (the two crossed on the pipe) moves the deadline to the later of
+  the one running and its arrival + margin × `stopWithin_s`; a `preparing-gpu` or `rendering` that comes after it
+  leaves the running deadline as it is (the renderer sees the stop within 0.1 s once rendering, and says `stopping`); a
+  phase the client does not know changes no deadline, and nothing changes once `finishing` came (a job that reached its
+  halt is finished work: its denoise and writes run on the CPU, slower on a slower PC, and a kill would lose the image
+  and the kept scene). A `stopWithin_s` that is not a positive number counts as absent. With the figures of 24 Dec
+  2026, a stop before any status of a 10 MiB package at 1024 × 768 waits 7.1 s, of a 100 MiB one at 4096 × 3072
+  25.9 s; the finish deadline is 4.3 s at 1024 × 768 and 55.1 s at 4096 × 3072. `bye` keeps TH-05 (“Cold first run”
+  below).
 - **A stopped render is not denoised (R17).** `final.exr` and `final.npz` are the raw film at the moment of the stop
   (not denoised), `final.png` is that film toned as the previews are (no OIDN), and `notes` contains `stopped: not
   denoised`. Since Phase 3 Plan 3 they are written in this order: the session is halted (`Stop()`), `stopping` goes out,
@@ -558,9 +582,11 @@ running job.
 - **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
   them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
   `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the
-  client: **if `done` does not arrive within TH-05 after `stop`, kill the renderer process tree** (and start a
-  fresh one for the next job). Apply the same rule after `bye` or closing stdin: if the process has not exited
-  within TH-05 plus a little slack, kill the tree. `bye` waits for the job without a timeout of its own.
+  client: **if `done` does not arrive within TH-05 after a `stop` sent once `preparing-gpu` came, kill the renderer
+  process tree** (and start a fresh one for the next job; a `stop` sent while the job was still loading keeps its
+  start-stop deadline, “The client's deadlines” above). Apply TH-05 after `bye` or closing stdin too: if the process
+  has not exited within TH-05 plus a little slack, kill the tree. `bye` waits for the job without a timeout of its
+  own.
 - **A time halt does not end a cold first run during the compile (R-T7d, §5.1).** The job renders for its whole
   `haltTime_s` after `Start()` returns, or until its sample halt. Before R-T7d, LuxCore's own time halt counted
   the compile (123 s on the Windows PC), so a first-ever Draft (30 s) or Standard (120 s) GPU render ended
@@ -654,8 +680,9 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 4. **Show `preparing-gpu`** as "Preparing GPU... m:ss" (AC-04-3), and apply the TH-05 kill rule of §6 to a
    `stop` sent during it.
    *Met by* `GpuPhotoController`, which shows `GPU_PHOTO.preparing` with the job's one clock (ruling R-P3), and by
-   `RendererClient.Connection.watch()`, which kills the process when no `done` comes within TH-05 of `stop`; the
-   job then ends `STOP_TIMEOUT` and the next use starts a new process (`RendererClientTest`, `ignore-stop`).
+   `RendererClient.Connection.watch()`, which kills the process when no `done` comes within TH-05 of a `stop` sent
+   after `preparing-gpu` or `rendering` (item 11 for the other statuses); the job then ends `STOP_TIMEOUT` and the
+   next use starts a new process (`RendererClientTest`, `ignore-stop`).
 5. **Accept the nullable fields:** `done.times.firstSample_s`, `done.vramPeakMB`, `hello.devices[].driver`;
    and `frame.target` 0. Tolerate a missing `done.sceneReused` or `done.times.start_s` (a renderer from before Phase
    2 Plan 1 does not send them): read them as false and null. Treat an unknown `error` code like `internal` (the code
@@ -684,6 +711,21 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
    *Met by* the shutdown hook that `RendererClient.session()` registers: `close()` sends `bye` and kills the
    process if it has not exited within TH-05 (plan ruling “Process”). Closing a home or its dialog stops that
    home's job only; the renderer stays for the session.
+11. **Wait for a stopped job by its last status, and never kill a finishing one** (Phase 3 Plan 3, §6 “The client's
+   deadlines”): the start-stop deadline, `stopWithin_s`, TH-05 and the finish deadline; no `stop` and no deadline
+   after `finishing`.
+   *Met by* `RendererClient`: each `status` sets the running job's deadline as it is read (`Job.statusCame()`, under
+   the client's lock), `RenderHandle.stop()` starts it from the last status (and sends nothing once it is
+   `finishing`), and the watchdog kills the process at the deadline: the job ends `STOP_TIMEOUT` (reason
+   `noDoneAfterStop`), or `FINISH_TIMEOUT` once `stopping` came (reason `noDoneAfterStopping`). `ClientTimings.from()`
+   reads the `client` figures and the margin; `JobRun` gives each request the package's bytes and its image's pixels
+   (`RenderRequest.withSize`, never written on the line). `GpuPhotoController.MIN_RENDERER` is 0.13.0, the first
+   renderer that sends `stopWithin_s`, `stopping` and `finishing`. Proven by `RendererClientTest`'s FakeRenderer
+   scenarios `slow-load`, `slow-stopping` and `finishing` (`aStopWhileLoadingWaitsTheStartDeadline`,
+   `aLoadingAnnouncementSetsTheStopDeadline`, `aStopWhileRenderingWaitsTH05ThenFinishDeadlineAfterStopping`,
+   `noDoneAfterStoppingIsAFinishTimeout`, `finishingIsNeverKilled`, `aStopThatCrossesFinishingIsNeverKilled`,
+   `stopSendsNothingDuringFinishing`) and `ClientTimingsTest.deadlinesGrowWithPackageAndPixels`. GPU Photo and the
+   batch window show the end of a `FINISH_TIMEOUT` as P3-3's later tasks have it.
 
 ## 9. Machine facts
 

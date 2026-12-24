@@ -152,7 +152,7 @@ class GpuPhotoControllerTest {
 
   @Test
   void aMissingDriverAndNoOptixAreLeftOutOfTheDeviceLine() throws Exception {
-    open(controller, new Hello(1, "0.11.2", "2.10.1",
+    open(controller, new Hello(1, "0.13.0", "2.10.1",
         Collections.singletonList(new Device("NVIDIA RTX A2000 12GB", 12282, null)), false,
         Collections.<String>emptyList()));
 
@@ -163,7 +163,7 @@ class GpuPhotoControllerTest {
   @Tag("AC-04-2")
   void AC_04_2_noGpuOffersCpuAndNamesTheCause() throws Exception {
     String note = "no CUDA GPU found: renders use the CPU";
-    open(controller, new Hello(1, "0.11.2", "2.10.1", Collections.<Device>emptyList(), false,
+    open(controller, new Hello(1, "0.13.0", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.singletonList(note)));
 
     ViewState state = state();
@@ -225,7 +225,7 @@ class GpuPhotoControllerTest {
 
     Map<String, String> facts = supportFacts();
 
-    assertEquals("0.11.2", facts.get("renderer"));
+    assertEquals("0.13.0", facts.get("renderer"));
     assertEquals("2.10.1", facts.get("luxcore"));
   }
 
@@ -1479,17 +1479,17 @@ class GpuPhotoControllerTest {
   @Test
   @Tag("BL-009")
   void BL_009_aRendererOlderThanTheMinimumSaysUpdateAndDisablesRender() throws Exception {
-    assertEquals("0.11.2", GpuPhotoController.MIN_RENDERER,
-        "0.11.2 tones turbidity 2.8 against its reference and shows no turbidity note; 0.8.0 drew the lenses");
-    // 0.11.1 is the renderer just before the minimum: it would tone the plugin 0.4.3's turbidity 2.8 against the old
-    // reference 124.09, about 0.4 EV off, and say the sky turbidity note.
-    open(controller, new Hello(1, "0.11.1", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+    assertEquals("0.13.0", GpuPhotoController.MIN_RENDERER,
+        "0.13.0 says stopping and finishing, so a stopped write and a finishing job are not killed early (P3-3)");
+    // 0.12.0 is the renderer just before the minimum: it sends neither stopping nor finishing, so a large stopped
+    // write would be killed at TH-05 and a finishing job could be killed by a Stop.
+    open(controller, new Hello(1, "0.12.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     ViewState state = state();
-    assertFalse(state.renderEnabled(), "a renderer 0.11.1 tones the sky 0.4 EV off");
+    assertFalse(state.renderEnabled(), "a renderer 0.12.0 announces no stop deadline");
     assertTrue(state.error());
-    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.11.1", "0.11.2"), state.message());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.12.0", "0.13.0"), state.message());
     assertTrue(state.message().contains("Update the renderer"), state.message());
     assertFalse(state.exposureEnabled());
     onEdt(() -> controller.render(320, 240, "draft", false));
@@ -1512,17 +1512,24 @@ class GpuPhotoControllerTest {
     assertRefused("0.10.3");
   }
 
+  @Test
+  @Tag("BL-009")
+  void BL_009_aRenderer0112IsRefused() throws Exception {
+    // 0.11.2 was the minimum until P3-3 (24 Dec 2026).
+    assertRefused("0.11.2");
+  }
+
   private void assertRefused(String version) throws Exception {
     open(controller, new Hello(1, version, "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList()));
     assertFalse(state().renderEnabled(), version + " is older than the minimum");
-    assertEquals(format("GPU_PHOTO.rendererTooOld", version, "0.11.2"), state().message());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", version, "0.13.0"), state().message());
   }
 
   @Test
   @Tag("BL-009")
-  void BL_009_aRenderer0112IsAccepted() throws Exception {
-    open(controller, new Hello(1, "0.11.2", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+  void BL_009_aRenderer0130IsAccepted() throws Exception {
+    open(controller, new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     assertTrue(state().renderEnabled());
@@ -1709,7 +1716,7 @@ class GpuPhotoControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.11.2", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.sidecar;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static sh3dgpu.sidecar.JobOutcome.Kind.CRASHED;
 import static sh3dgpu.sidecar.JobOutcome.Kind.DONE;
 import static sh3dgpu.sidecar.JobOutcome.Kind.ERROR;
+import static sh3dgpu.sidecar.JobOutcome.Kind.FINISH_TIMEOUT;
 import static sh3dgpu.sidecar.JobOutcome.Kind.STOP_TIMEOUT;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,9 +29,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -52,8 +56,11 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  * The renderer client against {@link FakeRenderer}, a JVM of its own per renderer process: one process per
  * session, reused; the job's messages in order and one {@code finished}; the busy slot; the start-up failures
  * (Review Focus 3); the crash rule (AC-09-1, TH-06) and the kill rule after {@code stop} and {@code bye} (AC-07-1,
- * Review Focus 5, TH-05); a non-ASCII job folder (Review Focus 4). Timed assertions start after the fake's JVM has
- * started (its start-up takes about 0.5 s in WSL) and use TH-05 and TH-06 from config/thresholds.json.
+ * Review Focus 5, TH-05); a non-ASCII job folder (Review Focus 4); the stop deadline per status (P3-3: the start-stop
+ * deadline before rendering, TH-05 while rendering, the finish deadline after {@code stopping}, none after
+ * {@code finishing}). Timed assertions start after the fake's JVM has started (its start-up takes about 0.5 s in WSL)
+ * and use TH-05 and TH-06 from config/thresholds.json, or, for the stop deadlines, test timings of a few hundred ms
+ * against the fake's {@value FakeRenderer#SLOW_MS} ms slow steps.
  */
 class RendererClientTest {
   private static final String SCENE = "scene.sh3d_render.json";
@@ -109,6 +116,20 @@ class RendererClientTest {
     return new ClientTimings(helloTimeoutMs, 500, 500);
   }
 
+  /**
+   * Test timings for the stop deadlines: hello 10 s, TH-06 500 ms, TH-05 {@code stopGraceMs}, and the start-stop and
+   * finish deadlines {@code startStopMs} and {@code finishMs} whatever the job's size (bases only, margin 2, so a
+   * {@code stopWithin_s} of s gives 2 s).
+   */
+  private static ClientTimings stopTimings(long stopGraceMs, long startStopMs, long finishMs) {
+    return new ClientTimings(10_000, stopGraceMs, 500, startStopMs / 2000.0, 0, 0, finishMs / 2000.0, 0, 2);
+  }
+
+  /** Writes a marker file of {@link FakeRenderer} into a job folder. */
+  private static void mark(Path job, String marker, String text) throws IOException {
+    Files.write(job.resolve(marker), text.getBytes(StandardCharsets.US_ASCII));
+  }
+
   private Path log() {
     return temp.resolve("logs").resolve("renderer-stderr.log");
   }
@@ -162,11 +183,14 @@ class RendererClientTest {
     final CompletableFuture<Frame> firstFrame = new CompletableFuture<Frame>();
     final CompletableFuture<JobOutcome> finished = new CompletableFuture<JobOutcome>();
     final AtomicInteger finishedCalls = new AtomicInteger();
+    /** When each phase's first status reached the listener. */
+    final Map<String, Long> phaseNanos = new ConcurrentHashMap<String, Long>();
     volatile long finishedNanos;
     volatile long finishedMillis;
 
     @Override
     public void status(Status status) {
+      phaseNanos.putIfAbsent(status.phase(), System.nanoTime());
       record(status);
     }
 
@@ -614,6 +638,263 @@ class RendererClientTest {
     client.close();   // the renderer ended before: close() still returns after its end is logged
     assertTrue(logContains("The renderer is gone: The renderer wrote a line that is not protocol v1"),
         "the end of a renderer that ended before close() is in the log when close() returns");
+  }
+
+  // ---- the stop deadline per status (P3-3: AC-07-1, BL-024, BL-025, BL-028) ----
+
+  /** TH-05 of the deadline tests: well under {@link FakeRenderer#SLOW_MS}, so a job that outlives it had more. */
+  private static final long TEST_GRACE_MS = 250;
+
+  @Test
+  @Tag("AC-07-1")
+  void aStopWhileLoadingWaitsTheStartDeadline() throws Exception {
+    // Inside the start-stop deadline: the stopped done comes SLOW_MS after the stop, past TH-05, and is not killed.
+    RendererClient patient = client(fake("slow-load"),
+        stopTimings(TEST_GRACE_MS, 2 * FakeRenderer.SLOW_MS, TEST_GRACE_MS));
+    Recorder inside = new Recorder();
+    RenderHandle handle = patient.render(request(jobFolder("slow load"), "draft"), "Home A", inside);
+    awaitTrue(() -> inside.phases().contains(Status.LOADING), "the job is loading");
+    long pid = patient.pid().getAsLong();
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = inside.await();
+
+    assertEquals(DONE, outcome.kind(), "not killed inside the start-stop deadline: " + outcome);
+    assertTrue(outcome.done().stopped());
+    long waitedMs = millisSince(inside.finishedNanos, stopAt);
+    assertTrue(waitedMs >= FakeRenderer.SLOW_MS, "the done came " + waitedMs + " ms after the stop, past TH-05");
+    assertEquals(Collections.singletonList(Status.LOADING), inside.phases());
+    assertEquals(pid, patient.pid().getAsLong(), "the renderer stays");
+
+    // Past it: killed at the start-stop deadline, not at TH-05.
+    long deadlineMs = 2 * TEST_GRACE_MS;   // under SLOW_MS: the stopped done would come later
+    RendererClient hasty = client(fake("slow-load"), stopTimings(TEST_GRACE_MS, deadlineMs, TEST_GRACE_MS));
+    Recorder past = new Recorder();
+    RenderHandle second = hasty.render(request(jobFolder("slow load 2"), "draft"), "Home A", past);
+    awaitTrue(() -> past.phases().contains(Status.LOADING), "the second job is loading");
+    long secondPid = hasty.pid().getAsLong();
+
+    long secondStopAt = System.nanoTime();
+    second.stop();
+    JobOutcome killed = past.await();
+
+    long elapsedMs = millisSince(past.finishedNanos, secondStopAt);
+    assertEquals(STOP_TIMEOUT, killed.kind());
+    assertTrue(elapsedMs >= deadlineMs, "killed after " + elapsedMs + " ms, before the deadline " + deadlineMs);
+    assertTrue(elapsedMs <= deadlineMs + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms");
+    assertFalse(alive(secondPid), "the renderer process is dead");
+    assertNull(hasty.busyOwner());
+    awaitTrue(() -> logContains("The renderer is gone: No done within 0.5 s of stop: the renderer was killed"),
+        "the log names the deadline the job had");
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aLoadingAnnouncementSetsTheStopDeadline() throws Exception {
+    long startStopMs = 2 * TEST_GRACE_MS;
+    RendererClient client = client(fake("slow-load"), stopTimings(TEST_GRACE_MS, startStopMs, TEST_GRACE_MS));
+
+    // A stop after a loading that announces stopWithin_s 1.0 waits margin (2) x 1.0 s, past the start-stop deadline.
+    Path announced = jobFolder("announced");
+    mark(announced, FakeRenderer.STOP_WITHIN, "1.0");
+    Recorder first = new Recorder();
+    RenderHandle handle = client.render(request(announced, "draft"), "Home A", first);
+    awaitTrue(() -> first.phases().contains(Status.LOADING), "the job is loading");
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = first.await();
+    assertEquals(DONE, outcome.kind(), "the announced 2 s, not the start-stop " + startStopMs + " ms: " + outcome);
+    assertTrue(outcome.done().stopped());
+    assertTrue(millisSince(first.finishedNanos, stopAt) >= FakeRenderer.SLOW_MS);
+
+    // A stop before any status gets the start-stop deadline; a loading that comes after it, announcing 2 s, moves the
+    // deadline to the later of the two.
+    Path late = jobFolder("late announcement");
+    mark(late, FakeRenderer.LATE_STATUS, "100");
+    mark(late, FakeRenderer.STOP_WITHIN, "1.0");
+    Recorder second = new Recorder();
+    RenderHandle lateHandle = client.render(request(late, "draft"), "Home A", second);
+    long lateStopAt = System.nanoTime();
+    lateHandle.stop();
+    JobOutcome moved = second.await();
+    assertEquals(DONE, moved.kind(), "the loading's announcement moved the deadline past the slow load: " + moved);
+    assertTrue(moved.done().stopped());
+    long waitedMs = millisSince(second.finishedNanos, lateStopAt);
+    assertTrue(waitedMs > startStopMs, "the done came " + waitedMs + " ms after the stop, past the start-stop one");
+    assertEquals(Collections.singletonList(Status.LOADING), second.phases());
+
+    // An announcement shorter than the deadline already running does not shorten it.
+    RendererClient longer = client(fake("slow-load"),
+        stopTimings(TEST_GRACE_MS, 2 * FakeRenderer.SLOW_MS, TEST_GRACE_MS));
+    Path shortAnnouncement = jobFolder("short announcement");
+    mark(shortAnnouncement, FakeRenderer.LATE_STATUS, "100");
+    mark(shortAnnouncement, FakeRenderer.STOP_WITHIN, "0.1");   // margin 2: 200 ms from its arrival
+    Recorder third = new Recorder();
+    RenderHandle shortHandle = longer.render(request(shortAnnouncement, "draft"), "Home A", third);
+    shortHandle.stop();
+    JobOutcome kept = third.await();
+    assertEquals(DONE, kept.kind(), "the later deadline stands: " + kept);
+    assertTrue(kept.done().stopped());
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aStopWhileRenderingWaitsTH05ThenFinishDeadlineAfterStopping() throws Exception {
+    RendererClient client = client(fake("slow-stopping"),
+        stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, 2 * FakeRenderer.SLOW_MS));
+
+    // stopping comes within TH-05; the stopped write then takes SLOW_MS, inside the finish deadline.
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("slow stopping"), "draft"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind(), "not killed while it writes its stopped image: " + outcome);
+    assertTrue(outcome.done().stopped());
+    long waitedMs = millisSince(recorder.finishedNanos, stopAt);
+    assertTrue(waitedMs >= FakeRenderer.SLOW_MS, "the done came " + waitedMs + " ms after the stop, past TH-05");
+    assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING, Status.STOPPING), recorder.phases());
+    assertEquals(pid, client.pid().getAsLong(), "the renderer stays");
+
+    // No stopping within TH-05: killed at TH-05, as before.
+    Path late = jobFolder("late stopping");
+    mark(late, FakeRenderer.LATE_STOPPING, String.valueOf(FakeRenderer.SLOW_MS));
+    Recorder second = new Recorder();
+    RenderHandle lateHandle = client.render(request(late, "draft"), "Home A", second);
+    second.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long lateStopAt = System.nanoTime();
+    lateHandle.stop();
+    JobOutcome killed = second.await();
+
+    long elapsedMs = millisSince(second.finishedNanos, lateStopAt);
+    assertEquals(STOP_TIMEOUT, killed.kind());
+    assertTrue(elapsedMs >= TEST_GRACE_MS, "killed after " + elapsedMs + " ms, before TH-05");
+    assertTrue(elapsedMs <= TEST_GRACE_MS + KILL_MARGIN_MS, "killed after " + elapsedMs + " ms");
+    assertFalse(second.phases().contains(Status.STOPPING));
+    assertFalse(alive(pid));
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void noDoneAfterStoppingIsAFinishTimeout() throws Exception {
+    long finishMs = 2 * TEST_GRACE_MS;   // under SLOW_MS: the stopped write takes longer
+    RendererClient client = client(fake("slow-stopping"), stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, finishMs));
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("slow write"), "draft"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    long stopAt = System.nanoTime();
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(FINISH_TIMEOUT, outcome.kind());
+    assertNull(outcome.done());
+    assertNull(outcome.error());
+    assertTrue(recorder.phases().contains(Status.STOPPING));
+    long sinceStopMs = millisSince(recorder.finishedNanos, stopAt);
+    long sinceStoppingMs = millisSince(recorder.finishedNanos, recorder.phaseNanos.get(Status.STOPPING));
+    assertTrue(sinceStopMs >= finishMs, "killed " + sinceStopMs + " ms after the stop, before the finish deadline");
+    assertTrue(sinceStoppingMs <= finishMs + KILL_MARGIN_MS, "killed " + sinceStoppingMs + " ms after stopping");
+    assertFalse(alive(pid), "the renderer process is dead");
+    assertFalse(client.pid().isPresent());
+    assertNull(client.busyOwner());
+    assertEquals(1, recorder.finishedCalls.get());
+    awaitTrue(() -> logContains("The renderer is gone: No done within 0.5 s of stopping: the renderer was killed")
+        && logContains("ended: FINISH_TIMEOUT"), "the log keeps the English reason and the outcome");
+  }
+
+  @Test
+  @Tag("BL-028")
+  void finishingIsNeverKilled() throws Exception {
+    RendererClient client = client(fake("finishing"), stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, TEST_GRACE_MS));
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("finishing"), "draft"), "Home A", recorder);
+    awaitTrue(() -> recorder.phases().contains(Status.FINISHING), "the job is finishing");
+    long pid = client.pid().getAsLong();
+
+    handle.stop();   // finished work: the denoise and the writes run on whatever the PC takes
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind(), "never killed: " + outcome);
+    assertFalse(outcome.done().stopped(), "it ran to its halt");
+    long finishingMs = millisSince(recorder.finishedNanos, recorder.phaseNanos.get(Status.FINISHING));
+    assertTrue(finishingMs >= 2 * TEST_GRACE_MS, "finishing took " + finishingMs + " ms, past every deadline");
+    assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING, Status.FINISHING), recorder.phases());
+    assertTrue(alive(pid));
+    assertEquals(pid, client.pid().getAsLong(), "the renderer stays");
+    assertNull(client.busyOwner());
+  }
+
+  @Test
+  @Tag("BL-028")
+  void aStopThatCrossesFinishingIsNeverKilled() throws Exception {   // Review Focus 4
+    long graceMs = 3 * TEST_GRACE_MS;   // the fake's 5 frames left (250 ms) come inside it; its finishing write not
+    RendererClient client = client(fake("finishing"), stopTimings(graceMs, graceMs, graceMs));
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("crossing"), "standard"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    long stopAt = System.nanoTime();
+    handle.stop();   // while rendering (TH-05); the renderer reaches its halt first and ignores it
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind(), "finishing cleared the deadline: " + outcome);
+    assertFalse(outcome.done().stopped(), "the job ran to its halt, with its denoised image");
+    long waitedMs = millisSince(recorder.finishedNanos, stopAt);
+    assertTrue(waitedMs > graceMs, "the done came " + waitedMs + " ms after the stop, past TH-05");
+    assertTrue(logContains(FakeRenderer.STOP_RECEIVED), "the stop went out before finishing came back");
+    assertEquals(Arrays.asList(Status.LOADING, Status.RENDERING, Status.FINISHING), recorder.phases());
+    assertTrue(alive(pid));
+    assertEquals(pid, client.pid().getAsLong(), "the renderer stays");
+  }
+
+  @Test
+  @Tag("BL-028")
+  void stopSendsNothingDuringFinishing() throws Exception {
+    RendererClient client = client(fake("finishing"), stopTimings(TEST_GRACE_MS, TEST_GRACE_MS, TEST_GRACE_MS));
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("finishing"), "draft"), "Home A", recorder);
+    awaitTrue(() -> recorder.phases().contains(Status.FINISHING), "the job is finishing");
+
+    handle.stop();
+    handle.stop();
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(DONE, outcome.kind());
+    assertFalse(outcome.done().stopped());
+    assertFalse(logContains(FakeRenderer.STOP_RECEIVED), "no stop was written once the job was finishing");
+  }
+
+  @Test
+  void tooLargeEndsTheJob() throws Exception {
+    RendererClient client = client("too-large");
+    Recorder recorder = new Recorder();
+
+    client.render(request(jobFolder("too large"), "high"), "Home A", recorder);
+    JobOutcome outcome = recorder.await();
+
+    assertEquals(ERROR, outcome.kind());
+    RendererError error = outcome.error();
+    assertEquals(RendererError.TOO_LARGE, error.code());
+    assertEquals(FakeRenderer.TOO_LARGE, error.message());
+    assertEquals(Integer.valueOf(FakeRenderer.TOO_LARGE_NEED_MB), error.needMB());
+    assertEquals(Integer.valueOf(FakeRenderer.TOO_LARGE_FREE_MB), error.freeMB());
+    assertEquals(Integer.valueOf(FakeRenderer.TOO_LARGE_OTHERS_MB), error.othersMB());
+    assertArrayEquals(new int[] {FakeRenderer.TOO_LARGE_FITS_WIDTH, FakeRenderer.TOO_LARGE_FITS_HEIGHT}, error.fits());
+    assertEquals("image", error.part());
+    assertTrue(recorder.phases().isEmpty(), "refused before its first status");
+    assertNull(client.busyOwner());
+    long pid = client.pid().getAsLong();
+    Recorder next = new Recorder();
+    client.render(request(jobFolder("too large"), "draft"), "Home A", next);
+    assertEquals(DONE, next.await().kind(), "the renderer stays up and renders the next job");
+    assertEquals(pid, client.pid().getAsLong());
   }
 
   // ---- the hold: a batch keeps the slot from its first job to its end (P3-2, BL-082, design section 5.5) ----

@@ -43,6 +43,7 @@ public final class Reason {
       "stoppedReading",
       "clientFailure",
       "noDoneAfterStop",
+      "noDoneAfterStopping",
       "noExitAfterBye"));
 
   /** The keys of package.properties the reasons read: {@link #PREFIX} and each key. */

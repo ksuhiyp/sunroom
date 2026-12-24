@@ -793,7 +793,7 @@ class PointsOfViewControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.11.2", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 

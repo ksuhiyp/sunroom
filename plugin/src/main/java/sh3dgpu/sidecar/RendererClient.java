@@ -48,9 +48,19 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  * with an {@code error} that {@link RendererError#endsJob() ends it}, or any {@code error} before the job's first
  * {@code status}; with {@link JobOutcome.Kind#CRASHED} as soon as the process exits or closes its output, or writes
  * a line that is not protocol v1 (ruling R-T2a: logged, the process killed); with
- * {@link JobOutcome.Kind#STOP_TIMEOUT} when no {@code done} comes within TH-05 of {@code stop} (or of {@code bye} in
- * {@link #close()}), the process then killed. {@code python.exe} is started directly, so killing the process ends
- * the renderer (protocol section 8.3).
+ * {@link JobOutcome.Kind#STOP_TIMEOUT} when no {@code done} comes within the stop's deadline (or within TH-05 of
+ * {@code bye} in {@link #close()}), and with {@link JobOutcome.Kind#FINISH_TIMEOUT} when the renderer said
+ * {@code stopping} but no {@code done} came within the finish deadline, the process then killed. {@code python.exe}
+ * is started directly, so killing the process ends the renderer (protocol section 8.3).
+ *
+ * <p>The stop's deadline follows the job's last status (P3-3, design section 5.6, protocol section 6): with no status
+ * yet, {@link ClientTimings#startStopMs} of the request's size; after {@code loading} or {@code reusing},
+ * {@link ClientTimings#stopWithinMs} of that status's {@code stopWithin_s} (the start-stop deadline when it has none),
+ * and a {@code loading} or {@code reusing} that comes after the stop moves the deadline to the later of the two; after
+ * {@code preparing-gpu} or {@code rendering}, TH-05; a {@code stopping} that comes after the stop resets it to
+ * {@link ClientTimings#finishMs} from its arrival. After {@code finishing} the job has no deadline (it is finished
+ * work: the process watch, TH-06, alone stays) and {@link RenderHandle#stop()} sends nothing. A phase this client
+ * does not know changes no deadline.
  *
  * <p>Re-tones ({@link #tone}, protocol sections 3.6 and 5.4) are outside the job slot: each is remembered with the
  * process it was sent to until a {@code toned} with its {@code job} comes (the oldest waiting for that job and that
@@ -160,7 +170,7 @@ public final class RendererClient implements Renderer {
     if (request == null || owner == null || listener == null) {
       throw new NullPointerException("request, owner and listener are required");
     }
-    Job reserved = new Job(owner, listener, request.job(), null);
+    Job reserved = new Job(owner, listener, request, null);
     synchronized (lock) {
       if (closed) {
         throw closedException();
@@ -435,6 +445,14 @@ public final class RendererClient implements Renderer {
     return Reason.of("noHello", "The renderer sent no hello within " + within, within);
   }
 
+  /**
+   * {@code now} plus {@code millis}, as a {@link System#nanoTime} deadline; a wait too long to count (a renderer's
+   * absurd {@code stopWithin_s}) is cut to about 146 years, so the sum never wraps into the past.
+   */
+  private static long after(long now, long millis) {
+    return now + Math.min(TimeUnit.MILLISECONDS.toNanos(millis), Long.MAX_VALUE / 2);
+  }
+
   private static String seconds(long millis) {
     return (millis % 1000 == 0 ? Long.toString(millis / 1000) : Double.toString(millis / 1000.0)) + " s";
   }
@@ -507,27 +525,113 @@ public final class RendererClient implements Renderer {
     boolean sawStatus;
     /** Guarded by {@link #lock}: {@code finished} is posted. */
     boolean over;
-    /** Guarded by {@link #lock}: {@code stop} was sent and the renderer is killed at {@link #stopDeadline}. */
+    /** How long a stop before the first status may wait, from the request's size ({@link ClientTimings}). */
+    final long startStopMs;
+    /** How long the stopped write may take after {@code stopping}, from the request's pixels. */
+    final long finishMs;
+    /** Guarded by {@link #lock}: the last status's phase this client knows, null before the first. */
+    String lastPhase;
+    /**
+     * Guarded by {@link #lock}: how long a stop may wait once {@code loading} or {@code reusing} came: margin ×
+     * its {@code stopWithin_s}, or {@link #startStopMs} when it had none.
+     */
+    long announcedStopMs;
+    /** Guarded by {@link #lock}: {@code stop} was sent, at {@link #stopSentNanos}. */
     boolean stopSent;
+    long stopSentNanos;
+    /** Guarded by {@link #lock}: the renderer is killed at {@link #stopDeadline}; false once {@code finishing} came. */
+    boolean stopWatched;
     long stopDeadline;
+    /** Guarded by {@link #lock}: the wait {@link #stopDeadline} gives, from the stop (or from {@code stopping}), ms. */
+    long stopWaitMs;
+    /** Guarded by {@link #lock}: {@code stopping} came after the stop: the deadline is the finish deadline. */
+    boolean finishWatched;
 
-    Job(String owner, JobListener listener, Path folder, Hold hold) {
+    Job(String owner, JobListener listener, RenderRequest request, Hold hold) {
       this.owner = owner;
       this.listener = listener;
-      this.folder = folder;
+      this.folder = request.job();
       this.hold = hold;
+      this.startStopMs = timings.startStopMs(request.packageBytes(), request.pixels());
+      this.finishMs = timings.finishMs(request.pixels());
+      this.announcedStopMs = startStopMs;
     }
 
+    /** {@inheritDoc} Once the job's last status is {@code finishing}, nothing is sent: the job runs to its end. */
     @Override
     public void stop() {
       synchronized (lock) {
-        if (over || stopSent || connection == null) {
+        if (over || stopSent || connection == null || Status.FINISHING.equals(lastPhase)) {
           return;
         }
+        long now = System.nanoTime();
         stopSent = true;
-        stopDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timings.stopGraceMs());
+        stopSentNanos = now;
+        stopWaitMs = stopWaitMs();
+        stopDeadline = after(now, stopWaitMs);
+        stopWatched = true;
+        finishWatched = Status.STOPPING.equals(lastPhase);
         connection.send(RendererMessages.STOP_LINE);
       }
+    }
+
+    /** How long a stop sent now may wait for {@code done}, by the last status. With {@link #lock} held. */
+    private long stopWaitMs() {
+      if (lastPhase == null) {
+        return startStopMs;
+      }
+      switch (lastPhase) {
+        case Status.LOADING:
+        case Status.REUSING:
+          return announcedStopMs;
+        case Status.STOPPING:   // only after a stop the client did not send (bye)
+          return finishMs;
+        default:   // preparing-gpu, rendering: the compile and Stop() cannot be interrupted, TH-05 as before
+          return timings.stopGraceMs();
+      }
+    }
+
+    /**
+     * A {@code status} of this job came at {@code now}: its phase sets the stop's deadline (class comment). A phase
+     * this client does not know changes nothing, and nothing changes once {@code finishing} came. With {@link #lock}
+     * held.
+     */
+    void statusCame(Status status, long now) {
+      String phase = status.phase();
+      if (Status.FINISHING.equals(lastPhase)) {
+        return;   // finished work: no later status (none comes, protocol section 3.2) sets a deadline
+      }
+      switch (phase) {
+        case Status.LOADING:
+        case Status.REUSING:
+          Double within = status.stopWithinS();
+          announcedStopMs = within != null && within > 0 && !within.isInfinite()
+              ? timings.stopWithinMs(within) : startStopMs;
+          if (stopWatched) {   // the stop crossed it: the later of the two deadlines
+            long announced = after(now, announcedStopMs);
+            if (announced - stopDeadline > 0) {
+              stopDeadline = announced;
+              stopWaitMs = TimeUnit.NANOSECONDS.toMillis(announced - stopSentNanos);
+            }
+          }
+          break;
+        case Status.PREPARING_GPU:
+        case Status.RENDERING:
+          break;   // a deadline already running stays: the renderer sees the stop soon and says stopping
+        case Status.STOPPING:
+          if (stopWatched) {
+            stopDeadline = after(now, finishMs);
+            stopWaitMs = finishMs;
+            finishWatched = true;
+          }
+          break;
+        case Status.FINISHING:
+          stopWatched = false;   // never killed: only the process watch (TH-06) stays
+          break;
+        default:
+          return;
+      }
+      lastPhase = phase;
     }
 
     @Override
@@ -563,7 +667,7 @@ public final class RendererClient implements Renderer {
       if (request == null || listener == null) {
         throw new NullPointerException("request and listener are required");
       }
-      Job reserved = new Job(owner, listener, request.job(), this);
+      Job reserved = new Job(owner, listener, request, this);
       synchronized (lock) {
         if (released) {
           throw new IllegalStateException("The renderer hold for " + owner + " was released");
@@ -615,6 +719,8 @@ public final class RendererClient implements Renderer {
     Reason endReason;
     /** Guarded by {@link #lock}: it was killed for not stopping; a running job ends as STOP_TIMEOUT. */
     boolean stopTimedOut;
+    /** Guarded by {@link #lock}: it was killed for not finishing its stopped write; the job ends as FINISH_TIMEOUT. */
+    boolean finishTimedOut;
     /**
      * Guarded by {@link #lock}: why the client killed the process. It wins over the exit the reader and the watchdog
      * then see, so a hello that never came is reported as such, not as the exit code of the kill.
@@ -662,11 +768,17 @@ public final class RendererClient implements Renderer {
             long now = System.nanoTime();
             if (!hello.isDone() && now - createdNanos >= helloTimeout) {
               overdue = noHello();
-            } else if (job != null && job.connection == this && job.stopSent && now - job.stopDeadline >= 0) {
-              stopTimedOut = true;
-              String within = seconds(timings.stopGraceMs());
-              overdue = Reason.of("noDoneAfterStop",
-                  "No done within " + within + " of stop: the renderer was killed", within);
+            } else if (job != null && job.connection == this && job.stopWatched && now - job.stopDeadline >= 0) {
+              String within = seconds(job.stopWaitMs);
+              if (job.finishWatched) {
+                finishTimedOut = true;
+                overdue = Reason.of("noDoneAfterStopping",
+                    "No done within " + within + " of stopping: the renderer was killed", within);
+              } else {
+                stopTimedOut = true;
+                overdue = Reason.of("noDoneAfterStop",
+                    "No done within " + within + " of stop: the renderer was killed", within);
+              }
             }
           }
           if (overdue != null) {
@@ -783,6 +895,7 @@ public final class RendererClient implements Renderer {
           if (current != null) {
             Status status = (Status) message;
             current.sawStatus = true;
+            current.statusCame(status, System.nanoTime());
             post(() -> current.listener.status(status));
           }
         } else if (message instanceof Frame) {
@@ -911,8 +1024,8 @@ public final class RendererClient implements Renderer {
 
     /**
      * Ends the connection once (later calls do nothing): a pending hello fails with the reason ({@link #killReason}
-     * if the client killed the process, else {@code reason}), a running job ends as crashed (or STOP_TIMEOUT), the
-     * next use starts a new process; a process still alive is killed.
+     * if the client killed the process, else {@code reason}), a running job ends as crashed (or STOP_TIMEOUT, or
+     * FINISH_TIMEOUT), the next use starts a new process; a process still alive is killed.
      */
     private void end(Reason reason) {
       Integer exitCode = exitCode(process);
@@ -935,7 +1048,8 @@ public final class RendererClient implements Renderer {
           retones.clear();
         }
         if (job != null && job.connection == this) {
-          JobOutcome outcome = stopTimedOut ? JobOutcome.stopTimeout(exitCode) : JobOutcome.crashed(exitCode);
+          JobOutcome outcome = finishTimedOut ? JobOutcome.finishTimeout(exitCode)
+              : stopTimedOut ? JobOutcome.stopTimeout(exitCode) : JobOutcome.crashed(exitCode);
           note += "; job for " + job.owner + " ended: " + outcome;
           endJob(job, outcome);
         }

@@ -1,0 +1,120 @@
+# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+"""tools/vram_spike.py (P3-3 Task 1, AC-09-2, BL-024): the memory model's fit, pure (no LuxCore, no GPU). The fit
+recovers the figures a synthetic grid was made from, its reserve makes every prediction cover its measurement, and the
+stop criterion names each job the model under-predicts or over-predicts by more than max(512 MB, 10 % of its need)."""
+import itertools
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import vram_spike  # noqa: E402
+
+MIB = 1 << 20
+SIZES = ((1024, 768), (2048, 1536), (4096, 3072), (5120, 3840))
+TRIANGLES = (0, 400_000, 1_800_000, 3_600_000)  # the fixture room to a large home, as LuxCore counts them
+
+
+def synthetic_grid(base=900, film=None, per_triangle=180, noise_mb=0, seed=1):
+    """Rows as `vram_spike measure` writes them, each measured as the model says plus a noise in [-noise_mb, noise_mb]:
+    every set of `film` (bytes per pixel; "plain" in every row) on every size and triangle count, `base` MiB, and
+    `per_triangle` bytes."""
+    film = {"plain": 60, "denoise": 12, "glass": 4} if film is None else film
+    extras = [name for name in film if name != "plain"]
+    rng = np.random.default_rng(seed)
+    rows = []
+    combos = [("plain",)] + [("plain", name) for name in extras] + [("plain", *extras)]
+    for (width, height), triangles, outputs in itertools.product(SIZES, TRIANGLES, combos):
+        pixels = width * height
+        need = base + sum(film[name] for name in outputs) * pixels / MIB + per_triangle * triangles / MIB
+        rows.append({"job": f"t{triangles}/{'+'.join(outputs)}/{width}x{height}/auto", "package": f"t{triangles}",
+                     "outputs": list(outputs), "width": width, "height": height, "triangles": triangles,
+                     "tasks": "auto", "textureBytes": 0,
+                     "measuredMB": need + (rng.uniform(-noise_mb, noise_mb) if noise_mb else 0.0)})
+    return rows
+
+
+def test_fit_recovers_known_figures():
+    grid = synthetic_grid(base=900, film={"plain": 60, "denoise": 12, "glass": 4}, per_triangle=180, noise_mb=0)
+    fit = vram_spike.fit(grid, total_mb=8192)
+    assert fit["baseMB"] == pytest.approx(900, abs=1)
+    assert fit["filmBytesPerPixel"]["plain"] == pytest.approx(60, rel=0.01)
+    assert fit["bytesPerTriangle"] == pytest.approx(180, rel=0.01)
+
+
+def test_the_reserve_makes_every_prediction_cover_its_measurement():
+    fit = vram_spike.fit(synthetic_grid(noise_mb=150), total_mb=8192)
+    assert all(row["predictedMB"] >= row["measuredMB"] for row in fit["rows"])
+    assert fit["reserveMB"] % 64 == 0
+
+
+def test_the_stop_criterion_names_each_miss():
+    rows = [{"job": "a", "predictedMB": 1000, "measuredMB": 1100},    # under
+            {"job": "b", "predictedMB": 9000, "measuredMB": 6000},    # over by more than max(512, 10 %)
+            {"job": "c", "predictedMB": 1400, "measuredMB": 1000}]    # over by 400: within 512
+    assert [m["job"] for m in vram_spike.misses(rows)] == ["a", "b"]
+
+
+def test_without_double_rows_the_reserve_share_is_0():
+    """Ruling of 24 Dec 2026: the share covers a card with twice the reference's tasks, measured only by `double` rows."""
+    assert vram_spike.fit(synthetic_grid(), total_mb=8192)["reserveShare"] == 0
+
+
+def test_double_rows_give_the_reserve_share_their_extra_base():
+    """`reserveShare` = (base at `double` - base at `auto`) / the GPU's total MiB, rounded up to 0.01: 300 MiB of 8192 is
+    0.0366, so 0.04; the double rows are then covered by the share, with no reserveMB of their own."""
+    auto = synthetic_grid()
+    double = [dict(row, job=row["job"].replace("/auto", "/double"), tasks="double", measuredMB=row["measuredMB"] + 300)
+              for row in auto]
+    fit = vram_spike.fit(auto + double, total_mb=8192)
+    assert fit["reserveShare"] == pytest.approx(0.04)
+    assert fit["reserveMB"] == 0
+    assert all(row["predictedMB"] >= row["measuredMB"] for row in fit["rows"])
+
+
+def test_texture_bytes_per_mode_come_from_the_logged_buffer():
+    """D2: a package whose textures are all of one mode gives that mode's bytes per texel, LuxCore's logged ImageMaps
+    buffer over the texels; the model's texture bytes are each row's texels by mode times them."""
+    rows = [{"textureTexels": {"RGB": 4 * 4096 ** 2}, "textureBytesLogged": 3 * 4 * 4096 ** 2},
+            {"textureTexels": {"L": 4 * 4096 ** 2}, "textureBytesLogged": 4 * 4096 ** 2},
+            {"textureTexels": {"RGB": 10, "L": 10}, "textureBytesLogged": 40}]  # two modes: not a D2 point
+    table = vram_spike.bytes_per_texel(rows)
+    assert table == {"RGB": 3.0, "L": 1.0}
+    assert vram_spike.texture_bytes({"RGB": 100, "L": 50}, table) == 350
+
+
+def test_the_largest_size_is_the_last_that_fits():
+    fit = vram_spike.fit(synthetic_grid(), total_mb=8192)
+    width, height = vram_spike.largest_size(fit, ["plain"], triangles=0, texture_bytes=0, in_use_mb=2000,
+                                            total_mb=8192, aspect=(4, 3))
+    assert width * 3 == height * 4
+
+    def need(w, h):
+        return vram_spike.predict(fit, ["plain"], w * h, 0, 0) + fit["reserveMB"] + fit["reserveShare"] * 8192
+
+    assert 2000 + need(width, height) <= 8192 < 2000 + need(width + 4 * vram_spike.SIZE_STEP, height + 3 * vram_spike.SIZE_STEP)
+
+
+def test_a_deadline_fit_covers_every_measured_stretch():
+    """D5: startStop_s = base + perMB x package MB + perMP x megapixels, non-negative, its base raised so that no
+    measured stretch lies above it."""
+    rows = [{"packageMB": mb, "megapixels": mp, "seconds": 0.2 + 0.03 * mb + 0.1 * mp + noise}
+            for (mb, mp), noise in zip(itertools.product((1, 90, 170), (0.8, 3.1, 12.6)),
+                                       (0.05, -0.02, 0.0, 0.1, -0.05, 0.02, 0.0, 0.03, -0.01))]
+    fitted = vram_spike.fit_deadline(rows, ("packageMB", "megapixels"))
+    assert fitted["coefficients"]["packageMB"] == pytest.approx(0.03, rel=0.2)
+    assert all(fitted["base"] + sum(fitted["coefficients"][k] * row[k] for k in ("packageMB", "megapixels"))
+               >= row["seconds"] - 1e-9 for row in rows)
+
+
+def test_d2_leaves_out_the_buffer_luxcore_allocates_without_textures():
+    """LuxCore logs an ImageMaps buffer for a scene with no textures too (3 MiB for the fixture room): a mode with one
+    texel count is measured above it, a mode with several by the slope."""
+    empty = 3 * MIB
+    rows = [{"textureTexels": {}, "textureBytesLogged": empty},
+            {"textureTexels": {"L": 4 * 4096 ** 2}, "textureBytesLogged": empty + 4 * 4096 ** 2},
+            *[{"textureTexels": {"RGB": n * 4096 ** 2}, "textureBytesLogged": empty + 3 * n * 4096 ** 2 + 1024}
+              for n in (4, 8, 16)]]
+    assert vram_spike.bytes_per_texel(rows) == {"L": 1.0, "RGB": 3.0}

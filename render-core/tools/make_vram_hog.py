@@ -20,6 +20,7 @@ import math
 import struct
 import sys
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))  # fixturegen: the fixture room it builds on
@@ -88,9 +89,11 @@ def _tiles(count: int) -> list[list[tuple[float, float, float]]]:
 
 
 def make_package(folder: Path, *, count: int | None = None, side: int | None = None,
-                 width: int = WIDTH, height: int = HEIGHT) -> Path:
+                 width: int = WIDTH, height: int = HEIGHT,
+                 encode: Callable[[int, tuple[int, int, int]], tuple[bytes, str]] | None = None) -> Path:
     """Writes scene.glb, then scene.sh3d_render.json, into `folder`; returns the JSON's path. Without `count` and
-    `side`, the full package: TEXTURE_SIDE and the count TH-24 asks for."""
+    `side`, the full package: TEXTURE_SIDE and the count TH-24 asks for. `encode(side, colour)` gives each texture's
+    bytes and MIME type (None: `flat_png`, "image/png"); tools/vram_spike.py passes other Pillow modes (P3-3, D2)."""
     config = load_config()
     side = TEXTURE_SIDE if side is None else side
     count = texture_count(min_vram_gb(config), side) if count is None else count
@@ -101,7 +104,8 @@ def make_package(folder: Path, *, count: int | None = None, side: int | None = N
     ground = gltf.add("materials", fixturegen._material("ground", fixturegen.GROUND_COLOR + [1]))
     tiles = []
     for i, (quad, colour) in enumerate(zip(_tiles(count), colours(count))):
-        image = gltf.add("images", {"bufferView": gltf.view(flat_png(side, colour)), "mimeType": "image/png"})
+        data, mime = (flat_png(side, colour), "image/png") if encode is None else encode(side, colour)
+        image = gltf.add("images", {"bufferView": gltf.view(data), "mimeType": mime})
         texture = gltf.add("textures", {"source": image})
         material = gltf.add("materials", fixturegen._material(f"tile-{i}", [1, 1, 1, 1],
                                                               baseColorTexture={"index": texture}))

@@ -609,3 +609,248 @@ send a screenshot.
 11. **Clean up.** Delete the check folder. CMD: `rmdir /s /q "%USERPROFILE%\Pictures\sunroom-pov-check"`. PowerShell:
     `Remove-Item -Recurse -Force "$env:USERPROFILE\Pictures\sunroom-pov-check"`. Close SH3D (**File → Exit**) and click
     **Don't save** for both homes. No verdict.
+
+## P3-3: the VRAM spike
+
+Task 1 of P3-3 (design `docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md`, sections 5.2 and 5.6). It
+measures the GPU memory a job needs and the times Stop and finish are built on. Measured on 24 Dec 2026: RTX 3070 Ti
+(8192 MiB, driver 621.47), the installed renderer 0.12.0, LuxCore 2.10.1 with OptiX, one GPU job at a time, only desktop
+programs on the GPU (`nvidia-smi` checked before each run).
+
+- The tool is `render-core/tools/vram_spike.py`: `prepare` writes the packages (WSL), `measure` runs in the installed
+  renderer's Python on Windows, `fit` fits the model (WSL). Its tests are `render-core/tests/test_vram_spike.py`.
+- The record is `docs/audit/p3-3-vram-model.json` (the grid, the fit, the misses, the stop checks, D3 to D6).
+- The run folder is `%LOCALAPPDATA%\Sunroom\compare\p3-3-spike-20261224-154138\run\`: `rows.json` (every logged
+  LuxCore buffer of each job too), `timings.json` and each timed job's `renderer.log`.
+- The grid has 84 jobs: the fixture room in four variants (no sky picture, a sky picture, a sky picture with a lamp's
+  glowing glass, no glass), the four golden homes, and nine texture packages (4, 8 and 16 RGB textures of 4096², and 4 of
+  each other mode). 75 jobs at 1024 × 768, 2048 × 1536 or 4096 × 3072, and one per package at the largest size the
+  first fit allowed it. 27 jobs ran with twice LuxCore's task count (`opencl.task.count` 524288; its own is 262144).
+
+### The stop point: tripped
+
+`fit` exits 3: **57 of the 84 jobs miss** the criterion of spec 5.2: every job at LuxCore's own task count. Every miss
+is an over-prediction, by 565 to 665 MiB. No job is under-predicted. The other two conditions of step 6 hold: the
+mirror pass adds no GPU memory (it renders on the CPU: −4 to +0.1 MiB against its job's 1268 to 3628 MiB), and
+`Stop()` at the largest size measured takes 1.42 s, under TH-05 − 0.2 s = 1.8 s.
+
+Why it trips: the model without its reserve is within −45 and +55 MiB of every job at LuxCore's own task count. Twice
+the task count adds 427 to 558 MiB (LuxCore's per-task buffers). The rule makes that a reserve share: 464 MiB of 8192 is
+0.0566, rounded up to 0.06, which is 492 MiB on this card. `reserveMB` then covers the largest double job: 128 MiB. So
+every job at the card's own task count gets about 620 MiB of reserve, more than the 512 MiB the criterion allows. The 27
+double jobs are covered by 61 to 193 MiB and do not miss. A share of 0 does not help: `reserveMB` would then be about
+576 MiB, and the same jobs would miss. The model was not tuned to hide this; Suhayb rules on it. Two ways it could go:
+keep the model and accept over-predictions up to about 670 MiB (8 % of this card); or give the model a term per task,
+which needs the task count LuxCore will choose before the job starts (it only logs it at `Start()`).
+
+The misses (job: package / output sets / size / task count):
+
+| Job | Predicted MiB | Measured MiB | Over by |
+| --- | --- | --- | --- |
+| `fixture-plain/plain/1024x768/auto` | 1632 | 1014 | 618 |
+| `fixture-plain/plain/2048x1536/auto` | 1895 | 1274 | 621 |
+| `fixture-plain/plain/4096x3072/auto` | 2946 | 2318 | 628 |
+| `fixture-plain/plain+denoise/1024x768/auto` | 1644 | 1026 | 618 |
+| `fixture-plain/plain+denoise/2048x1536/auto` | 1942 | 1322 | 620 |
+| `fixture-plain/plain+denoise/4096x3072/auto` | 3134 | 2510 | 624 |
+| `fixture-plain/plain+unlit/1024x768/auto` | 1651 | 1036 | 615 |
+| `fixture-plain/plain+unlit/2048x1536/auto` | 1969 | 1358 | 611 |
+| `fixture-plain/plain+unlit/4096x3072/auto` | 3241 | 2676 | 565 |
+| `fixture-plain/plain+glass/1024x768/auto` | 1639 | 1022 | 617 |
+| `fixture-plain/plain+glass/2048x1536/auto` | 1920 | 1298 | 622 |
+| `fixture-plain/plain+glass/4096x3072/auto` | 3046 | 2414 | 632 |
+| `fixture-plain/plain+denoise+unlit+glass/1024x768/auto` | 1669 | 1052 | 617 |
+| `fixture-plain/plain+denoise+unlit+glass/2048x1536/auto` | 2041 | 1418 | 623 |
+| `fixture-plain/plain+denoise+unlit+glass/4096x3072/auto` | 3530 | 2894 | 636 |
+| `fixture-sky/plain+sky/1024x768/auto` | 1642 | 1026 | 616 |
+| `fixture-sky/plain+sky/2048x1536/auto` | 1941 | 1322 | 619 |
+| `fixture-sky/plain+sky/4096x3072/auto` | 3138 | 2510 | 628 |
+| `fixture-sky/plain+denoise+sky+glass/1024x768/auto` | 1660 | 1046 | 614 |
+| `fixture-sky/plain+denoise+sky+glass/2048x1536/auto` | 2013 | 1395 | 618 |
+| `fixture-sky/plain+denoise+sky+glass/4096x3072/auto` | 3426 | 2798 | 628 |
+| `fixture-glow/plain+sky+behindGlass/1024x768/auto` | 1675 | 1060 | 615 |
+| `fixture-glow/plain+sky+behindGlass/2048x1536/auto` | 2074 | 1454 | 620 |
+| `fixture-glow/plain+sky+behindGlass/4096x3072/auto` | 3671 | 3038 | 633 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/1024x768/auto` | 1693 | 1080 | 613 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/2048x1536/auto` | 2147 | 1526 | 621 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/4096x3072/auto` | 3959 | 3326 | 633 |
+| `example7/plain+denoise+sky+behindGlass+glass/1024x768/auto` | 2027 | 1382 | 645 |
+| `example7/plain+denoise+sky+behindGlass+glass/2048x1536/auto` | 2480 | 1828 | 652 |
+| `example7/plain+denoise+sky+behindGlass+glass/4096x3072/auto` | 4293 | 3628 | 665 |
+| `modern-flat/plain+denoise+glass/1024x768/auto` | 1981 | 1358 | 623 |
+| `modern-flat/plain+denoise+glass/2048x1536/auto` | 2298 | 1670 | 628 |
+| `modern-flat/plain+denoise+glass/4096x3072/auto` | 3565 | 2985 | 581 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/1024x768/auto` | 1866 | 1268 | 598 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/2048x1536/auto` | 2319 | 1714 | 605 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/4096x3072/auto` | 4132 | 3514 | 618 |
+| `alps-hotel/plain+denoise+glass/1024x768/auto` | 1954 | 1316 | 639 |
+| `alps-hotel/plain+denoise+glass/2048x1536/auto` | 2271 | 1636 | 636 |
+| `alps-hotel/plain+denoise+glass/4096x3072/auto` | 3538 | 2909 | 630 |
+| `hog-RGB-4/plain/1024x768/auto` | 1822 | 1210 | 612 |
+| `hog-RGB-8/plain/1024x768/auto` | 2014 | 1402 | 612 |
+| `hog-RGB-16/plain/1024x768/auto` | 2398 | 1786 | 612 |
+| `hog-L-4/plain/1024x768/auto` | 1694 | 1078 | 616 |
+| `hog-LA-4/plain/1024x768/auto` | 1758 | 1142 | 616 |
+| `hog-RGBA-4/plain/1024x768/auto` | 1886 | 1274 | 612 |
+| `hog-I16-4/plain/1024x768/auto` | 1886 | 1274 | 612 |
+| `hog-CMYK-4/plain/1024x768/auto` | 1822 | 1210 | 612 |
+| `hog-P-4/plain/1024x768/auto` | 1822 | 1210 | 612 |
+| `fixture-plain/plain+denoise+unlit+glass/6016x4512/auto` | 5826 | 5188 | 638 |
+| `fixture-sky/plain+denoise+sky+glass/6208x4656/auto` | 5869 | 5264 | 606 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/5504x4128/auto` | 5906 | 5334 | 573 |
+| `example7/plain+denoise+sky+behindGlass+glass/5248x3936/auto` | 5844 | 5182 | 662 |
+| `modern-flat/plain+denoise+glass/6272x4704/auto` | 5837 | 5223 | 615 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/5376x4032/auto` | 5878 | 5290 | 588 |
+| `alps-hotel/plain+denoise+glass/6336x4752/auto` | 5892 | 5245 | 647 |
+| `hog-RGB-16/plain/6528x4896/auto` | 5869 | 5254 | 614 |
+| `fixture-bare/plain+denoise/6720x5040/auto` | 5823 | 5198 | 625 |
+
+### D1: the model
+
+need = base + film × pixels + bytes per triangle × triangles + textures, in MiB (`nvidia-smi`'s unit). Fitted by least
+squares with every term non-negative; textures as LuxCore logs them.
+
+| Figure | Value | Note |
+| --- | --- | --- |
+| `baseMB` | 922.4 | the CUDA context, OptiX and LuxCore's per-task buffers (logged at 262144 tasks: GPUTask 166 MiB, SampleResult 107 MiB, GPUTaskState 98 MiB) |
+| `filmBytesPerPixel.plain` | 116.76 | the film of every job (`RenderJob._settings` with no flag set) |
+| `filmBytesPerPixel.denoise` | 15.70 | what its denoise flag adds |
+| `filmBytesPerPixel.unlit` | 24.60 | what its unlit flag adds (a scene with unlit materials) |
+| `filmBytesPerPixel.sky` | 16.18 | what its sky flag adds (a scene with a sky picture) |
+| `filmBytesPerPixel.behindGlass` | 44.43 | what its flag for glowing glass before the sky adds |
+| `filmBytesPerPixel.glass` | 8.34 | what its window-glass flag adds |
+| `bytesPerTriangle` | 149.8 | per triangle LuxCore counts (its log's “Total triangle count”) |
+| `buildTriangleFactor` | 1.095 | LuxCore's triangles over the glTF's, largest of the golden homes (Tiny Flat; Example7 1.037, Modern Flat 1.087, Alps Hotel 1.034) |
+| `reserveMB` | 128 | the smallest multiple of 64 that leaves no job under-predicted |
+| `reserveShare` | 0.06 | twice the task count adds 464 MiB, 0.0566 of 8192 |
+| `assumedInUseMB` | 2204 | the highest idle `nvidia-smi` reading |
+
+- The ground tiles add about 1,450 triangles to any scene (the fixture room has 22 to 342 glTF triangles and LuxCore
+  counts 1,478 to 1,798). At 150 bytes each that is 0.2 MiB, so an allowance, not a factor.
+- `nvidia-smi`'s `memory.used` leaves out the driver's reserved memory: 175 to 182 MiB here (`memory.reserved`; NVML's
+  `used` and total − free count it). The check of Task 5 must add it, or it allows 180 MiB too much.
+- The largest 4:3 size the model allows on this GPU, with 2379 MiB in use (NVML, the highest idle reading): 7104 × 5328
+  for a job with no denoise, **6656 × 4992 for a denoised job with nothing in it** (GPU Photo always denoises), 6208 ×
+  4656 for a home of 2 million triangles and 60 MiB of textures with window glass, and 5184 × 3888 for Example7 with its
+  own flags. The record's `largestSizes` per package are printed by `fit`.
+- The nine jobs at the first fit's largest sizes all ran: 5182 to 5334 MiB measured, the GPU at 7457 to 7663 MiB of
+  8192.
+
+### D2: texture bytes per texel
+
+| Pillow mode | L | LA | RGB | RGBA | I;16 | CMYK (JPEG) | P |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bytes per texel | 1 | 2 | 3 | 4 | 4 | 3 | 3 |
+
+Measured on 4 textures of 4096² each (RGB also on 8 and 16). P (palette PNG) is added because the golden homes have it.
+The check holds on every package: the texels counted as the product will count them (each glTF texture a material's
+`baseColorTexture` names, once; its alpha plane again as an `L` map when the material blends or masks; the sky picture)
+times these figures equal LuxCore's logged “ImageMaps buffer size” less 3 MiB. LuxCore allocates those 3 MiB with no
+texture too, so they are in `baseMB`.
+
+### D3: does `Stop()` alone give the memory back?
+
+No. `Stop()` frees most of it, but 285 MiB stays held 3 s later, at 1024 × 768, 4096 × 3072 and 5248 × 3936 alike. Only
+closing the session frees it, within 0.05 to 0.37 s. So the copy comes first, then the close (spec 5.6). Example7,
+seconds from the start of `Stop()` (each order its own job):
+
+| Size | `Stop()` | Stop alone: memory back | A: reads and `final.exr` | A: memory back | B: copy and `final.exr` | B: memory back | B: tone and PNG after the close | Today's engine (D4): memory back |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4096 × 3072 | 0.80 to 0.93 | 4.1 (closed after 3 s) | 1.05 | 2.0 | 1.01 | 2.0 | 3.2 | 13.5 |
+| 5248 × 3936 | 1.28 to 1.37 | 4.7 (closed after 3 s) | 1.70 | 3.3 | 1.71 | 3.2 | 4.9 | 22.5 (at `done`) |
+
+With the copy first, the memory is back 1.2 s and 1.95 s after `Stop()` returned (when `stopping` is sent), within
+`checks.vramReturnAfter_s` (3 s). Today's engine holds it until the stopped write is done.
+
+### D4: the writes and `Stop()`
+
+Seconds, each step's slowest. The preview write is all its steps; a step over TH-05 (2 s) is named.
+
+| Package | Size | MP | Preview write | Its steps over 2 s | `Stop()` | Stopped write (stop to done) | Finished write | First sample |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Example7 | 4096 × 3072 | 12.6 | 11.1 | `tone.display` 4.6, `read_sky_layers` 2.1 | 0.91 | 13.5 | 28.6 | 39.5 |
+| Example7 | 5248 × 3936 | 20.7 | 22.8 | `tone.display` 10.1, `read_sky_layers` 4.3, `white_point.meter` 2.8 | 1.44 | 22.5 | 48.9 | 61.1 |
+| fixture room | 6016 × 4512 | 27.1 | 14.5 | `tone.display` 6.4, `white_point.meter` 3.3 | 1.33 | 17.5 | 47.1 | 53.9 |
+| fixture, no glass | 6720 × 5040 | 33.9 | 17.6 | `tone.display` 8.6, `white_point.meter` 4.8, `_save_png` 2.8 | 1.42 | 17.6 | 56.8 | 55.9 |
+
+- `Stop()` is under 1.8 s at every size, 1.44 s at most.
+- The preview write at 4096 × 3072 takes 11.1 s, not the spec's “about 3 s”. Each output read is short (0.6 s at most,
+  the PREVIEW pipeline at 33.9 MP); the time is in the tone (`tone.display`, its white point and sky layers) and the PNG.
+  These steps must be split or moved off the render loop (spec 5.6).
+- The finished write is mostly `final.exr`'s save, which runs OIDN: 14.5 s at 12.6 MP to 40.9 s at 33.9 MP.
+
+### D5: what a stop cannot interrupt before rendering
+
+Seconds per stretch, between two of the engine's stop checks. Stop to done before rendering is the longest stretch plus
+the blank write.
+
+| Package | Size | MB | Read and hash | `parse_package` | LuxCore `Parse` | Sky view | Mirror view | Session | `Start()` | Blank write | Stop to done | Stopped write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alps Hotel | 1024 × 768 | 162.8 | 0.50 | 0.76 | 0.71 | – | 0.63 | 0.11 | 2.76 | 0.14 | 2.90 | 0.69 |
+| Alps Hotel | 4096 × 3072 | 162.8 | 0.40 | 0.83 | 0.67 | – | 3.56 | 0.11 | 4.00 | 2.73 | 6.73 | 7.56 |
+| Example7 | 1024 × 768 | 173.5 | 0.41 | 0.91 | 0.50 | 0.24 | 0.48 | 0.12 | 1.57 | 0.14 | 1.71 | 1.04 |
+| Example7 | 4096 × 3072 | 173.5 | 0.36 | 0.62 | 0.50 | 3.03 | 3.80 | 0.12 | 3.38 | 2.32 | 6.13 | 13.38 |
+| Modern Flat | 1024 × 768 | 168.9 | 0.35 | 0.44 | 0.85 | – | 0.44 | 0.12 | 1.03 | 0.14 | 1.16 | 0.75 |
+| Modern Flat | 4096 × 3072 | 168.9 | 0.25 | 0.48 | 0.84 | – | 3.56 | 0.13 | 2.35 | 2.24 | 5.79 | 7.60 |
+| Tiny Flat | 1024 × 768 | 88.9 | 0.19 | 0.23 | 0.65 | 0.22 | 0.34 | 0.11 | 0.70 | 0.14 | 0.84 | 0.96 |
+| Tiny Flat | 4096 × 3072 | 88.9 | 0.14 | 0.22 | 0.62 | 3.07 | 3.53 | 0.12 | 2.57 | 2.25 | 5.77 | 11.92 |
+| hog, 16 × 4096² | 1024 × 768 | 0.9 | 0.01 | 0.00 | 2.79 | – | – | 0.12 | 1.18 | 0.14 | 2.92 | 0.67 |
+| hog, 16 × 4096² | 4096 × 3072 | 0.9 | 0.02 | 0.00 | 2.78 | – | – | 0.13 | 2.35 | 2.31 | 5.10 | 6.64 |
+
+The fits, before the client's margin of 4 (each on the slowest figure of each point, its base raised so no figure lies
+above it):
+
+- `client.startStopBase_s` 2.657, `client.startStopPerMB_s` 0.0011, `client.startStopPerMP_s` 0.3387 (the ten D5
+  runs).
+- `client.finishBase_s` 0.225, `client.finishPerMP_s` 1.0773 (today's whole stopped write, `Stop()` to done, of the
+  golden homes and the hog, D5, and of Example7, D4; with the copy first the write after `stopping` is shorter).
+
+- The package's MB barely counts: the hog's LuxCore `Parse` (2.8 s) decodes its textures, which are 268 million texels
+  in a 0.9 MB package. The full AC-09-2 hog (48 textures of 8192², 12 times the texels) was not run: it holds about 22 GB
+  of host memory and 15 GB was free. Scaled from the 16-texture hog its `Parse` would take about 33 s, far over the
+  fitted deadline (2.9 s at 1024 × 768, 11.7 s with the margin). The deadline needs a texture term (Task 9).
+- The mirror view is counted whole, as the brief lists it. It asks for the stop every 0.01 s while it renders, so only
+  its swap and restore cannot be stopped.
+
+### D6: the renderer's own GPU memory between jobs
+
+None. In use at hello less in use before LuxCore started: 0 MiB in 14 of 16 runs, −1.5 and +12 MiB once each. After
+each job, when its memory had come back: within ±40 MiB of the reading before LuxCore started in all but 6 of 108
+readings (−53, −46, −83, +152, +173 and +237 MiB). The rises stayed after the spike's process had ended (the next run,
+or `nvidia-smi` after the last, started that much higher), so other programs took them. LuxCore's CUDA context goes
+with the session.
+
+### Findings
+
+For the backlog at the plan's checkpoint (Workflow rule 2):
+
+- At 4096 × 3072 and above the engine counts no sample for 40 to 61 s after `Start()` (D4), so the first preview
+  comes that late. A Draft job (its time halt 30 s) at those sizes ends with `samples` 0 and no preview, though its
+  `final.png` is not black (mean 120 of 255). The grid's 16-sample jobs on Example7 took 5 s at 1024 × 768, 39 s at
+  4096 × 3072 and 58 s at 5248 × 3936. Why the count lags was not found.
+- `nvidia-smi`'s `memory.used` leaves out about 180 MiB of reserved memory (D1).
+- The preview write is about four times the spec's figure (D4).
+- The start-stop deadline has no texture term (D5).
+
+### What the spike did differently from its brief
+
+- `prepare` is a third subcommand, and `make_vram_hog.make_package` takes an `encode` argument for the other modes.
+- The golden homes were exported by `windows_test.sh --select GoldenExportWinTest` alone (the export step of
+  `m2_check.py`), so nothing was rendered in `jobs\`.
+- D2 adds mode P. D4 adds the fixture room at its largest size and a fixture with no glass at the largest denoised
+  size. D5 uses the 16-texture hog, not the full one (host memory, above).
+- The GPU memory was sampled every 0.02 s through NVML; `beforeMB` and `idleMB` are `nvidia-smi`'s, as the product reads
+  them.
+
+### How to run it again
+
+Close other GPU users first. From the repo (Windows paths for `measure`):
+
+```
+render-core/.venv/bin/python render-core/tools/vram_spike.py prepare --out RUN_ROOT --golden plugin/build/windows-out/golden
+python.exe render-core/tools/vram_spike.py measure --packages DIR... --out RUN [--sizes WxH,...] [--tasks auto,double] [--sets ...] [--timings d3,d4,d5]
+render-core/.venv/bin/python render-core/tools/vram_spike.py fit RUN/rows.json --out docs/audit/p3-3-vram-model.json
+```
+
+`python.exe` is `%LOCALAPPDATA%\Sunroom\renderer\python\python.exe`. Each package and output stays under
+`%LOCALAPPDATA%\Sunroom\compare\`, never in `jobs\`.

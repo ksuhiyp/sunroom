@@ -839,9 +839,9 @@ above it):
 
 ### D6: the renderer's own GPU memory between jobs
 
-None. In use at hello less in use before LuxCore started: 0 MiB in 14 of 16 runs, −1.5 and +12 MiB once each. After
-each job, when its memory had come back: within ±40 MiB of the reading before LuxCore started in all but 6 of 108
-readings (−53, −46, −83, +152, +173 and +237 MiB). The rises stayed after the spike's process had ended (the next run,
+None. In use at hello less in use before LuxCore started: 0 MiB in 15 of 17 runs, −1.5 and +12 MiB once each. After
+each job, when its memory had come back: within ±40 MiB of the reading before LuxCore started in all but 8 of 113
+readings (from −83 to +237 MiB). The rises stayed after the spike's process had ended (the next run,
 or `nvidia-smi` after the last, started that much higher), so other programs took them. LuxCore's CUDA context goes
 with the session.
 
@@ -881,3 +881,152 @@ render-core/.venv/bin/python render-core/tools/vram_spike.py fit RUN/rows.json -
 
 `python.exe` is `%LOCALAPPDATA%\Sunroom\renderer\python\python.exe`. Each package and output stays under
 `%LOCALAPPDATA%\Sunroom\compare\`, never in `jobs\`.
+
+## P3-3: crash, VRAM and large homes
+
+Renderer 0.13.0 and plugin 0.7.0 (BL-024, BL-025, BL-027 to BL-030, BL-051; design
+`docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md`, approved by Suhayb on 24 Dec 2026). Its choices
+are in `docs/decisions.md` (24 Dec 2026), the protocol in `docs/protocol-v1.md`, and the figures it rests on in "P3-3:
+the VRAM spike" above.
+
+**The memory check and shrinking.** Before a GPU job loads anything, the renderer reads the package and works out the
+memory the job needs (image size, film outputs, triangles, textures) against what is free on the GPU now. A job that
+fits renders as before. One that fits only with smaller textures has the biggest halved, never below 512 px and never
+the sky picture, in the renderer's own copy; `done.texturesReduced` counts them and `renderer.log` lists each. One that
+cannot fit ends with `too-large` before anything is built, with the size that would fit. A CPU job is never checked.
+`out-of-memory` now says whether the GPU or the PC ran out.
+
+**Stop and finishing.** A Stop halts LuxCore and the renderer says `stopping`; it gives the GPU's memory back and then
+writes the stopped image. A job that reaches its halt says `finishing` before its final writes, and a Stop then changes
+nothing. Previews are written off the render loop, so they no longer hold up a Stop. The client waits for each stage
+with its own deadline, which grows with the home and the image; the first status carries `stopWithin_s`, and a finishing
+job is never killed.
+
+**The windows.** GPU Photo and the points-of-view window refuse, as it is typed, a size that cannot fit on the GPU even
+for an empty home, and name the largest size of the same proportions that fits. New sentences: "Finishing…", too large
+for the image and for the home, textures shrunk, the two out-of-memory sentences, and "did not finish in time".
+
+**SH3D's memory.** Running out of SH3D's own memory gives a sentence in both windows and leaves the home unchanged.
+Previews and the final image are held at the preview's size. **Save…** writes the renderer's `final.png`: a PNG byte for
+byte, a JPEG encoded then.
+
+**Versions.** Renderer 0.13.0, plugin 0.7.0, `MIN_RENDERER` "0.13.0" (an older renderer never says `stopping`, so a
+large Stop would still be killed). The gate check's preflight needs both.
+
+### Windows results
+
+#### Install and `win_e2e.py`
+
+(Task 14b: the renderer's install and `win_e2e.py`'s result)
+
+#### `StopLargeWinTest`
+
+(Task 14b: each stop's times, sizes, memory back, the fitting size, the stops during load and warm start, finishing,
+and how long the class takes)
+
+#### `TooLargeWinTest`
+
+(Task 14b: the refusal's figures and sentence, the next render, and both windows' size lines)
+
+#### `m3_check.py`
+
+(Task 14b: the outcome, textures shrunk, the renderer's peak working set, the other M3 figures and the duration)
+
+#### `m3_check.py --golden`
+
+(Task 14b: the golden homes' renders and `texturesReduced`)
+
+#### Other Windows tests
+
+(Task 14b: `Plan2ChecklistWinTest`, `GpuPhotoWinTest`, `GpuPhotoDialogWinTest` and `PointsOfViewDialogWinTest`)
+
+## Suhayb's checklist (P3-3)
+
+What a test or script covers is not in your steps: the size line in both windows is `TooLargeWinTest`; Stop at
+4096 × 3072 and its image are `StopLargeWinTest`; the hog package (48 textures of 8192 × 8192; it is a package, not a
+home, so GPU Photo cannot open it) is rendered by Claude with the CLI, who reads `texturesReduced` in its `done` line and
+the shrink lines in `renderer.log` (Task 14b: what the hog render showed). Your steps are the plugin install, the one run
+that needs a driver setting, and a look at GPU Photo itself.
+
+Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Start → type `cmd` → Enter) and for
+**PowerShell** (Start → type `powershell` → Enter); use either. Claude installs renderer 0.13.0 before you start
+(Task 14b: the date it was installed). The path below is the main checkout's: the file is there once the branch
+`p3-3-crash-vram` is merged and the plugin is built on main (before that it is at the same place under
+`repos\sh3d\.claude\worktrees\p3-3-crash-vram`). Close games and other programs that use the GPU before you start. Claude
+asks you each verdict below as a multiple-choice question; where no letter fits, say so in a few words, or send a
+screenshot.
+
+1. **Close Sweet Home 3D completely and install the plugin 0.7.0.** Close every SH3D window (**File → Exit**). Open
+   Task Manager (**Ctrl+Shift+Esc**), click **Details**, sort by **Name**: no `SweetHome3D.exe` may be left; if one is,
+   select it and click **End task**. The old file goes first, or both versions load.
+
+   CMD (the first line may say "Could Not Find": then there is no old file):
+
+   ```
+   del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.7.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   PowerShell:
+
+   ```
+   Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.7.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   Verdict, the listing:
+   - a) pass: it shows `Sunroom-0.7.0.sh3p` and no other `Sunroom-*.sh3p`
+   - b) no-go: a second `Sunroom-*.sh3p` is listed, or the copy failed
+   - c) something else (write it)
+
+2. **The driver setting, then the run with the memory check off.** This proves the out-of-memory message on your PC.
+   Windows normally lets the GPU spill into the PC's memory instead of saying it ran out, so the setting turns that off
+   for the renderer only.
+   1. Right-click the desktop → **NVIDIA Control Panel** (or Start → type `NVIDIA Control Panel` → Enter).
+   2. In the left column click **Manage 3D settings**, then the **Program Settings** tab.
+   3. Under "1. Select a program to customize" click **Add**, then **Browse…**.
+   4. In the file name box paste `%LOCALAPPDATA%\Sunroom\renderer\python\python.exe` and click **Open**.
+   5. In the list of settings find **CUDA - Sysmem Fallback Policy**, choose **Prefer No Sysmem Fallback** and click
+      **Apply**.
+   6. Tell Claude. Claude runs `plugin/tools/m3_check.py --driver-fail`: (Task 14b: how long it takes). A window of
+      SH3D's test opens on your desktop; leave the PC alone meanwhile. If the setting is not on, the render holds about
+      22 GB of the PC's memory and Windows becomes very slow until it ends.
+   7. When Claude says it is done, go back to the same place (**Manage 3D settings → Program Settings**, pick
+      `python.exe`), set **CUDA - Sysmem Fallback Policy** to **Driver Default** and click **Apply**.
+
+   Verdict, your part:
+   - a) pass: the setting was there, you set it, and after the run you set it back to **Driver Default**
+   - b) no-go: there is no such setting, or it would not stay set (write what you see)
+   - c) something else (write it)
+
+   Claude reports the run: it passes when the render ends with "The GPU ran out of memory…" and the next render works.
+
+3. **A size too large, then a Stop at a large size.** Start Sweet Home 3D, open one of your homes and click **Tools →
+   GPU Photo…**.
+   1. Set **Proportions** to **4:3** and type `16384` as the width (the height becomes 12288). Press **Tab**.
+
+      Verdict, the line under the size:
+      - a) pass: it reads "Too large for this GPU: this size needs about … GB of GPU memory and the GPU has 8.0 GB. … ×
+        … or smaller fits.", and **Render** is off
+      - b) no-go: no line, or **Render** can be clicked
+      - c) something else (write it)
+
+   2. Type `4096` as the width (the height becomes 3072), choose **Standard**, click **Render** and wait for the first
+      preview (at this size it takes about a minute). Click **Stop** as soon as it shows.
+
+      Verdict, the stop:
+      - a) pass: the status read "Stopping…" at once, then "Stopped after …", the stopped image stayed, and no error
+        came
+      - b) no-go: an error such as "The renderer did not stop in time…" or "did not finish in time", or no image
+      - c) something else (write it)
+
+   3. Click **Save…**, choose **PNG**, save it on the Desktop and open it.
+
+      Verdict, the file:
+      - a) pass: it opens at 4096 × 3072 and is the picture the window showed
+      - b) no-go: it does not open, has another size, or shows something else
+      - c) something else (write it)
+
+   4. Delete the file from the Desktop, close SH3D (**File → Exit**) and click **Don't save**. No verdict.

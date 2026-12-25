@@ -997,6 +997,24 @@ off during `GpuPhotoWinTest` when Claude's session ended, and is not counted.
   memory 879 MiB after hello, 2,261 peak, 879 after the stop; crash detected in 0.14 s; re-tone 0.40 s; close-while-
   rendering idle in 1.01 s (limit 6.4 s).
 
+**After R38's fix and R41's refit** (25 Dec, 10:20; the renderer reinstalled from the branch with the refitted halt
+figures; in use before 1,674 MiB, no game; outputs in `plugin/build/p3-3-runs/r41-m3-default/`): **exit 1** in 862 s, by
+ruling R39 only. `RendererClientWinTest` 7 of 7, `GpuPhotoWinTest` 9 of 9, `OutOfMemoryWinTest` 1 of 1,
+`TooLargeWinTest` 3 of 3; `StopLargeWinTest` 3 of 4 (442 s), the fits-size stop failing as ruled.
+
+- `AC_06_1`: largest gap **0.768 s** (0.733, 0.669, 0.715, 0.716, 0.754, 0.71, 0.768, 0.678, 0.731 s; 10 frames).
+- The stop at the largest size that fits: 5440 x 4080 this time (1,694 MiB in use by other programs; 6,144 MB free),
+  **2.27 s** from `stop` to `stopping`. renderer.log: `stop: seen at 107.536 s, during a LuxCore poll begun at 106.769
+  s; Stop() 1.570 s`, the poll having begun 0.27 s after the first frame. `stopping` to `done` 20.7 s, GPU memory back
+  in 1.8 s, the next render reused the home. Under the refitted halt deadline (11.3 s at 22.2 MP) by 5.0 times.
+- At 4096 x 3072: 0.993 s after the first frame, 0.880 s during a preview (both taken at once while the worker made a
+  preview; `Stop()` 0.96 and 0.88 s). BL-025's stop 1 s into a warm start: 2.166 s (it waited for `Start()`, begun at
+  1.251 s, until about 3.6 s). BL-028: `finishing` 46.7 s after the job began, `done` 30.6 s later, no frame.
+- Hog: outcome `fitted`, `done`; 33 of 48 textures shrunk (8192 to 4096 px at most); the renderer's peak working set
+  13,102,837,760 bytes (12.2 GiB), 1.36 times the textures' need; VRAM peak 7,139 MiB.
+- Other figures: warm hello 0.81 s, device line 0.80 s, first frame 11.3 s, stop to finished 0.96 s, GPU memory 1,676
+  MiB after hello, 3,045 peak, 1,663 after the stop; crash detected in 0.12 s.
+
 #### `m3_check.py --golden`
 
 25 Dec, exit 0 in 144 s (in use before 1,451 MiB): all four golden homes, twice each. `texturesReduced` was null for every

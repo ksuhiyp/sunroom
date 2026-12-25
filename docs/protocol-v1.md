@@ -187,8 +187,9 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
   ruling R34: it no longer polls again first), `Stop()` taking 0.8 to 0.93 s at 12.6 MP and 1.28 to 1.44 s at 20.7 to
   33.9 MP in the spike (D3, D4), and 1.50 to 1.68 s at 23.5 MP and 1.62 to 1.95 s at 24.9 MP in R38's runs, on the
   Windows PC (`docs/phase3-log.md`, D3, D4 and “After ruling R38's fix”). So at the largest sizes the check allows a stop
-  that lands in such a call misses TH-05 (2.2 to 2.9 s at 23.5 to 24.9 MP, §9; a measured miss, ruling R39, whose
-  reading of the bar Suhayb chooses), and one that comes while the worker makes a preview meets it with `Stop()` alone
+  that lands in such a call takes longer than TH-05 (2.2 to 2.9 s at 23.5 to 24.9 MP, §9; since Suhayb's reading of
+  25 Dec 2026 TH-05 is the bar up to 4096 x 3072 only, and above it the bar is that the stop is never killed and comes
+  within the halt deadline), and one that comes while the worker makes a preview meets it with `Stop()` alone
   (1.62 to 1.75 s). The client therefore kills the renderer not at TH-05 but at its halt deadline, which grows with the
   image (§6, “The client's deadlines”). What follows `stopping` grows with the image (the client's deadline: `client.finishBase_s` +
   `client.finishPerMP_s` × megapixels, times its margin).
@@ -787,12 +788,13 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 - **Stop and finish at large sizes** (renderer 0.13.0, RTX 3070 Ti, 24 and 25 Dec 2026, two runs each;
   `docs/phase3-log.md`, “P3-3” → “Windows results”). `stop` to `stopping` at 4096 x 3072: 0.90 to 1.43 s; at the
   largest size that fits (5760 x 4320 and 5600 x 4200): **2.364 and 2.444 s, over TH-05**, with no kill; after R38's
-  fix 2.83 s (below). The miss stays measured and failing, by ruling R39: `StopLargeWinTest`'s fits-size assertion and
-  `m3_check.py`'s default run fail on purpose until Suhayb chooses how the bar is read (TH-05 up to a measured size and
-  the halt fit above it, a size cap where the stop meets TH-05, or a later spike on LuxCore's `Pause()` before `Stop()`).
+  fix 2.83 s (below). Ruling R39 kept it a failing measured miss until Suhayb chose the reading; he chose it on 25 Dec
+  2026: TH-05 is the bar for `stopping` up to 4096 x 3072 (`checks.stopTh05MaxPixels`); above it the stop is never
+  killed, keeps the image and comes within the client's halt deadline, max(TH-05, 4 x (2.053 s + 0.0343 s x MP))
+  (§6), and `StopLargeWinTest` and `m3_check.py` pass on that.
   A stop 1 s into a warm start at 1024 x 768 reached `stopping` after 2.2 and 2.4 s (2.25 s after R38): it waits for
-  `Start()`, as the design has a Stop while the scene loads or starts wait for it, and goes to Suhayb with the same
-  question. `stopping` to
+  `Start()`, as the design has a Stop while the scene loads or starts wait for it; reading that as outside TH-05 is
+  proposed in `docs/requirements/review.md` §16 and waits for Suhayb's OK. `stopping` to
   `done`: 11.7 to 13.0 s at 4096 x 3072, 23.3 and 23.9 s at the largest size, about 0.5 s at 1024 x 768. GPU memory
   was back within 100 MB of its level before the job 1.0 to 2.2 s after `stopping`. Draft at 4096 x 3072 reaches its
   30 s halt before any preview (no `frame`, `samples` 0; `finishing` about 48 s after the job began, `done` 31 s later);

@@ -939,8 +939,8 @@ GPU was read four times with `nvidia-smi`; the figure given is the highest readi
 Run twice: alone on 24 Dec (654 s, in use before 1,318 MiB) and inside `m3_check.py` on 25 Dec (706 s). Both times 3 of
 4 tests passed and the stop at the largest size that fits **missed TH-05** (2 s). No job was killed, and every job ran on
 the same renderer process. These figures are from before any fix; after ruling R38's fix it still misses (2.83 s), and
-by ruling R39 it stays a measured miss, failing on purpose, until Suhayb chooses how the bar is read (“After ruling
-R38's fix” below).
+ruling R39 kept it a measured miss, failing on purpose, until Suhayb chose how the bar is read; he chose it the same
+day, by size (“After ruling R38's fix” below).
 
 | Stop | `stop` to `stopping`, run 1 / run 2 | `stopping` to `done` | GPU memory back (before / after, MiB; time after `stopping`) |
 | --- | --- | --- | --- |
@@ -1109,7 +1109,7 @@ Start() begun at 1.213 s; Stop() 0.108 s`), which R38 does not change.
   Tiny flat 0.944 (0.93), Alps Hotel 0.629 (0.65); every second render reused the scene. The margin under TH-04 stays
   thin, as §9 of the protocol says.
 
-**What stays failing, by ruling R39 (25 Dec).** The coordinator ruled on R38's report: AC-06-1's fix stands, and AC-07-1
+**What stayed failing, by ruling R39 (25 Dec), and how it was resolved.** The coordinator ruled on R38's report: AC-06-1's fix stands, and AC-07-1
 at the largest size that fits stays a measured miss against TH-05, neither loosened nor hidden. `StopLargeWinTest`'s
 fits-size assertion (2.83 s after the fix) and so `m3_check.py`'s default run stay failing, exit 1, on purpose. Poll and
 `Stop()` at 24.9 MP take 2.5 to 2.9 s together, and the poll cannot be dropped (it makes the next preview's film), nor
@@ -1120,6 +1120,12 @@ through between two calls and save at most one film read (0.30 to 0.36 s), not e
 backlog with the thin TH-04 margin (`docs/decisions.md`, 25 Dec). The stop during a warm start (2.227 and 2.386 s
 before, 2.253 s after) is not a regression: it waits for `Start()` by the design's rule that “a Stop while the scene
 loads or starts waits for it”, and it goes to Suhayb with the AC-07-1 question (the backlog item comes at Task 15).
+
+*Outcome (25 Dec):* Suhayb chose (a). [TH-05] for `stopping` is asserted up to 4096 × 3072; above that size the test and
+`m3_check.py` check that the Stop is never killed, keeps the image and the home and comes within the client's halt
+deadline, and report the time (ruling R43, `docs/decisions.md`; the wording for his workbook is in
+`docs/requirements/review.md` §16). Both pass again; the figures are in “Re-run under the reading by size” below. The
+warm-start reading is proposed there and waits for his OK (BL-218).
 
 **The halt deadline refitted (ruling R41).** R38's whole stops at 23.5 to 24.9 MP, 2.18 to 2.91 s from `stop` to
 `stopping`, lay above R34's line (2.074 s at 24.9 MP), so a Stop at the largest size had 2.9 times its time before the
@@ -1228,3 +1234,17 @@ screenshot.
       - c) something else (write it)
 
    4. Delete the file from the Desktop, close SH3D (**File → Exit**) and click **Don't save**. No verdict.
+
+### Verdicts (25 Dec 2026)
+
+- **Step 1: pass.** The plugins folder holds only `Sunroom-0.7.0.sh3p`, byte for byte the build of 25 Dec 10:18.
+- **Step 2: pass.** His part: the setting was there, he set it, and after the run he set it back to **Driver Default**.
+  Claude's run, `m3_check.py --driver-fail`: exit 0 in about 92 s. `OutOfMemoryWinTest` 1 of 1, outcome
+  `out-of-memory`, `memory` `gpu`; the dialog read "The GPU ran out of memory. Close programs that use the GPU, or try a
+  smaller size.", status "Failed after 1:05"; the renderer survived, the home was unchanged, and the next render ended
+  `done` at 1024 × 768 in 12.2 s. The renderer's peak working set during the load was 23,370,514,432 bytes (21.8 GiB).
+  Outputs: `plugin/build/p3-3-runs/driver-fail/`, the metrics in its `report.json`.
+- **Step 3: pass**, on his own home rent-A9. 3.1: at 16384 × 12288 the too-large line showed and Render was off. 3.2:
+  at 4096 × 3072, Standard, "Stopping…" came at once; `renderer.log`: `stopping` sent 0.936 s after the stop was seen,
+  `Stop()` 0.935 s, the stop taken while a preview was being made, and the stopped images written in 6.1 s. 3.3: the
+  saved PNG was 4096 × 3072, byte for byte the job's `final.png`.

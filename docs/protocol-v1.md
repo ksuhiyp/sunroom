@@ -509,7 +509,11 @@ running job.
   (`parse_package`), before each texture and each primitive while the scene is built, before LuxCore parses the scene,
   before the LuxCore session is created, before it is started, every 0.1 s while rendering, and between two film output
   reads while the render loop copies a preview's outputs (Phase 3 Plan 3: the preview's tone, layers, meter and PNG
-  write run on a worker, which abandons the preview, §3.3). A stop during loading therefore ends the job at the next of
+  write run on a worker, which abandons the preview, §3.3; while the worker makes a preview the loop does not poll
+  LuxCore, ruling R38, §9). A LuxCore call in progress (a poll, a film output read, `Start()`, `Stop()`) holds the stop
+  until it returns: pyluxcore holds Python's GIL through a poll and a read (and most of `Start()`), so the renderer
+  cannot even read the `stop` line meanwhile, and as Python hands the GIL between threads it can miss the gap before
+  the next call too (one stop at 5760 x 4320 was taken only after the film read that followed the poll). A stop during loading therefore ends the job at the next of
   these checks with `done` (stopped); the partly built scene is dropped (§7.1). A stop while rendering sends `stopping`
   (§3.2) once the session has halted; a stop once `finishing` is out changes nothing.
 - **Not interruptible**, so a stop that arrives during them is seen only when they return: reading and hashing the
@@ -766,7 +770,11 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
   final run), against the 1 s limit, at 1024 x 768 on the RTX 3070 Ti. A larger image, a slower GPU or a busy disk can exceed it; the
   client should add no delay of its own between receiving a `frame` and showing it. With renderer 0.13.0 (25 Dec
   2026) it was exceeded: 1.088 and 1.060 s for Example7 at Standard in two runs (`RendererClientWinTest` `AC_06_1`),
-  and 1.04 s in its golden render.
+  and 1.04 s in its golden render: the render loop polled LuxCore every 0.1 s while the preview worker made a preview,
+  and each poll held the worker up (pyluxcore holds the GIL through its calls), so a preview took 0.90 to 1.03 s from
+  its poll to its frame. Since ruling R38 (25 Dec) the loop does not poll while a preview is made: previews take 0.64 to
+  0.94 s and the largest gap was 0.80 to 0.86 s (three runs of the renderer alone), 0.906 s in
+  `RendererClientWinTest`, 0.74 s in `win_e2e.py` and 0.63 to 0.94 s on the golden homes (Example7 0.928 s).
 - **Stop and finish at large sizes** (renderer 0.13.0, RTX 3070 Ti, 24 and 25 Dec 2026, two runs each;
   `docs/phase3-log.md`, “P3-3” → “Windows results”). `stop` to `stopping` at 4096 x 3072: 0.90 to 1.43 s; at the
   largest size that fits (5760 x 4320 and 5600 x 4200): **2.364 and 2.444 s, over TH-05**, with no kill (sent back to
@@ -775,9 +783,30 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
   was back within 100 MB of its level before the job 1.0 to 2.2 s after `stopping`. Draft at 4096 x 3072 reaches its
   30 s halt before any preview (no `frame`, `samples` 0; `finishing` about 48 s after the job began, `done` 31 s later);
   Standard's first `frame` there came 90 s after the renderer started.
+  Where the largest size's stop goes (ruling R38, 25 Dec, renderer.log's `stop:` lines; `docs/phase3-log.md`, “After
+  ruling R38's fix”): a preview at that size cannot be made within TH-04, so the next one's poll (it merges the film,
+  0.8 to 1.07 s at 23.5 to 24.9 MP) begins within 0.1 s of each frame, and a stop sent just after a frame, as the test
+  sends it, lands in it. The renderer takes the stop when the poll returns, or after the film read that follows it (0.30
+  to 0.36 s), 0.58 to 1.10 s after it was sent; then `Stop()` takes 1.50 to 1.68 s at 23.5 MP and 1.62 to 1.95 s at
+  24.9 MP (the spike's D3 and D4: 1.28 to 1.44 s at 20.7 to 33.9 MP). So such a stop reaches `stopping` after 2.2 to
+  2.9 s (since R38: 2.53, 2.76 and 2.83 s at 5760 x 4320), and one sent while the worker makes a preview, most of each
+  cycle, after `Stop()` alone (1.62, 1.75 and 1.67 s, sent 5 s after the first frame). The first preview took 138 to
+  147 s from its poll to its frame at 23.5 MP while the loop polled meanwhile (148 to 150 polls, 120 to 128 s), and
+  24.1 to 30.4 s at 24.9 MP with no poll meanwhile (R38); the first frame still comes about 2 minutes after `render`.
 - **OptiX** is on under native Windows (`hello.optix` true) and off in WSL.
 - **First preview.** About 2.2 to 2.4 s after `render` for the 1024 x 768 fixture on a warm GPU (the first
   sample comes at 1.8 to 2.0 s); there is no `frame` before it.
+- **Where a stop's and a preview's time went, in `renderer.log`** (ruling R38, 25 Dec 2026). Times are the job's,
+  seconds from its start. A stop that ends rendering: `stop: seen at <t> s, during <what the render loop was doing>
+  begun at <t0> s; Stop() <s> s; stopping sent at <t1> s, <s> s after the stop was seen`, where the loop's step is
+  `the wait between polls`, `the wait while a preview is made`, `a LuxCore poll`, `a film read (<k> of <n>)` or
+  `Start()` (a LuxCore call is what the stop waited for: “seen” is when the renderer could take it), then `stop: copy and
+  final.exr <s> s, session closed <s> s, images <s> s`. A job that reached its halt: `halt: seen at <t> s; Stop() <s>
+  s`. The first frame, and a frame more than TH-04 after the one before it: `preview <n>: poll at <t> s (<s> s), copy
+  <s> s (<k> outputs), made in <s> s (light <s>, unlit <s>, sky <s>, reflection <s>, meter <s>, tone <s>, png <s>),
+  sent at <t> s[, <s> s after frame <n-1>]` (made: from the poll that asked for it to the frame). When rendering ends:
+  `previews: <n> frames, gaps <s> to <s> s (largest after frame <k>), made in <s> to <s> s; <n> polls, <s> s on
+  average, longest <s> s` (`previews: 1 frame, made in <s> s; …`, `previews: none; …`, `…; no polls`).
 - **The memory check's figures in `renderer.log`** (Phase 3 Plan 3). Each GPU job writes, before its first status,
   `vram: need <need> MB (<predicted> MB predicted + reserve), free <free> MB, others <others> MB, <n> of <m> textures
   shrunk` (or, for a refused job, `..., too large: <w> x <h> would fit` or `..., too large: no image size would fit`),

@@ -936,7 +936,8 @@ GPU was read four times with `nvidia-smi`; the figure given is the highest readi
 
 Run twice: alone on 24 Dec (654 s, in use before 1,318 MiB) and inside `m3_check.py` on 25 Dec (706 s). Both times 3 of
 4 tests passed and the stop at the largest size that fits **missed TH-05** (2 s). No job was killed, and every job ran on
-the same renderer process. The miss is sent back to the stop path; these figures are from before any fix.
+the same renderer process. The miss is sent back to the stop path; these figures are from before any fix (after ruling
+R38's: “After ruling R38's fix” below).
 
 | Stop | `stop` to `stopping`, run 1 / run 2 | `stopping` to `done` | GPU memory back (before / after, MiB; time after `stopping`) |
 | --- | --- | --- | --- |
@@ -962,7 +963,7 @@ The renderer log records neither the `stop` nor `Stop()`, and LuxCore's clock (r
 film pipeline use at 107.6 s, "Noise estimation: first pass" at 181.6 s, `final.exr` written at 249.6 s, after
 `stopping`) cannot be tied to the client's. So they cannot say whether the step in progress was a film read, a poll or
 `Stop()` itself. For comparison, the spike measured on their own: a poll 0.59 to 0.72 s at 27 to 34 MP, a film read up to
-0.6 s at 33.9 MP, `Stop()` up to 1.44 s (D3, D4).
+0.6 s at 33.9 MP, `Stop()` up to 1.44 s (D3, D4). Ruling R38 added the lines that show it, and measured it: below.
 
 #### `TooLargeWinTest`
 
@@ -983,6 +984,7 @@ off during `GpuPhotoWinTest` when Claude's session ended, and is not counted.
 - **`RendererClientWinTest` `AC_06_1`: largest gap between frames 1.088 s, over TH-04's 1 s** (gaps 0.877, 0.989,
   1.088, 0.976, 0.990, 0.830 s; Example7's Standard). Run again alone (in use before 1,632 MiB): **1.060 s**, again over
   (0.977, 0.988, 1.060, 1.013, 0.981, 1.001, 0.956 s). Phase 2 measured 0.69 to 0.83 s. `win_e2e.py`'s scene gave 0.73 s.
+  After ruling R38's fix: 0.906 s, 7 of 7 (below).
 - Hog (48 textures of 8192 x 8192): outcome `fitted`, `done`; 28 of 48 shrunk, the largest from 8192 to 4096 px, 4,032
   MB saved, 28 shrink lines; predicted 6,205 MB, measured 6,214 MB above 897 in use; VRAM peak 7,111 MiB. Renderer's
   peak working set 13,757,444,096 bytes (under `checks.hogUnshrunkPeakMB`, 23,142 MB; 1.42 times the textures' need).
@@ -1004,7 +1006,7 @@ home (AC-22-2), and every second render reused the scene (AC-40-1, AC-40-2).
 | Tiny flat | 3.70 s | 11.2 s | 20.1 s | 0.25 / 4.9 / 14.2 s | 0.93 s | 2,733 MiB | 1,246 / 1,268 MB |
 | Alps Hotel | 6.41 s | 14.6 s | 17.4 s | 0.59 / 7.6 / 10.2 s | 0.65 s | 2,781 MiB | 1,334 / 1,316 MB |
 
-Example7's largest gap, 1.04 s, is also over TH-04; this run does not judge it.
+Example7's largest gap, 1.04 s, is also over TH-04; this run does not judge it. After ruling R38's fix: 0.928 s (below).
 
 **A first preview at 4096 x 3072**, which no test records: the installed renderer's CLI, Standard, on a copy of the
 Example7 package of 25 Nov with its image size changed (in use before 1,731 MiB). Loading ended at 14.3 s after the
@@ -1023,6 +1025,66 @@ process started, the first frame came at **90.5 s** (16 samples), the next at 13
 - `PointsOfViewDialogWinTest`: 8 of 8, 10 s (1,509 MiB).
 - The renderer's `gpu`-marked tests in WSL (`pytest render-core/tests -m gpu`): 7 passed, 1,405 deselected, 11 s
   (1,449 MiB).
+
+#### After ruling R38's fix (25 Dec)
+
+Task 6's fix (ruling R38, `docs/decisions.md`): the render loop no longer polls LuxCore while the preview worker makes a
+preview, and `renderer.log` gets `stop:`, `halt:`, `preview N:` and `previews:` lines (`docs/protocol-v1.md` §9). The
+renderer (0.13.0) was reinstalled from the branch. In use before each run 1,164 to 1,174 MiB, no game. Outputs in
+`plugin/build/p3-3-runs/r38-*/`. The runs driven over the protocol used a scratch client run by the renderer's own
+`python.exe`, so its times and the renderer's are on one clock (Windows' QueryPerformanceCounter), in
+`%LOCALAPPDATA%\Sunroom\compare\r38-debug\` with Example7's package as `GoldenExportWinTest` exports it (25 Dec), its
+image size changed for the large runs.
+
+**Where the time went before the fix** (the same client, the renderer with temporary timing lines):
+
+- Frame gaps, Example7 at Standard, 1024 x 768, three renders on one renderer: largest 1.101, 1.125 and 1.057 s. Each
+  preview took 0.90 to 1.03 s from its poll to its frame (on the worker: tone 0.26 to 0.47 s, sky 0.13 to 0.15 s, meter
+  0.12 to 0.16 s, PNG 0.07 to 0.13 s), and about 6 polls (0.17 to 0.21 s in all) ran on the render loop meanwhile. A
+  thread waking every 5 ms woke 20 to 40 ms late at each poll and 1.07 s late across `Start()`: pyluxcore holds Python's
+  GIL through its calls, so the polls held the worker up. With no poll while a preview is made (a temporary switch):
+  largest 0.887, 0.863 and 0.896 s.
+- The first preview at 5600 x 4200 took 138 to 147 s from its poll to its frame, of which 148 to 150 polls of 0.7 to
+  1.0 s took 120 to 128 s; with no poll meanwhile, 25.7 to 30.4 s at 5760 x 4320.
+
+**The stop at the largest size**, High; “took” is when the renderer could take the `stop` (its `stop()` ran), after the
+client sent it:
+
+| Renderer | Stop sent | `stop` to `stopping` | Took the stop after | It waited for | `Stop()` |
+| --- | --- | --- | --- | --- | --- |
+| Before, 5600 x 4200 | 0.3 s after the first frame | 2.178, 2.197, 2.255 s | 0.68, 0.59, 0.58 s | the next preview's poll (0.77 to 0.89 s) | 1.50, 1.61, 1.68 s |
+| No poll during previews, 5760 x 4320 | 0.3 s after | 2.527, 2.906, 2.716 s | 0.88, 0.95, 0.88 s | the poll (0.94 to 1.04 s) | 1.64, 1.95, 1.83 s |
+| After the fix, 5760 x 4320 (`StopLargeWinTest`, then two) | after the first frame; 0.3 s after | 2.830; 2.529, 2.762 s | 1.10; 0.87, 1.08 s | the poll and the first film read (0.36 s); the poll; the poll and the first read (0.30 s) | 1.72; 1.66, 1.67 s |
+| After the fix, 5760 x 4320 | 5 s after the first frame | 1.622, 1.749, 1.674 s | at once | nothing: the loop waited while the worker made a preview | 1.62, 1.75, 1.67 s |
+
+At this size a preview cannot be made within TH-04, so the next preview's poll begins within 0.1 s of each frame and a
+stop sent just after a frame lands in it: that poll (it merges the film for the next preview) and `Stop()` then take 2.5
+to 2.9 s together, and `Stop()` alone 1.62 to 1.95 s, which leaves at most 0.38 s of TH-05 for a LuxCore call in
+progress. Twice of three, as Python handed the GIL on, the renderer took the stop only after the film read that followed
+the poll. A stop that comes while the worker makes a preview (22 to 24 s of each 24 to 26 s cycle at this size) meets TH-05. After the
+fix the first preview at 5760 x 4320 took 24.1 to 26.3 s from its poll to its frame (six runs); the first frame still
+came 111 to 120 s after the job began, its poll at 87.3 to 95.2 s.
+
+**`StopLargeWinTest`** after the fix: exit 1 in 470 s, 3 of 4, the stop at the largest size that fits missing TH-05
+(**2.83 s**, 5760 x 4320; above); no job killed, one renderer process throughout, the next render reused the home. At
+4096 x 3072, after the first frame 0.947 s and during a preview 1.003 s (`Stop()` 0.91 and 1.00 s, both taken at once
+while the worker made a preview); `stopping` to `done` 11.9, 12.8 and, at the largest size, 25.1 s; GPU memory back to
+1,174 MiB 1.2, 1.3 and 2.4 s after `stopping`. BL-025: the stop 1 s into a warm start reached `stopping` after 2.253 s
+(over 2 s; not judged): it waited for `Start()` (2.4 to 2.8 s on Alps Hotel here; `stop: seen at 3.192 s, during
+Start() begun at 1.213 s; Stop() 0.108 s`), which R38 does not change.
+
+**Frame gaps after the fix:**
+
+- The scratch client, Example7 at Standard, 1024 x 768, three renders: largest 0.806, 0.861 and 0.798 s (all gaps 0.636
+  to 0.861 s); previews made in 0.65 to 0.94 s; 22 polls of 0.031 s on average in a render.
+- `RendererClientWinTest`: 7 of 7, exit 0, 121 s. `AC_06_1`: largest gap **0.906 s** (0.803, 0.73, 0.836, 0.906, 0.86,
+  0.773, 0.739, 0.681 s). Warm hello 0.817 s; stop to finished 0.956 s, during loading 0.601 s; GPU memory back to its
+  level (delta 0).
+- `win_e2e.py`: exit 0, all nine checks; largest gap 0.74 s (18 frames), stop 0.6 s, GPU memory 1,167 / 2,201 / 1,167
+  MiB.
+- `m3_check.py --golden`: exit 0, no problem; largest gaps Example7 **0.928 s** (1.04 before), Modern flat 0.747 (0.81),
+  Tiny flat 0.944 (0.93), Alps Hotel 0.629 (0.65); every second render reused the scene. The margin under TH-04 stays
+  thin, as §9 of the protocol says.
 
 ## Suhayb's checklist (P3-3)
 

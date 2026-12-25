@@ -1,6 +1,6 @@
 # Phase 3 Plan 4 (P3-4): Renderer zips — design
 
-Date: 25 Dec 2026. Status: **draft, for Suhayb's approval**. Parent: the Phase 3 design
+Date: 25 Dec 2026. Status: **approved by Suhayb on 25 Dec 2026**. Parent: the Phase 3 design
 (`docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md`, §4 items 1 and 3, §6 P3-4, §7, §8). Roadmap: P3-4,
 the fourth plan of Phase 3's budget (size M). Backlog: BL-033. Requirements: UC-23; AC-04-3 (TH-03); the renderer half
 of AC-23-1 (the plugin half is P3-5's, the clean-machine check P3-6's).

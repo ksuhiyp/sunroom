@@ -53,7 +53,10 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  * beside it. The job stopped at the fitting size renders at High: its first frame there is about 85 s, too close to
  * Standard's 120 s halt, where a preview still in flight would end the job {@code finishing} and not {@code stopping};
  * High halts at 600 s and the stop path is the same (ruling R30). The stop's times are the client's: from the call to {@code stop()} to its {@code status stopping}, and
- * from that to the job's end. The VRAM bar is {@code checks.vramReturnToleranceMB} against {@code nvidia-smi}'s reading
+ * from that to the job's end. AC-07-1 is read by size (Suhayb, 25 Dec 2026, docs/decisions.md): {@code stopping}
+ * within TH-05 up to {@code checks.stopTh05MaxPixels} pixels (4096 x 3072); above it the stop is never killed, keeps
+ * the image and comes within the client's halt deadline ({@link ClientTimings#stopHaltMs}), and its time is recorded
+ * with the bar it was held to ({@code stoppingBar}, {@code stoppingBar_s}). The VRAM bar is {@code checks.vramReturnToleranceMB} against {@code nvidia-smi}'s reading
  * before the job, within {@code checks.vramReturnAfter_s} of {@code stopping}: other programs' use moves it too.
  * Slow: about 12 minutes on the RTX 3070 Ti.
  */
@@ -134,12 +137,13 @@ class StopLargeWinTest {
 
   /**
    * The same at the size a {@code too-large} for 16384 x 12288 says fits: the textures are halved to fit, the stopped
-   * write is the biggest this GPU takes, and the next render of that package reuses the shrunk home.
+   * write is the biggest this GPU takes, and the next render of that package reuses the shrunk home. The bar for
+   * {@code stopping} is the one of that size ({@link StoppingBar}).
    */
   @Test
   @Tag("AC-07-1")
   @Tag("AC-09-3")
-  void AC_07_1_aStopAtTheLargestSizeThatFitsEndsWithinTH05AndTheNextRenderReusesTheHome() throws Exception {
+  void AC_07_1_aStopAtTheLargestSizeThatFitsKeepsTheImageAndTheNextRenderReusesTheHome() throws Exception {
     long pid = startRenderer();
     ScenePackage huge = export(EXAMPLE7, "refused", 16384, 12288);
     JobRecorder refused = render(huge, "standard");
@@ -195,6 +199,9 @@ class StopLargeWinTest {
 
     metrics.put("size", fits[0] + "x" + fits[1]);
     metrics.put("stop", stopped.metrics());
+    StoppingBar bar = StoppingBar.of(fits[0], fits[1]);
+    metrics.put("stoppingBar", bar.name);
+    metrics.put("stoppingBar_s", bar.seconds);
     // The process's peak since it started, before the stop and after the job: a rise is the stopped write's own peak.
     metrics.put("rendererPeakWorkingSetBeforeStopBytes", peakBefore);
     metrics.put("rendererPeakWorkingSetAfterDoneBytes", peakAfter);
@@ -204,7 +211,7 @@ class StopLargeWinTest {
     metrics.put("nextSceneReused", nextOutcome.done() == null ? null : nextOutcome.done().sceneReused());
     writeMetrics(METRICS_P33, "P33-AC-07-1-stop-fits", metrics);
 
-    stopped.assertStoppedInTime("the stop at the largest size that fits", fits[0], fits[1]);
+    stopped.assertStopped("the stop at the largest size that fits", fits[0], fits[1], bar);
     stopped.assertMemoryBack("the stop at the largest size that fits");
     assertEquals(Status.REUSING, first(next), "the next render reuses the kept home (a shrunk home is reused only for "
         + "an equal texture plan, so a change in free GPU memory between the two jobs loads it again): "
@@ -407,6 +414,31 @@ class StopLargeWinTest {
     return stop;
   }
 
+  /** What {@code stopping} is held to at one image size (Suhayb, 25 Dec 2026, docs/decisions.md). */
+  private static final class StoppingBar {
+    final String name;
+    final double seconds;
+
+    private StoppingBar(String name, double seconds) {
+      this.name = name;
+      this.seconds = seconds;
+    }
+
+    static StoppingBar th05() {
+      return new StoppingBar("TH-05", threshold("TH-05"));
+    }
+
+    /**
+     * TH-05 up to {@code checks.stopTh05MaxPixels}; above it the deadline after which the client kills a renderer
+     * that was asked to stop while it rendered.
+     */
+    static StoppingBar of(int width, int height) {
+      long pixels = (long) width * height;
+      return pixels <= CONFIG.tunable("checks.stopTh05MaxPixels") ? th05()
+          : new StoppingBar("halt deadline", ClientTimings.from(CONFIG).stopHaltMs(pixels) / 1000.0);
+    }
+  }
+
   /** What one stop came to. */
   private static final class Stop {
     final JobRecorder job;
@@ -456,10 +488,15 @@ class StopLargeWinTest {
 
     /** AC-07-1: {@code stopping} within TH-05 of the stop, no kill, and {@code final.png} at the size asked. */
     void assertStoppedInTime(String what, int width, int height) {
+      assertStopped(what, width, height, StoppingBar.th05());
+    }
+
+    /** AC-07-1: {@code stopping} within {@code bar}, no kill, and {@code final.png} at the size asked. */
+    void assertStopped(String what, int width, int height, StoppingBar bar) {
       assertNotNull(stoppingS, what + ": the renderer says stopping (done before the stop: " + doneBeforeStop
           + "; phases " + job.phases() + "; " + outcome + ")");
-      assertTrue(stoppingS <= threshold("TH-05"), what + ": stopping came " + stoppingS + " s after stop, TH-05 is "
-          + threshold("TH-05") + " s");
+      assertTrue(stoppingS <= bar.seconds, what + ": stopping came " + stoppingS + " s after stop, the bar ("
+          + bar.name + ") is " + bar.seconds + " s");
       assertNotKilled(what);
       assertArrayEquals(new int[] {width, height}, pngSize, what + ": the size of the stopped job's final.png");
     }

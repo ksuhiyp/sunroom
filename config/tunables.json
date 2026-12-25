@@ -19,7 +19,7 @@
     "standard": {"haltSamples": 64, "haltTime_s": 120, "maxPathDepth": 12},
     "high": {"haltSamples": 128, "haltTime_s": 600, "maxPathDepth": 16}
   },
-  "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92, "startStopBase_s": 1.412, "startStopPerMB_s": 0.0111, "startStopPerMP_s": 0.3137, "startStopPerTextureGB_s": 3.5775, "stopHaltBase_s": 2.053, "stopHaltPerMP_s": 0.0343, "finishBase_s": 0.225, "finishPerMP_s": 1.0773, "slowPcMargin": 4, "nvidiaSmiTimeout_s": 10},
+  "client": {"helloTimeout_s": 60, "keepJobs": 5, "jpegQuality": 0.92, "startStopBase_s": 1.412, "startStopPerMB_s": 0.0111, "startStopPerMP_s": 0.3137, "startStopPerTextureGB_s": 3.5775, "stopHaltBase_s": 2.761, "stopHaltPerMP_s": 0.0267, "finishBase_s": 0.225, "finishPerMP_s": 1.0773, "slowPcMargin": 4, "nvidiaSmiTimeout_s": 10},
   "memory": {
     "baseMB": 922.4,
     "filmBytesPerPixel": {"plain": 116.76, "denoise": 15.7, "unlit": 24.6, "sky": 16.18, "behindGlass": 44.43, "glass": 8.34},

@@ -357,8 +357,8 @@
     "startStopPerMB_s": 0.0111,
     "startStopPerMP_s": 0.3137,
     "startStopPerTextureGB_s": 3.5775,
-    "stopHaltBase_s": 2.053,
-    "stopHaltPerMP_s": 0.0343,
+    "stopHaltBase_s": 2.761,
+    "stopHaltPerMP_s": 0.0267,
     "finishBase_s": 0.225,
     "finishPerMP_s": 1.0773
    }
@@ -7524,13 +7524,13 @@
      "points": 3
     },
     "stopHalt": {
-     "base": 2.0530449026012185,
+     "base": 2.760681282669723,
      "coefficients": {
-      "megapixels": 0.034278627874403465
+      "megapixels": 0.02668703389638553
      },
-     "raisedBy": 0.7479904791625365,
-     "rows": 18,
-     "points": 6
+     "raisedBy": 1.0908006023561012,
+     "rows": 33,
+     "points": 7
     }
    }
   },
@@ -7648,6 +7648,131 @@
      "stopSent": "5 s after the first frame",
      "stopToStopping_s": 1.674,
      "measuredBy": "the R38 protocol client"
+    }
+   ]
+  },
+  "R43": {
+   "source": "docs/phase3-log.md, the re-runs of 25 Dec under the reading by size, RTX 3070 Ti, renderer 0.13.0",
+   "rows": [
+    {
+     "width": 5600,
+     "height": 4200,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 2.171,
+     "measuredBy": "r43-stoplarge-run1: StopLargeWinTest, P33-AC-07-1-stop-fits (stop)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 1.331,
+     "measuredBy": "r43-stoplarge-run1: StopLargeWinTest, P33-AC-07-1-stop-4096 (first)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "TH-04 + 1 s after the first frame, during a preview",
+     "stopToStopping_s": 1.371,
+     "measuredBy": "r43-stoplarge-run1: StopLargeWinTest, P33-AC-07-1-stop-4096 (secondDuringAPreview)"
+    },
+    {
+     "width": 5440,
+     "height": 4080,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 2.714,
+     "measuredBy": "r43-stoplarge: StopLargeWinTest, P33-AC-07-1-stop-fits (stop)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 1.294,
+     "measuredBy": "r43-stoplarge: StopLargeWinTest, P33-AC-07-1-stop-4096 (first)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "TH-04 + 1 s after the first frame, during a preview",
+     "stopToStopping_s": 1.124,
+     "measuredBy": "r43-stoplarge: StopLargeWinTest, P33-AC-07-1-stop-4096 (secondDuringAPreview)"
+    },
+    {
+     "width": 5440,
+     "height": 4080,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 3.32,
+     "measuredBy": "r43-m3-default-run1: StopLargeWinTest, P33-AC-07-1-stop-fits (stop)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 1.261,
+     "measuredBy": "r43-m3-default-run1: StopLargeWinTest, P33-AC-07-1-stop-4096 (first)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "TH-04 + 1 s after the first frame, during a preview",
+     "stopToStopping_s": 1.156,
+     "measuredBy": "r43-m3-default-run1: StopLargeWinTest, P33-AC-07-1-stop-4096 (secondDuringAPreview)"
+    },
+    {
+     "width": 5440,
+     "height": 4080,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 3.353,
+     "measuredBy": "r43-m3-default: StopLargeWinTest, P33-AC-07-1-stop-fits (stop)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 1.264,
+     "measuredBy": "r43-m3-default: StopLargeWinTest, P33-AC-07-1-stop-4096 (first)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "TH-04 + 1 s after the first frame, during a preview",
+     "stopToStopping_s": 1.206,
+     "measuredBy": "r43-m3-default: StopLargeWinTest, P33-AC-07-1-stop-4096 (secondDuringAPreview)"
+    },
+    {
+     "width": 5440,
+     "height": 4080,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 3.306,
+     "measuredBy": "r44-m3-default: StopLargeWinTest, P33-AC-07-1-stop-fits (stop)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 1.159,
+     "measuredBy": "r44-m3-default: StopLargeWinTest, P33-AC-07-1-stop-4096 (first)"
+    },
+    {
+     "width": 4096,
+     "height": 3072,
+     "renderer": "0.13.0",
+     "stopSent": "TH-04 + 1 s after the first frame, during a preview",
+     "stopToStopping_s": 1.218,
+     "measuredBy": "r44-m3-default: StopLargeWinTest, P33-AC-07-1-stop-4096 (secondDuringAPreview)"
     }
    ]
   }

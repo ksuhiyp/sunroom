@@ -78,19 +78,19 @@ class ClientTimingsTest {
     assertEquals(6_000, timings.stopWithinMs(1.5), "4 x 1.5 s");
 
     // The figures of 24 Dec 2026 (tunables.json client, margin 4) at 4096 x 3072 and a 100 MiB package; the halt
-    // figures of the refit of ruling R41 (R34's fit with R38's measured stops, 25 Dec) at 1, 12.6, 20.7, 24.9, 33.9
-    // and 40 MP: at 24.9 MP 4.0 times the slowest stop measured there, 2.906 s (R34's figures gave 8.298 s, 2.9 times).
-    ClientTimings spike = new ClientTimings(60_000, 2_000, 2_000, 1.412, 0.0111, 0.3137, 10, 2.053, 0.0343, 0.225,
+    // figures of the refit of ruling R44 (R34's fit with R38's and R43's measured stops, 25 Dec) at 1, 12.6, 20.7, 24.9, 33.9
+    // and 40 MP: at 22.2 MP 4.0 times the slowest stop measured there, 3.353 s (R41's figures gave 11.26 s, 3.4 times).
+    ClientTimings spike = new ClientTimings(60_000, 2_000, 2_000, 1.412, 0.0111, 0.3137, 10, 2.761, 0.0267, 0.225,
         1.0773, 4);
     assertEquals(15_648, spike.startStopMs(0, 0));
     assertEquals(35_877, spike.startStopMs(100 * MIB, 4096L * 3072));
     assertEquals(55_122, spike.finishMs(4096L * 3072));
-    assertEquals(8_349, spike.stopHaltMs(1_000_000));
-    assertEquals(9_938, spike.stopHaltMs(4096L * 3072));
-    assertEquals(11_046, spike.stopHaltMs(5248L * 3936));
-    assertEquals(11_626, spike.stopHaltMs(5760L * 4320));
-    assertEquals(12_859, spike.stopHaltMs(6720L * 5040));
-    assertEquals(13_700, spike.stopHaltMs(40_000_000));
+    assertEquals(11_151, spike.stopHaltMs(1_000_000));
+    assertEquals(12_388, spike.stopHaltMs(4096L * 3072));
+    assertEquals(13_250, spike.stopHaltMs(5248L * 3936));
+    assertEquals(13_702, spike.stopHaltMs(5760L * 4320));
+    assertEquals(14_661, spike.stopHaltMs(6720L * 5040));
+    assertEquals(15_316, spike.stopHaltMs(40_000_000));
   }
 
   @Test

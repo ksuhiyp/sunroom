@@ -4066,7 +4066,7 @@ def test_BL_028_a_job_with_no_frame_yet_makes_one_at_the_halt(tmp_path, probe, m
 def test_R38_AC_06_1_the_loop_does_not_poll_while_a_preview_is_made(tmp_path, probe, monkeypatch):
     """R38: pyluxcore holds the GIL through every call, and a poll (UpdateStats, which merges the film) is one; polled
     every _POLL_S while the worker made a preview, it held the worker up (6 polls a preview at 1024 x 768, 0.18 s: the
-    frames came 1.0 to 1.13 s apart, over TH-04; at 23.5 MP 149 polls of 0.7 to 1.0 s, 128 of a first preview's 147 s).
+    frames came 0.94 to 1.13 s apart, over TH-04; at 23.5 MP 149 polls of 0.7 to 1.0 s, 128 of a first preview's 147 s).
     So the loop does not poll while a preview is being made: every poll finds no preview worker running."""
     jobs, events, previewing = [], Events(), []
 
@@ -4151,12 +4151,15 @@ def test_R38_a_stop_logs_where_its_time_went(tmp_path, probe, monkeypatch):
 
 
 def test_R38_a_halt_logs_its_stop_time(tmp_path, probe, monkeypatch):
+    """R38: a job that reaches its halt writes one `halt:` line to renderer.log, when the loop saw the halt and how long
+    Stop() took, in the job's clock, and no `stop:` line."""
     path = package(tmp_path / "job")
     stand_in_luxcore(monkeypatch, path, lambda poll: (1, poll >= 2))
     done = RenderJob(RenderRequest(path, device="cpu", denoise=False), Events(), CONFIG, probe).run()
     assert done["type"] == "done" and done["stopped"] is False, done
     lines = [line for line in log_lines(path.parent) if line.startswith("halt:")]
     assert len(lines) == 1 and re.fullmatch(r"halt: seen at \d+\.\d{3} s; Stop\(\) \d+\.\d{3} s", lines[0]), lines
+    assert not [line for line in log_lines(path.parent) if line.startswith("stop:")]
 
 
 def test_R38_the_first_frame_a_late_frame_and_the_previews_are_logged(tmp_path, probe, monkeypatch):
@@ -4184,13 +4187,76 @@ def test_R38_the_first_frame_a_late_frame_and_the_previews_are_logged(tmp_path, 
 
 
 def test_R38_frames_within_th04_get_no_line_of_their_own(tmp_path, probe, monkeypatch):
+    """R38: only the first frame and a frame more than TH-04 after the one before it get a `preview N:` line. Judged
+    against the job's own gaps, not a clock of the test's: the frames here come just under TH-04 apart, and one that comes
+    later on a busy machine must have its line. So the lines are exactly frame 1's and the late frames', and when the
+    `previews:` line's largest gap is within TH-04 there is no other."""
     events = Events()
     path = package(tmp_path / "job")
     stand_in_luxcore(monkeypatch, path, lambda poll: (1, len(events.of("frame")) >= 3))
     done = RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe).run()
     assert done["type"] == "done", done
-    frames = [line for line in log_lines(path.parent) if line.startswith("preview ")]
-    assert [line.split(":")[0] for line in frames] == ["preview 1"], frames
+    lines = log_lines(path.parent)
+    frames = [line for line in lines if line.startswith("preview ")]
+    summary = [line for line in lines if line.startswith("previews:")]
+    gaps = re.fullmatch(r"previews: (\d+) frames, gaps \d+\.\d{3} to (\d+\.\d{3}) s \(largest after frame (\d+)\), .*",
+                        summary[0] if len(summary) == 1 else "")
+    assert gaps, summary
+    count, largest, after = int(gaps[1]), float(gaps[2]), int(gaps[3])
+    assert count >= 3 and frames and frames[0].startswith("preview 1:"), frames
+    late = {int(line.split(":")[0].split()[1]): float(re.search(r", (\d+\.\d{3}) s after frame \d+$", line)[1])
+            for line in frames[1:]}
+    assert all(gap > TH04 for gap in late.values()), frames
+    assert (after + 1 in late) == (largest > TH04), (largest, frames)
+
+
+def test_R38_a_stop_between_luxcore_calls_is_not_put_on_the_last_call(tmp_path, probe, monkeypatch):
+    """R38 (fix round 1, M5): once a LuxCore call has returned, the loop's step is its own again, so a stop taken after
+    a poll, while the loop decides to start a preview, is logged as during the render loop's own steps, not during the
+    poll that had ended."""
+    jobs = []
+    real = engine._progress
+
+    def progress(*args):  # in the loop, after the poll, as a preview starts
+        jobs[0].stop()
+        return real(*args)
+
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, lambda poll: (1, False))
+    monkeypatch.setattr(engine, "_progress", progress)
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", denoise=False), Events(), CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    lines = [line for line in log_lines(path.parent) if line.startswith("stop: seen")]
+    assert len(lines) == 1 and "during the render loop's own steps begun at" in lines[0], lines
+
+
+def test_R38_a_timing_line_that_cannot_be_made_never_ends_the_job(tmp_path, probe, monkeypatch):
+    """R38 (fix round 1, M4): the timing lines are written under a guard, past the out-of-memory detector: a `preview`,
+    `previews:` or `stop:` line that fails is left out, and the job still ends as it would have, here stopped, with its
+    frames, `stopping` and images."""
+    jobs, events = [], Events()
+
+    def answer(poll):
+        if len(events.of("frame")) >= 2:
+            jobs[0].stop()
+        return 1, False
+
+    def broken(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, answer)
+    monkeypatch.setattr(RenderJob, "_preview_line", broken)
+    monkeypatch.setattr(RenderJob, "_stop_line", broken)
+    monkeypatch.setattr(engine, "_previews_line", broken)
+    jobs.append(RenderJob(RenderRequest(path, device="cpu", denoise=False), events, CONFIG, probe))
+    done = jobs[0].run()
+    assert done["type"] == "done" and done["stopped"] is True, done
+    assert len(events.of("frame")) >= 2 and "stopping" in [event.get("phase") for event in events.of("status")]
+    lines = log_lines(path.parent)
+    assert not [line for line in lines if line.startswith(("preview", "stop: seen"))], lines
+    assert [line for line in lines if line.startswith("stop: copy")], lines
 
 
 # ---- P3-3 Task 7: GPU and host out of memory told apart (BL-051) ----

@@ -43,10 +43,12 @@ of Phase 2 (AC-40-1, AC-40-2, AC-22-2).
 
 Prints one JSON report on stdout (progress on stderr): warm hello, the dialog's device line, first frame, largest
 gap between frames, stop to finished, VRAM after hello / peak / after stop (``nvidia-smi.exe``), crash detection, the
+stop at the largest size that fits and the bar it is held to (``stopping`` within [TH-05] up to
+``checks.stopTh05MaxPixels`` pixels, within the client's halt deadline above it), the
 out-of-memory outcome (``out-of-memory``, ``crashed`` or ``fitted``, the renderer's textures shrunk to fit; an
 ``out-of-core`` render no longer passes, AC-09-2) and its messages, and with ``--cold`` the cold and warm times; ``problems`` lists
-every check that failed. Thresholds come from ``config/thresholds.json``, the VRAM pass bar from ``checks`` in
-``config/tunables.json`` (ruling R5). Exit 0 when every test passed and every check holds; 1 otherwise.
+every check that failed. Thresholds come from ``config/thresholds.json``, the VRAM pass bar and the size line of the
+stop from ``checks`` in ``config/tunables.json`` (ruling R5). Exit 0 when every test passed and every check holds; 1 otherwise.
 """
 import argparse
 import json
@@ -78,6 +80,7 @@ HOG_PROPERTY = "sunroom.vramHog"
 CHECK_OFF_PROPERTY = "sunroom.vramCheckOff"
 CLASSES = ("RendererClientWinTest", "GpuPhotoWinTest", "OutOfMemoryWinTest", "StopLargeWinTest", "TooLargeWinTest")
 OOM_METRICS = "AC-09-2-out-of-memory"
+FITS_METRICS = "P33-AC-07-1-stop-fits"  # StopLargeWinTest's stop at the largest size that fits
 GOLDEN_CLASS = "GoldenRenderWinTest"
 GOLDEN_METRICS = "M5-golden-"  # GoldenRenderWinTest's measurements: sunroom.out/m3/M5-golden-<id>.json
 GATE_OUT = PLUGIN / "build" / "windows-out" / "gate"  # its final.png and renderer.log, per home
@@ -530,7 +533,32 @@ def summarise(metrics, thresholds, checks, problems):
         problems.append("AC-09-2: a fitted render needs shrunk textures, texturesReduced.count is %s"
                         % s["outOfMemoryTexturesReduced"])
     next_render_done(s["outOfMemoryNextRender"], problems)
+    fits_stop(metrics, thresholds, checks, s, problems)
     return s
+
+
+def fits_stop(metrics, thresholds, checks, s, problems):
+    """AC-07-1 at the largest size that fits, read by size (Suhayb, 25 Dec 2026, docs/decisions.md): ``stopping``
+    within TH-05 up to ``checks.stopTh05MaxPixels``; above it within the client's halt deadline, as StopLargeWinTest
+    recorded it (``stoppingBar_s``). At any size the job is never killed and ends stopped."""
+    size = measurement(metrics, FITS_METRICS, "size", problems)
+    stop = measurement(metrics, FITS_METRICS, "stop", problems)
+    if size is None or stop is None:
+        return
+    width, height = (int(n) for n in size.split("x"))
+    if width * height <= checks["stopTh05MaxPixels"]:
+        bar, limit = "TH-05", thresholds["TH-05"]
+    else:
+        bar, limit = "halt deadline", measurement(metrics, FITS_METRICS, "stoppingBar_s", problems)
+    measured = stop.get("stop_to_stopping_s")
+    s.update(fitsSize=size, fitsStopToStopping_s=measured, fitsStoppingBar=bar, fitsStoppingBar_s=limit)
+    if stop.get("outcome") != "DONE (stopped)" or stop.get("sameRendererProcess") is not True:
+        problems.append("AC-07-1: the stop at %s was killed or did not end stopped: %s, same renderer %s"
+                        % (size, stop.get("outcome"), stop.get("sameRendererProcess")))
+    if measured is None:
+        problems.append("AC-07-1: the stop at %s got no stopping" % size)
+    elif limit is not None and not measured <= limit:
+        problems.append("AC-07-1: stop to stopping at %s was %s s, the bar (%s) is %s s" % (size, measured, bar, limit))
 
 
 def next_render_done(outcome, problems):

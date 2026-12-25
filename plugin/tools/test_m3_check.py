@@ -11,8 +11,15 @@ import m3_check  # noqa: E402
 
 THRESHOLDS = {"TH-02": 3, "TH-04": 1, "TH-05": 2, "TH-06": 2}
 CHECKS = {"vramReturnAfter_s": 3, "vramReturnToleranceMB": 100, "sceneLoadMax_s": 10,
-          "reRenderFirstPreviewMax_s": 10}
+          "reRenderFirstPreviewMax_s": 10, "stopTh05MaxPixels": 12582912}
 OOM = "AC-09-2-out-of-memory"
+FITS = "P33-AC-07-1-stop-fits"
+
+
+def fits(size="5760x4320", stopping=2.6, bar=12.0, outcome="DONE (stopped)", same=True):
+    """StopLargeWinTest's measurements of the stop at the largest size that fits."""
+    return {"size": size, "stoppingBar_s": bar,
+            "stop": {"stop_to_stopping_s": stopping, "outcome": outcome, "sameRendererProcess": same}}
 
 
 def metrics(**oom):
@@ -25,7 +32,8 @@ def metrics(**oom):
             "AC-06-1-frames": {"firstFrame_s": 3.0, "largestFrameGap_s": 0.9},
             "AC-07-1-stop": {"stopToFinished_s": 0.5, "vramAfterHelloMB": 1000, "vramPeakMB": 3000,
                              "vramAfterStopMB": 1010},
-            "AC-09-1-crash": {"crashDetection_s": 0.2}, "AC-09-1-controller": {"crashShown_s": 0.3}, OOM: hog}
+            "AC-09-1-crash": {"crashDetection_s": 0.2}, "AC-09-1-controller": {"crashShown_s": 0.3}, OOM: hog,
+            FITS: fits()}
 
 
 def summarise(measured):
@@ -53,6 +61,47 @@ def test_AC_09_2_out_of_core_no_longer_passes():
 def test_AC_09_2_fitted_needs_shrunk_textures():
     _, problems = summarise(metrics(texturesReducedCount=0))
     assert len(problems) == 1 and "shrunk" in problems[0]
+
+
+def fits_stop(**change):
+    measured = metrics()
+    measured[FITS] = fits(**change)
+    return summarise(measured)
+
+
+def test_AC_07_1_above_the_size_line_the_fits_stop_is_held_to_the_halt_deadline():
+    summary, problems = fits_stop(size="5760x4320", stopping=2.6, bar=12.0)
+    assert problems == []
+    assert (summary["fitsSize"], summary["fitsStopToStopping_s"]) == ("5760x4320", 2.6)
+    assert (summary["fitsStoppingBar"], summary["fitsStoppingBar_s"]) == ("halt deadline", 12.0)
+
+
+def test_AC_07_1_above_the_size_line_a_stop_past_the_halt_deadline_fails():
+    _, problems = fits_stop(stopping=12.5, bar=12.0)
+    assert len(problems) == 1 and "halt deadline" in problems[0], problems
+
+
+@pytest.mark.parametrize("size", ["4096x3072", "3840x2160"])
+def test_AC_07_1_up_to_the_size_line_the_fits_stop_is_held_to_TH_05(size):
+    summary, problems = fits_stop(size=size, stopping=2.6, bar=2)
+    assert len(problems) == 1 and "TH-05" in problems[0], problems
+    assert (summary["fitsStoppingBar"], summary["fitsStoppingBar_s"]) == ("TH-05", 2)
+    assert fits_stop(size=size, stopping=1.0, bar=2)[1] == []
+
+
+def test_AC_07_1_one_pixel_row_above_the_size_line_is_not_held_to_TH_05():
+    assert fits_stop(size="4096x3073", stopping=2.6, bar=8.0)[1] == []
+
+
+@pytest.mark.parametrize("change", [{"outcome": "STOP_TIMEOUT"}, {"same": False}])
+def test_AC_07_1_a_killed_fits_job_fails_at_any_size(change):
+    _, problems = fits_stop(**change)
+    assert len(problems) == 1 and "killed" in problems[0], problems
+
+
+def test_AC_07_1_a_fits_stop_with_no_stopping_fails():
+    _, problems = fits_stop(stopping=None)
+    assert len(problems) == 1 and "stopping" in problems[0], problems
 
 
 def driver(**oom):

@@ -273,7 +273,11 @@ def stop_halt_rows(timings: dict) -> list[dict]:
     job's own session; not the mirror pass's, another session, and not a composite reader such as `read_sky_layers`) and
     one poll (D4's `stop` -> `sessionStop` marks: renderer 0.12.0 ran `_poll` alone between them; a `sessionStop` before
     the `stop` is the mirror pass's `Stop()` and tells nothing). One row per size, `megapixels` and `seconds`: the
-    slowest such step plus the slowest `Stop()` (D3's three orders, D4's stopped and finished runs) at that size."""
+    slowest such step plus the slowest `Stop()` (D3's three orders, D4's stopped and finished runs) at that size.
+
+    Then one row per stop of `timings["R38"]["rows"]` (P3-3 Task 6 fix, ruling R38): a stop's whole path as the client
+    measured it, `stop` to `stopping` (`stopToStopping_s`), which holds the LuxCore call the stop waited for and `Stop()`
+    together; fit_deadline keeps the slowest row of each size."""
     steps: dict[float, float] = {}
     stops: dict[float, float] = {}
 
@@ -298,7 +302,35 @@ def stop_halt_rows(timings: dict) -> list[dict]:
                     and marks["sessionStop"] > marks["stop"]:
                 reads.append(marks["sessionStop"] - marks["stop"])
             steps[size] = max([steps.get(size, 0.0), *reads])
-    return [{"megapixels": size, "seconds": steps[size] + stops[size]} for size in sorted(stops) if size in steps]
+    rows = [{"megapixels": size, "seconds": steps[size] + stops[size]} for size in sorted(stops) if size in steps]
+    return rows + [{"megapixels": at(row["width"], row["height"]), "seconds": float(row["stopToStopping_s"])}
+                   for row in (timings.get("R38") or {}).get("rows", [])]
+
+
+def run_halt(args) -> int:
+    """Refits the client's halt deadline in a model record (ruling R41, P3-3 Task 6 fix round 1): stop_halt_rows of
+    its timings (D3, D4 and R38's measured stops) by fit_deadline, written to `timings.D5.fits.stopHalt` and
+    `fit.proposed.client` (rounded as proposed_blocks rounds, the base raised to the next 0.001 s should the rounding put
+    a row above the line); the rest of the record is kept. Prints the client's figures and the line over the seconds of
+    the row it comes nearest (`lowestLineOverRow`, at least 1)."""
+    path = Path(args.record)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    timings = record["timings"]
+    rows = stop_halt_rows(timings)
+    fitted = fit_deadline(rows, ("megapixels",))
+    timings.setdefault("D5", {}).setdefault("fits", {})["stopHalt"] = fitted
+    client = record["fit"]["proposed"]["client"]
+    per = round(fitted["coefficients"]["megapixels"], 4)
+    base = round(fitted["base"], 3)
+    need = max(row["seconds"] - per * row["megapixels"] for row in rows)
+    client["stopHaltBase_s"] = base if base >= need else math.ceil(need * 1000) / 1000  # rounding puts no row above
+    client["stopHaltPerMP_s"] = per
+    path.write_text(_dump(record), encoding="utf-8")
+    line = lambda mp: client["stopHaltBase_s"] + client["stopHaltPerMP_s"] * mp  # noqa: E731
+    print(json.dumps({"stopHaltBase_s": client["stopHaltBase_s"], "stopHaltPerMP_s": client["stopHaltPerMP_s"],
+                      "raisedBy": round(fitted["raisedBy"], 3), "rows": fitted["rows"], "points": fitted["points"],
+                      "lowestLineOverRow": round(min(line(r["megapixels"]) / r["seconds"] for r in rows), 4)}))
+    return 0
 
 
 def proposed_blocks(fit_: dict, timings: dict) -> dict:
@@ -1181,8 +1213,10 @@ def main(argv: list[str]) -> int:
     fitting.add_argument("--out", required=True, help="the JSON to write: grid, fit, misses, timings")
     fitting.add_argument("--total-mb", type=float, help="the reference GPU's total MiB (default: the rows')")
     prepare.add_argument("--textures", help="COUNTxSIDE,...: write only these RGB texture packages (D5)")
+    halting = commands.add_parser("halt", help="refit the halt deadline in a model record (pure; ruling R41)")
+    halting.add_argument("record", help="the model record, docs/audit/p3-3-vram-model.json: rewritten in place")
     args = parser.parse_args(argv)
-    return {"prepare": run_prepare, "measure": run_measure, "fit": run_fit}[args.command](args)
+    return {"prepare": run_prepare, "measure": run_measure, "fit": run_fit, "halt": run_halt}[args.command](args)
 
 
 if __name__ == "__main__":

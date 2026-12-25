@@ -357,8 +357,8 @@
     "startStopPerMB_s": 0.0111,
     "startStopPerMP_s": 0.3137,
     "startStopPerTextureGB_s": 3.5775,
-    "stopHaltBase_s": 1.318,
-    "stopHaltPerMP_s": 0.0304,
+    "stopHaltBase_s": 2.053,
+    "stopHaltPerMP_s": 0.0343,
     "finishBase_s": 0.225,
     "finishPerMP_s": 1.0773
    }
@@ -7524,15 +7524,132 @@
      "points": 3
     },
     "stopHalt": {
-     "base": 1.318189381842988,
+     "base": 2.0530449026012185,
      "coefficients": {
-      "megapixels": 0.03035583937869507
+      "megapixels": 0.034278627874403465
      },
-     "raisedBy": 0.1908779751094012,
-     "rows": 4,
-     "points": 4
+     "raisedBy": 0.7479904791625365,
+     "rows": 18,
+     "points": 6
     }
    }
+  },
+  "R38": {
+   "source": "docs/phase3-log.md, P3-3 Windows results: \u201cStopLargeWinTest\u201d and \u201cAfter ruling R38's fix\u201d (25 Dec 2026, RTX 3070 Ti, Example7 at High); stop to stopping as the client measured it: the LuxCore call the stop waited for, then Stop()",
+   "rows": [
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "before R38",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 2.364,
+     "measuredBy": "StopLargeWinTest (24 Dec)"
+    },
+    {
+     "width": 5600,
+     "height": 4200,
+     "renderer": "before R38",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 2.444,
+     "measuredBy": "StopLargeWinTest (25 Dec, m3_check.py)"
+    },
+    {
+     "width": 5600,
+     "height": 4200,
+     "renderer": "before R38",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.178,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5600,
+     "height": 4200,
+     "renderer": "before R38",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.197,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5600,
+     "height": 4200,
+     "renderer": "before R38",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.255,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "R38's A/B: no poll while a preview is made",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.527,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "R38's A/B: no poll while a preview is made",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.906,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "R38's A/B: no poll while a preview is made",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.716,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "after R38",
+     "stopSent": "after the first frame",
+     "stopToStopping_s": 2.83,
+     "measuredBy": "StopLargeWinTest (25 Dec)"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "after R38",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.529,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "after R38",
+     "stopSent": "0.3 s after the first frame",
+     "stopToStopping_s": 2.762,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "after R38",
+     "stopSent": "5 s after the first frame",
+     "stopToStopping_s": 1.622,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "after R38",
+     "stopSent": "5 s after the first frame",
+     "stopToStopping_s": 1.749,
+     "measuredBy": "the R38 protocol client"
+    },
+    {
+     "width": 5760,
+     "height": 4320,
+     "renderer": "after R38",
+     "stopSent": "5 s after the first frame",
+     "stopToStopping_s": 1.674,
+     "measuredBy": "the R38 protocol client"
+    }
+   ]
   }
  }
 }

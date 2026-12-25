@@ -3,6 +3,7 @@
 recovers the figures a synthetic grid was made from, its reserve makes every prediction cover its measurement, and the
 stop criterion names each job the model under-predicts or over-predicts by more than max(512 MB, 10 % of its need)."""
 import itertools
+import json
 import sys
 from pathlib import Path
 
@@ -173,6 +174,46 @@ def test_the_stop_halt_rows_add_the_longest_unstoppable_stretch_to_the_slowest_s
     rows = vram_spike.stop_halt_rows(timings)
     assert rows == [{"megapixels": 12.0, "seconds": pytest.approx(0.4 + 0.95)},
                     {"megapixels": 30.0, "seconds": pytest.approx(0.7 + 1.4)}]
+
+
+def test_R41_the_halt_rows_add_each_measured_stop_path_of_R38():
+    """Ruling R41 (P3-3 Task 6 fix round 1): R38 measured whole stops at 23.5 to 24.9 MP, `stop` to `stopping` as the
+    client saw it (the LuxCore call the stop waited for, then Stop()), above the spike's line. Each is a row of its own
+    at its size, after D3 and D4's; fit_deadline keeps the slowest of each size."""
+    timings = {"D3": {"rows": [{"width": 4000, "height": 3000, "stopOnly": {"stop_s": 0.9}}]},
+               "D4": {"rows": [{"width": 4000, "height": 3000, "megapixels": 12.0,
+                                "stopped": _d4_run(0.88, {"RGB_TONEMAPPED[0]": 0.4}),
+                                "finished": _d4_run(0.95, {"RGB_TONEMAPPED[0]": 0.3})}]},
+               "R38": {"rows": [{"width": 5000, "height": 5000, "stopToStopping_s": 2.5},
+                                {"width": 5000, "height": 5000, "stopToStopping_s": 2.9}]}}
+    rows = vram_spike.stop_halt_rows(timings)
+    assert rows == [{"megapixels": 12.0, "seconds": pytest.approx(0.4 + 0.95)},
+                    {"megapixels": 25.0, "seconds": 2.5}, {"megapixels": 25.0, "seconds": 2.9}]
+    fitted = vram_spike.fit_deadline(rows, ("megapixels",))
+    assert fitted["points"] == 2 and fitted["base"] + 25.0 * fitted["coefficients"]["megapixels"] >= 2.9 - 1e-9
+
+
+def test_R41_halt_refits_the_record_in_place(tmp_path, capsys):
+    """`vram_spike.py halt RECORD` refits `timings.D5.fits.stopHalt` and `fit.proposed.client`'s two halt figures from
+    the record's own timings, keeps the rest, and no row lies above the line it prints."""
+    record = {"source": "x", "grid": [{"job": "a"}], "fit": {"proposed": {"client": {"finishBase_s": 0.2,
+                                                                                    "stopHaltBase_s": 1.0,
+                                                                                    "stopHaltPerMP_s": 0.01}}},
+              "timings": {"D3": {"rows": [{"width": 4000, "height": 3000, "stopOnly": {"stop_s": 0.9}}]},
+                          "D4": {"rows": [{"width": 4000, "height": 3000, "megapixels": 12.0,
+                                           "stopped": _d4_run(0.88, {"RGB_TONEMAPPED[0]": 0.4}),
+                                           "finished": _d4_run(0.95, {"RGB_TONEMAPPED[0]": 0.3})}]},
+                          "R38": {"rows": [{"width": 5000, "height": 5000, "stopToStopping_s": 2.9}]}}}
+    path = tmp_path / "model.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert vram_spike.main(["halt", str(path)]) == 0
+    written = json.loads(path.read_text(encoding="utf-8"))
+    client = written["fit"]["proposed"]["client"]
+    assert client["finishBase_s"] == 0.2 and written["grid"] == [{"job": "a"}]
+    assert written["timings"]["D5"]["fits"]["stopHalt"]["points"] == 2
+    for mp, seconds in ((12.0, 1.35), (25.0, 2.9)):
+        assert client["stopHaltBase_s"] + client["stopHaltPerMP_s"] * mp >= seconds - 1e-3
+    assert json.loads(capsys.readouterr().out)["lowestLineOverRow"] >= 0.999
 
 
 def test_the_stop_halt_fit_is_a_proposed_client_figure():

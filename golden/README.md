@@ -33,8 +33,9 @@ are added; add your own by appending to `scenes.json`.
 [sweethome3d.com gallery](https://www.sweethome3d.com/gallery.jsp), which states no licence
 for them (site footer: © Space Mushrooms, all rights reserved; some are by community
 authors). They are downloaded for local testing only: **do not commit or redistribute** the
-`.sh3d` files (`golden/scenes/` is git-ignored). Reference renders made from them stay
-internal too.
+`.sh3d` files (`golden/scenes/` is git-ignored). Renders of all seven homes may be
+published: eTeks approved it on 25 Dec 2026, the homes by community authors included
+(`docs/decisions.md`; the announcement's gallery, BL-231). Until then they stayed internal.
 
 ## Local homes
 

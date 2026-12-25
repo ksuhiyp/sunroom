@@ -193,6 +193,20 @@ def test_R41_the_halt_rows_add_each_measured_stop_path_of_R38():
     assert fitted["points"] == 2 and fitted["base"] + 25.0 * fitted["coefficients"]["megapixels"] >= 2.9 - 1e-9
 
 
+def test_R44_the_halt_rows_add_each_measured_stop_of_R43():
+    """Ruling R44 (BL-230): the stops of the 25 Dec re-runs under the reading by size, above R41's line at 22.2 MP, are
+    rows like R38's, after them."""
+    timings = {"D3": {"rows": [{"width": 4000, "height": 3000, "stopOnly": {"stop_s": 0.9}}]},
+               "D4": {"rows": [{"width": 4000, "height": 3000, "megapixels": 12.0,
+                                "stopped": _d4_run(0.88, {"RGB_TONEMAPPED[0]": 0.4}),
+                                "finished": _d4_run(0.95, {"RGB_TONEMAPPED[0]": 0.3})}]},
+               "R38": {"rows": [{"width": 5000, "height": 5000, "stopToStopping_s": 2.5}]},
+               "R43": {"rows": [{"width": 5440, "height": 4080, "stopToStopping_s": 3.353}]}}
+    rows = vram_spike.stop_halt_rows(timings)
+    assert rows == [{"megapixels": 12.0, "seconds": pytest.approx(0.4 + 0.95)},
+                    {"megapixels": 25.0, "seconds": 2.5}, {"megapixels": pytest.approx(22.1952), "seconds": 3.353}]
+
+
 def test_R41_halt_refits_the_record_in_place(tmp_path, capsys):
     """`vram_spike.py halt RECORD` refits `timings.D5.fits.stopHalt` and `fit.proposed.client`'s two halt figures from
     the record's own timings, keeps the rest, and no row lies above the line it prints."""

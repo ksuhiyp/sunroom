@@ -277,7 +277,8 @@ def stop_halt_rows(timings: dict) -> list[dict]:
 
     Then one row per stop of `timings["R38"]["rows"]` (P3-3 Task 6 fix, ruling R38): a stop's whole path as the client
     measured it, `stop` to `stopping` (`stopToStopping_s`), which holds the LuxCore call the stop waited for and `Stop()`
-    together; fit_deadline keeps the slowest row of each size."""
+    together; fit_deadline keeps the slowest row of each size. Then the same for `timings["R43"]["rows"]` (BL-230,
+    ruling R44): the stops measured on renderer 0.13.0 by the re-runs of 25 Dec."""
     steps: dict[float, float] = {}
     stops: dict[float, float] = {}
 
@@ -304,12 +305,12 @@ def stop_halt_rows(timings: dict) -> list[dict]:
             steps[size] = max([steps.get(size, 0.0), *reads])
     rows = [{"megapixels": size, "seconds": steps[size] + stops[size]} for size in sorted(stops) if size in steps]
     return rows + [{"megapixels": at(row["width"], row["height"]), "seconds": float(row["stopToStopping_s"])}
-                   for row in (timings.get("R38") or {}).get("rows", [])]
+                   for key in ("R38", "R43") for row in (timings.get(key) or {}).get("rows", [])]
 
 
 def run_halt(args) -> int:
     """Refits the client's halt deadline in a model record (ruling R41, P3-3 Task 6 fix round 1): stop_halt_rows of
-    its timings (D3, D4 and R38's measured stops) by fit_deadline, written to `timings.D5.fits.stopHalt` and
+    its timings (D3, D4, R38's and R43's measured stops) by fit_deadline, written to `timings.D5.fits.stopHalt` and
     `fit.proposed.client` (rounded as proposed_blocks rounds, the base raised to the next 0.001 s should the rounding put
     a row above the line); the rest of the record is kept. Prints the client's figures and the line over the seconds of
     the row it comes nearest (`lowestLineOverRow`, at least 1)."""

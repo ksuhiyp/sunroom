@@ -1248,3 +1248,32 @@ screenshot.
   at 4096 × 3072, Standard, "Stopping…" came at once; `renderer.log`: `stopping` sent 0.936 s after the stop was seen,
   `Stop()` 0.935 s, the stop taken while a preview was being made, and the stopped images written in 6.1 s. 3.3: the
   saved PNG was 4096 × 3072, byte for byte the job's `final.png`.
+
+### Re-run under the reading by size (25 Dec 2026)
+
+Renderer 0.13.0 as installed, the branch's test and tool, RTX 3070 Ti, one GPU run at a time, no game and no other
+SH3D running. Other programs held 1.6 to 1.85 GiB (more than in the runs above), so the size that fits was mostly
+5440 x 4080 (22.2 MP). Every run is kept under `plugin/build/p3-3-runs/r43-*`.
+
+| Run | Exit | Fits size | Fits stop: `stop` to `stopping` (bar: halt deadline) | 4096 x 3072 stops (bar: TH-05) |
+| --- | --- | --- | --- | --- |
+| `StopLargeWinTest`, 1st (`r43-stoplarge-run1`) | 1, 3 of 4 | 5600 x 4200 | 2.171 s (11.44 s) | 1.331, 1.371 s |
+| `StopLargeWinTest`, 2nd (`r43-stoplarge`) | 0, 4 of 4 | 5440 x 4080 | 2.714 s (11.26 s) | 1.294, 1.124 s |
+| `m3_check.py`, 1st (`r43-m3-default-run1`) | 1 | 5440 x 4080 | 3.320 s (11.26 s) | 1.261, 1.156 s |
+| `m3_check.py`, 2nd (`r43-m3-default`) | 1 | 5440 x 4080 | 3.353 s (11.26 s) | 1.264, 1.206 s |
+| `GpuPhotoWinTest` alone (`r43-GpuPhotoWinTest-rerun`) | 0, 9 of 9 | | | |
+
+- No Stop killed a renderer in any run.
+- `StopLargeWinTest`'s 1st run failed on the GPU memory check, not on a stop's time: 1,721 MiB after the stop against
+  1,605 before the job, over `checks.vramReturnToleranceMB` (100). With no process of ours running, the card's use
+  then read between 1,594 and 1,833 MiB, so other programs' use moved; the render that followed was refused
+  `too-large` for the same reason.
+- Both `m3_check.py` runs: the only problem is `GpuPhotoWinTest`'s `AC_09_1` "the killed renderer is gone", the known
+  flake BL-125. Every other class passed, with `StopLargeWinTest` 4 of 4; the report's fits stop names its bar
+  (`fitsStoppingBar`, "halt deadline") and no check of `summarise` failed. The class passed 9 of 9 alone.
+- **The fits stop now reads above R41's line.** 3.353 s at 22.2 MP is over the 2.81 s that 2.053 + 0.0343 x MP gives,
+  so the kill there is 3.4 times the slowest measured stop, not 4 (BL-230). In the last run it waited for a film read
+  begun 0.46 s earlier, then `Stop()` took 2.06 s.
+- Warm-start stop, 1 s in (BL-218): 2.654, 2.730 and 2.600 s in the runs that recorded it here (2nd
+  `StopLargeWinTest`, the two `m3_check.py` runs).
+

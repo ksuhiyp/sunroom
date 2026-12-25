@@ -791,7 +791,8 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
   fix 2.83 s (below). Ruling R39 kept it a failing measured miss until Suhayb chose the reading; he chose it on 25 Dec
   2026: TH-05 is the bar for `stopping` up to 4096 x 3072 (`checks.stopTh05MaxPixels`); above it the stop is never
   killed, keeps the image and comes within the client's halt deadline, max(TH-05, 4 x (2.053 s + 0.0343 s x MP))
-  (§6), and `StopLargeWinTest` and `m3_check.py` pass on that.
+  (§6), and `StopLargeWinTest` holds it to that. In the re-runs of that day the largest size's stop read up to 3.35 s
+  at 5440 x 4080, above the line the halt deadline is fitted on (BL-230).
   A stop 1 s into a warm start at 1024 x 768 reached `stopping` after 2.2 and 2.4 s (2.25 s after R38): it waits for
   `Start()`, as the design has a Stop while the scene loads or starts wait for it; reading that as outside TH-05 is
   proposed in `docs/requirements/review.md` §16 and waits for Suhayb's OK. `stopping` to

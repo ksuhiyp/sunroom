@@ -904,7 +904,8 @@ job is never killed. TH-05 is the bar for `stopping`; the client kills a rendere
 deadline, the later of TH-05 and 4 × (1.318 s + 0.0304 s × MP): 5.4 s at 1 MP, 6.8 s at 12.6, 9.4 s at 33.9 (the final
 review's ruling R34, `docs/decisions.md`; fitted on the spike's D3 and D4, `timings.D5.fits.stopHalt`). Refitted on 25
 Dec with R38's measured stops (ruling R41, “After ruling R38's fix” below): 4 × (2.053 s + 0.0343 s × MP), 8.3 s at
-1 MP, 9.9 s at 12.6, 11.6 s at 24.9, 13.7 s at 40. A stopped job
+1 MP, 9.9 s at 12.6, 11.6 s at 24.9, 13.7 s at 40. Refitted once more the same day with the re-runs' stops (ruling
+R44, “Refit with the re-runs' stops” below): 4 × (2.761 s + 0.0267 s × MP). A stopped job
 no longer polls its samples before it halts (0.59 to 0.72 s at 27 to 34 MP), and a stop before any status also waits
 for one hung `nvidia-smi` call (`client.nvidiaSmiTimeout_s`, 10 s, ruling R35).
 
@@ -1272,8 +1273,27 @@ SH3D running. Other programs held 1.6 to 1.85 GiB (more than in the runs above),
   flake BL-125. Every other class passed, with `StopLargeWinTest` 4 of 4; the report's fits stop names its bar
   (`fitsStoppingBar`, "halt deadline") and no check of `summarise` failed. The class passed 9 of 9 alone.
 - **The fits stop now reads above R41's line.** 3.353 s at 22.2 MP is over the 2.81 s that 2.053 + 0.0343 x MP gives,
-  so the kill there is 3.4 times the slowest measured stop, not 4 (BL-230). In the last run it waited for a film read
+  so the kill there is 3.4 times the slowest measured stop, not 4 (BL-230; refitted, “Refit with the re-runs' stops” below). In the last run it waited for a film read
   begun 0.46 s earlier, then `Stop()` took 2.06 s.
 - Warm-start stop, 1 s in (BL-218): 2.654, 2.730 and 2.600 s in the runs that recorded it here (2nd
   `StopLargeWinTest`, the two `m3_check.py` runs).
 
+**Refit with the re-runs' stops (ruling R44, BL-230 and BL-125).** `GpuPhotoWinTest`'s `AC_09_1` now waits up to
+[TH-06] for the killed renderer to be gone and records the time (BL-125). The default `m3_check.py` then passed (25
+Dec, `plugin/build/p3-3-runs/r44-m3-default/`, exit 0): the crash was shown in 0.128 s and the killed process was gone
+0.371 s after `taskkill`; the fits stop at 5440 x 4080 read 3.306 s (halt deadline 11.26 s then), the 4096 x 3072 stops
+1.159 and 1.218 s. The halt line was then refitted with the 15 stops of the five runs since R38's fix (`timings.R43`:
+`r43-stoplarge-run1`, `r43-stoplarge`, `r43-m3-default-run1`, `r43-m3-default`, `r44-m3-default`; the fits-size stop and
+the two 4096 x 3072 stops of each), by R41's method: **2.761 s + 0.0267 s × MP** (were 2.053 and 0.0343; 33 rows at 7
+sizes, the base raised 1.091 s, the line over the nearest row 1.0002). The kill after `rendering` (× 4):
+
+| Image | R41 | R44 | Slowest stop measured there |
+| --- | --- | --- | --- |
+| 1 MP | 8.3 s | 11.2 s | not measured as a halt row |
+| 4096 x 3072, 12.6 MP | 9.9 s | 12.4 s | 1.426 s |
+| 5440 x 4080, 22.2 MP | 11.3 s | 13.4 s | 3.353 s (4.0 times; R41: 3.4) |
+| 5760 x 4320, 24.9 MP | 11.6 s | 13.7 s | 2.906 s |
+| 40 MP | 13.7 s | 15.3 s | none measured |
+
+The stop at 3.353 s at 22.2 MP now has the margin of 4. No Windows run was repeated after the refit: the bars move only
+where rows were measured, and the runs above were judged against the older line.

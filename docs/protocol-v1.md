@@ -571,15 +571,15 @@ running job.
   halt is finished work: its denoise and writes run on the CPU, slower on a slower PC, and a kill would lose the image
   and the kept scene). A `stopWithin_s` that is not a positive number counts as absent. With the figures of 24 Dec
   2026, a stop before any status of a 10 MiB package at 1024 × 768 waits 17.1 s, of a 100 MiB one at 4096 × 3072
-  35.9 s (each 10 s of it the `nvidia-smi` wait); with the halt fit of 25 Dec 2026 (ruling R41), the halt deadline is
-  8.3 s at 1024 × 768 (and at any size up to 1 MP), 9.9 s at 4096 × 3072, 11.0 s at 5248 × 3936, 11.6 s at 5760 ×
-  4320, 12.9 s at 6720 × 5040 and 13.7 s at 40 MP; the finish deadline is 4.3 s at 1024 × 768 and 55.1 s at 4096 ×
-  3072. The halt fit (`stopHaltBase_s` 2.053, `stopHaltPerMP_s` 0.0343; R34's of 24 Dec were 1.318 and 0.0304, and
-  R38's measured stops lay above that line) is `render-core/tools/vram_spike.py`'s (`vram_spike.py halt`), on the
+  35.9 s (each 10 s of it the `nvidia-smi` wait); with the halt fit of 25 Dec 2026 (ruling R44), the halt deadline is
+  11.1 s at 1024 × 768 (11.2 s at 1 MP), 12.4 s at 4096 × 3072, 13.3 s at 5248 × 3936, 13.7 s at 5760 ×
+  4320, 14.7 s at 6720 × 5040 and 15.3 s at 40 MP; the finish deadline is 4.3 s at 1024 × 768 and 55.1 s at 4096 ×
+  3072. The halt fit (`stopHaltBase_s` 2.761, `stopHaltPerMP_s` 0.0267; R41's of 25 Dec were 2.053 and 0.0343, R34's of
+  24 Dec 1.318 and 0.0304, and measured stops lay above both earlier lines) is `render-core/tools/vram_spike.py`'s (`vram_spike.py halt`), on the
   slowest step the render loop cannot leave plus the slowest `Stop()` at 12.6, 20.7, 27.1 and 33.9 MP (1.36 to 2.06 s)
-  and R38's whole stops, `stop` to `stopping`, at 23.5 and 24.9 MP (up to 2.444 and 2.906 s), the base raised so no row
-  lies above the line (`config/settings-ledger.json`, the `client` record): at 24.9 MP the kill is 4.0 times the
-  slowest stop measured there. `bye` keeps
+  R38's whole stops, `stop` to `stopping`, at 23.5 and 24.9 MP (up to 2.444 and 2.906 s), and those of the re-runs of
+  25 Dec at 12.6, 22.2 and 23.5 MP (up to 3.353 s at 22.2 MP), the base raised so no row lies above the line
+  (`config/settings-ledger.json`, the `client` record): at 22.2 MP the kill is 4.0 times the slowest stop measured there. `bye` keeps
   TH-05 (“Cold first run” below).
 - **A stopped render is not denoised (R17).** `final.exr` and `final.npz` are the raw film at the moment of the stop
   (not denoised), `final.png` is that film toned as the previews are (no OIDN), and `notes` contains `stopped: not
@@ -790,9 +790,10 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
   largest size that fits (5760 x 4320 and 5600 x 4200): **2.364 and 2.444 s, over TH-05**, with no kill; after R38's
   fix 2.83 s (below). Ruling R39 kept it a failing measured miss until Suhayb chose the reading; he chose it on 25 Dec
   2026: TH-05 is the bar for `stopping` up to 4096 x 3072 (`checks.stopTh05MaxPixels`); above it the stop is never
-  killed, keeps the image and comes within the client's halt deadline, max(TH-05, 4 x (2.053 s + 0.0343 s x MP))
+  killed, keeps the image and comes within the client's halt deadline, max(TH-05, 4 x (2.761 s + 0.0267 s x MP))
   (§6), and `StopLargeWinTest` holds it to that. In the re-runs of that day the largest size's stop read up to 3.35 s
-  at 5440 x 4080, above the line the halt deadline is fitted on (BL-230).
+  at 5440 x 4080, above the line the halt deadline was then fitted on; it was refitted with those stops the same day
+  (ruling R44, BL-230).
   A stop 1 s into a warm start at 1024 x 768 reached `stopping` after 2.2 and 2.4 s (2.25 s after R38): it waits for
   `Start()`, as the design has a Stop while the scene loads or starts wait for it; reading that as outside TH-05 is
   proposed in `docs/requirements/review.md` §16 and waits for Suhayb's OK. `stopping` to

@@ -902,7 +902,9 @@ nothing. Previews are written off the render loop, so they no longer hold up a S
 with its own deadline, which grows with the home and the image; the first status carries `stopWithin_s`, and a finishing
 job is never killed. TH-05 is the bar for `stopping`; the client kills a renderer that said `rendering` only at its halt
 deadline, the later of TH-05 and 4 × (1.318 s + 0.0304 s × MP): 5.4 s at 1 MP, 6.8 s at 12.6, 9.4 s at 33.9 (the final
-review's ruling R34, `docs/decisions.md`; fitted on the spike's D3 and D4, `timings.D5.fits.stopHalt`). A stopped job
+review's ruling R34, `docs/decisions.md`; fitted on the spike's D3 and D4, `timings.D5.fits.stopHalt`). Refitted on 25
+Dec with R38's measured stops (ruling R41, “After ruling R38's fix” below): 4 × (2.053 s + 0.0343 s × MP), 8.3 s at
+1 MP, 9.9 s at 12.6, 11.6 s at 24.9, 13.7 s at 40. A stopped job
 no longer polls its samples before it halts (0.59 to 0.72 s at 27 to 34 MP), and a stop before any status also waits
 for one hung `nvidia-smi` call (`client.nvidiaSmiTimeout_s`, 10 s, ruling R35).
 
@@ -936,8 +938,9 @@ GPU was read four times with `nvidia-smi`; the figure given is the highest readi
 
 Run twice: alone on 24 Dec (654 s, in use before 1,318 MiB) and inside `m3_check.py` on 25 Dec (706 s). Both times 3 of
 4 tests passed and the stop at the largest size that fits **missed TH-05** (2 s). No job was killed, and every job ran on
-the same renderer process. The miss is sent back to the stop path; these figures are from before any fix (after ruling
-R38's: “After ruling R38's fix” below).
+the same renderer process. These figures are from before any fix; after ruling R38's fix it still misses (2.83 s), and
+by ruling R39 it stays a measured miss, failing on purpose, until Suhayb chooses how the bar is read (“After ruling
+R38's fix” below).
 
 | Stop | `stop` to `stopping`, run 1 / run 2 | `stopping` to `done` | GPU memory back (before / after, MiB; time after `stopping`) |
 | --- | --- | --- | --- |
@@ -948,8 +951,8 @@ R38's: “After ruling R38's fix” below).
 - The fitting size comes from the refusal of 16384 x 12288: run 1 needs 40,546 MB, 6,656 free, 1,337 used by others,
   fits 5760 x 4320; run 2 the same need, 6,400 free, 1,390 others, fits 5600 x 4200. The next render reused the kept
   home both times (`sceneReused` true).
-- Renderer's peak working set at the fitting size: 19.9 GB (run 1) and 19.0 GB (run 2), reached before the stop; the
-  peak sampled during the stopped write was 15.0 and 14.2 GB. No run reported the PC's free memory.
+- Renderer's peak working set at the fitting size: 19.9 GB (run 1) and 19.0 GB (run 2), in 10^9 bytes (18.5 and 17.7
+  GiB), reached before the stop; the peak sampled during the stopped write was 15.0 and 14.2 GB (14.0 and 13.2 GiB). No run reported the PC's free memory.
 - Predicted against measured GPU memory: 6,036 against 5,982 MB at 5760 x 4320; 3,673 against 3,628 MB at 4096 x 3072.
 - BL-025, Alps Hotel at 1024 x 768, stops at 0.2, 1 and 3 s after a job's first status: never killed, and the renders on
   the kept home reused it. A stopped load ended in 0.21 to 0.87 s and did not keep the home. A stop during a warm start
@@ -1063,7 +1066,9 @@ to 2.9 s together, and `Stop()` alone 1.62 to 1.95 s, which leaves at most 0.38 
 progress. Twice of three, as Python handed the GIL on, the renderer took the stop only after the film read that followed
 the poll. A stop that comes while the worker makes a preview (22 to 24 s of each 24 to 26 s cycle at this size) meets TH-05. After the
 fix the first preview at 5760 x 4320 took 24.1 to 26.3 s from its poll to its frame (six runs); the first frame still
-came 111 to 120 s after the job began, its poll at 87.3 to 95.2 s.
+came 111 to 120 s after the job began, its poll at 87.3 to 95.2 s. The polls at 5760 x 4320 after the fix, from
+renderer.log's `previews:` lines of these six stops: 74 to 80 a job, 0.79 to 0.82 s on average, the longest 0.98 to
+1.09 s.
 
 **`StopLargeWinTest`** after the fix: exit 1 in 470 s, 3 of 4, the stop at the largest size that fits missing TH-05
 (**2.83 s**, 5760 x 4320; above); no job killed, one renderer process throughout, the next render reused the home. At
@@ -1085,6 +1090,31 @@ Start() begun at 1.213 s; Stop() 0.108 s`), which R38 does not change.
 - `m3_check.py --golden`: exit 0, no problem; largest gaps Example7 **0.928 s** (1.04 before), Modern flat 0.747 (0.81),
   Tiny flat 0.944 (0.93), Alps Hotel 0.629 (0.65); every second render reused the scene. The margin under TH-04 stays
   thin, as §9 of the protocol says.
+
+**What stays failing, by ruling R39 (25 Dec).** The coordinator ruled on R38's report: AC-06-1's fix stands, and AC-07-1
+at the largest size that fits stays a measured miss against TH-05, neither loosened nor hidden. `StopLargeWinTest`'s
+fits-size assertion (2.83 s after the fix) and so `m3_check.py`'s default run stay failing, exit 1, on purpose. Poll and
+`Stop()` at 24.9 MP take 2.5 to 2.9 s together, and the poll cannot be dropped (it makes the next preview's film), nor
+can `stopping` come before `Stop()`. The choice goes to Suhayb: (a) TH-05 for `stopping` holds up to a measured size, and
+above it the bar is read from the halt fit; (b) GPU Photo caps the size where the stop meets TH-05; or (c) a later spike
+on LuxCore's `Pause()` before `Stop()`. Not taken: a 1 ms GIL release before each LuxCore call, which would let a stop
+through between two calls and save at most one film read (0.30 to 0.36 s), not enough for the bar; it goes to the
+backlog with the thin TH-04 margin (`docs/decisions.md`, 25 Dec). The stop during a warm start (2.227 and 2.386 s
+before, 2.253 s after) is not a regression: it waits for `Start()` by the design's rule that “a Stop while the scene
+loads or starts waits for it”, and it goes to Suhayb with the AC-07-1 question (the backlog item comes at Task 15).
+
+**The halt deadline refitted (ruling R41).** R38's whole stops at 23.5 to 24.9 MP, 2.18 to 2.91 s from `stop` to
+`stopping`, lay above R34's line (2.074 s at 24.9 MP), so a Stop at the largest size had 2.9 times its time before the
+kill, not 4. `render-core/tools/vram_spike.py halt docs/audit/p3-3-vram-model.json` refits the line by R34's method on
+the spike's D3 and D4 rows and these 14 stops (`timings.R38`, from this table and the `StopLargeWinTest` one): 2.053 s
++ 0.0343 s × MP, the base raised 0.748 s so no row lies above it. The client's kill after `rendering` (× 4):
+
+| Image | R34 (24 Dec) | R41 (25 Dec) | Slowest stop measured there | Kill over it |
+| --- | --- | --- | --- | --- |
+| 1 MP | 5.4 s | 8.3 s | not measured as a halt row | — |
+| 4096 x 3072, 12.6 MP | 6.8 s | 9.9 s | 1.426 s (`StopLargeWinTest`, 24 Dec; D4's halt row 1.356 s) | 7.0 times |
+| 5760 x 4320, 24.9 MP | 8.3 s | 11.6 s | 2.906 s (R38's A/B run 1) | 4.0 times (R34: 2.9) |
+| 40 MP | 10.1 s | 13.7 s | none measured | — |
 
 ## Suhayb's checklist (P3-3)
 

@@ -178,14 +178,19 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
   writes `final.npz` and `final.png` from the copy (not denoised, §6), and ends `done` with `stopped` true. No `frame`
   follows it. It comes after `rendering`, or after `preparing-gpu` when the stop came once the kernels were compiled but
   before the first pass finished (the session had started). It is meant to come within TH-05 of the `stop` (the bar,
-  AC-07-1): the render loop sees a stop within 0.1 s, or once the step it is in returns: a film output read when it is
-  copying a preview's outputs (0.6 s at most measured, the PREVIEW pipeline at 33.9 MP) or a poll of the session's
-  samples (`UpdateStats`: 0.59 to 0.72 s at 27 to 34 MP, D4); it then halts the session at once, keeping the samples of
-  its last poll (since the P3-3 final review, 24 Dec 2026, ruling R34: it no longer polls again first), `Stop()` taking
-  0.8 to 0.93 s at 12.6 MP and at most 1.44 s at any size measured, on the Windows PC (`docs/phase3-log.md` D3 and D4).
-  At the largest sizes the check allows, a stop that comes just as such a step begins can bring these to about TH-05,
-  so the client does not kill the renderer at TH-05 but at its halt deadline, which grows with the image (§6, “The
-  client's deadlines”). What follows `stopping` grows with the image (the client's deadline: `client.finishBase_s` +
+  AC-07-1): the render loop sees a stop within 0.1 s, or once the LuxCore call it is in returns (pyluxcore holds the GIL
+  through it, so the renderer cannot even read the `stop` meanwhile; now and then it is taken only after the next call,
+  §6): a film output read when it is copying a preview's outputs (0.30 to 0.36 s at 24.9 MP, 0.6 s at most at 33.9 MP,
+  the PREVIEW pipeline) or a poll of the session's samples (`UpdateStats`: 0.59 to 0.72 s at 27 to 34 MP, D4; 0.77 to
+  1.09 s at 23.5 to 24.9 MP, ruling R38); while the preview worker makes a preview the loop makes no LuxCore call (R38).
+  It then halts the session at once, keeping the samples of its last poll (since the P3-3 final review, 24 Dec 2026,
+  ruling R34: it no longer polls again first), `Stop()` taking 0.8 to 0.93 s at 12.6 MP and 1.28 to 1.44 s at 20.7 to
+  33.9 MP in the spike (D3, D4), and 1.50 to 1.68 s at 23.5 MP and 1.62 to 1.95 s at 24.9 MP in R38's runs, on the
+  Windows PC (`docs/phase3-log.md`, D3, D4 and “After ruling R38's fix”). So at the largest sizes the check allows a stop
+  that lands in such a call misses TH-05 (2.2 to 2.9 s at 23.5 to 24.9 MP, §9; a measured miss, ruling R39, whose
+  reading of the bar Suhayb chooses), and one that comes while the worker makes a preview meets it with `Stop()` alone
+  (1.62 to 1.75 s). The client therefore kills the renderer not at TH-05 but at its halt deadline, which grows with the
+  image (§6, “The client's deadlines”). What follows `stopping` grows with the image (the client's deadline: `client.finishBase_s` +
   `client.finishPerMP_s` × megapixels, times its margin).
 - `finishing` (Phase 3 Plan 3, BL-028): sent once, when rendering reached its halt on its own (the sample halt or the time
   halt), after the job's last `frame` and before denoising and the final writes; then `done` with `stopped` false. A
@@ -565,11 +570,15 @@ running job.
   halt is finished work: its denoise and writes run on the CPU, slower on a slower PC, and a kill would lose the image
   and the kept scene). A `stopWithin_s` that is not a positive number counts as absent. With the figures of 24 Dec
   2026, a stop before any status of a 10 MiB package at 1024 × 768 waits 17.1 s, of a 100 MiB one at 4096 × 3072
-  35.9 s (each 10 s of it the `nvidia-smi` wait); the halt deadline is 5.4 s at 1024 × 768 (and at any size up to
-  1 MP), 6.8 s at 4096 × 3072, 7.8 s at 5248 × 3936, 9.4 s at 6720 × 5040 and 10.1 s at 40 MP; the finish deadline is
-  4.3 s at 1024 × 768 and 55.1 s at 4096 × 3072. The halt fit (`stopHaltBase_s` 1.318, `stopHaltPerMP_s` 0.0304) is
-  `render-core/tools/vram_spike.py`'s, on the slowest step the render loop cannot leave plus the slowest `Stop()` at
-  12.6, 20.7, 27.1 and 33.9 MP (1.36 to 2.06 s; `config/settings-ledger.json`, the `client` record). `bye` keeps
+  35.9 s (each 10 s of it the `nvidia-smi` wait); with the halt fit of 25 Dec 2026 (ruling R41), the halt deadline is
+  8.3 s at 1024 × 768 (and at any size up to 1 MP), 9.9 s at 4096 × 3072, 11.0 s at 5248 × 3936, 11.6 s at 5760 ×
+  4320, 12.9 s at 6720 × 5040 and 13.7 s at 40 MP; the finish deadline is 4.3 s at 1024 × 768 and 55.1 s at 4096 ×
+  3072. The halt fit (`stopHaltBase_s` 2.053, `stopHaltPerMP_s` 0.0343; R34's of 24 Dec were 1.318 and 0.0304, and
+  R38's measured stops lay above that line) is `render-core/tools/vram_spike.py`'s (`vram_spike.py halt`), on the
+  slowest step the render loop cannot leave plus the slowest `Stop()` at 12.6, 20.7, 27.1 and 33.9 MP (1.36 to 2.06 s)
+  and R38's whole stops, `stop` to `stopping`, at 23.5 and 24.9 MP (up to 2.444 and 2.906 s), the base raised so no row
+  lies above the line (`config/settings-ledger.json`, the `client` record): at 24.9 MP the kill is 4.0 times the
+  slowest stop measured there. `bye` keeps
   TH-05 (“Cold first run” below).
 - **A stopped render is not denoised (R17).** `final.exr` and `final.npz` are the raw film at the moment of the stop
   (not denoised), `final.png` is that film toned as the previews are (no OIDN), and `notes` contains `stopped: not
@@ -777,16 +786,23 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
   `RendererClientWinTest`, 0.74 s in `win_e2e.py` and 0.63 to 0.94 s on the golden homes (Example7 0.928 s).
 - **Stop and finish at large sizes** (renderer 0.13.0, RTX 3070 Ti, 24 and 25 Dec 2026, two runs each;
   `docs/phase3-log.md`, “P3-3” → “Windows results”). `stop` to `stopping` at 4096 x 3072: 0.90 to 1.43 s; at the
-  largest size that fits (5760 x 4320 and 5600 x 4200): **2.364 and 2.444 s, over TH-05**, with no kill (sent back to
-  the stop path). A stop 1 s into a warm start at 1024 x 768 reached `stopping` after 2.2 and 2.4 s. `stopping` to
+  largest size that fits (5760 x 4320 and 5600 x 4200): **2.364 and 2.444 s, over TH-05**, with no kill; after R38's
+  fix 2.83 s (below). The miss stays measured and failing, by ruling R39: `StopLargeWinTest`'s fits-size assertion and
+  `m3_check.py`'s default run fail on purpose until Suhayb chooses how the bar is read (TH-05 up to a measured size and
+  the halt fit above it, a size cap where the stop meets TH-05, or a later spike on LuxCore's `Pause()` before `Stop()`).
+  A stop 1 s into a warm start at 1024 x 768 reached `stopping` after 2.2 and 2.4 s (2.25 s after R38): it waits for
+  `Start()`, as the design has a Stop while the scene loads or starts wait for it, and goes to Suhayb with the same
+  question. `stopping` to
   `done`: 11.7 to 13.0 s at 4096 x 3072, 23.3 and 23.9 s at the largest size, about 0.5 s at 1024 x 768. GPU memory
   was back within 100 MB of its level before the job 1.0 to 2.2 s after `stopping`. Draft at 4096 x 3072 reaches its
   30 s halt before any preview (no `frame`, `samples` 0; `finishing` about 48 s after the job began, `done` 31 s later);
   Standard's first `frame` there came 90 s after the renderer started.
   Where the largest size's stop goes (ruling R38, 25 Dec, renderer.log's `stop:` lines; `docs/phase3-log.md`, “After
-  ruling R38's fix”): a preview at that size cannot be made within TH-04, so the next one's poll (it merges the film,
-  0.8 to 1.07 s at 23.5 to 24.9 MP) begins within 0.1 s of each frame, and a stop sent just after a frame, as the test
-  sends it, lands in it. The renderer takes the stop when the poll returns, or after the film read that follows it (0.30
+  ruling R38's fix”): a preview at that size cannot be made within TH-04, so the next one's poll (it merges the film)
+  begins within 0.1 s of each frame, and a stop sent just after a frame, as the test sends it, lands in it. The polls
+  the stops waited for before the fix took 0.77 to 0.89 s at 23.5 MP and 0.94 to 1.04 s at 24.9 MP (the temporary
+  timing lines); after it, renderer.log's `previews:` lines of the six stops at 24.9 MP give 74 to 80 polls a job, 0.79
+  to 0.82 s on average, the longest 0.98 to 1.09 s. The renderer takes the stop when the poll returns, or after the film read that follows it (0.30
   to 0.36 s), 0.58 to 1.10 s after it was sent; then `Stop()` takes 1.50 to 1.68 s at 23.5 MP and 1.62 to 1.95 s at
   24.9 MP (the spike's D3 and D4: 1.28 to 1.44 s at 20.7 to 33.9 MP). So such a stop reaches `stopping` after 2.2 to
   2.9 s (since R38: 2.53, 2.76 and 2.83 s at 5760 x 4320), and one sent while the worker makes a preview, most of each

@@ -375,7 +375,7 @@ class PointsOfViewDialogWinTest {
           QualityMemory.inMemory());
       PointsOfViewController controller = new PointsOfViewController(home, homeController.getVersion(), "wintest",
           new HelloOnly(), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG,
-          LABELS, (image, target, panorama) -> ImageSaver.save(image, target, CONFIG, panorama), built);
+          LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), built);
       built.attach(controller);
       return built;
     });
@@ -487,13 +487,13 @@ class PointsOfViewDialogWinTest {
   }
 
   /**
-   * A renderer that answers its hello at once, as a renderer 0.12.0 on the test machine's GPU would, and starts
+   * A renderer that answers its hello at once, as a renderer 0.13.0 on the test machine's GPU would, and starts
    * nothing: no process, no job. These tests never click Render….
    */
   private static final class HelloOnly implements Renderer {
     @Override
     public CompletableFuture<Hello> hello() {
-      return CompletableFuture.completedFuture(new Hello(1, "0.12.0", "2.10.1",
+      return CompletableFuture.completedFuture(new Hello(1, "0.13.0", "2.10.1",
           Collections.singletonList(new Device(GPU, 8191, "621.47")), true, Collections.<String>emptyList()));
     }
 

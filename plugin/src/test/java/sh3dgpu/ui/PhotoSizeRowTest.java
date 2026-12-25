@@ -175,6 +175,23 @@ class PhotoSizeRowTest {
     assertEquals(1024, (int) onEdt(() -> home.getEnvironment().getPhotoWidth()));
   }
 
+  @Test
+  void showProblemShowsAndHidesTheLine() throws Exception {
+    onEdt(() -> {
+      PhotoSizeRow row = new PhotoSizeRow(home(AspectRatio.RATIO_16_9), null, LABELS);
+      assertFalse(row.problemLine().isVisible(), "hidden until there is a problem");
+
+      row.showProblem("Too large for this GPU");
+      assertTrue(row.problemLine().isVisible());
+      assertEquals("Too large for this GPU", row.problemLine().getText());
+
+      row.showProblem(null);
+      assertFalse(row.problemLine().isVisible());
+      row.close();
+      return null;
+    });
+  }
+
   /** A home whose stored photo is 1024 x 700 with these proportions. */
   private static Home home(AspectRatio proportions) {
     Home home = new Home();

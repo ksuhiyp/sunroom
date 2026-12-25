@@ -75,6 +75,7 @@ import sh3dgpu.support.SupportFile;
  * "GPU Photo — Sunroom". From top to bottom: the device line, with Support file… at its right (R7: it opens a
  * {@link SupportWindow}, which writes the support zip; always on, as it is most wanted when the renderer is not); the
  * size, the Proportions list and, when the camera's lens changes it, the size the image gets; a line saying so when
+ * the size cannot fit on the GPU, naming one that does, with Render off meanwhile (AC-09-3); a line saying so when
  * the lens is the Fisheye, the one lens not rendered yet (the view is rendered with the Default lens); the date and
  * time; Draft, Standard, High, Custom (a time in minutes, 1 to 120, in a spinner that is on only with Custom) and
  * Ceiling lights; the preview, scaled to fit; Brightness: a slider from -3 to +3 EV in thirds, its value and Auto (back
@@ -102,7 +103,9 @@ import sh3dgpu.support.SupportFile;
  * dialog never replaces by the lens's own (it has no lens picker; Create photo would, PhotoController:194-198). The
  * size and the Proportions list are a {@link PhotoSizeRow}, which the batch window shares; the date and time, the lens
  * and the cameras are the dialog's own. Quality and Ceiling lights are never written. Save… asks for a PNG or JPEG
- * file and writes it with {@link ImageSaver} on a thread of its own; a failure is shown as a plain message. Use SH3D
+ * file and writes the renderer's full-size file of the image shown ({@link GpuPhotoController#savedImage},
+ * {@link ImageSaver#saveFile}) on a thread of its own, the Brightness row off meanwhile; a failure is shown as a plain
+ * message. The preview gives the controller its size, which images are held at (BL-030). Use SH3D
  * photo… opens SH3D's own photo dialog (SunFlow). A {@link Timer} calls {@link GpuPhotoController#tick()} each second.
  * Closing the dialog (Close, Escape, the window's close box, its owner closing, or {@link #close()} when the home
  * closes) closes the controller, which stops a running job (Review Focus 1).
@@ -189,6 +192,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
 
   private GpuPhotoController controller;
   private boolean closed;
+  /** The last state offered Render (a usable renderer, free, no job). */
+  private boolean renderOffered;
   /** Whether the controller offers Save (no job runs and there is an image). */
   private boolean saveOffered;
   /** A save runs on its thread: Save is off until it ends. */
@@ -313,6 +318,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       throw new IllegalStateException("The dialog already has its controller");
     }
     controller = Objects.requireNonNull(attached, "controller");
+    preview.onDisplaySize(controller::setDisplaySize);   // images are decoded for the preview's size (BL-030)
     if (!closed) {
       ticker.start();
     }
@@ -328,7 +334,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     deviceLine.setText(state.deviceLine());
     deviceLine.setToolTipText(state.deviceLine());
     renderButton.setText(state.renderLabel());
-    renderButton.setEnabled(state.renderEnabled());
+    renderOffered = state.renderEnabled();
+    showSizeProblem();
     renderButton.setToolTipText(state.busyElsewhere() != null ? state.statusLine() : null);
     stopButton.setEnabled(state.stopEnabled());
     saveOffered = state.saveEnabled();
@@ -349,8 +356,9 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     } finally {
       showingBrightness = false;
     }
-    brightness.setEnabled(state.exposureEnabled());
-    autoButton.setEnabled(state.exposureEnabled());
+    // Off while a save reads final.png: a re-tone could not replace it meanwhile (protocol section 7).
+    brightness.setEnabled(state.exposureEnabled() && !saving);
+    autoButton.setEnabled(state.exposureEnabled() && !saving);
     brightnessValue.setText(text(Key.BRIGHTNESS_VALUE, signedEv(state.exposureEv())));
     String said = state.message() != null ? state.message() : "";
     if (!said.equals(message.getText())) {   // unlike a label, a text area replaces its text even when it is the same
@@ -398,10 +406,11 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     addRow(content, 1, sizeLabel, row(sizeRow.widthSpinner(), new JLabel(text(Key.SIZE_TIMES)),
         sizeRow.heightSpinner(), new JLabel(text(Key.SIZE_UNIT)), Box.createHorizontalStrut(GAP), proportionsLabel,
         sizeRow.proportionsList(), lensSize));
-    addWide(content, 2, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 2, sizeRow.problemLine(), GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 3, lensNotYet, GridBagConstraints.HORIZONTAL, 0);
     JLabel dateTimeLabel = new JLabel(text(Key.DATE_TIME_LABEL));
     dateTimeLabel.setLabelFor(dateSpinner);
-    addRow(content, 3, dateTimeLabel, row(dateSpinner, timeSpinner));
+    addRow(content, 4, dateTimeLabel, row(dateSpinner, timeSpinner));
     JLabel minutesLabel = new JLabel(text(Key.CUSTOM_MINUTES));
     minutesLabel.setLabelFor(minutesSpinner);
     List<Component> qualityRow = new ArrayList<Component>(qualityButtons.values());
@@ -409,12 +418,12 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     qualityRow.add(minutesLabel);
     qualityRow.add(Box.createHorizontalStrut(3 * GAP));   // the box apart from the presets, as in the spec's mock
     qualityRow.add(ceilingLightsBox);
-    addRow(content, 4, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
-    addWide(content, 5, preview, GridBagConstraints.BOTH, 1);
+    addRow(content, 5, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
+    addWide(content, 6, preview, GridBagConstraints.BOTH, 1);
     JLabel brightnessLabel = new JLabel(text(Key.BRIGHTNESS_LABEL));
     brightnessLabel.setLabelFor(brightness);
-    addRow(content, 6, brightnessLabel, row(brightness, brightnessValue, autoButton));
-    addWide(content, 7, statusLine, GridBagConstraints.HORIZONTAL, 0);
+    addRow(content, 7, brightnessLabel, row(brightness, brightnessValue, autoButton));
+    addWide(content, 8, statusLine, GridBagConstraints.HORIZONTAL, 0);
     JPanel progressRow = new JPanel(new GridBagLayout());
     GridBagConstraints bar = new GridBagConstraints();
     bar.weightx = 1;
@@ -425,8 +434,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       next.insets = new Insets(0, 2 * GAP, 0, 0);
       progressRow.add(figure, next);
     }
-    addWide(content, 8, progressRow, GridBagConstraints.HORIZONTAL, 0);
-    addWide(content, 9, message, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 9, progressRow, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 10, message, GridBagConstraints.HORIZONTAL, 0);
     JPanel buttons = new JPanel();
     buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
     buttons.add(renderButton);
@@ -439,7 +448,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     buttons.add(useSh3dPhotoButton);
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(closeButton);
-    addWide(content, 10, buttons, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 11, buttons, GridBagConstraints.HORIZONTAL, 0);
     return content;
   }
 
@@ -706,10 +715,18 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
       lensNotYet.setVisible(!notYet.isEmpty());   // hidden, its row has no height: no blank gap under Size (F2)
       getRootPane().revalidate();
     }
+    showSizeProblem();   // the size or the lens may have changed
+  }
+
+  /** Shows why the size cannot be rendered on this GPU, if it cannot, and keeps Render off meanwhile (AC-09-3). */
+  private void showSizeProblem() {
+    String problem = controller != null ? controller.sizeProblem(sizeRow.width(), sizeRow.height()) : null;
+    sizeRow.showProblem(problem);
+    renderButton.setEnabled(renderOffered && problem == null);
   }
 
   private void chooseAndSave() {
-    if (controller == null || controller.image() == null || saving) {
+    if (controller == null || controller.savedImage() == null || saving) {
       return;
     }
     JFileChooser chooser = new JFileChooser(lastSaveFolder);
@@ -737,28 +754,31 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   }
 
   /**
-   * Saves the controller's image to {@code target} on a thread of its own ({@link ImageSaver} blocks); a failure is
-   * shown as a plain message. Save is off meanwhile.
+   * Saves the image shown to {@code target} on a thread of its own ({@link ImageSaver} blocks), from the renderer's
+   * full-size file of it ({@link GpuPhotoController#savedImage}, BL-030); a failure is shown as a plain message. Save
+   * and the Brightness row are off meanwhile.
    *
    * @return completes when the file is written, or with the failure
    */
   CompletableFuture<Path> saveTo(Path target) {
     CompletableFuture<Path> saved = new CompletableFuture<Path>();
-    BufferedImage image = controller != null ? controller.image() : null;
-    if (image == null) {
+    Path file = controller != null ? controller.savedImage() : null;
+    if (file == null) {
       saved.completeExceptionally(new IllegalStateException("There is no image to save"));
       return saved;
     }
     boolean panorama = controller.imageIsPanorama();   // the image's own job's lens, read with the image (AC-16-2)
     saving = true;
     saveButton.setEnabled(false);
+    brightness.setEnabled(false);
+    autoButton.setEnabled(false);
     Thread thread = new Thread(() -> {
       Throwable failure = null;
       try {
-        ImageSaver.save(image, target, config, panorama);   // the image is never drawn into once shown (ViewState)
+        ImageSaver.saveFile(file, target, config, panorama);
       } catch (Throwable thrown) {   // out of memory included: it must reach the user
         failure = thrown;
-        if (thrown instanceof IOException) {   // a file open elsewhere, a full disk: the user is told; one line
+        if (thrown instanceof IOException && !ImageSaver.outOfMemory(thrown)) {   // a full disk: told; one line
           PluginLog.session().line("GPU Photo could not save the image to " + target + ": "
               + PluginLog.describe(thrown));
         } else {
@@ -781,10 +801,15 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private void saveEnded(Path target, Throwable failure) {
     saving = false;
     saveButton.setEnabled(!closed && saveOffered);
+    boolean exposure = !closed && lastState != null && lastState.exposureEnabled();
+    brightness.setEnabled(exposure);
+    autoButton.setEnabled(exposure);
     if (failure != null) {
-      // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly.
-      JOptionPane.showMessageDialog(closed ? getOwner() : this, text(Key.SAVE_FAILED, target.toString(),
-          PluginLog.describe(failure)), getTitle(), JOptionPane.ERROR_MESSAGE);
+      // A file open in another program on Windows, a full disk, a folder that cannot be written: said plainly; Sweet
+      // Home 3D out of memory making a JPEG says to save as PNG (BL-030).
+      String said = ImageSaver.outOfMemory(failure) ? text(Key.SAVE_OUT_OF_MEMORY)
+          : text(Key.SAVE_FAILED, target.toString(), PluginLog.describe(failure));
+      JOptionPane.showMessageDialog(closed ? getOwner() : this, said, getTitle(), JOptionPane.ERROR_MESSAGE);
     }
   }
 
@@ -1080,6 +1105,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String JPEG_FILES = add("jpegFiles");
     static final String REPLACE = add("replace");
     static final String SAVE_FAILED = add("saveFailed");
+    static final String SAVE_OUT_OF_MEMORY = add("saveOutOfMemory");
     /** The controller's name for a home never saved: the file name Save… suggests for it. */
     static final String UNSAVED_HOME = add("unsavedHome");
 

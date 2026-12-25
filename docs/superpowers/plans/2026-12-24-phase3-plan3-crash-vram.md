@@ -25,7 +25,11 @@ AC-09-3, AC-22-2 (`docs/requirements/review.md`). Thresholds TH-05 (2 s), TH-06 
 **Status:** written 24 Dec 2026 from the approved design; approved by Suhayb on 24 Dec 2026 ("Start the plan");
 executing. Execution: subagent-driven, on
 branch `p3-3-crash-vram` in its own worktree; merge only on Suhayb's OK. **Task 1 is a stop point** (its criterion
-below): no later task starts until its figures pass or Suhayb rules.
+below): no later task starts until its figures pass or Suhayb rules. **Rulings at the stop point (Suhayb, 24 Dec
+2026):** the spike's fit over-asked by 565 to 665 MiB on every job at the card's own task count, all of it the reserve
+share for cards that run twice the tasks (+464 MiB); he kept the margin (`reserveMB` 128, `reserveShare` 0.06). The
+start-stop deadline lacked texture memory (LuxCore parses about 3.5 s per GiB of textures at once); he chose that the
+renderer announces it: the first status carries `stopWithin_s` (Tasks 3, 5, 8, 9 below carry it).
 
 ## Global Constraints
 
@@ -58,7 +62,7 @@ below): no later task starts until its figures pass or Suhayb rules.
   `swing/ImportedTextureWizardStepsPanel.java:97`); GPU memory back within `checks.vramReturnAfter_s` (3 s) of
   `stopping`, to within `checks.vramReturnToleranceMB` (100); the client's stop deadlines times
   `client.slowPcMargin` 4; the spike's stop criterion: a grid job under-predicted, or over-predicted by more than
-  max(512 MB, 10 % of its need).
+  max(512 MB, 10 % of its need) (tripped by the reserve share alone on 24 Dec 2026; Suhayb kept the margin).
 - Commands:
   - renderer tests: `render-core/.venv/bin/pytest -q -p no:cacheprovider render-core/tests plugin/tools`
     (one file: add its path; one test: `-k NAME`, never `--deselect` from the repo root);
@@ -115,7 +119,8 @@ below): no later task starts until its figures pass or Suhayb rules.
   - D5 the uninterruptible stretches before rendering on Alps Hotel and the hog (`parse_package`, LuxCore's `Parse`,
     the sky view, the mirror view, a warm `Start()`), against package MB and megapixels: fits for
     `client.startStopBase_s`, `client.startStopPerMB_s`, `client.startStopPerMP_s`, `client.finishBase_s`,
-    `client.finishPerMP_s` (before the margin of 4).
+    `client.finishPerMP_s` (before the margin of 4), and `client.startStopPerTextureGB_s` (LuxCore's `Parse` seconds
+    per GiB of decoded textures, measured at four or more texture totals; added at the stop point, 24 Dec 2026).
   - D6 the renderer's own GPU memory between jobs (in use at hello minus in use before LuxCore started, and again
     after each job), for "other programs" (Task 5).
 
@@ -202,8 +207,9 @@ git commit -m "P3-3 Task 1: VRAM and timing spike, the memory model's fit (AC-09
 - Consumes: D1, D5 of Task 1.
 - Produces: `memory` = `{"baseMB", "filmBytesPerPixel": {"plain", "denoise", "unlit", "sky", "behindGlass", "glass"},
   "bytesPerTriangle", "buildTriangleFactor", "reserveMB", "reserveShare", "textureFloorPx": 512, "assumedInUseMB",
-  "freeRoundMB": 256}`; `client` gains `startStopBase_s`, `startStopPerMB_s`, `startStopPerMP_s`, `finishBase_s`,
-  `finishPerMP_s`, `slowPcMargin` 4. The plugin reads them as `config.tunable("memory.filmBytesPerPixel.plain")`.
+  "freeRoundMB": 256, "textureBytesPerTexel": {Pillow mode: bytes, D2's table}}` (`reserveMB` 128 and
+  `reserveShare` 0.06 as fitted: Suhayb kept the margin, 24 Dec 2026); `client` gains `startStopBase_s`,
+  `startStopPerMB_s`, `startStopPerMP_s`, `startStopPerTextureGB_s`, `finishBase_s`, `finishPerMP_s`, `slowPcMargin` 4. The plugin reads them as `config.tunable("memory.filmBytesPerPixel.plain")`.
 
 - [ ] **Step 1: Write the failing test** `test_the_memory_block_holds_the_spikes_figures` in `test_config.py`: every
   key above present, numbers above 0 (`reserveShare` ≥ 0), `textureFloorPx == 512`, `slowPcMargin == 4`, and each
@@ -230,10 +236,10 @@ git commit -m "P3-3 Task 1: VRAM and timing spike, the memory model's fit (AC-09
   - `OUTPUT_KINDS = ("plain", "denoise", "unlit", "sky", "behindGlass", "glass")`; `MIB = 1 << 20`.
   - `@dataclass(frozen=True) class MemoryModel` with `base_mb`, `film_bpp: dict[str, float]`,
     `bytes_per_triangle`, `build_triangle_factor`, `reserve_mb`, `reserve_share`, `texture_floor_px: int`,
-    `assumed_in_use_mb: int`, `free_round_mb: int`; `MemoryModel.of(tunables: dict) -> MemoryModel`;
+    `assumed_in_use_mb: int`, `free_round_mb: int`, `texture_bytes_per_texel: dict[str, float]`; `MemoryModel.of(tunables: dict) -> MemoryModel`;
     `reserve(total_mb: float) -> float` = `reserve_mb + reserve_share * total_mb`.
-  - `@dataclass(frozen=True) class TextureInfo(index: int, width: int, height: int, channels: int,
-    bytes_per_channel: int)` with `size_at(halvings: int) -> tuple[int, int]` (each side `max(1, side >> halvings)`)
+  - `@dataclass(frozen=True) class TextureInfo(index: int, width: int, height: int, bytes_per_texel: float)` (from
+    `memory.textureBytesPerTexel` by the image's Pillow mode; a mode not in the table counts 4) with `size_at(halvings: int) -> tuple[int, int]` (each side `max(1, side >> halvings)`)
     and `bytes_at(halvings: int) -> int`.
   - `@dataclass(frozen=True) class PackageScan(outputs: frozenset[str], triangles: int, textures: tuple[TextureInfo, ...],
     sky_bytes: int)`; `scan_package(raw: RawPackage, denoise: bool) -> PackageScan`.
@@ -246,7 +252,11 @@ git commit -m "P3-3 Task 1: VRAM and timing spike, the memory model's fit (AC-09
   - `largest_fitting(width, height, fixed_mb, bytes_per_pixel, budget_mb) -> tuple[int, int] | None`.
   - `@dataclass(frozen=True) class Check(plan: TexturePlan | None, need_mb: float, predicted_mb: float, free_mb: float,
     others_mb: float, fits: tuple[int, int] | None)`; `refused` property = `plan is None`;
-    `check(model, scan, width, height, total_mb, used_mb: int | None, own_mb: int) -> Check`.
+    `check(model, scan, width, height, total_mb, used_mb: int | None, own_mb: int, free_mb: int | None = None) ->
+    Check` (`free_mb`: `nvidia-smi`'s `memory.free`, which leaves out the driver's reserved memory, ruling R9).
+  - `stop_within_s(tunables: dict, package_mb: float, width: int, height: int, texture_bytes: float) -> float` =
+    `client.startStopBase_s + startStopPerMB_s × package MB + startStopPerMP_s × megapixels +
+    startStopPerTextureGB_s × texture GiB` (no margin: the client applies it).
 
 - [ ] **Step 1: Write the failing tests** (synthetic model `M`: base 600, film plain 64, denoise 16, the other kinds
   8, 100 bytes a triangle, factor 1.5, reserve 256 + 0.05 of the total, floor 512, assumed in use 1500, round 256)
@@ -271,6 +281,8 @@ def test_ties_go_by_index_and_the_floor_holds():
     assert vram_check.texture_plan(two, 1 * MIB, 512) is None      # 512 px each is 1.5 MiB: below the floor no more
 
 def test_a_plan_is_the_same_for_the_same_inputs(): ...            # two calls, equal plans and keys
+def test_free_memory_is_nvidia_smis_free_when_given(): ...         # free_mb=3000 -> free 2816 whatever used says
+def test_stop_within_adds_each_term(): ...                         # given figures: base + MB + MP + texture GiB terms
 def test_free_memory_without_nvidia_smi_uses_the_assumed_figure():
     result = vram_check.check(M, scan_of(textures=()), 1024, 768, total_mb=8192, used_mb=None, own_mb=0)
     assert result.free_mb == (8192 - 1500) // 256 * 256
@@ -290,8 +302,8 @@ def test_the_sky_picture_is_never_in_the_plan_even_when_a_material_shares_its_im
   `s = sqrt((budget_mb - fixed_mb) * MIB / bytes_per_pixel / (width * height))`, `step = 8 if width >= 64 else 1`,
   `w = floor(width * s / step) * step`, then the first `w` (going down by `step`) whose `h = w * height // width` is at
   least 1 and fits; None when `budget_mb <= fixed_mb`. `fits` means `fixed_mb + bytes_per_pixel * w * h / MIB <=
-  budget_mb`. `check`: `used = assumed_in_use_mb` when `used_mb` is None; `free = (total - used) // free_round_mb *
-  free_round_mb`; `budget = free - reserve(total)`; textures get `budget - base - film - geometry - sky` (geometry =
+  budget_mb`. `check`: `used = assumed_in_use_mb` when `used_mb` is None; `free = (free_mb if given, else total -
+  used) // free_round_mb * free_round_mb`; `budget = free - reserve(total)`; textures get `budget - base - film - geometry - sky` (geometry =
   `triangles * build_triangle_factor * bytes_per_triangle`); `need_mb` = prediction (textures at the plan, or at
   their floor when refused) + reserve; `others = max(0, used - own_mb)`; `fits` = `largest_fitting` with textures at
   their floor, only when refused. The pre-scan reads the glTF JSON from `split_chunks(raw.glb)`, triangle counts from
@@ -344,6 +356,10 @@ def test_the_sky_picture_is_never_in_the_plan_even_when_a_material_shares_its_im
 - Produces: `JobError(code, message, fields: dict | None = None)`; `_error(code, message, **fields)`;
   `SceneCache.get(fingerprint, plan) -> (scene, stats) | None` and `keep(fingerprint, plan, scene, stats)` (reuse only
   when both are equal); `Probe.vram_own_mb: int` (D6's figure, 0 when `nvidia-smi` cannot answer);
+  `devices.vram_free_mb() -> int | None` (`nvidia-smi` `memory.free`); every job's first status (`loading` or
+  `reusing`) carries `stopWithin_s` = `vram_check.stop_within_s` with the package's size, the image's megapixels and
+  the texture bytes the job will parse (the plan's for a GPU job, whole for a CPU job), test
+  `test_the_first_status_announces_how_long_a_stop_may_take`;
   `done.texturesReduced` (`TexturePlan.reduced`, None when nothing shrunk); `error` `too-large` with `needMB`,
   `freeMB`, `othersMB` (ints, rounded down), `fits` (`{"width", "height"}` or null), `part` (`"image"` or `"home"`);
   environment switches `SUNROOM_TEST_NO_VRAM_CHECK=1` (no refusal and no plan; renderer.log says so) and
@@ -364,7 +380,8 @@ def test_the_sky_picture_is_never_in_the_plan_even_when_a_material_shares_its_im
 - [ ] **Step 2: Run** them → FAIL.
 - [ ] **Step 3: Implement.** In `RenderJob._run`, after `read_package` and the device choice: the fingerprint moves
   out of `_load_scene` (same `JobError` on failure), then for a GPU job `scan_package` and `check` with the probe's
-  `vram_mb`, `devices.vram_used_mb()` (+ the switch) and `probe.vram_own_mb`; a refusal raises
+  `vram_mb`, `devices.vram_used_mb()` (+ the switch), `devices.vram_free_mb()` (− the switch) and
+  `probe.vram_own_mb`; a refusal raises
   `JobError("too-large", <English figures>, fields)` before any status; then `_load_scene(raw, lux, fingerprint,
   plan)`. `devices.probe()` records `vram_own_mb` as D6 says. `run()` passes `error.fields` into `_error`.
 - [ ] **Step 4: Run** `test_engine.py test_scene_cache.py test_protocol.py` → PASS.
@@ -382,7 +399,9 @@ def test_the_sky_picture_is_never_in_the_plan_even_when_a_material_shares_its_im
 - Consumes: D3 and D4 of Task 1.
 - Produces: `status` `stopping` (once, after `session.Stop()` when a stop ended rendering; then `done` stopped) and
   `finishing` (once, when rendering reached its halt, before denoising and the final writes); a stop after
-  `finishing` changes nothing (`done.stopped` false). For order B only: `class FilmCopy` with `GetWidth()`,
+  `finishing` changes nothing (`done.stopped` false). The preview write runs off the render loop on a worker thread
+  (ruling R10: D4 found single steps of up to 10 s at 4096 × 3072), so the loop sees a stop within `_POLL_S`; a
+  preview in flight at a stop is abandoned and `preview.png` not replaced. D3 found order B: `class FilmCopy` with `GetWidth()`,
   `GetHeight()`, `GetOutputFloat(kind, array, index=0, execute=True)` and `GetOutputUInt(kind, array, index=0)` over
   copies of the job's outputs, so `read_light_layers`, `read_unlit_layers` and `_sky_layers` take it unchanged.
 
@@ -440,7 +459,8 @@ def test_the_sky_picture_is_never_in_the_plan_even_when_a_material_shares_its_im
 - Produces: `Status.STOPPING = "stopping"`, `Status.FINISHING = "finishing"`; `RendererError.TOO_LARGE = "too-large"`
   (in `KNOWN`; ends the job) with `Integer needMB()`, `freeMB()`, `othersMB()`, `int[] fits()` (null when none),
   `String part()`, and `String memory()` (`"gpu"` when an `out-of-memory` has no field, null for other codes);
-  `Done.texturesReduced()` → `TexturesReduced` (`count()`, `of()`, `largestFrom()`, `largestTo()`, `savedMB()`) or null.
+  `Done.texturesReduced()` → `TexturesReduced` (`count()`, `of()`, `largestFrom()`, `largestTo()`, `savedMB()`) or null;
+  `Status.stopWithinS()` (`Double`, null when absent), test `parsesStopWithin`.
 
 - [ ] **Step 1: Write the failing tests** `parsesTooLargeWithItsFields`, `parsesTooLargeForTheHomeWithNoSize`,
   `outOfMemoryWithoutMemoryReadsAsGpu`, `parsesHostOutOfMemory`, `parsesTexturesReduced`, `aDoneWithoutTexturesReducedHasNull`,
@@ -466,7 +486,10 @@ def test_the_sky_picture_is_never_in_the_plan_even_when_a_material_shares_its_im
   packageBytes, long pixels)` (a copy; `packageBytes()`, `pixels()`; not written on the line; JobRun fills them from
   the `ScenePackage`'s JSON and glb sizes and the package's image width × height); `JobOutcome.Kind.FINISH_TIMEOUT`
   (stop acted on, `stopping` came, no `done` within `finishMs`; the process killed) with `Reason`
-  `noDoneAfterStopping`. The rule: a stop with no status yet, or after `loading` or `reusing`, gets `startStopMs`;
+  `noDoneAfterStopping`. The rule: a stop with no status yet gets `startStopMs`; after `loading` or `reusing`,
+  margin × that status's `stopWithin_s` (`startStopMs` when it has none); a `loading` or `reusing` that comes after a
+  stop moves the deadline to the later of the current one and its arrival + margin × `stopWithin_s` (test
+  `aLoadingAnnouncementSetsTheStopDeadline`);
   after `preparing-gpu` or `rendering`, TH-05; a `stopping` that comes after a stop resets the deadline to
   `finishMs` from its arrival; `finishing` clears it (the job is never killed; only the process watch, TH-06,
   stays); `stop()` sends nothing once the job's last status is `finishing`.

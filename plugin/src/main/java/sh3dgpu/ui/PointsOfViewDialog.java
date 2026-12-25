@@ -79,7 +79,9 @@ import sh3dgpu.sidecar.PluginLog;
  * titled "GPU photos at points of view — home". From top to bottom: the device line, GPU Photo's; the home's saved
  * points of view, each with a tick box; a line when a ticked view uses the Fisheye lens, which is rendered with the
  * Default lens at a square image ({@link PhotoSize#rendersAsDefault}, BL-084); the size and the Proportions list, a
- * {@link PhotoSizeRow} as GPU Photo's (the list is never off here: each view's image takes its own lens's shape);
+ * {@link PhotoSizeRow} as GPU Photo's (the list is never off here: each view's image takes its own lens's shape); a
+ * line when a ticked view cannot fit on the GPU at this size, naming it and a size that does, with Render… off
+ * meanwhile (AC-09-3);
  * Draft, Standard, High, Custom (its minutes count per view) and Ceiling lights; the format, PNG or JPEG; Brightness:
  * a slider from -3 to +3 EV in thirds, its value and Auto; the preview; the status line; the progress bar with the
  * percentage, the elapsed time and the samples; a message (in an error colour for a failure); Render…, Stop, Open
@@ -310,6 +312,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
       throw new IllegalStateException("The window already has its controller");
     }
     controller = Objects.requireNonNull(attached, "controller");
+    preview.onDisplaySize(controller::setDisplaySize);   // images are decoded for the preview's size (BL-030)
     if (!closed) {
       ticker.start();
     }
@@ -385,6 +388,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     addRow(content, 3, sizeLabel, row(sizeRow.widthSpinner(), new JLabel(text(Key.SIZE_TIMES)),
         sizeRow.heightSpinner(), new JLabel(text(Key.SIZE_UNIT)), Box.createHorizontalStrut(GAP), proportionsLabel,
         sizeRow.proportionsList()));
+    addWide(content, 4, sizeRow.problemLine(), GridBagConstraints.HORIZONTAL, 0);
     JLabel minutesLabel = new JLabel(text(Key.CUSTOM_MINUTES));
     minutesLabel.setLabelFor(minutesSpinner);
     List<Component> qualityRow = new ArrayList<Component>(qualityButtons.values());
@@ -392,15 +396,15 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     qualityRow.add(minutesLabel);
     qualityRow.add(Box.createHorizontalStrut(3 * GAP));   // the box apart from the presets, as in the design's sketch
     qualityRow.add(ceilingLightsBox);
-    addRow(content, 4, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
+    addRow(content, 5, new JLabel(text(Key.QUALITY_LABEL)), row(qualityRow.toArray(new Component[0])));
     JLabel formatLabel = new JLabel(text(Key.FORMAT_LABEL));
     formatLabel.setLabelFor(formatList);
-    addRow(content, 5, formatLabel, row(formatList));
+    addRow(content, 6, formatLabel, row(formatList));
     JLabel brightnessLabel = new JLabel(text(Key.BRIGHTNESS_LABEL));
     brightnessLabel.setLabelFor(brightness);
-    addRow(content, 6, brightnessLabel, row(brightness, brightnessValue, autoButton));
-    addWide(content, 7, preview, GridBagConstraints.BOTH, 1);
-    addWide(content, 8, statusLine, GridBagConstraints.HORIZONTAL, 0);
+    addRow(content, 7, brightnessLabel, row(brightness, brightnessValue, autoButton));
+    addWide(content, 8, preview, GridBagConstraints.BOTH, 1);
+    addWide(content, 9, statusLine, GridBagConstraints.HORIZONTAL, 0);
     JPanel progressRow = new JPanel(new GridBagLayout());
     GridBagConstraints bar = new GridBagConstraints();
     bar.weightx = 1;
@@ -411,8 +415,8 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
       next.insets = new Insets(0, 2 * GAP, 0, 0);
       progressRow.add(figure, next);
     }
-    addWide(content, 9, progressRow, GridBagConstraints.HORIZONTAL, 0);
-    addWide(content, 10, message, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 10, progressRow, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 11, message, GridBagConstraints.HORIZONTAL, 0);
     JPanel buttons = new JPanel();
     buttons.setLayout(new BoxLayout(buttons, BoxLayout.X_AXIS));
     buttons.add(renderButton);
@@ -423,7 +427,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     buttons.add(openFolderButton);
     buttons.add(Box.createHorizontalStrut(GAP));
     buttons.add(closeButton);
-    addWide(content, 11, buttons, GridBagConstraints.HORIZONTAL, 0);
+    addWide(content, 12, buttons, GridBagConstraints.HORIZONTAL, 0);
     return content;
   }
 
@@ -535,6 +539,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
         }
       }
     });
+    sizeRow.onChange(this::updateRenderButton);   // each size shown is checked against the GPU's memory
     viewList.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("pressed SPACE"), TOGGLE);
     viewList.getActionMap().put(TOGGLE, new AbstractAction() {
       @Override
@@ -655,9 +660,17 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     }
   }
 
-  /** Render… is on when the controller offers it, no batch runs and a view is ticked. */
+  /**
+   * Shows why the ticked views cannot be rendered at this size on this GPU, if they cannot (AC-09-3). Render… is on
+   * when the controller offers it, no batch runs, a view is ticked and there is no such reason.
+   */
   private void updateRenderButton() {
-    renderButton.setEnabled(!closed && controller != null && renderOffered && !running && !tickedViews().isEmpty());
+    List<Camera> ticked = tickedViews();
+    String problem = !closed && controller != null
+        ? controller.sizeProblem(sizeRow.width(), sizeRow.height(), ticked) : null;
+    sizeRow.showProblem(problem);
+    renderButton.setEnabled(!closed && controller != null && renderOffered && !running && !ticked.isEmpty()
+        && problem == null);
   }
 
   /** Locks every setting while a batch runs (PhotosPanel:604-606), and unlocks them when it ended. */

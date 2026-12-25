@@ -20,12 +20,13 @@ from PIL import Image
 
 import fixturegen
 import sunroom_render
-from sunroom_render import protocol, tone
+from sunroom_render import devices, engine, protocol, tone, vram_check
 from sunroom_render.config import load_config
+from sunroom_render.devices import DeviceInfo, Probe
 from sunroom_render.linear_image import LinearImage
 
 CONFIG = load_config()
-RENDERER_VERSION = "0.12.0"  # 0.12.0: a double-sided coated material is coated on both faces, the reversed copy (MT1, P2-10 Task 6b); 0.11.2: tone.referenceLuminance 163.38, re-measured on the 2.8 sky (Suhayb, 13 Dec 2026); 0.11.1: the sky turbidity note for the cited sun is in renderer.log, not in done.notes (BL-165); 0.11.0: the window view's own exposure and the glass's reflection over the painted sky, window glass id 4245 (EX2, MT7); 0.10.4: render --sky-light physical, tools only (BL-165); 0.10.3: the ground tiled at load, kept 1 mm under the floor (geometry.groundTile_m, BL-115); 0.10.2: the ground drawn geometry.groundGap_m under the floor, 3 cm (BL-115); 0.10.1: render --light-groups, tools only (BL-115); 0.10.0: by day W follows the total light, glass left out (BL-157, BL-158); 0.9.0: the settings review's defaults and the wall cap (BL-135, BL-130); 0.8.2: render --tunables and --seed, tools only; 0.8.1: render --dark-glow (BL-089); 0.8.0: Plan 7's lenses
+RENDERER_VERSION = "0.13.0"  # 0.13.0: Plan P3-3: the VRAM check and `too-large`, `stopping` and `finishing`, `error.memory` (BL-051); 0.12.0: a double-sided coated material is coated on both faces, the reversed copy (MT1, P2-10 Task 6b); 0.11.2: tone.referenceLuminance 163.38, re-measured on the 2.8 sky (Suhayb, 13 Dec 2026); 0.11.1: the sky turbidity note for the cited sun is in renderer.log, not in done.notes (BL-165); 0.11.0: the window view's own exposure and the glass's reflection over the painted sky, window glass id 4245 (EX2, MT7); 0.10.4: render --sky-light physical, tools only (BL-165); 0.10.3: the ground tiled at load, kept 1 mm under the floor (geometry.groundTile_m, BL-115); 0.10.2: the ground drawn geometry.groundGap_m under the floor, 3 cm (BL-115); 0.10.1: render --light-groups, tools only (BL-115); 0.10.0: by day W follows the total light, glass left out (BL-157, BL-158); 0.9.0: the settings review's defaults and the wall cap (BL-135, BL-130); 0.8.2: render --tunables and --seed, tools only; 0.8.1: render --dark-glow (BL-089); 0.8.0: Plan 7's lenses
 TH02 = CONFIG.thresholds["TH-02"]["value"]  # hello time limit, s
 TH05 = CONFIG.thresholds["TH-05"]["value"]  # stop latency, s
 READ_TIMEOUT_S = 60  # test slack: longest wait for any one line (the longest quiet period is a CPU render's start)
@@ -474,8 +475,9 @@ def test_bye_during_a_long_retone_exits_zero_within_th05(tmp_path, renderer, how
     after = []
     while (line := renderer.lines.get(timeout=1)[1]) is not None:  # what came out before the exit, every line whole
         assert line.endswith(b"\n"), line
-        after.append(json.loads(line)["type"])
-    assert set(after) <= {"frame", "toned", "done"}, after
+        message = json.loads(line)
+        after.append(message["type"] if message["type"] != "status" else f"status {message['phase']}")
+    assert set(after) <= {"frame", "status stopping", "toned", "done"}, after  # P3-3: the stopped job's `stopping`
     if how == "bye-while-rendering":
         assert "done" in after, after  # the job's `done` went out before the exit
 
@@ -782,3 +784,41 @@ def test_bye_waits_for_the_retone_in_progress_up_to_th05(tmp_path, monkeypatch, 
         assert took <= TH05 + FINISH_SLACK_S, took
     finally:
         release.set()
+
+
+# P3-3 (24 Dec 2026, AC-09-2): a GPU job that cannot fit is refused with figures before anything is loaded.
+TOO_LARGE_GPU = Probe(luxcore=pyluxcore.Version(), devices=[DeviceInfo("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 4096,
+                                                                       "560.94")], optix=False, notes=[])
+WINDOWS_DEVICE_LIST = [("NVIDIA GeForce RTX 3070 Ti", "OPENCL_GPU", 48, 1, 8589410304, 2147352576),
+                       ("NVIDIA GeForce RTX 3070 Ti", "CUDA_GPU", 48, 1, 8589410304, 18446744073709551615)]
+
+
+def test_too_large_fields_reach_the_pipe(tmp_path, monkeypatch):
+    """The server writes a job's `too-large` as one line with every field (protocol section 4): ints for the figures,
+    `fits` an object, `part` "image"; nothing before it, and the next `render` is accepted. The job is a GPU job on any
+    machine: the probe lists one 4096 MiB CUDA GPU, LuxCore the Windows PC's devices, and nvidia-smi says 0 MiB in
+    use."""
+    monkeypatch.setattr(pyluxcore, "GetOpenCLDeviceList", lambda: WINDOWS_DEVICE_LIST)
+    monkeypatch.setattr(devices, "vram_used_free_mb", lambda: (0, None))
+    monkeypatch.delenv(engine.NO_VRAM_CHECK_ENV, raising=False)
+    monkeypatch.delenv(engine.VRAM_IN_USE_ENV, raising=False)
+    stream = io.StringIO()
+    server = protocol._Server(protocol._Out(stream), CONFIG, TOO_LARGE_GPU)
+    path = package(tmp_path / "job", width=8192, height=6144)
+    for count in (1, 2):  # the second `render` is not `busy`: the refusal ended the job
+        server.handle(json.dumps(render_message(path, device="gpu")))
+        deadline = time.monotonic() + READ_TIMEOUT_S
+        while len(stream.getvalue().splitlines()) < count and time.monotonic() < deadline:
+            time.sleep(0.01)  # the job's own end, not finish()'s stop, which would end it `done` stopped
+    server.finish()
+    lines = stream.getvalue().splitlines()
+    sent = [json.loads(line) for line in lines]
+    assert [(m["type"], m.get("code")) for m in sent] == [("error", "too-large")] * 2, sent
+    error = sent[0]
+    assert set(error) == {"type", "code", "message", "needMB", "freeMB", "othersMB", "fits", "part"}
+    assert all(type(error[key]) is int for key in ("needMB", "freeMB", "othersMB"))
+    assert error["freeMB"] == 4096 and error["othersMB"] == 0 and error["needMB"] > 4096
+    assert error["part"] == "image"
+    assert set(error["fits"]) == {"width", "height"} and error["fits"]["width"] < 8192
+    assert error["fits"]["width"] * 6144 // 8192 == error["fits"]["height"]
+    assert isinstance(error["message"], str) and error["message"]

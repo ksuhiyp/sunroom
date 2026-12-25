@@ -16,6 +16,7 @@ from sunroom_render.contract import ContractError, RawPackage, load_package, par
 from sunroom_render.glb import split_chunks
 from sunroom_render.scene_cache import SceneCache, fingerprint_parts, scene_fingerprint
 from sunroom_render.scene_loader import SceneStats, build_scene
+from sunroom_render.vram_check import NOTHING_SHRUNK, TexturePlan
 
 PARTS = {"gltf", "bin", "render"}
 
@@ -201,39 +202,57 @@ def entry(triangles=1):
     return pyluxcore.Scene(), SceneStats(triangles, 0, False, ())
 
 
+A, B = "a" * 64, "b" * 64
+HALVED = TexturePlan(((0, 1),))  # texture 0 halved once
+
+
 def test_the_cache_starts_empty_and_knows_no_other_fingerprint():
     cache = SceneCache()
     assert cache.fingerprint is None
-    assert cache.get("a" * 64) is None
+    assert cache.get(A, NOTHING_SHRUNK) is None
     scene, stats = entry()
-    cache.keep("a" * 64, scene, stats)
-    assert cache.get("b" * 64) is None
-    assert cache.fingerprint == "a" * 64  # a miss does not drop what is kept
+    cache.keep(A, NOTHING_SHRUNK, scene, stats)
+    assert cache.get(B, NOTHING_SHRUNK) is None
+    assert cache.fingerprint == A  # a miss does not drop what is kept
 
 
 def test_a_kept_scene_comes_back_as_the_same_objects():
     """AC-40-2."""
     cache, (scene, stats) = SceneCache(), entry()
-    cache.keep("a" * 64, scene, stats)
-    kept_scene, kept_stats = cache.get("a" * 64)
+    cache.keep(A, NOTHING_SHRUNK, scene, stats)
+    kept_scene, kept_stats = cache.get(A, NOTHING_SHRUNK)
     assert kept_scene is scene and kept_stats is stats
+
+
+def test_a_changed_plan_loads_the_home_again():
+    """P3-3 (AC-22-1, AC-40-1): a kept scene is reused only for its fingerprint and its texture plan, so the same home
+    with other textures halved (a bigger image, a fuller GPU, a CPU job after a shrunk GPU one) is built again; an equal
+    plan, a new but equal object included, is a hit."""
+    cache, (scene, stats) = SceneCache(), entry()
+    cache.keep(A, NOTHING_SHRUNK, scene, stats)
+    assert cache.get(A, HALVED) is None
+    assert cache.get(A, TexturePlan(())) == (scene, stats)
+    cache.keep(A, HALVED, scene, stats)
+    assert cache.get(A, NOTHING_SHRUNK) is None and cache.get(A, TexturePlan(((0, 2),))) is None
+    assert cache.get(A, TexturePlan(((0, 1),))) == (scene, stats)
+    assert cache.fingerprint == A  # a miss does not drop what is kept
 
 
 def test_keeping_a_second_scene_replaces_the_first():
     cache = SceneCache()
-    cache.keep("a" * 64, *entry())
+    cache.keep(A, NOTHING_SHRUNK, *entry())
     scene, stats = entry(2)
-    cache.keep("b" * 64, scene, stats)
-    assert cache.get("a" * 64) is None
-    assert cache.get("b" * 64) == (scene, stats)
-    assert cache.fingerprint == "b" * 64
+    cache.keep(B, HALVED, scene, stats)
+    assert cache.get(A, NOTHING_SHRUNK) is None
+    assert cache.get(B, HALVED) == (scene, stats)
+    assert cache.fingerprint == B
 
 
 def test_clear_empties_the_cache():
     cache = SceneCache()
-    cache.keep("a" * 64, *entry())
+    cache.keep(A, NOTHING_SHRUNK, *entry())
     cache.clear()
-    assert cache.fingerprint is None and cache.get("a" * 64) is None
+    assert cache.fingerprint is None and cache.get(A, NOTHING_SHRUNK) is None
     cache.clear()  # clearing an empty cache is fine
 
 

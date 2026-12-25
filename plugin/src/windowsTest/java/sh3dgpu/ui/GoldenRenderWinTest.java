@@ -59,7 +59,8 @@ import sh3dgpu.sidecar.RendererMessages.Status;
  *
  * <p>Per home, written to {@code sunroom.out/m3/M5-golden-<id>.json} before any assertion (tools/m3_check.py
  * --golden reads them): for the first render the read, export, load, start, first-frame, render, denoise and total
- * times, whether the scene was reused, the samples, the VRAM peak, the renderer's notes and {@code speckles}
+ * times, whether the scene was reused, the samples, the VRAM peak, the renderer's notes, {@code texturesReduced}
+ * (null for a home that fits, AC-22-2) and {@code speckles}
  * ({@link ImageMetrics#isolatedBrightPixels} of the image, UC-20: logged, no bar yet, design section 6.5), beside
  * {@code grain} ({@link ImageMetrics#grain} of the same image, the share of the pixels in its flat areas that are
  * bright dots, between 0 and 1: logged, no bar yet); and a
@@ -183,6 +184,7 @@ class GoldenRenderWinTest {
       metrics.put("vramPeakMB", done == null ? null : done.vramPeakMB());
       metrics.put("notes", done == null ? null : done.notes());
       metrics.put("phases", first.job.phases());
+      metrics.put("texturesReduced", WinTestKit.reduced(done));   // m3_check --golden fails one not null (AC-22-2)
       metrics.put("statusLine", first.shown.statusLine());
       metrics.put("message", first.shown.message());
       metrics.put("brightest", (int) first.brightness[0]);
@@ -319,6 +321,7 @@ class GoldenRenderWinTest {
     measured.put("stopped", done == null ? null : done.stopped());
     measured.put("vramPeakMB", done == null ? null : done.vramPeakMB());
     measured.put("notes", done == null ? null : done.notes());
+    measured.put("texturesReduced", WinTestKit.reduced(done));
     measured.put("statusLine", second.shown.statusLine());
     measured.put("message", second.shown.message());
     measured.put("brightest", (int) second.brightness[0]);

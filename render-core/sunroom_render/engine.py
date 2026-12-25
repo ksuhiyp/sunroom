@@ -8,11 +8,57 @@ package is parsed, between textures, between primitives), before it creates the 
 the render loop. Events go to `emit` as dicts shaped as protocol v1 (design section 6.3); `run()` returns the last one,
 `done` or `error`, instead of emitting it.
 
-The scene: a job reads its package, fingerprints the scene (scene_cache), and takes the scene the SceneCache kept from
-an earlier job when the fingerprint matches, applying only its camera (status `reusing`); otherwise it empties the
-cache, builds the scene (status `loading`) and keeps it. The cache is the protocol server's, used by one job at a time,
-so it has no lock. A job that fails or is stopped after its scene is built leaves the scene in the cache; one that
-fails or is stopped while building it leaves the cache empty.
+Stop and finish (P3-3, AC-07-1, BL-028; design 2026-12-23 section 5.6). A stop that ends rendering: the job keeps the
+render loop's last sample count (no poll before the halt: ruling R34, a poll takes up to 0.72 s at 27 MP), halts the
+session (Stop()), sends `stopping`, copies the outputs its stopped images are made from (FilmCopy)
+and saves final.exr, closes the session, which gives the GPU's memory back, and only then writes final.npz and final.png
+from the copy (D3's order B, docs/phase3-log.md: Stop() alone keeps about 285 MiB until the session is closed, so the
+copy comes first). A job that reaches its halt sends `finishing`, then denoises and writes from the live film as before; a
+stop from then on changes nothing (the job ends `done`, not stopped). Previews are made on a worker thread (ruling R10;
+D4: a preview's tone, sky layers, meter and PNG write each take from 2 to 10 s at 4096 x 3072 and more): the render loop
+copies the outputs a preview reads (FilmCopy; it checks for a stop between two reads), hands the copy over and, while
+the worker makes the preview, only waits for a stop: it does not poll LuxCore until the worker is done (ruling R38:
+pyluxcore holds the GIL through a poll and a film read, and a poll, UpdateStats, merges the film, so polls every _POLL_S held the
+worker up, by 0.18 s a preview at 1024 x 768, which put the frames over TH-04, and by 128 of a first preview's 147 s at
+23.5 MP; it is the poll pattern of renderer 0.12.0, whose previews were made in the loop). So a stop is seen within
+_POLL_S plus at most the LuxCore call in progress: one output read (0.6 s measured at 33.9 MP, D4) or one poll
+(UpdateStats: 0.59 to 0.72 s at 27 to 34 MP, D4; 0.77 to 1.09 s at 23.5 to 24.9 MP, R38); while that call runs,
+pyluxcore holding the GIL, not even the protocol's reader can take the stop, and as Python hands the GIL between threads
+the reader can miss the gap before the next call too (two of three stops at 24.9 MP after the fix were taken after the
+read that followed the poll, R38). The halts are seen at the first poll after a preview: the loop let the preview in
+flight finish before `finishing` anyway, and `finishing` now comes at most one wait (_POLL_S) and one poll after that
+preview ends. The worker checks for a stop or the end of rendering between its steps and abandons its preview then;
+preview.png is replaced, and the frame sent, only for a complete preview, under a lock the loop takes when rendering
+ends, so no frame follows `stopping` or `finishing`. At a halt the loop starts no new preview once a frame has gone out, so `finishing` follows the halt at once,
+and lets the preview in flight finish first (a stop meanwhile abandons it), so the frames still end before `finishing`.
+The worker never touches LuxCore: only the job's thread reads the session and the film. A copy is let go as soon as its
+image's readers have read it (FilmCopy.release), so it is not held through the meter, the tone and the PNG; a preview the
+host has no memory for is dropped, not the job, and the next is tried TH-04 later.
+
+Where the time goes (R38): renderer.log gets a `stop:` line for a stop that ends rendering (when the renderer took the
+stop, what the render loop was doing then and since when, how long Stop() took and when `stopping` went out, then the
+stopped write's steps), a `halt:` line for a job that reached its halt (Stop()'s time), a `preview N:` line for the first
+frame and for every frame that came more than TH-04 after the one before it (the poll, the copy, the worker's steps), and
+a `previews:` line when rendering ends (the frames' gaps, the time to make one, the polls). Times are the job's, from
+run(), in seconds; a support file shows a slow stop or slow frames with them.
+
+The scene: a job reads its package, fingerprints the scene (scene_cache) and checks it against the GPU's memory
+(P3-3, `_fit`: below), then takes the scene the SceneCache kept from an earlier job when the fingerprint and the
+texture plan match, applying only its camera (status `reusing`); otherwise it empties the cache, builds the scene with
+the plan (status `loading`) and keeps it. The cache is the protocol server's, used by one job at a time, so it has no
+lock. A job that fails or is stopped after its scene is built leaves the scene in the cache; one that fails or is
+stopped while building it leaves the cache empty.
+
+The memory check (P3-3, AC-09-2, AC-22-1; design 2026-12-23 section 5.4): every job's package is scanned
+(vram_check.scan_package: its outputs, triangles and texture headers, nothing decoded). A GPU job is then checked
+against the memory nvidia-smi says is free now (vram_check.check): it gets a texture plan (the textures halved in the
+renderer's own copy under `lux/`, NOTHING_SHRUNK when they fit whole) or, when it cannot fit with every texture at its
+floor, ends with `error` `too-large` and its figures before any status, so nothing is built and the kept scene stays.
+A CPU job is never checked: nothing shrunk, never refused. The first status (`loading` or `reusing`) carries
+`stopWithin_s`, how long a stop asked before rendering may have to wait (vram_check.stop_within_s, ruling R21), and
+`done.texturesReduced` says what the plan shrank. renderer.log gets the check's figures and, after rendering, the
+predicted against the measured memory.
+Two test switches, read from the environment (docs/protocol-v1.md section 9): NO_VRAM_CHECK_ENV and VRAM_IN_USE_ENV.
 
 Image pipelines: LuxCore only makes linear images; the renderer tones them itself, in one function for every preview,
 final.png and every re-tone (tone.display: automatic exposure, filmic curve, sRGB; docs/scene-contract.md section 13),
@@ -69,12 +115,15 @@ returns (ruling R-T7d). LuxCore's batch.halttime counts from the start of Start(
 compiles for about 2 minutes: a first Draft render (30 s) ended with 0 samples and a black image. A package with the
 sun off takes `render.nightSampleFactor` times the preset's samples and time (night_halts; 1 is off).
 """
+import errno
 import json
+import math
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple, TextIO
@@ -83,16 +132,18 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, lenses, mirror_view, sky_colour, sky_factors, tone, white_point
+from sunroom_render import devices, lenses, mirror_view, sky_colour, sky_factors, tone, vram_check, white_point
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
 from sunroom_render.linear_image import LinearImage
 from sunroom_render.materials import GLASS_IDS, UNLIT_GAIN, UNLIT_ID, WINDOW_GLASS_ID
 from sunroom_render.scene_cache import SceneCache, scene_fingerprint
-from sunroom_render.scene_loader import LIGHT_GROUPS, LoadStopped, SceneStats, apply_camera, build_scene
+from sunroom_render.scene_loader import (GLOW_GROUP, LIGHT_GROUPS, SKY_MARKER2_GROUP, SKY_MARKER_GROUP, LoadStopped,
+                                         SceneStats, apply_camera, build_scene)
 from sunroom_render.sky_layers import (SkyLayers, SkyView, behind_glass_film_outputs, read_sky_layers, rebase_on_denoised,
                                       sky_film_outputs, sky_reflection, sky_view, smooth_reflection)
+from sunroom_render.vram_check import NOTHING_SHRUNK, MemoryModel, PackageScan, TexturePlan
 
 DEVICES = ("auto", "gpu", "cpu")
 WHITE_POINT_NOTE = "white balance off: nothing in view to measure the light on"  # once, in `done.notes`
@@ -106,6 +157,9 @@ _WRAP_REASON_CHARS = 120  # the exception's type and message in PANORAMA_WRAP_NO
 _WRAP_SESSION_TIMEOUT_S = 5.0  # the stub session's one sample takes milliseconds: a few seconds is a failure
 _POLL_S = 0.1  # render loop period: the halts are checked only when polled, and stop() is noticed within it
 _VRAM_SAMPLE_S = 0.5
+# Test switches (docs/protocol-v1.md section 9), read from the environment by every GPU job; no user sets them.
+NO_VRAM_CHECK_ENV = "SUNROOM_TEST_NO_VRAM_CHECK"  # "1": the check refuses nothing and plans nothing (BL-027's test)
+VRAM_IN_USE_ENV = "SUNROOM_TEST_VRAM_IN_USE_MB"  # whole MiB added to the in-use reading, taken from the free one
 
 
 @dataclass
@@ -127,22 +181,75 @@ class RenderRequest:
 
 
 class JobError(Exception):
-    """Ends a job with a protocol `error`; `code` is the protocol error code."""
+    """Ends a job with a protocol `error`; `code` is the protocol error code, `fields` the error's extra fields (those
+    of `too-large` and `out-of-memory`, protocol section 3.5)."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, fields: dict | None = None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.fields = dict(fields or {})
+
+
+# What says in a message that the GPU ran out of memory, never a bare "out of memory": a file path can hold that. The
+# CUDA and OpenCL error names, as LuxCore 2.10.1 puts them in its exceptions and log lines (BL-051; out_of_memory_kind)
+GPU_OUT_OF_MEMORY = (re.compile("CUDA_ERROR_OUT_OF_MEMORY"), re.compile("CL_MEM_OBJECT_ALLOCATION_FAILURE"),
+                     re.compile("CL_OUT_OF_RESOURCES"))
+HOST_OUT_OF_MEMORY = ("std::bad_alloc", "OPTIX_ERROR_HOST_OUT_OF_MEMORY")  # the same for the host's, in a message
+
+
+def out_of_memory_kind(error: BaseException) -> str | None:
+    """Whose memory ran out, as `error.memory` says it (protocol section 4): "host", "gpu", or None for an error that
+    is not about memory.
+
+    "host": a `MemoryError`, an `OSError` with `ENOMEM`, or a message holding C++'s `std::bad_alloc` or
+    `OPTIX_ERROR_HOST_OUT_OF_MEMORY` (an `OptixResult` of the OptiX SDK; OptiX names it at run time, it is not among the
+    names `strings` finds in LuxCore). "gpu": a message
+    matching GPU_OUT_OF_MEMORY:
+    - `CUDA_ERROR_OUT_OF_MEMORY`: not in LuxCore's binary; the driver names it (`cuGetErrorName`) inside LuxCore's
+      "CUDA driver API error <name> (code: ...)";
+    - `CL_MEM_OBJECT_ALLOCATION_FAILURE`, `CL_OUT_OF_RESOURCES`: in LuxCore's table of OpenCL error names, found by
+      `strings` on the installed `pyluxcore.pyd` (and on the Linux `pyluxcore*.so`).
+    `strings` found no out-of-GPU-memory sentence of LuxCore's own in either. Left out on purpose: "Out of memory"
+    beside "CUDA NVRTC error" (the kernel compiler, which runs on the host, and a bare wording), and "buffer is too big
+    for ... device", a warning after which LuxCore goes on."""
+    if isinstance(error, MemoryError) or (isinstance(error, OSError) and error.errno == errno.ENOMEM):
+        return "host"
+    return _memory_named_in(str(error))
+
+
+def _memory_named_in(text: str) -> str | None:
+    """out_of_memory_kind of a message alone: an exception's, or a LuxCore log line."""
+    if any(pattern.search(text) for pattern in GPU_OUT_OF_MEMORY):
+        return "gpu"
+    return "host" if any(name in text for name in HOST_OUT_OF_MEMORY) else None
 
 
 def error_code(error: BaseException, default: str) -> str:
-    """`out-of-memory` for an error that says so (CUDA says "out of memory" and CUDA_ERROR_OUT_OF_MEMORY), else
-    `default`."""
-    return "out-of-memory" if isinstance(error, MemoryError) or _says_out_of_memory(str(error)) else default
+    """`out-of-memory` for an error that is about memory (out_of_memory_kind), else `default`."""
+    return "out-of-memory" if out_of_memory_kind(error) else default
 
 
-def _says_out_of_memory(text: str) -> bool:
-    return "out of memory" in text.lower().replace("_", " ")
+def _memory_fields(error: BaseException) -> dict:
+    """The fields an `out-of-memory` error adds (`memory`); none for any other error."""
+    kind = out_of_memory_kind(error)
+    return {"memory": kind} if kind else {}
+
+
+def _job_error(error: BaseException, default: str, message: str) -> JobError:
+    """The JobError of a caught exception: `default`'s code, or `out-of-memory` with whose memory it was."""
+    return JobError(error_code(error, default), message, _memory_fields(error))
+
+
+@dataclass(frozen=True)
+class _Fit:
+    """What the memory check made of a job (RenderJob._fit)."""
+    plan: TexturePlan  # the textures halved in the renderer's copy; NOTHING_SHRUNK for a CPU job and with the check off
+    scan: PackageScan
+    stop_within_s: float  # the first status's `stopWithin_s`
+    checked: bool = False  # a GPU job the check ran on, so renderer.log gets the predicted against the measured memory
+    predicted_mb: float | None = None  # the model's prediction for the plan; None with the check off
+    in_use_mb: int | None = None  # nvidia-smi's in-use reading at the check, the test switch left out; None: no answer
 
 
 @dataclass(frozen=True)
@@ -150,6 +257,37 @@ class _Halts:
     samples: int | None  # samples per pixel (LuxCore's halt)
     time_s: float | None  # seconds of rendering after Start() returned (the engine's halt, R-T7d)
     depth: int  # maximum path depth
+
+
+class _Made(NamedTuple):
+    """How a preview began (R38's `preview N:` line): when the poll that asked for it began and how long it took, the
+    film copy's time and how many outputs it read."""
+    polled: float
+    poll_s: float
+    copy_s: float
+    outputs: int
+
+
+_BETWEEN_CALLS = "the render loop's own steps"  # R38: what the loop does between LuxCore calls, for the `stop:` line
+
+
+def _previews_line(frames: list[tuple[float | None, float]], polls: list) -> str:
+    """renderer.log's `previews:` line when rendering ends (R38). `frames` holds each frame's gap after the one before
+    (None for the first) and its making time from the poll that asked for it; `polls` the count, total and longest
+    seconds of the polls. The line: the frames, the gaps' range and the frame the largest came after, the making times'
+    range, and the polls' count, mean and longest."""
+    count, total, longest = polls
+    polled = f"{count} polls, {total / count:.3f} s on average, longest {longest:.3f} s" if count else "no polls"
+    if not frames:
+        return f"previews: none; {polled}"
+    made = [cost for _, cost in frames]
+    making = f"made in {made[0]:.3f} s" if len(made) == 1 else f"made in {min(made):.3f} to {max(made):.3f} s"
+    gaps = [(gap, seq) for seq, (gap, _) in enumerate(frames, start=1) if gap is not None]
+    if not gaps:
+        return f"previews: 1 frame, {making}; {polled}"
+    largest, at = max(gaps)
+    return (f"previews: {len(frames)} frames, gaps {min(gaps)[0]:.3f} to {largest:.3f} s (largest after frame "
+            f"{at - 1}), {making}; {polled}")
 
 
 class _Lux:
@@ -171,32 +309,121 @@ class _Lux:
 
 
 class _VramPeak:
-    """Peak VRAM in use (whole GPU, MiB) while a GPU job runs, from nvidia-smi on a sampling thread."""
+    """Peak VRAM in use (whole GPU, MiB) while a GPU job runs, from nvidia-smi on a sampling thread. Only that thread
+    waits on nvidia-smi: `stop()` asks for its last sample without waiting for it, and `finish()` waits for that sample
+    only while nvidia-smi answers (ruling R24), so a nvidia-smi that does not answer never holds up `stopping`,
+    `finishing` or `done`."""
 
-    def __init__(self):
+    def __init__(self, answering: bool = True):
+        """`answering`: nvidia-smi answered the job's reading before this one (the memory check's)."""
         self.peak: int | None = None
-        self._done = threading.Event()
+        self._answered = answering  # the latest finished reading had an answer; before the first, the check's did
+        self._last = threading.Event()  # the last sample is asked for
+        self._ended = threading.Event()  # the sampler took it and ended
         threading.Thread(target=self._sample, name="vram-peak", daemon=True).start()
 
     def _sample(self) -> None:
-        while True:
-            self._add(devices.vram_used_mb())
-            if self._done.wait(_VRAM_SAMPLE_S):
-                return
+        try:
+            while True:
+                self._add(devices.vram_used_mb())
+                if self._last.is_set():  # asked for before or during this reading: it was the last
+                    return
+                self._last.wait(_VRAM_SAMPLE_S)  # cut short when the last sample is asked for
+        finally:
+            self._ended.set()
 
     def _add(self, used: int | None) -> None:
+        self._answered = used is not None
         if used is not None:
             self.peak = used if self.peak is None else max(self.peak, used)
 
     def stop(self) -> None:
-        self._done.set()
+        """Asks for the last sample, taken now, while the session still holds its memory (a short job can end between
+        two samples): the reading in progress, or one more. Does not wait for it."""
+        self._last.set()
 
     def finish(self) -> int | None:
-        """Stops sampling after one last sample, taken while the session still holds its memory (a short job can
-        end between two samples)."""
+        """The peak, the last sample included (stop() asks for it; finish() does when stop() did not). Waits for that
+        sample only while nvidia-smi answers, and then for one nvidia-smi call at most, which its own timeout bounds
+        (`client.nvidiaSmiTimeout_s`, should nvidia-smi stop answering at that very call); not at all when the latest
+        reading went unanswered (no nvidia-smi, or a hung one: the peak so far, perhaps None)."""
         self.stop()
-        self._add(devices.vram_used_mb())
+        if self._answered:
+            self._ended.wait()
         return self.peak
+
+
+class _Read(NamedTuple):
+    """One film output a FilmCopy holds, read as the readers read it: its type, its index (a RADIANCE_GROUP's group id,
+    the PREVIEW pipeline's for RGB_IMAGEPIPELINE, else 0), its channels (3, or 1 for a (height, width) image) and whether
+    it is a UINT image (GetOutputUInt)."""
+    kind: object
+    index: int = 0
+    channels: int = 3
+    uint: bool = False
+
+
+class FilmCopy:
+    """Copies of a film's outputs, read while its session runs or is halted, so that the images can be made from them
+    elsewhere or later: a preview on the preview worker, which never touches LuxCore (ruling R10), and a stopped job's
+    images after its session is closed and its GPU memory given back (D3's order B). Answers GetWidth(), GetHeight(),
+    GetOutputFloat(kind, array, index=0, execute=True) and GetOutputUInt(kind, array, index=0) as a pyluxcore.Film does,
+    bottom row first as LuxCore has them, for the outputs it holds, so read_light_layers, read_unlit_layers and
+    read_sky_layers take it unchanged; an output it does not hold raises KeyError (RenderJob._film_reads lists what each
+    copy holds). `execute` is accepted and ignored: each output was read as the readers read it. release() lets go of the
+    outputs once the readers have them (each reader copies what it reads), so the copy does not stay in memory beside the
+    readers' arrays and the tone's: at 33.9 MP a preview's copy is up to about 4.9 GB (13 outputs)."""
+
+    def __init__(self, width: int, height: int, outputs: dict[tuple, np.ndarray]):
+        self._width, self._height, self._outputs = width, height, outputs
+        self._released = False
+
+    @classmethod
+    def of(cls, film, reads: list[_Read], should_stop: Callable[[], bool] | None = None) -> "FilmCopy | None":
+        """The copy of `film`'s outputs `reads`, each read once. `should_stop` is asked before each read: None (no
+        copy) when it answers True, so a stop is never kept waiting for more than one read."""
+        width, height = film.GetWidth(), film.GetHeight()
+        outputs: dict[tuple, np.ndarray] = {}
+        for read in reads:
+            if should_stop is not None and should_stop():
+                return None
+            shape = (height, width) + ((read.channels,) if read.channels > 1 else ())
+            array = np.empty(shape, dtype=np.uint32 if read.uint else np.float32)
+            if read.uint:
+                film.GetOutputUInt(read.kind, array, read.index)
+            else:
+                film.GetOutputFloat(read.kind, array, read.index)
+            outputs[(read.kind, read.index)] = array
+        return cls(width, height, outputs)
+
+    def GetWidth(self) -> int:  # noqa: N802 (pyluxcore.Film's names)
+        return self._width
+
+    def GetHeight(self) -> int:  # noqa: N802
+        return self._height
+
+    def GetOutputFloat(self, kind, array: np.ndarray, index: int = 0, execute: bool = True) -> None:  # noqa: N802
+        array[...] = self._output(kind, index)
+
+    def GetOutputUInt(self, kind, array: np.ndarray, index: int = 0) -> None:  # noqa: N802
+        array[...] = self._output(kind, index)
+
+    @property
+    def nbytes(self) -> int:
+        """The bytes of the outputs it holds: 0 once released."""
+        return sum(output.nbytes for output in self._outputs.values())
+
+    def release(self) -> None:
+        """Lets go of every output; a read after it raises KeyError. Twice is harmless."""
+        self._outputs, self._released = {}, True
+
+    def _output(self, kind, index: int) -> np.ndarray:
+        try:
+            return self._outputs[(kind, index)]
+        except KeyError:
+            if self._released:
+                raise KeyError(f"the film copy was released: {kind} output {index} is gone") from None
+            raise KeyError(f"the film copy has no {kind} output {index}") from None
 
 
 class RenderJob:
@@ -209,7 +436,7 @@ class RenderJob:
         self._probe = probe
         self._cache = SceneCache() if cache is None else cache
         self._stop = threading.Event()
-        self._out_of_memory: str | None = None  # a LuxCore log line reporting it; set on LuxCore's threads
+        self._out_of_memory: tuple[str, str] | None = None  # (a LuxCore log line reporting it, whose memory); LuxCore threads
         self._started = time.monotonic()
         self._exposure_lock = threading.Lock()
         self._exposure_ev: float | None = None  # None until the package is read or set_exposure() is called
@@ -233,6 +460,28 @@ class RenderJob:
         # t(e) of the package's sun, once the sky view is made (None: no sky layers): every image with sky layers, the
         # previews and the final one, carries it, so the windows do not jump when the final image arrives (AC-12-3, Plan 6)
         self._sky_paint_factor: float | None = None
+        # The preview worker (ruling R10, _render): one preview at a time. The lock is held while preview.png is replaced
+        # and its frame sent, and while the loop marks rendering over, so no frame follows `stopping` or `finishing`.
+        # The worker writes the frame count, the last frame's time and the costliest frame's time; the loop reads them
+        # only while no worker runs.
+        self._preview_lock = threading.Lock()
+        self._rendering_over = threading.Event()
+        self._preview_thread: threading.Thread | None = None
+        self._preview_error: Exception | None = None  # the worker's, raised by the render loop
+        self._seq = 0  # frames sent
+        self._announced: float | None = None  # when the last frame was sent
+        self._cost = 0.0  # longest time from the start of a poll to its frame, so far
+        # previews dropped for want of host memory (_drop_preview), and the earliest time the next may start
+        self._dropped = 0
+        self._retry_at = -math.inf
+        # Where the job's time goes (R38; module docstring): what the render loop is doing and since when (the `stop:`
+        # line says what a stop waited for), when stop() came and what the loop was doing then, the polls (count, total
+        # and longest seconds), and each frame's gap after the one before it (None for the first) and its making time,
+        # from the poll that asked for it. The worker appends the frames; the loop reads them once rendering is over.
+        self._doing: tuple[str, float] = ("loading", self._started)
+        self._stop_seen: tuple[float, str, float] | None = None
+        self._polls = [0, 0.0, 0.0]
+        self._frames: list[tuple[float | None, float]] = []
 
     def set_exposure(self, exposure_ev: float) -> None:
         """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
@@ -247,23 +496,34 @@ class RenderJob:
             return self._exposure_ev
 
     def stop(self) -> None:
-        """Thread-safe. Seen after the package is fingerprinted, after it is parsed, between textures and between
-        primitives while the scene is built, before the session is created, before it is started and within _POLL_S
-        while rendering; a stop that comes first (even before run()) ends the job with black images and no session.
-        After run() returned it does nothing. Not interruptible, so a stop is seen only when they end: reading and
-        hashing the package, `parse_package`, LuxCore's Parse of the scene, Start() (warm: 0.6 to 2.4 s measured on the
-        golden homes; a cold GPU kernel cache compiles for minutes) and denoising."""
+        """Thread-safe. Seen after the package is fingerprinted, after it is checked, after it is parsed, between
+        textures and between primitives while the scene is built, before the session is created, before it is started
+        and within _POLL_S while rendering (plus the LuxCore call in progress: one output read when the loop is copying a
+        preview's, or one poll; a preview's tone and PNG write run on the preview worker, which abandons the preview, and
+        the loop does not poll meanwhile); a stop that comes first (even before run())
+        ends the job with black images and no session. A stop that ends rendering sends `stopping`; one that comes once
+        the job has reached its halt (`finishing`) changes nothing. After run() returned it does nothing. Not
+        interruptible, so a stop is seen only when they end: reading and hashing the package, scanning it for the memory
+        check, `parse_package`, LuxCore's Parse of the scene, Start() (warm: 0.6 to 2.4 s measured on the golden homes;
+        a cold GPU kernel cache compiles for minutes) and denoising. Nor can it be taken while a LuxCore call runs:
+        pyluxcore holds the GIL through a poll, a film read and most of Start(), so the caller's thread runs this only once
+        it ends, or after the next one (R38). The first call
+        notes when it came and what the render loop was doing, for renderer.log's `stop:` line."""
+        if self._stop_seen is None:
+            doing, since = self._doing
+            self._stop_seen = (time.monotonic(), doing, since)
         self._stop.set()
 
     def run(self) -> dict:
         """Blocks until the job ends; returns its `done` or `error` dict. Never raises for a failed job."""
         self._started = time.monotonic()
+        self._doing = ("loading", self._started)
         try:
             return self._run()
         except JobError as error:
-            return _error(error.code, error.message)
+            return _error(error.code, error.message, **error.fields)
         except Exception as error:
-            return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}")
+            return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}", **_memory_fields(error))
 
     def _run(self) -> dict:
         devices.init_luxcore()
@@ -305,30 +565,34 @@ class RenderJob:
             if self.req.sky_light != "picture":
                 self._log(log, f"sky light: {self.req.sky_light}")
             lux = _Lux()
-            vram = vram_peak = first_sample_s = None
+            vram = vram_peak = first_sample_s = fit = stats = reduced = None
             samples, start_s, render_s, denoise_s = 0, 0.0, 0.0, 0.0
-            reused = False
+            reused = started = False
             try:
                 if not self._stop.is_set():
-                    stats, reused = self._load_scene(raw, lux)
-                    if stats is not None:  # None: a stop ended the build
-                        notes = list(stats.notes) + notes
-                        self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
-                        self._daylight = stats.sun
-                        self._sky_picture = stats.sky_picture
-                        self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
-                        self._glass = stats.glass  # as `unlit`
-                        self._window_glass = stats.window_glass  # as `unlit`
-                        self._mirror = stats.mirror  # as `unlit`
-                        lens = self._lens
-                        if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
-                            # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
-                            self._sky_picture, self._sky_behind_glass = None, False
-                            notes.append(SKY_LENS_NOTE.format(lens=lens))
-                        for line in stats.log_notes:  # notes the dialog does not show (renderer 0.11.1)
-                            self._log(log, f"note: {line}")
-                        self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
-                                       f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
+                    fingerprint = self._fingerprint(raw)
+                    if not self._stop.is_set():  # a stop while the package was read and fingerprinted changes nothing
+                        fit = self._fit(raw, json_path, gpu, denoise, width, height, log)  # may end it: too-large
+                        stats, reused = self._load_scene(raw, lux, fingerprint, fit.plan, fit.stop_within_s)
+                if stats is not None:  # None: a stop ended the job before the build or during it
+                    reduced = fit.plan.reduced(fit.scan)
+                    notes = list(stats.notes) + notes
+                    self._unlit = stats.unlit  # of the scene, kept scene or not: it is what the film outputs follow
+                    self._daylight = stats.sun
+                    self._sky_picture = stats.sky_picture
+                    self._sky_behind_glass = stats.sky_behind_glass  # as `unlit`: what the film outputs follow
+                    self._glass = stats.glass  # as `unlit`
+                    self._window_glass = stats.window_glass  # as `unlit`
+                    self._mirror = stats.mirror  # as `unlit`
+                    lens = self._lens
+                    if self._sky_picture is not None and lens not in sky_colour.MAPPED_LENSES:
+                        # the sky code cannot work out this lens's rays: no sky view, no sky outputs (BL-008)
+                        self._sky_picture, self._sky_behind_glass = None, False
+                        notes.append(SKY_LENS_NOTE.format(lens=lens))
+                    for line in stats.log_notes:  # notes the dialog does not show (renderer 0.11.1)
+                        self._log(log, f"note: {line}")
+                    self._log(log, f"lamps: {stats.lamp_covers} glowing covers, {stats.lamp_bulbs} bulbs, "
+                                   f"{stats.point_lights} sphere lights")  # AC-11-4: what the lamps came to
                 raw = None  # its bytes are not needed any more: the geometry lives in LuxCore
                 load_s = time.monotonic() - self._started
                 preparing = False  # kernels to compile: `rendering` then waits for the first finished pass
@@ -349,7 +613,7 @@ class RenderJob:
                         preparing = not lux.config.HasCachedKernels()
                         if preparing:
                             self._status("preparing-gpu")
-                        vram = _VramPeak()
+                        vram = _VramPeak(answering=fit.in_use_mb is not None)  # the check's reading answered (R24)
                     lux.session = pyluxcore.RenderSession(lux.config)
                 # Last check before Start(), which on a cold kernel cache compiles for minutes and cannot be stopped
                 stopped = self._stop.is_set()
@@ -357,25 +621,62 @@ class RenderJob:
                     png, exr, exposure = self._write_blank(folder, width, height, tonemap)
                 else:
                     began = time.monotonic()
+                    self._doing = ("Start()", began)
                     lux.session.Start()
+                    started = True
                     rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)
+                    self._doing = (_BETWEEN_CALLS, rendering_since)
                     start_s = rendering_since - began
                     if not preparing:
                         self._status("rendering")
-                    first_sample_s, stopped = self._render(lux.session, halts, preparing, folder / "preview.png",
-                                                           tonemap, began, rendering_since)
-                    samples = _poll(lux.session)[0]
+                    first_sample_s, stopped, samples = self._render(lux.session, halts, preparing,
+                                                                    folder / "preview.png", tonemap, began,
+                                                                    rendering_since, log)
+                    if vram:
+                        vram.stop()  # its last sample now, while the session holds its memory; not waited for (R24)
+                    if not stopped:
+                        self._status("finishing")  # BL-028: a stop from now on changes nothing
+                        samples = _poll(lux.session)[0]
+                    # a stopped job keeps the loop's last count and halts at once: a poll (UpdateStats) took 0.59 to
+                    # 0.72 s at 27 to 34 MP (D4's stop -> Stop() marks), which `stopping` no longer waits for (ruling
+                    # R34); a poll after Stop() would give the last poll's count too (checked on LuxCore's CPU engine)
                     render_s = time.monotonic() - began
+                    seen = time.monotonic()
+                    self._doing = ("Stop()", seen)
                     lux.session.Stop()
-                    png, exr, denoise_s, exposure = self._write_final(lux.session, folder, samples, stopped, denoise,
-                                                                      notes, tonemap)
+                    halted = time.monotonic()
+                    if stopped:
+                        self._status("stopping")  # AC-07-1: the session has halted
+                        self._timing(log, partial(self._stop_line, seen, halted, time.monotonic()))
+                        # D3's order B: Stop() alone keeps about 285 MiB of GPU memory until the session is closed, so
+                        # the outputs are copied and final.exr saved first, then the session is closed, then the copy
+                        # is written (the layers, the tone, final.npz and final.png: the slow part)
+                        copying = time.monotonic()
+                        film = self._copy_film(lux.session, folder, tonemap)
+                        copied = time.monotonic()
+                        lux.close()
+                        closed = time.monotonic()
+                        png, exr, denoise_s, exposure = self._write_final(film, folder, samples, True, denoise, notes,
+                                                                          tonemap)
+                        wrote = time.monotonic()
+                        self._timing(log, lambda: f"stop: copy and final.exr {copied - copying:.3f} s, session "
+                                                  f"closed {closed - copied:.3f} s, images {wrote - closed:.3f} s")
+                    else:
+                        self._timing(log, lambda: f"halt: seen at {self._at(seen)} s; Stop() {halted - seen:.3f} s")
+                        png, exr, denoise_s, exposure = self._write_final(lux.session.GetFilm(), folder, samples, False,
+                                                                          denoise, notes, tonemap)
                 if stopped:
                     notes.append(STOPPED_NOTE)
                 vram_peak = vram.finish() if vram else None
             finally:
                 if vram:
                     vram.stop()
-                lux.close()
+                    if started and fit is not None and fit.checked:  # every GPU job that rendered (design 5.2)
+                        self._log(log, _vram_measured(fit, vram.peak))
+                try:
+                    lux.close()
+                finally:  # a close that raises still waits for the preview worker
+                    self._end_preview(log)
 
         return {
             "type": "done",
@@ -390,44 +691,100 @@ class RenderJob:
             "notes": notes,
             "sceneReused": reused,
             "exposure": exposure,
+            "texturesReduced": reduced,
         }
 
-    def _load_scene(self, raw: RawPackage, lux: _Lux) -> tuple[SceneStats | None, bool]:
-        """Puts the job's scene in `lux.scene`. Returns (its stats, whether the kept scene was reused); the stats are
-        None when a stop ended the job before the build began or during it.
-
-        On a fingerprint match the kept scene serves, shown from this package's camera (status `reusing`). Otherwise
-        the cache is emptied first, so the old home is gone before the new one is built and host memory never holds two
-        (status `loading`); the new scene is kept once it is built, so a stop or a failure while parsing or building
-        leaves the cache empty (a stop that comes during LuxCore's Parse, which cannot be interrupted, keeps the
-        complete scene). A stop that came while the package was read and fingerprinted leaves the cache as it is and
-        sends no status."""
+    def _fingerprint(self, raw: RawPackage) -> str:
+        """The scene's fingerprint (scene_cache.scene_fingerprint)."""
         try:
-            fingerprint = scene_fingerprint(raw)
+            return scene_fingerprint(raw)
         except Exception as error:
             # R8, as for parse_package: the hash matched, so whatever breaks on the `.glb` is damage in the package;
             # running out of memory on a huge one is told apart
-            raise JobError(error_code(error, BAD_SCENE), f"{raw.render['gltf']['uri']} cannot be read: "
-                                                         f"{type(error).__name__}: {error}") from error
+            raise _job_error(error, BAD_SCENE, f"{raw.render['gltf']['uri']} cannot be read: "
+                                              f"{type(error).__name__}: {error}") from error
+
+    def _fit(self, raw: RawPackage, json_path: Path, gpu: tuple[str, str] | None, denoise: bool, width: int,
+             height: int, log: TextIO) -> _Fit:
+        """The package's scan, and for a GPU job its check against the GPU's memory (`_check_memory`), which may end the
+        job with `too-large`; then `stopWithin_s` of the package's MiB (its JSON and `.glb`), the image's megapixels and
+        the texture bytes the job parses: as planned for a GPU job, whole for a CPU job (ruling R21). Runs before any
+        status, so a refused job has built and dropped nothing."""
+        tunables = self._config.tunables
+        model = MemoryModel.of(tunables)
+        try:
+            scan = vram_check.scan_package(raw, denoise, model.texture_bytes_per_texel)
+        except Exception as error:  # R8, as for the fingerprint: a `.glb` whose hash matched but cannot be read
+            raise _job_error(error, BAD_SCENE, f"{raw.render['gltf']['uri']} cannot be read: "
+                                              f"{type(error).__name__}: {error}") from error
+        fit = self._check_memory(model, scan, width, height, log) if gpu else _Fit(NOTHING_SHRUNK, scan, 0.0)
+        texture_bytes = sum(texture.bytes_at(fit.plan.halved(texture.index)) for texture in scan.textures)
+        package_mb = (json_path.stat().st_size + len(raw.glb)) / vram_check.MIB
+        stop_within = vram_check.stop_within_s(tunables, package_mb, width, height, texture_bytes + scan.sky_bytes)
+        return replace(fit, stop_within_s=stop_within)
+
+    def _check_memory(self, model: MemoryModel, scan: PackageScan, width: int, height: int, log: TextIO) -> _Fit:
+        """A GPU job against the GPU's memory free now (vram_check.check: the GPU's total from the probe, nvidia-smi's
+        in-use and free readings, the renderer's own share). Logs the figures; raises JobError `too-large` with them
+        when the job cannot fit with every texture at its floor, else returns its plan (`stop_within_s` 0: `_fit` sets
+        it). `SUNROOM_TEST_VRAM_IN_USE_MB` adds to the in-use reading (to the assumed one when nvidia-smi says nothing)
+        and takes from the free one; `SUNROOM_TEST_NO_VRAM_CHECK=1` logs the figures, plans nothing, refuses nothing."""
+        total = next(device.vram_mb for device in self._probe.devices if device.type == devices.CUDA_GPU)
+        in_use, free = devices.vram_used_free_mb()  # one nvidia-smi call: a hung one costs one timeout (protocol 6)
+        used, extra = in_use, _test_in_use_mb()
+        if extra:
+            used = (min(model.assumed_in_use_mb, total) if used is None else used) + extra  # check()'s own fallback
+            free = None if free is None else max(0, free - extra)
+        check = vram_check.check(model, scan, width, height, total, used, self._probe.vram_own_mb, free)
+        figures = (f"vram: need {_mb(check.need_mb)} MB ({_mb(check.predicted_mb)} MB predicted + reserve), "
+                   f"free {_mb(check.free_mb)} MB, others {_mb(check.others_mb)} MB")
+        if os.environ.get(NO_VRAM_CHECK_ENV) == "1":
+            self._log(log, f"{figures}; check off ({NO_VRAM_CHECK_ENV}=1): nothing shrunk, nothing refused")
+            return _Fit(NOTHING_SHRUNK, scan, 0.0, checked=True, in_use_mb=in_use)
+        if check.refused:
+            fits = None if check.fits is None else {"width": check.fits[0], "height": check.fits[1]}
+            room = "no image size would fit" if fits is None else f"{fits['width']} x {fits['height']} would fit"
+            self._log(log, f"{figures}, too large: {room}")
+            need_mb, free_mb, others_mb = _mb(check.need_mb), _mb(check.free_mb), _mb(check.others_mb)
+            raise JobError("too-large", f"the job needs {need_mb} MB of GPU memory and {free_mb} MB is free "
+                                        f"({others_mb} MB in use by other programs): {room}",
+                           {"needMB": need_mb, "freeMB": free_mb, "othersMB": others_mb, "fits": fits,
+                            "part": "home" if fits is None else "image"})
+        self._log(log, f"{figures}, {len(check.plan.halvings)} of {len(scan.textures)} textures shrunk")
+        return _Fit(check.plan, scan, 0.0, checked=True, predicted_mb=check.predicted_mb, in_use_mb=in_use)
+
+    def _load_scene(self, raw: RawPackage, lux: _Lux, fingerprint: str, plan: TexturePlan,
+                    stop_within_s: float) -> tuple[SceneStats | None, bool]:
+        """Puts the job's scene in `lux.scene`. Returns (its stats, whether the kept scene was reused); the stats are
+        None when a stop ended the job before the build began or during it.
+
+        When the kept scene has the job's fingerprint and an equal texture plan it serves, shown from this package's
+        camera (status `reusing`). Otherwise the cache is emptied first, so the old home is gone before the new one is
+        built and host memory never holds two (status `loading`); the new scene is built with `plan` and kept once it is
+        built, so a stop or a failure while parsing or building leaves the cache empty (a stop that comes during
+        LuxCore's Parse, which cannot be interrupted, keeps the complete scene). A stop that came while the package was
+        read, fingerprinted and checked leaves the cache as it is and sends no status. The status carries
+        `stopWithin_s`."""
         if self._stop.is_set():
             return None, False
-        kept = self._cache.get(fingerprint)
+        kept = self._cache.get(fingerprint, plan)
         if kept is not None:
             lux.scene, stats = kept
             try:
                 apply_camera(lux.scene, raw.render)
             except Exception as error:  # what LuxCore rejects in the package's camera, as when the scene is built
-                raise JobError(error_code(error, BAD_SCENE), f"{type(error).__name__}: {error}") from error
-            self._status("reusing")
+                raise _job_error(error, BAD_SCENE, f"{type(error).__name__}: {error}") from error
+            self._status("reusing", stopWithin_s=_round(stop_within_s))
             return stats, True
         self._cache.clear()
-        self._status("loading")
+        self._status("loading", stopWithin_s=_round(stop_within_s))
         try:
             pkg = parse_package(raw)
             if self._stop.is_set():  # parse_package cannot be interrupted: a stop that came meanwhile is seen here
                 raise LoadStopped
             lux.scene, stats = build_scene(pkg, raw.folder, self._config, should_stop=self._stop.is_set,
-                                           light_groups=self.req.light_groups, sky_light=self.req.sky_light)
+                                           light_groups=self.req.light_groups, sky_light=self.req.sky_light,
+                                           texture_plan=plan)
         except LoadStopped:
             return None, False
         except ContractError as error:
@@ -436,8 +793,8 @@ class RenderJob:
             # An OSError here is the disk (full, a file locked by antivirus), not the package. Running out of memory
             # is told apart first, whatever the exception class
             default = "internal" if isinstance(error, OSError) else BAD_SCENE
-            raise JobError(error_code(error, default), f"{type(error).__name__}: {error}") from error
-        self._cache.keep(fingerprint, lux.scene, stats)
+            raise _job_error(error, default, f"{type(error).__name__}: {error}") from error
+        self._cache.keep(fingerprint, plan, lux.scene, stats)
         return stats, False
 
     def _mirror_view(self, lux: _Lux, width: int, height: int, depth: int, folder: Path, log: TextIO
@@ -542,62 +899,278 @@ class RenderJob:
         return settings
 
     def _render(self, session, halts: _Halts, preparing: bool, preview: Path, tonemap: str, began: float,
-                rendering_since: float) -> tuple[float | None, bool]:
-        """Polls until a halt or stop(), writing and announcing a preview at least every TH-04 once samples exist;
-        after `preparing-gpu`, the first finished pass sends `rendering`. Returns (seconds from start to the first
-        sample, or None; whether stop() ended it). `began` is when Start() was called; `rendering_since` when it
-        returned, from which the time halt and `progress` count (R-T7d). The sample halt is LuxCore's.
+                rendering_since: float, log: TextIO) -> tuple[float | None, bool, int]:
+        """Polls until a halt or stop(), starting a preview at least every TH-04 once samples exist; after
+        `preparing-gpu`, the first finished pass sends `rendering`. Returns (seconds from start to the first sample, or
+        None; whether stop() ended it; the samples per pixel of the last poll, 0 before the first). `began` is when
+        Start() was called; `rendering_since` when it returned, from which the time halt and `progress` count (R-T7d).
+        The sample halt is LuxCore's.
 
-        A frame is due early enough that the poll cycle it waits for and its own poll, tone and PNG write (each up to
-        a few tenths of a second at full size: UpdateStats() sometimes runs LuxCore's noise estimation) still end
-        within TH-04 of the previous frame."""
+        A preview is made in two parts (ruling R10): here the loop copies the outputs it reads (_start_preview; a stop
+        seen between two reads drops it), and the preview worker tones and writes it and sends its frame (_write_preview)
+        while the loop only waits for a stop, with no poll until the worker is done (ruling R38: pyluxcore holds the GIL
+        through a poll, which held the worker up; module docstring), so a stop is seen within _POLL_S plus the LuxCore
+        call in progress (one output read or one poll), or after the next call too as Python hands the GIL on, whatever
+        the preview costs; a halt is seen at the first poll after the preview in flight. One
+        preview at a time: the next starts once the last is done, early enough that the poll cycle it waits for, its own
+        poll, the copy and the worker's tone and PNG write still end within TH-04 of the previous frame when they can
+        (each takes a few tenths of a second at 1024 x 768: UpdateStats() sometimes runs LuxCore's noise estimation; at
+        4096 x 3072 a preview takes about 11 s, D4, and the frames then come as fast as they are made). At a halt no new
+        preview starts once a frame has gone out (BL-028: `finishing` then follows the halt at once), and the preview in
+        flight is finished first (a stop meanwhile abandons it), so every frame comes before `finishing`; a job that has
+        sent no frame yet makes one at the halt. Once rendering ends, by a halt, a stop or an error, previews are over:
+        one still in flight is abandoned and sends no frame. A preview the host has no memory for is dropped, not the job
+        (_drop_preview), and the next is tried TH-04 later; any other error on the worker ends the job, as one here does."""
         th04 = self._config.thresholds["TH-04"]["value"]
         first_sample_s = None
-        announced = None  # when the last frame was announced
+        samples = 0
         slowest = 0.0  # longest poll so far
-        cost = 0.0  # longest time from the start of a poll to a frame's announcement, so far
-        seq = 0
-        while not self._stop.wait(_POLL_S):
-            polled = time.monotonic()
-            samples, done = _poll(session)
-            slowest = max(slowest, time.monotonic() - polled)
-            rendered_s = polled - rendering_since
-            if self._out_of_memory:
-                raise JobError("out-of-memory", self._out_of_memory)
-            if samples > 0:
-                if first_sample_s is None:
-                    first_sample_s = polled - began
-                    if preparing:
-                        self._status("rendering")
-                if announced is None or polled >= announced + th04 - _POLL_S - slowest - cost:
-                    exposure_ev = self._write_preview(session.GetFilm(), tonemap, preview)
-                    if exposure_ev is not None:
-                        seq += 1
-                        self._emit({"type": "frame", "image": str(preview), "seq": seq, "samples": samples,
-                                    "target": halts.samples or 0, "progress": _progress(samples, rendered_s, halts),
-                                    "elapsed_s": self._elapsed(), "exposure_EV": exposure_ev})
-                        announced = time.monotonic()
-                        cost = max(cost, announced - polled)
-            if done or (halts.time_s is not None and rendered_s >= halts.time_s):
-                return first_sample_s, False
-        return first_sample_s, True
+        try:
+            while True:
+                self._doing = ("the wait while a preview is made" if self._previewing() else "the wait between polls",
+                               time.monotonic())
+                if self._stop.wait(_POLL_S):
+                    break
+                self._raise_preview_error()
+                if self._out_of_memory:  # LuxCore's report, through the log sink: it needs no poll
+                    line, memory = self._out_of_memory
+                    raise JobError("out-of-memory", line, {"memory": memory})
+                if self._previewing():
+                    continue  # R38: no poll while the worker makes a preview (module docstring)
+                polled = time.monotonic()
+                self._doing = ("a LuxCore poll", polled)
+                samples, done = _poll(session)
+                ended = time.monotonic()
+                self._doing = (_BETWEEN_CALLS, ended)
+                poll_s = ended - polled
+                self._polls = [self._polls[0] + 1, self._polls[1] + poll_s, max(self._polls[2], poll_s)]
+                slowest = max(slowest, poll_s)
+                rendered_s = polled - rendering_since
+                halted = done or (halts.time_s is not None and rendered_s >= halts.time_s)
+                if self._out_of_memory:
+                    line, memory = self._out_of_memory
+                    raise JobError("out-of-memory", line, {"memory": memory})
+                if samples > 0:
+                    if first_sample_s is None:
+                        first_sample_s = polled - began
+                        if preparing:
+                            self._status("rendering")
+                    # the worker writes _seq, _announced, _cost and _retry_at: read only once it is not running
+                    if (not self._previewing() and not (halted and self._seq > 0) and polled >= self._retry_at
+                            and (self._announced is None
+                                 or polled >= self._announced + th04 - _POLL_S - slowest - self._cost)):
+                        self._start_preview(session, tonemap, preview, polled,
+                                            {"samples": samples, "target": halts.samples or 0,
+                                             "progress": _progress(samples, rendered_s, halts)}, log, poll_s)
+                if halted:
+                    while self._previewing() and not self._stop.is_set():  # the frames end before `finishing`
+                        self._preview_thread.join(_POLL_S)
+                    self._raise_preview_error()
+                    return first_sample_s, False, samples
+            return first_sample_s, True, samples
+        finally:
+            with self._preview_lock:  # a frame being sent goes out first, and none after this
+                self._rendering_over.set()
+                frames = list(self._frames)
+            self._timing(log, partial(_previews_line, frames, list(self._polls)))
 
-    def _write_preview(self, film, tonemap: str, path: Path) -> float | None:
-        """preview.png: the PREVIEW pipeline's linear pixels toned with the job's exposure as it is now (see _save_png).
-        Returns that exposure, or None when a reader holds preview.png open (the frame is skipped)."""
+    def _start_preview(self, session, tonemap: str, path: Path, polled: float, frame: dict, log: TextIO,
+                       poll_s: float = 0.0) -> None:
+        """Copies the outputs a preview reads (a FilmCopy of _film_reads, on the job's thread: the worker never touches
+        LuxCore) and hands the copy to a new preview worker (_preview). A stop seen between two reads drops the preview,
+        as does a copy the host has no memory for (_drop_preview). `polled` is when the poll that asked for it began and
+        `poll_s` how long it took; `frame` is the frame's samples, target and progress."""
+        reads = self._film_reads(False, tonemap)
+        read = [0]
+
+        def before_read() -> bool:  # FilmCopy.of asks before each read
+            read[0] += 1
+            self._doing = (f"a film read ({read[0]} of {len(reads)})", time.monotonic())
+            return self._stop.is_set()
+
+        copying = time.monotonic()
+        self._doing = ("GetFilm()", copying)
+        try:
+            film = FilmCopy.of(session.GetFilm(), reads, should_stop=before_read)
+        except MemoryError as error:
+            self._drop_preview(log, error)
+            return
+        finally:
+            self._doing = (_BETWEEN_CALLS, time.monotonic())
+        if film is None:
+            return
+        made = _Made(polled, poll_s, time.monotonic() - copying, len(reads))
+        self._preview_thread = threading.Thread(target=self._preview,
+                                                args=(film, tonemap, path, polled, frame, log, made),
+                                                name="preview", daemon=True)
+        self._preview_thread.start()
+
+    def _preview(self, film: FilmCopy, tonemap: str, path: Path, polled: float, frame: dict, log: TextIO,
+                 made: "_Made | None" = None) -> None:
+        """The preview worker: one preview from `film` (_write_preview), announced as a `frame` with the samples, target
+        and progress the loop polled (`frame`). A preview the host has no memory for is dropped (_drop_preview); any
+        other error is kept for the render loop, which raises it, or, once rendering has ended, for _end_preview, which
+        logs it. The copy is let go when the worker ends, whatever the preview came to. The first frame, and a frame
+        more than TH-04 after the one before it, get a `preview N:` line in renderer.log: `made` (the poll and the copy)
+        and the worker's steps (R38)."""
+        steps: list[tuple[str, float]] = [("worker", time.monotonic())]
+
+        def announce(exposure_ev: float) -> None:  # under the preview lock, once preview.png is replaced
+            self._seq += 1
+            self._emit({"type": "frame", "image": str(path), "seq": self._seq, **frame, "elapsed_s": self._elapsed(),
+                        "exposure_EV": exposure_ev})
+            previous, self._announced = self._announced, time.monotonic()
+            self._cost = max(self._cost, self._announced - polled)
+            gap = None if previous is None else self._announced - previous
+            self._frames.append((gap, self._announced - polled))
+            if made is not None and (gap is None or gap > self._config.thresholds["TH-04"]["value"]):
+                self._timing(log, partial(self._preview_line, made, list(steps), gap))
+
+        try:
+            self._write_preview(film, tonemap, path, announce, steps)
+        except MemoryError as error:
+            self._drop_preview(log, error)
+        except Exception as error:
+            self._preview_error = error
+        finally:
+            film.release()
+
+    def _drop_preview(self, log: TextIO, error: MemoryError) -> None:
+        """A preview the host had no memory for, in the copy or on the worker, is dropped and the job renders on: the next
+        preview, or the final image, may still fit (the copy and the arrays of the failed one are let go). The next is
+        tried TH-04 later, not at the next poll. The first drop is logged at once, the count of them when the job ends
+        (_end_preview). Written straight to renderer.log, past _log's out-of-memory detector, which is for LuxCore's
+        reports and would end the job `out-of-memory`."""
+        self._dropped += 1
+        self._retry_at = time.monotonic() + self._config.thresholds["TH-04"]["value"]
+        if self._dropped == 1:
+            log.write(f"preview dropped: the host had no memory for it ({type(error).__name__}: {error}); "
+                      "the job renders on\n")
+
+    def _previewing(self) -> bool:
+        return self._preview_thread is not None and self._preview_thread.is_alive()
+
+    def _previews_over(self) -> bool:
+        """A stop came or rendering ended: a preview in flight is abandoned."""
+        return self._stop.is_set() or self._rendering_over.is_set()
+
+    def _raise_preview_error(self) -> None:
+        error, self._preview_error = self._preview_error, None
+        if error is not None:
+            raise error
+
+    def _end_preview(self, log: TextIO) -> None:
+        """Waits for the preview worker, which a stop or the end of rendering has told to abandon its preview at its next
+        step, so no preview work outlives the job: at most the one step in progress (D4: up to 10 s at 20.7 MP). Then
+        logs what the render loop did not raise: an error the worker met once rendering had ended, and how many previews
+        were dropped for want of memory when more than the first (whose own line is in the log already)."""
+        if self._preview_thread is not None:
+            self._preview_thread.join()
+        error, self._preview_error = self._preview_error, None
+        if error is not None:  # straight to the log, as _drop_preview's line: the job's outcome is settled
+            log.write(f"preview failed after rendering ended: {type(error).__name__}: {error}\n")
+        if self._dropped > 1:
+            log.write(f"previews dropped for want of host memory: {self._dropped}\n")
+
+    def _write_preview(self, film: FilmCopy, tonemap: str, path: Path,
+                       announce: Callable[[float], None], steps: list | None = None) -> float | None:
+        """preview.png from `film`, a copy of the PREVIEW pipeline's linear pixels and the layers a preview reads
+        (_film_reads), toned with the job's exposure as it is now; on the preview worker. The copy is released after the
+        sky layers, its last read. Between its steps (the light layers, the unlit layers, the sky layers, the reflection,
+        the meter, the tone, the PNG) it checks whether a stop came or rendering ended (_previews_over) and then returns
+        None: the preview is abandoned, and preview.png keeps the last complete one. preview.png is written to a temporary
+        file and moved over the old one (as _save_png), and `announce(exposure)` sends the frame, both under the preview
+        lock and only while previews are not over, so no frame follows `stopping` or `finishing`. Returns that exposure;
+        None when abandoned, or when a reader holds preview.png open (the frame is skipped). Each step appends its name
+        and the time it ended to `steps`, when given (R38: the `preview N:` line)."""
+        over = self._previews_over
+        steps = [] if steps is None else steps
+
+        def step(name: str) -> None:
+            steps.append((name, time.monotonic()))
+
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB_IMAGEPIPELINE, radiance, PREVIEW)
         exposure_ev = self._exposure()
         light = (read_light_layers(film, glass=self._glass, window=self._window_glass, mirror=self._mirror_window)
                  if tonemap == "auto" else None)
+        step("light")
+        if over():
+            return None
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
+        step("unlit")
+        if over():
+            return None
         sky = self._sky_layers(film, light)
+        step("sky")
+        film.release()  # the last read: the readers have what they need, so the copy goes before the meter and the tone
+        if over():
+            return None
+        reflection = _reflection(sky, radiance[::-1], radiance[::-1])
+        step("reflection")
+        if over():
+            return None
         image = self._metered(LinearImage(radiance[::-1], mask, colour, tonemap, **_sky_fields(sky),
                                           sky_paint_factor=self._sky_paint_factor,
                                           window_mask=window_mask_of(light, self._daylight),
-                                          sky_reflection=_reflection(sky, radiance[::-1], radiance[::-1])), light)
+                                          sky_reflection=reflection), light)
+        step("meter")
+        if over():
+            return None
         rgb, _ = tone.display(image, exposure_ev, self._config.tunables)
-        return exposure_ev if _save_png(rgb, path) else None
+        step("tone")
+        if over():
+            return None
+        temporary = _png_temporary(rgb, path)
+        step("png")
+        with self._preview_lock:
+            if over():
+                temporary.unlink(missing_ok=True)
+                return None
+            if not _replace(temporary, path):
+                return None
+            announce(exposure_ev)
+        return exposure_ev
+
+    def _film_reads(self, final: bool, tonemap: str) -> list[_Read]:
+        """The film outputs a preview (`final` False: _write_preview) or a stopped job's images (`final` True:
+        _write_final) are made from, each as read_light_layers, read_unlit_layers and read_sky_layers read it: what the
+        FilmCopy they are made from holds. The raw RGB for a final image, the PREVIEW pipeline for a preview; the light
+        layers when the image is metered (tonemap `auto`; a final image also for measure.npz), with the glass layer's
+        MATERIAL_ID for a scene with glass and, for a final image, the light groups (`render --light-groups`); EMISSION
+        also for the sky layers; the unlit pair; the sky marker and, behind a lamp's glowing glass, the second marker, the
+        stop-glass mask, the glow and the raw RGB. A test renders every kind of scene stopped, so a reader that reads
+        more fails it (test_a_stopped_job_copies_every_output_its_images_read)."""
+        kinds = pyluxcore.FilmOutputType
+        reads = [_Read(kinds.RGB) if final else _Read(kinds.RGB_IMAGEPIPELINE, PREVIEW)]
+        light = tonemap == "auto" or (final and self.req.measure)
+        if light or self._sky is not None:
+            reads.append(_Read(kinds.EMISSION))
+        if light:
+            reads += [_Read(kinds.DIRECT_DIFFUSE), _Read(kinds.ALBEDO), _Read(kinds.INDIRECT_DIFFUSE)]
+            if self._glass:
+                reads.append(_Read(kinds.MATERIAL_ID, channels=1, uint=True))
+            if final and self.req.light_groups:
+                reads += [_Read(kinds.RADIANCE_GROUP, group) for group in LIGHT_GROUPS.values()]
+        if self._unlit:
+            reads += [_Read(kinds.MATERIAL_ID_MASK, channels=1), _Read(kinds.BY_MATERIAL_ID)]
+        if self._sky is not None:
+            reads.append(_Read(kinds.RADIANCE_GROUP, SKY_MARKER_GROUP))
+            if self._sky_behind_glass:
+                reads += [_Read(kinds.RADIANCE_GROUP, SKY_MARKER2_GROUP), _Read(kinds.OBJECT_ID_MASK, channels=1),
+                          _Read(kinds.RADIANCE_GROUP, GLOW_GROUP)]
+                if not final:
+                    reads.append(_Read(kinds.RGB))
+        return reads
+
+    def _copy_film(self, session, folder: Path, tonemap: str) -> FilmCopy:
+        """D3's order B for a stopped job, while its halted session still holds the film: the copy of the outputs its
+        images are made from (_film_reads) and final.exr, the raw film, saved from the film itself (a copy cannot be
+        saved as an EXR); _write_final then writes final.npz and final.png from the copy once the session is closed."""
+        film = session.GetFilm()
+        copy = FilmCopy.of(film, self._film_reads(True, tonemap))
+        film.SaveOutput(str(folder / "final.exr"), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
+        return copy
 
     def _sky_layers(self, film, light: "LightLayers | None") -> SkyLayers | None:
         """The film's sky layers (read_sky_layers), or None for a job without a sky picture by day."""
@@ -619,16 +1192,17 @@ class RenderJob:
         image.white_point, image.metered_luminance = metering.white, metering.luminance
         return image
 
-    def _write_final(self, session, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str],
+    def _write_final(self, film, folder: Path, samples: int, stopped: bool, denoise: bool, notes: list[str],
                      tonemap: str) -> tuple[Path, Path, float, dict]:
-        """final.exr, final.npz and final.png from the halted session. When denoising, final.exr is the LINEAR
-        pipeline's output (one guided OIDN run), which final.npz reads back from the film; else both are the raw film.
-        A denoised Spherical job's final.npz is the wrapped denoise instead (wrapped_denoise, a second OIDN run on the
-        padded film; AC-16-2): final.exr is still LuxCore's own, and when the wrap fails final.npz is too, with a note
-        (PANORAMA_WRAP_NOTE) and the job done. final.png is final.npz toned (_write_toned). Returns the PNG's and the
-        EXR's paths, the seconds spent writing the three when OIDN ran (else 0.0), and `done.exposure`."""
+        """final.exr, final.npz and final.png from `film`: the halted session's film for a job that reached its halt, or
+        for a `stopped` job the FilmCopy its closed session left (_copy_film, which saved its final.exr). When denoising,
+        final.exr is the LINEAR pipeline's output (one guided OIDN run), which final.npz reads back from the film; else
+        both are the raw film. A denoised Spherical job's final.npz is the wrapped denoise instead (wrapped_denoise, a
+        second OIDN run on the padded film; AC-16-2): final.exr is still LuxCore's own, and when the wrap fails final.npz
+        is too, with a note (PANORAMA_WRAP_NOTE) and the job done. final.png is final.npz toned (_write_toned). Returns
+        the PNG's and the EXR's paths, the seconds spent writing the three when OIDN ran (else 0.0), and
+        `done.exposure`."""
         exr = folder / "final.exr"
-        film = session.GetFilm()
         radiance = np.empty((film.GetHeight(), film.GetWidth(), 3), dtype=np.float32)
         film.GetOutputFloat(pyluxcore.FilmOutputType.RGB, radiance)
         lit = bool(np.any(radiance > 0))
@@ -657,7 +1231,7 @@ class RenderJob:
                     notes.append(PANORAMA_WRAP_NOTE.format(reason=reason))
                 else:
                     radiance = np.ascontiguousarray(wrapped[::-1])
-        else:
+        elif not stopped:  # a stopped job's final.exr was saved with its copy, before its session was closed
             film.SaveOutput(str(exr), pyluxcore.FilmOutputType.RGB, pyluxcore.Properties())
         # raw: never denoised
         light = (read_light_layers(film, glass=self._glass, groups=self.req.light_groups, window=self._window_glass,
@@ -669,6 +1243,8 @@ class RenderJob:
             light = None  # read for measure.npz only: a job that is not `auto` has no white balance and no meter
         mask, colour = read_unlit_layers(film) if self._unlit else (None, None)
         sky = self._sky_layers(film, light)
+        if isinstance(film, FilmCopy):  # a stopped job's: its last read, so the copy goes before the meter and the tone
+            film.release()
         reflection = _reflection(sky, radiance[::-1] if raw is None else raw, radiance[::-1])  # before the rebase
         if raw is not None:
             denoised = radiance[::-1]
@@ -717,14 +1293,48 @@ class RenderJob:
         return png, {"tonemap": image.tonemap, "auto_EV": auto_ev, "exposure_EV": exposure_ev,
                      "whitePoint": image.tone_record["whitePoint"], "meter": image.tone_record["meter"]}
 
+    def _at(self, monotonic: float) -> str:
+        """A time of renderer.log's timing lines (R38): seconds since run() began, to the millisecond."""
+        return f"{monotonic - self._started:.3f}"
+
+    def _stop_line(self, seen: float, halted: float, stopping: float) -> str:
+        """renderer.log's `stop:` line (R38): when stop() came and what the render loop was doing then, since when (a
+        LuxCore call that had begun is what the stop waited for), Stop()'s time, from `seen` (the loop's end) to
+        `halted`, and when `stopping` went out."""
+        asked, doing, since = self._stop_seen or (seen, "?", seen)
+        return (f"stop: seen at {self._at(asked)} s, during {doing} begun at {self._at(since)} s; Stop() "
+                f"{halted - seen:.3f} s; stopping sent at {self._at(stopping)} s, {stopping - asked:.3f} s after the "
+                f"stop was seen")
+
+    def _preview_line(self, made: "_Made", steps: list[tuple[str, float]], gap: float | None) -> str:
+        """renderer.log's `preview N:` line (R38), on the worker as frame N goes out: the poll that asked for it and how
+        long it took, the copy, the making time from that poll to the frame with the worker's steps, when the frame went
+        out and its gap after the one before."""
+        worked = ", ".join(f"{name} {end - began:.3f}" for (name, end), (_, began) in zip(steps[1:], steps))
+        after = "" if gap is None else f", {gap:.3f} s after frame {self._seq - 1}"
+        return (f"preview {self._seq}: poll at {self._at(made.polled)} s ({made.poll_s:.3f} s), copy {made.copy_s:.3f} s "
+                f"({made.outputs} outputs), made in {self._announced - made.polled:.3f} s ({worked}), sent at "
+                f"{self._at(self._announced)} s{after}")
+
+    @staticmethod
+    def _timing(log: TextIO, line: Callable[[], str]) -> None:
+        """Writes one of R38's timing lines (`stop:`, `halt:`, `preview N:`, `previews:`) straight to renderer.log, past
+        _log's out-of-memory detector (they are the renderer's own lines, never LuxCore's reports), made and written
+        under a guard: a line that cannot be made or written is left out, so a timing line never ends a job."""
+        try:
+            log.write(line() + "\n")
+        except Exception:  # noqa: BLE001 (a log line is never worth a job)
+            pass
+
     def _log(self, file: TextIO, message: str) -> None:
         """Log sink of the job, called on LuxCore's threads: renderer.log, and out-of-memory reports."""
         file.write(message if message.endswith("\n") else message + "\n")
-        if _says_out_of_memory(message):
-            self._out_of_memory = message.strip()
+        memory = _memory_named_in(message)
+        if memory:
+            self._out_of_memory = message.strip(), memory
 
-    def _status(self, phase: str) -> None:
-        self._emit({"type": "status", "phase": phase, "elapsed_s": self._elapsed()})
+    def _status(self, phase: str, **fields) -> None:
+        self._emit({"type": "status", "phase": phase, "elapsed_s": self._elapsed(), **fields})
 
     def _elapsed(self) -> float:
         return _round(time.monotonic() - self._started)
@@ -1116,8 +1726,20 @@ def _save_png(rgb: np.ndarray, path: Path) -> bool:
     """`rgb` (8-bit, top row first) as a PNG at `path`, tagged sRGB (so a viewer that does not manage colour does not
     stretch it over a wide-gamut panel), written to a temporary file and moved over `path` in one step, so a reader
     never sees half an image. False when a reader holds `path` open (Windows refuses the move)."""
+    return _replace(_png_temporary(rgb, path), path)
+
+
+def _png_temporary(rgb: np.ndarray, path: Path) -> Path:
+    """`rgb` written as _save_png writes it, to the temporary file beside `path` that _replace moves over it; returns
+    that file."""
     temporary = path.with_name(path.name + ".tmp")
     Image.fromarray(rgb).save(temporary, format="PNG", pnginfo=_SRGB_CHUNK)
+    return temporary
+
+
+def _replace(temporary: Path, path: Path) -> bool:
+    """Moves `temporary` over `path` in one step. False, `temporary` deleted, when a reader holds `path` open (Windows
+    refuses the move)."""
     try:
         os.replace(temporary, path)
     except PermissionError:
@@ -1137,5 +1759,31 @@ def _round(seconds: float | None) -> float | None:
     return None if seconds is None else round(seconds, 3)
 
 
-def _error(code: str, message: str) -> dict:
-    return {"type": "error", "code": code, "message": message}
+def _error(code: str, message: str, **fields) -> dict:
+    return {"type": "error", "code": code, "message": message, **fields}
+
+
+def _mb(value: float) -> int:
+    """MiB as the protocol and renderer.log give them: a whole number, rounded down."""
+    return math.floor(value)
+
+
+def _test_in_use_mb() -> int:
+    """VRAM_IN_USE_ENV's MiB (a test switch, protocol section 9); 0 when it is not set."""
+    value = os.environ.get(VRAM_IN_USE_ENV, "").strip()
+    if not value:
+        return 0
+    try:
+        return int(value)
+    except ValueError:
+        raise JobError("internal", f"{VRAM_IN_USE_ENV} must be a whole number of MB, not {value!r}") from None
+
+
+def _vram_measured(fit: _Fit, peak: int | None) -> str:
+    """renderer.log's line after a GPU job's started session: the model's prediction against nvidia-smi's peak above
+    the memory in use at the check, never below 0, so a support file shows how the model does on that card (design
+    section 5.2)."""
+    predicted = "not predicted (check off)" if fit.predicted_mb is None else f"predicted {_mb(fit.predicted_mb)} MB"
+    if peak is None or fit.in_use_mb is None:
+        return f"vram: {predicted}, not measured (nvidia-smi did not answer)"
+    return f"vram: {predicted}, measured {max(0, peak - fit.in_use_mb)} MB above {fit.in_use_mb} MB in use"

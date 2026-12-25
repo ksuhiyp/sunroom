@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from sunroom_render import config, lamps, materials, scene_loader, sky_layers, white_point
+from sunroom_render import config, devices, lamps, materials, scene_loader, sky_layers, white_point
 
 REPO_CONFIG = Path(__file__).resolve().parents[2] / "config"
 
@@ -48,6 +48,7 @@ MOVED_CONSTANTS = {
     ("lamps", "insideGlassMin"): 0.50,
     ("lamps", "openShadeMissMin"): 0.10,
     ("render", "sobolBucketSize"): 1,
+    ("client", "nvidiaSmiTimeout_s"): 10,  # ruling R35 (P3-3 final review): the client adds it to its pre-status deadline
 }
 # The constants those keys replaced, by module: none may be left in code (a second copy of a setting would drift)
 REMOVED_NAMES = {
@@ -57,6 +58,7 @@ REMOVED_NAMES = {
     white_point: ("_COVERED", "_TOP_PERCENTILE", "_FADE"),
     scene_loader: ("REVERSED_COPY_OFFSET_M",),
     lamps: ("INSIDE_GLASS_MIN", "OPEN_SHADE_MISS_MIN"),
+    devices: ("_NVIDIA_SMI_TIMEOUT_S",),
 }
 
 
@@ -160,3 +162,25 @@ def test_BL_135_load_overrides_reads_one_json_object(tmp_path):
             assert str(path) in str(error)
         else:
             raise AssertionError(f"{name} was accepted")
+
+
+# P3-3 Task 2: the memory model and stop deadlines as tunables, the spike's `fit.proposed` as their source.
+def test_the_memory_block_holds_the_spikes_figures():
+    tunables = config.load_config().tunables
+    spike = json.loads((REPO_CONFIG.parent / "docs" / "audit" / "p3-3-vram-model.json").read_text(encoding="utf-8"))
+    fit = spike["fit"]
+    memory, client = tunables["memory"], tunables["client"]
+    expected = dict(fit["proposed"]["memory"])
+    # R11: nvidia-smi's memory.used leaves out the driver's reserved memory, and the check with no nvidia-smi uses
+    # total - assumed, so the assumed figure holds that memory too.
+    expected["assumedInUseMB"] += round(fit["smiLeavesOutMB"])
+    expected.update(textureFloorPx=512, freeRoundMB=256)
+    assert memory == expected
+    assert {key: client[key] for key in fit["proposed"]["client"]} == fit["proposed"]["client"]
+    assert client["slowPcMargin"] == 4
+    figures = list(client.values())
+    for name, value in memory.items():
+        if name != "reserveShare":
+            figures += value.values() if isinstance(value, dict) else [value]
+    assert all(value > 0 for value in figures)
+    assert memory["reserveShare"] >= 0

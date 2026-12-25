@@ -8,8 +8,11 @@ Plan 4). The camera, image size, quality, image pipeline, source and export repo
 scene, or only describe the export.
 
 `SceneCache` holds one built `pyluxcore.Scene` (host memory only: a Scene kept without its RenderSession and
-RenderConfig holds no VRAM) under the fingerprint it was built for. Jobs run one at a time, each on its own thread but
-one after the other, so it takes no lock.
+RenderConfig holds no VRAM) under the fingerprint it was built for and the texture plan it was built with (P3-3: the
+textures the renderer halved in its own copy so that a GPU job fits, `vram_check.TexturePlan`), and serves it only to a
+job of the same fingerprint and an equal plan. A home whose textures fit always has the plan "nothing shrunk", so it is
+reused as before; a bigger image or a fuller GPU can change a shrunk home's plan, and that job builds the home again.
+Jobs run one at a time, each on its own thread but one after the other, so it takes no lock.
 """
 import hashlib
 import json
@@ -19,30 +22,33 @@ import pyluxcore
 from sunroom_render.contract import RawPackage
 from sunroom_render.glb import split_chunks
 from sunroom_render.scene_loader import SceneStats
+from sunroom_render.vram_check import TexturePlan
 
 _RENDER_KEYS = ("environment", "lights", "objects")  # of the SH3D_render JSON; the root node from its `gltf` block
 
 
 class SceneCache:
-    """The last scene a job built, with its stats, under the fingerprint of the package it came from."""
+    """The last scene a job built, with its stats, under the fingerprint of the package it came from and the texture
+    plan it was built with."""
 
     def __init__(self):
-        self._kept: tuple[str, pyluxcore.Scene, SceneStats] | None = None
+        self._kept: tuple[str, TexturePlan, pyluxcore.Scene, SceneStats] | None = None
 
     @property
     def fingerprint(self) -> str | None:
         """The fingerprint of the scene kept, or None when the cache is empty."""
         return None if self._kept is None else self._kept[0]
 
-    def get(self, fingerprint: str) -> tuple[pyluxcore.Scene, SceneStats] | None:
-        """The kept scene and its stats when they were built for `fingerprint`, else None; the cache is unchanged."""
-        if self._kept is None or self._kept[0] != fingerprint:
+    def get(self, fingerprint: str, plan: TexturePlan) -> tuple[pyluxcore.Scene, SceneStats] | None:
+        """The kept scene and its stats when they were built for `fingerprint` with a plan equal to `plan`, else None;
+        the cache is unchanged."""
+        if self._kept is None or self._kept[0] != fingerprint or self._kept[1] != plan:
             return None
-        return self._kept[1], self._kept[2]
+        return self._kept[2], self._kept[3]
 
-    def keep(self, fingerprint: str, scene: pyluxcore.Scene, stats: SceneStats) -> None:
-        """Keeps `scene`, dropping what was kept before."""
-        self._kept = (fingerprint, scene, stats)
+    def keep(self, fingerprint: str, plan: TexturePlan, scene: pyluxcore.Scene, stats: SceneStats) -> None:
+        """Keeps `scene`, built with `plan`, dropping what was kept before."""
+        self._kept = (fingerprint, plan, scene, stats)
 
     def clear(self) -> None:
         self._kept = None

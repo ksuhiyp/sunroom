@@ -105,7 +105,7 @@ final class PointsOfViewAction extends PluginAction {
       PointsOfViewController controller = new PointsOfViewController(home, homeController.getVersion(), version,
           RendererClient.session(), SceneExporter::export, GpuPhotoAction.jobFolders(config), EventQueue::invokeLater,
           GpuPhotoAction.Worker.INSTANCE, System::nanoTime, config, labels,
-          (image, target, panorama) -> ImageSaver.save(image, target, config, panorama), opened);
+          (png, target, panorama) -> ImageSaver.saveFile(png, target, config, panorama), opened);
       opened.attach(controller);
       controller.open();
       opened.setVisible(true);

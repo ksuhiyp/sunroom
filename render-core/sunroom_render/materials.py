@@ -239,6 +239,8 @@ def decode_image(data: bytes) -> tuple[str, tuple[float, float, float]] | None:
             image.load()  # opening reads the header only; a truncated image fails here
             suffix = ".jpg" if image.format == "JPEG" else f".{image.format.lower()}"
             return suffix, texel_peak(image)
+    except MemoryError:
+        raise  # the host's memory, not an unreadable image: the job ends `out-of-memory`
     except Exception:  # whatever the decoder raises (OSError, SyntaxError, ValueError, ...) means unreadable
         return None
 
@@ -283,6 +285,8 @@ def _peak_of_file(image: Path) -> tuple[float, float, float]:
     try:
         with Image.open(image) as decoded:
             return texel_peak(decoded)
+    except MemoryError:
+        raise  # the host's memory, not an unreadable image: the job ends `out-of-memory`
     except Exception:  # a file that is gone or that Pillow cannot decode
         return (1.0, 1.0, 1.0)
 

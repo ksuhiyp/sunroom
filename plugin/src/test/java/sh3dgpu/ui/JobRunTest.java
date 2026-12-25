@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Wall;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -30,6 +31,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import sh3dgpu.exporter.ExportOptions;
@@ -67,6 +69,8 @@ class JobRunTest {
   private JobRun run;
   /** When set, the worker refuses every task, as a shut-down executor does. */
   private volatile boolean workerRefuses;
+  /** The window's preview size the job decodes its images for; null: none (full size). */
+  private volatile Dimension displaySize;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -88,7 +92,7 @@ class JobRunTest {
       task.run();
     };
     run = new JobRun(export, jobs, ui, worker, (request, listener) -> renderer.render(request, OWNER, listener),
-        events);
+        () -> displaySize, events);
   }
 
   @Test
@@ -156,6 +160,29 @@ class JobRunTest {
     assertSame(sent, events.handle);
     assertSame(snapshot, export.snapshot);
     assertSame(options, export.options);
+  }
+
+  /** P3-3: the client's stop deadlines grow with the package's bytes and the image's pixels (the renderer's own). */
+  @Test
+  void theRequestCarriesThePackagesSizeAndItsImagesPixels() throws Exception {
+    String json = "{\"image\": {\"width\": 640, \"height\": 320}, \"camera\": {}}";
+    export.json = json;
+
+    assertTrue(run.start(snapshot, options, snapshot.homeName()));
+
+    ScriptedRenderer.Sent sent = renderer.last();
+    assertEquals(FakeExport.GLB.length + json.getBytes(StandardCharsets.UTF_8).length, sent.request.packageBytes(),
+        "the JSON and the .glb on disk");
+    assertEquals(640L * 320, sent.request.pixels(), "the package's image (a lens may change the options' shape)");
+  }
+
+  @Test
+  void aPackageWithoutAnImageSizeTakesTheOptionsPixels() throws Exception {
+    assertTrue(run.start(snapshot, options, snapshot.homeName()));   // the fake's JSON is {}
+
+    ScriptedRenderer.Sent sent = renderer.last();
+    assertEquals(320L * 240, sent.request.pixels());
+    assertEquals(FakeExport.GLB.length + 2, sent.request.packageBytes());
   }
 
   @Test
@@ -266,10 +293,36 @@ class JobRunTest {
   }
 
   @Test
+  void aStopRequestedDuringFinishingSendsNothing() throws Exception {
+    run.start(snapshot, options, snapshot.homeName());
+    renderer.status(Status.FINISHING);
+
+    run.requestStop();
+
+    assertEquals(0, renderer.last().stops);
+  }
+
+  @Test
+  void finishingThatComesBeforeTheHandleKeepsAnEarlierStopFromIt() throws Exception {
+    List<Runnable> posted = new ArrayList<Runnable>();
+    JobRun queued = new JobRun(export, jobs, posted::add, Runnable::run,
+        (request, listener) -> renderer.render(request, OWNER, listener), () -> null, events);
+    queued.start(snapshot, options, snapshot.homeName());   // the handle is posted, not in yet
+    renderer.status(Status.FINISHING);
+
+    queued.requestStop();
+    for (Runnable task : posted) {
+      task.run();
+    }
+
+    assertEquals(0, renderer.last().stops);
+  }
+
+  @Test
   void aStopBeforeTheHandleArrivesReachesTheJobWhenItDoes() throws Exception {
     List<Runnable> posted = new ArrayList<Runnable>();
     JobRun queued = new JobRun(export, jobs, posted::add, Runnable::run,
-        (request, listener) -> renderer.render(request, OWNER, listener), events);
+        (request, listener) -> renderer.render(request, OWNER, listener), () -> null, events);
     queued.start(snapshot, options, snapshot.homeName());   // the handle is posted, not in yet
 
     queued.requestStop();
@@ -294,6 +347,69 @@ class JobRunTest {
     assertNull(run.folder());
   }
 
+  // ---- BL-030: images held at display size ----
+
+  @Test
+  @Tag("BL-030")
+  void BL_030_previewsAreDecodedAtDisplaySize() throws Exception {
+    Path png = writePng(temp.resolve("large.png"), RED, 4000, 3000);
+
+    BufferedImage fitted = JobRun.read(png, new Dimension(800, 600));
+    BufferedImage wider = JobRun.read(png, new Dimension(1000, 700));
+
+    assertEquals(800, fitted.getWidth(), "4000 / 800 = 5");
+    assertEquals(600, fitted.getHeight());
+    assertEquals(RED, rgb(fitted));
+    assertEquals(1000, wider.getWidth(), "the smaller of 4000 / 1000 and 3000 / 700 (4, integer division)");
+    assertEquals(750, wider.getHeight(), "never below the display in either direction");
+  }
+
+  @Test
+  @Tag("BL-030")
+  void anImageIsReadAgainOnlyWhenTheLargerDisplayGivesItMorePixels() throws Exception {
+    Path png = writePng(temp.resolve("large.png"), BLUE, 4000, 3000);
+
+    assertNull(JobRun.readLarger(png, new Dimension(800, 600), 800, 600), "the same size: not read");
+    assertNull(JobRun.readLarger(png, new Dimension(500, 400), 800, 600), "smaller: not read");
+    assertNull(JobRun.readLarger(png, new Dimension(800, 500), 800, 600), "still subsampled by 5: not read");
+    BufferedImage larger = JobRun.readLarger(png, new Dimension(1000, 750), 800, 600);
+    assertEquals(1000, larger.getWidth(), "subsampled by 4: read");
+    assertEquals(750, larger.getHeight());
+    assertEquals(4000, JobRun.readLarger(png, null, 800, 600).getWidth(), "no display: whole");
+    assertNull(JobRun.readLarger(temp.resolve("missing.png"), new Dimension(1000, 750), 800, 600), "no file");
+  }
+
+  @Test
+  @Tag("BL-030")
+  void anImageNoLargerThanTheDisplayOrWithNoDisplayIsReadWhole() throws Exception {
+    Path png = writePng(temp.resolve("small.png"), BLUE, 320, 240);
+
+    for (Dimension display : new Dimension[] {new Dimension(800, 600), new Dimension(400, 100), null,
+        new Dimension(0, 0), new Dimension(100, 0), new Dimension(-1, 50)}) {
+      BufferedImage read = JobRun.read(png, display);
+      assertEquals(320, read.getWidth(), String.valueOf(display));
+      assertEquals(240, read.getHeight(), String.valueOf(display));
+    }
+    assertNull(JobRun.read(temp.resolve("missing.png"), new Dimension(80, 60)), "an unreadable file is no image");
+  }
+
+  @Test
+  @Tag("BL-030")
+  void BL_030_theJobDecodesItsPreviewsAndItsFinalImageAtTheWindowsDisplaySize() throws Exception {
+    displaySize = new Dimension(160, 120);
+    run.start(snapshot, options, snapshot.homeName());
+
+    renderer.frame(writePng(run.folder().resolve("preview.png"), RED), 1, 8, 16, 50);
+    assertEquals(160, events.decoded.getWidth(), "the 320 x 240 preview, for a 160 x 120 panel");
+    assertEquals(120, events.decoded.getHeight());
+
+    displaySize = new Dimension(320, 240);   // the window grew: the final image follows it
+    Path png = writePng(run.folder().resolve("final.png"), BLUE);
+    renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList())));
+    assertEquals(320, events.image.getWidth());
+    assertEquals(BLUE, rgb(events.image));
+  }
+
   // ---- helpers ----
 
   private static int rgb(BufferedImage image) {
@@ -301,10 +417,14 @@ class JobRunTest {
   }
 
   private static Path writePng(Path file, int color) throws IOException {
-    BufferedImage image = new BufferedImage(320, 240, BufferedImage.TYPE_INT_RGB);
+    return writePng(file, color, 320, 240);
+  }
+
+  private static Path writePng(Path file, int color, int width, int height) throws IOException {
+    BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
     Graphics2D g = image.createGraphics();
     g.setColor(new Color(color));
-    g.fillRect(0, 0, 320, 240);
+    g.fillRect(0, 0, width, height);
     g.dispose();
     ImageIO.write(image, "png", file.toFile());
     return file;
@@ -325,7 +445,10 @@ class JobRunTest {
   /** Writes a package's two files; runs {@link #during} first, as if it came while the export ran. */
   private static final class FakeExport implements SceneExport {
     static final String SCENE_JSON = "scene.sh3d_render.json";
+    static final byte[] GLB = {'g', 'l', 'T', 'F'};
     volatile int calls;
+    /** The package JSON it writes. */
+    volatile String json = "{}";
     volatile Runnable during;
     volatile IOException failure;
     volatile HomeSnapshot snapshot;
@@ -343,9 +466,9 @@ class JobRunTest {
       if (failure != null) {
         throw failure;
       }
-      Path glb = Files.write(folder.resolve("scene.glb"), new byte[] {'g', 'l', 'T', 'F'});
-      Path json = Files.write(folder.resolve(SCENE_JSON), "{}".getBytes(StandardCharsets.UTF_8));
-      return new ScenePackage(glb, json, "0", Collections.<String, Object>emptyMap());
+      Path glb = Files.write(folder.resolve("scene.glb"), GLB);
+      Path written = Files.write(folder.resolve(SCENE_JSON), json.getBytes(StandardCharsets.UTF_8));
+      return new ScenePackage(glb, written, "0", Collections.<String, Object>emptyMap());
     }
   }
 

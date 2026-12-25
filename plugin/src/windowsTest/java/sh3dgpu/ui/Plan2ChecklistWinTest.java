@@ -33,6 +33,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -96,7 +97,9 @@ import sh3dgpu.sidecar.SunroomFolders;
  *   <li><b>c</b>, Auto: the label {@code 0.0 EV}, the slider at 0, the image shown equal to the final image within
  *       {@link #SAME_IMAGE_MAX_DIFF} of 255 per channel;
  *   <li><b>d</b>, Save: at +1.0 EV the dialog's own save ({@link GpuPhotoDialog#saveTo}, what Save… does once the file
- *       is chosen) to a PNG under {@code sunroom.out}; the file is the image shown, pixel for pixel;
+ *       is chosen) to a PNG under {@code sunroom.out}; the file is the renderer's PNG of the image shown, byte for
+ *       byte, and the image shown is that file decoded at the preview's size, pixel for pixel (BL-030: images are
+ *       held at the preview's size, Save… writes the renderer's file);
  *   <li><b>e</b>, reopen: Close, then a new dialog for the same home: the label reads {@code +1.0 EV}; Render: the
  *       renderer's first status is {@code reusing} ("Using the loaded home…", no "Loading the scene…"),
  *       {@code done.exposure.exposure_EV} is 1.0 and the image is brighter than step a's final; then Auto;
@@ -428,25 +431,58 @@ class Plan2ChecklistWinTest {
     Path saved = EVIDENCE.resolve("d-saved-plus1.png");
     Files.deleteIfExists(saved);
     long saving = System.nanoTime();
+    Path source = onEdt(() -> dialog.controller().savedImage());
     onEdt(() -> dialog.saveTo(saved)).get(60, TimeUnit.SECONDS);
     double saveSeconds = seconds(saving);
     BufferedImage read = ImageIO.read(saved.toFile());
-    Map<String, Object> versusShown = difference(read, image);
-    Map<String, Object> versusController = difference(read, onEdt(() -> dialog.controller().image()));
+    boolean sameBytes = source != null && Arrays.equals(Files.readAllBytes(saved),
+        Files.readAllBytes(source));
+    Map<String, Object> versusShown = difference(subsampled(read, image), image);
+    Map<String, Object> versusController = difference(subsampled(read, image),
+        onEdt(() -> dialog.controller().image()));
     put("label", onEdt(dialog::brightnessText));
     put("retones", retoneFacts(retonesBefore));
     put("shownMeanLuma", round(luma, 3));
     put("savedFile", saved.toString());
+    put("sourceFile", String.valueOf(source));
     put("savedBytes", Files.size(saved));
+    put("savedSameBytesAsSource", sameBytes);
+    put("saved", read == null ? null : read.getWidth() + "x" + read.getHeight());
+    put("shown", image == null ? null : image.getWidth() + "x" + image.getHeight());
     put("save_s", round(saveSeconds, 3));
     put("savedVersusShown", versusShown);
     put("savedVersusController", versusController);
     put("savedVersusStepB", tonedB == null ? null : difference(read, tonedB));
     check(luma > lumaFinalA, "the image shown at +1.0 EV is brighter than the final one: mean luma "
         + round(lumaFinalA, 2) + " -> " + round(luma, 2));
+    check(sameBytes, "the saved PNG is the renderer's file of the image shown, byte for byte: " + source);
     check(Boolean.TRUE.equals(versusShown.get("sameSize"))
-        && ((Number) versusShown.get("maxChannelDiff")).intValue() == 0, "the saved PNG is the image shown, pixel for "
-        + "pixel: " + versusShown);
+        && ((Number) versusShown.get("maxChannelDiff")).intValue() == 0, "the image shown is the saved PNG at the "
+        + "preview's size, pixel for pixel: " + versusShown);
+  }
+
+  /**
+   * {@code full} as {@link JobRun#read} subsamples it for an image of {@code shown}'s size: every f-th pixel of every
+   * f-th row, f the factor that gives that size; {@code full} itself when none does.
+   */
+  private static BufferedImage subsampled(BufferedImage full, BufferedImage shown) {
+    if (full == null || shown == null) {
+      return full;
+    }
+    for (int f = 1; f <= full.getWidth(); f++) {
+      int width = (full.getWidth() + f - 1) / f;
+      int height = (full.getHeight() + f - 1) / f;
+      if (width == shown.getWidth() && height == shown.getHeight()) {
+        BufferedImage picked = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < height; y++) {
+          for (int x = 0; x < width; x++) {
+            picked.setRGB(x, y, full.getRGB(x * f, y * f));
+          }
+        }
+        return picked;
+      }
+    }
+    return full;
   }
 
   private void stepE() throws Exception {

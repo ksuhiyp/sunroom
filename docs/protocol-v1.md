@@ -60,6 +60,17 @@ only, without “(Phase 1)”), two more notes (`sky: the <lens> lens has no sky
 “0.8.0”: an older renderer would draw Depth of field and Spherical as the Default lens while the dialog no longer says so)
 is recorded with the plugin.
 
+Phase 3 Plan 3 (crash, VRAM and large homes; renderer **0.13.0**, design
+`docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md` §5.4 to §5.7) adds, still protocol v1 and additive
+(a client that does not know them ignores them): a GPU job is checked against the GPU's memory before it loads, and one
+that cannot fit ends with the error code `too-large` and its figures (§4) before any status, while one that fits only with
+smaller textures has them halved in the renderer's own copy (§7) and says so in `done.texturesReduced` (§3.4); the kept
+scene is reused only for an equal texture plan (§7.1); the first status carries `stopWithin_s` (§3.2); two statuses,
+`stopping` (a stop has halted the session; the stopped images follow) and `finishing` (the job reached its halt; a stop
+from then on changes nothing), with previews made off the render loop, so that their tone and PNG write never keep a
+stop waiting (§3.2, §3.3, §6); an `out-of-memory` error says whose memory ran
+out, `memory` (§3.5, §4); and two test switches (§9).
+
 References in brackets (R5, R7, R13, R15, R16b, R17, R18, R19, R-T7d) are rulings made while building the
 renderer; R5, R7, R16b, R17, R19 and R-T7d (Plan 3, Task 7) are in `docs/decisions.md`, the others are explained
 where they appear. TH-02, TH-04 and TH-05 are thresholds from `config/thresholds.json`: `hello` within 5 s, a
@@ -86,8 +97,10 @@ preview at least every 1 s, a stop honoured within 2 s.
 ```
 renderer -> hello
 client   -> render
-renderer -> status loading or reusing, [status preparing-gpu], status rendering, frame (at least every TH-04), ..., done
-client   -> stop            (any time while a job runs: it ends with done, stopped true)
+renderer -> status loading or reusing, [status preparing-gpu], status rendering, frame (at least every TH-04), ...,
+            status finishing, done
+client   -> stop            (any time while a job runs: it ends with done, stopped true; while rendering, the renderer
+                             sends status stopping, then done; once finishing is out, the stop changes nothing)
 client   -> tone            (any time; the running job's folder: no answer, its next frames carry the exposure;
                              any other folder: renderer -> toned)
 client   -> bye             (or closes stdin: stops a running job, its done goes out, the renderer exits 0)
@@ -146,19 +159,47 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `type` | string | `"status"` |
-| `phase` | string | `"loading"`, `"reusing"`, `"preparing-gpu"` or `"rendering"` |
+| `phase` | string | `"loading"`, `"reusing"`, `"preparing-gpu"`, `"rendering"`, `"stopping"` or `"finishing"` (the last two since Phase 3 Plan 3) |
 | `elapsed_s` | number | seconds since the job started (the package was already read), 3 decimals |
+| `stopWithin_s` | number | only on the job's first status, `loading` or `reusing` (Phase 3 Plan 3): the renderer's estimate, in seconds (3 decimals), of the longest stretch a `stop` sent now may have to wait for before rendering starts (parsing the package, LuxCore's `Parse`, which reads the textures in one step, the sky view, a warm `Start()`; §6). It is `vram_check.stop_within_s`: `client.startStopBase_s` + `client.startStopPerMB_s` × the package's MiB (its JSON and `.glb` on disk) + `client.startStopPerMP_s` × the image's megapixels + `client.startStopPerTextureGB_s` × the GiB of textures the job parses (each texture as the job's texture plan writes it, so smaller for a GPU job whose textures are halved, whole for a CPU job, plus the sky picture). No margin: the client multiplies it by `client.slowPcMargin` for its deadline (`config/tunables.json`). Absent on every later status |
 
 - `loading`: the package has been read and its scene is not the one the renderer kept, so the scene is being built
   (textures, meshes, materials, lights). Sent before the build starts.
 - `reusing`: the package has been read and its scene is the one the renderer kept from an earlier job (§7.1): nothing
   is built, the job's own camera was applied to it, and the job goes on to render. Sent instead of `loading`.
+- A GPU job is checked against the GPU's memory before its first status (§4, `too-large`): a job refused there sends no
+  status at all.
 - `preparing-gpu`: sent only on a GPU job whose kernels are not cached (LuxCore's `HasCachedKernels()` is
   false); `Start()` then compiles for about 2 minutes (R16b). Show "Preparing GPU... m:ss" (AC-04-3).
 - `rendering`: samples are being taken. On a warm GPU job and on CPU jobs it follows `Start()`; after
   `preparing-gpu` it comes with the first finished pass, just before the first `frame`.
+- `stopping` (Phase 3 Plan 3, AC-07-1): sent once, when a stop ends rendering. The session has halted (`Stop()`); the
+  job then copies the film's outputs and saves `final.exr`, closes the session, which gives the GPU's memory back, and
+  writes `final.npz` and `final.png` from the copy (not denoised, §6), and ends `done` with `stopped` true. No `frame`
+  follows it. It comes after `rendering`, or after `preparing-gpu` when the stop came once the kernels were compiled but
+  before the first pass finished (the session had started). It is meant to come within TH-05 of the `stop` (the bar,
+  AC-07-1): the render loop sees a stop within 0.1 s, or once the LuxCore call it is in returns (pyluxcore holds the GIL
+  through it, so the renderer cannot even read the `stop` meanwhile; now and then it is taken only after the next call,
+  §6): a film output read when it is copying a preview's outputs (0.30 to 0.36 s at 24.9 MP, 0.6 s at most at 33.9 MP,
+  the PREVIEW pipeline) or a poll of the session's samples (`UpdateStats`: 0.59 to 0.72 s at 27 to 34 MP, D4; 0.77 to
+  1.09 s at 23.5 to 24.9 MP, ruling R38); while the preview worker makes a preview the loop makes no LuxCore call (R38).
+  It then halts the session at once, keeping the samples of its last poll (since the P3-3 final review, 24 Dec 2026,
+  ruling R34: it no longer polls again first), `Stop()` taking 0.8 to 0.93 s at 12.6 MP and 1.28 to 1.44 s at 20.7 to
+  33.9 MP in the spike (D3, D4), and 1.50 to 1.68 s at 23.5 MP and 1.62 to 1.95 s at 24.9 MP in R38's runs, on the
+  Windows PC (`docs/phase3-log.md`, D3, D4 and “After ruling R38's fix”). So at the largest sizes the check allows a stop
+  that lands in such a call takes longer than TH-05 (2.2 to 2.9 s at 23.5 to 24.9 MP, §9; since Suhayb's reading of
+  25 Dec 2026 TH-05 is the bar up to 4096 x 3072 only, and above it the bar is that the stop is never killed and comes
+  within the halt deadline), and one that comes while the worker makes a preview meets it with `Stop()` alone
+  (1.62 to 1.75 s). The client therefore kills the renderer not at TH-05 but at its halt deadline, which grows with the
+  image (§6, “The client's deadlines”). What follows `stopping` grows with the image (the client's deadline: `client.finishBase_s` +
+  `client.finishPerMP_s` × megapixels, times its margin).
+- `finishing` (Phase 3 Plan 3, BL-028): sent once, when rendering reached its halt on its own (the sample halt or the time
+  halt), after the job's last `frame` and before denoising and the final writes; then `done` with `stopped` false. A
+  `stop` that comes after it, or crosses it on the pipe, changes nothing: no `stopping`, and the job ends `done`, not
+  stopped, with its denoised image. The writes after it run on the CPU and grow with the image (28.6 s at 4096 × 3072 on
+  the Windows PC, D4), so a client must not kill a job for its time here.
 - A job stopped before it starts rendering sends only `loading` or `reusing` (and perhaps `preparing-gpu`), never
-  `rendering`; if it was stopped before the first of them, it sends no `status` (§2).
+  `rendering`, `stopping` or `finishing`; if it was stopped before the first of them, it sends no `status` (§2).
 
 ### 3.3 `frame`
 
@@ -181,7 +222,20 @@ A preview image is ready. Sent at least every TH-04 once the first sample exists
 
 The preview is the film's linear image toned by the renderer exactly as `final.png` is (`docs/scene-contract.md`
 §13), so the previews and the final image look the same; with denoising on, only the final image is denoised. The
-toning runs on the CPU for every preview (at 1024 x 768 about a tenth of a second in WSL, plus the PNG write).
+toning runs on the CPU for every preview (at 1024 x 768 about a tenth of a second in WSL, plus the PNG write; at
+4096 x 3072 about 11 s on the Windows PC, `docs/phase3-log.md` D4, so the frames then come as fast as they are made,
+not every TH-04).
+
+Since Phase 3 Plan 3 a preview is made off the render loop (ruling R10): the loop copies the film outputs the preview
+reads, then a preview worker tones it and writes it, one preview at a time, while the loop goes on polling for the halt
+and for `stop`. The copy is let go as soon as the preview's layers are read from it, before the meter, the tone and the
+PNG (at 33.9 MP a copy with every layer is about 4.9 GB). A preview still being made when a `stop` comes, or when
+rendering ends, is abandoned: it sends no `frame` and `preview.png` keeps the last complete preview. No `frame` comes
+after `stopping` or `finishing`; at a halt, the preview being made is finished first, so its `frame` comes before
+`finishing`, and no new preview is started once a `frame` has gone out, so `finishing` follows the halt at once (a job
+that has sent no `frame` yet makes one first). A preview the computer has no memory for (a `MemoryError` in the copy or
+on the worker) is dropped, not the job: no `frame` for it, a line in `renderer.log` (`preview dropped: …`; when more
+are dropped, their count when the job ends), and the next preview is tried TH-04 later.
 
 `preview.png` is written to a temporary file and moved over the old one, so a reader never sees half an image.
 On Windows the move fails while another program holds `preview.png` open; that frame is then skipped (nothing is
@@ -200,10 +254,23 @@ The job ended with images on disk: it ran to a halt, or it was stopped (`stopped
 | `deviceName` | string | the GPU's name, or the CPU's model name |
 | `samples` | integer | samples per pixel taken; 0 when stopped before rendering |
 | `times` | object | see below |
-| `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs, for a GPU job stopped before its LuxCore session was created, and when `nvidia-smi` cannot answer |
+| `vramPeakMB` | integer or null | peak VRAM in use on the whole GPU during a GPU job (MiB); null for CPU jobs, for a GPU job stopped before its LuxCore session was created, and when `nvidia-smi` cannot answer (no reading of the job answered before `done`: §6) |
 | `notes` | array of strings | anything the user should know; free text, may be empty |
 | `sceneReused` | boolean | true when the job took the scene the renderer kept from an earlier job instead of building one (its first `status` was `reusing`, §7.1), a job stopped right then included; false when it built the scene, and for a job that ended before it had a fingerprint |
 | `exposure` | object | how `final.png` was toned (renderer 0.2.0); see below |
+| `texturesReduced` | object or null | the textures the renderer halved in its own copy so that the GPU job fits (Phase 3 Plan 3; §7, `docs/scene-contract.md` §1); null when nothing was shrunk: every CPU job, a GPU job whose textures fit whole (the usual case), and a job stopped before its scene was built or reused. See below |
+
+`texturesReduced` (the job's texture plan, `vram_check.TexturePlan.reduced`; the plan halves the texture that takes the
+most GPU memory, ties by index, again and again until the job fits, never below `memory.textureFloorPx` (512 px) on the
+longer side, and never the sky picture):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `count` | integer | how many textures were halved (once or more) |
+| `of` | integer | how many textures the package has (those a material's base colour names, each once) |
+| `largestFrom` | integer | the longer side, in pixels, of the halved texture that was largest before |
+| `largestTo` | integer | that texture's longer side after halving |
+| `savedMB` | integer | the GPU memory the halving saved, MiB, rounded |
 
 `exposure`:
 
@@ -259,7 +326,7 @@ renderer never draws one; `docs/scene-contract.md` §8).
 `imagePipeline` is applied.)
 
 ```json
-{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true, "exposure": {"tonemap": "auto", "auto_EV": -10.439, "exposure_EV": 0.667, "whitePoint": [1.255, 0.957, 0.670], "meter": "incident"}}
+{"type": "done", "images": {"png": "C:\\jobs\\a\\final.png", "exr": "C:\\jobs\\a\\final.exr"}, "stopped": false, "device": "gpu", "deviceName": "NVIDIA GeForce RTX 3070 Ti", "samples": 160, "times": {"load_s": 0.014, "start_s": 0.203, "firstSample_s": 0.268, "render_s": 0.514, "denoise_s": 0.061}, "vramPeakMB": 2957, "notes": [], "sceneReused": true, "exposure": {"tonemap": "auto", "auto_EV": -10.439, "exposure_EV": 0.667, "whitePoint": [1.255, 0.957, 0.670], "meter": "incident"}, "texturesReduced": null}
 ```
 
 ### 3.5 `error`
@@ -269,6 +336,33 @@ renderer never draws one; `docs/scene-contract.md` §8).
 | `type` | string | `"error"` |
 | `code` | string | one of the codes in §4 |
 | `message` | string | English text for a log or a dialog; free text, not for parsing |
+
+`too-large` (Phase 3 Plan 3) has more fields, always present; the client builds its own sentence from them:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `needMB` | integer | the GPU memory the job needs, MiB, rounded down: the memory model's prediction (`config/tunables.json` `memory`, with every texture at its floor) plus the reserve |
+| `freeMB` | integer | the GPU memory free now, MiB, rounded down: `nvidia-smi`'s `memory.free` (which leaves out the driver's reserved memory) rounded down to `memory.freeRoundMB`; without `nvidia-smi`, the GPU's total (`hello.devices[0].vramMB`) less `memory.assumedInUseMB`, rounded the same way |
+| `othersMB` | integer | the GPU memory other programs use, MiB, rounded down: `nvidia-smi`'s `memory.used` less the renderer's own share between jobs (measured at start-up), or `memory.assumedInUseMB` without `nvidia-smi` |
+| `fits` | object or null | `{"width", "height"}`: the largest image of the job's proportions that would fit now, with every texture at its floor (its width a multiple of 8, of 1 below 64 pixels); null when none would |
+| `part` | string | `"image"` when a smaller image would fit (`fits` is not null), `"home"` when none would |
+
+The test fixture room at 8192 × 6144 on the 8 GB card (8191 MiB), with `nvidia-smi` reading 1210 MiB in use and 6806
+MiB free:
+
+```json
+{"type": "error", "code": "too-large", "message": "the job needs 8300 MB of GPU memory and 6656 MB is free (1210 MB in use by other programs): 7120 x 5340 would fit", "needMB": 8300, "freeMB": 6656, "othersMB": 1210, "fits": {"width": 7120, "height": 5340}, "part": "image"}
+```
+
+`out-of-memory` (Phase 3 Plan 3, BL-051) has one more field, always present:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `memory` | string | whose memory ran out: `"gpu"` or `"host"` (the computer's); the client builds its sentence from it (§4) |
+
+```json
+{"type": "error", "code": "out-of-memory", "message": "MemoryError: ", "memory": "host"}
+```
 
 **Errors carry no job id.** Whether an `error` ends the job in flight depends on its code (§4).
 
@@ -303,8 +397,9 @@ same stdout lock as every other message, so it may come after messages the rende
 
 | Code | When | Ends the job in flight? |
 | --- | --- | --- |
-| `out-of-memory` | CUDA or host memory ran out: an exception that says "out of memory" (CUDA says `CUDA_ERROR_OUT_OF_MEMORY`), a `MemoryError`, or a LuxCore log line reporting it while rendering (render threads only log). Also during scene building and while the `.glb` is fingerprinted | Yes. The job's LuxCore objects are released; the process stays up |
+| `out-of-memory` | the GPU's or the host's memory ran out, told apart in `memory` (§3.5). `"host"`: a `MemoryError`, an `OSError` with `ENOMEM`, or a message holding `std::bad_alloc` or `OPTIX_ERROR_HOST_OUT_OF_MEMORY`. `"gpu"`: a message holding `CUDA_ERROR_OUT_OF_MEMORY`, `CL_MEM_OBJECT_ALLOCATION_FAILURE` or `CL_OUT_OF_RESOURCES`. A message is an exception's or a LuxCore log line's while rendering (render threads only log). The words "out of memory" alone say nothing: a file path can hold them. Also during scene building and while the package is read and fingerprinted. A preview the host has no memory for is dropped, not the job (§3.3) | Yes. The job's LuxCore objects are released; the process stays up |
 | `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
+| `too-large` | Phase 3 Plan 3: a GPU job cannot fit in the GPU memory free now, even with every texture halved down to its floor (design §5.4). Checked after the package is read and fingerprinted and before any status, so no status is sent, nothing is built and the kept scene (§7.1) stays as it was; `renderer.log` has the check's figures. Its fields: §3.5. A CPU job is never checked, so never refused; `SUNROOM_TEST_NO_VRAM_CHECK` turns the check off (§9) | Yes (the job ends before anything is loaded; the process stays) |
 | `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read (its arrays disagree included: a NORMAL or TEXCOORD_0 count other than POSITION's, an index past the last vertex); LuxCore or the scene builder rejects the scene, or the camera applied to a kept scene (an `OSError` while building it is not this: see `internal`) | Yes |
 | `busy` | a `render` arrived while a job is running | **No.** The running job continues; the new `render` is dropped |
 | `bad-message` | a line the renderer cannot act on (R7, extra to §6.3): not JSON, not a JSON object, no string `type`, an unknown `type` (`hello` included, and `tone` for a renderer older than 0.2.0), or a `render` or `tone` with a missing or invalid field (§5) | **No.** Nothing starts, a running job continues, the loop goes on |
@@ -414,42 +509,110 @@ running job.
 ## 6. Stop, bye and exit
 
 - **Where a stop is seen.** `stop()` sets a flag that the job checks when the package has been read, when its scene
-  has been fingerprinted (before anything is built or dropped), when the `.glb` has been parsed (`parse_package`),
-  before each texture and each primitive while the scene is built, before LuxCore parses the scene, before the
-  LuxCore session is created, before it is started, and every 0.1 s while rendering. A stop during loading therefore
-  ends the job at the next of these checks with `done` (stopped); the partly built scene is dropped (§7.1).
+  has been fingerprinted and when it has been checked against the GPU's memory (before anything is built or dropped;
+  the check's scan reads the `.glb`'s JSON and image headers and cannot be interrupted: a stop that comes during it
+  is seen after it, unless the check refused the job, which then ends `too-large`), when the `.glb` has been parsed
+  (`parse_package`), before each texture and each primitive while the scene is built, before LuxCore parses the scene,
+  before the LuxCore session is created, before it is started, every 0.1 s while rendering, and between two film output
+  reads while the render loop copies a preview's outputs (Phase 3 Plan 3: the preview's tone, layers, meter and PNG
+  write run on a worker, which abandons the preview, §3.3; while the worker makes a preview the loop does not poll
+  LuxCore, ruling R38, §9). A LuxCore call in progress (a poll, a film output read, `Start()`, `Stop()`) holds the stop
+  until it returns: pyluxcore holds Python's GIL through a poll and a read (and most of `Start()`), so the renderer
+  cannot even read the `stop` line meanwhile, and as Python hands the GIL between threads it can miss the gap before
+  the next call too (one stop at 5760 x 4320 was taken only after the film read that followed the poll). A stop during loading therefore ends the job at the next of
+  these checks with `done` (stopped); the partly built scene is dropped (§7.1). A stop while rendering sends `stopping`
+  (§3.2) once the session has halted; a stop once `finishing` is out changes nothing.
 - **Not interruptible**, so a stop that arrives during them is seen only when they return: reading and hashing the
   package and fingerprinting it (0.15 to 0.43 s on the golden homes on the Windows PC, the `load_s` of a reused
-  scene); `parse_package`, which reads the `.glb`'s arrays (about 1 s for Alps Hotel's 170 MB package, 8,570
-  primitives: 1.0 to 1.1 s in the whole-branch review, 0.78 to 0.94 s after the fix wave, both in WSL; larger homes
-  longer); LuxCore's own `Parse` of the scene (it reads the textures; not timed on its own: the whole first load,
-  `times.load_s`, is 3.1 to 5.5 s on the four golden homes, 4.75 s for Alps Hotel, on the Windows PC in Phase 2 Plan
-  1, `docs/phase2-log.md`); creating the session; a warm `RenderSession.Start()` (`start_s` 0.64 to 2.42 s on the
-  golden homes, Alps Hotel 2.41 to 2.42 s); besides the cold kernel compile and denoising below. A stop that comes
-  during LuxCore's `Parse` is seen once the scene is complete, and that scene is kept (§7.1). **On a large home a
-  Stop in the first seconds of loading, or just as rendering starts, can therefore still miss TH-05**, and the kill
-  rule below, which is unchanged, applies: the client kills the renderer ("The renderer did not stop in time…"),
-  and a killed renderer takes its kept scene with it; the next render starts a new renderer and loads the home again.
+  scene); a GPU job's memory check, whose one `nvidia-smi` call (in use and free together) waits up to 10 s
+  (`client.nvidiaSmiTimeout_s` of `config/tunables.json`, which the client adds to its start-stop deadline; until the
+  P3-3 final review the code constant `devices._NVIDIA_SMI_TIMEOUT_S`) when `nvidia-smi` hangs, and whose scan reads
+  the `.glb`'s JSON and image headers
+  (the probe at start-up likewise asks `nvidia-smi` once more only when its first call answered, so a hung one costs
+  `hello` one wait, not two); `parse_package`, which reads the `.glb`'s arrays (about 1 s for Alps Hotel's 170 MB
+  package, 8,570 primitives: 1.0 to 1.1 s in the whole-branch review, 0.78 to 0.94 s after the fix wave, both in WSL;
+  larger homes longer); LuxCore's own `Parse` of the scene (it reads the textures; not timed on its own: the whole
+  first load, `times.load_s`, is 3.1 to 5.5 s on the four golden homes, 4.75 s for Alps Hotel, on the Windows PC in
+  Phase 2 Plan 1, `docs/phase2-log.md`); creating the session; a warm `RenderSession.Start()` (`start_s` 0.64 to
+  2.42 s on the golden homes, Alps Hotel 2.41 to 2.42 s); besides the cold kernel compile and denoising below. A stop
+  that comes during LuxCore's `Parse` is seen once the scene is complete, and that scene is kept (§7.1). **On a large
+  home a Stop in the first seconds of loading, or just as rendering starts, can therefore miss TH-05.** Since Phase 3
+  Plan 3 the client waits for such a stop by the home's size and the renderer's own `stopWithin_s` (“The client's
+  deadlines” below); one that misses that deadline too is killed ("The renderer did not stop in time…"), and a killed
+  renderer takes its kept scene with it; the next render starts a new renderer and loads the home again.
 - **Latency.** A stop while rendering ended with `done` in 0.30 to 0.47 s on the Windows PC (GPU, four runs;
-  limit TH-05, 2 s). A stop during loading (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and
-  0.49 s (two runs, Phase 2 Plan 1), the renderer process staying. A stop before rendering starts gives `done` almost
-  at once.
+  limit TH-05, 2 s), at 1024 × 768 before Phase 3 Plan 3. At large sizes the stopped write grows with the image (13.5 s
+  from `Stop()` to `done` at 4096 × 3072 before Phase 3 Plan 3, D4), so since then the bar TH-05 is for `stopping`, which
+  comes before the write (§3.2), and the client waits for `done` after it by the image's size. The client's kill is not
+  the bar: it waits for `stopping` for its halt deadline, TH-05 or longer (below). A stop during loading
+  (Example7, sent 200 ms after the first status) ended with `done` in 0.48 and 0.49 s (two runs, Phase 2 Plan 1), the
+  renderer process staying. A stop before rendering starts gives `done` almost at once.
+- **The client's deadlines (Phase 3 Plan 3, design §5.6).** After it sends `stop`, the client waits for `done` for a
+  time set by the job's last `status`, and kills the renderer process when it has not come (`RendererClient`). The
+  figures are `config/tunables.json`'s `client` block, fitted on the reference PC (P3-3 spike, D5) and multiplied by
+  `client.slowPcMargin` (4) for slower PCs; a MB is a MiB, a megapixel (MP) 10^6 pixels, as the renderer counts them;
+  the package is its JSON and `.glb` on disk, the image the size the package names (a Fisheye or Spherical lens's
+  own shape):
+
+  | Last status when `stop` is sent | The client waits for `done` | Then |
+  | --- | --- | --- |
+  | none | the start-stop deadline: margin × (`startStopBase_s` + `startStopPerMB_s` × package MiB + `startStopPerMP_s` × MP) + `nvidiaSmiTimeout_s` (a GPU job's memory check comes before the first status, §6 “Not interruptible”) | kill, `STOP_TIMEOUT`, “No done within … of stop” |
+  | `loading`, `reusing` | margin × that status's `stopWithin_s` (§3.2; the start-stop deadline when it has none) | as above |
+  | `preparing-gpu` | TH-05 (the compile cannot be interrupted) | as above |
+  | `rendering` | the halt deadline: the later of TH-05 and margin × (`stopHaltBase_s` + `stopHaltPerMP_s` × MP), for the step in progress and `Stop()` (§3.2); TH-05 stays the bar `stopping` is held to | as above |
+  | a `stopping` comes after the `stop` | from its arrival, the finish deadline: margin × (`finishBase_s` + `finishPerMP_s` × MP) | kill, `FINISH_TIMEOUT`, “No done within … of stopping” |
+  | `finishing` | none: no `stop` is sent, and a deadline already running is dropped | the process watch (TH-06) only |
+
+  A `loading` or `reusing` that comes after the `stop` (the two crossed on the pipe) moves the deadline to the later of
+  the one running and its arrival + margin × `stopWithin_s`; a `preparing-gpu` or `rendering` that comes after it moves
+  it likewise, to the later of the one running and its arrival + TH-05 or the halt deadline (since the P3-3 final
+  review, ruling R34; before it they left the running deadline as it was); a phase the client does not know changes no
+  deadline, and nothing changes once `finishing` came (a job that reached its
+  halt is finished work: its denoise and writes run on the CPU, slower on a slower PC, and a kill would lose the image
+  and the kept scene). A `stopWithin_s` that is not a positive number counts as absent. With the figures of 24 Dec
+  2026, a stop before any status of a 10 MiB package at 1024 × 768 waits 17.1 s, of a 100 MiB one at 4096 × 3072
+  35.9 s (each 10 s of it the `nvidia-smi` wait); with the halt fit of 25 Dec 2026 (ruling R44), the halt deadline is
+  11.1 s at 1024 × 768 (11.2 s at 1 MP), 12.4 s at 4096 × 3072, 13.3 s at 5248 × 3936, 13.7 s at 5760 ×
+  4320, 14.7 s at 6720 × 5040 and 15.3 s at 40 MP; the finish deadline is 4.3 s at 1024 × 768 and 55.1 s at 4096 ×
+  3072. The halt fit (`stopHaltBase_s` 2.761, `stopHaltPerMP_s` 0.0267; R41's of 25 Dec were 2.053 and 0.0343, R34's of
+  24 Dec 1.318 and 0.0304, and measured stops lay above both earlier lines) is `render-core/tools/vram_spike.py`'s (`vram_spike.py halt`), on the
+  slowest step the render loop cannot leave plus the slowest `Stop()` at 12.6, 20.7, 27.1 and 33.9 MP (1.36 to 2.06 s)
+  R38's whole stops, `stop` to `stopping`, at 23.5 and 24.9 MP (up to 2.444 and 2.906 s), and those of the re-runs of
+  25 Dec at 12.6, 22.2 and 23.5 MP (up to 3.353 s at 22.2 MP), the base raised so no row lies above the line
+  (`config/settings-ledger.json`, the `client` record): at 22.2 MP the kill is 4.0 times the slowest stop measured there. `bye` keeps
+  TH-05 (“Cold first run” below).
 - **A stopped render is not denoised (R17).** `final.exr` and `final.npz` are the raw film at the moment of the stop
   (not denoised), `final.png` is that film toned as the previews are (no OIDN), and `notes` contains `stopped: not
-  denoised`. The note is added to every stopped job, also when denoising was off anyway. OIDN is skipped because it
-  would take a large part of the TH-05 budget at 1024 x 768: two runs took 2.0 to 2.1 s (`denoise_s`) on the Windows
-  PC before Phase 2 Plan 2; a job now runs OIDN once (§7).
+  denoised`. Since Phase 3 Plan 3 they are written in this order: the session is halted (`Stop()`), `stopping` goes out,
+  the film's outputs are copied and `final.exr` saved, the session is closed, which gives the GPU's memory back (`Stop()`
+  alone keeps about 285 MiB until the close, `docs/phase3-log.md` D3; with the copy first the memory was back 1.2 s after
+  `Stop()` returned at 4096 × 3072), and only then are `final.npz` and `final.png` made from the copy, which is let go
+  once its layers are read, before the meter and the tone. Before `done` the job waits for a preview worker still busy
+  with an abandoned preview's step (§3.3: at most that one step, up to about 10 s at 20.7 MP, D4), even when closing the
+  session fails, and an error that worker met once rendering had ended goes to `renderer.log`. The note is
+  added to every stopped job, also when denoising was off anyway. OIDN is skipped because it would take a large part of
+  the TH-05 budget at 1024 x 768: two runs took 2.0 to 2.1 s (`denoise_s`) on the Windows PC before Phase 2 Plan 2; a
+  job now runs OIDN once (§7).
 - **A job stopped before it rendered** (a `stop` or `bye` right after `render`, or during `loading` or
   `reusing`): `done` with `stopped` true, `samples` 0, `times.firstSample_s` null, `times.start_s` 0.0, black
   `final.png` (at the requested size) and black `final.exr`, both on disk. A scene it was building is dropped; a
   kept scene it was reusing stays (§7.1). A stop that came during LuxCore's `Parse` is seen only after it, when the
   scene is complete: that scene is kept (it is valid, and it saves the next render of the home its load).
+- **The last VRAM reading (Phase 3 Plan 3, ruling R24).** A GPU job samples `nvidia-smi` on a thread of its own every
+  0.5 s for `vramPeakMB`. When rendering ends it asks for one last reading without waiting for it, so neither
+  `stopping` nor `finishing` waits on `nvidia-smi`. Before `done` it waits for that reading only while `nvidia-smi`
+  answers: at most one call, which waits up to 10 s (`client.nvidiaSmiTimeout_s`) only should `nvidia-smi` stop
+  answering at that very call, having answered the job's earlier readings. When the job's latest reading (or, before the
+  first, the memory check's) went unanswered (no `nvidia-smi`, or a hung one), `done` waits on no `nvidia-smi` call and
+  `vramPeakMB` holds what was read before, null if nothing was.
 - **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
   them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
   `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the
-  client: **if `done` does not arrive within TH-05 after `stop`, kill the renderer process tree** (and start a
-  fresh one for the next job). Apply the same rule after `bye` or closing stdin: if the process has not exited
-  within TH-05 plus a little slack, kill the tree. `bye` waits for the job without a timeout of its own.
+  client: **if `done` does not arrive within TH-05 after a `stop` sent once `preparing-gpu` came, kill the renderer
+  process tree** (and start a fresh one for the next job; a `stop` sent while the job was still loading keeps its
+  start-stop deadline, and one sent once `rendering` came the halt deadline, “The client's deadlines” above). Apply TH-05 after `bye` or closing stdin too: if the process
+  has not exited within TH-05 plus a little slack, kill the tree. `bye` waits for the job without a timeout of its
+  own.
 - **A time halt does not end a cold first run during the compile (R-T7d, §5.1).** The job renders for its whole
   `haltTime_s` after `Start()` returns, or until its sample halt. Before R-T7d, LuxCore's own time halt counted
   the compile (123 s on the Windows PC), so a first-ever Draft (30 s) or Standard (120 s) GPU render ended
@@ -473,7 +636,7 @@ The renderer writes only inside `job` (a job's, or a `tone`'s, §5.4) and never 
 | `final.npz` | the linear image (renderer 0.2.0): the pixels of `final.exr` (except a denoised panorama's: above), top row first, with the package's tonemap, as an uncompressed NumPy archive (`render-core/sunroom_render/linear_image.py`), and the layers the toning puts back: the unlit materials' (contract §5) and, by day with a sky picture, the sky's (contract §7, Phase 2 look fixes: `sky_mask`, `sky_colour`, `sky_radiance` and, since the look fixes' fix wave, `sky_transmission`, an additive layer a file without it re-tones without); a job stopped before it rendered writes zeros. Since renderer 0.4.0 also `white_point` (W, (3,) float32), `metered_luminance` (the incident reading, a 0-d float64) and `tone_record` (how the job was toned, JSON in a 0-d unicode array: curve, tone values, white-balance degree, meter, W and the EVs): optional entries, a file without them re-tones without white balance. Since renderer 0.7.0 also `sky_paint_factor` (a 0-d float64: the factor the painted sky is dimmed by in linear light, t(e) below the horizon and 1 above it; `tone_record` gains `skyPaintFactor`), an additive optional entry on a day job with a sky picture: a file without it (any before 0.7.0, or a night job) re-tones as before, with the sky picture as it is. Since renderer 0.8.0 also `sky_glow` ((height, width, 3) float32: the glow of a lamp's glowing glass where the painted sky is seen behind it, 0 elsewhere), an additive optional entry on a day job with a sky picture whose scene has such glass: a file without it (any before 0.8.0, or a job with no such glass) re-tones as before (`docs/scene-contract.md` §13). What a `tone` re-tones; the client never reads it |
 | `measure.npz` | only for a CLI `render --measure` of a finished job (renderer 0.4.0; tools, never the protocol path): the raw film's `direct` (`DIRECT_DIFFUSE`), `albedo` and `emission` and, since renderer 0.5.0, `indirect` (`INDIRECT_DIFFUSE`: the diffuse light that reached the surface after at least one bounce, times its albedo), (height, width, 3) float32, top row first, uncompressed; a job stopped before it rendered writes none |
 | `renderer.log` | LuxCore's log, created once the package has been read and the device is chosen (no file for a `bad-scene` from an unreadable package, nor for `no-device`) |
-| `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none |
+| `lux/` | the texture files LuxCore reads (`texture_<N>.<ext>`, and `sky.<ext>`, the sky texture's map, when the package has one; the meshes go to LuxCore in memory), written while a scene is built; a job that reuses the kept scene writes none. A texture the job's texture plan halves (Phase 3 Plan 3, `done.texturesReduced`) is written as `texture_<N>.png`, halved as many times as the plan says (area average, lossless) and logged in `renderer.log`; every other texture is the package's bytes as they are. The package itself is never changed |
 
 `final.png` must not be held open when the job ends, nor while a `tone` for its folder runs: if another program
 holds it, the renderer cannot replace it, and the job ends with `error internal` (its `final.npz` is written first,
@@ -487,7 +650,9 @@ The renderer keeps the scene of the last job that built one, so rendering an unc
 again.
 
 - **What is kept.** One LuxCore `Scene` per renderer process (not per home or per job folder), with the notes its build
-  produced, under the *scene fingerprint* of the package it was built from: a SHA-256 over three digests, the `.glb`'s
+  produced and the texture plan it was built with (Phase 3 Plan 3: the textures the renderer halved so that a GPU job
+  fits; "nothing shrunk" for every CPU job and for a GPU job whose textures fit whole), under the *scene fingerprint*
+  of the package it was built from: a SHA-256 over three digests, the `.glb`'s
   glTF JSON without its cameras (a camera node becomes an empty node), its BIN chunk, and the `environment`, `lights`,
   `objects` (since renderer 0.5.0: they say which nodes are a lamp's body, which its glow is built from) and root node
   of the `SH3D_render` JSON. The camera, image size, quality, image pipeline and source do not
@@ -498,9 +663,12 @@ again.
   (measured on the RTX 3070 Ti, 19 Nov: 2289 MB with the scene kept, 2300 MB after the probe), so VRAM returns to idle
   after every job as before (AC-07-1). It also holds its textures in memory, so the job folder it was built in may be
   deleted.
-- **Reuse.** A job whose fingerprint equals the kept one takes the kept scene, applies its own camera to it (field of
-  view, screen window for its image size, position and direction), sends `status reusing` and renders:
-  `done.sceneReused` is true. The device, preset, halts and denoising are not part of the scene.
+- **Reuse.** A job whose fingerprint equals the kept one and whose texture plan equals the kept scene's takes the kept
+  scene, applies its own camera to it (field of view, screen window for its image size, position and direction), sends
+  `status reusing` and renders: `done.sceneReused` is true. The device, preset, halts and denoising are not part of the
+  scene. A home whose textures fit has the plan "nothing shrunk" on every job, so it is reused as before (AC-40-1); for
+  a home whose GPU jobs need smaller textures, a bigger image or a fuller GPU can change the plan, and a CPU job after a
+  shrunk GPU job has another plan too: that job loads the home again, with its own plan.
 - **What clears it.** A job whose fingerprint differs empties the cache before it builds, so the old home is gone
   before the new one is built (host memory never holds two) and the new scene is kept once it is built. A build that
   fails (`bad-scene`, `out-of-memory`, `internal`) or is stopped while parsing or building therefore leaves the cache
@@ -508,8 +676,8 @@ again.
   status). A stop that came during LuxCore's `Parse` is seen only when the scene is complete, and that scene is kept
   (§6). A job that is stopped or fails after its scene is built or reused (while rendering, `out-of-memory` included)
   leaves it. A job that fails or is stopped before its fingerprint is taken (package unreadable, a `.glb` that cannot
-  be fingerprinted, `no-device`, a stop right after `render`) does not touch it. The process ending (`bye`, end of
-  input, a kill) discards it: the next process loads every home once.
+  be fingerprinted, `no-device`, a stop right after `render`) does not touch it, nor does a job refused `too-large`.
+  The process ending (`bye`, end of input, a kill) discards it: the next process loads every home once.
 
 ## 8. Client obligations (Plan 3), and where the plugin meets them
 
@@ -538,8 +706,10 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 4. **Show `preparing-gpu`** as "Preparing GPU... m:ss" (AC-04-3), and apply the TH-05 kill rule of §6 to a
    `stop` sent during it.
    *Met by* `GpuPhotoController`, which shows `GPU_PHOTO.preparing` with the job's one clock (ruling R-P3), and by
-   `RendererClient.Connection.watch()`, which kills the process when no `done` comes within TH-05 of `stop`; the
-   job then ends `STOP_TIMEOUT` and the next use starts a new process (`RendererClientTest`, `ignore-stop`).
+   `RendererClient.Connection.watch()`, which kills the process when no `done` comes within TH-05 of a `stop` sent
+   after `preparing-gpu` (item 11 for the other statuses: after `rendering`, the halt deadline, TH-05 or longer); the
+   job then ends `STOP_TIMEOUT` and the next use starts a new process (`RendererClientTest`, `ignore-stop`,
+   `aStopDuringTheCompileKeepsTH05`).
 5. **Accept the nullable fields:** `done.times.firstSample_s`, `done.vramPeakMB`, `hello.devices[].driver`;
    and `frame.target` 0. Tolerate a missing `done.sceneReused` or `done.times.start_s` (a renderer from before Phase
    2 Plan 1 does not send them): read them as false and null. Treat an unknown `error` code like `internal` (the code
@@ -561,10 +731,31 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 8. **Read `preview.png` and `final.png` briefly** and close them (§3.3, §7).
    *Met by* `GpuPhotoController.decodeFrame()` and `loadFinal()`: `ImageIO.read(File)` on the worker thread, which
    closes the file at once; Save writes the image held in memory and never opens the job's files.
-9. **On SH3D exit** send `bye` (or close stdin) and kill the tree if the process has not exited in time.
+9. **Say whose memory ran out** (Phase 3 Plan 3): on `out-of-memory` read `memory` (§3.5) and tell the user about the
+   GPU's memory or the computer's; treat a missing one (a renderer older than 0.13.0) as unknown.
+   The plugin's part is P3-3's later tasks.
+10. **On SH3D exit** send `bye` (or close stdin) and kill the tree if the process has not exited in time.
    *Met by* the shutdown hook that `RendererClient.session()` registers: `close()` sends `bye` and kills the
    process if it has not exited within TH-05 (plan ruling “Process”). Closing a home or its dialog stops that
    home's job only; the renderer stays for the session.
+11. **Wait for a stopped job by its last status, and never kill a finishing one** (Phase 3 Plan 3, §6 “The client's
+   deadlines”): the start-stop deadline, `stopWithin_s`, TH-05, the halt deadline and the finish deadline; no `stop`
+   and no deadline after `finishing`.
+   *Met by* `RendererClient`: each `status` sets the running job's deadline as it is read (`Job.statusCame()`, under
+   the client's lock), `RenderHandle.stop()` starts it from the last status (and sends nothing once it is
+   `finishing`), and the watchdog kills the process at the deadline: the job ends `STOP_TIMEOUT` (reason
+   `noDoneAfterStop`), or `FINISH_TIMEOUT` once `stopping` came (reason `noDoneAfterStopping`). `ClientTimings.from()`
+   reads the `client` figures and the margin; `JobRun` gives each request the package's bytes and its image's pixels
+   (`RenderRequest.withSize`, never written on the line). `GpuPhotoController.MIN_RENDERER` is 0.13.0, the first
+   renderer that sends `stopWithin_s`, `stopping` and `finishing`. Proven by `RendererClientTest`'s FakeRenderer
+   scenarios `slow-load`, `slow-stopping` and `finishing` (`aStopWhileLoadingWaitsTheStartDeadline`,
+   `aLoadingAnnouncementSetsTheStopDeadline`, `aStopWhileRenderingWaitsTheHaltDeadlineThenFinishDeadlineAfterStopping`,
+   `aStoppingPastTH05ButWithinTheHaltDeadlineIsNotKilled`, `aRenderingThatCrossesTheStopGivesTheHaltDeadlineFromItsArrival`,
+   `aPreparingGpuThatCrossesTheStopGivesTH05FromItsArrival`, `aStopDuringTheCompileKeepsTH05`,
+   `noDoneAfterStoppingIsAFinishTimeout`, `finishingIsNeverKilled`, `aStopThatCrossesFinishingIsNeverKilled`,
+   `stopSendsNothingDuringFinishing`) and `ClientTimingsTest.deadlinesGrowWithPackageAndPixels` (ruling R34, the P3-3
+   final review, 24 Dec 2026: the halt deadline and the crossed `preparing-gpu` and `rendering`). GPU Photo and the
+   batch window show the end of a `FINISH_TIMEOUT` as P3-3's later tasks have it.
 
 ## 9. Machine facts
 
@@ -587,7 +778,67 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 - **The TH-04 margin is thin.** The largest gap between previews was 0.76 to 0.80 s in M1 (the fixture room,
   four runs) and 0.77 to 0.88 s in M3 (Example7 at Standard through the plugin's client, four runs; 0.879 s in the
   final run), against the 1 s limit, at 1024 x 768 on the RTX 3070 Ti. A larger image, a slower GPU or a busy disk can exceed it; the
-  client should add no delay of its own between receiving a `frame` and showing it.
+  client should add no delay of its own between receiving a `frame` and showing it. With renderer 0.13.0 (25 Dec
+  2026) it was exceeded: 1.088 and 1.060 s for Example7 at Standard in two runs (`RendererClientWinTest` `AC_06_1`),
+  and 1.04 s in its golden render: the render loop polled LuxCore every 0.1 s while the preview worker made a preview,
+  and each poll held the worker up (pyluxcore holds the GIL through its calls), so a preview took 0.90 to 1.03 s from
+  its poll to its frame. Since ruling R38 (25 Dec) the loop does not poll while a preview is made: previews take 0.64 to
+  0.94 s and the largest gap was 0.80 to 0.86 s (three runs of the renderer alone), 0.906 s in
+  `RendererClientWinTest`, 0.74 s in `win_e2e.py` and 0.63 to 0.94 s on the golden homes (Example7 0.928 s).
+- **Stop and finish at large sizes** (renderer 0.13.0, RTX 3070 Ti, 24 and 25 Dec 2026, two runs each;
+  `docs/phase3-log.md`, “P3-3” → “Windows results”). `stop` to `stopping` at 4096 x 3072: 0.90 to 1.43 s; at the
+  largest size that fits (5760 x 4320 and 5600 x 4200): **2.364 and 2.444 s, over TH-05**, with no kill; after R38's
+  fix 2.83 s (below). Ruling R39 kept it a failing measured miss until Suhayb chose the reading; he chose it on 25 Dec
+  2026: TH-05 is the bar for `stopping` up to 4096 x 3072 (`checks.stopTh05MaxPixels`); above it the stop is never
+  killed, keeps the image and comes within the client's halt deadline, max(TH-05, 4 x (2.761 s + 0.0267 s x MP))
+  (§6), and `StopLargeWinTest` holds it to that. In the re-runs of that day the largest size's stop read up to 3.35 s
+  at 5440 x 4080, above the line the halt deadline was then fitted on; it was refitted with those stops the same day
+  (ruling R44, BL-230).
+  A stop 1 s into a warm start at 1024 x 768 reached `stopping` after 2.2 and 2.4 s (2.25 s after R38): it waits for
+  `Start()`, as the design has a Stop while the scene loads or starts wait for it; reading that as outside TH-05 is
+  proposed in `docs/requirements/review.md` §16 and waits for Suhayb's OK. `stopping` to
+  `done`: 11.7 to 13.0 s at 4096 x 3072, 23.3 and 23.9 s at the largest size, about 0.5 s at 1024 x 768. GPU memory
+  was back within 100 MB of its level before the job 1.0 to 2.2 s after `stopping`. Draft at 4096 x 3072 reaches its
+  30 s halt before any preview (no `frame`, `samples` 0; `finishing` about 48 s after the job began, `done` 31 s later);
+  Standard's first `frame` there came 90 s after the renderer started.
+  Where the largest size's stop goes (ruling R38, 25 Dec, renderer.log's `stop:` lines; `docs/phase3-log.md`, “After
+  ruling R38's fix”): a preview at that size cannot be made within TH-04, so the next one's poll (it merges the film)
+  begins within 0.1 s of each frame, and a stop sent just after a frame, as the test sends it, lands in it. The polls
+  the stops waited for before the fix took 0.77 to 0.89 s at 23.5 MP and 0.94 to 1.04 s at 24.9 MP (the temporary
+  timing lines); after it, renderer.log's `previews:` lines of the six stops at 24.9 MP give 74 to 80 polls a job, 0.79
+  to 0.82 s on average, the longest 0.98 to 1.09 s. The renderer takes the stop when the poll returns, or after the film read that follows it (0.30
+  to 0.36 s), 0.58 to 1.10 s after it was sent; then `Stop()` takes 1.50 to 1.68 s at 23.5 MP and 1.62 to 1.95 s at
+  24.9 MP (the spike's D3 and D4: 1.28 to 1.44 s at 20.7 to 33.9 MP). So such a stop reaches `stopping` after 2.2 to
+  2.9 s (since R38: 2.53, 2.76 and 2.83 s at 5760 x 4320), and one sent while the worker makes a preview, most of each
+  cycle, after `Stop()` alone (1.62, 1.75 and 1.67 s, sent 5 s after the first frame). The first preview took 138 to
+  147 s from its poll to its frame at 23.5 MP while the loop polled meanwhile (148 to 150 polls, 120 to 128 s), and
+  24.1 to 30.4 s at 24.9 MP with no poll meanwhile (R38); the first frame still comes about 2 minutes after `render`.
 - **OptiX** is on under native Windows (`hello.optix` true) and off in WSL.
 - **First preview.** About 2.2 to 2.4 s after `render` for the 1024 x 768 fixture on a warm GPU (the first
   sample comes at 1.8 to 2.0 s); there is no `frame` before it.
+- **Where a stop's and a preview's time went, in `renderer.log`** (ruling R38, 25 Dec 2026). Times are the job's,
+  seconds from its start. A stop that ends rendering: `stop: seen at <t> s, during <what the render loop was doing>
+  begun at <t0> s; Stop() <s> s; stopping sent at <t1> s, <s> s after the stop was seen`, where the loop's step is
+  `the wait between polls`, `the wait while a preview is made`, `a LuxCore poll`, `a film read (<k> of <n>)` or
+  `Start()` (a LuxCore call is what the stop waited for: “seen” is when the renderer could take it), then `stop: copy and
+  final.exr <s> s, session closed <s> s, images <s> s`. A job that reached its halt: `halt: seen at <t> s; Stop() <s>
+  s`. The first frame, and a frame more than TH-04 after the one before it: `preview <n>: poll at <t> s (<s> s), copy
+  <s> s (<k> outputs), made in <s> s (light <s>, unlit <s>, sky <s>, reflection <s>, meter <s>, tone <s>, png <s>),
+  sent at <t> s[, <s> s after frame <n-1>]` (made: from the poll that asked for it to the frame). When rendering ends:
+  `previews: <n> frames, gaps <s> to <s> s (largest after frame <k>), made in <s> to <s> s; <n> polls, <s> s on
+  average, longest <s> s` (`previews: 1 frame, made in <s> s; …`, `previews: none; …`, `…; no polls`).
+- **The memory check's figures in `renderer.log`** (Phase 3 Plan 3). Each GPU job writes, before its first status,
+  `vram: need <need> MB (<predicted> MB predicted + reserve), free <free> MB, others <others> MB, <n> of <m> textures
+  shrunk` (or, for a refused job, `..., too large: <w> x <h> would fit` or `..., too large: no image size would fit`),
+  and, after rendering (a job whose LuxCore session was started; a job stopped before `Start()` writes none),
+  `vram: predicted <predicted> MB, measured <peak − in use, never below 0> MB above <in use> MB in use` (`not
+  measured (nvidia-smi did not answer)` without `nvidia-smi`; `not predicted (check off)` with the check off, §9's
+  switch), so a support file shows how the memory model does on the card it ran on.
+  "MB" is MiB throughout, as `nvidia-smi` and `hello` give it. A CPU job writes neither line.
+- **Test switches** (test only: read from the renderer's environment by every GPU job; no user sets them, and the
+  plugin never does). `SUNROOM_TEST_NO_VRAM_CHECK=1` turns the memory check's decisions off: the job is neither
+  refused nor given a texture plan (nothing shrunk), and `renderer.log` says `check off (SUNROOM_TEST_NO_VRAM_CHECK=1)`
+  after the figures, so a job the GPU cannot hold reaches LuxCore (BL-027's test of what the driver then does).
+  `SUNROOM_TEST_VRAM_IN_USE_MB=<whole MiB>` adds that much to `nvidia-smi`'s in-use reading (to
+  `memory.assumedInUseMB` when `nvidia-smi` cannot answer) and takes it from its free reading (never below 0), so a test
+  can make a job `too-large` on any GPU; a value that is not a whole number ends the job `internal`.

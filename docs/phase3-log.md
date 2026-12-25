@@ -609,3 +609,691 @@ send a screenshot.
 11. **Clean up.** Delete the check folder. CMD: `rmdir /s /q "%USERPROFILE%\Pictures\sunroom-pov-check"`. PowerShell:
     `Remove-Item -Recurse -Force "$env:USERPROFILE\Pictures\sunroom-pov-check"`. Close SH3D (**File → Exit**) and click
     **Don't save** for both homes. No verdict.
+
+## P3-3: the VRAM spike
+
+Task 1 of P3-3 (design `docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md`, sections 5.2 and 5.6). It
+measures the GPU memory a job needs and the times Stop and finish are built on. Measured on 24 Dec 2026: RTX 3070 Ti
+(8192 MiB, driver 621.47), the installed renderer 0.12.0, LuxCore 2.10.1 with OptiX, one GPU job at a time, only desktop
+programs on the GPU (`nvidia-smi` checked before each run).
+
+- The tool is `render-core/tools/vram_spike.py`: `prepare` writes the packages (WSL), `measure` runs in the installed
+  renderer's Python on Windows, `fit` fits the model (WSL). Its tests are `render-core/tests/test_vram_spike.py`.
+- The record is `docs/audit/p3-3-vram-model.json` (the grid, the fit, the misses, the stop checks, D3 to D6).
+- The run folder is `%LOCALAPPDATA%\Sunroom\compare\p3-3-spike-20261224-154138\run\`: `rows.json` (every logged
+  LuxCore buffer of each job too), `timings.json` and each timed job's `renderer.log`.
+- The grid has 84 jobs: the fixture room in four variants (no sky picture, a sky picture, a sky picture with a lamp's
+  glowing glass, no glass), the four golden homes, and nine texture packages (4, 8 and 16 RGB textures of 4096², and 4 of
+  each other mode). 75 jobs at 1024 × 768, 2048 × 1536 or 4096 × 3072, and one per package at the largest size the
+  first fit allowed it. 27 jobs ran with twice LuxCore's task count (`opencl.task.count` 524288; its own is 262144).
+
+### The stop point: tripped
+
+`fit` exits 3: **57 of the 84 jobs miss** the criterion of spec 5.2: every job at LuxCore's own task count. Every miss
+is an over-prediction, by 565 to 665 MiB. No job is under-predicted. The other two conditions of step 6 hold: the
+mirror pass adds no GPU memory (it renders on the CPU: −4 to +0.1 MiB against its job's 1268 to 3628 MiB), and
+`Stop()` at the largest size measured takes 1.42 s, under TH-05 − 0.2 s = 1.8 s.
+
+Why it trips: the model without its reserve is within −45 and +55 MiB of every job at LuxCore's own task count. Twice
+the task count adds 427 to 558 MiB (LuxCore's per-task buffers). The rule makes that a reserve share: 464 MiB of 8192 is
+0.0566, rounded up to 0.06, which is 492 MiB on this card. `reserveMB` then covers the largest double job: 128 MiB. So
+every job at the card's own task count gets about 620 MiB of reserve, more than the 512 MiB the criterion allows. The 27
+double jobs are covered by 61 to 193 MiB and do not miss. A share of 0 does not help: `reserveMB` would then be about
+576 MiB, and the same jobs would miss. The model was not tuned to hide this; Suhayb rules on it. Two ways it could go:
+keep the model and accept over-predictions up to about 670 MiB (8 % of this card); or give the model a term per task,
+which needs the task count LuxCore will choose before the job starts (it only logs it at `Start()`).
+
+The misses (job: package / output sets / size / task count):
+
+| Job | Predicted MiB | Measured MiB | Over by |
+| --- | --- | --- | --- |
+| `fixture-plain/plain/1024x768/auto` | 1632 | 1014 | 618 |
+| `fixture-plain/plain/2048x1536/auto` | 1895 | 1274 | 621 |
+| `fixture-plain/plain/4096x3072/auto` | 2946 | 2318 | 628 |
+| `fixture-plain/plain+denoise/1024x768/auto` | 1644 | 1026 | 618 |
+| `fixture-plain/plain+denoise/2048x1536/auto` | 1942 | 1322 | 620 |
+| `fixture-plain/plain+denoise/4096x3072/auto` | 3134 | 2510 | 624 |
+| `fixture-plain/plain+unlit/1024x768/auto` | 1651 | 1036 | 615 |
+| `fixture-plain/plain+unlit/2048x1536/auto` | 1969 | 1358 | 611 |
+| `fixture-plain/plain+unlit/4096x3072/auto` | 3241 | 2676 | 565 |
+| `fixture-plain/plain+glass/1024x768/auto` | 1639 | 1022 | 617 |
+| `fixture-plain/plain+glass/2048x1536/auto` | 1920 | 1298 | 622 |
+| `fixture-plain/plain+glass/4096x3072/auto` | 3046 | 2414 | 632 |
+| `fixture-plain/plain+denoise+unlit+glass/1024x768/auto` | 1669 | 1052 | 617 |
+| `fixture-plain/plain+denoise+unlit+glass/2048x1536/auto` | 2041 | 1418 | 623 |
+| `fixture-plain/plain+denoise+unlit+glass/4096x3072/auto` | 3530 | 2894 | 636 |
+| `fixture-sky/plain+sky/1024x768/auto` | 1642 | 1026 | 616 |
+| `fixture-sky/plain+sky/2048x1536/auto` | 1941 | 1322 | 619 |
+| `fixture-sky/plain+sky/4096x3072/auto` | 3138 | 2510 | 628 |
+| `fixture-sky/plain+denoise+sky+glass/1024x768/auto` | 1660 | 1046 | 614 |
+| `fixture-sky/plain+denoise+sky+glass/2048x1536/auto` | 2013 | 1395 | 618 |
+| `fixture-sky/plain+denoise+sky+glass/4096x3072/auto` | 3426 | 2798 | 628 |
+| `fixture-glow/plain+sky+behindGlass/1024x768/auto` | 1675 | 1060 | 615 |
+| `fixture-glow/plain+sky+behindGlass/2048x1536/auto` | 2074 | 1454 | 620 |
+| `fixture-glow/plain+sky+behindGlass/4096x3072/auto` | 3671 | 3038 | 633 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/1024x768/auto` | 1693 | 1080 | 613 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/2048x1536/auto` | 2147 | 1526 | 621 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/4096x3072/auto` | 3959 | 3326 | 633 |
+| `example7/plain+denoise+sky+behindGlass+glass/1024x768/auto` | 2027 | 1382 | 645 |
+| `example7/plain+denoise+sky+behindGlass+glass/2048x1536/auto` | 2480 | 1828 | 652 |
+| `example7/plain+denoise+sky+behindGlass+glass/4096x3072/auto` | 4293 | 3628 | 665 |
+| `modern-flat/plain+denoise+glass/1024x768/auto` | 1981 | 1358 | 623 |
+| `modern-flat/plain+denoise+glass/2048x1536/auto` | 2298 | 1670 | 628 |
+| `modern-flat/plain+denoise+glass/4096x3072/auto` | 3565 | 2985 | 581 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/1024x768/auto` | 1866 | 1268 | 598 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/2048x1536/auto` | 2319 | 1714 | 605 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/4096x3072/auto` | 4132 | 3514 | 618 |
+| `alps-hotel/plain+denoise+glass/1024x768/auto` | 1954 | 1316 | 639 |
+| `alps-hotel/plain+denoise+glass/2048x1536/auto` | 2271 | 1636 | 636 |
+| `alps-hotel/plain+denoise+glass/4096x3072/auto` | 3538 | 2909 | 630 |
+| `hog-RGB-4/plain/1024x768/auto` | 1822 | 1210 | 612 |
+| `hog-RGB-8/plain/1024x768/auto` | 2014 | 1402 | 612 |
+| `hog-RGB-16/plain/1024x768/auto` | 2398 | 1786 | 612 |
+| `hog-L-4/plain/1024x768/auto` | 1694 | 1078 | 616 |
+| `hog-LA-4/plain/1024x768/auto` | 1758 | 1142 | 616 |
+| `hog-RGBA-4/plain/1024x768/auto` | 1886 | 1274 | 612 |
+| `hog-I16-4/plain/1024x768/auto` | 1886 | 1274 | 612 |
+| `hog-CMYK-4/plain/1024x768/auto` | 1822 | 1210 | 612 |
+| `hog-P-4/plain/1024x768/auto` | 1822 | 1210 | 612 |
+| `fixture-plain/plain+denoise+unlit+glass/6016x4512/auto` | 5826 | 5188 | 638 |
+| `fixture-sky/plain+denoise+sky+glass/6208x4656/auto` | 5869 | 5264 | 606 |
+| `fixture-glow/plain+denoise+sky+behindGlass+glass/5504x4128/auto` | 5906 | 5334 | 573 |
+| `example7/plain+denoise+sky+behindGlass+glass/5248x3936/auto` | 5844 | 5182 | 662 |
+| `modern-flat/plain+denoise+glass/6272x4704/auto` | 5837 | 5223 | 615 |
+| `tiny-flat-35m2/plain+denoise+sky+behindGlass+glass/5376x4032/auto` | 5878 | 5290 | 588 |
+| `alps-hotel/plain+denoise+glass/6336x4752/auto` | 5892 | 5245 | 647 |
+| `hog-RGB-16/plain/6528x4896/auto` | 5869 | 5254 | 614 |
+| `fixture-bare/plain+denoise/6720x5040/auto` | 5823 | 5198 | 625 |
+
+### Rulings
+
+Suhayb ruled on 24 Dec 2026:
+
+- The margin stays: `reserveMB` 128 and `reserveShare` 0.06. Over-asks of 565 to 665 MiB are accepted.
+- The renderer announces the wait (`stopWithin_s`), with a texture term (D5).
+
+Also decided: the free memory comes from `nvidia-smi`'s `memory.free`, which already leaves out the 175 MiB the driver
+reserves. The preview write moves off the render loop in Task 6.
+
+### D1: the model
+
+need = base + film × pixels + bytes per triangle × triangles + textures, in MiB (`nvidia-smi`'s unit). Fitted by least
+squares with every term non-negative; textures as LuxCore logs them.
+
+| Figure | Value | Note |
+| --- | --- | --- |
+| `baseMB` | 922.4 | the CUDA context, OptiX and LuxCore's per-task buffers (logged at 262144 tasks: GPUTask 166 MiB, SampleResult 107 MiB, GPUTaskState 98 MiB) |
+| `filmBytesPerPixel.plain` | 116.76 | the film of every job (`RenderJob._settings` with no flag set) |
+| `filmBytesPerPixel.denoise` | 15.70 | what its denoise flag adds |
+| `filmBytesPerPixel.unlit` | 24.60 | what its unlit flag adds (a scene with unlit materials) |
+| `filmBytesPerPixel.sky` | 16.18 | what its sky flag adds (a scene with a sky picture) |
+| `filmBytesPerPixel.behindGlass` | 44.43 | what its flag for glowing glass before the sky adds |
+| `filmBytesPerPixel.glass` | 8.34 | what its window-glass flag adds |
+| `bytesPerTriangle` | 149.8 | per triangle LuxCore counts (its log's “Total triangle count”) |
+| `buildTriangleFactor` | 1.095 | LuxCore's triangles over the glTF's, largest of the golden homes (Tiny Flat; Example7 1.037, Modern Flat 1.087, Alps Hotel 1.034) |
+| `reserveMB` | 128 | the smallest multiple of 64 that leaves no job under-predicted |
+| `reserveShare` | 0.06 | twice the task count adds 464 MiB, 0.0566 of 8192 |
+| `assumedInUseMB` | 2204 | the highest idle `nvidia-smi` reading |
+
+- The ground tiles add about 1,450 triangles to any scene (the fixture room has 22 to 342 glTF triangles and LuxCore
+  counts 1,478 to 1,798). At 150 bytes each that is 0.2 MiB, so an allowance, not a factor.
+- `nvidia-smi`'s `memory.used` leaves out the driver's reserved memory: 175 to 182 MiB here (`memory.reserved`; NVML's
+  `used` and total − free count it). The check of Task 5 must add it, or it allows 180 MiB too much.
+- The largest 4:3 size the model allows on this GPU, with 2379 MiB in use (NVML, the highest idle reading): 7104 × 5328
+  for a job with no denoise, **6656 × 4992 for a denoised job with nothing in it** (GPU Photo always denoises), 6208 ×
+  4656 for a home of 2 million triangles and 60 MiB of textures with window glass, and 5184 × 3888 for Example7 with its
+  own flags. The record's `largestSizes` per package are printed by `fit`.
+- The nine jobs at the first fit's largest sizes all ran: 5182 to 5334 MiB measured, the GPU at 7457 to 7663 MiB of
+  8192.
+
+### D2: texture bytes per texel
+
+| Pillow mode | L | LA | RGB | RGBA | I;16 | CMYK (JPEG) | P |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bytes per texel | 1 | 2 | 3 | 4 | 4 | 3 | 3 |
+
+Measured on 4 textures of 4096² each (RGB also on 8 and 16). P (palette PNG) is added because the golden homes have it.
+The check holds on every package: the texels counted as the product will count them (each glTF texture a material's
+`baseColorTexture` names, once; its alpha plane again as an `L` map when the material blends or masks; the sky picture)
+times these figures equal LuxCore's logged “ImageMaps buffer size” less 3 MiB. LuxCore allocates those 3 MiB with no
+texture too, so they are in `baseMB`.
+
+### D3: does `Stop()` alone give the memory back?
+
+No. `Stop()` frees most of it, but 285 MiB stays held 3 s later, at 1024 × 768, 4096 × 3072 and 5248 × 3936 alike. Only
+closing the session frees it, within 0.05 to 0.37 s. So the copy comes first, then the close (spec 5.6). Example7,
+seconds from the start of `Stop()` (each order its own job):
+
+| Size | `Stop()` | Stop alone: memory back | A: reads and `final.exr` | A: memory back | B: copy and `final.exr` | B: memory back | B: tone and PNG after the close | Today's engine (D4): memory back |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4096 × 3072 | 0.80 to 0.93 | 4.1 (closed after 3 s) | 1.05 | 2.0 | 1.01 | 2.0 | 3.2 | 13.5 |
+| 5248 × 3936 | 1.28 to 1.37 | 4.7 (closed after 3 s) | 1.70 | 3.3 | 1.71 | 3.2 | 4.9 | 22.5 (at `done`) |
+
+With the copy first, the memory is back 1.2 s and 1.95 s after `Stop()` returned (when `stopping` is sent), within
+`checks.vramReturnAfter_s` (3 s). Today's engine holds it until the stopped write is done.
+
+### D4: the writes and `Stop()`
+
+Seconds, each step's slowest. The preview write is all its steps; a step over TH-05 (2 s) is named.
+
+| Package | Size | MP | Preview write | Its steps over 2 s | `Stop()` | Stopped write (stop to done) | Finished write | First sample |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Example7 | 4096 × 3072 | 12.6 | 11.1 | `tone.display` 4.6, `read_sky_layers` 2.1 | 0.91 | 13.5 | 28.6 | 39.5 |
+| Example7 | 5248 × 3936 | 20.7 | 22.8 | `tone.display` 10.1, `read_sky_layers` 4.3, `white_point.meter` 2.8 | 1.44 | 22.5 | 48.9 | 61.1 |
+| fixture room | 6016 × 4512 | 27.1 | 14.5 | `tone.display` 6.4, `white_point.meter` 3.3 | 1.33 | 17.5 | 47.1 | 53.9 |
+| fixture, no glass | 6720 × 5040 | 33.9 | 17.6 | `tone.display` 8.6, `white_point.meter` 4.8, `_save_png` 2.8 | 1.42 | 17.6 | 56.8 | 55.9 |
+
+- `Stop()` is under 1.8 s at every size, 1.44 s at most.
+- The preview write at 4096 × 3072 takes 11.1 s, not the spec's “about 3 s”. Each output read is short (0.6 s at most,
+  the PREVIEW pipeline at 33.9 MP); the time is in the tone (`tone.display`, its white point and sky layers) and the PNG.
+  These steps must be split or moved off the render loop (spec 5.6).
+- The finished write is mostly `final.exr`'s save, which runs OIDN: 14.5 s at 12.6 MP to 40.9 s at 33.9 MP.
+
+### D5: what a stop cannot interrupt before rendering
+
+Seconds per stretch, between two of the engine's stop checks. Stop to done before rendering is the longest stretch plus
+the blank write.
+
+| Package | Size | MB | Read and hash | `parse_package` | LuxCore `Parse` | Sky view | Mirror view | Session | `Start()` | Blank write | Stop to done | Stopped write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alps Hotel | 1024 × 768 | 162.8 | 0.50 | 0.76 | 0.71 | – | 0.63 | 0.11 | 2.76 | 0.14 | 2.90 | 0.69 |
+| Alps Hotel | 4096 × 3072 | 162.8 | 0.40 | 0.83 | 0.67 | – | 3.56 | 0.11 | 4.00 | 2.73 | 6.73 | 7.56 |
+| Example7 | 1024 × 768 | 173.5 | 0.41 | 0.91 | 0.50 | 0.24 | 0.48 | 0.12 | 1.57 | 0.14 | 1.71 | 1.04 |
+| Example7 | 4096 × 3072 | 173.5 | 0.36 | 0.62 | 0.50 | 3.03 | 3.80 | 0.12 | 3.38 | 2.32 | 6.13 | 13.38 |
+| Modern Flat | 1024 × 768 | 168.9 | 0.35 | 0.44 | 0.85 | – | 0.44 | 0.12 | 1.03 | 0.14 | 1.16 | 0.75 |
+| Modern Flat | 4096 × 3072 | 168.9 | 0.25 | 0.48 | 0.84 | – | 3.56 | 0.13 | 2.35 | 2.24 | 5.79 | 7.60 |
+| Tiny Flat | 1024 × 768 | 88.9 | 0.19 | 0.23 | 0.65 | 0.22 | 0.34 | 0.11 | 0.70 | 0.14 | 0.84 | 0.96 |
+| Tiny Flat | 4096 × 3072 | 88.9 | 0.14 | 0.22 | 0.62 | 3.07 | 3.53 | 0.12 | 2.57 | 2.25 | 5.77 | 11.92 |
+| hog, 16 × 4096² | 1024 × 768 | 0.9 | 0.01 | 0.00 | 2.79 | – | – | 0.12 | 1.18 | 0.14 | 2.92 | 0.67 |
+| hog, 16 × 4096² | 4096 × 3072 | 0.9 | 0.02 | 0.00 | 2.78 | – | – | 0.13 | 2.35 | 2.31 | 5.10 | 6.64 |
+
+Texture totals (Task 1b), added because `Parse` had one texture total. RGB textures at 1024 × 768, one job each, run
+folder `%LOCALAPPDATA%\Sunroom\compare\p3-3-spike-20261224-171343\run\` (the earlier rows and timings copied into it, its packages
+deleted afterwards):
+
+| Textures | Decoded GiB | `Parse` | `Start()` | Start-stop (longest stretch + blank write) | Stopped write |
+| --- | --- | --- | --- | --- | --- |
+| 4 × 4096² | 0.19 | 0.75 | 0.41 | 0.89 | 0.68 |
+| 16 × 4096² | 0.75 | 2.82 | 1.31 | 2.96 | 0.66 |
+| 32 × 4096² | 1.50 | 5.62 | 2.07 | 5.84 | 0.74 |
+| 64 × 4096² | 3.00 | 12.26 | 4.37 | 12.43 | 0.64 |
+| 24 × 8192² | 4.50 | 15.51 | 7.45 | 15.65 | 0.91 |
+
+`Parse` costs 3.4 to 4.1 s per GiB. All five jobs ran on the GPU (7313 MiB of 8192 at 4.5 GiB).
+
+The fits, before the client's margin of 4 (each on the slowest figure of each point, its base raised so no figure lies
+above it):
+
+- `client.startStopBase_s` 1.412, `client.startStopPerMB_s` 0.0111, `client.startStopPerMP_s` 0.3137,
+  `client.startStopPerTextureGB_s` 3.5775 (GiB of decoded textures; the fifteen D5 runs).
+- `client.finishBase_s` 0.225, `client.finishPerMP_s` 1.0773 (today's whole stopped write, `Stop()` to done, of the
+  golden homes and the hog, D5, and of Example7, D4; with the copy first the write after `stopping` is shorter).
+
+- The package's MB barely counts for time; the textures do. A 1 MB hog can hold GiB of textures, so the deadline has a
+  texture term. The fit is within 2.5 s of every hog run but one (16 × 4096² at 4096 × 3072: 8.05 against 5.10) and
+  never under a run.
+- The full AC-09-2 hog (48 textures of 8192², 9 GiB) was not run: it holds about 22 GB of host memory. The fit gives it
+  about 34 s at 1024 × 768.
+- The mirror view is counted whole, as the brief lists it. It asks for the stop every 0.01 s while it renders, so only
+  its swap and restore cannot be stopped.
+
+### D6: the renderer's own GPU memory between jobs
+
+None. In use at hello less in use before LuxCore started: 0 MiB in 15 of 17 runs, −1.5 and +12 MiB once each. After
+each job, when its memory had come back: within ±40 MiB of the reading before LuxCore started in all but 8 of 113
+readings (from −83 to +237 MiB). The rises stayed after the spike's process had ended (the next run,
+or `nvidia-smi` after the last, started that much higher), so other programs took them. LuxCore's CUDA context goes
+with the session.
+
+### Findings
+
+For the backlog at the plan's checkpoint (Workflow rule 2):
+
+- At 4096 × 3072 and above the engine counts no sample for 40 to 61 s after `Start()` (D4), so the first preview
+  comes that late. A Draft job (its time halt 30 s) at those sizes ends with `samples` 0 and no preview, though its
+  `final.png` is not black (mean 120 of 255). The grid's 16-sample jobs on Example7 took 5 s at 1024 × 768, 39 s at
+  4096 × 3072 and 58 s at 5248 × 3936. Why the count lags was not found.
+- `nvidia-smi`'s `memory.used` leaves out about 180 MiB of reserved memory (D1).
+- The preview write is about four times the spec's figure (D4).
+- The start-stop deadline had no texture term (D5); Task 1b added it.
+
+### What the spike did differently from its brief
+
+- `prepare` is a third subcommand, and `make_vram_hog.make_package` takes an `encode` argument for the other modes.
+- The golden homes were exported by `windows_test.sh --select GoldenExportWinTest` alone (the export step of
+  `m2_check.py`), so nothing was rendered in `jobs\`.
+- D2 adds mode P. D4 adds the fixture room at its largest size and a fixture with no glass at the largest denoised
+  size. D5 uses the 16-texture hog, not the full one (host memory, above).
+- The GPU memory was sampled every 0.02 s through NVML; `beforeMB` and `idleMB` are `nvidia-smi`'s, as the product reads
+  them.
+
+### How to run it again
+
+Close other GPU users first. From the repo (Windows paths for `measure`):
+
+```
+render-core/.venv/bin/python render-core/tools/vram_spike.py prepare --out RUN_ROOT --golden plugin/build/windows-out/golden
+render-core/.venv/bin/python render-core/tools/vram_spike.py prepare --out RUN_ROOT --textures 4x4096,16x4096,32x4096,64x4096,24x8192
+python.exe render-core/tools/vram_spike.py measure --packages DIR... --out RUN --sizes 1024x768 --no-grid --timings d5
+python.exe render-core/tools/vram_spike.py measure --packages DIR... --out RUN [--sizes WxH,...] [--tasks auto,double] [--sets ...] [--timings d3,d4,d5]
+render-core/.venv/bin/python render-core/tools/vram_spike.py fit RUN/rows.json --out docs/audit/p3-3-vram-model.json
+```
+
+`python.exe` is `%LOCALAPPDATA%\Sunroom\renderer\python\python.exe`. Each package and output stays under
+`%LOCALAPPDATA%\Sunroom\compare\`, never in `jobs\`.
+
+## P3-3: crash, VRAM and large homes
+
+Renderer 0.13.0 and plugin 0.7.0 (BL-024, BL-025, BL-027 to BL-030, BL-051; design
+`docs/superpowers/specs/2026-12-23-phase3-plan3-crash-vram-design.md`, approved by Suhayb on 24 Dec 2026). Its choices
+are in `docs/decisions.md` (24 Dec 2026), the protocol in `docs/protocol-v1.md`, and the figures it rests on in "P3-3:
+the VRAM spike" above.
+
+**The memory check and shrinking.** Before a GPU job loads anything, the renderer reads the package and works out the
+memory the job needs (image size, film outputs, triangles, textures) against what is free on the GPU now. A job that
+fits renders as before. One that fits only with smaller textures has the biggest halved, never below 512 px and never
+the sky picture, in the renderer's own copy; `done.texturesReduced` counts them and `renderer.log` lists each. One that
+cannot fit ends with `too-large` before anything is built, with the size that would fit. A CPU job is never checked.
+`out-of-memory` now says whether the GPU or the PC ran out.
+
+**Stop and finishing.** A Stop halts LuxCore and the renderer says `stopping`; it gives the GPU's memory back and then
+writes the stopped image. A job that reaches its halt says `finishing` before its final writes, and a Stop then changes
+nothing. Previews are written off the render loop, so they no longer hold up a Stop. The client waits for each stage
+with its own deadline, which grows with the home and the image; the first status carries `stopWithin_s`, and a finishing
+job is never killed. TH-05 is the bar for `stopping`; the client kills a renderer that said `rendering` only at its halt
+deadline, the later of TH-05 and 4 × (1.318 s + 0.0304 s × MP): 5.4 s at 1 MP, 6.8 s at 12.6, 9.4 s at 33.9 (the final
+review's ruling R34, `docs/decisions.md`; fitted on the spike's D3 and D4, `timings.D5.fits.stopHalt`). Refitted on 25
+Dec with R38's measured stops (ruling R41, “After ruling R38's fix” below): 4 × (2.053 s + 0.0343 s × MP), 8.3 s at
+1 MP, 9.9 s at 12.6, 11.6 s at 24.9, 13.7 s at 40. Refitted once more the same day with the re-runs' stops (ruling
+R44, “Refit with the re-runs' stops” below): 4 × (2.761 s + 0.0267 s × MP). A stopped job
+no longer polls its samples before it halts (0.59 to 0.72 s at 27 to 34 MP), and a stop before any status also waits
+for one hung `nvidia-smi` call (`client.nvidiaSmiTimeout_s`, 10 s, ruling R35).
+
+**The windows.** GPU Photo and the points-of-view window refuse, as it is typed, a size that cannot fit on the GPU even
+for an empty home, and name the largest size of the same proportions that fits. New sentences: "Finishing…", too large
+for the image and for the home, textures shrunk, the two out-of-memory sentences, and "did not finish in time".
+
+**SH3D's memory.** Running out of SH3D's own memory gives a sentence in both windows and leaves the home unchanged.
+Previews and the final image are held at the preview's size. **Save…** writes the renderer's `final.png`: a PNG byte for
+byte (a panorama's gains its GPano tags), a JPEG encoded then; after a crash, an error or a timeout it writes the
+`preview.png` shown.
+
+**Versions.** Renderer 0.13.0, plugin 0.7.0, `MIN_RENDERER` "0.13.0" (an older renderer never says `stopping`, so a
+large Stop would still be killed). The gate check's preflight needs both.
+
+### Windows results
+
+#### Install and `win_e2e.py`
+
+Run on 24 and 25 Dec 2026 on Suhayb's PC (RTX 3070 Ti, 8 GB, driver 621.47), one GPU run at a time. Before each run the
+GPU was read four times with `nvidia-smi`; the figure given is the highest reading of GPU memory other programs held
+(the desktop). No game ran. Outputs are kept, git-ignored, under `plugin/build/p3-3-runs/<name>/`.
+
+- `install_windows.sh`: exit 0 in 17 s, renderer 0.13.0, hello with the RTX 3070 Ti and OptiX; the pre-warm found the
+  kernels cached (`coldBefore` false, first run 0.9 s). In use before: 1,322 MiB.
+- `win_e2e.py`: exit 0 in 25 s, all nine checks true. Hello 0.92 s (TH-02 5 s, with the two `nvidia-smi` calls); short
+  render's first frame 2.6 s; largest frame gap 0.73 s; stop to finished 0.58 s; GPU memory 1,322 MiB before, 2,356
+  peak, 1,318 after the stop.
+
+#### `StopLargeWinTest`
+
+Run twice: alone on 24 Dec (654 s, in use before 1,318 MiB) and inside `m3_check.py` on 25 Dec (706 s). Both times 3 of
+4 tests passed and the stop at the largest size that fits **missed TH-05** (2 s). No job was killed, and every job ran on
+the same renderer process. These figures are from before any fix; after ruling R38's fix it still misses (2.83 s), and
+ruling R39 kept it a measured miss, failing on purpose, until Suhayb chose how the bar is read; he chose it the same
+day, by size (“After ruling R38's fix” below).
+
+| Stop | `stop` to `stopping`, run 1 / run 2 | `stopping` to `done` | GPU memory back (before / after, MiB; time after `stopping`) |
+| --- | --- | --- | --- |
+| 4096 x 3072 Standard, after the first frame | 0.899 / 0.940 s | 11.7 / 12.2 s | 1,325 / 1,325 in 1.0 s; 1,598 / 1,416 in 1.2 s |
+| 4096 x 3072, TH-04 + 1 s after the first frame (during a preview) | 0.960 / 1.426 s | 12.1 / 13.0 s | 1,325 / 1,337 in 1.2 s; 1,427 / 1,473 in 1.2 s |
+| Largest that fits, High: 5760 x 4320 (run 1), 5600 x 4200 (run 2) | **2.364 / 2.444 s** | 23.3 / 23.9 s | 1,337 / 1,337 in 2.2 s; 1,406 / 1,401 in 2.1 s |
+
+- The fitting size comes from the refusal of 16384 x 12288: run 1 needs 40,546 MB, 6,656 free, 1,337 used by others,
+  fits 5760 x 4320; run 2 the same need, 6,400 free, 1,390 others, fits 5600 x 4200. The next render reused the kept
+  home both times (`sceneReused` true).
+- Renderer's peak working set at the fitting size: 19.9 GB (run 1) and 19.0 GB (run 2), in 10^9 bytes (18.5 and 17.7
+  GiB), reached before the stop; the peak sampled during the stopped write was 15.0 and 14.2 GB (14.0 and 13.2 GiB). No run reported the PC's free memory.
+- Predicted against measured GPU memory: 6,036 against 5,982 MB at 5760 x 4320; 3,673 against 3,628 MB at 4096 x 3072.
+- BL-025, Alps Hotel at 1024 x 768, stops at 0.2, 1 and 3 s after a job's first status: never killed, and the renders on
+  the kept home reused it. A stopped load ended in 0.21 to 0.87 s and did not keep the home. A stop during a warm start
+  ended `done` in 0.39 to 2.9 s; its `stopping`, where one was sent, came after 0.18 to 2.4 s, **over 2 s for the 1 s
+  delay in both runs (2.227 and 2.386 s)**; the test does not judge that figure.
+- BL-028, Example7 Draft at 4096 x 3072: `loading`, `rendering`, `finishing`, `done`; 48.0 / 48.1 s to `finishing`, then
+  31.3 / 31.4 s to `done`. It sent **no frame and reported 0 samples**: Draft's 30 s halt came before the first preview.
+
+Where the 2.364 s went (run 1; its metrics JSON and `P33-AC-07-1-stop-fits-renderer.log`): the files do not show it.
+The renderer log records neither the `stop` nor `Stop()`, and LuxCore's clock (render threads started at 31.0 s, first
+film pipeline use at 107.6 s, "Noise estimation: first pass" at 181.6 s, `final.exr` written at 249.6 s, after
+`stopping`) cannot be tied to the client's. So they cannot say whether the step in progress was a film read, a poll or
+`Stop()` itself. For comparison, the spike measured on their own: a poll 0.59 to 0.72 s at 27 to 34 MP, a film read up to
+0.6 s at 33.9 MP, `Stop()` up to 1.44 s (D3, D4). Ruling R38 added the lines that show it, and measured it: below.
+
+#### `TooLargeWinTest`
+
+3 of 3 passed, alone on 24 Dec (91 s, in use before 1,330 MiB) and again inside `m3_check.py` (95 s). With the in-use
+switch (3,532 MB added; 3,439 in the second run) a 4096 x 3072 job was refused `too-large`, part `image`: needs 4,292 MB,
+3,072 free, 4,887 used by others (4,896), fits 2880 x 2160. The sentence: "Not enough free GPU memory for this size: it
+needs about 4.2 GB and 3.0 GB is free (other programs are using 4.8 GB). Close programs that use the GPU, or try
+2880 × 2160 or smaller." Render stayed on, and the next render ended `done` with no texture shrunk. The batch window's
+line, on two lines of its 32 px height: "…: too large for this GPU: this size needs about 2.7 GB of GPU memory and the
+GPU has 2.0 GB. 3032 × 2274 or smaller fits."
+
+#### `m3_check.py`
+
+Default run, 25 Dec: **exit 1** in 1,150 s (in use before 966 MiB). `GpuPhotoWinTest` 9 of 9, `OutOfMemoryWinTest` 1 of 1,
+`TooLargeWinTest` 3 of 3; `StopLargeWinTest` 3 of 4 (above); `RendererClientWinTest` 6 of 7. A first try on 24 Dec was cut
+off during `GpuPhotoWinTest` when Claude's session ended, and is not counted.
+
+- **`RendererClientWinTest` `AC_06_1`: largest gap between frames 1.088 s, over TH-04's 1 s** (gaps 0.877, 0.989,
+  1.088, 0.976, 0.990, 0.830 s; Example7's Standard). Run again alone (in use before 1,632 MiB): **1.060 s**, again over
+  (0.977, 0.988, 1.060, 1.013, 0.981, 1.001, 0.956 s). Phase 2 measured 0.69 to 0.83 s. `win_e2e.py`'s scene gave 0.73 s.
+  After ruling R38's fix: 0.906 s, 7 of 7 (below).
+- Hog (48 textures of 8192 x 8192): outcome `fitted`, `done`; 28 of 48 shrunk, the largest from 8192 to 4096 px, 4,032
+  MB saved, 28 shrink lines; predicted 6,205 MB, measured 6,214 MB above 897 in use; VRAM peak 7,111 MiB. Renderer's
+  peak working set 13,757,444,096 bytes (under `checks.hogUnshrunkPeakMB`, 23,142 MB; 1.42 times the textures' need).
+  45 s to the end; the controller said "Some textures were shrunk to fit in GPU memory (28 of 48; the largest from 8192
+  to 4096 px)."; the next render ended `done`.
+- Other figures: warm hello 0.84 s, device line 0.87 s, first frame 11.8 s (load 6.6 s), stop to finished 1.009 s, GPU
+  memory 879 MiB after hello, 2,261 peak, 879 after the stop; crash detected in 0.14 s; re-tone 0.40 s; close-while-
+  rendering idle in 1.01 s (limit 6.4 s).
+
+**After R38's fix and R41's refit** (25 Dec, 10:20; the renderer reinstalled from the branch with the refitted halt
+figures; in use before 1,674 MiB, no game; outputs in `plugin/build/p3-3-runs/r41-m3-default/`): **exit 1** in 862 s, by
+ruling R39 only. `RendererClientWinTest` 7 of 7, `GpuPhotoWinTest` 9 of 9, `OutOfMemoryWinTest` 1 of 1,
+`TooLargeWinTest` 3 of 3; `StopLargeWinTest` 3 of 4 (442 s), the fits-size stop failing as ruled.
+
+- `AC_06_1`: largest gap **0.768 s** (0.733, 0.669, 0.715, 0.716, 0.754, 0.71, 0.768, 0.678, 0.731 s; 10 frames).
+- The stop at the largest size that fits: 5440 x 4080 this time (1,694 MiB in use by other programs; 6,144 MB free),
+  **2.27 s** from `stop` to `stopping`. renderer.log: `stop: seen at 107.536 s, during a LuxCore poll begun at 106.769
+  s; Stop() 1.570 s`, the poll having begun 0.27 s after the first frame. `stopping` to `done` 20.7 s, GPU memory back
+  in 1.8 s, the next render reused the home. Under the refitted halt deadline (11.3 s at 22.2 MP) by 5.0 times.
+- At 4096 x 3072: 0.993 s after the first frame, 0.880 s during a preview (both taken at once while the worker made a
+  preview; `Stop()` 0.96 and 0.88 s). BL-025's stop 1 s into a warm start: 2.166 s (it waited for `Start()`, begun at
+  1.251 s, until about 3.6 s). BL-028: `finishing` 46.7 s after the job began, `done` 30.6 s later, no frame.
+- Hog: outcome `fitted`, `done`; 33 of 48 textures shrunk (8192 to 4096 px at most); the renderer's peak working set
+  13,102,837,760 bytes (12.2 GiB), 1.36 times the textures' need; VRAM peak 7,139 MiB.
+- Other figures: warm hello 0.81 s, device line 0.80 s, first frame 11.3 s, stop to finished 0.96 s, GPU memory 1,676
+  MiB after hello, 3,045 peak, 1,663 after the stop; crash detected in 0.12 s.
+
+#### `m3_check.py --golden`
+
+25 Dec, exit 0 in 144 s (in use before 1,451 MiB): all four golden homes, twice each. `texturesReduced` was null for every
+home (AC-22-2), and every second render reused the scene (AC-40-1, AC-40-2).
+
+| Home | Load | First preview | Total | Second render: load / first preview / total | Largest gap | VRAM peak | Predicted / measured GPU memory |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Example7 | 6.55 s | 15.4 s | 23.2 s | 0.44 / 8.2 / 14.1 s | 1.04 s | 2,870 MiB | 1,407 / 1,382 MB |
+| Modern flat | 5.84 s | 13.0 s | 20.6 s | 0.38 / 5.3 / 12.9 s | 0.81 s | 2,823 MiB | 1,361 / 1,358 MB |
+| Tiny flat | 3.70 s | 11.2 s | 20.1 s | 0.25 / 4.9 / 14.2 s | 0.93 s | 2,733 MiB | 1,246 / 1,268 MB |
+| Alps Hotel | 6.41 s | 14.6 s | 17.4 s | 0.59 / 7.6 / 10.2 s | 0.65 s | 2,781 MiB | 1,334 / 1,316 MB |
+
+Example7's largest gap, 1.04 s, is also over TH-04; this run does not judge it. After ruling R38's fix: 0.928 s (below).
+
+**A first preview at 4096 x 3072**, which no test records: the installed renderer's CLI, Standard, on a copy of the
+Example7 package of 25 Nov with its image size changed (in use before 1,731 MiB). Loading ended at 14.3 s after the
+process started, the first frame came at **90.5 s** (16 samples), the next at 131.3 and 144.8 s, `finishing` at 144.8 s,
+`done` at 173.8 s. GPU Photo adds the export before that.
+
+#### Other Windows tests
+
+25 Dec:
+
+- `Plan2ChecklistWinTest`: exit 1 in 194 s (in use before 1,458 MiB): the 5 ceiling-light rules of BL-200, pre-existing,
+  and nothing else.
+- `GpuPhotoWinTest`: 8 of 9 in 153 s (1,482 MiB): `AC_09_1`'s "the killed renderer is gone", the known flake BL-125 (the
+  crash was shown in 0.15 s). Run once more: 9 of 9, exit 0, 152 s (1,554 MiB).
+- `GpuPhotoDialogWinTest`: 19 of 19, 91 s (1,482 MiB).
+- `PointsOfViewDialogWinTest`: 8 of 8, 10 s (1,509 MiB).
+- The renderer's `gpu`-marked tests in WSL (`pytest render-core/tests -m gpu`): 7 passed, 1,405 deselected, 11 s
+  (1,449 MiB).
+
+#### After ruling R38's fix (25 Dec)
+
+Task 6's fix (ruling R38, `docs/decisions.md`): the render loop no longer polls LuxCore while the preview worker makes a
+preview, and `renderer.log` gets `stop:`, `halt:`, `preview N:` and `previews:` lines (`docs/protocol-v1.md` §9). The
+renderer (0.13.0) was reinstalled from the branch. In use before each run 1,164 to 1,174 MiB, no game. Outputs in
+`plugin/build/p3-3-runs/r38-*/`. The runs driven over the protocol used a scratch client run by the renderer's own
+`python.exe`, so its times and the renderer's are on one clock (Windows' QueryPerformanceCounter), in
+`%LOCALAPPDATA%\Sunroom\compare\r38-debug\` with Example7's package as `GoldenExportWinTest` exports it (25 Dec), its
+image size changed for the large runs.
+
+**Where the time went before the fix** (the same client, the renderer with temporary timing lines):
+
+- Frame gaps, Example7 at Standard, 1024 x 768, three renders on one renderer: largest 1.101, 1.125 and 1.057 s. Each
+  preview took 0.90 to 1.03 s from its poll to its frame (on the worker: tone 0.26 to 0.47 s, sky 0.13 to 0.15 s, meter
+  0.12 to 0.16 s, PNG 0.07 to 0.13 s), and about 6 polls (0.17 to 0.21 s in all) ran on the render loop meanwhile. A
+  thread waking every 5 ms woke 20 to 40 ms late at each poll and 1.07 s late across `Start()`: pyluxcore holds Python's
+  GIL through its calls, so the polls held the worker up. With no poll while a preview is made (a temporary switch):
+  largest 0.887, 0.863 and 0.896 s.
+- The first preview at 5600 x 4200 took 138 to 147 s from its poll to its frame, of which 148 to 150 polls of 0.7 to
+  1.0 s took 120 to 128 s; with no poll meanwhile, 25.7 to 30.4 s at 5760 x 4320.
+
+**The stop at the largest size**, High; “took” is when the renderer could take the `stop` (its `stop()` ran), after the
+client sent it:
+
+| Renderer | Stop sent | `stop` to `stopping` | Took the stop after | It waited for | `Stop()` |
+| --- | --- | --- | --- | --- | --- |
+| Before, 5600 x 4200 | 0.3 s after the first frame | 2.178, 2.197, 2.255 s | 0.68, 0.59, 0.58 s | the next preview's poll (0.77 to 0.89 s) | 1.50, 1.61, 1.68 s |
+| No poll during previews, 5760 x 4320 | 0.3 s after | 2.527, 2.906, 2.716 s | 0.88, 0.95, 0.88 s | the poll (0.94 to 1.04 s) | 1.64, 1.95, 1.83 s |
+| After the fix, 5760 x 4320 (`StopLargeWinTest`, then two) | after the first frame; 0.3 s after | 2.830; 2.529, 2.762 s | 1.10; 0.87, 1.08 s | the poll and the first film read (0.36 s); the poll; the poll and the first read (0.30 s) | 1.72; 1.66, 1.67 s |
+| After the fix, 5760 x 4320 | 5 s after the first frame | 1.622, 1.749, 1.674 s | at once | nothing: the loop waited while the worker made a preview | 1.62, 1.75, 1.67 s |
+
+At this size a preview cannot be made within TH-04, so the next preview's poll begins within 0.1 s of each frame and a
+stop sent just after a frame lands in it: that poll (it merges the film for the next preview) and `Stop()` then take 2.5
+to 2.9 s together, and `Stop()` alone 1.62 to 1.95 s, which leaves at most 0.38 s of TH-05 for a LuxCore call in
+progress. Twice of three, as Python handed the GIL on, the renderer took the stop only after the film read that followed
+the poll. A stop that comes while the worker makes a preview (22 to 24 s of each 24 to 26 s cycle at this size) meets TH-05. After the
+fix the first preview at 5760 x 4320 took 24.1 to 26.3 s from its poll to its frame (six runs); the first frame still
+came 111 to 120 s after the job began, its poll at 87.3 to 95.2 s. The polls at 5760 x 4320 after the fix, from
+renderer.log's `previews:` lines of these six stops: 74 to 80 a job, 0.79 to 0.82 s on average, the longest 0.98 to
+1.09 s.
+
+**`StopLargeWinTest`** after the fix: exit 1 in 470 s, 3 of 4, the stop at the largest size that fits missing TH-05
+(**2.83 s**, 5760 x 4320; above); no job killed, one renderer process throughout, the next render reused the home. At
+4096 x 3072, after the first frame 0.947 s and during a preview 1.003 s (`Stop()` 0.91 and 1.00 s, both taken at once
+while the worker made a preview); `stopping` to `done` 11.9, 12.8 and, at the largest size, 25.1 s; GPU memory back to
+1,174 MiB 1.2, 1.3 and 2.4 s after `stopping`. BL-025: the stop 1 s into a warm start reached `stopping` after 2.253 s
+(over 2 s; not judged): it waited for `Start()` (2.4 to 2.8 s on Alps Hotel here; `stop: seen at 3.192 s, during
+Start() begun at 1.213 s; Stop() 0.108 s`), which R38 does not change.
+
+**Frame gaps after the fix:**
+
+- The scratch client, Example7 at Standard, 1024 x 768, three renders: largest 0.806, 0.861 and 0.798 s (all gaps 0.636
+  to 0.861 s); previews made in 0.65 to 0.94 s; 22 polls of 0.031 s on average in a render.
+- `RendererClientWinTest`: 7 of 7, exit 0, 121 s. `AC_06_1`: largest gap **0.906 s** (0.803, 0.73, 0.836, 0.906, 0.86,
+  0.773, 0.739, 0.681 s). Warm hello 0.817 s; stop to finished 0.956 s, during loading 0.601 s; GPU memory back to its
+  level (delta 0).
+- `win_e2e.py`: exit 0, all nine checks; largest gap 0.74 s (18 frames), stop 0.6 s, GPU memory 1,167 / 2,201 / 1,167
+  MiB.
+- `m3_check.py --golden`: exit 0, no problem; largest gaps Example7 **0.928 s** (1.04 before), Modern flat 0.747 (0.81),
+  Tiny flat 0.944 (0.93), Alps Hotel 0.629 (0.65); every second render reused the scene. The margin under TH-04 stays
+  thin, as §9 of the protocol says.
+
+**What stayed failing, by ruling R39 (25 Dec), and how it was resolved.** The coordinator ruled on R38's report: AC-06-1's fix stands, and AC-07-1
+at the largest size that fits stays a measured miss against TH-05, neither loosened nor hidden. `StopLargeWinTest`'s
+fits-size assertion (2.83 s after the fix) and so `m3_check.py`'s default run stay failing, exit 1, on purpose. Poll and
+`Stop()` at 24.9 MP take 2.5 to 2.9 s together, and the poll cannot be dropped (it makes the next preview's film), nor
+can `stopping` come before `Stop()`. The choice goes to Suhayb: (a) TH-05 for `stopping` holds up to a measured size, and
+above it the bar is read from the halt fit; (b) GPU Photo caps the size where the stop meets TH-05; or (c) a later spike
+on LuxCore's `Pause()` before `Stop()`. Not taken: a 1 ms GIL release before each LuxCore call, which would let a stop
+through between two calls and save at most one film read (0.30 to 0.36 s), not enough for the bar; it goes to the
+backlog with the thin TH-04 margin (`docs/decisions.md`, 25 Dec). The stop during a warm start (2.227 and 2.386 s
+before, 2.253 s after) is not a regression: it waits for `Start()` by the design's rule that “a Stop while the scene
+loads or starts waits for it”, and it goes to Suhayb with the AC-07-1 question (the backlog item comes at Task 15).
+
+*Outcome (25 Dec):* Suhayb chose (a). [TH-05] for `stopping` is asserted up to 4096 × 3072; above that size the test and
+`m3_check.py` check that the Stop is never killed, keeps the image and the home and comes within the client's halt
+deadline, and report the time (ruling R43, `docs/decisions.md`; the wording for his workbook is in
+`docs/requirements/review.md` §16). Both pass again; the figures are in “Re-run under the reading by size” below. The
+warm-start reading is proposed there; Suhayb accepted it on 25 Dec 2026 (“OK as proposed”, BL-218).
+
+**The halt deadline refitted (ruling R41).** R38's whole stops at 23.5 to 24.9 MP, 2.18 to 2.91 s from `stop` to
+`stopping`, lay above R34's line (2.074 s at 24.9 MP), so a Stop at the largest size had 2.9 times its time before the
+kill, not 4. `render-core/tools/vram_spike.py halt docs/audit/p3-3-vram-model.json` refits the line by R34's method on
+the spike's D3 and D4 rows and these 14 stops (`timings.R38`, from this table and the `StopLargeWinTest` one): 2.053 s
++ 0.0343 s × MP, the base raised 0.748 s so no row lies above it. The client's kill after `rendering` (× 4):
+
+| Image | R34 (24 Dec) | R41 (25 Dec) | Slowest stop measured there | Kill over it |
+| --- | --- | --- | --- | --- |
+| 1 MP | 5.4 s | 8.3 s | not measured as a halt row | — |
+| 4096 x 3072, 12.6 MP | 6.8 s | 9.9 s | 1.426 s (`StopLargeWinTest`, 24 Dec; D4's halt row 1.356 s) | 7.0 times |
+| 5760 x 4320, 24.9 MP | 8.3 s | 11.6 s | 2.906 s (R38's A/B run 1) | 4.0 times (R34: 2.9) |
+| 40 MP | 10.1 s | 13.7 s | none measured | — |
+
+## Suhayb's checklist (P3-3)
+
+What a test or script covers is not in your steps: the size line in both windows is `TooLargeWinTest`; Stop at
+4096 × 3072 and its image are `StopLargeWinTest`; the hog package (48 textures of 8192 × 8192; it is a package, not a
+home, so GPU Photo cannot open it) is rendered by `OutOfMemoryWinTest` in Claude's M3 check: on 25 Dec 28 of its 48
+textures were shrunk (the largest from 8192 to 4096 px) and the render ended well. Your steps are the plugin install, the one run
+that needs a driver setting, and a look at GPU Photo itself.
+
+Type the commands on **Windows**, not in WSL. Each one is given for **CMD** (Start → type `cmd` → Enter) and for
+**PowerShell** (Start → type `powershell` → Enter); use either. Claude installs renderer 0.13.0 and builds the plugin
+before you start (done on 24 Dec 2026). You run these steps before the branch
+`p3-3-crash-vram` is merged, so the commands take the plugin from the branch's own folder,
+`repos\sh3d\.claude\worktrees\p3-3-crash-vram`. Close games and other programs that use the GPU before you start. Claude
+asks you each verdict below as a multiple-choice question; where no letter fits, say so in a few words, or send a
+screenshot.
+
+1. **Close Sweet Home 3D completely and install the plugin 0.7.0.** Close every SH3D window (**File → Exit**). Open
+   Task Manager (**Ctrl+Shift+Esc**), click **Details**, sort by **Name**: no `SweetHome3D.exe` may be left; if one is,
+   select it and click **End task**. The old file goes first, or both versions load.
+
+   Close Sweet Home 3D first. Each command below touches the old plugin only when the new file is there.
+
+   CMD (one line; "Could Not Find" from it means there was no old file):
+
+   ```
+   if exist "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" (del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p" & copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\") else echo The new plugin is not there, so nothing was changed
+   dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   PowerShell:
+
+   ```
+   $src = "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p"
+   if (Test-Path $src) { Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"; Copy-Item -Force $src "$env:APPDATA\eTeks\Sweet Home 3D\plugins\" } else { "The new plugin is not there, so nothing was changed" }
+   Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
+   ```
+
+   Verdict, the listing:
+   - a) pass: it shows `Sunroom-0.7.0.sh3p` and no other `Sunroom-*.sh3p`
+   - b) no-go: a second `Sunroom-*.sh3p` is listed, the copy failed, or it says the new plugin is not there
+   - c) something else (write it)
+
+2. **The driver setting, then the run with the memory check off.** This proves the out-of-memory message on your PC.
+   Windows normally lets the GPU spill into the PC's memory instead of saying it ran out, so the setting turns that off
+   for the renderer only.
+   1. Right-click the desktop → **NVIDIA Control Panel** (or Start → type `NVIDIA Control Panel` → Enter).
+   2. In the left column click **Manage 3D settings**, then the **Program Settings** tab.
+   3. Under "1. Select a program to customize" click **Add**, then **Browse…**.
+   4. In the file name box paste `%LOCALAPPDATA%\Sunroom\renderer\python\python.exe` and click **Open**.
+   5. In the list of settings find **CUDA - Sysmem Fallback Policy**, choose **Prefer No Sysmem Fallback** and click
+      **Apply**.
+   6. Tell Claude. Claude runs `plugin/tools/m3_check.py --driver-fail` (not run yet, so how long it takes is not measured). No window
+      opens; leave the PC alone until Claude says it is done. If the setting is not on, the render holds about
+      22 GB of the PC's memory and Windows becomes very slow until it ends.
+   7. When Claude says it is done, go back to the same place (**Manage 3D settings → Program Settings**, pick
+      `python.exe`), set **CUDA - Sysmem Fallback Policy** to **Driver Default** and click **Apply**.
+
+   Verdict, your part:
+   - a) pass: the setting was there, you set it, and after the run you set it back to **Driver Default**
+   - b) no-go: there is no such setting, or it would not stay set (write what you see)
+   - c) something else (write it)
+
+   Claude reports the run: it passes when the render ends with "The GPU ran out of memory…" and the next render works.
+
+3. **A size too large, then a Stop at a large size.** Start Sweet Home 3D, open one of your homes and click **Tools →
+   GPU Photo…**.
+   1. Set **Proportions** to **4:3** and type `16384` as the width (the height becomes 12288). Press **Tab**.
+
+      Verdict, the line under the size:
+      - a) pass: it reads "Too large for this GPU: this size needs about … GB of GPU memory and the GPU has 8.0 GB. … ×
+        … or smaller fits.", and **Render** is off
+      - b) no-go: no line, or **Render** can be clicked
+      - c) something else (write it)
+
+   2. Type `4096` as the width (the height becomes 3072), choose **Standard**, click **Render** and wait for the first
+      preview: at this size it takes one to two minutes (measured: 90 s after the renderer started). Click
+      **Stop** as soon as it shows. If "Finishing…" appears before you press Stop, that is not a fail (Standard halts at
+      120 s and Stop is then off): when it is done, click **Render** again and press **Stop** sooner, as soon as the
+      first preview shows.
+
+      Verdict, the stop:
+      - a) pass: the status read "Stopping…" at once, then "Stopped after …", the stopped image stayed, and no error
+        came
+      - b) no-go: an error such as "The renderer did not stop in time…" or "did not finish in time", or no image
+      - c) something else (write it)
+
+   3. Click **Save…**, choose **PNG**, save it on the Desktop and open it.
+
+      Verdict, the file:
+      - a) pass: it opens at 4096 × 3072 and is the picture the window showed
+      - b) no-go: it does not open, has another size, or shows something else
+      - c) something else (write it)
+
+   4. Delete the file from the Desktop, close SH3D (**File → Exit**) and click **Don't save**. No verdict.
+
+### Verdicts (25 Dec 2026)
+
+- **Step 1: pass.** The plugins folder holds only `Sunroom-0.7.0.sh3p`, byte for byte the build of 25 Dec 10:18.
+- **Step 2: pass.** His part: the setting was there, he set it, and after the run he set it back to **Driver Default**.
+  Claude's run, `m3_check.py --driver-fail`: exit 0 in about 92 s. `OutOfMemoryWinTest` 1 of 1, outcome
+  `out-of-memory`, `memory` `gpu`; the dialog read "The GPU ran out of memory. Close programs that use the GPU, or try a
+  smaller size.", status "Failed after 1:05"; the renderer survived, the home was unchanged, and the next render ended
+  `done` at 1024 × 768 in 12.2 s. The renderer's peak working set during the load was 23,370,514,432 bytes (21.8 GiB).
+  Outputs: `plugin/build/p3-3-runs/driver-fail/`, the metrics in its `report.json`.
+- **Step 3: pass**, on his own home rent-A9. 3.1: at 16384 × 12288 the too-large line showed and Render was off. 3.2:
+  at 4096 × 3072, Standard, "Stopping…" came at once; `renderer.log`: `stopping` sent 0.936 s after the stop was seen,
+  `Stop()` 0.935 s, the stop taken while a preview was being made, and the stopped images written in 6.1 s. 3.3: the
+  saved PNG was 4096 × 3072, byte for byte the job's `final.png`.
+
+### Re-run under the reading by size (25 Dec 2026)
+
+Renderer 0.13.0 as installed, the branch's test and tool, RTX 3070 Ti, one GPU run at a time, no game and no other
+SH3D running. Other programs held 1.6 to 1.85 GiB (more than in the runs above), so the size that fits was mostly
+5440 x 4080 (22.2 MP). Every run is kept under `plugin/build/p3-3-runs/r43-*`.
+
+| Run | Exit | Fits size | Fits stop: `stop` to `stopping` (bar: halt deadline) | 4096 x 3072 stops (bar: TH-05) |
+| --- | --- | --- | --- | --- |
+| `StopLargeWinTest`, 1st (`r43-stoplarge-run1`) | 1, 3 of 4 | 5600 x 4200 | 2.171 s (11.44 s) | 1.331, 1.371 s |
+| `StopLargeWinTest`, 2nd (`r43-stoplarge`) | 0, 4 of 4 | 5440 x 4080 | 2.714 s (11.26 s) | 1.294, 1.124 s |
+| `m3_check.py`, 1st (`r43-m3-default-run1`) | 1 | 5440 x 4080 | 3.320 s (11.26 s) | 1.261, 1.156 s |
+| `m3_check.py`, 2nd (`r43-m3-default`) | 1 | 5440 x 4080 | 3.353 s (11.26 s) | 1.264, 1.206 s |
+| `GpuPhotoWinTest` alone (`r43-GpuPhotoWinTest-rerun`) | 0, 9 of 9 | | | |
+
+- No Stop killed a renderer in any run.
+- `StopLargeWinTest`'s 1st run failed on the GPU memory check, not on a stop's time: 1,721 MiB after the stop against
+  1,605 before the job, over `checks.vramReturnToleranceMB` (100). With no process of ours running, the card's use
+  then read between 1,594 and 1,833 MiB, so other programs' use moved; the render that followed was refused
+  `too-large` for the same reason.
+- Both `m3_check.py` runs: the only problem is `GpuPhotoWinTest`'s `AC_09_1` "the killed renderer is gone", the known
+  flake BL-125. Every other class passed, with `StopLargeWinTest` 4 of 4; the report's fits stop names its bar
+  (`fitsStoppingBar`, "halt deadline") and no check of `summarise` failed. The class passed 9 of 9 alone.
+- **The fits stop now reads above R41's line.** 3.353 s at 22.2 MP is over the 2.81 s that 2.053 + 0.0343 x MP gives,
+  so the kill there is 3.4 times the slowest measured stop, not 4 (BL-230; refitted, “Refit with the re-runs' stops” below). In the last run it waited for a film read
+  begun 0.46 s earlier, then `Stop()` took 2.06 s.
+- Warm-start stop, 1 s in (BL-218): 2.352 to 2.730 s in the five runs since R38's fix (2.352 and 2.654 s in the two
+  `StopLargeWinTest` runs, 2.730 and 2.600 s in the two `m3_check.py` runs, 2.561 s in the `m3_check.py` run of R44).
+
+**Refit with the re-runs' stops (ruling R44, BL-230 and BL-125).** `GpuPhotoWinTest`'s `AC_09_1` now waits up to
+[TH-06] for the killed renderer to be gone and records the time (BL-125). The default `m3_check.py` then passed (25
+Dec, `plugin/build/p3-3-runs/r44-m3-default/`, exit 0): the crash was shown in 0.128 s and the killed process was gone
+0.371 s after `taskkill`; the fits stop at 5440 x 4080 read 3.306 s (halt deadline 11.26 s then), the 4096 x 3072 stops
+1.159 and 1.218 s. The halt line was then refitted with the 15 stops of the five runs since R38's fix (`timings.R43`:
+`r43-stoplarge-run1`, `r43-stoplarge`, `r43-m3-default-run1`, `r43-m3-default`, `r44-m3-default`; the fits-size stop and
+the two 4096 x 3072 stops of each), by R41's method: **2.761 s + 0.0267 s × MP** (were 2.053 and 0.0343; 33 rows at 7
+sizes, the base raised 1.091 s, the line over the nearest row 1.0002). The kill after `rendering` (× 4):
+
+| Image | R41 | R44 | Slowest stop measured there |
+| --- | --- | --- | --- |
+| 1 MP | 8.3 s | 11.2 s | not measured as a halt row |
+| 4096 x 3072, 12.6 MP | 9.9 s | 12.4 s | 1.426 s |
+| 5440 x 4080, 22.2 MP | 11.3 s | 13.4 s | 3.353 s (4.0 times; R41: 3.4) |
+| 5760 x 4320, 24.9 MP | 11.6 s | 13.7 s | 2.906 s |
+| 40 MP | 13.7 s | 15.3 s | none measured |
+
+The stop at 3.353 s at 22.2 MP now has the margin of 4. No Windows run was repeated after the refit: the bars move only
+where rows were measured, and the runs above were judged against the older line.

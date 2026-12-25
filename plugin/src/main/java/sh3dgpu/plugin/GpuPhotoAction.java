@@ -9,6 +9,8 @@ import com.eteks.sweethome3d.viewcontroller.HomeController;
 import java.awt.Component;
 import java.awt.EventQueue;
 import java.awt.Window;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.text.MessageFormat;
 import java.util.Arrays;
 import java.util.Collections;
@@ -36,7 +38,8 @@ import sh3dgpu.ui.QualityMemory;
  * the renderer's hello again, so a renderer that failed to start is started again. A renderer that was not installed
  * when GPU Photo first opened in this SH3D session stays missing until SH3D restarts: {@link RendererClient#session()}
  * locates it once (ruling R-F4; the message says so). Closing the dialog closes its controller, and
- * {@link GpuRenderPlugin#destroy()} closes the dialog when the home closes.
+ * {@link GpuRenderPlugin#destroy()} closes the dialog when the home closes. A closed dialog is not kept: the action
+ * lets go of it as it closes, with its controller and its image (BL-030).
  *
  * <p>The controller's wiring: the Swing event thread ({@code EventQueue::invokeLater}), {@link Worker one worker
  * thread} shared by every home's controller for the whole session, {@code System::nanoTime}, the renderer the homes
@@ -97,6 +100,14 @@ final class GpuPhotoAction extends PluginAction {
     String version = plugin.getVersion() != null ? plugin.getVersion() : "";
     QualityMemory quality = qualityMemory();
     GpuPhotoDialog opened = new GpuPhotoDialog(homeWindow(plugin), home, homeController, config, labels, quality);
+    opened.addWindowListener(new WindowAdapter() {
+      @Override
+      public void windowClosed(WindowEvent event) {
+        if (dialog == opened) {
+          dialog = null;   // a closed dialog is not kept, nor its controller and image (BL-030)
+        }
+      }
+    });
     try {
       GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), version,
           RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater, Worker.INSTANCE,

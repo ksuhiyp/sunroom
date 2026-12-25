@@ -47,8 +47,8 @@ import gate_page
 
 REPO = Path(__file__).resolve().parents[2]
 STEPS = gate_page.GATE_STEPS
-MIN_RENDERER = "0.12.0"  # 0.12.0 a double-sided coated material is coated on both faces (MT1, P2-10 Task 6b, 14 Dec 2026); 0.11.2 the reference luminance re-measured on the cited sun turbidity 2.8 (13 Dec 2026); the window view's exposure and the glass's reflection (EX2, MT7, Plan 9, 12 Dec 2026); 0.10.0 the white point by day (BL-158), 0.9.0 the settings review's (BL-135)
-PLUGIN_VERSION = "0.6.0"  # 0.6.0 GPU photos at points of view (P3-2, 22 Dec 2026); 0.5.0 GPU Photo's dialog: Custom minutes, proportions, date and time, Support file… (P3-1, 22 Dec 2026); 0.4.3 the sun's turbidity is the cited clear sky's, sky.sunTurbidity (BL-165); 0.4.2 flagged window glass (EX2)
+MIN_RENDERER = "0.13.0"  # 0.13.0 stopping, finishing, too-large and the texture plan (P3-3, 24 Dec 2026); 0.12.0 a double-sided coated material is coated on both faces (MT1, P2-10 Task 6b, 14 Dec 2026); 0.11.2 the reference luminance re-measured on the cited sun turbidity 2.8 (13 Dec 2026); the window view's exposure and the glass's reflection (EX2, MT7, Plan 9, 12 Dec 2026); 0.10.0 the white point by day (BL-158), 0.9.0 the settings review's (BL-135)
+PLUGIN_VERSION = "0.7.0"  # 0.7.0 crash, VRAM and SH3D's own memory: images held at display size, Save… from final.png (P3-3, 24 Dec 2026); 0.6.0 GPU photos at points of view (P3-2, 22 Dec 2026); 0.5.0 GPU Photo's dialog: Custom minutes, proportions, date and time, Support file… (P3-1, 22 Dec 2026); 0.4.3 the sun's turbidity is the cited clear sky's, sky.sunTurbidity (BL-165); 0.4.2 flagged window glass (EX2)
 DEFAULT_PREVIOUS = "20261129-231803"  # Plan 7's comparison run (renderer 0.8.0, 18 cases; spec §9 item 7)
 DEFAULT_PREVIOUS_RENDERER = "0.8.0"
 FLAKES = REPO / "config" / "gate-flakes.json"
@@ -61,7 +61,7 @@ PYTEST_FILES = ("render-core/tests", "plugin/tools/test_compare.py", "plugin/too
                 "plugin/tools/test_settings_review.py", "plugin/tools/test_hue_sweep.py",
                 "plugin/tools/test_wb_pairs.py", "plugin/tools/test_light_groups_report.py",
                 "plugin/tools/test_sky_arms.py", "plugin/tools/test_validate_package.py",
-                "plugin/tools/test_window_figures.py")
+                "plugin/tools/test_window_figures.py", "plugin/tools/test_m3_check.py")
 NODE_TEST = "plugin/tools/test_verdict_page_js.mjs"  # the verdict page's answer state (`node --test`)
 WINDOWS_CLASSES = ("AlignmentWinTest", "SunShadowWinTest", "GpuPhotoWinTest")
 CHECK_PARTS = ("lens", "denoise", "m3-golden", "win_e2e")

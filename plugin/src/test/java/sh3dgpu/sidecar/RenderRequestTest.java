@@ -52,6 +52,26 @@ class RenderRequestTest {
   }
 
   @Test
+  void withSizeIsACopyWhoseSizesAreNotWrittenOnTheLine() {
+    RenderRequest request = new RenderRequest(absolute("job"), SCENE, "high", "gpu", Boolean.TRUE);
+
+    RenderRequest sized = request.withSize(170L << 20, 4096L * 3072);
+
+    assertEquals(0, request.packageBytes(), "the original is unchanged");
+    assertEquals(0, request.pixels());
+    assertEquals(170L << 20, sized.packageBytes());
+    assertEquals(4096L * 3072, sized.pixels());
+    assertEquals(request.toLine(), sized.toLine(), "the sizes are the client's, not the renderer's");
+    assertEquals(request.job(), sized.job());
+    assertEquals(request.scene(), sized.scene());
+    assertEquals(request.preset(), sized.preset());
+    assertEquals(request.device(), sized.device());
+    assertEquals(request.denoise(), sized.denoise());
+    assertThrows(IllegalArgumentException.class, () -> request.withSize(-1, 0));
+    assertThrows(IllegalArgumentException.class, () -> request.withSize(0, -1));
+  }
+
+  @Test
   void leavesOutTheFieldsThatAreNull() {
     Path job = absolute("job");
     assertEquals(Arrays.asList("type", "job", "scene"),

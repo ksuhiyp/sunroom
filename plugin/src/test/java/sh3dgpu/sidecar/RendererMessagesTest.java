@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.sidecar;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -27,6 +28,7 @@ import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererMessages.Toned;
 import sh3dgpu.sidecar.RendererMessages.Unknown;
 
@@ -393,6 +395,116 @@ class RendererMessagesTest {
     assertEquals("internal", new RendererError("nope", "nope", "m").code());
     assertEquals("busy", new RendererError("busy", "busy", "m").code());
     assertFalse(new RendererError("busy", "busy", "m").endsJob());
+  }
+
+  /** The {@code too-large} example of docs/protocol-v1.md section 3.5, verbatim. */
+  private static final String TOO_LARGE = "{\"type\": \"error\", \"code\": \"too-large\", \"message\": "
+      + "\"the job needs 8300 MB of GPU memory and 6656 MB is free (1210 MB in use by other programs): "
+      + "7120 x 5340 would fit\", \"needMB\": 8300, \"freeMB\": 6656, \"othersMB\": 1210, "
+      + "\"fits\": {\"width\": 7120, \"height\": 5340}, \"part\": \"image\"}";
+
+  @Test
+  @Tag("AC-09-2")
+  void parsesTooLargeWithItsFields() {
+    RendererError error = assertInstanceOf(RendererError.class, RendererMessages.parse(TOO_LARGE));
+    assertEquals(RendererError.TOO_LARGE, error.code());
+    assertEquals("too-large", error.rawCode());
+    assertTrue(error.endsJob());
+    assertEquals(Integer.valueOf(8300), error.needMB());
+    assertEquals(Integer.valueOf(6656), error.freeMB());
+    assertEquals(Integer.valueOf(1210), error.othersMB());
+    assertArrayEquals(new int[] {7120, 5340}, error.fits());
+    assertEquals("image", error.part());
+    assertNull(error.memory());
+    for (String field : new String[] {"needMB", "freeMB", "othersMB", "part"}) {
+      assertRefusedWithout(TOO_LARGE, field);
+    }
+    assertRefusedWithout(TOO_LARGE, "fits", "height");
+    assertRefusedWith(TOO_LARGE, "8300", "needMB");
+    assertRefusedWith(TOO_LARGE, "7120 x 5340", "fits");
+  }
+
+  @Test
+  void parsesTooLargeForTheHomeWithNoSize() {
+    RendererError error = (RendererError) RendererMessages.parse(
+        modified(modified(TOO_LARGE, null, "fits"), "home", "part"));
+    assertNull(error.fits());
+    assertEquals("home", error.part());
+    assertEquals(Integer.valueOf(8300), error.needMB());
+  }
+
+  @Test
+  void anErrorOfAnotherCodeHasNoTooLargeFields() {
+    RendererError error = (RendererError) RendererMessages.parse(modified(TOO_LARGE, "internal", "code"));
+    assertNull(error.needMB());
+    assertNull(error.freeMB());
+    assertNull(error.othersMB());
+    assertNull(error.fits());
+    assertNull(error.part());
+    assertNull(error.memory());
+  }
+
+  @Test
+  void outOfMemoryWithoutMemoryReadsAsGpu() {
+    assertEquals("gpu", ((RendererError) RendererMessages.parse(ERROR)).memory());
+    assertEquals("gpu", ((RendererError) RendererMessages.parse(modified(ERROR, null, "memory"))).memory());
+    assertEquals("gpu",
+        new RendererError(RendererError.OUT_OF_MEMORY, RendererError.OUT_OF_MEMORY, "m").memory());
+  }
+
+  @Test
+  void parsesHostOutOfMemory() {
+    RendererError error = (RendererError) RendererMessages.parse(modified(ERROR, "host", "memory"));
+    assertEquals("host", error.memory());
+    assertRefusedWith(ERROR, 1L, "memory");
+  }
+
+  @Test
+  void parsesTexturesReduced() {
+    Map<String, Object> reduced = new LinkedHashMap<String, Object>();
+    reduced.put("count", 3L);
+    reduced.put("of", 48L);
+    reduced.put("largestFrom", 8192L);
+    reduced.put("largestTo", 2048L);
+    reduced.put("savedMB", 720L);
+    String line = modified(DONE, reduced, "texturesReduced");
+    Done done = (Done) RendererMessages.parse(line);
+    TexturesReduced textures = done.texturesReduced();
+    assertEquals(3, textures.count());
+    assertEquals(48, textures.of());
+    assertEquals(8192, textures.largestFrom());
+    assertEquals(2048, textures.largestTo());
+    assertEquals(720, textures.savedMB());
+    for (String field : reduced.keySet()) {
+      assertRefusedWithout(line, "texturesReduced", field);
+    }
+  }
+
+  @Test
+  void aDoneWithoutTexturesReducedHasNull() {
+    assertNull(((Done) RendererMessages.parse(DONE)).texturesReduced());
+    assertNull(((Done) RendererMessages.parse(modified(DONE, null, "texturesReduced"))).texturesReduced());
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void stoppingAndFinishingAreKnownPhases() {
+    assertEquals("stopping", Status.STOPPING);
+    assertEquals("finishing", Status.FINISHING);
+    for (String phase : new String[] {Status.STOPPING, Status.FINISHING}) {
+      assertEquals(phase, ((Status) RendererMessages.parse(modified(STATUS, phase, "phase"))).phase());
+    }
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void parsesStopWithin() {
+    assertNull(((Status) RendererMessages.parse(STATUS)).stopWithinS());
+    Status first = (Status) RendererMessages.parse(modified(STATUS, 4.125, "stopWithin_s"));
+    assertEquals(Double.valueOf(4.125), first.stopWithinS());
+    assertEquals(Double.valueOf(3.0),
+        ((Status) RendererMessages.parse(modified(STATUS, 3L, "stopWithin_s"))).stopWithinS());
+    assertRefusedWith(STATUS, "4", "stopWithin_s");
   }
 
   @Test

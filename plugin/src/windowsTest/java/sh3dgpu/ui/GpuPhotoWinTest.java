@@ -56,6 +56,7 @@ import sh3dgpu.WinTestKit;
 import sh3dgpu.WinTestKit.RecordingView;
 import sh3dgpu.WinTestKit.SpyRenderer;
 import sh3dgpu.exporter.SceneExporter;
+import sh3dgpu.sidecar.ClientTimings;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.RendererClient;
@@ -350,6 +351,16 @@ class GpuPhotoWinTest {
     double took = seconds(killing, shownAt);
     ViewState shown = view.last();
 
+    // TerminateProcess returns before Windows has torn the process down (its GPU context included), so the pid
+    // may still be listed when the pipe's close has already shown the crash (BL-125).
+    boolean gone = !alive(killedPid);
+    while (!gone && seconds(shownAt, System.nanoTime()) < threshold("TH-06")) {
+      Thread.sleep(100);
+      gone = !alive(killedPid);
+    }
+    long checked = System.nanoTime();
+    double waited = seconds(shownAt, checked);
+
     Map<String, Object> metrics = new LinkedHashMap<String, Object>();
     metrics.put("crashShown_s", round3(took));
     metrics.put("TH-06", threshold("TH-06"));
@@ -357,6 +368,7 @@ class GpuPhotoWinTest {
     metrics.put("message", shown.message());
     metrics.put("homeModifiedBefore", modified);
     metrics.put("homeModifiedAfter", onEdt(home::isModified));
+    metrics.put("killedGone_s", gone ? round3(seconds(killing, checked)) : null);
     writeMetrics("AC-09-1-controller", metrics);
 
     assertEquals(JobOutcome.Kind.CRASHED, renderer.lastJob().outcome.get().kind());
@@ -365,7 +377,8 @@ class GpuPhotoWinTest {
     assertTrue(shown.error(), "shown as a failure");
     assertTrue(shown.renderEnabled(), "Render is offered again");
     assertEquals(modified, (boolean) onEdt(home::isModified), "the home is unchanged");
-    assertFalse(alive(killedPid), "the killed renderer is gone");
+    assertFalse(alive(killedPid), "the killed renderer is gone; waited " + round3(waited) + " s after the crash message, TH-06 is "
+        + threshold("TH-06") + " s");
   }
 
   // ---- AC-31-2 ----
@@ -531,7 +544,8 @@ class GpuPhotoWinTest {
       controller.close();
       return null;
     });
-    double limit = threshold("TH-05") + STOP_SLACK_S;
+    // The client kills a rendering job at its halt deadline (ClientTimings.stopHaltMs, from the packed config).
+    double limit = ClientTimings.from(CONFIG).stopHaltMs((long) WIDTH * HEIGHT) / 1000.0 + STOP_SLACK_S;
     waitUntil("the renderer is idle", limit, () -> renderer.busyOwner() == null);
     double idle = seconds(closing);
     JobOutcome outcome = renderer.lastJob().outcome.get();

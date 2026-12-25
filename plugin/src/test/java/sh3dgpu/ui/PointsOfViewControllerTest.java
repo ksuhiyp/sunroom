@@ -14,6 +14,7 @@ import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.Wall;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -57,6 +58,7 @@ import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererUnavailableException;
 
 /**
@@ -146,6 +148,8 @@ class PointsOfViewControllerTest {
         photos.resolve("Villa - Garden.png")), writer.targets);
     assertEquals(Arrays.asList(false, false, true), writer.panoramas, "the Spherical view only is a panorama");
     assertEquals(Arrays.asList(RED, GREEN, BLUE), writer.colors, "each view's own final image");
+    assertEquals(Arrays.asList(finalPng(0), finalPng(1), finalPng(2)), writer.sources,
+        "each written from its job's final.png (BL-030)");
     BatchState state = state();
     assertFalse(state.running());
     assertFalse(state.error());
@@ -273,6 +277,91 @@ class PointsOfViewControllerTest {
 
   @Test
   @Tag("AC-38-3")
+  void aTooLargeViewIsSkippedAndNamedWithWhy() throws Exception {
+    open();
+    render(all());
+
+    finishView(RED);
+    renderer.finish(JobOutcome.ofError(new RendererError(RendererError.TOO_LARGE, RendererError.TOO_LARGE, "needs",
+        5300, 4000, 4200, new int[] {3072, 2304}, "image", null)));
+    settle();
+    finishView(BLUE);
+
+    assertEquals(Arrays.asList(photos.resolve("Villa - Kitchen.png"), photos.resolve("Villa - Garden.png")),
+        writer.targets);
+    assertTrue(state().message().contains(format("POINTS_OF_VIEW.viewFailed", "Living room",
+        format("GPU_PHOTO.tooLarge.image", "5.2", "3.9", "4.1", "3072", "2304"))), state().message());
+    assertTrue(state().error());
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void stopDuringAViewsFinishingEndsTheBatchAtItsDoneUnsaved() throws Exception {
+    open();
+    render(all());
+    finishView(RED);
+    ScriptedRenderer.Sent second = renderer.last();
+    renderer.status(Status.FINISHING);
+    settle();
+    assertEquals(format("POINTS_OF_VIEW.view", "2", "3", "Living room", label("GPU_PHOTO.finishing")),
+        state().statusLine());
+    assertTrue(state().stopEnabled(), "Stop still ends the batch");
+
+    onEdt(controller::stop);
+    settle();
+    assertEquals(0, second.stops, "a finishing job is sent nothing");
+    assertTrue(state().running(), "the batch ends at the view's end");
+
+    finishView(GREEN);
+    assertEquals(2, renderer.renders.size(), "no third job");
+    assertEquals(Collections.singletonList(photos.resolve("Villa - Kitchen.png")), writer.targets);
+    assertFalse(state().running());
+    assertEquals(format("POINTS_OF_VIEW.stopped", "1", "3", photos.toString()), state().message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("AC-07-1")
+  void aFinishTimeoutEndsTheBatchAndSaysDidNotFinish() throws Exception {
+    open();
+    render(all());
+    onEdt(controller::stop);
+    renderer.finish(JobOutcome.finishTimeout(1));
+    settle();
+
+    assertEquals(1, renderer.renders.size(), "no other job");
+    assertTrue(state().message().startsWith(format("POINTS_OF_VIEW.stopped", "0", "3", photos.toString())),
+        state().message());
+    assertTrue(state().message().contains(label("GPU_PHOTO.finishTimeout")), state().message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("AC-22-1")
+  void texturesReducedInAnyViewGivesOneSummaryLine() throws Exception {
+    open();
+    render(all());
+    for (int view = 0; view < 3; view++) {
+      ScriptedRenderer.Sent sent = renderer.last();
+      Path png = writePng(sent.request.job().resolve("final.png"), RED);
+      renderer.finish(JobOutcome.ofDone(ScriptedRenderer.done(png, false, 16, Collections.<String>emptyList(),
+          view == 1 ? null : new TexturesReduced(12, 48, 8192, 2048, 3000))));
+      settle();
+    }
+
+    assertEquals(format("POINTS_OF_VIEW.saved", "3", "3", photos.toString()) + "\n"
+        + "Textures were shrunk to fit in GPU memory in 2 of the views.", state().message());
+    assertFalse(state().error());
+
+    render(all());   // the next batch counts afresh
+    finishView(RED);
+    finishView(GREEN);
+    finishView(BLUE);
+    assertEquals(format("POINTS_OF_VIEW.saved", "3", "3", photos.toString()), state().message());
+  }
+
+  @Test
+  @Tag("AC-38-3")
   void aCrashedViewIsSkippedAndTheNextOneRenders() throws Exception {
     open();
     render(all());
@@ -331,6 +420,71 @@ class PointsOfViewControllerTest {
         photos.resolve("Villa - Living room.png").toString(), "There is not enough space on the disk")),
         state.message());
     assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("BL-030")
+  void aJpegThatRunsOutOfMemoryEndsTheBatchSayingSaveAsPng() throws Exception {
+    open();
+    render(all());
+    writer.failOnWrite = 2;
+    writer.failWith = new IOException(ImageSaver.SAVE_OUT_OF_MEMORY, new OutOfMemoryError("Java heap space"));
+
+    finishView(RED);
+    finishView(GREEN);
+
+    assertEquals(2, renderer.renders.size(), "no third job");
+    BatchState state = state();
+    assertFalse(state.running());
+    assertTrue(state.error());
+    assertTrue(state.message().contains(format("POINTS_OF_VIEW.saveFailed", "Living room",
+        photos.resolve("Villa - Living room.png").toString(), label("GPU_PHOTO.saveOutOfMemory"))),
+        state.message());
+    assertFalse(state.message().contains(ImageSaver.SAVE_OUT_OF_MEMORY), "the sentence, not its key");
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("BL-030")
+  void BL_030_theBatchHoldsItsImagesAtItsWindowsDisplaySize() throws Exception {
+    open();
+    onEdt(() -> controller.setDisplaySize(new Dimension(160, 120)));
+    render(all());
+    ScriptedRenderer.Sent first = renderer.last();
+
+    renderer.frame(writePng(first.request.job().resolve("preview.png"), GREEN), 1, 8, 16, 50);
+    settle();
+    assertEquals(160, state().image().getWidth(), "the 320 x 240 preview, held at the panel's 160 x 120");
+    finishView(RED);
+
+    assertEquals(160, state().image().getWidth(), "the final image shown, too");
+    assertEquals(Collections.singletonList(finalPng(0)), writer.sources, "the file is written at its own size");
+  }
+
+  @Test
+  @Tag("BL-030")
+  void BL_030_theImageShownIsReadAgainWhenTheWindowGrows() throws Exception {
+    open();
+    onEdt(() -> controller.setDisplaySize(new Dimension(80, 60)));
+    render(new BatchSettings(Collections.singletonList(kitchen), 1024, 768, "standard", 0, false, 0, "png"));
+    finishView(RED);
+    assertFalse(state().running(), "the batch of one view ended");
+    BufferedImage small = state().image();
+    assertEquals(80, small.getWidth(), "the 320 x 240 final image, held at the panel's 80 x 60");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(40, 30)));
+    settle();
+    assertSame(small, state().image(), "a smaller panel: not read again");
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(160, 120)));
+    settle();
+    assertEquals(160, state().image().getWidth(), "a larger panel: read again from its file, at 160 x 120");
+    assertEquals(120, state().image().getHeight());
+    assertEquals(RED, state().image().getRGB(80, 60) & 0xFFFFFF);
+
+    onEdt(() -> controller.setDisplaySize(new Dimension(1000, 1000)));
+    settle();
+    assertEquals(320, state().image().getWidth(), "never larger than the file");
   }
 
   @Test
@@ -538,7 +692,28 @@ class PointsOfViewControllerTest {
     assertFalse(state.running());
     assertTrue(state.error());
     assertTrue(state.message().contains(format("POINTS_OF_VIEW.notRendered", "Living room, Garden",
-        format("GPU_PHOTO.exportFailed", "Java heap space"))), state.message());
+        label("GPU_PHOTO.sh3dOutOfMemory"))), state.message());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("BL-029")
+  void anOutOfMemoryBehindAnotherFailureEndsTheBatchToo() throws Exception {
+    export.failOnExport = 2;
+    export.failure = new IllegalStateException("the texture could not be embedded",
+        new OutOfMemoryError("Java heap space"));
+    open();
+    render(all());
+
+    finishView(RED);   // view 2's export fails, Java's heap full behind it
+
+    assertEquals(1, renderer.renders.size(), "no other view: the batch ends, as for a bare out of memory");
+    assertEquals(2, export.calls, "Garden is not exported");
+    BatchState state = state();
+    assertFalse(state.running());
+    assertTrue(state.error());
+    assertTrue(state.message().contains(format("POINTS_OF_VIEW.notRendered", "Living room, Garden",
+        label("GPU_PHOTO.sh3dOutOfMemory"))), state.message());
     assertTrue(renderer.holds.get(0).released);
   }
 
@@ -760,12 +935,49 @@ class PointsOfViewControllerTest {
     settle();
 
     BatchState state = state();
-    assertEquals(format("GPU_PHOTO.exportFailed", "Java heap space"), state.message());
+    assertEquals(label("GPU_PHOTO.sh3dOutOfMemory"), state.message());
     assertTrue(state.error());
     assertFalse(state.running());
     assertTrue(state.renderEnabled());
     assertTrue(renderer.holds.isEmpty(), "no hold");
     assertEquals(0, export.calls);
+  }
+
+  // ---- a size that cannot fit (AC-09-3) ----
+
+  @Test
+  @Tag("AC-09-3")
+  void AC_09_3_theBatchNamesTheFirstTickedViewThatDoesNotFit() throws Exception {
+    controller = new PointsOfViewController(home, "7.6.1", "0.6.0", renderer, export, jobs, uiQueue::add,
+        workerQueue::add, clock::get, VramFitTest.synthetic(), labels, writer, view);
+    assertNull(sizeProblem(16000, 16000, kitchen), "no hello yet");
+    onEdt(controller::open);
+    renderer.hello.complete(new Hello(1, "0.13.0", "2.10.1",
+        Collections.singletonList(new Device(GPU, 4096, "621.01")), true, Collections.<String>emptyList()));
+    settle();
+
+    assertNull(sizeProblem(1024, 768, kitchen, living, garden));
+    assertEquals(format("POINTS_OF_VIEW.viewTooLarge", "Kitchen", "4.8", "4.0", "7280", "5460"),
+        sizeProblem(8192, 6144, kitchen, living, garden));
+    assertEquals(format("POINTS_OF_VIEW.viewTooLarge", "Living room", "4.8", "4.0", "7280", "5460"),
+        sizeProblem(8192, 6144, living, garden));
+    // Only the Spherical view's 2:1 shape is too large for this width:
+    int[] panorama = VramFit.largestFitting(10000, 5000, 600, 80, 3635.2);
+    assertEquals(format("POINTS_OF_VIEW.viewTooLarge", "Garden", "4.8", "4.0", String.valueOf(panorama[0]),
+        String.valueOf(panorama[1])), sizeProblem(10000, 100, kitchen, living, garden));
+    assertNull(sizeProblem(10000, 100, kitchen, living), "an unticked view is not checked");
+
+    onEdt(() -> controller.render(new BatchSettings(Arrays.asList(kitchen, living, garden), 10000, 100, "draft", 0,
+        false, 0, "png"), photos));
+    settle();
+    assertTrue(renderer.holds.isEmpty(), "Render… does nothing");
+    assertEquals(0, export.calls);
+  }
+
+  private String sizeProblem(int width, int height, Camera... ticked) throws Exception {
+    String[] problem = new String[1];
+    onEdt(() -> problem[0] = controller.sizeProblem(width, height, Arrays.asList(ticked)));
+    return problem[0];
   }
 
   // ---- helpers ----
@@ -793,7 +1005,7 @@ class PointsOfViewControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.11.2", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 
@@ -809,6 +1021,11 @@ class PointsOfViewControllerTest {
     onEdt(() -> controller.render(settings, photos));
     settle();
     assertNotNull(renderer.last(), "the first view was sent");
+  }
+
+  /** The final.png of the batch's job {@code index}, from 0. */
+  private Path finalPng(int index) {
+    return renderer.renders.get(index).request.job().resolve("final.png");
   }
 
   /** Ends the running view as run to its halt, its {@code final.png} in {@code color}; the next view goes. */
@@ -928,6 +1145,9 @@ class PointsOfViewControllerTest {
         if (failure instanceof IOException) {
           throw (IOException) failure;
         }
+        if (failure instanceof RuntimeException) {
+          throw (RuntimeException) failure;
+        }
         throw (Error) failure;
       }
       Camera camera = snapshot.home().getCamera();
@@ -941,20 +1161,26 @@ class PointsOfViewControllerTest {
     }
   }
 
-  /** Records each image written (its target, panorama flag and colour); write number {@link #failOnWrite} fails. */
+  /**
+   * Records each image written (its source, target, panorama flag and colour); write number {@link #failOnWrite}
+   * fails.
+   */
   private static final class FakeWriter implements ImageWriter {
+    final List<Path> sources = new CopyOnWriteArrayList<Path>();
     final List<Path> targets = new CopyOnWriteArrayList<Path>();
     final List<Boolean> panoramas = new CopyOnWriteArrayList<Boolean>();
     final List<Integer> colors = new CopyOnWriteArrayList<Integer>();
-    /** The write, counted from 1, that fails as a full disk does; 0: none. */
+    /** The write, counted from 1, that fails as a full disk does (or with {@link #failWith}); 0: none. */
     volatile int failOnWrite;
+    /** What write number {@link #failOnWrite} throws; null: a full disk. */
+    volatile IOException failWith;
     private volatile int writes;
     volatile boolean ranOnEventThread;
     /** Runs as a write begins, on the worker: what happens while it is under way. */
     volatile Runnable onWrite;
 
     @Override
-    public void write(BufferedImage image, Path target, boolean panorama) throws IOException {
+    public void write(Path finalPng, Path target, boolean panorama) throws IOException {
       if (EventQueue.isDispatchThread()) {
         ranOnEventThread = true;
       }
@@ -963,11 +1189,13 @@ class PointsOfViewControllerTest {
         during.run();
       }
       if (++writes == failOnWrite) {
-        throw new IOException("There is not enough space on the disk");
+        IOException failure = failWith;
+        throw failure != null ? failure : new IOException("There is not enough space on the disk");
       }
+      sources.add(finalPng);
       targets.add(target);
       panoramas.add(panorama);
-      colors.add(rgb(image));
+      colors.add(rgb(ImageIO.read(finalPng.toFile())));
     }
   }
 

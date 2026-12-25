@@ -6,12 +6,14 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
@@ -24,9 +26,13 @@ import javax.imageio.stream.ImageOutputStream;
 import sh3dgpu.exporter.ExportConfig;
 
 /**
- * Save... in the GPU Photo dialog: writes the rendered image as PNG or JPEG at its full resolution (AC-08-1).
- * Blocking file I/O: call it off the event thread. The file is written next to the target under a temporary name
- * and then moved over the target, so a failed save never leaves a half-written image or a stray temporary file.
+ * Save... in the GPU Photo dialog and the points-of-view batch: writes the rendered image as PNG or JPEG at its full
+ * resolution (AC-08-1). Since P3-3 (BL-030) both write from the renderer's {@code final.png} ({@link #saveFile}), never
+ * from an image held in Sweet Home 3D's memory: a PNG is the file's bytes copied, so the saved PNG is exactly the
+ * renderer's image; a JPEG is decoded and encoded only then, and Java's heap running out meanwhile is an
+ * {@link IOException} that says to save as PNG ({@link #SAVE_OUT_OF_MEMORY}). Blocking file I/O: call it off the event
+ * thread. The file is written next to the target under a temporary name and then moved over the target, so a failed
+ * save never leaves a half-written image or a stray temporary file.
  *
  * <p>A panorama (a Spherical render, AC-16-2) is saved with Google's GPano XMP tags, which 360-degree viewers read: an
  * equirectangular image that covers the whole sphere. In a JPEG they are an APP1 segment right after the JFIF APP0, in
@@ -37,6 +43,8 @@ public final class ImageSaver {
   /** The APP1 segment's identifier for XMP, with its terminating NUL (the XMP specification, part 3). */
   private static final byte[] JPEG_XMP_HEADER = "http://ns.adobe.com/xap/1.0/\0".getBytes(StandardCharsets.US_ASCII);
   private static final byte[] PNG_XMP_KEYWORD = "XML:com.adobe.xmp".getBytes(StandardCharsets.ISO_8859_1);
+  private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+  private static final byte[] PNG_HEADER_TYPE = "IHDR".getBytes(StandardCharsets.US_ASCII);
   private static final int PNG_SIGNATURE_LENGTH = 8;
   /** A chunk's length, type and CRC fields around its data. */
   private static final int PNG_CHUNK_OVERHEAD = 12;
@@ -49,8 +57,125 @@ public final class ImageSaver {
   private static final int JPEG_APP1 = 0xE1;
   /** A segment's data, its length field included, cannot be longer than this. */
   private static final int JPEG_SEGMENT_MAX = 0xFFFF;
+  /** Where the header chunk's width and height start: after the signature, the chunk's length and its type. */
+  private static final int PNG_WIDTH_AT = PNG_SIGNATURE_LENGTH + 8;
+  private static final int PNG_HEIGHT_AT = PNG_WIDTH_AT + 4;
+  private static final int COPY_BUFFER = 64 * 1024;
+
+  /**
+   * The message of the {@link IOException} {@link #saveFile} throws when Java's heap runs out while it makes a JPEG:
+   * the key of its sentence in package.properties ("Sweet Home 3D ran out of memory while saving this image as JPEG.
+   * Save it as PNG instead."), which the windows show in place of the message ({@link #outOfMemory}).
+   */
+  public static final String SAVE_OUT_OF_MEMORY = "GPU_PHOTO.saveOutOfMemory";
+
+  /** Decodes the renderer's PNG for a JPEG: ImageIO's reader; a test's can fail. */
+  interface Decoder {
+    BufferedImage read(Path png) throws IOException;
+  }
+
+  /** Writes a file's content into the temporary file's stream. */
+  private interface Content {
+    void write(OutputStream out) throws IOException;
+  }
 
   private ImageSaver() {
+  }
+
+  /**
+   * Saves the renderer's PNG {@code finalPng} to {@code target} at its full size (BL-030): {@code .png} as the file's
+   * bytes, with, for a {@code panorama}, one {@code iTXt} chunk of the GPano tags ({@link #gpanoXmp} of the size its
+   * header gives) after the header chunk; {@code .jpg} or {@code .jpeg} (any case) decoded and encoded as baseline JPEG
+   * at the tunable {@code client.jpegQuality}, with the GPano tags for a panorama. An existing target is replaced;
+   * {@code finalPng} is only read.
+   *
+   * @throws IllegalArgumentException for any other extension; nothing is written
+   * @throws IOException if {@code finalPng} cannot be read or is not a PNG, or the file cannot be written or moved
+   *     (the temporary file is deleted); Java's heap running out while a JPEG is made is one whose message is
+   *     {@link #SAVE_OUT_OF_MEMORY} and whose cause is the {@link OutOfMemoryError}
+   */
+  public static void saveFile(Path finalPng, Path target, ExportConfig config, boolean panorama) throws IOException {
+    saveFile(finalPng, target, config, panorama, ImageSaver::decode);
+  }
+
+  /** ImageIO's reading of the PNG, through NIO like {@link #copyPng} (on Windows the renderer can replace it). */
+  private static BufferedImage decode(Path png) throws IOException {
+    try (InputStream in = Files.newInputStream(png)) {
+      return ImageIO.read(in);
+    }
+  }
+
+  /** As {@link #saveFile(Path, Path, ExportConfig, boolean)}, a JPEG's source decoded by {@code decoder}. */
+  static void saveFile(Path finalPng, Path target, ExportConfig config, boolean panorama, Decoder decoder)
+      throws IOException {
+    Objects.requireNonNull(finalPng, "finalPng");
+    Objects.requireNonNull(config, "config");
+    Objects.requireNonNull(decoder, "decoder");
+    if (isPng(target)) {
+      writeThroughTemporary(target, out -> copyPng(finalPng, out, panorama));
+      return;
+    }
+    try {
+      saveAsJpeg(finalPng, target, config, panorama, decoder);
+    } catch (OutOfMemoryError heap) {   // the image is let go with saveAsJpeg's frame: there is room for the message
+      throw new IOException(SAVE_OUT_OF_MEMORY, heap);
+    }
+  }
+
+  /**
+   * Whether {@code failure} is {@link #saveFile}'s out of memory while making a JPEG: an {@link IOException} whose
+   * message is {@link #SAVE_OUT_OF_MEMORY} and whose cause is an {@link OutOfMemoryError}.
+   */
+  public static boolean outOfMemory(Throwable failure) {
+    return failure instanceof IOException && SAVE_OUT_OF_MEMORY.equals(failure.getMessage())
+        && failure.getCause() instanceof OutOfMemoryError;
+  }
+
+  /** The renderer's PNG decoded whole, then written as a JPEG; its decoded image is let go when this returns. */
+  private static void saveAsJpeg(Path finalPng, Path target, ExportConfig config, boolean panorama, Decoder decoder)
+      throws IOException {
+    BufferedImage image = decoder.read(finalPng);
+    if (image == null) {
+      throw new IOException(finalPng + " is not an image Java can read");
+    }
+    save(image, target, config, panorama);
+  }
+
+  /**
+   * Copies the PNG {@code finalPng} into {@code out}, checking its signature and header chunk; for a {@code panorama}
+   * the GPano {@code iTXt} chunk goes in right after the header chunk. Read through NIO, which on Windows lets the
+   * renderer replace the file meanwhile.
+   */
+  private static void copyPng(Path finalPng, OutputStream out, boolean panorama) throws IOException {
+    try (InputStream in = Files.newInputStream(finalPng)) {
+      byte[] header = new byte[PNG_SIGNATURE_LENGTH + PNG_CHUNK_OVERHEAD + PNG_HEADER_DATA_LENGTH];
+      int read = 0;
+      while (read < header.length) {
+        int count = in.read(header, read, header.length - read);
+        if (count < 0) {
+          break;
+        }
+        read += count;
+      }
+      if (read < header.length || !Arrays.equals(Arrays.copyOf(header, PNG_SIGNATURE_LENGTH), PNG_SIGNATURE)
+          || readInt(header, PNG_SIGNATURE_LENGTH) != PNG_HEADER_DATA_LENGTH
+          || !Arrays.equals(Arrays.copyOfRange(header, PNG_SIGNATURE_LENGTH + 4, PNG_WIDTH_AT), PNG_HEADER_TYPE)) {
+        throw new IOException(finalPng + " is not a PNG image");
+      }
+      out.write(header);
+      if (panorama) {
+        out.write(xmpChunk(gpanoXmp(readInt(header, PNG_WIDTH_AT), readInt(header, PNG_HEIGHT_AT))));
+      }
+      byte[] buffer = new byte[COPY_BUFFER];
+      for (int count = in.read(buffer); count >= 0; count = in.read(buffer)) {
+        out.write(buffer, 0, count);
+      }
+    }
+  }
+
+  /** The big-endian 32-bit integer at {@code at}. */
+  private static int readInt(byte[] bytes, int at) {
+    return (bytes[at] & 0xFF) << 24 | (bytes[at + 1] & 0xFF) << 16 | (bytes[at + 2] & 0xFF) << 8 | bytes[at + 3] & 0xFF;
   }
 
   /**
@@ -97,25 +222,45 @@ public final class ImageSaver {
       throws IOException {
     Objects.requireNonNull(image, "image");
     Objects.requireNonNull(config, "config");
+    boolean png = isPng(target);
+    String xmp = panorama ? gpanoXmp(image.getWidth(), image.getHeight()) : null;
+    writeThroughTemporary(target, out -> {
+      if (png) {
+        writePng(image, out, xmp);
+      } else {
+        writeJpeg(image, out, (float) config.tunable("client.jpegQuality"), xmp);
+      }
+    });
+  }
+
+  /**
+   * Whether {@code target} names a PNG ({@code .png}) rather than a JPEG ({@code .jpg} or {@code .jpeg}), in any case.
+   *
+   * @throws IllegalArgumentException for any other extension
+   */
+  private static boolean isPng(Path target) {
     String name = target.getFileName().toString();
     String lowerName = name.toLowerCase(Locale.ROOT);
-    boolean png = lowerName.endsWith(".png");
-    boolean jpeg = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg");
-    if (!png && !jpeg) {
-      throw new IllegalArgumentException("Cannot save " + name + ": the file name must end in .png, .jpg or .jpeg");
+    if (lowerName.endsWith(".png")) {
+      return true;
     }
+    if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) {
+      return false;
+    }
+    throw new IllegalArgumentException("Cannot save " + name + ": the file name must end in .png, .jpg or .jpeg");
+  }
 
+  /**
+   * Writes {@code content} into a fresh file beside {@code target}, then moves it over {@code target}; on any failure
+   * the temporary file is deleted and the failure thrown as it is.
+   */
+  private static void writeThroughTemporary(Path target, Content content) throws IOException {
     // A fresh name in the target's folder (same file system, so the move is a rename); CREATE_NEW, not
     // Files.createTempFile, so the saved file gets the folder's normal permissions and not owner-only ones.
     Path temporary = target.toAbsolutePath().resolveSibling(".sunroom-save-" + UUID.randomUUID() + ".tmp");
     try {
       try (OutputStream out = Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW)) {
-        String xmp = panorama ? gpanoXmp(image.getWidth(), image.getHeight()) : null;
-        if (png) {
-          writePng(image, out, xmp);
-        } else {
-          writeJpeg(image, out, (float) config.tunable("client.jpegQuality"), xmp);
-        }
+        content.write(out);
       }
       Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
     } catch (IOException | RuntimeException | Error e) {
@@ -181,17 +326,23 @@ public final class ImageSaver {
   }
 
   /**
-   * Baseline JPEG of the image drawn onto an opaque RGB image, since JPEG has no alpha; with {@code xmp}, its APP1
-   * segment follows the JFIF APP0.
+   * Baseline JPEG of the image, drawn onto an opaque RGB image first unless it is one already (as the renderer's
+   * decoded PNG is: no second full-size copy), since JPEG has no alpha; with {@code xmp}, its APP1 segment follows the
+   * JFIF APP0.
    */
   private static void writeJpeg(BufferedImage image, OutputStream out, float quality, String xmp)
       throws IOException {
-    BufferedImage rgb = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
-    Graphics2D graphics = rgb.createGraphics();
-    try {
-      graphics.drawImage(image, 0, 0, null);
-    } finally {
-      graphics.dispose();
+    BufferedImage rgb;
+    if (image.getType() == BufferedImage.TYPE_INT_RGB || image.getType() == BufferedImage.TYPE_3BYTE_BGR) {
+      rgb = image;
+    } else {
+      rgb = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_RGB);
+      Graphics2D graphics = rgb.createGraphics();
+      try {
+        graphics.drawImage(image, 0, 0, null);
+      } finally {
+        graphics.dispose();
+      }
     }
 
     ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();

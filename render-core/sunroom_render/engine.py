@@ -18,12 +18,13 @@ stop from then on changes nothing (the job ends `done`, not stopped). Previews a
 D4: a preview's tone, sky layers, meter and PNG write each take from 2 to 10 s at 4096 x 3072 and more): the render loop
 copies the outputs a preview reads (FilmCopy; it checks for a stop between two reads), hands the copy over and, while
 the worker makes the preview, only waits for a stop: it does not poll LuxCore until the worker is done (ruling R38:
-pyluxcore holds the GIL through every call, and a poll, UpdateStats, merges the film, so polls every _POLL_S held the
+pyluxcore holds the GIL through a poll and a film read, and a poll, UpdateStats, merges the film, so polls every _POLL_S held the
 worker up, by 0.18 s a preview at 1024 x 768, which put the frames over TH-04, and by 128 of a first preview's 147 s at
 23.5 MP; it is the poll pattern of renderer 0.12.0, whose previews were made in the loop). So a stop is seen within
 _POLL_S plus at most the LuxCore call in progress: one output read (0.6 s measured at 33.9 MP, D4) or one poll
 (UpdateStats: 0.59 to 0.72 s at 27 to 34 MP, D4; 0.7 to 1.0 s at 23.5 MP, R38); while that call runs, pyluxcore holding
-the GIL, not even the protocol's reader can take the stop. The halts are seen at the first poll after a preview, as the
+the GIL, not even the protocol's reader can take the stop, and as Python hands the GIL between threads the reader can
+miss the gap before the next call too (one stop at 24.9 MP was taken after the read that followed the poll, R38). The halts are seen at the first poll after a preview, as the
 loop lets the preview in flight finish before `finishing` anyway. The worker checks for a
 stop or the end of rendering between its steps and abandons its preview then; preview.png is replaced, and the frame
 sent, only for a complete preview, under a lock the loop takes when rendering ends, so no frame follows `stopping` or
@@ -501,7 +502,8 @@ class RenderJob:
         interruptible, so a stop is seen only when they end: reading and hashing the package, scanning it for the memory
         check, `parse_package`, LuxCore's Parse of the scene, Start() (warm: 0.6 to 2.4 s measured on the golden homes;
         a cold GPU kernel cache compiles for minutes) and denoising. Nor can it be taken while a LuxCore call runs:
-        pyluxcore holds the GIL through each one, so the caller's thread runs this only once it ends (R38). The first call
+        pyluxcore holds the GIL through a poll, a film read and most of Start(), so the caller's thread runs this only once
+        it ends, or after the next one (R38). The first call
         notes when it came and what the render loop was doing, for renderer.log's `stop:` line."""
         if self._stop_seen is None:
             doing, since = self._doing

@@ -1126,7 +1126,7 @@ loads or starts waits for it”, and it goes to Suhayb with the AC-07-1 question
 `m3_check.py` check that the Stop is never killed, keeps the image and the home and comes within the client's halt
 deadline, and report the time (ruling R43, `docs/decisions.md`; the wording for his workbook is in
 `docs/requirements/review.md` §16). Both pass again; the figures are in “Re-run under the reading by size” below. The
-warm-start reading is proposed there and waits for his OK (BL-218).
+warm-start reading is proposed there; Suhayb accepted it on 25 Dec 2026 (“OK as proposed”, BL-218).
 
 **The halt deadline refitted (ruling R41).** R38's whole stops at 23.5 to 24.9 MP, 2.18 to 2.91 s from `stop` to
 `stopping`, lay above R34's line (2.074 s at 24.9 MP), so a Stop at the largest size had 2.9 times its time before the

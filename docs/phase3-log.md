@@ -1275,8 +1275,8 @@ SH3D running. Other programs held 1.6 to 1.85 GiB (more than in the runs above),
 - **The fits stop now reads above R41's line.** 3.353 s at 22.2 MP is over the 2.81 s that 2.053 + 0.0343 x MP gives,
   so the kill there is 3.4 times the slowest measured stop, not 4 (BL-230; refitted, “Refit with the re-runs' stops” below). In the last run it waited for a film read
   begun 0.46 s earlier, then `Stop()` took 2.06 s.
-- Warm-start stop, 1 s in (BL-218): 2.654, 2.730 and 2.600 s in the runs that recorded it here (2nd
-  `StopLargeWinTest`, the two `m3_check.py` runs).
+- Warm-start stop, 1 s in (BL-218): 2.352 to 2.730 s in the five runs since R38's fix (2.352 and 2.654 s in the two
+  `StopLargeWinTest` runs, 2.730 and 2.600 s in the two `m3_check.py` runs, 2.561 s in the `m3_check.py` run of R44).
 
 **Refit with the re-runs' stops (ruling R44, BL-230 and BL-125).** `GpuPhotoWinTest`'s `AC_09_1` now waits up to
 [TH-06] for the killed renderer to be gone and records the time (BL-125). The default `m3_check.py` then passed (25

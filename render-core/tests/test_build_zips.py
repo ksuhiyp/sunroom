@@ -2,8 +2,10 @@
 """tools/build_zips.py (UC-23, BL-033): the renderer zips are deterministic, their manifest has the design's shape
 (§5.1), and a dirty checkout or mismatched versions refuse the build. Small stages and temporary git repositories."""
 import hashlib
+import json
 import os
 import random
+import struct
 import subprocess
 import sys
 import time
@@ -151,6 +153,11 @@ def test_UC_23_a_dirty_checkout_is_refused_unless_dev(tmp_path):
     with pytest.raises(build_zips.BuildError, match="render-core/sunroom_render/new/extra.py"):
         build_zips.commit_of(repo, WATCHED, dev=False)
 
+    # git ignores a pathspec that matches nothing, so a root without the watched paths would read as clean
+    for dev in (False, True):
+        with pytest.raises(build_zips.BuildError, match="render-core/sunroom_render"):
+            build_zips.commit_of(repo / "render-core", WATCHED, dev=dev)
+
 
 def test_the_watched_paths_are_the_designs():
     assert list(build_zips.WATCHED) == WATCHED
@@ -169,3 +176,190 @@ def test_UC_23_versions_must_agree(tmp_path):
     (core / "pyproject.toml").write_bytes(b'[project]\nname = "x"\n[tool.other]\nversion = "0.14.0"\n')
     with pytest.raises(build_zips.BuildError, match="pyproject.toml"):
         build_zips.check_versions(core)
+
+
+def files_of(root: Path) -> set:
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_symlink() or not p.is_dir()}
+
+
+def pinned(data: bytes) -> "build_zips.Pinned":
+    return build_zips.Pinned("https://example.invalid/a/py%2B1.zip", hashlib.sha256(data).hexdigest(), "3.13.17")
+
+
+def downloader(data: bytes, calls: list):
+    def download(url: str, to: Path) -> None:
+        calls.append(url)
+        to.write_bytes(data)
+    return download
+
+
+def test_fetch_uses_a_good_cached_file_without_downloading(tmp_path):
+    (tmp_path / "py+1.zip").write_bytes(b"good")
+    calls = []
+    assert build_zips.fetch(pinned(b"good"), tmp_path, downloader(b"other", calls)) == tmp_path / "py+1.zip"
+    assert calls == []
+
+
+def test_fetch_replaces_a_corrupt_cached_file(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "py+1.zip").write_bytes(b"corrupt")
+    calls = []
+    got = build_zips.fetch(pinned(b"good"), cache, downloader(b"good", calls))
+    assert got.read_bytes() == b"good" and len(calls) == 1
+    assert files_of(cache) == {"py+1.zip"}
+
+
+def test_fetch_refuses_a_download_that_does_not_match(tmp_path):
+    cache = tmp_path / "new" / "cache"
+    want = pinned(b"good")
+    with pytest.raises(build_zips.BuildError) as raised:
+        build_zips.fetch(want, cache, downloader(b"bad", []))
+    for part in (want.url, want.sha256, hashlib.sha256(b"bad").hexdigest()):
+        assert part in str(raised.value)
+    assert files_of(cache) == set()
+
+
+def test_the_pins_are_the_plans():
+    windows, linux = build_zips.PYTHONS["windows-x64"], build_zips.PYTHONS["linux-x86_64"]
+    assert windows.url == "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip"
+    assert windows.sha256 == "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
+    assert linux.url == ("https://github.com/astral-sh/python-build-standalone/releases/download/20261021/"
+                         "cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz")
+    assert linux.sha256 == "f829adc9d888e76c8801b4799ed444188d35239fcae3a9808a99ec5cb0d8d92c"
+    assert windows.version == linux.version == "3.13.17"
+    assert (build_zips.GLIBC, build_zips.MIN_DRIVER["windows"], build_zips.MIN_DRIVER["linux"],
+            build_zips.MIN_DRIVER["verified"]) == ("2.28", "570.65", "570.26", False)
+
+
+SITE = "lib/python3.13/site-packages"
+LEFT_OUT = [
+    "lib/python3.13/__pycache__/os.pyc", f"{SITE}/numpy/__pycache__/a.pyc",
+    f"{SITE}/pyluxcoretest/scene.py", f"{SITE}/bin/f2py", f"{SITE}/Scripts/f2py.exe",
+    "lib/python3.13/test/t.py", "lib/python3.13/idlelib/i.py", "lib/python3.13/tkinter/__init__.py",
+    "lib/python3.13/turtledemo/t.py", "lib/python3.13/ensurepip/e.py",
+    "lib/python3.13/lib-dynload/_tkinter.cpython-313-x86_64-linux-gnu.so",
+    "lib/libtcl9.0.so", "lib/libtcl9tk9.0.so", "lib/libtk9.0.so", "lib/tcl9/9.0/a.tm", "lib/tcl9.0/init.tcl",
+    "lib/tk9.0/tk.tcl", "lib/itcl4.3.8/itcl.so", "lib/thread3.0.6/thread.so",
+]
+KEPT = [
+    "bin/python3.13", "lib/libpython3.13.so.1.0", "lib/python3.13/os.py", "lib/python3.13/threading.py",
+    "lib/python3.13/lib-dynload/_dbm.so", f"{SITE}/numpy/__init__.py", f"{SITE}/nvidia/cuda_nvrtc/bin/x.so",
+]
+
+
+def test_UC_23_the_leave_out_list_is_removed(tmp_path):
+    record = f"{SITE}/numpy-2.5.5.dist-info/RECORD"
+    python = make_stage(tmp_path / "python", {name: b"x" for name in LEFT_OUT + KEPT})
+    make_stage(python, {record: b"numpy/__init__.py,sha256=a,1\nbin/f2py,sha256=b,2\n"
+                                b"../../Scripts/f2py.exe,sha256=c,3\n"})
+    removed = build_zips.leave_out(python, python / SITE, "linux-x86_64")
+    assert files_of(python) == set(KEPT) | {record}
+    assert f"{SITE}/pyluxcoretest" in removed and "lib/python3.13/test" in removed and "lib/tcl9.0" in removed
+    # the launchers' RECORD lines hold a hash of the build PC's interpreter path, so they go with the files
+    assert (python / record).read_bytes() == b"numpy/__init__.py,sha256=a,1\n../../Scripts/f2py.exe,sha256=c,3\n"
+
+
+def test_pyluxcoretest_is_kept_out_only_when_nothing_imports_it(tmp_path):
+    python = make_stage(tmp_path / "python", {
+        "Lib/site-packages/pyluxcore/a.py": b"import pyluxcoretest\n",
+        "Lib/site-packages/pyluxcoretest/scene.py": b"x",
+    })
+    before = files_of(python)
+    with pytest.raises(build_zips.BuildError, match="pyluxcore/a.py"):
+        build_zips.leave_out(python, python / "Lib" / "site-packages", "windows-x64")
+    assert files_of(python) == before
+
+
+def elf_needing(name: str) -> bytes:
+    """A little-endian ELF64 with just a dynamic section (one DT_NEEDED) and its string table."""
+    strings = b"\0" + name.encode() + b"\0"
+    dynamic = struct.pack("<qQqQ", 1, 1, 0, 0)
+    header = bytearray(64)
+    header[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<Q", header, 0x28, 64 + len(strings) + len(dynamic))
+    struct.pack_into("<HH", header, 0x3A, 64, 2)
+    dynamic_section = struct.pack("<IIQQQQIIQQ", 0, 6, 0, 0, 64 + len(strings), len(dynamic), 1, 0, 8, 16)
+    string_section = struct.pack("<IIQQQQIIQQ", 0, 3, 0, 0, 64, len(strings), 0, 0, 1, 0)
+    # section 0 is the dynamic section here; its sh_link names section 1, the strings
+    return bytes(header) + strings + dynamic + dynamic_section + string_section
+
+
+def test_symlinks_become_copies_or_go(tmp_path):
+    root = make_stage(tmp_path / "s", {
+        "renderer/python/bin/python3.13": elf_needing("libx.so.1"),
+        "renderer/python/lib/libx.so.1.2": b"library",
+        "renderer/python/share/a": b"a",
+    })
+    python = root / "renderer" / "python"
+    (python / "bin" / "python3").symlink_to("python3.13")
+    (python / "bin" / "python").symlink_to("python3")
+    (python / "lib" / "libx.so.1").symlink_to("libx.so.1.2")
+    (python / "lib" / "libx.so").symlink_to("libx.so.1")
+    (python / "share" / "b").symlink_to("a")
+    (python / "share" / "gone").symlink_to("nothing")
+    done = build_zips.replace_symlinks(root)
+    assert not any(p.is_symlink() for p in root.rglob("*"))
+    assert (python / "bin" / "python3").read_bytes() == elf_needing("libx.so.1")
+    assert (python / "lib" / "libx.so.1").read_bytes() == b"library"
+    assert not (python / "bin" / "python").exists() and not (python / "lib" / "libx.so").exists()
+    assert not (python / "share" / "b").exists() and len(done) == 6
+
+
+def test_a_needed_link_that_leaves_the_stage_is_refused(tmp_path):
+    root = make_stage(tmp_path / "s", {"renderer/python/bin/keep": b"k"})
+    (tmp_path / "outside").write_bytes(b"o")
+    (root / "renderer" / "python" / "bin" / "python3").symlink_to(tmp_path / "outside")
+    with pytest.raises(build_zips.BuildError, match="python3"):
+        build_zips.replace_symlinks(root)
+
+
+def test_UC_23_every_installed_package_is_in_the_lock(tmp_path):
+    lock = tmp_path / "lock"
+    lock.write_text("# c\njsonschema-specifications==2025.9.1 \\\n    --hash=sha256:00\n"
+                    "nvidia-cuda-nvrtc-cu12==12.8.93 ; sys_platform != 'darwin' \\\n    --hash=sha256:00\n")
+    site = make_stage(tmp_path / "site", {
+        "jsonschema_specifications-2025.9.1.dist-info/METADATA":
+            b"Metadata-Version: 2.1\nName: jsonschema_specifications\nVersion: 2025.9.1\n\nName: body\n",
+        "n.dist-info/METADATA": b"Name: NVIDIA.cuda_nvrtc-cu12\nVersion: 12.8.93\n",
+    })
+    assert build_zips.installed_dists(site) == {"jsonschema-specifications": "2025.9.1",
+                                                "nvidia-cuda-nvrtc-cu12": "12.8.93"}
+    build_zips.check_locked(site, lock)
+    make_stage(site, {"pip-26.2.2.dist-info/METADATA": b"Name: pip\nVersion: 26.2.2\n"})
+    with pytest.raises(build_zips.BuildError, match="pip 26.2.2"):
+        build_zips.check_locked(site, lock)
+    make_stage(site, {"pip-26.2.2.dist-info/METADATA": b"Name: jsonschema\nVersion: 1\n"})
+    lock.write_text(lock.read_text() + "jsonschema==4.26.0\n")
+    with pytest.raises(build_zips.BuildError, match=r"jsonschema 1 .*4\.26\.0"):
+        build_zips.check_locked(site, lock)
+
+
+def test_the_launchers_are_exact():
+    assert build_zips.WINDOWS_LAUNCHER == b'@"%~dp0python\\python.exe" -X utf8 -m sunroom_render %*\r\n'
+    assert build_zips.LINUX_LAUNCHER == (b'#!/bin/sh\n'
+                                         b'exec "$(dirname "$0")/python/bin/python3" -I -X utf8 -m sunroom_render "$@"\n')
+
+
+def test_build_info_has_no_time_and_sorted_keys(tmp_path):
+    lock = tmp_path / "lock"
+    lock.write_bytes(b"pyluxcore==2.10.1\n")
+    args = dict(renderer="0.14.0", platform="windows-x64", commit="c" * 40, source_date=1766700000,
+                luxcore="2.10.1", python="3.13.17", lock=lock, uv="uv 1")
+    data = build_zips.build_info(**args)
+    info = json.loads(data)
+    assert list(info) == ["commit", "lockSha256", "luxcore", "platform", "python", "renderer", "sourceDate",
+                          "tools"]
+    assert list(info["tools"]) == ["buildPython", "uv", "zlib"]
+    assert info["sourceDate"] == 1766700000 and info["lockSha256"] == hashlib.sha256(lock.read_bytes()).hexdigest()
+    assert data.endswith(b"}\n") and b'\n  "commit"' in data
+    time.sleep(0.01)
+    assert build_zips.build_info(**args) == data
+
+
+def test_an_out_folder_with_other_files_is_not_replaced(tmp_path):
+    out = make_stage(tmp_path / "out", {"notes.txt": b"mine"})
+    with pytest.raises(build_zips.BuildError, match="notes.txt"):
+        build_zips.check_replaceable(out)
+    build_zips.check_replaceable(tmp_path / "absent")
+    build_zips.check_replaceable(make_stage(tmp_path / "old", {"sunroom-renderer-1-manifest.json": b"{}"}))

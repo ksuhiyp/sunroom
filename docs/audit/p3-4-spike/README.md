@@ -41,3 +41,27 @@ So that the user's NVIDIA caches are not written, the recorded run also pointed 
 `render-core/.venv/bin/python docs/audit/p3-4-spike/s2_cold_split.py` renders the fixture three times with the installed
 CLI (all warm; LuxCore's cache empty; NVIDIA's caches empty) and prints one JSON report. It lists the user's caches before
 and after and deletes its own folder. About 3 minutes.
+
+## s3_filler.py (S3)
+
+    render-core/.venv/bin/python docs/audit/p3-4-spike/s3_filler.py --report /tmp/p3-4-s3/report.json
+
+Needs the coverage packages (`export_coverage.sh`). `--arms` picks from `i`, `ii` and `iii` (all three by default).
+About 8 to 12 minutes an arm. The script makes every cache itself, new and empty, under
+`%LOCALAPPDATA%\Sunroom\p3-4-spike\s3\<arm>\filled\` (`temp`, `optix`, `cuda`) and passes them to the fill in-process
+and to every render through `WSLENV` as `TEMP`, `TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`. It never renders with
+the user's own caches. It lists them before and after, and deletes its folders. LuxCore's log of each fill lands beside
+the report.
+
+Pass (per arm): no first render sends `preparing-gpu`, and each first `firstSample_s` is within 5 s of the second's.
+
+## s4_kill.py (S4)
+
+    render-core/.venv/bin/python docs/audit/p3-4-spike/s4_kill.py --platform windows --report /tmp/p3-4-s4/windows.json
+    render-core/.venv/bin/python docs/audit/p3-4-spike/s4_kill.py --platform linux --report /tmp/p3-4-s4/linux.json
+
+Run one at a time, about 16 minutes each. Every cold run gets new, empty folders, made by the script: `TEMP`/`TMP` (on
+Linux `HOME`, set to `<folder>/home`), `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`. It refuses a folder that holds
+something. On Windows they are under `%LOCALAPPDATA%\Sunroom\p3-4-spike\s4\`; on Linux in a new temporary folder
+(`--work DIR` picks where). The user's caches are listed before and after and must be unchanged.
+`--trials late,s4c` runs only those (the cold run is always made first, to set the kill times).

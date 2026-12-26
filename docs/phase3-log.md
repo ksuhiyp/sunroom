@@ -1376,3 +1376,88 @@ The manifest's `minDriver`:
   "OptiX 7.1.0 (ABI 36, LuxCore wheels-v2.10.1 deps/optix-7.1.0): requires R450 or newer, below the CUDA floor"
 ]}
 ```
+
+### S3
+
+26 Dec 2026, installed renderer 0.13.0, RTX 3070 Ti, `s3_filler.py`. Each arm filled three new, empty caches
+(LuxCore's, OptiX's, the CUDA driver's). Then every coverage package was rendered twice with the installed CLI at Draft
+on the GPU, each package from a fresh copy of what the arm filled. All 42 renders ended `done` on the GPU with samples,
+and none was black. The bar: no `preparing-gpu` on a first render, and a first `firstSample_s` within 5 s of the second.
+
+| Arm | What filled the caches | Fill time | LuxCore `.ptx` files | CUDA driver cache | OptiX cache | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| i | `KernelCacheFill()`, no properties | 378.04 s | 4 (18.5 MB) | 5 files, 28.0 MB | 1 file, 0.6 MB | **fails**: all 7 first renders send `preparing-gpu` |
+| ii | `KernelCacheFill(PATHOCL, CUDA GPU only)` | 133.56 s | 2 (6.2 MB) | 3 files, 9.4 MB | 1 file, 0.6 MB | **passes** |
+| iii | today's pre-warm (the fixture rendered once) | 133.69 s | 4 (6.2 MB) | 5 files, 9.4 MB | 1 file, 0.6 MB | passes |
+
+LuxCore's `ocl_kernel_cache` holds only empty `.ck` marker files: 3 in arm i, 1 in arms ii and iii.
+
+`firstSample_s`, first render / second render (s):
+
+| Package | i | ii | iii |
+| --- | --- | --- | --- |
+| `example7` | 4.83 / 3.27 | 3.30 / 3.15 | 3.23 / 5.14 |
+| `modern-flat` | 2.73 / 2.83 | 2.67 / 2.68 | 2.82 / 2.82 |
+| `tiny-flat-35m2` | 2.46 / 2.47 | 4.05 / 2.45 | 4.06 / 2.31 |
+| `alps-hotel` | 4.44 / 4.47 | 4.18 / 4.44 | 4.34 / 4.48 |
+| `example7-lamps-night` | 3.23 / 3.20 | 3.37 / 3.22 | 3.33 / 3.34 |
+| `example7-dof` | 4.82 / 3.33 | 4.86 / 4.96 | 3.33 / 3.30 |
+| `example7-panorama` | 3.18 / 3.46 | 3.20 / 3.06 | 3.34 / 3.20 |
+| `preparing-gpu`, first render | yes, all 7 | no | no |
+
+The largest gap is 1.56 s (i), 1.59 s (ii) and 1.75 s (iii).
+
+**Result for Task 7: `prewarm` can use the filler, with arm ii's properties.**
+
+    kernelcachefill.renderengine.types = PATHOCL
+    opencl.devices.select              = <the renderer's own selection: devices.cuda_selection(listed)[0]>
+
+- The selection was `0001` on this PC (two OpenCL entries and an OpenCL CPU before the CUDA GPU). It must be computed,
+  never written down.
+- **Why arm i fails.** `HasCachedKernels()` only looks for a marker file, `<hash>.ck`. LuxCore 2.10.1 makes the hash
+  from the engine type, the two scene epsilons, `opencl.cpu.use`, `opencl.gpu.use`, the `opencl.devices.select` string
+  and the kernel source (`pathoclbase.cpp`). With no `opencl.devices.select`, the marker is not the one the renderer's
+  jobs look for. Arm i's frames were fast, but every job would still have said it was preparing the GPU.
+- **Step lines.** LuxCore logs `Step: 0/3`, `Step: 1/3`, `Step: 2/3`, one per engine type, counted from 0. The
+  expression is `Step: (\d+)/(\d+)`. With arm ii's properties there is one line only, `Step: 0/1`, at the start. So it
+  gives no progress. The elapsed time is the progress.
+- `kernelcachefill.cpp` reads only the engine types, the two scene epsilons and `opencl.devices.select` from the
+  properties given. The geometry, light, material and texture properties are not passed on to the test scene.
+- Arm ii writes 2 `.ptx` files where a real render writes 4. No coverage package showed a cost for it.
+- The user's LuxCore and NVIDIA caches were unchanged in all three arms.
+
+### S4
+
+26 Dec 2026, `s4_kill.py`, the test fixture at Draft on the GPU. **Not finished: Linux's late kill and Linux's S4c have
+not run.** Another program (a game) held the GPU from about 16:45 to past 18:48.
+
+Each trial starts with new, empty caches (LuxCore's, OptiX's, the CUDA driver's). The render is killed a set time after
+`preparing-gpu`. A next run then uses the same caches, and one more run after it. The kill times are 5 s, 50 % and 90 %
+of that platform's own fully cold `start_s`. Windows kills with `taskkill /T /F`, Linux with `SIGKILL`.
+
+Fully cold `start_s`: Windows 129.94 s, Linux 145.57 s.
+
+| Platform, trial | Killed at | LuxCore `.ptx` files left | Next run | Next `start_s` | Run after it |
+| --- | --- | --- | --- | --- | --- |
+| Windows, early | 5.00 s | 1 (3 KB) | `compiled-again-and-done` | 125.40 s | warm, 0.32 s |
+| Windows, mid | 64.97 s | 2 (6.2 MB) | `compiled-again-and-done` | 114.64 s | warm, 0.23 s |
+| Windows, late | 116.94 s | 2 (6.2 MB) | `compiled-again-and-done` | 114.51 s | warm, 0.23 s |
+| Linux, early | 5.00 s | 1 (7 KB) | `compiled-again-and-done` | 141.03 s | warm, 0.42 s |
+| Linux, mid | 72.79 s | 2 (6.2 MB) | `compiled-again-and-done` | 132.47 s | warm, 0.40 s |
+| Linux, late | not run | | | | |
+
+**S4c, two cold renders at once on one empty cache.**
+
+| Platform | The two runs | Their `start_s` | The next run |
+| --- | --- | --- | --- |
+| Windows | both `done` on the GPU, not black | 181.88 s and 183.40 s | warm, 0.32 s |
+| Linux | not run | | |
+
+- **Windows passes.** No marker is needed (§5.5).
+- Every image was right: the brightest pixel 255, the mean within 0.1 of 208.5.
+- A killed compile never leaves a false "warm". LuxCore writes its `.ck` marker only after a start succeeds, so the next
+  run sends `preparing-gpu`. A `.ptx` file that was already written whole is used again.
+- On Windows the user's LuxCore and NVIDIA caches were unchanged. On Linux the script was ended early, so it made no
+  after-listing. No file in `~/.config/luxcorerender.org` or `~/.nv` is newer than the start of the run.
+
+To finish: `s4_kill.py --platform linux --trials late,s4c`, with the GPU free.

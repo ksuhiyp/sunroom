@@ -52,8 +52,13 @@ def place(environ: MutableMapping[str, str] = os.environ, platform: str = sys.pl
 
 
 def current() -> KernelCache:
-    """The last place() result; before any, what place() would report, with nothing made or set."""
-    return _placed if _placed is not None else _wanted_place(os.environ, sys.platform)
+    """The last place() result. Before any, where LuxCore will really put its cache: %TEMP% on Windows, `placed` false.
+    Makes and sets nothing."""
+    if _placed is not None:
+        return _placed
+    if sys.platform == "win32":
+        return KernelCache(os.environ.get("TEMP", ""), False, "not placed: place() was not called")
+    return _wanted_place(os.environ, sys.platform)
 
 
 def startup_line(cache: KernelCache, version: str) -> str:

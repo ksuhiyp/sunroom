@@ -92,10 +92,10 @@ def test_current_before_place_changes_nothing_and_after_it_is_places_result(tmp_
     monkeypatch.setattr(os, "environ", env)
     before = dict(env)
     cache = kernel_cache.current()
-    assert env == before and not cache.placed and not (tmp_path / "Local").exists()
-    assert cache.folder == str(tmp_path / "Local" / "Sunroom" / "cache" / "luxcore")
+    assert env == before and not (tmp_path / "Local").exists()
+    assert cache == KernelCache("T", False, "not placed: place() was not called")
     placed = kernel_cache.place(env, platform="win32")
-    assert kernel_cache.current() == placed
+    assert placed.placed and kernel_cache.current() == placed
 
 
 def test_fingerprint_is_not_placed():

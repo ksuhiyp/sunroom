@@ -1523,3 +1523,29 @@ The user's caches: `%TEMP%\luxcorerender.org` and the CUDA driver cache were unc
 tests rewrote one file, the OptiX cache `optix7cache.db`: a new time, the same size (3,014,656 bytes). This is what
 today's install does. The direct `hello` and the render changed nothing. The renderer in
 `%LOCALAPPDATA%\Sunroom\renderer` was not touched.
+
+### Check 2
+
+27 Dec 2026, `build_zips.py` in WSL, commit `eeae8e829d0ff8780be5f41bee3f961bf2094c06`, a clean checkout. **Passed.** Six
+builds of that commit gave the same bytes: the same SHA-256 for each zip, and the same manifest file. `sha256sum` and
+`stat -c %s` of each zip equal its manifest entry.
+
+| Zip | Size | Unpacked | Files | Longest entry | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| windows-x64 | 167,387,802 bytes (167.4 MB) | 359,526,360 bytes | 1313 | 113 characters | `9e8a204c6b160166146339a5e1a4643e8f34a7dab0ddf414ce90bc3a95da9bf7` |
+| linux-x86_64 | 231,266,483 bytes (231.3 MB) | 561,437,757 bytes | 3944 | 124 characters | `03c7da12a8f9196cbd7037a2ff52bde28d65e86800be964b45d00dcc50a86cb5` |
+
+- The manifest is 1,338 bytes, SHA-256 `046df56fb576166b90e3e4378711d0b705aba6fbe55fb7370e8222870e21bc46`.
+- The longest entry on both is numpy's
+  `…/site-packages/numpy-2.5.5.dist-info/licenses/numpy/_core/src/common/pythoncapi-compat/COPYING`. The limit is 187.
+- Build time with empty caches (the two Pythons and all wheels downloaded): 172.8 s. Build time from the caches:
+  69.1 s. The first time depends on the network (another run took 245 s with a second job running).
+- Tools: uv 0.14.0 (5fa93ac02), zlib 1.3.2, the build's Python 3.13.15.
+- The leave-out list saves, unpacked: Windows 130 files, 31.1 MB; Linux 459 files, 43.6 MB. Nearly all of the Windows
+  figure and 31.1 MB of the Linux one is `pyluxcoretest/`. This python-build-standalone archive has no
+  `lib/python3.13/test/`. It does hold a few `__pycache__` files, which go.
+- The Linux archive also brings `pip`, which is not in the lock. The build removes it before it installs the wheels
+  (481 files, 5.7 MB).
+- Symbolic links in the Linux Python: 1048. `bin/python3` became a copy of `python3.13` (31.6 MB). The other 1047 were
+  dropped, most of them terminfo names. No ELF file asks for a link's name.
+- pyluxcore's `*.alt` libraries stay in the zips for now.

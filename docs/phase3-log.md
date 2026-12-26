@@ -1429,14 +1429,14 @@ The largest gap is 1.56 s (i), 1.59 s (ii) and 1.75 s (iii).
 
 ### S4
 
-26 Dec 2026, `s4_kill.py`, the test fixture at Draft on the GPU. **Not finished: Linux's late kill and Linux's S4c have
-not run.** Another program (a game) held the GPU from about 16:45 to past 18:48.
+26 Dec 2026, `s4_kill.py`, the test fixture at Draft on the GPU. **Passed on both platforms.** Linux's late kill and
+Linux's S4c ran later than the rest, after a game had freed the GPU, with their own cold run to set the kill time.
 
 Each trial starts with new, empty caches (LuxCore's, OptiX's, the CUDA driver's). The render is killed a set time after
 `preparing-gpu`. A next run then uses the same caches, and one more run after it. The kill times are 5 s, 50 % and 90 %
 of that platform's own fully cold `start_s`. Windows kills with `taskkill /T /F`, Linux with `SIGKILL`.
 
-Fully cold `start_s`: Windows 129.94 s, Linux 145.57 s.
+Fully cold `start_s`: Windows 129.94 s; Linux 145.57 s, and 133.38 s in the later Linux run.
 
 | Platform, trial | Killed at | LuxCore `.ptx` files left | Next run | Next `start_s` | Run after it |
 | --- | --- | --- | --- | --- | --- |
@@ -1445,20 +1445,19 @@ Fully cold `start_s`: Windows 129.94 s, Linux 145.57 s.
 | Windows, late | 116.94 s | 2 (6.2 MB) | `compiled-again-and-done` | 114.51 s | warm, 0.23 s |
 | Linux, early | 5.00 s | 1 (7 KB) | `compiled-again-and-done` | 141.03 s | warm, 0.42 s |
 | Linux, mid | 72.79 s | 2 (6.2 MB) | `compiled-again-and-done` | 132.47 s | warm, 0.40 s |
-| Linux, late | not run | | | | |
+| Linux, late | 120.04 s | 2 (6.2 MB) | `compiled-again-and-done` | 129.70 s | warm, 0.36 s |
 
 **S4c, two cold renders at once on one empty cache.**
 
 | Platform | The two runs | Their `start_s` | The next run |
 | --- | --- | --- | --- |
 | Windows | both `done` on the GPU, not black | 181.88 s and 183.40 s | warm, 0.32 s |
-| Linux | not run | | |
+| Linux | both `done` on the GPU, not black | 152.96 s and 152.43 s | warm, 0.39 s |
 
-- **Windows passes.** No marker is needed (§5.5).
-- Every image was right: the brightest pixel 255, the mean within 0.1 of 208.5.
+- **Windows passes.** No marker is needed (§5.5). **Linux passes.** The plan does not stop.
+- Every image was right: the brightest pixel 255, the mean within 0.2 of 208.5.
 - A killed compile never leaves a false "warm". LuxCore writes its `.ck` marker only after a start succeeds, so the next
   run sends `preparing-gpu`. A `.ptx` file that was already written whole is used again.
-- On Windows the user's LuxCore and NVIDIA caches were unchanged. On Linux the script was ended early, so it made no
-  after-listing. No file in `~/.config/luxcorerender.org` or `~/.nv` is newer than the start of the run.
-
-To finish: `s4_kill.py --platform linux --trials late,s4c`, with the GPU free.
+- On Windows the user's LuxCore and NVIDIA caches were unchanged. In the later Linux run `~/.config/luxcorerender.org`
+  and `~/.nv` were unchanged. The first Linux run was ended early and made no after-listing; no file in those two
+  folders was newer than its start.

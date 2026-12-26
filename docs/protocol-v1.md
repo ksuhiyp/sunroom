@@ -81,6 +81,13 @@ preview at least every 1 s, a stop honoured within 2 s.
 - The client starts the renderer without arguments: `%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd`
   (it runs `python.exe -X utf8 -m sunroom_render`) or, in WSL, `python -m sunroom_render`. With arguments the
   same program is a command-line renderer (`render JSON ...`), not this protocol.
+- `python -m sunroom_render prewarm` (renderer 0.14.0), one of those commands and not a protocol message, fills
+  LuxCore's GPU kernel cache (§9); the install runs it. Its stdout is one JSON object per line: `{"type": "prewarm",
+  "phase": "checking"}`; when the kernels are not cached, `{"type": "prewarm", "phase": "compiling"}`, then perhaps the
+  same with `step` and `count` (integers, `step` from 1; LuxCore filling the path tracer alone reports none); last
+  `{"type": "prewarmed", "gpu": true, "cold": <it compiled>, "seconds", "device", "luxcore", "kernelCache": <folder>}`,
+  or without a CUDA GPU `{"type": "prewarmed", "gpu": false, "notes": [...]}`; exit code 0. A failure, the kernels still
+  not cached after the fill included, ends with `{"type": "error", "code": "prewarm-failed", "message"}`; exit code 1.
 - One JSON object per line, UTF-8, terminated by `\n` (never `\r\n`). Every message has a string `type`.
 - The renderer's output is pure ASCII: `json.dumps` escapes non-ASCII characters as `\uXXXX`, so a path such
   as `jöb Ω 1` arrives escaped and decodes to the same string.

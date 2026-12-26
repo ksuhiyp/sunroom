@@ -3,7 +3,7 @@
 #
 # Install the Sunroom renderer on Windows from WSL (no admin rights, nothing system-wide): Python 3.13 embeddable,
 # the wheels of requirements.lock (hash-checked), the sunroom_render package with its config, and sunroom-render.cmd, all
-# under one folder; then one tiny GPU render compiles and caches LuxCore's GPU kernels (about 2 min on a new PC).
+# under one folder; then the renderer's `prewarm` compiles and caches LuxCore's GPU kernels (about 2 min on a new PC).
 #
 #   render-core/tools/install_windows.sh [--target DIR] [--no-prewarm]
 #
@@ -193,15 +193,11 @@ log "installed: $(wslpath -w "$dir")"
 # (no GPU, no driver) does not fail the install.
 if [ "$prewarm" = 1 ]; then
   log "pre-warming the GPU kernels (about 2 minutes when they are not cached yet)"
-  # One JSON line on stdout; it is also the result when the pre-warm fails (exit 1, with an "error" field).
+  # The command's JSON lines, logged as they arrive: it ends with `prewarmed` (exit 0) or `error` (exit 1).
   status=0
-  result=$(cd "$parent" && "$dir/python/python.exe" -X utf8 "$(wslpath -w "$here/tools/prewarm_gpu.py")") || status=$?
-  result=${result//$'\r'/}
-  if [ "$status" = 0 ]; then
-    log "pre-warm: $result"
-  else
-    log "warning: the GPU pre-warm failed, so the first render will compile the kernels instead: ${result:-no output}"
-  fi
+  (cd "$parent" && "$dir/python/python.exe" -X utf8 -m sunroom_render prewarm) \
+    | while IFS= read -r line; do log "pre-warm: ${line%$'\r'}"; done || status=$?
+  [ "$status" = 0 ] || log "warning: the GPU pre-warm failed, so the first render will compile the kernels instead"
 fi
 
 wslpath -w "$dir/python/python.exe"

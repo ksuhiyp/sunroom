@@ -889,10 +889,7 @@ class RenderJob:
             values[f"film.imagepipelines.{LINEAR}.0.sharpness"] = float(
                 self._config.tunables["render"]["denoiseSharpness"])
         if gpu:
-            values |= {"opencl.cpu.use": False, "opencl.gpu.use": True, "opencl.devices.select": gpu[0],
-                       "opencl.native.threads.count": 0}  # GPU only: no CPU helper threads
-            if self._probe.optix:  # in WSL LuxCore has no OptiX, and accelerator OPTIX then fails: AUTO stays
-                values |= {"context.cuda.optix.enable": True, "accelerator.type": "OPTIX"}
+            values |= gpu_values(gpu[0], self._probe.optix)
         else:
             values["film.opencl.enable"] = False  # a CPU job leaves the GPU alone (LuxCore runs pipelines on it)
         settings = pyluxcore.Properties()
@@ -1340,6 +1337,17 @@ class RenderJob:
 
     def _elapsed(self) -> float:
         return _round(time.monotonic() - self._started)
+
+
+def gpu_values(select: str, optix: bool) -> dict[str, object]:
+    """The settings that put a job on the GPU `select` names (`opencl.devices.select`); the pre-warm takes them from here
+    too, so that it fills the cache entry a job looks for (prewarm)."""
+    values: dict[str, object] = {"renderengine.type": "PATHOCL", "opencl.cpu.use": False, "opencl.gpu.use": True,
+                                 "opencl.devices.select": select,
+                                 "opencl.native.threads.count": 0}  # GPU only: no CPU helper threads
+    if optix:  # in WSL LuxCore has no OptiX, and accelerator OPTIX then fails: AUTO stays
+        values |= {"context.cuda.optix.enable": True, "accelerator.type": "OPTIX"}
+    return values
 
 
 def wrapped_denoise(film, pad: int, sharpness: float) -> np.ndarray:

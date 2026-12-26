@@ -1297,3 +1297,54 @@ sizes, the base raised 1.091 s, the line over the nearest row 1.0002). The kill 
 
 The stop at 3.353 s at 22.2 MP now has the margin of 4. No Windows run was repeated after the refit: the bars move only
 where rows were measured, and the runs above were judged against the older line.
+
+## P3-4: renderer zips
+
+### Spike
+
+Scripts: `docs/audit/p3-4-spike/`. RTX 3070 Ti, installed renderer 0.13.0, 26 Dec 2026.
+
+**S1, where LuxCore's cache goes on Windows: passed.** `TMP` and `TEMP` were set inside the renderer's process before
+`pyluxcore` was imported, to a new empty folder `...\Sunroom\p3-4-spike\cache é Ω 1`.
+
+| Run | Process's own `TEMP` | Phases | `start_s` | `firstSample_s` | Samples |
+| --- | --- | --- | --- | --- | --- |
+| 1, cold | the user's `%TEMP%` | loading, preparing-gpu, rendering, finishing | 11.14 s | 11.46 s | 20 |
+| 2, second process | another empty folder | loading, rendering, finishing | 0.24 s | 0.34 s | 20 |
+
+Both ended `done` on the GPU. Run 1 wrote `luxcorerender.org` into the cache folder: four CUDA `.ptx` files (6.2 MB, one
+of 6.16 MB) and one OpenCL file of 0 bytes. The other folder stayed empty. The user's `%TEMP%\luxcorerender.org` and
+both NVIDIA caches were unchanged (path, size and time of every file). Both runs used copies of the NVIDIA caches.
+
+**S2, where a cold start's time goes.** Fixture, 1024 x 768, Draft, installed CLI.
+
+| Case | LuxCore's cache | NVIDIA's caches | `start_s` | `firstSample_s` | Phases |
+| --- | --- | --- | --- | --- | --- |
+| a | warm | warm | 0.36 s | 2.11 s | loading, rendering, finishing |
+| b | empty | warm | 10.92 s | 12.62 s | loading, preparing-gpu, rendering, finishing |
+| c | warm | empty | 114.47 s | 116.18 s | loading, rendering, finishing |
+
+All three ended `done` on the GPU. The user's caches were unchanged: NVIDIA's were given as copies (a, b) or empty
+folders (c).
+
+- Most of a cold start is NVIDIA's compile, not LuxCore's. With LuxCore's cache empty and NVIDIA's warm it costs about
+  11 s. With NVIDIA's empty it costs about 114 s more than case a.
+- In case c the renderer sends no `preparing-gpu`: `HasCachedKernels()` sees only LuxCore's cache. The user would see
+  about 2 minutes of no progress. A driver update can empty NVIDIA's caches (not tested here).
+- This is over the 10 s of design §5.4, so it needs a backlog item (Task 13 files it).
+- Which of the two NVIDIA caches costs the time was not measured.
+
+**Coverage packages**, in `%LOCALAPPDATA%\Sunroom\compare\p3-4-coverage\<id>\` (all checks passed):
+
+| Id | What it covers | From the package |
+| --- | --- | --- |
+| `example7` | the common day home | 26 point lights, sun on |
+| `modern-flat` | ceiling lights | 5 ceiling lights, 11 point, 11 mesh |
+| `tiny-flat-35m2` | mirror | 2 mirror materials |
+| `alps-hotel` | the large home | 64 point lights, 4 mirror materials |
+| `example7-lamps-night` | glowing lamp glass by night | sun off, 26 point lights |
+| `example7-dof` | depth of field lens | 1024 x 768 |
+| `example7-panorama` | spherical lens | 1024 x 512 |
+
+The 0.13.0 baseline of the scene properties (`scene_props.py dump`, Standard, CPU) for `example7`, `modern-flat`,
+`tiny-flat-35m2` and `alps-hotel` is in `p3-4-coverage\props-0.13.0\`.

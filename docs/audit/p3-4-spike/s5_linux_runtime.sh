@@ -3,7 +3,7 @@
 #
 #   docs/audit/p3-4-spike/s5_linux_runtime.sh [--wsl-lib]
 #
-# python-build-standalone (pinned, SHA-256 checked) and the Linux wheels of requirements-windows.txt go into one folder
+# python-build-standalone (pinned, SHA-256 checked) and the Linux wheels of requirements.txt go into one folder
 # with a space and non-ASCII letters in its path. The renderer then runs from it under `env -i`: it must say `hello`
 # and exit 0 on `bye`, and render the test fixture (written by render-core/.venv) on the GPU. Prints the figures and
 # every file the render process mapped from outside the folder. --wsl-lib adds LD_LIBRARY_PATH=/usr/lib/wsl/lib (the
@@ -43,7 +43,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$install" "$work/home" "$work/optix"
 tar -C "$install" -xzf "$archive"
 uv pip install --quiet --python-platform x86_64-unknown-linux-gnu --python-version 3.13 --only-binary :all: \
-  --link-mode copy --target "$site" -r "$repo/render-core/requirements-windows.txt"
+  --link-mode copy --target "$site" -r "$repo/render-core/requirements.txt"
 tar -C "$repo/render-core" --exclude=__pycache__ -cf - sunroom_render | tar -C "$site" -xf -
 mkdir -p "$site/sunroom_render/data"
 cp "$repo/config/thresholds.json" "$repo/config/tunables.json" "$site/sunroom_render/data/"

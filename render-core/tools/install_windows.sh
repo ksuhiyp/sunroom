@@ -2,12 +2,11 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 #
 # Install the Sunroom renderer on Windows from WSL (no admin rights, nothing system-wide): Python 3.13 embeddable,
-# the wheels of requirements-windows.txt, the sunroom_render package with its config, and sunroom-render.cmd, all
+# the wheels of requirements.lock (hash-checked), the sunroom_render package with its config, and sunroom-render.cmd, all
 # under one folder; then one tiny GPU render compiles and caches LuxCore's GPU kernels (about 2 min on a new PC).
 #
-#   render-core/tools/install_windows.sh [--luxcore VERSION] [--target DIR] [--no-prewarm]
+#   render-core/tools/install_windows.sh [--target DIR] [--no-prewarm]
 #
-#   --luxcore VERSION  pyluxcore version, replaces the pin in requirements-windows.txt (default 2.10.1)
 #   --target DIR       install folder: a Windows path, %LOCALAPPDATA%\... or a WSL path on a Windows drive
 #                      (default %LOCALAPPDATA%\Sunroom\renderer)
 #   --no-prewarm       skip the GPU kernel pre-warm
@@ -28,7 +27,6 @@ MARKER=.sunroom-staging   # in a folder this script is building: only such a fol
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)    # render-core/
 repo=$(dirname "$here")
-luxcore=2.10.1
 target='%LOCALAPPDATA%\Sunroom\renderer'
 prewarm=1
 
@@ -37,20 +35,18 @@ die() { log "error: $*"; exit 1; }
 
 while [ $# -gt 0 ]; do
   case $1 in
-    --luxcore)    [ $# -ge 2 ] || die "--luxcore needs a version"; luxcore=$2; shift 2 ;;
     --target)     [ $# -ge 2 ] || die "--target needs a folder"; target=$2; shift 2 ;;
     --no-prewarm) prewarm=0; shift ;;
     -h|--help)    awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
-[[ $luxcore =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "bad LuxCore version: $luxcore"
 
 # Everything this script runs, checked before anything is changed.
 for tool in curl unzip uv tar sha256sum awk wslpath cmd.exe powershell.exe; do
   command -v "$tool" >/dev/null || die "$tool is not installed or not on PATH (WSL interop must be on for cmd.exe and powershell.exe)"
 done
-for file in "$here/requirements-windows.txt" "$here/sunroom_render/__main__.py" "$repo/config/thresholds.json" \
+for file in "$here/requirements.lock" "$here/sunroom_render/__main__.py" "$repo/config/thresholds.json" \
             "$repo/config/tunables.json"; do
   [ -f "$file" ] || die "$file is missing: run this script from a complete checkout"
 done
@@ -109,10 +105,8 @@ for leftover in "$new" "$old"; do   # from an earlier run that failed or could n
   fi
 done
 
-req=
 committed=0
 cleanup() {
-  [ -z "$req" ] || rm -f "$req"
   if [ "$committed" = 0 ] && [ -f "$new/$MARKER" ]; then rm -rf "$new"; fi
 }
 trap cleanup EXIT
@@ -142,14 +136,11 @@ pth="$new/python/python313._pth"
 [ -z "$(tail -c1 "$pth")" ] || printf '\r\n' >> "$pth"
 printf 'Lib\\site-packages\r\nimport site\r\n' >> "$pth"
 
-# Wheels for Windows, resolved on Linux. pyluxcore==VERSION replaces the pin of the requirements file.
-req=$(mktemp)
-sed "s/^pyluxcore==.*/pyluxcore==$luxcore/" "$here/requirements-windows.txt" > "$req"
-[ "$(grep -c '^pyluxcore==' "$req")" = 1 ] || die "requirements-windows.txt needs exactly one pyluxcore pin"
+# Wheels for Windows, installed from Linux: the versions of requirements.lock, each checked against its hashes.
 mkdir -p "$site"
-log "installing wheels (pyluxcore==$luxcore) into $site"
+log "installing the wheels of requirements.lock into $site"
 uv pip install --quiet --python-platform x86_64-pc-windows-msvc --python-version 3.13 \
-  --link-mode copy --target "$site" -r "$req" >&2
+  --link-mode copy --target "$site" --require-hashes --only-binary :all: -r "$here/requirements.lock" >&2
 
 # The renderer: the package into site-packages, and the config files next to the schema in its data/ folder (they win
 # over the repo's config/, which an install does not have: ruling R2).

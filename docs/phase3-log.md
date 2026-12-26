@@ -1461,3 +1461,65 @@ Fully cold `start_s`: Windows 129.94 s; Linux 145.57 s, and 133.38 s in the late
 - On Windows the user's LuxCore and NVIDIA caches were unchanged. In the later Linux run `~/.config/luxcorerender.org`
   and `~/.nv` were unchanged. The first Linux run was ended early and made no after-listing; no file in those two
   folders was newer than its start.
+
+### S5
+
+26 Dec 2026, `s5_linux_runtime.sh`, WSL (Arch), RTX 3070 Ti. **Passed.**
+
+The folder `~/.cache/sunroom-render/s5/rendérer Ω test` (579 MB) held python-build-standalone 3.13.17 (release
+20261021, SHA-256 checked), the Linux wheels of `requirements-windows.txt` and `sunroom_render` 0.13.0. It ran under
+`env -i` with `PATH=/usr/bin:/bin`, junk `PYTHONPATH` and `PYTHONHOME`, and `-I`. `HOME` and `OPTIX_CACHE_PATH` were
+new empty folders. These are cache places for the test, not settings of the launcher.
+
+- **`hello`**: exit 0 after 1.01 s.
+- **Render** of the fixture, 1024 x 768, Draft: `done` on the GPU, 29 samples, `start_s` 138.1 s, `firstSample_s`
+  139.7 s (a cold compile).
+- **`LD_LIBRARY_PATH` was not needed.** WSL lists `/usr/lib/wsl/lib` in `/etc/ld.so.conf.d`, so the loader finds the
+  driver by itself.
+- The user's `~/.config/luxcorerender.org` and `~/.nv` were unchanged. There was no `/var/tmp/OptixCache*` before or
+  after.
+
+Libraries loaded from outside the folder, read from `/proc/<pid>/maps` every 0.2 s during the render:
+
+| Path | Why |
+| --- | --- |
+| `/usr/lib/ld-linux-x86-64.so.2` | glibc's loader |
+| `/usr/lib/libc.so.6`, `libm.so.6`, `libdl.so.2`, `libpthread.so.0`, `librt.so.1`, `libutil.so.1` | glibc |
+| `/usr/lib/libstdc++.so.6.0.36` | C++ runtime, expected of a manylinux wheel |
+| `/usr/lib/libgcc_s.so.1` | GCC runtime, expected of a manylinux wheel |
+| `/usr/lib/libz.so.1.4` | zlib. Pillow's wheel asks the system for it (`PIL/_imaging` and its `libtiff`, `libpng16`, `libfreetype`). The manylinux rules allow this |
+| `/usr/lib/wsl/lib/libcuda.so.1`, `libdxcore.so` | WSL's driver |
+| `/usr/lib/wsl/drivers/nv_dispi.inf_amd64_da51e5796702c926/`: `libcuda.so.1.1`, `libnvidia-ptxjitcompiler.so.1`, `libnvdxgdmal.so.1`, `libnvdiagclt.so.1` | WSL's driver |
+
+The other files mapped from outside are not libraries: `/etc/ld.so.cache`, glibc's locale and `gconv` files,
+`/dev/zero`, and the CUDA driver cache under the new `HOME`.
+
+Two things differ from Windows. Neither stops the plan.
+
+- `hello` says `"optix": false`. The render ran on CUDA without OptiX, and nothing was written to the OptiX cache
+  folder. Native Linux was not tried.
+- `hello` says `"driver": null`, and `done` has `vramPeakMB` null. `nvidia-smi` is in `/usr/lib/wsl/lib`, which was not
+  on the test's `PATH`. The renderer asks `nvidia-smi` for the GPU's free memory, so without it that figure is unknown.
+  This holds for WSL only if a caller cuts `PATH` this far.
+
+### S6
+
+26 Dec 2026, today's `install_windows.sh --target '%LOCALAPPDATA%\Sunroom test\rendérer Ω' --no-prewarm`. **Passed.
+No tool fix is needed for Task 10.**
+
+| Step | Result |
+| --- | --- |
+| Python zip SHA-256, wheels, package | ok |
+| Import smoke test | ok: Python 3.13.17, pyluxcore 2.10.1, `sunroom_render` 0.13.0 |
+| `cmd.exe /c call …sunroom-render.cmd` on the non-ASCII path | ok: `hello` |
+| Move into place | ok, exit 0, 395 MB |
+| `python.exe -X utf8 -m sunroom_render`, started directly, `bye` | `hello` after 1.03 s, exit 0, driver 621.47, `optix` true |
+| The fixture rendered by that `python.exe`, Draft, from a job folder `s6 jöb Ω` | `done` on the GPU, 29 samples, `start_s` 120.7 s, `firstSample_s` 122.3 s, not black |
+
+The render used new, empty caches under `%LOCALAPPDATA%\Sunroom test\` (`TEMP`/`TMP`, `CUDA_CACHE_PATH`,
+`OPTIX_CACHE_PATH`), so it was a cold start. The caches and the job folder were deleted. The install stays for Task 10.
+
+The user's caches: `%TEMP%\luxcorerender.org` and the CUDA driver cache were unchanged. The install script's own smoke
+tests rewrote one file, the OptiX cache `optix7cache.db`: a new time, the same size (3,014,656 bytes). This is what
+today's install does. The direct `hello` and the render changed nothing. The renderer in
+`%LOCALAPPDATA%\Sunroom\renderer` was not touched.

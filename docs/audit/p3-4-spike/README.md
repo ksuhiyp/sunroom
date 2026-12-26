@@ -65,3 +65,19 @@ Linux `HOME`, set to `<folder>/home`), `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`.
 something. On Windows they are under `%LOCALAPPDATA%\Sunroom\p3-4-spike\s4\`; on Linux in a new temporary folder
 (`--work DIR` picks where). The user's caches are listed before and after and must be unchanged.
 `--trials late,s4c` runs only those (the cold run is always made first, to set the kill times).
+
+## s5_linux_runtime.sh (S5)
+
+    docs/audit/p3-4-spike/s5_linux_runtime.sh
+
+About 3 minutes (a cold compile), one GPU job. It makes `HOME` and `OPTIX_CACHE_PATH` new and empty itself, so no cache
+of the user's is used, and deletes its folder at the end. `--wsl-lib` adds `LD_LIBRARY_PATH=/usr/lib/wsl/lib` (not
+needed on 26 Dec 2026).
+
+## S6 (no script)
+
+    render-core/tools/install_windows.sh --target '%LOCALAPPDATA%\Sunroom test\rendérer Ω' --no-prewarm
+
+Then start that install's `python\python.exe -X utf8 -m sunroom_render render <fixture json> --device gpu --preset draft`
+with `TEMP`, `TMP`, `CUDA_CACHE_PATH` and `OPTIX_CACHE_PATH` each set to a new empty folder under
+`%LOCALAPPDATA%\Sunroom test\` and named in `WSLENV`. List the user's three caches before and after.

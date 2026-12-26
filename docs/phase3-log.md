@@ -1598,3 +1598,60 @@ committed.
 
 The default install is now 0.14.0, built from commit `0da919f`. Step 3 also replaced the zips in
 `render-core/dist/0.14.0/`; their bytes differ from check 2's, because the commit and its date are inside them.
+
+### Check 3
+
+27 Dec 2026, WSL (Arch), RTX 3070 Ti, the Linux zip of renderer 0.14.0 built from commit `0da919f` (SHA-256 as in its
+manifest). **Passed.** Report: `docs/audit/p3-4-spike/check3.json`.
+
+The zip was unpacked with `unzip` into `~/.cache/sunroom-render/check3/zip é Ω test/`. Everything ran under `env -i`
+with `PATH=/usr/bin:/bin`, junk `PYTHONPATH` and `PYTHONHOME`, and new empty `HOME` and cache folders.
+
+- **`hello`** from the bare folder: renderer 0.14.0, exit 0. It says `optix` false and `driver` null, as in S5.
+- **Pre-warms** (`prewarm_coverage.py --platform linux`, exit 0, no problems). The first was cold: 129.4 s (TH-03:
+  600 s). The second was warm: 0.5 s.
+- **Coverage.** Every package was rendered twice at Draft, each time from its own copy. All 14 renders ended `done` on
+  the GPU with samples, and none was black. No first render sent `preparing-gpu`.
+
+| Package | First `firstSample_s` | Second `firstSample_s` | Gap (bar: 5 s) |
+| --- | --- | --- | --- |
+| `example7` | 4.21 s | 4.27 s | -0.06 s |
+| `modern-flat` | 3.54 s | 3.49 s | 0.05 s |
+| `tiny-flat-35m2` | 3.60 s | 3.53 s | 0.07 s |
+| `alps-hotel` | 3.31 s | 3.28 s | 0.03 s |
+| `example7-lamps-night` | 3.49 s | 3.29 s | 0.20 s |
+| `example7-dof` | 4.23 s | 4.14 s | 0.08 s |
+| `example7-panorama` | 3.26 s | 3.19 s | 0.08 s |
+
+- **A zip unpacked without file modes.** The zip was unpacked again with Python's `zipfile.extractall`, into a second
+  new folder. Both files the manifest lists as `executables` came out as 0644. They were then set executable, and no
+  other file was. `hello` worked, exit 0.
+- **The user's caches** (`~/.config/luxcorerender.org`, `~/.nv`) did not change. There was no `/var/tmp/OptixCache*`
+  before or after.
+- Both check 3 folders and the tool's own folder were deleted.
+
+### Check 5
+
+27 Dec 2026, Windows, RTX 3070 Ti, the default install (renderer 0.14.0 from commit `0da919f`). **Passed.** Report:
+`docs/audit/p3-4-spike/check5.json`. `prewarm_coverage.py --platform windows`, exit 0, no problems.
+
+LuxCore's, OptiX's and the CUDA driver's caches were new empty folders, so the first pre-warm was fully cold. It took
+118.2 s (TH-03: 600 s). The second was warm: 0.9 s. All 14 renders ended `done` on the GPU with samples, and none was
+black. No first render sent `preparing-gpu`.
+
+| Package | First `firstSample_s` | Second `firstSample_s` | Gap (bar: 5 s) |
+| --- | --- | --- | --- |
+| `example7` | 3.35 s | 4.79 s | -1.44 s |
+| `modern-flat` | 2.77 s | 2.63 s | 0.14 s |
+| `tiny-flat-35m2` | 2.43 s | 2.34 s | 0.09 s |
+| `alps-hotel` | 4.16 s | 4.35 s | -0.19 s |
+| `example7-lamps-night` | 3.10 s | 3.11 s | -0.01 s |
+| `example7-dof` | 3.28 s | 4.80 s | -1.52 s |
+| `example7-panorama` | 3.17 s | 4.54 s | -1.37 s |
+
+A negative gap means the first render's frame came sooner than the second's. So one pre-warm covers every coverage
+package on both platforms, and `prewarm` needs nothing added.
+
+The user's caches did not change: `%TEMP%\luxcorerender.org` (5 files), NVIDIA's `ComputeCache` (222 files) and
+`OptixCache` (1 file), and `%LOCALAPPDATA%\Sunroom\cache\luxcore` (5 files). The tool's cache and job folders were
+deleted.

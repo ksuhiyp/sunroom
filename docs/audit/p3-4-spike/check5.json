@@ -1,0 +1,264 @@
+{
+ "platform": "windows",
+ "renderer": "%LOCALAPPDATA%\\Sunroom\\renderer",
+ "packages": "%LOCALAPPDATA%\\Sunroom\\compare\\p3-4-coverage",
+ "date": "2026-12-27 01:58",
+ "gapMax_s": 5,
+ "th03_s": 600,
+ "prewarm": [
+  {
+   "lines": [
+    {
+     "type": "prewarm",
+     "phase": "checking"
+    },
+    {
+     "type": "prewarm",
+     "phase": "compiling"
+    },
+    {
+     "type": "prewarmed",
+     "gpu": true,
+     "cold": true,
+     "seconds": 117.8,
+     "device": "NVIDIA GeForce RTX 3070 Ti",
+     "luxcore": "2.10.1",
+     "kernelCache": "~\\AppData\\Local\\Sunroom\\compare\\p3-4-coverage\\caches-20261227-015808\\luxcore é Ω"
+    }
+   ],
+   "exitCode": 0,
+   "wall_s": 118.23
+  },
+  {
+   "lines": [
+    {
+     "type": "prewarm",
+     "phase": "checking"
+    },
+    {
+     "type": "prewarmed",
+     "gpu": true,
+     "cold": false,
+     "seconds": 0.5,
+     "device": "NVIDIA GeForce RTX 3070 Ti",
+     "luxcore": "2.10.1",
+     "kernelCache": "~\\AppData\\Local\\Sunroom\\compare\\p3-4-coverage\\caches-20261227-015808\\luxcore é Ω"
+    }
+   ],
+   "exitCode": 0,
+   "wall_s": 0.86
+  }
+ ],
+ "cases": {
+  "example7": {
+   "first": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 26,
+    "firstSample_s": 3.352,
+    "finalPngMax": 255,
+    "wall_s": 15.95
+   },
+   "second": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 28,
+    "firstSample_s": 4.792,
+    "finalPngMax": 255,
+    "wall_s": 15.43
+   }
+  },
+  "modern-flat": {
+   "first": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 27,
+    "firstSample_s": 2.773,
+    "finalPngMax": 255,
+    "wall_s": 13.11
+   },
+   "second": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 27,
+    "firstSample_s": 2.633,
+    "finalPngMax": 255,
+    "wall_s": 12.92
+   }
+  },
+  "tiny-flat-35m2": {
+   "first": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 36,
+    "firstSample_s": 2.427,
+    "finalPngMax": 255,
+    "wall_s": 13.16
+   },
+   "second": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 24,
+    "firstSample_s": 2.339,
+    "finalPngMax": 255,
+    "wall_s": 12.04
+   }
+  },
+  "alps-hotel": {
+   "first": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 32,
+    "firstSample_s": 4.161,
+    "finalPngMax": 252,
+    "wall_s": 13.93
+   },
+   "second": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 35,
+    "firstSample_s": 4.353,
+    "finalPngMax": 252,
+    "wall_s": 14.09
+   }
+  },
+  "example7-lamps-night": {
+   "first": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 26,
+    "firstSample_s": 3.098,
+    "finalPngMax": 255,
+    "wall_s": 13.63
+   },
+   "second": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 26,
+    "firstSample_s": 3.106,
+    "finalPngMax": 255,
+    "wall_s": 13.64
+   }
+  },
+  "example7-dof": {
+   "first": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 27,
+    "firstSample_s": 3.282,
+    "finalPngMax": 255,
+    "wall_s": 15.3
+   },
+   "second": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 27,
+    "firstSample_s": 4.803,
+    "finalPngMax": 255,
+    "wall_s": 15.22
+   }
+  },
+  "example7-panorama": {
+   "first": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 20,
+    "firstSample_s": 3.169,
+    "finalPngMax": 255,
+    "wall_s": 13.45
+   },
+   "second": {
+    "phases": [
+     "loading",
+     "rendering",
+     "finishing"
+    ],
+    "status": "done",
+    "device": "gpu",
+    "samples": 39,
+    "firstSample_s": 4.54,
+    "finalPngMax": 255,
+    "wall_s": 15.01
+   }
+  }
+ },
+ "userCacheFiles": {
+  "luxcore": 5,
+  "cuda": 222,
+  "optix": 1,
+  "sunroomKernels": 5
+ },
+ "gpuBefore": "1733, 0 (MiB used, % busy)",
+ "userCachesUnchanged": {
+  "luxcore": true,
+  "cuda": true,
+  "optix": true,
+  "sunroomKernels": true
+ },
+ "problems": []
+}

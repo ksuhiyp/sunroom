@@ -1655,3 +1655,41 @@ package on both platforms, and `prewarm` needs nothing added.
 The user's caches did not change: `%TEMP%\luxcorerender.org` (5 files), NVIDIA's `ComputeCache` (222 files) and
 `OptixCache` (1 file), and `%LOCALAPPDATA%\Sunroom\cache\luxcore` (5 files). The tool's cache and job folders were
 deleted.
+
+### Check 7
+
+27 Dec 2026, RTX 3070 Ti, the default Windows install (renderer 0.14.0 from commit `0da919f`). **Passed: nothing else
+changed.** `nvidia-smi` showed 0 % GPU use and no other render or game before the GPU steps.
+
+**Gradle build.** `./gradlew build`: BUILD SUCCESSFUL in 3 s, with most tasks up to date, `test` among them. So it was
+run again with `--rerun-tasks`: BUILD SUCCESSFUL in 54 s, all 13 tasks executed. `test` ran 740 tests and
+`integrationTest` 11, with no failure, error or skip. The 4 test packages passed validation.
+
+**Golden renders through GPU Photo.** `m3_check.py --golden`: exit 0, no problems, about 2 min 30 s. Standard,
+1024 x 768. All 8 renders ended `done` on the GPU, with no notes. `texturesReduced` was null in all 8.
+
+| Home, render | `load_s` | `start_s` | `firstFrame_s` | `total_s` | Samples | `sceneReused` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `example7`, first | 6.10 s | 1.48 s | 16.34 s | 22.87 s | 64 | false |
+| `example7`, second | 0.43 s | 1.48 s | 6.35 s | 15.13 s | 66 | true |
+| `modern-flat`, first | 5.47 s | 1.01 s | 12.34 s | 20.96 s | 72 | false |
+| `modern-flat`, second | 0.35 s | 1.05 s | 5.00 s | 14.01 s | 73 | true |
+| `tiny-flat-35m2`, first | 3.40 s | 0.73 s | 11.48 s | 20.92 s | 78 | false |
+| `tiny-flat-35m2`, second | 0.22 s | 0.69 s | 6.28 s | 14.21 s | 67 | true |
+| `alps-hotel`, first | 6.00 s | 2.97 s | 14.07 s | 16.99 s | 66 | false |
+| `alps-hotel`, second | 0.54 s | 2.94 s | 7.52 s | 12.44 s | 103 | true |
+
+**GPU Photo.** `windows_test.sh --select GpuPhotoWinTest`: exit 0. 9 tests, no failure, error or skip. The tests took
+151.9 s, the whole command about 2 min 35 s.
+
+**Scene properties.** The Linux zip was unpacked into a new folder under `~/.cache/sunroom-render/check7/`, deleted
+afterwards. Its Python ran `scene_props.py dump` (Standard) on the four packages of the 0.13.0 baseline, by the same
+paths. It imported `sunroom_render` 0.14.0 from the zip's own `site-packages` (LuxCore 2.10.1). `scene_props.py diff`
+against `p3-4-coverage\props-0.13.0\`; the new dumps are in `p3-4-coverage\props-0.14.0\`.
+
+| Package | Properties | `diff` |
+| --- | --- | --- |
+| `example7` | 28,891 | exit 0, 0 differ |
+| `modern-flat` | 18,786 | exit 0, 0 differ |
+| `tiny-flat-35m2` | 13,101 | exit 0, 0 differ |
+| `alps-hotel` | 55,383 | exit 0, 0 differ |

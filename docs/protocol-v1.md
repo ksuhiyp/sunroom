@@ -614,7 +614,8 @@ running job.
   `vramPeakMB` holds what was read before, null if nothing was.
 - **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
   them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
-  `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the
+  `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm (`prewarm`,
+  §1; on Windows the kernels stay in `%LOCALAPPDATA%\Sunroom\cache\luxcore`, §9) and the
   client: **if `done` does not arrive within TH-05 after a `stop` sent once `preparing-gpu` came, kill the renderer
   process tree** (and start a fresh one for the next job; a `stop` sent while the job was still loading keeps its
   start-stop deadline, and one sent once `rendering` came the halt deadline, “The client's deadlines” above). Apply TH-05 after `bye` or closing stdin too: if the process
@@ -787,7 +788,8 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
   denoise on or off.
 - **A true cold run** also needs OptiX's cache and the CUDA driver's compute cache empty, not only LuxCore's.
   `plugin/tools/m3_check.py --cold` makes one without touching the user's caches: the renderer gets new empty
-  folders as `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`, deleted afterwards.
+  folders as `SUNROOM_KERNEL_CACHE`, `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`, deleted afterwards. With
+  LuxCore's cache full and NVIDIA's empty, a start takes about 2 min and sends no `preparing-gpu` (P3-4, spike S2).
 - **VRAM is the whole GPU's.** `done.vramPeakMB` and the AC-07-1 check read `nvidia-smi`, which counts every
   program: idle 2622 MB, peak 3612 MB, 3 s after `stop` 2622 MB on the Windows PC. The AC-07-1 pass bar is
   measured against the reading taken after `hello` and must be within 100 MB 3 s after `stop` (R5; both numbers

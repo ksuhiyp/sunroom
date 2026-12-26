@@ -104,6 +104,12 @@ check_idle() {
   [ -z "$running" ] || die "a program is running from the install in $(wslpath -w "$dir") (${running//$'\n'/; }). Close SH3D and any renderer, then run this again. Nothing was changed."
 }
 check_idle
+# A run killed between the two renames of the swap leaves no DIR and the previous install in DIR.old, the only working
+# one: it is put back first, so that a failure of this run cannot cost it.
+if [ ! -e "$dir" ] && [ -f "$old/python/python.exe" ]; then
+  log "$dir is missing and $old holds an install (an interrupted run): moving it back"
+  mv "$old" "$dir" || die "cannot move $old back to $dir; close any program that holds it and run again"
+fi
 for leftover in "$new" "$old"; do   # from an earlier run that failed or could not delete them
   if [ -e "$leftover" ]; then
     is_install "$leftover" || die "$leftover exists and is not an install of this script; remove it first"

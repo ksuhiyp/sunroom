@@ -1348,3 +1348,31 @@ folders (c).
 
 The 0.13.0 baseline of the scene properties (`scene_props.py dump`, Standard, CPU) for `example7`, `modern-flat`,
 `tiny-flat-35m2` and `alps-hotel` is in `p3-4-coverage\props-0.13.0\`.
+
+### S7: the oldest driver
+
+Desk research, 26 Dec 2026. No older driver was tried. The quoted sources are in `docs/audit/p3-4-spike/s7_driver.md`.
+
+- **OptiX.** pyluxcore 2.10.1 asks the driver for ABI 36. That is OptiX SDK 7.1.0, which LuxCore carries in
+  `deps/optix-7.1.0`. The Linux binary passes the same number. OptiX 7.1 needs R450 or newer. It does not set the floor.
+- **NVRTC.** The wheel brings NVRTC 12.8.93. The cached kernels read `.version 8.7` and `.target sm_86`. PTX ISA 8.7
+  needs R570. CUDA 12.8 GA lists Linux 570.26 and Windows 570.65.
+- **The floor** is CUDA's: Windows 570.65, Linux 570.26.
+- **One open point.** 12.8.93 is the NVRTC of CUDA 12.8 Update 1. NVIDIA lists Update 1 with Linux 570.124.06 and
+  Windows 572.61. These are the drivers packaged with the toolkit. Drivers between GA and Update 1 were not tried.
+- **The forum post** (576.02 and 575.51.03) is about pyluxcore 2.10.0. It did not pin NVRTC, so it installed 12.9.
+  2.10.1 pins 12.8.93. The figures do not apply. Keep the pin.
+- **Redistribution.** NVRTC and its builtins are in the CUDA EULA's Attachment A: "nvrtc.dll, nvrtc-builtins.dll" and
+  "libnvrtc.so, libnvrtc-builtins.so". The online EULA also covers names with a version or architecture in them. The
+  zips must carry the files unmodified, inside the renderer, with the wheel's `License.txt`. The renderer's Apache-2.0
+  licence does not cover them.
+
+The manifest's `minDriver`:
+
+```json
+{"windows": "570.65", "linux": "570.26", "verified": false, "sources": [
+  "CUDA 12.8 release notes, Toolkit Driver Version: CUDA 12.8 GA, Linux >=570.26, Windows >=570.65",
+  "NVIDIA CCCL ptx_isa.h: PTX ISA 8.7 is available from CUDA 12.8, driver r570 (pyluxcore 2.10.1 pins NVRTC 12.8.93)",
+  "OptiX 7.1.0 (ABI 36, LuxCore wheels-v2.10.1 deps/optix-7.1.0): requires R450 or newer, below the CUDA floor"
+]}
+```

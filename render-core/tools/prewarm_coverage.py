@@ -53,12 +53,12 @@ def problems(report: dict, gap_max_s: float, th03_s: float) -> list[str]:
     first, second = ((prewarms + [{}, {}])[i] for i in (0, 1))
     last = _last(first)
     if last.get("type") != "prewarmed" or last.get("cold") is not True:
-        found.append(f"first prewarm: did not end prewarmed and cold ({json.dumps(last)})")
+        found.append(f"first prewarm: did not end prewarmed and cold ({json.dumps(last, ensure_ascii=False)})")
     elif first["wall_s"] > th03_s:
         found.append(f"first prewarm: took {first['wall_s']} s, over TH-03 ({th03_s:g} s)")
     last = _last(second)
     if last.get("type") != "prewarmed" or last.get("cold") is not False:
-        found.append(f"second prewarm: did not end prewarmed and warm ({json.dumps(last)})")
+        found.append(f"second prewarm: did not end prewarmed and warm ({json.dumps(last, ensure_ascii=False)})")
     for case, renders in report.get("cases", {}).items():
         good = True
         for which in ("first", "second"):
@@ -90,22 +90,21 @@ def _last(prewarm: dict) -> dict:
 # ---------------------------------------------------------------- the home folder is not written
 
 def home_forms(windows_home: str | None, windows_home_wsl: Path | None, linux_home: str | None) -> list[str]:
-    """Every spelling of the user's home folders that the report may hold, longest first."""
-    forms = {str(form) for form in (windows_home, windows_home_wsl, linux_home) if form}
-    if windows_home:
-        forms.add(windows_home.replace("\\", "/"))
-    return sorted(forms, key=len, reverse=True)
+    """The user's home folders as the report may hold them, longest first; `scrub` takes any separator spelling."""
+    return sorted({str(form) for form in (windows_home, windows_home_wsl, linux_home) if form}, key=len, reverse=True)
 
 
 def scrub(value, homes: list[str]):
-    """`value` with every home folder in its strings written `~`; Windows paths do not mind their case."""
+    """`value` with every home folder in its strings written `~`, whatever the case and however its separators are
+    written: `\\`, `/`, or the doubled backslashes of json.dumps and repr."""
     if isinstance(value, dict):
         return {scrub(key, homes): scrub(item, homes) for key, item in value.items()}
     if isinstance(value, list):
         return [scrub(item, homes) for item in value]
     if isinstance(value, str):
         for home in homes:
-            value = re.sub(re.escape(home), "~", value, flags=re.IGNORECASE)
+            pattern = r"[\\/]+".join(re.escape(part) for part in re.split(r"[\\/]+", home))
+            value = re.sub(pattern, "~", value, flags=re.IGNORECASE)
     return value
 
 

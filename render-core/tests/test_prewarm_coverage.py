@@ -82,3 +82,18 @@ def test_the_report_writes_the_home_folders_as_tilde():
             "c": {"d": "c:/users/someone/y", "e": 3, "f": None}}
     assert coverage.scrub(made, homes) == {"a": "~\\AppData\\x", "b": ["~/AppData", "~/.cache"],
                                            "c": {"d": "~/y", "e": 3, "f": None}}
+
+
+def test_the_home_folder_is_scrubbed_from_problem_lines_too():
+    homes = coverage.home_forms("C:\\Users\\Zoé", Path("/mnt/c/Users/Zoé"), "/home/zoé")
+    compiled = prewarm(True, 134.0)
+    compiled["lines"][-1]["kernelCache"] = "C:\\Users\\Zoé\\AppData\\Local\\Sunroom\\cache"
+    failed = prewarm(False, 2.0, "error")
+    failed["lines"][-1]["message"] = f"OSError: {'C:' + chr(92) + 'Users' + chr(92) + 'ZOÉ' + chr(92) + 'x'!r}"
+    for second in (compiled, failed):
+        made = report(prewarms=[prewarm(True, 134.0), second])
+        made["problems"] = problems(made)
+        made["stderr"] = "c:/users/zoé/y /mnt/c/Users/Zoé/z /home/zoé/w"
+        assert len(made["problems"]) == 1
+        written = str(coverage.scrub(made, homes)).lower()
+        assert "zoé" not in written and "zo\\u00e9" not in written and "~" in written

@@ -1549,3 +1549,52 @@ builds of that commit gave the same bytes: the same SHA-256 for each zip, and th
 - Symbolic links in the Linux Python: 1048. `bin/python3` became a copy of `python3.13` (31.6 MB). The other 1047 were
   dropped, most of them terminfo names. No ELF file asks for a link's name.
 - pyluxcore's `*.alt` libraries stay in the zips for now.
+
+### Check 4
+
+27 Dec 2026, RTX 3070 Ti, driver 621.47, Sweet Home 3D closed. **Passed.** All six steps ended with exit 0.
+
+| Step | Result |
+| --- | --- |
+| 1. `install_windows.sh` into `%LOCALAPPDATA%\Sunroom\renderer` | 91 s in all, the Windows zip's build included. `hello` 0.14.0. Pre-warm: `prewarmed`, `cold` true, 11.5 s |
+| 2. `win_e2e.py` | Exit 0, every check true. `hello` 0.87 s. First frame 2.80 s (short job) and 2.59 s (long job). Largest gap 0.87 s. Stop to done 0.54 s. GPU memory 1661 MiB idle, 2695 MiB peak, 1661 MiB after the stop |
+| 3. `m3_check.py --cold` | Exit 0, no problems, all five test classes passed (about 18 min). Figures below |
+| 4. `hello` with `PYTHONPATH` and `PYTHONHOME` set to `C:\junk` | `hello` and exit 0, both from `python.exe` and from `sunroom-render.cmd` |
+| 5. Install into `%LOCALAPPDATA%\Sunroom test\rendérer Ω` from the release zip, then `win_e2e.py --install` | Install exit 0 in 56 s, with `cmd.exe` on the non-ASCII path. Pre-warm `cold` false, 0.5 s. `win_e2e.py` exit 0: `hello` 0.94 s, first frame 2.63 s, stop to done 0.67 s, GPU memory 1723 to 2757 and back to 1723 MiB |
+| 6. Delete `%LOCALAPPDATA%\Sunroom test\` | Deleted |
+
+The pre-warm of step 1 was cold for LuxCore only. NVIDIA's compiled-code cache was warm, so it took 11.5 s.
+
+The cold run of `m3_check.py --cold` had every cache empty, in folders of its own, with a non-ASCII name for the kernel
+cache (`luxcore é Ω`):
+
+| Figure | Cold | Warm |
+| --- | --- | --- |
+| `preparing-gpu` | yes, at 0.94 s | none |
+| `preparing-gpu` to the first frame | 120.56 s (TH-03: 600 s) | - |
+| Render to the first frame | 121.5 s | 5.1 s |
+| Samples | 31 | 34 |
+| Total | 123.01 s | 6.61 s |
+
+LuxCore wrote its cache (5 files) under `SUNROOM_KERNEL_CACHE` and none under the empty `TEMP`. The user's
+`%LOCALAPPDATA%\Sunroom\cache\luxcore` and `%TEMP%\luxcorerender.org` did not change.
+
+The user's caches over checks 4 and 6: `%TEMP%\luxcorerender.org` (5 files) and NVIDIA's `ComputeCache` (222 files) did
+not change. OptiX's `optix7cache.db` has a new time and the same size, as in S6. `Sunroom\cache\luxcore` was not there
+before; the install's pre-warm made it (5 files, 6.2 MB).
+
+### Check 6
+
+27 Dec 2026. **Passed.** The fixture room, Draft, through the installed `sunroom-render.cmd`.
+
+| Step | Result |
+| --- | --- |
+| 1. Render with `TEMP`/`TMP` at a new empty folder | `done` on the GPU, 17 samples, no `preparing-gpu`, the folder stayed empty |
+| 2. Update: version `0.14.0+update-test`, `install_windows.sh` (its own build), render | Install exit 0 in 79 s. `hello` 0.14.0+update-test. Pre-warm `cold` false, 0.5 s. Render `done`, 17 samples, no `preparing-gpu` |
+| 3. Version change reverted, `build_zips.py`, `install_windows.sh --zip` | Build 69 s, install 55 s, both exit 0. `hello` 0.14.0 |
+
+So a clean-up of the temporary folder and an update of the renderer both start warm. The version change was not
+committed.
+
+The default install is now 0.14.0, built from commit `0da919f`. Step 3 also replaced the zips in
+`render-core/dist/0.14.0/`; their bytes differ from check 2's, because the commit and its date are inside them.

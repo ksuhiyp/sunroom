@@ -6,7 +6,8 @@ Desk research, 26 Dec 2026. No GPU work, and no older driver was tried.
 
 - Floor: **R570** (Windows 570.65, Linux 570.26), CUDA 12.8's figures. CUDA is the larger of the two minimums.
 - OptiX: pyluxcore 2.10.1 asks for **ABI 36** (OptiX SDK 7.1.0), which needs **R450**. It does not raise the floor.
-- NVRTC may be redistributed (CUDA EULA, Attachment A), on the conditions in §5.
+- NVRTC may be redistributed (CUDA EULA, Attachment A), on the conditions in §5. They put obligations on the
+  distributor: the owner's decision before release.
 - Open point: the wheel's NVRTC 12.8.93 is CUDA 12.8 **Update 1**'s, not GA's (§3).
 
 ## 2. The OptiX ABI
@@ -119,19 +120,69 @@ wheel's) lists the same files and says that names with version and architecture 
 
 This covers `nvrtc64_120_0.dll`, `nvrtc-builtins64_128.dll`, `libnvrtc.so.12` and `libnvrtc-builtins.so.12.8`.
 
-**Conditions** (the wheel's License.txt):
+**Conditions** (the wheel's License.txt; section numbers are its own). Distributing the zips accepts them.
+**These obligations fall on whoever distributes the zips, here the owner. Accepting them is the owner's decision before
+release.** This record does not make it, and it is not legal advice.
 
-- §1.1.1: distribute "as incorporated in object code format into a software application that meets the distribution
-  requirements".
-- §1.1.2: "Your application must have material additional functionality, beyond the included portions of the SDK." "The
-  distributable portions of the SDK shall only be accessed by your application." "The terms under which you distribute
-  your application must be consistent with the terms of this Agreement".
-- §1.2: "you may not distribute or sublicense the SDK as a stand-alone product", and no use that would put the SDK under
-  an open source licence.
-- §2.3 (Linux files): "provided that the object code files are not modified in any way".
+Shipping the files:
 
-So the zips may carry NVRTC, unmodified, inside the renderer. Keep the wheel's `License.txt` in the zip. The renderer's
-Apache-2.0 licence must not claim to cover NVRTC.
+- §1.1.1 item 3: distribute the distributable portions "as incorporated in object code format into a software
+  application that meets the distribution requirements indicated in this Agreement". The licence is non-exclusive and
+  non-transferable, "without the right to sublicense (except as expressly provided in this Agreement)".
+- §1.1.2 item 1: "Your application must have material additional functionality, beyond the included portions of the
+  SDK."
+- §1.1.2 item 2: "The distributable portions of the SDK shall only be accessed by your application."
+- §1.1.2 item 3 (only for modified sample source code, which the zips do not carry): the notice "This software contains
+  source code provided by NVIDIA Corporation."
+- §1.1.2 item 4: "Unless a developer tool is identified in this Agreement as distributable, it is delivered for your
+  internal use only."
+- §2.3 (Linux files): "provided that the object code files are not modified in any way (except for unzipping of
+  compressed files)".
+
+The distributor's terms and duties:
+
+- §1.1.2 item 5: "The terms under which you distribute your application must be consistent with the terms of this
+  Agreement, including (without limitation) terms relating to the license grant and license restrictions and protection
+  of NVIDIA's intellectual property rights. Additionally, you agree that you will protect the privacy, security and legal
+  rights of your application users."
+- §1.1.2 item 6: "You agree to notify NVIDIA in writing of any known or suspected distribution or use of the SDK not in
+  compliance with the requirements of this Agreement, and to enforce the terms of your agreements with respect to
+  distributed SDK."
+
+Limitations (§1.2):
+
+- item 1: "You may not reverse engineer, decompile or disassemble, or remove copyright or other proprietary notices from
+  any portion of the SDK or copies of the SDK."
+- item 2: no copying, sale, sublicence, distribution or modification except as the Agreement provides; "you may not
+  distribute or sublicense the SDK as a stand-alone product".
+- item 3: without an agreement, "you may not indicate that an application created with the SDK is sponsored or endorsed
+  by NVIDIA".
+- item 4: no bypassing of "any encryption, security, digital rights management or authentication mechanism in the SDK".
+- item 5: no use that would make the SDK subject to an open source licence, for example one that requires it to be
+  "Disclosed or distributed in source code form", "Licensed for the purpose of making derivative works" or
+  "Redistributable at no charge".
+- item 6: without an agreement, no use with a system where failure "can reasonably be expected to threaten or result in
+  personal injury, death, or catastrophic loss" (avionics, medical, life support and the like).
+- item 7: "You agree to defend, indemnify and hold harmless NVIDIA and its affiliates, and their respective employees,
+  contractors, agents, officers and directors, from and against any and all claims, damages, obligations, losses,
+  liabilities, costs or debt, fines, restitutions and expenses (including but not limited to attorney's fees and costs
+  incident to establishing the right of indemnification) arising out of or related to your use of the SDK outside of the
+  scope of this Agreement, or not in compliance with its terms."
+
+Also binding on the distributor:
+
+- §1.4 and §1.5: the SDK comes "AS IS", with no warranty, and NVIDIA's total liability is capped at US$10.00.
+- §1.6: NVIDIA may terminate, for example for non-compliance not fixed within 30 days of notice (at once for a breach of
+  its intellectual property rights). Then use stops and copies are destroyed. "Your prior distributions in accordance
+  with this Agreement are not affected".
+- §1.7: cooperation in compliance checks; no assignment without NVIDIA's written approval; Delaware law, Santa Clara
+  County courts.
+- §2.1: the SDK is licensed to develop applications "only for use in systems with NVIDIA GPUs".
+
+So NVIDIA permits the zips to carry NVRTC, unmodified, inside the renderer, on these conditions. Keeping the wheel's
+`License.txt` in the zip and leaving NVRTC outside the renderer's Apache-2.0 licence is needed, but may not be enough on
+its own: §1.1.2 item 5 asks the terms the zips are distributed under to carry the licence restrictions and protect
+NVIDIA's rights. What those terms say is the owner's decision before release.
 
 **The `.alt` libraries** (`nvrtc64_120_0.alt.dll`, `libnvrtc.alt.so.12`, `libnvrtc-builtins.alt.so.12.8`) ship in the
 wheel. pyluxcore's loader skips them (`pyluxcore/__init__.py`: `"alt" not in f.name`). The EULA does not name `.alt`;

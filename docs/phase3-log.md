@@ -1365,7 +1365,8 @@ Desk research, 26 Dec 2026. No older driver was tried. The quoted sources are in
 - **Redistribution.** NVRTC and its builtins are in the CUDA EULA's Attachment A: "nvrtc.dll, nvrtc-builtins.dll" and
   "libnvrtc.so, libnvrtc-builtins.so". The online EULA also covers names with a version or architecture in them. The
   zips must carry the files unmodified, inside the renderer, with the wheel's `License.txt`. The renderer's Apache-2.0
-  licence does not cover them.
+  licence does not cover them. The licence also puts obligations on whoever distributes the zips (matching terms, notice
+  to NVIDIA of misuse, indemnity and more; the audit file, §5): the owner's decision before release.
 
 The manifest's `minDriver`:
 

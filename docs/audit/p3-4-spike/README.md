@@ -3,6 +3,9 @@
 Run from the repo root in WSL, with the renderer installed in `%LOCALAPPDATA%\Sunroom\renderer`. One GPU job at a time:
 check `nvidia-smi` first. Results: `docs/phase3-log.md`, "P3-4: renderer zips".
 
+Written for renderer 0.13.0. With 0.14.0 or later also set `SUNROOM_KERNEL_CACHE` to a new empty folder, or the scripts
+read and write `%LOCALAPPDATA%\Sunroom\cache\luxcore`.
+
 ## export_coverage.sh
 
 `docs/audit/p3-4-spike/export_coverage.sh` exports the coverage packages (ComparisonWinTest, seven cases) into
@@ -49,8 +52,8 @@ and after and deletes its own folder. About 3 minutes.
 Needs the coverage packages (`export_coverage.sh`). `--arms` picks from `i`, `ii` and `iii` (all three by default).
 About 8 to 12 minutes an arm. The script makes every cache itself, new and empty, under
 `%LOCALAPPDATA%\Sunroom\p3-4-spike\s3\<arm>\filled\` (`temp`, `optix`, `cuda`) and passes them to the fill in-process
-and to every render through `WSLENV` as `TEMP`, `TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`. It never renders with
-the user's own caches. It lists them before and after, and deletes its folders. LuxCore's log of each fill lands beside
+and to every render through `WSLENV` as `TEMP`, `TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`. On 0.13.0 it never renders with
+the user's own caches (0.14.0 or later: see the note at the top). It lists them before and after, and deletes its folders. LuxCore's log of each fill lands beside
 the report.
 
 Pass (per arm): no first render sends `preparing-gpu`, and each first `firstSample_s` is within 5 s of the second's.

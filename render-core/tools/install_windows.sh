@@ -1,34 +1,36 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 #
-# Install the Sunroom renderer on Windows from WSL (no admin rights, nothing system-wide): Python 3.13 embeddable,
-# the wheels of requirements.lock (hash-checked), the sunroom_render package with its config, and sunroom-render.cmd, all
-# under one folder; then the renderer's `prewarm` compiles and caches LuxCore's GPU kernels (about 2 min on a new PC).
+# Install the Sunroom renderer on Windows from WSL (no admin rights, nothing system-wide) by unpacking the renderer's
+# Windows zip (tools/build_zips.py: Python 3.13 embeddable, the wheels of requirements.lock, the sunroom_render package
+# with its config, and sunroom-render.cmd) into one folder; then the renderer's `prewarm` compiles and caches LuxCore's
+# GPU kernels (about 2 min on a new PC).
 #
-#   render-core/tools/install_windows.sh [--target DIR] [--no-prewarm]
+#   render-core/tools/install_windows.sh [--target DIR] [--no-prewarm] [--zip FILE]
 #
 #   --target DIR       install folder: a Windows path, %LOCALAPPDATA%\... or a WSL path on a Windows drive
 #                      (default %LOCALAPPDATA%\Sunroom\renderer)
 #   --no-prewarm       skip the GPU kernel pre-warm
+#   --zip FILE         the Windows zip to install, with its manifest beside it; without it the zip is first built from
+#                      this checkout, uncommitted changes included (build_zips.py --platform windows --dev, into
+#                      ~/.cache/sunroom-render/dev-build/)
 #
 # Result: DIR\sunroom-render.cmd (the plugin's renderer command) and DIR\python\python.exe. The Windows path of
 # python.exe is the only line on stdout; progress goes to stderr.
 #
-# The install is built next to the target (DIR.new) and moved into place only after it passed its smoke tests, so a
-# failed run leaves a previous install as it was. A renderer that is running holds files in DIR: the move then fails
-# with a message, and nothing is deleted. Safe to re-run.
+# The zip is checked against the SHA-256 of its manifest and unpacked next to the target (DIR.new), which is moved into
+# place only after it passed its smoke tests, so a failed run leaves a previous install as it was. A renderer that is
+# running holds files in DIR: the move then fails with a message, and nothing is deleted. Safe to re-run.
 set -euo pipefail
 
-PY_VERSION=3.13.17
-PY_ZIP="python-${PY_VERSION}-embed-amd64.zip"
-PY_URL="https://www.python.org/ftp/python/${PY_VERSION}/${PY_ZIP}"
-PY_SHA256=9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38   # Sigstore-verified (thomas@python.org)
 MARKER=.sunroom-staging   # in a folder this script is building: only such a folder is ever deleted as a leftover
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)    # render-core/
 repo=$(dirname "$here")
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/sunroom-render"
 target='%LOCALAPPDATA%\Sunroom\renderer'
 prewarm=1
+zip=
 
 log() { echo "install_windows: $*" >&2; }
 die() { log "error: $*"; exit 1; }
@@ -37,19 +39,23 @@ while [ $# -gt 0 ]; do
   case $1 in
     --target)     [ $# -ge 2 ] || die "--target needs a folder"; target=$2; shift 2 ;;
     --no-prewarm) prewarm=0; shift ;;
+    --zip)        [ $# -ge 2 ] || die "--zip needs a file"; zip=$2; shift 2 ;;
     -h|--help)    awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 
 # Everything this script runs, checked before anything is changed.
-for tool in curl unzip uv tar sha256sum awk wslpath cmd.exe powershell.exe; do
+for tool in python3 unzip sha256sum awk wslpath cmd.exe powershell.exe; do
   command -v "$tool" >/dev/null || die "$tool is not installed or not on PATH (WSL interop must be on for cmd.exe and powershell.exe)"
 done
-for file in "$here/requirements.lock" "$here/sunroom_render/__main__.py" "$repo/config/thresholds.json" \
-            "$repo/config/tunables.json"; do
-  [ -f "$file" ] || die "$file is missing: run this script from a complete checkout"
-done
+if [ -n "$zip" ]; then
+  [ -f "$zip" ] || die "$zip does not exist"
+  zip=$(realpath "$zip")
+else
+  builder="$here/.venv/bin/python"
+  [ -x "$builder" ] || die "$builder is missing: set up render-core/.venv, or pass --zip FILE"
+fi
 
 # %LOCALAPPDATA% as UTF-8 text: cmd.exe would answer in the console's OEM code page and mangle a non-ASCII user name.
 windows_localappdata() {
@@ -111,46 +117,40 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Download the embeddable Python (cached in the user's cache folder) and check it.
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/sunroom-render"
-mkdir -p "$cache"
-zip="$cache/$PY_ZIP"
-check_zip() { [ -f "$zip" ] && [ "$(sha256sum "$zip" | cut -d' ' -f1)" = "$PY_SHA256" ]; }
-if ! check_zip; then
-  log "downloading $PY_URL"
-  curl -fsSL -o "$zip.part" "$PY_URL"
-  mv "$zip.part" "$zip"
+# The Windows zip: the one given, or one built from this checkout (into a folder of its own, not render-core/dist/).
+# Its manifest beside it names the zip and its SHA-256.
+manifest_zip() {   # FOLDER [NAME]: "name sha256" of the Windows zip NAME (or the only one) in FOLDER's manifests
+  python3 -I -c '
+import json, sys
+from pathlib import Path
+folder, name = Path(sys.argv[1]), sys.argv[2]
+found = {(one["file"], one["sha256"]) for manifest in folder.glob("sunroom-renderer-*-manifest.json")
+         for one in json.loads(manifest.read_text(encoding="utf-8"))["zips"]
+         if one["platform"].startswith("windows") and (not name or one["file"] == name)}
+if len(found) != 1:
+    sys.exit(1)
+print(*found.pop())' "$1" "${2:-}"
+}
+if [ -z "$zip" ]; then
+  log "building the Windows zip (build_zips.py --platform windows --dev)"
+  manifest=$("$builder" "$here/tools/build_zips.py" --platform windows --dev --out "$cache/dev-build") \
+    || die "the zip could not be built"
+  read -r name _ < <(manifest_zip "$(dirname "$manifest")") || die "$manifest names no Windows zip"
+  zip="$(dirname "$manifest")/$name"
 fi
-check_zip || { rm -f "$zip"; die "SHA-256 of $PY_ZIP does not match $PY_SHA256; aborting"; }
-log "SHA-256 ok: $PY_ZIP"
+read -r _ expected < <(manifest_zip "$(dirname "$zip")" "$(basename "$zip")") \
+  || die "no manifest beside $zip names it as a Windows zip"
+[ "$(sha256sum "$zip" | cut -d' ' -f1)" = "$expected" ] \
+  || die "SHA-256 of $(basename "$zip") does not match its manifest ($expected); aborting"
+log "SHA-256 ok: $(basename "$zip")"
 
-# Build the install in DIR.new.
+# Unpack the zip's renderer/ folder into DIR.new.
 mkdir "$new"
 : > "$new/$MARKER"
-unzip -q "$zip" -d "$new/python"
-
-# Enable site-packages: python313._pth switches off the registry, PYTHONPATH and `site`, and with them the
-# working directory as a source of modules, so the package must be on the paths of the ._pth file itself.
-pth="$new/python/python313._pth"
-[ -f "$pth" ] || die "python313._pth missing in $new/python"
-[ -z "$(tail -c1 "$pth")" ] || printf '\r\n' >> "$pth"
-printf 'Lib\\site-packages\r\nimport site\r\n' >> "$pth"
-
-# Wheels for Windows, installed from Linux: the versions of requirements.lock, each checked against its hashes.
-mkdir -p "$site"
-log "installing the wheels of requirements.lock into $site"
-uv pip install --quiet --python-platform x86_64-pc-windows-msvc --python-version 3.13 \
-  --link-mode copy --target "$site" --require-hashes --only-binary :all: -r "$here/requirements.lock" >&2
-
-# The renderer: the package into site-packages, and the config files next to the schema in its data/ folder (they win
-# over the repo's config/, which an install does not have: ruling R2).
-log "installing the sunroom_render package"
-tar -C "$here" --exclude=__pycache__ -cf - sunroom_render | tar -C "$site" -xf -
-mkdir -p "$site/sunroom_render/data"
-cp "$repo/config/thresholds.json" "$repo/config/tunables.json" "$site/sunroom_render/data/"
-
-# The plugin's command (design section 6.1). %~dp0 is the folder of the .cmd, so the install can be moved.
-printf '@"%%~dp0python\\python.exe" -X utf8 -m sunroom_render %%*\r\n' > "$new/sunroom-render.cmd"
+log "unpacking into $new"
+unzip -q "$zip" 'renderer/*' -d "$new"
+(shopt -s dotglob && mv "$new/renderer"/* "$new/")
+rmdir "$new/renderer"
 
 # Smoke tests on the staged install, from a working directory that is not part of it. Python imports its packages
 # and finds the renderer in its own site-packages; then the plugin's own command starts the renderer, which must say
@@ -163,8 +163,16 @@ assert "site-packages" in sunroom_render.__file__, sunroom_render.__file__') >&2
   || die "the installed runtime fails to import its packages and the renderer"
 log "starting sunroom-render.cmd as the plugin does"
 errors=$(mktemp)
-hello=$(cd "$parent" && printf '{"type": "bye"}\n' | cmd.exe /c call "$(wslpath -w "$new/sunroom-render.cmd")" 2>"$errors") \
-  || { cat "$errors" >&2; rm -f "$errors"; die "sunroom-render.cmd did not start the renderer and end it on bye"; }
+command_path=$(wslpath -w "$new/sunroom-render.cmd")
+if ! hello=$(cd "$parent" && printf '{"type": "bye"}\n' | cmd.exe /c call "$command_path" 2>"$errors"); then
+  # cmd.exe works in the console's code page: a path it cannot take is tried with python.exe itself (spike S6)
+  printf '%s' "$command_path" | LC_ALL=C grep -q '[^ -~]' \
+    || { cat "$errors" >&2; rm -f "$errors"; die "sunroom-render.cmd did not start the renderer and end it on bye"; }
+  cat "$errors" >&2
+  log "warning: cmd.exe did not run sunroom-render.cmd on this non-ASCII path; starting python.exe directly"
+  hello=$(cd "$parent" && printf '{"type": "bye"}\n' | "$exe" -X utf8 -m sunroom_render 2>"$errors") \
+    || { cat "$errors" >&2; rm -f "$errors"; die "python.exe did not start the renderer and end it on bye"; }
+fi
 rm -f "$errors"
 hello=${hello%$'\r'}
 [[ $hello == '{"type": "hello", "protocol": 1,'* ]] || die "sunroom-render.cmd answered something else than hello: $hello"

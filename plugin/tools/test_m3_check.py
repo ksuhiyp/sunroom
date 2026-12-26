@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -206,3 +207,71 @@ def test_driver_fail_runs_the_out_of_memory_class_alone_with_the_check_off(monke
     assert m3_check.main(["--driver-fail"]) == 0
     assert ran == [("OutOfMemoryWinTest", {"sunroom.vramHog": "C:\\hog", "sunroom.vramCheckOff": "true"})]
     assert json.loads(capsys.readouterr().out)["ok"] is True
+
+
+# ---- --cold: the Sunroom kernel cache (AC-04-3), on recorded folder listings ----
+
+FILLED = {"cuda_kernel_cache/a.bin": [6_000_000, 1]}
+
+
+def cold(tmp_path, monkeypatch, *, under_kernel_cache=FILLED, under_temp=None, sunroom_after=None):
+    """cold_check with recorded listings: what LuxCore left under the empty kernel-cache and TEMP folders, and the
+    user's Sunroom kernel cache before and after. Returns the report, the problems and each render's variables."""
+    user_temp, sunroom_cache = tmp_path / "usertemp", tmp_path / "sunroom-cache"
+    sunroom_listings = [FILLED, FILLED if sunroom_after is None else sunroom_after]
+    passed = []
+
+    def listing(folder):
+        if folder == sunroom_cache:
+            return sunroom_listings.pop(0)
+        if folder.name != "luxcorerender.org":
+            return {}
+        if folder.parent == user_temp:
+            return FILLED
+        return under_temp if folder.parent.name == "temp" else under_kernel_cache
+
+    def timed_render(renderer, scene_json, limit_s, keep, variables):
+        assert Path(variables["SUNROOM_KERNEL_CACHE"]).is_dir()
+        passed.append(dict(variables))
+        phases = ["preparing-gpu"] if len(passed) == 1 else []
+        return {"status": "done", "device": "gpu", "samples": 64, "finalPngMax": 255, "phases": phases,
+                "firstFrame_at_s": 130.0, "preparingGpuToFirstFrame_s": 120.0}
+
+    monkeypatch.setattr(m3_check, "renderers_running", lambda local: [])
+    monkeypatch.setattr(m3_check, "powershell", lambda command: "U:\\usertemp")
+    monkeypatch.setattr(m3_check, "wsl_path",
+                        lambda path: user_temp if path == "U:\\usertemp" else sunroom_cache
+                        if path == "C:\\local\\Sunroom\\cache\\luxcore" else Path(path))
+    monkeypatch.setattr(m3_check, "windows_path", str)
+    monkeypatch.setattr(m3_check.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0, stderr=""))
+    monkeypatch.setattr(m3_check, "listing", listing)
+    monkeypatch.setattr(m3_check, "timed_render", timed_render)
+    problems = []
+    report = m3_check.cold_check("C:\\local", "renderer.cmd", tmp_path / "jobs", 600, problems)
+    return report, problems, passed
+
+
+def test_AC_04_3_cold_points_the_kernel_cache_variable_at_a_non_ascii_folder(tmp_path, monkeypatch):
+    report, problems, passed = cold(tmp_path, monkeypatch)
+    assert problems == []
+    assert len(passed) == 2 and passed[0] == passed[1]
+    assert {"SUNROOM_KERNEL_CACHE", "OPTIX_CACHE_PATH", "CUDA_CACHE_PATH", "TEMP", "TMP"} == set(passed[0])
+    assert not Path(passed[0]["SUNROOM_KERNEL_CACHE"]).name.isascii()
+    assert report["userCacheUnchanged"] is True and report["cachesDeleted"] is True
+
+
+def test_AC_04_3_a_cache_under_temp_is_a_problem(tmp_path, monkeypatch):
+    problems = cold(tmp_path, monkeypatch, under_temp=FILLED)[1]
+    assert len(problems) == 1 and "under the empty TEMP" in problems[0], problems
+
+
+def test_AC_04_3_no_cache_under_the_kernel_cache_folder_is_a_problem(tmp_path, monkeypatch):
+    problems = cold(tmp_path, monkeypatch, under_kernel_cache=None)[1]
+    assert len(problems) == 1 and "no cache under the empty SUNROOM_KERNEL_CACHE" in problems[0], problems
+
+
+def test_AC_04_3_a_changed_sunroom_cache_is_a_problem(tmp_path, monkeypatch):
+    changed = {"cuda_kernel_cache/a.bin": [6_000_000, 2]}
+    report, problems, _ = cold(tmp_path, monkeypatch, sunroom_after=changed)
+    assert len(problems) == 1 and "sunroom-cache" in problems[0], problems
+    assert report["userCacheUnchanged"] is False

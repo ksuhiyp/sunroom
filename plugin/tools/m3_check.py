@@ -18,11 +18,13 @@ of Phase 2 (AC-40-1, AC-40-2, AC-22-2).
    ``plugin/build/windows-out``.
 3. ``--cold`` (AC-04-3, ruling R-T7c): a true first run, M1's method. The fixture room
    (render-core/tests/fixturegen.py, 1024 x 768) is written into ``...\\jobs\\m3-cold\\`` and rendered twice with the
-   CLI renderer, timed from its output, both renders with ``TEMP``/``TMP``, ``OPTIX_CACHE_PATH`` and
-   ``CUDA_CACHE_PATH`` pointing at new empty folders ``m3-cold\\cache-<time>\\temp``, ``optix``, ``cuda`` (passed
-   through ``WSLENV``): a cold render (``preparing-gpu`` while LuxCore, OptiX and CUDA compile, about 2 minutes that
-   cannot be interrupted, then the first frame) and a warm one on the now filled folders, which are deleted
-   afterwards. The user's own caches are never touched: ``%TEMP%\\luxcorerender.org`` is listed before and after
+   CLI renderer, timed from its output, both renders with ``SUNROOM_KERNEL_CACHE``, ``OPTIX_CACHE_PATH``,
+   ``CUDA_CACHE_PATH`` and ``TEMP``/``TMP`` pointing at new empty folders ``m3-cold\\cache-<time>\\luxcore é Ω``,
+   ``optix``, ``cuda``, ``temp`` (passed through ``WSLENV``): a cold render (``preparing-gpu`` while LuxCore, OptiX
+   and CUDA compile, about 2 minutes that cannot be interrupted, then the first frame) and a warm one on the now
+   filled folders, which are deleted afterwards. LuxCore's cache (``luxcorerender.org``) must be under the
+   ``SUNROOM_KERNEL_CACHE`` folder and none under ``TEMP``. The user's own caches are never touched:
+   ``%LOCALAPPDATA%\\Sunroom\\cache\\luxcore`` and ``%TEMP%\\luxcorerender.org`` are listed before and after
    (paths, sizes, modification times), and a change is a failure. Refused while a renderer runs from the install.
 4. ``--golden`` (M5, the gate pack; AC-40-1, AC-40-2) runs ``GoldenRenderWinTest`` instead of steps 1 to 3: every
    ``required`` home of ``golden/scenes.json`` read with SH3D's ``HomeFileRecorder`` and rendered through GPU Photo's
@@ -93,9 +95,12 @@ THRESHOLD_IDS = ("TH-02", "TH-03", "TH-04", "TH-05", "TH-06", "TH-24")
 OUT_OF_MEMORY_OUTCOMES = ("out-of-memory", "crashed", "fitted")  # AC-09-2 passes
 COLD_JOB = "m3-cold"
 COLD_SCENE = "room.sh3d_render.json"
-USER_CACHE = "luxcorerender.org"  # LuxCore's kernel caches in %TEMP% (cuda_kernel_cache, ocl_kernel_cache)
-# The renderer's caches for --cold, by environment variable: LuxCore's (under TEMP), OptiX's, the CUDA driver's
-CACHE_VARIABLES = {"TEMP": "temp", "TMP": "temp", "OPTIX_CACHE_PATH": "optix", "CUDA_CACHE_PATH": "cuda"}
+USER_CACHE = "luxcorerender.org"  # LuxCore's kernel caches (cuda_kernel_cache, ocl_kernel_cache) in its cache folder
+SUNROOM_CACHE = "\\Sunroom\\cache\\luxcore"  # the renderer's kernel cache under %LOCALAPPDATA% (renderer 0.14.0)
+# The renderer's caches for --cold, by environment variable: LuxCore's (a non-ASCII folder), OptiX's, the CUDA driver's,
+# and TEMP, where LuxCore kept its cache before 0.14.0 and must now keep none
+CACHE_VARIABLES = {"SUNROOM_KERNEL_CACHE": "luxcore é Ω", "OPTIX_CACHE_PATH": "optix", "CUDA_CACHE_PATH": "cuda",
+                   "TEMP": "temp", "TMP": "temp"}
 CLASS_TIMEOUT_S = 1800  # the tool's own limit on one class's run; the longest takes a few minutes
 RENDER_SLACK_S = 300  # on top of TH-03 for the cold render, and the limit of the warm one
 
@@ -295,9 +300,10 @@ def cold_check(local, renderer, jobs, th03_s, problems):
     if running:
         problems.append("--cold: a renderer runs from the install (process %s): not run" % ", ".join(running))
         return report
-    user_cache = wsl_path(powershell("[Console]::Out.Write($env:TEMP)")) / USER_CACHE
-    before = listing(user_cache)
-    report.update({"userCache": windows_path(user_cache), "userCacheBefore": before})
+    user_caches = {windows_path(cache): cache for cache in (
+        wsl_path(local + SUNROOM_CACHE), wsl_path(powershell("[Console]::Out.Write($env:TEMP)")) / USER_CACHE)}
+    before = {name: listing(cache) for name, cache in user_caches.items()}
+    report["userCachesBefore"] = before
 
     folder = jobs / COLD_JOB
     shutil.rmtree(folder, ignore_errors=True)  # m3_check's own folder: the fixture and an earlier run's caches
@@ -323,7 +329,10 @@ def cold_check(local, renderer, jobs, th03_s, problems):
                                             variables)
         report["filesInTheEmptyCaches"] = {sub: len(listing(caches / sub) or {})
                                            for sub in sorted(set(CACHE_VARIABLES.values()))}
-        report["luxcoreCacheInTheEmptyTemp"] = sorted(listing(caches / "temp" / USER_CACHE) or {})
+        for key, variable in (("luxcoreCacheInTheKernelCache", "SUNROOM_KERNEL_CACHE"),
+                              ("luxcoreCacheInTheEmptyTemp", "TEMP")):
+            found = listing(caches / CACHE_VARIABLES[variable] / USER_CACHE)
+            report[key] = None if found is None else sorted(found)
         log("--cold: warm render on the same caches")
         report["warmRender"] = timed_render(renderer, scene_json, RENDER_SLACK_S, KEPT / "cold" / "warm", variables)
     except Exception as error:  # the folders go whatever happened; the failure is reported
@@ -335,14 +344,18 @@ def cold_check(local, renderer, jobs, th03_s, problems):
                 break
             time.sleep(1)
         report["cachesDeleted"] = not caches.exists()
-    after = listing(user_cache)
+    after = {name: listing(cache) for name, cache in user_caches.items()}
     report["userCacheUnchanged"] = after == before
     if not report["cachesDeleted"]:
         problems.append("--cold: could not delete %s" % windows_path(caches))
-    if not report["userCacheUnchanged"]:
-        problems.append("--cold: the user's cache %s changed: before %s, after %s" % (report["userCache"], before, after))
-    if "luxcoreCacheInTheEmptyTemp" in report and not report["luxcoreCacheInTheEmptyTemp"]:
-        problems.append("--cold: LuxCore wrote no cache under the empty TEMP: the renderer did not get the variables")
+    for name in user_caches:
+        if after[name] != before[name]:
+            problems.append("--cold: the user's cache %s changed: before %s, after %s" % (name, before[name], after[name]))
+    if "luxcoreCacheInTheKernelCache" in report and not report["luxcoreCacheInTheKernelCache"]:
+        problems.append("--cold: LuxCore wrote no cache under the empty SUNROOM_KERNEL_CACHE folder: "
+                        "the renderer did not use it")
+    if report.get("luxcoreCacheInTheEmptyTemp") is not None:
+        problems.append("--cold: LuxCore wrote a cache under the empty TEMP, not only under SUNROOM_KERNEL_CACHE")
 
     if "coldRender" in report and "warmRender" in report:
         report["summary"] = cold_verdict(report["coldRender"], report["warmRender"], th03_s, problems)

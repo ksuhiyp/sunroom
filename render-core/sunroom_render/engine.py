@@ -132,7 +132,8 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import devices, lenses, mirror_view, sky_colour, sky_factors, tone, vram_check, white_point
+from sunroom_render import (devices, kernel_cache, lenses, mirror_view, sky_colour, sky_factors, tone, vram_check,
+                            white_point)
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -558,6 +559,7 @@ class RenderJob:
                 devices.log_sink(partial(self._log, log)):
             if self._config.overrides:  # `render --tunables`: a log that says which settings were not the file's (BL-135)
                 self._log(log, "tunables overrides: " + json.dumps(self._config.overrides, sort_keys=True))
+            self._log(log, f"kernel cache: {kernel_cache.current().folder}")  # for a support file (P3-4 §5.4)
             if self.req.seed is not None:
                 self._log(log, f"seed: {self.req.seed}")
             if self.req.light_groups:

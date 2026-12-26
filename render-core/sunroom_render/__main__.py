@@ -27,6 +27,9 @@ own light (`picture`, the default) or LuxCore's sun and sky2 behind the picture'
 fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
 (the renderer reuses a loaded scene only for an equal fingerprint). A package that cannot be read prints an `error`
 line, as a job would end, and exits with code 1. It needs no GPU and never initialises LuxCore.
+
+Every other way of starting (renderer 0.14.0) first places LuxCore's kernel cache (kernel_cache.place) and writes one
+line to stderr naming the folder.
 """
 import argparse
 import json
@@ -36,6 +39,12 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
+
+from sunroom_render import __version__, kernel_cache
+
+# Before any import below loads pyluxcore: on Windows LuxCore's kernel cache goes where TMP and TEMP say (P3-4 §5.4)
+if __name__ == "__main__" and kernel_cache.wanted(sys.argv[1:]):
+    print(kernel_cache.startup_line(kernel_cache.place(), __version__), file=sys.stderr, flush=True)
 
 from sunroom_render import devices, protocol
 from sunroom_render.config import load_config, load_overrides, merge_overrides

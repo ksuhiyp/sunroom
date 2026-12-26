@@ -759,11 +759,22 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 
 ## 9. Machine facts
 
-- **Kernel cache.** LuxCore's GPU kernel cache lives in `%TEMP%\luxcorerender.org\cuda_kernel_cache\`
-  (5 PTX files, 6.2 MB for 2.10.1). `HasCachedKernels()`, and so `preparing-gpu`, also depends on LuxCore's
-  0-byte entry `%TEMP%\luxcorerender.org\ocl_kernel_cache\LUXCORE_2_10_1\<hash>.ck`, not only on the PTX
+- **Kernel cache.** Since renderer 0.14.0, on Windows LuxCore's GPU kernel cache lives in
+  `%LOCALAPPDATA%\Sunroom\cache\luxcore\luxcorerender.org\cuda_kernel_cache\` (before, under `%TEMP%`; an old
+  `%TEMP%\luxcorerender.org` is left where it is). At start, before `pyluxcore` loads, the renderer sets its own
+  process's `TMP` and `TEMP` to that folder. It writes one line to stderr (`renderer-stderr.log`), `sunroom_render
+  <version>: kernel cache <folder>`, and each job's `renderer.log` has `kernel cache: <folder>`. On Linux nothing
+  changes (`$HOME/.config/luxcorerender.org/`).
+- **`SUNROOM_KERNEL_CACHE`** (Windows only, for tools and tests): the folder to use in place of the default, so a cold
+  run can point it at a new empty one. When neither it nor `LOCALAPPDATA` is set, or the folder cannot be made or
+  written, `TMP`/`TEMP` stay as they were, the stderr line ends `; not placed: <why>`, and the renderer renders with
+  the cache in `%TEMP%`, as before.
+- **What the cache holds** (5 PTX files, 6.2 MB for 2.10.1). `HasCachedKernels()`, and so `preparing-gpu`,
+  also depends on LuxCore's
+  0-byte entry `<cache>\luxcorerender.org\ocl_kernel_cache\LUXCORE_2_10_1\<hash>.ck`, not only on the PTX
   files: with the `.ck` there and the PTX files gone, no `preparing-gpu` is sent and the PTX files are rebuilt
-  in about 11 s. A Temp clean-up (Storage Sense) can make the next GPU render cold: 126.7 s in the pre-warm
+  in about 11 s. A cache that is gone makes the next GPU render cold (before 0.14.0 a Temp clean-up, Storage Sense,
+  could empty it): 126.7 s in the pre-warm
   measurement, uninterruptible, announced by `preparing-gpu`; the time halt starts after it (§5.1). TH-03 allows
   10 min. The installer pre-warms once; one warm-up covers 30 combinations of 5 fixture variants, 3 presets and
   denoise on or off.

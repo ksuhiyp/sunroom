@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sunroom-render"
-version = "0.13.0"
+version = "0.14.0"
 description = "Sunroom renderer: renders Sweet Home 3D scene-contract packages with LuxCore"
 requires-python = ">=3.13"
 dependencies = [

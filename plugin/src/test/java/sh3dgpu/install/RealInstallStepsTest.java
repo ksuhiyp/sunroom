@@ -326,6 +326,7 @@ class RealInstallStepsTest {
 
   @Test
   void the_space_needed_is_the_download_the_unpacked_size_and_a_margin() throws IOException {
+    assertEquals(100_000_000L, RealInstallSteps.SPACE_MARGIN_BYTES, "100 MB, spec §5.4");
     RendererPin pin = TinyRendererZip.pin(zip, V);
     long all = served.length + pin.zip(Platform.current()).unpackedSize() + RealInstallSteps.SPACE_MARGIN_BYTES;
     new RendererInstaller(steps(folder -> 5L, 500), Runnable::run).install(events);

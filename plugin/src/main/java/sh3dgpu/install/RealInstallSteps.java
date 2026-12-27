@@ -41,8 +41,8 @@ import sh3dgpu.sidecar.RendererMessages;
  * only across the swap: another SH3D's renderer start waits for it.
  */
 public final class RealInstallSteps implements InstallSteps {
-  /** Free space asked beyond the download and the unpacked files. */
-  public static final long SPACE_MARGIN_BYTES = 100L * 1024 * 1024;
+  /** Free space asked beyond the download and the unpacked files: 100 MB (spec §5.4). */
+  public static final long SPACE_MARGIN_BYTES = 100_000_000L;
   /** How long {@code renderer.new} has to say {@code hello} (spec §5.4 step 4). */
   public static final long SMOKE_HELLO_TIMEOUT_MS = 60_000;
 

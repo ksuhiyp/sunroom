@@ -18,7 +18,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.ResourceBundle;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +25,7 @@ import java.util.function.LongSupplier;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
+import sh3dgpu.install.RendererSetup;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.PluginLog;
@@ -37,7 +37,9 @@ import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
+import sh3dgpu.sidecar.RendererUnavailableException;
 
 /**
  * Renders a home's saved points of view one after another, each into an image file of one folder (design P3-2
@@ -87,8 +89,8 @@ public final class PointsOfViewController {
    */
   public static final List<String> LABEL_KEYS = labelKeys();
 
-  /** As GPU Photo: the renderer picks the device, and the final image is denoised. */
-  private static final String DEVICE = "auto";
+  /** As GPU Photo: GPU only (BL-232), and the final image is denoised. */
+  private static final String DEVICE = "gpu";
   private static final boolean DENOISE = true;
   /** Between the names of the views not rendered. */
   private static final String NAME_SEPARATOR = ", ";
@@ -97,6 +99,8 @@ public final class PointsOfViewController {
   private final String applicationVersion;
   private final String pluginVersion;
   private final Renderer renderer;
+  private final ReadinessCheck readinessCheck;
+  private final RendererSetup setup;
   private final ExportConfig config;
   private final SceneExport export;
   private final JobFolders jobs;
@@ -117,8 +121,8 @@ public final class PointsOfViewController {
   private boolean closed;
   /** The renderer's hello; null until it comes, and when it failed. */
   private Hello hello;
-  /** Why the renderer cannot be used, or null. */
-  private String unavailable;
+  /** Whether the renderer is ready, and what is offered when it is not; Render… needs it READY, as GPU Photo's. */
+  private RendererReadiness readiness = RendererReadiness.checking();
   /** The batch from Render… to its end, or null. */
   private Batch batch;
   /** The other job or batch that holds the renderer, or null; always null while a batch runs here. */
@@ -148,6 +152,8 @@ public final class PointsOfViewController {
    * @param applicationVersion SH3D's version, for the packages' {@code source}
    * @param pluginVersion Sunroom's version, for the packages' {@code source}
    * @param renderer the renderer shared by every home
+   * @param setup the renderer's setup ({@link RendererSetup#session()}): its GPU check, its pin and its installs;
+   *     over {@code renderer}
    * @param export writes a scene package ({@code SceneExporter::export})
    * @param jobs creates and prunes the job folders
    * @param ui runs a task on the Swing event thread ({@code EventQueue::invokeLater})
@@ -163,7 +169,7 @@ public final class PointsOfViewController {
    * @param view what shows the state
    */
   public PointsOfViewController(Home home, String applicationVersion, String pluginVersion, Renderer renderer,
-                                SceneExport export, JobFolders jobs, Executor ui, Executor worker,
+                                RendererSetup setup, SceneExport export, JobFolders jobs, Executor ui, Executor worker,
                                 LongSupplier nanoClock, ExportConfig config, ResourceBundle labels,
                                 ImageWriter writer, PointsOfViewView view) {
     this.home = Objects.requireNonNull(home, "home");
@@ -180,6 +186,8 @@ public final class PointsOfViewController {
     this.texts = new RenderTexts(labels);
     this.writer = Objects.requireNonNull(writer, "writer");
     this.view = Objects.requireNonNull(view, "view");
+    this.readinessCheck = new ReadinessCheck(renderer, setup, ui, worker, this::readinessDecided);
+    this.setup = setup;
   }
 
   /**
@@ -208,7 +216,10 @@ public final class PointsOfViewController {
 
   // ---- what the window calls, on the event thread ----
 
-  /** Shows the first state; listens for other jobs taking the renderer and asks it for its {@code hello}. Once. */
+  /**
+   * Shows the first state; listens for other jobs taking the renderer and for installs, and checks whether the
+   * renderer is ready, as GPU Photo does ({@link ReadinessCheck}). Once.
+   */
   public void open() {
     if (opened || closed) {
       return;
@@ -216,16 +227,7 @@ public final class PointsOfViewController {
     opened = true;
     renderer.addBusyListener(busyListener);
     busyElsewhere = renderer.busyOwner();
-    show();
-    CompletableFuture<Hello> answer;
-    try {
-      answer = renderer.hello();
-    } catch (RuntimeException failure) {
-      answer = new CompletableFuture<Hello>();
-      answer.completeExceptionally(failure);
-    }
-    // Runs on a renderer thread, or here if the hello is already known: either way, only posts.
-    answer.whenComplete((received, failure) -> post(() -> helloArrived(received, failure)));
+    readinessCheck.start();   // shows CHECKING, or INSTALLING, at once
   }
 
   /**
@@ -312,6 +314,11 @@ public final class PointsOfViewController {
     message = null;
     error = false;
     startView(started);
+  }
+
+  /** The renderer's setup, for the window's Install renderer… button. */
+  RendererSetup setup() {
+    return setup;
   }
 
   /**
@@ -426,6 +433,7 @@ public final class PointsOfViewController {
     }
     closed = true;
     renderer.removeBusyListener(busyListener);
+    readinessCheck.close();
     if (batch != null && !batch.stopRequested) {
       requestStop(batch);
     }
@@ -433,27 +441,20 @@ public final class PointsOfViewController {
 
   // ---- on the event thread: the renderer's hello and the slot ----
 
-  private void helloArrived(Hello received, Throwable failure) {
+  /** The renderer's readiness was decided, as in GPU Photo: the device line, the message and Render… follow it. */
+  private void readinessDecided(RendererReadiness decided) {
     if (closed) {
       return;
     }
-    String why = texts.unavailable(received, failure);
-    if (failure != null || received == null) {
-      unavailable = why;
-      message = text(Key.UNAVAILABLE, unavailable);
-      error = true;
-    } else if (why != null) {   // older than GpuPhotoController.MIN_RENDERER
-      hello = received;   // the device line still names the GPU
-      unavailable = why;
-      message = unavailable;
-      error = true;
+    readiness = decided;
+    hello = decided.hello();
+    if (decided.state() == RendererReadiness.State.READY) {
+      message = hello.notes().isEmpty() ? null
+          : text(Key.NOTES, String.join(RenderTexts.NOTE_SEPARATOR, hello.notes()));
+      error = false;
     } else {
-      hello = received;
-      if (!received.gpuAvailable()) {
-        message = text(Key.NO_GPU);
-      } else if (!received.notes().isEmpty()) {
-        message = text(Key.NOTES, String.join(RenderTexts.NOTE_SEPARATOR, received.notes()));
-      }
+      message = texts.readinessMessage(decided, Key.NO_GPU, Key.UNAVAILABLE);
+      error = decided.error();
     }
     show();
   }
@@ -705,7 +706,7 @@ public final class PointsOfViewController {
         endBatch(Key.STOPPED, texts.finishTimeout(), false);
         break;
       case ERROR:
-        viewFailed(job, texts.rendererError(outcome.error()));
+        rendererError(job, outcome.error());
         break;
       default: // CRASHED: the next view's job starts the renderer again
         viewFailed(job, texts.crashed());
@@ -768,19 +769,33 @@ public final class PointsOfViewController {
     }
   }
 
+  /**
+   * The renderer said why the view's job failed: the view is skipped; {@code no-device} and {@code driver-too-old}
+   * leave no usable GPU, so the batch ends there, and Render… stays off, as in GPU Photo.
+   */
+  private void rendererError(ViewJob job, RendererError error) {
+    RendererReadiness decided = RendererReadiness.ofRendererError(error);
+    if (decided == null) {
+      viewFailed(job, texts.rendererError(error));
+    } else {
+      readiness = decided;
+      endBatch(Key.FAILED, notRendered(texts.rendererError(error)), true);
+    }
+  }
+
   /** The renderer cannot be started: the batch ends, and Render… stays off, as in GPU Photo. */
   private void renderUnavailable(ViewJob job, Reason why) {
     if (!job.isCurrent()) {
       return;
     }
-    unavailable = texts.why(why);
-    endBatch(Key.FAILED, notRendered(unavailable), true);
+    readiness = RendererReadiness.ofFailure(new RendererUnavailableException(why), renderer.command());
+    endBatch(Key.FAILED, notRendered(texts.why(why)), true);
   }
 
   // ---- state ----
 
   private boolean renderEnabled() {
-    return !closed && hello != null && unavailable == null && batch == null && busyElsewhere == null;
+    return !closed && readiness.state() == RendererReadiness.State.READY && batch == null && busyElsewhere == null;
   }
 
   /**
@@ -794,7 +809,8 @@ public final class PointsOfViewController {
     try {
       boolean running = batch != null;
       view.show(new BatchState(deviceLine(), renderEnabled(), running && !batch.stopRequested, running, statusLine(),
-          progress, running ? elapsed(batch) : endElapsed, samples, image, message, error, folder));
+          progress, running ? elapsed(batch) : endElapsed, samples, image, message, error, folder,
+          readiness.offer()));
     } catch (RuntimeException | Error failure) {
       if (!showFailureLogged) {
         showFailureLogged = true;
@@ -804,7 +820,7 @@ public final class PointsOfViewController {
   }
 
   private String deviceLine() {
-    return hello == null && unavailable != null ? texts.noRenderer() : texts.deviceLine(hello);
+    return texts.deviceLine(readiness);
   }
 
   private String statusLine() {

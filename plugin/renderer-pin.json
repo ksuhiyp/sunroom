@@ -1,0 +1,32 @@
+{
+  "pin": 1,
+  "renderer": "0.15.0",
+  "minDriver": {
+    "windows": "570.65",
+    "linux": "570.26"
+  },
+  "release": "https://github.com/ksuhiyp/sunroom/releases/tag/v0.8.0",
+  "zips": {
+    "windows-x64": {
+      "file": "sunroom-renderer-0.15.0-windows-x64.zip",
+      "url": "https://github.com/ksuhiyp/sunroom/releases/download/v0.8.0/sunroom-renderer-0.15.0-windows-x64.zip",
+      "size": 167390485,
+      "sha256": "485a0b5d13bae963b9c24b11a09e7fe93d693ff18fc54255a1e423a3068ddec8",
+      "unpackedSize": 359532907,
+      "files": 1314,
+      "executables": []
+    },
+    "linux-x86_64": {
+      "file": "sunroom-renderer-0.15.0-linux-x86_64.zip",
+      "url": "https://github.com/ksuhiyp/sunroom/releases/download/v0.8.0/sunroom-renderer-0.15.0-linux-x86_64.zip",
+      "size": 231269188,
+      "sha256": "ab22c229653882b0afee708f191c750da187612c459b383c0139072d76cb9b9b",
+      "unpackedSize": 561444304,
+      "files": 3945,
+      "executables": [
+        "renderer/python/bin/python3",
+        "renderer/sunroom-render"
+      ]
+    }
+  }
+}

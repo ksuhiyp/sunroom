@@ -114,6 +114,21 @@ class SunroomFoldersTest {
         SunroomFolders.rendererRoot(none, "/home/me"));
   }
 
+  @Test
+  void theInstallRootPropertyReplacesSunroomsFolderForTheRendererOnlyWhenSet() {
+    Map<String, String> environment = Collections.singletonMap("LOCALAPPDATA", LOCAL_APP_DATA);
+    Path other = parent.resolve("install").toAbsolutePath();
+    Path root = Paths.get(LOCAL_APP_DATA, "Sunroom");
+
+    assertEquals(root, SunroomFolders.installRoot(environment, "/home/me", null));
+    assertEquals(root, SunroomFolders.installRoot(environment, "/home/me", ""));
+    assertEquals(other, SunroomFolders.installRoot(environment, "/home/me", other.toString()));
+    assertEquals(Paths.get("relative").toAbsolutePath(),
+        SunroomFolders.installRoot(environment, "/home/me", "relative"));
+    assertEquals(other.resolve("renderer"),
+        SunroomFolders.rendererRoot(environment, "/home/me", other.toString()));
+  }
+
   /**
    * The Windows tests set {@code -Dsunroom.jobs} to their own output folder (tools/windows_test.sh), so GPU Photo…
    * driven by a test never writes into, nor prunes, the user's {@code <Sunroom>/jobs} (Plan 1 backlog, 19 Nov).

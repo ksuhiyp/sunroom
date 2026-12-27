@@ -50,6 +50,11 @@ class Probe:
     # leave it out (vram_check.check's `own_mb`); 0 on the reference card
     vram_own_mb: int = 0
 
+    @property
+    def driver(self) -> str | None:
+        """The NVIDIA driver version; None without a CUDA GPU or when nvidia-smi could not be asked."""
+        return self.devices[0].driver if self.devices else None
+
 
 def luxcore_log(message: str, _lock: threading.Lock = _log_lock) -> None:
     """LuxCore's log handler. A named module-level function: an inline lambda crashes pyluxcore at exit. It never

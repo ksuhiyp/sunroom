@@ -19,10 +19,11 @@ public final class BatchState {
   private final String message;
   private final boolean error;
   private final Path folder;
+  private final RendererReadiness.Offer offer;
 
   BatchState(String deviceLine, boolean renderEnabled, boolean stopEnabled, boolean running, String statusLine,
              int progress, String elapsed, String samples, BufferedImage image, String message, boolean error,
-             Path folder) {
+             Path folder, RendererReadiness.Offer offer) {
     this.deviceLine = deviceLine;
     this.renderEnabled = renderEnabled;
     this.stopEnabled = stopEnabled;
@@ -35,9 +36,10 @@ public final class BatchState {
     this.message = message;
     this.error = error;
     this.folder = folder;
+    this.offer = offer;
   }
 
-  /** The GPU, its memory, the driver and LuxCore, or the CPU and why, as GPU Photo's. */
+  /** The GPU, its memory, the driver and LuxCore, or that there is no GPU renderer, as GPU Photo's. */
   public String deviceLine() {
     return deviceLine;
   }
@@ -98,5 +100,10 @@ public final class BatchState {
   /** The folder of the last batch, for Open folder; null before the first batch. */
   public Path folder() {
     return folder;
+  }
+
+  /** What the window offers to do about the renderer, as GPU Photo's ({@link ViewState#offer()}). Never null. */
+  public RendererReadiness.Offer offer() {
+    return offer;
   }
 }

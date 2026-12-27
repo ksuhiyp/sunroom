@@ -76,6 +76,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import sh3dgpu.install.RendererSetup;
+import java.util.Arrays;
+import sh3dgpu.WinTestKit;
 import sh3dgpu.WinTestKit.JobRecorder;
 import sh3dgpu.WinTestKit.SpyRenderer;
 import sh3dgpu.WinTestKit.TestApplication;
@@ -91,6 +94,7 @@ import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererClient;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
@@ -122,6 +126,8 @@ class GpuPhotoDialogWinTest {
   /** Slack on TH-05 for the client's own bookkeeping after the renderer's done (as Task 7's "TH-05 + 1 s"). */
   private static final double STOP_SLACK_S = 1.0;
   private static final long POLL_MS = 10;
+  /** The limit on what a scripted renderer and installer do. */
+  private static final long SCRIPTED_LIMIT_S = 30;
   /** How a job folder of a home never saved starts ({@link SunroomFolders#folderName}): this class's homes. */
   private static final String UNSAVED_HOME_JOB = "home-";
 
@@ -139,14 +145,158 @@ class GpuPhotoDialogWinTest {
     assertTrue(hello.gpuAvailable(), "this test machine has a CUDA GPU: " + hello.notes());
   }
 
+  /** The fake install steps of a test of the install states, or null. */
+  private InstallFakes.Steps steps;
+
   @AfterEach
   void closeTheDialog() throws Exception {
+    InstallFakes.closeInstallWindow(steps);
     if (dialog != null) {
       onEdt(() -> {
         dialog.close();
         return null;
       });
     }
+  }
+
+  // ---- the install states (P3-5 design sections 5.2 to 5.4), scripted: nothing is rendered or installed ----
+
+  @Test
+  @Tag("AC-04-2")
+  void withNoGpuItSaysSoAndOffersNoInstall() throws Exception {
+    openScripted(new InstallFakes.Scripted(null), false);
+    String message = MessageFormat.format(LABELS.getString("RENDERER_SETUP.noNvidiaGpu"), "No devices were found")
+        + "\n" + LABELS.getString("GPU_PHOTO.noGpu");
+    waitUntil("the message", SCRIPTED_LIMIT_S, () -> message.equals(dialog.messageText()));
+
+    assertTrue(onEdt(() -> dialog.messageShownAsError()));
+    assertFalse(onEdt(() -> dialog.renderButton().isEnabled()), "Render is off");
+    assertEquals(LABELS.getString("GPU_PHOTO.render"), onEdt(() -> dialog.renderButton().getText()),
+        "no install button");
+    assertTrue(onEdt(() -> dialog.useSh3dPhotoButton().isEnabled()), "Use SH3D photo\u2026 stays on");
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void withNoRendererItNamesTheSizeAndInstallsWithoutReopening() throws Exception {
+    openScripted(new InstallFakes.Scripted(null), true);
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void anOlderRendererIsNamedWithTheNeededOne() throws Exception {
+    openScripted(new InstallFakes.Scripted("0.14.0"), true);
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.olderRenderer"), "wintest", "0.15.0",
+        "0.14.0") + "\n" + MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+  }
+
+  /** Install from a file\u2026 while the download runs stops it and installs the file. */
+  @Test
+  @Tag("AC-23-2")
+  void aFileChosenDuringTheDownloadIsInstalledInstead() throws Exception {
+    openInstallWindow();
+    Path zip = OUT.resolve("chosen.zip");
+    onEdt(() -> {
+      InstallWindow.current().setZipChooser(parent -> zip);
+      InstallWindow.current().fromFileButton().doClick();
+      return null;
+    });
+
+    awaitInstallLine(LABELS.getString("INSTALL_WINDOW.installed"));
+    assertEquals(Arrays.asList("download", "check chosen.zip", "unpack chosen.zip", "swap"), steps.calls);
+    assertTrue(steps.hold, "the download was stopped, not finished");
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void theTitleBarsCloseStopsTheInstallThenCloses() throws Exception {
+    RendererSetup setup = openInstallWindow();
+    onEdt(() -> {
+      InstallWindow window = InstallWindow.current();
+      window.dispatchEvent(new WindowEvent(window, WindowEvent.WINDOW_CLOSING));
+      return null;
+    });
+
+    waitUntil("the window closes", SCRIPTED_LIMIT_S, () -> InstallWindow.current() == null);
+    assertFalse(setup.installing(), "the install has ended");
+    assertEquals(Collections.singletonList("download"), steps.calls, "nothing was installed");
+    waitUntil("GPU Photo offers the install again", SCRIPTED_LIMIT_S,
+        () -> LABELS.getString("RENDERER_SETUP.install").equals(dialog.renderButton().getText()));
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void tryAgainRunsAFailedInstallAgain() throws Exception {
+    InstallFakes.Scripted renderer = new InstallFakes.Scripted(null);
+    openScripted(renderer, true);
+    steps.failNextDownload = true;
+    clickInstall();
+    waitUntil("the failure", SCRIPTED_LIMIT_S, () -> InstallWindow.current().tryAgainButton()
+        .isEnabled());
+    String line = onEdt(() -> InstallWindow.current().lineText());
+    assertTrue(line.startsWith(MessageFormat.format(LABELS.getString("INSTALL_WINDOW.failed.networkBecause"),
+        "no network")), line);
+
+    onEdt(() -> {
+      InstallWindow.current().tryAgainButton().doClick();
+      return null;
+    });
+    awaitInstallLine(LABELS.getString("INSTALL_WINDOW.installed"));
+    assertEquals(Arrays.asList("download", "download", "check downloaded.zip", "unpack downloaded.zip", "swap"),
+        steps.calls);
+  }
+
+  /** The dialog over a scripted renderer, GPU and installer. */
+  private RendererSetup openScripted(InstallFakes.Scripted renderer, boolean gpu) throws Exception {
+    steps = new InstallFakes.Steps(renderer);
+    RendererSetup setup = InstallFakes.setup(renderer, InstallFakes.gpu(gpu), steps);
+    Home home = smallHome(null);
+    dialog = build(home, onEdt(() -> new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory())),
+        QualityMemory.inMemory(), renderer, setup);
+    open(dialog);
+    return setup;
+  }
+
+  /** A dialog with no renderer whose install runs, its download waiting. */
+  private RendererSetup openInstallWindow() throws Exception {
+    RendererSetup setup = openScripted(new InstallFakes.Scripted(null), true);
+    steps.hold = true;
+    clickInstall();
+    waitUntil("the download", SCRIPTED_LIMIT_S, () -> steps.calls.contains("download"));
+    return setup;
+  }
+
+  private void clickInstall() throws Exception {
+    String install = LABELS.getString("RENDERER_SETUP.install");
+    waitUntil("Install renderer\u2026 is offered", SCRIPTED_LIMIT_S,
+        () -> install.equals(dialog.renderButton().getText()) && dialog.renderButton().isEnabled());
+    onEdt(() -> {
+      dialog.renderButton().doClick();
+      return null;
+    });
+  }
+
+  private static void awaitInstallLine(String line) throws Exception {
+    waitUntil("the install window says: " + line, SCRIPTED_LIMIT_S,
+        () -> InstallWindow.current() != null && line.equals(InstallWindow.current().lineText()));
+  }
+
+  /** The message and the button; the install window's header; once installed, Render, in the same dialog. */
+  private void assertInstalls(String message) throws Exception {
+    waitUntil("the message", SCRIPTED_LIMIT_S, () -> message.equals(dialog.messageText()));
+    steps.hold = true;
+    clickInstall();
+    assertNotNull(onEdt(() -> InstallWindow.current()), "the install window is open");
+    assertEquals(MessageFormat.format(LABELS.getString("INSTALL_WINDOW.header"), "0.15.0", "167", "360"),
+        onEdt(() -> InstallWindow.current().headerText()));
+    assertTrue(onEdt(() -> InstallWindow.current().isShowing()));
+
+    steps.hold = false;
+    awaitInstallLine(LABELS.getString("INSTALL_WINDOW.installed"));
+    waitUntil("Render is offered", SCRIPTED_LIMIT_S, () -> dialog.renderButton().isEnabled()
+        && LABELS.getString("GPU_PHOTO.render").equals(dialog.renderButton().getText()));
+    assertTrue(onEdt(() -> dialog.isShowing()), "the same dialog, not reopened");
   }
 
   // ---- the criteria ----
@@ -1102,14 +1252,21 @@ class GpuPhotoDialogWinTest {
   /** As {@link #build(Home, QualityMemory, Renderer)}, with SH3D's controller of the home made beforehand. */
   private static GpuPhotoDialog build(Home home, HomeController homeController, QualityMemory memory,
                                       Renderer renderer) throws Exception {
+    return build(home, homeController, memory, renderer, null);
+  }
+
+  /** As above, with the controller's {@code setup}; null for {@link WinTestKit#setup}. */
+  private static GpuPhotoDialog build(Home home, HomeController homeController, QualityMemory memory,
+                                      Renderer renderer, RendererSetup setup) throws Exception {
     JobFolders jobs = new JobFolders(OUT.resolve("jobs"), (int) CONFIG.tunable("client.keepJobs"));
     return onEdt(() -> {
       GpuPhotoDialog built = memory != null
           ? new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS, memory)
           : new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS);
-      GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), "wintest",
-          renderer != null ? renderer : RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater,
-          WORKER, System::nanoTime, CONFIG, LABELS, built);
+      Renderer used = renderer != null ? renderer : RendererClient.session();
+      GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), "wintest", used,
+          setup != null ? setup : WinTestKit.setup(used), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime,
+          CONFIG, LABELS, built);
       built.attach(controller);
       return built;
     });
@@ -1320,6 +1477,22 @@ class GpuPhotoDialogWinTest {
       CompletableFuture<Toned> failed = new CompletableFuture<Toned>();
       failed.completeExceptionally(new IllegalStateException("no renderer"));
       return failed;
+    }
+
+    @Override
+    public RendererCommand command() {
+      return RendererCommand.missing(RendererCommand.Origin.INSTALL_FOLDER, null, Reason.of("notInstalled",
+          "No renderer found: C:\\Sunroom\\renderer does not exist (the install folder)", "C:\\Sunroom\\renderer",
+          "the install folder"));
+    }
+
+    @Override
+    public void refresh() {
+    }
+
+    @Override
+    public boolean endRenderer() {
+      return true;
     }
 
     @Override

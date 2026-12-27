@@ -26,6 +26,7 @@ import java.util.function.LongSupplier;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
+import sh3dgpu.install.RendererSetup;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
 import sh3dgpu.sidecar.PluginLog;
@@ -35,8 +36,10 @@ import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
 import sh3dgpu.sidecar.RendererMessages.Hello;
+import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
 import sh3dgpu.sidecar.RendererMessages.Toned;
+import sh3dgpu.sidecar.RendererUnavailableException;
 
 /**
  * Drives one home's GPU photo, from the snapshot to the final image (spec section 6.1), and tells a
@@ -56,9 +59,12 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  * becomes the image), a stopped {@code done} or a stop the renderer did not honour in time (the last decoded preview
  * stays, ruling R-T4a), a renderer {@code error}, or a crash; each ends with a plain message, never a stack trace, and
  * Render offered again. After each job, old job folders are pruned on the {@code worker}. While another home's job
- * holds the renderer, Render is disabled and the status line names that home (Review Focus 2). Without a usable
- * renderer, Render stays disabled and the message says why (Review Focus 3); a renderer older than {@link
- * #MIN_RENDERER} is not usable ("update the renderer").
+ * holds the renderer, Render is disabled and the status line names that home (Review Focus 2). Render needs the
+ * renderer {@link RendererReadiness.State#READY} (P3-5, {@link ReadinessCheck}): the GPU is checked before any
+ * download; without a usable renderer, Render stays disabled, the message says why (Review Focus 3) and the state
+ * carries what is offered ({@link ViewState#offer()}: Install renderer… or Reinstall renderer…); while a renderer is
+ * installed the window says so, and when the install ends it checks again, so the new renderer is used in the same
+ * window (BL-032). GPU only (BL-232): every job asks for the GPU, and a hello with no GPU is no usable renderer.
  *
  * <p><b>Brightness</b> ({@link #setExposure}, AC-31-2): an offset on the automatic exposure in thirds of an EV, from
  * -3 to 3, kept per home for the SH3D session ({@link ExposureMemory}, never in the home) and carried into each job's
@@ -102,26 +108,27 @@ public final class GpuPhotoController {
    */
   public static final List<String> LABEL_KEYS = labelKeys();
   /**
-   * The oldest renderer GPU Photo works with: 0.13.0 (P3-3). It announces how long a stop may take before rendering
-   * ({@code stopWithin_s}), says {@code stopping} when it acted on a stop and {@code finishing} when it reached its
+   * The oldest renderer GPU Photo works with: 0.15.0 (P3-5), the one the plugin pins and installs
+   * ({@code renderer-pin.json}); it says {@code driver-too-old} when the driver cannot run its GPU code. (0.13.0, the
+   * minimum until then (P3-3), announces how long a stop may take before rendering ({@code stopWithin_s}), says {@code stopping} when it acted on a stop and {@code finishing} when it reached its
    * halt, so the client waits for a slow load or a large stopped write and never kills a finishing job; an older one
    * sends none of these, so its large stopped writes would be killed at the halt deadline (TH-05 or a few seconds more,
    * {@code ClientTimings.stopHaltMs}) and a Stop during its final writes
-   * would kill it. (0.11.2, the minimum until then, tones the plugin 0.4.3's physical sky of turbidity 2.8 against
+   * would kill it. 0.11.2, the minimum before it, tones the plugin 0.4.3's physical sky of turbidity 2.8 against
    * the reference that turbidity belongs to; an older one tones it about 0.4 EV off and says the sky turbidity note.
    * 0.8.0 drew the Depth of field and Spherical lenses, so the dialog no longer says those are drawn as Default.
    * 0.3.0 was the first to render {@code lights.ceiling}, the ceiling light as SunFlow's sphere: 0.2.0's schema lets
    * {@code lights} hold no other field, and the exporter always writes {@code lights.ceiling}, so it would refuse
    * every package of this plugin as {@code bad-scene}.)
    */
-  public static final String MIN_RENDERER = "0.13.0";
+  public static final String MIN_RENDERER = "0.15.0";
   /** The brightness goes from minus this to this, EV. */
   public static final int MAX_EXPOSURE_EV = 3;
   /** The brightness's steps per EV: thirds. */
   public static final int EXPOSURE_STEPS_PER_EV = 3;
 
-  /** Plan ruling "Dialog defaults": no device selector in Phase 1, and the denoiser on. */
-  private static final String DEVICE = "auto";
+  /** GPU only (BL-232): no device selector, never the CPU; and the denoiser on. */
+  private static final String DEVICE = "gpu";
   private static final boolean DENOISE = true;
   /** What the support file says of the renderer and LuxCore versions before (or without) a hello. */
   private static final String NOT_STARTED = "not started";
@@ -132,6 +139,8 @@ public final class GpuPhotoController {
   private final String applicationVersion;
   private final String pluginVersion;
   private final Renderer renderer;
+  private final ReadinessCheck readinessCheck;
+  private final RendererSetup setup;
   private final ExportConfig config;
   private final SceneExport export;
   private final JobFolders jobs;
@@ -153,8 +162,8 @@ public final class GpuPhotoController {
   private boolean closed;
   /** The renderer's hello; null until it comes, and when it failed. */
   private Hello hello;
-  /** Why the renderer cannot be used, or null. */
-  private String unavailable;
+  /** Whether the renderer is ready, and what is offered when it is not; Render needs it READY. */
+  private RendererReadiness readiness = RendererReadiness.checking();
   /** The job from Render to its end, or null. */
   private Job job;
   /** The other home whose job holds the renderer, or null; always null while this home has a job. */
@@ -208,6 +217,8 @@ public final class GpuPhotoController {
    * @param applicationVersion SH3D's version, for the package's {@code source}
    * @param pluginVersion Sunroom's version, for the package's {@code source}
    * @param renderer the renderer shared by every home
+   * @param setup the renderer's setup ({@link RendererSetup#session()}): its GPU check, its pin and its installs;
+   *     over {@code renderer}
    * @param export writes the scene package ({@code SceneExporter::export})
    * @param jobs creates and prunes the job folders
    * @param ui runs a task on the Swing event thread ({@code EventQueue::invokeLater})
@@ -223,8 +234,8 @@ public final class GpuPhotoController {
    * @param view what shows the state
    */
   public GpuPhotoController(Home home, String applicationVersion, String pluginVersion, Renderer renderer,
-                            SceneExport export, JobFolders jobs, Executor ui, Executor worker, LongSupplier nanoClock,
-                            ExportConfig config, ResourceBundle labels, GpuPhotoView view) {
+                            RendererSetup setup, SceneExport export, JobFolders jobs, Executor ui, Executor worker,
+                            LongSupplier nanoClock, ExportConfig config, ResourceBundle labels, GpuPhotoView view) {
     this.home = Objects.requireNonNull(home, "home");
     this.applicationVersion = Objects.requireNonNull(applicationVersion, "applicationVersion");
     this.pluginVersion = Objects.requireNonNull(pluginVersion, "pluginVersion");
@@ -237,13 +248,16 @@ public final class GpuPhotoController {
     this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
     this.texts = new RenderTexts(labels);
     this.view = Objects.requireNonNull(view, "view");
+    this.readinessCheck = new ReadinessCheck(renderer, setup, ui, worker, this::readinessDecided);
+    this.setup = setup;
   }
 
   // ---- what the dialog calls, on the event thread ----
 
   /**
-   * Shows the first state, with the home's brightness of this session; listens for other homes' jobs and asks the
-   * renderer for its {@code hello}. Once.
+   * Shows the first state, with the home's brightness of this session; listens for other homes' jobs and installs,
+   * and checks whether the renderer is ready ({@link ReadinessCheck}: the GPU, or the renderer's {@code hello}, on the
+   * {@code worker}). Once.
    */
   public void open() {
     if (opened || closed) {
@@ -253,16 +267,7 @@ public final class GpuPhotoController {
     exposureEv = ExposureMemory.get(home);
     renderer.addBusyListener(busyListener);
     busyElsewhere = renderer.busyOwner();
-    show();
-    CompletableFuture<Hello> answer;
-    try {
-      answer = renderer.hello();
-    } catch (RuntimeException failure) {
-      answer = new CompletableFuture<Hello>();
-      answer.completeExceptionally(failure);
-    }
-    // Runs on a renderer thread, or here if the hello is already known: either way, only posts.
-    answer.whenComplete((received, failure) -> post(() -> helloArrived(received, failure)));
+    readinessCheck.start();   // shows CHECKING, or INSTALLING, at once
   }
 
   /** {@link #render(int, int, String, int, boolean)} with a preset: no time budget. */
@@ -319,10 +324,15 @@ public final class GpuPhotoController {
     }
   }
 
+  /** The renderer's setup, for the window's Install renderer… button. */
+  RendererSetup setup() {
+    return setup;
+  }
+
   /**
    * Why a photo of this size cannot be rendered on this GPU, for the line under the size row (AC-09-3): the image the
    * home camera's lens makes of it does not fit even for an empty home ({@link VramFit}). Null when it fits, and while
-   * there is no hello or no CUDA GPU (the CPU renders in the PC's memory).
+   * there is no hello or no CUDA GPU (Render is off then anyway).
    */
   public String sizeProblem(int width, int height) {
     if (hello == null || !hello.gpuAvailable()) {
@@ -392,6 +402,7 @@ public final class GpuPhotoController {
     }
     closed = true;
     renderer.removeBusyListener(busyListener);
+    readinessCheck.close();
     if (job != null) {
       if (!job.stopRequested) {
         requestStop(job);
@@ -536,27 +547,23 @@ public final class GpuPhotoController {
 
   // ---- on the event thread: what the worker and the renderer report ----
 
-  private void helloArrived(Hello received, Throwable failure) {
+  /**
+   * The renderer's readiness was decided ({@link ReadinessCheck}): the device line, the message and whether Render can
+   * be clicked follow it. A ready renderer's notes are the message.
+   */
+  private void readinessDecided(RendererReadiness decided) {
     if (closed) {
       return;
     }
-    String why = texts.unavailable(received, failure);
-    if (failure != null || received == null) {
-      unavailable = why;
-      message = text(Key.UNAVAILABLE, unavailable);
-      error = true;
-    } else if (why != null) {   // older than MIN_RENDERER
-      hello = received;   // the device line still names the GPU
-      unavailable = why;
-      message = unavailable;
-      error = true;
+    readiness = decided;
+    hello = decided.hello();   // null until a hello decides, so a new check forgets the old renderer's
+    if (decided.state() == RendererReadiness.State.READY) {
+      message = hello.notes().isEmpty() ? null
+          : text(Key.NOTES, String.join(RenderTexts.NOTE_SEPARATOR, hello.notes()));
+      error = false;
     } else {
-      hello = received;
-      if (!received.gpuAvailable()) {
-        message = text(Key.NO_GPU);
-      } else if (!received.notes().isEmpty()) {
-        message = text(Key.NOTES, String.join(RenderTexts.NOTE_SEPARATOR, received.notes()));
-      }
+      message = texts.readinessMessage(decided, Key.NO_GPU, Key.UNAVAILABLE);
+      error = decided.error();
     }
     show();
   }
@@ -584,8 +591,8 @@ public final class GpuPhotoController {
     if (closed || ended != job) {
       return;
     }
-    unavailable = texts.why(why);
-    end(null, text(Key.UNAVAILABLE, unavailable), true);
+    readiness = RendererReadiness.ofFailure(new RendererUnavailableException(why), renderer.command());
+    end(null, texts.readinessMessage(readiness, Key.NO_GPU, Key.UNAVAILABLE), true);
   }
 
   private void statusArrived(Job running, Status status) {
@@ -645,6 +652,7 @@ public final class GpuPhotoController {
         break;
       case ERROR:
         holdShownFolder(ended);
+        noUsableGpu(outcome.error());
         end(Key.FAILED, texts.rendererError(outcome.error()), true);
         break;
       default: // CRASHED
@@ -895,8 +903,16 @@ public final class GpuPhotoController {
     return Math.abs(a - b) < SAME_EV;
   }
 
+  /** A render's {@code no-device} or {@code driver-too-old} leaves no usable GPU: Render is off from then on. */
+  private void noUsableGpu(RendererError error) {
+    RendererReadiness decided = RendererReadiness.ofRendererError(error);
+    if (decided != null) {
+      readiness = decided;
+    }
+  }
+
   private boolean renderEnabled() {
-    return !closed && hello != null && unavailable == null && job == null && busyElsewhere == null;
+    return !closed && readiness.state() == RendererReadiness.State.READY && job == null && busyElsewhere == null;
   }
 
   /**
@@ -912,18 +928,18 @@ public final class GpuPhotoController {
       return;
     }
     boolean gpu = hello != null && hello.gpuAvailable();
-    String renderLabel = text(hello != null && !gpu ? Key.RENDER_ON_CPU : Key.RENDER);
+    String renderLabel = text(Key.RENDER);
     boolean stopEnabled = job != null && !job.stopRequested && !job.finishing && !Status.FINISHING.equals(job.phase)
         && !Status.STOPPING.equals(job.phase);
     // Not while a re-tone is out: the renderer replaces final.png, which a save would hold open (protocol section 7).
     boolean saveEnabled = job == null && image != null && !retoning;
     view.show(new ViewState(deviceLine(), gpu, renderLabel, statusLine(), progress,
         job != null ? elapsed(job) : endElapsed, samples, image, message, error, renderEnabled(), stopEnabled,
-        saveEnabled, job == null ? busyElsewhere : null, exposureEv, exposureEnabled()));
+        saveEnabled, job == null ? busyElsewhere : null, exposureEv, exposureEnabled(), readiness.offer()));
   }
 
   private String deviceLine() {
-    return hello == null && unavailable != null ? texts.noRenderer() : texts.deviceLine(hello);
+    return texts.deviceLine(readiness);
   }
 
   private String statusLine() {
@@ -1015,7 +1031,6 @@ public final class GpuPhotoController {
     static final List<String> ALL = new ArrayList<String>();
 
     static final String RENDER = add("render");
-    static final String RENDER_ON_CPU = add("renderOnCpu");
     static final String NO_GPU = add("noGpu");
     static final String NOTES = add("notes");
     static final String UNAVAILABLE = add("unavailable");

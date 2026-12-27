@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
@@ -15,6 +16,7 @@ import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererBusyException;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
@@ -34,7 +36,11 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * the test finishes that job.
  */
 final class ScriptedRenderer implements Renderer {
-  final CompletableFuture<Hello> hello = new CompletableFuture<Hello>();
+  /**
+   * What {@link #hello()} answers; the test completes it, or puts a new one in place for the next hello (a renderer
+   * started again, BL-032).
+   */
+  volatile CompletableFuture<Hello> hello = new CompletableFuture<Hello>();
   final List<Runnable> busyListeners = new CopyOnWriteArrayList<Runnable>();
   final List<Sent> renders = Collections.synchronizedList(new ArrayList<Sent>());
   /** Every re-tone of a finished job asked for, in order; the test completes each {@link Retone#answer}. */
@@ -45,6 +51,10 @@ final class ScriptedRenderer implements Renderer {
   volatile RendererUnavailableException unavailableOnRender;
   /** When set, runs inside {@link #render} before it returns: a {@code status} can precede the handle. */
   volatile Consumer<JobListener> duringRender;
+  /** What {@link #command()} answers. */
+  volatile RendererCommand command = RendererCommand.of(Collections.singletonList("scripted renderer"));
+  private final AtomicInteger refreshes = new AtomicInteger();
+  private final AtomicInteger hellos = new AtomicInteger();
   private String owner;
 
   /** A job the controller sent, and what it asked of it. */
@@ -150,7 +160,13 @@ final class ScriptedRenderer implements Renderer {
 
   @Override
   public CompletableFuture<Hello> hello() {
+    hellos.incrementAndGet();
     return hello;
+  }
+
+  /** How many times {@link #hello()} was called. */
+  int helloCount() {
+    return hellos.get();
   }
 
   @Override
@@ -197,6 +213,26 @@ final class ScriptedRenderer implements Renderer {
     Retone retone = new Retone(job, exposureEv);
     retones.add(retone);
     return retone.answer;
+  }
+
+  @Override
+  public RendererCommand command() {
+    return command;
+  }
+
+  @Override
+  public void refresh() {
+    refreshes.incrementAndGet();
+  }
+
+  /** How many times {@link #refresh()} was called. */
+  public int refreshCount() {
+    return refreshes.get();
+  }
+
+  @Override
+  public synchronized boolean endRenderer() {
+    return owner == null;
   }
 
   @Override
@@ -275,7 +311,7 @@ final class ScriptedRenderer implements Renderer {
         samples > 0 ? 0.3 : null, 0.1, 1.0, stopped ? 0.0 : 0.06, 2957, notes, false, 0.2, exposureEv);
   }
 
-  /** A {@code done} of a renderer 0.13.0 whose job shrank textures. */
+  /** A {@code done} of a renderer 0.15.0 whose job shrank textures. */
   static Done done(Path png, boolean stopped, int samples, List<String> notes, TexturesReduced reduced) {
     return new Done(png, png.resolveSibling("final.exr"), stopped, "gpu", "NVIDIA GeForce RTX 3070 Ti", samples,
         samples > 0 ? 0.3 : null, 0.1, 1.0, stopped ? 0.0 : 0.06, 2957, notes, false, 0.2, 0.0, reduced);

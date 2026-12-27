@@ -26,11 +26,12 @@ public final class ViewState {
   private final String busyElsewhere;
   private final double exposureEv;
   private final boolean exposureEnabled;
+  private final RendererReadiness.Offer offer;
 
   ViewState(String deviceLine, boolean gpu, String renderLabel, String statusLine, int progress, String elapsed,
             String samples, BufferedImage image, String message, boolean error, boolean renderEnabled,
             boolean stopEnabled, boolean saveEnabled, String busyElsewhere, double exposureEv,
-            boolean exposureEnabled) {
+            boolean exposureEnabled, RendererReadiness.Offer offer) {
     this.deviceLine = deviceLine;
     this.gpu = gpu;
     this.renderLabel = renderLabel;
@@ -47,11 +48,13 @@ public final class ViewState {
     this.busyElsewhere = busyElsewhere;
     this.exposureEv = exposureEv;
     this.exposureEnabled = exposureEnabled;
+    this.offer = offer;
   }
 
   /**
    * The device line: {@code NVIDIA GeForce RTX 3070 Ti · 8 GB · driver 621.01 · LuxCore 2.10.1 · OptiX}; without a
-   * GPU, the CPU and why; before the renderer's {@code hello}, that it is being looked for.
+   * usable GPU renderer, that there is none; while the GPU and the renderer are checked, or a renderer is installed,
+   * that.
    */
   public String deviceLine() {
     return deviceLine;
@@ -62,7 +65,7 @@ public final class ViewState {
     return gpu;
   }
 
-  /** The Render button's text: {@code Render}, or {@code Render on CPU} without a GPU. */
+  /** The Render button's text: always {@code Render} (GPU only, BL-232). */
   public String renderLabel() {
     return renderLabel;
   }
@@ -138,6 +141,14 @@ public final class ViewState {
     return exposureEnabled;
   }
 
+  /**
+   * What the window offers to do about the renderer (P3-5): Install renderer… when there is none or an older one,
+   * Reinstall renderer… when the one there will not start; {@link RendererReadiness.Offer#NONE} otherwise. Never null.
+   */
+  public RendererReadiness.Offer offer() {
+    return offer;
+  }
+
   @Override
   public String toString() {
     return "ViewState[device=" + deviceLine + ", gpu=" + gpu + ", render=" + renderLabel + ", status=" + statusLine
@@ -145,6 +156,6 @@ public final class ViewState {
         + ", image=" + (image != null ? image.getWidth() + "x" + image.getHeight() : "none")
         + ", message=" + message + ", error=" + error + ", renderEnabled=" + renderEnabled
         + ", stopEnabled=" + stopEnabled + ", saveEnabled=" + saveEnabled + ", busyElsewhere=" + busyElsewhere
-        + ", exposureEv=" + exposureEv + ", exposureEnabled=" + exposureEnabled + "]";
+        + ", exposureEv=" + exposureEv + ", exposureEnabled=" + exposureEnabled + ", offer=" + offer + "]";
   }
 }

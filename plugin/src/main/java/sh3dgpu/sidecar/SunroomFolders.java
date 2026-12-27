@@ -24,6 +24,8 @@ public final class SunroomFolders {
   public static final String JOBS_PROPERTY = "sunroom.jobs";
   /** The system property naming another folder for GPU Photo's settings (an absolute folder), for the tests. */
   public static final String SETTINGS_PROPERTY = "sunroom.settings";
+  /** The system property naming another folder to install the renderer under (an absolute folder), for the tests. */
+  public static final String INSTALL_PROPERTY = "sunroom.installRoot";
   /** Plan ruling: an export's or a job's folder is {@code <home>-<yyyyMMdd-HHmmss>}. */
   private static final DateTimeFormatter FOLDER_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
   private static final String UNSAVED_HOME = "home";
@@ -89,9 +91,27 @@ public final class SunroomFolders {
     return root(environment, userHome).resolve("logs");
   }
 
-  /** Where the installer puts the renderer: {@code <root>/renderer}. */
+  /**
+   * The folder the renderer is installed under: the folder named by the system property {@value #INSTALL_PROPERTY}
+   * when it is set and not empty (made absolute), else Sunroom's own folder, {@link #root(Map, String)}.
+   *
+   * @param installProperty the property's value, or null
+   */
+  public static Path installRoot(Map<String, String> environment, String userHome, String installProperty) {
+    if (installProperty != null && !installProperty.isEmpty()) {
+      return Paths.get(installProperty).toAbsolutePath();
+    }
+    return root(environment, userHome);
+  }
+
+  /** Where the installer puts the renderer by default: {@code <root>/renderer}. */
   public static Path rendererRoot(Map<String, String> environment, String userHome) {
-    return root(environment, userHome).resolve("renderer");
+    return rendererRoot(environment, userHome, null);
+  }
+
+  /** Where the installer puts the renderer: {@code renderer} under {@link #installRoot}. */
+  public static Path rendererRoot(Map<String, String> environment, String userHome, String installProperty) {
+    return installRoot(environment, userHome, installProperty).resolve("renderer");
   }
 
   /** {@code <home>-<yyyyMMdd-HHmmss>}; a home never saved is called {@code home}. */

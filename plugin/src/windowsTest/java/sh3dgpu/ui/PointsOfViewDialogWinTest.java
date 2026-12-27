@@ -39,7 +39,10 @@ import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.KeyStroke;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import sh3dgpu.WinTestKit;
+import sh3dgpu.install.RendererSetup;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
@@ -48,6 +51,7 @@ import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
@@ -73,8 +77,12 @@ class PointsOfViewDialogWinTest {
   private Camera garden;
   private PointsOfViewDialog dialog;
 
+  /** The fake install steps of a test of the install states, or null. */
+  private InstallFakes.Steps steps;
+
   @AfterEach
   void closeTheDialog() throws Exception {
+    InstallFakes.closeInstallWindow(steps);
     if (dialog != null) {
       onEdt(() -> {
         dialog.close();
@@ -332,6 +340,72 @@ class PointsOfViewDialogWinTest {
         "a closed window no longer follows the home");
   }
 
+  // ---- the install states (P3-5 design sections 5.2 to 5.4), scripted: nothing is rendered or installed ----
+
+  @Test
+  @Tag("AC-04-2")
+  void withNoGpuItSaysSoAndOffersNoInstall() throws Exception {
+    openScripted(new InstallFakes.Scripted(null), false);
+    String message = MessageFormat.format(LABELS.getString("RENDERER_SETUP.noNvidiaGpu"), "No devices were found")
+        + "\n" + LABELS.getString("POINTS_OF_VIEW.noGpu");
+    waitUntil("the message", OPEN_LIMIT_S, () -> onEdt(() -> message.equals(dialog.messageText())));
+
+    assertFalse(onEdt(() -> dialog.renderButton().isEnabled()), "Render\u2026 is off");
+    assertFalse(onEdt(() -> LABELS.getString("RENDERER_SETUP.install").equals(dialog.renderButton().getText())),
+        "no install button");
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void withNoRendererItNamesTheSizeAndInstallsWithoutReopening() throws Exception {
+    openScripted(new InstallFakes.Scripted(null), true);
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void anOlderRendererIsNamedWithTheNeededOne() throws Exception {
+    openScripted(new InstallFakes.Scripted("0.14.0"), true);
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.olderRenderer"), "wintest", "0.15.0",
+        "0.14.0") + "\n" + MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+  }
+
+  /** The window over a scripted renderer, GPU and installer. */
+  private void openScripted(InstallFakes.Scripted renderer, boolean gpu) throws Exception {
+    steps = new InstallFakes.Steps(renderer);
+    RendererSetup setup = InstallFakes.setup(renderer, InstallFakes.gpu(gpu), steps);
+    home = homeWithViews("Villa");
+    dialog = build(home, homeController(home), renderer, setup);
+    onEdt(() -> {
+      dialog.controller().open();
+      dialog.setVisible(true);
+      return null;
+    });
+  }
+
+  /** The message and the button; the install window's header; once installed, Render\u2026, in the same window. */
+  private void assertInstalls(String message) throws Exception {
+    String install = LABELS.getString("RENDERER_SETUP.install");
+    waitUntil("the message", OPEN_LIMIT_S, () -> onEdt(() -> message.equals(dialog.messageText())));
+    assertTrue(onEdt(() -> dialog.renderButton().isEnabled()));
+    assertEquals(install, onEdt(() -> dialog.renderButton().getText()));
+    steps.hold = true;
+    onEdt(() -> {
+      dialog.renderButton().doClick();
+      return null;
+    });
+    assertNotNull(onEdt(() -> InstallWindow.current()), "the install window is open");
+    assertEquals(MessageFormat.format(LABELS.getString("INSTALL_WINDOW.header"), "0.15.0", "167", "360"),
+        onEdt(() -> InstallWindow.current().headerText()));
+
+    steps.hold = false;
+    String installed = LABELS.getString("INSTALL_WINDOW.installed");
+    waitUntil("installed", OPEN_LIMIT_S, () -> onEdt(() -> installed.equals(InstallWindow.current().lineText())));
+    waitUntil("Render\u2026 is offered", OPEN_LIMIT_S, () -> onEdt(() -> dialog.renderButton().isEnabled()
+        && !install.equals(dialog.renderButton().getText())));
+    assertTrue(onEdt(() -> dialog.isShowing()), "the same window, not reopened");
+  }
+
   // ---- the window ----
 
   /** A small home with three saved points of view: Kitchen, Living room and Garden, in that order. */
@@ -369,13 +443,20 @@ class PointsOfViewDialogWinTest {
 
   /** As {@link #build(Home)}, with SH3D's controller of the home made beforehand. */
   private static PointsOfViewDialog build(Home home, HomeController homeController) throws Exception {
+    HelloOnly renderer = new HelloOnly();
+    return build(home, homeController, renderer, WinTestKit.setup(renderer));
+  }
+
+  private static PointsOfViewDialog build(Home home, HomeController homeController, Renderer renderer,
+                                          RendererSetup setup) throws Exception {
     JobFolders jobs = new JobFolders(OUT.resolve("jobs"), (int) CONFIG.tunable("client.keepJobs"));
     return onEdt(() -> {
       PointsOfViewDialog built = new PointsOfViewDialog(null, home, homeController, CONFIG, LABELS,
           QualityMemory.inMemory());
       PointsOfViewController controller = new PointsOfViewController(home, homeController.getVersion(), "wintest",
-          new HelloOnly(), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG,
-          LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), built);
+          renderer, setup, SceneExporter::export, jobs, EventQueue::invokeLater, WORKER,
+          System::nanoTime, CONFIG, LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG,
+          panorama), built);
       built.attach(controller);
       return built;
     });
@@ -406,13 +487,13 @@ class PointsOfViewDialogWinTest {
   /** A batch's state at its first view, as the controller shows it: Render… off, Stop on, the folder known. */
   private static BatchState running(Path folder) {
     return new BatchState(GPU, false, true, true, "View 1 of 3: Kitchen", 10, "0:05", "3/64", null, null, false,
-        folder);
+        folder, RendererReadiness.Offer.NONE);
   }
 
   /** The state after the batch ended: Render… on again. */
   private static BatchState ended(Path folder) {
     return new BatchState(GPU, true, false, false, "Done in 0:42", 100, "0:42", "64/64", null, "3 of 3 saved.",
-        false, folder);
+        false, folder, RendererReadiness.Offer.NONE);
   }
 
   /** The settings a running batch locks, by name. */
@@ -487,13 +568,13 @@ class PointsOfViewDialogWinTest {
   }
 
   /**
-   * A renderer that answers its hello at once, as a renderer 0.13.0 on the test machine's GPU would, and starts
+   * A renderer that answers its hello at once, as a renderer 0.15.0 on the test machine's GPU would, and starts
    * nothing: no process, no job. These tests never click Render….
    */
   private static final class HelloOnly implements Renderer {
     @Override
     public CompletableFuture<Hello> hello() {
-      return CompletableFuture.completedFuture(new Hello(1, "0.13.0", "2.10.1",
+      return CompletableFuture.completedFuture(new Hello(1, "0.15.0", "2.10.1",
           Collections.singletonList(new Device(GPU, 8191, "621.47")), true, Collections.<String>emptyList()));
     }
 
@@ -527,6 +608,20 @@ class PointsOfViewDialogWinTest {
       CompletableFuture<Toned> failed = new CompletableFuture<Toned>();
       failed.completeExceptionally(new IllegalStateException("These tests re-tone nothing"));
       return failed;
+    }
+
+    @Override
+    public RendererCommand command() {
+      return RendererCommand.of(Collections.singletonList("no program: hello only"));
+    }
+
+    @Override
+    public void refresh() {
+    }
+
+    @Override
+    public boolean endRenderer() {
+      return true;
     }
 
     @Override

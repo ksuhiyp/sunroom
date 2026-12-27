@@ -83,11 +83,15 @@ preview at least every 1 s, a stop honoured within 2 s.
   same program is a command-line renderer (`render JSON ...`), not this protocol.
 - `python -m sunroom_render prewarm` (renderer 0.14.0), one of those commands and not a protocol message, fills
   LuxCore's GPU kernel cache (§9); the install runs it. Its stdout is one JSON object per line: `{"type": "prewarm",
-  "phase": "checking"}`; when the kernels are not cached, `{"type": "prewarm", "phase": "compiling"}`, then perhaps the
+  "phase": "checking"}`; when the kernels are not cached, or the driver record is missing or names another driver
+  (renderer 0.15.0, §3.2), `{"type": "prewarm", "phase": "compiling"}`, then perhaps the
   same with `step` and `count` (integers, `step` from 1; LuxCore filling the path tracer alone reports none); last
-  `{"type": "prewarmed", "gpu": true, "cold": <it compiled>, "seconds", "device", "luxcore", "kernelCache": <folder>}`,
-  or without a CUDA GPU `{"type": "prewarmed", "gpu": false, "notes": [...]}`; exit code 0. A failure, the kernels still
+  `{"type": "prewarmed", "gpu": true, "cold": <it compiled>, "seconds", "device", "luxcore", "kernelCache": <folder>,
+  "forced": <renderer 0.15.0: the fill ran for a stale driver record with the kernels cached>}` (`forced`, like `cold`,
+  appears only when `gpu` is true), or without a CUDA GPU `{"type": "prewarmed", "gpu": false, "notes": [...]}`; exit code 0. A failure, the kernels still
   not cached after the fill included, ends with `{"type": "error", "code": "prewarm-failed", "message"}`; exit code 1.
+  A driver too old for the kernels (renderer 0.15.0) ends it instead with `{"type": "error", "code": "driver-too-old",
+  "message", "driver"}` (§4), exit code 1.
 - One JSON object per line, UTF-8, terminated by `\n` (never `\r\n`). Every message has a string `type`.
 - The renderer's output is pure ASCII: `json.dumps` escapes non-ASCII characters as `\uXXXX`, so a path such
   as `jöb Ω 1` arrives escaped and decodes to the same string.
@@ -139,7 +143,7 @@ PC, limit TH-02 5 s).
 | --- | --- | --- |
 | `type` | string | `"hello"` |
 | `protocol` | integer | `1` |
-| `renderer` | string | renderer version, `"0.8.1"` (`render-core/pyproject.toml`; `0.8.0` before Phase 2 Plan 8, which adds only the tools-only `render --dark-glow` and changes no message, field or note of this protocol; `0.7.0` before Phase 2 Plan 7, which drew every lens as the Default lens and left the sky behind a lamp's glowing glass unpainted; `0.6.0` before Phase 2 Plan 6, without stop-glass lamp glass, the sky by the sun's elevation and the painted sky's `sky_paint_factor`; `0.5.0` before Phase 2 Plan 5, which blended the raw film into the denoised image; `0.4.0` before Phase 2 Plan 4, without the lamps' glow and the sky's bounce in the white point; `0.3.0` before Phase 2 Plan 3, without white balance, the incident meter and PBR Neutral; `0.2.0` before the Phase 2 look fixes, without `lights.ceiling`; `0.1.0` before Phase 2 Plan 2, without `tone`) |
+| `renderer` | string | renderer version, `"0.15.0"` (`render-core/pyproject.toml`); what each earlier version changed is in CLAUDE.md's “Install renderer on Windows” row and `docs/decisions.md` |
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
@@ -155,7 +159,7 @@ PC, limit TH-02 5 s).
 | `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
 
 ```json
-{"type": "hello", "protocol": 1, "renderer": "0.8.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+{"type": "hello", "protocol": 1, "renderer": "0.15.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
 ```
 
 A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of
@@ -177,7 +181,12 @@ A start-up failure (LuxCore or the configuration cannot load) sends `error` with
 - A GPU job is checked against the GPU's memory before its first status (§4, `too-large`): a job refused there sends no
   status at all.
 - `preparing-gpu`: sent only on a GPU job whose kernels are not cached (LuxCore's `HasCachedKernels()` is
-  false); `Start()` then compiles for about 2 minutes (R16b). Show "Preparing GPU... m:ss" (AC-04-3).
+  false; `Start()` then compiles for about 2 minutes, R16b) or, since renderer 0.15.0, whose driver record is stale
+  (BL-234): LuxCore's cache outlives a driver update and NVIDIA's caches do not. The record is `driver.json`
+  (`{"driver": "<version>"}`) in the folder `SUNROOM_KERNEL_CACHE` names, else `<Sunroom>/cache/`. It is stale when it
+  is missing, unreadable or names another driver than `hello`'s (a GPU whose driver is unknown is never compared). A
+  GPU job writes it once it has its first sample; `prewarm` writes it after a fill that ran. Show
+  "Preparing GPU... m:ss" (AC-04-3).
 - `rendering`: samples are being taken. On a warm GPU job and on CPU jobs it follows `Start()`; after
   `preparing-gpu` it comes with the first finished pass, just before the first `frame`.
 - `stopping` (Phase 3 Plan 3, AC-07-1): sent once, when a stop ends rendering. The session has halted (`Stop()`); the
@@ -405,6 +414,7 @@ same stdout lock as every other message, so it may come after messages the rende
 | Code | When | Ends the job in flight? |
 | --- | --- | --- |
 | `out-of-memory` | the GPU's or the host's memory ran out, told apart in `memory` (§3.5). `"host"`: a `MemoryError`, an `OSError` with `ENOMEM`, or a message holding `std::bad_alloc` or `OPTIX_ERROR_HOST_OUT_OF_MEMORY`. `"gpu"`: a message holding `CUDA_ERROR_OUT_OF_MEMORY`, `CL_MEM_OBJECT_ALLOCATION_FAILURE` or `CL_OUT_OF_RESOURCES`. A message is an exception's or a LuxCore log line's while rendering (render threads only log). The words "out of memory" alone say nothing: a file path can hold them. Also during scene building and while the package is read and fingerprinted. A preview the host has no memory for is dropped, not the job (§3.3) | Yes. The job's LuxCore objects are released; the process stays up |
+| `driver-too-old` | renderer 0.15.0 (BL-232): the NVIDIA driver is too old for the kernels: a GPU job's start, or `prewarm`, fails with an exception whose text holds `CUDA_ERROR_UNSUPPORTED_PTX_VERSION` or `OPTIX_ERROR_UNSUPPORTED_ABI_VERSION`. Carries `message` and `driver` (string, the driver `hello` reported, or null). It names no oldest driver: a wrong floor in the client is why this error exists | Yes (the job ends); `prewarm` exits 1 |
 | `no-device` | the effective device is `gpu` and there is no CUDA GPU | Yes (the job ends here, before any rendering) |
 | `too-large` | Phase 3 Plan 3: a GPU job cannot fit in the GPU memory free now, even with every texture halved down to its floor (design §5.4). Checked after the package is read and fingerprinted and before any status, so no status is sent, nothing is built and the kept scene (§7.1) stays as it was; `renderer.log` has the check's figures. Its fields: §3.5. A CPU job is never checked, so never refused; `SUNROOM_TEST_NO_VRAM_CHECK` turns the check off (§9) | Yes (the job ends before anything is loaded; the process stays) |
 | `bad-scene` | the package cannot be used: the JSON is missing, unreadable or breaks the schema; the `.glb` is missing, does not match the JSON's sha256 or cannot be read (its arrays disagree included: a NORMAL or TEXCOORD_0 count other than POSITION's, an index past the last vertex); LuxCore or the scene builder rejects the scene, or the camera applied to a kept scene (an `OSError` while building it is not this: see `internal`) | Yes |
@@ -789,7 +799,9 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 - **A true cold run** also needs OptiX's cache and the CUDA driver's compute cache empty, not only LuxCore's.
   `plugin/tools/m3_check.py --cold` makes one without touching the user's caches: the renderer gets new empty
   folders as `SUNROOM_KERNEL_CACHE`, `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`, deleted afterwards. With
-  LuxCore's cache full and NVIDIA's empty, a start takes about 2 min and sends no `preparing-gpu` (P3-4, spike S2).
+  LuxCore's cache full and NVIDIA's empty, a start takes about 2 min and, before renderer 0.15.0, sent no
+  `preparing-gpu` (P3-4, spike S2). Since 0.15.0 a driver update is covered by the driver record (§3.2); NVIDIA caches
+  emptied with the same driver still send none.
 - **VRAM is the whole GPU's.** `done.vramPeakMB` and the AC-07-1 check read `nvidia-smi`, which counts every
   program: idle 2622 MB, peak 3612 MB, 3 s after `stop` 2622 MB on the Windows PC. The AC-07-1 pass bar is
   measured against the reading taken after `hello` and must be within 100 MB 3 s after `stop` (R5; both numbers
@@ -862,3 +874,5 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
   `SUNROOM_TEST_VRAM_IN_USE_MB=<whole MiB>` adds that much to `nvidia-smi`'s in-use reading (to
   `memory.assumedInUseMB` when `nvidia-smi` cannot answer) and takes it from its free reading (never below 0), so a test
   can make a job `too-large` on any GPU; a value that is not a whole number ends the job `internal`.
+  `SUNROOM_TEST_DRIVER_TOO_OLD=1` (renderer 0.15.0) makes a GPU job fail just before `Start()`, and `prewarm` after it
+  has probed the GPU, as on a driver too old: `driver-too-old` (§4).

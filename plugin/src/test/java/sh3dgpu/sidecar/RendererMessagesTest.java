@@ -127,6 +127,32 @@ class RendererMessagesTest {
   }
 
   @Test
+  void theHellosDriverIsItsFirstGpusOrNull() {
+    // P3-5 design section 5.2: the first GPU is the renderer's, and its driver is compared with the pin's floor.
+    assertEquals("621.01", assertInstanceOf(Hello.class, RendererMessages.parse(HELLO)).driver());
+    assertNull(assertInstanceOf(Hello.class, RendererMessages.parse(modified(HELLO, null, "devices", 0, "driver")))
+        .driver());
+    assertNull(assertInstanceOf(Hello.class, RendererMessages.parse(modified(HELLO, Collections.emptyList(),
+        "devices"))).driver(), "no GPU: no driver");
+  }
+
+  @Test
+  void parsesDriverTooOldWithTheDriverTheRendererSaw() {
+    // Renderer 0.15.0 (BL-232): the GPU code needs a newer driver; driver is the one its probe saw, or null.
+    RendererError error = assertInstanceOf(RendererError.class, RendererMessages.parse(q("{'type': 'error', "
+        + "'code': 'driver-too-old', 'message': 'CUDA_ERROR_UNSUPPORTED_PTX_VERSION', 'driver': '566.36'}")));
+    RendererError unknown = assertInstanceOf(RendererError.class, RendererMessages.parse(q("{'type': 'error', "
+        + "'code': 'driver-too-old', 'message': 'CUDA_ERROR_UNSUPPORTED_PTX_VERSION', 'driver': null}")));
+
+    assertEquals(RendererError.DRIVER_TOO_OLD, error.code());
+    assertEquals("driver-too-old", error.rawCode());
+    assertEquals("566.36", error.driver());
+    assertTrue(error.endsJob());
+    assertNull(unknown.driver());
+    assertNull(((RendererError) RendererMessages.parse(ERROR)).driver(), "only driver-too-old names a driver");
+  }
+
+  @Test
   void aHelloWithoutAGpuSaysWhyAndIsNotGpuAvailable() {
     String line = q("{'type':'hello','protocol':1,'renderer':'0.1.0','luxcore':'2.10.1','devices':[],'optix':false,"
         + "'notes':['no CUDA GPU found: renders will use the CPU','OptiX is off']}");

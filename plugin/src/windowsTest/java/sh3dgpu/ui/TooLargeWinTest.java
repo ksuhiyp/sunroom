@@ -215,8 +215,8 @@ class TooLargeWinTest {
       HomeController homeController = new HomeController(home, new DefaultUserPreferences(), new SwingViewFactory());
       GpuPhotoDialog built = new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS);
       GpuPhotoController made = new GpuPhotoController(home, homeController.getVersion(), "wintest", spy,
-          SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG, LABELS,
-          built::show);
+          WinTestKit.setup(spy), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime,
+          CONFIG, LABELS, built::show);
       built.attach(made);
       made.open();
       built.setVisible(true);
@@ -270,8 +270,8 @@ class TooLargeWinTest {
       PointsOfViewDialog built = new PointsOfViewDialog(null, home, homeController, CONFIG, LABELS,
           QualityMemory.inMemory());
       PointsOfViewController made = new PointsOfViewController(home, homeController.getVersion(), "wintest", spy,
-          SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG, LABELS,
-          (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), built);
+          WinTestKit.setup(spy), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime,
+          CONFIG, LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), built);
       built.attach(made);
       made.open();
       built.setVisible(true);

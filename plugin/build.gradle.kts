@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "sh3dgpu"
-version = "0.7.0"
+version = "0.8.0"
 
 // Compile and test with JDK 11; emit Java 8 bytecode because stock Linux SH3D bundles
 // JRE 8u202 (build.xml:58). Decided 16 Nov 2026, docs/decisions.md.
@@ -50,6 +50,7 @@ dependencies {
 val configDir = rootDir.resolve("../config")
 val thresholdsJson = configDir.resolve("thresholds.json")
 val tunablesJson = configDir.resolve("tunables.json")
+val rendererPin = layout.projectDirectory.file("renderer-pin.json")
 val exportConfigDir = layout.buildDirectory.dir("generated/export-config")
 val generateExportConfig = tasks.register("generateExportConfig") {
     description = "Packs config/thresholds.json and config/tunables.json into config.properties."
@@ -124,7 +125,7 @@ tasks.test {
     systemProperty("sunroom.configDir", configDir.canonicalPath)
     systemProperty("sunroom.repoRoot", rootDir.resolve("..").canonicalPath)
     systemProperty("sunroom.testPackages", testPackagesDir.get().asFile.path)
-    inputs.files(thresholdsJson, tunablesJson, schemaExample)
+    inputs.files(thresholdsJson, tunablesJson, schemaExample, rendererPin)
     // A test run that finds its packages gone (a deleted build/test-packages) must run again, not stay "up to date".
     outputs.upToDateWhen {
         val written = listOf("triangle/scene.glb", "json-only/scene.sh3d_render.json")
@@ -137,6 +138,8 @@ tasks.processResources {
     inputs.property("version", pluginVersion)
     filesMatching("ApplicationPlugin.properties") { expand("version" to pluginVersion) }
     from(generateExportConfig)
+    // The renderer this plugin installs (P3-5), read by sh3dgpu.install.RendererPin.
+    from(rendererPin) { into("sh3dgpu/install") }
 }
 
 tasks.jar {

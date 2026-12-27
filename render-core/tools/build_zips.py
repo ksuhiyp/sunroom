@@ -49,6 +49,7 @@ class ZipFacts:
 
 ZIP_EPOCH = 315532800  # 1980-01-01 00:00:00 UTC, the zip format's first date
 MAX_ENTRY_CHARS = 187  # 260 - 1 - len("C:\\Users\\") - 40 (a user name) - len("\\AppData\\Local\\Sunroom\\")
+# The installer unpacks into renderer.new first: it adds 4 characters, inside the 63-character margin measured in P3-4.
 DEFLATE_LEVEL = 9
 TOP_FOLDER = "renderer/"  # every entry sits under it
 # What goes into a zip, or decides what does: the build refuses uncommitted changes here.

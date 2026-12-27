@@ -24,9 +24,9 @@ import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.SceneExporter;
+import sh3dgpu.install.RendererSetup;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.PluginLog;
-import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.sidecar.SunroomFolders;
 import sh3dgpu.ui.GpuPhotoController;
 import sh3dgpu.ui.GpuPhotoDialog;
@@ -34,16 +34,16 @@ import sh3dgpu.ui.QualityMemory;
 
 /**
  * "GPU Photo…" in the Tools menu (UC-04, AC-03-1): opens the home's GPU Photo dialog, or brings it to the front, one
- * per home (spec section 6.1). Each opening builds a new dialog and a new {@link GpuPhotoController}, which asks for
- * the renderer's hello again, so a renderer that failed to start is started again. A renderer that was not installed
- * when GPU Photo first opened in this SH3D session stays missing until SH3D restarts: {@link RendererClient#session()}
- * locates it once (ruling R-F4; the message says so). Closing the dialog closes its controller, and
+ * per home (spec section 6.1). Each opening builds a new dialog and a new {@link GpuPhotoController}, which looks for
+ * the renderer again and asks for its hello, so a renderer that failed to start is started again, and one installed
+ * meanwhile is found (P3-5: {@link RendererSetup#prepare()}; an install from an open window is taken up by that window
+ * when it ends, BL-032). Closing the dialog closes its controller, and
  * {@link GpuRenderPlugin#destroy()} closes the dialog when the home closes. A closed dialog is not kept: the action
  * lets go of it as it closes, with its controller and its image (BL-030).
  *
  * <p>The controller's wiring: the Swing event thread ({@code EventQueue::invokeLater}), {@link Worker one worker
  * thread} shared by every home's controller for the whole session, {@code System::nanoTime}, the renderer the homes
- * share ({@link RendererClient#session()}), {@code SceneExporter::export}, and the job folders in
+ * share and its setup ({@link RendererSetup#session()}), {@code SceneExporter::export}, and the job folders in
  * {@code <Sunroom>/jobs} (or the folder of {@code -Dsunroom.jobs}, which the Windows tests set), the
  * {@code client.keepJobs} newest kept.
  */
@@ -109,8 +109,9 @@ final class GpuPhotoAction extends PluginAction {
       }
     });
     try {
+      RendererSetup setup = RendererSetup.session();
       GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), version,
-          RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater, Worker.INSTANCE,
+          setup.renderer(), setup, SceneExporter::export, jobs, EventQueue::invokeLater, Worker.INSTANCE,
           System::nanoTime, config, labels, opened);
       opened.attach(controller);
       controller.open();

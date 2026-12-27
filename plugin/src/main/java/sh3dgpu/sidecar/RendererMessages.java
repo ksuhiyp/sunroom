@@ -206,6 +206,14 @@ public final class RendererMessages {
     public boolean gpuAvailable() {
       return !devices.isEmpty();
     }
+
+    /**
+     * The NVIDIA driver of the first GPU, the one the renderer renders on (P3-5 design section 5.2); null without a
+     * GPU, and when {@code nvidia-smi} could not be run.
+     */
+    public String driver() {
+      return devices.isEmpty() ? null : devices.get(0).driver();
+    }
   }
 
   /** One CUDA GPU of the {@link Hello}. */
@@ -655,6 +663,11 @@ public final class RendererMessages {
     public static final String TOO_LARGE = "too-large";
     /** The effective device is the GPU and there is none. */
     public static final String NO_DEVICE = "no-device";
+    /**
+     * The NVIDIA driver is too old for the renderer's GPU code (renderer 0.15.0, BL-232); {@link #driver()} is the
+     * one its probe saw.
+     */
+    public static final String DRIVER_TOO_OLD = "driver-too-old";
     /** The scene package cannot be used. */
     public static final String BAD_SCENE = "bad-scene";
     /** A {@code render} arrived while a job was running; the running job continues. */
@@ -665,7 +678,7 @@ public final class RendererMessages {
     public static final String INTERNAL = "internal";
 
     private static final List<String> KNOWN =
-        Arrays.asList(OUT_OF_MEMORY, TOO_LARGE, NO_DEVICE, BAD_SCENE, BUSY, BAD_MESSAGE, INTERNAL);
+        Arrays.asList(OUT_OF_MEMORY, TOO_LARGE, NO_DEVICE, DRIVER_TOO_OLD, BAD_SCENE, BUSY, BAD_MESSAGE, INTERNAL);
 
     private final String code;
     private final String rawCode;
@@ -676,6 +689,7 @@ public final class RendererMessages {
     private final int[] fits;
     private final String part;
     private final String memory;
+    private final String driver;
 
     /**
      * An error with none of the fields of {@code too-large}; an {@code out-of-memory} is the GPU's.
@@ -701,6 +715,16 @@ public final class RendererMessages {
      */
     public RendererError(String code, String rawCode, String message, Integer needMB, Integer freeMB,
                          Integer othersMB, int[] fits, String part, String memory) {
+      this(code, rawCode, message, needMB, freeMB, othersMB, fits, part, memory, null);
+    }
+
+    /**
+     * As the constructor above, with {@code driver-too-old}'s driver.
+     *
+     * @param driver {@code driver-too-old}'s driver, or null when the renderer saw none; ignored for other codes
+     */
+    public RendererError(String code, String rawCode, String message, Integer needMB, Integer freeMB,
+                         Integer othersMB, int[] fits, String part, String memory, String driver) {
       this.code = KNOWN.contains(code) ? code : INTERNAL;
       this.rawCode = rawCode;
       this.message = message;
@@ -710,6 +734,7 @@ public final class RendererMessages {
       this.fits = fits == null ? null : fits.clone();
       this.part = part;
       this.memory = !OUT_OF_MEMORY.equals(this.code) ? null : memory == null ? "gpu" : memory;
+      this.driver = DRIVER_TOO_OLD.equals(this.code) ? driver : null;
     }
 
     private static RendererError read(Fields f) {
@@ -722,10 +747,11 @@ public final class RendererMessages {
             fits == null ? null : new int[] {fits.integer("width"), fits.integer("height")}, f.string("part"), null);
       }
       return new RendererError(code, code, message, null, null, null, null, null,
-          OUT_OF_MEMORY.equals(code) ? f.optionalString("memory") : null);
+          OUT_OF_MEMORY.equals(code) ? f.optionalString("memory") : null,
+          DRIVER_TOO_OLD.equals(code) ? f.optionalString("driver") : null);
     }
 
-    /** One of the seven codes of protocol section 4: an unknown code is {@link #INTERNAL}. */
+    /** One of the eight codes of protocol section 4: an unknown code is {@link #INTERNAL}. */
     public String code() {
       return code;
     }
@@ -774,6 +800,11 @@ public final class RendererMessages {
      */
     public String memory() {
       return memory;
+    }
+
+    /** {@code driver-too-old}: the NVIDIA driver the renderer saw, or null; null for other codes. */
+    public String driver() {
+      return driver;
     }
 
     /**

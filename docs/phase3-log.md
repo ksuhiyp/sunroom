@@ -1733,3 +1733,238 @@ games and other programs that use the GPU first. Claude asks the verdict as a mu
    - b) The image looks different
    - c) It is slower
    - d) Something else (write it)
+
+## P3-5: renderer install
+
+### Spike
+
+27 Dec 2026, RTX 3070 Ti, driver 621.47, installed renderer 0.14.0. Scripts and how to run each check again:
+`docs/audit/p3-5-spike/README.md`. The installed renderer's files and the user's kernel cache files were not changed, checked for this run by listing
+both folders (paths, sizes, modification times) before and after by hand; both scripts now do that listing themselves
+and exit 1 on a change.
+One exception to "never write into them": the first S2 run started the copied renderer without
+`SUNROOM_KERNEL_CACHE`, so the renderer's write probe (`kernel_cache.place`, a file made and removed at once) touched
+the user's `cache\luxcore` folder; its modification time changed and nothing in it did. `S2Swap.java` now sets the
+variable, and its second run (same results) changed nothing.
+
+**S1, reaching GitHub: both Javas reach it.** `GithubReach` asked for the first 100 bytes of a public release asset.
+SH3D's Windows Java (`runtime\release`: Zulu11.62+17-CA, 11.0.18) and the Linux bundle's (Oracle 1.8.0_202) gave the
+same hops: `github.com` 302, `release-assets.githubusercontent.com` 206, 100 bytes, `Content-Range: bytes
+0-99/142015`. Neither needs the manual route for TLS. SH3D's Windows runtime has `javaw.exe` and no `java.exe`.
+
+**S2, the swap on Windows: a rename is allowed under a running renderer.** A copy of the renderer (1,492 files),
+its `python.exe` started by SH3D's Java and past `hello`: `Files.move(renderer, renderer.old)` **allowed**; deleting
+the imported `sunroom_render\engine.py` **allowed**; deleting `python313.dll` and `python.exe` refused
+(`AccessDeniedException`). After `bye` (exit 0) the rename was allowed again. So design §5.4 step 5's "on Windows a
+rename is also refused while any process holds files in the folder" does not hold for a running renderer. **Ruling R45:** the swap stays as designed, guarded by `renderer.lock`, which covers every SH3D renderer; a developer's
+CLI run from the install folder is **not** guarded (its later imports would load the new renderer's files, and the
+delete of `renderer.old` would fail on its loaded files and be left for the next install). The 5 s retry stays for an
+antivirus scan. Not tested: a process whose working directory is inside the folder.
+
+**S3, `nvidia-smi`.** Windows: `C:\Windows\System32\nvidia-smi.exe`, which is also what `where nvidia-smi` finds. WSL:
+`/usr/lib/wsl/lib/nvidia-smi`, and `/proc/driver/nvidia/version` does **not** exist there. Both print
+`NVIDIA GeForce RTX 3070 Ti, 621.47, 8192` for the GPU check's query, Windows with CRLF
+(`plugin/src/test/resources/sh3dgpu/sidecar/smi-windows.txt`, `smi-wsl.txt`, as printed). WSL's table header names
+its own `NVIDIA-SMI 620.85.01`; the queried driver version is the Windows one.
+
+**S4, SH3D's Linux launcher: it sets no environment variable.** SourceForge has **no 7.6.1 Linux bundle** (that folder
+holds the Windows and macOS files); sweethome3d.com offers **7.5** for Linux, so
+`SweetHome3D-7.5-linux-x64.tgz` was checked (71,733,932 bytes; SHA-1 `76059e54850879567b87d91e4ba594fbba59b808` and
+SHA-256 `53487eed09650d5cd4310733e3ec80434633ed9df372793acd6fab2c319c2322`, both equal to what SourceForge
+publishes), unpacked into `~/.local/opt/SweetHome3D-7.5/`. Its launcher script `SweetHome3D` runs
+`runtime/bin/java -Xmx2g` with a class path, `-Djava.library.path=<bundle>/lib/java3d-1.6:<bundle>/lib/yafaray` and two
+other `-D` properties: no `LD_LIBRARY_PATH`, no `PYTHON*`, nothing exported. A child process started from that Java
+with a bare environment saw only `PATH` and `HOME`, so no `LD_LIBRARY_PATH`. `java -version`: 1.8.0_202. `java.home`
+is `<bundle>/runtime`, so its parent is the bundle folder. **Ruling R46:** Linux (design §5.6, §5.8;
+`linux_test.sh`) is built and tested against the 7.5 bundle, its Java at
+`~/.local/opt/SweetHome3D-7.5/runtime/bin/java`.
+
+**S5, the forced fill: it warms NVIDIA's caches (`warms: true`).** The fixture room at 1024 x 768, Draft, the
+installed CLI, each arm on its own copy of the warm LuxCore cache; time from process start to the first frame:
+(a) warm, NVIDIA's caches as they are: 3.57 s (the run before it: 3.65 s); (b) new empty `OPTIX_CACHE_PATH` and
+`CUDA_CACHE_PATH`, `prewarm._fill` (112.82 s; then 1 file in the OptiX folder, 3 in CUDA's), then the render:
+3.52 s; (c) new empty caches and no fill: 115.08 s. (b) is within `checks.prewarmedFirstFrameGapMax_s` (5 s) of (a),
+so design §5.7's forced fill stands and its fallback is not needed. In (c) the job sent no `preparing-gpu` (LuxCore's
+cache was warm) over its 115 s, which is BL-234's case. The fill reported no step (`(step n of m)` never came with
+PATHOCL alone, ruling R15), so the install window shows the elapsed time only.
+
+### Task 15: Linux in WSL
+
+28 Dec 2026, RTX 3070 Ti, driver 621.47. `plugin/tools/linux_test.sh` (BL-242) runs `RendererInstallLinuxTest` in
+SH3D 7.5's bundle Java (1.8.0_202, ruling R46) with a new, empty, non-ASCII `HOME`: exit 0. Install from the local
+server, measured per step: space 0.001 s, download 2.18 s, check 0.82 s, unpack 2.30 s, smoke test 1.09 s, swap
+0.003 s, pre-warm 134.9 s (`checking`, `compiling`; `gpu` true, inferred from the outcome `INSTALLED`). `hello` 0.65 s
+(renderer 0.15.0, 8191 MB, OptiX off as on WSL before). One Draft render of the fixture room at 640 x 480: first frame
+1.77 s, done 2.90 s, 32 samples, on the GPU, `final.png` not black. The user's `~/.config/luxcorerender.org` and
+`~/.local/share/Sunroom` were unchanged (15 listed entries). The JVM runs headless: this WSL has no `libXtst.so.6` (nor `libXi.so.6`), so
+with `DISPLAY` set `ImageIO`'s first use failed on AWT's X11 toolkit (the first run's one failure); the bundle's GUI
+would need that library here.
+
+### What changed for the user
+
+Plugin 0.8.0 with renderer 0.15.0 (28 Dec 2026):
+
+- GPU Photo and GPU photos at points of view check the GPU before any download. Without an NVIDIA GPU, or with a driver
+  older than 570.65 on Windows (570.26 on Linux), they say which, keep Render off and offer SH3D's own photo. Render on
+  CPU is gone.
+- **Install renderer…** opens its own window: download with resume (about 167 MB on Windows, 360 MB on disk; 231 MB and
+  561 MB on Linux), checksum, unpack, smoke test, swap and the GPU's preparation, with Stop, Try again and Install from a
+  file…. No SH3D restart, no admin rights, no terminal.
+- A renderer older than the plugin's is offered the update; one that will not start, Reinstall renderer….
+- A driver older than the renderer's GPU code needs is now said as such (BL-232), and the first start after a driver
+  update says “Preparing the GPU…” (BL-234).
+
+The rulings are in `docs/decisions.md` (R45 to R60). The real download from GitHub waits for the repo to be public
+(P3-6, BL-243).
+
+### Test figures
+
+- **`RendererInstallWinTest`** (Windows, SH3D's Java, 28 Dec, RTX 3070 Ti; exit 0, the user's renderer and caches
+  unchanged, 1703 entries listed): download cut at 0.55 s and resumed in 1.29 s, unpack 1.93 s, smoke test 3.38 s, swap
+  0.007 s, cold pre-warm 133.2 s, one Draft render 15.7 s (first frame 13.5 s); then refused while another renderer from
+  the test folder ran, and done from the kept zip (unpack 1.86 s, smoke test 2.91 s, swap 0.47 s, pre-warm 0.99 s).
+- **The dialogs:** `GpuPhotoDialogWinTest` 25 tests and `PointsOfViewDialogWinTest` 11, exit 0.
+- **`DeleteTreeWinTest`** (the swap's delete never follows a junction): 3 of 3 on Windows.
+- **Linux:** above, “Task 15: Linux in WSL”.
+
+## Suhayb's checklist (P3-5)
+
+This updates the renderer on your PC from 0.14.0 to 0.15.0 the way a user would, through GPU Photo, from a small server
+on your own PC (GitHub is still private). Then it tries the manual route. Close games and other programs that use the
+GPU. Claude asks each verdict as a multiple-choice question; a screenshot helps when something looks wrong.
+
+Before you start, Claude has put `Sunroom-0.8.0.sh3p` and the renderer zips into your main folder
+`repos\sh3d` (`plugin\build\libs\` and `render-core\dist\0.15.0\`).
+
+**1. Install the plugin.** Close every Sweet Home 3D window (**File → Exit**). Then, in **CMD** (Start → type `cmd` →
+Enter):
+
+```
+del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+copy "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+```
+
+or in **PowerShell** (Start → type `powershell` → Enter):
+
+```
+Remove-Item "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+Copy-Item "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+```
+
+**2. Start the server and Sweet Home 3D.** Open a WSL (Arch) terminal and run this; leave the window open:
+
+```
+cd ~/repos/sh3d && python3 -m http.server 8765 --bind 127.0.0.1 --directory render-core/dist/0.15.0
+```
+
+Then, with no Sweet Home 3D window open, in a **new CMD** window:
+
+```
+set SUNROOM_RENDERER_DOWNLOAD=http://127.0.0.1:8765
+"C:\Program Files\Sweet Home 3D\SweetHome3D.exe"
+```
+
+or in a **new PowerShell** window:
+
+```
+$env:SUNROOM_RENDERER_DOWNLOAD="http://127.0.0.1:8765"; & 'C:\Program Files\Sweet Home 3D\SweetHome3D.exe'
+```
+
+**3. The update.**
+
+1. Open any home and click **Tools → GPU Photo…**. It should say that GPU Photo 0.8.0 needs renderer 0.15.0 and that
+   0.14.0 is installed, with the size line, and the button **Install renderer…**.
+
+   Verdict, “Did GPU Photo offer the update?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+2. Click **Install renderer…** and watch the window: Downloading, Checking the download, Unpacking, Testing the
+   renderer, Preparing the GPU, then “The renderer is installed.” The download from your own PC takes only a few
+   seconds; preparing the GPU takes from about 10 seconds to 2 minutes. Click **Close**.
+
+   Verdict, “Did the install window show what it was doing and finish?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+3. Back in GPU Photo, without restarting Sweet Home 3D, click **Render**.
+
+   Verdict, “Did the render work, and does the image look as before?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+**4. The manual route.** Close Sweet Home 3D. Put the new renderer aside so that GPU Photo offers the install again, in
+**CMD**:
+
+```
+ren "%LOCALAPPDATA%\Sunroom\renderer" renderer.set-aside
+```
+
+or in **PowerShell**:
+
+```
+Rename-Item "$env:LOCALAPPDATA\Sunroom\renderer" renderer.set-aside
+```
+
+Stop the server (in its WSL window, **Ctrl+C**). Start Sweet Home 3D again with the same two CMD lines (or the
+PowerShell line) of step 2.
+
+1. Open a home, **Tools → GPU Photo…**, **Install renderer…**. The window should say the renderer could not be
+   downloaded and offer the manual route. (The release page it names is not public yet; do not open it.)
+2. Click **Try again**. It should say the same.
+3. Click **Install from a file…** and pick this file (paste the path into the file name box):
+   `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\render-core\dist\0.15.0\sunroom-renderer-0.15.0-windows-x64.zip`
+4. Wait for “The renderer is installed.”, click **Close**, then **Render**.
+
+   Verdict, “Did the manual route install the renderer and render?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+**If step 4 failed** and there is no `renderer` folder in `%LOCALAPPDATA%\Sunroom`, put the old one back (Sweet Home 3D
+closed). Use this only when no `renderer` folder exists, in **CMD**:
+
+```
+ren "%LOCALAPPDATA%\Sunroom\renderer.set-aside" renderer
+```
+
+or in **PowerShell**:
+
+```
+Rename-Item "$env:LOCALAPPDATA\Sunroom\renderer.set-aside" renderer
+```
+
+**5. Points of view.** Open a home that has saved points of view and click **Tools → GPU photos at points of view…**. It
+should name your GPU and offer **Render…**, with no install button.
+
+Verdict, “Is the points-of-view window ready with the new renderer?”:
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**6. Tidy up.** Close Sweet Home 3D and the CMD or PowerShell window you started it from (so that the test address is
+gone). When steps 3 to 5 passed, delete the renderer you put aside:
+
+```
+rmdir /s /q "%LOCALAPPDATA%\Sunroom\renderer.set-aside"
+```
+
+(PowerShell: `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Sunroom\renderer.set-aside"`.) If something failed, keep it
+and tell Claude.
+
+If there is then no `renderer` folder in `%LOCALAPPDATA%\Sunroom`, give the old one its name back. Use this only when no
+`renderer` folder exists, in **CMD**:
+
+```
+ren "%LOCALAPPDATA%\Sunroom\renderer.set-aside" renderer
+```
+
+or in **PowerShell**:
+
+```
+Rename-Item "$env:LOCALAPPDATA\Sunroom\renderer.set-aside" renderer
+```
+

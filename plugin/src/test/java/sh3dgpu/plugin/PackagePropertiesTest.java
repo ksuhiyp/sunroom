@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.ui.GpuPhotoController;
 import sh3dgpu.ui.GpuPhotoDialog;
+import sh3dgpu.ui.InstallWindow;
 import sh3dgpu.ui.PointsOfViewController;
 import sh3dgpu.ui.PointsOfViewDialog;
 import sh3dgpu.ui.SupportWindow;
@@ -30,8 +31,8 @@ import sh3dgpu.ui.SupportWindow;
 /**
  * {@code package.properties} against the code that reads it, both ways: every text the code asks for is in the file,
  * and the file holds nothing no code asks for. Each reader lists the keys it reads in a {@code LABEL_KEYS} (the
- * controller, the dialog, its Support file window, {@link Reason}, the three actions, and the points-of-view batch and
- * its window). A sentence the plugin composes is a key with its figures as parameters, so a text never moved into the
+ * controller, the dialog, its Support file window, {@link Reason}, the three actions, the points-of-view batch and its
+ * window, and the install window). A sentence the plugin composes is a key with its figures as parameters, so a text never moved into the
  * file, or left there unused, is a defect.
  */
 class PackagePropertiesTest {
@@ -68,6 +69,7 @@ class PackagePropertiesTest {
     addMissing(missing, "PointsOfViewController", PointsOfViewController.LABEL_KEYS);
     addMissing(missing, "PointsOfViewDialog", PointsOfViewDialog.LABEL_KEYS);
     addMissing(missing, "PointsOfViewAction", PointsOfViewAction.LABEL_KEYS);
+    addMissing(missing, "InstallWindow", InstallWindow.LABEL_KEYS);
 
     assertEquals(Collections.emptyList(), missing, "texts asked for and missing from package.properties");
   }
@@ -96,6 +98,54 @@ class PackagePropertiesTest {
 
     assertEquals(Collections.emptyList(), unused("POINTS_OF_VIEW.", asked),
         "POINTS_OF_VIEW texts in package.properties that no code asks for");
+  }
+
+  @Test
+  void everyRendererSetupLabelInTheFileIsAskedFor() {
+    Set<String> asked = new HashSet<String>(GpuPhotoController.LABEL_KEYS);
+    asked.addAll(GpuPhotoDialog.LABEL_KEYS);
+    asked.addAll(PointsOfViewController.LABEL_KEYS);
+    asked.addAll(PointsOfViewDialog.LABEL_KEYS);
+
+    assertEquals(Collections.emptyList(), unused("RENDERER_SETUP.", asked),
+        "RENDERER_SETUP texts in package.properties that no code asks for");
+  }
+
+  @Test
+  void everyInstallWindowLabelInTheFileIsAskedFor() {
+    Set<String> asked = new HashSet<String>(InstallWindow.LABEL_KEYS);   // its texts' keys included
+
+    assertEquals(Collections.emptyList(), unused("INSTALL_WINDOW.", asked),
+        "INSTALL_WINDOW texts in package.properties that no code asks for");
+  }
+
+  @Test
+  void bothWindowsReadTheRendererSetupTexts() {
+    // P3-5 design section 5.3: one set of texts, read through RenderTexts, so both windows say the same.
+    List<String> setup = Arrays.asList("checking", "noNvidiaGpu", "driverTooOld", "driverTooOldRenderer", "noRenderer",
+        "olderRenderer", "gpuUnchecked", "wontStart", "installing", "unsupported", "install", "reinstall");
+    for (String name : setup) {
+      String key = "RENDERER_SETUP." + name;
+      assertTrue(labels.containsKey(key), key + " is in package.properties");
+      assertTrue(GpuPhotoController.LABEL_KEYS.contains(key), "GPU Photo reads " + key);
+      assertTrue(PointsOfViewController.LABEL_KEYS.contains(key), "the points-of-view window reads " + key);
+    }
+    assertEquals(new HashSet<String>(setup), names("RENDERER_SETUP."), "no other RENDERER_SETUP text");
+  }
+
+  @Test
+  void renderOnCpuAndTheCpuDeviceLineAreGone() {
+    // BL-232: GPU only. Looking for the GPU is "Checking the GPU..." now.
+    for (String key : new String[] {"GPU_PHOTO.renderOnCpu", "GPU_PHOTO.cpuDevice", "GPU_PHOTO.cpuDeviceBecause",
+        "GPU_PHOTO.probing"}) {
+      assertFalse(labels.containsKey(key), key + " is gone");
+    }
+    for (String key : new String[] {"GPU_PHOTO.noGpu", "GPU_PHOTO.unavailable", "GPU_PHOTO.rendererTooOld",
+        "POINTS_OF_VIEW.noGpu", "POINTS_OF_VIEW.unavailable"}) {
+      String text = labels.getProperty(key);
+      assertFalse(text.contains("restart"), key + " no longer says to restart Sweet Home 3D: " + text);
+      assertFalse(text.contains("CPU"), key + " has no CPU sentence: " + text);
+    }
   }
 
   @Test
@@ -141,6 +191,17 @@ class PackagePropertiesTest {
         missing.add(reader + ": " + key);
       }
     }
+  }
+
+  /** The names after {@code prefix} of the keys that start with it. */
+  private static Set<String> names(String prefix) {
+    Set<String> names = new HashSet<String>();
+    for (String key : labels.stringPropertyNames()) {
+      if (key.startsWith(prefix)) {
+        names.add(key.substring(prefix.length()));
+      }
+    }
+    return names;
   }
 
   private static List<String> unused(String prefix, Set<String> asked) {

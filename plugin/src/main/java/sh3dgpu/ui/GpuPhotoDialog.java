@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.text.ParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -111,6 +112,9 @@ import sh3dgpu.support.SupportFile;
  * closes) closes the controller, which stops a running job (Review Focus 1).
  *
  * <p>Swing event thread only, like SH3D's own views: the home, its camera and the 3D view are read here.
+ *
+ * <p>When there is no usable renderer the state's offer makes the main button Install renderer… or Reinstall renderer…,
+ * which opens {@link InstallWindow}.
  */
 public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   /**
@@ -194,6 +198,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private boolean closed;
   /** The last state offered Render (a usable renderer, free, no job). */
   private boolean renderOffered;
+  /** What the last state offered about the renderer: when not NONE, the main button installs it. */
+  private RendererReadiness.Offer offer = RendererReadiness.Offer.NONE;
   /** Whether the controller offers Save (no job runs and there is an image). */
   private boolean saveOffered;
   /** A save runs on its thread: Save is off until it ends. */
@@ -262,11 +268,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
         ExportOptions.MAX_CUSTOM_MINUTES, 3);
     minutesSpinner.setEnabled(ExportOptions.CUSTOM.equals(memory.preset()));
     ceilingLightsBox = new JCheckBox(text(Key.CEILING_LIGHTS), home.getEnvironment().getCeillingLightColor() > 0);
-    renderButton = new JButton(text(Key.RENDER_ON_CPU));
-    Dimension widestRender = renderButton.getPreferredSize();   // the button keeps its width when its label changes
-    renderButton.setText(text(Key.RENDER));
-    renderButton.setPreferredSize(new Dimension(Math.max(widestRender.width, renderButton.getPreferredSize().width),
-        widestRender.height));
+    renderButton = new JButton(text(Key.RENDER));
+    fitWidest(renderButton, labels, text(Key.RENDER));   // the button keeps its width whatever it shows
     stopButton = new JButton(text(Key.STOP));
     saveButton = new JButton(text(Key.SAVE));
     useSh3dPhotoButton = new JButton(text(Key.USE_SH3D_PHOTO));
@@ -333,7 +336,9 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     lastState = state;
     deviceLine.setText(state.deviceLine());
     deviceLine.setToolTipText(state.deviceLine());
-    renderButton.setText(state.renderLabel());
+    offer = state.offer();
+    renderButton.setText(offer == RendererReadiness.Offer.NONE
+        ? state.renderLabel() : new RenderTexts(labels).offerLabel(offer));
     renderOffered = state.renderEnabled();
     showSizeProblem();
     renderButton.setToolTipText(state.busyElsewhere() != null ? state.statusLine() : null);
@@ -450,6 +455,26 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     buttons.add(closeButton);
     addWide(content, 11, buttons, GridBagConstraints.HORIZONTAL, 0);
     return content;
+  }
+
+  /**
+   * Sizes a window's main button for the widest of the labels it can show, {@code renderLabels} and the two offers of
+   * the renderer, so the layout does not move when it changes.
+   */
+  static void fitWidest(JButton button, ResourceBundle labels, String... renderLabels) {
+    RenderTexts texts = new RenderTexts(labels);
+    List<String> shown = new ArrayList<String>(Arrays.asList(renderLabels));
+    shown.add(texts.offerLabel(RendererReadiness.Offer.INSTALL));
+    shown.add(texts.offerLabel(RendererReadiness.Offer.REINSTALL));
+    String first = button.getText();
+    Dimension widest = button.getPreferredSize();
+    for (String label : shown) {
+      button.setText(label);
+      Dimension size = button.getPreferredSize();
+      widest = new Dimension(Math.max(widest.width, size.width), Math.max(widest.height, size.height));
+    }
+    button.setText(first);
+    button.setPreferredSize(widest);
   }
 
   /** A label in the first column and its component across the rest. */
@@ -617,6 +642,10 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     if (controller == null) {
       return;
     }
+    if (offer != RendererReadiness.Offer.NONE) {
+      InstallWindow.open(this, controller.setup(), offer == RendererReadiness.Offer.REINSTALL);
+      return;
+    }
     // A typed time goes into the home before the export reads it; a field the user did not change writes nothing.
     for (JSpinner field : new JSpinner[] {sizeRow.widthSpinner(), sizeRow.heightSpinner(), minutesSpinner,
         dateSpinner, timeSpinner}) {
@@ -722,7 +751,7 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
   private void showSizeProblem() {
     String problem = controller != null ? controller.sizeProblem(sizeRow.width(), sizeRow.height()) : null;
     sizeRow.showProblem(problem);
-    renderButton.setEnabled(renderOffered && problem == null);
+    renderButton.setEnabled(offer != RendererReadiness.Offer.NONE || renderOffered && problem == null);
   }
 
   private void chooseAndSave() {
@@ -1091,9 +1120,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String BRIGHTNESS_LABEL = add("brightnessLabel");
     static final String BRIGHTNESS_VALUE = add("brightnessValue");
     static final String AUTO = add("auto");
-    /** The controller's two Render labels: the button is made as wide as the wider. */
+    /** The controller's Render label, and the button's before the controller's first state. */
     static final String RENDER = add("render");
-    static final String RENDER_ON_CPU = add("renderOnCpu");
     static final String STOP = add("stop");
     static final String SAVE = add("save");
     static final String USE_SH3D_PHOTO = add("useSh3dPhoto");

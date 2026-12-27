@@ -71,6 +71,24 @@ public interface Renderer {
    */
   CompletableFuture<Toned> tone(Path job, double exposureEv);
 
+  /** What the next renderer process is started with: what was found, or why there is none. */
+  RendererCommand command();
+
+  /**
+   * Looks for the renderer again, so that one installed or replaced since is used; does nothing while a renderer
+   * process runs. Reads the file system; call it off the Swing event thread.
+   */
+  void refresh();
+
+  /**
+   * Ends the renderer process, so that its folder can be replaced: sends {@code bye}, waits up to TH-05 and kills it
+   * otherwise. The renderer stays usable: the next use starts another process. Blocks; call it off the Swing event
+   * thread.
+   *
+   * @return true once no process runs; false, with nothing sent, when a job or a {@link #hold} has the slot
+   */
+  boolean endRenderer();
+
   /** The owner of the hold or the job that has the slot, or null when it is free. */
   String busyOwner();
 

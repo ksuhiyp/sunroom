@@ -115,6 +115,9 @@ import sh3dgpu.sidecar.PluginLog;
  * {@link PointsOfViewController#tick()} each second, as GPU Photo's does.
  *
  * <p>Swing event thread only, like SH3D's own views: the home and the 3D view are read here.
+ *
+ * <p>When there is no usable renderer the state's offer makes the main button Install renderer… or Reinstall renderer…,
+ * which opens {@link InstallWindow}.
  */
 public final class PointsOfViewDialog extends JDialog implements PointsOfViewView {
   /**
@@ -192,6 +195,8 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
   private boolean running;
   /** The last state offered Render… (a usable renderer, free, no batch). */
   private boolean renderOffered;
+  /** What the last state offered about the renderer: when not NONE, the main button installs it. */
+  private RendererReadiness.Offer offer = RendererReadiness.Offer.NONE;
   /** The last batch's folder, for Open folder; null before the first. */
   private Path folder;
   /** The home's views changed while a batch ran: the list follows when it ends. */
@@ -257,6 +262,7 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
       });
       formatList.setMaximumSize(formatList.getPreferredSize());
       renderButton = new JButton(text(Key.RENDER));
+      GpuPhotoDialog.fitWidest(renderButton, labels, text(Key.RENDER));
       stopButton = new JButton(text(Key.STOP));
       openFolderButton = new JButton(text(Key.OPEN_FOLDER));
       closeButton = new JButton(text(Key.CLOSE));
@@ -326,6 +332,9 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     }
     running = state.running();
     renderOffered = state.renderEnabled();
+    offer = state.offer();
+    renderButton.setText(offer == RendererReadiness.Offer.NONE
+        ? text(Key.RENDER) : new RenderTexts(labels).offerLabel(offer));
     folder = state.folder();
     deviceLine.setText(state.deviceLine());
     deviceLine.setToolTipText(state.deviceLine());
@@ -669,8 +678,8 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
     String problem = !closed && controller != null
         ? controller.sizeProblem(sizeRow.width(), sizeRow.height(), ticked) : null;
     sizeRow.showProblem(problem);
-    renderButton.setEnabled(!closed && controller != null && renderOffered && !running && !ticked.isEmpty()
-        && problem == null);
+    renderButton.setEnabled(!closed && controller != null && !running
+        && (offer != RendererReadiness.Offer.NONE || renderOffered && !ticked.isEmpty() && problem == null));
   }
 
   /** Locks every setting while a batch runs (PhotosPanel:604-606), and unlocks them when it ended. */
@@ -718,6 +727,10 @@ public final class PointsOfViewDialog extends JDialog implements PointsOfViewVie
    */
   private void render() {
     if (closed || controller == null || !renderButton.isEnabled()) {
+      return;
+    }
+    if (offer != RendererReadiness.Offer.NONE) {
+      InstallWindow.open(this, controller.setup(), offer == RendererReadiness.Offer.REINSTALL);
       return;
     }
     for (JSpinner field : new JSpinner[] {sizeRow.widthSpinner(), sizeRow.heightSpinner(), minutesSpinner}) {

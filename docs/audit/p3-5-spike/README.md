@@ -1,7 +1,8 @@
 # P3-5 spike S1 to S5
 
 The five checks of design §5.9 that later P3-5 tasks build on. Results: `docs/phase3-log.md`, "P3-5: renderer install",
-"Spike". Run everything from the repo root in WSL, on the PC with the RTX 3070 Ti, SH3D 7.6.1 and the renderer
+"Spike". Both Windows scripts (`S2Swap.java`, `s5_forced_fill.py`) list `%LOCALAPPDATA%\Sunroom\renderer` and `cache` (paths,
+sizes, modification times) before and after, print `UNCHANGED` or `CHANGED` and exit 1 on a change. Run everything from the repo root in WSL, on the PC with the RTX 3070 Ti, SH3D 7.6.1 and the renderer
 installed. `javac` below is `~/.local/opt/jdk-11.0.33+10/bin/javac`. SH3D's Windows runtime has `javaw.exe` only (no
 `java.exe`), which has no console, so both Java programs take a report file.
 
@@ -22,7 +23,7 @@ copy's kernel cache at a folder beside the copy.
     A=$(cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null); L="$(wslpath -u "${A%$'\r'}")"
     mkdir -p "$D/s2"; cp -r "$L/Sunroom/renderer" "$D/renderer"
     javac --release 8 -d "$D/s2" docs/audit/p3-5-spike/S2Swap.java
-    (cd "$D/s2" && "$W" -cp "$(wslpath -w .)" S2Swap "$(wslpath -w "$D/renderer")" report.txt; cat report.txt)
+    (cd "$D/s2" && "$W" -cp "$(wslpath -w .)" S2Swap "$(wslpath -w "$D/renderer")" report.txt; echo "exit $?"; cat report.txt)
     rm -rf "$D"
 
 ## S3: `nvidia-smi`

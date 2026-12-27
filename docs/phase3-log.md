@@ -1739,7 +1739,9 @@ games and other programs that use the GPU first. Claude asks the verdict as a mu
 ### Spike
 
 27 Dec 2026, RTX 3070 Ti, driver 621.47, installed renderer 0.14.0. Scripts and how to run each check again:
-`docs/audit/p3-5-spike/README.md`. The installed renderer's files and the user's kernel cache files were not changed.
+`docs/audit/p3-5-spike/README.md`. The installed renderer's files and the user's kernel cache files were not changed, checked for this run by listing
+both folders (paths, sizes, modification times) before and after by hand; both scripts now do that listing themselves
+and exit 1 on a change.
 One exception to "never write into them": the first S2 run started the copied renderer without
 `SUNROOM_KERNEL_CACHE`, so the renderer's write probe (`kernel_cache.place`, a file made and removed at once) touched
 the user's `cache\luxcore` folder; its modification time changed and nothing in it did. `S2Swap.java` now sets the
@@ -1754,8 +1756,7 @@ same hops: `github.com` 302, `release-assets.githubusercontent.com` 206, 100 byt
 its `python.exe` started by SH3D's Java and past `hello`: `Files.move(renderer, renderer.old)` **allowed**; deleting
 the imported `sunroom_render\engine.py` **allowed**; deleting `python313.dll` and `python.exe` refused
 (`AccessDeniedException`). After `bye` (exit 0) the rename was allowed again. So design §5.4 step 5's "on Windows a
-rename is also refused while any process holds files in the folder" does not hold for a running renderer. **Ruling
-proposed:** the swap stays as designed, guarded by `renderer.lock`, which covers every SH3D renderer; a developer's
+rename is also refused while any process holds files in the folder" does not hold for a running renderer. **Ruling R45:** the swap stays as designed, guarded by `renderer.lock`, which covers every SH3D renderer; a developer's
 CLI run from the install folder is **not** guarded (its later imports would load the new renderer's files, and the
 delete of `renderer.old` would fail on its loaded files and be left for the next install). The 5 s retry stays for an
 antivirus scan. Not tested: a process whose working directory is inside the folder.
@@ -1774,7 +1775,7 @@ publishes), unpacked into `~/.local/opt/SweetHome3D-7.5/`. Its launcher script `
 `runtime/bin/java -Xmx2g` with a class path, `-Djava.library.path=<bundle>/lib/java3d-1.6:<bundle>/lib/yafaray` and two
 other `-D` properties: no `LD_LIBRARY_PATH`, no `PYTHON*`, nothing exported. A child process started from that Java
 with a bare environment saw only `PATH` and `HOME`, so no `LD_LIBRARY_PATH`. `java -version`: 1.8.0_202. `java.home`
-is `<bundle>/runtime`, so its parent is the bundle folder. **Ruling proposed:** Linux (design §5.6, §5.8;
+is `<bundle>/runtime`, so its parent is the bundle folder. **Ruling R46:** Linux (design §5.6, §5.8;
 `linux_test.sh`) is built and tested against the 7.5 bundle, its Java at
 `~/.local/opt/SweetHome3D-7.5/runtime/bin/java`.
 

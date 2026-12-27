@@ -1733,3 +1733,56 @@ games and other programs that use the GPU first. Claude asks the verdict as a mu
    - b) The image looks different
    - c) It is slower
    - d) Something else (write it)
+
+## P3-5: renderer install
+
+### Spike
+
+27 Dec 2026, RTX 3070 Ti, driver 621.47, installed renderer 0.14.0. Scripts and how to run each check again:
+`docs/audit/p3-5-spike/README.md`. The installed renderer's files and the user's kernel cache files were not changed.
+One exception to "never write into them": the first S2 run started the copied renderer without
+`SUNROOM_KERNEL_CACHE`, so the renderer's write probe (`kernel_cache.place`, a file made and removed at once) touched
+the user's `cache\luxcore` folder; its modification time changed and nothing in it did. `S2Swap.java` now sets the
+variable, and its second run (same results) changed nothing.
+
+**S1, reaching GitHub: both Javas reach it.** `GithubReach` asked for the first 100 bytes of a public release asset.
+SH3D's Windows Java (`runtime\release`: Zulu11.62+17-CA, 11.0.18) and the Linux bundle's (Oracle 1.8.0_202) gave the
+same hops: `github.com` 302, `release-assets.githubusercontent.com` 206, 100 bytes, `Content-Range: bytes
+0-99/142015`. Neither needs the manual route for TLS. SH3D's Windows runtime has `javaw.exe` and no `java.exe`.
+
+**S2, the swap on Windows: a rename is allowed under a running renderer.** A copy of the renderer (1,492 files),
+its `python.exe` started by SH3D's Java and past `hello`: `Files.move(renderer, renderer.old)` **allowed**; deleting
+the imported `sunroom_render\engine.py` **allowed**; deleting `python313.dll` and `python.exe` refused
+(`AccessDeniedException`). After `bye` (exit 0) the rename was allowed again. So design §5.4 step 5's "on Windows a
+rename is also refused while any process holds files in the folder" does not hold for a running renderer. **Ruling
+proposed:** the swap stays as designed, guarded by `renderer.lock`, which covers every SH3D renderer; a developer's
+CLI run from the install folder is **not** guarded (its later imports would load the new renderer's files, and the
+delete of `renderer.old` would fail on its loaded files and be left for the next install). The 5 s retry stays for an
+antivirus scan. Not tested: a process whose working directory is inside the folder.
+
+**S3, `nvidia-smi`.** Windows: `C:\Windows\System32\nvidia-smi.exe`, which is also what `where nvidia-smi` finds. WSL:
+`/usr/lib/wsl/lib/nvidia-smi`, and `/proc/driver/nvidia/version` does **not** exist there. Both print
+`NVIDIA GeForce RTX 3070 Ti, 621.47, 8192` for the GPU check's query, Windows with CRLF
+(`plugin/src/test/resources/sh3dgpu/sidecar/smi-windows.txt`, `smi-wsl.txt`, as printed). WSL's table header names
+its own `NVIDIA-SMI 620.85.01`; the queried driver version is the Windows one.
+
+**S4, SH3D's Linux launcher: it sets no environment variable.** SourceForge has **no 7.6.1 Linux bundle** (that folder
+holds the Windows and macOS files); sweethome3d.com offers **7.5** for Linux, so
+`SweetHome3D-7.5-linux-x64.tgz` was checked (71,733,932 bytes; SHA-1 `76059e54850879567b87d91e4ba594fbba59b808` and
+SHA-256 `53487eed09650d5cd4310733e3ec80434633ed9df372793acd6fab2c319c2322`, both equal to what SourceForge
+publishes), unpacked into `~/.local/opt/SweetHome3D-7.5/`. Its launcher script `SweetHome3D` runs
+`runtime/bin/java -Xmx2g` with a class path, `-Djava.library.path=<bundle>/lib/java3d-1.6:<bundle>/lib/yafaray` and two
+other `-D` properties: no `LD_LIBRARY_PATH`, no `PYTHON*`, nothing exported. A child process started from that Java
+with a bare environment saw only `PATH` and `HOME`, so no `LD_LIBRARY_PATH`. `java -version`: 1.8.0_202. `java.home`
+is `<bundle>/runtime`, so its parent is the bundle folder. **Ruling proposed:** Linux (design §5.6, §5.8;
+`linux_test.sh`) is built and tested against the 7.5 bundle, its Java at
+`~/.local/opt/SweetHome3D-7.5/runtime/bin/java`.
+
+**S5, the forced fill: it warms NVIDIA's caches (`warms: true`).** The fixture room at 1024 x 768, Draft, the
+installed CLI, each arm on its own copy of the warm LuxCore cache; time from process start to the first frame:
+(a) warm, NVIDIA's caches as they are: 3.57 s (the run before it: 3.65 s); (b) new empty `OPTIX_CACHE_PATH` and
+`CUDA_CACHE_PATH`, `prewarm._fill` (112.82 s; then 1 file in the OptiX folder, 3 in CUDA's), then the render:
+3.52 s; (c) new empty caches and no fill: 115.08 s. (b) is within `checks.prewarmedFirstFrameGapMax_s` (5 s) of (a),
+so design §5.7's forced fill stands and its fallback is not needed. In (c) the job sent no `preparing-gpu` (LuxCore's
+cache was warm) over its 115 s, which is BL-234's case. The fill reported no step (`(step n of m)` never came with
+PATHOCL alone, ruling R15), so the install window shows the elapsed time only.

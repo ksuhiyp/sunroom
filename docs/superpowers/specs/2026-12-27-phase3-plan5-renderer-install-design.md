@@ -1,6 +1,6 @@
 # Phase 3 Plan 5 (P3-5): Renderer install in GPU Photo — design
 
-Date: 27 Dec 2026. Draft for Suhayb's approval. Roadmap plan P3-5 (`docs/roadmap.html`), size M, target 2026-W53.
+Date: 27 Dec 2026. Status: **approved by Suhayb on 27 Dec 2026**. Roadmap plan P3-5 (`docs/roadmap.html`), size M, target 2026-W53.
 Parent design: `docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md` (§4 items 2, 4 to 7; R2, R5). It takes
 over the hand-offs of P3-4's design §5.9 (`docs/superpowers/specs/2026-12-25-phase3-plan4-renderer-zips-design.md`).
 Backlog: BL-032, BL-232, BL-233, BL-234, BL-242.

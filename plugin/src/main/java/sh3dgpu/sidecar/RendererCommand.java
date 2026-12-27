@@ -61,13 +61,13 @@ public final class RendererCommand {
 
   /**
    * Finds the renderer. Nothing is started; a renderer that is not there gives a command that is not
-   * {@link #installed()}, whose {@link #problem()} names the path looked at and where it came from. On Linux, an
-   * {@code LD_LIBRARY_PATH} naming folders of SH3D (the parent of {@code java.home}) is given to the renderer without
-   * them ({@link #filteredLibraryPath}).
+   * {@link #installed()}, whose {@link #problem()} names the path looked at and where it came from. The command's
+   * {@link #environment()} is {@link #launchEnvironment}.
    *
    * @param environment the process environment ({@code System.getenv()})
    * @param properties the system properties ({@code System.getProperties()}); {@code user.home} and
-   *     {@value SunroomFolders#INSTALL_PROPERTY} are read for the install folder, {@code java.home} for SH3D's folder
+   *     {@value SunroomFolders#INSTALL_PROPERTY} are read for the install folder, {@code os.name} and {@code java.home}
+   *     for {@link #launchEnvironment}
    */
   public static RendererCommand locate(Map<String, String> environment, Properties properties) {
     String property = properties.getProperty(PROPERTY);
@@ -92,18 +92,36 @@ public final class RendererCommand {
         ? new RendererCommand(origin, null, Collections.singletonList(path.toString()),
             Collections.<String, String>emptyMap(), null)
         : inFolder(path, origin);
+    return command.installed() ? command.withEnvironment(launchEnvironment(environment, properties)) : command;
+  }
+
+  /**
+   * The variables to override in a renderer's environment, which it otherwise inherits from SH3D: on Linux, the
+   * {@code LD_LIBRARY_PATH} without SH3D's own folders ({@link #filteredLibraryPath}), when that differs. SH3D's folder
+   * is known only in the bundle's layout, {@code java.home} = {@code <bundle>/runtime} with {@code <bundle>} not the
+   * filesystem root (docs/phase3-log.md, "P3-5: renderer install", "Spike", S4); with any other {@code java.home}, a
+   * system JDK's for one, nothing is changed. {@link #locate} applies this; a caller of {@link #inFolder} passes it to
+   * {@link #withEnvironment}.
+   *
+   * @param environment the process environment ({@code System.getenv()})
+   * @param properties the system properties; {@code os.name} and {@code java.home} are read
+   * @return the overrides, unmodifiable; empty when nothing changes, and always off Linux
+   */
+  public static Map<String, String> launchEnvironment(Map<String, String> environment, Properties properties) {
     String libraryPath = environment.get(LIBRARY_PATH);
     String javaHome = properties.getProperty("java.home");
-    if (command.installed() && libraryPath != null && javaHome != null) {
-      Path sh3dFolder = Paths.get(javaHome).getParent();
-      if (sh3dFolder != null) {
-        String filtered = filteredLibraryPath(libraryPath, sh3dFolder);
-        if (!filtered.equals(libraryPath)) {
-          return command.withEnvironment(Collections.singletonMap(LIBRARY_PATH, filtered));
-        }
-      }
+    if (!properties.getProperty("os.name", "").startsWith("Linux") || libraryPath == null || javaHome == null) {
+      return Collections.emptyMap();
     }
-    return command;
+    Path runtime = Paths.get(javaHome);
+    Path name = runtime.getFileName();
+    Path bundle = runtime.getParent();
+    if (name == null || !name.toString().equals("runtime") || bundle == null || bundle.getFileName() == null) {
+      return Collections.emptyMap();
+    }
+    String filtered = filteredLibraryPath(libraryPath, bundle);
+    return filtered.equals(libraryPath) ? Collections.<String, String>emptyMap()
+        : Collections.singletonMap(LIBRARY_PATH, filtered);
   }
 
   /**

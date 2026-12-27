@@ -342,6 +342,7 @@ class RendererCommandTest {
   void theRendererGetsAFilteredLibraryPathOnlyWhenItDiffers() throws IOException {
     Path folder = linuxFolder("linux");
     Properties properties = properties(folder.toString());
+    properties.setProperty("os.name", "Linux");
     properties.setProperty("java.home", "/opt/SweetHome3D-7.6.1/runtime");
 
     RendererCommand filtered = RendererCommand.locate(Collections.singletonMap("LD_LIBRARY_PATH",
@@ -352,5 +353,39 @@ class RendererCommandTest {
     assertEquals(Collections.singletonMap("LD_LIBRARY_PATH", "/usr/lib/wsl/lib"), filtered.environment());
     assertTrue(same.environment().isEmpty());
     assertTrue(RendererCommand.locate(Collections.<String, String>emptyMap(), properties).environment().isEmpty());
+  }
+
+  private static Properties launchProperties(String osName, String javaHome) {
+    Properties properties = new Properties();
+    properties.setProperty("os.name", osName);
+    properties.setProperty("java.home", javaHome);
+    return properties;
+  }
+
+  @Test
+  void theLaunchEnvironmentFiltersUnderSh3dsBundledRuntime() {
+    Map<String, String> environment = Collections.singletonMap("LD_LIBRARY_PATH", "/opt/sh3d/lib:/usr/lib");
+
+    Map<String, String> overrides = RendererCommand.launchEnvironment(environment,
+        launchProperties("Linux", "/opt/sh3d/runtime"));
+
+    assertEquals(Collections.singletonMap("LD_LIBRARY_PATH", "/usr/lib"), overrides);
+    assertThrows(UnsupportedOperationException.class, () -> overrides.put("A", "1"));
+    assertTrue(RendererCommand.launchEnvironment(environment, launchProperties("Windows 11", "/opt/sh3d/runtime"))
+        .isEmpty());
+  }
+
+  @Test
+  void theLibraryPathIsLeftAloneWhenSh3dsFolderIsUnknown() throws IOException {
+    Map<String, String> environment = Collections.singletonMap("LD_LIBRARY_PATH", "/opt/foo/lib:/usr/lib");
+    Path folder = linuxFolder("linux");
+    for (String javaHome : new String[] {"/opt/jdk-17", "/runtime"}) {
+      Properties properties = properties(folder.toString());
+      properties.setProperty("os.name", "Linux");
+      properties.setProperty("java.home", javaHome);
+
+      assertTrue(RendererCommand.locate(environment, properties).environment().isEmpty(), javaHome);
+      assertTrue(RendererCommand.launchEnvironment(environment, properties).isEmpty(), javaHome);
+    }
   }
 }

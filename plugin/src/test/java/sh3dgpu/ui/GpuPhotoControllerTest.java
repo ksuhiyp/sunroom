@@ -155,7 +155,7 @@ class GpuPhotoControllerTest {
 
   @Test
   void aMissingDriverAndNoOptixAreLeftOutOfTheDeviceLine() throws Exception {
-    open(controller, new Hello(1, "0.13.0", "2.10.1",
+    open(controller, new Hello(1, "0.15.0", "2.10.1",
         Collections.singletonList(new Device("NVIDIA RTX A2000 12GB", 12282, null)), false,
         Collections.<String>emptyList()));
 
@@ -166,7 +166,7 @@ class GpuPhotoControllerTest {
   @Tag("AC-04-2")
   void AC_04_2_noGpuOffersCpuAndNamesTheCause() throws Exception {
     String note = "no CUDA GPU found: renders use the CPU";
-    open(controller, new Hello(1, "0.13.0", "2.10.1", Collections.<Device>emptyList(), false,
+    open(controller, new Hello(1, "0.15.0", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.singletonList(note)));
 
     ViewState state = state();
@@ -228,7 +228,7 @@ class GpuPhotoControllerTest {
 
     Map<String, String> facts = supportFacts();
 
-    assertEquals("0.13.0", facts.get("renderer"));
+    assertEquals("0.15.0", facts.get("renderer"));
     assertEquals("2.10.1", facts.get("luxcore"));
   }
 
@@ -1147,7 +1147,7 @@ class GpuPhotoControllerTest {
     onEdt(controller::open);
     assertNull(sizeProblem(16000, 16000), "no hello yet");
 
-    renderer.hello.complete(new Hello(1, "0.13.0", "2.10.1", Collections.<Device>emptyList(), false,
+    renderer.hello.complete(new Hello(1, "0.15.0", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.<String>emptyList()));
     settle();
     assertNull(sizeProblem(16000, 16000), "the CPU");
@@ -1160,7 +1160,7 @@ class GpuPhotoControllerTest {
   }
 
   private static Hello hello4096() {
-    return new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 4096, "621.01")), true,
+    return new Hello(1, "0.15.0", "2.10.1", Collections.singletonList(new Device(GPU, 4096, "621.01")), true,
         Collections.<String>emptyList());
   }
 
@@ -1741,17 +1741,16 @@ class GpuPhotoControllerTest {
   @Test
   @Tag("BL-009")
   void BL_009_aRendererOlderThanTheMinimumSaysUpdateAndDisablesRender() throws Exception {
-    assertEquals("0.13.0", GpuPhotoController.MIN_RENDERER,
-        "0.13.0 says stopping and finishing, so a stopped write and a finishing job are not killed early (P3-3)");
-    // 0.12.0 is the renderer just before the minimum: it sends neither stopping nor finishing, so a large stopped
-    // write would be killed at TH-05 and a finishing job could be killed by a Stop.
-    open(controller, new Hello(1, "0.12.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+    assertEquals("0.15.0", GpuPhotoController.MIN_RENDERER,
+        "the renderer the plugin pins and installs, which says driver-too-old (P3-5)");
+    // 0.14.0 is the renderer just before the minimum.
+    open(controller, new Hello(1, "0.14.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     ViewState state = state();
-    assertFalse(state.renderEnabled(), "a renderer 0.12.0 announces no stop deadline");
+    assertFalse(state.renderEnabled(), "a renderer 0.14.0 is older than the pin");
     assertTrue(state.error());
-    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.12.0", "0.13.0"), state.message());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.14.0", "0.15.0"), state.message());
     assertTrue(state.message().contains("Update the renderer"), state.message());
     assertFalse(state.exposureEnabled());
     onEdt(() -> controller.render(320, 240, "draft", false));
@@ -1781,17 +1780,24 @@ class GpuPhotoControllerTest {
     assertRefused("0.11.2");
   }
 
+  @Test
+  @Tag("BL-009")
+  void BL_009_aRenderer0130IsRefused() throws Exception {
+    // 0.13.0 was the minimum until P3-5 (27 Dec 2026).
+    assertRefused("0.13.0");
+  }
+
   private void assertRefused(String version) throws Exception {
     open(controller, new Hello(1, version, "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList()));
     assertFalse(state().renderEnabled(), version + " is older than the minimum");
-    assertEquals(format("GPU_PHOTO.rendererTooOld", version, "0.13.0"), state().message());
+    assertEquals(format("GPU_PHOTO.rendererTooOld", version, "0.15.0"), state().message());
   }
 
   @Test
   @Tag("BL-009")
-  void BL_009_aRenderer0130IsAccepted() throws Exception {
-    open(controller, new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
+  void BL_009_aRenderer0150IsAccepted() throws Exception {
+    open(controller, new Hello(1, "0.15.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")),
         true, Collections.<String>emptyList()));
 
     assertTrue(state().renderEnabled());
@@ -2221,7 +2227,7 @@ class GpuPhotoControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.15.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 

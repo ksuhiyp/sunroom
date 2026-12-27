@@ -275,7 +275,7 @@ final class ScriptedRenderer implements Renderer {
         samples > 0 ? 0.3 : null, 0.1, 1.0, stopped ? 0.0 : 0.06, 2957, notes, false, 0.2, exposureEv);
   }
 
-  /** A {@code done} of a renderer 0.13.0 whose job shrank textures. */
+  /** A {@code done} of a renderer 0.15.0 whose job shrank textures. */
   static Done done(Path png, boolean stopped, int samples, List<String> notes, TexturesReduced reduced) {
     return new Done(png, png.resolveSibling("final.exr"), stopped, "gpu", "NVIDIA GeForce RTX 3070 Ti", samples,
         samples > 0 ? 0.3 : null, 0.1, 1.0, stopped ? 0.0 : 0.06, 2957, notes, false, 0.2, 0.0, reduced);

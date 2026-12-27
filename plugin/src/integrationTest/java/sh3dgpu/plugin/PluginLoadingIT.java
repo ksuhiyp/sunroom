@@ -225,6 +225,19 @@ class PluginLoadingIT {
     assertTrue(config.getProperty("presets.standard.haltSamples") != null, "the tunables of config/tunables.json");
   }
 
+  @Test
+  void theRendererPinIsPackedAndLoadsThroughThePluginsClassLoader() throws Exception {
+    assertTrue(readEntry("sh3dgpu/install/renderer-pin.json").length > 0);
+    ClassLoader loader = loadPlugin().getPluginClassLoader();
+    Class<?> type = Class.forName("sh3dgpu.install.RendererPin", true, loader);
+    assertEquals(loader, type.getClassLoader(), "RendererPin must come from the .sh3p");
+
+    Object pin = type.getMethod("load").invoke(null);   // parses the packed resource
+
+    Object minRenderer = Class.forName("sh3dgpu.ui.GpuPhotoController", true, loader).getField("MIN_RENDERER").get(null);
+    assertEquals(minRenderer, type.getMethod("renderer").invoke(pin));
+  }
+
   /** The plugin as SH3D makes it for one open home, its classes loaded out of the .sh3p. */
   private static Plugin loadPlugin() throws IOException {
     return loadPlugin(new Home());

@@ -952,7 +952,7 @@ class PointsOfViewControllerTest {
         workerQueue::add, clock::get, VramFitTest.synthetic(), labels, writer, view);
     assertNull(sizeProblem(16000, 16000, kitchen), "no hello yet");
     onEdt(controller::open);
-    renderer.hello.complete(new Hello(1, "0.13.0", "2.10.1",
+    renderer.hello.complete(new Hello(1, "0.15.0", "2.10.1",
         Collections.singletonList(new Device(GPU, 4096, "621.01")), true, Collections.<String>emptyList()));
     settle();
 
@@ -1005,7 +1005,7 @@ class PointsOfViewControllerTest {
   }
 
   private static Hello gpuHello() {
-    return new Hello(1, "0.13.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
+    return new Hello(1, "0.15.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
   }
 

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 package sh3dgpu.sidecar;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -130,6 +131,14 @@ public final class RendererCommand {
    * Python is not there.
    */
   public static RendererCommand inFolder(Path folder, Origin origin) {
+    return inFolder(folder, origin, File.separatorChar == '\\');
+  }
+
+  /**
+   * As {@link #inFolder(Path, Origin)}, on Windows or not: a folder with no Python names the Python of the zip for
+   * its platform ({@code python\python.exe} on Windows, {@code python/bin/python3} elsewhere), then a venv's.
+   */
+  static RendererCommand inFolder(Path folder, Origin origin, boolean windows) {
     String source = origin == Origin.PROPERTY ? "system property " + PROPERTY
         : origin == Origin.VARIABLE ? "environment variable " + ENVIRONMENT_VARIABLE
             : origin == Origin.INSTALL_FOLDER ? "the install folder" : "the given folder";
@@ -149,9 +158,10 @@ public final class RendererCommand {
     } else if (Files.isRegularFile(venv)) {
       argv.add(venv.toString());
     } else {
+      Path expected = windows ? embedded : linux;
       return missing(origin, folder, Reason.of("noPython",
-          "No renderer found: neither " + embedded + " nor " + venv + " exists (" + source + ")",
-          embedded.toString(), venv.toString(), source));
+          "No renderer found: neither " + expected + " nor " + venv + " exists (" + source + ")",
+          expected.toString(), venv.toString(), source));
     }
     argv.addAll(MODULE_ARGUMENTS);
     return new RendererCommand(origin, folder, argv, Collections.<String, String>emptyMap(), null);

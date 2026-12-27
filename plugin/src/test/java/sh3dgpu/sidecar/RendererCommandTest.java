@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -150,16 +151,31 @@ class RendererCommandTest {
 
     RendererCommand command = RendererCommand.locate(environment, properties(null));
 
+    // This platform's python: python\python.exe on Windows, python/bin/python3 elsewhere.
+    Path python = File.separatorChar == '\\' ? empty.resolve("python").resolve("python.exe")
+        : empty.resolve("python").resolve("bin").resolve("python3");
     assertFalse(command.installed());
-    assertTrue(command.problem().contains(empty.resolve("python").resolve("python.exe").toString()),
-        command.problem());
+    assertTrue(command.problem().contains(python.toString()), command.problem());
     assertTrue(command.problem().contains(RendererCommand.ENVIRONMENT_VARIABLE), command.problem());
     Reason why = command.problemWhy();
     assertEquals("noPython", why.key());
     assertEquals(command.problem(), why.english());
-    assertTrue(ReasonTest.text(why).contains(empty.resolve("python").resolve("python.exe").toString()),
-        ReasonTest.text(why));
+    assertTrue(ReasonTest.text(why).contains(python.toString()), ReasonTest.text(why));
     assertTrue(ReasonTest.text(why).contains(RendererCommand.ENVIRONMENT_VARIABLE), ReasonTest.text(why));
+  }
+
+  @Test
+  void aFolderWithoutPythonNamesThePythonOfItsPlatform() throws IOException {
+    // The zip's layout: python\python.exe on Windows, python/bin/python3 on Linux; then a venv's bin/python.
+    Path empty = Files.createDirectory(temp.resolve("empty"));
+
+    Reason windows = RendererCommand.inFolder(empty, RendererCommand.Origin.INSTALL_FOLDER, true).problemWhy();
+    Reason linux = RendererCommand.inFolder(empty, RendererCommand.Origin.INSTALL_FOLDER, false).problemWhy();
+
+    assertEquals(empty.resolve("python").resolve("python.exe").toString(), windows.arguments()[0]);
+    assertEquals(empty.resolve("python").resolve("bin").resolve("python3").toString(), linux.arguments()[0]);
+    assertEquals(empty.resolve("bin").resolve("python").toString(), linux.arguments()[1]);
+    assertFalse(linux.english().contains("python.exe"), linux.english());
   }
 
   @Test

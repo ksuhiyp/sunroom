@@ -133,8 +133,8 @@ import numpy as np
 import pyluxcore
 from PIL import Image, PngImagePlugin
 
-from sunroom_render import (devices, kernel_cache, lenses, mirror_view, sky_colour, sky_factors, tone, vram_check,
-                            white_point)
+from sunroom_render import (devices, driver_record, kernel_cache, lenses, mirror_view, sky_colour, sky_factors, tone,
+                            vram_check, white_point)
 from sunroom_render.config import Config
 from sunroom_render.contract import BAD_SCENE, ContractError, RawPackage, parse_package, read_package
 from sunroom_render.devices import Probe
@@ -504,6 +504,7 @@ class RenderJob:
         self._stop_seen: tuple[float, str, float] | None = None
         self._polls = [0, 0.0, 0.0]
         self._frames: list[tuple[float | None, float]] = []
+        self._driver_to_record: str | None = None  # a GPU job's driver, recorded once its first sample is in (BL-234)
 
     def set_exposure(self, exposure_ev: float) -> None:
         """Thread-safe. The next preview and the final image are toned with `exposure_ev`: the brightness offset on
@@ -551,7 +552,7 @@ class RenderJob:
     def _failed(self, code: str, message: str, fields: dict) -> dict:
         """The job's `error` dict; `driver-too-old` also says which driver the probe saw, or None."""
         if code == DRIVER_TOO_OLD:
-            fields = {**fields, "driver": self._probe.devices[0].driver if self._probe.devices else None}
+            fields = {**fields, "driver": self._probe.driver}
         return _error(code, message, **fields)
 
     def _run(self) -> dict:
@@ -640,7 +641,9 @@ class RenderJob:
                                               self._sky_picture is not None, self._sky_behind_glass, glass=self._glass)
                     lux.config = pyluxcore.RenderConfig(settings, lux.scene)
                     if gpu:
-                        preparing = not lux.config.HasCachedKernels()
+                        # after a driver update LuxCore's cache is there but NVIDIA's are empty (BL-234)
+                        preparing = (not lux.config.HasCachedKernels()
+                                     or driver_record.stale(driver_record.path(), self._probe.driver))
                         if preparing:
                             self._status("preparing-gpu")
                         vram = _VramPeak(answering=fit.in_use_mb is not None)  # the check's reading answered (R24)
@@ -654,6 +657,7 @@ class RenderJob:
                     self._doing = ("Start()", began)
                     if gpu:
                         fail_if_driver_test()
+                        self._driver_to_record = self._probe.driver
                     lux.session.Start()
                     started = True
                     rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)
@@ -984,6 +988,7 @@ class RenderJob:
                         first_sample_s = polled - began
                         if preparing:
                             self._status("rendering")
+                        self._record_driver(log)
                     # the worker writes _seq, _announced, _cost and _retry_at: read only once it is not running
                     if (not self._previewing() and not (halted and self._seq > 0) and polled >= self._retry_at
                             and (self._announced is None
@@ -1002,6 +1007,15 @@ class RenderJob:
                 self._rendering_over.set()
                 frames = list(self._frames)
             self._timing(log, partial(_previews_line, frames, list(self._polls)))
+
+    def _record_driver(self, log: TextIO) -> None:
+        """Best effort: a record that cannot be written is logged and the job goes on."""
+        if self._driver_to_record is None:
+            return
+        try:
+            driver_record.write(driver_record.path(), self._driver_to_record)
+        except OSError as error:
+            self._log(log, f"driver record not written: {type(error).__name__}: {error}")
 
     def _start_preview(self, session, tonemap: str, path: Path, polled: float, frame: dict, log: TextIO,
                        poll_s: float = 0.0) -> None:

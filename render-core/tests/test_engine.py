@@ -20,7 +20,7 @@ import pytest
 from PIL import Image, ImageFile
 
 import fixturegen
-from sunroom_render import contract, devices, engine, materials, sky_colour, sky_layers, tone, vram_check
+from sunroom_render import contract, devices, driver_record, engine, materials, sky_colour, sky_layers, tone, vram_check
 from sunroom_render.__main__ import main
 from sunroom_render.config import Config, load_config, merge_overrides
 from sunroom_render.devices import DeviceInfo, Probe
@@ -2339,6 +2339,8 @@ def test_preparing_gpu_only_while_kernels_compile(tmp_path, probe, monkeypatch, 
             return cached
 
     monkeypatch.setattr(pyluxcore, "RenderConfig", Config)
+    if probe.driver:
+        driver_record.write(driver_record.path(), probe.driver)  # the driver is as recorded (BL-234)
     done, events, _ = render(package(tmp_path / "job"), probe, device="gpu")
     assert done["type"] == "done", done
     assert events.phases() == phases
@@ -3081,6 +3083,8 @@ def fake_gpu(monkeypatch):
         monkeypatch.setattr(devices, "vram_used_free_mb", lambda: (used, free))
         monkeypatch.setattr(devices, "vram_used_mb", lambda: used)
 
+    # its driver is the recorded one: a job prepares the GPU only for kernels that are not cached
+    driver_record.write(driver_record.path(), GPU_4096.driver)
     return readings
 
 
@@ -4041,6 +4045,42 @@ def test_R25_a_stop_after_preparing_gpu_before_the_first_pass_sends_stopping(tmp
     assert events.phases()[-2:] == ["preparing-gpu", "stopping"] and "rendering" not in events.phases()
     assert result["samples"] == 0 and result["times"]["firstSample_s"] is None
     assert not events.of("frame")
+
+
+@pytest.mark.parametrize("recorded", ["551.86", None])
+def test_AC_04_3_a_job_says_preparing_gpu_when_the_driver_changed(tmp_path, monkeypatch, fake_gpu, recorded):
+    """BL-234: LuxCore says the kernels are cached, but the record names another driver (or there is none), so NVIDIA's
+    caches may be empty. The record then names this driver once the job's first sample is in, not before."""
+    fake_gpu(used=500, free=3000)
+    record = driver_record.path()
+    record.unlink()
+    if recorded:
+        driver_record.write(record, recorded)
+    path, events, seen = package(tmp_path / "job"), Events(), []
+
+    def answer(poll):
+        seen.append(driver_record.read(record))
+        return (0, False) if poll == 1 else (poll, poll == 3)
+
+    stand_in_luxcore(monkeypatch, path, answer)
+    result = RenderJob(RenderRequest(path, device="gpu"), events, CONFIG, GPU_4096, None).run()
+    assert result["type"] == "done", result
+    assert events.phases()[:3] == ["loading", "preparing-gpu", "rendering"]
+    assert seen[:3] == [recorded, recorded, GPU_4096.driver]  # polls: no sample, the first sample, the halt
+
+
+def test_a_record_that_cannot_be_written_is_logged_and_the_job_goes_on(tmp_path, monkeypatch, fake_gpu):
+    fake_gpu(used=500, free=3000)
+
+    def write(path, driver):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(driver_record, "write", write)
+    path = package(tmp_path / "job")
+    stand_in_luxcore(monkeypatch, path, lambda poll: (poll, poll == 2))
+    result = RenderJob(RenderRequest(path, device="gpu"), Events(), CONFIG, GPU_4096, None).run()
+    assert result["type"] == "done", result
+    assert "driver record not written: PermissionError: denied" in (path.parent / "renderer.log").read_text("utf-8")
 
 
 def test_R34_a_stopped_job_halts_without_polling_first(tmp_path, probe, monkeypatch):

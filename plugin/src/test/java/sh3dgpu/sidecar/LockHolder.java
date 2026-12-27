@@ -17,8 +17,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Another program holding a lock file exclusively, run as its own JVM:
- * {@code java -cp <test class path> sh3dgpu.sidecar.LockHolder <lockFile>}. It waits for the lock, prints
+ * Another program holding a lock file, run as its own JVM:
+ * {@code java -cp <test class path> sh3dgpu.sidecar.LockHolder <lockFile> [shared]}: exclusively, or shared as
+ * another SH3D's renderer holds {@code renderer.lock}. It waits for the lock, prints
  * {@code locked} and holds it until its stdin closes. {@link #start} runs one for a test.
  */
 public final class LockHolder implements AutoCloseable {
@@ -46,7 +47,7 @@ public final class LockHolder implements AutoCloseable {
   public static void main(String[] args) throws IOException {
     try (FileChannel channel = FileChannel.open(Paths.get(args[0]), StandardOpenOption.READ,
             StandardOpenOption.WRITE, StandardOpenOption.CREATE);
-        FileLock held = channel.lock(0, Long.MAX_VALUE, false)) {
+        FileLock held = channel.lock(0, Long.MAX_VALUE, args.length > 1 && args[1].equals("shared"))) {
       System.out.println(LOCKED);
       System.out.flush();
       while (System.in.read() >= 0) {
@@ -57,9 +58,17 @@ public final class LockHolder implements AutoCloseable {
 
   /** Starts a holder of {@code lockFile}; it may still be waiting for the lock. Close it in every case. */
   public static LockHolder start(Path lockFile) throws IOException {
+    return start(lockFile, false);
+  }
+
+  /** As {@link #start(Path)}, with a shared lock when {@code shared}. */
+  public static LockHolder start(Path lockFile, boolean shared) throws IOException {
     ProcessBuilder builder = new ProcessBuilder(
         Paths.get(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
         System.getProperty("java.class.path"), LockHolder.class.getName(), lockFile.toString());
+    if (shared) {
+      builder.command().add("shared");
+    }
     builder.redirectError(ProcessBuilder.Redirect.INHERIT);
     return new LockHolder(builder.start());
   }

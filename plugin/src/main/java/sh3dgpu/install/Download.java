@@ -312,7 +312,8 @@ public final class Download {
     return new InstallFailure(InstallFailure.Kind.NETWORK, e, e.getMessage());
   }
 
-  private static String sha256(Path file, BooleanSupplier stopped) throws IOException, InstallStopped {
+  /** The file's SHA-256 in lower-case hex. */
+  static String sha256(Path file, BooleanSupplier stopped) throws IOException, InstallStopped {
     MessageDigest digest;
     try {
       digest = MessageDigest.getInstance("SHA-256");

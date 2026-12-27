@@ -39,6 +39,7 @@ import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.KeyStroke;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import sh3dgpu.WinTestKit;
 import sh3dgpu.install.RendererSetup;
@@ -342,6 +343,7 @@ class PointsOfViewDialogWinTest {
   // ---- the install states (P3-5 design sections 5.2 to 5.4), scripted: nothing is rendered or installed ----
 
   @Test
+  @Tag("AC-04-2")
   void withNoGpuItSaysSoAndOffersNoInstall() throws Exception {
     openScripted(new InstallFakes.Scripted(null), false);
     String message = MessageFormat.format(LABELS.getString("RENDERER_SETUP.noNvidiaGpu"), "No devices were found")
@@ -354,12 +356,14 @@ class PointsOfViewDialogWinTest {
   }
 
   @Test
+  @Tag("AC-23-2")
   void withNoRendererItNamesTheSizeAndInstallsWithoutReopening() throws Exception {
     openScripted(new InstallFakes.Scripted(null), true);
     assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
   }
 
   @Test
+  @Tag("AC-23-2")
   void anOlderRendererIsNamedWithTheNeededOne() throws Exception {
     openScripted(new InstallFakes.Scripted("0.14.0"), true);
     assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.olderRenderer"), "wintest", "0.15.0",

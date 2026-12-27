@@ -149,6 +149,8 @@ else
 fi
 # Tests that render for more than a minute carry @Tag("slow"): left out of a full run unless asked for.
 [ -n "$selected" ] || [ -n "$include_slow" ] || launcher+=(--exclude-tag slow)
+# Tests tagged linux (P3-5) run on Linux only.
+launcher+=(--exclude-tag linux)
 
 # Kills this run's javaw.exe: the one whose command line holds the marker $1 (Win32_Process.CommandLine).
 kill_run() {

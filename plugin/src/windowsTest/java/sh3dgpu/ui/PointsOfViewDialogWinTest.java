@@ -41,6 +41,7 @@ import javax.swing.KeyStroke;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import sh3dgpu.WinTestKit;
+import sh3dgpu.install.RendererSetup;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
@@ -75,8 +76,12 @@ class PointsOfViewDialogWinTest {
   private Camera garden;
   private PointsOfViewDialog dialog;
 
+  /** The fake install steps of a test of the install states, or null. */
+  private InstallFakes.Steps steps;
+
   @AfterEach
   void closeTheDialog() throws Exception {
+    InstallFakes.closeInstallWindow(steps);
     if (dialog != null) {
       onEdt(() -> {
         dialog.close();
@@ -334,6 +339,69 @@ class PointsOfViewDialogWinTest {
         "a closed window no longer follows the home");
   }
 
+  // ---- the install states (P3-5 design sections 5.2 to 5.4), scripted: nothing is rendered or installed ----
+
+  @Test
+  void withNoGpuItSaysSoAndOffersNoInstall() throws Exception {
+    openScripted(new InstallFakes.Scripted(null), false);
+    String message = MessageFormat.format(LABELS.getString("RENDERER_SETUP.noNvidiaGpu"), "No devices were found")
+        + "\n" + LABELS.getString("POINTS_OF_VIEW.noGpu");
+    waitUntil("the message", OPEN_LIMIT_S, () -> onEdt(() -> message.equals(dialog.messageText())));
+
+    assertFalse(onEdt(() -> dialog.renderButton().isEnabled()), "Render\u2026 is off");
+    assertFalse(onEdt(() -> LABELS.getString("RENDERER_SETUP.install").equals(dialog.renderButton().getText())),
+        "no install button");
+  }
+
+  @Test
+  void withNoRendererItNamesTheSizeAndInstallsWithoutReopening() throws Exception {
+    openScripted(new InstallFakes.Scripted(null), true);
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+  }
+
+  @Test
+  void anOlderRendererIsNamedWithTheNeededOne() throws Exception {
+    openScripted(new InstallFakes.Scripted("0.14.0"), true);
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.olderRenderer"), "wintest", "0.15.0",
+        "0.14.0") + "\n" + MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+  }
+
+  /** The window over a scripted renderer, GPU and installer. */
+  private void openScripted(InstallFakes.Scripted renderer, boolean gpu) throws Exception {
+    steps = new InstallFakes.Steps(renderer);
+    RendererSetup setup = InstallFakes.setup(renderer, InstallFakes.gpu(gpu), steps);
+    home = homeWithViews("Villa");
+    dialog = build(home, homeController(home), renderer, setup);
+    onEdt(() -> {
+      dialog.controller().open();
+      dialog.setVisible(true);
+      return null;
+    });
+  }
+
+  /** The message and the button; the install window's header; once installed, Render\u2026, in the same window. */
+  private void assertInstalls(String message) throws Exception {
+    String install = LABELS.getString("RENDERER_SETUP.install");
+    waitUntil("the message", OPEN_LIMIT_S, () -> onEdt(() -> message.equals(dialog.messageText())));
+    assertTrue(onEdt(() -> dialog.renderButton().isEnabled()));
+    assertEquals(install, onEdt(() -> dialog.renderButton().getText()));
+    steps.hold = true;
+    onEdt(() -> {
+      dialog.renderButton().doClick();
+      return null;
+    });
+    assertNotNull(onEdt(() -> InstallWindow.current()), "the install window is open");
+    assertEquals(MessageFormat.format(LABELS.getString("INSTALL_WINDOW.header"), "0.15.0", "167", "360"),
+        onEdt(() -> InstallWindow.current().headerText()));
+
+    steps.hold = false;
+    String installed = LABELS.getString("INSTALL_WINDOW.installed");
+    waitUntil("installed", OPEN_LIMIT_S, () -> onEdt(() -> installed.equals(InstallWindow.current().lineText())));
+    waitUntil("Render\u2026 is offered", OPEN_LIMIT_S, () -> onEdt(() -> dialog.renderButton().isEnabled()
+        && !install.equals(dialog.renderButton().getText())));
+    assertTrue(onEdt(() -> dialog.isShowing()), "the same window, not reopened");
+  }
+
   // ---- the window ----
 
   /** A small home with three saved points of view: Kitchen, Living room and Garden, in that order. */
@@ -371,13 +439,18 @@ class PointsOfViewDialogWinTest {
 
   /** As {@link #build(Home)}, with SH3D's controller of the home made beforehand. */
   private static PointsOfViewDialog build(Home home, HomeController homeController) throws Exception {
+    HelloOnly renderer = new HelloOnly();
+    return build(home, homeController, renderer, WinTestKit.setup(renderer));
+  }
+
+  private static PointsOfViewDialog build(Home home, HomeController homeController, Renderer renderer,
+                                          RendererSetup setup) throws Exception {
     JobFolders jobs = new JobFolders(OUT.resolve("jobs"), (int) CONFIG.tunable("client.keepJobs"));
     return onEdt(() -> {
       PointsOfViewDialog built = new PointsOfViewDialog(null, home, homeController, CONFIG, LABELS,
           QualityMemory.inMemory());
-      HelloOnly renderer = new HelloOnly();
       PointsOfViewController controller = new PointsOfViewController(home, homeController.getVersion(), "wintest",
-          renderer, WinTestKit.setup(renderer), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER,
+          renderer, setup, SceneExporter::export, jobs, EventQueue::invokeLater, WORKER,
           System::nanoTime, CONFIG, LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG,
           panorama), built);
       built.attach(controller);

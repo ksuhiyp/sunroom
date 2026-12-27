@@ -100,6 +100,7 @@ public final class PointsOfViewController {
   private final String pluginVersion;
   private final Renderer renderer;
   private final ReadinessCheck readinessCheck;
+  private final RendererSetup setup;
   private final ExportConfig config;
   private final SceneExport export;
   private final JobFolders jobs;
@@ -186,6 +187,7 @@ public final class PointsOfViewController {
     this.writer = Objects.requireNonNull(writer, "writer");
     this.view = Objects.requireNonNull(view, "view");
     this.readinessCheck = new ReadinessCheck(renderer, setup, ui, worker, this::readinessDecided);
+    this.setup = setup;
   }
 
   /**
@@ -312,6 +314,11 @@ public final class PointsOfViewController {
     message = null;
     error = false;
     startView(started);
+  }
+
+  /** The renderer's setup, for the window's Install renderer… button. */
+  RendererSetup setup() {
+    return setup;
   }
 
   /**

@@ -140,6 +140,7 @@ public final class GpuPhotoController {
   private final String pluginVersion;
   private final Renderer renderer;
   private final ReadinessCheck readinessCheck;
+  private final RendererSetup setup;
   private final ExportConfig config;
   private final SceneExport export;
   private final JobFolders jobs;
@@ -248,6 +249,7 @@ public final class GpuPhotoController {
     this.texts = new RenderTexts(labels);
     this.view = Objects.requireNonNull(view, "view");
     this.readinessCheck = new ReadinessCheck(renderer, setup, ui, worker, this::readinessDecided);
+    this.setup = setup;
   }
 
   // ---- what the dialog calls, on the event thread ----
@@ -320,6 +322,11 @@ public final class GpuPhotoController {
     if (!started.run.start(snapshot, options, snapshot.homeName())) {
       end(Key.FAILED, text(Key.NOT_STARTED), true);
     }
+  }
+
+  /** The renderer's setup, for the window's Install renderer… button. */
+  RendererSetup setup() {
+    return setup;
   }
 
   /**

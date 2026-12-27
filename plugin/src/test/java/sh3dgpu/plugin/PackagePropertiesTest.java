@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.ui.GpuPhotoController;
 import sh3dgpu.ui.GpuPhotoDialog;
+import sh3dgpu.ui.InstallWindow;
 import sh3dgpu.ui.PointsOfViewController;
 import sh3dgpu.ui.PointsOfViewDialog;
 import sh3dgpu.ui.SupportWindow;
@@ -30,8 +31,8 @@ import sh3dgpu.ui.SupportWindow;
 /**
  * {@code package.properties} against the code that reads it, both ways: every text the code asks for is in the file,
  * and the file holds nothing no code asks for. Each reader lists the keys it reads in a {@code LABEL_KEYS} (the
- * controller, the dialog, its Support file window, {@link Reason}, the three actions, and the points-of-view batch and
- * its window). A sentence the plugin composes is a key with its figures as parameters, so a text never moved into the
+ * controller, the dialog, its Support file window, {@link Reason}, the three actions, the points-of-view batch and its
+ * window, and the install window). A sentence the plugin composes is a key with its figures as parameters, so a text never moved into the
  * file, or left there unused, is a defect.
  */
 class PackagePropertiesTest {
@@ -68,6 +69,7 @@ class PackagePropertiesTest {
     addMissing(missing, "PointsOfViewController", PointsOfViewController.LABEL_KEYS);
     addMissing(missing, "PointsOfViewDialog", PointsOfViewDialog.LABEL_KEYS);
     addMissing(missing, "PointsOfViewAction", PointsOfViewAction.LABEL_KEYS);
+    addMissing(missing, "InstallWindow", InstallWindow.LABEL_KEYS);
 
     assertEquals(Collections.emptyList(), missing, "texts asked for and missing from package.properties");
   }
@@ -107,6 +109,14 @@ class PackagePropertiesTest {
 
     assertEquals(Collections.emptyList(), unused("RENDERER_SETUP.", asked),
         "RENDERER_SETUP texts in package.properties that no code asks for");
+  }
+
+  @Test
+  void everyInstallWindowLabelInTheFileIsAskedFor() {
+    Set<String> asked = new HashSet<String>(InstallWindow.LABEL_KEYS);   // its texts' keys included
+
+    assertEquals(Collections.emptyList(), unused("INSTALL_WINDOW.", asked),
+        "INSTALL_WINDOW texts in package.properties that no code asks for");
   }
 
   @Test

@@ -1,7 +1,8 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
 """The `prewarm` command (P3-4 §5.5, AC-04-3, BL-033): fills LuxCore's GPU kernel cache once, after an install, so that
 the first Render does not compile for minutes (ruling R16b). `run` says what it does as JSON objects: `prewarm` with
-phase `checking` or `compiling`, then `prewarmed`, or `error` with code `prewarm-failed`. It is a command-line command,
+phase `checking` or `compiling`, then `prewarmed`, or `error` with code `prewarm-failed`, or `driver-too-old` (with
+`driver`) for an NVIDIA driver too old for the kernels (BL-232). It is a command-line command,
 not a protocol message (docs/protocol-v1.md §1).
 
 LuxCore fills the cache itself (`pyluxcore.KernelCacheFill`, spike S3: docs/phase3-log.md, P3-4); it cannot be
@@ -19,7 +20,8 @@ import pyluxcore
 from sunroom_render import devices, kernel_cache
 from sunroom_render.config import load_config
 from sunroom_render.devices import Probe
-from sunroom_render.engine import RenderJob, RenderRequest, gpu_values
+from sunroom_render.engine import (DRIVER_TOO_OLD, RenderJob, RenderRequest, driver_too_old, fail_if_driver_test,
+                                   gpu_values)
 
 PREWARM_FAILED = "prewarm-failed"
 _PRESET = "draft"  # the cached kernels serve every preset, denoise on or off (docs/phase1-log.md, M1)
@@ -32,6 +34,7 @@ def run(emit: Callable[[dict], None], *, probe: Callable[[], Probe] = devices.pr
         clock: Callable[[], float] = time.monotonic) -> int:
     """Checks the kernel cache and fills it when the GPU's kernels are not in it. Returns the exit code, 0 or 1; never
     raises for a failed pre-warm. `has_cached`, `fill` and `probe` are LuxCore's unless given."""
+    found = None
     try:
         emit({"type": "prewarm", "phase": "checking"})
         began = clock()
@@ -39,6 +42,7 @@ def run(emit: Callable[[dict], None], *, probe: Callable[[], Probe] = devices.pr
         if not found.devices:
             emit({"type": "prewarmed", "gpu": False, "notes": found.notes})
             return 0
+        fail_if_driver_test()
         has_cached = has_cached or partial(_has_cached, found)
         cold = not has_cached()
         if cold:
@@ -51,7 +55,10 @@ def run(emit: Callable[[dict], None], *, probe: Callable[[], Probe] = devices.pr
               "device": found.devices[0].name, "luxcore": found.luxcore, "kernelCache": kernel_cache.current().folder})
         return 0
     except Exception as error:
-        emit({"type": "error", "code": PREWARM_FAILED, "message": f"{type(error).__name__}: {error}"})
+        line = {"type": "error", "code": PREWARM_FAILED, "message": f"{type(error).__name__}: {error}"}
+        if driver_too_old(error):
+            line |= {"code": DRIVER_TOO_OLD, "driver": found.devices[0].driver if found and found.devices else None}
+        emit(line)
         return 1
 
 

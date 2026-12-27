@@ -58,7 +58,8 @@ A CPU job is never checked: nothing shrunk, never refused. The first status (`lo
 `stopWithin_s`, how long a stop asked before rendering may have to wait (vram_check.stop_within_s, ruling R21), and
 `done.texturesReduced` says what the plan shrank. renderer.log gets the check's figures and, after rendering, the
 predicted against the measured memory.
-Two test switches, read from the environment (docs/protocol-v1.md section 9): NO_VRAM_CHECK_ENV and VRAM_IN_USE_ENV.
+Three test switches, read from the environment (docs/protocol-v1.md section 9): NO_VRAM_CHECK_ENV, VRAM_IN_USE_ENV and
+DRIVER_TOO_OLD_ENV (a GPU job fails just before Start() as on a driver too old: `driver-too-old`, BL-232).
 
 Image pipelines: LuxCore only makes linear images; the renderer tones them itself, in one function for every preview,
 final.png and every re-tone (tone.display: automatic exposure, filmic curve, sRGB; docs/scene-contract.md section 13),
@@ -161,6 +162,7 @@ _VRAM_SAMPLE_S = 0.5
 # Test switches (docs/protocol-v1.md section 9), read from the environment by every GPU job; no user sets them.
 NO_VRAM_CHECK_ENV = "SUNROOM_TEST_NO_VRAM_CHECK"  # "1": the check refuses nothing and plans nothing (BL-027's test)
 VRAM_IN_USE_ENV = "SUNROOM_TEST_VRAM_IN_USE_MB"  # whole MiB added to the in-use reading, taken from the free one
+DRIVER_TOO_OLD_ENV = "SUNROOM_TEST_DRIVER_TOO_OLD"  # "1": a GPU job's start and `prewarm` fail as on an old driver
 
 
 @dataclass
@@ -226,8 +228,27 @@ def _memory_named_in(text: str) -> str | None:
     return "host" if any(name in text for name in HOST_OUT_OF_MEMORY) else None
 
 
+# the error code of a driver older than the kernels need, and the CUDA and OptiX names that say so (BL-232)
+DRIVER_TOO_OLD = "driver-too-old"
+DRIVER_TOO_OLD_ERRORS = ("CUDA_ERROR_UNSUPPORTED_PTX_VERSION", "OPTIX_ERROR_UNSUPPORTED_ABI_VERSION")
+
+
+def driver_too_old(error: BaseException) -> bool:
+    """Whether the exception's text says the NVIDIA driver is too old for this renderer (protocol section 4)."""
+    return any(name in str(error) for name in DRIVER_TOO_OLD_ERRORS)
+
+
+def fail_if_driver_test() -> None:
+    """DRIVER_TOO_OLD_ENV (a test switch, protocol section 9): raises what an old driver makes LuxCore raise."""
+    if os.environ.get(DRIVER_TOO_OLD_ENV) == "1":
+        raise RuntimeError(f"{DRIVER_TOO_OLD_ENV}: {DRIVER_TOO_OLD_ERRORS[0]}")
+
+
 def error_code(error: BaseException, default: str) -> str:
-    """`out-of-memory` for an error that is about memory (out_of_memory_kind), else `default`."""
+    """`driver-too-old` for an old driver (driver_too_old), `out-of-memory` for an error that is about memory
+    (out_of_memory_kind), else `default`."""
+    if driver_too_old(error):
+        return DRIVER_TOO_OLD
     return "out-of-memory" if out_of_memory_kind(error) else default
 
 
@@ -522,9 +543,16 @@ class RenderJob:
         try:
             return self._run()
         except JobError as error:
-            return _error(error.code, error.message, **error.fields)
+            return self._failed(error.code, error.message, error.fields)
         except Exception as error:
-            return _error(error_code(error, "internal"), f"{type(error).__name__}: {error}", **_memory_fields(error))
+            return self._failed(error_code(error, "internal"), f"{type(error).__name__}: {error}",
+                                _memory_fields(error))
+
+    def _failed(self, code: str, message: str, fields: dict) -> dict:
+        """The job's `error` dict; `driver-too-old` also says which driver the probe saw, or None."""
+        if code == DRIVER_TOO_OLD:
+            fields = {**fields, "driver": self._probe.devices[0].driver if self._probe.devices else None}
+        return _error(code, message, **fields)
 
     def _run(self) -> dict:
         devices.init_luxcore()
@@ -624,6 +652,8 @@ class RenderJob:
                 else:
                     began = time.monotonic()
                     self._doing = ("Start()", began)
+                    if gpu:
+                        fail_if_driver_test()
                     lux.session.Start()
                     started = True
                     rendering_since = time.monotonic()  # the time halt's and `progress`'s clock (R-T7d)

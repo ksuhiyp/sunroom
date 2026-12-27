@@ -72,6 +72,25 @@ def test_still_not_cached_after_the_fill_is_prewarm_failed():
     assert lines[-1]["code"] == "prewarm-failed" and "not cached" in lines[-1]["message"]
 
 
+def test_prewarm_says_driver_too_old_not_prewarm_failed():
+    lines = []
+
+    def fill(on_step):
+        raise RuntimeError("OPTIX_ERROR_UNSUPPORTED_ABI_VERSION")
+
+    probe = Probe("2.10.1", [DeviceInfo("RTX", devices.CUDA_GPU, 8192, "560.94")], True, [])
+    assert prewarm.run(lines.append, probe=lambda: probe, has_cached=lambda: False, fill=fill) == 1
+    assert lines[-1] == {"type": "error", "code": "driver-too-old",
+                         "message": "RuntimeError: OPTIX_ERROR_UNSUPPORTED_ABI_VERSION", "driver": "560.94"}
+
+
+def test_the_driver_too_old_switch_fails_prewarm_even_with_cached_kernels(monkeypatch):
+    monkeypatch.setenv("SUNROOM_TEST_DRIVER_TOO_OLD", "1")
+    lines = []
+    assert prewarm.run(lines.append, probe=lambda: gpu_probe("RTX"), has_cached=never, fill=never) == 1
+    assert lines[-1]["code"] == "driver-too-old" and lines[-1]["driver"] is None
+
+
 @pytest.mark.parametrize("logged, steps", [(["Step: 0/1"], []),
                                            (["Step: 0/3", "other", "[x] Step: 1/3", "Step: 2/3"],
                                             [(1, 3), (2, 3), (3, 3)])])

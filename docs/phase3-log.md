@@ -1787,3 +1787,15 @@ installed CLI, each arm on its own copy of the warm LuxCore cache; time from pro
 so design §5.7's forced fill stands and its fallback is not needed. In (c) the job sent no `preparing-gpu` (LuxCore's
 cache was warm) over its 115 s, which is BL-234's case. The fill reported no step (`(step n of m)` never came with
 PATHOCL alone, ruling R15), so the install window shows the elapsed time only.
+
+### Task 15: Linux in WSL
+
+28 Dec 2026, RTX 3070 Ti, driver 621.47. `plugin/tools/linux_test.sh` (BL-242) runs `RendererInstallLinuxTest` in
+SH3D 7.5's bundle Java (1.8.0_202, ruling R46) with a new, empty, non-ASCII `HOME`: exit 0. Install from the local
+server, measured per step: space 0.001 s, download 2.18 s, check 0.82 s, unpack 2.30 s, smoke test 1.09 s, swap
+0.003 s, pre-warm 134.9 s (`checking`, `compiling`; `gpu` true, inferred from the outcome `INSTALLED`). `hello` 0.65 s
+(renderer 0.15.0, 8191 MB, OptiX off as on WSL before). One Draft render of the fixture room at 640 x 480: first frame
+1.77 s, done 2.90 s, 32 samples, on the GPU, `final.png` not black. The user's `~/.config/luxcorerender.org` and
+`~/.local/share/Sunroom` were unchanged (15 listed entries). The JVM runs headless: this WSL has no `libXtst.so.6` (nor `libXi.so.6`), so
+with `DISPLAY` set `ImageIO`'s first use failed on AWT's X11 toolkit (the first run's one failure); the bundle's GUI
+would need that library here.

@@ -1,12 +1,12 @@
 # Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-# Dependencies are exactly the pins of requirements-windows.txt: one set for WSL and Windows.
+# Dependencies are exactly the pins of requirements.txt: one set for Linux and Windows, locked in requirements.lock.
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sunroom-render"
-version = "0.13.0"
+version = "0.14.0"
 description = "Sunroom renderer: renders Sweet Home 3D scene-contract packages with LuxCore"
 requires-python = ">=3.13"
 dependencies = [

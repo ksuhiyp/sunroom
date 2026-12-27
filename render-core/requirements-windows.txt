@@ -1,6 +1,0 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
-# Windows runtime pins (Python 3.13 embeddable). Used by tools/install_windows.sh.
-pyluxcore==2.10.1
-numpy==2.5.5
-pillow==13.0.0
-jsonschema==4.26.0

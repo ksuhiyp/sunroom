@@ -1297,3 +1297,439 @@ sizes, the base raised 1.091 s, the line over the nearest row 1.0002). The kill 
 
 The stop at 3.353 s at 22.2 MP now has the margin of 4. No Windows run was repeated after the refit: the bars move only
 where rows were measured, and the runs above were judged against the older line.
+
+## P3-4: renderer zips
+
+### Summary (26 to 27 Dec 2026)
+
+Renderer 0.14.0; plugin unchanged at 0.7.0 (`MIN_RENDERER` "0.13.0"). Images unchanged (check 7).
+
+- **Zips** (commit `0da919f`, their manifest): windows-x64 167,387,804 bytes (359.5 MB unpacked, 1313 files),
+  linux-x86_64 231,266,485 bytes (561.4 MB unpacked, 3944 files). SHA-256 in
+  `render-core/dist/0.14.0/sunroom-renderer-0.14.0-manifest.json` (git-ignored). Built in 172.8 s with empty caches,
+  69.1 s from the caches (check 2).
+- **S1** passed: LuxCore's cache follows `TMP`/`TEMP` set inside the process. **S2**: first sample 2.11 s warm, 12.62 s
+  with LuxCore's cache empty, 116.18 s with NVIDIA's empty, with no `preparing-gpu`. **S3**: the filler works with the
+  path tracer and the job's device (133.56 s); with no properties it fails. **S4** passed: no marker. **S5** passed: the
+  Linux runtime from a bare folder (OptiX off on WSL, as before). **S6** passed: a Windows install under a non-ASCII path.
+  **S7**: oldest driver Windows 570.65, Linux 570.26, not tried on an older driver.
+- **Check 2** passed: byte-identical builds. **Check 3** passed: the Linux zip on WSL's GPU, pre-warm 129.4 s cold and
+  0.5 s warm, 14 of 14 renders, largest gap 0.20 s. **Check 4** passed: install 91 s, `win_e2e.py` exit 0,
+  `m3_check.py --cold` cold first frame 120.56 s after `preparing-gpu` (TH-03: 600 s). **Check 5** passed: pre-warm
+  118.2 s cold and 0.9 s warm on Windows, 14 of 14 renders, no `preparing-gpu`. **Check 6** passed: an empty `TEMP` and a
+  version-only update start warm. **Check 7** passed: Gradle 740 and 11 tests, `m3_check.py --golden` exit 0,
+  `GpuPhotoWinTest` 9 of 9, no scene property differs on the four golden homes.
+
+### Spike
+
+Scripts: `docs/audit/p3-4-spike/`. RTX 3070 Ti, installed renderer 0.13.0, 26 Dec 2026.
+
+**S1, where LuxCore's cache goes on Windows: passed.** `TMP` and `TEMP` were set inside the renderer's process before
+`pyluxcore` was imported, to a new empty folder `...\Sunroom\p3-4-spike\cache é Ω 1`.
+
+| Run | Process's own `TEMP` | Phases | `start_s` | `firstSample_s` | Samples |
+| --- | --- | --- | --- | --- | --- |
+| 1, cold | the user's `%TEMP%` | loading, preparing-gpu, rendering, finishing | 11.14 s | 11.46 s | 20 |
+| 2, second process | another empty folder | loading, rendering, finishing | 0.24 s | 0.34 s | 20 |
+
+Both ended `done` on the GPU. Run 1 wrote `luxcorerender.org` into the cache folder: four CUDA `.ptx` files (6.2 MB, one
+of 6.16 MB) and one OpenCL file of 0 bytes. The other folder stayed empty. The user's `%TEMP%\luxcorerender.org` and
+both NVIDIA caches were unchanged (path, size and time of every file). Both runs used copies of the NVIDIA caches.
+
+**S2, where a cold start's time goes.** Fixture, 1024 x 768, Draft, installed CLI.
+
+| Case | LuxCore's cache | NVIDIA's caches | `start_s` | `firstSample_s` | Phases |
+| --- | --- | --- | --- | --- | --- |
+| a | warm | warm | 0.36 s | 2.11 s | loading, rendering, finishing |
+| b | empty | warm | 10.92 s | 12.62 s | loading, preparing-gpu, rendering, finishing |
+| c | warm | empty | 114.47 s | 116.18 s | loading, rendering, finishing |
+
+All three ended `done` on the GPU. The user's caches were unchanged: NVIDIA's were given as copies (a, b) or empty
+folders (c).
+
+- Most of a cold start is NVIDIA's compile, not LuxCore's. With LuxCore's cache empty and NVIDIA's warm it costs about
+  11 s. With NVIDIA's empty it costs about 114 s more than case a.
+- In case c the renderer sends no `preparing-gpu`: `HasCachedKernels()` sees only LuxCore's cache. The user would see
+  about 2 minutes of no progress. A driver update can empty NVIDIA's caches (not tested here).
+- This is over the 10 s of design §5.4, so it needs a backlog item (Task 13 files it).
+- Which of the two NVIDIA caches costs the time was not measured.
+
+**Coverage packages**, in `%LOCALAPPDATA%\Sunroom\compare\p3-4-coverage\<id>\` (all checks passed):
+
+| Id | What it covers | From the package |
+| --- | --- | --- |
+| `example7` | the common day home | 26 point lights, sun on |
+| `modern-flat` | ceiling lights | 5 ceiling lights, 11 point, 11 mesh |
+| `tiny-flat-35m2` | mirror | 2 mirror materials |
+| `alps-hotel` | the large home | 64 point lights, 4 mirror materials |
+| `example7-lamps-night` | glowing lamp glass by night | sun off, 26 point lights |
+| `example7-dof` | depth of field lens | 1024 x 768 |
+| `example7-panorama` | spherical lens | 1024 x 512 |
+
+The 0.13.0 baseline of the scene properties (`scene_props.py dump`, Standard, CPU) for `example7`, `modern-flat`,
+`tiny-flat-35m2` and `alps-hotel` is in `p3-4-coverage\props-0.13.0\`.
+
+### S7: the oldest driver
+
+Desk research, 26 Dec 2026. No older driver was tried. The quoted sources are in `docs/audit/p3-4-spike/s7_driver.md`.
+
+- **OptiX.** pyluxcore 2.10.1 asks the driver for ABI 36. That is OptiX SDK 7.1.0, which LuxCore carries in
+  `deps/optix-7.1.0`. The Linux binary passes the same number. OptiX 7.1 needs R450 or newer. It does not set the floor.
+- **NVRTC.** The wheel brings NVRTC 12.8.93. The cached kernels read `.version 8.7` and `.target sm_86`. PTX ISA 8.7
+  needs R570. CUDA 12.8 GA lists Linux 570.26 and Windows 570.65.
+- **The floor** is CUDA's: Windows 570.65, Linux 570.26.
+- **One open point.** 12.8.93 is the NVRTC of CUDA 12.8 Update 1. NVIDIA lists Update 1 with Linux 570.124.06 and
+  Windows 572.61. These are the drivers packaged with the toolkit. NVIDIA's pages disagree even on GA (570.117 /
+  572.30). No source settles the drivers between GA and Update 1. The Windows `.pyd` was not disassembled.
+- **The forum post** (576.02 and 575.51.03) is about pyluxcore 2.10.0. It did not pin NVRTC, so it installed 12.9.
+  2.10.1 pins 12.8.93. The figures do not apply. Keep the pin.
+- **Redistribution.** NVRTC and its builtins are in the CUDA EULA's Attachment A: "nvrtc.dll, nvrtc-builtins.dll" and
+  "libnvrtc.so, libnvrtc-builtins.so". The online EULA also covers names with a version or architecture in them. The
+  zips must carry the files unmodified, inside the renderer, with the wheel's `License.txt`. The renderer's Apache-2.0
+  licence does not cover them. The licence also puts obligations on whoever distributes the zips (matching terms, notice
+  to NVIDIA of misuse, indemnity and more; the audit file, §5): the owner's decision before release.
+
+The manifest's `minDriver`:
+
+```json
+{"windows": "570.65", "linux": "570.26", "verified": false, "sources": [
+  "CUDA 12.8 release notes, Toolkit Driver Version: CUDA 12.8 GA, Linux >=570.26, Windows >=570.65",
+  "NVIDIA CCCL ptx_isa.h: PTX ISA 8.7 is available from CUDA 12.8, driver r570 (pyluxcore 2.10.1 pins NVRTC 12.8.93)",
+  "OptiX 7.1.0 (ABI 36, LuxCore wheels-v2.10.1 deps/optix-7.1.0): requires R450 or newer, below the CUDA floor"
+]}
+```
+
+### S3
+
+26 Dec 2026, installed renderer 0.13.0, RTX 3070 Ti, `s3_filler.py`. Each arm filled three new, empty caches
+(LuxCore's, OptiX's, the CUDA driver's). Then every coverage package was rendered twice with the installed CLI at Draft
+on the GPU, each package from a fresh copy of what the arm filled. All 42 renders ended `done` on the GPU with samples,
+and none was black. The bar: no `preparing-gpu` on a first render, and a first `firstSample_s` within 5 s of the second.
+
+| Arm | What filled the caches | Fill time | LuxCore `.ptx` files | CUDA driver cache | OptiX cache | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| i | `KernelCacheFill()`, no properties | 378.04 s | 4 (18.5 MB) | 5 files, 28.0 MB | 1 file, 0.6 MB | **fails**: all 7 first renders send `preparing-gpu` |
+| ii | `KernelCacheFill(PATHOCL, CUDA GPU only)` | 133.56 s | 2 (6.2 MB) | 3 files, 9.4 MB | 1 file, 0.6 MB | **passes** |
+| iii | today's pre-warm (the fixture rendered once) | 133.69 s | 4 (6.2 MB) | 5 files, 9.4 MB | 1 file, 0.6 MB | passes |
+
+LuxCore's `ocl_kernel_cache` holds only empty `.ck` marker files: 3 in arm i, 1 in arms ii and iii.
+
+`firstSample_s`, first render / second render (s):
+
+| Package | i | ii | iii |
+| --- | --- | --- | --- |
+| `example7` | 4.83 / 3.27 | 3.30 / 3.15 | 3.23 / 5.14 |
+| `modern-flat` | 2.73 / 2.83 | 2.67 / 2.68 | 2.82 / 2.82 |
+| `tiny-flat-35m2` | 2.46 / 2.47 | 4.05 / 2.45 | 4.06 / 2.31 |
+| `alps-hotel` | 4.44 / 4.47 | 4.18 / 4.44 | 4.34 / 4.48 |
+| `example7-lamps-night` | 3.23 / 3.20 | 3.37 / 3.22 | 3.33 / 3.34 |
+| `example7-dof` | 4.82 / 3.33 | 4.86 / 4.96 | 3.33 / 3.30 |
+| `example7-panorama` | 3.18 / 3.46 | 3.20 / 3.06 | 3.34 / 3.20 |
+| `preparing-gpu`, first render | yes, all 7 | no | no |
+
+The largest gap is 1.56 s (i), 1.59 s (ii) and 1.75 s (iii).
+
+**Result for Task 7: `prewarm` can use the filler, with arm ii's properties.**
+
+    kernelcachefill.renderengine.types = PATHOCL
+    opencl.devices.select              = <the renderer's own selection: devices.cuda_selection(listed)[0]>
+
+- The selection was `0001` on this PC (two OpenCL entries and an OpenCL CPU before the CUDA GPU). It must be computed,
+  never written down.
+- **Why arm i fails.** `HasCachedKernels()` only looks for a marker file, `<hash>.ck`. LuxCore 2.10.1 makes the hash
+  from the engine type, the two scene epsilons, `opencl.cpu.use`, `opencl.gpu.use`, the `opencl.devices.select` string
+  and the kernel source (`pathoclbase.cpp`). With no `opencl.devices.select`, the marker is not the one the renderer's
+  jobs look for. Arm i's frames were fast, but every job would still have said it was preparing the GPU.
+- **Step lines.** LuxCore logs `Step: 0/3`, `Step: 1/3`, `Step: 2/3`, one per engine type, counted from 0. The
+  expression is `Step: (\d+)/(\d+)`. With arm ii's properties there is one line only, `Step: 0/1`, at the start. So it
+  gives no progress. The elapsed time is the progress.
+- `kernelcachefill.cpp` reads only the engine types, the two scene epsilons and `opencl.devices.select` from the
+  properties given. The geometry, light, material and texture properties are not passed on to the test scene.
+- Arm ii writes 2 `.ptx` files where a real render writes 4. No coverage package showed a cost for it.
+- The filler is no faster than today's pre-warm (133.56 s against 133.69 s).
+- The user's LuxCore and NVIDIA caches were unchanged in all three arms.
+
+### S4
+
+26 Dec 2026, `s4_kill.py`, the test fixture at Draft on the GPU. **Passed on both platforms.** Linux's late kill and
+Linux's S4c ran later than the rest, after a game had freed the GPU, with their own cold run to set the kill time.
+
+Each trial starts with new, empty caches (LuxCore's, OptiX's, the CUDA driver's). The render is killed a set time after
+`preparing-gpu`. A next run then uses the same caches, and one more run after it. The kill times are 5 s, 50 % and 90 %
+of that platform's own fully cold `start_s`. Windows kills with `taskkill /T /F`, Linux with `SIGKILL`.
+
+Fully cold `start_s`: Windows 129.94 s; Linux 145.57 s, and 133.38 s in the later Linux run.
+
+| Platform, trial | Killed at | LuxCore `.ptx` files left | Next run | Next `start_s` | Run after it |
+| --- | --- | --- | --- | --- | --- |
+| Windows, early | 5.00 s | 1 (3 KB) | `compiled-again-and-done` | 125.40 s | warm, 0.32 s |
+| Windows, mid | 64.97 s | 2 (6.2 MB) | `compiled-again-and-done` | 114.64 s | warm, 0.23 s |
+| Windows, late | 116.94 s | 2 (6.2 MB) | `compiled-again-and-done` | 114.51 s | warm, 0.23 s |
+| Linux, early | 5.00 s | 1 (7 KB) | `compiled-again-and-done` | 141.03 s | warm, 0.42 s |
+| Linux, mid | 72.79 s | 2 (6.2 MB) | `compiled-again-and-done` | 132.47 s | warm, 0.40 s |
+| Linux, late | 120.04 s | 2 (6.2 MB) | `compiled-again-and-done` | 129.70 s | warm, 0.36 s |
+
+**S4c, two cold renders at once on one empty cache.**
+
+| Platform | The two runs | Their `start_s` | The next run |
+| --- | --- | --- | --- |
+| Windows | both `done` on the GPU, not black | 181.88 s and 183.40 s | warm, 0.32 s |
+| Linux | both `done` on the GPU, not black | 152.96 s and 152.43 s | warm, 0.39 s |
+
+- **Windows passes.** No marker is needed (§5.5). **Linux passes.** The plan does not stop.
+- Every image was right: the brightest pixel 255, the mean within 0.2 of 208.5.
+- No trial left a false "warm". LuxCore writes its `.ck` marker only after a start succeeds, so the next
+  run sends `preparing-gpu`. A `.ptx` file that was already written whole is used again.
+- On Windows the user's LuxCore and NVIDIA caches were unchanged. In the later Linux run `~/.config/luxcorerender.org`
+  and `~/.nv` were unchanged. The first Linux run was ended early and made no after-listing; no file in those two
+  folders was newer than its start.
+
+### S5
+
+26 Dec 2026, `s5_linux_runtime.sh`, WSL (Arch), RTX 3070 Ti. **Passed.**
+
+The folder `~/.cache/sunroom-render/s5/rendérer Ω test` (579 MB) held python-build-standalone 3.13.17 (release
+20261021, SHA-256 checked), the Linux wheels of `requirements-windows.txt` and `sunroom_render` 0.13.0. It ran under
+`env -i` with `PATH=/usr/bin:/bin`, junk `PYTHONPATH` and `PYTHONHOME`, and `-I`. `HOME` and `OPTIX_CACHE_PATH` were
+new empty folders. These are cache places for the test, not settings of the launcher.
+
+- **`hello`**: exit 0 after 1.01 s.
+- **Render** of the fixture, 1024 x 768, Draft: `done` on the GPU, 29 samples, `start_s` 138.1 s, `firstSample_s`
+  139.7 s (a cold compile).
+- **`LD_LIBRARY_PATH` was not needed.** WSL lists `/usr/lib/wsl/lib` in `/etc/ld.so.conf.d`, so the loader finds the
+  driver by itself.
+- The user's `~/.config/luxcorerender.org` and `~/.nv` were unchanged. There was no `/var/tmp/OptixCache*` before or
+  after.
+
+Libraries loaded from outside the folder, read from `/proc/<pid>/maps` every 0.2 s during the render:
+
+| Path | Why |
+| --- | --- |
+| `/usr/lib/ld-linux-x86-64.so.2` | glibc's loader |
+| `/usr/lib/libc.so.6`, `libm.so.6`, `libdl.so.2`, `libpthread.so.0`, `librt.so.1`, `libutil.so.1` | glibc |
+| `/usr/lib/libstdc++.so.6.0.36` | C++ runtime, expected of a manylinux wheel |
+| `/usr/lib/libgcc_s.so.1` | GCC runtime, expected of a manylinux wheel |
+| `/usr/lib/libz.so.1.4` | zlib. Pillow's wheel asks the system for it (`PIL/_imaging` and its `libtiff`, `libpng16`, `libfreetype`). The manylinux rules allow this |
+| `/usr/lib/wsl/lib/libcuda.so.1`, `libdxcore.so` | WSL's driver |
+| `/usr/lib/wsl/drivers/nv_dispi.inf_amd64_da51e5796702c926/`: `libcuda.so.1.1`, `libnvidia-ptxjitcompiler.so.1`, `libnvdxgdmal.so.1`, `libnvdiagclt.so.1` | WSL's driver |
+
+The other files mapped from outside are not libraries: `/etc/ld.so.cache`, glibc's locale and `gconv` files,
+`/dev/zero`, and the CUDA driver cache under the new `HOME`.
+
+Two things differ from Windows. Neither stops the plan. OptiX is off on WSL already (`docs/phase1-log.md:58`), not
+because of the bare folder.
+
+- `hello` says `"optix": false`. The render ran on CUDA without OptiX, and nothing was written to the OptiX cache
+  folder. Native Linux was not tried.
+- `hello` says `"driver": null`, and `done` has `vramPeakMB` null. `nvidia-smi` is in `/usr/lib/wsl/lib`, which was not
+  on the test's `PATH`. The renderer asks `nvidia-smi` for the GPU's free memory, so without it that figure is unknown.
+  This holds for WSL only if a caller cuts `PATH` this far.
+
+### S6
+
+26 Dec 2026, today's `install_windows.sh --target '%LOCALAPPDATA%\Sunroom test\rendérer Ω' --no-prewarm`. **Passed.
+No tool fix is needed for Task 10.**
+
+| Step | Result |
+| --- | --- |
+| Python zip SHA-256, wheels, package | ok |
+| Import smoke test | ok: Python 3.13.17, pyluxcore 2.10.1, `sunroom_render` 0.13.0 |
+| `cmd.exe /c call …sunroom-render.cmd` on the non-ASCII path | ok: `hello` |
+| Move into place | ok, exit 0, 395 MB |
+| `python.exe -X utf8 -m sunroom_render`, started directly, `bye` | `hello` after 1.03 s, exit 0, driver 621.47, `optix` true |
+| The fixture rendered by that `python.exe`, Draft, from a job folder `s6 jöb Ω` | `done` on the GPU, 29 samples, `start_s` 120.7 s, `firstSample_s` 122.3 s, not black |
+
+The render used new, empty caches under `%LOCALAPPDATA%\Sunroom test\` (`TEMP`/`TMP`, `CUDA_CACHE_PATH`,
+`OPTIX_CACHE_PATH`), so it was a cold start. The caches and the job folder were deleted. The install stays for Task 10.
+
+The user's caches: `%TEMP%\luxcorerender.org` and the CUDA driver cache were unchanged. The install script's own smoke
+tests rewrote one file, the OptiX cache `optix7cache.db`: a new time, the same size (3,014,656 bytes). This is what
+today's install does. The direct `hello` and the render changed nothing. The renderer in
+`%LOCALAPPDATA%\Sunroom\renderer` was not touched.
+
+### Check 2
+
+27 Dec 2026, `build_zips.py` in WSL, commit `eeae8e829d0ff8780be5f41bee3f961bf2094c06`, a clean checkout. **Passed.** Six
+builds of that commit gave the same bytes: the same SHA-256 for each zip, and the same manifest file. `sha256sum` and
+`stat -c %s` of each zip equal its manifest entry.
+
+| Zip | Size | Unpacked | Files | Longest entry | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| windows-x64 | 167,387,802 bytes (167.4 MB) | 359,526,360 bytes | 1313 | 113 characters | `9e8a204c6b160166146339a5e1a4643e8f34a7dab0ddf414ce90bc3a95da9bf7` |
+| linux-x86_64 | 231,266,483 bytes (231.3 MB) | 561,437,757 bytes | 3944 | 124 characters | `03c7da12a8f9196cbd7037a2ff52bde28d65e86800be964b45d00dcc50a86cb5` |
+
+- The manifest is 1,338 bytes, SHA-256 `046df56fb576166b90e3e4378711d0b705aba6fbe55fb7370e8222870e21bc46`.
+- The longest entry on both is numpy's
+  `…/site-packages/numpy-2.5.5.dist-info/licenses/numpy/_core/src/common/pythoncapi-compat/COPYING`. The limit is 187.
+- Build time with empty caches (the two Pythons and all wheels downloaded): 172.8 s. Build time from the caches:
+  69.1 s. The first time depends on the network (another run took 245 s with a second job running).
+- Tools: uv 0.14.0 (5fa93ac02), zlib 1.3.2, the build's Python 3.13.15.
+- The leave-out list saves, unpacked: Windows 130 files, 31.1 MB; Linux 459 files, 43.6 MB. Nearly all of the Windows
+  figure and 31.1 MB of the Linux one is `pyluxcoretest/`. This python-build-standalone archive has no
+  `lib/python3.13/test/`. It does hold a few `__pycache__` files, which go.
+- The Linux archive also brings `pip`, which is not in the lock. The build removes it before it installs the wheels
+  (481 files, 5.7 MB).
+- Symbolic links in the Linux Python: 1048. `bin/python3` became a copy of `python3.13` (31.6 MB). The other 1047 were
+  dropped, most of them terminfo names. No ELF file asks for a link's name.
+- pyluxcore's `*.alt` libraries stay in the zips for now.
+
+### Check 4
+
+27 Dec 2026, RTX 3070 Ti, driver 621.47, Sweet Home 3D closed. **Passed.** All six steps ended with exit 0.
+
+| Step | Result |
+| --- | --- |
+| 1. `install_windows.sh` into `%LOCALAPPDATA%\Sunroom\renderer` | 91 s in all, the Windows zip's build included. `hello` 0.14.0. Pre-warm: `prewarmed`, `cold` true, 11.5 s |
+| 2. `win_e2e.py` | Exit 0, every check true. `hello` 0.87 s. First frame 2.80 s (short job) and 2.59 s (long job). Largest gap 0.87 s. Stop to done 0.54 s. GPU memory 1661 MiB idle, 2695 MiB peak, 1661 MiB after the stop |
+| 3. `m3_check.py --cold` | Exit 0, no problems, all five test classes passed (about 18 min). Figures below |
+| 4. `hello` with `PYTHONPATH` and `PYTHONHOME` set to `C:\junk` | `hello` and exit 0, both from `python.exe` and from `sunroom-render.cmd` |
+| 5. Install into `%LOCALAPPDATA%\Sunroom test\rendérer Ω` from the release zip, then `win_e2e.py --install` | Install exit 0 in 56 s, with `cmd.exe` on the non-ASCII path. Pre-warm `cold` false, 0.5 s. `win_e2e.py` exit 0: `hello` 0.94 s, first frame 2.63 s, stop to done 0.67 s, GPU memory 1723 to 2757 and back to 1723 MiB |
+| 6. Delete `%LOCALAPPDATA%\Sunroom test\` | Deleted |
+
+The pre-warm of step 1 was cold for LuxCore only. NVIDIA's compiled-code cache was warm, so it took 11.5 s.
+
+The cold run of `m3_check.py --cold` had every cache empty, in folders of its own, with a non-ASCII name for the kernel
+cache (`luxcore é Ω`):
+
+| Figure | Cold | Warm |
+| --- | --- | --- |
+| `preparing-gpu` | yes, at 0.94 s | none |
+| `preparing-gpu` to the first frame | 120.56 s (TH-03: 600 s) | - |
+| Render to the first frame | 121.5 s | 5.1 s |
+| Samples | 31 | 34 |
+| Total | 123.01 s | 6.61 s |
+
+LuxCore wrote its cache (5 files) under `SUNROOM_KERNEL_CACHE` and none under the empty `TEMP`. The user's
+`%LOCALAPPDATA%\Sunroom\cache\luxcore` and `%TEMP%\luxcorerender.org` did not change.
+
+The user's caches over checks 4 and 6: `%TEMP%\luxcorerender.org` (5 files) and NVIDIA's `ComputeCache` (222 files) did
+not change. OptiX's `optix7cache.db` has a new time and the same size, as in S6. `Sunroom\cache\luxcore` was not there
+before; the install's pre-warm made it (5 files, 6.2 MB).
+
+### Check 6
+
+27 Dec 2026. **Passed.** The fixture room, Draft, through the installed `sunroom-render.cmd`.
+
+| Step | Result |
+| --- | --- |
+| 1. Render with `TEMP`/`TMP` at a new empty folder | `done` on the GPU, 17 samples, no `preparing-gpu`, the folder stayed empty |
+| 2. Update: version `0.14.0+update-test`, `install_windows.sh` (its own build), render | Install exit 0 in 79 s. `hello` 0.14.0+update-test. Pre-warm `cold` false, 0.5 s. Render `done`, 17 samples, no `preparing-gpu` |
+| 3. Version change reverted, `build_zips.py`, `install_windows.sh --zip` | Build 69 s, install 55 s, both exit 0. `hello` 0.14.0 |
+
+So a clean-up of the temporary folder and an update that changes only the version both start warm. The version change was not
+committed.
+
+The default install is now 0.14.0, built from commit `0da919f`. Step 3 also replaced the zips in
+`render-core/dist/0.14.0/`; their bytes differ from check 2's, because the commit and its date are inside them.
+
+### Check 3
+
+27 Dec 2026, WSL (Arch), RTX 3070 Ti, the Linux zip of renderer 0.14.0 built from commit `0da919f` (SHA-256 as in its
+manifest). **Passed.** Report: `docs/audit/p3-4-spike/check3.json`.
+
+The zip was unpacked with `unzip` into `~/.cache/sunroom-render/check3/zip é Ω test/`. Everything ran under `env -i`
+with `PATH=/usr/bin:/bin`, junk `PYTHONPATH` and `PYTHONHOME`, and new empty `HOME` and cache folders.
+
+- **`hello`** from the bare folder: renderer 0.14.0, exit 0. It says `optix` false and `driver` null, as in S5.
+- **Pre-warms** (`prewarm_coverage.py --platform linux`, exit 0, no problems). The first was cold: 129.4 s (TH-03:
+  600 s). The second was warm: 0.5 s.
+- **Coverage.** Every package was rendered twice at Draft, each time from its own copy. All 14 renders ended `done` on
+  the GPU with samples, and none was black. No first render sent `preparing-gpu`.
+
+| Package | First `firstSample_s` | Second `firstSample_s` | Gap (bar: 5 s) |
+| --- | --- | --- | --- |
+| `example7` | 4.21 s | 4.27 s | -0.06 s |
+| `modern-flat` | 3.54 s | 3.49 s | 0.05 s |
+| `tiny-flat-35m2` | 3.60 s | 3.53 s | 0.07 s |
+| `alps-hotel` | 3.31 s | 3.28 s | 0.03 s |
+| `example7-lamps-night` | 3.49 s | 3.29 s | 0.20 s |
+| `example7-dof` | 4.23 s | 4.14 s | 0.08 s |
+| `example7-panorama` | 3.26 s | 3.19 s | 0.08 s |
+
+- **A zip unpacked without file modes.** The zip was unpacked again with Python's `zipfile.extractall`, into a second
+  new folder. Both files the manifest lists as `executables` came out as 0644. They were then set executable, and no
+  other file was. `hello` worked, exit 0.
+- **The user's caches** (`~/.config/luxcorerender.org`, `~/.nv`) did not change. There was no `/var/tmp/OptixCache*`
+  before or after.
+- Both check 3 folders and the tool's own folder were deleted.
+
+### Check 5
+
+27 Dec 2026, Windows, RTX 3070 Ti, the default install (renderer 0.14.0 from commit `0da919f`). **Passed.** Report:
+`docs/audit/p3-4-spike/check5.json`. `prewarm_coverage.py --platform windows`, exit 0, no problems.
+
+LuxCore's, OptiX's and the CUDA driver's caches were new empty folders, so the first pre-warm was fully cold. It took
+118.2 s (TH-03: 600 s). The second was warm: 0.9 s. All 14 renders ended `done` on the GPU with samples, and none was
+black. No first render sent `preparing-gpu`.
+
+| Package | First `firstSample_s` | Second `firstSample_s` | Gap (bar: 5 s) |
+| --- | --- | --- | --- |
+| `example7` | 3.35 s | 4.79 s | -1.44 s |
+| `modern-flat` | 2.77 s | 2.63 s | 0.14 s |
+| `tiny-flat-35m2` | 2.43 s | 2.34 s | 0.09 s |
+| `alps-hotel` | 4.16 s | 4.35 s | -0.19 s |
+| `example7-lamps-night` | 3.10 s | 3.11 s | -0.01 s |
+| `example7-dof` | 3.28 s | 4.80 s | -1.52 s |
+| `example7-panorama` | 3.17 s | 4.54 s | -1.37 s |
+
+A negative gap means the first render's frame came sooner than the second's. So one pre-warm covers every coverage
+package on both platforms, and `prewarm` needs nothing added.
+
+The user's caches did not change: `%TEMP%\luxcorerender.org` (5 files), NVIDIA's `ComputeCache` (222 files) and
+`OptixCache` (1 file), and `%LOCALAPPDATA%\Sunroom\cache\luxcore` (5 files). The tool's cache and job folders were
+deleted.
+
+### Check 7
+
+27 Dec 2026, RTX 3070 Ti, the default Windows install (renderer 0.14.0 from commit `0da919f`). **Passed: nothing else
+changed.** `nvidia-smi` showed 0 % GPU use and no other render or game before the GPU steps.
+
+**Gradle build.** `./gradlew build`: BUILD SUCCESSFUL in 3 s, with most tasks up to date, `test` among them. So it was
+run again with `--rerun-tasks`: BUILD SUCCESSFUL in 54 s, all 13 tasks executed. `test` ran 740 tests and
+`integrationTest` 11, with no failure, error or skip. The 4 test packages passed validation.
+
+**Golden renders through GPU Photo.** `m3_check.py --golden`: exit 0, no problems, about 2 min 30 s. Standard,
+1024 x 768. All 8 renders ended `done` on the GPU, with no notes. `texturesReduced` was null in all 8.
+
+| Home, render | `load_s` | `start_s` | `firstFrame_s` | `total_s` | Samples | `sceneReused` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `example7`, first | 6.10 s | 1.48 s | 16.34 s | 22.87 s | 64 | false |
+| `example7`, second | 0.43 s | 1.48 s | 6.35 s | 15.13 s | 66 | true |
+| `modern-flat`, first | 5.47 s | 1.01 s | 12.34 s | 20.96 s | 72 | false |
+| `modern-flat`, second | 0.35 s | 1.05 s | 5.00 s | 14.01 s | 73 | true |
+| `tiny-flat-35m2`, first | 3.40 s | 0.73 s | 11.48 s | 20.92 s | 78 | false |
+| `tiny-flat-35m2`, second | 0.22 s | 0.69 s | 6.28 s | 14.21 s | 67 | true |
+| `alps-hotel`, first | 6.00 s | 2.97 s | 14.07 s | 16.99 s | 66 | false |
+| `alps-hotel`, second | 0.54 s | 2.94 s | 7.52 s | 12.44 s | 103 | true |
+
+**GPU Photo.** `windows_test.sh --select GpuPhotoWinTest`: exit 0. 9 tests, no failure, error or skip. The tests took
+151.9 s, the whole command about 2 min 35 s.
+
+**Scene properties.** The Linux zip was unpacked into a new folder under `~/.cache/sunroom-render/check7/`, deleted
+afterwards. Its Python ran `scene_props.py dump` (Standard) on the four packages of the 0.13.0 baseline, by the same
+paths. It imported `sunroom_render` 0.14.0 from the zip's own `site-packages` (LuxCore 2.10.1). `scene_props.py diff` then
+compared each with the dump in `p3-4-coverage\props-0.13.0\`; the new dumps are in `p3-4-coverage\props-0.14.0\`.
+
+| Package | Properties | `diff` |
+| --- | --- | --- |
+| `example7` | 28,891 | exit 0, 0 differ |
+| `modern-flat` | 18,786 | exit 0, 0 differ |
+| `tiny-flat-35m2` | 13,101 | exit 0, 0 differ |
+| `alps-hotel` | 55,383 | exit 0, 0 differ |
+
+## Suhayb's checklist (P3-4)
+
+Nothing to install: the renderer 0.14.0 is already on your PC, and the plugin (0.7.0) did not change. Scripts cover the
+zips, the install, the kernel cache and the images (checks 2 to 7). Your one step is a look at GPU Photo itself. Close
+games and other programs that use the GPU first. Claude asks the verdict as a multiple-choice question.
+
+1. Start **Sweet Home 3D** on Windows.
+2. Open any home.
+3. Click **Tools → GPU Photo…**.
+4. Click **Render** and wait for the image.
+
+   Verdict, "Does the image or the speed look any different from before?":
+   - a) No difference
+   - b) The image looks different
+   - c) It is slower
+   - d) Something else (write it)

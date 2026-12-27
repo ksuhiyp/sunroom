@@ -81,6 +81,13 @@ preview at least every 1 s, a stop honoured within 2 s.
 - The client starts the renderer without arguments: `%LOCALAPPDATA%\Sunroom\renderer\sunroom-render.cmd`
   (it runs `python.exe -X utf8 -m sunroom_render`) or, in WSL, `python -m sunroom_render`. With arguments the
   same program is a command-line renderer (`render JSON ...`), not this protocol.
+- `python -m sunroom_render prewarm` (renderer 0.14.0), one of those commands and not a protocol message, fills
+  LuxCore's GPU kernel cache (§9); the install runs it. Its stdout is one JSON object per line: `{"type": "prewarm",
+  "phase": "checking"}`; when the kernels are not cached, `{"type": "prewarm", "phase": "compiling"}`, then perhaps the
+  same with `step` and `count` (integers, `step` from 1; LuxCore filling the path tracer alone reports none); last
+  `{"type": "prewarmed", "gpu": true, "cold": <it compiled>, "seconds", "device", "luxcore", "kernelCache": <folder>}`,
+  or without a CUDA GPU `{"type": "prewarmed", "gpu": false, "notes": [...]}`; exit code 0. A failure, the kernels still
+  not cached after the fill included, ends with `{"type": "error", "code": "prewarm-failed", "message"}`; exit code 1.
 - One JSON object per line, UTF-8, terminated by `\n` (never `\r\n`). Every message has a string `type`.
 - The renderer's output is pure ASCII: `json.dumps` escapes non-ASCII characters as `\uXXXX`, so a path such
   as `jöb Ω 1` arrives escaped and decodes to the same string.
@@ -607,7 +614,8 @@ running job.
   `vramPeakMB` holds what was read before, null if nothing was.
 - **Cold first run (R16b).** On a GPU whose kernels are not cached, LuxCore's `RenderSession.Start()` compiles
   them for about 2 minutes and cannot be interrupted. A `stop` or `bye` sent meanwhile is not seen until
-  `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm and the
+  `Start()` returns. The renderer cannot fix this; the remedies are the installer's kernel pre-warm (`prewarm`,
+  §1; on Windows the kernels stay in `%LOCALAPPDATA%\Sunroom\cache\luxcore`, §9) and the
   client: **if `done` does not arrive within TH-05 after a `stop` sent once `preparing-gpu` came, kill the renderer
   process tree** (and start a fresh one for the next job; a `stop` sent while the job was still loading keeps its
   start-stop deadline, and one sent once `rendering` came the halt deadline, “The client's deadlines” above). Apply TH-05 after `bye` or closing stdin too: if the process
@@ -759,17 +767,29 @@ The plugin's client is `plugin/src/main/java/sh3dgpu/sidecar/` (`RendererClient`
 
 ## 9. Machine facts
 
-- **Kernel cache.** LuxCore's GPU kernel cache lives in `%TEMP%\luxcorerender.org\cuda_kernel_cache\`
-  (5 PTX files, 6.2 MB for 2.10.1). `HasCachedKernels()`, and so `preparing-gpu`, also depends on LuxCore's
-  0-byte entry `%TEMP%\luxcorerender.org\ocl_kernel_cache\LUXCORE_2_10_1\<hash>.ck`, not only on the PTX
+- **Kernel cache.** Since renderer 0.14.0, on Windows LuxCore's GPU kernel cache lives in
+  `%LOCALAPPDATA%\Sunroom\cache\luxcore\luxcorerender.org\cuda_kernel_cache\` (before, under `%TEMP%`; an old
+  `%TEMP%\luxcorerender.org` is left where it is). At start, before `pyluxcore` loads, the renderer sets its own
+  process's `TMP` and `TEMP` to that folder. It writes one line to stderr (`renderer-stderr.log`), `sunroom_render
+  <version>: kernel cache <folder>`, and each job's `renderer.log` has `kernel cache: <folder>`. On Linux nothing
+  changes (`$HOME/.config/luxcorerender.org/`).
+- **`SUNROOM_KERNEL_CACHE`** (Windows only, for tools and tests): the folder to use in place of the default, so a cold
+  run can point it at a new empty one. When neither it nor `LOCALAPPDATA` is set, or the folder cannot be made or
+  written, `TMP`/`TEMP` stay as they were, the stderr line ends `; not placed: <why>`, and the renderer renders with
+  the cache in `%TEMP%`, as before.
+- **What the cache holds** (5 PTX files, 6.2 MB for 2.10.1). `HasCachedKernels()`, and so `preparing-gpu`,
+  also depends on LuxCore's
+  0-byte entry `<cache>\luxcorerender.org\ocl_kernel_cache\LUXCORE_2_10_1\<hash>.ck`, not only on the PTX
   files: with the `.ck` there and the PTX files gone, no `preparing-gpu` is sent and the PTX files are rebuilt
-  in about 11 s. A Temp clean-up (Storage Sense) can make the next GPU render cold: 126.7 s in the pre-warm
+  in about 11 s. A cache that is gone makes the next GPU render cold (before 0.14.0 a Temp clean-up, Storage Sense,
+  could empty it): 126.7 s in the pre-warm
   measurement, uninterruptible, announced by `preparing-gpu`; the time halt starts after it (§5.1). TH-03 allows
   10 min. The installer pre-warms once; one warm-up covers 30 combinations of 5 fixture variants, 3 presets and
   denoise on or off.
 - **A true cold run** also needs OptiX's cache and the CUDA driver's compute cache empty, not only LuxCore's.
   `plugin/tools/m3_check.py --cold` makes one without touching the user's caches: the renderer gets new empty
-  folders as `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`, deleted afterwards.
+  folders as `SUNROOM_KERNEL_CACHE`, `TEMP`/`TMP`, `OPTIX_CACHE_PATH` and `CUDA_CACHE_PATH`, deleted afterwards. With
+  LuxCore's cache full and NVIDIA's empty, a start takes about 2 min and sends no `preparing-gpu` (P3-4, spike S2).
 - **VRAM is the whole GPU's.** `done.vramPeakMB` and the AC-07-1 check read `nvidia-smi`, which counts every
   program: idle 2622 MB, peak 3612 MB, 3 s after `stop` 2622 MB on the Windows PC. The AC-07-1 pass bar is
   measured against the reading taken after `hello` and must be within 100 MB 3 s after `stop` (R5; both numbers

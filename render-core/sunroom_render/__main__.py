@@ -27,17 +27,30 @@ own light (`picture`, the default) or LuxCore's sun and sky2 behind the picture'
 fingerprint of the package (scene_cache) and the digests it is made of, to check whether two exports of one home match
 (the renderer reuses a loaded scene only for an equal fingerprint). A package that cannot be read prints an `error`
 line, as a job would end, and exits with code 1. It needs no GPU and never initialises LuxCore.
+
+`python -m sunroom_render prewarm` (renderer 0.14.0) fills LuxCore's GPU kernel cache, as the install does, and says
+what it does as JSON lines (sunroom_render.prewarm): exit code 0, also without a CUDA GPU, or 1.
+
+Every other way of starting (renderer 0.14.0) first places LuxCore's kernel cache (kernel_cache.place) and writes one
+line to stderr naming the folder.
 """
 import argparse
 import json
 import os
 import signal
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import TextIO
 
-from sunroom_render import devices, protocol
+from sunroom_render import __version__, kernel_cache
+
+# Before any import below loads pyluxcore: on Windows LuxCore's kernel cache goes where TMP and TEMP say (P3-4 §5.4)
+if __name__ == "__main__" and kernel_cache.wanted(sys.argv[1:]):
+    print(kernel_cache.startup_line(kernel_cache.place(), __version__), file=sys.stderr, flush=True)
+
+from sunroom_render import devices, prewarm, protocol
 from sunroom_render.config import load_config, load_overrides, merge_overrides
 from sunroom_render.contract import BAD_SCENE, ContractError, read_package
 from sunroom_render.engine import DEVICES, RenderJob, RenderRequest
@@ -52,6 +65,15 @@ def protocol_stdout() -> TextIO:
     stream = open(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
     return stream
+
+
+def _emitter(out: TextIO) -> Callable[[dict], None]:
+    """Writes each event as one JSON line on `out`."""
+    def emit(event: dict) -> None:
+        out.write(json.dumps(event) + "\n")
+        out.flush()
+
+    return emit
 
 
 def _seed(text: str) -> int:
@@ -103,9 +125,12 @@ def main(argv: list[str] | None = None) -> int:
                              "LuxCore's sun and sky2 behind the picture's marker, the painted view kept (physical) "
                              "(tools only; BL-165)")
     fingerprint.add_argument("json", type=Path, help="the SH3D_render JSON")
+    commands.add_parser("prewarm", help="compile and cache the GPU kernels, printing what it does as JSON lines")
     args = parser.parse_args(argv)
     if args.command == "fingerprint":
         return _fingerprint(args.json)
+    if args.command == "prewarm":
+        return prewarm.run(_emitter(protocol_stdout()))
     if args.light_groups and not args.measure:  # the groups go into measure.npz: with no --measure they would go nowhere
         render.error("--light-groups needs --measure: the light groups are written into measure.npz")
     if args.tunables is not None:
@@ -120,12 +145,7 @@ def main(argv: list[str] | None = None) -> int:
         config = replace(config, tunables={**config.tunables,
                                            "lamps": {**config.tunables["lamps"], "glowEmission": 0}})
 
-    out = protocol_stdout()
-
-    def emit(event: dict) -> None:
-        out.write(json.dumps(event) + "\n")
-        out.flush()
-
+    emit = _emitter(protocol_stdout())
     job = RenderJob(RenderRequest(args.json, args.device, args.preset, args.denoise, args.measure, args.seed,
                                     args.light_groups, args.sky_light), emit, config, devices.probe())
     signal.signal(signal.SIGINT, lambda signum, frame: job.stop())

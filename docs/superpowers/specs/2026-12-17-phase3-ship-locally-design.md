@@ -81,7 +81,7 @@ to: personal POC → **public local release** → video → cloud. To be recorde
 **Today:** `render-core/tools/install_windows.sh` (WSL-only, a developer tool) builds `%LOCALAPPDATA%\Sunroom\renderer`
 (379 MB installed: embedded Python 3.13, pinned wheels, `sunroom_render`, `sunroom-render.cmd`), swaps it in after
 smoke tests, and pre-warms kernels. `RendererCommand.locate` already finds `python/python.exe` (Windows) or
-`bin/python` (a Linux venv) in `SunroomFolders.rendererRoot`. `GpuPhotoController.MIN_RENDERER` refuses an old renderer
+`bin/python` (a Linux venv) in `SunroomFolders.rendererRoot`. (27 Dec 2026, P3-4: the Linux zip's Python is `python/bin/python3`, started with `-I`; see the P3-4 design §5.9.) `GpuPhotoController.MIN_RENDERER` refuses an old renderer
 with “Update the renderer, then restart Sweet Home 3D.”
 
 **What A needs (decided here):**

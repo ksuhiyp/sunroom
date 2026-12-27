@@ -3,9 +3,7 @@
 package sh3dgpu.support;
 
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
@@ -29,11 +27,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import sh3dgpu.sidecar.GpuCheck;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JsonReader;
 import sh3dgpu.sidecar.PluginLog;
@@ -63,7 +61,7 @@ public final class SupportFile {
   /** How much of the end of each {@code .log} goes in: 5 MiB. */
   public static final long LOG_TAIL_BYTES = 5L * 1024 * 1024;
   /** How long {@code nvidia-smi} may run before it is killed. */
-  public static final long NVIDIA_SMI_TIMEOUT_MS = 10_000;
+  public static final long NVIDIA_SMI_TIMEOUT_MS = GpuCheck.NVIDIA_SMI_TIMEOUT_MS;
 
   /** A job folder's name: {@code <home>-<yyyyMMdd-HHmmss>}, then {@code -2}, {@code -3}… for another in that second. */
   private static final Pattern JOB_NAME = Pattern.compile("(.+)-(\\d{8}-\\d{6})(?:-\\d+)?");
@@ -246,42 +244,14 @@ public final class SupportFile {
    */
   static NvidiaSmi process(List<String> command, long timeoutMs) {
     return () -> {
-      Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-      ByteArrayOutputStream output = new ByteArrayOutputStream();
-      Thread drain = new Thread(() -> drain(process.getInputStream(), output), "Sunroom support: " + command.get(0));
-      drain.setDaemon(true);
-      drain.start();
-      try {
-        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-          throw new IOException(command.get(0) + " did not finish within " + timeoutMs + " ms");
-        }
-        drain.join(2000);
-      } finally {
-        process.destroyForcibly(); // a no-op once it has ended
-      }
-      String text;
-      synchronized (output) {
-        text = new String(output.toByteArray(), StandardCharsets.UTF_8);
-      }
-      int exit = process.exitValue();
+      GpuCheck.Output output = GpuCheck.runProcess(command, timeoutMs, NVIDIA_SMI_KEPT_BYTES);
+      String text = output.text();
+      int exit = output.exitCode();
       if (exit == 0) {
         return text;
       }
       return (text.isEmpty() || text.endsWith("\n") ? text : text + "\n") + "exit code: " + exit + "\n";
     };
-  }
-
-  private static void drain(InputStream in, ByteArrayOutputStream kept) {
-    byte[] buffer = new byte[8192];
-    try {
-      for (int n = in.read(buffer); n >= 0; n = in.read(buffer)) {
-        synchronized (kept) {
-          kept.write(buffer, 0, Math.min(n, Math.max(0, NVIDIA_SMI_KEPT_BYTES - kept.size())));
-        }
-      }
-    } catch (IOException closedWithTheProcess) {
-      // what was read stands
-    }
   }
 
   /**

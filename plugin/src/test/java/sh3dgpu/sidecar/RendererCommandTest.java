@@ -205,4 +205,152 @@ class RendererCommandTest {
     assertEquals(command.argv(), withAB.argv());
     assertThrows(UnsupportedOperationException.class, () -> withAB.environment().put("C", "3"));
   }
+
+  /** A renderer folder in the Linux zip's layout: {@code python/bin/python3} inside. */
+  private Path linuxFolder(String name) throws IOException {
+    Path folder = temp.resolve(name);
+    Files.createDirectories(folder.resolve("python").resolve("bin"));
+    Files.createFile(folder.resolve("python").resolve("bin").resolve("python3"));
+    return folder;
+  }
+
+  private static List<String> linuxArgv(Path folder) {
+    return Arrays.asList(folder.resolve("python").resolve("bin").resolve("python3").toString(), "-I", "-X", "utf8",
+        "-m", "sunroom_render");
+  }
+
+  @Test
+  void theLinuxZipsPythonRunsIsolated() throws IOException {
+    Path folder = linuxFolder("linux");
+
+    RendererCommand command = RendererCommand.locate(Collections.<String, String>emptyMap(),
+        properties(folder.toString()));
+
+    assertTrue(command.installed());
+    assertEquals(linuxArgv(folder), command.argv());
+  }
+
+  @Test
+  void theInstallFolderFollowsTheInstallRootPropertyAndTheOriginSaysWhereItCameFrom() throws IOException {
+    Path installed = linuxFolder("root/renderer");
+    Path other = installedFolder("other");
+    Properties properties = properties(null);
+    properties.setProperty(SunroomFolders.INSTALL_PROPERTY, temp.resolve("root").toString());
+
+    RendererCommand command = RendererCommand.locate(Collections.<String, String>emptyMap(), properties);
+    assertEquals(linuxArgv(installed), command.argv());
+    assertEquals(RendererCommand.Origin.INSTALL_FOLDER, command.origin());
+    assertTrue(command.replaceable());
+    assertEquals(installed, command.folder());
+
+    Map<String, String> environment = Collections.singletonMap(RendererCommand.ENVIRONMENT_VARIABLE, other.toString());
+    RendererCommand byVariable = RendererCommand.locate(environment, properties);
+    assertEquals(RendererCommand.Origin.VARIABLE, byVariable.origin());
+    assertFalse(byVariable.replaceable());
+    assertEquals(other, byVariable.folder());
+
+    properties.setProperty(RendererCommand.PROPERTY, other.toString());
+    RendererCommand byProperty = RendererCommand.locate(environment, properties);
+    assertEquals(RendererCommand.Origin.PROPERTY, byProperty.origin());
+    assertFalse(byProperty.replaceable());
+    assertEquals(other, byProperty.folder());
+  }
+
+  @Test
+  void aMissingInstallFolderKeepsItsOriginAndFolder() {
+    Properties properties = properties(null);
+    properties.setProperty(SunroomFolders.INSTALL_PROPERTY, temp.resolve("nothing").toString());
+
+    RendererCommand command = RendererCommand.locate(Collections.<String, String>emptyMap(), properties);
+
+    assertFalse(command.installed());
+    assertTrue(command.replaceable());
+    assertEquals(temp.resolve("nothing").resolve("renderer"), command.folder());
+  }
+
+  @Test
+  void aProgramFileAndAGivenCommandHaveNoFolder() throws IOException {
+    Path program = Files.createFile(temp.resolve("program"));
+
+    RendererCommand file = RendererCommand.locate(Collections.<String, String>emptyMap(),
+        properties(program.toString()));
+    RendererCommand given = RendererCommand.of(Arrays.asList("renderer"));
+
+    assertNull(file.folder());
+    assertEquals(RendererCommand.Origin.PROPERTY, file.origin());
+    assertNull(given.folder());
+    assertEquals(RendererCommand.Origin.GIVEN, given.origin());
+    assertFalse(given.replaceable());
+  }
+
+  @Test
+  void inFolderAppliesTheFolderRulesAlone() throws IOException {
+    Path folder = linuxFolder("renderer.new");
+
+    RendererCommand command = RendererCommand.inFolder(folder, RendererCommand.Origin.INSTALL_FOLDER);
+
+    assertEquals(linuxArgv(folder), command.argv());
+    assertEquals(folder, command.folder());
+    assertTrue(command.replaceable());
+    assertTrue(command.environment().isEmpty());
+    RendererCommand missing = RendererCommand.inFolder(temp.resolve("none"), RendererCommand.Origin.INSTALL_FOLDER);
+    assertEquals("notInstalled", missing.problemWhy().key());
+  }
+
+  @Test
+  void prewarmArgvIsTheCommandWithPrewarmAndEmptyWhenNotInstalled() throws IOException {
+    Path folder = linuxFolder("warm");
+    List<String> expected = new java.util.ArrayList<String>(linuxArgv(folder));
+    expected.add("prewarm");
+
+    assertEquals(expected,
+        RendererCommand.inFolder(folder, RendererCommand.Origin.INSTALL_FOLDER).prewarmArgv());
+    assertTrue(RendererCommand.inFolder(temp.resolve("none"), RendererCommand.Origin.INSTALL_FOLDER).prewarmArgv()
+        .isEmpty());
+  }
+
+  @Test
+  void theFactoriesForTestsKeepWhatTheyAreGiven() {
+    Path folder = temp.resolve("f");
+    Reason why = Reason.of("noPython", "none", "a", "b", "c");
+
+    RendererCommand command = RendererCommand.of(RendererCommand.Origin.INSTALL_FOLDER, folder,
+        Arrays.asList("renderer"));
+    RendererCommand missing = RendererCommand.missing(RendererCommand.Origin.VARIABLE, folder, why);
+
+    assertEquals(folder, command.withEnvironment(Collections.singletonMap("A", "1")).folder());
+    assertEquals(RendererCommand.Origin.INSTALL_FOLDER,
+        command.withEnvironment(Collections.singletonMap("A", "1")).origin());
+    assertFalse(missing.installed());
+    assertEquals(why, missing.problemWhy());
+    assertEquals(folder, missing.folder());
+    assertEquals(RendererCommand.Origin.VARIABLE, missing.origin());
+  }
+
+  @Test
+  void theLibraryPathLosesTheEntriesInsideSh3dsFolder() {
+    Path sh3d = java.nio.file.Paths.get("/opt/SweetHome3D-7.6.1");
+
+    assertEquals("/usr/lib/wsl/lib", RendererCommand.filteredLibraryPath(
+        "/opt/SweetHome3D-7.6.1/lib:/usr/lib/wsl/lib:/opt/SweetHome3D-7.6.1", sh3d));
+    assertEquals("/opt/SweetHome3D-7.6.10/lib::/x",
+        RendererCommand.filteredLibraryPath("/opt/SweetHome3D-7.6.10/lib::/x", sh3d));
+    assertEquals("", RendererCommand.filteredLibraryPath("/opt/SweetHome3D-7.6.1/lib", sh3d));
+  }
+
+  @Test
+  void theRendererGetsAFilteredLibraryPathOnlyWhenItDiffers() throws IOException {
+    Path folder = linuxFolder("linux");
+    Properties properties = properties(folder.toString());
+    properties.setProperty("java.home", "/opt/SweetHome3D-7.6.1/runtime");
+
+    RendererCommand filtered = RendererCommand.locate(Collections.singletonMap("LD_LIBRARY_PATH",
+        "/opt/SweetHome3D-7.6.1/lib:/usr/lib/wsl/lib"), properties);
+    RendererCommand same = RendererCommand.locate(Collections.singletonMap("LD_LIBRARY_PATH", "/usr/lib/wsl/lib"),
+        properties);
+
+    assertEquals(Collections.singletonMap("LD_LIBRARY_PATH", "/usr/lib/wsl/lib"), filtered.environment());
+    assertTrue(same.environment().isEmpty());
+    assertTrue(RendererCommand.locate(Collections.<String, String>emptyMap(), properties).environment().isEmpty());
+  }
 }

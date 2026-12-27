@@ -48,6 +48,7 @@ import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
@@ -527,6 +528,20 @@ class PointsOfViewDialogWinTest {
       CompletableFuture<Toned> failed = new CompletableFuture<Toned>();
       failed.completeExceptionally(new IllegalStateException("These tests re-tone nothing"));
       return failed;
+    }
+
+    @Override
+    public RendererCommand command() {
+      return RendererCommand.of(Collections.singletonList("no program: hello only"));
+    }
+
+    @Override
+    public void refresh() {
+    }
+
+    @Override
+    public boolean endRenderer() {
+      return true;
     }
 
     @Override

@@ -91,6 +91,7 @@ import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererClient;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
@@ -1320,6 +1321,22 @@ class GpuPhotoDialogWinTest {
       CompletableFuture<Toned> failed = new CompletableFuture<Toned>();
       failed.completeExceptionally(new IllegalStateException("no renderer"));
       return failed;
+    }
+
+    @Override
+    public RendererCommand command() {
+      return RendererCommand.missing(RendererCommand.Origin.INSTALL_FOLDER, null, Reason.of("notInstalled",
+          "No renderer found: C:\\Sunroom\\renderer does not exist (the install folder)", "C:\\Sunroom\\renderer",
+          "the install folder"));
+    }
+
+    @Override
+    public void refresh() {
+    }
+
+    @Override
+    public boolean endRenderer() {
+      return true;
     }
 
     @Override

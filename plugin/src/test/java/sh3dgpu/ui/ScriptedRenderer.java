@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import sh3dgpu.sidecar.JobListener;
 import sh3dgpu.sidecar.JobOutcome;
@@ -15,6 +16,7 @@ import sh3dgpu.sidecar.RenderHandle;
 import sh3dgpu.sidecar.RenderRequest;
 import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererBusyException;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererHold;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
@@ -45,6 +47,9 @@ final class ScriptedRenderer implements Renderer {
   volatile RendererUnavailableException unavailableOnRender;
   /** When set, runs inside {@link #render} before it returns: a {@code status} can precede the handle. */
   volatile Consumer<JobListener> duringRender;
+  /** What {@link #command()} answers. */
+  volatile RendererCommand command = RendererCommand.of(Collections.singletonList("scripted renderer"));
+  private final AtomicInteger refreshes = new AtomicInteger();
   private String owner;
 
   /** A job the controller sent, and what it asked of it. */
@@ -197,6 +202,26 @@ final class ScriptedRenderer implements Renderer {
     Retone retone = new Retone(job, exposureEv);
     retones.add(retone);
     return retone.answer;
+  }
+
+  @Override
+  public RendererCommand command() {
+    return command;
+  }
+
+  @Override
+  public void refresh() {
+    refreshes.incrementAndGet();
+  }
+
+  /** How many times {@link #refresh()} was called. */
+  public int refreshCount() {
+    return refreshes.get();
+  }
+
+  @Override
+  public synchronized boolean endRenderer() {
+    return owner == null;
   }
 
   @Override

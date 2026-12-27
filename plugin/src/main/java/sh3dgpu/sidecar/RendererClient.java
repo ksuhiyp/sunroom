@@ -27,6 +27,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.sidecar.RendererMessages.Done;
 import sh3dgpu.sidecar.RendererMessages.Frame;
@@ -69,6 +70,11 @@ import sh3dgpu.sidecar.RendererMessages.Toned;
  * exposure takes it, else the oldest waiting for that job); a {@code toned} nobody waits for is logged and dropped;
  * the re-tones still waiting fail when the process ends.
  *
+ * <p>A process started from the install folder holds the {@link RendererLock} beside it, shared, from just before
+ * its start until it is gone, so that an installer replaces the folder only when no renderer runs from it. The guard
+ * never blocks rendering: a lock that cannot be taken is logged and the renderer starts without it. Any other
+ * command takes none. While no process runs, {@link #refresh()} looks for the renderer again.
+ *
  * <p>Threads, all daemons: per process a <em>watchdog</em> (starts the process, then watches for its exit, the hello
  * timeout and the stop deadline), a <em>reader</em> (stdout) and a <em>writer</em> (stdin); per client one
  * <em>events</em> thread (it ends when idle) that runs every callback in order: the {@link JobListener}, the busy
@@ -87,7 +93,7 @@ public final class RendererClient implements Renderer {
   public static final String LOG_NAME = "renderer-stderr.log";
   private static RendererClient session;
 
-  private final RendererCommand command;
+  private final Supplier<RendererCommand> locator;
   private final ClientTimings timings;
   private final Path stderrLog;
   private final ThreadPoolExecutor events;
@@ -96,6 +102,8 @@ public final class RendererClient implements Renderer {
   private final Object lock = new Object();
   /** Guarded by {@link #lock}: after {@link #close()} nothing starts. */
   private boolean closed;
+  /** Guarded by {@link #lock}: what the next process is started with; {@link #refresh()} looks again. */
+  private RendererCommand command;
   /**
    * Guarded by {@link #lock}: the renderer process last started, or null before the first; once it has
    * ended ({@code Connection.ended}) none runs, and the next use starts another. It is kept after its end so that
@@ -114,15 +122,39 @@ public final class RendererClient implements Renderer {
    *     created when the renderer starts
    */
   public RendererClient(RendererCommand command, ClientTimings timings, Path stderrLog) {
-    if (command == null || timings == null || stderrLog == null) {
+    this(always(command), timings, stderrLog);
+  }
+
+  /**
+   * As {@link #RendererClient(RendererCommand, ClientTimings, Path)}, with the renderer found by {@code locator}:
+   * once here, and again at each {@link #refresh()} while no process runs.
+   */
+  public RendererClient(Supplier<RendererCommand> locator, ClientTimings timings, Path stderrLog) {
+    if (locator == null || timings == null || stderrLog == null) {
       throw new NullPointerException("command, timings and stderrLog are required");
     }
-    this.command = command;
+    this.locator = locator;
+    this.command = located(locator);
     this.timings = timings;
     this.stderrLog = stderrLog.toAbsolutePath();
     this.events = new ThreadPoolExecutor(1, 1, EVENTS_IDLE_SECONDS, TimeUnit.SECONDS,
         new LinkedBlockingQueue<Runnable>(), runnable -> daemon(runnable, "events"));
     this.events.allowCoreThreadTimeOut(true);
+  }
+
+  private static Supplier<RendererCommand> always(RendererCommand command) {
+    if (command == null) {
+      throw new NullPointerException("command, timings and stderrLog are required");
+    }
+    return () -> command;
+  }
+
+  private static RendererCommand located(Supplier<RendererCommand> locator) {
+    RendererCommand found = locator.get();
+    if (found == null) {
+      throw new NullPointerException("command, timings and stderrLog are required");
+    }
+    return found;
   }
 
   /**
@@ -135,7 +167,8 @@ public final class RendererClient implements Renderer {
     if (session == null) {
       Map<String, String> environment = System.getenv();
       Properties properties = System.getProperties();
-      RendererClient client = new RendererClient(RendererCommand.locate(environment, properties),
+      RendererClient client = new RendererClient(
+          () -> RendererCommand.locate(System.getenv(), System.getProperties()),
           ClientTimings.from(ExportConfig.load()),
           SunroomFolders.logsRoot(environment, properties.getProperty("user.home")).resolve(LOG_NAME));
       Runtime.getRuntime().addShutdownHook(new Thread(client::close, THREAD_PREFIX + "shutdown"));
@@ -310,9 +343,70 @@ public final class RendererClient implements Renderer {
       if (running == null) {
         return;
       }
-      running.send(RendererMessages.BYE_LINE);
-      running.send(END_OF_INPUT);
+      sayBye(running);
     }
+    awaitExit(running);
+  }
+
+  @Override
+  public RendererCommand command() {
+    synchronized (lock) {
+      return command;
+    }
+  }
+
+  @Override
+  public void refresh() {
+    synchronized (lock) {
+      if (running()) {
+        return;
+      }
+    }
+    RendererCommand found = located(locator);
+    synchronized (lock) {
+      if (!running()) {
+        command = found;
+      }
+    }
+  }
+
+  /**
+   * {@inheritDoc} A use that comes while the process is on its way out starts another; this then returns false, as
+   * that one runs.
+   */
+  @Override
+  public boolean endRenderer() {
+    Connection last;
+    synchronized (lock) {
+      if (job != null || hold != null) {
+        return false;
+      }
+      last = connection;
+      if (last == null) {
+        return true;
+      }
+      sayBye(last);
+    }
+    awaitExit(last);
+    synchronized (lock) {
+      return !running();
+    }
+  }
+
+  /** Whether a process runs, or is being started. With {@link #lock} held. */
+  private boolean running() {
+    return connection != null && !connection.ended;
+  }
+
+  /** Asks the process to exit: {@code bye}, then the end of its input. With {@link #lock} held. */
+  private void sayBye(Connection running) {
+    running.leaving = true;
+    running.send(RendererMessages.BYE_LINE);
+    running.send(END_OF_INPUT);
+  }
+
+  /** Waits up to TH-05 for a process told {@link #sayBye bye} to be gone, and kills it otherwise. */
+  private void awaitExit(Connection running) {
     if (!running.awaitEnd(timings.stopGraceMs())) {
       synchronized (lock) {
         running.stopTimedOut = true;
@@ -350,7 +444,7 @@ public final class RendererClient implements Renderer {
       if (closed) {
         throw closedException();
       }
-      if (connection == null || connection.ended) {
+      if (connection == null || connection.ended || connection.leaving) {
         if (!command.installed()) {
           throw new RendererUnavailableException(command.problemWhy());
         }
@@ -728,6 +822,14 @@ public final class RendererClient implements Renderer {
     final Thread watchdog = daemon(this::watch, "watchdog");
     final Thread reader = daemon(this::read, "reader");
     final Thread writer = daemon(this::write, "writer");
+    /** The client's command when this process was asked for. Made with {@link #lock} held. */
+    private final RendererCommand launched = command;
+    /** Guarded by {@link #lock}: the swap lock this process holds until it is gone, or null. */
+    private RendererLock.Held guard;
+    /** Guarded by {@link #lock}: the watchdog is in {@link #start()}, which then releases {@link #guard} itself. */
+    private boolean starting;
+    /** Guarded by {@link #lock}: it was told bye; the next use starts another. */
+    boolean leaving;
     /** Guarded by {@link #lock}: the re-tones sent to this process and not answered yet, in the order sent. */
     final List<Retone> retones = new ArrayList<Retone>();
     /** Set once, under {@link #lock}, when the process has started. */
@@ -812,30 +914,88 @@ public final class RendererClient implements Renderer {
 
     /** Starts the process and the reader and writer; false if it did not start or the connection ended meanwhile. */
     private boolean start() {
-      Process started;
-      try {
-        Files.createDirectories(stderrLog.getParent());
-        ProcessBuilder builder = new ProcessBuilder(command.argv());
-        builder.environment().putAll(command.environment());
-        builder.redirectError(ProcessBuilder.Redirect.appendTo(stderrLog.toFile()));
-        started = builder.start();
-      } catch (IOException | RuntimeException failure) {
-        String why = PluginLog.describe(failure);   // a failure with no message is named by its class, never "null"
-        end(Reason.of("cannotStart", "Cannot start the renderer " + command.argv().get(0) + ": " + why,
-            command.argv().get(0), why));
-        return false;
-      }
       synchronized (lock) {
-        process = started;
         if (ended) {
-          started.destroyForcibly();
           return false;
         }
+        starting = true;
       }
-      log("Started the renderer: " + command);
+      Process started = null;
+      Reason cannot = null;
+      try {
+        takeGuard();
+        boolean wanted;
+        synchronized (lock) {
+          wanted = !ended;   // it may have been given up while the lock was waited for
+        }
+        if (wanted) {
+          Files.createDirectories(stderrLog.getParent());
+          ProcessBuilder builder = new ProcessBuilder(launched.argv());
+          builder.environment().putAll(launched.environment());
+          builder.redirectError(ProcessBuilder.Redirect.appendTo(stderrLog.toFile()));
+          started = builder.start();
+        }
+      } catch (IOException | RuntimeException failure) {
+        String why = PluginLog.describe(failure);   // a failure with no message is named by its class, never "null"
+        cannot = Reason.of("cannotStart", "Cannot start the renderer " + launched.argv().get(0) + ": " + why,
+            launched.argv().get(0), why);
+      }
+      boolean run;
+      synchronized (lock) {
+        process = started;
+        run = started != null && !ended;
+      }
+      boolean release;
+      synchronized (lock) {
+        starting = false;
+        release = !run || ended;   // ended: end() left the lock to us
+      }
+      if (release) {
+        if (started != null) {
+          started.destroyForcibly();
+          waitFor(started, timings.crashDetectMs());
+        }
+        releaseGuard();
+        if (cannot != null) {
+          end(cannot);
+        }
+        return false;
+      }
+      log("Started the renderer: " + launched);
       reader.start();
       writer.start();
       return true;
+    }
+
+    /**
+     * Takes the shared swap lock for a renderer the plugin may replace (the install folder's); no other folder gets a
+     * lock file. A lock that cannot be taken is logged, and the renderer starts without it.
+     */
+    private void takeGuard() {
+      if (!launched.replaceable() || launched.folder() == null) {
+        return;
+      }
+      Path file = RendererLock.of(launched.folder());
+      try {
+        RendererLock.Held held = RendererLock.shared(file);
+        synchronized (lock) {
+          guard = held;
+        }
+      } catch (IOException | RuntimeException failure) {
+        log("The renderer starts without " + file + ": " + PluginLog.describe(failure));
+      }
+    }
+
+    /** Releases the swap lock, once; the process is gone by then. */
+    private void releaseGuard() {
+      RendererLock.Held held;
+      synchronized (lock) {
+        held = guard;
+        guard = null;
+      }
+      if (held != null) {
+        held.close();
+      }
     }
 
     /** The reader thread: every line of stdout, then the end of output. */
@@ -1048,11 +1208,13 @@ public final class RendererClient implements Renderer {
     private void end(Reason reason) {
       Integer exitCode = exitCode(process);
       String note;
+      boolean release;
       synchronized (lock) {
         if (ended) {
           return;
         }
         ended = true;
+        release = !starting;
         endReason = killReason != null ? killReason : reason;
         note = "The renderer is gone: " + endReason.english();
         outbox.add(END_OF_INPUT);
@@ -1076,6 +1238,10 @@ public final class RendererClient implements Renderer {
         Process running = process;
         if (running != null && running.isAlive()) {
           running.destroyForcibly();
+          waitFor(running, timings.crashDetectMs());
+        }
+        if (release) {
+          releaseGuard();
         }
         log(note);
       } finally {

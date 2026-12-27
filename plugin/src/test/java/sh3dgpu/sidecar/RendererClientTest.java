@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -38,6 +39,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -650,6 +652,146 @@ class RendererClientTest {
     client.close();   // the renderer ended before: close() still returns after its end is logged
     assertTrue(logContains("The renderer is gone: The renderer wrote a line that is not protocol v1"),
         "the end of a renderer that ended before close() is in the log when close() returns");
+  }
+
+  // ---- renderer.lock, refresh() and endRenderer() (P3-5: BL-032) ----
+
+  /** The fake renderer as if it were in the install folder {@code <temp>/Sunroom/renderer}. */
+  private RendererCommand installed(String scenario) throws IOException {
+    Path folder = Files.createDirectories(temp.resolve("Sunroom").resolve("renderer"));
+    return RendererCommand.of(RendererCommand.Origin.INSTALL_FOLDER, folder, fake(scenario).argv());
+  }
+
+  private Path lockFile() {
+    return temp.resolve("Sunroom").resolve(RendererLock.FILE_NAME);
+  }
+
+  private void assertLockFree() throws IOException {
+    try (RendererLock.Held exclusive = RendererLock.tryExclusive(lockFile())) {
+      assertNotNull(exclusive, "no renderer holds the lock");
+    }
+  }
+
+  @Test
+  void anInstalledRendererHoldsTheSharedLockWhileItRuns() throws Exception {
+    RendererClient client = client(installed("normal"), ClientTimings.from(ExportConfig.load()));
+    assertTrue(client.endRenderer(), "nothing runs yet");
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+    assertNull(RendererLock.tryExclusive(lockFile()));
+
+    assertTrue(client.endRenderer());
+
+    assertFalse(alive(pid));
+    assertFalse(client.pid().isPresent());
+    assertLockFree();
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);   // not closed: the next use starts another
+    assertNull(RendererLock.tryExclusive(lockFile()));
+    client.close();
+    assertLockFree();
+  }
+
+  @Test
+  void aRendererThatEndsByItselfOrNeverStartsReleasesTheLock() throws Exception {
+    RendererClient failing = client(installed("start-error"), ClientTimings.from(ExportConfig.load()));
+    unavailable(failing.hello());
+    failing.close();
+    assertLockFree();
+
+    Path folder = temp.resolve("Sunroom").resolve("renderer");
+    RendererClient unstartable = client(RendererCommand.of(RendererCommand.Origin.INSTALL_FOLDER, folder,
+        Collections.singletonList(folder.resolve("no such program").toString())), shortTimings(500));
+    unavailable(unstartable.hello());
+    unstartable.close();
+    assertLockFree();
+  }
+
+  @Test
+  void aRendererThatIgnoresByeIsKilledByEndRenderer() throws Exception {
+    RendererClient client = client(installed("silent"), stopTimings(TEST_GRACE_MS, TEST_GRACE_MS,
+        TEST_GRACE_MS));
+    CompletableFuture<Hello> hello = client.hello();   // never comes: it reads and writes nothing
+    awaitTrue(() -> client.pid().isPresent(), "the renderer started");
+    long pid = client.pid().getAsLong();
+
+    assertTrue(client.endRenderer());
+
+    assertFalse(alive(pid));
+    assertLockFree();
+    assertTrue(logContains("of bye: killed"));
+    unavailable(hello);
+  }
+
+  @Test
+  void aCommandNotFromTheInstallFolderTakesNoLock() throws Exception {
+    Path folder = Files.createDirectories(temp.resolve("Sunroom").resolve("renderer"));
+    RendererClient client = client(RendererCommand.of(RendererCommand.Origin.GIVEN, folder, fake("normal").argv()),
+        ClientTimings.from(ExportConfig.load()));
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+
+    assertFalse(Files.exists(lockFile()), "nothing is written into a developer's folder");
+    assertLockFree();
+  }
+
+  @Test
+  void aLockThatCannotBeTakenDoesNotBlockRendering() throws Exception {
+    RendererCommand command = installed("normal");
+    Files.createDirectories(lockFile());   // a folder where the lock file should be
+
+    RendererClient client = client(command, ClientTimings.from(ExportConfig.load()));
+
+    client.hello().get(WAIT_S, TimeUnit.SECONDS);
+    assertTrue(logText().contains("The renderer starts without " + lockFile()), logText());
+  }
+
+  @Test
+  void refreshFindsARendererInstalledSinceAndKeepsTheCommandWhileOneRuns() throws Exception {
+    RendererCommand missing = RendererCommand.inFolder(temp.resolve("not yet"),
+        RendererCommand.Origin.INSTALL_FOLDER);
+    AtomicReference<RendererCommand> found = new AtomicReference<RendererCommand>(missing);
+    RendererClient client = new RendererClient(found::get, ClientTimings.from(ExportConfig.load()), log());
+    clients.add(client);
+    unavailable(client.hello());
+
+    RendererCommand arrived = installed("normal");
+    found.set(arrived);
+    assertSame(missing, client.command());
+    client.refresh();
+    assertSame(arrived, client.command());
+    assertEquals(FakeRenderer.GPU_NAME,
+        client.hello().get(WAIT_S, TimeUnit.SECONDS).devices().get(0).name());
+
+    found.set(missing);
+    client.refresh();
+    assertSame(arrived, client.command(), "a process runs: the command stays");
+    assertTrue(client.endRenderer());
+    client.refresh();
+    assertSame(missing, client.command());
+    unavailable(client.hello());
+  }
+
+  @Test
+  void endRendererIsRefusedWhileAJobOrAHoldHasTheSlot() throws Exception {
+    RendererClient client = client("normal");
+    Recorder recorder = new Recorder();
+    RenderHandle handle = client.render(request(jobFolder("end"), "high"), "Home A", recorder);
+    recorder.firstFrame.get(WAIT_S, TimeUnit.SECONDS);
+    long pid = client.pid().getAsLong();
+
+    assertFalse(client.endRenderer());
+
+    assertEquals(pid, client.pid().getAsLong());
+    int frames = recorder.frames().size();
+    awaitTrue(() -> recorder.frames().size() > frames, "the job goes on");
+    handle.stop();
+    assertEquals(DONE, recorder.await().kind());
+
+    RendererHold hold = client.hold("Home B");
+    assertFalse(client.endRenderer());
+    assertEquals(pid, client.pid().getAsLong());
+    hold.release();
+    assertTrue(client.endRenderer());
+    assertFalse(alive(pid));
   }
 
   // ---- the stop deadline per status (P3-3: AC-07-1, BL-024, BL-025, BL-028) ----

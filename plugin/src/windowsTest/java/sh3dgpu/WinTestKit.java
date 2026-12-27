@@ -694,6 +694,21 @@ public final class WinTestKit {
     }
 
     @Override
+    public RendererCommand command() {
+      return client.command();
+    }
+
+    @Override
+    public void refresh() {
+      client.refresh();
+    }
+
+    @Override
+    public boolean endRenderer() {
+      return client.endRenderer();
+    }
+
+    @Override
     public String busyOwner() {
       return client.busyOwner();
     }

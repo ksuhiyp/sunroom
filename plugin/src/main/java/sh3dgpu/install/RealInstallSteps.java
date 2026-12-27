@@ -63,6 +63,7 @@ public final class RealInstallSteps implements InstallSteps {
   private final Map<String, String> extraEnvironment;
   private final ToLongFunction<Path> usableSpace;
   private final long helloTimeoutMs;
+  private final RendererSwap swapper;
 
   /**
    * @param platform the platform whose zip is installed; null fails at the first step
@@ -74,12 +75,12 @@ public final class RealInstallSteps implements InstallSteps {
   public RealInstallSteps(Path installRoot, RendererPin pin, Platform platform, Renderer renderer,
       String pluginVersion, Map<String, String> env, Properties props, Map<String, String> extraEnvironment) {
     this(installRoot, pin, platform, renderer, pluginVersion, env, props, extraEnvironment,
-        RealInstallSteps::usableSpace, SMOKE_HELLO_TIMEOUT_MS);
+        RealInstallSteps::usableSpace, SMOKE_HELLO_TIMEOUT_MS, RendererSwap.system());
   }
 
   RealInstallSteps(Path installRoot, RendererPin pin, Platform platform, Renderer renderer, String pluginVersion,
       Map<String, String> env, Properties props, Map<String, String> extraEnvironment,
-      ToLongFunction<Path> usableSpace, long helloTimeoutMs) {
+      ToLongFunction<Path> usableSpace, long helloTimeoutMs, RendererSwap swapper) {
     this.installRoot = installRoot.toAbsolutePath();
     this.pin = pin;
     this.zip = pin.zip(platform);
@@ -90,6 +91,7 @@ public final class RealInstallSteps implements InstallSteps {
     this.extraEnvironment = extraEnvironment;
     this.usableSpace = usableSpace;
     this.helloTimeoutMs = helloTimeoutMs;
+    this.swapper = swapper;
   }
 
   /** Bytes free for this user on the drive of {@code folder}; {@code Long.MAX_VALUE} when the drive does not say. */
@@ -265,6 +267,7 @@ public final class RealInstallSteps implements InstallSteps {
     if (!renderer.endRenderer()) {
       throw new InstallFailure(InstallFailure.Kind.SWAP_FAILED, null, "GPU Photo is busy");
     }
+    swapper.clearOld(installRoot);
     RendererLock.Held exclusive;
     try {
       exclusive = RendererLock.tryExclusive(installRoot.resolve(RendererLock.FILE_NAME));
@@ -274,9 +277,18 @@ public final class RealInstallSteps implements InstallSteps {
     if (exclusive == null) {
       throw new InstallFailure(InstallFailure.Kind.IN_USE_OTHER_SH3D, null, installed().toString());
     }
+    Path old;
     try (RendererLock.Held held = exclusive) {
-      RendererSwap.system().swap(installRoot);
-      renderer.refresh();
+      old = swapper.swap(installRoot);
+      try {
+        renderer.refresh();
+      } catch (RuntimeException ex) {
+        // The new renderer is in place; the next readiness check looks for it again.
+        PluginLog.session().failure("could not look for the renderer after the swap", ex);
+      }
+    }
+    if (old != null) {
+      swapper.discard(old);
     }
   }
 

@@ -58,6 +58,15 @@ class RendererSwapTest {
     return new RendererSwap(mover, ms -> slept += ms);
   }
 
+  /** What the installer does around its lock: clear, swap, discard. */
+  private static void replace(RendererSwap swap, Path root) throws InstallFailure {
+    swap.clearOld(root);
+    Path left = swap.swap(root);
+    if (left != null) {
+      swap.discard(left);
+    }
+  }
+
   private static String version(Path folder) throws IOException {
     return Trees.listing(folder).get("version.txt");
   }
@@ -67,7 +76,7 @@ class RendererSwapTest {
     folder(renderer, "old");
     folder(renderNew, "new");
 
-    swap(this::move).swap(root);
+    replace(swap(this::move), root);
 
     assertEquals(Arrays.asList("renderer > renderer.old", "renderer.new > renderer"), moves);
     assertEquals("new", version(renderer));
@@ -79,17 +88,41 @@ class RendererSwapTest {
     folder(renderer, "old");
     folder(renderNew, "new");
 
-    RendererSwap.system().swap(root);
+    replace(RendererSwap.system(), root);
 
     assertEquals("new", version(renderer));
     assertEquals(Collections.singletonList("renderer"), Trees.names(root));
   }
 
   @Test
+  void the_swap_itself_deletes_nothing_and_returns_the_old() throws Exception {
+    folder(renderer, "old");
+    folder(renderNew, "new");
+    RendererSwap swap = new RendererSwap(this::move, ms -> slept += ms, tree -> {
+      throw new AssertionError("deleted " + tree);
+    });
+
+    swap.clearOld(root);
+    assertEquals(old, swap.swap(root));
+
+    assertEquals("new", version(renderer));
+    assertEquals("old", version(old));
+  }
+
+  @Test
+  void a_lone_old_is_not_cleared_before_the_swap() throws Exception {
+    folder(old, "old");
+
+    swap(this::move).clearOld(root);
+
+    assertEquals("old", version(old));
+  }
+
+  @Test
   void a_first_install_has_only_the_second_rename() throws Exception {
     folder(renderNew, "new");
 
-    swap(this::move).swap(root);
+    replace(swap(this::move), root);
 
     assertEquals(Collections.singletonList("renderer.new > renderer"), moves);
     assertEquals("new", version(renderer));
@@ -102,7 +135,7 @@ class RendererSwapTest {
     folder(renderer, "old");
     folder(renderNew, "new");
 
-    swap(this::move).swap(root);
+    replace(swap(this::move), root);
 
     assertEquals("new", version(renderer));
     assertEquals(Collections.singletonList("renderer"), Trees.names(root));
@@ -112,7 +145,7 @@ class RendererSwapTest {
   void without_a_new_renderer_nothing_moves() throws Exception {
     folder(renderer, "old");
 
-    InstallFailure failure = assertThrows(InstallFailure.class, () -> swap(this::move).swap(root));
+    InstallFailure failure = assertThrows(InstallFailure.class, () -> replace(swap(this::move), root));
 
     assertEquals(InstallFailure.Kind.SWAP_FAILED, failure.kind());
     assertTrue(moves.isEmpty());
@@ -143,7 +176,7 @@ class RendererSwapTest {
         Collections.<String>emptyList()), (have, total) -> { }, () -> false);
     assertEquals(Collections.singletonList("version.txt"), Trees.names(renderNew));
 
-    swap(this::move).swap(root);
+    replace(swap(this::move), root);
 
     assertEquals("new", version(renderer));
     assertEquals(Arrays.asList("renderer", "renderer.zip"), Trees.names(root));
@@ -220,7 +253,7 @@ class RendererSwapTest {
     assertEquals(before, Trees.listing(renderer));
     assertTrue(Files.isDirectory(renderNew));
 
-    swap.swap(root);
+    replace(swap, root);
 
     assertEquals("new", version(renderer));
     assertEquals(Collections.singletonList("renderer"), Trees.names(root));

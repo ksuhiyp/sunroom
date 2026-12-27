@@ -10,10 +10,12 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Collections;
@@ -28,7 +30,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import sh3dgpu.sidecar.Platform;
+import sh3dgpu.sidecar.Renderer;
 import sh3dgpu.sidecar.RendererClient;
+import sh3dgpu.sidecar.RendererLock;
 
 /** The real steps end to end: a local server, a tiny renderer zip whose renderer is a shell script. */
 @Timeout(60)
@@ -45,6 +49,9 @@ class RealInstallStepsTest {
   private final AtomicInteger requests = new AtomicInteger();
   private RendererClient client;
   private RendererInstaller installer;
+  private RendererSwap swapper = RendererSwap.system();
+  /** The renderer the steps get, when not {@link #client}. */
+  private Renderer installing;
   private final InstallFixture.Events events = new InstallFixture.Events();
 
   @BeforeEach
@@ -83,9 +90,10 @@ class RealInstallStepsTest {
   }
 
   private RealInstallSteps steps(ToLongFunction<Path> usableSpace, long helloTimeoutMs) throws IOException {
-    return new RealInstallSteps(root, TinyRendererZip.pin(zip, V), Platform.current(), client, InstallFixture.PLUGIN,
+    return new RealInstallSteps(root, TinyRendererZip.pin(zip, V), Platform.current(),
+        installing == null ? client : installing, InstallFixture.PLUGIN,
         Collections.<String, String>emptyMap(), properties(), Collections.singletonMap("TINY_EXTRA", "given"),
-        usableSpace, helloTimeoutMs);
+        usableSpace, helloTimeoutMs, swapper);
   }
 
   private RendererInstaller installer() throws IOException {
@@ -97,6 +105,79 @@ class RealInstallStepsTest {
   private void script(String serve, String prewarm) throws IOException {
     TinyRendererZip.writeScript(zip, TinyRendererZip.script(serve, prewarm));
     served = Files.readAllBytes(zip);
+  }
+
+  private Path lockFile() {
+    return root.resolve(RendererLock.FILE_NAME);
+  }
+
+  /** Whether {@code renderer.lock} can be taken now: an exclusive hold of this JVM would refuse it. */
+  private boolean lockFree() throws IOException {
+    try (RendererLock.Held held = RendererLock.tryExclusive(lockFile())) {
+      return held != null;
+    }
+  }
+
+  private void installedBefore() throws IOException {
+    Trees.write(root.resolve("renderer").resolve("version.txt"), "old");
+    Trees.write(root.resolve("renderer.old").resolve("version.txt"), "older");
+  }
+
+  /** Real renames and deletes, each recorded with whether {@code renderer.lock} was free. */
+  private RendererSwap recorded(List<String> done, RendererSwap.Deleter deleter) {
+    return new RendererSwap((from, to) -> {
+      done.add("move " + from.getFileName() + (lockFree() ? " unlocked" : " locked"));
+      Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+    }, ms -> { }, tree -> {
+      done.add("delete " + tree.getFileName() + (lockFree() ? " unlocked" : " locked"));
+      deleter.delete(tree);
+    });
+  }
+
+  @Test
+  void the_old_renderers_are_deleted_outside_the_exclusive_lock() throws IOException {
+    installedBefore();
+    List<String> done = new java.util.ArrayList<String>();
+    swapper = recorded(done, RendererSwap::deleteTree);
+
+    installer().install(events);
+
+    assertInstalled("INSTALLED");
+    assertEquals(Arrays.asList("delete renderer.old unlocked", "move renderer locked", "move renderer.new locked",
+        "delete renderer.old unlocked"), done);
+    assertFalse(Files.exists(root.resolve("renderer.old")));
+  }
+
+  @Test
+  void an_old_renderer_that_cannot_be_deleted_after_the_swap_does_not_fail_the_install() throws IOException {
+    Trees.write(root.resolve("renderer").resolve("version.txt"), "old");
+    swapper = recorded(new java.util.ArrayList<String>(), tree -> {
+      throw new IOException("held");
+    });
+
+    installer().install(events);
+
+    assertInstalled("INSTALLED");
+    assertTrue(Files.isRegularFile(root.resolve("renderer.old").resolve("version.txt")), "left for the next install");
+  }
+
+  @Test
+  void a_failing_refresh_after_the_swap_does_not_fail_the_install() throws IOException {
+    AtomicInteger refreshes = new AtomicInteger();
+    Renderer failing = (Renderer) Proxy.newProxyInstance(Renderer.class.getClassLoader(),
+        new Class<?>[] {Renderer.class}, (proxy, method, arguments) -> {
+          if (method.getName().equals("refresh")) {
+            refreshes.incrementAndGet();
+            throw new IllegalStateException("cannot look");
+          }
+          return method.invoke(client, arguments);
+        });
+    installing = failing;
+
+    installer().install(events);
+
+    assertInstalled("INSTALLED");
+    assertEquals(1, refreshes.get());
   }
 
   private Path download() {

@@ -18,8 +18,10 @@ import sh3dgpu.sidecar.PluginLog;
 
 /**
  * Puts an unpacked {@code renderer.new} in the place of {@code renderer} (P3-5 design §5.4 step 5): {@code renderer}
- * to {@code renderer.old}, {@code renderer.new} to {@code renderer}, then {@code renderer.old} is deleted; a failed
- * second rename moves {@code renderer.old} back.
+ * to {@code renderer.old}, {@code renderer.new} to {@code renderer}; a failed second rename moves {@code renderer.old}
+ * back. Deleting thousands of files is not part of the {@link #swap} itself: the caller deletes a leftover
+ * {@code renderer.old} before it ({@link #clearOld}) and the replaced renderer after it ({@link #discard}), so that
+ * neither happens while it holds {@code renderer.lock}. It holds {@code install.lock} across all three.
  *
  * <p>The rename is not what keeps a running renderer safe: Windows allows renaming its folder under a running
  * {@code python.exe} (ruling R45, {@code docs/decisions.md}), and so does Linux. The caller holds
@@ -36,15 +38,27 @@ public final class RendererSwap {
     void sleep(long ms) throws InterruptedException;
   }
 
+  /** Deletes a folder with what is in it. */
+  public interface Deleter {
+    void delete(Path tree) throws IOException;
+  }
+
   private static final long RETRY_STEP_MS = 250;
   private static final long RETRY_FOR_MS = 5_000;
 
   private final Mover mover;
   private final Sleeper sleeper;
 
+  private final Deleter deleter;
+
   public RendererSwap(Mover mover, Sleeper sleeper) {
+    this(mover, sleeper, RendererSwap::deleteTree);
+  }
+
+  public RendererSwap(Mover mover, Sleeper sleeper, Deleter deleter) {
     this.mover = mover;
     this.sleeper = sleeper;
+    this.deleter = deleter;
   }
 
   /** With real renames, which are never a copy, and real waits. */
@@ -70,14 +84,27 @@ public final class RendererSwap {
   }
 
   /**
-   * Swaps {@code renderer.new} in; with no {@code renderer} yet, that is one rename. An {@code renderer.old} that
-   * cannot be deleted afterwards is left for the next install.
+   * Deletes a {@code renderer.old} left beside a {@code renderer}, which {@link #swap} needs out of its way. One with
+   * no {@code renderer} is the only copy and stays.
    *
+   * @throws InstallFailure {@code IN_USE_FOLDER} when it stayed refused for 5 s, else {@code SWAP_FAILED}
+   */
+  public void clearOld(Path installRoot) throws InstallFailure {
+    Path old = installRoot.resolve("renderer.old");
+    if (exists(installRoot.resolve("renderer")) && exists(old)) {
+      retried(() -> deleter.delete(old), old);
+    }
+  }
+
+  /**
+   * Swaps {@code renderer.new} in; with no {@code renderer} yet, that is one rename. Call {@link #clearOld} first.
+   *
+   * @return the {@code renderer.old} now to {@link #discard}, or null when there is none
    * @throws InstallFailure {@code IN_USE_FOLDER} with the folder that stayed refused for 5 s, else
    *     {@code SWAP_FAILED}; {@code renderer} is then as it was, unless moving it back failed too, which the reason
    *     says and {@link #restoreLoneOld} repairs
    */
-  public void swap(Path installRoot) throws InstallFailure {
+  public Path swap(Path installRoot) throws InstallFailure {
     Path renderer = installRoot.resolve("renderer");
     Path fresh = installRoot.resolve("renderer.new");
     Path old = installRoot.resolve("renderer.old");
@@ -86,9 +113,6 @@ public final class RendererSwap {
     }
     boolean replacing = exists(renderer);
     if (replacing) {
-      if (exists(old)) {
-        retried(() -> deleteTree(old), old);
-      }
       retried(() -> mover.move(renderer, old), renderer);
     }
     try {
@@ -99,9 +123,14 @@ public final class RendererSwap {
       }
       throw failure;
     }
+    return exists(old) ? old : null;
+  }
+
+  /** Deletes what {@link #swap} returned. What cannot be deleted is logged and left for the next install. */
+  public void discard(Path old) {
     try {
-      deleteTree(old);
-    } catch (IOException left) {
+      deleter.delete(old);
+    } catch (IOException | RuntimeException left) {
       PluginLog.session().failure("could not delete " + old + "; the next install deletes it", left);
     }
   }

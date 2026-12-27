@@ -1799,3 +1799,145 @@ server, measured per step: space 0.001 s, download 2.18 s, check 0.82 s, unpack 
 `~/.local/share/Sunroom` were unchanged (15 listed entries). The JVM runs headless: this WSL has no `libXtst.so.6` (nor `libXi.so.6`), so
 with `DISPLAY` set `ImageIO`'s first use failed on AWT's X11 toolkit (the first run's one failure); the bundle's GUI
 would need that library here.
+
+### What changed for the user
+
+Plugin 0.8.0 with renderer 0.15.0 (28 Dec 2026):
+
+- GPU Photo and GPU photos at points of view check the GPU before any download. Without an NVIDIA GPU, or with a driver
+  older than 570.65 on Windows (570.26 on Linux), they say which, keep Render off and offer SH3D's own photo. Render on
+  CPU is gone.
+- **Install renderer…** opens its own window: download with resume (about 167 MB on Windows, 360 MB on disk; 231 MB and
+  561 MB on Linux), checksum, unpack, smoke test, swap and the GPU's preparation, with Stop, Try again and Install from a
+  file…. No SH3D restart, no admin rights, no terminal.
+- A renderer older than the plugin's is offered the update; one that will not start, Reinstall renderer….
+- A driver older than the renderer's GPU code needs is now said as such (BL-232), and the first start after a driver
+  update says “Preparing the GPU…” (BL-234).
+
+The rulings are in `docs/decisions.md` (R45 to R60). The real download from GitHub waits for the repo to be public
+(P3-6, BL-243).
+
+### Test figures
+
+- **`RendererInstallWinTest`** (Windows, SH3D's Java, 28 Dec, RTX 3070 Ti; exit 0, the user's renderer and caches
+  unchanged, 1703 entries listed): download cut at 0.55 s and resumed in 1.29 s, unpack 1.93 s, smoke test 3.38 s, swap
+  0.007 s, cold pre-warm 133.2 s, one Draft render 15.7 s (first frame 13.5 s); then refused while another renderer from
+  the test folder ran, and done from the kept zip (unpack 1.86 s, smoke test 2.91 s, swap 0.47 s, pre-warm 0.99 s).
+- **The dialogs:** `GpuPhotoDialogWinTest` 25 tests and `PointsOfViewDialogWinTest` 11, exit 0.
+- **`DeleteTreeWinTest`** (the swap's delete never follows a junction): 3 of 3 on Windows.
+- **Linux:** above, “Task 15: Linux in WSL”.
+
+## Suhayb's checklist (P3-5)
+
+This updates the renderer on your PC from 0.14.0 to 0.15.0 the way a user would, through GPU Photo, from a small server
+on your own PC (GitHub is still private). Then it tries the manual route. Close games and other programs that use the
+GPU. Claude asks each verdict as a multiple-choice question; a screenshot helps when something looks wrong.
+
+Before you start, Claude has put `Sunroom-0.8.0.sh3p` and the renderer zips into your main folder
+`repos\sh3d` (`plugin\build\libs\` and `render-core\dist\0.15.0\`).
+
+**1. Install the plugin.** Close every Sweet Home 3D window (**File → Exit**). Then, in **CMD** (Start → type `cmd` →
+Enter):
+
+```
+del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+copy "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+```
+
+or in **PowerShell** (Start → type `powershell` → Enter):
+
+```
+Remove-Item "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
+Copy-Item "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+```
+
+**2. Start the server and Sweet Home 3D.** Open a WSL (Arch) terminal and run this; leave the window open:
+
+```
+cd ~/repos/sh3d && python3 -m http.server 8765 --bind 127.0.0.1 --directory render-core/dist/0.15.0
+```
+
+Then, with no Sweet Home 3D window open, in a **new CMD** window:
+
+```
+set SUNROOM_RENDERER_DOWNLOAD=http://127.0.0.1:8765
+"C:\Program Files\Sweet Home 3D\SweetHome3D.exe"
+```
+
+or in a **new PowerShell** window:
+
+```
+$env:SUNROOM_RENDERER_DOWNLOAD="http://127.0.0.1:8765"; & 'C:\Program Files\Sweet Home 3D\SweetHome3D.exe'
+```
+
+**3. The update.**
+
+1. Open any home and click **Tools → GPU Photo…**. It should say that GPU Photo 0.8.0 needs renderer 0.15.0 and that
+   0.14.0 is installed, with the size line, and the button **Install renderer…**.
+
+   Verdict, “Did GPU Photo offer the update?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+2. Click **Install renderer…** and watch the window: Downloading, Checking the download, Unpacking, Testing the
+   renderer, Preparing the GPU, then “The renderer is installed.” The download from your own PC takes only a few
+   seconds; preparing the GPU takes from about 10 seconds to 2 minutes. Click **Close**.
+
+   Verdict, “Did the install window show what it was doing and finish?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+3. Back in GPU Photo, without restarting Sweet Home 3D, click **Render**.
+
+   Verdict, “Did the render work, and does the image look as before?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+**4. The manual route.** Close Sweet Home 3D. Put the new renderer aside so that GPU Photo offers the install again, in
+**CMD**:
+
+```
+ren "%LOCALAPPDATA%\Sunroom\renderer" renderer.set-aside
+```
+
+or in **PowerShell**:
+
+```
+Rename-Item "$env:LOCALAPPDATA\Sunroom\renderer" renderer.set-aside
+```
+
+Stop the server (in its WSL window, **Ctrl+C**). Start Sweet Home 3D again with the same two CMD lines (or the
+PowerShell line) of step 2.
+
+1. Open a home, **Tools → GPU Photo…**, **Install renderer…**. The window should say the renderer could not be
+   downloaded and offer the manual route. (The release page it names is not public yet; do not open it.)
+2. Click **Try again**. It should say the same.
+3. Click **Install from a file…** and pick this file (paste the path into the file name box):
+   `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\render-core\dist\0.15.0\sunroom-renderer-0.15.0-windows-x64.zip`
+4. Wait for “The renderer is installed.”, click **Close**, then **Render**.
+
+   Verdict, “Did the manual route install the renderer and render?”:
+   - a) Pass
+   - b) Fail
+   - c) A note (write it)
+
+**5. Points of view.** Open a home that has saved points of view and click **Tools → GPU photos at points of view…**. It
+should name your GPU and offer **Render…**, with no install button.
+
+Verdict, “Is the points-of-view window ready with the new renderer?”:
+- a) Pass
+- b) Fail
+- c) A note (write it)
+
+**6. Tidy up.** Close Sweet Home 3D and the CMD or PowerShell window you started it from (so that the test address is
+gone). When steps 3 to 5 passed, delete the renderer you put aside:
+
+```
+rmdir /s /q "%LOCALAPPDATA%\Sunroom\renderer.set-aside"
+```
+
+(PowerShell: `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Sunroom\renderer.set-aside"`.) If something failed, keep it
+and tell Claude.

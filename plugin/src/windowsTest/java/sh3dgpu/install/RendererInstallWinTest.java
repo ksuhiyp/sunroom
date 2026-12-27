@@ -108,6 +108,7 @@ class RendererInstallWinTest {
         METRICS.resolve("renderer-stderr.log"));
     Process holder = null;
     GpuPhotoController controller = null;
+    Throwable failure = null;
     try (ZipServer server = new ZipServer(zips)) {
       SpyRenderer renderer = new SpyRenderer(client);
       Properties installProperties = RendererHolderMain.properties(ROOT);
@@ -213,26 +214,64 @@ class RendererInstallWinTest {
       metrics.put("reinstall_swap_s", again.seconds(RendererInstaller.Step.SWAP));
       metrics.put("reinstall_prewarm_s", again.seconds(RendererInstaller.Step.PREWARM));
       metrics.put("requestRanges", server.ranges());
-    } finally {
-      JSON.writerWithDefaultPrettyPrinter().writeValue(METRICS.resolve("install.json").toFile(), metrics);
-      System.out.println("P3-5 install: " + metrics);
-      if (holder != null) {
-        endHolder(holder);
-      }
-      if (controller != null) {
-        GpuPhotoController opened = controller;
-        onEdt(() -> {
-          opened.close();
-          return null;
-        });
-      }
-      client.close();
-      background.shutdownNow();
-      Thread.sleep(2000);   // the renderer's exit, then its files are free
-      deleteRoot();
-      assertSameFolders(before, userFolders());
+    } catch (Throwable thrown) {
+      failure = thrown;
     }
+    Process held = holder;
+    GpuPhotoController open = controller;
+    cleanUp(failure,
+        () -> {
+          JSON.writerWithDefaultPrettyPrinter().writeValue(METRICS.resolve("install.json").toFile(), metrics);
+          System.out.println("P3-5 install: " + metrics);
+        },
+        () -> {
+          if (held != null) {
+            endHolder(held);
+          }
+        },
+        () -> {
+          if (open != null) {
+            onEdt(() -> {
+              open.close();
+              return null;
+            });
+          }
+        },
+        client::close,
+        background::shutdownNow,
+        () -> Thread.sleep(2000),   // the renderer's exit, then its files are free
+        RendererInstallWinTest::deleteRoot,
+        () -> assertSameFolders(before, userFolders()));
     assertFalse(Files.exists(ROOT), "the test root is deleted");
+  }
+
+  private interface CleanUpStep {
+    void run() throws Exception;
+  }
+
+  /**
+   * Runs every step, whatever the test or an earlier step threw, then throws the first of those with the others
+   * suppressed: the guard of the user's folders always runs and never hides why the test failed.
+   */
+  private static void cleanUp(Throwable failure, CleanUpStep... steps) throws Exception {
+    Throwable first = failure;
+    for (CleanUpStep step : steps) {
+      try {
+        step.run();
+      } catch (Throwable thrown) {
+        if (first == null) {
+          first = thrown;
+        } else if (thrown != first) {
+          first.addSuppressed(thrown);
+        }
+      }
+    }
+    if (first instanceof Error) {
+      throw (Error) first;
+    }
+    if (first != null) {
+      throw (Exception) first;
+    }
   }
 
   private static void checkManifest(Path zips, RendererPin pin, PinnedZip zip) throws IOException {

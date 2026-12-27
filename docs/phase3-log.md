@@ -1924,6 +1924,19 @@ PowerShell line) of step 2.
    - b) Fail
    - c) A note (write it)
 
+**If step 4 failed** and there is no `renderer` folder in `%LOCALAPPDATA%\Sunroom`, put the old one back (Sweet Home 3D
+closed). Use this only when no `renderer` folder exists, in **CMD**:
+
+```
+ren "%LOCALAPPDATA%\Sunroom\renderer.set-aside" renderer
+```
+
+or in **PowerShell**:
+
+```
+Rename-Item "$env:LOCALAPPDATA\Sunroom\renderer.set-aside" renderer
+```
+
 **5. Points of view.** Open a home that has saved points of view and click **Tools → GPU photos at points of view…**. It
 should name your GPU and offer **Render…**, with no install button.
 
@@ -1941,3 +1954,17 @@ rmdir /s /q "%LOCALAPPDATA%\Sunroom\renderer.set-aside"
 
 (PowerShell: `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Sunroom\renderer.set-aside"`.) If something failed, keep it
 and tell Claude.
+
+If there is then no `renderer` folder in `%LOCALAPPDATA%\Sunroom`, give the old one its name back. Use this only when no
+`renderer` folder exists, in **CMD**:
+
+```
+ren "%LOCALAPPDATA%\Sunroom\renderer.set-aside" renderer
+```
+
+or in **PowerShell**:
+
+```
+Rename-Item "$env:LOCALAPPDATA\Sunroom\renderer.set-aside" renderer
+```
+

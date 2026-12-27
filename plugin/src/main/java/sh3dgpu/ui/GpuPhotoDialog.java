@@ -262,11 +262,8 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
         ExportOptions.MAX_CUSTOM_MINUTES, 3);
     minutesSpinner.setEnabled(ExportOptions.CUSTOM.equals(memory.preset()));
     ceilingLightsBox = new JCheckBox(text(Key.CEILING_LIGHTS), home.getEnvironment().getCeillingLightColor() > 0);
-    renderButton = new JButton(text(Key.RENDER_ON_CPU));
-    Dimension widestRender = renderButton.getPreferredSize();   // the button keeps its width when its label changes
-    renderButton.setText(text(Key.RENDER));
-    renderButton.setPreferredSize(new Dimension(Math.max(widestRender.width, renderButton.getPreferredSize().width),
-        widestRender.height));
+    renderButton = new JButton(text(Key.RENDER));
+    renderButton.setPreferredSize(renderButton.getPreferredSize());   // the button keeps its width whatever it shows
     stopButton = new JButton(text(Key.STOP));
     saveButton = new JButton(text(Key.SAVE));
     useSh3dPhotoButton = new JButton(text(Key.USE_SH3D_PHOTO));
@@ -1093,7 +1090,6 @@ public final class GpuPhotoDialog extends JDialog implements GpuPhotoView {
     static final String AUTO = add("auto");
     /** The controller's two Render labels: the button is made as wide as the wider. */
     static final String RENDER = add("render");
-    static final String RENDER_ON_CPU = add("renderOnCpu");
     static final String STOP = add("stop");
     static final String SAVE = add("save");
     static final String USE_SH3D_PHOTO = add("useSh3dPhoto");

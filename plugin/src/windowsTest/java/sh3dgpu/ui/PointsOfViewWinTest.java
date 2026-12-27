@@ -130,8 +130,8 @@ class PointsOfViewWinTest {
     JobFolders jobs = new JobFolders(JOBS, (int) CONFIG.tunable("client.keepJobs"));
     PointsOfViewController controller = onEdt(() -> {
       PointsOfViewController made = new PointsOfViewController(home, "7.6.1", "wintest", renderer,
-          SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG, LABELS,
-          (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), view);
+          WinTestKit.setup(renderer), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime,
+          CONFIG, LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), view);
       made.open();
       return made;
     });

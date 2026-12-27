@@ -76,6 +76,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import sh3dgpu.WinTestKit;
 import sh3dgpu.WinTestKit.JobRecorder;
 import sh3dgpu.WinTestKit.SpyRenderer;
 import sh3dgpu.WinTestKit.TestApplication;
@@ -1108,9 +1109,10 @@ class GpuPhotoDialogWinTest {
       GpuPhotoDialog built = memory != null
           ? new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS, memory)
           : new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS);
-      GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), "wintest",
-          renderer != null ? renderer : RendererClient.session(), SceneExporter::export, jobs, EventQueue::invokeLater,
-          WORKER, System::nanoTime, CONFIG, LABELS, built);
+      Renderer used = renderer != null ? renderer : RendererClient.session();
+      GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), "wintest", used,
+          WinTestKit.setup(used), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime,
+          CONFIG, LABELS, built);
       built.attach(controller);
       return built;
     });

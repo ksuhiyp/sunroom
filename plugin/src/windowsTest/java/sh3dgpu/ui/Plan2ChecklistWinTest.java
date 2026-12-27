@@ -666,8 +666,8 @@ class Plan2ChecklistWinTest {
       GpuPhotoDialog built = new GpuPhotoDialog(null, home, homeController, CONFIG, LABELS);
       ShownLog shownLog = new ShownLog(built);
       GpuPhotoController controller = new GpuPhotoController(home, homeController.getVersion(), "wintest", renderer,
-          SceneExporter::export, jobs, EventQueue::invokeLater, WinTestKit.WORKER, System::nanoTime, CONFIG, LABELS,
-          shownLog);
+          WinTestKit.setup(renderer), SceneExporter::export, jobs, EventQueue::invokeLater, WinTestKit.WORKER,
+          System::nanoTime, CONFIG, LABELS, shownLog);
       shownLog.controller = controller;
       built.attach(controller);
       controller.open();

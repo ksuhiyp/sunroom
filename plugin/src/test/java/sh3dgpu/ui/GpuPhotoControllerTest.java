@@ -26,6 +26,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
@@ -37,6 +38,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
 import java.util.ResourceBundle;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.RejectedExecutionException;
@@ -57,8 +59,10 @@ import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.Platform;
 import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.Reason;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererMessages;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
@@ -67,6 +71,7 @@ import sh3dgpu.sidecar.RendererMessages.Status;
 import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererUnavailableException;
 import sh3dgpu.sidecar.SunroomFolders;
+import sh3dgpu.ui.RendererReadiness.Offer;
 
 /**
  * The GPU Photo controller against a {@link ScriptedRenderer} and a fake export, headless in WSL. The {@code ui}
@@ -83,6 +88,8 @@ class GpuPhotoControllerTest {
   private static final int RED = 0xFF0000;
   private static final int GREEN = 0x00FF00;
   private static final int BLUE = 0x0000FF;
+  /** The plugin's own renderer folder of the tests' commands. */
+  private static final Path FOLDER = Paths.get("Sunroom", "renderer").toAbsolutePath();
   private static int keepJobs;
   private static ResourceBundle labels;
 
@@ -101,6 +108,8 @@ class GpuPhotoControllerTest {
   private Path jobsRoot;
   private JobFolders jobs;
   private GpuPhotoController controller;
+  /** The setup the controller reads the GPU check, the pin and installs from (renderer 0.15.0, Windows, plugin 0.8.0). */
+  private TestSetup installs;
   /** When set, the worker executor refuses every task, as a shut-down executor does. */
   private volatile boolean workerRefuses;
 
@@ -119,6 +128,7 @@ class GpuPhotoControllerTest {
     home.addWall(wall);
     jobsRoot = temp.resolve("jobs");
     jobs = new JobFolders(jobsRoot, keepJobs);
+    installs = new TestSetup(renderer, temp, Platform.WINDOWS_X64);
     controller = newController(home, view);
   }
 
@@ -135,7 +145,7 @@ class GpuPhotoControllerTest {
   void theDeviceLineNamesTheGpuItsMemoryDriverLuxCoreAndOptix() throws Exception {
     onEdt(controller::open);
 
-    assertEquals(label("GPU_PHOTO.probing"), state().deviceLine(), "before the hello");
+    assertEquals(label("RENDERER_SETUP.checking"), state().deviceLine(), "before the hello");
     assertFalse(state().renderEnabled(), "no Render before the hello");
 
     renderer.hello.complete(gpuHello());
@@ -163,23 +173,6 @@ class GpuPhotoControllerTest {
   }
 
   @Test
-  @Tag("AC-04-2")
-  void AC_04_2_noGpuOffersCpuAndNamesTheCause() throws Exception {
-    String note = "no CUDA GPU found: renders use the CPU";
-    open(controller, new Hello(1, "0.15.0", "2.10.1", Collections.<Device>emptyList(), false,
-        Collections.singletonList(note)));
-
-    ViewState state = state();
-    assertFalse(state.gpu());
-    assertEquals("Render on CPU", state.renderLabel());
-    assertTrue(state.renderEnabled(), "the CPU render is offered");
-    assertTrue(state.deviceLine().contains(note), "the device line names the cause: " + state.deviceLine());
-    assertNotNull(state.message());
-    assertFalse(state.error());
-    assertTrue(state.message().contains("SH3D photo"), "SunFlow is offered: " + state.message());
-  }
-
-  @Test
   void noUsableRendererDisablesRenderAndShowsTheReasonInPlainWords() throws Exception {
     String path = "C:\\Users\\me\\AppData\\Local\\Sunroom\\renderer";
     Reason why = Reason.of("notInstalled", "No renderer found: " + path + " does not exist (the install folder)",
@@ -200,6 +193,319 @@ class GpuPhotoControllerTest {
     settle();
     assertEquals(0, export.calls, "render() does nothing without a renderer");
     assertTrue(renderer.renders.isEmpty());
+  }
+
+  // ---- readiness: the GPU before any download, the install offered (AC-04-2, AC-23-2, BL-232, BL-233) ----
+
+  @Test
+  @Tag("AC-04-2")
+  void AC_04_2_withNoRendererTheGpuIsCheckedThenTheInstallIsOfferedWithItsSize() throws Exception {
+    renderer.command = notInstalled();
+    onEdt(controller::open);
+
+    ViewState checking = state();
+    assertEquals(label("RENDERER_SETUP.checking"), checking.deviceLine());
+    assertNull(checking.message());
+    assertFalse(checking.renderEnabled());
+    assertEquals(Offer.NONE, checking.offer());
+
+    settle();
+
+    ViewState state = state();
+    assertEquals(1, installs.smiRuns.get(), "the GPU was checked");
+    assertEquals(0, renderer.helloCount(), "no renderer to start");
+    assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine());
+    assertEquals(format("RENDERER_SETUP.noRenderer", "167", "360"), state.message(), "BL-233: the pin's figures");
+    assertFalse(state.error(), "a first run is no failure");
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.INSTALL, state.offer());
+    assertEquals("Render", state.renderLabel());
+  }
+
+  @Test
+  @Tag("AC-04-2")
+  void AC_04_2_noNvidiaGpuOffersNoInstallButSh3dPhoto() throws Exception {
+    renderer.command = notInstalled();
+    installs.smiSays(6, "No devices were found");
+    onEdt(controller::open);
+    settle();
+
+    ViewState state = state();
+    assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine());
+    assertEquals(format("RENDERER_SETUP.noNvidiaGpu", "No devices were found") + "\n" + label("GPU_PHOTO.noGpu"),
+        state.message());
+    assertTrue(state.message().contains("SH3D photo"), "SunFlow is offered: " + state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer(), "nothing to download for a PC that cannot run it");
+  }
+
+  @Test
+  @Tag("AC-04-2")
+  void AC_04_2_aDriverBelowTheFloorOffersNoInstall() throws Exception {
+    renderer.command = notInstalled();
+    installs.smiSays(0, GPU + ", 566.36, 8192");
+    onEdt(controller::open);
+    settle();
+
+    ViewState state = state();
+    assertEquals(format("RENDERER_SETUP.driverTooOld", "566.36", "570.65") + "\n" + label("GPU_PHOTO.noGpu"),
+        state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer());
+  }
+
+  @Test
+  void aGpuThatCannotBeCheckedIsOfferedTheInstallWithTheUncheckedLine() throws Exception {
+    renderer.command = notInstalled();
+    installs.smiTimesOut();
+    onEdt(controller::open);
+    settle();
+
+    ViewState state = state();
+    assertEquals(format("RENDERER_SETUP.gpuUnchecked", "nvidia-smi did not finish within 10000 ms") + "\n"
+        + format("RENDERER_SETUP.noRenderer", "167", "360"), state.message());
+    assertFalse(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.INSTALL, state.offer());
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void AC_23_2_anOlderRendererIsOfferedTheInstall() throws Exception {
+    renderer.command = installFolder();
+    open(controller, hello("0.14.0", "621.01"));
+
+    ViewState state = state();
+    assertEquals(GPU + DOT + "8 GB" + DOT + "driver 621.01" + DOT + "LuxCore 2.10.1" + DOT + "OptiX",
+        state.deviceLine(), "the GPU is still named");
+    assertEquals(format("RENDERER_SETUP.olderRenderer", "0.8.0", "0.15.0", "0.14.0") + "\n"
+        + format("RENDERER_SETUP.noRenderer", "167", "360"), state.message());
+    assertFalse(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.INSTALL, state.offer());
+    assertEquals(0, installs.smiRuns.get(), "with a renderer installed, its hello decides");
+  }
+
+  @Test
+  void aTooOldDeveloperRendererIsRefusedWithNoOffer() throws Exception {
+    renderer.command = RendererCommand.of(RendererCommand.Origin.PROPERTY, FOLDER,
+        Collections.singletonList("python"));
+    open(controller, hello("0.14.0", "621.01"));
+
+    assertEquals(format("GPU_PHOTO.rendererTooOld", "0.14.0", "0.15.0"), state().message());
+    assertFalse(state().message().contains("restart"), state().message());
+    assertTrue(state().error());
+    assertFalse(state().renderEnabled());
+    assertEquals(Offer.NONE, state().offer(), "a developer's renderer is never replaced");
+  }
+
+  @Test
+  void aRendererThatWillNotStartIsOfferedTheReinstall() throws Exception {
+    renderer.command = installFolder();
+    Reason why = Reason.of("exitedBeforeHello", "The renderer exited with code 1 before its hello", "1");
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new RendererUnavailableException(why));
+    settle();
+
+    ViewState state = state();
+    assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine());
+    assertEquals(format("RENDERER_SETUP.wontStart", FOLDER.toString(), format("GPU_PHOTO.why.exitedBeforeHello",
+        "1")), state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.REINSTALL, state.offer());
+  }
+
+  @Test
+  void aSystemWithNoRendererBuiltForItIsUnsupported() throws Exception {
+    renderer.command = notInstalled();
+    TestSetup elsewhere = new TestSetup(renderer, temp, null);
+    controller = newController(home, view, ExportConfig.load(), elsewhere);
+    onEdt(controller::open);
+    settle();
+
+    ViewState state = state();
+    assertEquals(label("RENDERER_SETUP.unsupported"), state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer());
+    assertEquals(0, elsewhere.smiRuns.get(), "no GPU check for a system no zip is built for");
+  }
+
+  @Test
+  @Tag("AC-04-2")
+  void AC_04_2_aHelloWithNoGpuIsNoUsableGpu() throws Exception {
+    open(controller, noGpuHello());
+
+    ViewState state = state();
+    assertFalse(state.gpu());
+    assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine(), "no CPU device line");
+    assertEquals(format("RENDERER_SETUP.noNvidiaGpu", "no CUDA GPU found: renders use the CPU") + "\n"
+        + label("GPU_PHOTO.noGpu"), state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled(), "no render on the CPU");
+    assertEquals(Offer.NONE, state.offer());
+  }
+
+  @Test
+  void aHelloWhoseDriverIsBelowTheFloorIsNoUsableGpu() throws Exception {
+    open(controller, hello("0.15.0", "566.36"));
+
+    ViewState state = state();
+    assertTrue(state.deviceLine().contains("driver 566.36"), state.deviceLine());
+    assertEquals(format("RENDERER_SETUP.driverTooOld", "566.36", "570.65") + "\n" + label("GPU_PHOTO.noGpu"),
+        state.message());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer());
+  }
+
+  @Test
+  @Tag("BL-232")
+  void render_on_cpu_is_gone() throws Exception {
+    for (Hello each : Arrays.asList(gpuHello(), noGpuHello(), hello("0.14.0", "621.01"), hello("0.15.0", "566.36"))) {
+      renderer.hello = new CompletableFuture<Hello>();
+      RecordingView shown = newView();
+      GpuPhotoController opened = newController(home, shown);
+      onEdt(opened::open);
+      renderer.hello.complete(each);
+      settle();
+      assertEquals("Render", shown.last().renderLabel(), "hello " + each.renderer() + ", GPU " + each.gpuAvailable());
+      onEdt(opened::close);
+    }
+    assertFalse(labels.containsKey("GPU_PHOTO.renderOnCpu"), "the label is gone");
+
+    renderer.hello = new CompletableFuture<Hello>();
+    open(controller, gpuHello());
+    ScriptedRenderer.Sent sent = render();
+    assertEquals("gpu", sent.request.device(), "the request asks for the GPU");
+    assertEquals("gpu", export.options.device(), "and so does the package");
+  }
+
+  @Test
+  void aDriverTooOldForTheRendererTurnsRenderOff() throws Exception {
+    open(controller, gpuHello());
+    render();
+
+    renderer.finish(JobOutcome.ofError(new RendererError(RendererError.DRIVER_TOO_OLD, RendererError.DRIVER_TOO_OLD,
+        "CUDA_ERROR_UNSUPPORTED_PTX_VERSION")));
+    settle();
+
+    ViewState state = state();
+    assertEquals(label("RENDERER_SETUP.driverTooOldRenderer"), state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled(), "no usable GPU any more");
+    assertEquals(Offer.NONE, state.offer());
+  }
+
+  @Test
+  void noDeviceFromARenderTurnsRenderOff() throws Exception {
+    open(controller, gpuHello());
+    render();
+
+    renderer.finish(JobOutcome.ofError(new RendererError(RendererError.NO_DEVICE, RendererError.NO_DEVICE,
+        "the renderer's words")));
+    settle();
+
+    ViewState state = state();
+    assertEquals(format("GPU_PHOTO.error.noDevice", "the renderer's words"), state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer());
+  }
+
+  @Test
+  @Tag("BL-032")
+  void BL_032_anInstallShowsInstallingAndItsEndBringsTheNewRendererWithoutANewController() throws Exception {
+    renderer.command = installFolder();
+    open(controller, hello("0.14.0", "621.01"));
+    assertEquals(Offer.INSTALL, state().offer());
+    int refreshes = renderer.refreshCount();
+    int hellos = renderer.helloCount();
+
+    installs.startInstall();   // Install renderer…, from this window or another
+    settle();
+
+    ViewState installing = state();
+    assertEquals(label("RENDERER_SETUP.installing"), installing.deviceLine());
+    assertNull(installing.message());
+    assertFalse(installing.error());
+    assertFalse(installing.renderEnabled());
+    assertEquals(Offer.NONE, installing.offer());
+    onEdt(() -> controller.render(320, 240, "draft", false));
+    settle();
+    assertEquals(0, export.calls, "no render while the renderer is installed");
+
+    renderer.command = installFolder();
+    renderer.hello = new CompletableFuture<Hello>();   // the new renderer's process
+    installs.finishInstall();
+    settle();
+
+    assertEquals(label("RENDERER_SETUP.checking"), state().deviceLine(), "checked again at once");
+    assertTrue(renderer.refreshCount() > refreshes, "the renderer was looked for again");
+    assertEquals(hellos + 1, renderer.helloCount(), "a new hello was asked");
+    renderer.hello.complete(gpuHello());
+    settle();
+
+    ViewState ready = state();
+    assertTrue(ready.renderEnabled(), "READY, in the same window: " + ready);
+    assertEquals(Offer.NONE, ready.offer());
+    assertNull(ready.message());
+    assertTrue(ready.deviceLine().startsWith(GPU), ready.deviceLine());
+    render();
+  }
+
+  @Test
+  void aWindowOpenedDuringAnInstallShowsInstallingAndChecksWhenItEnds() throws Exception {
+    renderer.command = notInstalled();
+    installs.startInstall();
+    onEdt(controller::open);
+    settle();
+
+    assertEquals(label("RENDERER_SETUP.installing"), state().deviceLine());
+    assertFalse(state().renderEnabled());
+    assertEquals(0, installs.smiRuns.get(), "nothing is looked at while the install runs");
+    assertEquals(0, renderer.refreshCount());
+    assertEquals(0, renderer.helloCount());
+
+    renderer.command = installFolder();
+    renderer.hello.complete(gpuHello());
+    installs.finishInstall();
+    settle();
+
+    assertTrue(state().renderEnabled());
+    assertEquals(1, renderer.refreshCount());
+  }
+
+  @Test
+  void theGpuCheckRunsOnTheWorkerNeverOnTheEventThread() throws Exception {
+    renderer.command = notInstalled();
+    onEdt(controller::open);
+    runUi();
+    assertEquals(0, installs.smiRuns.get(), "open() and the event thread leave it to the worker");
+
+    runWorker();
+    assertEquals(1, installs.smiRuns.get());
+    assertFalse(installs.smiRanOnTheEventThread);
+    settle();
+    assertEquals(Offer.INSTALL, state().offer());
+  }
+
+  @Test
+  void aClosedWindowNoLongerFollowsInstalls() throws Exception {
+    renderer.command = notInstalled();
+    onEdt(controller::open);
+    settle();
+    int shown = view.states.size();
+
+    onEdt(controller::close);
+    installs.startInstall();
+    installs.finishInstall();
+    settle();
+
+    assertEquals(shown, view.states.size(), "nothing shown after close");
+    assertEquals(1, installs.smiRuns.get(), "nor checked again");
   }
 
   // ---- the support file's facts (R7) ----
@@ -803,7 +1109,7 @@ class GpuPhotoControllerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"no-device", "bad-scene", "internal", "busy", "bad-message", "something-new"})
+  @ValueSource(strings = {"bad-scene", "internal", "busy", "bad-message", "something-new"})
   void eachRendererErrorCodeHasItsOwnText(String code) throws Exception {
     open(controller, gpuHello());
     render();
@@ -849,7 +1155,7 @@ class GpuPhotoControllerTest {
     assertEquals(1024, options.width());
     assertEquals(768, options.height());
     assertEquals("standard", options.preset());
-    assertEquals("auto", options.device());
+    assertEquals("gpu", options.device(), "GPU only (BL-232)");
     assertTrue(options.denoise());
     assertEquals("7.6.1", options.applicationVersion());
     assertEquals("0.3.0", options.pluginVersion());
@@ -863,7 +1169,7 @@ class GpuPhotoControllerTest {
     assertTrue(Files.isRegularFile(sent.request.job().resolve(JobFolders.MARKER)));
     assertEquals(SCENE_JSON, sent.request.scene());
     assertEquals("standard", sent.request.preset());
-    assertEquals("auto", sent.request.device());
+    assertEquals("gpu", sent.request.device());
     assertEquals(Boolean.TRUE, sent.request.denoise());
     assertEquals(HOME_NAME, sent.owner);
   }
@@ -878,7 +1184,7 @@ class GpuPhotoControllerTest {
     ScriptedRenderer.Sent sent = renderer.last();
 
     assertNull(sent.request.preset(), "no preset: the renderer takes the halts from the package's quality block");
-    assertEquals("auto", sent.request.device());
+    assertEquals("gpu", sent.request.device());
     assertEquals(ExportOptions.CUSTOM, export.options.preset(), "the export is told custom (the package's quality)");
     assertEquals(20, export.options.customMinutes(), "and its time budget; haltTime_s 1200 is RenderJsonWriterTest's");
     assertNull(export.options.requestPreset());
@@ -1142,7 +1448,7 @@ class GpuPhotoControllerTest {
   }
 
   @Test
-  void noLineBeforeHelloOrOnTheCpu() throws Exception {
+  void noLineBeforeHelloOrWithoutAGpu() throws Exception {
     controller = newController(home, view, VramFitTest.synthetic());
     onEdt(controller::open);
     assertNull(sizeProblem(16000, 16000), "no hello yet");
@@ -1150,7 +1456,7 @@ class GpuPhotoControllerTest {
     renderer.hello.complete(new Hello(1, "0.15.0", "2.10.1", Collections.<Device>emptyList(), false,
         Collections.<String>emptyList()));
     settle();
-    assertNull(sizeProblem(16000, 16000), "the CPU");
+    assertNull(sizeProblem(16000, 16000), "no GPU");
   }
 
   private String sizeProblem(int width, int height) throws Exception {
@@ -1883,7 +2189,7 @@ class GpuPhotoControllerTest {
   void everyLabelTheControllerReadsIsInPackageProperties() {
     assertTrue(GpuPhotoController.LABEL_KEYS.size() > 10);
     for (String key : GpuPhotoController.LABEL_KEYS) {
-      assertTrue(key.startsWith("GPU_PHOTO."), key);
+      assertTrue(key.startsWith("GPU_PHOTO.") || key.startsWith("RENDERER_SETUP."), key);
       assertTrue(labels.containsKey(key), key + " is missing from package.properties");
       assertFalse(labels.getString(key).contains("'"), key + ": a MessageFormat pattern has no single quote");
     }
@@ -1893,8 +2199,8 @@ class GpuPhotoControllerTest {
   void theBrightnessAndUpdateLabelsAreReadAndSayWhatThePlanSays() {
     assertTrue(GpuPhotoController.LABEL_KEYS.containsAll(Arrays.asList("GPU_PHOTO.rendererTooOld",
         "GPU_PHOTO.retoneFailed", "GPU_PHOTO.retoneRendererStopped")), "the controller lists the keys it reads");
-    assertEquals("This renderer is version 0.2.0; GPU Photo needs 0.3.0 or later. Update the renderer, then restart "
-        + "Sweet Home 3D.", format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"));
+    assertEquals("This renderer is version 0.2.0; GPU Photo needs 0.3.0 or later. Update the renderer.",
+        format("GPU_PHOTO.rendererTooOld", "0.2.0", "0.3.0"), "no restart: the window checks again (BL-032)");
     // The renderer's reason says whether the image can no longer be adjusted; the dialog does not say it again.
     assertEquals("The brightness could not be applied. Details: why", format("GPU_PHOTO.retoneFailed", "why"));
     assertEquals("Brightness:", label("GPU_PHOTO.brightnessLabel"));
@@ -2200,7 +2506,7 @@ class GpuPhotoControllerTest {
     return new ViewState(state.deviceLine(), state.gpu(), state.renderLabel(), state.statusLine(), state.progress(),
         state.elapsed(), state.samples(), state.image(), message, state.error(), state.renderEnabled(),
         state.stopEnabled(), state.saveEnabled(), state.busyElsewhere(), state.exposureEv(),
-        state.exposureEnabled());
+        state.exposureEnabled(), state.offer());
   }
 
   private GpuPhotoController newController(Home home, RecordingView view) {
@@ -2208,8 +2514,12 @@ class GpuPhotoControllerTest {
   }
 
   private GpuPhotoController newController(Home home, RecordingView view, ExportConfig config) {
-    return new GpuPhotoController(home, "7.6.1", "0.3.0", renderer, export, jobs, uiQueue::add, this::toWorker,
-        clock::get, config, labels, view);
+    return newController(home, view, config, installs);
+  }
+
+  private GpuPhotoController newController(Home home, RecordingView view, ExportConfig config, TestSetup setup) {
+    return new GpuPhotoController(home, "7.6.1", "0.3.0", renderer, setup.setup, export, jobs, uiQueue::add,
+        this::toWorker, clock::get, config, labels, view);
   }
 
   /** The worker executor: queues the task, or refuses it while {@link #workerRefuses} is set. */
@@ -2229,6 +2539,29 @@ class GpuPhotoControllerTest {
   private static Hello gpuHello() {
     return new Hello(1, "0.15.0", "2.10.1", Collections.singletonList(new Device(GPU, 8191, "621.01")), true,
         Collections.<String>emptyList());
+  }
+
+  private static Hello hello(String version, String driver) {
+    return new Hello(1, version, "2.10.1", Collections.singletonList(new Device(GPU, 8191, driver)), true,
+        Collections.<String>emptyList());
+  }
+
+  /** A renderer 0.15.0 that found no CUDA GPU, with the note it then writes. */
+  private static Hello noGpuHello() {
+    return new Hello(1, "0.15.0", "2.10.1", Collections.<Device>emptyList(), false,
+        Collections.singletonList("no CUDA GPU found: renders use the CPU"));
+  }
+
+  /** The plugin's own renderer, installed in {@link #FOLDER}. */
+  private static RendererCommand installFolder() {
+    return RendererCommand.of(RendererCommand.Origin.INSTALL_FOLDER, FOLDER, Collections.singletonList("python.exe"));
+  }
+
+  /** The plugin's own renderer folder, not there. */
+  private static RendererCommand notInstalled() {
+    return RendererCommand.missing(RendererCommand.Origin.INSTALL_FOLDER, FOLDER, Reason.of("notInstalled",
+        "No renderer found: " + FOLDER + " does not exist (the install folder)", FOLDER.toString(),
+        "the install folder"));
   }
 
   private void open(GpuPhotoController target, Hello hello) throws Exception {

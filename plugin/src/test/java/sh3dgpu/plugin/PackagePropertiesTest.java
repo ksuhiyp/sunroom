@@ -99,6 +99,46 @@ class PackagePropertiesTest {
   }
 
   @Test
+  void everyRendererSetupLabelInTheFileIsAskedFor() {
+    Set<String> asked = new HashSet<String>(GpuPhotoController.LABEL_KEYS);
+    asked.addAll(GpuPhotoDialog.LABEL_KEYS);
+    asked.addAll(PointsOfViewController.LABEL_KEYS);
+    asked.addAll(PointsOfViewDialog.LABEL_KEYS);
+
+    assertEquals(Collections.emptyList(), unused("RENDERER_SETUP.", asked),
+        "RENDERER_SETUP texts in package.properties that no code asks for");
+  }
+
+  @Test
+  void bothWindowsReadTheRendererSetupTexts() {
+    // P3-5 design section 5.3: one set of texts, read through RenderTexts, so both windows say the same.
+    List<String> setup = Arrays.asList("checking", "noNvidiaGpu", "driverTooOld", "driverTooOldRenderer", "noRenderer",
+        "olderRenderer", "gpuUnchecked", "wontStart", "installing", "unsupported", "install", "reinstall");
+    for (String name : setup) {
+      String key = "RENDERER_SETUP." + name;
+      assertTrue(labels.containsKey(key), key + " is in package.properties");
+      assertTrue(GpuPhotoController.LABEL_KEYS.contains(key), "GPU Photo reads " + key);
+      assertTrue(PointsOfViewController.LABEL_KEYS.contains(key), "the points-of-view window reads " + key);
+    }
+    assertEquals(new HashSet<String>(setup), names("RENDERER_SETUP."), "no other RENDERER_SETUP text");
+  }
+
+  @Test
+  void renderOnCpuAndTheCpuDeviceLineAreGone() {
+    // BL-232: GPU only. Looking for the GPU is "Checking the GPU..." now.
+    for (String key : new String[] {"GPU_PHOTO.renderOnCpu", "GPU_PHOTO.cpuDevice", "GPU_PHOTO.cpuDeviceBecause",
+        "GPU_PHOTO.probing"}) {
+      assertFalse(labels.containsKey(key), key + " is gone");
+    }
+    for (String key : new String[] {"GPU_PHOTO.noGpu", "GPU_PHOTO.unavailable", "GPU_PHOTO.rendererTooOld",
+        "POINTS_OF_VIEW.noGpu", "POINTS_OF_VIEW.unavailable"}) {
+      String text = labels.getProperty(key);
+      assertFalse(text.contains("restart"), key + " no longer says to restart Sweet Home 3D: " + text);
+      assertFalse(text.contains("CPU"), key + " has no CPU sentence: " + text);
+    }
+  }
+
+  @Test
   void everyExportRenderSceneLabelInTheFileIsAskedFor() {
     Set<String> asked = new HashSet<String>(ExportSceneAction.LABEL_KEYS);
 
@@ -141,6 +181,17 @@ class PackagePropertiesTest {
         missing.add(reader + ": " + key);
       }
     }
+  }
+
+  /** The names after {@code prefix} of the keys that start with it. */
+  private static Set<String> names(String prefix) {
+    Set<String> names = new HashSet<String>();
+    for (String key : labels.stringPropertyNames()) {
+      if (key.startsWith(prefix)) {
+        names.add(key.substring(prefix.length()));
+      }
+    }
+    return names;
   }
 
   private static List<String> unused(String prefix, Set<String> asked) {

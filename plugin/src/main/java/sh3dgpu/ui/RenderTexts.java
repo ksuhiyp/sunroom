@@ -9,21 +9,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.ResourceBundle;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import sh3dgpu.sidecar.PluginLog;
 import sh3dgpu.sidecar.Reason;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
-import sh3dgpu.sidecar.RendererUnavailableException;
-import sh3dgpu.sidecar.RendererVersion;
 
 /**
  * The texts both windows show of the renderer, GPU Photo's ({@link GpuPhotoController}) and the points-of-view
- * batch's, from the {@code GPU_PHOTO.*} keys of package.properties: the device line, why the renderer cannot be used
- * (its hello failed, or it is older than {@link GpuPhotoController#MIN_RENDERER}), a renderer error, a crash, a stop
+ * batch's, from the {@code GPU_PHOTO.*} and {@code RENDERER_SETUP.*} keys of package.properties: the device line,
+ * whether the renderer is ready and what is offered when it is not ({@link RendererReadiness}: the one place both
+ * windows read the {@code RENDERER_SETUP.*} texts), a renderer error, a crash, a stop
  * the renderer did not honour in time, a finish it did not reach in time, textures shrunk to fit, a failed export or
  * send (Sweet Home 3D out of its own memory has its own sentence, BL-029), and why an image could not be saved.
  * Plain sentences, never a stack trace; other programs' words come last, after "Details:". Any thread: it only
@@ -49,17 +46,12 @@ final class RenderTexts {
   }
 
   /**
-   * The device line of {@code hello}: the GPU, its memory, the driver, LuxCore and OptiX, or the CPU and why it is
-   * used; before a hello (null), the line that says the GPU is being looked for.
+   * The device line of {@code hello}: the GPU, its memory, the driver, LuxCore and OptiX; with no hello, or a hello
+   * with no GPU, the line that says there is no GPU renderer (GPU only, BL-232).
    */
   String deviceLine(Hello hello) {
-    if (hello == null) {
-      return text(Key.PROBING);
-    }
-    if (!hello.gpuAvailable()) {
-      String cpu = hello.notes().isEmpty()
-          ? text(Key.CPU_DEVICE) : text(Key.CPU_DEVICE_BECAUSE, String.join(NOTE_SEPARATOR, hello.notes()));
-      return cpu + SEPARATOR + text(Key.DEVICE_LUXCORE, hello.luxcore());
+    if (hello == null || !hello.gpuAvailable()) {
+      return noRenderer();
     }
     Device gpu = hello.devices().get(0); // LuxCore renders on the first CUDA GPU
     List<String> parts = new ArrayList<String>();
@@ -75,23 +67,88 @@ final class RenderTexts {
     return String.join(SEPARATOR, parts);
   }
 
-  /** The device line when the hello failed: there is no renderer to name a device. */
+  /**
+   * The device line of {@code readiness}: "Checking the GPU…", "Installing the renderer…", the GPU of the hello it
+   * was decided from, or that there is no GPU renderer.
+   */
+  String deviceLine(RendererReadiness readiness) {
+    switch (readiness.state()) {
+      case CHECKING:
+        return text(Key.SETUP_CHECKING);
+      case INSTALLING:
+        return text(Key.SETUP_INSTALLING);
+      default:
+        return deviceLine(readiness.hello());
+    }
+  }
+
+  /** The device line when there is no GPU renderer to name a device. */
   String noRenderer() {
     return text(Key.NO_RENDERER);
   }
 
   /**
-   * Null when the renderer can render; else why not: the hello failed ({@code failure}, or no hello), in the words of
-   * {@link #reason}, or the renderer is older than {@link GpuPhotoController#MIN_RENDERER} ("update the renderer").
+   * The sentence of {@code readiness}, or null when it has none (ready, checking, installing). A renderer that cannot
+   * be used ({@link RendererReadiness.Line#UNAVAILABLE}) is only why: each window says it in its own words
+   * ({@link #readinessMessage}).
    */
-  String unavailable(Hello hello, Throwable failure) {
-    if (failure != null || hello == null) {
-      return reason(failure);
+  String readiness(RendererReadiness readiness) {
+    Object[] a = readiness.arguments();
+    switch (readiness.line()) {
+      case NO_NVIDIA_GPU:
+        return text(Key.SETUP_NO_NVIDIA_GPU, a[0]);
+      case DRIVER_TOO_OLD:
+        return text(Key.SETUP_DRIVER_TOO_OLD, a[0], a[1]);
+      case DRIVER_TOO_OLD_RENDERER:
+        return text(Key.SETUP_DRIVER_TOO_OLD_RENDERER);
+      case NO_RENDERER:
+        return text(Key.SETUP_NO_RENDERER, a[0], a[1]);
+      case GPU_UNCHECKED:
+        return text(Key.SETUP_GPU_UNCHECKED, a[0]) + "\n" + text(Key.SETUP_NO_RENDERER, a[1], a[2]);
+      case OLDER_RENDERER:
+        return text(Key.SETUP_OLDER_RENDERER, a[0], a[1], a[2]) + "\n" + text(Key.SETUP_NO_RENDERER, a[3], a[4]);
+      case WONT_START:
+        return text(Key.SETUP_WONT_START, a[0], why((Reason) a[1]));
+      case UNAVAILABLE:
+        return why((Reason) a[0]);
+      case RENDERER_TOO_OLD:
+        return text(Key.RENDERER_TOO_OLD, a[0], a[1]);
+      case UNSUPPORTED:
+        return text(Key.SETUP_UNSUPPORTED);
+      default:
+        return null;
     }
-    if (!RendererVersion.atLeast(hello.renderer(), GpuPhotoController.MIN_RENDERER)) {
-      return text(Key.RENDERER_TOO_OLD, hello.renderer(), GpuPhotoController.MIN_RENDERER);
+  }
+
+  /**
+   * The window's message for {@code readiness}: {@link #readiness}, with the window's own next step after a GPU that
+   * cannot be used ({@code noGpuKey}: SH3D's own photo), and a renderer that cannot be used in the window's words
+   * ({@code unavailableKey}, filled with why).
+   */
+  String readinessMessage(RendererReadiness readiness, String noGpuKey, String unavailableKey) {
+    String sentence = readiness(readiness);
+    if (sentence == null) {
+      return null;
     }
-    return null;
+    if (readiness.state() == RendererReadiness.State.NO_USABLE_GPU) {
+      return sentence + "\n" + text(noGpuKey);
+    }
+    if (readiness.line() == RendererReadiness.Line.UNAVAILABLE) {
+      return text(unavailableKey, sentence);
+    }
+    return sentence;
+  }
+
+  /** The label of the button that does what {@code offer} offers: Install renderer… or Reinstall renderer…; null. */
+  String offerLabel(RendererReadiness.Offer offer) {
+    switch (offer) {
+      case INSTALL:
+        return text(Key.SETUP_INSTALL);
+      case REINSTALL:
+        return text(Key.SETUP_REINSTALL);
+      default:
+        return null;
+    }
   }
 
   /**
@@ -110,6 +167,8 @@ final class RenderTexts {
         return tooLarge(error);
       case RendererError.NO_DEVICE:
         return text(Key.ERROR_NO_DEVICE, error.message());
+      case RendererError.DRIVER_TOO_OLD:
+        return text(Key.SETUP_DRIVER_TOO_OLD_RENDERER);
       case RendererError.BAD_SCENE:
         return text(Key.ERROR_BAD_SCENE, error.message());
       case RendererError.INTERNAL:
@@ -173,15 +232,7 @@ final class RenderTexts {
    * client's own reason is "The renderer failed", with its message as the detail.
    */
   String reason(Throwable failure) {
-    Throwable cause = failure;
-    while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
-      cause = cause.getCause();
-    }
-    if (cause instanceof RendererUnavailableException) {
-      return why(((RendererUnavailableException) cause).why());
-    }
-    String detail = cause != null ? PluginLog.describe(cause) : "no hello";
-    return why(Reason.of("failed", "The renderer failed: " + detail, detail));
+    return why(RendererReadiness.reasonOf(failure));
   }
 
   /**
@@ -229,16 +280,14 @@ final class RenderTexts {
   /** The keys of package.properties these texts read; {@link #ALL} fills as they are initialised. */
   private static final class Key {
     private static final String PREFIX = "GPU_PHOTO.";
+    private static final String SETUP_PREFIX = "RENDERER_SETUP.";
     static final List<String> ALL = new ArrayList<String>();
 
-    static final String PROBING = add("probing");
     static final String NO_RENDERER = add("noRenderer");
     static final String DEVICE_MEMORY = add("deviceMemory");
     static final String DEVICE_DRIVER = add("deviceDriver");
     static final String DEVICE_LUXCORE = add("deviceLuxCore");
     static final String DEVICE_OPTIX = add("deviceOptix");
-    static final String CPU_DEVICE = add("cpuDevice");
-    static final String CPU_DEVICE_BECAUSE = add("cpuDeviceBecause");
     static final String RENDERER_TOO_OLD = add("rendererTooOld");
     static final String STOP_TIMEOUT = add("stopTimeout");
     static final String FINISH_TIMEOUT = add("finishTimeout");
@@ -258,12 +307,30 @@ final class RenderTexts {
     static final String EXPORT_FAILED = add("exportFailed");
     static final String SH3D_OUT_OF_MEMORY = add("sh3dOutOfMemory");
     static final String SAVE_OUT_OF_MEMORY = add("saveOutOfMemory");
+    static final String SETUP_CHECKING = setup("checking");
+    static final String SETUP_NO_NVIDIA_GPU = setup("noNvidiaGpu");
+    static final String SETUP_DRIVER_TOO_OLD = setup("driverTooOld");
+    static final String SETUP_DRIVER_TOO_OLD_RENDERER = setup("driverTooOldRenderer");
+    static final String SETUP_NO_RENDERER = setup("noRenderer");
+    static final String SETUP_OLDER_RENDERER = setup("olderRenderer");
+    static final String SETUP_GPU_UNCHECKED = setup("gpuUnchecked");
+    static final String SETUP_WONT_START = setup("wontStart");
+    static final String SETUP_INSTALLING = setup("installing");
+    static final String SETUP_UNSUPPORTED = setup("unsupported");
+    static final String SETUP_INSTALL = setup("install");
+    static final String SETUP_REINSTALL = setup("reinstall");
 
     private Key() {
     }
 
     private static String add(String name) {
       String key = PREFIX + name;
+      ALL.add(key);
+      return key;
+    }
+
+    private static String setup(String name) {
+      String key = SETUP_PREFIX + name;
       ALL.add(key);
       return key;
     }

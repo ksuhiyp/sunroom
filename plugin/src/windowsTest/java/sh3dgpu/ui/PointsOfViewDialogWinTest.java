@@ -40,6 +40,7 @@ import javax.swing.JList;
 import javax.swing.KeyStroke;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import sh3dgpu.WinTestKit;
 import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.sidecar.JobFolders;
@@ -374,9 +375,11 @@ class PointsOfViewDialogWinTest {
     return onEdt(() -> {
       PointsOfViewDialog built = new PointsOfViewDialog(null, home, homeController, CONFIG, LABELS,
           QualityMemory.inMemory());
+      HelloOnly renderer = new HelloOnly();
       PointsOfViewController controller = new PointsOfViewController(home, homeController.getVersion(), "wintest",
-          new HelloOnly(), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG,
-          LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG, panorama), built);
+          renderer, WinTestKit.setup(renderer), SceneExporter::export, jobs, EventQueue::invokeLater, WORKER,
+          System::nanoTime, CONFIG, LABELS, (png, target, panorama) -> ImageSaver.saveFile(png, target, CONFIG,
+          panorama), built);
       built.attach(controller);
       return built;
     });
@@ -407,13 +410,13 @@ class PointsOfViewDialogWinTest {
   /** A batch's state at its first view, as the controller shows it: Render… off, Stop on, the folder known. */
   private static BatchState running(Path folder) {
     return new BatchState(GPU, false, true, true, "View 1 of 3: Kitchen", 10, "0:05", "3/64", null, null, false,
-        folder);
+        folder, RendererReadiness.Offer.NONE);
   }
 
   /** The state after the batch ended: Render… on again. */
   private static BatchState ended(Path folder) {
     return new BatchState(GPU, true, false, false, "Done in 0:42", 100, "0:42", "64/64", null, "3 of 3 saved.",
-        false, folder);
+        false, folder, RendererReadiness.Offer.NONE);
   }
 
   /** The settings a running batch locks, by name. */

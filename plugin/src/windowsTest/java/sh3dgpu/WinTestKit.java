@@ -57,6 +57,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
@@ -67,6 +68,13 @@ import sh3dgpu.exporter.ExportOptions;
 import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.SceneExporter;
 import sh3dgpu.exporter.ScenePackage;
+import sh3dgpu.install.InstallSteps;
+import sh3dgpu.install.Progress;
+import sh3dgpu.install.RendererInstaller;
+import sh3dgpu.install.RendererPin;
+import sh3dgpu.install.RendererSetup;
+import sh3dgpu.sidecar.GpuCheck;
+import sh3dgpu.sidecar.Platform;
 import sh3dgpu.sidecar.ClientTimings;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobListener;
@@ -749,13 +757,71 @@ public final class WinTestKit {
     }
   }
 
+  /**
+   * The renderer's setup as GPU Photo… builds it ({@link RendererSetup#session()}), over {@code renderer}: this build's
+   * pin, this PC's platform and its real {@code nvidia-smi}, the plugin "wintest"; but an install root in the stage
+   * folder that does not exist, so {@link RendererSetup#prepare()} only looks for the renderer again and never touches
+   * the user's renderer folder, and an installer that installs nothing (its lock is never had).
+   */
+  public static RendererSetup setup(Renderer renderer) {
+    return new RendererSetup(renderer, RendererPin.load(), Platform.current(), STAGE.resolve("no-install-root"),
+        GpuCheck.system(), new RendererInstaller(new NoInstall(), Runnable::run), "wintest");
+  }
+
+  /** Install steps that never get the lock, so an install ends at once as one elsewhere, touching nothing. */
+  private static final class NoInstall implements InstallSteps {
+    @Override
+    public InstallLock lock() {
+      return null;
+    }
+
+    @Override
+    public void checkSpace(boolean fromFile) {
+      throw new UnsupportedOperationException("the Windows tests install nothing");
+    }
+
+    @Override
+    public Path download(Progress progress, BooleanSupplier stopped) {
+      throw new UnsupportedOperationException("the Windows tests install nothing");
+    }
+
+    @Override
+    public void checkFile(Path zip) {
+      throw new UnsupportedOperationException("the Windows tests install nothing");
+    }
+
+    @Override
+    public void unpack(Path zip, Progress progress, BooleanSupplier stopped) {
+      throw new UnsupportedOperationException("the Windows tests install nothing");
+    }
+
+    @Override
+    public void smokeTest(BooleanSupplier stopped) {
+      throw new UnsupportedOperationException("the Windows tests install nothing");
+    }
+
+    @Override
+    public void swap() {
+      throw new UnsupportedOperationException("the Windows tests install nothing");
+    }
+
+    @Override
+    public RendererInstaller.Outcome prewarm(RendererInstaller.Listener listener, BooleanSupplier stopped) {
+      throw new UnsupportedOperationException("the Windows tests install nothing");
+    }
+
+    @Override
+    public void cleanUp(boolean installed) {
+    }
+  }
+
   /** A controller wired as GPU Photo… wires it, built on the event thread and opened there. */
   public static GpuPhotoController openController(Home home, Renderer renderer, SceneExport export, Path jobsRoot,
                                                   RecordingView view) throws Exception {
     JobFolders jobs = new JobFolders(jobsRoot, (int) CONFIG.tunable("client.keepJobs"));
     return onEdt(() -> {
-      GpuPhotoController controller = new GpuPhotoController(home, "7.6.1", "wintest", renderer, export, jobs,
-          EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG, LABELS, view);
+      GpuPhotoController controller = new GpuPhotoController(home, "7.6.1", "wintest", renderer, setup(renderer),
+          export, jobs, EventQueue::invokeLater, WORKER, System::nanoTime, CONFIG, LABELS, view);
       controller.open();
       return controller;
     });

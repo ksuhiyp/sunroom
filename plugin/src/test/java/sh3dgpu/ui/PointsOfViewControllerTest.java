@@ -25,6 +25,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Queue;
 import java.util.ResourceBundle;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
@@ -53,13 +55,16 @@ import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.ScenePackage;
 import sh3dgpu.sidecar.JobFolders;
 import sh3dgpu.sidecar.JobOutcome;
+import sh3dgpu.sidecar.Platform;
 import sh3dgpu.sidecar.Reason;
+import sh3dgpu.sidecar.RendererCommand;
 import sh3dgpu.sidecar.RendererMessages.Device;
 import sh3dgpu.sidecar.RendererMessages.Hello;
 import sh3dgpu.sidecar.RendererMessages.RendererError;
 import sh3dgpu.sidecar.RendererMessages.Status;
 import sh3dgpu.sidecar.RendererMessages.TexturesReduced;
 import sh3dgpu.sidecar.RendererUnavailableException;
+import sh3dgpu.ui.RendererReadiness.Offer;
 
 /**
  * The points-of-view batch against a {@link ScriptedRenderer}, a fake export and a fake image writer, headless in
@@ -79,6 +84,8 @@ class PointsOfViewControllerTest {
   private static final int RED = 0xFF0000;
   private static final int GREEN = 0x00FF00;
   private static final int BLUE = 0x0000FF;
+  /** The plugin's own renderer folder of the tests' commands. */
+  private static final Path FOLDER = Paths.get("Sunroom", "renderer").toAbsolutePath();
   private static int keepJobs;
   private static ResourceBundle labels;
 
@@ -100,6 +107,8 @@ class PointsOfViewControllerTest {
   private JobFolders jobs;
   private Path photos;
   private PointsOfViewController controller;
+  /** The setup the controller reads the GPU check, the pin and installs from (renderer 0.15.0, Windows, plugin 0.8.0). */
+  private TestSetup installs;
 
   @BeforeAll
   static void readConfigAndLabels() throws IOException {
@@ -117,6 +126,7 @@ class PointsOfViewControllerTest {
     jobsRoot = temp.resolve("jobs");
     jobs = new JobFolders(jobsRoot, keepJobs);
     photos = Files.createDirectories(temp.resolve("photos"));
+    installs = new TestSetup(renderer, temp, Platform.WINDOWS_X64);
     controller = newController(home);
   }
 
@@ -220,6 +230,10 @@ class PointsOfViewControllerTest {
       assertTrue(options.ceilingLights());
       assertEquals(2 / 3.0, options.exposureEv(), 1e-9);
       assertEquals("Villa", options.homeName());
+      assertEquals("gpu", options.device(), "GPU only (BL-232)");
+    }
+    for (ScriptedRenderer.Sent sent : renderer.renders) {
+      assertEquals("gpu", sent.request.device());
     }
     assertEquals(Arrays.asList(Camera.Lens.PINHOLE, Camera.Lens.NORMAL, Camera.Lens.SPHERICAL), export.lenses);
     assertEquals(photos.resolve("Villa - Garden.jpg"), writer.targets.get(2), "the format chosen");
@@ -943,13 +957,210 @@ class PointsOfViewControllerTest {
     assertEquals(0, export.calls);
   }
 
+  // ---- readiness: the GPU before any download, the install offered (AC-04-2, AC-23-2, BL-232, BL-233) ----
+
+  @Test
+  @Tag("AC-04-2")
+  void AC_04_2_withNoRendererTheGpuIsCheckedThenTheInstallIsOfferedWithItsSize() throws Exception {
+    renderer.command = notInstalled();
+    onEdt(controller::open);
+
+    BatchState checking = state();
+    assertEquals(label("RENDERER_SETUP.checking"), checking.deviceLine());
+    assertNull(checking.message());
+    assertFalse(checking.renderEnabled());
+    assertEquals(Offer.NONE, checking.offer());
+
+    settle();
+
+    BatchState state = state();
+    assertEquals(1, installs.smiRuns.get());
+    assertEquals(0, renderer.helloCount());
+    assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine());
+    assertEquals(format("RENDERER_SETUP.noRenderer", "167", "360"), state.message());
+    assertFalse(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.INSTALL, state.offer());
+  }
+
+  @Test
+  @Tag("AC-04-2")
+  void AC_04_2_noNvidiaGpuOffersNoInstall() throws Exception {
+    renderer.command = notInstalled();
+    installs.smiSays(6, "No devices were found");
+    onEdt(controller::open);
+    settle();
+
+    BatchState state = state();
+    assertEquals(format("RENDERER_SETUP.noNvidiaGpu", "No devices were found") + "\n"
+        + label("POINTS_OF_VIEW.noGpu"), state.message());
+    assertFalse(state.message().contains("CPU"), state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer());
+  }
+
+  @Test
+  @Tag("AC-04-2")
+  void AC_04_2_aDriverBelowTheFloorOffersNoInstall() throws Exception {
+    renderer.command = notInstalled();
+    installs.smiSays(0, GPU + ", 566.36, 8192");
+    onEdt(controller::open);
+    settle();
+
+    assertEquals(format("RENDERER_SETUP.driverTooOld", "566.36", "570.65") + "\n" + label("POINTS_OF_VIEW.noGpu"),
+        state().message());
+    assertFalse(state().renderEnabled());
+    assertEquals(Offer.NONE, state().offer());
+  }
+
+  @Test
+  @Tag("AC-23-2")
+  void AC_23_2_anOlderRendererIsOfferedTheInstall() throws Exception {
+    renderer.command = installFolder();
+    onEdt(controller::open);
+    renderer.hello.complete(hello("0.14.0", "621.01"));
+    settle();
+
+    BatchState state = state();
+    assertTrue(state.deviceLine().startsWith(GPU), "the GPU is still named: " + state.deviceLine());
+    assertEquals(format("RENDERER_SETUP.olderRenderer", "0.8.0", "0.15.0", "0.14.0") + "\n"
+        + format("RENDERER_SETUP.noRenderer", "167", "360"), state.message());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.INSTALL, state.offer());
+  }
+
+  @Test
+  void aRendererThatWillNotStartIsOfferedTheReinstall() throws Exception {
+    renderer.command = installFolder();
+    Reason why = Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s");
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new RendererUnavailableException(why));
+    settle();
+
+    BatchState state = state();
+    assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine());
+    assertEquals(format("RENDERER_SETUP.wontStart", FOLDER.toString(), format("GPU_PHOTO.why.noHello", "60 s")),
+        state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.REINSTALL, state.offer());
+  }
+
+  @Test
+  void anUnusableDevelopersRendererIsRefusedWithNoOffer() throws Exception {
+    Reason why = Reason.of("noHello", "The renderer sent no hello within 60 s", "60 s");
+    onEdt(controller::open);
+    renderer.hello.completeExceptionally(new RendererUnavailableException(why));
+    settle();
+
+    BatchState state = state();
+    assertEquals(format("POINTS_OF_VIEW.unavailable", format("GPU_PHOTO.why.noHello", "60 s")), state.message());
+    assertFalse(state.message().contains("restart"), state.message());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer());
+  }
+
+  @Test
+  void aSystemWithNoRendererBuiltForItIsUnsupported() throws Exception {
+    renderer.command = notInstalled();
+    TestSetup elsewhere = new TestSetup(renderer, temp, null);
+    controller = newController(home, elsewhere);
+    onEdt(controller::open);
+    settle();
+
+    assertEquals(label("RENDERER_SETUP.unsupported"), state().message());
+    assertFalse(state().renderEnabled());
+    assertEquals(Offer.NONE, state().offer());
+    assertEquals(0, elsewhere.smiRuns.get());
+  }
+
+  @Test
+  @Tag("BL-232")
+  void render_on_cpu_is_gone() throws Exception {
+    onEdt(controller::open);
+    renderer.hello.complete(new Hello(1, "0.15.0", "2.10.1", Collections.<Device>emptyList(), false,
+        Collections.singletonList("no CUDA GPU found: renders use the CPU")));
+    settle();
+
+    BatchState state = state();
+    assertFalse(state.renderEnabled(), "no batch on the CPU");
+    assertEquals(label("GPU_PHOTO.noRenderer"), state.deviceLine(), "no CPU device line");
+    assertEquals(Offer.NONE, state.offer());
+    onEdt(() -> controller.render(all(), photos));
+    settle();
+    assertTrue(renderer.holds.isEmpty(), "Render… does nothing");
+  }
+
+  @Test
+  void aNoDeviceErrorEndsTheBatchAndTurnsRenderOff() throws Exception {
+    open();
+    render(all());
+
+    renderer.finish(JobOutcome.ofError(new RendererError(RendererError.NO_DEVICE, RendererError.NO_DEVICE,
+        "the renderer's words")));
+    settle();
+
+    BatchState state = state();
+    assertFalse(state.running());
+    assertEquals(1, renderer.renders.size(), "the other views are not tried");
+    assertTrue(state.message().contains(format("POINTS_OF_VIEW.notRendered", "Kitchen, Living room, Garden",
+        format("GPU_PHOTO.error.noDevice", "the renderer's words"))), state.message());
+    assertTrue(state.error());
+    assertFalse(state.renderEnabled());
+    assertEquals(Offer.NONE, state.offer());
+    assertTrue(renderer.holds.get(0).released);
+  }
+
+  @Test
+  @Tag("BL-032")
+  void BL_032_anInstallShowsInstallingAndItsEndBringsTheNewRendererWithoutANewController() throws Exception {
+    renderer.command = notInstalled();
+    onEdt(controller::open);
+    settle();
+    assertEquals(Offer.INSTALL, state().offer());
+
+    installs.startInstall();
+    settle();
+    assertEquals(label("RENDERER_SETUP.installing"), state().deviceLine());
+    assertNull(state().message());
+    assertFalse(state().renderEnabled());
+    assertEquals(Offer.NONE, state().offer());
+
+    renderer.command = installFolder();
+    renderer.hello = new CompletableFuture<Hello>();
+    installs.finishInstall();
+    settle();
+    assertEquals(label("RENDERER_SETUP.checking"), state().deviceLine());
+    assertEquals(1, renderer.helloCount(), "the new renderer was asked for its hello");
+    assertTrue(renderer.refreshCount() >= 2, "and looked for again");
+    renderer.hello.complete(gpuHello());
+    settle();
+
+    assertTrue(state().renderEnabled(), "READY in the same window");
+    assertEquals(Offer.NONE, state().offer());
+    render(all());
+  }
+
+  @Test
+  void theGpuCheckRunsOnTheWorkerNeverOnTheEventThread() throws Exception {
+    renderer.command = notInstalled();
+    onEdt(controller::open);
+    runUi();
+    assertEquals(0, installs.smiRuns.get());
+
+    runWorker();
+    assertEquals(1, installs.smiRuns.get());
+    assertFalse(installs.smiRanOnTheEventThread);
+  }
+
   // ---- a size that cannot fit (AC-09-3) ----
 
   @Test
   @Tag("AC-09-3")
   void AC_09_3_theBatchNamesTheFirstTickedViewThatDoesNotFit() throws Exception {
-    controller = new PointsOfViewController(home, "7.6.1", "0.6.0", renderer, export, jobs, uiQueue::add,
-        workerQueue::add, clock::get, VramFitTest.synthetic(), labels, writer, view);
+    controller = new PointsOfViewController(home, "7.6.1", "0.6.0", renderer, installs.setup, export, jobs,
+        uiQueue::add, workerQueue::add, clock::get, VramFitTest.synthetic(), labels, writer, view);
     assertNull(sizeProblem(16000, 16000, kitchen), "no hello yet");
     onEdt(controller::open);
     renderer.hello.complete(new Hello(1, "0.15.0", "2.10.1",
@@ -1000,8 +1211,29 @@ class PointsOfViewControllerTest {
   }
 
   private PointsOfViewController newController(Home target) {
-    return new PointsOfViewController(target, "7.6.1", "0.6.0", renderer, export, jobs, uiQueue::add,
+    return newController(target, installs);
+  }
+
+  private PointsOfViewController newController(Home target, TestSetup setup) {
+    return new PointsOfViewController(target, "7.6.1", "0.6.0", renderer, setup.setup, export, jobs, uiQueue::add,
         workerQueue::add, clock::get, ExportConfig.load(), labels, writer, view);
+  }
+
+  private static Hello hello(String version, String driver) {
+    return new Hello(1, version, "2.10.1", Collections.singletonList(new Device(GPU, 8191, driver)), true,
+        Collections.<String>emptyList());
+  }
+
+  /** The plugin's own renderer, installed in {@link #FOLDER}. */
+  private static RendererCommand installFolder() {
+    return RendererCommand.of(RendererCommand.Origin.INSTALL_FOLDER, FOLDER, Collections.singletonList("python.exe"));
+  }
+
+  /** The plugin's own renderer folder, not there. */
+  private static RendererCommand notInstalled() {
+    return RendererCommand.missing(RendererCommand.Origin.INSTALL_FOLDER, FOLDER, Reason.of("notInstalled",
+        "No renderer found: " + FOLDER + " does not exist (the install folder)", FOLDER.toString(),
+        "the install folder"));
   }
 
   private static Hello gpuHello() {

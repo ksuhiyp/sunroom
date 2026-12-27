@@ -36,7 +36,11 @@ import sh3dgpu.sidecar.RendererUnavailableException;
  * the test finishes that job.
  */
 final class ScriptedRenderer implements Renderer {
-  final CompletableFuture<Hello> hello = new CompletableFuture<Hello>();
+  /**
+   * What {@link #hello()} answers; the test completes it, or puts a new one in place for the next hello (a renderer
+   * started again, BL-032).
+   */
+  volatile CompletableFuture<Hello> hello = new CompletableFuture<Hello>();
   final List<Runnable> busyListeners = new CopyOnWriteArrayList<Runnable>();
   final List<Sent> renders = Collections.synchronizedList(new ArrayList<Sent>());
   /** Every re-tone of a finished job asked for, in order; the test completes each {@link Retone#answer}. */
@@ -50,6 +54,7 @@ final class ScriptedRenderer implements Renderer {
   /** What {@link #command()} answers. */
   volatile RendererCommand command = RendererCommand.of(Collections.singletonList("scripted renderer"));
   private final AtomicInteger refreshes = new AtomicInteger();
+  private final AtomicInteger hellos = new AtomicInteger();
   private String owner;
 
   /** A job the controller sent, and what it asked of it. */
@@ -155,7 +160,13 @@ final class ScriptedRenderer implements Renderer {
 
   @Override
   public CompletableFuture<Hello> hello() {
+    hellos.incrementAndGet();
     return hello;
+  }
+
+  /** How many times {@link #hello()} was called. */
+  int helloCount() {
+    return hellos.get();
   }
 
   @Override

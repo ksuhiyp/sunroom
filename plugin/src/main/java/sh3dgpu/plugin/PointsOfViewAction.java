@@ -18,8 +18,8 @@ import javax.swing.JOptionPane;
 import sh3dgpu.exporter.ExportConfig;
 import sh3dgpu.exporter.HomeSnapshot;
 import sh3dgpu.exporter.SceneExporter;
+import sh3dgpu.install.RendererSetup;
 import sh3dgpu.sidecar.PluginLog;
-import sh3dgpu.sidecar.RendererClient;
 import sh3dgpu.ui.ImageSaver;
 import sh3dgpu.ui.PointsOfViewController;
 import sh3dgpu.ui.PointsOfViewDialog;
@@ -102,8 +102,9 @@ final class PointsOfViewAction extends PluginAction {
     PointsOfViewDialog opened = new PointsOfViewDialog(GpuPhotoAction.homeWindow(plugin), home, homeController,
         config, labels, GpuPhotoAction.qualityMemory());
     try {
+      RendererSetup setup = RendererSetup.session();
       PointsOfViewController controller = new PointsOfViewController(home, homeController.getVersion(), version,
-          RendererClient.session(), SceneExporter::export, GpuPhotoAction.jobFolders(config), EventQueue::invokeLater,
+          setup.renderer(), setup, SceneExporter::export, GpuPhotoAction.jobFolders(config), EventQueue::invokeLater,
           GpuPhotoAction.Worker.INSTANCE, System::nanoTime, config, labels,
           (png, target, panorama) -> ImageSaver.saveFile(png, target, config, panorama), opened);
       opened.attach(controller);

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -223,5 +224,25 @@ class RendererSwapTest {
 
     assertEquals("new", version(renderer));
     assertEquals(Collections.singletonList("renderer"), Trees.names(root));
+  }
+
+  @Test
+  void delete_tree_deletes_links_as_themselves() throws Exception {
+    assumeTrue(Files.getFileStore(root).supportsFileAttributeView("posix"));
+    Path outside = temp.resolve("outside");
+    folder(outside, "kept");
+    Path file = Files.write(temp.resolve("outside.txt"), "kept".getBytes(StandardCharsets.UTF_8));
+    Map<String, String> before = Trees.listing(outside);
+    folder(renderer, "old");
+    Files.createSymbolicLink(renderer.resolve("folder-link"), outside);
+    Files.createSymbolicLink(renderer.resolve("file-link"), file);
+    Path rootLink = Files.createSymbolicLink(root.resolve("root-link"), outside);
+
+    RendererSwap.deleteTree(renderer);
+    RendererSwap.deleteTree(rootLink);
+
+    assertEquals(Collections.<String>emptyList(), Trees.names(root));
+    assertEquals(before, Trees.listing(outside));
+    assertTrue(Files.exists(file));
   }
 }

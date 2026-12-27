@@ -4,14 +4,14 @@ package sh3dgpu.install;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import sh3dgpu.sidecar.PluginLog;
@@ -149,26 +149,27 @@ public final class RendererSwap {
     return Files.exists(path, LinkOption.NOFOLLOW_LINKS);
   }
 
-  /** Deletes {@code root} and what is in it, a link as itself and never what it names; nothing there is fine. */
+  /**
+   * Deletes {@code root} and what is in it; nothing there is fine. A symbolic link and a Windows junction, the root
+   * included, are deleted as themselves and never what they name. Java reports a junction as a directory that is not
+   * a symbolic link, only as {@link BasicFileAttributes#isOther() other}, and {@code Files.walkFileTree} goes through
+   * it, so the tree is walked here. Any other reparse point reads the same way: a directory of that kind that holds
+   * something is refused as not empty.
+   */
   static void deleteTree(Path root) throws IOException {
     if (!exists(root)) {
       return;
     }
-    Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
-      @Override
-      public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-        Files.delete(file);
-        return FileVisitResult.CONTINUE;
-      }
-
-      @Override
-      public FileVisitResult postVisitDirectory(Path folder, IOException failure) throws IOException {
-        if (failure != null) {
-          throw failure;
+    BasicFileAttributes attributes = Files.readAttributes(root, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    if (attributes.isDirectory() && !attributes.isOther()) {
+      try (DirectoryStream<Path> inside = Files.newDirectoryStream(root)) {
+        for (Path path : inside) {
+          deleteTree(path);
         }
-        Files.delete(folder);
-        return FileVisitResult.CONTINUE;
+      } catch (DirectoryIteratorException ex) {
+        throw ex.getCause();
       }
-    });
+    }
+    Files.delete(root);
   }
 }

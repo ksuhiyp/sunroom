@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Stop-glass spike measures (WSL; render-core/.venv/bin/python). For each case folder of the run: the glow mask, glow
 radiance per lamp (EMISSION layer and final radiance) against V1 and the planned radiance, room light against V0 (whole
 frame, near each lamp, the calibration patches), speckles and grain, times; crops and whole-frame strips as PNGs.

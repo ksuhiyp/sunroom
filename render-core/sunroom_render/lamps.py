@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Plans what each point light becomes, from the lamp's own body (AC-11-4; docs/superpowers/specs/2026-11-24-phase2-plan4-
 lamps-white-design.md section 5.1).
 

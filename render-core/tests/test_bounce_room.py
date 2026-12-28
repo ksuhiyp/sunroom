@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/bounce_room.py (BL-115): the test room of the bounced-light checks is a valid contract package with one mesh
 light and no point light, its two floor probes lie in the image and apart, and the camera sees the floor in them
 (CPU renders of 320 x 240 at the draft preset); the verdict on a set of ratios against an estimate, the ratio read from

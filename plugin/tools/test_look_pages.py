@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The look page tool (UC-41, AC-41-1, AC-41-2; Plan 3 Tasks 11-12): tone columns re-toned from one render, crops,
 the AgX-vs-PBR-Neutral round's pairs, and the rule pages."""
 import html

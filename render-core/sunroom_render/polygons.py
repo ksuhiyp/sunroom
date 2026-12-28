@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Planar polygons, for the ceiling lights (contract section 8, T3): a room's outline, `lights.area[].polygon`, as
 triangles LuxCore can emit from. NumPy only.
 

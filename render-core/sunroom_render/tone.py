@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Toning: a job's linear image to the 8-bit sRGB image people see, in one place for previews, final.png and re-tones
 (docs/scene-contract.md section 13). LuxCore only renders linear images; nothing here touches it.
 

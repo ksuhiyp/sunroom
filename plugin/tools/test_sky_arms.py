@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The sky arms' figures (CW6, BL-165; Phase 2 Plan 9 spec §4.1, §4.2): CW6's relative colour, its ΔE00 less the seed noise,
 the box placement and the decision table. Synthetic PNGs and arrays; the Windows renders are `sky_arms.py run`'s."""
 import json

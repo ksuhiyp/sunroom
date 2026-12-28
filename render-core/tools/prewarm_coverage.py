@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """P3-4 checks 3 and 5 (BL-033, AC-04-3): does one `prewarm` cover what real homes need? Runs in WSL from the repo root:
 
     render-core/.venv/bin/python render-core/tools/prewarm_coverage.py --platform windows|linux --renderer DIR \\

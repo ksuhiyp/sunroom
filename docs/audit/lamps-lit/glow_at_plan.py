@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """[TH-54] (AC-11-4, Phase 2 Plan 6): every glow the camera sees, at its planned brightness. Run on the comparison run (and
 `--also` the calibration run) read only; WSL, `render-core/.venv/bin/python`.
 

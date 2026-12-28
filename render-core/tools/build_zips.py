@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Builds the renderer zips and their manifest (UC-23, BL-033; design §5.1). Standard library only.
 
     render-core/.venv/bin/python render-core/tools/build_zips.py [--platform windows|linux|all] [--dev] [--out DIR]

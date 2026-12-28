@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The eye-verdict question bank (AC-41-2; Phase 2 Plan 9 spec §4.1): the format of `eye_questions.json` and its
 validation. The bank holds plain questions about pictures; each names the rules of `docs/look-rules.md` (or the criteria
 of `config/gate-criteria.json`) its answer serves. Validation lists every problem, one line each, naming the picture and

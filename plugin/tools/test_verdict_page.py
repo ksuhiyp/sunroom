@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The eye-verdict page writer (AC-41-2; Phase 2 Plan 9 spec §4.2): one whole picture at a time, boxed questions, plain
 words, answers kept in the browser. The run is test_look_pages' fixture (two cases, c2 without YafaRay) with a 64 x 32
 panorama added for the wrapped box."""

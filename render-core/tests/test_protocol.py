@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Protocol v1 over stdin/stdout (AC-04-1, AC-07-1, AC-09-1): the renderer is spawned as `python -m sunroom_render`
 and talked to line by line. Every read has a timeout, so a hang fails the test instead of blocking the suite."""
 import io

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """BL-033 (UC-23): one lock with hashes for both platforms, from the same pins as pyproject.toml."""
 import importlib.metadata
 import re

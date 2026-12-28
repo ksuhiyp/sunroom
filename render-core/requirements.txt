@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 # Runtime pins for both platforms, Windows and Linux (Python 3.13): equal to the dependencies of pyproject.toml.
 # After any change, regenerate requirements.lock (the command is in its header; run it from the repo root).
 # tools/install_windows.sh installs from the lock.

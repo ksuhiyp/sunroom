@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 # Dependencies are exactly the pins of requirements.txt: one set for Linux and Windows, locked in requirements.lock.
 [build-system]
 requires = ["setuptools>=77"]
@@ -8,6 +9,8 @@ build-backend = "setuptools.build_meta"
 name = "sunroom-render"
 version = "0.15.0"
 description = "Sunroom renderer: renders Sweet Home 3D scene-contract packages with LuxCore"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "pyluxcore==2.10.1",

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The hue sweep (plan 2026-12-08 Task 6, BL-158): W = W_t against a coloured bounce."""
 import json
 import subprocess

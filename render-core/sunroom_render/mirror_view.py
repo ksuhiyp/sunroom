@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The window seen in a mirror (MT8, P2-10 Task 6c): which pixels show a door's or window's glass through one or more mirrors.
 
 The window layer (engine.window_coverage, Plan 9 spec section 3.2) is read from the film's MATERIAL_ID, which LuxCore fills

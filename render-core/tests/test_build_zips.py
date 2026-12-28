@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/build_zips.py (UC-23, BL-033): the renderer zips are deterministic, their manifest has the design's shape
 (§5.1), and a dirty checkout or mismatched versions refuse the build. Small stages and temporary git repositories."""
 import hashlib

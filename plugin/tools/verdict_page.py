@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The eye-verdict page (AC-41-2; Phase 2 Plan 9 spec §4.2): `<run>/look/verdicts.html`, one whole picture of the run at a
 time with its questions in plain words, built from the question bank (`eye_questions.json`) and the run's images. It opens
 offline from a Windows path in Edge or Chrome: relative links only, the page's state (`verdict_page.js`) and its view

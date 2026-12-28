@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The look pages (UC-41, AC-41-1, AC-41-2; spec §5.6): rule pages, a teaching page and the AgX-vs-PBR-Neutral round,
 built from a comparison run folder (plugin/tools/compare.py) so that Suhayb judges the GPU image against the rules of
 docs/look-rules.md, with SunFlow and YafaRay beside it for comparison only.

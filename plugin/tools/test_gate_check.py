@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The gate command (BL-005, AC-24-1; Phase 2 Plan 8, spec 2026-12-03 §6.1, §6.8): the steps in order, gate.json,
 the resume rule, the flakes rerun once, the preflight's refusals and the previous run's folder, all with a fake
 `Execute` that records each argv and answers as the tool would."""

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Will a GPU job fit (AC-09-2, AC-09-3, AC-22-1; design 2026-12-23-phase3-plan3-crash-vram, section 5.4).
 
 The memory model (`memory` of config/tunables.json, fitted by the P3-3 spike), the pre-scan of a package, the texture plan

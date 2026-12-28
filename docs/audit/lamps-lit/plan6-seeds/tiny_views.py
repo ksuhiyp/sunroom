@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Plan 6 Task 11A: Tiny Flat's three bulb meshes are behind the comparison case's camera, so none is in view. This makes, beside
 the seeds folder, a source folder `tiny-views/<name>/gpu/` holding Tiny Flat's package from RUN with a camera aimed at them (and,
 for `tiny-bulbs-night`, the sun flag off, as the night cases are made), for driver.py (`--variants V0,V1`).

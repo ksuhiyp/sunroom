@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The daylight check (BL-165, Phase 2 Plan 9 step L1, spec `docs/superpowers/specs/2026-12-12-phase2-plan9-window-sky-
 design.md` section 4.1): LuxCore's `sun` and `sky2` on an open white patch, by sun elevation and turbidity, against the
 cited clear-sky source `render-core/tools/daylight_source.json`, colour included; beside them the sky picture's light of

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """AC-11-4: `lamps.plan_lamps` casts fixed rays from each point light against its own lamp body and decides what the
 lamp becomes: an invisible sphere light (no body), a glowing glass cover, or a bulb. No rendering here: the planner is
 pure geometry. Every bar is read from config/tunables.json, none is typed in."""

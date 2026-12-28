@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The window seen in a mirror (MT8, P2-10 Task 6c): the window layer, read from the film's first-hit MATERIAL_ID, missed a
 door's or window's glass seen in a mirror, so the garden in Tiny Flat's mirror was toned at the room's exposure. A day job
 whose scene has window glass and a mirror now runs `mirror_view.window_layer`, a one-sample CPU pass on its own scene, and its

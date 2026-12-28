@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 #
 # Install the Sunroom renderer on Windows from WSL (no admin rights, nothing system-wide) by unpacking the renderer's
 # Windows zip (tools/build_zips.py: Python 3.13 embeddable, the wheels of requirements.lock, the sunroom_render package

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The settings review: every fitted setting of the ledger rendered at its default beside today's (BL-135; Phase 2
 Plan 9 part 3, spec 2026-12-06 §5.2).
 

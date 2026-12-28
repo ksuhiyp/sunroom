@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Loads a scene-contract package (docs/scene-contract.md section 1): the `SH3D_render` JSON and its `.glb`.
 
 `read_package` checks the JSON against the bundled schema and reads the `.glb` it names once, as bytes, against the

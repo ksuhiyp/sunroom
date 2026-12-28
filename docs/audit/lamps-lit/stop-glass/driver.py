@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Stop-glass spike driver (WSL side; run with render-core/.venv/bin/python). Copies each case package into the run
 folder once, works out per glow primitive the shadow factor archglass gives today, renders every variant on the Windows
 GPU under the GPU lock with worker.py, and moves the outputs into <run>/<case>/<variant>/.

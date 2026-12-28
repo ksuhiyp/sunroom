@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The `prewarm` command (sunroom_render.prewarm, P3-4 §5.5, AC-04-3, BL-033)."""
 import json
 import os

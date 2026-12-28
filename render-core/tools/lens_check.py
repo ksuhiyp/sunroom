@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The lenses' own checks (AC-16-2, AC-05-1, BL-008; Plan 7): what a Spherical render of a known scene looks like, on the CPU
 or the GPU, through the scene loader's own camera (`scene_loader.apply_camera`).
 

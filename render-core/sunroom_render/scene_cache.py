@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Fingerprint of a package's scene, and the cache that keeps the last scene built.
 
 Two packages with the same fingerprint build the same scene, so the second can reuse the first's. What counts is the

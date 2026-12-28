@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The window id and the window layer (Plan 9, window and sky, Task 8; spec §3.2, decision D6): the glass of doors and
 windows (`extras.sh3d.windowGlass`, plugin 0.4.2) gets its own material id, `materials.WINDOW_GLASS_ID`, every other glass
 keeps `materials.GLASS_ID`; the white point's glass layer counts both, and a job whose scene has window glass carries

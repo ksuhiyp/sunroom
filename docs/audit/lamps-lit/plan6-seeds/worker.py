@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Plan 6 Task 11 worker (adapted from docs/audit/lamps-lit/stop-glass/worker.py, whose stop-glass variants renderer 0.7.0
 ships). Runs in the installed Windows renderer's Python, imports its sunroom_render, patches it at runtime, renders one job with
 measure.npz and prints the done event as one JSON line.

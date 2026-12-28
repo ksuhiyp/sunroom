@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The sky picture along each pixel's camera ray (AC-12-3, BL-008, design section 6.3): what the image shows where the
 camera sees the sky by day, the picture's own colour, painted by the tone step (tone.display) over the sky LuxCore renders.
 

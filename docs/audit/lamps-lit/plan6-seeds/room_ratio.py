@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Plan 6 Task 11A, [TH-50] whole frame: each lamp case's and Tiny Flat's `room` light, glow on over glow off
 (`compare.against_previous(<case>/gpu, <case>/gpu-noglow)["room"]`: the ratio of mean luma of final.npz over the pixels where
 neither measure.npz's emission is above 0), against `checks.lampLightChangeMax`.

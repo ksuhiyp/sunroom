@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The sky layers of a day job with a sky picture (AC-12-3, design section 6.3; docs/scene-contract.md section 7): where
 the camera sees the sky picture, directly or through architectural glass, how much of each pixel it covers, the
 picture's own colour there, the radiance the sky puts in the pixel and the transmission of the glass it is seen through.

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 import sys, json
 sys.path.insert(0,'/home/suhayb/repos/sh3d/render-core')
 import numpy as np

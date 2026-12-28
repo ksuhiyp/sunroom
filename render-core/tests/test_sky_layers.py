@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The sky layers' arithmetic (AC-12-3, sky_layers.py) on synthetic marks: the coverage of each pixel kept apart from the
 transmission of the glass it is seen through (final review C1, ruling R20), and the background a denoised image gives
 the pixels the sky covers in part. Real renders of the same are in test_engine.py and test_scene_loader.py."""

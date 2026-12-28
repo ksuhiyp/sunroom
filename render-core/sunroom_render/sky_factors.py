@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The sky's light by the sun's elevation (AC-12-3, TH-11; design §6.5): how much of the 45 degree sky a package's sun
 height leaves, read from the tables of `sky` in `config/tunables.json`. Arithmetic only; nothing here touches LuxCore.
 

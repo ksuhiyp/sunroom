@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Build `render-core/tools/daylight_source.json`, the cited clear-sky source of the daylight check (BL-165, Phase 2
 Plan 9, step L1; spec `docs/superpowers/specs/2026-12-12-phase2-plan9-window-sky-design.md` §4.1).
 

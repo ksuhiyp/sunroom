@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Entry point of the renderer.
 
 `python -m sunroom_render` without arguments serves protocol v1 on stdin and stdout (sunroom_render.protocol): the

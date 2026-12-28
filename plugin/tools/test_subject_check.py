@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The subject check: a box's named subject measured on the case's own layers (AC-41-2; Phase 2 Plan 9 spec §4.1)."""
 import json
 from pathlib import Path

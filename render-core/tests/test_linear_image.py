@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """LinearImage: the linear image file of a job (`final.npz`), saved whole or not at all (UC-31)."""
 import os
 import zipfile

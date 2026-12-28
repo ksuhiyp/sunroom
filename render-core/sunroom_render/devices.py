@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """LuxCore start-up, its log, and what the renderer can render on: CUDA GPUs, OptiX, the driver, VRAM in use and free.
 
 LuxCore's log goes through `luxcore_log` to whatever sink is set with `log_sink` (a job's renderer.log, the probe's

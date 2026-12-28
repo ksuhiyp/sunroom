@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/make_vram_hog.py (AC-09-2): the package is a valid contract package whose textures need more VRAM than
 TH-24. Checked on small instances (a few small textures), so the tests never write gigabytes; the full package's
 arithmetic is checked against config/thresholds.json."""

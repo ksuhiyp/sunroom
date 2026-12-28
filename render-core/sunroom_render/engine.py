@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """One render job: package -> LuxCore session on a CUDA GPU or the CPU -> preview frames -> final PNG and EXR; and
 `retone`, which tones a finished job's image again without rendering.
 

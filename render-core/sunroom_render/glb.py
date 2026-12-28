@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Reads the `.glb` of a scene-contract package (docs/scene-contract.md section 2 to 4).
 
 Vertex data under the root node is already in the contract frame C (metres, Z-up); the root's own

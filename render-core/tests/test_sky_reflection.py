@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The glass's reflection over the painted sky (Plan 9, window and sky, Task 9; spec §3.1, look rule MT7): where the camera
 sees the sky picture through a window, tone.display paints the picture's colour, and the glass's own reflection of the room
 (LuxCore's archglass) is kept as a layer R, `sky_reflection`, and added back on top in display-linear light, as the glow

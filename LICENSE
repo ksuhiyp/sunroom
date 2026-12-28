@@ -1,0 +1,13 @@
+Sunroom, a GPU photo renderer for Sweet Home 3D
+Copyright (C) 2026 Suhayb.
+
+This repository has two licences, by path:
+
+  plugin/**        GNU General Public License, version 2 or (at your option) any later version
+                   (GPL-2.0-or-later). Text: LICENSES/GPL-2.0-or-later.txt, also plugin/LICENSE.
+  everything else  Apache License, Version 2.0 (Apache-2.0).
+                   Text: LICENSES/Apache-2.0.txt, also render-core/LICENSE.
+
+A file's own SPDX-License-Identifier line wins over its path; REUSE.toml records the rest. Material quoted from
+others keeps its own licence (docs/audit/README.md), as do Gradle's wrapper files (plugin/gradle/wrapper/, plugin/gradlew,
+plugin/gradlew.bat: Apache-2.0, by their authors).

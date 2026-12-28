@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """How large the meshes are that a bulb-kind light sits on, against the light's radius (Phase 2 Plan 5 Task 3, AC-11-4): the
 measurement `lamps.bulbMeshRadiusFactor` is picked from, kept so the figures can be made again.
 

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """vram_check (P3-3 Task 3, AC-09-2, AC-09-3, AC-22-1): the memory model, the package's pre-scan, the texture plan and the
 size that fits. Pure: no LuxCore, no GPU."""
 import io

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Test utility, not product code: dump a package's LuxCore scene properties and render-config properties, and diff two
 dumps (Plan 9, spec §5). A change to the renderer that must leave night and calibration scenes as they are proves it with
 one dump made by main's renderer code and one made by the branch's, on the same packages: only the keys the change is

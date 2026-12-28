@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/scene_props.py (Plan 9, spec §5): the dump of a package's LuxCore scene and render-config properties is
 stable, holds no absolute path, and `diff` fails on a difference that no `--allow` names."""
 import json

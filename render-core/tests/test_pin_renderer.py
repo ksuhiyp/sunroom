@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """tools/pin_renderer.py (UC-23; P3-5 design §5.1): the plugin's renderer pin takes each zip's figures from the build
 manifest unchanged, adds the release's URLs, and refuses a manifest that lacks a driver floor or a platform."""
 import json

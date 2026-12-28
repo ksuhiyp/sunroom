@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Test utility, not product code: an estimate of the test room's floor irradiance made without LuxCore (BL-115), the
 reference LuxCore's bounced light is checked against.
 

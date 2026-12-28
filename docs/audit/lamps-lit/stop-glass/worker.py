@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """Stop-glass spike worker (Plan 6 design, throwaway). Runs in the installed Windows renderer's Python, like
 render-core/tools/clean_check.py's work(): imports the installed sunroom_render, patches it at runtime, renders one job
 with measure.npz, prints the done event as one JSON line.

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """CIEDE2000 and the visible share of two renders (BL-135, the settings review).
 
 `ciede2000` is the renderer's own `colorimetry.delta_e2000` (CIE 142-2001, k_L = k_C = k_H = 1, numpy only, pinned by

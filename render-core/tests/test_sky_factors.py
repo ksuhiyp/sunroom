@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The sky's light by sun elevation (AC-12-3, TH-11; design §6.5): k(e), LuxCore's own sky by elevation (measured by
 render-core/tools/sky_by_elevation.py), and t(e), the twilight factor below the horizon (the cited curve of
 docs/audit/lamps-lit/twilight-source.json), read from `config/tunables.json` by sky_factors.py. Also the fixture helper

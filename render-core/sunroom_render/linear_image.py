@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The linear image of a job, `final.npz`: the pixels of `final.exr` (a denoised Spherical job's are its wrapped denoise,
 which `final.exr` cannot hold: engine.wrapped_denoise) with what is needed to tone them again.
 

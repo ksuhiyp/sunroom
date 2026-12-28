@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Suhayb.
 """The settings ledger (BL-135; Phase 2 Plan 9 part 3, spec 2026-12-06 §3): one record per renderer setting with its
 group and source, every tunable and every module-level number of the renderer covered."""
 import copy

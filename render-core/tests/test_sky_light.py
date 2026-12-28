@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """`render --sky-light physical` (renderer 0.10.4, BL-165, arm S; tools only): by day a home whose sky is a picture is lit by
 LuxCore's `sun` + `sky2`, as a home with a physical sky is, while the sky marker and the picture's bytes stay, so the
 window view (the painted sky layers) is the picture's. At night, or with a picture that cannot be read, the flag changes

@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Suhayb. Licence to be chosen before first distribution (docs/decisions.md).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 Suhayb.
 """The window view's own exposure (Plan 9, spec section 3.2, look rule EX2): the pixels seen through flagged window glass
 get f = min(1, 2^N_d x L̄ / L_v), so a too-bright view lands N_d stops above the room's grey card, never brighter than
 the room's own exposure would show it."""

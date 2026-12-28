@@ -490,7 +490,7 @@ class RendererClientTest {
     assertTrue(Arrays.asList("exitedBeforeHello", "closedOutputBeforeHello").contains(failure.why().key()),
         failure.why().key());   // the exit code is read once the process is gone: a slow exit has none yet
     assertEquals(failure.reason(), failure.why().english());
-    assertTrue(ReasonTest.text(failure.why()).endsWith(" before its hello"), ReasonTest.text(failure.why()));
+    assertTrue(ReasonTest.text(failure.why()).endsWith(" before it answered"), ReasonTest.text(failure.why()));
   }
 
   @Test
@@ -501,8 +501,9 @@ class RendererClientTest {
 
     assertTrue(failure.reason().contains("protocol 2"), failure.reason());
     assertEquals("wrongProtocol", failure.why().key());
-    assertEquals(failure.reason(), ReasonTest.text(failure.why()), "the dialog and the log say the same");
-    assertEquals("The renderer speaks protocol 2; this plugin needs protocol 1", failure.reason());
+    assertEquals("The renderer speaks protocol 2; this plugin needs protocol 1", failure.reason(), "the log");
+    assertEquals("The renderer is for another version of GPU Photo (it speaks version 2; this plugin needs 1)",
+        ReasonTest.text(failure.why()), "the dialog, in plain words (BL-205)");
     assertFalse(client.pid().isPresent(), "the renderer of another version is not kept running");
   }
 

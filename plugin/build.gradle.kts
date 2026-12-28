@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "sh3dgpu"
-version = "0.8.0"
+version = "0.9.0"
 
 // Compile and test with JDK 11; emit Java 8 bytecode because stock Linux SH3D bundles
 // JRE 8u202 (build.xml:58). Decided 16 Nov 2026, docs/decisions.md.
@@ -142,7 +142,21 @@ tasks.processResources {
     from(rendererPin) { into("sh3dgpu/install") }
 }
 
+// The commit the .sh3p was built from, in its manifest (P3-6): a release is checked against its tag. "-dirty" when a
+// tracked file differs from HEAD. Providers, so git runs again for every build, with the configuration cache too.
+fun git(vararg arguments: String): Provider<String> = providers.exec {
+    workingDir = projectDir
+    commandLine(listOf("git") + arguments)
+}.standardOutput.asText.map { it.trim() }
+val sourceCommit: Provider<String> = git("rev-parse", "HEAD")
+    .zip(git("status", "--porcelain", "--untracked-files=no")) { head, changes ->
+        if (changes.isEmpty()) head else "$head-dirty"
+    }
+
 tasks.jar {
+    val commit = sourceCommit   // a local, so the action holds no reference to the build script
+    inputs.property("commit", commit)
+    doFirst { manifest.attributes("Sunroom-Commit" to commit.get()) }
     archiveBaseName.set("Sunroom")
     archiveExtension.set("sh3p")   // a .sh3p is a JAR
     from(layout.projectDirectory.file("LICENSE")) { into("META-INF") }

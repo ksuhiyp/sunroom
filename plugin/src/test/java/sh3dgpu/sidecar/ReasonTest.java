@@ -60,6 +60,21 @@ class ReasonTest {
   }
 
   @Test
+  void noReasonTextUsesTheProtocolsWords() {
+    List<String> jargon = new ArrayList<String>();
+    for (Enumeration<String> keys = LABELS.getKeys(); keys.hasMoreElements(); ) {
+      String key = keys.nextElement();
+      String text = LABELS.getString(key).toLowerCase(Locale.ROOT);
+      if (key.startsWith(Reason.PREFIX)
+          && (text.contains("hello") || text.contains("protocol v1") || text.contains("bye"))) {
+        jargon.add(key);
+      }
+    }
+    Collections.sort(jargon);
+    assertEquals(Collections.emptyList(), jargon, "BL-205: these texts use the protocol's words");
+  }
+
+  @Test
   void anUndeclaredKeyIsRefused() {
     assertThrows(IllegalArgumentException.class, () -> Reason.of("noSuchReason", "English"));
     assertThrows(IllegalArgumentException.class, () -> Reason.of(Reason.PREFIX + "noHello", "English"));
@@ -79,10 +94,9 @@ class ReasonTest {
         String.valueOf(crash));
     Reason afterHello = Reason.of("exited", "The renderer exited with code " + crash, String.valueOf(crash));
 
-    assertEquals("The renderer exited with code -1073741819 before its hello", text(beforeHello));
+    assertEquals("The renderer exited with code -1073741819 before it answered", text(beforeHello));
     assertEquals("The renderer exited with code -1073741819", text(afterHello));
-    assertEquals(beforeHello.english(), text(beforeHello));
-    assertEquals("The renderer speaks protocol 1000; this plugin needs protocol 1",
+    assertEquals("The renderer is for another version of GPU Photo (it speaks version 1000; this plugin needs 1)",
         text(Reason.of("wrongProtocol", "English", "1000", "1")));
   }
 
@@ -96,7 +110,7 @@ class ReasonTest {
     assertEquals("The renderer sent no hello within 60 s", why.english());
     assertEquals(why.english(), why.toString());
     assertArrayEquals(new Object[] {"60 s"}, why.arguments());
-    assertEquals("The renderer sent no hello within 60 s", text(why));
+    assertEquals("The renderer did not answer within 60 s", text(why));
     given[0] = "changed";
     why.arguments()[0] = "changed";
     assertArrayEquals(new Object[] {"60 s"}, why.arguments(), "the arguments are copied in and out");

@@ -2,8 +2,10 @@
 // Sunroom: GPU photo rendering plugin for Sweet Home 3D. See docs/decisions.md (P-001).
 
 import groovy.json.JsonSlurper
+import java.io.ByteArrayOutputStream
 import java.io.StringWriter
 import java.util.Properties
+import javax.inject.Inject
 
 plugins {
     java
@@ -143,15 +145,45 @@ tasks.processResources {
 }
 
 // The commit the .sh3p was built from, in its manifest (P3-6): a release is checked against its tag. "-dirty" when a
-// tracked file differs from HEAD. Providers, so git runs again for every build, with the configuration cache too.
-fun git(vararg arguments: String): Provider<String> = providers.exec {
-    workingDir = projectDir
-    commandLine(listOf("git") + arguments)
-}.standardOutput.asText.map { it.trim() }
-val sourceCommit: Provider<String> = git("rev-parse", "HEAD")
-    .zip(git("status", "--porcelain", "--untracked-files=no")) { head, changes ->
-        if (changes.isEmpty()) head else "$head-dirty"
+// tracked file differs from HEAD. "unknown" when the sources are no git checkout of their own (a source zip, also one
+// unpacked inside another repository) or git cannot be run: the build must not need git. A ValueSource, so git runs
+// again for every build, with the configuration cache too.
+abstract class SourceCommit : ValueSource<String, SourceCommit.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val root: DirectoryProperty
     }
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    override fun obtain(): String {
+        val root = parameters.root.get().asFile
+        if (!root.resolve(".git").exists()) return "unknown"   // a folder, or a file in a worktree
+        val head = git("rev-parse", "HEAD") ?: return "unknown"
+        val changes = git("status", "--porcelain", "--untracked-files=no") ?: return "unknown"
+        return if (changes.isEmpty()) head else "$head-dirty"
+    }
+
+    /** What git printed, or null when it could not be started or failed. */
+    private fun git(vararg arguments: String): String? {
+        val output = ByteArrayOutputStream()
+        return try {
+            val result = execOperations.exec {
+                workingDir = parameters.root.get().asFile
+                commandLine(listOf("git") + arguments)
+                standardOutput = output
+                errorOutput = ByteArrayOutputStream()
+                isIgnoreExitValue = true
+            }
+            if (result.exitValue == 0) output.toString("UTF-8").trim() else null
+        } catch (notStarted: Exception) {
+            null
+        }
+    }
+}
+val sourceCommit: Provider<String> = providers.of(SourceCommit::class) {
+    parameters.root.set(layout.projectDirectory.dir(".."))
+}
 
 tasks.jar {
     val commit = sourceCommit   // a local, so the action holds no reference to the build script

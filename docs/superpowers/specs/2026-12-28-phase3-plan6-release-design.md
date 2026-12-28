@@ -1,6 +1,6 @@
 # Phase 3 Plan 6 (P3-6): Release — design
 
-Date: 28 Dec 2026. Status: **draft, for Suhayb's review**. Roadmap plan P3-6 (`docs/roadmap.html`), size M, target
+Date: 28 Dec 2026. Status: **for Suhayb's review** (builder check done, §8). Roadmap plan P3-6 (`docs/roadmap.html`), size M, target
 2027-W01, the last plan of Phase 3's budget; the gate follows it. Parent design:
 `docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md` (§2 Licences, Listing, Source, Git identity, Public
 repo; §4 item 6; §5 R1, R8, R9; §6 P3-6; §7). Backlog: BL-099, BL-202, BL-205, BL-237, BL-243.
@@ -42,6 +42,7 @@ Where things stand on 28 Dec 2026:
 | Topic | Decision |
 | --- | --- |
 | NVRTC (BL-237) | **Accept NVIDIA's terms and ship NVRTC inside the zips as now** (Suhayb, 28 Dec 2026). The notices carry NVIDIA's licence and say that NVRTC is under NVIDIA's terms, not Apache-2.0. The alternative was to have the installer fetch NVIDIA's own package from PyPI; it was set aside (a second download host, P3-5's flow reworked) |
+| NVRTC's end-user terms | **(b): a short "Terms for NVRTC" clause in each zip's notices and in the README's licence section** (Suhayb, 28 Dec 2026), as EULA §1.1.2 item 5 asks: NVRTC is NVIDIA's software under the CUDA Toolkit licence; use only as part of this renderer, on a system with an NVIDIA GPU; no copying it out to distribute on its own, no reverse engineering, no removing NVIDIA's notices; U.S. export laws; as is, no NVIDIA endorsement. Claude drafts the final wording and **Suhayb approves it before the zips are built**. (a), the three statements alone, may not meet item 5; (c), an "I accept" step in the Install renderer… window, was set aside (a click for every user, new plugin screens and tests) |
 | Going public and the gate | **Publish quietly as a GitHub pre-release before the gate** (Suhayb, 28 Dec 2026, option A). Once the repo is public and v0.9.0 is up as a pre-release, Suhayb's clean-account test installs from the real files, which also proves the GitHub download path (BL-243). The gate becomes Suhayb's go to **announce**: the SourceForge ticket is posted and the pre-release mark dropped. A fix after that ships as a new version. Option B, private until the gate with R1 against a local server, was set aside |
 | Old commits on GitHub | **Delete `ksuhiyp/sunroom` and create it again, empty, under the same name, before the rewritten history is pushed** (Suhayb, 28 Dec 2026). Why: GitHub keeps rewritten-away commits reachable by hash, and the repo's own files cite hundreds of old hashes (the roadmap's `commit` fields, `docs/decisions.md`, the phase logs, CLAUDE.md's "commit `0da919f`"). A force-push over the repo would leave the work address readable at `…/commit/<old hash>`. The plugin's download address is unchanged because the name is |
 | Support reports | **GitHub Issues**, with an issue template that asks for the support zip. **suhaybapps@gmail.com** is announced in the README, the support window, the issue template and the SourceForge ticket text, for anyone who would rather send their zip privately and for general contact (Suhayb, 28 Dec 2026: "A and announce my email suhaybapps@gmail.com"). The commits keep `ksuhiyp@gmail.com` |
@@ -141,6 +142,7 @@ moment, and the plan writes it as a stop.
      sample includes `0340274`, `5eebfde`, `205c81d` and `0da919f`.
 4. **Branch `p3-6-release`** from the new main, in a worktree: the work of §5.2 to §5.6, subagent-driven as P3-5 was.
 5. **Release build on the branch.**
+   - Before it: Suhayb approves the wording of the "Terms for NVRTC" clause (§2). The plan writes this as a stop.
    - The renderer 0.15.1 zips (`build_zips.py`, from the committed tree).
    - The pin (`pin_renderer.py --release-tag v0.9.0`).
    - The plugin 0.9.0 `.sh3p`.
@@ -161,7 +163,15 @@ moment, and the plan writes it as a stop.
    - It then downloads every asset back from its public URL and compares the size and SHA-256 with the pin and the
      manifest. Exit 1 on any difference.
    - A published name is never given different bytes. A fix is a new version.
-9. **Checks against the real files** (§5.7) and **Suhayb's checklists** (§5.8).
+9. **Checks against the real files** (§5.7) and **Suhayb's checklists** (§5.8). These are the plan's own acceptance
+   checks, so a failure here is not a finding for a later plan. Claude's call (builder check):
+   - **A fix that is small and inside this design** is made in P3-6 and published as a new pre-release, v0.9.1. The
+     failed check and Suhayb's checklists then run on v0.9.1. `release_check.py` and `publish_release.py` take the
+     version from the pin, so a second version needs no change to them.
+   - **A fix that needs a design of its own** goes to Suhayb as a finding. An example is a certificate bundle for Java
+     8u202 (§5.7). The gate then judges with the failure known.
+   - **A superseded pre-release stays up.** Its notes gain a line pointing to the newer one. Nobody was told about it,
+     deleting it gains nothing, and its plugin still finds its own renderer.
 10. **Records and the gate page** (§5.9). Then the gate. On Suhayb's go:
     - Suhayb posts the SourceForge ticket from their own account;
     - Claude drops the pre-release mark [OK];
@@ -201,6 +211,19 @@ are generated at build time from the tree being zipped:
   - Each is listed from a table in `build_zips.py` that maps file-name patterns to project, licence and source URL.
   - **A library that matches no row fails the build**, so a new one cannot slip in.
   - Upstream `NOTICE` files (Apache-2.0 §4(d)) are kept and referenced.
+- **Full licence texts, not links (Claude's call, builder check).** BSD, MIT and FreeType ask that their text travel
+  with the binary, and a URL does not do that. Every row therefore carries its licence's full text in the zip.
+  - A text that a wheel does not already carry is fetched from upstream at the bundled version and pinned by SHA-256.
+    pyluxcore's dist-info, for example, holds only its own COPYING and AUTHORS.
+  - Such texts are kept in the repo under `render-core/notices/` and copied into the zips. `REUSE.toml` gives each text
+    its own licence.
+  - Where a wheel's own licence file already reproduces its bundled libraries' texts, the row points to it. Pillow's may
+    do this for FreeType, HarfBuzz, libtiff, xcb and the rest; the builder checks.
+- **Libraries linked into pyluxcore's extension** do not show up as files, so the unknown-file rule cannot catch them.
+  Examples are Boost and the image and colour libraries LuxCore builds in. They are found from the dependency build of
+  LuxCore 2.10.1's wheels (LuxCoreRender's own dependency recipe). Each is listed with its text, and the source of the
+  list is recorded in the notices. If this research outgrows the plan, the builder stops and says so rather than ship
+  a partial list.
 - **NVRTC, a section of its own.** It says:
   - NVIDIA's CUDA runtime compiler (NVRTC) 12.8 is distributed unmodified under the NVIDIA CUDA Toolkit End User
     License Agreement, whose text is in the zip (`…/nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/License.txt`);
@@ -208,6 +231,9 @@ are generated at build time from the tree being zipped:
   - it is there only for this renderer's use.
 
   That last point is the EULA's §1.1.2 item 2 (`docs/audit/p3-4-spike/s7_driver.md` §5).
+
+  It is followed by the **"Terms for NVRTC" clause** of §2, in the wording Suhayb approved. The README's licence
+  section carries the same clause.
 
 `test_build_zips.py` gains tests: every wheel and native library of a built tree appears in the notices, and an unknown
 library fails. The build stays byte-identical for the same commit.
@@ -232,7 +258,7 @@ library fails. The build stays byte-identical for the same commit.
     - no admin rights;
   - the install in a few steps;
   - where to get help: Issues, or the address for a private zip;
-  - the licences;
+  - the licences, with the "Terms for NVRTC" clause (§2);
   - known limits:
     - the look ships as it is;
     - Fisheye renders as the Default lens;
@@ -426,3 +452,17 @@ Throwaway; the results go in the plan's ledger and `docs/decisions.md`.
 - How BL-202 matches the user name alone without hiding ordinary words.
 - The repo's description and topics.
 - Test names and tags, and the task split.
+
+## 8. Builder check (28 Dec 2026)
+
+A fresh reviewer read this design as its builder and asked three questions.
+
+1. **The end-user terms that NVIDIA's EULA §1.1.2 item 5 asks for.** Suhayb's to answer, and answered: (b), a short
+   clause in the notices and the README, its wording approved before the zips are built (§2, §5.1 step 5, §5.3).
+2. **How complete the notices must be.** Two gaps: licence texts for bundled libraries the wheels do not carry, and
+   libraries linked into pyluxcore's extension, which leave no file to find. Settled as Claude's call: full texts
+   pinned and carried, and the linked libraries found from LuxCore's dependency recipe, or a stop if that outgrows the
+   plan (§5.3).
+3. **A failure while v0.9.0 is a public pre-release, before the gate.** Settled as Claude's call: a small fix inside
+   this design ships as v0.9.1 within P3-6; one that needs its own design goes to Suhayb as a finding; superseded
+   pre-releases stay up (§5.1 step 9).

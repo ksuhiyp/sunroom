@@ -9,7 +9,8 @@
 #   cd plugin && ./gradlew windowsTest            (the same run, with Gradle's own dependencies)
 #
 #   --select CLASS     run one test class: a simple name (GoldenExportWinTest) or a full name, its @Tag("slow")
-#                      tests included; default: every windowsTest class except the tests tagged slow
+#                      tests included; default: every windowsTest class except the tests tagged slow and network
+#                      (network, RealDownloadNetTest: the pinned zip from the real release, only by --select)
 #   --include-slow     with no --select: run the tests tagged slow too
 #   -Dname=value       a system property for the test JVM (for example -Dsunroom.vramHog=C:\...\ac-09-2); ASCII
 #                      only (javaw would mangle other characters), and not one the script sets itself, except
@@ -149,6 +150,8 @@ else
 fi
 # Tests that render for more than a minute carry @Tag("slow"): left out of a full run unless asked for.
 [ -n "$selected" ] || [ -n "$include_slow" ] || launcher+=(--exclude-tag slow)
+# Tests tagged network (P3-6, RealDownloadNetTest) need a published release: only when --select names their class.
+[ -n "$selected" ] || launcher+=(--exclude-tag network)
 # Tests tagged linux (P3-5) run on Linux only.
 launcher+=(--exclude-tag linux)
 

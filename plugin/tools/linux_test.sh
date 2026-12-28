@@ -5,10 +5,13 @@
 # Run RendererInstallLinuxTest (P3-5, BL-242) in WSL, in the Java of SH3D's Linux bundle: the pinned Linux renderer zip
 # installed from a local server, pre-warmed, and one Draft render on the GPU.
 #
-#   plugin/tools/linux_test.sh [--bundle DIR] [--timeout SECONDS]
+#   plugin/tools/linux_test.sh [--bundle DIR] [--timeout SECONDS] [--real-download]
 #
 #   --bundle DIR       the unpacked SweetHome3D-7.5-linux-x64.tgz (default ~/.local/opt/SweetHome3D-7.5); 7.5 is the
 #                      newest Linux bundle there is (ruling R46, docs/decisions.md). Checked against the hashes below.
+#   --real-download    run RealDownloadNetTest instead (P3-6, BL-243): the pinned Linux zip from the real release, by
+#                      the plugin's download code in the bundle's Java, then deleted. It needs the network and the
+#                      published release, but no zips, render-core/.venv or GPU. Results: p3-6/real-download.json
 #   --timeout SECONDS  end the run after this long (default 1500); the script then exits 124 (137 after KILL)
 #
 # Needs the zips and manifest in render-core/dist/<pinned version>/ (CLAUDE.md, "Build renderer zips"), render-core/.venv
@@ -26,6 +29,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)    # plugin/
 repo=$(dirname "$here")
 bundle=$HOME/.local/opt/SweetHome3D-7.5
 limit=1500
+real_download=
 
 log() { echo "linux_test: $*" >&2; }
 die() { log "error: $*"; exit 1; }
@@ -34,12 +38,15 @@ while [ $# -gt 0 ]; do
   case $1 in
     --bundle) [ $# -ge 2 ] || die "--bundle needs a folder"; bundle=$2; shift 2 ;;
     --timeout) [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || die "--timeout needs a number of seconds"; limit=$2; shift 2 ;;
+    --real-download) real_download=1; shift ;;
     -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 
-for tool in sha256sum find timeout python3 pgrep nvidia-smi; do
+tools=(sha256sum find timeout pgrep)
+[ -n "$real_download" ] || tools+=(python3 nvidia-smi)
+for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || die "$tool is not on PATH"
 done
 
@@ -56,11 +63,13 @@ check_file runtime/bin/java 4d080cf9ab43e00257cba14c54a441b2fbdf6d2fe289612cf100
 java=$bundle/runtime/bin/java
 "$java" -version 2>&1 | grep -q '"1\.8\.0_202"' || die "$java is not Java 1.8.0_202"
 
-python=$repo/render-core/.venv/bin/python
-[ -x "$python" ] || die "no $python (CLAUDE.md, Renderer tests)"
-version=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["renderer"])' "$here/renderer-pin.json")
-zips=$repo/render-core/dist/$version
-[ -f "$zips/sunroom-renderer-$version-linux-x86_64.zip" ] || die "no Linux zip in $zips (CLAUDE.md, Build renderer zips)"
+if [ -z "$real_download" ]; then
+  python=$repo/render-core/.venv/bin/python
+  [ -x "$python" ] || die "no $python (CLAUDE.md, Renderer tests)"
+  version=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["renderer"])' "$here/renderer-pin.json")
+  zips=$repo/render-core/dist/$version
+  [ -f "$zips/sunroom-renderer-$version-linux-x86_64.zip" ] || die "no Linux zip in $zips (CLAUDE.md, Build renderer zips)"
+fi
 
 [ -n "${JAVA_HOME:-}" ] || export JAVA_HOME=$HOME/.local/opt/jdk-21.0.13+9   # Gradle's JDK (CLAUDE.md, Commands)
 log "gradle windowsTestClasses windowsTestClasspath"
@@ -91,10 +100,12 @@ trap cleanup EXIT
 home="$work/jöb Ω home"   # a non-ASCII HOME, as a user's may be
 mkdir -p "$home/.local/share" "$work/tmp"
 
-"$python" -B -c 'import sys
+if [ -z "$real_download" ]; then
+  "$python" -B -c 'import sys
 sys.path[:0] = sys.argv[1:3]
 from fixturegen import make_package
 make_package(sys.argv[3], width=640, height=480)' "$repo/render-core/tests" "$repo/render-core" "$home/fixture"
+fi
 
 classpath="$bundle/lib/*:$bundle/lib/java3d-1.6/*"
 launcher_jar=
@@ -117,7 +128,17 @@ esac
 # what a developer's shell could pass on to the renderer, or that would put its files outside the test HOME.
 # Headless, as integrationTest is (build.gradle.kts): the test shows no window, and with a DISPLAY but not every X library
 # (WSL without libXtst) ImageIO's first use fails to load AWT's X11 toolkit.
-log "running RendererInstallLinuxTest in $java (at most $limit s)"
+if [ -n "$real_download" ]; then
+  test_class=sh3dgpu.install.RealDownloadNetTest
+  report=$results/p3-6/real-download.json
+  test_properties=()
+else
+  test_class=sh3dgpu.install.RendererInstallLinuxTest
+  report=$results/install-linux.json
+  test_properties=("-Dsunroom.rendererZips=$zips" "-Dsunroom.installRoot=$home/Sunroom"
+    "-Dsunroom.fixturePackage=$home/fixture/room.sh3d_render.json")
+fi
+log "running ${test_class##*.} in $java (at most $limit s)"
 rc=0
 timeout --foreground -k 30 "$limit" env \
     -u VIRTUAL_ENV -u PYTHONHOME -u PYTHONPATH -u LD_LIBRARY_PATH -u XDG_CONFIG_HOME -u XDG_CACHE_HOME \
@@ -125,13 +146,12 @@ timeout --foreground -k 30 "$limit" env \
     HOME="$home" XDG_DATA_HOME="$home/.local/share" TMPDIR="$work/tmp" ${locale_setting[@]+"${locale_setting[@]}"} \
     "$java" -Xmx2g -Djava.awt.headless=true "-Djava.library.path=$bundle/lib/java3d-1.6:$bundle/lib/yafaray" \
     "-Duser.home=$home" "-Djava.io.tmpdir=$work/tmp" "-Dsunroom.settings=$home/settings" \
-    "-Dsunroom.rendererZips=$zips" "-Dsunroom.installRoot=$home/Sunroom" \
-    "-Dsunroom.fixturePackage=$home/fixture/room.sh3d_render.json" "-Dsunroom.out=$results" \
+    ${test_properties[@]+"${test_properties[@]}"} "-Dsunroom.out=$results" \
     -cp "$classpath" org.junit.platform.console.ConsoleLauncher execute \
     --disable-banner --disable-ansi-colors --fail-if-no-tests --reports-dir "$results" \
-    --select-class sh3dgpu.install.RendererInstallLinuxTest < /dev/null > "$results/console.log" 2>&1 || rc=$?
+    --select-class "$test_class" < /dev/null > "$results/console.log" 2>&1 || rc=$?
 cat "$results/console.log"
-[ ! -f "$results/install-linux.json" ] || { cat "$results/install-linux.json"; echo; }
+[ ! -f "$report" ] || { cat "$report"; echo; }
 [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] || log "error: the run took longer than $limit s (--timeout)"
 
 after=$(list_folders)

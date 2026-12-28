@@ -267,6 +267,22 @@ class DownloadTest {
     assertTrue(failure.manualRoute());
   }
 
+  // GitHub answers a release asset with a redirect to a signed address: its query must arrive as it was sent.
+  @Test
+  void aRedirectToASignedUrlWithEncodedCharactersIsFollowed() throws Exception {
+    String query = "X-Amz-Signature=a%2Fb%3D&response-content-disposition=attachment%3B%20filename%3Dz.zip";
+    String location = address("/file") + "?" + query;
+    List<String> queries = Collections.synchronizedList(new ArrayList<String>());
+    serve("/z", x -> redirect(x, location));
+    serve("/file", x -> {
+      queries.add(x.getRequestURI().getRawQuery());
+      ranged(x);
+    });
+
+    assertArrayEquals(BODY, Files.readAllBytes(fetch(NEVER)));
+    assertEquals(Arrays.asList(query), queries);
+  }
+
   @Test
   void a_redirect_to_plain_http_is_refused_without_a_test_address() throws Exception {
     String target = address("/other").toString();

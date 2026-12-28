@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 Suhayb. Part of Sunroom, a GPU photo renderer for Sweet Home 3D.
 // P3-6 spike S1 and S2: the plugin's own Download against a real GitHub release asset. Throwaway; see README.md.
 // In the plugin's package because PinnedZip's constructor is package-private.

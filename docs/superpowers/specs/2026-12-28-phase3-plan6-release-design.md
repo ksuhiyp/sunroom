@@ -1,6 +1,6 @@
 # Phase 3 Plan 6 (P3-6): Release — design
 
-Date: 28 Dec 2026. Status: **for Suhayb's review** (builder check done, §8). Roadmap plan P3-6 (`docs/roadmap.html`), size M, target
+Date: 28 Dec 2026. Status: **approved by Suhayb on 28 Dec 2026** (builder check §8). Roadmap plan P3-6 (`docs/roadmap.html`), size M, target
 2027-W01, the last plan of Phase 3's budget; the gate follows it. Parent design:
 `docs/superpowers/specs/2026-12-17-phase3-ship-locally-design.md` (§2 Licences, Listing, Source, Git identity, Public
 repo; §4 item 6; §5 R1, R8, R9; §6 P3-6; §7). Backlog: BL-099, BL-202, BL-205, BL-237, BL-243.

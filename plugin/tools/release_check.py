@@ -17,6 +17,7 @@ forbidden strings (one per line) come from a file outside the repository and are
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -31,6 +32,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -59,7 +61,9 @@ _PLACEHOLDER_START = ("<", "%", "$", "{", "~", "\u2026")
 _EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 ALLOWED_EMAILS = ("ksuhiyp@gmail.com", "suhaybapps@gmail.com", "noreply@anthropic.com")
 ALLOWED_DOMAINS = ("example.com", "example.invalid")
-_NESTED = (".zip", ".sh3p", ".jar", ".whl")
+_ZIP_NAMES = (".zip", ".sh3p", ".sh3d", ".jar", ".whl", ".npz", ".xlsx", ".docx")
+MAX_DEPTH = 5  # archives inside archives
+MAX_INFLATED = 1 << 30  # bytes unpacked from one file or object; the largest renderer zip holds 561 MB
 _FENCE = re.compile(r"^(```|~~~)[^\n]*\n(.*?)^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 _LINK = re.compile(r"\]\(\s*<?([^)\s>]+)|^\s{0,3}\[[^\]]+\]:\s+<?([^\s>]+)|(?:href|src)=\"([^\"]+)\"", re.MULTILINE)
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -118,7 +122,8 @@ def load_forbidden(path: Path) -> list[str]:
     strings = [line.strip() for line in lines if line.strip()]
     if not strings:
         raise ToolMissing(f"the forbidden file is empty: {path}")
-    return strings
+    # "@domain" also stands for the domain in a URL or a host name
+    return strings + [one[1:] for one in strings if one.startswith("@") and len(one) > 1]
 
 
 def load_allow(path: Path) -> dict:
@@ -156,15 +161,58 @@ def _lines(data: bytes, pattern: re.Pattern):
             yield number, match
 
 
+def _walk(place: str, data: bytes, problems: list[str], left: list[int] | None = None, depth: int = 0):
+    """(place, bytes) of a file and of everything packed in it: zip members, zip comments and gzip streams, nested
+    ones too, known by their first bytes or their name. What cannot be unpacked in full goes into problems: a check
+    never passes on what it could not read."""
+    yield place, data
+    packed = data.startswith(b"\x1f\x8b")
+    if not (packed or data.startswith(b"PK\x03\x04") or place.lower().endswith(_ZIP_NAMES)):
+        return
+    if depth >= MAX_DEPTH:
+        problems.append(f"not unpacked, more than {MAX_DEPTH} archives deep: {place}")
+        return
+    left = [MAX_INFLATED] if left is None else left
+
+    def inflate(stream, name: str) -> bytes | None:
+        content = stream.read(left[0] + 1)
+        if len(content) > left[0]:
+            problems.append(f"not unpacked, more than {MAX_INFLATED} bytes unpacked: {name}")
+            left[0] = 0
+            return None
+        left[0] -= len(content)
+        return content
+
+    try:
+        if packed:
+            content = inflate(gzip.GzipFile(fileobj=io.BytesIO(data)), place)
+            if content is not None:
+                yield from _walk(f"{place}!gzip", content, problems, left, depth + 1)
+            return
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if archive.comment:
+                yield f"{place} (zip comment)", archive.comment
+            for member in archive.infolist():
+                name = f"{place}!{member.filename}"
+                with archive.open(member) as stream:
+                    content = inflate(stream, name)
+                if content is None:
+                    return
+                yield from _walk(name, content, problems, left, depth + 1)
+    except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError, NotImplementedError) as error:
+        problems.append(f"not unpacked ({type(error).__name__}): {place}")
+
+
 def check_personal_paths(repo: Repo, allow: dict) -> list[str]:
     allowed = {row["name"].casefold() for row in allow["names"]}
     findings = []
-    for path, data in repo.tracked().items():
-        for number, match in _lines(path.encode("utf-8", "surrogateescape") + b"\n" + data, _PERSONAL):
-            name = match.group(1).decode("utf-8", "replace").rstrip(".>}")
-            if not name or name.startswith(_PLACEHOLDER_START) or name.casefold() in allowed:
-                continue
-            findings.append(f"{path}:{number - 1}: {match.group(0).decode('utf-8', 'replace')}")
+    for path, content in repo.tracked().items():
+        for place, data in _walk(path, content, findings):
+            for number, match in _lines(place.encode("utf-8", "surrogateescape") + b"\n" + data, _PERSONAL):
+                name = match.group(1).decode("utf-8", "replace").rstrip(".>}")
+                if not name or name.startswith(_PLACEHOLDER_START) or name.casefold() in allowed:
+                    continue
+                findings.append(f"{place}:{number - 1}: {match.group(0).decode('utf-8', 'replace')}")
     return findings
 
 
@@ -172,16 +220,17 @@ def check_emails(repo: Repo, allow: dict) -> list[str]:
     allowed = {one.casefold() for one in ALLOWED_EMAILS} | {row["email"].casefold() for row in allow["emails"]}
     paths = [row["path"] for row in allow["email_paths"]]
     findings = []
-    for path, data in repo.tracked().items():
+    for path, content in repo.tracked().items():
         if any(path.startswith(one) if one.endswith("/") else path == one for one in paths):
             continue
-        for number, match in _lines(data, _EMAIL):
-            address = match.group(0).decode()
-            domain = address.rsplit("@", 1)[1].casefold()
-            if address.casefold() in allowed or any(domain == one or domain.endswith("." + one)
-                                                    for one in ALLOWED_DOMAINS):
-                continue
-            findings.append(f"{path}:{number}: {address}")
+        for place, data in _walk(path, content, findings):
+            for number, match in _lines(data, _EMAIL):
+                address = match.group(0).decode()
+                domain = address.rsplit("@", 1)[1].casefold()
+                if address.casefold() in allowed or any(domain == one or domain.endswith("." + one)
+                                                        for one in ALLOWED_DOMAINS):
+                    continue
+                findings.append(f"{place}:{number}: {address}")
     return findings
 
 
@@ -196,29 +245,15 @@ def check_forbidden_history(repo: Repo, forbidden: list[str]) -> list[str]:
     for line in repo.git("rev-list", "--objects", "--all").decode("utf-8", "replace").splitlines():
         one, _, path = line.partition(" ")
         places.setdefault(one, path)
-    for one, kind, data in repo.objects(list(places)):
-        if _holds(data, needles):
-            where = f" ({places[one]})" if places[one] else ""
-            findings.append(f"forbidden string in {kind} {one}{where}")
+    for one, kind, content in repo.objects(list(places)):
+        where = f"{kind} {one} ({places[one]})" if places[one] else f"{kind} {one}"
+        # the path is the walk's name, so that an archive is known by its ending too
+        for place, data in _walk(places[one], content, findings):
+            if _holds(data, needles) or _holds(place.encode("utf-8", "replace"), needles):
+                findings.append(f"forbidden string in {where}{place[len(places[one]):]}")
     if _holds(repo.git("for-each-ref", "--format=%(refname)"), needles):
         findings.append("forbidden string in a ref's name")
     return findings
-
-
-def _scan_member(place: str, data: bytes, needles: list[bytes], findings: list[str]) -> None:
-    """A file, and when it is a zip each of its members, nested ones too."""
-    if _holds(data, needles) or _holds(place.encode("utf-8", "replace"), needles):
-        findings.append(f"forbidden string in {place}")
-    if not place.lower().endswith(_NESTED):
-        return
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if _holds(archive.comment, needles):
-                findings.append(f"forbidden string in the zip comment of {place}")
-            for member in archive.infolist():
-                _scan_member(f"{place}!{member.filename}", archive.read(member), needles, findings)
-    except zipfile.BadZipFile:
-        findings.append(f"not a readable zip: {place}")
 
 
 def check_forbidden_assets(assets: Path, forbidden: list[str]) -> list[str]:
@@ -227,7 +262,9 @@ def check_forbidden_assets(assets: Path, forbidden: list[str]) -> list[str]:
     if not files:
         return [f"no asset in {assets}"]
     for path in files:
-        _scan_member(path.relative_to(assets).as_posix(), path.read_bytes(), needles, findings)
+        for place, data in _walk(path.relative_to(assets).as_posix(), path.read_bytes(), findings):
+            if _holds(data, needles) or _holds(place.encode("utf-8", "replace"), needles):
+                findings.append(f"forbidden string in {place}")
     return findings
 
 
@@ -286,12 +323,19 @@ def check_secrets(repo: Repo, allow: dict, gitleaks: Callable[[str, Path], list[
 def run_reuse(root: Path) -> list[str]:
     if shutil.which("uvx") is None:
         raise ToolMissing("uvx is not on PATH: REUSE cannot be run")
-    done = subprocess.run(["uvx", REUSE, "lint"], cwd=root, capture_output=True, text=True)
-    if done.returncode == 0:
-        return []
-    if done.returncode != 1:
-        raise ToolMissing(f"reuse lint failed with {done.returncode}: {done.stderr.strip()[-500:]}")
-    return done.stdout.strip().splitlines()
+    done = subprocess.run(["uvx", REUSE, "lint", "--json"], cwd=root, capture_output=True, text=True)
+    # exit 1 also means that uvx could not fetch REUSE or that REUSE crashed: only its report says what it found
+    try:
+        report = json.loads(done.stdout)
+        compliant = report["summary"]["compliant"]
+        if compliant is True and done.returncode == 0:
+            return []
+        if compliant is False:
+            found = [f"{rule}: {one}" for rule, items in report["non_compliant"].items() for one in items]
+            return found or ["reuse lint: not compliant"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    raise ToolMissing(f"reuse lint gave no usable report (exit {done.returncode}): {done.stderr.strip()[-500:]}")
 
 
 def check_links(repo: Repo) -> list[str]:

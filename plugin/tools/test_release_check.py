@@ -4,7 +4,9 @@
 
 Every name, address and forbidden string here is invented. Paths and addresses are put together at run time, so that
 this file holds nothing its own scan would find."""
+import gzip
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -77,9 +79,9 @@ def make_zip(path: Path, members: dict[str, str | bytes]) -> Path:
     f"/mnt/c/Users/{NAME.lower()}",
     f"/home/{NAME.lower()}/x",
     f"/home/{NAME.upper()}/x",
-    rf"\\wsl.localhost\Arch\home\{NAME.lower()}",
-    rf"\\\\wsl.localhost\\Arch\\home\\{NAME.lower()}\\repos",
-    rf"\\wsl$\Arch\home\{NAME.lower()}",
+    rf"\\wsl.localhost\Distroid\home\{NAME.lower()}",
+    rf"\\\\wsl.localhost\\Distroid\\home\\{NAME.lower()}\\repos",
+    rf"\\wsl$\Distroid\home\{NAME.lower()}",
     f"~/.claude/projects/-home-{NAME.lower()}-repos-x/memory",
     rf'"log": "a\n/home/{NAME.lower()}/x"',
     rf'"log": "a\nC:\\Users\\{NAME}"',
@@ -186,6 +188,90 @@ def test_an_empty_assets_folder_does_not_pass(tmp_path):
     assert rc.check_forbidden_assets(tmp_path / "assets", [WORK_DOMAIN])
 
 
+def committed_then_deleted(root: Path, name: str, data: bytes) -> str:
+    commit(root, {name: data})
+    blob = git(root, "rev-parse", f"HEAD:{name}")
+    commit(root, {name: None, "other.txt": "fine\n"})
+    return blob
+
+
+def deflated(member: str, text: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(member, text * 20)
+    assert text.encode() not in buffer.getvalue()
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("name", ["book.xlsx", "renamed.bin"])
+def test_the_forbidden_string_in_a_deleted_workbooks_deflated_member_is_found(tmp_path, name):
+    blob = committed_then_deleted(tmp_path / "r", name, deflated("xl/workbook.xml", f"<p>{WORK_DOMAIN}</p>"))
+    findings = rc.check_forbidden_history(rc.Repo(tmp_path / "r"), [WORK_DOMAIN])
+    assert any(blob in one and "xl/workbook.xml" in one for one in findings), findings
+
+
+def test_the_forbidden_string_in_a_gzip_blob_is_found(tmp_path):
+    data = gzip.compress(f"log {WORK_DOMAIN}\n".encode() * 20)
+    assert WORK_DOMAIN.encode() not in data
+    blob = committed_then_deleted(tmp_path / "r", "run.log.gz", data)
+    findings = rc.check_forbidden_history(rc.Repo(tmp_path / "r"), [WORK_DOMAIN])
+    assert any(blob in one for one in findings), findings
+
+
+def test_a_personal_path_or_email_inside_a_zip_member_is_found(tmp_path):
+    stray = "someone" + "@" + "elsewhere.test"
+    commit(tmp_path / "r", {"a.xlsx": deflated("xl/workbook.xml", f"/home/{NAME}/x {stray}\n")})
+    paths = rc.check_personal_paths(rc.Repo(tmp_path / "r"), ALLOW)
+    assert paths and paths[0].startswith("a.xlsx!xl/workbook.xml:1: "), paths
+    emails = rc.check_emails(rc.Repo(tmp_path / "r"), ALLOW)
+    assert emails and emails[0] == f"a.xlsx!xl/workbook.xml:1: {stray}", emails
+
+
+@pytest.mark.parametrize("limit, value", [("MAX_INFLATED", 100), ("MAX_DEPTH", 0)])
+def test_what_is_too_big_or_deep_to_unpack_fails_the_check(tmp_path, monkeypatch, limit, value):
+    commit(tmp_path / "r", {"a.zip": deflated("x", "harmless text "), "b.gz": gzip.compress(b"0" * 1000)})
+    monkeypatch.setattr(rc, limit, value)
+    repo = rc.Repo(tmp_path / "r")
+    for findings in (rc.check_forbidden_history(repo, [WORK_DOMAIN]), rc.check_personal_paths(repo, ALLOW),
+                     rc.check_emails(repo, ALLOW)):
+        assert any("not unpacked" in one and "a.zip" in one for one in findings), findings
+
+
+def test_a_broken_archive_fails_the_check(tmp_path):
+    commit(tmp_path / "r", {"a.zip": b"PK\x03\x04 cut short", "b.gz": b"\x1f\x8b cut"})
+    findings = rc.check_forbidden_history(rc.Repo(tmp_path / "r"), [WORK_DOMAIN])
+    assert len(findings) == 2 and all("not unpacked" in one for one in findings), findings
+
+
+def test_an_at_domain_entry_also_finds_the_bare_domain(tmp_path):
+    path = tmp_path / "forbidden.txt"
+    path.write_text(f"{WORK_ADDRESS}\n@{WORK_DOMAIN}\n")
+    commit(tmp_path / "r", {"a.md": f"https://x.{WORK_DOMAIN}/\n"})
+    findings = rc.check_forbidden_history(rc.Repo(tmp_path / "r"), rc.load_forbidden(path))
+    assert findings and not any(WORK_DOMAIN in one for one in findings), findings
+
+
+# --- reuse -------------------------------------------------------------------------------------------------------
+
+def reuse_answers(monkeypatch, code: int, stdout: str):
+    monkeypatch.setattr(rc.shutil, "which", lambda name: name)
+    monkeypatch.setattr(rc.subprocess, "run",
+                        lambda args, **kwargs: subprocess.CompletedProcess(args, code, stdout, "why"))
+
+
+def test_reuse_is_judged_by_its_json_report(tmp_path, monkeypatch):
+    reuse_answers(monkeypatch, 0, json.dumps({"summary": {"compliant": True}, "non_compliant": {}}))
+    assert rc.run_reuse(tmp_path) == []
+    report = {"summary": {"compliant": False}, "non_compliant": {"missing_licensing_info": ["a.py"]}}
+    reuse_answers(monkeypatch, 1, json.dumps(report))
+    assert rc.run_reuse(tmp_path) == ["missing_licensing_info: a.py"]
+    for code, stdout in ((1, ""), (0, ""), (1, "Traceback (most recent call last):"), (1, "{}"),
+                         (1, json.dumps({"summary": {"compliant": True}}))):
+        reuse_answers(monkeypatch, code, stdout)
+        with pytest.raises(rc.ToolMissing):
+            rc.run_reuse(tmp_path)
+
+
 # --- secrets -----------------------------------------------------------------------------------------------------
 
 def fake_gitleaks(**reports):
@@ -228,7 +314,6 @@ def test_ensure_gitleaks_refuses_another_hash(tmp_path):
 
 
 def test_ensure_gitleaks_unpacks_the_pinned_tarball(tmp_path, monkeypatch):
-    import io
     import tarfile
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:

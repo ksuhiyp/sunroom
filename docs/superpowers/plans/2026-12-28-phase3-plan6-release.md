@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** draft for Suhayb's review, 28 Dec 2026.
+**Status:** approved by Suhayb on 28 Dec 2026, with the "Terms for NVRTC" wording as written; subagent-driven on branch `p3-6-release`.
 
 **Goal:** Make the repo fit to be public and publish v0.9.0 as a quiet GitHub pre-release for the gate. In order:
 
@@ -66,7 +66,7 @@ the spec's. Executors read both.
   - `\\wsl.localhost\Arch\home\suhayb\repos\sh3d` → `<repo>`.
 
   Invented test names stay: `Alice`, `Al`, `ABCDEF`, `Name`, `x`.
-- **The "Terms for NVRTC" clause, verbatim.** Suhayb approves this wording with the plan. Any change made after that
+- **The "Terms for NVRTC" clause, verbatim.** Suhayb approved this wording with the plan on 28 Dec 2026. Any change made after that
   needs Suhayb's OK before Task 12 builds the zips. It lives in `render-core/notices/nvrtc-terms.txt`, and is copied
   byte for byte into each zip's notices and the README's licence section:
 

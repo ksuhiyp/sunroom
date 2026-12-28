@@ -218,7 +218,7 @@ public final class SupportWindow extends JDialog {
   private JPanel layOut() {
     JPanel content = new JPanel(new GridBagLayout());
     content.setBorder(new EmptyBorder(BORDER, BORDER, BORDER, BORDER));
-    JTextArea intro = new JTextArea(text(Key.INTRO));
+    JTextArea intro = new JTextArea(text(Key.INTRO) + "\n" + text(Key.NOT_HIDDEN) + "\n" + text(Key.HOLDS));
     intro.setColumns(COLUMNS);
     intro.setEditable(false);
     intro.setLineWrap(true);
@@ -536,6 +536,8 @@ public final class SupportWindow extends JDialog {
 
     static final String TITLE = add("support.title");
     static final String INTRO = add("support.intro");
+    static final String NOT_HIDDEN = add("support.notHidden");
+    static final String HOLDS = add("support.holds");
     static final String LAST_JOB = add("support.lastJob");
     static final String LAST_JOB_NO_TIME = add("support.lastJobNoTime");
     static final String NO_JOB = add("support.noJob");

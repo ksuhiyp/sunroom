@@ -29,6 +29,12 @@ class PackageTextsTest {
   }
 
   @Test
+  void theSupportWindowSaysWhatIsNotHidden() {   // BL-202
+    assertEquals("Your user name is hidden too, unless it is shorter than 3 letters. The names of your homes and of "
+        + "other folders are not hidden.", LABELS.getString("GPU_PHOTO.support.notHidden"));
+  }
+
+  @Test
   void wontStartSaysWhereToSendTheSupportFile() {
     String wontStart = LABELS.getString("RENDERER_SETUP.wontStart");
 

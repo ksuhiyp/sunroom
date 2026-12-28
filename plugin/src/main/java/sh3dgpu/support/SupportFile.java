@@ -24,9 +24,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -50,7 +53,7 @@ import sh3dgpu.sidecar.RendererClient;
  * <li>with the images ticked, {@code last-job/final.png} and {@code last-job/preview.png}.
  * </ul>
  * The user's home folder is replaced by {@code ~} in every {@code .txt}, {@code .log} and {@code .json} entry
- * ({@link #redact}). A machine with none of the files still gets a zip. The last job is the newest marked job folder of
+ * and the user's name by {@code <user>} ({@link #redact}). A machine with none of the files still gets a zip. The last job is the newest marked job folder of
  * any home or session ({@link JobFolders#newest}) unless {@link Inputs#withLastJob} pins another; the scene's
  * {@code .glb} is the one its JSON names, never a path out of the job folder, and no link is followed to a file.
  *
@@ -67,6 +70,15 @@ public final class SupportFile {
   private static final Pattern JOB_NAME = Pattern.compile("(.+)-(\\d{8}-\\d{6})(?:-\\d+)?");
   private static final DateTimeFormatter JOB_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
   private static final String HOME_MARK = "~";
+  private static final String NAME_MARK = "<user>";
+  /** A user name shorter than this is not hidden on its own. */
+  private static final int NAME_LETTERS_MIN = 3;
+  /** The ways Windows may read a folder's name into a short name ({@link #shortNames}). */
+  private static final List<UnaryOperator<String>> SHORT_NAME_READINGS = Arrays.<UnaryOperator<String>>asList(
+      name -> name.replaceAll("[^A-Za-z0-9]", ""),
+      name -> name.replaceAll("[^\\p{L}\\p{N}]", ""),
+      name -> name.replaceAll("[ .]", "").replaceAll("[+,;=\\[\\]]", "_"),
+      name -> name.replaceAll("[ .]", "").replaceAll("[+,;=\\[\\]]|[^\\x00-\\x7F]", "_"));
   private static final String JOB_FOLDER = "last-job/";
   private static final String SCENE_SUFFIX = ".sh3d_render.json";
   private static final String GLB_SUFFIX = ".glb";
@@ -99,6 +111,7 @@ public final class SupportFile {
     private final Path logsRoot;
     private final Path jobsRoot;
     private final String userHome;
+    private final String userName;
     private final Map<String, String> about;
     private final NvidiaSmi nvidiaSmi;
     private final boolean scene;
@@ -114,19 +127,24 @@ public final class SupportFile {
      * @param logsRoot Sunroom's {@code logs} folder, holding {@code renderer-stderr.log} and {@code plugin.log}
      * @param jobsRoot the jobs folder
      * @param userHome the user's home folder ({@code user.home}), replaced by {@code ~}; null or empty for none
+     * @param userName the user's name ({@code user.name}), replaced by {@code <user>} where it stands alone; null or
+     *     blank for none
      * @param about the lines of {@code about.txt}, {@code key: value}, in this map's order
      * @param nvidiaSmi what to run for {@code nvidia-smi.txt}: {@link #systemNvidiaSmi()}, or a fake
      */
-    public Inputs(Path logsRoot, Path jobsRoot, String userHome, Map<String, String> about, NvidiaSmi nvidiaSmi) {
-      this(logsRoot, jobsRoot, userHome, new LinkedHashMap<String, String>(about), nvidiaSmi, false, false, false,
+    public Inputs(Path logsRoot, Path jobsRoot, String userHome, String userName, Map<String, String> about,
+        NvidiaSmi nvidiaSmi) {
+      this(logsRoot, jobsRoot, userHome, userName, new LinkedHashMap<String, String>(about), nvidiaSmi, false, false, false,
           null);
     }
 
-    private Inputs(Path logsRoot, Path jobsRoot, String userHome, Map<String, String> about, NvidiaSmi nvidiaSmi,
+    private Inputs(Path logsRoot, Path jobsRoot, String userHome, String userName, Map<String, String> about,
+        NvidiaSmi nvidiaSmi,
         boolean scene, boolean images, boolean pinned, Path pinnedJob) {
       this.logsRoot = logsRoot;
       this.jobsRoot = jobsRoot;
       this.userHome = userHome;
+      this.userName = userName;
       this.about = about;
       this.nvidiaSmi = nvidiaSmi;
       this.scene = scene;
@@ -137,17 +155,17 @@ public final class SupportFile {
 
     /** These inputs with the last job's scene (its JSON and {@code .glb}, the home's geometry) added or not. */
     public Inputs withScene(boolean add) {
-      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, add, images, pinned, pinnedJob);
+      return new Inputs(logsRoot, jobsRoot, userHome, userName, about, nvidiaSmi, add, images, pinned, pinnedJob);
     }
 
     /** These inputs with the last job's two images added or not. */
     public Inputs withImages(boolean add) {
-      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, scene, add, pinned, pinnedJob);
+      return new Inputs(logsRoot, jobsRoot, userHome, userName, about, nvidiaSmi, scene, add, pinned, pinnedJob);
     }
 
     /** These inputs with other lines in {@code about.txt}: {@code key: value}, in {@code lines}' order. */
     public Inputs withAbout(Map<String, String> lines) {
-      return new Inputs(logsRoot, jobsRoot, userHome, new LinkedHashMap<String, String>(lines), nvidiaSmi, scene,
+      return new Inputs(logsRoot, jobsRoot, userHome, userName, new LinkedHashMap<String, String>(lines), nvidiaSmi, scene,
           images, pinned, pinnedJob);
     }
 
@@ -158,7 +176,7 @@ public final class SupportFile {
      * job as it is now stays {@link SupportFile#newestJob}'s to find.
      */
     public Inputs withLastJob(Path job) {
-      return new Inputs(logsRoot, jobsRoot, userHome, about, nvidiaSmi, scene, images, true, job);
+      return new Inputs(logsRoot, jobsRoot, userHome, userName, about, nvidiaSmi, scene, images, true, job);
     }
   }
 
@@ -289,7 +307,8 @@ public final class SupportFile {
     for (Map.Entry<String, Path> part : plan.files.entrySet()) {
       if (isText(part.getKey())) {
         try {
-          texts.put(part.getKey(), redactedBytes(part.getKey(), part.getValue(), inputs.userHome));
+          texts.put(part.getKey(), redactedBytes(part.getKey(), part.getValue(), inputs.userHome,
+              inputs.userName));
         } catch (IOException | RuntimeException unreadable) {
           plan.missing.add(part.getKey() + " (" + PluginLog.describe(unreadable) + ")");
         }
@@ -301,8 +320,8 @@ public final class SupportFile {
     try {
       try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)),
           StandardCharsets.UTF_8)) {
-        putText(out, ABOUT, about(inputs, plan), inputs.userHome);
-        putText(out, NVIDIA_SMI, smi, inputs.userHome);
+        putText(out, ABOUT, about(inputs, plan), inputs.userHome, inputs.userName);
+        putText(out, NVIDIA_SMI, smi, inputs.userHome, inputs.userName);
         for (Map.Entry<String, Path> part : plan.files.entrySet()) {
           String name = part.getKey();
           if (!isText(name)) {
@@ -328,14 +347,26 @@ public final class SupportFile {
   }
 
   /**
-   * {@code text} with the user's home folder replaced by {@code ~}, wherever it is written: with {@code \}, {@code /}
-   * or JSON's {@code \\} between the folder names, in any case, and with a space as {@code %20} (a {@code file:} URI).
-   * A folder whose name only starts like the home's ({@code C:\Users\Alice} for the home {@code C:\Users\Al}) is
-   * another folder and stays. A null, empty or root {@code userHome} hides nothing.
+   * {@code text} with the user's home folder replaced by {@code ~}, and then the user's name, where it stands alone, by
+   * {@code <user>}; in any case.
+   *
+   * <p>The home is found with {@code \}, {@code /}, JSON's {@code \\} or a URL's {@code %5C} or {@code %2F} between the
+   * folder names; with its drive as {@code C:}, {@code C%3A}, WSL's {@code /mnt/c} or left out; with a space as
+   * {@code %20} or {@code +} and other characters percent-encoded or JSON-escaped; and with its last folder as a
+   * Windows 8.3 short name ({@code JHNSMI~1}). The hashed short names Windows makes after many collisions
+   * ({@code JH1A2B~1}) cannot be derived from the name and stay. A folder whose name only starts like the home's
+   * ({@code C:\Users\Alice} for the home {@code C:\Users\Al}) is another folder and stays. A null, empty or root
+   * {@code userHome} hides nothing.
+   *
+   * <p>The name is hidden only as a whole word (no letter or digit beside it, a JSON or URL escape aside), and only when
+   * it has {@link #NAME_LETTERS_MIN} characters or more: a shorter one is part of too much else. A null or blank
+   * {@code userName} hides nothing.
    */
-  public static String redact(String text, String userHome) {
+  public static String redact(String text, String userHome, String userName) {
     Pattern home = homePattern(userHome);
-    return home == null ? text : home.matcher(text).replaceAll(Matcher.quoteReplacement(HOME_MARK));
+    String hidden = home == null ? text : home.matcher(text).replaceAll(Matcher.quoteReplacement(HOME_MARK));
+    Pattern name = namePattern(userName);
+    return name == null ? hidden : name.matcher(hidden).replaceAll(Matcher.quoteReplacement(NAME_MARK));
   }
 
   private static Pattern homePattern(String userHome) {
@@ -352,19 +383,113 @@ public final class SupportFile {
     if (folders.isEmpty()) {
       return null;
     }
-    String separator = "[\\\\/]+";
-    StringBuilder regex = new StringBuilder(home.startsWith("\\") || home.startsWith("/") ? separator : "");
-    for (int i = 0; i < folders.size(); i++) {
-      if (i > 0) {
+    String separator = "(?:[\\\\/]|%5C|%2F)+";
+    StringBuilder regex = new StringBuilder();
+    int first = 0;
+    if (folders.size() > 1 && folders.get(0).matches("[A-Za-z]:")) {
+      String drive = folders.get(0).substring(0, 1);
+      regex.append("(?:").append(separator).append("mnt").append(separator).append(drive)
+          .append('|').append(drive).append("(?::|%3A))?").append(separator);
+      first = 1;
+    } else if (home.startsWith("\\") || home.startsWith("/")) {
+      regex.append(separator);
+    }
+    for (int i = first; i < folders.size(); i++) {
+      if (i > first) {
         regex.append(separator);
       }
-      String[] words = folders.get(i).split(" ", -1);
-      for (int w = 0; w < words.length; w++) {
-        regex.append(w > 0 ? "(?: |%20)" : "").append(Pattern.quote(words[w]));
+      if (i < folders.size() - 1) {
+        regex.append(spellings(folders.get(i)));
+      } else {
+        regex.append("(?:").append(spellings(folders.get(i)));
+        for (String shortName : shortNames(folders.get(i))) {
+          regex.append('|').append(shortName);
+        }
+        regex.append(')');
       }
     }
     regex.append("(?![\\p{L}\\p{N}_-])"); // not the first letters of another folder's name
     return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  }
+
+  private static Pattern namePattern(String userName) {
+    if (userName == null) {
+      return null;
+    }
+    String name = userName.trim();
+    if (name.codePointCount(0, name.length()) < NAME_LETTERS_MIN) {
+      return null;
+    }
+    // Before it: no letter or digit, unless they end an escape (\n, %5C).
+    return Pattern.compile("(?:(?<![\\p{L}\\p{N}])|(?<=\\\\[bfnrt])|(?<=%[0-9A-F]{2}))" + spellings(name)
+        + "(?![\\p{L}\\p{N}])", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  }
+
+  /**
+   * A regex for {@code name} as a text may write it: each character as itself, percent-encoded (its UTF-8 bytes) or
+   * JSON-escaped, and a space also as {@code +}. For a case-insensitive pattern, which does not reach inside an encoded
+   * form, so both cases of a letter are listed.
+   */
+  private static String spellings(String name) {
+    StringBuilder regex = new StringBuilder();
+    for (int at = 0; at < name.length(); at += Character.charCount(name.codePointAt(at))) {
+      int code = name.codePointAt(at);
+      if (code < 128 && Character.isLetterOrDigit(code)) {
+        regex.append((char) code);
+        continue;
+      }
+      Set<String> forms = new LinkedHashSet<String>();
+      for (int cased : new int[] {code, Character.toLowerCase(code), Character.toUpperCase(code)}) {
+        String character = new String(Character.toChars(cased));
+        forms.add(Pattern.quote(character));
+        StringBuilder percent = new StringBuilder();
+        for (byte b : character.getBytes(StandardCharsets.UTF_8)) {
+          percent.append(String.format(Locale.ROOT, "%%%02X", b & 0xFF));
+        }
+        forms.add(percent.toString());
+        StringBuilder json = new StringBuilder();
+        for (char unit : character.toCharArray()) {
+          json.append(String.format(Locale.ROOT, "\\\\+u%04x", (int) unit));
+        }
+        forms.add(json.toString());
+      }
+      if (code == ' ') {
+        forms.add("\\+");
+      }
+      regex.append("(?:").append(String.join("|", forms)).append(')');
+    }
+    return regex.toString();
+  }
+
+  /**
+   * Regexes for the 8.3 short names Windows may give the folder {@code name}: its first six characters, then {@code ~}
+   * and a digit. Which characters count depends on the volume and its OEM code page, so each reading is listed: ASCII
+   * letters and digits only; any letter or digit; the other characters kept, with {@code _} for those a short name
+   * cannot hold, among them or not a letter that is not ASCII. A name with a dot also gives the form with an extension
+   * ({@code JOHN~1.SMI}).
+   */
+  private static Set<String> shortNames(String name) {
+    Set<String> names = new LinkedHashSet<String>();
+    int dot = name.lastIndexOf('.');
+    for (UnaryOperator<String> reading : SHORT_NAME_READINGS) {
+      addShortName(names, reading.apply(name), "");
+      if (dot > 0) {
+        addShortName(names, reading.apply(name.substring(0, dot)), reading.apply(name.substring(dot + 1)));
+      }
+    }
+    return names;
+  }
+
+  private static void addShortName(Set<String> names, String stem, String extension) {
+    if (!stem.isEmpty()) {
+      names.add(spellings(firstCharacters(stem, 6)) + "~[1-9]"
+          + (extension.isEmpty() ? "" : "\\." + spellings(firstCharacters(extension, 3))));
+    }
+  }
+
+  private static String firstCharacters(String text, int count) {
+    int length = Math.min(count, text.codePointCount(0, text.length()));
+    return text.substring(0, text.offsetByCodePoints(0, length));
   }
 
   // ---- what goes in ----
@@ -496,9 +621,10 @@ public final class SupportFile {
   }
 
   /** A text part, redacted; a {@code .log} only by its last {@link #LOG_TAIL_BYTES}. */
-  private static byte[] redactedBytes(String entry, Path file, String userHome) throws IOException {
+  private static byte[] redactedBytes(String entry, Path file, String userHome,
+      String userName) throws IOException {
     byte[] bytes = entry.endsWith(".log") ? tail(file) : Files.readAllBytes(file);
-    return redact(new String(bytes, StandardCharsets.UTF_8), userHome).getBytes(StandardCharsets.UTF_8);
+    return redact(new String(bytes, StandardCharsets.UTF_8), userHome, userName).getBytes(StandardCharsets.UTF_8);
   }
 
   /**
@@ -523,8 +649,9 @@ public final class SupportFile {
     }
   }
 
-  private static void putText(ZipOutputStream out, String name, String text, String userHome) throws IOException {
-    putBytes(out, name, redact(text, userHome).getBytes(StandardCharsets.UTF_8));
+  private static void putText(ZipOutputStream out, String name, String text, String userHome, String userName)
+      throws IOException {
+    putBytes(out, name, redact(text, userHome, userName).getBytes(StandardCharsets.UTF_8));
   }
 
   private static void putBytes(ZipOutputStream out, String name, byte[] bytes) throws IOException {

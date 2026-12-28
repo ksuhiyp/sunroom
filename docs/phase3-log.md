@@ -1968,3 +1968,21 @@ or in **PowerShell**:
 Rename-Item "$env:LOCALAPPDATA\Sunroom\renderer.set-aside" renderer
 ```
 
+## P3-6: release
+
+### Spike
+
+28 Dec 2026. How to run each check again, and the full figures: `docs/audit/p3-6-spike/README.md`. Nothing was
+installed, no Sunroom folder or kernel cache was touched, and the downloads and the scratch clone were deleted.
+
+**S1 and S2, the real download from GitHub: both Javas verify it.** `sh3dgpu.install.Download` fetched the pinned
+python-build-standalone archive (35,356,674 bytes) and checked its SHA-256: in SH3D's Windows Java (11.0.18) in
+11.20 s, and in the Linux 7.5 bundle's (1.8.0_202, headless, WSL) in 13.39 s. No exception. The redirect goes from
+`github.com` to `release-assets.githubusercontent.com`. BL-243's risk did not show for this asset; Sunroom's own
+release asset is still to be fetched once the repo is public.
+
+**S3, the rewrite's dry run (`git-filter-repo` 2.47.0): all five checks pass.** 865 commits before and after; the 865
+trees identical; `ksuhiyp@gmail.com` the only address left (656 commits changed, names kept); 23 message lines changed,
+each only in commit hashes; the commit map has 865 entries. No replace refs are left or added (the default is
+`delete-no-add`), so old ids do not resolve afterwards. For Task 2: tracked files cite old hashes (440 mentions in 47
+files), which the rewrite does not change.

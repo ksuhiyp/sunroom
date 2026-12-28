@@ -5,6 +5,7 @@ wheel, every native library and every library compiled into pyluxcore, carries t
 unknown library or a wheel without a licence fails the build. Small fake renderer trees under tmp_path."""
 import hashlib
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -17,6 +18,7 @@ import build_zips  # noqa: E402
 import notices  # noqa: E402
 
 REPO_NOTICES = Path(__file__).resolve().parents[1] / "notices"
+DIST = Path(__file__).resolve().parents[1] / "dist"
 SITE = {"windows-x64": "python/Lib/site-packages", "linux-x86_64": "python/lib/python3.13/site-packages"}
 TERMS = b"Terms for NVRTC\n\nUse NVRTC only as part of this renderer.\n- \"as is\".\n"
 
@@ -254,16 +256,43 @@ def test_the_repo_catalogue_is_whole():
     for row in catalogue["native"] + catalogue["linked"]:
         assert row["project"] and row["version"] and row["licence"] and row["url"], row
     assert all(row["evidence"] for row in catalogue["linked"])
+    # Apache-2.0 section 4(d): a NOTICE the work ships goes with it (OpenSubdiv's is the only one at the pinned tags)
+    opensubdiv = [row for row in catalogue["linked"] if row["project"] == "OpenSubdiv"]
+    assert [extra["text"] for extra in opensubdiv[0]["extraTexts"]] == ["opensubdiv-3.6.0-NOTICE.txt"]
+
+
+def unpack_for_notices(archive: zipfile.ZipFile, folder: Path) -> None:
+    """What render() reads of a renderer zip, unpacked under folder: the licences, every .dist-info and the files
+    with no suffix (render() reads their first bytes, to tell a program from a data file) in full, and every other
+    library as an empty file of its name (render() goes by the name). A few MB where the whole zip is 360 to 560."""
+    for member in archive.infolist():
+        name = member.filename
+        if member.is_dir() or not name.startswith("renderer/"):
+            continue
+        base = name.rsplit("/", 1)[1]
+        if "/site-packages/" not in name:
+            if base not in ("LICENSE", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt"):
+                continue
+            archive.extract(member, folder)
+        elif ".dist-info/" in name or "." not in base:
+            archive.extract(member, folder)
+        elif re.search(r"\.(dll|exe)$", base, re.IGNORECASE) or re.search(r"\.so(\.|$)", base):
+            put(folder, name, b"")
 
 
 def test_UC_23_the_built_zips_are_fully_covered(tmp_path):
-    zips = sorted((Path(__file__).resolve().parents[1] / "dist").glob("*/sunroom-renderer-*.zip"))
-    if not zips:
-        pytest.skip("no built zips in render-core/dist")
-    for one in zips:
+    """Each zip in render-core/dist that carries notices (0.15.1 and later; the zips of before Task 6 carry none and
+    are left out) holds exactly what render() makes of its own tree today, byte for byte."""
+    checked = 0
+    for one in sorted(DIST.glob("*/sunroom-renderer-*.zip")):
         platform = "windows-x64" if "windows-x64" in one.name else "linux-x86_64"
-        folder = tmp_path / one.stem
         with zipfile.ZipFile(one) as archive:
-            archive.extractall(folder)
-        data = notices.render(folder / "renderer", platform, REPO_NOTICES / "catalogue.json")
-        assert data.endswith((REPO_NOTICES / "nvrtc-terms.txt").read_bytes())
+            if "renderer/THIRD-PARTY-NOTICES.txt" not in archive.namelist():
+                continue
+            shipped = archive.read("renderer/THIRD-PARTY-NOTICES.txt")
+            unpack_for_notices(archive, tmp_path / one.stem)
+        made = notices.render(tmp_path / one.stem / "renderer", platform, REPO_NOTICES / "catalogue.json")
+        assert made == shipped, f"{one.name}: its THIRD-PARTY-NOTICES.txt is not what the catalogue makes of it"
+        checked += 1
+    if not checked:
+        pytest.skip(f"no zip in {DIST} carries renderer/THIRD-PARTY-NOTICES.txt")

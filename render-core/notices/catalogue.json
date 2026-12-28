@@ -835,7 +835,14 @@
    "note": "Pixar's Modified Apache 2.0 License (the Apache License 2.0 with a changed trademark section).",
    "text": "opensubdiv-3.6.0-LICENSE.txt",
    "sha256": "c52718780b46e8c7ea48b9ae0406061d4918761e385b6e024571a37c6d02dd95",
-   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package opensubdiv/3.6.0@luxcore/luxcore, licenses/LICENSE.txt"
+   "source": "https://github.com/LuxCoreRender/LuxCoreDeps/releases/download/v1.0.0/luxcore-deps-ubuntu-latest.zip (SHA-256 d73820dda9d34ac8fb98447dcaf93e68715c479712eeef655b6c02e6bbaad677): conan package opensubdiv/3.6.0@luxcore/luxcore, licenses/LICENSE.txt",
+   "extraTexts": [
+    {
+     "text": "opensubdiv-3.6.0-NOTICE.txt",
+     "sha256": "c9a283f0d3752b74d348a57e1d45e71cf69651ce6cbdce866983e459f6422c7c",
+     "source": "https://raw.githubusercontent.com/PixarAnimationStudios/OpenSubdiv/v3_6_0/NOTICE.txt"
+    }
+   ]
   },
   {
    "project": "libtiff",

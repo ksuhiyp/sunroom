@@ -149,7 +149,10 @@ SPDX-FileCopyrightText = "the authors named in the text"
 SPDX-License-Identifier = "LGPL-2.1-only"
 
 [[annotations]]
-path = ["render-core/notices/texts/opensubdiv-3.6.0-LICENSE.txt"]
+path = [
+  "render-core/notices/texts/opensubdiv-3.6.0-LICENSE.txt",
+  "render-core/notices/texts/opensubdiv-3.6.0-NOTICE.txt",
+]
 precedence = "override"
 SPDX-FileCopyrightText = "the authors named in the text"
 SPDX-License-Identifier = "LicenseRef-OpenSubdiv-Modified-Apache-2.0"

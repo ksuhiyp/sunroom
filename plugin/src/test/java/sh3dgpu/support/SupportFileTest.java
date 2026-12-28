@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -22,6 +23,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -439,6 +441,48 @@ class SupportFileTest {
 
     assertEquals("run by <user>\n", text(entries, RENDERER_LOG));
     assertEquals("user <user>\n", text(entries, "nvidia-smi.txt"));
+  }
+
+  @Test
+  void longRunsOfSeparatorsNeitherOverflowTheStackNorTakeForEver() {
+    assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+      for (String unit : new String[] {"/", "\\", "%5C", "/\\%5C%2F"}) {
+        String run = repeated(unit, (unit.length() > 3 ? 5 * 1024 * 1024 / 2 : 300_000) / unit.length()); // the mixed line: 5 MiB
+        String text = run + " x " + run;
+        assertEquals(text, redactOnASmallStack(text, JOHN_HOME, "\u00d6mer"), unit);
+        assertEquals(text, redactOnASmallStack(text, "/home/alice", "Alice"), unit);
+      }
+    });
+    assertEquals("~/x", hidden("///mnt/c///Users///J\u00f6hn Smith/x"));
+    assertEquals("a ~\\x", hidden("a \\\\\\Users\\\\\\J\u00f6hn Smith\\x"));
+  }
+
+  private static String repeated(String unit, int times) {
+    StringBuilder text = new StringBuilder(unit.length() * times);
+    for (int i = 0; i < times; i++) {
+      text.append(unit);
+    }
+    return text.toString();
+  }
+
+  /** {@code redact} on a thread with 512 KB of stack, so that a pattern that recurses per character fails anywhere. */
+  private static String redactOnASmallStack(String text, String home, String name) throws InterruptedException {
+    String[] result = new String[1];
+    Throwable[] failure = new Throwable[1];
+    Thread thread = new Thread(null, () -> {
+      try {
+        result[0] = SupportFile.redact(text, home, name);
+      } catch (Throwable thrown) {
+        failure[0] = thrown;
+      }
+    }, "small-stack", 512 * 1024);
+    thread.setDaemon(true); // a regex that never ends must not keep the test JVM alive
+    thread.start();
+    thread.join();
+    if (failure[0] != null) {
+      throw new AssertionError("redact failed", failure[0]);
+    }
+    return result[0];
   }
 
   @Test

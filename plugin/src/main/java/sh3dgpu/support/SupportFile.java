@@ -383,16 +383,20 @@ public final class SupportFile {
     if (folders.isEmpty()) {
       return null;
     }
-    String separator = "(?:[\\\\/]|%5C|%2F)+";
+    // A match starts nowhere inside a run of slashes, and the repeat is bounded: Java's regex recurses once for each
+    // repeat of a group, so an unbounded one overflows the stack on a broken log's long run.
+    String separator = "(?>[\\\\/]++|%5C|%2F){1,8}";
+    String leading = "(?<![\\\\/])" + separator;
     StringBuilder regex = new StringBuilder();
     int first = 0;
     if (folders.size() > 1 && folders.get(0).matches("[A-Za-z]:")) {
       String drive = folders.get(0).substring(0, 1);
-      regex.append("(?:").append(separator).append("mnt").append(separator).append(drive)
-          .append('|').append(drive).append("(?::|%3A))?").append(separator);
+      regex.append("(?:").append(leading).append("mnt").append(separator).append(drive).append(separator)
+          .append('|').append(drive).append("(?::|%3A)").append(separator)
+          .append('|').append(leading).append(')');
       first = 1;
     } else if (home.startsWith("\\") || home.startsWith("/")) {
-      regex.append(separator);
+      regex.append(leading);
     }
     for (int i = first; i < folders.size(); i++) {
       if (i > first) {
@@ -449,7 +453,8 @@ public final class SupportFile {
         forms.add(percent.toString());
         StringBuilder json = new StringBuilder();
         for (char unit : character.toCharArray()) {
-          json.append(String.format(Locale.ROOT, "\\\\+u%04x", (int) unit));
+          // The whole run of backslashes, or none of it when the separator before has taken it; never from inside the run.
+          json.append(String.format(Locale.ROOT, "(?:(?<!\\\\)\\\\++|(?<=\\\\))u%04x", (int) unit));
         }
         forms.add(json.toString());
       }

@@ -1,0 +1,6 @@
+Public domain
+
+The work has been placed in the public domain by its authors: anyone may copy, modify, distribute and use it, in
+source or binary form, for any purpose, without permission and without conditions.
+
+Used here for XZ Utils 5.4.5's liblzma, whose own statement is render-core/notices/texts/xz-5.4.5-COPYING.txt.

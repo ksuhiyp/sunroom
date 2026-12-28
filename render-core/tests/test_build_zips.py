@@ -21,6 +21,7 @@ import build_zips  # noqa: E402
 WATCHED = [
     "render-core/sunroom_render", "config/thresholds.json", "config/tunables.json", "render-core/requirements.txt",
     "render-core/requirements.lock", "render-core/pyproject.toml", "render-core/tools/build_zips.py",
+    "render-core/LICENSE", "render-core/notices", "render-core/tools/notices.py",
 ]
 
 
@@ -126,7 +127,8 @@ def test_UC_23_a_dirty_checkout_is_refused_unless_dev(tmp_path):
         "render-core/sunroom_render/__init__.py": b"a\n", "config/thresholds.json": b"{}\n",
         "config/tunables.json": b"{}\n", "render-core/requirements.txt": b"a\n",
         "render-core/requirements.lock": b"a\n", "render-core/pyproject.toml": b"a\n",
-        "render-core/tools/build_zips.py": b"a\n", "README": b"a\n",
+        "render-core/tools/build_zips.py": b"a\n", "README": b"a\n", "render-core/LICENSE": b"a\n",
+        "render-core/notices/catalogue.json": b"{}\n", "render-core/tools/notices.py": b"a\n",
     })
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
@@ -364,3 +366,57 @@ def test_an_out_folder_with_other_files_is_not_replaced(tmp_path):
         build_zips.check_replaceable(out)
     build_zips.check_replaceable(tmp_path / "absent")
     build_zips.check_replaceable(make_stage(tmp_path / "old", {"sunroom-renderer-1-manifest.json": b"{}"}))
+
+
+def test_the_stage_writes_the_licence_and_the_notices(tmp_path, monkeypatch):
+    """stage() puts renderer/LICENSE (render-core/LICENSE) and renderer/THIRD-PARTY-NOTICES.txt (notices.render of
+    the finished tree) into the zip's folder. The download, uv and the package copy are stood in for."""
+    archive = tmp_path / "embed.zip"
+    with zipfile.ZipFile(archive, "w") as embedded:
+        embedded.writestr("python313._pth", "python313.zip\r\n.\r\n")
+        embedded.writestr("LICENSE.txt", "PSF\r\n")
+    repo = make_stage(tmp_path / "repo", {
+        "render-core/LICENSE": b"Apache License 2.0, the renderer's\n",
+        "render-core/requirements.lock": b"pyluxcore==2.10.1\nnvidia-cuda-nvrtc-cu12==12.8.93\n",
+        "render-core/notices/texts/tbb.txt": b"oneTBB licence\n",
+        "render-core/notices/nvrtc-terms.txt": b"Terms for NVRTC\n",
+    })
+    catalogue = {
+        "catalogue": 1, "renderer": {"licence": "Apache-2.0", "file": "LICENSE", "parts": []},
+        "python": [{"platform": "windows-x64", "project": "Python", "version": "3.13.17", "licence": "PSF-2.0",
+                    "url": "https://python.example.invalid", "file": "python/LICENSE.txt"}],
+        "native": [{"pattern": "tbb12.dll", "project": "oneTBB", "version": "2021.12.0", "licence": "Apache-2.0",
+                    "url": "https://tbb.example.invalid", "text": "tbb.txt", "source": "https://example.invalid",
+                    "sha256": hashlib.sha256(b"oneTBB licence\n").hexdigest()}],
+        "linkedSource": "the recipe", "linked": [],
+        "nvrtc": {"licence": "nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/License.txt", "terms": "nvrtc-terms.txt",
+                  "termsSha256": hashlib.sha256(b"Terms for NVRTC\n").hexdigest()},
+    }
+    (repo / "render-core" / "notices" / "catalogue.json").write_text(json.dumps(catalogue), encoding="utf-8")
+
+    def run(command):
+        if command[:2] == ["uv", "--version"]:
+            return "uv 0.0.0\n"
+        site = Path(command[command.index("--target") + 1])
+        make_stage(site, {
+            "pyluxcore-2.10.1.dist-info/METADATA": b"Name: pyluxcore\nVersion: 2.10.1\n",
+            "pyluxcore-2.10.1.dist-info/licenses/COPYING.txt": b"apache\n",
+            "pyluxcore.libs/tbb12-7068ce00f0c1630d4624a94b3ebf9508.dll": b"MZ",
+            "nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/METADATA": b"Name: nvidia-cuda-nvrtc-cu12\nVersion: 12.8.93\n",
+            "nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/License.txt": b"EULA\n",
+        })
+        return ""
+
+    monkeypatch.setattr(build_zips, "fetch", lambda pinned, cache, download: archive)
+    monkeypatch.setattr(build_zips, "_run", run)
+    monkeypatch.setattr(build_zips, "_copy_package", lambda repo, site: make_stage(site, {
+        "sunroom_render/__init__.py": b'__version__ = "0.15.1"\n'}))
+    monkeypatch.setattr(build_zips, "check_versions", lambda core: "0.15.1")
+    root, _ = build_zips.stage("windows-x64", tmp_path / "work", repo, "c" * 40, 1766700000)
+    renderer = root / "renderer"
+    assert (renderer / "LICENSE").read_bytes() == b"Apache License 2.0, the renderer's\n"
+    text = (renderer / "THIRD-PARTY-NOTICES.txt").read_bytes()
+    assert b"pyluxcore 2.10.1" in text and b"pyluxcore.libs/tbb12-7068ce00f0c1630d4624a94b3ebf9508.dll" in text
+    assert text.endswith(b"Terms for NVRTC\n")
+    entries = [entry for entry, _ in build_zips._entries(root)]
+    assert "renderer/LICENSE" in entries and "renderer/THIRD-PARTY-NOTICES.txt" in entries

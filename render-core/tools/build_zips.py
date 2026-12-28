@@ -62,6 +62,9 @@ WATCHED = (
     "render-core/requirements.lock",
     "render-core/pyproject.toml",
     "render-core/tools/build_zips.py",
+    "render-core/LICENSE",
+    "render-core/notices",
+    "render-core/tools/notices.py",
 )
 
 
@@ -469,7 +472,20 @@ def stage(platform: str, work: Path, repo: Path, commit: str, date: int) -> tupl
         copies = [line for line in done if not line.endswith(": dropped")]
         _progress(f"{platform}: {len(done)} symbolic links, {len(done) - len(copies)} dropped; {copies}")
     check_locked(site, lock)
+    write_licence_and_notices(renderer, platform, repo)
     return root, executables
+
+
+def write_licence_and_notices(renderer: Path, platform: str, repo: Path) -> None:
+    """renderer/LICENSE (render-core/LICENSE, Apache-2.0) and renderer/THIRD-PARTY-NOTICES.txt, made from the finished
+    tree and render-core/notices/catalogue.json (design P3-6 section 5.3); a library or wheel the notices cannot cover
+    fails the build."""
+    import notices  # here, not at the top: notices imports this module for BuildError
+
+    shutil.copyfile(repo / "render-core" / "LICENSE", renderer / "LICENSE")
+    (renderer / "THIRD-PARTY-NOTICES.txt").write_bytes(
+        notices.render(renderer, platform, repo / "render-core" / "notices" / "catalogue.json"))
+    _progress(f"{platform}: wrote LICENSE and THIRD-PARTY-NOTICES.txt")
 
 
 def check_replaceable(out: Path) -> None:
@@ -534,4 +550,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("build_zips", sys.modules[__name__])  # so notices raises this module's BuildError
     sys.exit(main())

@@ -1,0 +1,21 @@
+Microsoft Visual C++ runtime files
+
+The Windows renderer carries these files of the Microsoft Visual C++ Redistributable, copied into the wheels that
+use them by the wheels' own build (delvewheel):
+
+- numpy.libs/msvcp140-<hash>.dll
+- pyluxcore.libs/msvcp140-<hash>.dll, msvcp140_codecvt_ids-<hash>.dll and vcomp140-<hash>.dll
+
+They are Copyright (c) Microsoft Corporation. They are distributable code under the Microsoft Visual Studio license
+terms (https://visualstudio.microsoft.com/license-terms/), listed on Microsoft's redistribution list
+(https://learn.microsoft.com/visualstudio/releases/2022/redistribution). They are not under the Apache License 2.0.
+
+Those terms allow the files to be distributed with a program that uses them, on these conditions:
+
+- do not alter any copyright, trademark or patent notice in the files;
+- do not use Microsoft's trademarks in a way that suggests the program comes from or is endorsed by Microsoft;
+- distribute the files only to run on Microsoft operating systems, run-time technologies or application platforms;
+- do not include the files in malicious, deceptive or unlawful programs.
+
+The same conditions are written out in Python's own python/LICENSE.txt ("Additional Conditions for this Windows
+binary build") for the runtime files of the Python interpreter.

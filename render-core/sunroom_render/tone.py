@@ -1,5 +1,7 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: Apache-2.0 AND MIT
 # Copyright (C) 2026 Suhayb.
+# SPDX-FileCopyrightText: 2024 The Khronos Group Inc. (pbr_neutral follows its PBR Neutral reference, Apache-2.0)
+# SPDX-FileCopyrightText: 2024 Missing Deadlines (Benjamin Wrensch) (agx uses his fitted AgX curve, MIT)
 """Toning: a job's linear image to the 8-bit sRGB image people see, in one place for previews, final.png and re-tones
 (docs/scene-contract.md section 13). LuxCore only renders linear images; nothing here touches it.
 

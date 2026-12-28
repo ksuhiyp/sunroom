@@ -15,7 +15,8 @@ import lamp_views
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "render-core" / "tests"))
 import fixturegen  # noqa: E402
 
-PREV = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261123-005036")  # the 23 Nov run, read only
+PREV_RUN = "AppData/Local/Sunroom/compare/20261123-005036"  # the 23 Nov run, read only, in any Windows user's profile
+PREV = next(iter(sorted(Path("/mnt/c/Users").glob("*/" + PREV_RUN))), Path("/mnt/c/Users/<user>") / PREV_RUN)
 WIDTH, HEIGHT = 1024, 768  # the comparison's image size
 # A camera in the fixture room that looks south along -Y at the bare lamp's stick, 1.5 m away (2.0, 2.0, 2.3 is its source)
 STICK_CAMERA = {"position": [2.0, 3.5, 2.21], "forward": [0.0, -1.0, 0.0], "up": [0.0, 0.0, 1.0], "horizontalFov_deg": 63.0}

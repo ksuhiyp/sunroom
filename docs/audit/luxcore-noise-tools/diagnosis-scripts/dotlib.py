@@ -12,7 +12,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view as swv
 from PIL import Image
 
-RUN = Path('/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-024031')
+RUN = Path('/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-024031')
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 CASES = ['example7-night', 'modern-flat-night', 'example7', 'modern-flat', 'example7-low-sun']
 MPX = 768 * 1024 / 1e6

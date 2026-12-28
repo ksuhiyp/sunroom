@@ -19,8 +19,8 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 LOCK = HERE.parent / "gpu.lock"
-COMPARE = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare")
-PYTHON = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/renderer/python/python.exe")
+COMPARE = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare")
+PYTHON = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/renderer/python/python.exe")
 CAL = COMPARE / "20261126-004750-calibration"
 CASES = {
     "e7-day": COMPARE / "20261126-005636/example7-lamps-day/gpu/scene.sh3d_render.json",

@@ -166,7 +166,7 @@ FIXTURE_CROPS = {"crops": [
                                    {"rule": "MT3", "column": "today", "verdict": "fail", "caption": "0.3.0 shine"}]},
     {"id": "c2-floor", "case": "c2", "box": [10, 10, 40, 30], "title": "Case 2: floor", "rules": ["CW7"],
      "curveRound": True, "teach": []}]}
-WINDOWS = "C:\\Users\\Suhayb\\AppData\\Local\\Sunroom\\compare\\fixture"
+WINDOWS = "C:\\Users\\Alice\\AppData\\Local\\Sunroom\\compare\\fixture"
 
 
 def fixture_run(tmp_path):

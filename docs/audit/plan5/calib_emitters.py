@@ -22,8 +22,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "plugin" / "tools"))
 import compare  # noqa: E402
 
-RUN = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-004750-calibration")
-PREVIOUS = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-023213-calibration")
+RUN = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-004750-calibration")
+PREVIOUS = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-023213-calibration")
 HOMES = ("calib-lamp-bare", "calib-lamp-glass", "calib-lamp-glass-opaque", "calib-lamp-shade")
 BAR = 0.90  # the emitter pixels' mean at least this share of the previous run's (spec §4)
 

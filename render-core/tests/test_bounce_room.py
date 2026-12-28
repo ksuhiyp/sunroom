@@ -365,7 +365,7 @@ def test_a_kept_render_of_another_size_is_refused(tmp_path):
 def test_sweep_refuses_a_gpu_folder_off_the_windows_drives(tmp_path, monkeypatch):
     """The Windows renderer cannot write to a WSL folder: `run` and `sweep` both say so before rendering anything."""
     monkeypatch.setattr(bounce_room, "installed_renderer", lambda: "renderer.cmd")
-    monkeypatch.setattr(bounce_room, "windows_path", lambda path: "\\\\wsl.localhost\\Arch" + str(path))
+    monkeypatch.setattr(bounce_room, "windows_path", lambda path: "\\\\wsl.localhost\\Distro" + str(path))
     with pytest.raises(ValueError, match="Windows drive"):
         bounce_room.sweep(tmp_path / "s", "gpu", [3], seeds=2)
     with pytest.raises(ValueError, match="Windows drive"):

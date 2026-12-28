@@ -3,8 +3,8 @@
 Measured on 26 Nov 2026 on the installed Windows renderer (0.6.0, LuxCore 2.10.1, RTX 3070 Ti). Nothing in the repo or in the
 installed renderer was changed or committed. The package is the one the owner judged, `20261126-005636\example7-dusk\gpu`.
 
-Run folder (WSL): `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-dusk-groups-20261126-173417/`
-Run folder (Windows): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\plan6-dusk-groups-20261126-173417\`
+Run folder (WSL): `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-dusk-groups-20261126-173417/`
+Run folder (Windows): `%LOCALAPPDATA%\Sunroom\compare\plan6-dusk-groups-20261126-173417\`
 
 ## Answer in four sentences
 

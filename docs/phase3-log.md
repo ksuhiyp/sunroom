@@ -213,7 +213,7 @@ a screenshot.
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y <repo>\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -221,12 +221,12 @@ a screenshot.
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\.claude\worktrees\p3-1-presets-dialog\plugin\build\libs\Sunroom-0.5.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
    Then start Sweet Home 3D (Start menu → **Sweet Home 3D**) and open a home you have saved: **File → Open…** →
-   `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home does; the steps below say “the home”).
+   `%USERPROFILE%\OneDrive\Home\rent-A9.sh3d` (any saved home does; the steps below say “the home”).
    Verdict, the listing:
    - a) a second `Sunroom-*.sh3p` is listed, or the copy failed (delete the extra one the same way and list again)
    - b) it shows `Sunroom-0.5.0.sh3p` and no other `Sunroom-*.sh3p`, and the home is open
@@ -279,7 +279,7 @@ a screenshot.
    `echo %TEMP%\sunroom-support-check`; PowerShell: `New-Item -ItemType Directory
    "$env:TEMP\sunroom-support-check"` (it prints the full path). If it says the folder already exists, it is left from an
    earlier check: remove it with the cleanup commands at the end of this step first. Write the full path down (it is
-   like `C:\Users\Suhayb\AppData\Local\Temp\sunroom-support-check`).
+   like `%LOCALAPPDATA%\Temp\sunroom-support-check`).
 
    In GPU Photo click **Support file…** (at the right of the **Device:** row). A window opens.
    First read it: it lists the files the zip will hold, and says “Last job: <home>, <time>”, the newest job when the
@@ -317,11 +317,11 @@ a screenshot.
    Get-ChildItem "$env:TEMP\sunroom-support-check\sunroom-support-*.zip" | ForEach-Object { Expand-Archive -Force $_.FullName "$env:TEMP\sunroom-support-check\unzipped" }
    Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File | ForEach-Object FullName
    Get-Content "$env:TEMP\sunroom-support-check\unzipped\about.txt"
-   Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File -Include *.txt,*.log,*.json | Select-String -SimpleMatch -Pattern 'Users\Suhayb','Users\\Suhayb' -List | ForEach-Object Path
+   Get-ChildItem "$env:TEMP\sunroom-support-check\unzipped" -Recurse -File -Include *.txt,*.log,*.json | Select-String -SimpleMatch -Pattern "Users\$env:USERNAME","Users\\$env:USERNAME" -List | ForEach-Object Path
    ```
 
-   The last command prints the names of the text files that still hold your user folder (written `Users\Suhayb`, or
-   `Users\\Suhayb` in a JSON file): it should print nothing.
+   The last command prints the names of the text files that still hold your user folder (written `Users\<user>`, or
+   `Users\\<user>` in a JSON file): it should print nothing.
    Verdict, the content:
    - a) a file the window listed is not in the zip, or one it did not list is (write which)
    - b) the files are the ones the window listed (`about.txt`, `nvidia-smi.txt`, `logs\renderer-stderr.log`,
@@ -491,7 +491,7 @@ send a screenshot.
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   copy /Y \\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.6.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y <repo>\plugin\build\libs\Sunroom-0.6.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -499,7 +499,7 @@ send a screenshot.
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.6.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\plugin\build\libs\Sunroom-0.6.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -525,7 +525,7 @@ send a screenshot.
 
 4. **Three views in a saved home.** You do not need to save the home. If it already has saved views, they are listed
    too in the window: untick them in step 5.
-   1. Click **File → Open…** and open `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d` (any saved home with rooms does).
+   1. Click **File → Open…** and open `%USERPROFILE%\OneDrive\Home\rent-A9.sh3d` (any saved home with rooms does).
    2. Click **3D view → Store point of view…**, name it `One`, click **OK**.
    3. Click **3D view → Virtual visit**, then turn or walk to another spot.
    4. Click **3D view → Store point of view…**, name it `Two`, click **OK**.
@@ -548,7 +548,7 @@ send a screenshot.
 
    In the window untick `Two` (and any view that is not `One` or `Three`), choose **Draft**, keep **PNG**, and click
    **Render…**. In the folder chooser type the folder's full path in the name box
-   (`C:\Users\Suhayb\Pictures\sunroom-pov-check`) and click **Choose**. While it renders, try to untick a view and to
+   (`%USERPROFILE%\Pictures\sunroom-pov-check`) and click **Choose**. While it renders, try to untick a view and to
    change the size.
    Verdict, while it runs:
    - a) the list, size or quality could be changed (write which)
@@ -1166,14 +1166,14 @@ screenshot.
    CMD (one line; "Could Not Find" from it means there was no old file):
 
    ```
-   if exist "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" (del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p" & copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\") else echo The new plugin is not there, so nothing was changed
+   if exist "<repo>\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" (del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p" & copy /Y "<repo>\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\") else echo The new plugin is not there, so nothing was changed
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
    PowerShell:
 
    ```
-   $src = "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p"
+   $src = "<repo>\.claude\worktrees\p3-3-crash-vram\plugin\build\libs\Sunroom-0.7.0.sh3p"
    if (Test-Path $src) { Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"; Copy-Item -Force $src "$env:APPDATA\eTeks\Sweet Home 3D\plugins\" } else { "The new plugin is not there, so nothing was changed" }
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
@@ -1841,14 +1841,14 @@ Enter):
 
 ```
 del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-copy "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+copy "<repo>\plugin\build\libs\Sunroom-0.8.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
 ```
 
 or in **PowerShell** (Start → type `powershell` → Enter):
 
 ```
 Remove-Item "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"
-Copy-Item "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.8.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+Copy-Item "<repo>\plugin\build\libs\Sunroom-0.8.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
 ```
 
 **2. Start the server and Sweet Home 3D.** Open a WSL (Arch) terminal and run this; leave the window open:
@@ -1916,7 +1916,7 @@ PowerShell line) of step 2.
    downloaded and offer the manual route. (The release page it names is not public yet; do not open it.)
 2. Click **Try again**. It should say the same.
 3. Click **Install from a file…** and pick this file (paste the path into the file name box):
-   `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\render-core\dist\0.15.0\sunroom-renderer-0.15.0-windows-x64.zip`
+   `<repo>\render-core\dist\0.15.0\sunroom-renderer-0.15.0-windows-x64.zip`
 4. Wait for “The renderer is installed.”, click **Close**, then **Render**.
 
    Verdict, “Did the manual route install the renderer and render?”:

@@ -1,6 +1,6 @@
 # Facts: current state of tone, exposure, light groups, comparison tooling (read-only survey, main @ 01d21b9)
 
-Paths are relative to R = /home/suhayb/repos/sh3d. "Computed" = my arithmetic from the cited formulas, not a repo claim.
+Paths are relative to R = ~/repos/sh3d. "Computed" = my arithmetic from the cited formulas, not a repo claim.
 
 ## 1. Tone pipeline today (render-core/sunroom_render/tone.py)
 

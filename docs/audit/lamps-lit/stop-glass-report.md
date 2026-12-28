@@ -4,11 +4,11 @@ Throwaway spike. Nothing in the repo changed and nothing was committed. The inst
 repo) was patched at runtime by a worker in the installed Windows Python (clean_check.py's technique), on the Windows GPU,
 under `flock .../scratchpad/gpu.lock`, with each package's own halts (Standard, 1024 x 768; night x2 samples) and `--measure`.
 
-- Run folder: `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947` (Windows: `C:\Users\Suhayb\AppData\Local\Sunroom\compare\plan6-stopglass-20261126-173947`), 5.8 GB (4 copies of
+- Run folder: `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947` (Windows: `%LOCALAPPDATA%\Sunroom\compare\plan6-stopglass-20261126-173947`), 5.8 GB (4 copies of
   Example7's .glb plus about 90 renders): delete it when done.
-- Scripts (scratchpad only): `/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/spike/worker.py` (the patch), `driver.py`, `measure.py`, `tables.py`, `seeds.py`.
+- Scripts (scratchpad only): `/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/spike/worker.py` (the patch), `driver.py`, `measure.py`, `tables.py`, `seeds.py`.
   Per case: `<case>/glows.json` (each glow's kt, IOR, area, shadow factor), `<case>/<variant>/{final.png,final.npz,measure.npz,done.json,setting.json}`;
-  all numbers in `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/measures.json`.
+  all numbers in `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/measures.json`.
 
 ## Verdict
 
@@ -95,10 +95,10 @@ each glow's own `kt`. Every glow in these cases was archglass, IOR 1.55.
 
 In each strip the columns run left to right in the order V0, V1, V2, V2b, then V2i where it was rendered (Example7 cases,
 the close-ups, `calib-lamp-glass-opaque`).
-- Lamp crops: `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/<case>/crops/lamp<N>-own-tone-1x.png` (each render's own final.png), `...-own-tone-2x.png` (2x
+- Lamp crops: `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/<case>/crops/lamp<N>-own-tone-1x.png` (each render's own final.png), `...-own-tone-2x.png` (2x
   zoom), and `...-V1-tone-2x.png` (every column re-toned with V1's white point, meter and EV). Lamp numbers in e7-night
   and e7-day: 1 = the small wall lamp g3934 (left), 2 = the right-wall uplight g3954, 3 = the hanging light g3956+g3959.
-- Whole frames: `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/<case>/frames-own-tone-half.png` (half size); full size `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/<case>/<variant>/final.png`.
+- Whole frames: `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/<case>/frames-own-tone-half.png` (half size); full size `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan6-stopglass-20261126-173947/<case>/<variant>/final.png`.
 - Most telling: `e7-day/crops/lamp2-own-tone-2x.png` (the uplight by day: reflective glass becomes evenly lit milky glass),
   `e7-day/crops/lamp3-own-tone-2x.png` (the hanging light by day: the dark bulb in V2, brought back in V2b and V2i) and
   `hanging/crops/lamp1-own-tone-1x.png` (close-up: the even glow, and the inside of the shade glowing).

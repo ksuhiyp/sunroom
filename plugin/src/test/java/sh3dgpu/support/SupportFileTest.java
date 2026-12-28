@@ -387,7 +387,7 @@ class SupportFileTest {
         SupportFile.redact("C:\\Users\\A.B (x86)+[1]\\f c:/USERS/a.b (x86)+[1]/f \"C:\\\\Users\\\\A.B (x86)+[1]\\\\f\" "
             + "C:\\Users\\A.B (x86)+[1] and C:\\Users\\AxB (x86)+[1]\\f", home));
     assertEquals("file:/~/AppData", SupportFile.redact("file:/C:/Users/John%20Smith/AppData", "C:\\Users\\John Smith"));
-    assertEquals("~/.local/share", SupportFile.redact("/home/suhayb/.local/share", "/home/suhayb"));
+    assertEquals("~/.local/share", SupportFile.redact("/home/alice/.local/share", "/home/alice"));
   }
 
   @Test

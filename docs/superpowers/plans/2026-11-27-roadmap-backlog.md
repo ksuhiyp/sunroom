@@ -22,7 +22,7 @@ council review `2026-11-27-roadmap-backlog-design-review.md`.
 ## Global Constraints
 
 - Pages: self-contained, no internet, no libraries, no build step; they open from
-  `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\docs\<page>.html` with Win+R in Edge or Chrome.
+  `<repo>\docs\<page>.html` with Win+R in Edge or Chrome.
 - Each page has exactly one `<script type="application/json" id="data">` block, one item per line; Claude edits only that
   block after Task 2.
 - Field names and values verbatim from the design: backlog item `id` (`BL-001`…), `title`, `kind` (feature, bug, debt, tool,
@@ -53,7 +53,7 @@ council review `2026-11-27-roadmap-backlog-design-review.md`.
 ## Before you start (coordinator, once)
 
 ```bash
-cd /home/suhayb/repos/sh3d
+cd ~/repos/sh3d
 git worktree add -b roadmap-backlog .claude/worktrees/roadmap-backlog main
 ```
 

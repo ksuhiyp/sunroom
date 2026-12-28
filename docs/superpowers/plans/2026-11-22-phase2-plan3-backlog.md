@@ -3,7 +3,7 @@
 # Phase 2 Plan 3 backlog
 
 Items Plan 3 found or left for later plans, each with its rule ID and crop. Verdicts of 23 Nov 2026 on the run
-`C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261123-005036` (`verdicts.json` there; the rulebook is
+`%LOCALAPPDATA%\Sunroom\compare\20261123-005036` (`verdicts.json` there; the rulebook is
 `docs/look-rules.md`). Of the 44 EYE rules 41 passed; the three fails are CW1's tone part, IQ2 and IQ3. No MATERIAL or
 SCENE rule failed; the crops of the fails are named below. After them come the non-goals of the design (§3), the
 forward notes and the smaller items Plan 3 left (Task 19, `docs/phase2-log.md`, “Plan 3”).

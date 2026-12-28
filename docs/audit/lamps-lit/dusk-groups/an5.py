@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2026 Suhayb.
 import sys, json
-sys.path.insert(0,'/home/suhayb/repos/sh3d/render-core')
+sys.path.insert(0,'~/repos/sh3d/render-core')
 import numpy as np
 from PIL import Image, ImageDraw
 from dataclasses import replace
 from sunroom_render import tone
 from sunroom_render.linear_image import LinearImage
-S='/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
+S='/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
 RUN=open(S+'runpath.txt').read().strip()
-CMP='/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-005636/'
-tun=json.load(open('/mnt/c/Users/Suhayb/AppData/Local/Sunroom/renderer/python/Lib/site-packages/sunroom_render/data/tunables.json'))
+CMP='/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-005636/'
+tun=json.load(open('/mnt/c/Users/<user>/AppData/Local/Sunroom/renderer/python/Lib/site-packages/sunroom_render/data/tunables.json'))
 Y=np.array([0.2126,0.7152,0.0722])
 OUT=RUN+'/images/'
 import os; os.makedirs(OUT,exist_ok=True)

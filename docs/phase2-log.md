@@ -305,13 +305,13 @@ Take a screenshot of the dialog in steps 4 and 5.
    running one, and it holds the plugin file open. In **CMD**:
 
    ```
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "<repo>\plugin\build\libs\Sunroom-0.1.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    ```
 
    or in **PowerShell**:
 
    ```
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\plugin\build\libs\Sunroom-0.1.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    ```
 
    The file is the build of `main` after Plan 1 was merged (19 Nov, the final fix wave included; the name stays
@@ -449,12 +449,12 @@ ceiling setting; it exports the GPU package from the same snapshot clone. A refe
 | `rent-A9` | 272.2 | `tiny-flat-35m2` | 742.4 |
 
 Once cached, the eight cases take about a minute (reading, export, checks). `rent-A9` (Suhayb's home,
-`C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`, read in place, never copied into the repo) ran SH3D's 2 GB heap out in the
+`%USERPROFILE%\OneDrive\Home\rent-A9.sh3d`, read in place, never copied into the repo) ran SH3D's 2 GB heap out in the
 test's package check (its `.glb` is 510 MB): the check now reads in 1 MB chunks (R13). The calibration homes' SunFlow
 references (night, direct light only) took 1 to 27 s each.
 
 **The Phase 1 baseline** (Task 2, before any look change: the pre-Task-3 renderer, LuxCore's own tone mapping, no clamp,
-Sobol buckets of 16): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261120-021630`. L̄ is
+Sobol buckets of 16): `%LOCALAPPDATA%\Sunroom\compare\20261120-021630`. L̄ is
 `tone.log_average_luminance` of the linear image (LuxCore's radiance units); speckles as `ImageMetrics` counts them
 (below), on that run's `final.png`:
 
@@ -759,7 +759,7 @@ No SH3D, Java or renderer process was running before (checked with `tasklist`), 
 5. `plugin/tools/windows_test.sh --select ComparisonWinTest --timeout 3600`: exit 0, 9 tests, 0 failures (every
    reference cached; 64 s).
 6. `render-core/.venv/bin/python plugin/tools/compare.py`: exit 0, no notes. **Final side-by-side folder:
-   `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261120-154127`** (`index.html`). `compare.py --summary` on it
+   `%LOCALAPPDATA%\Sunroom\compare\20261120-154127`** (`index.html`). `compare.py --summary` on it
    (with the no-sky night of `20261120-134732-r29night\example7-night-f0`): exit 0, the figures of “Tone and Brightness”
    above to the last digit (the GPU renders are deterministic: Task 11's final run `20261120-135605` gave the same).
 7. WSL, after this task's doc edits (the schema example is an input of the unit tests): `cd plugin && ./gradlew test
@@ -855,7 +855,7 @@ running (`tasklist`); none was killed. In this order (from WSL, the worktree's t
    1600`.
 2. `plugin/tools/windows_test.sh --select ComparisonWinTest`: exit 0, 9 tests, 0 failures (references cached).
 3. `render-core/.venv/bin/python plugin/tools/compare.py`: exit 0, no notes. **New final side-by-side folder:
-   `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261120-165039`** (`index.html`); it replaces `20261120-154127`
+   `%LOCALAPPDATA%\Sunroom\compare\20261120-165039`** (`index.html`); it replaces `20261120-154127`
    as the final run (that one stays the day-clamp-only reference until judged).
 4. A no-sky night with the night clamp, for the night-sky rule: that run's `example7-night` package with the sky
    texture's gain 0, rendered by the CLI on the GPU at Standard into `...\compare\nosky-night-20261120-165335\
@@ -943,7 +943,7 @@ ones that change behaviour or the contract are in `docs/decisions.md` (20 Nov ro
 - R7: the full comparison run uses `--timeout 3600` (eight references take longer than the 1800 s default).
 - R8: when Suhayb first replied “start” without Plan 1's checklist results, Task 1 started without them, to ask again
   at the merge; superseded the same evening, when he did the checklist (go, recorded in `d10b0be`).
-- R9: `rent-A9` is `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`, entered in the git-ignored `golden/local-scenes.json`:
+- R9: `rent-A9` is `%USERPROFILE%\OneDrive\Home\rent-A9.sh3d`, entered in the git-ignored `golden/local-scenes.json`:
   the only `rent-A9` home found on the PC; not confirmed by Suhayb.
 - R10: Task 1 committed while the Modern Flat references still rendered; the full cached run became Task 2's baseline.
 - R11: `modern-flat-ceiling-off` is Modern Flat by day with the ceiling light off, the other half of AC-19-1's pair.
@@ -1100,7 +1100,7 @@ above first: the checklist asks for a verdict on each item there.
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.2.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "<repo>\plugin\build\libs\Sunroom-0.2.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -1108,7 +1108,7 @@ above first: the checklist asks for a verdict on each item there.
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-0.1.0.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.2.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\plugin\build\libs\Sunroom-0.2.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -1159,7 +1159,7 @@ above first: the checklist asks for a verdict on each item there.
      (judgement item 3); the room 0.92 × SunFlow's brightness.
 
 5. **`rent-A9` in GPU Photo: the Brightness row and the Ceiling lights box.** Start SH3D (Start menu → **Sweet Home 3D**).
-   **File → Open…** → `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`. Leave the 3D view as it opens. Then **Tools → GPU
+   **File → Open…** → `%USERPROFILE%\OneDrive\Home\rent-A9.sh3d`. Leave the 3D view as it opens. Then **Tools → GPU
    Photo…**. Pass for opening: the device line names the GPU (`NVIDIA GeForce RTX 3070 Ti · 8 GB · driver 621.01 ·
    LuxCore 2.10.1 · OptiX`); under the preview a **Brightness:** row shows a slider in the middle, **0.0 EV** and an
    **Auto** button (greyed until there is an image); on the **Quality:** row, after High, **Ceiling lights** is ticked
@@ -1181,7 +1181,7 @@ above first: the checklist asks for a verdict on each item there.
       was when the render finished. No-go: the label or the image stays at +1.0 EV, a new render starts, or “The
       brightness could not be applied: …” appears (write down the text).
    d. **Save writes what is shown.** Move the slider to **+1.0 EV**, wait for the brighter image, click **Save…**, and in
-      the **File name** box type `C:\Users\Suhayb\rentA9-plus1.png`, then **Save**. Open the file:
+      the **File name** box type `%USERPROFILE%\rentA9-plus1.png`, then **Save**. Open the file:
 
       CMD:
 
@@ -1211,7 +1211,7 @@ above first: the checklist asks for a verdict on each item there.
       images look the same.
    g. Close GPU Photo, then close `rent-A9` (**File → Close**) and, if SH3D asks whether to save, answer **Do not
       save**: nothing in these steps should reach your file. Then look at the file in Explorer
-      (`C:\Users\Suhayb\OneDrive\Home`, **Date modified** column). Pass: it does not show the minute you just closed
+      (`%USERPROFILE%\OneDrive\Home`, **Date modified** column). Pass: it does not show the minute you just closed
       the home (GPU Photo never writes the home; the Ceiling lights box changes only the export). No-go: it does: the
       home was written (tell Claude what you clicked).
 
@@ -1596,7 +1596,7 @@ case only with it); it is not committed. One Windows test or GPU job at a time, 
    after each step (`tasklist`).
 
 **The final comparison run** (nine cases, `ComparisonWinTest` all cached then `compare.py`, Task 6):
-**`C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261121-021058`** (`index.html`), GPU at Standard, 1024 × 768; mean
+**`%LOCALAPPDATA%\Sunroom\compare\20261121-021058`** (`index.html`), GPU at Standard, 1024 × 768; mean
 display luminance as contract §13; Plan 2's final run `20261120-165039` for comparison (speckles by `ImageMetrics`' metric on `gpu-auto.png`,
 grain by `clean_check.grain`, both measured on the images the pages show):
 
@@ -1635,7 +1635,7 @@ pixel on all nine cases.
 width (70 / 35), so any change to packages or renderer pushes one end out; renders repeat to 0.03 points.
 
 **Pages for Suhayb** (a one-off script kept out of the repo, step 2):
-`C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixes-20261121-024141` with `index.html` and one self-contained page per item, `1-night-grain.html`, `2-sky.html`,
+`%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-024141` with `index.html` and one self-contained page per item, `1-night-grain.html`, `2-sky.html`,
 `3-ceiling-light.html`, `4-shininess.html`, `5-daylight.html` (28 MB: the images are copied in, `img\` and `crops\`, so
 a double click or Win+R opens them). Each page: the question and open point at the top; the full images Plan 2 | now |
 SunFlow (“—” for Plan 2 on the new case) with the crop rectangles drawn in yellow; the mean brightness, speckles and
@@ -1764,7 +1764,7 @@ proposed bar is `checks.paneNoiseMax` **1.0** ([AC-12-4], [TH-39] in review.md �
 1.0 (it was about 0.6), the transmission layer 0.60.
 
 **The final run** (nine cases, Standard, 1024 × 768, renderer reinstalled with the final values):
-**`C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261121-043024`** (`index.html`). The run with the fixes at Task 6's
+**`%LOCALAPPDATA%\Sunroom\compare\20261121-043024`** (`index.html`). The run with the fixes at Task 6's
 tone values, where the tone search began, is `20261121-041404`. The toned `final.npz` equals the renderer's `final.png`
 pixel for pixel in all nine.
 
@@ -1828,7 +1828,7 @@ finished **0.487 s** (0.549 s while loading; TH-05 2 s); VRAM after hello 1543 M
 1543 MB (**AC-07-1: delta 0 MB**); crash detected 0.227 s, shown 0.229 s (TH-06 2 s); out of memory `out-of-core` as
 before, the next render `DONE`; re-tone 0.177 s, shown 0.218 s ([TH-35] 2 s); the 0.1.0 renderer refused.
 
-**Pages for Suhayb** (the one-off script stays out of the repo): **`C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixes-20261121-044006`**
+**Pages for Suhayb** (the one-off script stays out of the repo): **`%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-044006`**
 (35 MB; the first pages, `look-fixes-20261121-024141`, are left as they were). The index gives each page's literal Win+R
 string (T7 M9). Page 1 (night grain) gives the fix wave's figures and says that the day reference moved with the day
 clamp (m2); page 2 (sky) shows **Plan 2 | now, hue only (shipped) | the physical variant, dimmed by the glass (the same
@@ -1866,7 +1866,7 @@ crop C held three of its five; T7 M3), and gives the clamp's 2.1–2.2 % with 90
   0.39 % and 0.34 %, Alps Hotel 0.70 % and 0.68 %: all within 2 %. Isolated bright pixels at 90000: Modern Flat 5, with
   the ceiling light off 6 and 6, the others 0; `gridPeak` at most 0.00172.
 - **The second round's final run** (renderer reinstalled with R22, N3 and the clamp 90000; the nine packages exported
-  again, the exporter unchanged; **`C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261121-122319`**): (a) **1.096**
+  again, the exporter unchanged; **`%LOCALAPPDATA%\Sunroom\compare\20261121-122319`**): (a) **1.096**
   (Example7 1.772, Modern Flat 0.410, Tiny Flat 1.096, Alps Hotel 0.631, Modern Flat with the ceiling light off 1.481),
   (b) **35.20 %, 69.89 %, 35.27 %**, (c) 0 % and 0 %: in band at the same tone values (0.1275, 0.82, 208.13), so they
   stay; the golden median L̄ moved to 206.780 (0.65 % under `referenceLuminance`, 0.002 EV). Visible sky 1.235 and
@@ -1885,7 +1885,7 @@ crop C held three of its five; T7 M3), and gives the clamp's 2.1–2.2 % with 90
   TH-05 2 s); VRAM after hello 2100 MB, peak 3392 MB, 3 s after the stop 2100 MB (**delta 0 MB**); crash detected 0.228
   s, shown 0.233 s; out of memory `out-of-core`, the next render `DONE`; re-tone 0.168 s, shown 0.200 s; the 0.1.0
   renderer refused.
-- **Pages**: **`C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixes-20261121-122756`** (35 MB; the two earlier
+- **Pages**: **`%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-122756`** (35 MB; the two earlier
   folders are left as they were). Page 4 asks about shine and colour, naming the light shiny pieces (Example7's brass
   fireplace insert, crop C, and Tiny Flat's light bed, crop B) as well as Alps Hotel's red shutters; page 5 gives the
   clamp 90000 and its light loss; page 1 the second round's night figures; all five give their Win+R strings.
@@ -1970,7 +1970,7 @@ carries them (with [AC-31-1], [AC-31-2], [AC-20-2], [TH-35], [TH-36] and [TH-13c
 ### For Suhayb's judgement
 
 Things the rules could not settle; each needs his eye or his call. Tell Claude a verdict on each (the checklist's last
-step). The pages are in `C:\Users\Suhayb\AppData\Local\Sunroom\compare\look-fixes-20261121-122756` (built after the
+step). The pages are in `%LOCALAPPDATA%\Sunroom\compare\look-fixes-20261121-122756` (built after the
 fix wave's second round from its final run `20261121-122319`; the earlier pages, `look-fixes-20261121-024141` and
 `look-fixes-20261121-044006`, are left as they were).
 
@@ -2059,7 +2059,7 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
 
    ```
    del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-0.2.0.sh3p"
-   copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+   copy /Y "<repo>\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
    dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -2067,7 +2067,7 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
 
    ```
    Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-0.2.0.sh3p"
-   Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+   Copy-Item -Force "<repo>\.claude\worktrees\phase2-look-fixes\plugin\build\libs\Sunroom-0.3.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
    Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
    ```
 
@@ -2075,7 +2075,7 @@ render: the pages show the images. Read “For Suhayb's judgement” above first
    or a second `Sunroom-*.sh3p` is still listed (delete it the same way and list again). The file is the build of the
    branch `phase2-look-fixes` after the fix wave's last code change (21 Nov 2026), not of `main`.
 3. **Start SH3D and look at GPU Photo.** Start Sweet Home 3D (Start menu → **Sweet Home 3D**), **File → Open…** →
-   `C:\Users\Suhayb\OneDrive\Home\rent-A9.sh3d`, then **Tools → GPU Photo…**. Pass: the dialog opens and its device line
+   `%USERPROFILE%\OneDrive\Home\rent-A9.sh3d`, then **Tools → GPU Photo…**. Pass: the dialog opens and its device line
    names the GPU (`NVIDIA GeForce RTX 3070 Ti · 8 GB · driver 621.01 · LuxCore 2.10.1 · OptiX`), with **Render** ready.
    No-go: “This renderer is version …; GPU Photo needs 0.3.0 or later” (the installed renderer is older than the plugin:
    tell Claude), or the menu item is missing (an old plugin loaded: back to step 1). Optional (skip it if you do not want
@@ -3179,7 +3179,7 @@ with today's definition. In the trial the light flat dots fell by 99.7 to 99.95 
 - **The light flat dots fall as in the trial on 13 of 14 cases:** 99.0 to 100 % (the trial's 99.7 to 99.95 %): 12 of the 14 now have
   at most 36 (0 to 36), `tiny-flat-35m2` has 109. **`alps-hotel` does not fall: 113 → 100 (−11.5 %), and its whole frame 17,201 →
   16,936 (−1.5 %)**, where every other case falls by a fifth or more. Not a stop (the verdicts judge it). Crops, not in git, in
-  `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261126-005636\plan5-crops\`: `task6-crop-alps-hotel-prev-new.png` (the
+  `%LOCALAPPDATA%\Sunroom\compare\20261126-005636\plan5-crops\`: `task6-crop-alps-hotel-prev-new.png` (the
   densest 128 × 96 px tile of the 100 dots at 5 ×, Plan 4 left, new right) and the whole frames
   `task6-frames-alps-hotel-prev-new.png` (half size, same order). They show why: the grain on the wall is gone in the new crop, and
   in the densest tile (78 of the 100 dots) what is left sits along the edge of a wall's shadow and of a thin bright strip across
@@ -5496,7 +5496,7 @@ rows, `--samples 512 --seed 1`, 37 s in all (a render takes about 0.1 s). Noise:
 E_diff and 0.013 % in E_dir at 512 samples (0.035 % at 128), at 4° and 30°, far under 1 %. The ground-tiles run's folders hold
 no `.glb` (slimmed), so their picture rows come from the review's packages, which are the same homes. Command:
 
-    C=/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare
+    C=/mnt/c/Users/<user>/AppData/Local/Sunroom/compare
     render-core/.venv/bin/python render-core/tools/daylight_check.py --packages $C/20261209-180957-ground-tiles \
         --packages $C/settings-20261206-211743/packages --turbidities 6,2.8,3.5 --extra 10,30,45,60 --samples 512 --seed 1 \
         --out $C/daylight-20261212-143607/report.json
@@ -5617,7 +5617,7 @@ all `done` on the GPU, 18 min 23 s (64 to 88 samples each, the standard time hal
 already). The T jobs carry the note `sky: the elevation factors are for turbidity 6; the package's is 2.8`. Slimmed: the arms'
 `.glb` copies deleted (3.2 GB left: each seed's `final.png`, `final.npz`, `measure.npz`, which the report reads).
 
-    C=/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare
+    C=/mnt/c/Users/<user>/AppData/Local/Sunroom/compare
     render-core/.venv/bin/python plugin/tools/sky_arms.py run --cases-root $C/settings-20261206-211743/packages \
         --cases example7-dof,example7-low-sun,example7,modern-flat --out $C/sky-arms-20261212-151443 --turbidity 2.8
     render-core/.venv/bin/python plugin/tools/sky_arms.py report $C/sky-arms-20261212-151443 \

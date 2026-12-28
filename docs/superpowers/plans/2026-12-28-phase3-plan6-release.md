@@ -60,10 +60,10 @@ the spec's. Executors read both.
   - any address in `*.example.invalid` or `example.com`;
   - addresses inside upstream licence texts (`LICENSES/`, `render-core/notices/texts/`, `plugin/LICENSE`).
 - **Personal-path replacements** in the current files:
-  - `C:\Users\Suhayb` → `%USERPROFILE%`, or `C:\Users\<user>` where a literal path reads better, in every spelling:
-    `\`, `\\`, `/`, `/mnt/c/Users/Suhayb`;
-  - `/home/suhayb` → `~`;
-  - `\\wsl.localhost\Arch\home\suhayb\repos\sh3d` → `<repo>`.
+  - `C:\Users\<owner>` → `%USERPROFILE%`, or `C:\Users\<user>` where a literal path reads better, in every spelling:
+    `\`, `\\`, `/`, `/mnt/c/Users/<owner>`;
+  - `/home/<owner>` → `~`;
+  - `\\wsl.localhost\<distro>\home\<owner>\repos\sh3d` → `<repo>`.
 
   Invented test names stay: `Alice`, `Al`, `ABCDEF`, `Name`, `x`.
 - **The "Terms for NVRTC" clause, verbatim.** Suhayb approved this wording with the plan on 28 Dec 2026. Any change made after that
@@ -119,8 +119,8 @@ the spec's. Executors read both.
    written `J\u00f6hn` in JSON). Expected: hidden as a whole word only, in each spelling. A name under 3 letters is not
    hidden alone, and the window says so. Test: Task 8, `userNameIsHiddenAsAWholeWordOnly` and
    `aNonAsciiUserNameIsHiddenInItsJsonEscapedSpelling`.
-3. **A personal path in a spelling other than the plain one** (`C:\\Users\\Suhayb`, `C:/Users/Suhayb`,
-   `/mnt/c/Users/Suhayb`, any case). Expected: `release_check.py` finds each spelling. Test: Task 10,
+3. **A personal path in a spelling other than the plain one** (`C:\\Users\\<owner>`, `C:/Users/<owner>`,
+   `/mnt/c/Users/<owner>`, any case). Expected: `release_check.py` finds each spelling. Test: Task 10,
    `test_every_spelling_of_a_personal_path_is_found`.
 4. **GitHub's redirect to a signed URL with encoded characters** (`%2F`, `=` and `&` in the query). Expected: the
    download follows it unchanged and verifies. Test: Task 11, `aRedirectToASignedUrlWithEncodedCharactersIsFollowed`
@@ -252,7 +252,7 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
   and the JSON run records under `docs/audit/`
 - Move: `KICKOFF.md` → `docs/history/KICKOFF.md` (`git mv`)
 
-- [ ] **Step 1: List the hits.** `git grep -n -I -i -E '(home/suhayb|users[\\/]+suhayb|wsl\.localhost[\\/]+arch)'` →
+- [ ] **Step 1: List the hits.** `git grep -n -I -i -E '(home/<owner>|users[\\/]+<owner>|wsl\.localhost[\\/]+arch)'` →
   save the count.
 - [ ] **Step 2: Replace** them as Global Constraints say.
   - CLAUDE.md defines `<repo>` once, in the Commands table: "the repo's folder as Windows sees it, for example
@@ -453,8 +453,8 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
     `assets_match_pin`, `tag`, `links`, `nvrtc_terms`.
 
 - [ ] **Step 1: Write the failing tests**, each check with a pass and a fail case on a temporary git repo or folder:
-  - `test_every_spelling_of_a_personal_path_is_found`: `C:\Users\Suhayb`, `C:\\Users\\Suhayb`, `C:/Users/Suhayb`,
-    `/mnt/c/Users/suhayb`, `/home/suhayb/x`, `\\wsl.localhost\Arch\home\suhayb` are each found. `C:\Users\Alice` is
+  - `test_every_spelling_of_a_personal_path_is_found`: `C:\Users\<owner>`, `C:\\Users\\<owner>`, `C:/Users/<owner>`,
+    `/mnt/c/Users/<owner>`, `/home/<owner>/x`, `\\wsl.localhost\<distro>\home\<owner>` are each found. `C:\Users\Alice` is
     allowed.
   - `test_an_email_outside_the_allow_list_fails`; `test_an_email_in_an_upstream_licence_text_passes`.
   - `test_the_forbidden_string_in_a_commit_header_a_file_or_an_old_blob_fails`.

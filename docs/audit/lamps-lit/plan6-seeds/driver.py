@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PYTHON = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/renderer/python/python.exe")
+PYTHON = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/renderer/python/python.exe")
 MOVED = ("final.png", "final.npz", "final.exr", "preview.png", "renderer.log", "albedo.exr", "normal.exr", "measure.npz")
 
 

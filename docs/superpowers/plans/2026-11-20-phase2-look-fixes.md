@@ -51,7 +51,7 @@
 - [ ] **Step 1: Write the failing tests** (both languages, same cases): `UC_20_grainOfAFlatGreyIsZero`; `UC_20_grainOfGaussianNoiseFollowsSigma` (grey 128 + seeded Gaussian σ = 4 → grain within 3.0–4.5); `UC_20_edgesAreNotGrain` (a black/white checker of 32 px squares → 0: no tile is flat); `UC_20_javaAndNumpyAgree` (a deterministic image built the same way in both languages, grey 128 with a 1-px ±4-level checker: both tests assert the same pinned value, computed once and written into both tests). `test_compare.py`: `look_summary` on synthetic run folders reports `grain` per case and `nightGrainOverDay`.
 - [ ] **Step 2:** Run them → fail.
 - [ ] **Step 3:** Implement as the Interfaces say.
-- [ ] **Step 4: Check the measure against Suhayb's eye** (no product change): run `grain` on the final run's `gpu-auto.png` of all eight cases (`C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261120-165039`, read only). Expected: `modern-flat-night` above every day case (his no-go), day cases low. If it disagrees, adjust the tile rule (not the cases) and say so; record the eight values for the log.
+- [ ] **Step 4: Check the measure against Suhayb's eye** (no product change): run `grain` on the final run's `gpu-auto.png` of all eight cases (`%LOCALAPPDATA%\Sunroom\compare\20261120-165039`, read only). Expected: `modern-flat-night` above every day case (his no-go), day cases low. If it disagrees, adjust the tile rule (not the cases) and say so; record the eight values for the log.
 - [ ] **Step 5:** `pytest`, `./gradlew test` pass. Commit: `Measure fine grain in flat areas (UC-20)`.
 
 ### Task 2: Night grain: light-sampling cache, then night samples

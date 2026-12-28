@@ -686,7 +686,7 @@ class SceneExporterWinTest {
   @Tag("AC-10-1")
   void AC_10_1_aHomeWithANonAsciiNameExportsIntoANonAsciiFolder() throws Exception {
     Home home = twoRoomHome();
-    home.setName("C:\\Users\\Suhayb\\Documents\\Maison d'été.sh3d");
+    home.setName("C:\\Users\\Alice\\Documents\\Maison d'été.sh3d");
 
     ScenePackage exported = export(home, "jöb Ω 1");
 

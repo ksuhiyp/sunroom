@@ -23,14 +23,14 @@
 **Worktree** (memory `sh3d-worktree-setup`). Check that the main checkout still has `vendor/`, `.venv/`, `golden/scenes/`, `golden/local-scenes.json` and `plugin/tools/gltf-validator/node_modules/` (`ls -d` each), then:
 
 ```bash
-cd /home/suhayb/repos/sh3d
+cd ~/repos/sh3d
 W=.claude/worktrees/phase2-plan6-lamps-lit
 git worktree add -b phase2-plan6-lamps-lit $W main
-ln -s /home/suhayb/repos/sh3d/vendor $W/vendor
-ln -s /home/suhayb/repos/sh3d/.venv $W/.venv
-ln -s /home/suhayb/repos/sh3d/golden/scenes $W/golden/scenes
-ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
-ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
+ln -s ~/repos/sh3d/vendor $W/vendor
+ln -s ~/repos/sh3d/.venv $W/.venv
+ln -s ~/repos/sh3d/golden/scenes $W/golden/scenes
+ln -s ~/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
+ln -s ~/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
 cd $W
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 FLAKY='not (sky_layer_marks and gpu) and not sky_colour_image_matches_the_rendered_sky and not the_sphere_is_not_seen'
@@ -49,7 +49,7 @@ render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py p
 
 **Paths**
 - `<scratch>`: the coordinator's session scratchpad; reports and long outputs go there.
-- `PREV`, Plan 5's comparison run (renderer 0.6.0, 14 cases): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261126-005636`, WSL `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261126-005636`. Read only.
+- `PREV`, Plan 5's comparison run (renderer 0.6.0, 14 cases): `%LOCALAPPDATA%\Sunroom\compare\20261126-005636`, WSL `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261126-005636`. Read only.
 - `PREV_CALIB`, Plan 5's calibration run: `...\compare\20261126-004750-calibration`. Read only.
 - `SPIKE`: `...\compare\plan6-stopglass-20261126-173947` (`measures.json`, per-case `glows.json`); `GROUPS`: `...\compare\plan6-dusk-groups-20261126-173417`. Read only.
 - `RUN`, `CALIB_RUN`: this plan's comparison and calibration runs (Task 9).
@@ -385,7 +385,7 @@ render-core/.venv/bin/pytest -q render-core/tests plugin/tools/test_compare.py p
   1. MT10, TM3, EX5, LT6 (the lamp cases, the dusk and twilight cases, the night cases)
   2. CW1, CW4, EX1, EX2 (low sun, dusk, twilight; EX1 and EX2 on `example7-low-sun`, whose sky light falls to 0.605)
   3. EX4, IQ1, IQ2, and any rule left of the changed-sky cases' crops (CW2, CW5, CW6, TM6)
-- [ ] **Step 3: Ask.** First the viewing conditions: "Before you judge: Windows Night light off, HDR off, the monitor in sRGB mode, the pages in Edge or Chrome. Ready?" Options: **Ready** / **Can't turn HDR off** / **Can't find an sRGB mode** / **Something else**. Then each question: "<ID> <title>. Open `C:\Users\Suhayb\AppData\Local\Sunroom\compare\<RUN>\look\<page>.html#<ID>` (Win+R). Pass: <…>. Fail: <…>. Compare with the GPU before column. Your verdict?" Options: **Pass** / **Fail** / **Can't tell**. For MT10 name the hanging light and the right-wall uplight by day; for EX5 name the twilight case's lamp-lit right wall and doorway. "Can't tell": add a better crop or whole frame, rebuild, ask once more. Record each answer (rule, verdict, crop, note) in `RUN\verdicts.json`.
+- [ ] **Step 3: Ask.** First the viewing conditions: "Before you judge: Windows Night light off, HDR off, the monitor in sRGB mode, the pages in Edge or Chrome. Ready?" Options: **Ready** / **Can't turn HDR off** / **Can't find an sRGB mode** / **Something else**. Then each question: "<ID> <title>. Open `%LOCALAPPDATA%\Sunroom\compare\<RUN>\look\<page>.html#<ID>` (Win+R). Pass: <…>. Fail: <…>. Compare with the GPU before column. Your verdict?" Options: **Pass** / **Fail** / **Can't tell**. For MT10 name the hanging light and the right-wall uplight by day; for EX5 name the twilight case's lamp-lit right wall and doorway. "Can't tell": add a better crop or whole frame, rebuild, ask once more. Record each answer (rule, verdict, crop, note) in `RUN\verdicts.json`.
 - [ ] **Step 4: Act on fails.**
   - **EX5 "not lit" on `example7-dusk` only:** a new backlog item naming approach B (spec §9.3); no fix round (spec §1).
   - **MT10 "too dim" on the hanging shade by day only:** a new backlog item (spec §4 non-goal: a brighter plan for glass that passes little); no fix round.

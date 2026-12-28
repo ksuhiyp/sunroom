@@ -1,7 +1,7 @@
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view as swv
 from PIL import Image
-RUN='/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-024031/'
+RUN='/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-024031/'
 LUMA=np.array([0.2126,0.7152,0.0722])
 def med5(a):
     p=np.pad(a,2,mode='reflect')

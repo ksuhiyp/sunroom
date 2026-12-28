@@ -845,7 +845,7 @@ git commit -m "P3-1: the presets timed on the RTX 3070 Ti and High against SunFl
 - **Install:** close SH3D, then copy `Sunroom-0.5.0.sh3p` into `%APPDATA%\eTeks\Sweet Home 3D\plugins` after
   deleting `Sunroom-*.sh3p` there. Give both forms:
   - CMD: `del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-*.sh3p"` and
-    `copy \\wsl.localhost\Arch\home\suhayb\repos\sh3d\plugin\build\libs\Sunroom-0.5.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"`;
+    `copy <repo>\plugin\build\libs\Sunroom-0.5.0.sh3p "%APPDATA%\eTeks\Sweet Home 3D\plugins\"`;
   - the PowerShell equivalents.
 - **Steps, click by click, each with a multiple-choice verdict:**
   1. In Create photo, set 16:9 → open GPU Photo: is it 16:9?

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2026 Suhayb.
 import sys, json
-sys.path.insert(0,'/home/suhayb/repos/sh3d/render-core')
+sys.path.insert(0,'~/repos/sh3d/render-core')
 import numpy as np
 from sunroom_render.linear_image import LinearImage
-S='/tmp/claude-1000/-home-suhayb-repos-sh3d/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
+S='/tmp/claude-1000/<project>/c4c6a455-d906-4299-a38e-9542d0570294/scratchpad/'
 RUN=open(S+'runpath.txt').read().strip()
 Y=np.array([0.2126,0.7152,0.0722])
 g=np.load(RUN+'/dusk/groups.npz')

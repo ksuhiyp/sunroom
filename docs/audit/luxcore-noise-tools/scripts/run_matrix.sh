@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the trial matrix one render at a time; stops when the summed worker wall time passes the budget.
-T=/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/plan5-trial-20261125-212843
+T="/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/plan5-trial-20261125-212843"
 BUDGET=${BUDGET:-1500}
 cd $T/scripts
 over() { local s; s=$(awk '{t+=$1} END{print t+0}' $T/renders/wall_seconds.txt); [ "$s" -gt "$BUDGET" ]; }

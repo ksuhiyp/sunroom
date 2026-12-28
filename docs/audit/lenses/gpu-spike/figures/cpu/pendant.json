@@ -8,7 +8,7 @@
   "python": "3.13.15",
   "platform": "linux"
  },
- "package": "/tmp/claude-1000/-home-suhayb-repos-sh3d/b0839713-1695-4eee-b83d-8f33e85c2660/scratchpad/spike-cpu/pendant/cpu/scene.sh3d_render.json",
+ "package": "/tmp/claude-1000/<project>/b0839713-1695-4eee-b83d-8f33e85c2660/scratchpad/spike-cpu/pendant/cpu/scene.sh3d_render.json",
  "spp_override": 16,
  "done": {
   "type": "done",

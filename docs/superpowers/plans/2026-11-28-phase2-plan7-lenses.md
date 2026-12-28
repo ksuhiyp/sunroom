@@ -22,14 +22,14 @@
 **Worktree** (memory `sh3d-worktree-setup`). Check that the main checkout still has `vendor/`, `.venv/`, `golden/scenes/`, `golden/local-scenes.json` and `plugin/tools/gltf-validator/node_modules/` (`ls -d` each), then:
 
 ```bash
-cd /home/suhayb/repos/sh3d
+cd ~/repos/sh3d
 W=.claude/worktrees/phase2-plan7-lenses
 git worktree add -b phase2-plan7-lenses $W main
-ln -s /home/suhayb/repos/sh3d/vendor $W/vendor
-ln -s /home/suhayb/repos/sh3d/.venv $W/.venv
-ln -s /home/suhayb/repos/sh3d/golden/scenes $W/golden/scenes
-ln -s /home/suhayb/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
-ln -s /home/suhayb/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
+ln -s ~/repos/sh3d/vendor $W/vendor
+ln -s ~/repos/sh3d/.venv $W/.venv
+ln -s ~/repos/sh3d/golden/scenes $W/golden/scenes
+ln -s ~/repos/sh3d/golden/local-scenes.json $W/golden/local-scenes.json
+ln -s ~/repos/sh3d/plugin/tools/gltf-validator/node_modules $W/plugin/tools/gltf-validator/node_modules
 cd $W
 uv venv --python 3.13 render-core/.venv && uv pip install --python render-core/.venv/bin/python -e 'render-core[test]'
 FLAKY='not (sky_layer_marks and gpu) and not sky_colour_image_matches_the_rendered_sky and not the_sphere_is_not_seen'
@@ -47,7 +47,7 @@ Then EnterWorktree by path. Never symlink `render-core/.venv` (main's is an edit
 
 **Paths**
 - `<scratch>`: the coordinator's session scratchpad; reports and long outputs go there.
-- `PREV`, Plan 6's comparison run (renderer 0.7.0, 15 cases): `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261127-041543`, WSL `/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261127-041543`. `PREV_CALIB`: `...\compare\20261127-035856-calibration`. Read only.
+- `PREV`, Plan 6's comparison run (renderer 0.7.0, 15 cases): `%LOCALAPPDATA%\Sunroom\compare\20261127-041543`, WSL `/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261127-041543`. `PREV_CALIB`: `...\compare\20261127-035856-calibration`. Read only.
 - `PENDANT`: `PREV\plan6-sky-behind-glass\` (`gpu\` glow on and `gpu-noglow\`, each `scene.sh3d_render.json`, `scene.glb`, `final.npz`, `final.png`, `measure.npz`): the kitchen pendant view of the Plan 6 log. `BEFORE_FRAME`: `PREV\plan6-frames\sky-behind-glass.png`. Read only.
 - `SPIKE` (Task 1), `RUN` and `CALIB_RUN` (Task 12): this plan's run folders under `%LOCALAPPDATA%\Sunroom\compare\`.
 
@@ -416,13 +416,13 @@ GPU runs: `"$R/python/python.exe" "$(wslpath -w docs/audit/lenses/gpu-spike/spik
   2. **Install the plugin 0.4.0 and delete 0.3.0.** CMD:
      ```
      del "%APPDATA%\eTeks\Sweet Home 3D\plugins\Sunroom-0.3.0.sh3p"
-     copy /Y "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-plan7-lenses\plugin\build\libs\Sunroom-0.4.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
+     copy /Y "<repo>\.claude\worktrees\phase2-plan7-lenses\plugin\build\libs\Sunroom-0.4.0.sh3p" "%APPDATA%\eTeks\Sweet Home 3D\plugins\"
      dir "%APPDATA%\eTeks\Sweet Home 3D\plugins"
      ```
      PowerShell:
      ```
      Remove-Item -ErrorAction SilentlyContinue "$env:APPDATA\eTeks\Sweet Home 3D\plugins\Sunroom-0.3.0.sh3p"
-     Copy-Item -Force "\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-plan7-lenses\plugin\build\libs\Sunroom-0.4.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
+     Copy-Item -Force "<repo>\.claude\worktrees\phase2-plan7-lenses\plugin\build\libs\Sunroom-0.4.0.sh3p" "$env:APPDATA\eTeks\Sweet Home 3D\plugins\"
      Get-ChildItem "$env:APPDATA\eTeks\Sweet Home 3D\plugins"
      ```
      Pass: the listing shows `Sunroom-0.4.0.sh3p` (give its size from `ls -l`) and no other `Sunroom-*.sh3p`.
@@ -430,9 +430,9 @@ GPU runs: `"$R/python/python.exe" "$(wslpath -w docs/audit/lenses/gpu-spike/spik
   Then ask: "Is GPU Photo 0.4.0 installed and open with Render ready?" Options: **Yes** / **It says to update the renderer** / **No GPU Photo in the Tools menu** / **Something else**.
 - [ ] **Step 3: Ask the viewing conditions:** "Before you judge: Windows Night light off, HDR off, the monitor in sRGB mode, the pages in Edge or Chrome. Ready?" Options: **Ready** / **Can't turn HDR off** / **Can't find an sRGB mode** / **Something else**.
 - [ ] **Step 4: Ask the four verdicts** in one call; record each (verdict, page, note) in `RUN\verdicts.json`. Options for each: **Pass** / **Fail** / **Can't tell**.
-  1. **Pendant (BL-001).** "The kitchen pendant hangs against the garden door by day. Open `C:\Users\Suhayb\AppData\Local\Sunroom\compare\<RUN>\look\7-lenses.html#pendant` (Win+R); Plan 6's broken look is `C:\Users\Suhayb\AppData\Local\Sunroom\compare\20261127-041543\plan6-frames\sky-behind-glass.png`. Pass: through the teal shade you see the garden and sky behind it, tinted by the glass, with the glow on top, no darker than in the GPU glow off column. Fail: a flat pale patch, the sky missing, a dark halo round the shade, or the glow gone."
+  1. **Pendant (BL-001).** "The kitchen pendant hangs against the garden door by day. Open `%LOCALAPPDATA%\Sunroom\compare\<RUN>\look\7-lenses.html#pendant` (Win+R); Plan 6's broken look is `%LOCALAPPDATA%\Sunroom\compare\20261127-041543\plan6-frames\sky-behind-glass.png`. Pass: through the teal shade you see the garden and sky behind it, tinted by the glass, with the glow on top, no darker than in the GPU glow off column. Fail: a flat pale patch, the sky missing, a dark halo round the shade, or the glow gone."
   2. **Depth of field (AC-16-1).** "`…\look\7-lenses.html#dof`, beside SunFlow. Pass: in focus at about 2.5 m, nearer and farther things blurred about as SunFlow blurs them, windows clean at their edges. Fail: no blur, blur in the wrong places, or a halo at the window rims. More grain in the blurred parts is noted, not a fail."
-  3. **Panorama (AC-16-2, AC-05-1).** "Open `\\wsl.localhost\Arch\home\suhayb\repos\sh3d\.claude\worktrees\phase2-plan7-lenses\docs\tools\panorama.html` (Win+R), **Open…**, and choose `C:\Users\Suhayb\AppData\Local\Sunroom\compare\<RUN>\plan7-saved\example7-panorama.jpg` (paste the folder into the file box), then the `.png`. Pass: the page says it found the panorama tags; dragging round, the horizon is level, no seam shows behind the camera, the windows show the painted sky. Fail: no tags, a tilted or wavy horizon, a visible seam, or grey windows."
+  3. **Panorama (AC-16-2, AC-05-1).** "Open `<repo>\.claude\worktrees\phase2-plan7-lenses\docs\tools\panorama.html` (Win+R), **Open…**, and choose `%LOCALAPPDATA%\Sunroom\compare\<RUN>\plan7-saved\example7-panorama.jpg` (paste the folder into the file box), then the `.png`. Pass: the page says it found the panorama tags; dragging round, the horizon is level, no seam shows behind the camera, the windows show the painted sky. Fail: no tags, a tilted or wavy horizon, a visible seam, or grey windows."
   4. **No change elsewhere (spec §1).** "`…\look\index.html`: on every page, compare GPU new with GPU before (Plan 6, renderer 0.7.0) on the cases without a lamp before a window. Pass: they look the same. Fail: any of them changed."
   "Can't tell": add a better crop or whole frame, rebuild, ask once more.
 - [ ] **Step 5: Act on fails.**

@@ -30,8 +30,8 @@ from sunroom_render import lamps
 from sunroom_render.config import load_config
 from sunroom_render.contract import load_package
 
-PREV = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-024031")
-PREV_CALIB = Path("/mnt/c/Users/Suhayb/AppData/Local/Sunroom/compare/20261125-023213-calibration")
+PREV = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-024031")
+PREV_CALIB = Path("/mnt/c/Users/<user>/AppData/Local/Sunroom/compare/20261125-023213-calibration")
 CALIB_LAMP_HOMES = ("calib-lamp-bare", "calib-lamp-glass", "calib-lamp-glass-opaque", "calib-lamp-shade")
 PACKAGE = Path("gpu") / "scene.sh3d_render.json"
 FACTOR_FLOOR = 2.0  # the rule's smallest factor

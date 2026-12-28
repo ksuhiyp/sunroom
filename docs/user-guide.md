@@ -24,9 +24,9 @@ plugin file it finds there.
 The renderer is the program that makes the image. Open **Tools → GPU Photo…**. The window first checks your graphics
 card, then offers **Install renderer…**. Click it.
 
-The install window downloads about 167 MB, checks the download, unpacks it (360 MB on disk) and prepares your graphics
-card. Preparing takes a few minutes. No administrator rights are needed. When it says "The renderer is installed.",
-close it and click **Render** in GPU Photo. You do not need to restart Sweet Home 3D.
+The install window downloads the renderer, checks the download, unpacks it and prepares your graphics card. It takes
+about 167 MB to download and 360 MB on disk on Windows, 231 MB and 561 MB on Linux. Preparing takes a few minutes. No
+administrator rights are needed. When it says "The renderer is installed.", close it and click **Render** in GPU Photo. You do not need to restart Sweet Home 3D.
 
 The renderer goes here:
 

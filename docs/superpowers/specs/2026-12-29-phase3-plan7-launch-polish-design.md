@@ -1,6 +1,6 @@
 # Phase 3 Plan 7 (P3-7): Ready to announce — design
 
-Date: 29 Dec 2026. Status: **proposed, waiting for Suhayb's approval**. Roadmap plan P3-7, size S to M, added to Phase 3's
+Date: 29 Dec 2026. Status: **approved by Suhayb on 29 Dec 2026** (the donation address still to be confirmed, §4). Roadmap plan P3-7, size S to M, added to Phase 3's
 budget by Suhayb on 29 Dec 2026 ("before": 0.9.1 comes before the announcement). Backlog: BL-154, BL-263.
 
 ## 1. Intent

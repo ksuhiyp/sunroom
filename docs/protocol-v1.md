@@ -143,7 +143,7 @@ PC, limit TH-02 5 s).
 | --- | --- | --- |
 | `type` | string | `"hello"` |
 | `protocol` | integer | `1` |
-| `renderer` | string | renderer version, `"0.15.0"` (`render-core/pyproject.toml`); what each earlier version changed is in CLAUDE.md's “Install renderer on Windows” row and `docs/decisions.md` |
+| `renderer` | string | renderer version, `"0.15.1"` (`render-core/pyproject.toml`; 0.15.1, P3-6, adds the licence and notices to the zips and changes no code and nothing of the protocol); what each earlier version changed is in CLAUDE.md's “Install renderer on Windows” row and `docs/decisions.md` |
 | `luxcore` | string | `pyluxcore` version, `"2.10.1"` |
 | `devices` | array | the CUDA GPUs, one entry per GPU (empty without a CUDA GPU) |
 | `optix` | boolean | LuxCore opened the first CUDA GPU with OptiX available (true on Windows, false in WSL) |
@@ -159,7 +159,7 @@ PC, limit TH-02 5 s).
 | `driver` | string or null | NVIDIA driver version from `nvidia-smi`; null when `nvidia-smi` cannot be run |
 
 ```json
-{"type": "hello", "protocol": 1, "renderer": "0.15.0", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
+{"type": "hello", "protocol": 1, "renderer": "0.15.1", "luxcore": "2.10.1", "devices": [{"name": "NVIDIA GeForce RTX 3070 Ti", "type": "CUDA_GPU", "vramMB": 8191, "driver": "621.01"}], "optix": false, "notes": []}
 ```
 
 A start-up failure (LuxCore or the configuration cannot load) sends `error` with code `internal` instead of

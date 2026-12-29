@@ -27,7 +27,7 @@
 ## Review Focus
 
 1. The viewer still holds the last copy (Windows may lock it): the next click still opens, under a new name. Task 1.
-2. The home's name has characters Windows refuses, or the home was never saved: a valid file name. Task 1.
+2. The home's name has characters Windows refuses, is very long, or was never set: a valid, new file name. Task 1.
 3. The job folder is gone when the button is clicked: a plain message, never a silent click. Tasks 1 and 2.
 4. A second click, or a Brightness move, while the copy is written: one copy, and never a half-written image. Task 2.
 5. No browser or viewer is registered: a message for the image, and the address readable in the tooltip for the link. Tasks 2 and 3.
@@ -43,7 +43,7 @@
 **Interfaces:**
 - Consumes: `ImageSaver.saveFile(Path finalPng, Path target, ExportConfig config, boolean panorama) throws IOException`; `ViewFiles.names(String homeName, List<String> viewNames, String format)`.
 - Produces:
-  - `static Path ViewCopy.write(Path shown, String homeName, ExportConfig config, boolean panorama) throws IOException`: copies into `shown.getParent()` as `ViewFiles.names(homeName, ["view N"], "png")`, N the first from 1 whose file does not exist, and returns the path.
+  - `static Path ViewCopy.write(Path shown, String homeName, ExportConfig config, boolean panorama) throws IOException`: copies into `shown.getParent()` as `ViewFiles.names(null, ["view N - <homeName>"], "png")` (`"view N"` for a null name), N the first from 1 whose file does not exist, and returns the path. The number comes first because `ViewFiles` cuts long names at the end. `homeName` is `HomeSnapshot.displayName(home.getName())`.
   - `interface SystemOpener { void open(Path file) throws IOException; void browse(URI address) throws IOException; SystemOpener DESKTOP = …; }`: `DESKTOP` uses `java.awt.Desktop` and throws `UnsupportedOperationException` when the desktop or the action is not supported.
 
 - [ ] **Step 1: Write the failing tests** in `ViewCopyTest` (JUnit `@TempDir`; a small PNG written with `ImageIO`; `ExportConfig` and the tag reader `sh3dgpu.PanoramaTags` as `ImageSaverTest` uses them):
@@ -53,6 +53,7 @@
 @Test void eachCopyHasANewNameAndTheEarlierStays()    // assertNotEquals(first, second); assertTrue(Files.exists(first))
 @Test void aPanoramasCopyCarriesThe360Tags()          // panorama=true: the GPano tags are there; false: they are not
 @Test void aHomeNameWindowsRefusesGivesAValidName()   // "a:b?/c" and null: write() succeeds, no char of \/:*?"<>| in the name
+@Test void aVeryLongHomeNameStillGivesTwoNames()      // 400 letters: two writes, two different files (assertTimeoutPreemptively 5 s)
 @Test void aMissingImageThrowsAndLeavesNoCopy()       // assertThrows(IOException.class, …); the folder is still empty
 ```
 

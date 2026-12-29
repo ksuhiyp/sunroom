@@ -10,7 +10,7 @@ on your own computer, and your home file is never sent anywhere.
 - An NVIDIA graphics card, with driver 570.65 or later on Windows, or 570.26 or later on Linux.
 - Windows 10 or 11 (x64), or Linux (x86-64).
 - Sweet Home 3D 7.4 or later. Tested on 7.6.1 on Windows, and on 7.5's Linux bundle (see Known limits).
-- For the renderer, about 167 MB to download and 360 MB on disk on Windows, 231 MB and 561 MB on Linux.
+- For the renderer, about 168 MB to download and 360 MB on disk on Windows, 231 MB and 560 MB on Linux.
 - No administrator rights.
 
 ## Install

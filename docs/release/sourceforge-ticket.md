@@ -10,8 +10,8 @@ GPU Photo (Sunroom): photo rendering on NVIDIA graphics cards
 
 GPU Photo is a plug-in that makes photos of a home on an NVIDIA graphics card, using LuxCoreRender. It adds
 "GPU Photo..." and "GPU photos at points of view..." to the Tools menu, with a live preview, four quality settings,
-a brightness slider and PNG or JPEG output. The plug-in installs its renderer itself on first use (about 167 MB to
-download and 360 MB on disk on Windows, 231 MB and 561 MB on Linux; no administrator rights). Rendering happens on
+a brightness slider and PNG or JPEG output. The plug-in installs its renderer itself on first use (about 168 MB to
+download and 360 MB on disk on Windows, 231 MB and 560 MB on Linux; no administrator rights). Rendering happens on
 your own computer.
 
 Needs:

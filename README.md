@@ -40,6 +40,10 @@ The [user guide](docs/user-guide.md) has every step, the settings, what each mes
 - The renderer download contains other people's software. Its licences are in `renderer/LICENSE` and
   `renderer/THIRD-PARTY-NOTICES.txt` inside each renderer zip.
 
+The renderer's pyluxcore library contains code under the GPL 2.0 or later and, on Linux, the LGPL 2.1. Its complete
+source is offered for at least three years: see "Source code offer" in the zip's THIRD-PARTY-NOTICES.txt, or write to
+suhaybapps@gmail.com.
+
 One part of the renderer has its own terms:
 
 ```
@@ -47,7 +51,7 @@ Terms for NVRTC
 
 This renderer includes NVIDIA's CUDA runtime compiler (NVRTC), version 12.8, unmodified. NVRTC is NVIDIA's
 software. It is licensed under the NVIDIA CUDA Toolkit End User License Agreement, whose full text is the
-License.txt file in the nvidia_cuda_nvrtc_cu12 folder of the renderer's site-packages, and not under the Apache
+License.txt file in the nvidia_cuda_nvrtc_cu12-12.8.93.dist-info folder of the renderer's site-packages, and not under the Apache
 License 2.0 that covers the rest of the renderer. Using NVRTC means accepting these terms:
 
 - Use NVRTC only as part of this renderer, on a system with an NVIDIA GPU.

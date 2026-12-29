@@ -210,6 +210,28 @@ def test_the_repos_terms_are_the_approved_clause():
     assert catalogue["nvrtc"]["termsSha256"] == hashlib.sha256(terms).hexdigest()
 
 
+def test_the_terms_are_the_approved_text():
+    """Suhayb approved these bytes (29 Dec 2026). A change needs his OK, and then this hash by hand."""
+    terms = (REPO_NOTICES / "nvrtc-terms.txt").read_bytes()
+    assert hashlib.sha256(terms).hexdigest() == (
+        "547a1695803c9343c76e88c40647a7693498262ff38d201a0e79d863245ce2f8")
+
+
+@pytest.mark.parametrize("platform", ["linux-x86_64", "windows-x64"])
+def test_the_notices_carry_the_source_offer(tmp_path, platform):
+    data = notices.render(make_tree(tmp_path, platform), platform, make_catalogue(tmp_path)).decode("utf-8")
+    start = data.index("\nSource code offer\n")
+    assert data.index("5. Libraries compiled into pyluxcore") < start < data.index("6. NVIDIA CUDA runtime compiler")
+    assert data.index("Boost Software License") < start, "after the linked rows and their texts"
+    offer = " ".join(data[start:data.index("6. NVIDIA CUDA runtime compiler")].split())
+    for part in ("suhaybapps@gmail.com", "three years", "wheels-v2.10.1", "v1.0.0", "JBIG-KIT 1.6", "Blender 4.2.3",
+                 "https://github.com/LuxCoreRender/LuxCore/tree/wheels-v2.10.1",
+                 "https://github.com/LuxCoreRender/LuxCoreDeps/tree/v1.0.0"):
+        assert part in offer, part
+    assert ("GNU libiconv 1.17" in offer) == platform.startswith("linux")
+    assert ("Lesser" in offer) == platform.startswith("linux")
+
+
 @pytest.mark.parametrize("what", ["text", "terms", "missing"])
 def test_a_catalogue_text_whose_hash_differs_fails(tmp_path, what):
     renderer = make_tree(tmp_path)

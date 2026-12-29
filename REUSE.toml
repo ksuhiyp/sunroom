@@ -202,12 +202,6 @@ SPDX-FileCopyrightText = "the authors named in the text"
 SPDX-License-Identifier = "PSF-2.0"
 
 [[annotations]]
-path = ["render-core/notices/texts/pbs-20261021-bdb.txt"]
-precedence = "override"
-SPDX-FileCopyrightText = "the authors named in the text"
-SPDX-License-Identifier = "Sleepycat"
-
-[[annotations]]
 path = ["render-core/notices/texts/pbs-20261021-ncurses.txt"]
 precedence = "override"
 SPDX-FileCopyrightText = "the authors named in the text"

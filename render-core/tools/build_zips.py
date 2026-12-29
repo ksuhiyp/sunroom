@@ -283,6 +283,8 @@ def leave_out(python_root: Path, site: Path, platform: str) -> list[str]:
         doomed.append(library / "turtledemo")  # turtle graphics demos, which need Tk
         doomed.append(library / "ensurepip")  # installs pip; nothing is installed into a renderer
         doomed += library.glob("lib-dynload/_tkinter*.so")  # tkinter's extension module
+        # Berkeley DB (Sleepycat) and gdbm (GPL) are linked into these; the renderer imports neither dbm nor shelve
+        doomed += [*library.glob("lib-dynload/_dbm*.so"), *library.glob("lib-dynload/_gdbm*.so")]
         for pattern in ("libtcl*", "libtk*",  # Tcl and Tk, only for tkinter
                         "tcl*/", "tk*/",  # their script folders
                         "itcl*/", "thread*/"):  # the Tcl packages the archive puts beside them

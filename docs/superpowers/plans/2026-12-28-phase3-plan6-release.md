@@ -75,7 +75,7 @@ the spec's. Executors read both.
 
   This renderer includes NVIDIA's CUDA runtime compiler (NVRTC), version 12.8, unmodified. NVRTC is NVIDIA's
   software. It is licensed under the NVIDIA CUDA Toolkit End User License Agreement, whose full text is the
-  License.txt file in the nvidia_cuda_nvrtc_cu12 folder of the renderer's site-packages, and not under the Apache
+  License.txt file in the nvidia_cuda_nvrtc_cu12-12.8.93.dist-info folder of the renderer's site-packages, and not under the Apache
   License 2.0 that covers the rest of the renderer. Using NVRTC means accepting these terms:
 
   - Use NVRTC only as part of this renderer, on a system with an NVIDIA GPU.

@@ -247,7 +247,7 @@ LEFT_OUT = [
 ]
 KEPT = [
     "bin/python3.13", "lib/libpython3.13.so.1.0", "lib/python3.13/os.py", "lib/python3.13/threading.py",
-    "lib/python3.13/lib-dynload/_dbm.so", f"{SITE}/numpy/__init__.py", f"{SITE}/nvidia/cuda_nvrtc/bin/x.so",
+    "lib/python3.13/dbm/__init__.py", f"{SITE}/numpy/__init__.py", f"{SITE}/nvidia/cuda_nvrtc/bin/x.so",
 ]
 
 
@@ -261,6 +261,20 @@ def test_UC_23_the_leave_out_list_is_removed(tmp_path):
     assert f"{SITE}/pyluxcoretest" in removed and "lib/python3.13/test" in removed and "lib/tcl9.0" in removed
     # the launchers' RECORD lines hold a hash of the build PC's interpreter path, so they go with the files
     assert (python / record).read_bytes() == b"numpy/__init__.py,sha256=a,1\n../../Scripts/f2py.exe,sha256=c,3\n"
+
+
+def test_the_linux_zip_leaves_out_dbm(tmp_path):
+    """Berkeley DB (Sleepycat) and gdbm (GPL) are linked into these modules, and the renderer imports neither
+    (ruling R-t6a)."""
+    dynload = "lib/python3.13/lib-dynload"
+    modules = [f"{dynload}/_dbm.cpython-313-x86_64-linux-gnu.so", f"{dynload}/_gdbm.cpython-313-x86_64-linux-gnu.so"]
+    linux = make_stage(tmp_path / "linux", {name: b"x" for name in modules + [f"{dynload}/_other.so"]})
+    assert build_zips.leave_out(linux, linux / SITE, "linux-x86_64") == modules
+    assert files_of(linux) == {f"{dynload}/_other.so"}
+    embedded = {"_dbm.pyd", "Lib/dbm/__init__.py", *modules}
+    windows = make_stage(tmp_path / "windows", {name: b"x" for name in embedded})
+    assert build_zips.leave_out(windows, windows / "Lib" / "site-packages", "windows-x64") == []
+    assert files_of(windows) == embedded
 
 
 def test_pyluxcoretest_is_kept_out_only_when_nothing_imports_it(tmp_path):

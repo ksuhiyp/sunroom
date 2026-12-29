@@ -8,8 +8,9 @@ render(renderer, platform, catalogue) builds the notices of the tree under `rend
 python/) from what the tree holds and from render-core/notices/catalogue.json: Python, every wheel in site-packages
 (its METADATA's licence and its licence files, read in place), every native library bundled in the wheels (matched to
 the catalogue's `native` rows), the libraries compiled into pyluxcore (the `linked` rows, which leave no file to find)
-and NVRTC with the Terms for NVRTC last. A library no row matches, a wheel with no licence file, a catalogue text whose
-SHA-256 differs and a licence file the catalogue names but the tree lacks fail with build_zips.BuildError, which names
+the written source offer for pyluxcore's GPL and LGPL parts, and NVRTC with the Terms for NVRTC last.
+A library no row matches, a wheel with no licence file, a catalogue text whose SHA-256 differs and a licence file the
+catalogue names but the tree lacks fail with build_zips.BuildError, which names
 them all at once. Sorted plain text, LF, UTF-8, nothing of the build machine in it: the same tree gives the same bytes.
 The command line prints the notices to stdout (Task 10's check runs render on unpacked zips)."""
 from __future__ import annotations
@@ -197,6 +198,27 @@ def _sorted(rows: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda row: (row["project"].casefold(), row["version"]))
 
 
+def _source_offer(platform: str) -> list[str]:
+    """The written offer of the source of pyluxcore's GPL and LGPL parts (Suhayb, 29 Dec 2026)."""
+    linux = (" In this Linux zip it also contains GNU libiconv 1.17, linked statically, under the GNU Lesser General "
+             "Public License version 2.1." if platform.startswith("linux") else "")
+    paragraphs = [
+        "The renderer's pyluxcore library (LuxCoreRender 2.10.1, as published on PyPI) contains code under the GNU "
+        "General Public License version 2 or later: JBIG-KIT 1.6, through libtiff, and type definitions from Blender "
+        f"4.2.3's headers.{linux} The licences' texts are in this file.",
+        "For at least three years from the day this renderer version was published, anyone may ask for the complete "
+        "corresponding source code of pyluxcore as built: LuxCoreRender at tag wheels-v2.10.1, and the libraries of "
+        "LuxCoreDeps v1.0.0 with their build recipes. Write to suhaybapps@gmail.com and name the renderer version. The "
+        "source is sent as a download link, at no charge."]
+    out = ["", RULE, "Source code offer", RULE]
+    for paragraph in paragraphs:
+        out += [""] + textwrap.wrap(paragraph, WIDTH, break_long_words=False, break_on_hyphens=False)
+    return out + ["", "The same sources are public at their upstream homes:",
+                  "- https://github.com/LuxCoreRender/LuxCore/tree/wheels-v2.10.1",
+                  "- https://github.com/LuxCoreRender/LuxCoreDeps/tree/v1.0.0",
+                  "- each library's own release, named in its row above."]
+
+
 def render(renderer: Path, platform: str, catalogue: Path) -> bytes:
     """The notices file for the tree under renderer (the folder that holds python/). BuildError names, all at once,
     every native library no catalogue row matches, every wheel with no licence file, every catalogue text missing or
@@ -275,6 +297,7 @@ def render(renderer: Path, platform: str, catalogue: Path) -> bytes:
         out += _entry(row, texts, "")
         names += texts.names(row)
     out += texts.block(names)
+    out += _source_offer(platform)
 
     # 6. NVRTC, the terms last
     nvrtc = data["nvrtc"]

@@ -68,17 +68,6 @@
   },
   {
    "platform": "linux-x86_64",
-   "project": "Berkeley DB",
-   "version": "6.0.19",
-   "licence": "Sleepycat",
-   "url": "https://ftp.osuosl.org/pub/blfs/conglomeration/db/db-6.0.19.tar.gz",
-   "note": "Linked into python/lib/python3.13/lib-dynload/_dbm.cpython-313-x86_64-linux-gnu.so. Its licence asks that information on how to obtain its complete source code go with it: the source of Berkeley DB 6.0.19 is at https://ftp.osuosl.org/pub/blfs/conglomeration/db/db-6.0.19.tar.gz (the archive python-build-standalone builds it from), and Python's at https://www.python.org/downloads/source/. Built into python-build-standalone's Python (libpython3.13.so.1.0 and its extension modules); the install_only_stripped archive does not carry these texts, so they are copied from the same release's full archive.",
-   "text": "pbs-20261021-bdb.txt",
-   "sha256": "3bdff06e69991c94664f2ef5c5f8096f60b7dbec071756ea6cc26b445e06ec5b",
-   "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.13.17%2B20261021-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst (SHA-256 344eec7e761e7b3dccce0ce2d91a3e70d40f8ff5d3ce7d907d979c23e8451fc7): python/licenses/LICENSE.bdb.txt"
-  },
-  {
-   "platform": "linux-x86_64",
    "project": "bzip2",
    "version": "1.0.8",
    "licence": "bzip2-1.0.6",
@@ -1428,6 +1417,6 @@
  "nvrtc": {
   "licence": "nvidia_cuda_nvrtc_cu12-12.8.93.dist-info/License.txt",
   "terms": "nvrtc-terms.txt",
-  "termsSha256": "c0a81d091ab3ba0516ec3a611bd61e9a83f5db692fa2aa853f5ac153470d3777"
+  "termsSha256": "547a1695803c9343c76e88c40647a7693498262ff38d201a0e79d863245ce2f8"
  }
 }

@@ -608,12 +608,20 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
 
 - [ ] **Step 1: Final review and fix wave.** The whole-branch review runs on opus, followed by its fix wave. If
   `plugin/` changed after Task 12, rebuild the `.sh3p` and copy it into the assets folder. If a `WATCHED` path
-  changed, rebuild the zips and the pin, which means a new Task 12 Step 3 commit. Then run `release_check.py --assets`.
+  changed, rebuild the zips and the pin, which means a new Task 12 Step 3 commit. Then run
+  `release_check.py --assets ~/backups/sunroom-release/v0.9.0`.
+
+  **The release assets folder is `~/backups/sunroom-release/v0.9.0/`** (ruling R-fr1, final review), outside any worktree, not
+  Task 12 Step 6's `plugin/build/release/v0.9.0/`: removing the worktree deletes its ignored files, and the zips cannot
+  be rebuilt with the same bytes. It holds the GPU-tested zips, the manifest and the `.sh3p`.
 - [ ] **Step 2: STOP. Merge.** Ask: "Merge branch p3-6-release into main locally?" Merge with `--no-ff`, run
-  `release_check.py`, remove the worktree, and delete the branch.
+  `release_check.py`. Before the worktree is removed, the coordinator moves the plan's SDD workspace
+  (`.superpowers/sdd/2026-12-28-phase3-plan6-release/`) into the main checkout's `.superpowers/sdd/`. Then remove the
+  worktree and delete the branch.
 - [ ] **Step 3: STOP. Push and tag.** Ask: "Push main and the tag v0.9.0 (on the merge commit) to the private GitHub
-  repository ksuhiyp/sunroom?" Run `git tag v0.9.0`, then `git push origin main v0.9.0`. Run
-  `release_check.py --assets ... --tag v0.9.0`, which must exit 0.
+  repository ksuhiyp/sunroom?" Before asking, make the tag locally (`git tag v0.9.0`) and run
+  `release_check.py --assets ~/backups/sunroom-release/v0.9.0 --tag v0.9.0`, which must exit 0. On the OK, run
+  `git push origin main v0.9.0`.
 - [ ] **Step 4: STOP. Public.** Ask: "Make the GitHub repository ksuhiyp/sunroom public?"
   - `gh repo edit ksuhiyp/sunroom --visibility public --accept-visibility-change-consequences`.
   - Description "GPU photo rendering for Sweet Home 3D (NVIDIA)", topics `sweethome3d`, `luxcorerender`, `rendering`,
@@ -622,7 +630,7 @@ main in this repo from the old work address to ksuhiyp@gmail.com, in author and 
   - `gh api -X PUT repos/ksuhiyp/sunroom/private-vulnerability-reporting`.
 - [ ] **Step 5: STOP. Pre-release.** Ask: "Publish v0.9.0 as a GitHub pre-release on ksuhiyp/sunroom with the .sh3p,
   both renderer zips, the manifest and SHA256SUMS?" Then run `publish_release.py publish --tag v0.9.0 --assets
-  plugin/build/release/v0.9.0 --notes docs/release/v0.9.0.md`. It must exit 0, read-back included.
+  ~/backups/sunroom-release/v0.9.0 --notes docs/release/v0.9.0.md`. It must exit 0, read-back included.
 - [ ] **Step 6: Real download (BL-243).** Run `windows_test.sh --select RealDownloadNetTest` and
   `linux_test.sh --real-download`. Record the figures. A failure follows §5.1 step 9.
 - [ ] **Step 7: Suhayb's checklists.** Suhayb runs "Suhayb's checklist (P3-6)". A failure follows §5.1 step 9.

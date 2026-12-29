@@ -35,7 +35,8 @@ The [user guide](docs/user-guide.md) has every step, the settings, what each mes
 
 - The plugin (`plugin/`) is under the GNU General Public License, version 2 or later
   ([text](LICENSES/GPL-2.0-or-later.txt)).
-- Everything else, the renderer included, is under the Apache License 2.0 ([text](LICENSES/Apache-2.0.txt)).
+- Everything else, the renderer included, is under the Apache License 2.0 ([text](LICENSES/Apache-2.0.txt)),
+  except where [LICENSE](LICENSE) says otherwise.
 - [LICENSE](LICENSE) says which files are under which.
 - The renderer download contains other people's software. Its licences are in `renderer/LICENSE` and
   `renderer/THIRD-PARTY-NOTICES.txt` inside each renderer zip.

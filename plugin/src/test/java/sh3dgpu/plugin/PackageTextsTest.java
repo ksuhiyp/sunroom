@@ -39,7 +39,7 @@ class PackageTextsTest {
     String wontStart = LABELS.getString("RENDERER_SETUP.wontStart");
 
     assertTrue(wontStart.contains("Support file\u2026"), wontStart);
-    assertTrue(wontStart.contains(ISSUES), wontStart);
+    assertTrue(wontStart.contains(ISSUES + " (public)"), wontStart);
     assertTrue(wontStart.contains(ADDRESS), wontStart);
     assertTrue(wontStart.endsWith("Reason: {1}"), "the reason, which may carry Java text, is last: " + wontStart);
   }

@@ -108,8 +108,8 @@ public final class GpuPhotoController {
    */
   public static final List<String> LABEL_KEYS = labelKeys();
   /**
-   * The oldest renderer GPU Photo works with: 0.15.0 (P3-5), the one the plugin pins and installs
-   * ({@code renderer-pin.json}); it says {@code driver-too-old} when the driver cannot run its GPU code. (0.13.0, the
+   * The oldest renderer GPU Photo works with: 0.15.0 (P3-5); it says {@code driver-too-old}
+   * when the driver cannot run its GPU code. (0.13.0, the
    * minimum until then (P3-3), announces how long a stop may take before rendering ({@code stopWithin_s}), says {@code stopping} when it acted on a stop and {@code finishing} when it reached its
    * halt, so the client waits for a slow load or a large stopped write and never kills a finishing job; an older one
    * sends none of these, so its large stopped writes would be killed at the halt deadline (TH-05 or a few seconds more,

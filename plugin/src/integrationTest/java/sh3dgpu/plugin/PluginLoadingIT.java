@@ -21,6 +21,7 @@ import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -235,7 +236,10 @@ class PluginLoadingIT {
     Object pin = type.getMethod("load").invoke(null);   // parses the packed resource
 
     Object minRenderer = Class.forName("sh3dgpu.ui.GpuPhotoController", true, loader).getField("MIN_RENDERER").get(null);
-    assertEquals(minRenderer, type.getMethod("renderer").invoke(pin));
+    Object pinned = type.getMethod("renderer").invoke(pin);
+    Method atLeast = Class.forName("sh3dgpu.sidecar.RendererVersion", true, loader)
+        .getMethod("atLeast", String.class, String.class);
+    assertEquals(Boolean.TRUE, atLeast.invoke(null, pinned, minRenderer), pinned + " is older than " + minRenderer);
   }
 
   /** The plugin as SH3D makes it for one open home, its classes loaded out of the .sh3p. */

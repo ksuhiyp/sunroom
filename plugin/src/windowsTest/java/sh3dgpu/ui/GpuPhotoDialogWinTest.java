@@ -180,15 +180,15 @@ class GpuPhotoDialogWinTest {
   @Tag("AC-23-2")
   void withNoRendererItNamesTheSizeAndInstallsWithoutReopening() throws Exception {
     openScripted(new InstallFakes.Scripted(null), true);
-    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "168", "360"));
   }
 
   @Test
   @Tag("AC-23-2")
   void anOlderRendererIsNamedWithTheNeededOne() throws Exception {
     openScripted(new InstallFakes.Scripted("0.14.0"), true);
-    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.olderRenderer"), "wintest", "0.15.0",
-        "0.14.0") + "\n" + MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "167", "360"));
+    assertInstalls(MessageFormat.format(LABELS.getString("RENDERER_SETUP.olderRenderer"), "wintest", "0.15.1",
+        "0.14.0") + "\n" + MessageFormat.format(LABELS.getString("RENDERER_SETUP.noRenderer"), "168", "360"));
   }
 
   /** Install from a file\u2026 while the download runs stops it and installs the file. */
@@ -288,7 +288,7 @@ class GpuPhotoDialogWinTest {
     steps.hold = true;
     clickInstall();
     assertNotNull(onEdt(() -> InstallWindow.current()), "the install window is open");
-    assertEquals(MessageFormat.format(LABELS.getString("INSTALL_WINDOW.header"), "0.15.0", "167", "360"),
+    assertEquals(MessageFormat.format(LABELS.getString("INSTALL_WINDOW.header"), "0.15.1", "168", "360"),
         onEdt(() -> InstallWindow.current().headerText()));
     assertTrue(onEdt(() -> InstallWindow.current().isShowing()));
 

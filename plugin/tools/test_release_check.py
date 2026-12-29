@@ -389,6 +389,52 @@ def test_an_asset_whose_size_or_hash_differs_from_the_pin_fails(tmp_path):
     assert rc.check_assets_match_pin(assets, pin)
 
 
+def tagged_urls(pin: dict, tag: str) -> dict:
+    """The pin with the addresses pin_renderer.py writes for `tag`."""
+    base = "https://github.com/ksuhiyp/sunroom/releases"
+    pin = json.loads(json.dumps(pin))
+    pin["release"] = f"{base}/tag/{tag}"
+    for one in pin["zips"].values():
+        one["url"] = f"{base}/download/{tag}/{one['file']}"
+    return pin
+
+
+@pytest.mark.parametrize("platform", ["windows-x64", "linux-x86_64"])
+def test_a_zip_url_that_is_not_the_tags_address_fails(tmp_path, platform):
+    assets, pin = release(tmp_path, "0" * 40, "0" * 40)
+    good = tagged_urls(pin, "v9.9.9")
+    assert rc.check_assets_match_pin(assets, good, "v9.9.9") == []
+    good["zips"][platform]["url"] = good["zips"][platform]["url"].replace("v9.9.9", "v9.9.8")
+    findings = rc.check_assets_match_pin(assets, good, "v9.9.9")
+    assert len(findings) == 1 and platform in findings[0] and "url" in findings[0], findings
+
+
+def test_a_pin_release_page_that_is_not_the_tags_fails(tmp_path):
+    assets, pin = release(tmp_path, "0" * 40, "0" * 40)
+    bad = tagged_urls(pin, "v9.9.9")
+    bad["release"] = bad["release"].replace("v9.9.9", "v9.9.8")
+    findings = rc.check_assets_match_pin(assets, bad, "v9.9.9")
+    assert len(findings) == 1 and "release" in findings[0], findings
+
+
+@pytest.mark.parametrize("stray", ["sunroom-renderer-9.9.8-manifest.json", "sunroom-renderer-9.9.9.txt",
+                                   "notes-to-self.txt", "Sunroom-9.9.8.sh3p", "folder/"])
+def test_a_file_that_is_not_one_of_the_releases_fails(tmp_path, stray):
+    assets, pin = release(tmp_path, "0" * 40, "0" * 40)
+    if stray.endswith("/"):
+        (assets / stray).mkdir()
+    else:
+        (assets / stray).write_text("x")
+    findings = rc.check_assets_match_pin(assets, pin)
+    assert any(stray.rstrip("/") in one for one in findings), findings
+
+
+def test_a_release_folder_without_its_sh3p_fails(tmp_path):
+    assets, pin = release(tmp_path, "0" * 40, "0" * 40)
+    (assets / "Sunroom-9.9.9.sh3p").unlink()
+    assert any(".sh3p" in one for one in rc.check_assets_match_pin(assets, pin))
+
+
 def test_the_tag_check(tmp_path):
     root = tmp_path / "r"
     zipped = commit(root, {"render-core/sunroom_render/a.py": "1\n", "plugin/a.java": "1\n"})
@@ -507,7 +553,7 @@ def test_the_asset_checks_run_with_assets_and_tag(tmp_path, capsys, monkeypatch)
     root = good_repo(tmp_path)
     zipped = git(root, "rev-parse", "HEAD")
     assets, pin = release(tmp_path, zipped, zipped)
-    head = commit(root, {"plugin/renderer-pin.json": json.dumps(pin)})
+    head = commit(root, {"plugin/renderer-pin.json": json.dumps(tagged_urls(pin, "v9.9.9"))})
     assets, _ = release(tmp_path, head, zipped)
     git(root, "tag", "v9.9.9")
     monkeypatch.setattr(rc.notices, "render", lambda *a: b"notices\n")
@@ -517,5 +563,9 @@ def test_the_asset_checks_run_with_assets_and_tag(tmp_path, capsys, monkeypatch)
     assert sorted(report["checks"]) == sorted(REPO_CHECKS + ["forbidden_assets", "notices", "assets_match_pin"])
     _, report, _ = run_main(tmp_path, capsys, root, *args, "--tag", "v9.9.9")
     assert report["checks"]["tag"] == {"pass": True, "findings": []}
+    assert not [one for one in report["checks"]["assets_match_pin"]["findings"] if "url" in one or "release" in one]
+    git(root, "tag", "v9.9.8")
+    _, report, _ = run_main(tmp_path, capsys, root, *args, "--tag", "v9.9.8")
+    assert any("url" in one for one in report["checks"]["assets_match_pin"]["findings"])
     assert run_main(tmp_path, capsys, root, "--forbidden", forbidden, "--tag", "v9.9.9")[0] == 2
     assert run_main(tmp_path, capsys, root, "--forbidden", forbidden, "--assets", str(tmp_path / "no"))[0] == 2

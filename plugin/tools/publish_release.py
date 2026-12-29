@@ -9,7 +9,7 @@ signed in, and what release_check.py needs.
     render-core/.venv/bin/python plugin/tools/publish_release.py final --tag v0.9.0
     render-core/.venv/bin/python plugin/tools/publish_release.py supersede --tag v0.9.0 --by v0.9.1
 
-`publish` runs release_check.py, makes the pre-release (or uses the one there), uploads DIR's .sh3p, renderer zips,
+`publish` refuses notes whose bytes differ from the tag's, runs release_check.py, makes the pre-release (or uses the one there), uploads DIR's .sh3p, renderer zips,
 manifest and a SHA256SUMS, then downloads each file from its public address, without signing in, and compares. A
 published name never gets other bytes: every file the release holds already is compared before anything is uploaded,
 one that differs ends the run, one that is the same is skipped, and nothing is ever overwritten. A second run is
@@ -115,6 +115,28 @@ def asset_files(folder: Path) -> list[Path]:
     return files
 
 
+def tagged_notes(notes: Path, tag: str) -> str:
+    """The notes' text, only when the tag holds these very bytes: the checks read what is committed, so an edit that
+    is not would be published unscanned."""
+    try:
+        data = notes.read_bytes()
+    except OSError as error:
+        raise Refused(f"the notes cannot be read: {notes} ({error.strerror})", 2) from error
+    path = notes.resolve()
+    try:
+        held = subprocess.run(["git", "-C", str(path.parent), "cat-file", "blob", f"refs/tags/{tag}:./{path.name}"],
+                              capture_output=True)
+    except OSError as error:
+        raise Refused(f"git cannot be run: {error}", 2) from error
+    if held.returncode:
+        raise Refused(f"{notes} cannot be compared with the tag {tag}: "
+                      f"{held.stderr.decode('utf-8', 'replace').strip()}")
+    if held.stdout != data:
+        raise Refused(f"{notes} differs from the one the tag {tag} holds: nothing was published. Publish the tagged "
+                      f"notes (git show {tag}:<path>)")
+    return data.decode("utf-8")
+
+
 def checksum_table(digests: dict[str, tuple[int, str]]) -> str:
     rows = "".join(f"| `{name}` | `{sha}` |\n" for name, (_, sha) in sorted(digests.items()) if name != SUMS)
     return f"\n## Checksums\n\n| File | SHA-256 |\n| --- | --- |\n{rows}"
@@ -171,10 +193,13 @@ def read_back(base: str, tag: str, digests: dict[str, tuple[int, str]]) -> list[
 
 def publish(args, github: GitHub, release_check: Callable[[Path, str], int], download_base: str) -> None:
     title = f"Sunroom {_TAG.fullmatch(args.tag)[1]}"
-    try:
-        notes = args.notes.read_text(encoding="utf-8")
-    except OSError as error:
-        raise Refused(f"the notes cannot be read: {args.notes} ({error.strerror})", 2) from error
+    if args.dry_run:  # runs nothing, so it does not ask git either
+        try:
+            notes = args.notes.read_text(encoding="utf-8")
+        except OSError as error:
+            raise Refused(f"the notes cannot be read: {args.notes} ({error.strerror})", 2) from error
+    else:
+        notes = tagged_notes(args.notes, args.tag)
     files = asset_files(args.assets)
 
     if not args.dry_run:
@@ -194,6 +219,7 @@ def publish(args, github: GitHub, release_check: Callable[[Path, str], int], dow
 
         if args.dry_run:
             print("# dry run: nothing below is run")
+            print(f"# a run refuses {args.notes} unless the tag {args.tag} holds the same bytes")
             print(shlex.join(release_check_command(args.assets, args.tag)))
             print(shlex.join(github.command("view", args.tag, "--json", "assets,isDraft")))
             print("# only if there is no release yet:")

@@ -86,9 +86,14 @@ class FakeGh:
 
 @pytest.fixture(autouse=True)
 def no_real_program(monkeypatch):
-    """Whatever a test forgets to fake fails here, never at the real `gh`."""
-    def refuse(*args, **kwargs):
-        raise AssertionError(f"a real program was run: {args}")
+    """Whatever a test forgets to fake fails here, never at the real `gh`. git runs: the notes are compared with the
+    tag's in a temporary repository."""
+    real = subprocess.run
+
+    def refuse(command, *args, **kwargs):
+        if command[0] == "git":
+            return real(command, *args, **kwargs)
+        raise AssertionError(f"a real program was run: {command}")
     monkeypatch.setattr(publish_release.subprocess, "run", refuse)
 
 
@@ -99,6 +104,10 @@ def folder(tmp_path: Path) -> Path:
     for name, data in FILES.items():
         (assets / name).write_bytes(data)
     (tmp_path / "notes.md").write_text(NOTES, encoding="utf-8")
+    for args in (("init", "-q"), ("add", "notes.md"),
+                 ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                  "commit", "-q", "-m", "c"), ("-c", "tag.gpgsign=false", "tag", TAG)):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
     return assets
 
 
@@ -240,6 +249,25 @@ def test_the_notes_gain_the_checksum_table(run):
         assert f"| `{name}` | `{sha(data)}` |" in body
     assert (run.folder.parent / "notes.md").read_text(encoding="utf-8") == NOTES
     assert sorted(path.name for path in run.folder.iterdir()) == sorted(FILES)
+
+
+def test_notes_that_differ_from_the_tags_are_refused(run, capsys):
+    notes = run.folder.parent / "notes.md"
+    notes.write_text(NOTES + "an edit nobody committed\n", encoding="utf-8")
+    assert run.publish() == 1
+    assert run.gh.calls == [] and run.checked == []
+    error = capsys.readouterr().err
+    assert "notes.md" in error and TAG in error
+    notes.write_text(NOTES, encoding="utf-8")
+    assert run.publish() == 0
+
+
+def test_notes_the_tag_does_not_hold_are_refused(run, capsys):
+    other = run.folder.parent / "other.md"
+    other.write_text(NOTES, encoding="utf-8")
+    assert run.main("publish", "--tag", TAG, "--assets", str(run.folder), "--notes", str(other)) == 1
+    assert run.gh.calls == []
+    assert "other.md" in capsys.readouterr().err
 
 
 def test_a_dry_run_prints_the_commands_and_runs_none(run, capsys):

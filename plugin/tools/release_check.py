@@ -63,10 +63,12 @@ ALLOWED_EMAILS = ("ksuhiyp@gmail.com", "suhaybapps@gmail.com", "noreply@anthropi
 ALLOWED_DOMAINS = ("example.com", "example.invalid")
 _ZIP_NAMES = (".zip", ".sh3p", ".sh3d", ".jar", ".whl", ".npz", ".xlsx", ".docx")
 MAX_DEPTH = 5  # archives inside archives
-MAX_INFLATED = 1 << 30  # bytes unpacked from one file or object; the largest renderer zip holds 561 MB
+MAX_INFLATED = 1 << 30  # bytes unpacked from one file or object; the largest renderer zip holds 560 MB
 _FENCE = re.compile(r"^(```|~~~)[^\n]*\n(.*?)^\1[ \t]*$", re.MULTILINE | re.DOTALL)
 _LINK = re.compile(r"\]\(\s*<?([^)\s>]+)|^\s{0,3}\[[^\]]+\]:\s+<?([^\s>]+)|(?:href|src)=\"([^\"]+)\"", re.MULTILINE)
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+_PLUGIN_NAME = re.compile(r"Sunroom-\d+\.\d+\.\d+\.sh3p")
+RELEASES = "https://github.com/ksuhiyp/sunroom/releases"
 
 
 class ToolMissing(Exception):
@@ -415,9 +417,11 @@ def check_notices(assets: Path, catalogue: Path) -> list[str]:
     return findings
 
 
-def check_assets_match_pin(assets: Path, pin: dict) -> list[str]:
-    """The zips and the manifest against plugin/renderer-pin.json: every pinned zip there with its size and SHA-256,
-    the manifest with the same figures, and no other renderer file."""
+def check_assets_match_pin(assets: Path, pin: dict, tag: str | None = None) -> list[str]:
+    """The folder against plugin/renderer-pin.json: every pinned zip there with its size and SHA-256, the manifest
+    with the same figures, one Sunroom-<version>.sh3p, and nothing else (publish_release.py would upload it, or refuse
+    it; a SHA256SUMS is written anew). With a tag, the pin's addresses are the tag's: the plugin downloads exactly
+    what a zip's `url` says."""
     assets, findings = Path(assets), []
     manifest_name = f"sunroom-renderer-{pin['renderer']}-manifest.json"
     try:
@@ -441,9 +445,21 @@ def check_assets_match_pin(assets: Path, pin: dict) -> list[str]:
                 findings.append(f"{platform}: the file's {key} differs from the pin's")
             if listed.get(platform, {}).get(key) != pinned[key]:
                 findings.append(f"{platform}: the manifest's {key} differs from the pin's")
-    known = {one["file"] for one in pin["zips"].values()}
-    findings += [f"{path.name}: a zip the pin does not name" for path in sorted(assets.glob("*.zip"))
-                 if path.name not in known]
+    if tag:
+        if pin.get("release") != f"{RELEASES}/tag/{tag}":
+            findings.append(f"the pin's release is not {RELEASES}/tag/{tag}")
+        for platform, pinned in pin["zips"].items():
+            if pinned.get("url") != f"{RELEASES}/download/{tag}/{pinned['file']}":
+                findings.append(f"{platform}: the pin's url is not {RELEASES}/download/{tag}/{pinned['file']}")
+    known = {one["file"] for one in pin["zips"].values()} | {manifest_name, "SHA256SUMS"}
+    plugins = []
+    for path in sorted(assets.iterdir()):
+        if path.is_file() and _PLUGIN_NAME.fullmatch(path.name):
+            plugins.append(path.name)
+        elif not (path.is_file() and path.name in known):
+            findings.append(f"{path.name}: not a file of this release")
+    if len(plugins) != 1:
+        findings.append(f"{len(plugins)} Sunroom-<version>.sh3p files, not one: {', '.join(plugins) or 'none'}")
     return findings
 
 
@@ -528,7 +544,7 @@ def main(argv: list[str] | None = None, *, repo: Path = ROOT, allow_file: Path =
             checks["forbidden_assets"] = lambda: check_forbidden_assets(args.assets, forbidden)
             checks["notices"] = lambda: check_notices(
                 args.assets, repository.root / "render-core" / "notices" / "catalogue.json")
-            checks["assets_match_pin"] = lambda: check_assets_match_pin(args.assets, pin())
+            checks["assets_match_pin"] = lambda: check_assets_match_pin(args.assets, pin(), args.tag)
         if args.tag:
             checks["tag"] = lambda: check_tag(repository, args.assets, args.tag)
         report = {}
